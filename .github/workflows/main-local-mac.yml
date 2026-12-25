@@ -4,9 +4,13 @@ on:
     branches: [main]
 permissions:
   contents: read
+  actions: read  # Verify GitHub's job assignment before checkout.
 jobs:
   verify:
-    if: github.repository == 'Mostorm-Labs/axiom' && github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == '1'
+    if: >-
+      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
+      github.ref == 'refs/heads/main' && github.actor == 'luckievan' &&
+      github.triggering_actor == github.actor && github.run_attempt == '1'
     runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
     timeout-minutes: 165
     env:
@@ -22,8 +26,37 @@ jobs:
       WEB_PREVIEW: 'false'
     steps:
       - name: Verify Mac before checkout
-        shell: bash
-        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+        id: identity
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        timeout-minutes: 2
+        with:
+          retries: 2
+          script: |
+            // Runner names alone are not unique. Check the single job in this attempt
+            // against GitHub's assignment before checkout or any dependency access.
+            const {RUNNER_NAME, RUNNER_OS, RUNNER_ARCH, RUNNER_ENVIRONMENT} = process.env
+            const expected = new Map([['mac-ci-arm64-02', 490], ['mac-ci-arm64-03-Gin', 666]])
+            if (!expected.has(RUNNER_NAME) || RUNNER_ENVIRONMENT !== 'self-hosted' ||
+                RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64') throw Error('Unexpected Mac')
+            for (let poll = 0; poll < 6; poll++) {
+              const {data} = await github.request(
+                'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
+                {...context.repo, run_id: context.runId, attempt_number: 1, per_page: 2})
+              if (data.total_count > 1 || data.jobs.length > 1) throw Error('Ambiguous Mac assignment')
+              const [job] = data.jobs
+              if (job?.runner_id) {
+                if (data.total_count !== 1 || job.run_id !== context.runId || job.run_attempt !== 1 ||
+                    job.name !== 'verify' || job.head_sha !== context.sha || job.head_branch !== 'main' ||
+                    job.runner_group_id !== 1 || job.runner_group_name?.toLowerCase() !== 'default' ||
+                    job.runner_name !== RUNNER_NAME || job.runner_id !== expected.get(RUNNER_NAME))
+                  throw Error('Unexpected Mac assignment')
+                core.info('Verified main Mac ' + RUNNER_NAME + ' (' + job.runner_id + ')')
+                core.exportVariable('AXIOM_MAIN_MAC_ID', String(job.runner_id))
+                return
+              }
+              await new Promise(resolve => setTimeout(resolve, 3000))
+            }
+            throw Error('Missing Mac assignment')
       - id: source
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -33,7 +66,7 @@ jobs:
           path: w${{ github.run_id }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /*
+            ${{ runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
             !/.aegis/results/
             !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
             ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
@@ -47,6 +80,14 @@ jobs:
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *pr-source
+      - name: Expand trusted Mac checkout
+        if: runner.os == 'macOS' && !github.event.repository.private && env.DIRECT == 'true'
+        working-directory: w${{ github.run_id }}
+        run: bash .github/routing/mac-checkout.sh
+      - name: Include the archived review linked by the Apple documentation check
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        run: git sparse-checkout add '/.aegis/results/G5-UR0b-candidate-r1/review-request.json'
       - name: Verify and restore the reviewed public font blobs
         if: env.DIRECT == 'true' && !github.event.repository.private
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -55,38 +96,53 @@ jobs:
             const root = require('node:path').resolve('w' + context.runId)
             const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
             await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
+      - name: Verify main Mac Python 3.12
+        id: python
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const root = require('node:path').resolve('w' + context.runId)
+            const selectPython = require(root + '/.github/routing/main-mac-python.cjs')
+            const {source, executable, version} = selectPython()
+            core.info('Verified ' + source + ' CPython ' + version + ' (macOS arm64)')
+            core.setOutput('executable', executable)
       - name: Stage private Web inputs
         shell: bash
         working-directory: w${{ github.run_id }}
-        env:
+        env: &stage-inputs
+          AXIOM_MAIN_PYTHON: ${{ steps.python.outputs.executable }}
           READ_TOKEN: ${{ github.token }}
           SSL_CERT_FILE: /etc/ssl/cert.pem
-        run: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 tools/release/stage_locked_assets.py web-wasm32 web-wasm-webgl2
+        run: |
+          "$AXIOM_MAIN_PYTHON" -E -s -B -S tools/release/stage_locked_assets.py web-wasm32 web-wasm-webgl2
       - id: web
         name: Web SDK, browser, package and consumer tests
         shell: bash
         working-directory: w${{ github.run_id }}
+        env:
+          AXIOM_MAIN_PYTHON: ${{ steps.python.outputs.executable }}
         run: bash .github/routing/web-pr.sh
       - name: Stage locked iOS inputs
         working-directory: w${{ github.run_id }}
-        env:
-          READ_TOKEN: ${{ github.token }}
-          SSL_CERT_FILE: /etc/ssl/cert.pem
-        run: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 tools/release/stage_locked_assets.py --native ios-arm64 ios-simulator-arm64
+        env: *stage-inputs
+        # Retain the trusted script directory for the sibling build_native_sdk import.
+        run: |
+          "$AXIOM_MAIN_PYTHON" -E -s -B -S tools/release/stage_locked_assets.py --native ios-arm64 ios-simulator-arm64
       - name: Verify iOS devices, simulator and Apple adapter
         working-directory: w${{ github.run_id }}
         shell: bash
         env:
+          AXIOM_MAIN_PYTHON: ${{ steps.python.outputs.executable }}
           AXIOM_EVIDENCE_SOURCE_COMMIT: ${{ github.sha }}
           AXIOM_APPLE_PHYSICAL_EXECUTION: 'false'
         run: |
           source .github/routing/mac-tools.sh
           python tools/ci/verify_native_sdk.py ios-arm64
           python tools/ci/verify_native_sdk.py ios-simulator-arm64
-          (cd verification && npm ci --ignore-scripts && npm run build)
+          bash .github/routing/verification-install.sh
           bash .github/routing/apple-adapter.sh
       - name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        if: always() && steps.identity.outcome == 'success' && runner.environment == 'self-hosted'
         shell: bash
         run: |
           # Finder can recreate .DS_Store between directory enumeration and removal.

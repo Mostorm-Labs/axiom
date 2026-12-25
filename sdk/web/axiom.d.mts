@@ -1,4 +1,4 @@
-import type {RuntimeFonts,ProgrammaticStrokeInput,ProgrammaticShapeInput,ProgrammaticObjectKind,ProgrammaticObjectQueryResult,RoundStrokeSnapshot,RoundStrokeInsert,ShapeSnapshot,PlainTextSnapshot,SceneIndex,SceneJson,SceneImportResult,ScenePatch,SimpleConnectorSnapshot,SceneBasis} from '../api/axiom.mjs';
+import type {RuntimeFonts,ProgrammaticStrokeInput,ProgrammaticShapeInput,ProgrammaticObjectKind,ProgrammaticObjectQueryResult,RoundStrokeSnapshot,RoundStrokeInsert,ShapeSnapshot,PlainTextSnapshot,SceneIndex,SceneJson,SceneImportResult,AtomicSceneResult,ScenePatch,SimpleConnectorSnapshot,SceneBasis} from '../api/axiom.mjs';
 export type {ControllerFonts, DynamicFont, FontLoadOptions, FontLoadProgress, FontRestoreResult, LoadedFont, RuntimeFonts} from '../api/axiom.mjs';
 import type {AxiomError,Id128,Revision,ImageExportOptions,ImageExportResult,CommitStamp,DataProgress,OperationMetadata,OperationPacket,DataStatus,Stamp,Color,InkBrushConfig,BoardColorMode,DocumentBackground,PropertyValue,Stroke,MultiProperty,MultiProjection,ResourceToken,ResourceCatalog,InitialResources,TextToken,TextSnapshot,FontEntry,FontCatalog,FontImportOptions,ImportedFont,ConnectorRoute,ConnectorMarker,ConnectorDefaults,ConnectorDecoration,TextCreationDefaults,Endpoint,ImageContent,ImageReplaceTarget,CommandResult,RuntimeState,BoardOverview,SectionOptions,SectionTitleFrame,TextFormat,AppearanceStamp,AppearanceValues,AppearancePatch,AppearanceSnapshot,AppearanceToken,AppearanceResult,AppearanceAPI,TableTarget,TableSnapshot,TableAPI,VectorPathCommand,VectorPathOptions,VectorPathSnapshot,Controller,DiagnosticsOptions,CacheProfileState,CacheUsageState} from '../api/axiom.mjs';
 export * from '../api/axiom.mjs';
@@ -101,6 +101,8 @@ export interface Runtime {
   exportSceneJson():Promise<{basis:SceneBasis;generation:Revision;scene:SceneJson}>;
   importSceneJson(scene:SceneJson,options:{basis:SceneBasis}):Promise<SceneImportResult>;
   applyScenePatch(changes:ScenePatch[],options:{basis:SceneBasis}):Promise<SceneImportResult>;
+  importSceneJsonAtomic(scene:SceneJson,options:{basis:SceneBasis}):Promise<AtomicSceneResult>;
+  applyScenePatchAtomic(changes:ScenePatch[],options:{basis:SceneBasis}):Promise<AtomicSceneResult>;
   deleteObjects(input:{objectIds:Id128[];generation:Revision}):Promise<{changed:true;commit:CommitStamp&{operationId:Id128}}>;
   transformObjects(input:{objectIds:Id128[];matrix:[number,number,number,number,number,number];generation:Revision}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
   createTextObject(input:{x:number;y:number;width:number;content:string;objectId?:Id128;generation?:Revision;expectedFont?:Id128}):Promise<{objectId:Id128;commit:CommitStamp&{operationId:Id128}}>;
@@ -121,7 +123,7 @@ export interface Runtime {
   readVectorPath(objectId?:Id128):VectorPathSnapshot;
   table:TableAPI;
   appearance:AppearanceAPI;
-  readonly version:'2.6.0.0'; readonly canvas:HTMLCanvasElement;
+  readonly version:'2.10.0.0'; readonly canvas:HTMLCanvasElement;
   readonly diagnostics:{
     readCacheProfile():CacheProfileState;
     readCacheUsage():CacheUsageState;
@@ -134,7 +136,7 @@ export interface Runtime {
     /** Runtime-local RGBA (each channel in 0–1) or null. Returns the applied setting. */
     setInkPreviewColor(color:Color|null):Promise<Color|null>;
   };
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;programmaticInk:1;programmaticShapes:1;programmaticText:1;programmaticTransform:1;programmaticDelete:1;programmaticQuery:1;programmaticGroup:1;programmaticStyle:1;programmaticOrder:1;programmaticCell:1;programmaticImage:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;nearhubLegacyImport:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;programmaticInk:1;programmaticShapes:1;scenePatchAtomic:1;programmaticText:1;programmaticTransform:1;programmaticDelete:1;programmaticQuery:1;programmaticGroup:1;programmaticStyle:1;programmaticOrder:1;programmaticCell:1;programmaticImage:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;nearhubLegacyImport:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
   /** Per-view display only. Dark maps HSL lightness L to 1 - L while preserving hue, saturation and alpha. */
   readBoardColorMode():BoardColorMode;
@@ -210,3 +212,28 @@ export interface Runtime {
 export function createRuntime(options:RuntimeOptions):Promise<Runtime>;
 export type WebController = Controller & Pick<Runtime,'importLegacyJson'|'beginLegacyImport'>;
 export function createController(options:RuntimeOptions):Promise<WebController>;
+
+/** Explicit host-owned route to a live board. Names do not grant access. */
+export interface WebCommandTarget {sessionId:string;canvasId:string;connectionId:string;}
+export type WebCommandPermission = 'read'|'write';
+export type WebCommandMethod = 'scene.read'|'scene.import'|'scene.patch'|'scene.patchAtomic'|'scene.screenshot';
+export interface WebCommandController {
+  readBuildInfo?(): {features?:{scenePatchAtomic?:number}} | Promise<{features?:{scenePatchAtomic?:number}}>;
+  exportSceneJson?(): Promise<{basis:SceneBasis;generation:Revision;scene:SceneJson}>;
+  importSceneJson?(scene:SceneJson,options:{basis:SceneBasis}):Promise<SceneImportResult>;
+  applyScenePatch?(changes:ScenePatch[],options:{basis:SceneBasis}):Promise<SceneImportResult>;
+  applyScenePatchAtomic?(changes:ScenePatch[],options:{basis:SceneBasis}):Promise<AtomicSceneResult>;
+  exportImage?(options:{format:'png'}):Promise<ImageExportResult>;
+}
+export interface WebCommandClient {
+  register(options:{target:WebCommandTarget;controller:WebCommandController;authorize:(permission:WebCommandPermission,target:WebCommandTarget)=>boolean}):()=>void;
+  capabilities(target:WebCommandTarget):Promise<{contractVersion:'0.1.0';target:WebCommandTarget;methods:WebCommandMethod[];permissions:{read:boolean;write:boolean}}>;
+  execute(request:{command:'live_read';target:WebCommandTarget}):Promise<{basis:SceneBasis;generation:Revision;scene:SceneJson}>;
+  execute(request:{command:'live_import';target:WebCommandTarget;basis:SceneBasis;scene:SceneJson}):Promise<SceneImportResult>;
+  execute(request:{command:'live_patch';target:WebCommandTarget;basis:SceneBasis;changes:ScenePatch[]}):Promise<SceneImportResult>;
+  execute(request:{command:'live_patch_atomic';target:WebCommandTarget;basis:SceneBasis;changes:ScenePatch[]}):Promise<AtomicSceneResult>;
+  execute(request:{command:'live_screenshot';target:WebCommandTarget}):Promise<ImageExportResult>;
+  batch(request:{target:WebCommandTarget;basis:SceneBasis;changes:ScenePatch[];atomic?:false}):Promise<SceneImportResult>;
+  batch(request:{target:WebCommandTarget;basis:SceneBasis;changes:ScenePatch[];atomic:true}):Promise<AtomicSceneResult>;
+}
+export function createWebCommandClient():WebCommandClient;

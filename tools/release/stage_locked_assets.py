@@ -1,7 +1,11 @@
 """Stage only locked binary release assets for the existing Semantic/Skia resolvers.
 The checkout token goes to api.github.com, never to a redirected download URL.
 """
+import hashlib
 import http.client
+import stat
+import tempfile
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -57,27 +61,82 @@ def transfer(url, path=None, size=None):
             time.sleep(min(30, 2 ** (attempt + 1)))
 
 
+@lru_cache(maxsize=None)
+def release_assets(tag):
+    # Refresh authorization once per tag and process, even on a warm machine.
+    return transfer(API + 'tags/' + tag)['assets']
+
+
+def trusted_cache():
+    if not (sys.platform == 'darwin' and os.getenv('RUNNER_NAME') == 'mac-ci-arm64-02'
+            and os.getenv('GITHUB_REPOSITORY') == 'Mostorm-Labs/axiom'
+            and os.getenv('GITHUB_EVENT_NAME') in ('push', 'workflow_dispatch')
+            and os.getenv('GITHUB_ACTOR') == os.getenv('GITHUB_TRIGGERING_ACTOR') == 'luckievan'):
+        return None
+    # mac-tools.sh isolates HOME. Use the service account's actual private home.
+    import pwd
+    directory = Path(pwd.getpwuid(os.getuid()).pw_dir) / '.axiom-locked-assets-v1'
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise RuntimeError('Unsafe locked asset cache')
+    return directory
+
+
+def matches(path, digest, size):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size != size:
+        return False
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest() == digest
+
+
+def stage_one(folder, tag, name, digest, cache):
+    if Path(name).name != name or name in ('', '.', '..') or len(digest) != 64 or any(
+            c not in '0123456789abcdef' for c in digest):
+        raise ValueError('Invalid locked asset identity')
+    asset, = [item for item in release_assets(tag) if item['name'] == name]
+    size = asset['size']
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    if matches(path, digest, size):
+        return path
+    seed = cache / digest if cache else None
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        candidate = Path(tmp) / 'asset'
+        hit = seed and matches(seed, digest, size)
+        if hit:
+            shutil.copyfile(seed, candidate)
+        else:
+            transfer(API + 'assets/' + str(int(asset['id'])), candidate, size)
+        if not matches(candidate, digest, size):
+            raise ValueError('Locked asset SHA256 mismatch')
+        candidate.chmod(0o600)
+        if seed and not hit:
+            with tempfile.TemporaryDirectory(dir=cache) as private:
+                copy = Path(private) / 'asset'
+                shutil.copy(candidate, copy)
+                copy.replace(seed)
+        candidate.replace(path)
+    print('Verified locked asset', 'cache hit' if hit else 'download', flush=True)
+    return path
+
+
 def stage(semantic, skia):
     host = {'darwin':'macos-universal','win32':'windows-x64','linux':'linux-x86_64'}[sys.platform]
     sem = json.loads((REPO/'semantic-sdk.lock.json').read_text())
     gpu = json.loads((REPO/'r1-full-skia-sdk.lock.json').read_text())
     mirror = Path(os.environ['RUNNER_TEMP'])/('mirror-'+os.environ['GITHUB_RUN_ID'])
-    for tag, prefixes in [
-        (sem['releaseTag'],[sem['indexAsset'],f'axiom-semantic-protoc-{host}-',f'axiom-semantic-runtime-{semantic}-']),
-        *([(gpu['tag'],[gpu['targets'][skia]['variants']['release']['asset']])] if skia else []),
-    ]:
-        folder = mirror/tag
-        folder.mkdir(parents=True,exist_ok=True)
-        assets = transfer(API+'tags/'+tag)['assets']
-        for prefix in prefixes:
-            asset, = [x for x in assets if x['name'].startswith(prefix)]
-            if Path(asset['name']).name != asset['name']:
-                raise ValueError('Invalid release asset name')
-            print(asset['name'],flush=True)
-            # A single isolated job can resolve several targets using the same host tools.
-            path = folder/asset['name']
-            if not path.is_file() or path.stat().st_size != asset['size']:
-                transfer(API+'assets/'+str(int(asset['id'])),path,asset['size'])
+    cache = trusted_cache()
+    tag = sem['releaseTag']
+    index = stage_one(mirror / tag, tag, sem['indexAsset'], sem['indexSha256'], cache)
+    locked = json.loads(index.read_bytes())
+    if locked['releaseSetId'] != sem['releaseSetId']:
+        raise ValueError('Semantic release set mismatch')
+    for item in (locked['hostTools'][host], locked['runtimes'][semantic]):
+        stage_one(mirror / tag, tag, item['asset'], item['sha256'], cache)
+    if skia:
+        item = gpu['targets'][skia]['variants']['release']
+        stage_one(mirror / gpu['tag'], gpu['tag'], item['asset'], item['sha256'], cache)
     with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as f:
         print(f'AXIOM_SDK_MIRROR={mirror}',file=f)
         print(f'CANVAS_SKIA_SDK_BASE_URL={mirror.as_uri()}',file=f)

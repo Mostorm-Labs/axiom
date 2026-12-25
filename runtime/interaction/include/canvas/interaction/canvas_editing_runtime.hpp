@@ -274,6 +274,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] std::optional<foundation::ObjectId> createProgrammaticShape(
       std::uint32_t kind, double x, double y, double width, double height,
       const runtime::CanvasAppearance&, std::optional<foundation::ObjectId> = std::nullopt) noexcept;
+  [[nodiscard]] bool insertProgrammaticShapesAtomic(
+      std::span<const runtime::ProgrammaticShapeRequest>, std::uint64_t generation) noexcept;
   [[nodiscard]] std::optional<foundation::ObjectId> createProgrammaticText(
       double x, double y, double width, std::string_view content,
       std::optional<foundation::ObjectId> parent = std::nullopt,

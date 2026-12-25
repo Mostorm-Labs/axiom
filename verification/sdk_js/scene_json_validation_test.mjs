@@ -1,7 +1,7 @@
 import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {validateSceneJson,exportSceneJson,applyScenePatch} from '../../sdk/api/internal/scene-json.mjs';
+import {validateSceneJson,exportSceneJson,applyScenePatch,importSceneJsonAtomic,applyScenePatchAtomic} from '../../sdk/api/internal/scene-json.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('../../docs/planning/sdk/examples/scene-json-194-flow.json', import.meta.url)));
 const modified = fn => {const scene = structuredClone(fixture); fn(scene); return scene;};
@@ -43,4 +43,27 @@ test('patch reports the committed prefix and rejected item', async () => {
   const result=await applyScenePatch(source,'test-owner',[{action:'update',before,after},{action:'remove',before:other}],{basis});
   assert.equal(result.status,'failed');assert.equal(result.generation,'2');assert.equal(result.results.length,1);
   assert.deepEqual(result.failed,{index:1,id:other.id,code:'BUSY',outcome:'rejected'});assert.equal(result.remainingFrom,2);
+});
+test('atomic shape import submits once, replays without a write, and rejects unsupported batches', async () => {
+  const first=fixture.objects[0], second=fixture.objects[1];
+  let generation='1', calls=0, commits=0;
+  const saved=new Map();
+  const basis=()=>({owner:'owner',documentId:first.id,target:{runtimeEpoch:'1',viewId:'2',viewEpoch:'3',attachmentEpoch:'4'},generation});
+  const source={readBuildInfo:()=>({features:{scenePatchAtomic:1}}),readState:()=>basis(),
+    readSceneIndex:()=>({generation,objects:[...saved.keys()].map(objectId=>({objectId,kind:'shape'}))}),
+    readShape:id=>({...saved.get(id),generation})};
+  const submit=({basis:expected,objects})=>{
+    calls++; if(expected.generation!==generation) throw Object.assign(new Error(),{code:'STALE'});
+    if(objects.length) {commits++;for(const o of objects)saved.set(o.id,structuredClone(o));generation=String(Number(generation)+1);}
+    return {generation,changed:objects.length>0,commit:{operationId:first.id,runtimeEpoch:'1',ordinal:'1'}};
+  };
+  const result=await importSceneJsonAtomic(source,'owner',submit,{version:1,objects:[first,second]},{basis:basis()});
+  assert.equal(result.status,'applied');assert.equal(result.generation,'2');assert.equal(calls,1);assert.equal(commits,1);
+  const replay=await importSceneJsonAtomic(source,'owner',submit,{version:1,objects:[first,second]},{basis:basis()});
+  assert.equal(replay.status,'noChange');assert.equal(commits,1);assert.equal(replay.results[0].status,'alreadyApplied');
+  await assert.rejects(importSceneJsonAtomic(source,'owner',submit,{version:1,objects:[fixture.objects[6]]},{basis:basis()}));
+  await assert.rejects(applyScenePatchAtomic(source,'owner',submit,[{action:'remove',before:first}],{basis:basis()}),e=>e.code==='UNSUPPORTED_ATOMIC');
+  await assert.rejects(importSceneJsonAtomic(source,'owner',submit,{version:1,objects:[first]},{basis:{...basis(),generation:'1'}}),e=>e.code==='STALE');
+  await assert.rejects(importSceneJsonAtomic(source,'owner',submit,{version:1,objects:Array(4097).fill(first)},{basis:basis()}),e=>e.code==='INVALID_SCENE');
+  assert.equal(commits,1);
 });

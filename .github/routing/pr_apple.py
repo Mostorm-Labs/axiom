@@ -1,0 +1,202 @@
+"""One isolated, read-only validation run per queue attempt. Never rerun a build."""
+from datetime import datetime
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+
+REPO = 'Mostorm-Labs/axiom'
+WORKFLOW = 'pr-apple-local.yml'
+MAC = ('axiom-pr-vm-01', 'axiom-pr-isolated')
+ROLES = ('ios-arm64', 'ios-simulator-arm64', 'adapter', 'macos-arm64')
+QUEUE_SECONDS = 300
+
+
+def api(path, body=None, *, actions=True):
+    request = urllib.request.Request(
+        f'https://api.github.com/repos/{REPO}/' + ('actions/' if actions else '') + path,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={'Content-Type': 'application/json', 'X-GitHub-Api-Version': '2026-03-10'})
+    request.add_unredirected_header('Authorization', 'Bearer ' + os.environ['GH_TOKEN'])
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.loads(response.read() or b'{}')
+
+
+def first_read(request, path, sleep):
+    # Dispatch can acknowledge a run before its attempt index is visible.
+    # Only retry the initial GET. Never retry either state-changing request.
+    for attempt in range(7):
+        try:
+            return request(path)
+        except urllib.error.HTTPError as error:
+            if error.code != 404 or attempt == 6:
+                raise
+            delay = min(2 ** attempt, 10)
+            print(f'Waiting {delay}s for {path} visibility', flush=True)
+            sleep(delay)
+
+
+def verify_source(data, run, env):
+    if (data['id'] != run or data['run_attempt'] != 1 or data['event'] != 'workflow_dispatch'
+            or data['path'] != '.github/workflows/' + WORKFLOW
+            or data['head_repository']['full_name'] != REPO or data['head_sha'] != env['GITHUB_SHA']
+            or data['head_branch'] != env['GITHUB_REF_NAME']
+            or data['actor']['login'] != 'github-actions[bot]'):
+        raise RuntimeError('Unexpected dispatched workflow')
+
+
+def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep):
+    path = f'runs/{run}'
+    assigned = False
+    runner_id = None
+    cancelling = None
+    start = now()
+    last = None
+    url = path + '/attempts/1/jobs?per_page=100'
+    first = True
+    while True:
+        jobs = (first_read(request, url, sleep) if first else request(url))['jobs']
+        first = False
+        active = [j for j in jobs if j['conclusion'] != 'skipped']
+        if not active:
+            if now() - start > 120:
+                raise RuntimeError('Missing candidate')
+            sleep(5)
+            continue
+        job, = active
+        if (job['name'] != f'{lane} {role}' or job['head_sha'] != sha or
+                job['run_attempt'] != 1 or job['run_id'] != run):
+            raise RuntimeError('Wrong candidate')
+        elapsed = now() - datetime.fromisoformat(job['created_at'].replace('Z', '+00:00')).timestamp()
+        status = job['status']
+        if job['runner_id']:
+            actual = job['runner_name'], str(job['runner_group_name']).lower()
+            if (actual != MAC or job['runner_id'] == 490 or
+                    runner_id not in (None, job['runner_id'])):
+                raise RuntimeError('Wrong runner')
+            runner_id = job['runner_id']
+            assigned = True
+        elif status == 'in_progress' or job.get('steps') or job.get('runner_name'):
+            # A partial assignment record is never permission to switch machines.
+            assigned = True
+        state = status, assigned, tuple(s['name'] for s in job.get('steps', []) if s['status'] == 'in_progress')
+        if last != state or now() - logged >= 120:
+            last, logged = state, now()
+            print(job['html_url'], job['runner_name'], job['runner_id'], state, int(elapsed), flush=True)
+        if status == 'completed':
+            if cancelling is not None and not assigned and job['conclusion'] == 'cancelled':
+                return False
+            if assigned and job['runner_id'] and job['conclusion'] == 'success':
+                return True
+            raise RuntimeError('Candidate failed: ' + str(job['conclusion']))
+        if cancelling is not None:
+            if now() - cancelling >= 90:
+                raise RuntimeError('Unconfirmed cancellation')
+        elif lane != 'hosted' and not assigned and status == 'queued' and elapsed >= QUEUE_SECONDS:
+            cancelling = now()
+            request(path + '/cancel', {})
+        sleep(15 if assigned else 5)
+
+
+def validate(source, pr, parents, base, review):
+    head = source['head_sha']
+    if (source['path'] != '.github/workflows/pr-gate.yml' or source['event'] != 'pull_request'
+            or source['status'] != 'in_progress' or source['run_attempt'] != 1
+            or source['head_repository']['full_name'] != REPO
+            or pr['head']['repo']['full_name'] != REPO or pr['base']['repo']['full_name'] != REPO
+            or pr['base']['ref'] != 'main' or pr['state'] != 'open'
+            or source['actor']['login'] != 'luckievan' or source['triggering_actor']['login'] != 'luckievan'
+            or pr['user']['login'] != 'luckievan' or pr['head']['sha'] != head
+            or pr['base']['sha'] != base or review != base + ':' + head
+            or [p['sha'] for p in parents] != [base, head]):
+        raise ValueError('Unreviewed or superseded PR')
+
+
+def snapshot(parent):
+    source = api(f'runs/{parent}')
+    link, = source['pull_requests']
+    number = int(link['number'])
+    pr = api(f'pulls/{number}', actions=False)
+    merge = api(f'commits/refs/pull/{number}/merge', actions=False)
+    validate(source, pr, merge['parents'], os.environ['GITHUB_SHA'], os.environ['REVIEW'])
+    if source['id'] != parent or merge['sha'] != pr['merge_commit_sha']:
+        raise ValueError('PR merge changed')
+    return merge['sha']
+
+
+def dispatch(parent, role, merge):
+    if role not in ROLES:
+        raise ValueError('Unknown check')
+    # The PR must have requested this role for this exact merge. Allow time
+    # for its classification and reusable workflow expansion.
+    for _ in range(120):
+        jobs = api(f'runs/{parent}/attempts/1/jobs?per_page=100')['jobs']
+        requests = [j for j in jobs if j['name'].endswith(f' / Apple request {role} {merge}')]
+        if requests:
+            break
+        time.sleep(15)
+    if len(requests) != 1 or requests[0]['status'] not in ('queued', 'in_progress') or snapshot(parent) != merge:
+        raise ValueError('Missing, stale or ambiguous PR request')
+    response = api(f'workflows/{WORKFLOW}/dispatches', {
+        'ref': 'main', 'inputs': dict(parent=str(parent), role=role, merge=merge,
+                                      base=os.environ['GITHUB_SHA'])})
+    run = int(response['workflow_run_id'])
+    print(f'https://github.com/{REPO}/actions/runs/{run}', flush=True)
+    verify_source(first_read(api, f'runs/{run}', time.sleep), run, os.environ)
+    local = watch(run, role, 'local', os.environ['GITHUB_SHA'])
+    if snapshot(parent) != merge:
+        raise ValueError('Stale result')
+    with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+        print('route=' + ('local' if local else 'hosted'), file=out)
+        print('merge=' + merge, file=out)
+
+
+def classify_request(parent):
+    # The trusted classifier reads metadata only. No checkout of the PR here.
+    import sys
+    sys.path.insert(0, os.environ['GITHUB_WORKSPACE'])
+    from tools.ci.classify import classify, needs_simulator
+    source = api(f'runs/{parent}')
+    number = int(source['pull_requests'][0]['number'])
+    count = api(f'pulls/{number}', actions=False)['changed_files']
+    files = []
+    for page in range(1, min(30, (count + 99) // 100) + 1):
+        files.extend(api(f'pulls/{number}/files?per_page=100&page={page}', actions=False))
+    paths = [f[key] for f in files for key in ('filename', 'previous_filename') if key in f]
+    if len(files) != count:
+        raise ValueError('Incomplete file list')
+    lanes = classify(paths)
+    roles = []
+    if 'apple' in lanes:
+        roles += ['ios-arm64', 'adapter']
+        if needs_simulator(paths):
+            roles.append('ios-simulator-arm64')
+    if 'macos' in lanes:
+        roles.append('macos-arm64')
+    return roles
+
+
+def prepare(parent):
+    # workflow_run requested can arrive before the source has started.
+    for _ in range(180):
+        if api(f'runs/{parent}')['status'] == 'in_progress':
+            break
+        time.sleep(10)
+    merge = snapshot(parent)
+    roles = classify_request(parent)
+    with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+        print('roles=' + json.dumps(roles), file=out)
+        print('merge=' + merge, file=out)
+
+
+if __name__ == '__main__':
+    parent = int(os.environ['PARENT'])
+    if os.environ['GITHUB_RUN_ATTEMPT'] != '1':
+        raise ValueError('Use a fresh request')
+    if os.environ['MODE'] == 'prepare':
+        prepare(parent)
+    elif os.environ['MODE'] == 'dispatch':
+        dispatch(parent, os.environ['ROLE'], os.environ['MERGE'])
+    elif os.environ['MODE'] != 'verify' or snapshot(parent) != os.environ['MERGE']:
+        raise ValueError('Stale local assignment')

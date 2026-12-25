@@ -11,9 +11,11 @@ from tools.release.preview_package import EXTERNAL_FONT_PAYLOAD, copy_file, stag
 
 
 SHARED = ('demo-controls.mjs', 'demo-controls.d.mts', 'demo-board-file.mjs', 'demo-board-file.d.mts')
-WEB_FILES = ('example.html', 'pen-rack.mjs', 'pen-rack.css', 'demo-boards.mjs', 'demo-diagnostics.mjs', 'serve.py')
-WEB_DEMO_REQUIRED = (*WEB_FILES, 'demo-icon.svg', 'index.html',
+WEB_FILES = ('example.html', 'pen-rack.mjs', 'pen-rack.css', 'demo-boards.mjs', 'demo-diagnostics.mjs', 'demo-live.mjs', 'serve.py')
+WEB_PROJECT_FILES = ('project-bundle.mjs', 'checkpoint.mjs')
+WEB_DEMO_REQUIRED = (*WEB_FILES, 'axiom-live.mjs', 'demo-icon.svg', 'index.html',
                      *('api/' + name for name in SHARED),
+                     *('api/' + name for name in WEB_PROJECT_FILES),
                      *EXTERNAL_FONT_PAYLOAD)
 WINDOWS_EXAMPLE = ('CMakeLists.txt', 'example.cmake', 'main.cpp',
                    'fixtures/sample.png', 'fixtures/sample.jpg', 'fixtures/sample.webp')
@@ -46,8 +48,11 @@ def stage_web_demo(repo, sdk, output):
             copy_file(sdk / name, output / name)
     shutil.copytree(sdk / 'licenses', output / 'licenses')
     _stage_shared(repo, output / 'api')
+    for name in WEB_PROJECT_FILES:
+        copy_file(repo / 'sdk/native/node' / name, output / 'api' / name)
     for name in WEB_FILES:
         copy_file(repo / 'demos/web' / name, output / name)
+    copy_file(repo / 'packages/axiom-live/index.mjs', output / 'axiom-live.mjs')
     copy_file(repo / 'demos/assets/icon.svg', output / 'demo-icon.svg')
     stage_external_fonts(repo, output)
     copy_file(output / 'example.html', output / 'index.html')

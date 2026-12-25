@@ -63,6 +63,14 @@ int axiom_native_create(const char* json,size_t length,const uint8_t* bytes,size
  if(const int status=check())return status;if(!json||!out||(!bytes&&size))return AXIOM_NATIVE_INVALID_ARGUMENT;
  const auto s=registry->create({json,length},{bytes,size});std::memcpy(out,s.c_str(),33);return AXIOM_NATIVE_OK;
 });}
+int axiom_native_create_headless(const char* json,size_t length,const uint8_t* bytes,size_t size,uint32_t width,uint32_t height,char out[33]){return safe([&]() -> int {
+ if(const int status=check())return status;if(!json||!out||(!bytes&&size))return AXIOM_NATIVE_INVALID_ARGUMENT;
+ out[0]=0;const auto s=registry->createHeadless({json,length},{bytes,size},width,height);std::memcpy(out,s.c_str(),33);return AXIOM_NATIVE_OK;
+});}
+int axiom_native_headless_pump(const char* s,uint32_t steps){return safe([&]() -> int {
+ if(const int status=check())return status;if(!token(s)||!steps||steps>1024)return AXIOM_NATIVE_INVALID_ARGUMENT;
+ return registry->pumpHeadless(s,steps)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;
+});}
 int axiom_native_attach(const char* s,const axiom_native_view* view,uint64_t* generation){return safe([&]() -> int {
  if(const int status=check())return status;if(!token(s)||!view||view->size!=sizeof(*view)||view->abi_version!=1||!generation)return AXIOM_NATIVE_INVALID_ARGUMENT;
  *generation=registry->attach(s,{view->canonical,view->preview,view->width,view->height,view->dpr});return *generation?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;

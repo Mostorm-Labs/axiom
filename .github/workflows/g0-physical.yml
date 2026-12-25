@@ -1,0 +1,55 @@
+name: G0 desktop hardware preflight
+on:
+  workflow_call:
+    inputs:
+      reviewed_sha:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Full reviewed main SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  desktop:
+    if: >-
+      github.repository == 'Mostorm-Labs/axiom' && github.actor == 'luckievan' &&
+      github.triggering_actor == github.actor && github.event_name == 'workflow_dispatch' &&
+      github.run_attempt == '1' && inputs.reviewed_sha == github.sha &&
+      (github.ref == 'refs/heads/main' || github.event.inputs.reviewed_sha == github.sha)
+    runs-on: {group: nearcast-tx-release-service, labels: [self-hosted, Windows, X64, build, windows-ci-02]}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Require Windows desktop runner
+        run: |
+          if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64') { throw 'Wrong runner' }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: probe-${{ github.run_id }}
+          sparse-checkout: .github/desktop
+      - id: share
+        run: '& ".\probe-$env:GITHUB_RUN_ID\.github\desktop\share.ps1" -Preflight'
+      - name: Check D3D12 and hardware WebGL2 in a temporary desktop task
+        timeout-minutes: 5
+        env:
+          PACKET_ID: ${{ steps.share.outputs.id }}
+          LAUNCHER_SHA: ${{ steps.share.outputs.launcher }}
+        run: '& ".\probe-$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1" -Preflight'
+      - name: Remove task and packet
+        if: always() && runner.name == 'windows-ci-02' && steps.share.outputs.id != ''
+        env:
+          PACKET_ID: ${{ steps.share.outputs.id }}
+        run: '& ".\probe-$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1" -CleanupOnly'
+      - name: Remove isolated checkout
+        if: always() && runner.name == 'windows-ci-02'
+        run: |
+          $path = Join-Path $env:GITHUB_WORKSPACE "probe-$env:GITHUB_RUN_ID"
+          if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }

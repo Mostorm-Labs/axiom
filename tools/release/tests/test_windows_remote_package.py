@@ -26,7 +26,7 @@ class WindowsRemotePackageTest(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(b'fixture')
         exe = b'MZ' + bytes(58) + struct.pack('<I', 64) + b'PE\0\0\x64\x86'
-        for name in (package_rnw.ENTRY, 'axiom.dll'):
+        for name in package_rnw.PE_PAYLOADS:
             (self.source / name).write_bytes(exe)
         (self.native / 'licenses').mkdir(parents=True)
         (self.native / 'licenses/license.txt').write_text('Test fixture', encoding='utf-8')
@@ -59,6 +59,12 @@ class WindowsRemotePackageTest(unittest.TestCase):
         self.assertFalse(self.output.exists())
         (self.source / 'Bundle/index.windows.bundle').unlink()
         with self.assertRaisesRegex(ValueError, 'Incomplete bundled Release build'):
+            self.make()
+        self.assertFalse(self.output.exists())
+
+    def test_missing_rnw_adapter_is_never_staged(self):
+        (self.source / 'MostormAxiom.dll').unlink()
+        with self.assertRaisesRegex(ValueError, 'Incomplete bundled Release build, missing: MostormAxiom.dll'):
             self.make()
         self.assertFalse(self.output.exists())
 

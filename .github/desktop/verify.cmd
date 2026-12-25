@@ -3,6 +3,7 @@ setlocal
 cd /d "%GITHUB_WORKSPACE%\w%GITHUB_RUN_ID%" || exit /b 1
 call "%VCVARS%" -vcvars_ver=14.51 || exit /b 1
 set "PATH=%ROOT%\v\Scripts;%PATH%"
+python -B tools\fc08\check_runtime_inputs.py || exit /b 1
 python -B -m unittest discover .github\desktop || exit /b 1
 python -c "import shutil; p=shutil.which('cl.exe'); print(p); assert '14.51.' in p and 'hostx64' in p.lower()" || exit /b 1
 cmake --version

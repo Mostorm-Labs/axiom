@@ -125,6 +125,8 @@ extern "C" JNIEXPORT void JNICALL
 Java_dev_mostorm_axiom_verification_android_HarnessCanvasView_nativeSurfaceLost(
     JNIEnv* env, jobject object) {
   auto* value = state(env, object);
+  // A pending window detach can outlive Activity.onDestroy and nativeDestroy.
+  if (!value) return;
   value->adapter.surface_lost(value->adapter.surface_generation());
 }
 

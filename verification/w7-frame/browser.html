@@ -1,0 +1,62 @@
+<!doctype html><meta charset="utf-8"><div id="a" style="width:600px;height:500px"></div><div id="b" style="width:600px;height:500px"></div>
+<script type="module">
+import {createRuntime} from '/sdk/axiom.mjs';
+import {planFlow,planConstraints,applyPlan} from '/layout.mjs';
+import {captureProjectBundle,openProjectBundle} from '/project-bundle.mjs';
+const doc='481914a27d4e4ea882028dd146bd0123', outer='10000000000000000000000000000000', inner='20000000000000000000000000000000', a='30000000000000000000000000000000', b='40000000000000000000000000000000';
+const check=(v,m)=>{if(!v)throw Error(m)};
+const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const digest=async b=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',b))].map(x=>x.toString(16).padStart(2,'0')).join('');
+const near=(a,b)=>Math.abs(a-b)<1e-4;
+function geometry(c,ids){const q=c.queryObjects();return ids.map(id=>{const o=q.objects.find(x=>x.objectId===id);check(o,'missing '+id);const [l,t,r,b]=o.bounds;return {id,rect:[l,t,r-l,b-t]};});}
+function verify(c,plan){const actual=geometry(c,plan.map(p=>p.id));for(let i=0;i<plan.length;i++)check(actual[i].rect.every((v,j)=>near(v,plan[i].after[j])),'geometry '+JSON.stringify({actual,plan}));}
+window.run=async()=>{
+ let c=await createRuntime({mount:document.querySelector('#a'),documentId:doc,permission:'localSingleUser'}),reopened;
+ try {
+  await c.createSection({objectId:outer,title:'Outer',boundary:[0,0,500,400]});
+  await c.createSection({objectId:inner,title:'Inner',boundary:[100,100,220,160]});
+  await c.createShape({objectId:a,generation:c.readState().generation,kind:'rectangle',bounds:{x:120,y:130,width:30,height:20}});
+  await c.createShape({objectId:b,generation:c.readState().generation,kind:'rectangle',bounds:{x:180,y:150,width:40,height:30}});
+  const beforeReparent=geometry(c,[a,b]);
+  await c.reparent({objects:[inner],parentId:outer});await c.reparent({objects:[a,b],parentId:inner});
+  check(equal(c.readSection(outer).children,[inner]),'outer membership');
+  check(equal(c.readSection(inner).children,[a,b]),'inner membership');
+  check(equal(geometry(c,[a,b]),beforeReparent),'reparent changed world pose');
+  const beforeParentMove=geometry(c,[a,b]);
+  await c.transformObjects({objectIds:[inner],matrix:[1,0,0,1,30,20],generation:c.readState().generation});
+  const afterParentMove=geometry(c,[a,b]);
+  check(afterParentMove.every((o,i)=>near(o.rect[0],beforeParentMove[i].rect[0]+30)&&near(o.rect[1],beforeParentMove[i].rect[1]+20)),'parent transform did not move descendants');
+  let children=geometry(c,[a,b]);let basis=await c.readSceneBasis();
+  let invalid=false;try{planFlow({frame:[130,120,220,160],children:[children[0],children[0]]});}catch(e){invalid=e.message==='INVALID_LAYOUT'}
+  check(invalid && c.readState().generation===basis.generation,'invalid layout mutated Runtime');
+  let plan=planFlow({frame:[130,120,220,160],children,padding:[10,10,10,10],gap:12,align:'center'});
+  await applyPlan(c,{sectionId:inner,basis,plan});verify(c,plan);
+  children=geometry(c,[a,b]);basis=await c.readSceneBasis();
+  plan=planFlow({frame:[130,120,220,160],children,padding:[10,10,10,10],gap:12,align:'center'});
+  check(plan.every(p=>!p.matrix[4]&&!p.matrix[5]),'repeat layout unstable');await applyPlan(c,{sectionId:inner,basis,plan});
+  children=geometry(c,[a,b]);basis=await c.readSceneBasis();
+  plan=planFlow({frame:[130,120,220,160],children,direction:'vertical',padding:[10,10,10,10],gap:5,align:'end',distribution:'space-between'});
+  await applyPlan(c,{sectionId:inner,basis,plan});verify(c,plan);
+  children=geometry(c,[a,b]);await c.resizeSection(inner,[100,100,260,200]);basis=await c.readSceneBasis();
+  plan=planConstraints({beforeFrame:[130,120,220,160],afterFrame:[130,120,260,200],children,horizontal:'end',vertical:'center'});
+  await applyPlan(c,{sectionId:inner,basis,plan});verify(c,plan);
+  let stale=false;try{await applyPlan(c,{sectionId:inner,basis,plan});}catch(e){stale=e.message==='STALE'}check(stale,'stale basis');
+  const snapshot=async owner=>({outer:owner.readSection(outer).children,inner:owner.readSection(inner).children,
+    geometry:geometry(owner,[a,b]),boundary:owner.readSection(inner).boundary,
+    objects:owner.queryObjects().objects.filter(o=>[outer,inner,a,b].includes(o.objectId)),
+    resources:(await owner.resources.list()).entries.map(({resourceId,sha256})=>({resourceId,sha256}))});
+  const before=await snapshot(c);
+  const image=await c.exportImage({bounds:[0,0,500,400],padding:0}),png=await digest(image.bytes);
+  const build=c.readBuildInfo(),project=await captureProjectBundle(c,doc,'1'),projectHash=await digest(project);
+  check((await fetch('/saved.axiom',{method:'POST',body:project})).ok,'save failed');
+  await c.close();c=null;
+  const host={open:(o,snapshot)=>createRuntime({mount:document.querySelector('#b'),documentId:o.documentId,permission:o.permission,restore:{bytes:snapshot,metadata:o.restore}})};
+  const saved=new Uint8Array(await (await fetch('/saved.axiom')).arrayBuffer());check(await digest(saved)===projectHash,'saved bytes changed');
+  reopened=(await openProjectBundle(host,saved)).controller;
+  const after=await snapshot(reopened);
+  check(equal(before,after),'reopened hierarchy or geometry changed '+JSON.stringify({before,after}));
+  const pngAfter=await digest((await reopened.exportImage({bounds:[0,0,500,400],padding:0})).bytes);check(png===pngAfter,'reopened rendering changed');
+  return {build,before,png,projectHash};
+ } finally {if(reopened)await reopened.close();if(c)await c.close();}
+};
+</script>

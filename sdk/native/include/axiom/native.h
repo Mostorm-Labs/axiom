@@ -75,6 +75,15 @@ AXIOM_NATIVE_API int axiom_native_initialize(const char* asset_root,size_t lengt
    Use the windowsInkPreview read/configure command through axiom_native_call
    on the attached session. See sdk/native/host_contract.md. */
 AXIOM_NATIVE_API int axiom_native_create(const char* json,size_t length,const uint8_t* snapshot,size_t size,char session[33]);
+/* CPU offscreen logical viewport; no platform view is attached. The same
+   owner-thread, non-reentrancy, input and buffer rules as call() apply.
+   width and height are 1..16384; export bounds/scale are independent.
+   On failure no session is returned. This is not a durability receipt. */
+AXIOM_NATIVE_API int axiom_native_create_headless(const char* json,size_t length,const uint8_t* snapshot,size_t size,uint32_t width,uint32_t height,char session[33]);
+/* Drive at most max_steps owner opportunities (1..1024). A step is not
+   preemptible and this call does not establish a wall-clock deadline or a
+   completion receipt. Inspect command-specific status/receipts separately. */
+AXIOM_NATIVE_API int axiom_native_headless_pump(const char* session,uint32_t max_steps);
 AXIOM_NATIVE_API int axiom_native_attach(const char* session,const axiom_native_view*,uint64_t* generation);
 AXIOM_NATIVE_API int axiom_native_detach(const char* session,uint64_t generation);
 AXIOM_NATIVE_API int axiom_native_resize(const char* session,uint64_t generation,float width,float height,float dpr);

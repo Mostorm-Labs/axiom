@@ -13,6 +13,31 @@ REVISION = 'a' * 40
 
 
 class McpSdkArtifactTest(unittest.TestCase):
+    def test_mcp_dependency_matches_sdk_identity_and_lock(self):
+        root = Path(__file__).resolve().parents[2]
+        version = json.loads((root / 'sdk/version.json').read_text())['version']
+        package = json.loads((root / 'packages/axiom-mcp/package.json').read_text())
+        lock = json.loads((root / 'packages/axiom-mcp/package-lock.json').read_text())
+        self.assertEqual(package['dependencies']['@mostorm/axiom'], '^' + version)
+        self.assertEqual(lock['packages']['']['dependencies']['@mostorm/axiom'], '^' + version)
+        self.assertEqual(lock['packages']['node_modules/@mostorm/axiom']['version'], version)
+
+    def test_same_run_receipt(self):
+        from tools.ci.web_receipt import receipt, verify
+        with tempfile.TemporaryDirectory() as temp:
+            archive = Path(temp) / 'sdk.zip'
+            archive.write_bytes(b'original')
+            expected = receipt(archive, '42', REVISION, 2)
+            for attempt in (2, 3):
+                verify(archive, expected, '42', REVISION, attempt)
+            for invalid in ('', expected.replace('42:', '41:', 1), expected.replace(REVISION, 'other'),
+                            expected.replace(':2:', ':0:'), expected.replace(':2:', ':4:')):
+                with self.assertRaises(ValueError):
+                    verify(archive, invalid, '42', REVISION, 3)
+            archive.write_bytes(b'changed')
+            with self.assertRaises(ValueError):
+                verify(archive, expected, '42', REVISION, 2)
+
     def archive(self, root, *, revision=REVISION, content=b'ok', digest=None, extra=None):
         archive = root / 'sdk.zip'
         package = json.dumps({'name': '@mostorm/axiom', 'version': '2.6.0', 'buildNumber': 0}).encode()

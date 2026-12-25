@@ -15,8 +15,9 @@ import tempfile
 ENTRY = 'AxiomRNPhysical.exe'
 MANIFEST = 'runtime-manifest.json'
 BUILD_INFO = 'axiom-build.json'
+PE_PAYLOADS = (ENTRY, 'axiom.dll', 'MostormAxiom.dll')
 REQUIRED = {
-    ENTRY, 'axiom.dll', 'Microsoft.ReactNative.dll', 'hermes.dll',
+    *PE_PAYLOADS, 'Microsoft.ReactNative.dll', 'hermes.dll',
     'Bundle/index.windows.bundle', 'icudtl.dat', 'AxiomAssets/icudtl.dat',
 }
 SCRIPTS = ('test_rnw_health.ps1', 'test_rnw_switch.ps1')
@@ -80,7 +81,7 @@ def make_package(source, native, destination, version, revision):
     missing = {name for name in REQUIRED if name not in files or not files[name].stat().st_size}
     if missing:
         raise ValueError(f'Incomplete bundled Release build, missing: {", ".join(sorted(missing))}')
-    for name in ('axiom.dll', ENTRY):
+    for name in PE_PAYLOADS:
         require_x64(files[name])
     expected = native_info['files']
     for name, entry in (('axiom.dll', 'bin/axiom.dll'), ('icudtl.dat', 'assets/icudtl.dat'),

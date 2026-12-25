@@ -1,4 +1,5 @@
 #include "canvas/interaction/canvas_editing_runtime.hpp"
+#include "canvas/semantic/codec.hpp"
 #include <limits>
 #include <stdexcept>
 using namespace canvas;
@@ -6,6 +7,23 @@ class InspectShape final : public interaction::CanvasEditingRuntime {
  public:
   auto objects() const { return semanticObjects_.allObjects(); }
   auto roots() const { return semanticObjects_.children(std::nullopt); }
+};
+class BatchSink final : public interaction::LocalOperationSink {
+ public:
+  bool allow = true;
+  unsigned committed = 0;
+  std::vector<std::uint8_t> bytes;
+  bool preparePublication(std::span<const semantic::Operation> operations) noexcept override {
+    if (!allow) return false;
+    try {
+      if (operations.size()!=1) return false;
+      auto encoded=semantic::SemanticCodec::encodeProtobufOperation(operations.front());
+      if (!encoded.ok()) return false;
+      bytes=std::move(encoded.bytes); return true;
+    } catch (...) { return false; }
+  }
+  void applied(const semantic::Operation&, const semantic::CanonicalCommitRecord&) noexcept override { ++committed; }
+  interaction::AxisOperationStatus status(const semantic::OperationId&, const semantic::CanonicalCommitStamp&) const noexcept override { return {}; }
 };
 int main() {
   InspectShape runtime;
@@ -75,4 +93,50 @@ int main() {
   stylePatch.opacity=2;
   if(runtime.styleProgrammaticObjects({*second,*third},stylePatch)||runtime.objects()!=afterStyle)throw std::runtime_error("invalid style mutated");
   if(!runtime.undo()||runtime.objects()!=beforeStyle||!runtime.redo()||runtime.objects()!=afterStyle)throw std::runtime_error("style undo redo");
+
+  InspectShape batch;
+  if (!batch.bindSurface(400,300)) throw std::runtime_error("batch setup");
+  std::vector<runtime::ProgrammaticShapeRequest> requests;
+  for (std::uint64_t i=0;i<325;++i) {
+    runtime::ProgrammaticShapeRequest r; r.objectId=foundation::ObjectId::fromUint64(10000+i);
+    r.kind=1; r.x=static_cast<double>(i); r.width=10; r.height=10; r.appearance=style;
+    requests.push_back(r);
+  }
+  const auto initial=batch.objects(); const auto generation=batch.semanticGeneration().value();
+  BatchSink sink; batch.setLocalOperationSink(&sink); sink.allow=false;
+  if(batch.insertProgrammaticShapesAtomic(requests,generation) || batch.objects()!=initial ||
+     batch.semanticGeneration().value()!=generation || sink.committed!=0)
+    throw std::runtime_error("publication capacity failure mutated document");
+  sink.allow=true;
+  auto invalid=requests; invalid.back().width=-1;
+  if(batch.insertProgrammaticShapesAtomic(invalid,generation) || batch.objects()!=initial || batch.semanticGeneration().value()!=generation)
+    throw std::runtime_error("invalid batch mutated document");
+  invalid=requests;invalid.back().objectId=invalid.front().objectId;
+  if(batch.insertProgrammaticShapesAtomic(invalid,generation) || batch.objects()!=initial)
+    throw std::runtime_error("duplicate batch mutated document");
+  if(batch.insertProgrammaticShapesAtomic(requests,generation+1) || batch.objects()!=initial)
+    throw std::runtime_error("stale batch mutated document");
+  if(!batch.insertProgrammaticShapesAtomic(requests,generation) || batch.objects().size()!=325 || batch.semanticGeneration().value()!=generation+1)
+    throw std::runtime_error("atomic batch insert");
+  const auto inserted=batch.objects();
+  const auto decoded=semantic::SemanticCodec::decodeProtobufOperation(sink.bytes);
+  InspectShape replay;
+  if (!decoded.ok() || sink.committed!=1 || !std::holds_alternative<semantic::InsertObjectsOp>(decoded.operation.payload) ||
+      !replay.bindSurface(400,300) || replay.applyExternalOperation(decoded.operation,semantic::ApplySource::kRemoteSync).disposition!=semantic::ApplyDisposition::kApplied ||
+      replay.objects()!=inserted) throw std::runtime_error("batch operation replay");
+  batch.setLocalOperationSink(nullptr);
+  if(!batch.undo() || batch.objects()!=initial || !batch.redo() || batch.objects()!=inserted)
+    throw std::runtime_error("atomic batch undo redo");
+  requests.resize(4097,requests.front());
+  const auto beforeLimit=batch.objects(); const auto limitGeneration=batch.semanticGeneration().value();
+  if(batch.insertProgrammaticShapesAtomic(requests,limitGeneration) || batch.objects()!=beforeLimit || batch.semanticGeneration().value()!=limitGeneration)
+    throw std::runtime_error("oversized batch mutated document");
+  InspectShape capacity;
+  if (!capacity.bindSurface(400,300)) throw std::runtime_error("capacity setup");
+  requests.resize(4096);
+  for (std::uint64_t i=0;i<requests.size();++i) requests[i].objectId=foundation::ObjectId::fromUint64(20000+i);
+  if (!capacity.insertProgrammaticShapesAtomic(requests,capacity.semanticGeneration().value()) || capacity.objects().size()!=4096)
+    throw std::runtime_error("4096 shape batch");
+  if (!capacity.undo() || !capacity.objects().empty() || !capacity.redo() || capacity.objects().size()!=4096)
+    throw std::runtime_error("4096 shape batch history");
 }

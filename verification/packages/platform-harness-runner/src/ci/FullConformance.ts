@@ -97,13 +97,13 @@ export function createFullRunSet(options: Omit<FullRunSetManifest, "format" | "f
   for (const field of ["schemaSha256", "corpusSha256"] as const) if (!sha256.test(options[field])) throw new Error(`${field} must be a lowercase SHA-256`);
   if (!Number.isInteger(options.repeat) || options.repeat < 1) throw new Error("repeat must be a positive integer");
   if (!Number.isInteger(options.seed) || options.seed < 0) throw new Error("seed must be a non-negative integer");
-  const requiredReality = options.cadence === "RELEASE" ? "PHYSICAL" : "HOSTED";
+  // Both cadences verify logical wiring. Device soak owns physical qualification.
   return {
     format: "axiom-full-run-set-v1", formatVersion: 1, authority: "G0_WIRING_ONLY",
     cadence: options.cadence, sourceCommit: options.sourceCommit, schemaSha256: options.schemaSha256,
     corpusSha256: options.corpusSha256, runnerVersion: options.runnerVersion, runtimeVersion: options.runtimeVersion,
     repeat: options.repeat, seed: options.seed,
-    requiredProfiles: profiles.map((profile) => ({ ...profile, requiredReality })),
+    requiredProfiles: profiles.map((profile) => ({ ...profile })),
   };
 }
 
@@ -113,6 +113,7 @@ export function createPlatformEvidenceIndex(runSet: FullRunSetManifest, records:
   const seen = new Set<string>();
   const validationIssues: string[] = [];
   for (const record of sorted) {
+    if (!["PASS", "PASS_WITH_OBSERVATIONS", "FAIL", "BLOCKED_AUTHORITY", "INVALID_EVIDENCE"].includes(record.status)) validationIssues.push(`INVALID_STATUS:${record.subject}`);
     if (seen.has(record.subject)) validationIssues.push(`DUPLICATE_SUBJECT:${record.subject}`);
     seen.add(record.subject);
     if (!sha256.test(record.evidenceSha256)) validationIssues.push(`INVALID_EVIDENCE_HASH:${record.subject}`);
@@ -123,6 +124,7 @@ export function createPlatformEvidenceIndex(runSet: FullRunSetManifest, records:
     if (!prerequisites.includes(record.subject as typeof prerequisites[number])) {
       const expected = runSet.requiredProfiles.find(({ profileKey }) => profileKey === record.subject);
       if (!expected) validationIssues.push(`UNKNOWN_SUBJECT:${record.subject}`);
+      else if (record.category !== "PROFILE" || record.platformFamily !== expected.platformFamily) validationIssues.push(`PROFILE_FAMILY_MISMATCH:${record.subject}`);
       else if (record.profileId !== expected.profileId) validationIssues.push(`PROFILE_ID_MISMATCH:${record.subject}`);
     }
   }
@@ -155,6 +157,7 @@ export function aggregatePlatformRelease(runSet: FullRunSetManifest, index: Plat
     for (const entry of record.pgStatuses) {
       const target = pg.find((value) => value.group === entry.group);
       if (target) target.status = worse(target.status, entry.status);
+      decision = worse(decision, entry.status);
     }
   }
   const authorityReasons = reasons.filter((reason) => reason.startsWith("REQUIRED_REALITY_MISSING:"));

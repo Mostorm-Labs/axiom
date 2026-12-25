@@ -64,7 +64,7 @@ test("full run-set fixes four families and keeps iOS/iPadOS as five independent 
   assert.equal(manifest.requiredProfiles.find(({ profileKey }) => profileKey === "ios").profileId, "ios-rn-objcxx-reference-v0-1");
   assert.equal(manifest.requiredProfiles.find(({ profileKey }) => profileKey === "ipados").profileId, "ipados-rn-objcxx-reference-v0-1");
   assert.equal(manifest.requiredProfiles.every(({ requiredReality }) => requiredReality === "HOSTED"), true);
-  assert.equal(runSet("RELEASE").requiredProfiles.every(({ requiredReality }) => requiredReality === "PHYSICAL"), true);
+  assert.equal(runSet("RELEASE").requiredProfiles.every(({ requiredReality }) => requiredReality === "HOSTED"), true);
 });
 
 test("missing iPadOS is invalid evidence and iPhone does not substitute for it", () => {
@@ -76,8 +76,21 @@ test("missing iPadOS is invalid evidence and iPhone does not substitute for it",
   assert.ok(decision.blockingReasons.includes("MISSING_REQUIRED_SUBJECT:ipados"));
 });
 
-test("release hosted evidence is blocked instead of being presented as physical PASS", () => {
+test("release requires every hosted profile and rejects failures", () => {
   const manifest = runSet("RELEASE");
+  const decide = records => aggregatePlatformRelease(manifest, createPlatformEvidenceIndex(manifest, records)).decision;
+  assert.equal(decide(completeRecords()), "PASS");
+  for (const {profileKey} of manifest.requiredProfiles) {
+    assert.equal(decide(completeRecords().filter(r => r.subject !== profileKey)), "INVALID_EVIDENCE");
+    for (const patch of [{status:"FAIL"}, {pgStatuses:[{group:"PG-01", status:"FAIL"}]}, {platformFamily:"WRONG"}, {status:"UNKNOWN"}]) {
+      assert.notEqual(decide(completeRecords().map(r => r.subject === profileKey ? {...r,...patch} : r)), "PASS");
+    }
+  }
+});
+
+test("explicit physical requirements cannot be satisfied by hosted records", () => {
+  const manifest = runSet("RELEASE");
+  for (const profile of manifest.requiredProfiles) profile.requiredReality = "PHYSICAL";
   const index = createPlatformEvidenceIndex(manifest, completeRecords());
   const decision = aggregatePlatformRelease(manifest, index);
   assert.equal(index.validationIssues.length, 0);

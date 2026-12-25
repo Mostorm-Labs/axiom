@@ -1,16 +1,97 @@
 #!/usr/bin/env python3
 """Conservative, union-based routing for the PR workflow."""
 import json
+import re
 import subprocess
 import sys
 
-LANES = frozenset({"docs", "skill", "plugin", "mcp", "protocol_package",
-                   "core", "web", "windows", "android", "apple", "ci",
+LANES = frozenset({"mac_host", "rn", "macos", "live", "docs", "skill", "plugin", "mcp", "protocol_package",
+                   "core", "web", "windows", "android", "apple", "ci", "release",
                    "infrastructure", "semantic_producer", "skia_producer"})
-CORE = frozenset({"core", "web", "windows", "android", "apple"})
+WEB = frozenset({"web", "plugin", "mcp"})
+NATIVE = frozenset({"windows", "android", "apple", "rn"})
+CORE = WEB | NATIVE | {"core", "protocol_package", "skill", "macos", "live"}
+PLATFORMS = {"android": "android", "ios": "apple", "windows": "windows", "macos": "macos", "web": "web"}
 
 
-def classify(paths):
+# Exact paths only. These configure the main runners, not SDK inputs.
+# mac-tools and mac-checkout also serve trusted release jobs, so keep
+# the CI boundary/queue tests alongside the hosted Darwin shell checks.
+MAC_HOST = frozenset({
+    ".github/workflows/main-local-mac.yml",
+    ".github/routing/mac-checkout.sh",
+    ".github/routing/mac-identity.sh",
+    ".github/routing/mac-tools.sh",
+    ".github/routing/main-mac-python.cjs",
+    ".github/routing/main-mac-python.test.cjs",
+})
+RN_RELEASE = ".github/workflows/rn-sdk-release.yml"
+SDK_RELEASE = ".github/workflows/sdk-preview-release.yml"
+MAIN_WIN = ".github/workflows/main-local-win.yml"
+RELEASE = frozenset({
+    RN_RELEASE, SDK_RELEASE,
+    ".github/workflows/web-preview-registry-readback.yml",
+    "tools/release/consumer_package.py", "tools/release/preview_package.py",
+    "tools/release/npm_publish.py", "tools/release/npm_preview_readback.py",
+    "tools/release/local_delivery.py", "tools/release/wecom_release.py",
+    "tools/release/tests/test_consumer_package.py", "tools/release/tests/test_local_delivery.py",
+    "tools/release/tests/test_mcp_package.py", "tools/release/tests/test_native_development_signing.py",
+    "tools/release/tests/test_npm_preview_readback.py", "tools/release/tests/test_npm_publish.py",
+    "tools/release/tests/test_preview_package.py", "tools/release/tests/test_version_identity.py",
+    "tools/release/tests/test_wecom_release.py",
+})
+CI_ONLY = frozenset({
+    "tools/ci/classify.py", "tools/ci/pr_gate.py", ".github/workflows/pr-gate.yml",
+    "tools/ci/test_pr_apple.py", "tools/ci/test_pr_ios.py", "tools/ci/test_windows_warm.py",
+    ".github/routing/pr-equivalent.cjs", ".github/routing/pr-capacity.test.cjs",
+    ".github/routing/pr_apple.py", ".github/routing/pr_summary.py",
+    ".github/routing/apple-result.cjs", ".github/routing/apple-result.test.cjs",
+    ".github/routing/sdk_route.py", "tools/release/tests/release-mac.test.cjs",
+    ".github/workflows/pr-capacity.yml", ".github/workflows/pr-apple-controller.yml",
+    ".github/workflows/pr-apple-check.yml", ".github/workflows/sdk-route.yml",
+    ".github/routing/main-route.cjs",  # main assignment, tested with both runner identities
+    ".github/routing/main-route.test.cjs",
+    "tools/release/tests/test_sdk_queue.py",
+    "tools/release/tests/test_sdk_routing.py",
+    "tools/release/tests/parent-read.test.cjs",
+    "tools/release/tests/test_stage_locked_assets.py",
+    "tools/release/tests/test_locked_build_tools.py",
+    "verification/tests/test_ci_trigger_boundaries.py",
+    "verification/tests/test_artifact_retention_policy.py",
+    "verification/tests/test_check_docs.py",
+})
+
+
+# Only mask the indented bodies of known pre-checkout steps. Keep the headers,
+# step order and every other line, including permissions and sibling steps.
+IDENTITY_STEP = re.compile(
+    r"^(      - (?:&(?:parent|verify-delivery-mac)\n        )?"
+    r"name: Verify (?:parent and runner|release Mac|Windows desktop machine) before checkout\n)"
+    r"(?:        [^\n]*\n|\n)+", re.MULTILINE)
+
+
+ROUTING_BLOCKS = {
+    RN_RELEASE: IDENTITY_STEP,
+    SDK_RELEASE: IDENTITY_STEP,
+    MAIN_WIN: IDENTITY_STEP,
+    ".github/workflows/main-regression.yml": re.compile(
+        r"^(  route_(?:mac|win):\n)(?:    [^\n]*\n|\n)+", re.MULTILINE),
+}
+
+
+def routing_changes(paths, ancestor, head):
+    candidates = set(paths) & ROUTING_BLOCKS.keys()
+    result = set()
+    for path in candidates:
+        old, new = (subprocess.check_output(["git", "show", f"{rev}:{path}"]).decode()
+                    for rev in (ancestor, head))
+        block = ROUTING_BLOCKS[path]
+        if old != new and block.sub(r"\1", old) == block.sub(r"\1", new):
+            result.add(path)
+    return result
+
+
+def classify(paths, *, routing_only=frozenset()):
     """Return the union of affected lanes; unrecognized paths require all lanes."""
     if not paths:
         return set(LANES)
@@ -18,52 +99,88 @@ def classify(paths):
     for path in paths:
         if not path or path.startswith("/") or ".." in path.split("/"):
             return set(LANES)
-        if path == ".github/routing/README.md":
+        if path.startswith("docs/") or path in ("README.md", "AGENTS.md", ".github/routing/README.md"):
             result.add("docs")
-        elif path in ("tools/ci/test_pr_gate.py", "tools/ci/test_classify.py",
-                      "tools/ci/test_native_verification.py", "tools/ci/test_mcp_artifact.py"):
-            result.add("ci")
-        elif path.startswith((".github/", "tools/ci/")):
-            if path in (".github/workflows/sdk-preview-release.yml", "tools/ci/protocol_package.py"):
-                result.add("protocol_package")
-            result |= CORE | {"ci", "infrastructure"}
-            if path in (".github/workflows/semantic-sdk-producer.yml", ".github/workflows/semantic-sdk-producer-contract.yml"):
-                result.add("semantic_producer")
-            if path in (".github/workflows/skia-sdk-r1-full-producer.yml", ".github/workflows/r1-full-producer-contract.yml", ".github/workflows/r1-full-consumer-validation.yml"):
-                result.add("skia_producer")
-            if path in (".github/workflows/sdk-preview-release.yml", ".github/routing/web-pr.sh", "tools/ci/test_mcp_sdk.py"):
-                result.add("mcp")
-        elif path.startswith(("tools/release/mcp_package.py", "tools/release/tests/test_mcp_package.py")):
-            result |= {"mcp", "ci"}
-        elif path.startswith("sdk/protocol/"):
-            result.add("protocol_package")
-        elif path.startswith(("tools/release/protocol_", "tools/release/tests/test_protocol_")):
-            result.add("protocol_package")
-        elif path.startswith("skills/"):
-            result.add("skill")
-        elif path.startswith("verification/scene_skill/"):
+        elif path.startswith(("tools/ci/test_mcp_", "tools/release/mcp_package.py",
+                              "packages/axiom-mcp/",
+                              "verification/mcp-p0-e2e/")):
+            result.add("mcp")
+        elif path.startswith(("packages/axiom-live/", "packages/axiom-live-protocol/")):
+            result |= {"live", "mcp", "rn", "web"}
+        elif path.startswith(("skills/", "verification/scene_skill/")):
             result.add("skill")
         elif path.startswith("plugins/"):
             result.add("plugin")
-        elif path.startswith("packages/axiom-mcp/"):
-            result.add("mcp")
-        elif path.startswith("docs/") or path in ("README.md", "AGENTS.md"):
-            result.add("docs")
-        elif path.startswith(("sdk/web/", "verification/sdk_js/")):
+        elif path == "tools/ci/validate_special.py":
+            result |= {"skill", "plugin", "ci"}
+        elif path in ("tools/ci/test_pr_gate.py", "tools/ci/test_classify.py",
+                      "tools/ci/test_native_verification.py"):
+            result.add("ci")
+        elif path in MAC_HOST:
+            result |= {"ci", "mac_host"}
+        elif path in CI_ONLY:
+            result.add("ci")
+        elif path in routing_only:
+            result.add("ci")
+        elif path in RELEASE:
+            result |= {"ci", "release"}
+        elif path == MAIN_WIN:
+            result |= {"ci", "windows", "rn"}
+        elif path == ".github/routing/apple-adapter.sh":
+            result |= {"ci", "apple"}
+        elif path.startswith((".github/", "tools/ci/")):
+            result |= CORE | {"ci", "infrastructure"}
+            if "semantic" in path:
+                result.add("semantic_producer")
+            if "skia" in path or "r1-full" in path:
+                result.add("skia_producer")
+        elif path.startswith(("sdk/protocol/", "tools/release/protocol_", "tools/release/tests/test_protocol_")):
+            result.add("protocol_package")
+        elif path.startswith(("sdk/web/", "runtime/platform/web/")):
+            result |= WEB
+        elif path == "verification/sdk_web_diagnostic/demo-project.test.mjs":
+            result.add("rn")
+        elif path.startswith(("verification/sdk_js/", "verification/sdk_web_", "demos/web/")):
             result.add("web")
+            if path.startswith("demos/web/"):
+                result.add("live")
+        elif path.startswith(("sdk/react-native-", "demos/react-native/hosts/")):
+            platform = path.removeprefix("sdk/react-native-").removeprefix("demos/react-native/hosts/").split("/")[0]
+            if platform not in PLATFORMS:
+                return set(LANES)
+            result |= {"rn", PLATFORMS[platform]}
+        elif path.startswith(("sdk/react-native/android/", "sdk/react-native/windows/")):
+            result |= {"rn", path.split("/")[2]}
+        elif path.startswith(("sdk/react-native/apple/", "sdk/react-native/AxiomReactNative.podspec")):
+            result |= {"rn", "apple", "macos"}
+        elif path.startswith(("sdk/react-native/native/", "sdk/react-native/react-native.config.")):
+            result |= NATIVE | {"macos"}
+        elif path.startswith(("sdk/react-native/", "demos/react-native/", "verification/sdk_rn_",
+                              "verification/sdk_react_native_", "tools/release/tests/test_demo_hosts.py")):
+            result.add("rn")
+            if path.startswith("verification/sdk_react_native_android_module/"):
+                result.add("android")
         elif path.startswith("sdk/windows/include/"):
             result |= CORE
-        elif path.startswith(("sdk/windows/", "verification/sdk_windows_dll/", "verification/native/platform/windows/")):
+        elif path.startswith(("sdk/windows/", "runtime/platform/windows/")):
+            result |= {"windows", "rn"}
+        elif path.startswith(("verification/sdk_windows_dll/", "verification/native/platform/windows/",
+                              "verification/sdk_cpp_windows/", "demos/windows-cpp/", "apps/windows_annotation/")):
             result.add("windows")
-        elif path.startswith(("sdk/react-native-macos/", "sdk/macos/", "runtime/platform/macos/",
-                              "runtime/platform/apple/macos/", "verification/sdk_macos/")):
-            # Desktop macOS is not a required product target. Keep a cheap
-            # whitespace check while preserving shared Apple and iOS coverage.
-            result.add("docs")
-        elif path.startswith(("sdk/react-native-android/", "runtime/platform/android/", "verification/native/platform/android/")):
-            result.add("android")
-        elif path.startswith(("sdk/react-native-ios/", "runtime/platform/apple/", "verification/native/platform/apple/")):
-            result.add("apple")
+        elif path.startswith(("sdk/macos/", "runtime/platform/macos/", "runtime/platform/apple/macos/",
+                              "verification/sdk_macos/")):
+            result |= {"macos", "rn"}
+        elif path.startswith(("sdk/android/", "runtime/platform/android/", "verification/native/platform/android/")):
+            result |= {"android", "rn"}
+        elif path.startswith(("runtime/platform/apple/", "verification/native/platform/apple/")):
+            result |= {"apple", "macos", "rn"}
+        elif path.startswith("demos/shared/") or path == "tools/release/demo_package.py":
+            result |= {"web", "windows", "rn", "live"}
+        elif path.startswith(("sdk/native/", "tools/release/native_package.py",
+                              "tools/release/tests/test_native_package.py", "tools/release/build_native_sdk.py")):
+            result |= NATIVE | {"macos"}
+        elif path.startswith("sdk/api/"):
+            result |= WEB | {"rn", "skill"}
         elif path.startswith(("tools/semantic/", "tools/sdk/")):
             result |= CORE | {"infrastructure", "semantic_producer"}
         elif path.startswith("tools/skia/"):
@@ -87,24 +204,40 @@ def classify(paths):
 
 
 def changed_paths(base, head, expected_count=None):
+    return diff_paths(find_merge_base(base, head), head, expected_count)
+
+
+def find_merge_base(base, head):
+    return subprocess.check_output(["git", "merge-base", base, head]).decode("ascii").strip()
+
+
+def diff_paths(merge_base, head, expected_count):
     # --no-renames reports both old and new names, including paths with newlines.
     # Comparing exact revisions avoids API pagination and path-filter limits.
-    merge_base = subprocess.check_output(["git", "merge-base", base, head]).decode("ascii").strip()
     if expected_count is not None:
         # GitHub counts a rename once. Compare a rename-aware diff count to the
         # event total before using the rename-disabled list for routing.
         names = subprocess.check_output(["git", "diff", "--name-status", "-z", "-M", merge_base, head, "--"]).split(b"\0")
+        if not names or names[-1]:
+            raise ValueError("incomplete status diff")
+        expected_paths = set()
         i = count = 0
         while i < len(names) - 1:
             status = names[i].decode("ascii")
-            i += 3 if status.startswith(("R", "C")) else 2
+            width = 3 if status.startswith(("R", "C")) else 2
+            expected_paths.update(names[i+1:i+width])
+            i += width
             count += 1
         if i != len(names) - 1 or count != expected_count:
             raise ValueError("diff does not match PR changed-file count")
     data = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", merge_base, head, "--"])
     if data and not data.endswith(b"\0"):
         raise ValueError("incomplete git diff")
-    return [p.decode("utf-8", "strict") for p in data.split(b"\0") if p]
+    paths = [p.decode("utf-8", "strict") for p in data.split(b"\0") if p]
+    if expected_count is not None and (len(paths) < expected_count or
+            set(p.encode() for p in paths) != expected_paths):
+        raise ValueError("inconsistent diff paths")
+    return paths
 
 
 def gate(selection, results):
@@ -113,15 +246,31 @@ def gate(selection, results):
             all(results.get(lane) == "success" for lane in selection))
 
 
+def needs_simulator(paths):
+    # Only ordinary shared implementation changes qualify for device-only checks.
+    shared = ("runtime/semantic/", "runtime/scene/", "runtime/render/", "runtime/control/",
+              "runtime/input/", "runtime/ink/", "runtime/interaction/", "runtime/text/",
+              "runtime/composition/", "runtime/foundation/", "sdk/common/")
+    return not paths or not all(
+        path.startswith("docs/") or
+        (path.startswith(shared) and path.endswith((".cpp", ".cc", ".hpp", ".h"))
+         and not any(part in path.lower() for part in ("apple", "ios", "metal", "simulator", "..")))
+        for path in paths)
+
+
 def main():
     if len(sys.argv) not in (3, 4):
         raise SystemExit("usage: classify.py BASE HEAD [CHANGED_FILE_COUNT]")
     try:
         count = int(sys.argv[3]) if len(sys.argv) == 4 else None
-        selected = classify(changed_paths(sys.argv[1], sys.argv[2], count))
+        ancestor = find_merge_base(sys.argv[1], sys.argv[2])
+        paths = diff_paths(ancestor, sys.argv[2], count)
+        routing_only = routing_changes(paths, ancestor, sys.argv[2])
+        selected = classify(paths, routing_only=routing_only)
     except (subprocess.SubprocessError, OSError, UnicodeError, ValueError):
+        paths = []
         selected = set(LANES)
-    print(json.dumps({"selected": sorted(selected)}))
+    print(json.dumps({"selected": sorted(selected), "simulator": needs_simulator(paths)}))
 
 
 if __name__ == "__main__":

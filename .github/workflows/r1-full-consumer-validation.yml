@@ -1,4 +1,4 @@
-name: R1 Full Skia Consumer Validation
+name: Supply / Consumer / R1 Full Skia Consumer Validation
 
 on:
   workflow_call:

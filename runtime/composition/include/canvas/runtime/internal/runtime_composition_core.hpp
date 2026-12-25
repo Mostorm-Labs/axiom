@@ -196,6 +196,9 @@ class RuntimeCompositionCore final {
   [[nodiscard]] bool publishResource(const ResourceBindingToken& token,
                                      std::vector<std::uint8_t> bytes) noexcept;
   [[nodiscard]] bool ownerPump() noexcept;
+  // Offscreen owner opportunity: service queued canonical work without
+  // manufacturing platform presentation evidence.
+  [[nodiscard]] bool headlessOwnerPump() noexcept;
   // The single public frame opportunity. Runtime owns work selection and
   // frame identity; platform hosts only execute/observe the returned work.
   [[nodiscard]] bool serviceFrameOpportunity(bool forceCanonical,

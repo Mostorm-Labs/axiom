@@ -1,6 +1,6 @@
 # Windows 大屏远程调试 Axiom RNW Demo
 
-从 macOS 或 Windows 发起 SSH、SCP、SFTP 操作时，使用目标设备已登记的开发根目录。初次登记默认 `C:\Dev`。目录、工具版本冲突和锁恢复由 [axfoundation #3](https://github.com/Mostorm-Labs/axfoundation/issues/3) 管理。Axiom 当前固定 [PR #4 的 0.1.0 候选提交](https://github.com/Mostorm-Labs/axfoundation/tree/cc0e0a6b82f356f62684a6326ad0e1db7f86a642/windows-remote-dev)，源代码和 ZIP 的校验值在 [锁文件](../../../../tools/windows-remote/axfoundation.lock.json) 中。候选版本尚待正式发布。
+从 macOS 或 Windows 发起 SSH、SCP、SFTP 操作时，使用目标设备已登记的开发根目录。初次登记默认 `C:\Dev`。目录、工具版本冲突和锁恢复由 [axfoundation #3](https://github.com/Mostorm-Labs/axfoundation/issues/3) 管理。Axiom 固定 [0.1.0 候选提交](https://github.com/Mostorm-Labs/axfoundation/tree/cc0e0a6b82f356f62684a6326ad0e1db7f86a642/windows-remote-dev)，源代码和 ZIP 的校验值在 [锁文件](../../../../tools/windows-remote/axfoundation.lock.json) 中。[上游 PR #4](https://github.com/Mostorm-Labs/axfoundation/pull/4) 已合入，0.1.0 尚待正式发布。
 
 ## 首次连接
 

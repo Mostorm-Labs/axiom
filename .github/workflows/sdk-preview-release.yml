@@ -56,13 +56,10 @@ jobs:
       ((github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish')
     needs: identity
-    runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
+    runs-on: ubuntu-24.04
     permissions:
       actions: read
     steps:
-      - name: Verify Mac before checkout
-        shell: bash
-        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
       - name: Require passing main regression for exact revision
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
@@ -75,18 +72,124 @@ jobs:
               r.head_branch === 'main' && r.event === 'push').sort((a,b) => b.id-a.id)[0]
             if (latest?.status !== 'completed' || latest.conclusion !== 'success')
               core.setFailed('No successful latest main regression for this exact revision')
+  desktop-preflight:
+    needs: identity
+    if: >-
+      github.event_name == 'workflow_dispatch' && !inputs.publish_release && !inputs.browser_probe_only &&
+      !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off'
+    uses: ./.github/workflows/g0-physical.yml
+    with:
+      reviewed_sha: ${{ github.sha }}
   release-conformance:
     needs: identity
     if: ${{ !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate }}
-    runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
-    timeout-minutes: 60
+    permissions: &queue-permissions
+      actions: write
+      contents: read
+    uses: ./.github/workflows/sdk-route.yml
+    with:
+      role: g0
+      build: ${{ needs.identity.outputs.build_number }}
+      cadence: RELEASE
+      preview: ${{ inputs.web_preview == 'validate' }}
+
+  release-semantic:
+    needs: identity
+    if: ${{ !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate }}
+    permissions: *queue-permissions
+    uses: ./.github/workflows/sdk-route.yml
+    with:
+      role: g1
+      build: ${{ needs.identity.outputs.build_number }}
+      cadence: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 'RELEASE' || 'NIGHTLY' }}
+      preview: ${{ inputs.web_preview == 'validate' }}
+
+  protocol-check:
+    if: >-
+      github.event_name == 'workflow_dispatch' && !inputs.publish_release && !inputs.browser_probe_only &&
+      !inputs.protocol_publish && !inputs.protocol_validate && inputs.web_preview != 'publish'
+    needs: identity
+    permissions: *queue-permissions
+    uses: ./.github/workflows/sdk-route.yml
+    with:
+      role: protocol
+      build: ${{ needs.identity.outputs.build_number }}
+      cadence: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 'RELEASE' || 'NIGHTLY' }}
+      preview: ${{ inputs.web_preview == 'validate' }}
+
+  web-check:
+    needs: identity
+    if: inputs.web_preview == 'validate'
+    permissions: *queue-permissions
+    uses: ./.github/workflows/sdk-route.yml
+    with:
+      role: web
+      build: ${{ needs.identity.outputs.build_number }}
+      cadence: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 'RELEASE' || 'NIGHTLY' }}
+      preview: ${{ inputs.web_preview == 'validate' }}
+
+  protocol-candidate:
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.protocol_validate || inputs.web_preview == 'publish'))
+    needs: identity
+    # Retained bytes and the LAN receiver live on 490. The selector is optional,
+    # the Jobs API ownership check is mandatory even when the label is set.
+    runs-on: &delivery-mac >-
+      ${{ fromJSON(vars.AXIOM_DELIVERY_MAC_LABEL &&
+        format('{{"group":"Default","labels":["self-hosted","macOS","ARM64",{0}]}}', toJSON(vars.AXIOM_DELIVERY_MAC_LABEL)) ||
+        '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
+    timeout-minutes: 100
+    permissions: &mac-read
+      contents: read
+      actions: read
     steps:
-      - &validation0
-        name: Verify Mac before checkout
-        shell: bash
-        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
-      - &validation1
-        id: source
+      - &verify-delivery-mac
+        name: Verify release Mac before checkout
+        id: mac_identity
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        timeout-minutes: 2
+        env:
+          MAC_JOB: ${{ github.job }}
+          MAC_SCOPE: delivery
+        with: &mac-assignment
+          retries: 2
+          script: |
+            const {RUNNER_NAME, RUNNER_OS, RUNNER_ARCH, RUNNER_ENVIRONMENT, GITHUB_REPOSITORY,
+                   GITHUB_REPOSITORY_ID, GITHUB_REF_NAME, GITHUB_RUN_ATTEMPT, MAC_JOB, MAC_SCOPE} = process.env
+            const ids = new Map([['mac-ci-arm64-02', 490], ['mac-ci-arm64-03-Gin', 666]])
+            const attempt = Number(GITHUB_RUN_ATTEMPT)
+            if (GITHUB_REPOSITORY !== 'Mostorm-Labs/axiom' || GITHUB_REPOSITORY_ID !== '1306396623' ||
+                !Number.isSafeInteger(attempt) || attempt < 1 || !MAC_JOB ||
+                !['validation','delivery'].includes(MAC_SCOPE) || !ids.has(RUNNER_NAME) ||
+                RUNNER_ENVIRONMENT !== 'self-hosted' || RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64')
+              throw Error('Unexpected Mac or release context')
+            for (let poll = 0; poll < 6; poll++) {
+              const {data} = await github.request(
+                'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
+                {...context.repo, run_id:context.runId, attempt_number:attempt, per_page:100})
+              const matches = data.jobs.filter(job => job.name === MAC_JOB)
+              if (data.total_count !== data.jobs.length || matches.length > 1)
+                throw Error('Ambiguous release Mac assignment')
+              const [job] = matches
+              if (job?.runner_id) {
+                if (job.run_id !== context.runId || job.run_attempt !== attempt ||
+                    job.head_sha !== context.sha || job.head_branch !== GITHUB_REF_NAME ||
+                    job.runner_group_id !== 1 || job.runner_group_name?.toLowerCase() !== 'default' ||
+                    !['self-hosted','macOS','ARM64'].every(label => job.labels?.includes(label)) ||
+                    job.runner_name !== RUNNER_NAME || job.runner_id !== ids.get(RUNNER_NAME))
+                  throw Error('Unexpected release Mac assignment')
+                // Retained packages, LAN keys and publication stay on their original host.
+                if (MAC_SCOPE === 'delivery' && job.runner_id !== 490)
+                  throw Error('Local delivery requires Mac 490. Check AXIOM_DELIVERY_MAC_LABEL')
+                core.info('Verified ' + MAC_JOB + ' on ' + RUNNER_NAME + ' (' + job.runner_id + ')')
+                core.exportVariable('AXIOM_RELEASE_MAC_ID', String(job.runner_id))
+                return
+              }
+              await new Promise(resolve => setTimeout(resolve, 3000))
+            }
+            throw Error('Missing release Mac assignment')
+      - id: source
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: &validation-source
@@ -95,97 +198,36 @@ jobs:
           path: w${{ github.run_id }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /*
+            ${{ runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
             !/.aegis/results/
+            ${{ github.job == 'protocol-candidate' && '!/docs/' || '' }}
+            ${{ github.job == 'protocol-candidate' && '!/verification/corpus/' || '' }}
+            ${{ github.job == 'protocol-candidate' && '!/verification/evidence/' || '' }}
             !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
             ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
             ${{ !github.event.repository.private && '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf' || '' }}
-      - &validation2
-        id: retry
+      - id: retry
         if: steps.source.outcome == 'failure'
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *validation-source
-      - &validation3
-        name: Last checkout attempt
+      - name: Last checkout attempt
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *validation-source
-      - &validation4
-        name: Prepare isolated release checks
+      - name: Prepare isolated release checks
         working-directory: w${{ github.run_id }}
         shell: bash
         run: |
+          if [[ '${{ github.event.repository.private }}' == false ]]; then
+            bash .github/routing/mac-checkout.sh
+          fi
           source .github/routing/mac-tools.sh
           for key in HOME TMPDIR SSL_CERT_FILE NPM_CONFIG_USERCONFIG NPM_CONFIG_CACHE AXIOM_SDK_STORE; do
             echo "$key=${!key}" >> "$GITHUB_ENV"
           done
           echo "$root/v/bin" >> "$GITHUB_PATH"
           echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
-      - name: Check five logical platform profiles and enforce the decision
-        working-directory: w${{ github.run_id }}
-        env:
-          CADENCE: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 'RELEASE' || 'NIGHTLY' }}
-        run: bash .github/routing/release-conformance.sh
-      - name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
-        shell: bash
-        run: |
-          # Finder can recreate .DS_Store between directory enumeration and removal.
-          for attempt in 1 2 3; do
-            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
-            sleep 1
-          done
-          exit 1
-
-  release-semantic:
-    needs: identity
-    if: ${{ !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate }}
-    runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
-    timeout-minutes: 60
-    steps:
-      - *validation0
-      - *validation1
-      - *validation2
-      - *validation3
-      - *validation4
-      - name: Stage locked Semantic inputs
-        working-directory: w${{ github.run_id }}
-        env:
-          READ_TOKEN: ${{ github.token }}
-        run: python tools/release/stage_locked_assets.py --semantic-only macos-arm64
-      - name: Resolve the locked Mac consumer
-        working-directory: w${{ github.run_id }}
-        run: python tools/setup_build_environment.py --core --semantic --target macos-arm64 --github-env "$GITHUB_ENV" --status
-      - name: Check semantic codec
-        working-directory: w${{ github.run_id }}
-        env:
-          SOURCE_SHA: ${{ github.sha }}
-        run: bash .github/routing/semantic-check.sh
-      - name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
-        shell: bash
-        run: |
-          # Finder can recreate .DS_Store between directory enumeration and removal.
-          for attempt in 1 2 3; do
-            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
-            sleep 1
-          done
-          exit 1
-
-  protocol-candidate:
-    if: >-
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'workflow_dispatch' && !inputs.browser_probe_only && !inputs.protocol_publish)
-    needs: identity
-    runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
-    timeout-minutes: 60
-    steps:
-      - *validation0
-      - *validation1
-      - *validation2
-      - *validation3
-      - *validation4
       - name: Stage locked Semantic inputs
         working-directory: w${{ github.run_id }}
         env:
@@ -209,7 +251,7 @@ jobs:
           cp out/protocol-candidate/*.tgz "$dest/candidate.tgz"
           echo "::notice::Verified protocol SHA256 $(shasum -a 256 "$dest/candidate.tgz" | cut -d' ' -f1)"
       - name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        if: always() && steps.mac_identity.outcome == 'success'
         shell: bash
         run: |
           # Finder can recreate .DS_Store between directory enumeration and removal.
@@ -229,14 +271,7 @@ jobs:
          (inputs.reviewed_sha == github.sha || (github.ref == 'refs/heads/main' && !inputs.reviewed_sha))) ||
         (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))) &&
        (!inputs.browser_probe_only || inputs.web_preview != 'off'))
-    runs-on: >-
-      ${{ fromJSON((github.event_name != 'pull_request' ||
-      (github.repository == 'Mostorm-Labs/axiom' && github.event.repository.private &&
-       github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan') && github.triggering_actor == github.actor &&
-       github.event_name == 'pull_request' && github.base_ref == 'main' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.user.login == github.actor)) &&
-      '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}' || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
       direct: ${{ steps.identity.outputs.direct }}
@@ -298,17 +333,12 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
-      - name: Verify Mac identity before checkout
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
       - id: checkout_source
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: &identity-source
           ref: ${{ github.sha }}
           persist-credentials: false
-          path: ${{ runner.environment == 'self-hosted' && format('w{0}', github.run_id) || '.' }}
           sparse-checkout: |
             .github
             tools
@@ -322,23 +352,12 @@ jobs:
         if: steps.retry_source.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *identity-source
-      - name: Use the runner's Node runtime for identity unit tests
-        if: runner.environment == 'self-hosted'
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        with:
-          script: core.addPath(require('node:path').dirname(process.execPath))
       - id: identity
         name: Check release identity, notification routing and worker rules
         shell: bash
         run: |
-          if [[ "${{ runner.environment }}" == self-hosted ]]; then
-            cd "w$GITHUB_RUN_ID"
-            export HOME="$RUNNER_TEMP/identity-home"
-            mkdir -p "$HOME"
-            export PATH="/Library/Frameworks/Python.framework/Versions/3.12/bin:$PATH"
-            node --version
-            echo 'direct=true' >> "$GITHUB_OUTPUT"
-          fi
+          # Only the trusted dispatch/tag paths above may request local delivery.
+          echo "direct=${{ github.event_name != 'pull_request' }}" >> "$GITHUB_OUTPUT"
           python3 -m unittest tools.release.tests.test_sdk_routing -v
           python3 -m unittest discover -s .github/desktop -v
           python3 -m unittest tools.release.tests.test_wecom_release -v
@@ -347,16 +366,6 @@ jobs:
             test "$GITHUB_REF_NAME" = "v$(python3 -c 'import json; print(json.load(open("sdk/version.json"))["version"])')"
           fi
           echo "build_number=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
-      - name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
-        shell: bash
-        run: |
-          # Finder can recreate .DS_Store between directory enumeration and removal.
-          for attempt in 1 2 3; do
-            if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi
-            sleep 1
-          done
-          exit 1
 
   browser-probe:
     if: >-
@@ -364,13 +373,20 @@ jobs:
       inputs.web_preview == 'off' && github.repository == 'Mostorm-Labs/axiom' &&
       (inputs.reviewed_sha == github.sha || (github.ref == 'refs/heads/main' && !inputs.reviewed_sha)) &&
       github.actor == 'luckievan' && github.triggering_actor == github.actor
-    runs-on: &mac
+    runs-on:
       group: Default
       labels: [self-hosted, macOS, ARM64]
     timeout-minutes: 10
+    permissions: *mac-read
     steps:
-      - name: Verify Mac before checkout
-        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+      - name: Verify release Mac before checkout
+        id: mac_identity
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        timeout-minutes: 2
+        env:
+          MAC_JOB: browser-probe
+          MAC_SCOPE: validation
+        with: *mac-assignment
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
@@ -385,13 +401,12 @@ jobs:
           export HOME="$RUNNER_TEMP/probe"
           mkdir -p "$HOME"
           node tools/release/chrome_probe.mjs '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' "$RUNNER_TEMP/probe.json"
-      - if: always() && runner.name == 'mac-ci-arm64-02'
+      - if: always() && steps.mac_identity.outcome == 'success'
         run: /usr/bin/python3 -c 'import os,shutil; shutil.rmtree("probe"+os.environ["GITHUB_RUN_ID"],ignore_errors=True)'
 
   build:
-    needs: identity
-    permissions:
-      contents: read
+    needs: [identity, desktop-preflight]
+    permissions: *mac-read
     outputs:
       windows: ${{ steps.windows.outputs.windows }}
       web: ${{ steps.web.outputs.web }}
@@ -399,11 +414,18 @@ jobs:
       npm_preview_sha256: ${{ steps.preview.outputs.sha256 }}
     if: >-
       !cancelled() && needs.identity.result == 'success' &&
-      (github.event_name != 'workflow_dispatch' || (!inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish))
+      ((github.event_name == 'workflow_dispatch' && !inputs.publish_release && inputs.web_preview == 'off' &&
+        needs.desktop-preflight.result == 'success') ||
+       ((github.event_name == 'push' || inputs.publish_release ||
+         inputs.web_preview == 'publish') && needs.desktop-preflight.result == 'skipped')) &&
+      (github.event_name != 'workflow_dispatch' || (!inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview != 'validate'))
     name: Build and verify ${{ matrix.platform }}
     runs-on: >-
       ${{ fromJSON(needs.identity.outputs.direct == 'true' &&
-      (matrix.platform == 'windows' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' || '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') ||
+      (matrix.platform == 'windows' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' ||
+      (vars.AXIOM_DELIVERY_MAC_LABEL &&
+        format('{{"group":"Default","labels":["self-hosted","macOS","ARM64",{0}]}}', toJSON(vars.AXIOM_DELIVERY_MAC_LABEL)) ||
+        '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}')) ||
       '"windows-2025"') }}
     timeout-minutes: 120
     strategy:
@@ -430,10 +452,15 @@ jobs:
         shell: powershell
         run: |
           if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64') { throw 'Wrong runner' }
-      - name: Verify Mac before checkout
+      - name: Verify release Mac before checkout
+        id: mac_identity
         if: env.DIRECT == 'true' && matrix.platform == 'web'
-        shell: bash
-        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        timeout-minutes: 2
+        env:
+          MAC_JOB: Build and verify web
+          MAC_SCOPE: delivery
+        with: *mac-assignment
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         if: env.DIRECT != 'true'
         with:
@@ -450,7 +477,7 @@ jobs:
           path: w${{ github.run_id }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /*
+            ${{ runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
             !/docs/
             !/.aegis/results/
             !/verification/corpus/
@@ -468,6 +495,10 @@ jobs:
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *pr-source
+      - name: Expand trusted Mac checkout
+        if: runner.os == 'macOS' && !github.event.repository.private && env.DIRECT == 'true'
+        working-directory: w${{ github.run_id }}
+        run: bash .github/routing/mac-checkout.sh
       - name: Verify and restore the reviewed public font blobs
         if: env.DIRECT == 'true' && !github.event.repository.private
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -480,12 +511,16 @@ jobs:
         if: env.DIRECT != 'true'
         with:
           python-version: '3.12'
-      - name: Ensure locked MSVC toolset is installed
+      - name: Probe registered MSVC 14.51 x64 installations
+        id: msvc
         if: env.DIRECT != 'true' && matrix.platform == 'windows'
+        run: python -I tools/release/reuse_msvc.py
+      - name: Ensure locked MSVC toolset is installed
+        if: env.DIRECT != 'true' && matrix.platform == 'windows' && steps.msvc.outputs.ready != 'true'
         shell: pwsh
         run: ./tools/release/install_msvc_14_51.ps1
       - uses: ilammy/msvc-dev-cmd@v1
-        if: env.DIRECT != 'true' && matrix.platform == 'windows'
+        if: env.DIRECT != 'true' && matrix.platform == 'windows' && steps.msvc.outputs.ready != 'true'
         with:
           arch: x64
           toolset: '14.51'
@@ -652,7 +687,7 @@ jobs:
           $p = Join-Path $env:GITHUB_WORKSPACE "w$env:GITHUB_RUN_ID"
           if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
       - name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        if: always() && steps.mac_identity.outcome == 'success'
         shell: bash
         run: |
           # Finder can recreate .DS_Store between directory enumeration and removal.
@@ -665,8 +700,7 @@ jobs:
   react-native:
     if: github.event_name != 'pull_request' && !inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
     needs: identity
-    permissions:
-      contents: read
+    permissions: *queue-permissions
     uses: ./.github/workflows/rn-sdk-release.yml
     with:
       release_build_number: ${{ needs.identity.outputs.build_number }}
@@ -674,17 +708,38 @@ jobs:
 
   handoff:
     name: Local delivery ${{ matrix.role }}
-    needs: [identity, build, react-native]
+    # Free the shared Mac and desktop before starting either sender's deadline.
+    needs: [identity, build, react-native, release-conformance, release-semantic, protocol-candidate, protocol-check, desktop-preflight]
+    if: >-
+      !cancelled() && needs.identity.result == 'success' &&
+      needs.build.result == 'success' && needs.react-native.result == 'success' &&
+      needs.release-conformance.result == 'success' && needs.release-semantic.result == 'success' &&
+      (((github.event_name == 'push' || inputs.publish_release) && needs.protocol-candidate.result == 'success' && needs.protocol-check.result == 'skipped') ||
+       (github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.protocol-check.result == 'success' && needs.protocol-candidate.result == 'skipped')) &&
+      ((github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.desktop-preflight.result == 'success') ||
+       ((github.event_name == 'push' || inputs.publish_release) && needs.desktop-preflight.result == 'skipped'))
     strategy:
       fail-fast: false
       matrix:
         role: [web, windows, winrn]
-    runs-on: >-
+    runs-on: &handoff-host >-
       ${{ fromJSON(matrix.role == 'windows' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' ||
       matrix.role == 'winrn' && '{"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}' ||
-      '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
+      (vars.AXIOM_DELIVERY_MAC_LABEL &&
+        format('{{"group":"Default","labels":["self-hosted","macOS","ARM64",{0}]}}', toJSON(vars.AXIOM_DELIVERY_MAC_LABEL)) ||
+        '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}')) }}
     timeout-minutes: 15
+    permissions: *mac-read
     steps:
+      - name: Verify release Mac before checkout
+        id: mac_identity
+        if: matrix.role == 'web'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        timeout-minutes: 2
+        env:
+          MAC_JOB: Local delivery web
+          MAC_SCOPE: delivery
+        with: *mac-assignment
       - name: Require original runner and load bundled Node
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         env:
@@ -721,7 +776,7 @@ jobs:
           WINRN_RECEIPT: ${{ needs.react-native.outputs.winrn }}
         run: node .github/routing/handoff.mjs
       - name: Remove handoff checkout
-        if: always()
+        if: always() && (matrix.role != 'web' || steps.mac_identity.outcome == 'success')
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
@@ -729,13 +784,13 @@ jobs:
 
   verify-release:
     needs: [identity, build, react-native, handoff]
-    runs-on: *mac
+    runs-on: *delivery-mac
     timeout-minutes: 15
     outputs:
       files: ${{ steps.collect.outputs.files }}
+    permissions: *mac-read
     steps:
-      - name: Verify Mac identity
-        run: test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
+      - *verify-delivery-mac
       - id: checkout_source
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -766,7 +821,7 @@ jobs:
           WINRN_RECEIPT: ${{ needs.react-native.outputs.winrn }}
         run: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m tools.release.local_delivery collect
       - name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        if: always() && steps.mac_identity.outcome == 'success'
         shell: bash
         run: |
           # Finder can recreate .DS_Store between directory enumeration and removal.
@@ -785,13 +840,20 @@ jobs:
       fail-fast: false
       matrix:
         role: [web, windows, winrn]
-    runs-on: >-
-      ${{ fromJSON(matrix.role == 'windows' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' ||
-      matrix.role == 'winrn' && '{"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}' ||
-      '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
+    runs-on: *handoff-host
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      actions: read
     steps:
+      - name: Verify release Mac before checkout
+        id: mac_identity
+        if: matrix.role == 'web'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        timeout-minutes: 2
+        env:
+          MAC_JOB: cleanup-delivery (web)
+          MAC_SCOPE: delivery
+        with: *mac-assignment
       - name: Remove run keys and temporary packages
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         env:
@@ -813,22 +875,21 @@ jobs:
       !inputs.publish_release && !inputs.browser_probe_only &&
       github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main'
     needs: [build, protocol-candidate, regression-proof, release-conformance, release-semantic]
-    runs-on: *mac
+    runs-on: *delivery-mac
     timeout-minutes: 15
     outputs:
       published_identity: ${{ steps.verify.outputs.identity }}
       baseline: ${{ steps.publish.outputs.baseline }}
-    permissions:
-      contents: read
+    permissions: *mac-read
     env:
       VERSION: ${{ needs.build.outputs.npm_preview_version }}
       SHA256: ${{ needs.build.outputs.npm_preview_sha256 }}
       REGISTRY: http://npm.nearhub.cc/
     steps:
-      - name: Require the release Mac and isolate tools
+      - *verify-delivery-mac
+      - name: Isolate release tools
         shell: bash
         run: |
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
           home=$(mktemp -d "$RUNNER_TEMP/axiom-home.XXXXXXXX")
           echo "HOME=$home" >> "$GITHUB_ENV"
           echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
@@ -884,7 +945,7 @@ jobs:
           node -e 'if (JSON.parse(process.argv[1])["web-preview"] !== process.env.VERSION) process.exit(1)' "$tags"
           printf 'baseline=%s\n' "$baseline" >> "$GITHUB_OUTPUT"
       - name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        if: always() && steps.mac_identity.outcome == 'success'
         shell: bash
         run: |
           # Finder can recreate .DS_Store between directory enumeration and removal.
@@ -899,15 +960,16 @@ jobs:
     needs: [identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]
     env:
       AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
-    runs-on: *mac
+    runs-on: *delivery-mac
     timeout-minutes: 30
     permissions:
       contents: write
+      actions: read
     steps:
-      - name: Require the release Mac and isolate tools
+      - *verify-delivery-mac
+      - name: Isolate release tools
         shell: bash
         run: |
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
           home=$(mktemp -d "$RUNNER_TEMP/axiom-home.XXXXXXXX")
           echo "HOME=$home" >> "$GITHUB_ENV"
           echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
@@ -954,7 +1016,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" release-assets/*.zip release-assets/SHA256SUMS release-assets/release.json
           gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest=true
       - name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        if: always() && steps.mac_identity.outcome == 'success'
         shell: bash
         run: |
           # Finder can recreate .DS_Store between directory enumeration and removal.
@@ -967,15 +1029,14 @@ jobs:
   publish-npm:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
     needs: [publish, verify-release]
-    runs-on: *mac
+    runs-on: *delivery-mac
     timeout-minutes: 15
-    permissions:
-      contents: read
+    permissions: *mac-read
     steps:
-      - name: Require the release Mac and isolate tools
+      - *verify-delivery-mac
+      - name: Isolate release tools
         shell: bash
         run: |
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
           home=$(mktemp -d "$RUNNER_TEMP/axiom-home.XXXXXXXX")
           echo "HOME=$home" >> "$GITHUB_ENV"
           echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
@@ -1023,7 +1084,7 @@ jobs:
           npm publish "./release-assets/mostorm-axiom-$version.tgz" --ignore-scripts --tag=latest --registry=http://npm.nearhub.cc/ --fetch-retries=0 --fetch-timeout=210000
           npm view "@mostorm/axiom@$version" version --json --registry=http://npm.nearhub.cc/
       - name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        if: always() && steps.mac_identity.outcome == 'success'
         shell: bash
         run: |
           # Finder can recreate .DS_Store between directory enumeration and removal.
@@ -1036,16 +1097,15 @@ jobs:
   publish-rn-npm:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
     needs: [publish, verify-release]
-    runs-on: *mac
+    runs-on: *delivery-mac
     timeout-minutes: 25
-    permissions:
-      contents: read
+    permissions: *mac-read
     steps:
+      - *verify-delivery-mac
       - &npm-home
-        name: Require the release Mac and isolate tools
+        name: Isolate release tools
         shell: bash
         run: |
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
           home=$(mktemp -d "$RUNNER_TEMP/axiom-home.XXXXXXXX")
           echo "HOME=$home" >> "$GITHUB_ENV"
           echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
@@ -1094,7 +1154,7 @@ jobs:
           done
       - &npm-clean
         name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        if: always() && steps.mac_identity.outcome == 'success'
         shell: bash
         run: |
           # Finder can recreate .DS_Store between directory enumeration and removal.
@@ -1107,11 +1167,11 @@ jobs:
   publish-mcp:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
     needs: [publish-npm, verify-release]
-    runs-on: *mac
+    runs-on: *delivery-mac
     timeout-minutes: 25
-    permissions:
-      contents: read
+    permissions: *mac-read
     steps:
+      - *verify-delivery-mac
       - *npm-home
       - *npm-checkout
       - *npm-restore
@@ -1130,17 +1190,17 @@ jobs:
        (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish' && needs.protocol-candidate.result == 'success' && needs.publish-web-preview.result == 'success') ||
        ((github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v') && needs.protocol-candidate.result == 'success' && needs.publish-npm.result == 'success'))
     needs: [identity, build, protocol-candidate, publish-web-preview, publish-npm]
-    runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
+    runs-on: *delivery-mac
     timeout-minutes: 20
     permissions:
       contents: read
       actions: read
       checks: read
     steps:
-      - name: Require the release Mac and isolate tools
+      - *verify-delivery-mac
+      - name: Isolate release tools
         shell: bash
         run: |
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
           home=$(mktemp -d "$RUNNER_TEMP/axiom-home.XXXXXXXX")
           echo "HOME=$home" >> "$GITHUB_ENV"
           echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
@@ -1202,7 +1262,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/attempts/1/jobs?per_page=100" --jq '.jobs[] | select(.name=="protocol-candidate" and .runner_id==490 and .conclusion=="success") | .id')
+          job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/attempts/1/jobs?per_page=100" --jq '.jobs[] | select(.name=="protocol-candidate" and .runner_id==490 and .runner_name=="mac-ci-arm64-02" and .runner_group_id==1 and (.runner_group_name|ascii_downcase)=="default" and .conclusion=="success") | .id')
           [[ "$job" =~ ^[1-9][0-9]*$ ]]
           digest=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations?per_page=100" --jq '.[].message' | sed -n 's/^Verified protocol SHA256 //p')
           [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
@@ -1231,7 +1291,7 @@ jobs:
           python3 tools/release/protocol_package.py "${args[@]}"
 
       - name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        if: always() && steps.mac_identity.outcome == 'success'
         shell: bash
         run: |
           # Finder can recreate .DS_Store between directory enumeration and removal.
@@ -1254,16 +1314,23 @@ jobs:
         !inputs.publish_release && !inputs.browser_probe_only && github.ref == 'refs/heads/main' &&
         needs.publish-web-preview.result == 'success' && needs.publish-protocol.result == 'success'))
     needs: [publish, publish-npm, publish-rn-npm, publish-mcp, publish-web-preview, publish-protocol]
-    runs-on: *mac
+    runs-on: *delivery-mac
     timeout-minutes: 10
     permissions:
       actions: read
       contents: read
     steps:
-      - name: Require the release Mac and isolate tools
+      - name: Verify release Mac before checkout
+        id: mac_identity
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        timeout-minutes: 2
+        env:
+          MAC_JOB: Notify WeCom of the SDK publication
+          MAC_SCOPE: delivery
+        with: *mac-assignment
+      - name: Isolate release tools
         shell: bash
         run: |
-          test "$RUNNER_NAME/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/macOS/ARM64
           home=$(mktemp -d "$RUNNER_TEMP/axiom-home.XXXXXXXX")
           echo "HOME=$home" >> "$GITHUB_ENV"
           echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
@@ -1310,7 +1377,7 @@ jobs:
         working-directory: w${{ github.run_id }}
         run: python3 -m tools.release.wecom_release send "$RUNNER_TEMP/wecom-message.md"
       - name: Remove isolated Mac checkout
-        if: always() && runner.environment == 'self-hosted' && runner.name == 'mac-ci-arm64-02'
+        if: always() && steps.mac_identity.outcome == 'success'
         shell: bash
         run: |
           # Finder can recreate .DS_Store between directory enumeration and removal.

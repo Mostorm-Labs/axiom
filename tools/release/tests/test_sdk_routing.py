@@ -10,9 +10,14 @@ SHA = 'a' * 40
 
 @patch.dict(os.environ, GITHUB_SHA=SHA, GITHUB_RUN_ID='1234', AXIOM_BUILD_NUMBER='150')
 class TestRouting(TestCase):
-    def test_manual_run_has_no_publication_or_hosted_selector(self):
+    def test_manual_run_has_no_publication_or_product_transfer(self):
         workflow = (ROOT/'.github/workflows/sdk-preview-release.yml').read_text()
-        self.assertNotIn('actions: write', workflow)
+        for job in ('identity', 'regression-proof'):
+            block = workflow.split('  '+job+':\n', 1)[1].split('    steps:', 1)[0]
+            self.assertIn('runs-on: ubuntu-24.04', block)
+            self.assertNotIn('self-hosted', block)
+        self.assertEqual(workflow.count('actions: write'), 1)
+        self.assertIn('permissions: &queue-permissions\n      actions: write\n      contents: read\n    uses: ./.github/workflows/sdk-route.yml', workflow)
         self.assertEqual(workflow.count('actions/upload-artifact'), 0)
         self.assertEqual(workflow.count('actions/download-artifact'), 0)
         self.assertIn('Verified protocol SHA256', workflow)
@@ -27,7 +32,12 @@ class TestRouting(TestCase):
         self.assertNotIn('contents: write', rn)
 
     def test_direct_pr_policy_is_restricted_in_both_workflows(self):
-        for name in ['ci-boundary-contract.yml', 'sdk-preview-release.yml']:
+        release = (ROOT/'.github/workflows/sdk-preview-release.yml').read_text()
+        self.assertNotIn('  pull_request:', release)
+        self.assertNotIn('pull_request_target:', release)
+        self.assertIn("direct=${{ github.event_name != 'pull_request' }}", release)
+        self.assertIn('persist-credentials: false', release)
+        for name in ['ci-boundary-contract.yml']:
             text = (ROOT/'.github/workflows'/name).read_text()
             condition = text.split('runs-on: >-',1)[1].split('}}',1)[0]
             for term in ['github.event.repository.private', "github.base_ref == 'main'",
@@ -89,6 +99,7 @@ if(process.argv[2]==='runner') {
   check({actor:'external',triggering_actor:'external'}, {}, false)
   check({event:{...base.event,repository:{private:true}}}, {}, true)
 } else {
+  check({}, {}, true) // hosted identity only
   const manual={event_name:'workflow_dispatch',ref:'refs/heads/feature'}
   check(manual, {}, false)
   check(manual, {reviewed_sha:'abc'}, true)
@@ -99,10 +110,11 @@ if(process.argv[2]==='runner') {
   check({event_name:'push',ref:'refs/tags/v2.3.0'}, {}, true)
 }
 """
-        for workflow in ['ci-boundary-contract.yml', 'sdk-preview-release.yml']:
+        for workflow in ['ci-boundary-contract.yml']:
             text = (ROOT/'.github/workflows'/workflow).read_text()
             condition = text.split('runs-on: >-',1)[1].split('fromJSON(',1)[1].split("&&\n      '{",1)[0]
             subprocess.run(['node','-e',code,' '.join(condition.split()),'runner'],check=True)
+        text = (ROOT/'.github/workflows/sdk-preview-release.yml').read_text()
         guard = text.split('  identity:',1)[1].split('    if: >-',1)[1].split('    runs-on:',1)[0]
         subprocess.run(['node','-e',code,' '.join(guard.split()),'event'],check=True)
 
@@ -125,9 +137,20 @@ global.fetch = async (url, options) => {
     'Content-Range':'bytes ' + start + '-' + end + '/' + blob.length}})
 }
 async function test() {
-  await assert.rejects(restore(cwd, '0'.repeat(40)), /Unexpected revision/)
-  await restore(cwd, sha)
+  // Explicit null disables the real runner cache for transport and integrity probes.
+  const uncached = (revision, api) => restore(cwd, revision, api, null)
+  await assert.rejects(uncached('0'.repeat(40)), /Unexpected revision/)
+  await uncached(sha)
   assert.equal(attempts, 5)
+  const fs = require('node:fs')
+  const cache = cwd + '/.git/font-cache'
+  await restore(cwd, sha, undefined, cache)
+  assert.equal(attempts, 7) // both synthetic fonts have the same Git identity
+  await restore(cwd, sha, undefined, cache)
+  assert.equal(attempts, 7)
+  fs.writeFileSync(cache + '/' + fs.readdirSync(cache)[0], 'damaged')
+  await restore(cwd, sha, undefined, cache)
+  assert.equal(attempts, 9)
   const api = {request: async (endpoint, args) => {
     assert.equal(endpoint, 'GET /repos/{owner}/{repo}/git/blobs/{file_sha}')
     assert.equal(args.request.redirect, 'error')
@@ -135,10 +158,10 @@ async function test() {
     assert.match(args.file_sha, /^[a-f0-9]{40}$/)
     return {data: blob}
   }}
-  await restore(cwd, sha, api)
+  await uncached(sha, api)
   blob[0] = 0
-  await assert.rejects(restore(cwd, sha, api), /Unexpected font/)
-  await assert.rejects(restore(cwd, sha), /Unexpected font/)
+  await assert.rejects(uncached(sha, api), /Unexpected font/)
+  await assert.rejects(uncached(sha), /Unexpected font/)
 }
 test().catch(err => {console.error(err); process.exitCode = 1})
 """

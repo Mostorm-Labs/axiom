@@ -41,7 +41,12 @@ class WorkflowPublicationTests(unittest.TestCase):
          ({}, {'protocol_publish':True}, False),
          ({}, {'browser_probe_only':True}, False)]
   for gh,inputs,expected in cases:
-   with self.subTest(gh=gh,inputs=inputs):self.assertEqual(predicate('protocol-candidate',{**self.github,**gh},{**self.inputs,**inputs},self.needs),expected)
+   with self.subTest(gh=gh,inputs=inputs):
+    args=({**self.github,**gh},{**self.inputs,**inputs},self.needs)
+    retained=predicate('protocol-candidate',*args)
+    disposable=predicate('protocol-check',*args)
+    self.assertEqual(int(retained)+int(disposable),int(expected))
+    self.assertEqual(disposable,not gh and inputs in ({},{'web_preview':'validate'}))
  def test_nonpublishing_and_failure_paths(self):
   self.run_case(False,github={'event_name':'pull_request'},needs={'protocol-candidate':'success','publish-web-preview':'success','publish-npm':'success'})
   self.run_case(False,inputs={'protocol_validate':True},needs={'protocol-candidate':'success'})

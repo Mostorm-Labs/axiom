@@ -29,7 +29,7 @@ test("Android instrumentation build declares ELF and APK 16 KB gates", async () 
     "utf8",
   );
   const workflow = await readFile(
-    resolve(repositoryRoot, ".github/workflows/g0-android-instrumentation-adapter.yml"),
+    resolve(repositoryRoot, ".github/workflows/g0-platform-adapters.yml"),
     "utf8",
   );
 
@@ -61,6 +61,6 @@ test("Android instrumentation build declares ELF and APK 16 KB gates", async () 
   assert.equal(executableLines.length, 1, "emulator action script must not depend on sh multiline continuation");
   assert.match(executableLines[0], /python3 verification\/tools\/run_android_instrumentation\.py --app-apk/);
   assert.match(executableLines[0], /&& env AXIOM_EVIDENCE_SOURCE_COMMIT=/);
-  assert.equal(workflow.match(/npm run build\b/g)?.length, 1);
+  assert.equal(workflow.split("  apple-host:")[0].match(/npm run build\b/g)?.length, 1);
   assert.match(workflow, /node --test packages\/platform-harness-android\/test\/\*\.test\.mjs/);
 });

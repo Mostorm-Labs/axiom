@@ -228,8 +228,54 @@ void programmaticTextSession() {
        send({{"command","readTextObject"},{"objectId",child}}).at("value").at("content")=="Note","sticky text history");
     require(send({{"command","close"}}).value("ok",false),"close text session");
 }
+void atomicShapeSession() {
+    std::vector<std::uint8_t> bytes;
+    sdk::SessionCallbacks callbacks; callbacks.context=&bytes;
+    callbacks.operation=[](void* context,const std::uint8_t* data,std::size_t size) noexcept {
+        *static_cast<std::vector<std::uint8_t>*>(context)={data,data+size};
+    };
+    sdk::Session session(std::make_unique<RasterHost>(),callbacks);
+    const auto send=[&](const sdk::Json& input){return sdk::Json::parse(session.call(input.dump()));};
+    require(send({{"command","open"},{"documentId",std::string(32,'a')},{"builtinFonts",false}}).value("ok",false),"atomic open");
+    require(send({{"command","multi"},{"action","permission"},{"mode",1}}).value("ok",false),"atomic permission");
+    require(send({{"command","version"}}).at("features").at("scenePatchAtomic")==1,"atomic capability");
+    require(send({{"command","data"},{"action","attach"},{"capacity",1}}).value("ok",false),"atomic data attach");
+    const auto before=send({{"command","state"}}).at("value");
+    const sdk::Json basis={{"documentId",before.at("documentId")},{"target",before.at("target")},{"generation",before.at("generation")}};
+    const sdk::Json shape={{"id",std::string(31,'0')+"1"},{"kind","shape"},{"transform",{1,0,0,1,10,20}},
+      {"shape","rectangle"},{"width",30},{"height",40},{"style",{{"fill",{1,1,1,1}},{"stroke",{0,0,0,1}},
+      {"fillEnabled",true},{"strokeEnabled",true},{"strokeWidth",1},{"opacity",1}}}};
+    auto second=shape; second["id"]=std::string(31,'0')+"2";
+    sdk::Json request={{"command","insertSceneShapesAtomic"},{"basis",basis},{"objects",{shape,second}}};
+    auto invalid=request;invalid["objects"][1]["width"]=-1;
+    require(!send(invalid).value("ok",true) && bytes.empty() && send({{"command","state"}}).at("value").at("generation")==before.at("generation"),"atomic invalid write");
+    auto foreign=request;foreign["basis"]["target"]["viewEpoch"]="999";
+    require(send(foreign).value("code",std::string{})=="STALE" && bytes.empty(),"atomic target fence");
+    const auto receipt=send(request);
+    const auto decoded=semantic::SemanticCodec::decodeProtobufOperation(bytes);
+    require(receipt.value("ok",false) && receipt.value("changed",false) && receipt.contains("commit") && decoded.ok() &&
+      std::get<semantic::InsertObjectsOp>(decoded.operation.payload).objects.size()==2,"atomic session insert");
+    require(send(request).value("code",std::string{})=="STALE","atomic stale fence");
+    const auto fullState=send({{"command","state"}}).at("value");
+    const auto fullData=send({{"command","data"},{"action","status"}}).at("value");
+    auto next=request;next["basis"]["generation"]=fullState.at("generation");
+    next["objects"][0]["id"]=std::string(31,'0')+"3";
+    next["objects"][1]["id"]=std::string(31,'0')+"4";
+    require(!send(next).value("ok",true) && send({{"command","state"}}).at("value").at("generation")==fullState.at("generation") &&
+      send({{"command","state"}}).at("value").at("objects")==2 &&
+      send({{"command","data"},{"action","status"}}).at("value")==fullData,"full DataPort must reject before write");
+    const auto packet=send({{"command","data"},{"action","next"}}).at("value");
+    require(send({{"command","data"},{"action","release"},{"packet",packet}}).value("ok",false),"release atomic packet");
+    require(send({{"command","control"},{"kind","undo"}}).value("ok",false) &&
+      send({{"command","state"}}).at("value").at("objects")==0,"atomic session undo");
+    const auto undoPacket=send({{"command","data"},{"action","next"}}).at("value");
+    require(send({{"command","data"},{"action","release"},{"packet",undoPacket}}).value("ok",false),"release undo packet");
+    require(send({{"command","control"},{"kind","redo"}}).value("ok",false) &&
+      send({{"command","state"}}).at("value").at("objects")==2,"atomic session history");
+}
 }
 int main(){
+    atomicShapeSession();
     programmaticSession();
     programmaticTextSession();
     programmaticImageSession();

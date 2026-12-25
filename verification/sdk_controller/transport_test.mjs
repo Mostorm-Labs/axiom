@@ -87,6 +87,44 @@ test('Portable native controller works without structuredClone in Hermes',async(
  }finally{globalThis.structuredClone=original;}
 });
 
+test('Atomic scene calls through the portable RN transport copy inputs and fence the owner',async()=>{
+ const original=globalThis.structuredClone;globalThis.structuredClone=undefined;
+ let release;const gate=new Promise(r=>release=r);const requests=[];
+ const target={runtimeEpoch:'1',viewId:'2',viewEpoch:'3',attachmentEpoch:'4'};
+ const documentId='10000000000000000000000000000000';
+ const basis={owner:'A',documentId,target:{...target},generation:'1'};
+ const object={id:'20000000000000000000000000000000',kind:'shape',shape:'rectangle',transform:[1,0,0,1,5,6],width:10,height:12,
+   style:{fill:[1,1,1,1],stroke:[0,0,0,1],fillEnabled:true,strokeEnabled:true,strokeWidth:1,opacity:1}};
+ const c=module.createTransportController({owner:'A',version:'test',async request(command,args){
+   requests.push({command,args});
+   if(command==='version'){await gate;return {ok:true,features:{scenePatchAtomic:1}};}
+   if(command==='state')return {ok:true,value:{documentId,target,generation:'1'}};
+   if(command==='readSceneIndex')return {ok:true,value:{generation:'1',objects:[]}};
+   if(command==='insertSceneShapesAtomic')return {ok:true,changed:true,generation:'2',commit:{operationId:object.id,runtimeEpoch:'1',ordinal:'1'}};
+   throw Error('unexpected command');
+ },subscribe(){return()=>{};},async close(){}});
+ try {
+   const pending=c.importSceneJsonAtomic({version:1,objects:[object]},{basis});
+   object.transform[4]=999;basis.target.viewEpoch='99';release();
+   const result=await pending;
+   assert.equal(result.status,'applied');assert.equal(result.generation,'2');
+   const writes=requests.filter(r=>r.command==='insertSceneShapesAtomic');
+   assert.equal(writes.length,1);assert.equal(writes[0].args.objects[0].transform[4],5);
+   assert.equal(writes[0].args.basis.target.viewEpoch,'3');
+   await assert.rejects(c.applyScenePatchAtomic([],{basis:{...basis,owner:'foreign'}}),e=>e.code==='WRONG_RUNTIME');
+   assert.equal(requests.filter(r=>r.command==='insertSceneShapesAtomic').length,1);
+ } finally {globalThis.structuredClone=original;await c.close();}
+});
+
+test('Atomic RN transport never falls back if native capability is missing',async()=>{
+ const calls=[];
+ const c=module.createTransportController({owner:'A',version:'test',async request(command){
+   calls.push(command);return {ok:true,features:{}};
+ },subscribe(){return()=>{};},async close(){}});
+ await assert.rejects(c.importSceneJsonAtomic({version:1,objects:[]},{basis:{owner:'A'}}),e=>e.code==='UNSUPPORTED_ATOMIC');
+ assert.deepEqual(calls,['version']);await c.close();
+});
+
 test('Native reads reject while close is waiting for its owner',async()=>{
  let release;const barrier=new Promise(r=>release=r);
  const c=module.createTransportController({owner:'A',version:'0.3.0',async request(){return {ok:true,value:{}};},subscribe(){return()=>{};},close:()=>barrier});

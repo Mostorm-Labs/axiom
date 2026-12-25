@@ -1,0 +1,61 @@
+name: Prepare disposable Linux PR compiler cache
+description: Restore only public object files from the current PR cache namespace
+inputs:
+  lane:
+    description: Build tree and target identity
+    required: true
+outputs:
+  key:
+    description: Immutable entry to save after a successful build
+    value: ${{ steps.enable.outputs.key }}
+runs:
+  using: composite
+  steps:
+    - id: tool
+      shell: bash
+      continue-on-error: true
+      env:
+        LANE: ${{ inputs.lane }}
+        LOCKS: ${{ hashFiles('*.lock.json', 'CMakeLists.txt', '**/*.cmake', '.github/routing/semantic-check.sh', '.github/workflows/semantic-sdk-consumer-validation.yml', '.github/actions/semantic-cache/action.yml') }}
+        PR: ${{ github.event.number }}
+      run: |
+        set -euo pipefail
+        cd "$RUNNER_TEMP"
+        curl -fsSL --max-time 30 https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-linux-x86_64-glibc.tar.gz -o cc.tar.gz
+        echo '239cfd2344a3de92629c7a517fea55f6d81f72bfcfae16075e6415628a57202a  cc.tar.gz' | sha256sum -c -
+        mkdir cc-bin
+        tar -xzf cc.tar.gz -C cc-bin --strip-components=1 --wildcards '*/ccache'
+        cc-bin/ccache --version
+        test -n "$LOCKS"
+        fingerprint=$( { uname -m; c++ --version; sha256sum "$(command -v c++)" "$(c++ -print-prog-name=cc1plus)"; cmake --version; } | sha256sum | cut -d' ' -f1)
+        echo "prefix=pr-cc-v1-$PR-linux-x64-$LANE-$fingerprint-$LOCKS-" >> "$GITHUB_OUTPUT"
+    - id: restore
+      if: steps.tool.outcome == 'success'
+      continue-on-error: true
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/pr-objects
+        key: ${{ steps.tool.outputs.prefix }}${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ steps.tool.outputs.prefix }}
+    - id: enable
+      if: steps.tool.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      env:
+        PREFIX: ${{ steps.tool.outputs.prefix }}
+      run: |
+        set -euo pipefail
+        export CCACHE_DIR="$RUNNER_TEMP/pr-objects" CCACHE_CONFIGPATH=/dev/null
+        export CCACHE_COMPILERCHECK=content CCACHE_NODIRECT=true CCACHE_MAXSIZE=400M
+        launcher="$RUNNER_TEMP/cc-bin/ccache"
+        "$launcher" -z
+        {
+          echo "CCACHE_DIR=$CCACHE_DIR"
+          echo "CCACHE_TEMPDIR=$RUNNER_TEMP/cc-scratch"
+          echo "CCACHE_CONFIGPATH=/dev/null"
+          echo "CCACHE_COMPILERCHECK=content"
+          echo "CCACHE_NODIRECT=true"
+          echo "CCACHE_MAXSIZE=400M"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=$launcher"
+        } >> "$GITHUB_ENV"
+        echo "key=$PREFIX$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"

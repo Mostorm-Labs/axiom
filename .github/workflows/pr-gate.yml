@@ -1,33 +1,61 @@
 name: PR checks
+run-name: >-
+  ${{ github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'verify' }}
+  #${{ github.event.number }} ${{ github.base_ref }} ${{ github.event.pull_request.base.sha }}
+  ${{ github.sha }} ${{ github.event.pull_request.changed_files }}
+  ${{ vars.AXIOM_APPLE_POOL == 'isolated-v1' && 'review' || 'hosted' }}
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, ready_for_review]
+    types: [opened, synchronize, reopened, edited]
 permissions:
   contents: read
 concurrency:
-  group: pr-checks-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: >-
+    pr-checks-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.pull_request.base.sha }}-${{ github.sha }}-${{ github.event.pull_request.changed_files }}-${{ github.actor_id }}-${{ vars.AXIOM_APPLE_POOL == 'isolated-v1' }}-${{ github.run_attempt }}
+  cancel-in-progress: false
 jobs:
   classify:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     outputs:
+      prior: ${{ steps.prior.outputs.result }}
       selected: ${{ steps.select.outputs.selected }}
+      simulator: ${{ steps.select.outputs.simulator }}
       sdk_platforms: ${{ steps.select.outputs.sdk_platforms }}
     steps:
       - uses: actions/checkout@v4
         with:
+          sparse-checkout: |
+            tools/ci
+            .github/routing
           fetch-depth: 0
           persist-credentials: false
+      - id: prior
+        if: github.event.action == 'edited' && !github.event.changes.base && github.run_attempt == 1 && vars.AXIOM_APPLE_POOL != 'isolated-v1'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          result-encoding: string
+          script: |
+            return await require('./.github/routing/pr-equivalent.cjs')({github, context})
       - id: select
         env:
+          PRIOR: ${{ steps.prior.outputs.result }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           COUNT: ${{ github.event.pull_request.changed_files }}
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$PRIOR" =~ ^[1-9][0-9]+$ ]]; then
+            echo 'selected=[]' >> "$GITHUB_OUTPUT"
+            echo "Verified original PR gate in run $PRIOR" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           python3 tools/ci/classify.py "$BASE" "$HEAD" "$COUNT" > selection.json
           python3 -c 'import json,os; x=json.load(open("selection.json"))["selected"]; f=open(os.environ["GITHUB_OUTPUT"],"a"); print("selected="+json.dumps(x,separators=(",",":")),file=f); print("sdk_platforms="+json.dumps([p for p in ("web","windows") if p in x or (p == "web" and "mcp" in x)],separators=(",",":")),file=f)'
+          python3 -c 'import json;print("simulator="+json.dumps(json.load(open("selection.json"))["simulator"]))' >> "$GITHUB_OUTPUT"
           cat selection.json >> "$GITHUB_STEP_SUMMARY"
   docs:
     needs: classify
@@ -35,8 +63,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 0, persist-credentials: false}
-      - run: git diff --check "${{ github.event.pull_request.base.sha }}" HEAD
+        with: {fetch-depth: 2, persist-credentials: false}
+      - run: git diff --check HEAD^1 HEAD
+      - run: python3 tools/check_docs.py
   skill:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'skill')
@@ -46,7 +75,7 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
-      - run: if test -f verification/scene_skill/login.test.mjs; then node --test verification/scene_skill/login.test.mjs; fi
+      - run: node --test verification/scene_skill/login.test.mjs
       - run: python3 tools/ci/validate_special.py skill
   plugin:
     needs: classify
@@ -80,12 +109,38 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
+      - run: python3 -m unittest tools.ci.test_mcp_artifact tools.release.tests.test_mcp_package -v
       - uses: actions/download-artifact@v4
         with:
           name: ci-sdk-web-mcp
           path: out/mcp-sdk
+      - name: Check same-run Web SDK archive before extraction
+        env:
+          WEB_RECEIPT: ${{ needs.sdk.outputs.web_receipt }}
+        run: python3 -m tools.ci.web_receipt verify out/mcp-sdk/axiom-sdk-js.zip
       - name: Verify SDK artifact and test isolated MCP consumer
         run: python3 -m tools.ci.test_mcp_sdk out/mcp-sdk/axiom-sdk-js.zip "${{ github.sha }}" out/mcp-candidate
+  rn:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'rn')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: node --test verification/sdk_web_diagnostic/demo-project.test.mjs
+      - run: python3 -m unittest tools.release.tests.test_native_package tools.release.tests.test_demo_hosts -v
+  live:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'live')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: node --test packages/axiom-live/test/*.test.mjs
   protocol_package:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'protocol_package')
@@ -96,11 +151,13 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - name: Check generated package and packaging contracts
-        run: python3 tools/ci/protocol_package.py
+        run: test -f sdk/protocol/package.json && python3 tools/ci/protocol_package.py
   core:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'core')
-    uses: ./.github/workflows/g0-pr-ci-dag.yml
+    uses: ./.github/workflows/g0-conformance.yml
+    with:
+      cadence: PR
   semantic:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'core')
@@ -115,7 +172,9 @@ jobs:
   windows_adapter:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'windows')
-    uses: ./.github/workflows/g0-windows-native-adapter.yml
+    uses: ./.github/workflows/g0-platform-adapters.yml
+    with:
+      platform: windows
   android:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'android')
@@ -125,17 +184,65 @@ jobs:
   android_adapter:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'android')
-    uses: ./.github/workflows/g0-android-instrumentation-adapter.yml
-  apple:
-    needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'apple')
-    uses: ./.github/workflows/ci-native.yml
+    uses: ./.github/workflows/g0-platform-adapters.yml
     with:
-      targets: '["ios-arm64","ios-simulator-arm64"]'
-  apple_adapter:
+      platform: android
+  ios_bundle:
     needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'apple')
-    uses: ./.github/workflows/g0-apple-xctest-adapter.yml
+    if: vars.AXIOM_APPLE_POOL != 'isolated-v1' && contains(fromJSON(needs.classify.outputs.selected), 'apple')
+    uses: ./.github/workflows/pr-ios.yml
+    with:
+      simulator: ${{ needs.classify.outputs.simulator }}
+  apple:
+    needs: [classify, ios_bundle]
+    if: always() && !cancelled() && contains(fromJSON(needs.classify.outputs.selected), 'apple')
+    permissions: &apple-read
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        role: ${{ fromJSON(needs.classify.outputs.simulator == 'false' && '["ios-arm64"]' || '["ios-arm64","ios-simulator-arm64"]') }}
+    uses: ./.github/workflows/pr-apple-check.yml
+    with:
+      role: ${{ matrix.role }}
+      bundled: ${{ vars.AXIOM_APPLE_POOL != 'isolated-v1' }}
+      outcome: ${{ fromJSON(toJSON(needs.ios_bundle.outputs))[matrix.role == 'ios-arm64' && 'device' || 'simulator'] }}
+  apple_adapter:
+    needs: [classify, ios_bundle]
+    if: always() && !cancelled() && contains(fromJSON(needs.classify.outputs.selected), 'apple')
+    permissions: *apple-read
+    uses: ./.github/workflows/pr-apple-check.yml
+    with:
+      role: adapter
+      bundled: ${{ vars.AXIOM_APPLE_POOL != 'isolated-v1' }}
+      outcome: ${{ needs.ios_bundle.outputs.adapter }}
+  macos:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'macos')
+    permissions: *apple-read
+    uses: ./.github/workflows/pr-apple-check.yml
+    with:
+      role: macos-arm64
+  mac_host:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'mac_host')
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            tools
+      - name: Check Darwin shell syntax and main assignment behavior with simulated identities
+        run: |
+          set -euo pipefail
+          for script in mac-checkout mac-identity mac-tools; do
+            /bin/bash -n ".github/routing/$script.sh"
+          done
+          node --test .github/routing/main-route.test.cjs
   ci:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'ci')
@@ -143,8 +250,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - run: node --test .github/routing/main-route.test.cjs
-      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_pr_gate tools.ci.test_native_verification tools.ci.test_mcp_artifact tools.release.tests.test_mcp_package verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_routing -v
+      - name: Lint all workflows
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$RUNNER_TEMP/lint.tar.gz"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/lint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/lint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= .github/workflows/*.yml
+      - run: node --test .github/routing/*.test.cjs tools/release/tests/*.test.cjs
+      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
+  release:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'release')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: python3 -m unittest discover -s tools/release/tests -v
+      - run: python3 -m unittest discover -s .github/desktop -v
   infrastructure:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')
@@ -169,16 +294,31 @@ jobs:
   pr-gate:
     name: pr-gate
     if: ${{ always() }}
-    needs: [classify, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, infrastructure, release_contract, semantic_producer, skia_producer]
+    needs: [classify, ios_bundle, mac_host, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
     runs-on: ubuntu-24.04
     steps:
+      - name: Require the selected bundle including evidence uploads
+        if: always() && vars.AXIOM_APPLE_POOL != 'isolated-v1' && contains(fromJSON(needs.classify.outputs.selected), 'apple')
+        env:
+          RESULT: ${{ needs.ios_bundle.result }}
+        run: test "$RESULT" = success
       - name: Reject cancelled workflow
         if: ${{ cancelled() }}
         run: exit 1
       - uses: actions/checkout@v4
         if: ${{ !cancelled() }}
-        with: {persist-credentials: false}
-      - if: ${{ !cancelled() }}
+        with: {persist-credentials: false, sparse-checkout: tools/ci}
+      - name: Verify equivalent metadata event
+        if: always() && needs.classify.outputs.prior != ''
+        env:
+          PRIOR: ${{ needs.classify.outputs.prior }}
+          RESULT: ${{ needs.classify.result }}
+          SELECTED: ${{ needs.classify.outputs.selected }}
+        run: |
+          [[ "$PRIOR" =~ ^[1-9][0-9]+$ && "$RESULT" == success && "$SELECTED" == '[]' ]]
+          echo "Original gate: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$PRIOR"
+      - name: Validate selected jobs
+        if: ${{ !cancelled() && needs.classify.outputs.prior == '' }}
         env:
           SELECTION: ${{ needs.classify.outputs.selected }}
           NEEDS: ${{ toJSON(needs) }}

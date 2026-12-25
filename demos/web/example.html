@@ -1213,6 +1213,15 @@
       <div class="debug-row"><p>重开画板后，撤销历史重新开始。</p><button class="debug-apply" id="apply-cache" type="button">应用并重开</button></div>
     </section>
     <section class="debug-section">
+      <h3 class="debug-title">工程文件<small>.axiom</small></h3>
+      <div class="debug-row debug-files">
+        <button id="project-export" type="button">下载工程副本</button>
+        <button id="project-import" type="button">打开工程</button>
+        <input id="project-file" type="file" accept=".axiom" hidden>
+      </div>
+      <small>外部工程在新画板编辑，保存时需下载副本；原文件不会被覆盖。</small>
+    </section>
+    <section class="debug-section">
       <h3 class="debug-title">诊断文件<small>.axiom-debug</small></h3>
       <div class="debug-row debug-files">
         <button id="debug-export" type="button">导出诊断文件</button>
@@ -1290,6 +1299,7 @@
 import {BRUSH_META, RACK_ORDER, physicalToolSVG, bindPenRack} from './pen-rack.mjs';
 import {createAnchorLayer} from './axiom.mjs';
 import {createDemoBoardHost} from './demo-boards.mjs';
+import {installDemoLive} from './demo-live.mjs';
 import {installDemoDiagnostics, openDemoRuntime} from './demo-diagnostics.mjs';
 import {
   DEMO_APPEARANCE_RANGES, DEMO_BACKGROUND_MODES, DEMO_BOARD_ACTIONS, DEMO_BOARD_CHROME, DEMO_BOARD_ZOOM, DEMO_CHROME_ICONS, DEMO_CHROME_THEME,
@@ -2032,6 +2042,7 @@ try {
     }
   };
   const boardSessions = group(board, 'board-session-actions');
+  installDemoLive({controller:sdk, board:boardSlot, container:boardSessions, signal:boardSignal});
   button(boardSessions, DEMO_BOARD_CHROME.create, openPreset, 'new-board');
   const switchPanel = $('switch-board-panel');
   function openBoardList() {
@@ -5339,6 +5350,7 @@ try {
     cancelAnimationFrame(videoToolbarFrame); video = undefined;
   };
   boardSlot.close = async () => {
+    boardSlot.stopLive?.();
     await sdk.close();
     disposeBoard();
   };

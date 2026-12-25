@@ -1,3 +1,4 @@
+param([switch]$Preflight)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_NAME -cne 'windows-ci-02' -or $env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'Unexpected runner' }
 . "$PSScriptRoot\identity.ps1"
@@ -10,15 +11,23 @@ $dir = Join-Path $env:ProgramData "AxiomUI-$id"
 if (Test-Path -LiteralPath $dir) { throw 'Collision' }
 [IO.Directory]::CreateDirectory($dir,$access) | Out-Null
 try {
-    $zip = Join-Path $dir 'request.zip'
-    [IO.File]::Copy("$env:ROOT\request.zip",$zip,$false)
-    $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+    if (!$Preflight) {
+        $zip = Join-Path $dir 'request.zip'
+        [IO.File]::Copy("$env:ROOT\request.zip",$zip,$false)
+        $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+    }
     foreach ($name in 'response.json','installed.json','unpacked.json','ui.xml') {
         $out = Join-Path $dir $name
         [IO.File]::WriteAllText($out,'')
         $file = Get-Acl -LiteralPath $out
         $file.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($ui,'Write','Allow'))
         Set-Acl -LiteralPath $out -AclObject $file
+    }
+    if ($Preflight) {
+        [IO.File]::Copy("$PSScriptRoot\preflight.ps1", "$dir\preflight.ps1")
+        $digest = (Get-FileHash "$dir\preflight.ps1").Hash
+        "id=$id","launcher=$digest" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        return
     }
     $request = Get-Content -Raw "$env:ROOT\packet\request.json" | ConvertFrom-Json
     Push-Location -LiteralPath $dir

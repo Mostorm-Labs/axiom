@@ -23,17 +23,17 @@ test("semantic bootstrap is explicitly non-G1 and bound to deterministic sources
 });
 
 test("PR workflow exposes the accepted dependency layers and aggregate always runs", async () => {
-  const workflow = await readFile(join(root, ".github/workflows/g0-pr-ci-dag.yml"), "utf8");
+  const workflow = await readFile(join(root, ".github/workflows/g0-conformance.yml"), "utf8");
   for (const name of ["verification/schema-validate", "platform/protocol-seed", "conformance/pr-seed", "platform/pr-contract", "platform/pr-decision"]) {
     assert.match(workflow, new RegExp(name.replace("/", "\\/")));
   }
   assert.match(workflow, /needs:\s*\[schema-validate, protocol-seed, semantic-seed\]/);
-  assert.match(workflow, /if:\s*\$\{\{ always\(\) \}\}/);
+  assert.match(workflow, /always.*inputs.cadence == 'PR'/);
   assert.match(workflow, /npm run test --workspace @axiom\/platform-harness-runner/);
   for (const layer of ["schema", "protocol", "semantic", "platform"]) {
-    assert.match(workflow, new RegExp(`inputs\\.failure_layer \\}\\}" = ${layer}`));
+    assert.match(workflow, new RegExp(`inputs\\.failure_layer .*\\}\\}" = ${layer}`));
   }
-  const protocolWorkflow = await readFile(join(root, ".github/workflows/g0-platform-protocol-seed.yml"), "utf8");
+  const protocolWorkflow = await readFile(join(root, ".github/workflows/g0-conformance.yml"), "utf8");
   assert.doesNotMatch(protocolWorkflow, /npm exec -- axiom-platform-conformance/);
   assert.match(protocolWorkflow, /node packages\/platform-conformance-cli\/dist\/main\.js protocol/);
 });

@@ -12,7 +12,7 @@ export function createDemoBoardHost({container, source, newOptions, onSwitch = (
   }
 
   function activate(board) {
-    if (active) show(active, false);
+    if (active && active !== board) { active.stopLive?.(); show(active, false); }
     active = board;
     show(board, true);
     requestAnimationFrame(() => { if (active === board) board.view.contentWindow?.focus(); });
@@ -41,6 +41,7 @@ export function createDemoBoardHost({container, source, newOptions, onSwitch = (
       Object.assign(next, await ready);
       previous?.assertIdle();
       if (replace && previous) {
+        previous.stopLive?.();
         await previous.close();
         boards.splice(boards.indexOf(previous), 1, next);
         previous.view.remove();
@@ -68,6 +69,7 @@ export function createDemoBoardHost({container, source, newOptions, onSwitch = (
       activate(board);
     },
     create: preset => stage(preset, newOptions?.(active), false),
+    openProject: options => stage(null, options, false),
     replace: options => stage(null, options, true),
     switchTo(board) {
       if (pending || !boards.includes(board)) throw new Error('画板暂不可切换');

@@ -8,6 +8,7 @@
 #include <random>
 #include <limits>
 #include <cmath>
+#include <chrono>
 
 namespace canvas::sdk {
 namespace {
@@ -17,6 +18,23 @@ bool validRenderLimit(const Json& value) {
 std::string error(const char* code){return Json{{"ok",false},{"code",code}}.dump();}
 bool validDimensions(float w,float h,float dpr){return std::isfinite(w)&&std::isfinite(h)&&std::isfinite(dpr)&&w>0&&h>0&&dpr>0&&w*dpr<=16384&&h*dpr<=16384;}
 bool valid(const NativeView& v){return v.canonical&&v.preview&&v.canonical!=v.preview&&validDimensions(v.width,v.height,v.dpr);}
+// A logical CPU-only target. Image export uses the Runtime's production raster
+// renderer; no presentation or platform display receipt is synthesized here.
+class HeadlessPlatform final : public NativeSessionPlatform {
+ runtime::RuntimeComposition* owner_=nullptr;
+ std::uint32_t width_,height_;
+public:
+ HeadlessPlatform(std::uint32_t w,std::uint32_t h):width_(w),height_(h){}
+ Json open(runtime::RuntimeComposition& owner,const Json&) override {owner_=&owner;return {{"ok",owner.bindSurface(width_,height_)}};}
+ bool attach(const NativeView&) override {return false;}
+ bool detach() override {return false;}
+ bool resize(float,float,float) override {return false;}
+ bool lose() override {return false;}
+ Json frame(bool) override {return {{"ok",owner_&&runtime::RuntimePlatformAccess::core(*owner_).headlessOwnerPump()}};}
+ bool shutdown() override {return true;}
+ void release() noexcept override {owner_=nullptr;}
+ std::uint64_t nowNs() const noexcept override {return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());}
+};
 std::string opaque(){std::random_device random;std::string s;constexpr char hex[]="0123456789abcdef";for(unsigned i=0;i<16;++i){const auto b=random()&255;s+=hex[b>>4];s+=hex[b&15];}return s;}
 
 class PlatformInputPause {
@@ -58,7 +76,7 @@ public:
  std::vector<std::uint8_t> snapshot;
  std::unique_ptr<Session> session;
  std::uint64_t generation=0;
- bool attached=false,busy=false,importPaused=false;
+ bool attached=false,busy=false,importPaused=false,headless=false;
  std::map<std::pair<input::InputSourceId,input::PointerId>,input::PointerKey> contacts;
  std::optional<input::PointerKey> observedRound;
  void observe(const input::PointerKey& key, AndroidInkFeedback& feedback) {
@@ -120,6 +138,28 @@ std::string NativeSessions::create(std::string_view json,std::span<const std::ui
  auto entry=std::make_unique<Entry>();entry->options=options;entry->legacyTemporaryRoot=std::move(legacyTemporaryRoot);entry->snapshot={bytes.begin(),bytes.end()};
  std::string token;do{token=opaque();}while(sessions_.contains(token));sessions_.emplace(token,std::move(entry));return token;
 }
+std::string NativeSessions::createHeadless(std::string_view json,std::span<const std::uint8_t> bytes,std::uint32_t width,std::uint32_t height){
+ if(!width||!height||width>16384||height>16384)throw std::invalid_argument("headless dimensions");
+ const auto token=create(json,bytes);
+ try {
+  auto* e=find(token);
+  auto session=std::make_unique<Session>(std::make_unique<HeadlessPlatform>(width,height));
+  auto open=e->options;open["command"]="open";
+  if(!Json::parse(session->call(open.dump(),e->snapshot)).value("ok",false))throw std::runtime_error("headless open rejected");
+  const auto permission=e->options.value("permission",std::string("unconfigured"));
+  const int mode=permission=="unconfigured"?0:permission=="localSingleUser"?1:permission=="contextUnavailable"?2:-1;
+  if(mode<0||!Json::parse(session->call(Json{{"command","multi"},{"action","permission"},{"mode",mode}}.dump())).value("ok",false))throw std::invalid_argument("permission");
+  e->session=std::move(session);e->snapshot.clear();e->attached=true;e->headless=true;e->generation=1;
+  return token;
+ } catch(...) {sessions_.erase(token);throw;}
+}
+bool NativeSessions::pumpHeadless(const std::string& token,std::uint32_t steps){
+ if(std::this_thread::get_id()!=thread_||!steps||steps>1024)return false;
+ auto* e=find(token);if(!e||!e->headless||e->busy||!e->session)return false;
+ e->busy=true;struct Reset{bool& busy;~Reset(){busy=false;}}reset{e->busy};
+ for(std::uint32_t i=0;i<steps;++i)if(!Json::parse(e->session->call(R"({"command":"frame"})")).value("ok",false))return false;
+ return true;
+}
 std::uint64_t NativeSessions::attach(const std::string& token,const NativeView& view){
  if(std::this_thread::get_id()!=thread_||!valid(view))return 0;
  auto* e=find(token);if(!e||e->busy||e->attached||e->generation==std::numeric_limits<std::uint64_t>::max())return 0;
@@ -137,20 +177,20 @@ std::uint64_t NativeSessions::attach(const std::string& token,const NativeView& 
 }
 bool NativeSessions::detach(const std::string& token,std::uint64_t generation){
  if(std::this_thread::get_id()!=thread_)return false;
- auto* e=find(token);if(!e||e->busy||!e->attached||e->generation!=generation||e->importPaused||!e->cancel())return false;
+ auto* e=find(token);if(!e||e->headless||e->busy||!e->attached||e->generation!=generation||e->importPaused||!e->cancel())return false;
  if(!e->platform().detach())return false;
  e->attached=false;return true;
 }
 bool NativeSessions::resize(const std::string& token,std::uint64_t generation,float w,float h,float dpr){
  if(std::this_thread::get_id()!=thread_||!validDimensions(w,h,dpr)||std::round(w*dpr)<1||std::round(h*dpr)<1)return false;
- auto* e=find(token);if(!e||e->busy||!e->attached||e->generation!=generation||e->importPaused||!e->cancel())return false;
+ auto* e=find(token);if(!e||e->headless||e->busy||!e->attached||e->generation!=generation||e->importPaused||!e->cancel())return false;
  e->platform().cancelPlatformInput();
  return Json::parse(e->session->call(Json{{"command","resize"},{"width",w},{"height",h},{"dpr",dpr}}.dump())).value("ok",false);
 }
 bool NativeSessions::frame(const std::string& token,std::uint64_t generation,std::uint64_t* presented,
                            input::InputSourceId coveredSource,input::PointerId coveredPointer){
  if(std::this_thread::get_id()!=thread_)return false;
- auto* e=find(token);if(!e||e->busy||!e->attached||e->generation!=generation)return false;
+ auto* e=find(token);if(!e||e->headless||e->busy||!e->attached||e->generation!=generation)return false;
  e->busy=true;struct Reset{bool& busy;~Reset(){busy=false;}}reset{e->busy};
  if(e->importPaused) {
   (void)e->session->importLegacyAction("advanceSingle");
@@ -179,7 +219,7 @@ bool NativeSessions::frame(const std::string& token,std::uint64_t generation,std
 bool NativeSessions::hover(const std::string& token, std::uint64_t generation, float x, float y, std::uint32_t* cursor) {
  if (std::this_thread::get_id() != thread_ || !std::isfinite(x) || !std::isfinite(y)) return false;
  auto* entry = find(token);
- if (!entry || entry->busy || !entry->attached || entry->generation != generation) return false;
+ if (!entry || entry->headless || entry->busy || !entry->attached || entry->generation != generation) return false;
  entry->busy = true;
  struct Reset { bool& busy; ~Reset() { busy = false; } } reset{entry->busy};
  auto& composition = *entry->session->composition();
@@ -191,7 +231,7 @@ bool NativeSessions::navigate(const std::string& token,std::uint64_t generation,
                              const interaction::ViewportNavigationSample& sample){
  if(std::this_thread::get_id()!=thread_)return false;
  auto* e=find(token);
- if(!e||e->busy||!e->attached||e->generation!=generation||!e->session||e->importPaused)return false;
+ if(!e||e->headless||e->busy||!e->attached||e->generation!=generation||!e->session||e->importPaused)return false;
  e->busy=true;struct Reset{bool& busy;~Reset(){busy=false;}}reset{e->busy};
  PlatformInputPause pause(e->platform());
  if(e->contacts.empty()&&!pause.begin())return false;
@@ -200,7 +240,7 @@ bool NativeSessions::navigate(const std::string& token,std::uint64_t generation,
 bool NativeSessions::input(const std::string& token,std::uint64_t generation,
                            const input::PlatformPointerBatch& batch,AndroidInkFeedback* feedback){
  if(std::this_thread::get_id()!=thread_||batch.samples.empty()||batch.samples.size()>4096)return false;
- auto* e=find(token);if(!e||!e->attached||e->busy||e->generation!=generation||e->importPaused)return false;
+ auto* e=find(token);if(!e||e->headless||!e->attached||e->busy||e->generation!=generation||e->importPaused)return false;
  const auto& identity=batch.samples.front();
  if(identity.source<1||identity.source>3||batch.sourceLost||batch.terminalCancel)return false;
  for(const auto& sample:batch.samples)if(sample.source!=identity.source||sample.pointer!=identity.pointer)return false;

@@ -114,18 +114,18 @@ class CiTriggerBoundaryTest(unittest.TestCase):
     def test_build_environment_delegates_v2_matrix_without_rewriting_skia_consumer(self):
         workflow = (WORKFLOWS / "build-environment-contract.yml").read_text(encoding="utf-8")
         self.assertIn("uses: ./.github/workflows/semantic-sdk-consumer-validation.yml", workflow)
-        self.assertIn("semantic-sdk.lock.json", workflow)
+        self.assertIn("semantic-sdk.lock.json", (WORKFLOWS / "semantic-sdk-consumer-validation.yml").read_text())
         skia = workflow.split("  skia-historical-consumer:", 1)[1].split("\n  sdk-infrastructure:", 1)[0]
         self.assertIn("tools/skia/fetch.py", skia)
         self.assertIn("android-x86_64-gles3", skia)
         self.assertNotIn("semantic-sdk-consumer-validation", skia)
 
     def test_pr_dag_owns_protocol_verification_except_for_standalone_workflow_edits(self):
-        standalone = trigger_block("g0-platform-protocol-seed.yml")
+        standalone = trigger_block("g0-conformance.yml")
         self.assertNotIn('  pull_request:', standalone)
         self.assertNotIn('  push:', standalone)
         self.assertIn("workflow_dispatch:", standalone)
-        dag = (WORKFLOWS / "g0-pr-ci-dag.yml").read_text(encoding="utf-8")
+        dag = (WORKFLOWS / "g0-conformance.yml").read_text(encoding="utf-8")
         for check in ('workflow_call:', 'tools/validate_workspace.py',
                       '--boundary in-process --boundary serialized-loopback',
                       'git diff --exit-code -- platform/protocol/v1', 'name: platform/pr-decision'):
@@ -138,8 +138,22 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         for path in ('semantic-sdk.lock.json', 'tools/sdk/a.py', 'deps.lock.json', 'tools/setup_build_environment.py'):
             self.assertIn('infrastructure', classify([path]))
         environment = (WORKFLOWS / "build-environment-contract.yml").read_text(encoding="utf-8")
-        self.assertIn("semantic-v2-detect:", environment)
-        self.assertIn("if: needs.semantic-v2-detect.outputs.locked == 'true'", environment)
+        self.assertNotIn("semantic-v2-detect:", environment)
+        self.assertNotIn("semantic-v2-result:", environment)
+        self.assertIn("uses: ./.github/workflows/semantic-sdk-consumer-validation.yml", environment)
+        self.assertIn("needs: [preflight, native, cross]", consumer)
+        import subprocess
+        import textwrap
+        script = textwrap.dedent(consumer.split("  result:\n")[1].split("run: |\n")[1])
+        def passes(locked="true", native="success", cross="success", preflight="success"):
+            return subprocess.run(["bash", "-ec", script], env=dict(
+                LOCKED=locked, NATIVE=native, CROSS=cross, PREFLIGHT=preflight)).returncode == 0
+        self.assertTrue(passes())
+        self.assertTrue(passes("false", "skipped", "skipped"))
+        self.assertFalse(passes("", "skipped", "skipped"))
+        for result in ("failure", "cancelled", "skipped", ""):
+            for job in ("native", "cross", "preflight"):
+                self.assertFalse(passes(**{job: result}))
         for workflow in (environment, trigger_block("semantic-sdk-producer-contract.yml")):
             self.assertNotIn('- "verification/tests/test_ci_trigger_boundaries.py"', workflow)
 
@@ -186,6 +200,11 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         github_job = release.split("\n  publish:\n", 1)[1].split("\n  publish-npm:\n", 1)[0]
         collector = release.split("  verify-release:\n", 1)[1].split("  publish-web-preview:", 1)[0]
         self.assertIn("needs: [identity, build, react-native, handoff]", collector)
+        handoff = release.split("\n  handoff:\n", 1)[1].split("\n  verify-release:", 1)[0]
+        for job in ("build", "react-native", "release-conformance", "release-semantic",
+                    "protocol-candidate", "desktop-preflight"):
+            self.assertIn(job, handoff.split("    needs: ")[1].splitlines()[0])
+            self.assertIn(f"needs.{job}.result == 'success'", handoff)
         self.assertIn("local_delivery collect", collector)
         self.assertIn("needs: [identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]", github_job)
         self.assertIn("--verify-release release-assets", github_job)
@@ -194,8 +213,11 @@ class CiTriggerBoundaryTest(unittest.TestCase):
             self.assertNotIn(forbidden, rn)
         # Protocol handoff stays on the release Mac.
         for workflow in (release, rn):
-            for forbidden in ("actions/cache", "actions: write"):
-                self.assertNotIn(forbidden, workflow)
+            self.assertNotIn("actions/cache", workflow)
+            self.assertEqual(workflow.count("actions: write"), 1)
+            self.assertEqual(workflow.count("actions: write\n      contents: read\n    uses: ./.github/workflows/sdk-route.yml"), 1)
+        self.assertNotIn("actions: write", rn.split("  native:\n", 1)[1])
+        self.assertNotIn("actions: write", release.split("  protocol-candidate:\n", 1)[1])
         self.assertNotIn("actions/upload-artifact", rn)
         self.assertNotIn("actions/download-artifact", rn)
         self.assertEqual(release.count("actions/upload-artifact"), 0)
@@ -208,7 +230,11 @@ class CiTriggerBoundaryTest(unittest.TestCase):
 
     def test_react_native_android_and_web_probe_use_local_toolchains(self):
         rn = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")
-        self.assertIn("mac-ci-arm64-02/macOS/ARM64", rn)
+        for text in (rn, (WORKFLOWS / "sdk-preview-release.yml").read_text()):
+            self.assertIn("['mac-ci-arm64-02', 490], ['mac-ci-arm64-03-Gin', 666]", text)
+            self.assertIn("job.runner_id !== ids.get(RUNNER_NAME)", text)
+            self.assertIn("RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64'", text)
+            self.assertIn("MAC_SCOPE === 'delivery' && job.runner_id !== 490", text)
         self.assertIn("windows-ci-01/Windows/X64", rn)
         self.assertIn("native-mac.sh", rn)
         ndk = (ROOT / ".github/routing/ndk.sh").read_text()

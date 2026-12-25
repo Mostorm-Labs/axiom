@@ -61,6 +61,11 @@ stale generation; it does not implement a scene-level retry or merge protocol.
 `readSceneBasis()` obtains the target document and Runtime identity fence.
 `importSceneJson(scene, {basis})` performs an additive import;
 `applyScenePatch(changes, {basis})` applies explicit before/after changes.
+`importSceneJsonAtomic` and `applyScenePatchAtomic` provide a separately
+advertised, single-Operation path for supported root shape additions. Check
+`readBuildInfo().features.scenePatchAtomic`; unsupported changes reject rather
+than falling back to the incremental methods. See `api/scene-json.md` for the
+exact subset and commit semantics.
 The versioned format, supported subset, resource rules, ordering, failure
 receipts and recovery procedure are specified in
 `api/scene-json.md` and `api/scene-json.schema.json`. These calls reject unsupported
@@ -1181,3 +1186,56 @@ acceptance remains unmet. Private timing/progress observers remain off in releas
 
 0.5.2 fixes Android NDK aggregate initialization in the shared navigation path and
 keeps the 0.5.1 runtime behavior and enabled Web Worker release profile.
+
+### Explicit live board commands (W0 0.1.0)
+
+The Web root exports `createWebCommandClient()` for hosts that already own
+Controllers and board grants. The client is in-process; no CLI, MCP server or
+network connection is needed. It holds routes, not documents or permissions.
+For example:
+
+```js
+import {createWebCommandClient} from '@mostorm/axiom';
+const commands = createWebCommandClient();
+const target = {sessionId: 'host-session', canvasId: 'board-id', connectionId: 'fresh-route-id'};
+// These values come from the host, not from an untrusted display name.
+const unregister = commands.register({target, controller,
+  authorize: (permission, selected) => hostPolicy.allows(selected, permission)});
+const caps = await commands.capabilities(target);
+const read = await commands.execute({command:'live_read', target});
+if (caps.permissions.write && caps.methods.includes('scene.patch')) {
+  const result = await commands.batch({target, basis:read.basis, changes});
+  // Inspect result.status, results, failed, remainingFrom and each commit.
+}
+const png = await commands.execute({command:'live_screenshot', target});
+// png.bytes is an owned Uint8Array; the host decides where to save it.
+unregister();
+```
+
+`execute` also accepts `live_import`, `live_patch`, and `live_patch_atomic`;
+`batch` is the typed convenience form of a patch, with optional `atomic:true`.
+Scene export is `live_read`. The SDK's Scene JSON subset and incremental versus
+atomic semantics are defined in `api/scene-json.md`. Atomic mode
+never falls back to incremental. Capabilities report exact methods supported by
+the supplied controller and its build, and current host read/write permission;
+queries and dispatches recheck the synchronous, non-reentrant `authorize`
+callback. Callback exceptions deny access. The host must use authenticated
+identity and maintain the actual grants; a target or its display name is not
+an authorization. Each new route for the same session and canvas supersedes
+its previous connection. Calling the returned unregister function fences new
+calls, but cannot recall a call already dispatched to the Controller.
+
+Every call specifies the complete target. Only one call can be in flight per
+route; concurrent calls reject with `LIVE_BUSY_NOT_DISPATCHED`. A successful
+`live_read` supplies the complete opaque basis required by the next write.
+Each dispatched write consumes that read even if it fails; read again before
+another write. A thrown write is conservatively `LIVE_WRITE_OUTCOME_UNKNOWN`;
+never replay it automatically. Read and reconcile the actual state first, and
+remember that a read does not prove an older operation has stopped. Incremental
+results may contain a committed prefix and a failed or unknown item. A draft
+revision from the C1 file tools is not a Live basis. Commit receipts establish
+Runtime application only, not presentation, file saving or cloud durability.
+All request values are copied at invocation; returned DTOs and PNG bytes are
+owned by the caller. Calls run on the Web owner thread and follow the Controller's
+close and non-reentrancy rules. See `verification/web-commands/RESULTS.md` for
+compatibility and evidence; W0 remains an integration candidate.

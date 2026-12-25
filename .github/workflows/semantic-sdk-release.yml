@@ -1,4 +1,4 @@
-name: Semantic SDK Release
+name: Supply / Release / Semantic SDK Release
 
 on:
   workflow_dispatch:

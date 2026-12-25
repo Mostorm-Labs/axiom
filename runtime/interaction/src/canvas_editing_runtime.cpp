@@ -2032,6 +2032,41 @@ std::optional<bool> CanvasEditingRuntime::updateProgrammaticText(
   } catch (...) { return std::nullopt; }
 }
 
+bool CanvasEditingRuntime::insertProgrammaticShapesAtomic(
+    std::span<const runtime::ProgrammaticShapeRequest> requests, std::uint64_t generation) noexcept {
+  if (!textReady() || explicitIntentActive_ || appearanceSession_ || requests.empty() ||
+      requests.size() > 4096 || generation != semanticGeneration().value()) return false;
+  try {
+    std::vector<semantic::ObjectRecord> objects;
+    std::vector<foundation::ObjectId> ids;
+    objects.reserve(requests.size()); ids.reserve(requests.size());
+    auto order = semanticObjects_.lastChildOrderBytes(std::nullopt);
+    for (const auto& request : requests) {
+      if (!request.objectId || request.objectId->isZero() ||
+          semanticObjects_.contains(*request.objectId) ||
+          std::find(ids.begin(), ids.end(), *request.objectId) != ids.end() ||
+          request.kind < 1 || request.kind > 5 || !std::isfinite(request.x) ||
+          !std::isfinite(request.y) || !std::isfinite(request.width) || !std::isfinite(request.height) ||
+          std::abs(request.x) > 1e7 || std::abs(request.y) > 1e7 ||
+          request.width <= 0 || request.height <= 0 || request.width > 1e7 || request.height > 1e7 ||
+          !validAppearance(request.appearance) || !nextSiblingOrderKey(order)) return false;
+      semantic::ObjectRecord object;
+      object.id = *request.objectId;
+      object.kind = semantic::ObjectKind::kShape;
+      object.kind_version = shapeCreationVersion(request.kind);
+      object.content = semantic::ShapeContent{request.kind, request.width, request.height};
+      object.transform.tx = request.x; object.transform.ty = request.y;
+      object.properties = appearanceProperties(request.appearance, true);
+      object.placement.order_key = semantic::OrderKey(order);
+      ids.push_back(object.id); objects.push_back(std::move(object));
+    }
+    const auto forward = allocateOperationId(), inverse = allocateOperationId();
+    if (forward.isZero() || inverse.isZero()) return false;
+    return applyLocalHistoryOperation({forward, documentId_, 1, 1, semantic::InsertObjectsOp{std::move(objects)}},
+                                     {inverse, documentId_, 1, 1, semantic::DeleteObjectsOp{std::move(ids)}});
+  } catch (...) { return false; }
+}
+
 std::optional<foundation::ObjectId> CanvasEditingRuntime::createProgrammaticShape(
     std::uint32_t kind, double x, double y, double width, double height,
     const runtime::CanvasAppearance& style, std::optional<foundation::ObjectId> requestedId) noexcept {

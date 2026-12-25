@@ -2,6 +2,8 @@ import {createRuntime} from './axiom.mjs';
 import {captureBoardFile, diagnosticRestoreOptions, readBoardFile, restoreBoardResources, restoreBoardView} from './api/demo-board-file.mjs';
 import {DEMO_CACHE_PROFILE_LABELS, describeDemoCacheLimits, describeDemoCacheUsage, demoCacheMetrics, demoUsageMetrics} from './api/demo-controls.mjs';
 
+const projectBundle = () => import('./api/project-bundle.mjs');
+
 let demoFontCatalog;
 function readDemoFontCatalog() {
   const load = async file => {
@@ -63,6 +65,25 @@ export async function loadDemoFonts(runtime) {
 export async function openDemoRuntime(options, request, source) {
   const profile = request?.profile;
   const board = request?.board;
+  if (request?.projectBytes) {
+    const {openProjectBundle}=await projectBundle();
+    const catalog = await readDemoFontCatalog();
+    const opened = await openProjectBundle({
+      open: (args, snapshot) => createRuntime({...options, documentId:args.documentId,
+        diagnostics: profile && profile !== 'default' ? {cacheProfile:profile} : undefined,
+        restore:{bytes:snapshot,metadata:args.restore}}),
+    }, new Uint8Array(request.projectBytes), {resolveResource:async entry => {
+      const asset=catalog.get(entry.sha256);
+      if (!asset || BigInt(asset.byteLength)!==BigInt(entry.byteLength)) return undefined;
+      const available=await source?.readFont(entry.sha256,asset.byteLength);
+      return available ? new Uint8Array(available) : readExternalFont(asset.file,asset.byteLength);
+    }});
+    try {
+      await opened.controller.fonts.load();
+      request.projectState={original:opened.project,revision:opened.project.manifest.documentRevision};
+      return opened.controller;
+    } catch (error) {await opened.controller.close().catch(()=>{});throw error;}
+  }
   const runtime = await createRuntime({...options,
     diagnostics: profile && profile !== 'default' ? {cacheProfile: profile} : undefined,
     ...(board ? await diagnosticRestoreOptions(board) : {}),
@@ -100,9 +121,11 @@ export function installDemoDiagnostics({runtime, board, host, download, closeMen
   const $ = id => document.getElementById(id);
   const dialog = $('diagnostic-tools'), select = $('cache-profile'), status = $('diagnostic-status');
   const apply = $('apply-cache'), save = $('debug-export'), load = $('debug-import'), file = $('debug-file');
+  const projectSave = $('project-export'), projectLoad = $('project-import'), projectFile = $('project-file');
   const close = $('diagnostic-close');
   const {profile, supportedProfiles, limits} = runtime.diagnostics.readCacheProfile();
   board.cacheProfile = profile;
+  board.projectState = board.options?.projectState ?? null;
   board.readFont = (digest, size) => fontReader(runtime)(digest, size);
   $('limits').textContent = describeDemoCacheLimits(limits);
   for (const {label,value} of demoCacheMetrics(limits)) {
@@ -150,7 +173,7 @@ export function installDemoDiagnostics({runtime, board, host, download, closeMen
     usage.hidden = true;
   }
   function sync() {
-    save.disabled = load.disabled = file.disabled = select.disabled = close.disabled = busy;
+    save.disabled = load.disabled = file.disabled = projectSave.disabled = projectLoad.disabled = projectFile.disabled = select.disabled = close.disabled = busy;
     apply.disabled = busy || select.value === profile;
   }
   function report(message, error = false) {
@@ -176,7 +199,7 @@ export function installDemoDiagnostics({runtime, board, host, download, closeMen
     return captureBoardFile(runtime, profile, {fonts: await readDemoFontCatalog()});
   };
   async function replace(imported, message) {
-    await host.replace({profile: select.value, board: imported, name: board.name});
+    await host.replace({profile: select.value, board: imported, name: board.name, projectState:board.projectState});
     host.current.openDiagnostics(message);
   }
 
@@ -197,6 +220,30 @@ export function installDemoDiagnostics({runtime, board, host, download, closeMen
     download(await capture(), 'application/octet-stream', 'axiom-board.axiom-debug');
     report('诊断文件已导出。');
   });
+  projectSave.onclick = () => void run('正在读取工程快照和资源…', async () => {
+    board.assertIdle();
+    const {captureProjectBundle,decodeProjectBundle}=await projectBundle();
+    const state=await runtime.readState(), revision=BigInt(board.projectState?.revision ?? '0')+1n;
+    if(revision>0xffffffffffffffffn) throw new Error('工程修订号已用尽。');
+    const bytes=await captureProjectBundle(runtime,state.documentId,revision.toString(),board.projectState?.original);
+    const original=await decodeProjectBundle(bytes);
+    download(bytes,'application/octet-stream','axiom-board.axiom');
+    board.projectState={original,revision:revision.toString()};
+    report('工程副本已准备下载；原文件未被覆盖。');
+  });
+  projectLoad.onclick = () => projectFile.click();
+  projectFile.onchange = () => {
+    const selected=projectFile.files[0];projectFile.value='';
+    if(selected) void run('正在校验工程和资源…',async()=>{
+      board.assertIdle();
+      if(selected.size>128*1024*1024) throw new Error('工程文件过大。');
+      const projectBytes=new Uint8Array(await selected.arrayBuffer());
+      const {decodeProjectBundle}=await projectBundle();
+      await decodeProjectBundle(projectBytes);
+      await host.openProject({profile:select.value,projectBytes,name:selected.name});
+      host.current.openDiagnostics('工程已在新画板打开；原画板与原文件均未修改。');
+    });
+  };
   load.onclick = () => file.click();
   file.onchange = () => {
     const selected = file.files[0];

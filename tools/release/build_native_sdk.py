@@ -70,6 +70,19 @@ def resolve_skia(target, offline, cache=None, installed_root=None):
     return (root / target / 'release').resolve(strict=True)
 
 
+def sign_macos_development_framework(output):
+    """Seal the completed installed bundle with a local ad hoc signature.
+
+    This opt-in is for local development; official signing remains independent.
+    Signing precedes manifest hashing so the identity covers the signed bytes.
+    """
+    framework = Path(output) / 'lib/axiom.framework'
+    if not framework.is_dir():
+        raise ValueError('macOS native framework is missing: ' + str(framework))
+    run(['codesign', '--force', '--sign', '-', str(framework)])
+    run(['codesign', '--verify', '--strict', '--verbose=2', str(framework)])
+
+
 def _compile_install(target, directory, output, ndk=None, offline=False, nearhub_import=True,
                      *, skia_cache=None, skia_install_root=None):
     if output.exists():
@@ -118,16 +131,21 @@ def _compile_install(target, directory, output, ndk=None, offline=False, nearhub
         strip_android_runtime(output, ndk)
 
 
-def build(target, directory, output, ndk=None, offline=False, nearhub_import=True,
+def build(target, directory, output, ndk=None, offline=False, nearhub_import=True, macos_adhoc_sign=False,
           *, skia_cache=None, skia_install_root=None):
     require_fresh_build(os.environ)
+    if macos_adhoc_sign and target != 'macos-arm64':
+        raise ValueError('macOS ad hoc signing requires the macos-arm64 target')
     _compile_install(target, directory, output, ndk, offline, nearhub_import,
                      skia_cache=skia_cache, skia_install_root=skia_install_root)
+    if macos_adhoc_sign:
+        sign_macos_development_framework(output)
     metadata = {'format': 'axiom-native-development-v1', 'target': target, 'runtime_name': 'axiom',
                 **manifest_identity(read_identity(REPO)),
                 'source_revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip(),
                 'dirty': bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=REPO, text=True).strip()),
                 'nearhub_legacy_import': nearhub_import,
+                'macos_adhoc_signed': macos_adhoc_sign,
                 'qualification': 'NOT_QUALIFIED',
                 'files': {p.relative_to(output).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                           for p in output.rglob('*') if p.is_file()}}
@@ -147,7 +165,10 @@ if __name__ == '__main__':
     skia.add_argument('--skia-install-root', type=Path, help='Verify and reuse an existing Skia installation root')
     parser.add_argument('--nearhub-import', choices=('on', 'off'), default='on',
                         help='include the shared NearHub importer (default: on)')
+    parser.add_argument('--macos-adhoc-sign', action='store_true',
+                        help='ad hoc sign and strictly verify the installed macOS development framework')
     args = parser.parse_args()
     metadata = build(args.target, args.build.resolve(), args.output.resolve(), args.ndk, args.offline,
-                     args.nearhub_import == 'on', skia_cache=args.skia_cache, skia_install_root=args.skia_install_root)
+                     args.nearhub_import == 'on', args.macos_adhoc_sign,
+                     skia_cache=args.skia_cache, skia_install_root=args.skia_install_root)
     print(json.dumps({k: v for k, v in metadata.items() if k != 'files'}))

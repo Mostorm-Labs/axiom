@@ -1,0 +1,8 @@
+{
+  "name": "@mostorm/axiom-live",
+  "version": "0.2.0",
+  "type": "module",
+  "exports": "./index.mjs",
+  "files": ["index.mjs", "README.md"],
+  "scripts": {"test": "node --test test/*.test.mjs"}
+}

@@ -47,6 +47,7 @@ class CanvasRuntimeFacade : public RuntimeFacade {
   [[nodiscard]] ProgrammaticStrokeResult insertProgrammaticRoundStroke(const ProgrammaticRoundStrokeInsert&) override;
   [[nodiscard]] ProgrammaticEraseResult applyProgrammaticErase(const ProgrammaticEraseRequest&) override;
   [[nodiscard]] ProgrammaticShapeResult createProgrammaticShape(const ProgrammaticShapeRequest&) override;
+  [[nodiscard]] ProgrammaticShapeResult insertProgrammaticShapesAtomic(const std::vector<ProgrammaticShapeRequest>&, std::uint64_t) override;
   [[nodiscard]] ProgrammaticShapeSnapshot readProgrammaticShape(foundation::ObjectId) const override;
   [[nodiscard]] ProgrammaticStrokeResult createProgrammaticText(const ProgrammaticTextRequest&) override;
   [[nodiscard]] ProgrammaticTextResult updateProgrammaticText(const ProgrammaticTextUpdate&) override;
