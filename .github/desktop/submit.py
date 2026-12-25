@@ -81,7 +81,7 @@ def prepare(tests, build, output, revision, env):
         raise ValueError('Unexpected distribution path')
 
 
-if os.getenv('PORTABLE') == 'true' and not os.getenv('AXIOM_RECIPIENT'):
+if os.getenv('PORTABLE') == 'true':
     if (os.environ['RUNNER_ENVIRONMENT'] != 'github-hosted' or os.environ['GITHUB_REPOSITORY_ID'] != '1306396623'
             or (os.environ['RUNNER_OS'], os.environ['RUNNER_ARCH']) != ('Windows', 'X64')
             or os.environ['GITHUB_EVENT_NAME'] not in ('push', 'workflow_dispatch')

@@ -85,7 +85,7 @@ jobs:
       build: '0'
   native:
     needs: source
-    environment: ${{ inputs.release_build_number && 'axiom-transfer' || 'axiom-validation' }}
+    environment: ${{ inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2102' || 'axiom-transfer') || 'axiom-validation' }}
     name: ${{ inputs.role && format('{0} {1}', inputs.lane, inputs.role) || format('native ({0})', matrix.platform) }}
     if: >-
       (github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
@@ -109,7 +109,7 @@ jobs:
       matrix:
         platform: ${{ fromJSON(inputs.role == 'apple' && '["apple"]' || inputs.role == 'winrn' && '["winrn"]' || '["apple","winrn"]') }}
     runs-on: >-
-      ${{ fromJSON((inputs.lane == 'hosted' || (inputs.owner == 'hosted' && (!inputs.recipient || matrix.platform == 'apple'))) && (matrix.platform == 'winrn' && '"windows-2025"' || '"macos-15"') ||
+      ${{ fromJSON((inputs.lane == 'hosted' || github.event_name == 'push' || inputs.owner == 'hosted') && (matrix.platform == 'winrn' && '"windows-2025"' || '"macos-15"') ||
       matrix.platform == 'winrn' &&
       '{"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}' ||
       (inputs.owner == '490' || inputs.target == '02') && '{"group":"Default","labels":["self-hosted","macOS","ARM64","axiom-delivery-490"]}' ||
@@ -281,31 +281,13 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - name: Bind dedicated Windows assignment before checkout
-        id: dedicated
-        if: env.AXIOM_RECIPIENT && matrix.platform == 'winrn'
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        with:
-          script: |
-            const {RUNNER_NAME,RUNNER_ENVIRONMENT,RUNNER_OS,RUNNER_ARCH,GITHUB_REF_PROTECTED} = process.env
-            const {data} = await github.rest.actions.listJobsForWorkflowRunAttempt({
-              ...context.repo,run_id:context.runId,attempt_number:1,per_page:100})
-            const jobs = data.jobs.filter(j=>j.name === 'sdk / react-native / native (winrn)')
-            const [j] = jobs
-            if (context.eventName !== 'push' || !context.ref.startsWith('refs/tags/v') || GITHUB_REF_PROTECTED !== 'true' ||
-                RUNNER_ENVIRONMENT !== 'self-hosted' || RUNNER_OS !== 'Windows' || RUNNER_ARCH !== 'X64' ||
-                RUNNER_NAME !== 'windows-ci-01' || data.total_count !== data.jobs.length || jobs.length !== 1 ||
-                j.runner_id !== 464 || j.runner_name !== RUNNER_NAME || j.runner_group_name !== 'windows-build-signing' ||
-                j.head_sha !== context.sha || j.run_id !== context.runId || j.run_attempt !== 1 ||
-                j.status !== 'in_progress' || !['self-hosted','Windows','X64','build',RUNNER_NAME].every(l=>j.labels.includes(l)))
-              throw Error('Untrusted Windows producer')
       - name: Require hosted Windows for the portable nested build
-        if: matrix.platform == 'winrn' && env.PORTABLE == 'true' && !env.AXIOM_RECIPIENT
+        if: matrix.platform == 'winrn' && env.PORTABLE == 'true'
         shell: powershell
         run: |
           if ("$env:RUNNER_ENVIRONMENT/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'github-hosted/Windows/X64') { throw 'Wrong hosted runner' }
       - name: Check Windows identity and source
-        if: matrix.platform == 'winrn' && (env.PORTABLE != 'true' || env.AXIOM_RECIPIENT) && inputs.lane != 'hosted'
+        if: matrix.platform == 'winrn' && env.PORTABLE != 'true' && inputs.lane != 'hosted'
         shell: powershell
         run: |
           if ($env:RUNNER_ENVIRONMENT -cne 'self-hosted') { throw 'Wrong runner type' }
@@ -358,7 +340,7 @@ jobs:
             const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
             await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
       - name: Ensure the registered MSVC 14.51 toolset on the hosted producer
-        if: env.PORTABLE == 'true' && !env.AXIOM_RECIPIENT && matrix.platform == 'winrn'
+        if: env.PORTABLE == 'true' && matrix.platform == 'winrn'
         working-directory: w${{ github.run_id }}
         shell: pwsh
         run: ./tools/release/install_msvc_14_51.ps1
@@ -380,7 +362,7 @@ jobs:
         working-directory: w${{ github.run_id }}
         shell: cmd
         env:
-          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.1') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
+          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.2') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
         run: |
           call .github\routing\native-windows.cmd || exit /b 1
           python -m tools.release.local_delivery winrn || exit /b 1
@@ -422,7 +404,7 @@ jobs:
           if-no-files-found: error
           overwrite: false
       - name: Remove portable staging on this producer even on failure
-        if: always() && env.PORTABLE == 'true' && (runner.environment == 'github-hosted' || steps.dedicated.outcome == 'success')
+        if: always() && env.PORTABLE == 'true' && runner.environment == 'github-hosted'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |

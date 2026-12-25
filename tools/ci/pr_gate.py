@@ -7,7 +7,7 @@ from tools.ci.classify import LANES
 
 JOBS = {
     "windows_remote": ("windows_remote",),
-    "cli": ("cli",), "headless": ("headless",),
+    "cli": ("cli",), "headless": ("sdk", "headless"),
     "identity": ("identity",), "skia_tests": ("skia_tests",),
     "release": ("release",),
     "mac_host": ("mac_host",),

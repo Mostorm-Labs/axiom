@@ -65,4 +65,4 @@ class WorkflowPublicationTests(unittest.TestCase):
   self.assertNotIn('mac-runner-probe:', text)
   self.assertIn("github.event.repository.private", text)
   self.assertIn("github.event_name == 'pull_request'", text)
-  self.assertIn('needs: [mac-owner, identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]', text)
+  self.assertIn('needs: [mac-owner, identity, build, publish-web-first, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]', text)

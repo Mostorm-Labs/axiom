@@ -241,7 +241,7 @@ jobs:
           python verification/w11-contracts/compare.py out/cli/axiom packages/axiom-mcp/dist/server.js
           python verification/w11-contracts/file_outcome_test.py
   headless:
-    needs: classify
+    needs: [classify, sdk]
     if: contains(fromJSON(needs.classify.outputs.selected), 'headless')
     runs-on: macos-15
     env:
@@ -259,8 +259,16 @@ jobs:
       - run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
       - run: python tools/ci/verify_native_sdk.py macos-arm64
       - run: codesign --force --sign - "$AXIOM_W6_NATIVE_SDK/lib/axiom.framework"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-sdk-web-mcp
+          path: out/mcp-sdk
+      - name: Install the same verified Web SDK for the headless consumer
+        env:
+          WEB_RECEIPT: ${{ needs.sdk.outputs.web_receipt }}
+        run: python -m tools.ci.test_mcp_sdk --headless out/mcp-sdk/axiom-sdk-js.zip
       - working-directory: packages/axiom-mcp
-        run: npm ci --ignore-scripts && npm run build
+        run: npm run build
       - run: |
           tests=(packages/axiom-mcp/test/headless-{multiboard,gateway,service,project}.test.mjs
                  verification/w5-headless/*.test.mjs verification/w6-project/{managed-owner,native-roundtrip}.test.mjs)
@@ -289,11 +297,11 @@ jobs:
     uses: ./.github/workflows/g1-semantic-codec.yml
   sdk:
     needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'web') || contains(fromJSON(needs.classify.outputs.selected), 'mcp')
+    if: contains(fromJSON(needs.classify.outputs.selected), 'web') || contains(fromJSON(needs.classify.outputs.selected), 'mcp') || contains(fromJSON(needs.classify.outputs.selected), 'headless')
     uses: ./.github/workflows/ci-sdk.yml
     with:
       platforms: '["web"]'
-      mcp_artifact: ${{ contains(fromJSON(needs.classify.outputs.selected), 'mcp') }}
+      mcp_artifact: ${{ contains(fromJSON(needs.classify.outputs.selected), 'mcp') || contains(fromJSON(needs.classify.outputs.selected), 'headless') }}
   win_sdk:
     name: sdk
     needs: classify

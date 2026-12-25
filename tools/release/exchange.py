@@ -80,6 +80,8 @@ def install(folder):
         if suffix.endswith('.zip'):
             with zipfile.ZipFile(archive) as z:
                 target.write(z.read('age/age.exe'))
+                with (folder / 'age-keygen.exe').open('xb') as keygen:
+                    keygen.write(z.read('age/age-keygen.exe'))
         else:
             with tarfile.open(archive) as z:
                 with z.extractfile('age/age') as stream:
@@ -98,13 +100,20 @@ def identity_line():
     return (secret + '\n').encode('ascii')
 
 
+def public_recipient(binary):
+    generator = binary.with_name('age-keygen' + binary.suffix)
+    public = subprocess.check_output([generator, '-y'], input=identity_line(),
+                                     stderr=subprocess.DEVNULL, timeout=15,
+                                     env={k: os.environ[k] for k in ('SystemRoot', 'TEMP', 'TMP') if k in os.environ})
+    require(re.fullmatch(b'age1[a-z0-9]{58}', public.strip()))
+    return public.strip().decode('ascii')
+
+
 def verify_recipient(binary):
     # Both isolated environments must match the recipient in the signed receipt.
     expected = os.environ['AXIOM_EXPECTED_RECIPIENT']
     require(re.fullmatch(r'age1[a-z0-9]{58}', expected))
-    public = subprocess.check_output([binary.with_name('age-keygen'), '-y'], input=identity_line(),
-                                     stderr=subprocess.DEVNULL, env={}, timeout=15)
-    require(public.strip() == expected.encode('ascii'))
+    require(public_recipient(binary) == expected)
 
 
 def transform(binary, source, dest, recipient=None):
@@ -128,7 +137,7 @@ def binding(role, files):
             and e['GITHUB_WORKFLOW_REF'] == REPO + '/.github/workflows/sdk-preview-release.yml@' + tag
             and re.fullmatch('[1-9][0-9]*', run) and re.fullmatch('[0-9a-f]{40}', sha)
             and re.fullmatch('[1-9][0-9]*', e['GITHUB_RUN_NUMBER'])
-            and role in ('protocol', 'web', 'windows', 'winrn', 'apple', 'metadata')
+            and role in ('protocol', 'web', 'windows', 'winrn', 'apple', 'metadata', 'desktop')
             and files and all(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_.-]*', n)
                               and re.fullmatch('[0-9a-f]{64}', d) for n, d in files.items()))
     return dict(repository=1306396623, run=run, tag=tag, attempt=1, sha=sha,
@@ -137,6 +146,10 @@ def binding(role, files):
 
 def seal(role, files, directory):
     context = binding(role, files)
+    if role == 'desktop':
+        require(os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted' and os.environ['RUNNER_OS'] == 'Windows'
+                and os.environ['GITHUB_JOB'] == 'build-windows' and set(files) == {'request.zip'}
+                and context['tag'] == 'refs/tags/v2.10.2')
     root = Path(os.environ['RUNNER_TEMP']) / ('sealed-' + context['run'])
     root.mkdir(mode=0o700)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -172,7 +185,15 @@ def fetch(context, receipt, dest):
 
 
 def restore(entries, directory):
-    require(os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted' and os.environ['RUNNER_OS'] == 'macOS')
+    e = os.environ
+    if 'desktop' in entries:
+        require(set(entries) == {'desktop'} and set(entries['desktop'][0]) == {'request.zip'}
+                and e['RUNNER_ENVIRONMENT'] == 'self-hosted' and e['RUNNER_NAME'] == 'windows-ci-02'
+                and e['RUNNER_OS'] == 'Windows' and e['RUNNER_ARCH'] == 'X64'
+                and e['GITHUB_JOB'] == 'desktop-accept' and e['GITHUB_REF'] == 'refs/tags/v2.10.2'
+                and e['AXIOM_EXPECTED_RECIPIENT'] != e['RELEASE_RECIPIENT'])
+    else:
+        require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'macOS')
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         binary = install(tmp)
