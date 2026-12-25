@@ -73,10 +73,10 @@ to trusted operators. Restrict each of these environments to that exact tag,
 disallow admin bypass, and keep PRs and branches out. No additional human
 approval or main protection change is required for this path.
 
-* `axiom-transfer` is for producers. On 463 keep a distinct limited interactive
+* `axiom-transfer-2102` is for producers. On 463 keep a distinct limited interactive
   user in Session 1, hardware D3D12, WebGL2 and both external consumer receipts.
   Both hosts need the registered MSVC 14.51 tools.
-  Only the protected `v2.10.1` push ships the Windows SDK, Demo and RN binaries
+  Only the protected `v2.10.2` push ships the Windows SDK, Demo and RN binaries
   without requiring Authenticode. Both producers preserve existing bytes and
   report `not-performed` for signing and signature verification. Payload checks,
   digests, Apple signing and the SSH registry receipt still apply.
@@ -84,17 +84,21 @@ approval or main protection change is required for this path.
   facility on both Windows hosts and the leaf DER SHA-256 pin in
   `AXIOM_WINDOWS_SIGNER_SHA256`. Sign before manifest creation and verify the
   shipped DLLs and Demo executable again before encryption.
-* `axiom-verify` gets only the current handoff identity. `axiom-release` gets
+* `axiom-verify-2102` gets only the current handoff identity. `axiom-release-2102` gets
   the same identity for publication. Generate one fresh X25519 pair with
   `age-keygen -pq=false` from age 1.4.0 in an isolated, trusted secret manager.
   Securely inject just the identity line as environment secret
-  under the same exact `AXIOM_XFER_2101_` name declared in `sdk-execute.yml`.
-  This slot is unique to `v2.10.1`. Never reuse another slot, forward it from
-  the caller, or expose it to producers. Keep the matching public recipient
+  under the same exact `AXIOM_XFER_2102_` name declared in `sdk-execute.yml`.
+  The [reusable workflow contract](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)
+  requires `sdk-preview-release.yml` to pass that same name explicitly.
+  Only the two tag environments supply its value. Keep the name absent from
+  repository and organization secrets, the producer environment and nested RN.
+  A required mapping catches omission. The protected push also checks for
+  an empty value before assigning any build. Keep the matching public recipient
   for the signed receipt. Before decryption each consumer independently
   derives the public recipient and checks it against that signed identity.
   Retire only this run's two slots after delivery or abandonment.
-* In `axiom-release` pin `AXIOM_REGISTRY_SIGNER` to the authorized operator's
+* In `axiom-release-2102` pin `AXIOM_REGISTRY_SIGNER` to the authorized operator's
   OpenSSH Ed25519 public key (type and base64 only). Independently review the
   three registry tools and set `AXIOM_REGISTRY_TOOL_SHA256` to the result of
   `python3 -I -B tools/release/registry_receipt.py --pin` from that clean tree.
@@ -113,7 +117,7 @@ worktree. Set FIRST to an empty string for existing packages. Include only
 owner-confirmed first coordinates with verified creation rights.
 
 ```bash
-FIRST='@mostorm/axiom-protocol@2.10.1,@mostorm/axiom-mcp@0.6.1'
+FIRST='@mostorm/axiom-protocol@2.10.2,@mostorm/axiom-mcp@0.6.2'
 python3 -I -B tools/release/registry_receipt.py \
   --tested-merge "$TESTED_MERGE" --checks "$PR_CHECKS_RUN" \
   --recipient "$AGE_PUBLIC_RECIPIENT" --public-key "$SIGNER_PUBLIC_KEY_FILE" \

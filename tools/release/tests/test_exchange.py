@@ -17,7 +17,7 @@ from tools.release import exchange as x, local_delivery as delivery, registry_re
 
 RUN = '4321'
 SHA = 'a' * 40
-TAG = 'refs/tags/v2.10.1'
+TAG = 'refs/tags/v2.10.2'
 ENV = dict(GITHUB_REPOSITORY=x.REPO, GITHUB_REPOSITORY_ID='1306396623', GITHUB_RUN_ID=RUN,
            GITHUB_SHA=SHA, GITHUB_RUN_NUMBER='123', GITHUB_RUN_ATTEMPT='1', GITHUB_REF=TAG,
            GITHUB_REF_PROTECTED='true', GITHUB_EVENT_NAME='push',
@@ -32,6 +32,7 @@ class Exchange(TestCase):
         self.addCleanup(stack.close)
         self.root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         age = os.getenv('AXIOM_TEST_AGE_DIR')
+        self.real_age = bool(age)
         stack.enter_context(patch.dict(os.environ, ENV, RUNNER_TEMP=str(self.root), clear=True))
         if age:
             generator = Path(age) / 'age-keygen'
@@ -65,7 +66,7 @@ class Exchange(TestCase):
             archive.write(folder / 'sealed.age', 'sealed.age')
         shutil.rmtree(folder)
         raw = stream.getvalue()
-        if os.getenv('AXIOM_TEST_AGE_DIR'):
+        if self.real_age:
             self.assertNotIn(b'confidential fixture', raw)
         identifier = str(len(self.archives) + 1)
         sha = hashlib.sha256(raw).hexdigest()
@@ -160,13 +161,13 @@ class Exchange(TestCase):
         for n in names:
             (self.root / n).write_bytes(n.encode())
         assets = [dict(name=n, size=len(n), state='uploaded', digest='sha256:'+x.digest(self.root/n)) for n in names]
-        draft = dict(draft=True, assets=assets, tag_name='v2.10.1')
-        delivery.verify_draft(draft, self.root, 'v2.10.1')
+        draft = dict(draft=True, assets=assets, tag_name='v2.10.2')
+        delivery.verify_draft(draft, self.root, 'v2.10.2')
         for change in (dict(draft=False),dict(tag_name='other'),dict(assets=assets[:-1]),
                        dict(assets=assets+[dict(name='candidate.tgz')]),
                        dict(assets=[dict(assets[0], digest='changed')]+assets[1:])):
             with self.assertRaises(ValueError):
-                delivery.verify_draft(draft | change, self.root, 'v2.10.1')
+                delivery.verify_draft(draft | change, self.root, 'v2.10.2')
 
     def test_preserve_binaries_and_report_no_authenticode_only_for_this_release(self):
         env = dict(RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows', RUNNER_ARCH='X64',
@@ -215,7 +216,7 @@ class Exchange(TestCase):
         payload = self.root / 'axiom.dll'
         payload.touch()
         env = {k:str(self.root) for k in ('SystemRoot','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA')}
-        other = 'refs/tags/v2.10.2'
+        other = 'refs/tags/v2.10.1'
         with patch.dict(os.environ, env, GITHUB_REF=other,
                         GITHUB_WORKFLOW_REF=ENV['GITHUB_WORKFLOW_REF'].replace(TAG, other),
                         RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows',

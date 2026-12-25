@@ -6,13 +6,13 @@ const read = file => fs.readFileSync(path.resolve(__dirname, '../../../.github/w
 const source = read('release-source').split('          script: |\n')[1]
 const check = new (Object.getPrototypeOf(async function(){}).constructor)('github','context','process',source)
 const version = 'a'.repeat(40), other = 'b'.repeat(40)
-const tag = 'refs/tags/v2.10.1'
+const tag = 'refs/tags/v2.10.2'
 const repo = {owner:'Mostorm-Labs',repo:'axiom'}
 const sdk = '.github/workflows/sdk-preview-release.yml', rn = '.github/workflows/rn-sdk-release.yml'
 const repository = {id:1306396623}
 const trusted = {login:'luckievan'}
 const base = {repository,head_repository:repository,run_attempt:1,head_sha:version,actor:trusted,
-  triggering_actor:trusted,path:sdk,event:'push',run_number:37,status:'in_progress',head_branch:'v2.10.1'}
+  triggering_actor:trusted,path:sdk,event:'push',run_number:37,status:'in_progress',head_branch:'v2.10.2'}
 function simulate({entry='sdk',event='workflow_dispatch',ref=tag,actor='luckievan',revision=version,
   main=version,resolved=version,wrapper='trusted',run={},parent={},env={},payload={}}={}) {
   const file = entry==='sdk'?sdk:rn
@@ -37,7 +37,7 @@ test('reject wrong wrapper, changed tag, stale input, fork, spoof and duplicate 
     {event:'push',payload:{deleted:true}},{event:'push',payload:{forced:true}},{event:'pull_request'},
     {entry:'rn',payload:{inputs:{role:'owner'}}},{actor:'other'},{revision:other},{run:{head_repository:{id:99}}},{run:{path:rn}},
     {run:{head_sha:other}},{run:{run_attempt:2}},{env:{GITHUB_RUN_ATTEMPT:'2'}},
-    {env:{CONTROL_SHA:other}},{env:{CONTROL_REF:'refs/tags/v2.10.1'}},{env:{GITHUB_WORKFLOW_REF:'foreign'}},{ref:'refs/tags/not-a-version'}])
+    {env:{CONTROL_SHA:other}},{env:{CONTROL_REF:'refs/tags/v2.10.2'}},{env:{GITHUB_WORKFLOW_REF:'foreign'}},{ref:'refs/tags/not-a-version'}])
     await assert.rejects(simulate(input))
 })
 test('bot dispatch requires exact matching parent before runner selection',async()=>{
@@ -65,6 +65,7 @@ test('only main workers own local jobs, outer workflows keep stable run identity
 // Replay the workflow expressions with synthetic names, never credential values.
 const store = 'AXIOM_STORE_TOKEN'
 const publication = [store, 'AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY']
+const handoff = 'AXIOM_XFER_2102_B2C7E74F822961CF0A1CE6C90A9C4FE8'
 const markers = names => Object.fromEntries(names.map(name => [name, name]))
 function bindings(file, job, keys) {
   const body = read(file).split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
@@ -84,16 +85,15 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
     assert.equal((text.match(/^    secrets:/gm)||[]).length,count)
   }
   const sdkExecution = read('sdk-execute')
-  const handoff = 'AXIOM_XFER_2101_C6987942919829D1E3F59AF4BB2FD519'
   const refs = [...sdkExecution.matchAll(/secrets\.(AXIOM_XFER_\w+)/g)]
   assert.deepEqual(refs.map(m=>m[1]),Array(6).fill(handoff))
   assert.doesNotMatch(sdkExecution,/secrets\s*\[|AXIOM_HANDOFF_KEY/)
   for (const line of sdkExecution.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
-    assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.1' && github.ref_protected/)
+    assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.2' && github.ref_protected/)
   }
   for (const [file,keys] of [['sdk-execute',[...publication,handoff]],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
-    for (const value of Object.values(declarations)) assert.equal(value,'required: false')
+    for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+(key===handoff))
   }
 })
 
@@ -108,8 +108,31 @@ function forward(bindings, github, inputs, owner, secrets=markers(publication)) 
   return result
 }
 
+// A job-scoped environment supplies the value only for a name passed by the caller.
+// Reproduce Build 234 with an available environment slot but no wrapper mapping.
+test('the sealed release requires an exact caller binding and a nonempty, tag-scoped handoff',()=>{
+  const entry = bindings('sdk-preview-release','sdk',[...publication,handoff])
+  const expression = read('sdk-execute').match(/^ +HANDOFF: (.+)$/m)[1]
+  const push = {event_name:'push',ref:tag,ref_protected:true}
+  const sameName = '${{ secrets.'+handoff+' }}'
+  const admitted = (mapping,value,event=push) => {
+    const resolved = mapping[handoff]===sameName ? value : ''
+    return forward({HANDOFF:expression},event,{},null,{[handoff]:resolved}).HANDOFF===true
+  }
+  assert.equal(entry[handoff],sameName)
+  assert.equal(admitted(entry,'fixture'),true)
+  const missing = {...entry}
+  delete missing[handoff]
+  assert.equal(admitted(missing,'fixture'),false)
+  assert.equal(admitted({...entry,[handoff]:'${{ secrets.AXIOM_NPM_TOKEN }}'},'fixture'),false)
+  assert.equal(admitted(entry,''),false)
+  for (const change of [{ref_protected:false},{ref:'refs/heads/main'},{ref:'refs/tags/v2.10.1'},
+      {event_name:'workflow_dispatch'},{event_name:'pull_request'}])
+    assert.equal(admitted(entry,'fixture',{...push,...change}),false)
+})
+
 test('publication references require protected publication, validation gets at most storage',()=>{
-  const entry = bindings('sdk-preview-release','sdk',publication)
+  const entry = bindings('sdk-preview-release','sdk',[...publication,handoff])
   const main = {event_name:'workflow_dispatch',ref:'refs/heads/main',ref_protected:true}
   const push = {...main,event_name:'push',ref:tag}
   for (const [event,inputs] of [[push,{}],[{...main,ref:tag},{publish_release:true}],
@@ -131,6 +154,7 @@ test('publication references require protected publication, validation gets at m
   for (const inputs of [{browser_probe_only:true},{web_preview:'validate'}])
     assert.deepEqual(forward(entry,main,inputs),{})
   const rnCall = bindings('sdk-execute','react-native',[store])
+  assert.deepEqual(forward(rnCall,push,{},'hosted',markers([...publication,handoff])),{})
   for (const owner of ['490','666','','hosted'])
     {
       assert.deepEqual(forward(rnCall,push,{},owner),{})
@@ -148,7 +172,7 @@ test('immutable delivery stops on draft, tag drift and failed upload without rep
         echo "$2"
         if [[ "$2" == upload && "$MODE" == fail ]]; then return 1; fi
       elif [[ "$2" == --paginate ]]; then
-        if [[ "$MODE" == duplicate ]]; then echo v2.10.1; else echo v2.10.0; fi
+        if [[ "$MODE" == duplicate ]]; then echo v2.10.2; else echo v2.10.0; fi
       elif [[ "$MODE" == drift ]]; then echo other
       else echo commit
       fi
@@ -158,7 +182,7 @@ test('immutable delivery stops on draft, tag drift and failed upload without rep
     check_release_ref() {${write}`
   for(const [mode,expected] of [['ok','create upload edit'],['fail','create upload'],['unexpected','create upload'],['duplicate',''],['drift','']]){
     const result=spawnSync('/bin/bash',['-c',fixture],{encoding:'utf8',env:{
-      GITHUB_REPOSITORY:'example/test',GITHUB_REF:tag,GITHUB_SHA:'commit',GITHUB_REF_NAME:'v2.10.1',MODE:mode}})
+      GITHUB_REPOSITORY:'example/test',GITHUB_REF:tag,GITHUB_SHA:'commit',GITHUB_REF_NAME:'v2.10.2',MODE:mode}})
     assert.equal(result.status===0,mode==='ok',result.stderr)
     assert.equal(result.stdout.trim().split('\n').join(' '),expected)
   }
@@ -241,8 +265,8 @@ test('one formal regression must bind the current tag, main tip, run and attempt
 
 test('signed registry reader accepts only exact missing versions over one authenticated TLS request',async()=>{
   const reader=fs.readFileSync(path.resolve(__dirname,'../registry_reader.cjs'),'utf8')
-  const endpoint='/@mostorm%2faxiom/2.10.1'
-  const absent="this version doesn't exist: 2.10.1"
+  const endpoint='/@mostorm%2faxiom/2.10.2'
+  const absent="this version doesn't exist: 2.10.2"
   async function simulate(statusCode,body,redirect=false){
     let output=''
     const process={argv:['node','reader','/fixture/npm-cli.js',endpoint],stdout:{write:s=>{output+=s}}}
@@ -272,6 +296,6 @@ test('signed registry reader accepts only exact missing versions over one authen
   assert.deepEqual(await simulate(404,{error:absent}),[404,{error:absent}])
   for(const code of [301,302,401,403,500]) assert.equal(await simulate(code,{error:absent}),null)
   for(const body of [{error:'version not found'},{error:'not found'},{error:absent+'0'},
-    {error:absent,name:'other'},{error:absent,version:'2.10.1'}]) assert.equal(await simulate(404,body),null)
+    {error:absent,name:'other'},{error:absent,version:'2.10.2'}]) assert.equal(await simulate(404,body),null)
   assert.equal(await simulate(404,{error:absent},true),null)
 })

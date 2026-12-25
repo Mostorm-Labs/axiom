@@ -55,8 +55,10 @@ jobs:
       checks: read
       contents: write
     uses: Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@main
-    # Keep publication credentials out of verification, including protected main.
+    # Required name only. Its value belongs exclusively to the two tag environments.
+    # Never define this slot at repository or organization scope or pass it to RN.
     secrets:
+      AXIOM_XFER_2102_B2C7E74F822961CF0A1CE6C90A9C4FE8: ${{ secrets.AXIOM_XFER_2102_B2C7E74F822961CF0A1CE6C90A9C4FE8 }}
       AXIOM_STORE_TOKEN: >-
         ${{ github.event_name != 'push' && !inputs.browser_probe_only && inputs.web_preview != 'validate' &&
             ((github.event_name == 'workflow_dispatch' && !inputs.publish_release && !inputs.protocol_publish && inputs.web_preview != 'publish') ||

@@ -63,7 +63,8 @@ test('publication follows one approved owner and rejects cross-host reuse or rer
   await verify(historical[2],{MAC_SCOPE:'hosted',RUNNER_ENVIRONMENT:'github-hosted'})
   for(const name of ['publish','publish-web-preview','publish-npm','publish-rn-npm','publish-protocol','publish-mcp','notify-wecom']) {
     const block=sdk.split('\n  '+name+':\n')[1].split(/\n  [a-z-]+:\n/)[0]
-    assert.match(block,/environment: axiom-release/)
+    if (name==='publish-web-preview') assert.match(block,/environment: axiom-release\n/)
+    else assert.match(block,/environment: .*github.event_name == 'push' && 'axiom-release-2102' \|\| 'axiom-release'/)
     assert.match(block,/fromJSON\(needs.mac-owner.outputs.selector\)/)
     assert.match(block.split('uses: actions\/checkout')[0],/\*verify-delivery-mac|MAC_SCOPE:/)
   }
@@ -178,7 +179,7 @@ test('sealed Windows assignment binds both dedicated registrations before checko
     const verify=new AsyncFunction('github','context','process',guard)
     const env={RUNNER_NAME:machine,RUNNER_OS:'Windows',RUNNER_ENVIRONMENT:'self-hosted',
       RUNNER_ARCH:'X64',GITHUB_REF_PROTECTED:'true'}
-    const context={eventName:'push',ref:'refs/tags/v2.10.1',runId:42,sha:'a'.repeat(40)}
+    const context={eventName:'push',ref:'refs/tags/v2.10.2',runId:42,sha:'a'.repeat(40)}
     const job={name:'sdk / '+name,runner_name:machine,runner_group_name:group,runner_id:id,run_id:42,
       run_attempt:1,head_sha:context.sha,status:'in_progress',labels:['self-hosted','Windows','X64','build',machine]}
     const run=(changes={},extra={})=>verify({rest:{actions:{
@@ -194,12 +195,30 @@ test('sealed Windows assignment binds both dedicated registrations before checko
 })
 
 test('only the tag verifier and publishers may unwrap packets, uploads are exact and expire',()=>{
-  for (const text of [rn,yaml('sdk-preview-release')]) assert.doesNotMatch(text,/AXIOM_HANDOFF_KEY|AXIOM_XFER_|AXIOM_SEALED_IDENTITY/)
+  for (const text of [rn,yaml('rn-sdk-release')]) assert.doesNotMatch(text,/AXIOM_HANDOFF_KEY|AXIOM_XFER_|AXIOM_SEALED_IDENTITY/)
+  const wrapper=yaml('sdk-preview-release')
+  assert.equal((wrapper.match(/AXIOM_XFER_/g)||[]).length,2)
+  assert.doesNotMatch(wrapper,/AXIOM_HANDOFF_KEY|AXIOM_SEALED_IDENTITY|secrets\s*\[|secrets:\s*inherit/)
+  const jobBody = name => sdk.split('\n  '+name+':\n')[1].split(/\n  \S/)[0]
+  const credentials = jobBody('credentials')
+  assert.match(credentials,/environment: .*github.event_name == 'push' && 'axiom-release-2102'/)
+  assert.doesNotMatch(credentials,/AXIOM_SEALED_IDENTITY/)
+  for (const name of ['publish','publish-protocol']) {
+    assert.match(jobBody(name),/ - \*protocol-proof/)
+    assert.match(jobBody(name),/AXIOM_EXPECTED_RECIPIENT: .*needs.identity.outputs.recipient/)
+  }
+  assert.match(jobBody('publish-mcp'),/ - \*npm-restore/)
+  for (const name of ['verify-release','publish','publish-npm','publish-rn-npm']) {
+    assert.match(jobBody(name),/AXIOM_EXPECTED_RECIPIENT: .+outputs.recipient/)
+    assert.match(jobBody(name),/AXIOM_SEALED_IDENTITY: .*secrets\.AXIOM_XFER_2102_/)
+  }
+  assert.match(rn,/environment: .*github.event_name == 'push' && 'axiom-transfer-2102'/)
   for (const job of ['protocol-candidate','build','react-native','handoff','cleanup-delivery']) {
-    const block=sdk.split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
+    const block=jobBody(job)
+    if (['protocol-candidate','build'].includes(job)) assert.match(block,/environment: .*'axiom-transfer-2102'/)
     assert.doesNotMatch(block,/AXIOM_HANDOFF_KEY|AXIOM_XFER_|AXIOM_SEALED_IDENTITY|AXIOM_NPM_TOKEN/)
   }
-  assert.match(sdk,/verify-release:\n    environment: .*'axiom-verify'/)
+  assert.match(sdk,/verify-release:\n    environment: .*'axiom-verify-2102'/)
   assert.match(sdk,/if: github.event_name == 'push'[\s\S]*registry_receipt.py --verify-push/)
   assert.match(sdk,/Verified protocol packet [\s\S]*exchange restore protocol-artifact/)
   assert.match(sdk,/gh release upload .+\.zip release-assets\/SHA256SUMS release-assets\/release.json\n +python3 -m tools.release.local_delivery verify-draft/)

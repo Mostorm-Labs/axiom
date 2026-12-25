@@ -122,7 +122,7 @@ def save(path, digest):
         raise ValueError('Handoff changed the file')
 
 
-UNSIGNED_WINDOWS_TAG = 'refs/tags/v2.10.1'
+UNSIGNED_WINDOWS_TAG = 'refs/tags/v2.10.2'
 WINDOWS_HOSTS = {'windows': 'windows-ci-02', 'winrn': 'windows-ci-01'}
 
 

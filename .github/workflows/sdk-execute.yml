@@ -4,8 +4,8 @@ on:
     # The publication policy checks actual values only in publication modes.
     # The single-use handoff identity comes only from the two tag environments.
     secrets:
-      AXIOM_XFER_2101_C6987942919829D1E3F59AF4BB2FD519:
-        required: false
+      AXIOM_XFER_2102_B2C7E74F822961CF0A1CE6C90A9C4FE8:
+        required: true
       AXIOM_STORE_TOKEN:
         required: false
       AXIOM_NPM_TOKEN:
@@ -154,7 +154,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.protocol_validate || inputs.web_preview == 'publish'))
     needs: [identity, mac-owner]
     runs-on: ${{ fromJSON(needs.mac-owner.outputs.selector) }}
-    environment: axiom-transfer
+    environment: ${{ github.event_name == 'push' && 'axiom-transfer-2102' || 'axiom-transfer' }}
     timeout-minutes: 100
     permissions: &mac-read
       contents: read
@@ -331,7 +331,7 @@ jobs:
     needs: source
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    environment: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && 'axiom-release' || 'axiom-validation' }}
+    environment: ${{ github.event_name == 'push' && 'axiom-release-2102' || (inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && 'axiom-release' || 'axiom-validation' }}
     outputs:
       fallback: ${{ steps.policy.outputs.fallback }}
       target: ${{ steps.policy.outputs.target }}
@@ -352,7 +352,7 @@ jobs:
           STORE_URL: ${{ vars.AXIOM_STORE_URL }}
           CAPABLE: ${{ vars.AXIOM_RELEASE_MAC_TARGETS }}
           SEALED: ${{ github.event_name == 'push' }}
-          HANDOFF: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.10.1' && github.ref_protected && secrets.AXIOM_XFER_2101_C6987942919829D1E3F59AF4BB2FD519 != '' }}
+          HANDOFF: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.10.2' && github.ref_protected && secrets.AXIOM_XFER_2102_B2C7E74F822961CF0A1CE6C90A9C4FE8 != '' }}
           SIGNER: ${{ vars.AXIOM_REGISTRY_SIGNER }}
           PIN: ${{ vars.AXIOM_REGISTRY_TOOL_SHA256 }}
           STORAGE: ${{ secrets.AXIOM_STORE_TOKEN != '' }}
@@ -549,7 +549,7 @@ jobs:
       build: ${{ needs.identity.outputs.build_number }}
 
   build:
-    environment: axiom-transfer
+    environment: ${{ github.event_name == 'push' && 'axiom-transfer-2102' || 'axiom-transfer' }}
     needs: [identity, desktop-preflight, mac-owner]
     permissions: *mac-read
     outputs:
@@ -818,7 +818,7 @@ jobs:
         if: env.DIRECT == 'true' && matrix.platform == 'windows'
         timeout-minutes: 55
         env:
-          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.1') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
+          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.2') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
         shell: cmd
         run: |
           call "w%GITHUB_RUN_ID%\.github\desktop\verify.cmd" || exit /b 1
@@ -856,7 +856,7 @@ jobs:
         shell: cmd
         working-directory: w${{ github.run_id }}
         env:
-          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.1') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
+          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.2') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
         run: |
           python .github/routing/pr_summary.py windows || exit /b 1
           if /i "%FULL_CI%"=="true" (
@@ -1023,7 +1023,7 @@ jobs:
             require('node:fs').rmSync('transfer-' + context.runId, {recursive:true,force:true,maxRetries:3})
 
   verify-release:
-    environment: ${{ needs.identity.outputs.recipient && 'axiom-verify' || 'axiom-transfer' }}
+    environment: ${{ needs.identity.outputs.recipient && 'axiom-verify-2102' || 'axiom-transfer' }}
     needs: [identity, mac-owner, build, react-native, handoff]
     runs-on: >-
       ${{ fromJSON(needs.mac-owner.outputs.selector) }}
@@ -1069,7 +1069,7 @@ jobs:
           WINDOWS_RECEIPT: ${{ needs.build.outputs.windows }}
           AXIOM_RECIPIENT: ${{ needs.identity.outputs.recipient }}
           AXIOM_EXPECTED_RECIPIENT: ${{ needs.identity.outputs.recipient }}
-          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.10.1' && github.ref_protected && needs.identity.outputs.recipient && secrets.AXIOM_XFER_2101_C6987942919829D1E3F59AF4BB2FD519 || '' }}
+          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.10.2' && github.ref_protected && needs.identity.outputs.recipient && secrets.AXIOM_XFER_2102_B2C7E74F822961CF0A1CE6C90A9C4FE8 || '' }}
           GH_TOKEN: ${{ github.token }}
           ARTIFACTS: >-
             {"windows":"${{ needs.build.outputs.windows_packet }}","web":"${{ needs.build.outputs.web_packet }}",
@@ -1219,7 +1219,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ inputs.protocol_publish && inputs.protocol_source_run || github.run_id }}
           SOURCE_SHA: ${{ inputs.protocol_publish && inputs.protocol_source_revision || github.sha }}
-          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.10.1' && github.ref_protected && secrets.AXIOM_XFER_2101_C6987942919829D1E3F59AF4BB2FD519 || '' }}
+          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.10.2' && github.ref_protected && secrets.AXIOM_XFER_2102_B2C7E74F822961CF0A1CE6C90A9C4FE8 || '' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
           AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
         shell: bash
@@ -1280,7 +1280,7 @@ jobs:
       AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
       AXIOM_EXPECTED_RECIPIENT: ${{ needs.identity.outputs.recipient }}
     runs-on: ${{ fromJSON(needs.mac-owner.outputs.selector) }}
-    environment: axiom-release
+    environment: ${{ github.event_name == 'push' && 'axiom-release-2102' || 'axiom-release' }}
     timeout-minutes: 30
     permissions:
       contents: write
@@ -1313,7 +1313,7 @@ jobs:
           DELIVERY_FILES: ${{ needs.verify-release.outputs.files }}
           METADATA: ${{ needs.verify-release.outputs.metadata }}
           AXIOM_EXPECTED_RECIPIENT: ${{ needs.verify-release.outputs.recipient }}
-          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.10.1' && github.ref_protected && needs.verify-release.outputs.metadata && secrets.AXIOM_XFER_2101_C6987942919829D1E3F59AF4BB2FD519 || '' }}
+          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.10.2' && github.ref_protected && needs.verify-release.outputs.metadata && secrets.AXIOM_XFER_2102_B2C7E74F822961CF0A1CE6C90A9C4FE8 || '' }}
           GH_TOKEN: ${{ github.token }}
           PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
@@ -1354,7 +1354,7 @@ jobs:
 
           `SHA256SUMS` and `release.json` identify the shared source revision and build number. The Web, React Native, MCP and Protocol packages use the private registry at `https://npm.nearhub.cc/`.
           EOF
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v2.10.1 ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v2.10.2 ]]; then
             printf '\nWindows SDK, Demo and React Native binaries are supplied without Authenticode assurance. This release did not sign or verify their Authenticode signatures.\n' >> release-notes.txt
           fi
           printf '\nSee the [release workflow](%s/%s/actions/runs/%s) for npm publication status.\n' \
@@ -1395,7 +1395,7 @@ jobs:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
     needs: [mac-owner, publish, verify-release]
     runs-on: ${{ fromJSON(needs.mac-owner.outputs.selector) }}
-    environment: axiom-release
+    environment: ${{ github.event_name == 'push' && 'axiom-release-2102' || 'axiom-release' }}
     timeout-minutes: 15
     permissions: *mac-read
     steps:
@@ -1424,7 +1424,7 @@ jobs:
           DELIVERY_FILES: ${{ needs.verify-release.outputs.files }}
           METADATA: ${{ needs.verify-release.outputs.metadata }}
           AXIOM_EXPECTED_RECIPIENT: ${{ needs.verify-release.outputs.recipient }}
-          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.10.1' && github.ref_protected && needs.verify-release.outputs.metadata && secrets.AXIOM_XFER_2101_C6987942919829D1E3F59AF4BB2FD519 || '' }}
+          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.10.2' && github.ref_protected && needs.verify-release.outputs.metadata && secrets.AXIOM_XFER_2102_B2C7E74F822961CF0A1CE6C90A9C4FE8 || '' }}
           GH_TOKEN: ${{ github.token }}
           PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
@@ -1473,7 +1473,7 @@ jobs:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
     needs: [mac-owner, publish, verify-release]
     runs-on: ${{ fromJSON(needs.mac-owner.outputs.selector) }}
-    environment: axiom-release
+    environment: ${{ github.event_name == 'push' && 'axiom-release-2102' || 'axiom-release' }}
     timeout-minutes: 25
     permissions: *mac-read
     steps:
@@ -1506,7 +1506,7 @@ jobs:
           DELIVERY_FILES: ${{ needs.verify-release.outputs.files }}
           METADATA: ${{ needs.verify-release.outputs.metadata }}
           AXIOM_EXPECTED_RECIPIENT: ${{ needs.verify-release.outputs.recipient }}
-          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.10.1' && github.ref_protected && needs.verify-release.outputs.metadata && secrets.AXIOM_XFER_2101_C6987942919829D1E3F59AF4BB2FD519 || '' }}
+          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.10.2' && github.ref_protected && needs.verify-release.outputs.metadata && secrets.AXIOM_XFER_2102_B2C7E74F822961CF0A1CE6C90A9C4FE8 || '' }}
           GH_TOKEN: ${{ github.token }}
           PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
@@ -1553,7 +1553,7 @@ jobs:
     if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
     needs: [mac-owner, publish-npm, verify-release]
     runs-on: ${{ fromJSON(needs.mac-owner.outputs.selector) }}
-    environment: axiom-release
+    environment: ${{ github.event_name == 'push' && 'axiom-release-2102' || 'axiom-release' }}
     timeout-minutes: 25
     permissions: *mac-read
     steps:
@@ -1579,7 +1579,7 @@ jobs:
        ((github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v') && needs.protocol-candidate.result == 'success' && needs.publish-npm.result == 'success'))
     needs: [mac-owner, identity, build, protocol-candidate, publish-web-preview, publish-npm, regression-proof]
     runs-on: ${{ fromJSON(needs.mac-owner.outputs.selector) }}
-    environment: axiom-release
+    environment: ${{ github.event_name == 'push' && 'axiom-release-2102' || 'axiom-release' }}
     env:
       AXIOM_EXPECTED_RECIPIENT: ${{ needs.identity.outputs.recipient }}
     timeout-minutes: 20
@@ -1696,7 +1696,7 @@ jobs:
         needs.publish-web-preview.result == 'success' && needs.publish-protocol.result == 'success'))
     needs: [mac-owner, publish, publish-npm, publish-rn-npm, publish-mcp, publish-web-preview, publish-protocol]
     runs-on: ${{ fromJSON(needs.mac-owner.outputs.selector) }}
-    environment: axiom-release
+    environment: ${{ github.event_name == 'push' && 'axiom-release-2102' || 'axiom-release' }}
     timeout-minutes: 10
     permissions:
       actions: read
