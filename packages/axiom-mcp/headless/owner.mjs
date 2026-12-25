@@ -106,6 +106,8 @@ export async function createExclusiveOwner({host, documentId}) {
     readBuildInfo:()=>invoke('readBuildInfo',[],false),
     readSceneBasis:()=>invoke('readSceneBasis',[],false),
     readSceneIndex:()=>invoke('readSceneIndex',[],false),
+    readObjectHierarchy:()=>invoke('readObjectHierarchy',[],false),
+    readSelection:()=>invoke('readSelection',[],false),
     queryObjects:input=>invoke('queryObjects',[input],false),
     resources:Object.freeze({list:()=>invoke('resources.list',[],false)}),
     createShape:input=>invoke('createShape',[input],true),

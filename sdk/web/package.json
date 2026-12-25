@@ -1,6 +1,6 @@
 {
   "name": "@mostorm/axiom",
-  "version": "2.10.0",
+  "version": "2.11.0",
   "type": "module",
   "private": false,
   "axiomFeatures": {"nearhubLegacyImport": true, "webCommands": true},

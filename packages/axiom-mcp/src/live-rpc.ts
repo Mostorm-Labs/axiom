@@ -3,7 +3,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
 
-const methods = new Set(['scene.read', 'scene.import', 'scene.patch', 'scene.screenshot', 'scene.patchAtomic', 'document.basis', 'document.createShape', 'document.transform', 'document.managedInfo', 'document.managedSave']);
+const methods = new Set(['scene.read', 'scene.import', 'scene.patch', 'scene.screenshot', 'scene.patchAtomic', 'document.basis', 'document.query', 'document.selection', 'document.createShape', 'document.transform', 'document.managedInfo', 'document.managedSave']);
 const writes = new Set(['scene.import', 'scene.patch', 'scene.patchAtomic', 'document.createShape', 'document.transform', 'document.managedSave']);
 const MAX_MESSAGE = 12 * 1024 * 1024;
 const REQUEST_TIMEOUT = 15000;

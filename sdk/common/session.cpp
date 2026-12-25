@@ -637,6 +637,7 @@ class Session::Impl {
             result["features"]["programmaticTransform"] = 1;
             result["features"]["programmaticDelete"] = 1;
             result["features"]["programmaticQuery"] = 1;
+            result["features"]["objectHierarchy"] = 1;
             result["features"]["programmaticGroup"] = 1;
             result["features"]["programmaticStyle"] = 1;
             result["features"]["programmaticOrder"] = 1;

@@ -601,6 +601,13 @@ outcomes, never a generic transaction or local echo. `resources.list/readBytes`
 allow an external data owner to discover and retain actual resource bytes.
 See `docs/planning/sdk/shell-axis-integration.md` in the source repository.
 
+When `readBuildInfo().features.objectHierarchy === 1`, `readObjectHierarchy()`
+returns at most 4096 canonical object IDs, parent IDs, kinds, parent-local
+transforms and direct selection flags with generation and selection revision.
+It includes hidden and nested objects. Values belong to the caller, and their
+identity order is not stacking order. Use the existing fenced project transform
+command to edit; this read does not imply a presentation or persistence receipt.
+
 ## Eraser controls
 
 After `await sdk.selectTool('partialEraser')`, use

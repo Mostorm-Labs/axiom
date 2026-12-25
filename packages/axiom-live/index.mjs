@@ -7,7 +7,8 @@ const fresh = () => globalThis.crypto.randomUUID();
 const uint = x => typeof x==='string' && /^(0|[1-9][0-9]{0,19})$/.test(x) && BigInt(x)<=0xffffffffffffffffn;
 const id128 = x => typeof x==='string' && /^[0-9a-f]{32}$/.test(x) && !/^0+$/.test(x);
 const exact = (x,keys) => !!x && typeof x==='object' && !Array.isArray(x) && Object.keys(x).length===keys.length && keys.every(k=>Object.hasOwn(x,k));
-const basisValid = b => exact(b,['owner','documentId','target','generation']) && id128(b.owner) && id128(b.documentId) && uint(b.generation) &&
+// Native owner tokens are hex while Web owner tokens are opaque SDK strings.
+const basisValid = b => exact(b,['owner','documentId','target','generation']) && typeof b.owner==='string' && b.owner.length>0 && b.owner.length<=256 && id128(b.documentId) && uint(b.generation) &&
   exact(b.target,['runtimeEpoch','viewId','viewEpoch','attachmentEpoch']) && Object.values(b.target).every(uint);
 const sameBasis = (a,b) => basisValid(a) && basisValid(b) && a.owner===b.owner && a.documentId===b.documentId && a.generation===b.generation &&
   ['runtimeEpoch','viewId','viewEpoch','attachmentEpoch'].every(k=>a.target[k]===b.target[k]);
@@ -22,6 +23,11 @@ const validTransform = x => exact(x,['objectIds','matrix']) && Array.isArray(x.o
   x.objectIds.every(id128) && new Set(x.objectIds).size===x.objectIds.length && Array.isArray(x.matrix) && x.matrix.length===6 &&
   x.matrix.every(n=>typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<=1e7);
 const validManaged = x => exact(x,['managedId','documentId','version','sha256']) && id128(x.managedId) && id128(x.documentId) && uint(x.version) && x.version!=='0' && /^sha256:[0-9a-f]{64}$/.test(x.sha256);
+const objectKinds=['shape','image','vectorPath','text','vectorStroke','dabStroke','connector','sticky','group','section','table'];
+const validObjectFilter = x => !!x && typeof x==='object' && !Array.isArray(x) &&
+  Object.keys(x).every(k=>['objectId','parentId','kind','selected'].includes(k)) &&
+  (x.objectId===undefined || id128(x.objectId)) && (x.parentId===undefined || x.parentId===null || id128(x.parentId)) &&
+  (x.kind===undefined || objectKinds.includes(x.kind)) && (x.selected===undefined || typeof x.selected==='boolean');
 const safeResources = catalog => {
   if(!catalog || !uint(catalog.revision) || !uint(catalog.binding) || !Array.isArray(catalog.entries) || catalog.entries.length>4096) throw fail(-32004,'INVALID_RESOURCES');
   return {revision:catalog.revision,binding:catalog.binding,entries:catalog.entries.map(e=>{
@@ -76,6 +82,8 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
           capabilities = METHODS.filter(name => name !== 'scene.screenshot' || typeof controller.exportImage === 'function');
           if (atomicPatch && info?.features?.scenePatchAtomic === 1 && typeof controller.applyScenePatchAtomic === 'function') capabilities.push('scene.patchAtomic');
           if (typeof controller.readSceneBasis==='function' && typeof controller.readSceneIndex==='function' && typeof controller.resources?.list==='function' && typeof controller.createShape==='function') capabilities.push('document.basis','document.createShape');
+          if (info?.features?.objectHierarchy===1 && typeof controller.readSceneBasis==='function' && typeof controller.readObjectHierarchy==='function') capabilities.push('document.query');
+          if (typeof controller.readSelection==='function') capabilities.push('document.selection');
           if (capabilities.includes('document.basis') && typeof controller.transformObjects==='function') capabilities.push('document.transform');
           if (capabilities.includes('document.basis') && typeof controller.managedInfo==='function' && typeof controller.saveManagedVersion==='function') capabilities.push('document.managedInfo','document.managedSave');
           ws.send(JSON.stringify({jsonrpc:'2.0', id:'register', method:'session.register',
@@ -129,6 +137,32 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
           if (!p || typeof p !== 'object' || Array.isArray(p)) throw fail(-32602, 'INVALID_PARAMS');
           if (p.target?.sessionId !== sessionId || p.target?.canvasId !== canvasId || p.target?.connectionId !== targetConnection) throw fail(-32002, 'TARGET_UNAVAILABLE');
           if (!capabilities.includes(message.method)) throw fail(-32003, 'UNSUPPORTED_CAPABILITY');
+          if (message.method==='document.selection') {
+            if(!exact(p,['target'])) throw fail(-32602,'INVALID_PARAMS');
+            const canRead=()=>{try{return live() && (!gateway || authorize('read',p.target)===true);}catch{return false;}};
+            if(!canRead()) throw fail(-32001,'ACCESS_DENIED');
+            const s=await controller.readSelection();
+            if(!s || s.status!==1 || !uint(s.generation) || !uint(s.selectionRevision) || !Array.isArray(s.roots) || s.roots.length>4096 || s.count!==s.roots.length ||
+                !s.roots.every(id128) || new Set(s.roots).size!==s.roots.length ||
+                !(s.roots.length===0 ? s.primary==='0'.repeat(32) : s.primary===s.roots[0]) || !(s.groupScope===null || id128(s.groupScope))) throw fail(-32004,'INVALID_SELECTION');
+            if(!canRead()) throw fail(-32001,'ACCESS_DENIED');
+            return {generation:s.generation,selectionRevision:s.selectionRevision,roots:s.roots,primary:s.primary==='0'.repeat(32)?null:s.primary,groupScope:s.groupScope};
+          }
+          if (message.method==='document.query') {
+            if(!exact(p,['target','filter']) || !validObjectFilter(p.filter)) throw fail(-32602,'INVALID_PARAMS');
+            const canRead=()=>{try{return live() && (!gateway || authorize('read',p.target)===true);}catch{return false;}};
+            if(!canRead()) throw fail(-32001,'ACCESS_DENIED');
+            const basis=await controller.readSceneBasis(), hierarchy=await controller.readObjectHierarchy(), after=await controller.readSceneBasis();
+            if(!basisValid(basis) || !sameBasis(basis,after) || !hierarchy || hierarchy.generation!==basis.generation ||
+                !uint(hierarchy.selectionRevision) || !Array.isArray(hierarchy.objects) || hierarchy.objects.length>4096 ||
+                !hierarchy.objects.every(o=>exact(o,['objectId','parentId','kind','transform','selected']) && id128(o.objectId) &&
+                  (o.parentId===null || id128(o.parentId)) && objectKinds.includes(o.kind) && typeof o.selected==='boolean' &&
+                  Array.isArray(o.transform) && o.transform.length===6 && o.transform.every(Number.isFinite))) throw fail(-32006,'STALE');
+            if(!canRead()) throw fail(-32001,'ACCESS_DENIED');
+            const filter=p.filter;
+            return {basis,selectionRevision:hierarchy.selectionRevision,objects:hierarchy.objects.filter(o=>
+              Object.keys(filter).every(k=>o[k]===filter[k]))};
+          }
           if(message.method==='document.managedInfo') {
             if(!exact(p,['target'])) throw fail(-32602,'INVALID_PARAMS');
             const canRead=()=>{try{return live() && (!gateway || authorize('read',p.target)===true);}catch{return false;}};

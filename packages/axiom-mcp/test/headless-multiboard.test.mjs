@@ -48,6 +48,9 @@ test('two real Headless documents retain per-session grants and revoke independe
     for(let i=0;i<2;i++) {const sessions=value(await call(i,'live_sessions'));assert.equal(sessions.length,1);assert.equal(sessions[0].canvases[0].sessionName,'same');assert.equal(sessions[0].canvases[0].canvasName,'same');}
     assert((await call(0,'live_read',{target:b[0]})).isError);assert((await call(1,'live_read',{target:a[0]})).isError);
     const readA=value(await call(0,'live_read',{target:a[0]})),readB=value(await call(1,'live_read',{target:b[0]}));
+    const watch=value(await call(0,'live_selection_subscribe',{target:a[0]}));
+    assert.equal(watch.type,'snapshot');assert.deepEqual(watch.state.roots,[]);
+    assert((await call(1,'live_selection_poll',{subscription:watch.subscription})).isError);
     assert((await call(1,'live_patch',{target:b[0],basis:readA.basis,changes:[]})).isError);
     assert.equal(readB.basis.documentId,docs[1]);
     const shape={id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',kind:'shape',shape:'rectangle',transform:[1,0,0,1,30,30],width:100,height:70,
@@ -55,12 +58,17 @@ test('two real Headless documents retain per-session grants and revoke independe
     assert.equal(value(await call(0,'live_import',{target:a[0],basis:readA.basis,scene:{version:1,objects:[shape]}})).status,'applied');
     assert((await call(0,'live_import',{target:a[0],basis:readA.basis,scene:{version:1,objects:[shape]}})).isError);
     assert.equal(value(await call(0,'live_read',{target:a[0]})).scene.objects[0].id,shape.id);
+    const objects=value(await call(0,'live_objects',{target:a[0],filter:{objectId:shape.id,kind:'shape'}}));
+    assert.equal(objects.basis.documentId,docs[0]);assert.equal(objects.objects.length,1);assert.equal(objects.objects[0].parentId,null);
+    assert.equal(value(await call(0,'live_selection_poll',{subscription:watch.subscription})).type,'unchanged');
     assert.deepEqual(value(await call(1,'live_read',{target:b[0]})).scene.objects,[]);
     owners[0].revoke();agents[0].stop();assert((await call(0,'live_read',{target:a[0]})).isError);
+    assert((await call(0,'live_selection_poll',{subscription:watch.subscription})).isError);
     owners[0].authorize();agents[0].start({url:`ws://127.0.0.1:${gateway.port}/agent`,token:browsers[0],gateway:true});
     for(let n=0;n<200&&agents[0].state!=='connected';n++)await delay(25);
     assert.equal(agents[0].state,'connected');const replacement=value(await call(0,'live_targets'))[0];
     assert.notEqual(replacement.connectionId,a[0].connectionId);
+    assert((await call(0,'live_selection_poll',{subscription:watch.subscription})).isError);
     assert((await call(0,'live_patch',{target:replacement,basis:readA.basis,changes:[]})).isError);
     const fresh=value(await call(0,'live_read',{target:replacement}));
     assert.equal(fresh.scene.objects[0].id,shape.id);

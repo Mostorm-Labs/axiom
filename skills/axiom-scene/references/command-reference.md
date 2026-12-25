@@ -24,6 +24,10 @@ Contract 0.1.0; W0 candidate, not a new SDK ABI.
 | `live_import` | write | Import with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying. |
 | `live_patch` | write | Patch with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying. |
 | `live_patch_atomic` | write | Request atomic patch only if the selected Agent advertises scene.patchAtomic. |
+| `live_objects` | read | Read canonical object identities, parents, kinds and selection with optional exact filters. |
+| `live_selection_subscribe` | read | Subscribe to selection observations on this MCP session; returns the initial snapshot and a bounded token. |
+| `live_selection_poll` | read | Read the next observed selection delta or an explicit gap with a fresh snapshot. |
+| `live_selection_unsubscribe` | read | Release a selection observation token. |
 | `live_screenshot` | read | Read a PNG; this is not a durability or presentation acknowledgement. |
 
 Draft revisions are connection-owned; Live basis is a complete SDK value from a fresh read. Never substitute one for the other.

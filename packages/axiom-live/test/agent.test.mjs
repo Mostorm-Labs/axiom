@@ -37,6 +37,29 @@ function register(agent) {
 const request = (socket, id, method, extra = {}, target = {sessionId:'s',canvasId:'c',connectionId:'conn'}) => socket.receive({jsonrpc:'2.0',id,method,params:{target,...extra}});
 const response = (socket, id) => socket.sent.find(item => item.id === id);
 
+test('canonical hierarchy query filters without losing parent or selection identity',async()=>{
+  const basis={owner:'1'.repeat(32),documentId:'2'.repeat(32),target:{runtimeEpoch:'1',viewId:'1',viewEpoch:'1',attachmentEpoch:'1'},generation:'7'};
+  const parent='3'.repeat(32),child='4'.repeat(32),other='5'.repeat(32);
+  const objects=[{objectId:parent,parentId:null,kind:'group',transform:[1,0,0,1,2,3],selected:false},
+    {objectId:child,parentId:parent,kind:'shape',transform:[1,0,0,1,4,5],selected:true},
+    {objectId:other,parentId:null,kind:'shape',transform:[1,0,0,1,0,0],selected:false}];
+  let generation='7';
+  const {agent}=setup({readBuildInfo:()=>({features:{objectHierarchy:1}}),readSceneBasis:async()=>({...basis,generation}),readObjectHierarchy:async()=>({generation:'7',selectionRevision:'9',objects})});
+  const socket=register(agent);assert(socket.sent[0].params.capabilities.includes('document.query'));
+  request(socket,1,'document.query',{filter:{parentId:parent,kind:'shape',selected:true}});await tick();
+  assert.deepEqual(response(socket,1).result,{basis,selectionRevision:'9',objects:[objects[1]]});
+  request(socket,2,'document.query',{filter:{objectId:child}});await tick();assert.deepEqual(response(socket,2).result.objects,[objects[1]]);
+  request(socket,3,'document.query',{filter:{parentId:null}});await tick();assert.deepEqual(response(socket,3).result.objects,[objects[0],objects[2]]);
+  request(socket,4,'document.query',{filter:{unknown:1}});await tick();assert.equal(response(socket,4).error.code,-32602);
+  generation='8';request(socket,5,'document.query',{filter:{}});await tick();assert.equal(response(socket,5).error.code,-32006);
+  agent.stop();
+});
+
+test('hierarchy capability requires matching engine feature',()=>{
+  const {agent}=setup({readBuildInfo:()=>({features:{}}),readSceneBasis:()=>({}),readObjectHierarchy:()=>({})});
+  const socket=register(agent);assert(!socket.sent[0].params.capabilities.includes('document.query'));agent.stop();
+});
+
 test('project writes require a fresh complete basis and do not replay stale commands',async()=>{
   const basis={owner:'1'.repeat(32),documentId:'2'.repeat(32),target:{runtimeEpoch:'1',viewId:'1',viewEpoch:'1',attachmentEpoch:'1'},generation:'7'};
   let current=structuredClone(basis),calls=0;

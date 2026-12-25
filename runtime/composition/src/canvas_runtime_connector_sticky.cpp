@@ -45,7 +45,7 @@ ProgrammaticSceneIndex CanvasRuntimeFacade::readProgrammaticSceneIndex() const {
 }
 ProgrammaticHierarchy CanvasRuntimeFacade::readProgrammaticHierarchy() const {
   ProgrammaticHierarchy result;
-  if (!ownerThread() || !composition_ || !composition_->canMutate() || !runtime_.historySceneReady()) {
+  if (!ownerThread() || !composition_ || !composition_->canMutate() || !runtime_.historySceneReady() || runtime_.pendingSelectionCreated()) {
     result.error=ProgrammaticInkError::kBusy; return result;
   }
   if (runtime_.semanticObjects_.size()>4096) return result;

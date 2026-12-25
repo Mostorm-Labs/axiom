@@ -6,7 +6,7 @@ package is not published until the native release is qualified. The existing Web
 Every owner-dependent call returns a Promise. A command resolves after canonical
 apply, separately from platform presentation, local durability and cloud sync.
 
-`readObjectHierarchy()` returns a caller-owned, generation-fenced canonical
+When `readBuildInfo().features.objectHierarchy === 1`, `readObjectHierarchy()` returns a caller-owned, generation-fenced canonical
 identity projection including hidden and nested objects (up to 4096). Each
 entry has its parent ID or null, kind, parent-local transform, and whether it is
 directly selected; the response also carries the selection revision. Entries

@@ -3,6 +3,227 @@
   "$id": "https://axiom.invalid/command-contract/0.1.0",
   "title": "Axiom command requests 0.1.0 (W0 candidate)",
   "$defs": {
+    "ObjectFilter": {
+      "type": "object",
+      "properties": {
+        "objectId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "shape",
+            "image",
+            "vectorPath",
+            "text",
+            "vectorStroke",
+            "dabStroke",
+            "connector",
+            "sticky",
+            "group",
+            "section",
+            "table"
+          ]
+        },
+        "selected": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ObjectQueryResult": {
+      "type": "object",
+      "required": [
+        "basis",
+        "selectionRevision",
+        "objects"
+      ],
+      "properties": {
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "selectionRevision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        },
+        "objects": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "required": [
+              "objectId",
+              "parentId",
+              "kind",
+              "transform",
+              "selected"
+            ],
+            "properties": {
+              "objectId": {
+                "type": "string",
+                "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+              },
+              "parentId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "shape",
+                  "image",
+                  "vectorPath",
+                  "text",
+                  "vectorStroke",
+                  "dabStroke",
+                  "connector",
+                  "sticky",
+                  "group",
+                  "section",
+                  "table"
+                ]
+              },
+              "transform": {
+                "type": "array",
+                "minItems": 6,
+                "maxItems": 6,
+                "items": {
+                  "type": "number"
+                }
+              },
+              "selected": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "description": "Canonical identities and parent-local transforms from one document and selection revision; an independent document.basis read is required before writing."
+    },
+    "SelectionEvent": {
+      "type": "object",
+      "required": [
+        "type",
+        "state"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "snapshot",
+            "unchanged",
+            "delta",
+            "resync"
+          ]
+        },
+        "state": {
+          "type": "object",
+          "required": [
+            "generation",
+            "selectionRevision",
+            "roots",
+            "primary",
+            "groupScope"
+          ],
+          "properties": {
+            "generation": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,19})$"
+            },
+            "selectionRevision": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,19})$"
+            },
+            "roots": {
+              "type": "array",
+              "maxItems": 4096,
+              "items": {
+                "type": "string",
+                "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+              }
+            },
+            "primary": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "groupScope": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "subscription": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "from": {
+          "type": "string"
+        },
+        "added": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "string",
+            "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "string",
+            "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+          }
+        },
+        "reason": {
+          "const": "gap"
+        }
+      },
+      "description": "Per-session bounded pull observation; gap means replace with the full snapshot, not replay."
+    },
+    "SelectionUnsubscribe": {
+      "type": "object",
+      "required": [
+        "unsubscribed"
+      ],
+      "properties": {
+        "unsubscribed": {
+          "const": true
+        }
+      }
+    },
     "DraftRevision": {
       "type": "string",
       "description": "Opaque, connection-owned draft token; never a Live basis."
@@ -838,6 +1059,53 @@
         "changes"
       ]
     },
+    "live_objects": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        },
+        "filter": {
+          "$ref": "#/$defs/ObjectFilter"
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "live_selection_subscribe": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "live_selection_poll": {
+      "type": "object",
+      "properties": {
+        "subscription": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscription"
+      ]
+    },
+    "live_selection_unsubscribe": {
+      "type": "object",
+      "properties": {
+        "subscription": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscription"
+      ]
+    },
     "live_screenshot": {
       "type": "object",
       "properties": {
@@ -871,7 +1139,11 @@
     "live_import": "LiveIncrementalResult",
     "live_patch": "LiveIncrementalResult",
     "live_patch_atomic": "LiveAtomicResult",
-    "live_screenshot": "LiveScreenshot"
+    "live_screenshot": "LiveScreenshot",
+    "live_objects": "ObjectQueryResult",
+    "live_selection_subscribe": "SelectionEvent",
+    "live_selection_poll": "SelectionEvent",
+    "live_selection_unsubscribe": "SelectionUnsubscribe"
   },
   "x-errors": {
     "draft": [
@@ -925,7 +1197,9 @@
       "document.createShape",
       "document.transform",
       "document.managedInfo",
-      "document.managedSave"
+      "document.managedSave",
+      "document.query",
+      "document.selection"
     ]
   }
 }

@@ -81,6 +81,19 @@ struct LivePatchAtomicParams {
   LiveBasis basis;
   Json changes;
 };
+struct LiveObjectsParams {
+  LiveTarget target;
+  std::optional<Json> filter;
+};
+struct LiveSelectionSubscribeParams {
+  LiveTarget target;
+};
+struct LiveSelectionPollParams {
+  std::string subscription;
+};
+struct LiveSelectionUnsubscribeParams {
+  std::string subscription;
+};
 struct LiveScreenshotParams {
   LiveTarget target;
 };
