@@ -5,16 +5,16 @@ import re
 
 
 REQUIRED = set("admit conformance semantic route_mac route_win web windows apple native "
-               "infrastructure release_contract windows_adapter android_adapter apple_adapter".split())
+               "infrastructure release_contract windows_adapter android_adapter".split())
 
 
 def check(jobs, env):
     if not isinstance(jobs, dict) or jobs.keys() != REQUIRED:
         return None
     expected = dict.fromkeys(REQUIRED, 'success')
-    for route, covered in [('route_mac', ['web', 'apple', 'apple_adapter']), ('route_win', ['windows'])]:
+    for route, covered in [('route_mac', ['web', 'apple']), ('route_win', ['windows'])]:
         target = jobs[route].get('outputs', {}).get('target')
-        if target == 'local':
+        if target == 'local' and env.get('GITHUB_EVENT_NAME') == 'workflow_dispatch':
             expected.update(dict.fromkeys(covered, 'skipped'))
         elif target != 'hosted':
             return None
@@ -24,7 +24,13 @@ def check(jobs, env):
     if (not re.fullmatch('[1-9][0-9]*', run) or attempt != '1' or sha != env.get('CONTROL_SHA')
             or not re.fullmatch('[0-9a-f]{40}', sha) or not re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', ref)):
         return None
-    return ':'.join((run, attempt, sha, ref))
+    proof = ':'.join((run, attempt, sha, ref))
+    if expected['apple'] == 'success':
+        outputs = jobs['apple'].get('outputs')
+        if not isinstance(outputs, dict) or outputs.get('evidence') != proof or any(
+                outputs.get(role) != 'success' for role in ('device', 'simulator', 'adapter')):
+            return None
+    return proof
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 {
   "name": "@mostorm/axiom-api",
-  "version": "2.10.3",
+  "version": "2.10.4",
   "type": "module",
   "private": true,
   "exports": {

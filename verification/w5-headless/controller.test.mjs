@@ -16,7 +16,7 @@ test('native Controller uses real owner and rejects a stale foreign basis', {ski
   assert(path.isAbsolute(sdk));
   let first = await createHeadlessController({library, options}), second;
   try {
-    assert.equal((await first.readBuildInfo()).sdkVersion, '2.10.3.0');
+    assert.equal((await first.readBuildInfo()).sdkVersion, '2.10.4.0');
     const before = await first.exportSceneJson();
     const result = await first.importSceneJson({version:1,objects:[shape]}, {basis:before.basis});
     assert.equal(result.status, 'applied');

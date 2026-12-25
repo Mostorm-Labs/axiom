@@ -124,8 +124,14 @@ class GateTests(unittest.TestCase):
         self.assertIn('"ios-simulator-arm64"', apple)
         self.assertNotIn('macos-arm64', apple)
         main = (ROOT / '.github/workflows/main-regression.yml').read_text()
-        self.assertIn('"ios-arm64"', main)
-        self.assertIn('"ios-simulator-arm64"', main)
+        bundle = main.split('  apple:\n', 1)[1].split('  native:\n', 1)[0]
+        self.assertIn('if: *mac-hosted', bundle)
+        self.assertIn('uses: ./.github/workflows/pr-ios.yml', bundle)
+        self.assertIn('regression_sha: ${{ github.sha }}', bundle)
+        self.assertIn("simulator: ${{ 'true' }}", bundle)
+        self.assertNotIn('platform: apple', main)
+        self.assertNotIn('ios-arm64', main)
+        self.assertNotIn('ios-simulator-arm64', main)
         self.assertNotIn('macos-arm64', main)
         self.assertIn('logical_apple_on_linux: true', main)
         semantic = (ROOT / '.github/workflows/semantic-sdk-consumer-validation.yml').read_text()
@@ -196,21 +202,27 @@ class GateTests(unittest.TestCase):
         self.assertNotIn('listWorkflowRuns', sdk)
         names = main.split('  gate:\n')[1].split('needs: [')[1].split(']')[0].split(', ')
         sha = 'a' * 40
-        env = dict(GITHUB_RUN_ID='42', GITHUB_RUN_ATTEMPT='1', GITHUB_SHA=sha,
+        env = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_RUN_ID='42', GITHUB_RUN_ATTEMPT='1', GITHUB_SHA=sha,
                    GITHUB_REF='refs/tags/v1.2.3', CONTROL_SHA=sha)
         for mac in ('local','hosted'):
             for win in ('local','hosted'):
                 jobs = {k: dict(result='success') for k in names}
-                for lane, target, covered in [('route_mac', mac, ['web','apple','apple_adapter']),
+                for lane, target, covered in [('route_mac', mac, ['web','apple']),
                                               ('route_win', win, ['windows'])]:
                     jobs[lane]['outputs'] = dict(target=target)
                     if target == 'local':
                         for k in covered:
                             jobs[k]['result'] = 'skipped'
-                self.assertEqual(check_regression(jobs, env), f'42:1:{sha}:refs/tags/v1.2.3')
+                proof = f'42:1:{sha}:refs/tags/v1.2.3'
+                if mac == 'hosted':
+                    jobs['apple']['outputs'] = dict(device='success', simulator='success',
+                                                    adapter='success', evidence=proof)
+                self.assertEqual(check_regression(jobs, env), proof)
+                self.assertEqual(check_regression(jobs, dict(env, GITHUB_EVENT_NAME='push')),
+                                 proof if mac == win == 'hosted' else None)
                 for k in names:
                     self.assertFalse(check_regression({n:v for n,v in jobs.items() if n != k}, env))
-                    for result in ('failure','cancelled'):
+                    for result in ('failure','cancelled','abandoned'):
                         self.assertFalse(check_regression({**jobs, k:dict(jobs[k], result=result)}, env))
                 for field in ('GITHUB_RUN_ATTEMPT','GITHUB_SHA','GITHUB_REF','CONTROL_SHA'):
                     self.assertFalse(check_regression(jobs, dict(env, **{field:'2'})))

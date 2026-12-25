@@ -109,10 +109,10 @@ jobs:
   apple:
     needs: route_mac
     if: *mac-hosted
-    uses: ./.github/workflows/ci-native.yml
+    uses: ./.github/workflows/pr-ios.yml
     with:
       regression_sha: ${{ github.sha }}
-      targets: '["ios-arm64","ios-simulator-arm64"]'
+      simulator: ${{ 'true' }}
   native:
     needs: admit
     uses: ./.github/workflows/ci-native.yml
@@ -137,18 +137,12 @@ jobs:
     uses: ./.github/workflows/g0-platform-adapters.yml
     with:
       platform: android
-  apple_adapter:
-    needs: route_mac
-    if: *mac-hosted
-    uses: ./.github/workflows/g0-platform-adapters.yml
-    with:
-      platform: apple
   gate:
     name: main-regression
     if: ${{ always() }}
     outputs:
       evidence: ${{ steps.proof.outputs.evidence }}
-    needs: [admit, conformance, semantic, route_mac, route_win, web, windows, apple, native, infrastructure, release_contract, windows_adapter, android_adapter, apple_adapter]
+    needs: [admit, conformance, semantic, route_mac, route_win, web, windows, apple, native, infrastructure, release_contract, windows_adapter, android_adapter]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

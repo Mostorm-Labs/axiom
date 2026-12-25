@@ -17,7 +17,7 @@ from tools.release import desktop_packet, exchange as x, local_delivery as deliv
 
 RUN = '4321'
 SHA = 'a' * 40
-TAG = 'refs/tags/v2.10.3'
+TAG = 'refs/tags/v2.10.4'
 ENV = dict(GITHUB_REPOSITORY=x.REPO, GITHUB_REPOSITORY_ID='1306396623', GITHUB_RUN_ID=RUN,
            GITHUB_SHA=SHA, GITHUB_RUN_NUMBER='123', GITHUB_RUN_ATTEMPT='1', GITHUB_REF=TAG,
            GITHUB_REF_PROTECTED='true', GITHUB_EVENT_NAME='push',
@@ -196,13 +196,13 @@ class Exchange(TestCase):
         for n in names:
             (self.root / n).write_bytes(n.encode())
         assets = [dict(name=n, size=len(n), state='uploaded', digest='sha256:'+x.digest(self.root/n)) for n in names]
-        draft = dict(draft=True, assets=assets, tag_name='v2.10.3')
-        delivery.verify_draft(draft, self.root, 'v2.10.3')
+        draft = dict(draft=True, assets=assets, tag_name='v2.10.4')
+        delivery.verify_draft(draft, self.root, 'v2.10.4')
         for change in (dict(draft=False),dict(tag_name='other'),dict(assets=assets[:-1]),
                        dict(assets=assets+[dict(name='candidate.tgz')]),
                        dict(assets=[dict(assets[0], digest='changed')]+assets[1:])):
             with self.assertRaises(ValueError):
-                delivery.verify_draft(draft | change, self.root, 'v2.10.3')
+                delivery.verify_draft(draft | change, self.root, 'v2.10.4')
 
     def test_isolated_hardware_request_and_wrong_identity_rejection(self):
         # Use a second real, temporary key when testing with the pinned age binary.
