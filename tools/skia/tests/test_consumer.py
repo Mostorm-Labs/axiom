@@ -179,6 +179,29 @@ class ConsumerTest(unittest.TestCase):
             self.assertEqual(result["bytes"], 0)
             download.assert_not_called()
 
+    def test_offline_requires_a_valid_install_without_repairing_it(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lock_path = self.write_lock(root)
+            install_root = root / "install"
+            destination = install_root / self.target
+            self.write_installed(destination)
+            with mock.patch.object(fetch, "download") as download:
+                result = fetch.install(self.target, lock_path, install_root=install_root, offline=True)
+                self.assertEqual(result["source"], "installed")
+                payload = destination / "args.gn"
+                payload.write_bytes(b"corrupt")
+                with self.assertRaisesRegex(RuntimeError, "unavailable offline"):
+                    fetch.install(self.target, lock_path, install_root=install_root, offline=True)
+                self.assertEqual(payload.read_bytes(), b"corrupt")
+                previous = destination.with_name(f".{destination.name}.previous")
+                destination.rename(previous)
+                with self.assertRaisesRegex(RuntimeError, "unavailable offline"):
+                    fetch.install(self.target, lock_path, install_root=install_root, offline=True)
+                self.assertFalse(destination.exists())
+                self.assertTrue(previous.is_dir())
+                download.assert_not_called()
+
     def test_github_and_mirror_urls_install_identical_verified_trees(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -16,17 +16,20 @@ class NativeDevelopmentSigningTest(unittest.TestCase):
     def test_signs_installed_bundle_before_manifest_hashing(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            def install(_target, _directory, output, *_args):
+            def install(_target, _directory, output, *_args, **_kwargs):
                 framework = output / 'lib/axiom.framework/Versions/A'
                 framework.mkdir(parents=True)
                 (framework / 'axiom').write_bytes(b'unsigned')
             def sign(output):
                 (output / 'lib/axiom.framework/Versions/A/axiom').write_bytes(b'signed')
             with mock.patch.dict(os.environ, {}, clear=True), \
-                 mock.patch.object(native, '_compile_install', side_effect=install), \
+                 mock.patch.object(native, '_compile_install', side_effect=install) as compile_install, \
                  mock.patch.object(native, 'sign_macos_development_framework', side_effect=sign) as signer, \
                  mock.patch.object(native.subprocess, 'check_output', side_effect=['a' * 40, '']):
-                manifest = native.build('macos-arm64', root / 'build', root / 'install', macos_adhoc_sign=True)
+                manifest = native.build('macos-arm64', root / 'build', root / 'install', offline=True,
+                                        macos_adhoc_sign=True, skia_install_root=root / 'skia')
+            compile_install.assert_called_once_with('macos-arm64', root / 'build', root / 'install', None, True,
+                                                    True, skia_cache=None, skia_install_root=root / 'skia')
             signer.assert_called_once_with(root / 'install')
             self.assertTrue(manifest['macos_adhoc_signed'])
             self.assertEqual(manifest['files']['lib/axiom.framework/Versions/A/axiom'],
@@ -43,7 +46,7 @@ class NativeDevelopmentSigningTest(unittest.TestCase):
     def test_signing_failure_does_not_emit_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            def install(_target, _directory, output, *_args):
+            def install(_target, _directory, output, *_args, **_kwargs):
                 (output / 'lib/axiom.framework').mkdir(parents=True)
             with mock.patch.dict(os.environ, {}, clear=True), \
                  mock.patch.object(native, '_compile_install', side_effect=install), \
