@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 exe, fixture = sys.argv[1:]
-with tempfile.TemporaryDirectory(prefix="axiom-c1-") as directory:
+with tempfile.TemporaryDirectory(prefix="axiom-c1-\u753b\u677f-") as directory:
     source = Path(directory) / "source.axiom.json"
     output = Path(directory) / "output.axiom.json"
     scene = json.loads(Path(fixture).read_text())
@@ -61,9 +61,21 @@ with tempfile.TemporaryDirectory(prefix="axiom-c1-") as directory:
         empty = call("render_draft", bounds)
         val(empty)
         assert empty["content"][1]["data"] != image_b["content"][1]["data"]
+        if os.name == "nt":
+            assert not list(Path(directory).glob(".axiom-mcp-*"))
+            source.unlink()
+            protected = Path(directory) / "protected"
+            protected.mkdir()
+            subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(source), str(protected)],
+                           check=True, capture_output=True)
+            assert call("open_board").get("isError")
+            assert call("create_board").get("isError")
+            assert not list(protected.iterdir())
     finally:
         p.stdin.close()
         assert p.wait(timeout=10) == 0
         p.stdout.close()
+    reopened = subprocess.run([exe, "scene", "query", str(output)], check=True, capture_output=True)
+    assert json.loads(reopened.stdout)["objects"] == scene["objects"]
     bad = subprocess.run([exe, "mcp", "--target", source.name], capture_output=True, text=True)
     assert bad.returncode != 0 and "USAGE" in bad.stderr

@@ -2,6 +2,8 @@ import copy
 import json
 import os
 from pathlib import Path
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -59,12 +61,51 @@ class Cli(unittest.TestCase):
 
     def test_no_symlink_follow_or_partial_output(self):
         target = self.root / "target"
-        target.write_text("untouched")
         link = self.root / "link"
-        link.symlink_to(target)
+        if os.name == "nt":
+            target.mkdir()
+            subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(target)],
+                           check=True, capture_output=True)
+            target = target / "marker"
+        else:
+            link.symlink_to(target)
+        target.write_text("untouched")
         self.run_cli("new", "--output", link, status=4)
         self.assertEqual(target.read_text(), "untouched")
-        self.assertTrue(link.is_symlink())
+        if os.name == "nt":
+            self.assertTrue(link.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        else:
+            self.assertTrue(link.is_symlink())
+        self.assertFalse(any(self.root.glob(".axiom-cli-*")))
+
+    @unittest.skipUnless(os.environ.get("AXIOM_TEST_NATIVE"), "Native SDK required")
+    def test_unicode_paths_and_binary_stdout(self):
+        directory = self.root / "\u753b\u677f with space"
+        directory.mkdir()
+        empty = directory / "\u7a7a.json"
+        edited = directory / "\u5df2\u4fee\u6539.json"
+        changes = directory / "changes.json"
+        png = directory / "preview.png"
+        self.run_cli("new", "--output", empty)
+        changes.write_text(json.dumps([{"action": "add", "after": SHAPE}]))
+        self.run_cli("patch", empty, "--changes", changes, "--output", edited)
+        self.assertEqual(json.loads(empty.read_bytes())["objects"], [])
+        self.assertEqual(json.loads(self.run_cli("query", edited).stdout)["objects"], [SHAPE])
+        self.run_cli("render", edited, "--bounds", "0,0,100,100", "--output", png)
+        streamed = self.run_cli("render", edited, "--bounds", "0,0,100,100", "--output", "-").stdout
+        self.assertEqual(streamed, png.read_bytes())
+        self.assertEqual(streamed[:8], b"\x89PNG\r\n\x1a\n")
+
+    @unittest.skipUnless(shutil.which("node"), "Project helper requires Node")
+    def test_project_helper_preserves_arguments_and_exit(self):
+        helper = self.root / "\u63a2\u9488 helper.mjs"
+        helper.write_text("process.stdout.write(JSON.stringify(process.argv.slice(2))); process.exitCode = 7;\n",
+                          encoding="utf-8")
+        args = ["scene with space", "\u4e2d\u6587", 'embedded "quote"', "path with trailing slash\\", ""]
+        result = subprocess.run([EXE, "project", *args], capture_output=True,
+                                env={**os.environ, "AXIOM_CLI_PROJECT_HELPER": str(helper)})
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(json.loads(result.stdout), args)
 
     def test_rejects_invalid_scene(self):
         for bad in [b'{"version":1,"version":1,"objects":[]}', b'{"version":1,"objects":[', b'\xff']:

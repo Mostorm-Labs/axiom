@@ -18,12 +18,56 @@
 #include <set>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include "core/windows_io.hpp"
+#include <filesystem>
+#include <io.h>
+#else
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 using J = axiom::cli::core::Json;
 using namespace axiom::cli::core;
 [[noreturn]] static void fail(int status, const std::string& code, J details = J::object()) { throw Error(status,code,std::move(details)); }
 static constexpr size_t LIMIT = 64u*1024u*1024u;
+#ifdef _WIN32
+namespace win = axiom::cli::windows;
+namespace fs = std::filesystem;
+
+static std::string read_input(const std::string& path) {
+  win::FileHandle file(path == "-" ? INVALID_HANDLE_VALUE :
+      CreateFileW(win::wide(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                  nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+  if (path != "-" && !file) fail(5, "IO_ERROR", {{"path", path}});
+  const auto input = path == "-" ? GetStdHandle(STD_INPUT_HANDLE) : file.get();
+  std::string bytes;
+  const auto result = win::read_bounded(input, LIMIT, bytes);
+  if (result == win::ReadResult::too_large) fail(2, "INPUT_TOO_LARGE");
+  if (result != win::ReadResult::ok) fail(5, "IO_ERROR", {{"path", path}});
+  return bytes;
+}
+
+static void publish(const std::string& path, const std::string& data) {
+  if (path == "-") {
+    std::cout.write(data.data(), std::streamsize(data.size()));
+    std::cout.flush();
+    if (!std::cout) fail(5, "IO_ERROR");
+    return;
+  }
+  const fs::path destination(win::wide(path));
+  const auto name = destination.filename().wstring();
+  if (name.empty() || name == L"." || name == L".." || name.find(L':') != std::wstring::npos)
+    fail(2, "INVALID_OUTPUT");
+  const auto parent = destination.parent_path();
+  const auto directory = win::open_directory(parent.empty() ? L"." : parent.wstring(), true);
+  if (!directory) fail(5, "IO_ERROR", {{"path", path}});
+  win::PendingOutput output(directory.get(), L".axiom-cli-");
+  if (!output || !output.write_and_flush(data)) fail(5, "IO_ERROR", {{"path", path}});
+  const auto result = output.publish(directory.get(), name);
+  if (win::already_exists(result)) fail(4, "OUTPUT_EXISTS", {{"path", path}});
+  if (result != ERROR_SUCCESS) fail(5, "IO_ERROR", {{"path", path}});
+}
+#else
 static std::string read_input(const std::string& path) {
   int fd = path == "-" ? STDIN_FILENO : open(path.c_str(),O_RDONLY | O_CLOEXEC);
   if(fd < 0) fail(5,"IO_ERROR",{{"path",path},{"reason",std::strerror(errno)}});
@@ -48,6 +92,7 @@ static void publish(const std::string& path,const std::string& data) {
   int error=0; if(ok && linkat(d,name.c_str(),d,base.c_str(),0)!=0) {error=errno; ok=false;} unlinkat(d,name.c_str(),0); close(d);
   if(!ok) fail(error==EEXIST?4:5,error==EEXIST?"OUTPUT_EXISTS":"IO_ERROR",{{"path",path}});
 }
+#endif
 
 static J parse_bounds(const std::string& input) {
   J a=J::array(); size_t start=0;
@@ -57,17 +102,36 @@ static J parse_bounds(const std::string& input) {
   }
   if(a.size()!=4 || a[2].get<double>()<=a[0].get<double>() || a[3].get<double>()<=a[1].get<double>()) fail(2,"INVALID_BOUNDS"); return a;
 }
+#ifdef _WIN32
+int wmain(int argc, wchar_t** wide_argv) {
+#else
 int main(int argc,char** argv) {
+#endif
   try {
+#ifdef _WIN32
+    // Keep PNG bytes and JSON-RPC/stdin buffers free of CRT text translation.
+    if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1)
+      fail(5, "IO_ERROR");
+    std::vector<std::string> argv;
+    argv.reserve(argc);
+    for (int i = 0; i < argc; ++i) argv.push_back(win::utf8(wide_argv[i]));
+#endif
     // Optional source-profile project host. Its path is explicitly selected by
     // the caller; the ordinary standalone Scene CLI remains unchanged.
     if(argc>=2 && std::string(argv[1])=="project") {
+#ifdef _WIN32
+      const wchar_t* helper = _wgetenv(L"AXIOM_CLI_PROJECT_HELPER");
+      if (!helper || !fs::path(helper).is_absolute()) fail(2, "PROJECT_HELPER_NOT_CONFIGURED");
+      const auto status = win::spawn_node(helper, argc - 2, wide_argv + 2);
+      if (status != -1) return static_cast<int>(status);
+#else
       const char* helper=std::getenv("AXIOM_CLI_PROJECT_HELPER");
       if(!helper || helper[0]!='/') fail(2,"PROJECT_HELPER_NOT_CONFIGURED");
       std::vector<char*> arguments{const_cast<char*>("node"),const_cast<char*>(helper)};
       for(int i=2;i<argc;++i) arguments.push_back(argv[i]);
       arguments.push_back(nullptr);
       execvp("node",arguments.data());
+#endif
       fail(5,"PROJECT_HELPER_UNAVAILABLE");
     }
 #ifdef AXIOM_CLI_MCP
