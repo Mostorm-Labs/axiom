@@ -109,6 +109,7 @@ jobs:
       - &parent
         name: Verify parent and runner before checkout
         if: inputs.role != ''
+        timeout-minutes: 3
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         env:
           TRUSTED: ${{ github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan' }}
@@ -156,15 +157,34 @@ jobs:
                 }
               }
             }
-            const {data:p} = await readParent()
             const rn = ['apple','winrn','local-test','queue-test'].includes(i.role)
-            if (p.path !== '.github/workflows/' + (rn ? 'rn-sdk-release.yml' : 'sdk-preview-release.yml') ||
-                p.repository?.id !== 1306396623 || p.head_repository?.id !== 1306396623 ||
-                p.head_branch !== process.env.GITHUB_REF_NAME ||
-                p.status !== 'in_progress' || p.head_sha !== context.sha || p.run_attempt !== 1 ||
-                p.actor.login !== process.env.TRUSTED || p.triggering_actor.login !== p.actor.login ||
-                !['push','workflow_dispatch'].includes(p.event) ||
-                String(rn ? 0 : p.run_number) !== i.build) throw Error('Parent mismatch')
+            // The run can still report queued while its controller is running.
+            // Recheck the full binding on every GET. Never admit a queued run.
+            for (let poll = 0; ; poll++) {
+              const {data:p} = await readParent()
+              const checks = {
+                id: String(p.id) === i.parent,
+                path: p.path === '.github/workflows/' + (rn ? 'rn-sdk-release.yml' : 'sdk-preview-release.yml'),
+                repository: p.repository?.id === 1306396623,
+                head_repository: p.head_repository?.id === 1306396623,
+                head_branch: p.head_branch === process.env.GITHUB_REF_NAME,
+                head_sha: p.head_sha === context.sha,
+                run_attempt: p.run_attempt === 1,
+                actor: !!process.env.TRUSTED && p.actor?.login === process.env.TRUSTED,
+                triggering_actor: p.triggering_actor?.login === p.actor?.login,
+                event: ['push','workflow_dispatch'].includes(p.event),
+                build: String(rn ? 0 : p.run_number) === i.build,
+                conclusion: p.conclusion === null
+              }
+              const mismatch = Object.keys(checks).find(field => !checks[field])
+              if (!mismatch && p.status === 'in_progress') break
+              if (mismatch || p.status !== 'queued' || poll >= 12) {
+                core.warning('Parent mismatch field=' + (mismatch || 'status'))
+                throw Error('Parent mismatch')
+              }
+              if (!poll) core.warning('Parent still queued, waiting for in_progress before checkout')
+              await new Promise(resolve => setTimeout(resolve, 10000))
+            }
             const win = i.role === 'winrn'
             if (i.lane === 'blocked' || (i.lane === 'hosted') !== (process.env.ENVIRONMENT === 'github-hosted') ||
                 process.env.RUNNER_OS !== (win ? 'Windows' : 'macOS') ||
