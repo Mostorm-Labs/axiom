@@ -37,12 +37,14 @@ class Exchange(TestCase):
             generator = Path(age) / 'age-keygen'
             key = subprocess.check_output([generator, '-pq=false'], stderr=subprocess.DEVNULL)
             os.environ['AXIOM_RECIPIENT'] = subprocess.check_output([generator, '-y'], input=key).decode().strip()
-            os.environ['AXIOM_HANDOFF_KEY'] = key.decode().splitlines()[-1]
+            os.environ['AXIOM_SEALED_IDENTITY'] = key.decode().splitlines()[-1]
             stack.enter_context(patch.object(x, 'install', return_value=Path(age) / 'age'))
         else:
             stack.enter_context(patch.object(x, 'install', return_value=None))
+            stack.enter_context(patch.object(x, 'verify_recipient'))
             stack.enter_context(patch.object(x, 'transform', lambda _, src, dst, *args: shutil.copyfile(src, dst)))
         self.recipient = os.environ['AXIOM_RECIPIENT']
+        os.environ['AXIOM_EXPECTED_RECIPIENT'] = self.recipient
         self.archives = {}
         self.meta = {}
         stack.enter_context(patch.object(x, 'request', side_effect=self.request))
@@ -110,6 +112,9 @@ class Exchange(TestCase):
             self.assertEqual(x.digest(self.root / 'delivery' / name), sha)
         os.environ['AXIOM_RECIPIENT'] = self.recipient
         packet = self.packet('protocol', ['candidate.tgz'])
+        if 'AXIOM_SEALED_IDENTITY' in os.environ:
+            with patch.dict(os.environ, AXIOM_EXPECTED_RECIPIENT='age1'+'b'*58), self.assertRaises(ValueError):
+                x.restore({'protocol': packet}, self.root)
         for target in ('proof', 'publish'):
             folder = self.root / target
             folder.mkdir()
@@ -226,6 +231,24 @@ class Exchange(TestCase):
                 with patch.dict(os.environ, change), self.assertRaises(ValueError):
                     delivery.sign_windows('windows', payload)
             sign.assert_called_once()
+
+
+class HandoffPair(TestCase):
+    def test_only_the_signed_recipient_can_unlock_a_job(self):
+        binary = Path('isolated/age')
+        recipient = 'age1'+'c'*58
+        with patch.dict(os.environ, AXIOM_EXPECTED_RECIPIENT=recipient,
+                        AXIOM_SEALED_IDENTITY='AGE-SECRET-KEY-1'+'A'*58, clear=True), \
+                patch.object(x.subprocess, 'check_output', return_value=recipient.encode()+b'\n') as derive:
+            x.verify_recipient(binary)
+            self.assertEqual(derive.call_args.args[0], [binary.with_name('age-keygen'), '-y'])
+            self.assertEqual(derive.call_args.kwargs['env'], {})
+            derive.return_value = ('age1'+'d'*58).encode()
+            with self.assertRaises(ValueError):
+                x.verify_recipient(binary)
+            os.environ['AXIOM_SEALED_IDENTITY'] = ''
+            with self.assertRaises(ValueError):
+                x.verify_recipient(binary)
 
 
 class SignedReceipt(TestCase):

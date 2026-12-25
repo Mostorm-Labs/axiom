@@ -88,8 +88,12 @@ approval or main protection change is required for this path.
   the same identity for publication. Generate one fresh X25519 pair with
   `age-keygen -pq=false` from age 1.4.0 in an isolated, trusted secret manager.
   Securely inject just the identity line as environment secret
-  `AXIOM_HANDOFF_KEY` in these two environments. Never log it or set it on
-  the repository, a producer, or a build host. Keep the public recipient.
+  under the same exact `AXIOM_XFER_2101_` name declared in `sdk-execute.yml`.
+  This slot is unique to `v2.10.1`. Never reuse another slot, forward it from
+  the caller, or expose it to producers. Keep the matching public recipient
+  for the signed receipt. Before decryption each consumer independently
+  derives the public recipient and checks it against that signed identity.
+  Retire only this run's two slots after delivery or abandonment.
 * In `axiom-release` pin `AXIOM_REGISTRY_SIGNER` to the authorized operator's
   OpenSSH Ed25519 public key (type and base64 only). Independently review the
   three registry tools and set `AXIOM_REGISTRY_TOOL_SHA256` to the result of
@@ -119,6 +123,9 @@ python3 -I -B tools/release/registry_receipt.py \
 The tool uses the installed npm client's own authentication from an empty
 directory, TLS only, no project config, redirects or credential output. It
 checks identity, a positive Web sample, all eight lists and exact versions.
+For existing packages the list and tags must omit the version and the exact
+endpoint must return only `this version doesn't exist: X.Y.Z` as its 404 error
+with the requested version. Other missing-version messages stop publication.
 Only an explicitly confirmed Protocol or MCP coordinate can use the two
 matching missing-package responses. Unknown visibility and conflicts stop
 the run. Read access cannot prove publishing rights.

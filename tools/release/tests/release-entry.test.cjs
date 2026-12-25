@@ -83,7 +83,15 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
     assert.doesNotMatch(text,/secrets:\s*inherit/)
     assert.equal((text.match(/^    secrets:/gm)||[]).length,count)
   }
-  for (const [file,keys] of [['sdk-execute',[...publication,'AXIOM_HANDOFF_KEY']],['rn-execute',[store]]]) {
+  const sdkExecution = read('sdk-execute')
+  const handoff = 'AXIOM_XFER_2101_C6987942919829D1E3F59AF4BB2FD519'
+  const refs = [...sdkExecution.matchAll(/secrets\.(AXIOM_XFER_\w+)/g)]
+  assert.deepEqual(refs.map(m=>m[1]),Array(6).fill(handoff))
+  assert.doesNotMatch(sdkExecution,/secrets\s*\[|AXIOM_HANDOFF_KEY/)
+  for (const line of sdkExecution.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
+    assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.1' && github.ref_protected/)
+  }
+  for (const [file,keys] of [['sdk-execute',[...publication,handoff]],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
     for (const value of Object.values(declarations)) assert.equal(value,'required: false')
   }
@@ -229,4 +237,41 @@ test('one formal regression must bind the current tag, main tip, run and attempt
     ...['43','1',version,tag].map(part=>({PROOF:expected.replace(part,'x')}))]) await assert.rejects(simulate(change))
   for (const ref of [tag,'refs/heads/main']) await assert.rejects(simulate({},ref))
   await simulate({FORMAL:'false',RESULT:'skipped',PROOF:''})
+})
+
+test('signed registry reader accepts only exact missing versions over one authenticated TLS request',async()=>{
+  const reader=fs.readFileSync(path.resolve(__dirname,'../registry_reader.cjs'),'utf8')
+  const endpoint='/@mostorm%2faxiom/2.10.1'
+  const absent="this version doesn't exist: 2.10.1"
+  async function simulate(statusCode,body,redirect=false){
+    let output=''
+    const process={argv:['node','reader','/fixture/npm-cli.js',endpoint],stdout:{write:s=>{output+=s}}}
+    let requests=0
+    class Agent { addRequest(){requests++} }
+    const modules={
+      '@npmcli/config':class { async load(){} },
+      '@npmcli/config/lib/definitions':{},
+      'npm-registry-fetch':async(url,opts)=>{
+        assert.equal(url,'https://npm.nearhub.cc'+endpoint)
+        assert.equal(opts.strictSSL,true)
+        const request={path:endpoint,method:'GET'},server={host:'npm.nearhub.cc',port:443}
+        opts.agent.addRequest(request,server)
+        if(redirect) opts.agent.addRequest(request,server)
+        throw {statusCode,body}
+      }
+    }
+    const mocks={'node:https':{Agent},'node:module':{createRequire:()=>name=>modules[name]},'node:path':path}
+    await require('node:vm').runInNewContext(reader,{require:name=>mocks[name],process})
+    assert.equal(requests,1)
+    if(process.exitCode){
+      assert.equal(output,'')
+      return null
+    }
+    return JSON.parse(output)
+  }
+  assert.deepEqual(await simulate(404,{error:absent}),[404,{error:absent}])
+  for(const code of [301,302,401,403,500]) assert.equal(await simulate(code,{error:absent}),null)
+  for(const body of [{error:'version not found'},{error:'not found'},{error:absent+'0'},
+    {error:absent,name:'other'},{error:absent,version:'2.10.1'}]) assert.equal(await simulate(404,body),null)
+  assert.equal(await simulate(404,{error:absent},true),null)
 })

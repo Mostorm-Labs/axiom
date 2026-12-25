@@ -84,8 +84,27 @@ def install(folder):
             with tarfile.open(archive) as z:
                 with z.extractfile('age/age') as stream:
                     shutil.copyfileobj(stream, target)
+                generator = folder / 'age-keygen'
+                with z.extractfile('age/age-keygen') as stream, generator.open('xb') as keygen:
+                    shutil.copyfileobj(stream, keygen)
+                generator.chmod(0o700)
     binary.chmod(0o700)
     return binary
+
+
+def identity_line():
+    secret = os.environ['AXIOM_SEALED_IDENTITY'].strip()
+    require(re.fullmatch(r'AGE-SECRET-KEY-1[A-Z0-9]{58}', secret))
+    return (secret + '\n').encode('ascii')
+
+
+def verify_recipient(binary):
+    # Both isolated environments must match the recipient in the signed receipt.
+    expected = os.environ['AXIOM_EXPECTED_RECIPIENT']
+    require(re.fullmatch(r'age1[a-z0-9]{58}', expected))
+    public = subprocess.check_output([binary.with_name('age-keygen'), '-y'], input=identity_line(),
+                                     stderr=subprocess.DEVNULL, env={}, timeout=15)
+    require(public.strip() == expected.encode('ascii'))
 
 
 def transform(binary, source, dest, recipient=None):
@@ -93,9 +112,7 @@ def transform(binary, source, dest, recipient=None):
         require(re.fullmatch(r'age1[a-z0-9]{58}', recipient))
         args, key = ['-r', recipient], b''
     else:
-        secret = os.environ['AXIOM_HANDOFF_KEY'].strip()
-        require(re.fullmatch(r'AGE-SECRET-KEY-1[A-Z0-9]{58}', secret))
-        args, key = ['-d', '-i', '-'], (secret + '\n').encode('ascii')
+        args, key = ['-d', '-i', '-'], identity_line()
     safe = {k: os.environ[k] for k in ('SystemRoot', 'TEMP', 'TMP') if k in os.environ}
     with dest.open('xb') as stream:
         subprocess.run([binary, *args, source], input=key, stdout=stream, env=safe,
@@ -159,6 +176,7 @@ def restore(entries, directory):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         binary = install(tmp)
+        verify_recipient(binary)
         for role, (files, receipt) in entries.items():
             context = binding(role, files)
             archive, cipher, packet = (tmp / (role + ext) for ext in ('.zip', '.age', '.tar'))

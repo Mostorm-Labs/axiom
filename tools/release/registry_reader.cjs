@@ -27,13 +27,18 @@ async function read(cli, path) {
   try {
     const res = await fetch(registry.slice(0,-1) + path, {...config.flat, registry, agent:new Once(),
       cache:null, strictSSL:true, retry:{retries:0}, timeout:15000, headers:{'cache-control':'no-cache'}})
-    const {name,version,versions,username,'dist-tags':tags} = await res.json()
+    const {name,version,versions,username,'dist-tags':tags,error} = await res.json()
+    if (res.status !== 200 || error !== undefined ||
+        (versions !== undefined && (!versions || typeof versions !== 'object' || Array.isArray(versions)))) throw Error()
     return [res.status,{name,version,versions:versions && Object.fromEntries(Object.keys(versions).map(v=>[v,{}])),
       'dist-tags':tags, username:typeof username==='string' && username.trim()?'authenticated':''}]
   } catch (err) {
-    if (err.statusCode !== 404 || !['no such package','no such package available','version not found'].includes(err.body?.error)
-        || ['version','versions','dist-tags'].some(k=>k in err.body)) throw Error()
-    return [404,{error:err.body.error}]
+    const version = path.match(/\/(\d+\.\d+\.\d+)$/)?.[1]
+    const missing = err.body?.error
+    if (err.statusCode !== 404 || !missing || Object.keys(err.body).length !== 1 ||
+        !(['no such package','no such package available'].includes(missing) ||
+          (version && missing === "this version doesn't exist: " + version))) throw Error()
+    return [404,{error:missing}]
   }
 }
 read(...process.argv.slice(2)).then(result=>process.stdout.write(JSON.stringify(result)),

@@ -20,10 +20,10 @@ class RegistryTests(unittest.TestCase):
         for name, version in self.packages.items():
             path = '/' + name.replace('/', '%2f')
             if name in (registry.PROTOCOL, registry.MCP):
-                self.responses[path] = self.responses[path + '/' + version] = (404, {'error': 'no such package'})
+                self.responses[path] = self.responses[path + '/' + version] = (404, {'error': 'no such package available'})
             else:
                 self.responses[path] = (200, {'name': name, 'versions': {'2.3.0': {}}})
-                self.responses[path + '/' + version] = (404, {'error': 'version not found'})
+                self.responses[path + '/' + version] = (404, {'error': f"this version doesn't exist: {version}"})
 
     def check(self):
         return registry.check(self.packages, self.first, self.responses.__getitem__)
@@ -39,6 +39,32 @@ class RegistryTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 registry.check(self.packages, invalid, self.responses.__getitem__)
 
+    def test_absence_requires_the_exact_authenticated_package_and_version(self):
+        name = registry.RN
+        version = self.packages[name]
+        spec = name + '@' + version
+        path = '/' + name.replace('/', '%2f')
+        endpoint = path + '/' + version
+        missing = f"this version doesn't exist: {version}"
+        for response in [(404, {'error': msg}) for msg in (
+                'version not found', 'not found', 'no such package available', missing + '0',
+                missing + '\\n', "this version doesn't exist: 999.0.0")] + [
+                    (403, {'error': missing}), (302, {'error': missing}),
+                    (404, {'error': missing, 'name': registry.WEB}),
+                    (404, {'error': missing, 'version': version}),
+                    (200, {'name': registry.WEB, 'version': version})]:
+            with self.subTest(response=response), patch.dict(self.responses, {endpoint: response}):
+                self.assertEqual(self.check()[spec], 'unknown')
+        for changes in (dict(name=registry.WEB), dict(versions={}), dict(versions=None)):
+            with patch.dict(self.responses[path][1], changes):
+                self.assertEqual(self.check()[spec], 'unknown')
+        with patch.dict(self.responses[path][1], {'dist-tags': {'latest': version}}):
+            self.assertEqual(self.check()[spec], 'occupied')
+        with patch.dict(self.responses['/@mostorm%2faxiom/2.3.0'][1], name=name), self.assertRaises(ValueError):
+            self.check()
+        with patch.dict(self.responses['/-/whoami'][1], username=''), self.assertRaises(ValueError):
+            self.check()
+
     def test_disagreement_or_occupied_is_never_free(self):
         for name, version in self.packages.items():
             path = '/' + name.replace('/', '%2f')
@@ -46,7 +72,7 @@ class RegistryTests(unittest.TestCase):
             with self.subTest(name=name), patch.dict(self.responses):
                 self.responses[path + '/' + version] = (200, dict(name=name, version=version))
                 self.assertEqual(self.check()[spec], 'occupied')
-                self.responses[path + '/' + version] = (404, {'error': 'version not found'})
+                self.responses[path + '/' + version] = (404, {'error': f"this version doesn't exist: {version}"})
                 self.responses[path] = (200, dict(name=name, versions={'2.3.0': {}, version: {}}))
                 self.assertEqual(self.check()[spec], 'occupied')
                 self.responses[path] = (404, {'error': 'not found'})

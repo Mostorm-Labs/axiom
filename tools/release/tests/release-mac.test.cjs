@@ -194,10 +194,10 @@ test('sealed Windows assignment binds both dedicated registrations before checko
 })
 
 test('only the tag verifier and publishers may unwrap packets, uploads are exact and expire',()=>{
-  for (const text of [rn,yaml('sdk-preview-release')]) assert.doesNotMatch(text,/AXIOM_HANDOFF_KEY/)
+  for (const text of [rn,yaml('sdk-preview-release')]) assert.doesNotMatch(text,/AXIOM_HANDOFF_KEY|AXIOM_XFER_|AXIOM_SEALED_IDENTITY/)
   for (const job of ['protocol-candidate','build','react-native','handoff','cleanup-delivery']) {
     const block=sdk.split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
-    assert.doesNotMatch(block,/AXIOM_HANDOFF_KEY|AXIOM_NPM_TOKEN/)
+    assert.doesNotMatch(block,/AXIOM_HANDOFF_KEY|AXIOM_XFER_|AXIOM_SEALED_IDENTITY|AXIOM_NPM_TOKEN/)
   }
   assert.match(sdk,/verify-release:\n    environment: .*'axiom-verify'/)
   assert.match(sdk,/if: github.event_name == 'push'[\s\S]*registry_receipt.py --verify-push/)
