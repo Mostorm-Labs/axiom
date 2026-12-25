@@ -15,14 +15,14 @@ class SingleWebPut extends Agent {
   }
 }
 
-async function upload(cli, archive, integrity) {
+async function upload(cli, archive, integrity, version) {
   const npm = createRequire(cli)
   const {publish} = npm('libnpmpublish')
   const registry = 'https://npm.nearhub.cc/'
   const manifest = JSON.parse(readFileSync('source/package.json','utf8'))
   const data = readFileSync(archive)
   const agent = new SingleWebPut()
-  if (manifest.name !== '@mostorm/axiom' || manifest.version !== '2.10.2' || manifest.private !== false ||
+  if (manifest.name !== '@mostorm/axiom' || !/^\d+\.\d+\.\d+$/.test(version) || manifest.version !== version || manifest.private !== false ||
       (manifest.tag !== undefined && manifest.tag !== 'latest') ||
       manifest.publishConfig?.tag !== 'latest' || manifest.publishConfig?.access !== 'restricted' ||
       !process.env.NODE_AUTH_TOKEN || 'sha512-' + createHash('sha512').update(data).digest('base64') !== integrity)

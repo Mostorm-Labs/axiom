@@ -3,12 +3,15 @@ on:
   workflow_call:
     outputs:
       owner:
-        value: ${{ jobs.controller.outputs.owner }}
+        value: ${{ jobs.hosted.outputs.owner || jobs.controller.outputs.owner }}
       selector:
-        value: ${{ jobs.controller.outputs.selector }}
+        value: ${{ jobs.hosted.outputs.selector || jobs.controller.outputs.selector }}
       policy:
-        value: ${{ jobs.controller.outputs.policy }}
+        value: ${{ jobs.hosted.outputs.policy || jobs.controller.outputs.policy }}
     inputs:
+      evidence:
+        type: string
+        default: ''
       role:
         required: true
         type: string
@@ -28,10 +31,122 @@ on:
         type: boolean
         default: false
 jobs:
+  hosted:
+    # Protected pushes have a single eligible lane. No child dispatch or queue fallback.
+    if: github.event_name == 'push'
+    runs-on: ${{ inputs.role == 'owner' && 'ubuntu-24.04' || 'macos-15' }}
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 120
+    outputs:
+      owner: ${{ steps.bind.outputs.owner }}
+      selector: ${{ steps.bind.outputs.selector }}
+      policy: ${{ steps.bind.outputs.policy }}
+    env:
+      ROLE: ${{ inputs.role }}
+      CADENCE: ${{ inputs.cadence }}
+      AXIOM_BUILD_NUMBER: ${{ inputs.build }}
+      AXIOM_PROTOCOL_BUILD_NUMBER: ${{ inputs.build }}
+      SOURCE_SHA: ${{ github.sha }}
+      PARENT_RUN: ${{ github.run_id }}
+      FULL_CI: 'false'
+      DELIVER: 'false'
+      WEB_PREVIEW: 'false'
+      PROTOCOL_WEB_PREVIEW: 'false'
+    steps:
+      - id: bind
+        name: Require this release and its completed regression before checkout
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+          PROTECTED: ${{ github.ref_protected }}
+          FORMAL: ${{ inputs.formal && !inputs.preview }}
+          POLICY: ${{ inputs.policy }}
+          PROOF: ${{ inputs.evidence }}
+        with:
+          script: |
+            const {ref, sha, runId, actor, repo, eventName} = context
+            const e = process.env
+            const repository = 'Mostorm-Labs/axiom'
+            const entry = '.github/workflows/sdk-preview-release.yml'
+            const owner = e.ROLE === 'owner'
+            if (eventName !== 'push' || ref !== 'refs/tags/v2.10.3' || e.PROTECTED !== 'true' ||
+                e.FORMAL !== 'true' || e.POLICY !== 'hosted' || e.CADENCE !== 'RELEASE' ||
+                !['owner','g0','g1'].includes(e.ROLE) || actor !== 'luckievan' ||
+                repo.owner + '/' + repo.repo !== repository || e.GITHUB_RUN_ATTEMPT !== '1' ||
+                e.GITHUB_WORKFLOW_REF !== repository + '/' + entry + '@' + ref ||
+                e.CONTROL_REF !== repository + '/.github/workflows/sdk-route.yml@refs/heads/main' ||
+                e.CONTROL_SHA !== sha || e.PROOF !== [runId, 1, sha, ref].join(':') ||
+                e.RUNNER_ENVIRONMENT !== 'github-hosted' ||
+                (owner ? e.RUNNER_OS !== 'Linux' : e.RUNNER_OS !== 'macOS' || e.RUNNER_ARCH !== 'ARM64'))
+              throw Error('Untrusted hosted release validation')
+            const {data: run} = await github.rest.actions.getWorkflowRun({...repo, run_id:runId})
+            if (run.id !== runId || run.run_attempt !== 1 || run.event !== eventName || run.path !== entry ||
+                run.head_sha !== sha || run.head_branch !== ref.slice(10) || run.repository?.id !== 1306396623 ||
+                run.head_repository?.id !== 1306396623 || run.actor?.login !== actor ||
+                run.triggering_actor?.login !== actor || !['queued','in_progress'].includes(run.status) ||
+                !(run.run_number > 0) || String(run.run_number) !== e.AXIOM_BUILD_NUMBER)
+              throw Error('Unexpected release run')
+            for (const revision of [ref, 'refs/heads/main']) {
+              const {data} = await github.rest.repos.getCommit({...repo, ref:revision})
+              if (data.sha !== sha) throw Error('Release revision changed')
+            }
+            if (owner) {
+              core.setOutput('owner','hosted')
+              core.setOutput('policy','hosted')
+              core.setOutput('selector',JSON.stringify('macos-15'))
+            }
+      - if: inputs.role != 'owner'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - if: inputs.role != 'owner'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.aegis/results/
+            !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
+            !/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf
+            !/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf
+      - name: Prepare isolated release checks
+        if: inputs.role != 'owner'
+        shell: bash
+        run: |
+          source .github/routing/mac-tools.sh
+          for key in HOME TMPDIR SSL_CERT_FILE NPM_CONFIG_USERCONFIG NPM_CONFIG_CACHE AXIOM_SDK_STORE; do
+            echo "$key=${!key}" >> "$GITHUB_ENV"
+          done
+          echo "$root/v/bin" >> "$GITHUB_PATH"
+          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+      - name: Stage locked consumer inputs
+        if: inputs.role == 'g1'
+        env:
+          READ_TOKEN: ${{ github.token }}
+        run: python tools/release/stage_locked_assets.py --semantic-only macos-arm64
+      - name: Resolve locked Mac consumer
+        if: inputs.role == 'g1'
+        run: python tools/setup_build_environment.py --core --semantic --target macos-arm64 --github-env "$GITHUB_ENV" --status
+      - name: Run RELEASE semantic checks
+        if: inputs.role == 'g1'
+        run: bash .github/routing/semantic-check.sh
+      - name: Run RELEASE conformance
+        if: inputs.role == 'g0'
+        id: validation
+        run: bash .github/routing/release-conformance.sh
+      - name: Archive per-subject decisions in the job log and summary
+        if: always() && inputs.role == 'g0' && (steps.validation.outcome == 'success' || steps.validation.outcome == 'failure')
+        run: python3 .github/routing/report-conformance.py
+
   controller:
     if: >-
       github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1 &&
-      github.triggering_actor == github.actor && github.event_name != 'pull_request' &&
+      github.triggering_actor == github.actor && github.event_name == 'workflow_dispatch' &&
       github.actor == (github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan')
     runs-on: ubuntu-24.04
     timeout-minutes: 300

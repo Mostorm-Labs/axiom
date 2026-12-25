@@ -17,7 +17,7 @@ from tools.release import desktop_packet, exchange as x, local_delivery as deliv
 
 RUN = '4321'
 SHA = 'a' * 40
-TAG = 'refs/tags/v2.10.2'
+TAG = 'refs/tags/v2.10.3'
 ENV = dict(GITHUB_REPOSITORY=x.REPO, GITHUB_REPOSITORY_ID='1306396623', GITHUB_RUN_ID=RUN,
            GITHUB_SHA=SHA, GITHUB_RUN_NUMBER='123', GITHUB_RUN_ATTEMPT='1', GITHUB_REF=TAG,
            GITHUB_REF_PROTECTED='true', GITHUB_EVENT_NAME='push',
@@ -84,7 +84,37 @@ class Exchange(TestCase):
         x.seal(role, files, self.root)
         return files, self.upload(role)
 
-    def test_cross_machine_exchange_18_files(self):
+    @patch.object(delivery, 'release_plan', return_value={'unsignedWindows'})
+    def test_native_without_optional_rn(self, _):
+        receipts, ids = {}, {'winrn': ''}
+        self.assertEqual(set(delivery.delivery_roles()), {'windows', 'web', 'apple'})
+        for role, names in delivery.delivery_roles().items():
+            self.assertFalse(delivery.rn_names(role, delivery.read_identity(delivery.REPO)))
+            files, ids[role] = self.packet(role, names)
+            receipts[role] = dict(delivery.identity(), role=role, digests=files)
+        receipts['windows']['authenticode'] = 'not-performed'
+        os.environ['ARTIFACTS'] = json.dumps(ids)
+        for bad in (dict(receipts, winrn={}), {k: v for k, v in receipts.items() if k != 'apple'}):
+            with self.assertRaisesRegex(ValueError, 'Incomplete'):
+                delivery.combine(bad, self.root / 'wrong')
+        with self.assertRaisesRegex(ValueError, 'Unrequested'):
+            delivery.record('winrn')
+
+        def manifests(folder, *_):
+            self.assertEqual(len(list(folder.iterdir())), 10)
+            for n in ('SHA256SUMS', 'release.json'):
+                (folder / n).write_bytes(b'fixture')
+        with patch.object(delivery, 'verify_release', side_effect=manifests):
+            output = delivery.combine(receipts, self.root / 'assembled')
+        os.environ['METADATA'] = self.upload('metadata')
+        del os.environ['AXIOM_RECIPIENT']
+        shutil.rmtree(delivery.stage_path())
+        delivery.unpack_delivery(output, self.root / 'delivery')
+        self.assertEqual(len(output['files']), 12)
+        self.assertFalse(any('react-native' in name for name in output['files']))
+
+    @patch.object(delivery, 'release_plan', return_value={'reactNative', 'unsignedWindows'})
+    def test_cross_machine_exchange_18_files(self, _):
         receipts, ids = {}, {}
         for role, names in delivery.ROLES.items():
             files, ids[role] = self.packet(role, names | delivery.rn_names(role, delivery.read_identity(delivery.REPO)).keys())
@@ -166,13 +196,13 @@ class Exchange(TestCase):
         for n in names:
             (self.root / n).write_bytes(n.encode())
         assets = [dict(name=n, size=len(n), state='uploaded', digest='sha256:'+x.digest(self.root/n)) for n in names]
-        draft = dict(draft=True, assets=assets, tag_name='v2.10.2')
-        delivery.verify_draft(draft, self.root, 'v2.10.2')
+        draft = dict(draft=True, assets=assets, tag_name='v2.10.3')
+        delivery.verify_draft(draft, self.root, 'v2.10.3')
         for change in (dict(draft=False),dict(tag_name='other'),dict(assets=assets[:-1]),
                        dict(assets=assets+[dict(name='candidate.tgz')]),
                        dict(assets=[dict(assets[0], digest='changed')]+assets[1:])):
             with self.assertRaises(ValueError):
-                delivery.verify_draft(draft | change, self.root, 'v2.10.2')
+                delivery.verify_draft(draft | change, self.root, 'v2.10.3')
 
     def test_isolated_hardware_request_and_wrong_identity_rejection(self):
         # Use a second real, temporary key when testing with the pinned age binary.
@@ -292,7 +322,7 @@ class Exchange(TestCase):
         payload = self.root / 'axiom.dll'
         payload.touch()
         env = {k:str(self.root) for k in ('SystemRoot','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA')}
-        other = 'refs/tags/v2.10.1'
+        other = 'refs/tags/v2.10.2'
         with patch.dict(os.environ, env, GITHUB_REF=other,
                         GITHUB_WORKFLOW_REF=ENV['GITHUB_WORKFLOW_REF'].replace(TAG, other),
                         RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows',
@@ -349,6 +379,62 @@ class SignedReceipt(TestCase):
                 (obj,1,dict(run,id=1)),(obj,1,dict(run,triggering_actor=dict(login='other')))]:
             with self.assertRaises(ValueError):
                 execute(source,count,job)
+
+    def test_pre_tag_policy_and_isolation_on_the_checked_workflows(self):
+        import re
+        target = 'v' + delivery.read_identity(delivery.REPO)['version']
+        suffix = target[1:].replace('.', '')
+        execute = (delivery.REPO / '.github/workflows/sdk-execute.yml').read_text()
+        slot, = re.findall(r'^      (AXIOM_XFER_\w+):$', execute, re.M)
+        public = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'fixture.pub'
+        public.write_text('ssh-ed25519 public comment')
+        def entries(field, rows):
+            return dict(total_count=len(rows), **{field: rows})
+        paths = {'collaborators/luckievan/permission': dict(permission='admin'),
+                 'git/matching-refs/tags/' + target: [], 'git/matching-refs/heads/' + target: [],
+                 'releases?per_page=100': [], 'actions/runs?branch=' + target: dict(total_count=0),
+                 'actions/secrets?per_page=100': entries('secrets', [dict(name=k) for k in
+                    ('AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY')]),
+                 'actions/organization-secrets?per_page=100': entries('secrets', []),
+                 'rulesets?includes_parents=true&per_page=100': [
+                    dict(target='tag', enforcement='active', source=x.REPO, id=i) for i in (1, 2)]}
+        for entry in ('sdk-preview-release', 'rn-sdk-release'):
+            paths[f'actions/workflows/{entry}.yml/runs?per_page=100'] = dict(workflow_runs=[])
+        for i in (1, 2):
+            paths[f'rulesets/{i}'] = dict(conditions=dict(ref_name=dict(include=['refs/tags/' + target], exclude=[])),
+                bypass_actors=[dict(actor_type='RepositoryRole', actor_id=5, bypass_mode='always')] if i == 1 else [],
+                rules=[dict(type=k) for k in (['creation'] if i == 1 else ['update', 'deletion'])])
+        for role, keys in {'release':[slot], 'verify':[slot], 'desktop':['AXIOM_DESKTOP_' + suffix], 'transfer':[]}.items():
+            env = 'axiom-' + role + '-' + suffix
+            path = 'environments/' + env
+            paths[path] = dict(name=env, can_admins_bypass=False, protection_rules=[dict(type='branch_policy')],
+                               deployment_branch_policy=dict(protected_branches=False, custom_branch_policies=True))
+            paths[path + '/deployment-branch-policies?per_page=100'] = entries('branch_policies',
+                                                                            [dict(name=target, type='tag')])
+            paths[path + '/secrets?per_page=100'] = entries('secrets', [dict(name=k) for k in keys])
+        variables = dict(AXIOM_REGISTRY_SIGNER='ssh-ed25519 public', AXIOM_RELEASE_MAC_POLICY='hosted',
+                         AXIOM_RELEASE_MAC_TARGETS='hosted', AXIOM_REGISTRY_TOOL_SHA256=receipt.tool_digest(),
+                         AXIOM_DESKTOP_RECIPIENT='age1' + 'd'*58)
+        paths['environments/axiom-release-' + suffix + '/variables?per_page=100'] = entries(
+            'variables', [dict(name=k, value=v) for k, v in variables.items()])
+        def check():
+            receipt.check_controls('luckievan', ENV['AXIOM_RECIPIENT'], public)
+        with patch.object(receipt, 'api', side_effect=paths.__getitem__):
+            check()
+            for name, value in [('rulesets/2', dict(bypass_actors=[{}])),
+                                ('actions/runs?branch=' + target, dict(total_count=1)),
+                                ('actions/organization-secrets?per_page=100', entries('secrets', [dict(name=slot)])),
+                                (path + '/secrets?per_page=100', entries('secrets', [dict(name=slot)])),
+                                (path, dict(can_admins_bypass=True)),
+                                (path + '/deployment-branch-policies?per_page=100',
+                                 entries('branch_policies', [dict(name=target, type='branch')]))]:
+                with patch.dict(paths[name], value), self.assertRaises(ValueError):
+                    check()
+            with self.assertRaises(ValueError):
+                receipt.check_controls('luckievan', variables['AXIOM_DESKTOP_RECIPIENT'], public)
+            public.write_text('ssh-ed25519 changed')
+            with self.assertRaises(ValueError):
+                check()
 
     def test_real_ed25519_signature_and_binding(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, SSH_AUTH_SOCK=''):

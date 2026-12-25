@@ -16,6 +16,7 @@ class WebFirst(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
+        stack.enter_context(patch.object(web.registry, 'release_plan', return_value={'reactNative'}))
         self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         self.output = self.root / 'output'
         fixture = test_registry_preflight.RegistryTests()
@@ -68,6 +69,24 @@ class WebFirst(unittest.TestCase):
     def deliver(self, write):
         with tempfile.TemporaryDirectory() as tmp:
             web.deliver(self.context, self.archive, Path(tmp).resolve(), write=write)
+
+    def test_only_readback_can_recover(self):
+        download = web.download
+        def interrupted(*args):
+            if not args[2].exists() and fetch.call_count == 1:
+                args[2].write_bytes(b'partial')
+                raise ConnectionResetError()
+            return download(*args)
+        with patch.object(web, 'download', side_effect=interrupted) as fetch, patch.object(web.time, 'sleep'):
+            self.deliver(True)
+            self.assertEqual((fetch.call_count, self.calls), (2, 1))
+            self.assertTrue(self.output.is_file())
+
+    def test_native_only_plan_still_checks_web_and_both_first_creations(self):
+        with patch.object(web.registry, 'release_plan', return_value=set()):
+            web.preflight(self.context, False)
+            with patch.dict(os.environ, FIRST_PUBLISH=''), self.assertRaises(ValueError):
+                web.preflight(self.context, False)
 
     def test_single_publish_exact_install_and_read_only_reuse(self):
         self.deliver(True)

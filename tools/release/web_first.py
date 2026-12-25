@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from tools.release import exchange, local_delivery, registry_preflight as registry
 from tools.release.npm_publish import prepare_package
@@ -36,7 +37,7 @@ def binding():
     context = exchange.binding('web', files)
     require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'macOS'
             and e['RUNNER_ARCH'] == 'ARM64' and e['GITHUB_ACTOR'] == e['GITHUB_TRIGGERING_ACTOR'] == 'luckievan'
-            and context['tag'] == 'refs/tags/v' + build['version'] == 'refs/tags/v2.10.2'
+            and context['tag'] == 'refs/tags/v' + build['version']
             and str(build['buildNumber']) == context['build']
             and set(files) == local_delivery.ROLES['web']
             and receipt == dict(local_delivery.identity(), role='web', digests=files)
@@ -54,10 +55,11 @@ def restore(context, directory):
 
 def preflight(context, reuse):
     packages = registry.coordinates()
-    require(len(packages) == 8 and packages[WEB] == context['version'], 'Wrong package set')
+    require(len(packages) == (8 if 'reactNative' in registry.release_plan() else 3)
+            and packages[WEB] == context['version'], 'Wrong package set')
     states = registry.check(packages, os.environ['FIRST_PUBLISH'], registry.get)
     web = states.pop(WEB + '@' + context['version'])
-    require(web == ('occupied' if reuse else 'available') and len(states) == 7
+    require(web == ('occupied' if reuse else 'available') and len(states) == len(packages) - 1
             and all(s in ('first creation', 'available') for s in states.values()),
             'Conflicting or unverifiable release coordinates')
 
@@ -142,13 +144,23 @@ def deliver(context, archive, directory, *, write):
         preflight(context, False)
         cli = Path(shutil.which('npm')).resolve()
         require(cli.name == 'npm-cli.js', 'Missing locked npm CLI')
-        command(directory, 'node', ROOT / 'tools/release/web_put.cjs', cli, tarball, integrity, publish=True)
+        command(directory, 'node', ROOT / 'tools/release/web_put.cjs', cli, tarball, integrity, context['version'], publish=True)
     else:
         require(os.environ['GITHUB_JOB'] == 'publish' and os.environ['WEB_PROOF'] == receipt,
                 'Missing or mismatched same-run Web receipt')
         preflight(context, True)
     downloaded = directory / 'registry.tgz'
-    download(context, integrity, downloaded, tarball.stat().st_size)
+    # Only GETs may recover from a transport interruption. Never resend a PUT,
+    # accept a changed object, or turn an authorization error into absence.
+    for attempt in range(3):
+        try:
+            download(context, integrity, downloaded, tarball.stat().st_size)
+            break
+        except (TimeoutError, ConnectionError, http.client.IncompleteRead):
+            if attempt == 2:
+                raise
+            downloaded.unlink(missing_ok=True)
+            time.sleep(2 ** attempt)
     consume(directory / 'readback', downloaded, source, context)
     if write:
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:

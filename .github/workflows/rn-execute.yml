@@ -14,6 +14,9 @@ on:
       owner:
         required: false
         type: string
+      include_rn:
+        type: boolean
+        default: true
       release_build_number:
         required: false
         type: string
@@ -85,7 +88,7 @@ jobs:
       build: '0'
   native:
     needs: source
-    environment: ${{ inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2102' || 'axiom-transfer') || 'axiom-validation' }}
+    environment: ${{ inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2103' || 'axiom-transfer') || 'axiom-validation' }}
     name: ${{ inputs.role && format('{0} {1}', inputs.lane, inputs.role) || format('native ({0})', matrix.platform) }}
     if: >-
       (github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
@@ -107,7 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON(inputs.role == 'apple' && '["apple"]' || inputs.role == 'winrn' && '["winrn"]' || '["apple","winrn"]') }}
+        platform: ${{ fromJSON((inputs.role == 'apple' || (inputs.release_build_number && !inputs.include_rn)) && '["apple"]' || inputs.role == 'winrn' && '["winrn"]' || '["apple","winrn"]') }}
     runs-on: >-
       ${{ fromJSON((inputs.lane == 'hosted' || github.event_name == 'push' || inputs.owner == 'hosted') && (matrix.platform == 'winrn' && '"windows-2025"' || '"macos-15"') ||
       matrix.platform == 'winrn' &&
@@ -128,6 +131,7 @@ jobs:
       PYTHONUTF8: '1'
       AXIOM_BUILD_NUMBER: ${{ inputs.release_build_number || '0' }}
       SOURCE_REF: ${{ inputs.tag }}
+      INCLUDE_RN: ${{ inputs.include_rn }}
       AXIOM_RECIPIENT: ${{ inputs.recipient }}
       PORTABLE: ${{ inputs.owner == 'hosted' }}
       DELIVER: ${{ inputs.release_build_number != '' }}
@@ -362,7 +366,7 @@ jobs:
         working-directory: w${{ github.run_id }}
         shell: cmd
         env:
-          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.2') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
+          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.3') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
         run: |
           call .github\routing\native-windows.cmd || exit /b 1
           python -m tools.release.local_delivery winrn || exit /b 1
@@ -376,7 +380,7 @@ jobs:
         run: >-
           ${{ runner.environment == 'github-hosted' && 'python3' || '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3' }} tools/release/stage_locked_assets.py
           --native macos-arm64 ios-arm64 ios-simulator-arm64 android-arm64-v8a android-x86_64
-      - name: Build and verify Apple and Android SDKs and RN tarballs
+      - name: Build native SDKs and verify selected adapter packages
         id: apple
         if: runner.os == 'macOS'
         working-directory: w${{ github.run_id }}

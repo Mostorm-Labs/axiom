@@ -34,6 +34,10 @@ RELEASE = frozenset({
     ".github/workflows/web-preview-registry-readback.yml",
     "tools/release/consumer_package.py", "tools/release/preview_package.py",
     "tools/release/npm_publish.py", "tools/release/npm_preview_readback.py",
+    "tools/release/registry_receipt.py", "tools/release/registry_preflight.py",
+    "tools/release/web_first.py", "tools/release/web_put.cjs", "tools/release/exchange.py",
+    "tools/release/desktop_packet.py", "tools/release/tests/test_registry_preflight.py",
+    "tools/release/tests/test_web_first.py", "tools/release/tests/test_exchange.py",
     "tools/release/local_delivery.py", "tools/release/wecom_release.py",
     "tools/release/tests/test_consumer_package.py", "tools/release/tests/test_local_delivery.py",
     "tools/release/tests/test_mcp_package.py", "tools/release/tests/test_native_development_signing.py",
@@ -176,6 +180,9 @@ def classify(paths, *, routing_only=frozenset()):
             result.add("ci")
         elif path in routing_only:
             result.add("ci")
+        elif path in ("sdk/release-plan.json", "tools/release/rn_publish.py",
+                      "tools/release/tests/test_rn_publish.py", "tools/release/rn_demo.py"):
+            result |= {"ci", "release", "rn"}
         elif path in RELEASE:
             result |= {"ci", "release"}
         elif path == MAIN_WIN:

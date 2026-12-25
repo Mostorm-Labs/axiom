@@ -21,7 +21,7 @@ The classifier compares both versions of known workflows to isolate pre-checkout
 
 All Linux checks, including reusable, manual and release workflows, use GitHub-hosted Ubuntu runners.
 
-Only luckievan can request local release builds in a public repository. A private repository may set AXIOM_LOCAL_ACTOR to designate its operator instead. Review the selected SHA before dispatching. Release tags must point to current main and match the logical version. For v2.10.2 only the protected tag push can publish the complete SDK. Web preview publication remains a separate explicit main dispatch. Keep organization runner and workflow write access restricted. An author able to edit the workflow can also edit its conditions.
+Only luckievan can request local release builds in a public repository. A private repository may set AXIOM_LOCAL_ACTOR to designate its operator instead. Review the selected SHA before dispatching. Release tags must point to current main and match the logical version. For v2.10.3 only the protected tag push can publish the complete SDK. Web preview publication remains a separate explicit main dispatch. Keep organization runner and workflow write access restricted. An author able to edit the workflow can also edit its conditions.
 
 Public-repository PRs default to hosted machines. Only the [reviewed Apple path](../../docs/pr-apple-queue.md) can opt in to the existing Default Mac registrations for a specific audited pair. PR checks use ci-sdk.yml and ci-native.yml independently of the release workflow. PRs never use 464 or release handoff. For a local-first verification, two read-only sibling workflows handle Web, iOS and the Apple adapter on either eligible Mac and desktop SDK tests on Windows 463. Hosted controllers wait up to 300 seconds for Mac or 180 seconds for Windows for assignment and allow 90 more seconds to confirm cancellation. After local dispatch only confirmed unassigned cancellation selects hosted checks. A missing dispatch receipt blocks release. An assigned failure, ambiguous run or uncertain cancellation blocks the gate. Regression checks use Build 0 independently of the release build number.
 
@@ -29,9 +29,11 @@ The main Mac pool uses Default with self-hosted, macOS and ARM64. Before checkou
 
 Main Mac regression selects Python once before staging inputs. It checks `/Library/Frameworks/Python.framework/Versions/3.12/bin/python3` first and uses `/opt/homebrew/opt/python@3.12/bin/python3.12` only when the first path is missing. The runner account needs native arm64 CPython 3.12 with ssl, venv, ensurepip and zlib, and a readable `/etc/ssl/cert.pem`. A failed probe or build stops the job. Both staging steps and both temporary virtual environments use the same resolved executable. Cleanup remains independent of that selection.
 
-Identity and the same-run SDK regression proof run on hosted Ubuntu. Separate Ubuntu controllers dispatch one read-only child per portable validation using the reviewed ref, commit, parent run and Build. G0 and G1 are portable on formal and verification runs. Protocol consumer checks on ordinary verification and Web preview validation, Web preview validation itself and standalone Build 0 RN Windows and Apple/Android checks are portable too. Each uses the same locked tools, packages, checks and release cadence on either lane.
+Identity and the same-run SDK regression proof run on hosted Ubuntu. For the protected tag push, the owner binds the approved hosted lane to the verified entry, tag, main tip, Build and regression proof. G0 and G1 validate those same inputs and run the RELEASE checks directly on GitHub-hosted macOS 15 ARM64 in that attempt. These jobs have read permissions only. No separate owner run or dispatch is needed.
 
-The controller uses the child job creation time, including time before the first poll. After 300 seconds queued it requests cancellation of that isolated child run only. Only confirmed unassigned cancellation permits one matching hosted run. A runner assignment, in-progress status or recorded steps latch the local execution. Failed checks, unexpected identities, missing or ambiguous children and cancellation uncertainty block the gate. Controller logs include the job URL, elapsed seconds, host and active step. Assigned jobs retain execution timeouts. Dispatch RN with the exact SHA as tag and probe enabled for a nonpublishing G0 queue drill on normal and deliberately unmatchable labels.
+On manual runs, separate Ubuntu controllers dispatch one read-only child per portable validation using the reviewed ref, commit, parent run and Build. Protocol consumer checks on ordinary verification and Web preview validation, Web preview validation itself and standalone Build 0 RN Windows and Apple/Android checks are portable too. Each uses the same locked tools, packages, checks and release cadence on either lane.
+
+The manual controller waits up to 120 seconds for incomplete job listings while the bound child is active. An incomplete listing cannot authorize success, cancellation or fallback. Duplicate candidates, wrong identities and terminal children without proof fail closed. The controller uses the child job creation time, including time before the first poll. After 300 seconds queued it requests cancellation of that isolated child run only. Only confirmed unassigned cancellation permits one matching hosted run. A runner assignment, in-progress status or recorded steps latch the local execution. Failed checks, unexpected identities, missing or ambiguous children and cancellation uncertainty block the gate. Controller logs include the job URL, elapsed seconds, host and active step. Assigned jobs retain execution timeouts. Dispatch RN with the exact SHA as tag and probe enabled for a nonpublishing G0 queue drill on normal and deliberately unmatchable labels.
 
 ## Mac selection and rollout
 
@@ -42,7 +44,7 @@ are the only eligible members in Default, including offline workers. Add
 `axiom-delivery-490` only to 02 and `axiom-check-666` only to 03. A missing
 pin can strand later jobs. Test both labels before enabling a full build.
 A protected SDK tag push requires hosted regression and hosted Macs.
-For v2.10.2 Windows SDK and RN producers use windows-2025. Only the interactive
+For v2.10.3 Windows SDK and RN producers use windows-2025. Only the interactive
 hardware qualification runs on 463. There is no dispatch to 464.
 A failure cannot fall back to a different machine.
 
@@ -58,7 +60,7 @@ directly to hosted (leading SHA nibble 0–3 for main and reviewed PRs, run ID
 modulo eligible target count for SDK). The local pool has no machine order.
 Local-first uses hosted only after 300 seconds queued and confirmed
 unassigned cancellation if hosted is approved. Explicit release choices
-never fail over. A read-only owner probe freezes one local identity or
+never fail over. On manual runs a read-only owner probe freezes one local identity or
 hosted lane before a full build. A later busy owner waits. Failures after
 assignment never select a second publisher. The hosted lane uses fresh
 macOS 15 ARM64 and Windows 2025 x64 instances for regression. Only its ordered jobs can
@@ -74,21 +76,21 @@ to trusted operators. Restrict each of these environments to that exact tag,
 disallow admin bypass, and keep PRs and branches out. No additional human
 approval or main protection change is required for this path.
 
-* `axiom-transfer-2102` is for hosted producers. For the dedicated acceptance
+* `axiom-transfer-2103` is for hosted producers. For the dedicated acceptance
   machine, verify the exact `sdk-execute.yml@refs/heads/main` grant for this
   repository in the `nearcast-tx-release-service` group, the online registration
   `windows-ci-02` (463), a separate limited Session 1, hardware D3D12, WebGL2
   and MSVC 14.51. Keep both external consumer checks.
-* `axiom-desktop-2102` gets only `AXIOM_DESKTOP_2102`, a separate single-use
+* `axiom-desktop-2103` gets only `AXIOM_DESKTOP_2103`, a separate single-use
   age identity generated outside the repository. Pin its public recipient as
-  `AXIOM_DESKTOP_RECIPIENT` in `axiom-release-2102`. Keep the private identity
+  `AXIOM_DESKTOP_RECIPIENT` in `axiom-release-2103`. Keep the private identity
   absent from the organization, repository and all other environments.
   Before creating the tag, verify the exact environment restrictions, key
   ownership, distinct recipients, registration, toolchain and desktop readiness.
   A missing prerequisite blocks tagging. The runner checks the limited session
   before Web publication and again before accepting the sealed packet.
 * Windows packaging and acceptance are separate.
-  Only the protected `v2.10.2` push ships the Windows SDK, Demo and RN binaries
+  Only the protected `v2.10.3` push ships the Windows SDK, Demo and RN binaries
   without requiring Authenticode. Both producers preserve existing bytes and
   report `not-performed` for signing and signature verification. Payload checks,
   digests, Apple signing and the SSH registry receipt still apply.
@@ -97,11 +99,11 @@ approval or main protection change is required for this path.
   facility and the leaf DER SHA-256 pin in `AXIOM_WINDOWS_SIGNER_SHA256`.
   Sign before manifest creation and verify the shipped DLLs and Demo executable
   again before encryption.
-* `axiom-verify-2102` gets only the current handoff identity. `axiom-release-2102` gets
+* `axiom-verify-2103` gets only the current handoff identity. `axiom-release-2103` gets
   the same identity for publication. Generate one fresh X25519 pair with
   `age-keygen -pq=false` from age 1.4.0 in an isolated, trusted secret manager.
   Securely inject just the identity line as environment secret
-  under the same exact `AXIOM_XFER_2102_` name declared in `sdk-execute.yml`.
+  under the same exact `AXIOM_XFER_2103_` name declared in `sdk-execute.yml`.
   The [reusable workflow contract](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)
   requires `sdk-preview-release.yml` to pass that same name explicitly.
   Only the two tag environments supply its value. Keep the name absent from
@@ -111,7 +113,7 @@ approval or main protection change is required for this path.
   for the signed receipt. Before decryption each consumer independently
   derives the public recipient and checks it against that signed identity.
   Retire only this run's two slots after delivery or abandonment.
-* In `axiom-release-2102` pin `AXIOM_REGISTRY_SIGNER` to the authorized operator's
+* In `axiom-release-2103` pin `AXIOM_REGISTRY_SIGNER` to the authorized operator's
   OpenSSH Ed25519 public key (type and base64 only). Independently review the
   three registry tools and set `AXIOM_REGISTRY_TOOL_SHA256` to the result of
   `python3 -I -B tools/release/registry_receipt.py --pin` from that clean tree.
@@ -130,7 +132,7 @@ worktree. Set FIRST to an empty string for existing packages. Include only
 owner-confirmed first coordinates with verified creation rights.
 
 ```bash
-FIRST='@mostorm/axiom-protocol@2.10.2,@mostorm/axiom-mcp@0.6.2'
+FIRST='@mostorm/axiom-protocol@2.10.3,@mostorm/axiom-mcp@0.6.3'
 python3 -I -B tools/release/registry_receipt.py \
   --tested-merge "$TESTED_MERGE" --checks "$PR_CHECKS_RUN" \
   --recipient "$AGE_PUBLIC_RECIPIENT" --public-key "$SIGNER_PUBLIC_KEY_FILE" \
@@ -155,13 +157,49 @@ package and first-creation scope, recipient, tag, SHA, tree, PR gate and unique
 first push run. It performs the full regression once in this same tag run
 and rechecks all eight coordinates with the publisher before the first write.
 
-### First write and hardware acceptance for v2.10.2
+### Scope and recovery
+
+The checked-in [release plan](../../sdk/release-plan.json) selects RN by exact
+SDK version. Omit `reactNative` for the default Web, Protocol and MCP plan.
+An old selection expires on a bump. This candidate explicitly selects all five
+RN packages. The separate `unsignedWindows` decision also expires. Fresh
+tag-only secret names, rules and pins are still required for a new candidate.
+
+The pre-tag signer checks operator authorization, existing refs, releases and
+active runs, exact creation and immutability rules, environment restrictions,
+named handoff mappings, key isolation and public pins before the authenticated
+package checks. This is a metadata check. Independently confirm the desktop
+grant and live session. Only the assigned runners can prove possession and
+produce real consumer receipts. The signed tree and coordinate list control
+the optional RN lane, artifact collection, registry writes and notification.
+A native-only release still builds every native slice, checks the packed Mac
+framework and runs its C consumer. The four native Demos use same-checkout
+local vendor inputs independently of registry publication.
+
+The formal regression runs once with its own verification identity. Build 0
+fixtures cannot replace positive Build artifacts. RELEASE G0/G1 keep their
+release cadence and Mac coverage. The native installers feed both SDK ZIPs
+and requested adapters. The Web consumer verifies the original Build again
+before the draft. The downstream Web gate checks that receipt on Linux with
+no release key, checkout or additional packaging.
+
+Only bounded reads can recover from transient Web download interruptions.
+Missing proof, conflicting digests and uncertain writes stop delivery.
+The RN stage checks all five coordinates before writing any. It reconciles
+an existing member only with the same sealed archive, Build, exact registry
+integrity and latest tag. Failure never schedules another write or rebuild.
+Inspect partial results under the original run. No fresh run may use a
+different Build to continue an existing release. Treat capacity cancellation
+with no assignment and no steps separately from a failed executed check.
+Neither is a successful gate.
+
+### First write and hardware acceptance for v2.10.3
 
 Use one signed tag, one Build, one first attempt. The hosted regression, G0/G1,
 Protocol proof, desktop readiness and verified Web producer precede the first
 write. The hosted publisher compares the desktop recipient with its independent
 pin, reads all eight coordinates over HTTPS and installs the local Web tarball.
-It publishes only `@mostorm/axiom@2.10.2` under `latest` with restricted access
+It publishes only `@mostorm/axiom@2.10.3` under `latest` with restricted access
 and checks registry metadata, downloaded integrity, installed files and root
 exports. The manual `web-preview` channel retains its separate semantics.
 
@@ -183,7 +221,7 @@ or accept another run's matching version.
 
 ### Encrypted Actions exchange
 
-The four producers encrypt 15 items, the verifier encrypts two manifests and
+With RN selected, four producers encrypt 15 items, the verifier encrypts two manifests and
 the Protocol job encrypts one tarball. Each uploads one `sealed.age` only.
 In a public repository readers may download ciphertext and see its size.
 Allow HTTPS to GitHub, its signed release and Actions download hosts and the
@@ -192,7 +230,7 @@ before execution. The download client sends GitHub authorization only to the
 API, accepts a single signed HTTPS hop to the allowed storage hosts and
 checks artifact ID, digest, role, tag, repository, run, attempt, revision,
 Build and each independent file digest. The extra desktop packet uses its own
-role and recipient and never enters the 18-object delivery. Protocol is restored
+role and recipient and never enters the 18-object delivery. Without RN there are 13 objects including Protocol. Protocol is restored
 from its original job receipt before Web, before the draft and again for npm. Only nine ZIPs,
 SHA256SUMS and release.json may be published on GitHub.
 

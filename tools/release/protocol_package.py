@@ -49,7 +49,7 @@ def main():
  elif a.action in ('pack','dry-run'):
   if not a.output:raise SystemExit('--output required')
   path=pack(a.output.resolve(),a.build_number,a.npm_version,a.tag)
-  if a.action=='dry-run':run('npm','publish',path,'--dry-run','--ignore-scripts','--registry=http://npm.nearhub.cc/',cwd=ROOT)
+  if a.action=='dry-run':run('npm','publish',path,'--dry-run','--ignore-scripts','--registry=https://npm.nearhub.cc/',cwd=ROOT)
  elif a.action=='publish':
   if not a.tarball or a.confirm_package!='@mostorm/axiom-protocol' or os.environ.get('AXIOM_PROTOCOL_PUBLISH')!='1' or not a.expected_run or not re.fullmatch(r'[1-9][0-9]*',a.expected_run) or not a.expected_build or a.expected_build<1:raise SystemExit('explicit tarball, package confirmation, source run and positive build required')
   check()

@@ -4,11 +4,14 @@ import json
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 
+from tools.release.consumer_package import IOS_FRAMEWORKS
 from tools.release.demo_package import stage_react_native_sources
 from tools.release.native_package import PLATFORMS, RN_TARGETS, copy_platform_payload
+from tools.release.preview_package import sha256
 from tools.release.version_identity import read_identity, render_sdk_files, validate_manifest
 
 REPO = Path(__file__).resolve().parents[2]
@@ -76,7 +79,8 @@ def stage_local(platform, installs, common, adapter):
     for directory, suffix in ((common, ''), (adapter, '-' + platform)):
         src = REPO / ('sdk/react-native' + suffix)
         package = read(src / 'package.json')
-        if package['version'] != build['version']:
+        if (package['version'] != build['version'] or
+                (suffix and package['dependencies'][COMMON] != build['version'])):
             raise ValueError('Source package and SDK version mismatch')
         package.update(private=True, buildNumber=build['buildNumber'])
         (directory / 'package.json').write_text(json.dumps(package, indent=2) + '\n', encoding='utf-8')
@@ -84,33 +88,96 @@ def stage_local(platform, installs, common, adapter):
     return f"{build['displayVersion']} @ {revision} (local development)"
 
 
-def download_pair(platform, output, offline=False):
-    """Use the user's npm scope configuration. Never store credentials in the checkout."""
-    import tarfile
+def check_dependencies(host, platform):
+    """Reject any registry fallback or shadowed adapter before npm ci."""
+    expected = {COMMON: 'file:vendor/common', COMMON + '-' + platform: 'file:vendor/platform'}
+    spec = read(host / 'package.json')
+    lock = read(host / 'package-lock.json')['packages']
     version = read_identity(REPO)['version']
-    registry = read(REPO / 'sdk/react-native/package.json')['publishConfig']['registry']
-    npm = shutil.which('npm') or 'npm'
-    for suffix, folder in (('', 'rn-common'), ('-' + platform, 'rn-' + platform)):
-        command = [npm, 'pack', f'{COMMON}{suffix}@{version}', '--registry', registry, '--ignore-scripts', '--json']
-        if offline:
-            command.append('--offline')
-        result = json.loads(subprocess.check_output(command, text=True, cwd=output))
-        with tarfile.open(output / result[0]['filename']) as tar:
-            tar.extractall(output, filter='data')
-        (output / 'package').rename(output / folder)
+    for manifest in (spec, lock['']):
+        if {k: v for k, v in manifest['dependencies'].items() if k.startswith('@mostorm/')} != expected:
+            raise ValueError('Demo requires the local SDK pair')
+    if {key for key in lock if 'node_modules/@mostorm/' in key} != {'node_modules/' + k for k in expected}:
+        raise ValueError('Unexpected nested SDK dependency')
+    for name, source in expected.items():
+        entry = lock['node_modules/' + name]
+        if (entry.get('resolved') != source or entry.get('version') != version or
+                (name != COMMON and entry['dependencies'][COMMON] != version)):
+            raise ValueError('Stale or remote Demo dependency')
 
 
-def prepare_vendor(host, platform, packages=None, installs=None, offline=False):
+def _plain_path(host, path, *, directory=False):
+    """Validate every component below the host before opening an npm copy."""
+    current = host
+    for part in path.relative_to(host).parts:
+        if part == '..':
+            raise ValueError('Unsafe Demo SDK path')
+        current = current / part
+        info = current.lstat()
+        file = current == path and not directory
+        if (getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT or
+                (file and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1)) or
+                (not file and not stat.S_ISDIR(info.st_mode))):
+            raise ValueError(f'Unsafe Demo SDK path: {current}')
+    return path
+
+
+def _runtime_paths(host, package, platform):
+    # Headers live under include/axiom. Only a framework binary may be called
+    # axiom; neither the header directory nor a misplaced file proves a runtime.
+    if platform == 'ios':
+        return {Path('native/apple') / framework / 'axiom' for framework in IOS_FRAMEWORKS}
+    if platform == 'macos':
+        return {Path('native/macos/axiom.framework/axiom')}
+    if platform == 'windows':
+        return {Path('native/windows') / PLATFORMS['windows-x64'][2]}
+    # Local Android installs can supply either ABI or both. Require the same
+    # nonempty set of known ABIs on both sides, with a real binary in each.
+    lib = Path('native/android/lib')
+    root = _plain_path(host, package / lib, directory=True)
+    supplied = {p.name for p in root.iterdir()}
+    allowed = {Path(PLATFORMS[t][2]).parent.name for t in RN_TARGETS['android']}
+    if not supplied or not supplied <= allowed:
+        raise ValueError('Unexpected Demo native runtime')
+    return {lib / abi / 'libaxiom.so' for abi in supplied}
+
+
+def check_installed(host, platform):
+    """Check the actual npm copies before macOS bundle symlinks are restored."""
+    if platform not in RN_TARGETS:
+        raise ValueError('Unexpected Demo platform')
+    for name, folder in ((COMMON, 'common'), (COMMON + '-' + platform, 'platform')):
+        src = host / 'vendor' / folder
+        dst = host / 'node_modules' / name
+        if read(_plain_path(host, src / 'package.json')) != read(_plain_path(host, dst / 'package.json')):
+            raise ValueError('Unexpected installed SDK package')
+        if name == COMMON:
+            files = ('src/index.ts', 'example.tsx')
+        else:
+            files = _runtime_paths(host, src, platform)
+            if files != _runtime_paths(host, dst, platform):
+                raise ValueError('Installed SDK differs from the local package')
+        for relative in files:
+            source = _plain_path(host, src / relative)
+            installed = _plain_path(host, dst / relative)
+            if sha256(source) != sha256(installed):
+                raise ValueError('Installed SDK differs from the local package')
+
+
+def prepare_vendor(host, platform, packages=None, installs=None):
     with tempfile.TemporaryDirectory(prefix='.assemble-', dir=host) as tmp:
         temp = Path(tmp)
         staged = temp / 'next'
-        if installs:
-            identity = stage_local(platform, installs, staged / 'common', staged / 'platform')
-        else:
-            if packages is None:
-                download_pair(platform, temp, offline)
-                packages = temp
+        if packages is not None:
             identity = stage_pair(packages, platform, staged)
+            revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip()
+            manifest = read(staged / 'common/manifest.json')
+            if (manifest['source_revision'] != revision or
+                    manifest['sdk_version'] != read_identity(REPO)['displayVersion']):
+                raise ValueError('Use a pair from the same checkout and Build')
+        else:
+            roots = installs or [REPO / 'out/demo-installs' / t for t in sorted(RN_TARGETS[platform])]
+            identity = stage_local(platform, roots, staged / 'common', staged / 'platform')
         vendor = host / 'vendor'
         if vendor.is_symlink() or (vendor.exists() and any(p.name not in {'common', 'platform', '.DS_Store'}
                                                        for p in vendor.iterdir())):

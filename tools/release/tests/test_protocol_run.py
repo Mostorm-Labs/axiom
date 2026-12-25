@@ -39,3 +39,16 @@ class ProvenanceTests(unittest.TestCase):
   with patch.object(sys,'argv',['protocol_run.py','--job','12',self.rev]),patch.object(
           protocol_run,'gh',return_value={'jobs':[nested],'total_count':2}),self.assertRaises(ValueError):
    protocol_run.main()
+
+ def test_only_incomplete_live_attempt_can_wait_for_protocol_visibility(self):
+  live = dict(self.run,status='in_progress')
+  partial = dict(jobs=self.jobs,total_count=2)
+  ready = dict(jobs=self.jobs,total_count=1)
+  def replay(*responses):
+   with patch.object(protocol_run,'gh',side_effect=responses),patch.object(protocol_run.time,'sleep'):
+    return protocol_run.retained_jobs('attempt','12',self.rev,True)
+  self.assertEqual(replay(dict(jobs=[],total_count=0),live,partial,live,ready),self.jobs)
+  for steps in [(partial,self.run),(partial,dict(live,run_attempt=2)),(partial,dict(live,head_sha='bad')),
+                (partial,live,dict(jobs=[dict(self.jobs[0],id=111)],total_count=1)),
+                (dict(jobs=self.jobs*2,total_count=3),),(partial,live)*5+(partial,)]:
+   with self.assertRaises(ValueError): replay(*steps)
