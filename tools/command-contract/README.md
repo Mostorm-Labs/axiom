@@ -72,3 +72,23 @@ boundaries, compare against the final C2 route and P1 grants, then integrate
 one owner at a time. Preserve C1 compatibility, complete result/error schemas,
 exercise real exported SDK calls with matching SDK artifacts and qualify each
 target. Do not treat W0 generated DTOs as a new public API by themselves.
+
+## Shared adapters and failure boundaries
+
+The generated native draft descriptors and TypeScript descriptions are built
+from `contract.json`; `generate.py --check` checks both. TypeScript MCP keeps
+its Zod input schemas and MCP SDK validation, while native MCP checks arguments
+at invocation. In particular, a TypeScript schema rejection is an MCP SDK
+invalid-parameters tool error, and native draft uses `INVALID_ARGUMENTS`; do
+not parse their human-readable messages as a common code. Existing Live route
+codes and authorization checks remain owned by each route.
+
+The TypeScript file adapter returns `INVALID_JSON` for malformed JSON or
+invalid UTF-8 and `DUPLICATE_KEY` for repeated object keys, as native does.
+`FILE_READ_ERROR`, `FILE_TOO_LARGE`, `INVALID_FILE`,
+`AUTHORIZED_DIRECTORY_CHANGED`, `OUTPUT_EXISTS`, and `FILE_WRITE_ERROR`
+identify the applicable failure without exposing helper tracebacks or paths.
+`FILE_WRITE_OUTCOME_UNKNOWN` means a create may have published its name;
+inspect the authorized directory and reconcile before deciding on a new write.
+A lost MCP response has the same uncertainty regardless of adapter. These
+codes do not establish persistence or change the host's file grant.

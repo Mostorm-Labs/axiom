@@ -1,4 +1,5 @@
 #include "draft/tools.hpp"
+#include "draft/command-descriptors.hpp"
 #include "draft/files.hpp"
 #include "core/scene.hpp"
 
@@ -40,9 +41,7 @@ std::uint32_t be32(const std::string& s, std::size_t p) {
   for (std::size_t i = 0; i < 4; ++i) n = (n << 8) | static_cast<unsigned char>(s[p + i]);
   return n;
 }
-Json schema(Json properties, Json required = Json::array()) {
-  return {{"type", "object"}, {"properties", std::move(properties)}, {"required", std::move(required)}};
-}
+
 }
 Tools::Tools() {
   // Opaque revisions are unique across instances as well as across new_board.
@@ -60,17 +59,7 @@ void Tools::fresh_revision() {
   revision_ = nonce_ + std::to_string(++next_);
 }
 Json Tools::list_tools() const {
-  return Json::array({
-    {{"name", "create_board"}, {"description", "Create the explicitly granted target as an empty file; never replace."}, {"inputSchema", schema(Json::object())}},
-    {{"name", "query_board"}, {"description", "Read and validate the explicitly granted target file."}, {"inputSchema", schema({{"id", {{"type", "string"}}}})}},
-    {{"name", "new_board"}, {"description", "Start a new in-memory Scene JSON draft."}, {"inputSchema", schema(Json::object())}},
-    {{"name", "open_board"}, {"description", "Read the authorized target into a new in-memory draft."}, {"inputSchema", schema(Json::object())}},
-    {{"name", "check_source"}, {"description", "Compare the authorized source file bytes with the version returned by open_board; this is not an atomic replacement lease."}, {"inputSchema", schema({{"sourceVersion", {{"type", "string"}, {"pattern", "^[0-9a-f]{64}$"}}}}, Json::array({"sourceVersion"}))}},
-    {{"name", "query_draft"}, {"description", "Read the in-memory draft, optionally filtered by object ID."}, {"inputSchema", schema({{"id", {{"type", "string"}}}})}},
-    {{"name", "patch_board"}, {"description", "Atomically edit the draft using its current revision and complete before values."}, {"inputSchema", schema({{"revision", {{"type", "string"}}}, {"changes", {{"type", "array"}, {"maxItems", 4096}, {"items", Json::object()}}}}, Json::array({"revision", "changes"}))}},
-    {{"name", "save_as"}, {"description", "Write the draft to the separately authorized output name, only if it does not exist."}, {"inputSchema", schema({{"revision", {{"type", "string"}}}}, Json::array({"revision"}))}},
-    {{"name", "render_draft"}, {"description", "Render an isolated draft snapshot as PNG without modifying the draft."}, {"inputSchema", schema({{"bounds", {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 4}, {"maxItems", 4}}}, {"scale", {{"type", "number"}, {"exclusiveMinimum", 0}}}}, Json::array({"bounds"}))}}
-  });
+  return Json::parse(command_descriptors);
 }
 Json Tools::call_tool(const std::string& name, const Json& args) {
   try { return invoke(name, args); }
@@ -116,9 +105,13 @@ Json Tools::invoke(const std::string& name, const Json& args) {
     return text_result({{"scene", scene_}, {"revision", revision_}});
   }
   if (name != "query_draft" && name != "patch_board" && name != "render_draft" && name != "save_as") reject("UNKNOWN_TOOL");
+  // Match MCP input validation before consulting draft state. A malformed
+  // request must not become a different business error when no board is open.
+  if (name == "query_draft" && args.contains("id") && !args["id"].is_string()) reject("INVALID_ARGUMENTS");
+  if (name == "save_as" && (!args.contains("revision") || !args["revision"].is_string())) reject("INVALID_ARGUMENTS");
+  if (name == "patch_board" && (!args.contains("revision") || !args["revision"].is_string() || !args.contains("changes") || !args["changes"].is_array() || args["changes"].size() > 4096)) reject("INVALID_ARGUMENTS");
   if (scene_.is_null()) reject("NO_OPEN_BOARD");
   if (name == "save_as") {
-    if (!args.contains("revision") || !args["revision"].is_string()) reject("INVALID_ARGUMENTS");
     if (args["revision"] != revision_) reject("STALE");
     if (!files_) reject("OUTPUT_NOT_AUTHORIZED");
     files_->create_output(scene_.dump(2) + "\n");
@@ -127,7 +120,6 @@ Json Tools::invoke(const std::string& name, const Json& args) {
   if (name == "query_draft") {
     Json result = scene_;
     if (args.contains("id")) {
-      if (!args["id"].is_string()) reject("INVALID_ARGUMENTS");
       Json filtered = Json::array();
       for (const auto& object : scene_["objects"]) if (object["id"] == args["id"]) filtered.push_back(object);
       result["objects"] = std::move(filtered);
@@ -135,7 +127,6 @@ Json Tools::invoke(const std::string& name, const Json& args) {
     return text_result({{"scene", result}, {"revision", revision_}});
   }
   if (name == "patch_board") {
-    if (!args.contains("revision") || !args["revision"].is_string() || !args.contains("changes") || !args["changes"].is_array() || args["changes"].size() > 4096) reject("INVALID_ARGUMENTS");
     if (args["revision"] != revision_) reject("STALE");
     Json candidate = scene_, results = Json::array(); bool changed = false;
     auto& objects = candidate["objects"];

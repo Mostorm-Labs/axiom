@@ -1,6 +1,7 @@
 // Isolated integration fixture: task 80's live/tools.cpp is required.
 #include "shared.hpp"
 #include "../live/tools.hpp"
+#include "../draft/command-descriptors.hpp"
 #include <cassert>
 #include <condition_variable>
 #include <cstdlib>
@@ -28,6 +29,17 @@ Json request(int fd,const Json& msg){auto s=msg.dump()+"\n";assert(write(fd,s.da
 int main(){
   char temp[]="/tmp/axiom-tools-XXXXXX";assert(mkdtemp(temp));char* real=realpath(temp,nullptr);assert(real);std::string dir(real);free(real);
   Registry registry(false,2s);Wire wire;
+  Tools descriptors(registry, {[](const Json&, const std::string&){return true;}});
+  const auto expected_descriptions=Json::parse(axiom::cli::draft::command_descriptions);
+  size_t shared_count=0;
+  for (const auto& entry : descriptors.list_tools()) {
+    const auto name=entry.at("name").get<std::string>();
+    if (expected_descriptions.contains(name)) {
+      assert(entry.at("description") == expected_descriptions.at(name));
+      ++shared_count;
+    }
+  }
+  assert(shared_count==12);
   auto target=registry.register_connection({"agent","",[&](const Json& msg){std::lock_guard lock(wire.mutex);wire.messages.push_back(msg);wire.cv.notify_all();return true;},[]{},{}},{{"sessionId","s"},{"canvasId","c"},{"generation","g"},{"capabilities",Json::array({"scene.read","scene.patch","document.basis","document.createShape"})}});
   registry.activate("agent");
   auto to_target=[](const Json& j)->Target{return {j.at("sessionId"),j.at("canvasId"),j.at("connectionId")};};
