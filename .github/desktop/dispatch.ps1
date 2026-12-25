@@ -1,9 +1,7 @@
 param([switch]$CleanupOnly, [switch]$Preflight)
 $ErrorActionPreference = 'Stop'
-if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64' -or
-    $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:PACKET_ID -cnotmatch '^[0-9a-f]{32}$') {
-    throw 'Unexpected host or packet'
-}
+. "$PSScriptRoot\require-runner.ps1"
+if ($env:PACKET_ID -cnotmatch '^[0-9a-f]{32}$') { throw 'Invalid packet' }
 $name = "AxiomUI-$env:PACKET_ID"
 $dir = Join-Path $env:ProgramData $name
 $owner = "Axiom SDK $env:GITHUB_RUN_ID $env:GITHUB_SHA $env:PACKET_ID"

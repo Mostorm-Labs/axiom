@@ -8,8 +8,9 @@ module.exports = async function route({github, context, core, platform, policy =
   const api = github.rest.actions
   const repo = context.repo
   const filename = 'main-local-' + platform + '.yml'
+  if (policy === 'hosted') return 'hosted'
   if (platform === 'mac') {
-    if (policy === 'hosted' || (policy === 'auto' && /^[0-3]/.test(context.sha))) return 'hosted'
+    if (policy === 'auto' && /^[0-3]/.test(context.sha)) return 'hosted'
     if (!['02','03','local-first','auto'].includes(policy)) throw Error('Unknown Mac policy')
   }
   // Never replay an ambiguous dispatch or adopt a sibling from another SDK run.

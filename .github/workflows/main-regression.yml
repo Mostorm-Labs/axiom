@@ -1,6 +1,10 @@
 name: Main regression
 on:
   workflow_call:
+    inputs:
+      hosted:
+        type: boolean
+        required: true
     outputs:
       evidence:
         value: ${{ jobs.gate.outputs.evidence }}
@@ -49,7 +53,7 @@ jobs:
           sparse-checkout: .github/routing
       - id: route
         env:
-          MAC_POLICY: ${{ vars.AXIOM_MAC_POLICY }}
+          MAC_POLICY: ${{ inputs.hosted && 'hosted' || vars.AXIOM_MAC_POLICY }}
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           result-encoding: string
@@ -71,11 +75,14 @@ jobs:
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
           sparse-checkout: .github/routing
       - id: route
+        env:
+          RELEASE_HOSTED: ${{ inputs.hosted }}
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           result-encoding: string
           script: |
-            return require('./.github/routing/main-route.cjs')({github, context, core, platform:'win'})
+            return require('./.github/routing/main-route.cjs')({github, context, core, platform:'win',
+              policy:process.env.RELEASE_HOSTED === 'true' ? 'hosted' : 'local-first'})
   conformance:
     needs: admit
     uses: ./.github/workflows/g0-conformance.yml

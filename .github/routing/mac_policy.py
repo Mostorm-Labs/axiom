@@ -35,7 +35,7 @@ def plan(env):
     mode = env['MODE'] or ('02' if formal else 'local-first')
     target = choose(mode, allowed, int(env['GITHUB_RUN_ID']))
     if formal:
-        for key in ('APPROVAL', 'NPM', 'STORAGE', 'NOTIFY'):
+        for key in ('NPM', 'STORAGE', 'NOTIFY'):
             if env.get(key) != 'true':
                 raise ValueError('Missing protected release input ' + key)
         if not env.get('STORE_URL', '').startswith('https://'):

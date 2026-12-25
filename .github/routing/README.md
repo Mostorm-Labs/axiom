@@ -41,7 +41,9 @@ among matching free registrations. Before rollout verify the two ARM64 Macs
 are the only eligible members in Default, including offline workers. Add
 `axiom-delivery-490` only to 02 and `axiom-check-666` only to 03. A missing
 pin can strand later jobs. Test both labels before enabling a full build.
-Windows signing and Session 1 stay on their existing groups.
+Local delivery retains the two Windows groups. An explicitly hosted full
+release also selects hosted regression, SDK and nested RN Windows jobs.
+The hosted policy never falls back to a local worker.
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
@@ -58,9 +60,59 @@ unassigned cancellation if hosted is approved. Explicit release choices
 never fail over. A read-only owner probe freezes one local identity or
 hosted lane before a full build. A later busy owner waits. Failures after
 assignment never select a second publisher. The hosted lane uses fresh
-macOS 15 ARM64 instances. Only its ordered jobs can advance the run.
+macOS 15 ARM64 and Windows 2025 x64 instances. Only its ordered jobs can
+advance the run.
 Never rerun a publication attempt. Inspect existing tags, drafts, receipts
-and registry state before a separately approved fresh release.
+and registry state before another authorized release.
+
+### Before creating a release tag
+
+The designated operator runs `sdk-registry-check.yml` on protected main.
+Restrict the `axiom-registry-read` environment to main and give it only
+`AXIOM_NPM_READ_TOKEN`, an authenticated, read-only identity with visibility
+of the full `@mostorm` scope. Keep publishing and storage access out of it.
+Use the dedicated `https://npm.nearhub.cc/` endpoint. Verify that the publisher
+can create new packages as well as publish existing packages. Read checks
+cannot prove write privileges.
+
+Leave `first_publish` empty for existing packages. Only after the registry
+owner confirms absence and creation rights, supply the exact comma-separated
+`@mostorm/name@version` coordinates for first publication of Protocol and/or
+MCP. Derive versions from the SDK and MCP manifests. This declaration applies
+to this SHA and is checked against authenticated metadata and exact version
+lookups, including an existing Web version as a positive control. A generic
+404, inconsistent visibility, an occupied version or failed authentication
+blocks publication. Use the same operator to create the immutable tag once
+the preflight has succeeded. The SDK run verifies that earlier result and
+rechecks all coordinates with the publisher before creating the draft.
+
+A formal candidate runs one full regression after identity checks and before
+owner selection. Its proof binds the same tag, SHA, run and attempt. A push
+to main does not produce this proof. Before the first write, the release
+checks the sole Protocol candidate job (legacy or SDK-prefixed name), its
+digest and the private bytes. A failure cannot be repaired by rerunning a job.
+
+### Hosted qualification
+
+Select `hosted` in both release variables only after qualifying the entire
+route. Windows producers need registered MSVC 14.51 and the locked SDKs.
+The SDK machine must also supply a distinct limited interactive Session 1
+with hardware D3D12 and WebGL2. The service tests, desktop case and installed
+and unpacked consumer receipts still run on the same machine. A standard
+[hosted Windows runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+runs as administrator and does not establish that second session. A WARP
+regression cannot satisfy this gate.
+
+Require a qualified signing facility before packaging. In `axiom-transfer`
+pin the approved leaf certificate DER SHA-256 as `AXIOM_WINDOWS_SIGNER_SHA256`.
+The hosted producers verify embedded Authenticode signatures on the SDK,
+Demo and RN Windows binaries before creating delivery receipts. No signing
+key or signing service is provisioned by these workflows. Missing desktop
+evidence, an unsigned build or a missing pin blocks delivery. Each hosted
+producer removes its own temporary staging even on failure. Private objects
+expire at the store. The publisher has read-only access.
+
+### Environment and storage rollout
 
 1. Restrict Default to trusted workflows. Provision Python 3.12, Node,
    Xcode, NDK dependencies and Chrome on eligible Macs. Verify the private
@@ -68,9 +120,10 @@ and registry state before a separately approved fresh release.
    Confirm Apple ad-hoc framework signing and strict verification, without
    importing a private key. This workflow does not provide Developer ID signing.
 2. Protect main and release tags, restrict workflow editing and environment
-   administration. Configure `axiom-release` with required independent
-   reviewers, protected source restrictions and no bypass. Set environment
-   secrets `AXIOM_RELEASE_APPROVAL`, `AXIOM_NPM_TOKEN`, `WECOM_ROBOTS_KEY`
+   administration. Restrict `axiom-release` to protected release refs with
+   no bypass. The authorized operator and the automatic checks below are
+   required. There is no second reviewer or approval flag in the workflow.
+   Set environment secrets `AXIOM_NPM_TOKEN`, `WECOM_ROBOTS_KEY`
    and a read-only `AXIOM_STORE_TOKEN`. Use HTTPS npm.nearhub.cc with
    verified TLS and authenticated access from every approved lane. Restrict
    `axiom-transfer` to trusted revisions and provide a separate transfer

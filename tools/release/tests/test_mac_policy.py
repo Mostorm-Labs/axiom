@@ -19,7 +19,7 @@ class MacPolicy(TestCase):
     targets = {'02', '03', 'hosted'}
     env = dict(PUBLISH='true', PROTECTED='true', GITHUB_RUN_ATTEMPT='1',
                CAPABLE='02,03,hosted', MODE='auto', GITHUB_RUN_ID='12',
-               STORE_URL='https://store.invalid', APPROVAL='true', STORAGE='true',
+               STORE_URL='https://store.invalid', STORAGE='true',
                NOTIFY='true', NPM='true')
 
     def test_candidates_and_capability_filter(self):
@@ -36,7 +36,7 @@ class MacPolicy(TestCase):
             self.assertIn(policy.LABELS[host], policy.selector(host)['labels'])
 
     def test_fail_before_publication(self):
-        for key in ['CAPABLE','PROTECTED','APPROVAL','NPM','STORAGE','NOTIFY','STORE_URL']:
+        for key in ['CAPABLE','PROTECTED','NPM','STORAGE','NOTIFY','STORE_URL']:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 policy.plan(self.env | {key:''})
         for change in [dict(GITHUB_RUN_ATTEMPT='2'), dict(MODE='unexpected'), dict(CAPABLE='490')]:
@@ -63,6 +63,42 @@ class MacPolicy(TestCase):
             self.exercise('02',[False],'true')
         with self.assertRaisesRegex(RuntimeError,'assigned failure'):
             self.exercise('pool',[RuntimeError('assigned failure')])
+
+    def test_explicit_hosted_owner_and_release_checks_never_dispatch_local(self):
+        for role in ('owner', 'g0', 'g1'):
+            env = dict(GITHUB_RUN_ID='12', GITHUB_REPOSITORY=queue.REPO, GITHUB_RUN_ATTEMPT='1',
+                       GITHUB_SHA='a'*40, GITHUB_REF_NAME='v1.2.3', ROLE=role, BUILD='4',
+                       CADENCE='RELEASE', PREVIEW='false', POLICY='hosted', FORMAL='true')
+            with self.subTest(role=role), patch.dict(sys.modules, mac_policy=policy), \
+                    patch.object(queue,'api',return_value={'workflow_run_id':1}) as api, \
+                    patch.object(queue,'verify_source'), patch.object(queue,'watch',return_value=False):
+                with self.assertRaisesRegex(RuntimeError, 'No successful'):
+                    queue.route(env)
+                dispatches = [call.args[1] for call in api.call_args_list if len(call.args)>1]
+                self.assertEqual(len(dispatches), 1)
+                self.assertEqual(dispatches[0]['inputs']['lane'], 'hosted')
+                self.assertEqual(dispatches[0]['inputs']['target'], 'hosted')
+
+    def test_private_store_rejects_anonymous_requests_and_redirects(self):
+        with TemporaryDirectory() as temp, patch.dict(os.environ, AXIOM_STORE_URL='https://store.invalid/releases',
+                AXIOM_STORE_TOKEN=''), patch.object(store.http.client, 'HTTPSConnection') as https:
+            path = Path(temp)/'candidate.tgz'
+            args = ('GET', path, '42', 'a'*40, 'protocol', 'b'*64)
+            with self.assertRaises(ValueError):
+                store.transfer(*args)
+            https.assert_not_called()
+            os.environ['AXIOM_STORE_TOKEN'] = 'synthetic'
+            for url in ['http://store.invalid/releases', 'https://store.invalid/releases?token=ignored']:
+                with patch.dict(os.environ, AXIOM_STORE_URL=url), self.assertRaises(ValueError):
+                    store.transfer(*args)
+            https.assert_not_called()
+            conn = https.return_value
+            conn.getresponse.return_value.status = 307
+            with self.assertRaises(RuntimeError):
+                store.transfer(*args)
+            self.assertEqual(conn.request.call_count, 1)
+            self.assertEqual(conn.request.call_args.args, ('GET', '/releases/42/'+'a'*40+'/protocol/candidate.tgz'))
+            self.assertFalse(path.exists())
 
     def test_private_transfer_create_only_and_verified_read(self):
         data = b'fixture'

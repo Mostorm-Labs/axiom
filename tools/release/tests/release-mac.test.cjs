@@ -103,13 +103,13 @@ test('checkout and tools require a distinct release proof and never reuse main a
   assert.equal(allowed(gin,{GITHUB_JOB:'publish-npm'}),false)
 })
 
-test('SDK and RN resolve the frozen selector without changing Windows groups',()=>{
+test('SDK and RN resolve the frozen selector for Windows, Apple and delivery',()=>{
   function select(text, name, selector, matrix, inputs={}) {
     const block=text.split('\n  '+name+':\n')[1].split('    timeout-minutes:')[0]
     const source=block.split('    runs-on: ')[1].split('${{ ')[1].split(' }}\n')[0]
       .replaceAll('needs.mac-owner','needs.owner')
     const run=new Function('inputs','matrix','needs','fromJSON','return ('+source+')')
-    return run(inputs,matrix,{identity:{outputs:{direct:'true'}},owner:{outputs:{selector}}},JSON.parse)
+    return run(inputs,matrix,{identity:{outputs:{direct:'true'}},owner:{outputs:{selector,owner:typeof JSON.parse(selector)==='string'?'hosted':'490'}}},JSON.parse)
   }
   for (const target of ['macos-15',...['axiom-delivery-490','axiom-check-666'].map(label=>
     ({group:'Default',labels:['self-hosted','macOS','ARM64',label]}))]) {
@@ -118,7 +118,16 @@ test('SDK and RN resolve the frozen selector without changing Windows groups',()
     assert.deepEqual(select(sdk,'handoff',selector,{role:'web'}),target)
     const owner=typeof target==='string'?'hosted':target.labels.at(-1).split('-').at(-1)
     assert.deepEqual(select(rn,'native',selector,{platform:'apple'},{owner}),target)
-    assert.equal(select(sdk,'build',selector,{platform:'windows'}).group,'nearcast-tx-release-service')
+    const windows=select(sdk,'build',selector,{platform:'windows'})
+    const winrn=select(rn,'native',selector,{platform:'winrn'},{owner})
+    if (owner==='hosted') {
+      assert.equal(windows,'windows-2025')
+      assert.equal(winrn,'windows-2025')
+      assert.equal(select(sdk,'handoff',selector,{role:'winrn'}),'macos-15')
+      continue
+    }
+    assert.equal(windows.group,'nearcast-tx-release-service')
+    assert.equal(winrn.group,'windows-build-signing')
     assert.equal(select(sdk,'handoff',selector,{role:'winrn'}).group,'windows-build-signing')
   }
   assert.match(sdk.split('\n  cleanup-delivery:\n')[1],/runs-on: \*handoff-host/)
@@ -131,4 +140,25 @@ test('standalone RN, nested Apple and cleanup require exact assignment even on d
   const cleanup={...historical[2],name:'cleanup-delivery (web)'}
   await verify(cleanup,{DRIFT:true})
   await assert.rejects(verify(cleanup,{DRIFT:true},{runner_id:490}),/Unexpected/)
+})
+
+test('hosted release routes never request a local regression child or remote cleanup',async()=>{
+  const route = require('../../../.github/routing/main-route.cjs')
+  for (const platform of ['mac','win']) {
+    const github = {rest:{actions:{}}, request:()=>assert.fail('local dispatch')}
+    assert.equal(await route({platform,github,context:{},policy:'hosted'}),'hosted')
+  }
+  const main=yaml('main-regression')
+  assert.match(main,/MAC_POLICY: .*inputs.hosted && 'hosted'/)
+  assert.match(main,/RELEASE_HOSTED: .*inputs.hosted/)
+  for (const text of [sdk,rn]) {
+    assert.match(text,/github-hosted\/Windows\/X64/)
+    assert.match(text,/install_msvc_14_51.ps1[\s\S]*windows-tools.ps1/)
+    assert.match(text,/WINDOWS_SIGNER_SHA256:[\s\S]*local_delivery upload[\s\S]*if: always\(\) && env.PORTABLE == 'true'/)
+    assert.match(text,/prefix \+ context.runId/)
+  }
+  assert.equal(sdk.split(/role: .*owner == 'hosted' && '\["web"\]'/).length-1,2)
+  assert.match(sdk,/share.ps1" -Preflight[\s\S]*dispatch.ps1" -Preflight[\s\S]*verify.cmd[\s\S]*steps.share.outputs.dll/)
+  for(const name of ['share','dispatch','receive'])
+    assert.match(fs.readFileSync(path.join(root,'desktop',name+'.ps1'),'utf8'),/require-runner\.ps1/)
 })

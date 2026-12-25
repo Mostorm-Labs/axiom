@@ -102,10 +102,9 @@ jobs:
       matrix:
         platform: ${{ fromJSON(inputs.role == 'apple' && '["apple"]' || inputs.role == 'winrn' && '["winrn"]' || '["apple","winrn"]') }}
     runs-on: >-
-      ${{ fromJSON(inputs.lane == 'hosted' && (matrix.platform == 'winrn' && '"windows-2025"' || '"macos-15"') ||
+      ${{ fromJSON((inputs.lane == 'hosted' || inputs.owner == 'hosted') && (matrix.platform == 'winrn' && '"windows-2025"' || '"macos-15"') ||
       matrix.platform == 'winrn' &&
       '{"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}' ||
-      inputs.owner == 'hosted' && '"macos-15"' ||
       (inputs.owner == '490' || inputs.target == '02') && '{"group":"Default","labels":["self-hosted","macOS","ARM64","axiom-delivery-490"]}' ||
         (inputs.owner == '666' || inputs.target == '03') && '{"group":"Default","labels":["self-hosted","macOS","ARM64","axiom-check-666"]}' ||
         '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
@@ -272,10 +271,16 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - name: Check Windows identity and source
-        if: runner.os == 'Windows' && runner.environment == 'self-hosted'
+      - name: Require hosted Windows for the portable nested build
+        if: matrix.platform == 'winrn' && env.PORTABLE == 'true'
         shell: powershell
         run: |
+          if ("$env:RUNNER_ENVIRONMENT/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'github-hosted/Windows/X64') { throw 'Wrong hosted runner' }
+      - name: Check Windows identity and source
+        if: matrix.platform == 'winrn' && env.PORTABLE != 'true' && inputs.lane != 'hosted'
+        shell: powershell
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -cne 'self-hosted') { throw 'Wrong runner type' }
           if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-01/Windows/X64') { throw 'Wrong runner' }
           if ($env:SOURCE_REF -and $env:SOURCE_REF -cnotin $env:GITHUB_REF_NAME,$env:GITHUB_SHA,$env:GITHUB_REF) { throw 'Select the requested workflow ref' }
       - name: Check Mac identity and source
@@ -324,6 +329,11 @@ jobs:
             const root = require('node:path').resolve('w' + context.runId)
             const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
             await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
+      - name: Ensure the registered MSVC 14.51 toolset on the hosted producer
+        if: env.PORTABLE == 'true' && matrix.platform == 'winrn'
+        working-directory: w${{ github.run_id }}
+        shell: pwsh
+        run: ./tools/release/install_msvc_14_51.ps1
       - name: Prepare isolated Windows tools
         if: runner.os == 'Windows'
         shell: powershell
@@ -341,6 +351,8 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: w${{ github.run_id }}
         shell: cmd
+        env:
+          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
         run: |
           call .github\routing\native-windows.cmd || exit /b 1
           python -m tools.release.local_delivery winrn || exit /b 1
@@ -370,8 +382,19 @@ jobs:
           AXIOM_STORE_TOKEN: ${{ secrets.AXIOM_STORE_TOKEN }}
           RECEIPT: ${{ steps.apple.outputs.apple || steps.winrn.outputs.winrn }}
         run: python -m tools.release.local_delivery upload
+      - name: Remove portable staging on this producer even on failure
+        if: always() && env.PORTABLE == 'true' && runner.environment == 'github-hosted'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const prefixes = ['axiom-delivery-']
+            if (process.platform === 'win32') prefixes.push('sdk-')
+            for (const prefix of prefixes) {
+              const path = require('node:path').join(process.env.RUNNER_TEMP, prefix + context.runId)
+              require('node:fs').rmSync(path, {recursive:true,force:true,maxRetries:3})
+            }
       - name: Remove isolated Windows checkout
-        if: always() && runner.name == 'windows-ci-01'
+        if: always() && matrix.platform == 'winrn' && (runner.name == 'windows-ci-01' || runner.environment == 'github-hosted')
         shell: powershell
         run: |
           $p = Join-Path $env:GITHUB_WORKSPACE "w$env:GITHUB_RUN_ID"
