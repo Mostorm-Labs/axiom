@@ -13,7 +13,9 @@ from tools.release import local_delivery as delivery
 from tools.release.preview_package import sha256
 
 
-@patch.dict(os.environ, GITHUB_RUN_ID='7373', GITHUB_SHA='a'*40, AXIOM_BUILD_NUMBER='18')
+# Local staging fixtures must not inherit the hosted producer's PORTABLE,
+# recipient or signing context. The hosted exchange tests set those explicitly.
+@patch.dict(os.environ, clear=True, GITHUB_RUN_ID='7373', GITHUB_SHA='a'*40, AXIOM_BUILD_NUMBER='18')
 class DeliveryTest(TestCase):
     def test_hosted_staging_stays_local_to_the_job(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, PORTABLE='true', RUNNER_TEMP=temp):

@@ -36,6 +36,14 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify([".github/workflows/sdk-preview-release.yml"]),
                          {"ci", "release"})
 
+    def test_release_scope_retains_native_consumers_and_union(self):
+        for name in ("sdk/release-plan.json", "tools/release/rn_publish.py", "tools/release/rn_demo.py"):
+            self.assertEqual(classify([name]), {"ci", "release", "rn"})
+            self.assertEqual(classify([name, "sdk/react-native-ios/package.json"]),
+                             {"ci", "release", "rn", "apple"})
+        for name in ("registry_receipt.py", "exchange.py", "web_first.py", "desktop_packet.py"):
+            self.assertEqual(classify(["tools/release/" + name]), {"ci", "release"})
+
     def test_parent_liveness_scope(self):
         # #228 added a timeout and polling inside &parent alongside its Node test.
         paths = [RN_RELEASE, "tools/release/tests/parent-read.test.cjs"]

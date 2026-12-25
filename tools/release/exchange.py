@@ -144,12 +144,17 @@ def binding(role, files):
                 build=e['GITHUB_RUN_NUMBER'], role=role, digests=files)
 
 
+def desktop_tag():
+    from tools.release.local_delivery import unsigned_windows_tag
+    return unsigned_windows_tag()
+
+
 def seal(role, files, directory):
     context = binding(role, files)
     if role == 'desktop':
         require(os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted' and os.environ['RUNNER_OS'] == 'Windows'
                 and os.environ['GITHUB_JOB'] == 'build-windows' and set(files) == {'request.zip'}
-                and context['tag'] == 'refs/tags/v2.10.2')
+                and context['tag'] == desktop_tag())
     root = Path(os.environ['RUNNER_TEMP']) / ('sealed-' + context['run'])
     root.mkdir(mode=0o700)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -190,7 +195,7 @@ def restore(entries, directory):
         require(set(entries) == {'desktop'} and set(entries['desktop'][0]) == {'request.zip'}
                 and e['RUNNER_ENVIRONMENT'] == 'self-hosted' and e['RUNNER_NAME'] == 'windows-ci-02'
                 and e['RUNNER_OS'] == 'Windows' and e['RUNNER_ARCH'] == 'X64'
-                and e['GITHUB_JOB'] == 'desktop-accept' and e['GITHUB_REF'] == 'refs/tags/v2.10.2'
+                and e['GITHUB_JOB'] == 'desktop-accept' and e['GITHUB_REF'] == desktop_tag()
                 and e['AXIOM_EXPECTED_RECIPIENT'] != e['RELEASE_RECIPIENT'])
     else:
         require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'macOS')

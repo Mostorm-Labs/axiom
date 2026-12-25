@@ -16,7 +16,7 @@ class NativePackageTest(unittest.TestCase):
         common=json.loads((REPO/'sdk/react-native/package.json').read_text())
         self.assertEqual(common['name'],'@mostorm/axiom-react-native')
         self.assertFalse(common.get('private',False))
-        self.assertEqual(common['publishConfig'], {'access':'restricted','registry':'http://npm.nearhub.cc/','tag':'latest'})
+        self.assertEqual(common['publishConfig'], {'access':'restricted','registry':'https://npm.nearhub.cc/','tag':'latest'})
         self.assertIn('api/**', common['files'])
         self.assertNotIn('native/**', common['files'])
         for platform in ('windows','android','ios','macos'):

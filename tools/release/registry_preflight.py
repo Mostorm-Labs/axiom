@@ -13,19 +13,34 @@ RN = WEB + '-react-native'
 CONTROL = '2.3.0'
 
 
+def release_plan(root=ROOT):
+    """An opt-in and a signing exception expire independently at the next version."""
+    version = json.loads((root / 'sdk/version.json').read_text())['version']
+    plan = json.loads((root / 'sdk/release-plan.json').read_text())
+    if not isinstance(plan, dict) or set(plan) - {'reactNative', 'unsignedWindows'} or any(
+            not isinstance(v, str) or not re.fullmatch(r'(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}', v)
+            for v in plan.values()):
+        raise ValueError('Invalid SDK release scope')
+    return {k for k, v in plan.items() if v == version}
+
+
 def coordinates(root=ROOT):
     def package(path):
         return json.loads((root / path / 'package.json').read_text(encoding='utf-8'))
 
     version = json.loads((root / 'sdk/version.json').read_text())['version']
     packages = {WEB: version, PROTOCOL: version}
-    for suffix in ('', '-android', '-ios', '-macos', '-windows'):
-        packages[RN + suffix] = version
+    if 'reactNative' in release_plan(root):
+        for suffix in ('', '-android', '-ios', '-macos', '-windows'):
+            packages[RN + suffix] = version
     packages[MCP] = package('packages/axiom-mcp')['version']
     for name, expected in packages.items():
         folder = ('sdk/web' if name == WEB else 'sdk/protocol' if name == PROTOCOL
                   else 'packages/axiom-mcp' if name == MCP else 'sdk/react-native' + name[len(RN):])
         manifest = package(folder)
+        if name != MCP and manifest.get('publishConfig') != {
+                'registry': 'https://npm.nearhub.cc/', 'access': 'restricted', 'tag': 'latest'}:
+            raise ValueError('Unexpected registry policy')
         # Protocol stamps the SDK version during pack, independently of its source template.
         if (manifest['name'] != name or not re.fullmatch(r'(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}', expected)
                 or (name != PROTOCOL and manifest['version'] != expected)):

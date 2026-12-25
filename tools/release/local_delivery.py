@@ -18,6 +18,7 @@ from tools.release.consumer_package import (
     package_fonts, verify_release,
 )
 from tools.release.preview_package import sha256
+from tools.release.registry_preflight import release_plan
 from tools.release.mcp_package import ARCHIVE as MCP_ARCHIVE
 from tools.release.version_identity import manifest_identity, read_identity, validate_manifest
 
@@ -32,7 +33,18 @@ ROLES = {
 RN = {'winrn': ['-windows'], 'apple': ['', '-ios', '-macos', '-android']}
 
 
+def include_rn():
+    # Keep standalone validation independent of the signed SDK publication plan.
+    return os.getenv('GITHUB_EVENT_NAME') != 'push' or 'reactNative' in release_plan(REPO)
+
+
+def delivery_roles():
+    return ROLES if include_rn() else {k: v for k, v in ROLES.items() if k != 'winrn'}
+
+
 def rn_names(role, build):
+    if not include_rn():
+        return {}
     return {f'mostorm-axiom-react-native{suffix}-{build["version"]}.tgz':
             f'@mostorm/axiom-react-native{suffix}' for suffix in RN.get(role, [])}
 
@@ -119,7 +131,12 @@ def save(path, digest):
         raise ValueError('Handoff changed the file')
 
 
-UNSIGNED_WINDOWS_TAG = 'refs/tags/v2.10.2'
+def unsigned_windows_tag():
+    if 'unsignedWindows' in release_plan(REPO):
+        return 'refs/tags/v' + read_identity(REPO)['version']
+    return None
+
+
 WINDOWS_HOSTS = {'windows': 'windows-ci-02', 'winrn': 'windows-ci-01'}
 
 
@@ -134,7 +151,7 @@ def windows_signing_required(role):
             or e.get('GITHUB_WORKFLOW_REF') != 'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@' + e['GITHUB_REF']
             or e.get('AXIOM_BUILD_NUMBER') != e['GITHUB_RUN_NUMBER']):
         raise ValueError('Unqualified signing request')
-    if e['GITHUB_REF'] != UNSIGNED_WINDOWS_TAG:
+    if e['GITHUB_REF'] != unsigned_windows_tag():
         if e.get('RUNNER_ENVIRONMENT') != 'self-hosted' or e.get('RUNNER_NAME') != WINDOWS_HOSTS[role]:
             raise ValueError('Unqualified signing host')
         return True
@@ -226,6 +243,8 @@ def verify_windows_payloads(role, files):
 
 
 def record(role):
+    if role not in delivery_roles():
+        raise ValueError('Unrequested producer')
     build = read_identity(REPO)
     revision = os.environ['GITHUB_SHA']
     if role == 'windows':
@@ -273,7 +292,8 @@ def combine(receipts, output):
     expected = identity()
     build = read_identity(REPO)
     files = {}
-    if receipts.keys() != ROLES.keys():
+    roles = delivery_roles()
+    if receipts.keys() != roles.keys():
         raise ValueError('Incomplete build')
     for role, data in receipts.items():
         if data['role'] != role or any(data[k] != v for k, v in expected.items()):
@@ -282,14 +302,16 @@ def combine(receipts, output):
                 or not all(re.fullmatch('[0-9a-f]{64}', d) for d in data['digests'].values())):
             raise ValueError('Incomplete or invalid package receipt')
         if os.getenv('AXIOM_RECIPIENT') and role in WINDOWS_HOSTS:
-            status = 'not-performed' if os.environ['GITHUB_REF'] == UNSIGNED_WINDOWS_TAG else 'verified'
+            status = 'not-performed' if os.environ['GITHUB_REF'] == unsigned_windows_tag() else 'verified'
             if data.get('authenticode') != status:
                 raise ValueError('Unexpected Authenticode receipt')
         files.update(data['digests'])
     if os.getenv('AXIOM_RECIPIENT'):
         from tools.release import exchange
         ids = json.loads(os.environ['ARTIFACTS'])
-        if ids.keys() != ROLES.keys():
+        if 'winrn' not in roles and ids.get('winrn') == '':
+            del ids['winrn']
+        if ids.keys() != roles.keys():
             raise ValueError('Missing encrypted producer')
         exchange.restore({r: (data['digests'], ids[r]) for r, data in receipts.items()}, stage_path())
     restore(files, output)
@@ -321,11 +343,11 @@ def unpack_delivery(payload, output):
     from tools.release import exchange
     files, ids = payload['files'], payload['artifacts']
     entries = {}
-    for role, fixed in ROLES.items():
+    for role, fixed in delivery_roles().items():
         names = fixed | rn_names(role, read_identity(REPO)).keys()
         entries[role] = ({n: files[n] for n in names}, ids[role])
     entries['metadata'] = ({n: files[n] for n in ('SHA256SUMS', 'release.json')}, os.environ['METADATA'])
-    if set(files) != {n for group, _ in entries.values() for n in group} or ids.keys() != ROLES.keys():
+    if set(files) != {n for group, _ in entries.values() for n in group} or ids.keys() != delivery_roles().keys():
         raise ValueError('Unexpected encrypted delivery')
     exchange.restore(entries, stage_path())
     restore(files, output)
@@ -370,9 +392,12 @@ if __name__ == '__main__':
         draft, = [r for page in releases for r in page if r['tag_name'] == tag]
         verify_draft(draft, Path(sys.argv[2]), tag)
     elif sys.argv[1] == 'collect':
-        result = combine({role: json.loads(os.environ[role.upper()+'_RECEIPT']) for role in ROLES},
+        if os.getenv('AXIOM_RECIPIENT') and (os.environ['INCLUDE_RN'] != str(include_rn()).lower()
+                or (not include_rn() and os.getenv('WINRN_RECEIPT'))):
+            raise ValueError('Signed RN scope mismatch')
+        result = combine({role: json.loads(os.environ[role.upper()+'_RECEIPT']) for role in delivery_roles()},
                          Path('out/verified'))
-        print(f"::notice::Verified 9 release ZIPs, 5 RN packages and MCP for {identity()}")
+        print(f"::notice::Verified 9 release ZIPs, {5 if include_rn() else 0} RN packages and MCP for {identity()}")
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             print('files='+json.dumps(result, separators=(',', ':')), file=f)
     elif sys.argv[1] == 'upload':

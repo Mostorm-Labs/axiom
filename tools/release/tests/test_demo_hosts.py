@@ -2,6 +2,8 @@
 import hashlib
 import json
 import os
+import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 import unittest
@@ -30,12 +32,55 @@ class DemoHosts(unittest.TestCase):
                 self.assertEqual(spec['dependencies'], lock['packages']['']['dependencies'])
                 if platform == 'web':
                     continue
+                from tools.release import rn_demo
+                rn_demo.check_dependencies(host, platform)
                 self.assertIn('@mostorm/axiom-react-native/demo', (host / 'index.js').read_text())
                 packages = [name for name in spec['dependencies'] if name.startswith('@mostorm/')]
                 self.assertCountEqual(packages, ['@mostorm/axiom-react-native',
                                                  '@mostorm/axiom-react-native-' + platform])
                 self.assertNotIn('/Users/', (host / 'package-lock.json').read_text())
                 self.assertFalse((host / 'example.tsx').exists())
+
+    def test_local_dependency_consumers(self):
+        from tools.release import rn_demo as demo
+        for platform in demo.RN_TARGETS:
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as tmp:
+                host = Path(tmp)
+                shutil.copyfile(HOSTS / platform / 'package.json', host / 'package.json')
+                lock = demo.read(HOSTS / platform / 'package-lock.json')
+                lock['packages']['node_modules/' + demo.COMMON]['resolved'] = 'https://invalid.example'
+                (host / 'package-lock.json').write_text(json.dumps(lock))
+                with self.assertRaisesRegex(ValueError, 'remote'):
+                    demo.check_dependencies(host, platform)
+                (host / 'package-lock.json').unlink()
+                with patch.object(demo, 'stage_local', side_effect=FileNotFoundError) as stage:
+                    with self.assertRaises(FileNotFoundError):
+                        demo.prepare_vendor(host, platform)
+                    self.assertEqual({p.name for p in stage.call_args.args[1]}, demo.RN_TARGETS[platform])
+                common, adapter = host / 'vendor/common', host / 'vendor/platform'
+                demo.stage_react_native_sources(ROOT, common)
+                adapter.mkdir()
+                for target, suffix in ((common, ''), (adapter, '-' + platform)):
+                    src = ROOT / ('sdk/react-native' + suffix) / 'package.json'
+                    shutil.copyfile(src, target / 'package.json')
+                binary = {'windows': 'axiom.dll', 'android': 'libaxiom.so'}.get(platform, 'axiom')
+                (adapter / 'native').mkdir()
+                (adapter / 'native' / binary).write_bytes(b'test-only')
+                deps = {demo.COMMON: 'file:vendor/common', demo.COMMON + '-' + platform: 'file:vendor/platform'}
+                (host / 'package.json').write_text(json.dumps(dict(private=True, dependencies=deps)))
+                env = dict(PATH=os.environ['PATH'], HOME=tmp, NPM_CONFIG_USERCONFIG=str(host / 'empty'),
+                           NPM_CONFIG_CACHE=str(host / 'cache'))
+                for command in ('install', 'ci'):
+                    subprocess.run([shutil.which('npm'), command, '--offline', '--ignore-scripts',
+                                    '--legacy-peer-deps', '--install-links', '--no-audit', '--no-fund'],
+                                   env=env, cwd=host, check=True, stdout=subprocess.DEVNULL)
+                demo.check_installed(host, platform)
+                subprocess.run(['node', '-e', 'require.resolve("@mostorm/axiom-react-native");'
+                                'require.resolve("@mostorm/axiom-react-native/demo")'],
+                               cwd=host, env=env, check=True)
+                (adapter / 'native' / binary).write_bytes(b'changed')
+                with self.assertRaisesRegex(ValueError, 'differs'):
+                    demo.check_installed(host, platform)
 
     def test_platform_wiring(self):
         android = HOSTS / 'android/android'

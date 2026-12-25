@@ -3,8 +3,10 @@ import json
 import re
 import subprocess
 import sys
+import time
 
 REPOSITORY = 'Mostorm-Labs/axiom'
+NAMES = ('protocol-candidate', 'sdk / protocol-candidate')
 
 
 def validate(run_id, revision):
@@ -15,7 +17,7 @@ def validate(run_id, revision):
 def candidate(jobs, run_id, revision):
     validate(run_id, revision)
     # Count both spellings before checking the result. A failed duplicate also blocks.
-    matches = [job for job in jobs if job.get('name') in ('protocol-candidate', 'sdk / protocol-candidate')]
+    matches = [job for job in jobs if job.get('name') in NAMES]
     if len(matches) != 1:
         raise ValueError('Expected one protocol candidate')
     job, = matches
@@ -41,6 +43,34 @@ def gh(path):
     return json.loads(subprocess.check_output(['gh', 'api', path], text=True))
 
 
+def retained_jobs(path, run_id, revision, current):
+    # Only a live first attempt may still be indexing its completed producer.
+    seen = None
+    for poll in range(6):
+        page = gh(path + '/jobs?per_page=100')
+        jobs = page['jobs']
+        matches = [j for j in jobs if j.get('name') in NAMES]
+        if not len(jobs) <= page['total_count'] <= 100 or len(matches) > 1:
+            raise ValueError('Ambiguous protocol job listing')
+        if matches:
+            job_id = candidate(jobs, run_id, revision)
+            if seen is not None and seen != job_id:
+                raise ValueError('Protocol producer changed')
+            seen = job_id
+            if len(jobs) == page['total_count']:
+                return jobs
+        if not current or poll == 5:
+            break
+        active = gh(path)
+        if (active.get('id') != int(run_id) or active.get('run_attempt') != 1 or
+                active.get('path') != '.github/workflows/sdk-preview-release.yml' or
+                active.get('head_repository', {}).get('full_name') != REPOSITORY or
+                active.get('head_sha') != revision or active.get('status') not in ('queued', 'in_progress')):
+            break
+        time.sleep(3)
+    raise ValueError('Incomplete protocol job listing')
+
+
 def main():
     current = sys.argv[1] == '--job'
     run_id, revision = sys.argv[2:] if current else sys.argv[1:]
@@ -48,13 +78,11 @@ def main():
     path = f'repos/{REPOSITORY}/actions/runs/{run_id}/attempts/1'
     if not current:
         run = gh(path)
-    page = gh(path + '/jobs?per_page=100')
-    if len(page['jobs']) != page['total_count']:
-        raise ValueError('Incomplete protocol job listing')
+    jobs = retained_jobs(path, run_id, revision, current)
     if current:
-        print(candidate(page['jobs'], run_id, revision))
+        print(candidate(jobs, run_id, revision))
     else:
-        verify(run, page['jobs'], run_id, revision)
+        verify(run, jobs, run_id, revision)
         print(run['run_number'])
 
 

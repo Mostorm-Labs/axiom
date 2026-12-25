@@ -27,7 +27,7 @@ def inspect(root):
             and receipt == dict(local_delivery.identity(), role='windows', digests=files,
                                 authenticode='not-performed'))
     context = exchange.binding('windows', files)
-    require(context['tag'] == 'refs/tags/v2.10.2' and context['build'] == os.environ['AXIOM_BUILD_NUMBER'])
+    require(context['tag'] == local_delivery.unsigned_windows_tag() and context['build'] == os.environ['AXIOM_BUILD_NUMBER'])
     with zipfile.ZipFile(root/'request.zip') as packet:
         names = packet.namelist()
         require(len(names) == len(set(names)) and packet.getinfo('request.json').file_size < 4096)

@@ -10,7 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.release.demo_package import stage_external_fonts
-from tools.release.rn_demo import prepare_vendor, restore_macos_framework
+from tools.release.rn_demo import check_dependencies, check_installed, prepare_vendor, restore_macos_framework
 
 
 def windows_install_key(host, npm):
@@ -47,7 +47,8 @@ def main():
         if args.packages or args.native_install or args.stage_only:
             parser.error('Web uses AXIOM_WEB_SDK_DIR at build or preview time')
     else:
-        identity = prepare_vendor(host, platform, args.packages, args.native_install, args.offline)
+        check_dependencies(host, platform)
+        identity = prepare_vendor(host, platform, args.packages, args.native_install)
         print(f'{platform} · Axiom SDK {identity}', flush=True)
         if args.stage_only:
             return
@@ -60,6 +61,7 @@ def main():
                 (modules / '.package-lock.json').is_file() and (modules / 'react-native/cli.js').is_file() and
                 (modules / '@mostorm/axiom-react-native-windows/package.json').is_file() and
                 (modules / '@mostorm/axiom-react-native/package.json').is_file()):
+            check_installed(host, platform)
             print(f'Reused npm install in {host}', flush=True)
             return
         stamp.unlink(missing_ok=True)
@@ -67,6 +69,8 @@ def main():
     if args.offline:
         command.append('--offline')
     subprocess.run(command, cwd=host, check=True)
+    if platform != 'web':
+        check_installed(host, platform)
     if args.reuse_npm:
         stamp.write_text(install_key, encoding='ascii')
     if platform == 'android':

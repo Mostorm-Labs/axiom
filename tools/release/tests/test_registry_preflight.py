@@ -10,7 +10,9 @@ from tools.release import registry_preflight as registry
 
 class RegistryTests(unittest.TestCase):
     def setUp(self):
-        self.packages = registry.coordinates()
+        # Exercise the full eight-coordinate fixture even on native-only revisions.
+        with patch.object(registry, 'release_plan', return_value={'reactNative'}):
+            self.packages = registry.coordinates()
         self.assertEqual(len(self.packages), 8)
         self.first = ','.join(name + '@' + self.packages[name] for name in (registry.PROTOCOL, registry.MCP))
         self.responses = {
@@ -27,6 +29,25 @@ class RegistryTests(unittest.TestCase):
 
     def check(self):
         return registry.check(self.packages, self.first, self.responses.__getitem__)
+
+    def test_expiring_rn_selection(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'sdk').mkdir()
+            (root / 'sdk/version.json').write_text('{"version":"9.0.1"}')
+            plan = root / 'sdk/release-plan.json'
+            plan.write_text('{"reactNative":"9.0.0","unsignedWindows":"9.0.0"}')
+            self.assertEqual(registry.release_plan(root), set())
+            for bad in ('{"reactNative":"*"}', '{"reactNative":true}', '{"unknown":"9.0.1"}'):
+                plan.write_text(bad)
+                with self.assertRaises(ValueError):
+                    registry.release_plan(root)
+        with patch.object(registry, 'release_plan', return_value=set()):
+            packages = registry.coordinates()
+            self.assertEqual(set(packages), {registry.WEB, registry.MCP, registry.PROTOCOL})
+            self.assertEqual(len(registry.check(packages, self.first, self.responses.__getitem__)), 3)
 
     def test_first_creation_is_explicit_per_coordinate(self):
         result = self.check()

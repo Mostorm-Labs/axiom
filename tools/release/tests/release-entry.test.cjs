@@ -6,13 +6,13 @@ const read = file => fs.readFileSync(path.resolve(__dirname, '../../../.github/w
 const source = read('release-source').split('          script: |\n')[1]
 const check = new (Object.getPrototypeOf(async function(){}).constructor)('github','context','process',source)
 const version = 'a'.repeat(40), other = 'b'.repeat(40)
-const tag = 'refs/tags/v2.10.2'
+const tag = 'refs/tags/v2.10.3'
 const repo = {owner:'Mostorm-Labs',repo:'axiom'}
 const sdk = '.github/workflows/sdk-preview-release.yml', rn = '.github/workflows/rn-sdk-release.yml'
 const repository = {id:1306396623}
 const trusted = {login:'luckievan'}
 const base = {repository,head_repository:repository,run_attempt:1,head_sha:version,actor:trusted,
-  triggering_actor:trusted,path:sdk,event:'push',run_number:37,status:'in_progress',head_branch:'v2.10.2'}
+  triggering_actor:trusted,path:sdk,event:'push',run_number:37,status:'in_progress',head_branch:'v2.10.3'}
 function simulate({entry='sdk',event='workflow_dispatch',ref=tag,actor='luckievan',revision=version,
   main=version,resolved=version,wrapper='trusted',run={},parent={},env={},payload={}}={}) {
   const file = entry==='sdk'?sdk:rn
@@ -37,7 +37,7 @@ test('reject wrong wrapper, changed tag, stale input, fork, spoof and duplicate 
     {event:'push',payload:{deleted:true}},{event:'push',payload:{forced:true}},{event:'pull_request'},
     {entry:'rn',payload:{inputs:{role:'owner'}}},{actor:'other'},{revision:other},{run:{head_repository:{id:99}}},{run:{path:rn}},
     {run:{head_sha:other}},{run:{run_attempt:2}},{env:{GITHUB_RUN_ATTEMPT:'2'}},
-    {env:{CONTROL_SHA:other}},{env:{CONTROL_REF:'refs/tags/v2.10.2'}},{env:{GITHUB_WORKFLOW_REF:'foreign'}},{ref:'refs/tags/not-a-version'}])
+    {env:{CONTROL_SHA:other}},{env:{CONTROL_REF:'refs/tags/v2.10.3'}},{env:{GITHUB_WORKFLOW_REF:'foreign'}},{ref:'refs/tags/not-a-version'}])
     await assert.rejects(simulate(input))
 })
 test('bot dispatch requires exact matching parent before runner selection',async()=>{
@@ -65,8 +65,8 @@ test('only main workers own local jobs, outer workflows keep stable run identity
 // Replay the workflow expressions with synthetic names, never credential values.
 const store = 'AXIOM_STORE_TOKEN'
 const publication = [store, 'AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY']
-const desktop = 'AXIOM_DESKTOP_2102'
-const handoff = 'AXIOM_XFER_2102_B2C7E74F822961CF0A1CE6C90A9C4FE8'
+const desktop = 'AXIOM_DESKTOP_2103'
+const handoff = 'AXIOM_XFER_2103_D8D88A709EA8967654227CE2330CEA5C'
 const markers = names => Object.fromEntries(names.map(name => [name, name]))
 function bindings(file, job, keys) {
   const body = read(file).split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
@@ -87,10 +87,10 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
   }
   const sdkExecution = read('sdk-execute')
   const refs = [...sdkExecution.matchAll(/secrets\.(AXIOM_XFER_\w+)/g)]
-  assert.deepEqual(refs.map(m=>m[1]),Array(7).fill(handoff))
+  assert.deepEqual(refs.map(m=>m[1]),Array(6).fill(handoff))
   assert.doesNotMatch(sdkExecution,/secrets\s*\[|AXIOM_HANDOFF_KEY/)
   for (const line of sdkExecution.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
-    assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.2' && github.ref_protected/)
+    assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.3' && github.ref_protected/)
   }
   for (const [file,keys] of [['sdk-execute',[...publication,handoff,desktop]],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
@@ -122,14 +122,14 @@ test('the sealed release requires an exact caller binding and a nonempty, tag-sc
   for (const phase of ['ready','accept']) {
     const job=body('desktop-'+phase)
     assert.match(job,/permissions: \*mac-read/)
-    assert.match(job,/environment: axiom-desktop-2102/)
-    assert.match(job,/github\.ref == 'refs\/tags\/v2\.10\.2' && github\.ref_protected/)
+    assert.match(job,/environment: axiom-desktop-2103/)
+    assert.match(job,/github\.ref == 'refs\/tags\/v2\.10\.3' && github\.ref_protected/)
     assert.match(job,/github\.actor == 'luckievan' && github\.triggering_actor == github\.actor/)
     assert.doesNotMatch(job,/secrets\s*\[|toJSON\(secrets\)/i)
   }
   assert.doesNotMatch(consumer,/AXIOM_XFER_|AXIOM_NPM_TOKEN|AXIOM_STORE_TOKEN|WECOM_|: write|secrets: inherit/)
-  assert.match(consumer,/environment: axiom-desktop-2102/)
-  assert.match(consumer,/github\.ref == 'refs\/tags\/v2\.10\.2' && github\.ref_protected/)
+  assert.match(consumer,/environment: axiom-desktop-2103/)
+  assert.match(consumer,/github\.ref == 'refs\/tags\/v2\.10\.3' && github\.ref_protected/)
   const expression = read('sdk-execute').match(/^ +HANDOFF: (.+)$/m)[1]
   const push = {event_name:'push',ref:tag,ref_protected:true}
   const sameName = '${{ secrets.'+handoff+' }}'
@@ -144,7 +144,7 @@ test('the sealed release requires an exact caller binding and a nonempty, tag-sc
   assert.equal(admitted(missing,'fixture'),false)
   assert.equal(admitted({...entry,[handoff]:'${{ secrets.AXIOM_NPM_TOKEN }}'},'fixture'),false)
   assert.equal(admitted(entry,''),false)
-  for (const change of [{ref_protected:false},{ref:'refs/heads/main'},{ref:'refs/tags/v2.10.1'},
+  for (const change of [{ref_protected:false},{ref:'refs/heads/main'},{ref:'refs/tags/v2.10.2'},
       {event_name:'workflow_dispatch'},{event_name:'pull_request'}])
     assert.equal(admitted(entry,'fixture',{...push,...change}),false)
 })
@@ -190,7 +190,7 @@ test('immutable delivery stops on draft, tag drift and failed upload without rep
         echo "$2"
         if [[ "$2" == upload && "$MODE" == fail ]]; then return 1; fi
       elif [[ "$2" == --paginate ]]; then
-        if [[ "$MODE" == duplicate ]]; then echo v2.10.2; else echo v2.10.0; fi
+        if [[ "$MODE" == duplicate ]]; then echo v2.10.3; else echo v2.10.0; fi
       elif [[ "$MODE" == drift ]]; then echo other
       else echo commit
       fi
@@ -200,7 +200,7 @@ test('immutable delivery stops on draft, tag drift and failed upload without rep
     check_release_ref() {${write}`
   for(const [mode,expected] of [['ok','create upload edit'],['fail','create upload'],['unexpected','create upload'],['duplicate',''],['drift','']]){
     const result=spawnSync('/bin/bash',['-c',fixture],{encoding:'utf8',env:{
-      GITHUB_REPOSITORY:'example/test',GITHUB_REF:tag,GITHUB_SHA:'commit',GITHUB_REF_NAME:'v2.10.2',MODE:mode}})
+      GITHUB_REPOSITORY:'example/test',GITHUB_REF:tag,GITHUB_SHA:'commit',GITHUB_REF_NAME:'v2.10.3',MODE:mode}})
     assert.equal(result.status===0,mode==='ok',result.stderr)
     assert.equal(result.stdout.trim().split('\n').join(' '),expected)
   }
@@ -283,8 +283,8 @@ test('one formal regression must bind the current tag, main tip, run and attempt
 
 test('signed registry reader accepts only exact missing versions over one authenticated TLS request',async()=>{
   const reader=fs.readFileSync(path.resolve(__dirname,'../registry_reader.cjs'),'utf8')
-  const endpoint='/@mostorm%2faxiom/2.10.2'
-  const absent="this version doesn't exist: 2.10.2"
+  const endpoint='/@mostorm%2faxiom/2.10.3'
+  const absent="this version doesn't exist: 2.10.3"
   async function simulate(statusCode,body,redirect=false){
     let output=''
     const process={argv:['node','reader','/fixture/npm-cli.js',endpoint],stdout:{write:s=>{output+=s}}}
@@ -314,7 +314,7 @@ test('signed registry reader accepts only exact missing versions over one authen
   assert.deepEqual(await simulate(404,{error:absent}),[404,{error:absent}])
   for(const code of [301,302,401,403,500]) assert.equal(await simulate(code,{error:absent}),null)
   for(const body of [{error:'version not found'},{error:'not found'},{error:absent+'0'},
-    {error:absent,name:'other'},{error:absent,version:'2.10.2'}]) assert.equal(await simulate(404,body),null)
+    {error:absent,name:'other'},{error:absent,version:'2.10.3'}]) assert.equal(await simulate(404,body),null)
   assert.equal(await simulate(404,{error:absent},true),null)
 })
 
@@ -323,7 +323,7 @@ test('Web upload allows exactly one TLS PUT of the verified archive through npm'
   const source=fs.readFileSync(path.resolve(__dirname,'../web_put.cjs'),'utf8')
   const body=Buffer.from('isolated Web fixture')
   const integrity='sha512-'+createHash('sha512').update(body).digest('base64')
-  const manifest={name:'@mostorm/axiom',version:'2.10.2',private:false,publishConfig:{access:'restricted',tag:'latest'}}
+  const manifest={name:'@mostorm/axiom',version:'2.10.3',private:false,publishConfig:{access:'restricted',tag:'latest'}}
   const sent=[]
   const server={host:'npm.nearhub.cc',port:443}
   const web={method:'PUT',path:'/@mostorm%2faxiom'}
@@ -357,8 +357,9 @@ test('Web upload allows exactly one TLS PUT of the verified archive through npm'
     'node:fs':{readFileSync:p=>p==='source/package.json'?JSON.stringify(manifest):body}
   })[name]
   const upload=new Function('require','process','module',source+'\nreturn upload')(fixture,process,{exports:{}})
-  const run=(sri=integrity)=>upload('cli','archive',sri)
+  const run=(sri=integrity)=>upload('cli','archive',sri,'2.10.3')
   await assert.rejects(run('wrong'))
+  await assert.rejects(upload('cli','archive',integrity,'2.10.2'))
   // libnpmpublish gives a manifest-level tag priority over defaultTag.
   manifest.tag='web-preview'
   await assert.rejects(run())

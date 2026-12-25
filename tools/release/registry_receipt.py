@@ -128,6 +128,77 @@ def verify_push(e):
                   datetime.fromisoformat(obj['tagger']['date']).timestamp())
 
 
+def check_controls(actor, recipient, public_key):
+    """Local pre-tag checks. The runner still proves assignment and possession."""
+    version = registry.coordinates()[registry.WEB]
+    tag = 'v' + version
+    suffix = version.replace('.', '')
+    require(actor == 'luckievan' and api('collaborators/' + actor + '/permission')['permission'] == 'admin')
+    for kind in ('tags', 'heads'):
+        require(not api('git/matching-refs/' + kind + '/' + tag))
+    releases = api('releases?per_page=100')
+    require(len(releases) < 100 and not any(r['draft'] or r['tag_name'] == tag for r in releases))
+    require(api('actions/runs?branch=' + tag)['total_count'] == 0)
+    for workflow in ('sdk-preview-release', 'rn-sdk-release'):
+        runs = api(f'actions/workflows/{workflow}.yml/runs?per_page=100')['workflow_runs']
+        require(all(r['status'] == 'completed' for r in runs))
+
+    rules = api('rulesets?includes_parents=true&per_page=100')
+    require(len(rules) < 100)
+    found = set()
+    for rule in rules:
+        if rule['target'] != 'tag' or rule['enforcement'] != 'active' or rule['source'] != REPO:
+            continue
+        detail = api('rulesets/' + str(rule['id']))
+        if detail['conditions'] != {'ref_name': {'include': ['refs/tags/' + tag], 'exclude': []}}:
+            continue
+        kinds = {r['type'] for r in detail['rules']}
+        allowed = [dict(actor_type='RepositoryRole', actor_id=5, bypass_mode='always')] if kinds == {'creation'} else []
+        require(kinds in ({'creation'}, {'update', 'deletion'}) and not found.intersection(kinds)
+                and detail['bypass_actors'] == allowed)
+        found.update(kinds)
+    require(found == {'creation', 'update', 'deletion'})
+
+    workflows = HERE.parents[1] / '.github/workflows'
+    wrapper = (workflows / 'sdk-preview-release.yml').read_text()
+    execute = (workflows / 'sdk-execute.yml').read_text()
+    slot, = re.findall(r'^      (AXIOM_XFER_' + suffix + r'_[0-9A-F]{32}):$', execute, re.M)
+    desktop = 'AXIOM_DESKTOP_' + suffix
+    for key in (slot, desktop):
+        require(wrapper.count('      ' + key + ': ${{ secrets.' + key + ' }}\n') == 1)
+        require('      ' + key + ':\n        required: true\n' in execute)
+    require('secrets: inherit' not in wrapper + execute)
+    scopes = {'release': {slot}, 'verify': {slot}, 'desktop': {desktop}, 'transfer': set()}
+
+    def entries(path, field):
+        page = api(path + '?per_page=100')
+        require(page['total_count'] == len(page[field]))
+        return page[field]
+
+    for prefix in ('actions/secrets', 'actions/organization-secrets'):
+        keys = {x['name'] for x in entries(prefix, 'secrets')}
+        require(not keys.intersection({slot, desktop}))
+        if prefix == 'actions/secrets':
+            require({'AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY'} <= keys)
+    for role, expected in scopes.items():
+        env = 'axiom-' + role + '-' + suffix
+        path = 'environments/' + env
+        detail = api(path)
+        require(detail['name'] == env and detail['can_admins_bypass'] is False
+                and detail['deployment_branch_policy'] == dict(protected_branches=False, custom_branch_policies=True)
+                and [r['type'] for r in detail['protection_rules']] == ['branch_policy'])
+        policy, = entries(path + '/deployment-branch-policies', 'branch_policies')
+        require(policy['type'] == 'tag' and policy['name'] == tag)
+        require({x['name'] for x in entries(path + '/secrets', 'secrets')} == expected)
+    variables = {x['name']: x['value'] for x in entries('environments/axiom-release-' + suffix + '/variables', 'variables')}
+    pin = variables['AXIOM_DESKTOP_RECIPIENT']
+    require(re.fullmatch('age1[a-z0-9]{58}', pin) and pin != recipient and
+            variables['AXIOM_RELEASE_MAC_POLICY'] == variables['AXIOM_RELEASE_MAC_TARGETS'] == 'hosted'
+            and variables['AXIOM_REGISTRY_TOOL_SHA256'] == tool_digest()
+            and public_key.name.endswith('.pub') and
+            variables['AXIOM_REGISTRY_SIGNER'] == ' '.join(public_key.read_text().split()[:2]))
+
+
 def local_check(first):
     # Use npm's own authenticated client outside any project. Only return sanitized metadata.
     npm = Path(shutil.which('npm')).resolve()
@@ -138,8 +209,9 @@ def local_check(first):
                                           cwd=directory, stderr=subprocess.DEVNULL, timeout=30,
                                           env={'HOME': os.environ['HOME'], 'PATH': os.environ['PATH']})
             return json.loads(raw)
-        results = registry.check(registry.coordinates(), first, read)
-        require(len(results) == 8 and all(s in ('available', 'first creation') for s in results.values()))
+        packages = registry.coordinates()
+        results = registry.check(packages, first, read)
+        require(len(results) == len(packages) and all(s in ('available', 'first creation') for s in results.values()))
 
 
 def main():
@@ -159,6 +231,7 @@ def main():
         with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
             print('first=' + doc['first'], file=out)
             print('recipient=' + doc['recipient'], file=out)
+            print('include_rn=' + str(registry.RN in doc['packages']).lower(), file=out)
     else:
         def git(*args):
             return subprocess.check_output(['git', *args], cwd=HERE, text=True).strip()
@@ -166,6 +239,7 @@ def main():
         require(not git('status', '--porcelain') and git('rev-parse', 'HEAD^{tree}') ==
                 tested(sha, args.tested_merge, args.checks))
         actor = json.loads(subprocess.check_output(['gh', 'api', 'user']))['login']
+        check_controls(actor, args.recipient, args.public_key)
         local_check(args.first)
         require(api('branches/main')['commit']['sha'] == sha)
         data = payload(sha, git('rev-parse', 'HEAD^{tree}'), args.tested_merge, args.checks,

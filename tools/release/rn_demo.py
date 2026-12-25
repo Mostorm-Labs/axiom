@@ -76,7 +76,8 @@ def stage_local(platform, installs, common, adapter):
     for directory, suffix in ((common, ''), (adapter, '-' + platform)):
         src = REPO / ('sdk/react-native' + suffix)
         package = read(src / 'package.json')
-        if package['version'] != build['version']:
+        if (package['version'] != build['version'] or
+                (suffix and package['dependencies'][COMMON] != build['version'])):
             raise ValueError('Source package and SDK version mismatch')
         package.update(private=True, buildNumber=build['buildNumber'])
         (directory / 'package.json').write_text(json.dumps(package, indent=2) + '\n', encoding='utf-8')
@@ -84,33 +85,57 @@ def stage_local(platform, installs, common, adapter):
     return f"{build['displayVersion']} @ {revision} (local development)"
 
 
-def download_pair(platform, output, offline=False):
-    """Use the user's npm scope configuration. Never store credentials in the checkout."""
-    import tarfile
+def check_dependencies(host, platform):
+    """Reject any registry fallback or shadowed adapter before npm ci."""
+    expected = {COMMON: 'file:vendor/common', COMMON + '-' + platform: 'file:vendor/platform'}
+    spec = read(host / 'package.json')
+    lock = read(host / 'package-lock.json')['packages']
     version = read_identity(REPO)['version']
-    registry = read(REPO / 'sdk/react-native/package.json')['publishConfig']['registry']
-    npm = shutil.which('npm') or 'npm'
-    for suffix, folder in (('', 'rn-common'), ('-' + platform, 'rn-' + platform)):
-        command = [npm, 'pack', f'{COMMON}{suffix}@{version}', '--registry', registry, '--ignore-scripts', '--json']
-        if offline:
-            command.append('--offline')
-        result = json.loads(subprocess.check_output(command, text=True, cwd=output))
-        with tarfile.open(output / result[0]['filename']) as tar:
-            tar.extractall(output, filter='data')
-        (output / 'package').rename(output / folder)
+    for manifest in (spec, lock['']):
+        if {k: v for k, v in manifest['dependencies'].items() if k.startswith('@mostorm/')} != expected:
+            raise ValueError('Demo requires the local SDK pair')
+    if {key for key in lock if 'node_modules/@mostorm/' in key} != {'node_modules/' + k for k in expected}:
+        raise ValueError('Unexpected nested SDK dependency')
+    for name, source in expected.items():
+        entry = lock['node_modules/' + name]
+        if (entry.get('resolved') != source or entry.get('version') != version or
+                (name != COMMON and entry['dependencies'][COMMON] != version)):
+            raise ValueError('Stale or remote Demo dependency')
 
 
-def prepare_vendor(host, platform, packages=None, installs=None, offline=False):
+def check_installed(host, platform):
+    """Check the actual npm copies, including reuse of a Windows install."""
+    for name, folder in ((COMMON, 'common'), (COMMON + '-' + platform, 'platform')):
+        src = host / 'vendor' / folder
+        dst = host / 'node_modules' / name
+        if dst.is_symlink() or read(src / 'package.json') != read(dst / 'package.json'):
+            raise ValueError('Unexpected installed SDK package')
+        if name == COMMON:
+            files = [src / 'src/index.ts', src / 'example.tsx']
+        else:
+            files = [p for p in (src / 'native').rglob('*') if p.name in ('axiom', 'axiom.dll', 'libaxiom.so')]
+        if not files:
+            raise ValueError('Missing Demo native runtime')
+        for path in files:
+            installed = dst / path.relative_to(src)
+            if not installed.resolve().is_relative_to(dst.resolve()) or path.read_bytes() != installed.read_bytes():
+                raise ValueError('Installed SDK differs from the local package')
+
+
+def prepare_vendor(host, platform, packages=None, installs=None):
     with tempfile.TemporaryDirectory(prefix='.assemble-', dir=host) as tmp:
         temp = Path(tmp)
         staged = temp / 'next'
-        if installs:
-            identity = stage_local(platform, installs, staged / 'common', staged / 'platform')
-        else:
-            if packages is None:
-                download_pair(platform, temp, offline)
-                packages = temp
+        if packages is not None:
             identity = stage_pair(packages, platform, staged)
+            revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip()
+            manifest = read(staged / 'common/manifest.json')
+            if (manifest['source_revision'] != revision or
+                    manifest['sdk_version'] != read_identity(REPO)['displayVersion']):
+                raise ValueError('Use a pair from the same checkout and Build')
+        else:
+            roots = installs or [REPO / 'out/demo-installs' / t for t in sorted(RN_TARGETS[platform])]
+            identity = stage_local(platform, roots, staged / 'common', staged / 'platform')
         vendor = host / 'vendor'
         if vendor.is_symlink() or (vendor.exists() and any(p.name not in {'common', 'platform', '.DS_Store'}
                                                        for p in vendor.iterdir())):
