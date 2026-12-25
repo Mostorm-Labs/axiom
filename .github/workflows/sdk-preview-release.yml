@@ -58,8 +58,8 @@ jobs:
     # Map names only. The release pair belongs to verify/release and the hardware
     # key only to desktop. Never define either at repo/org scope or forward to RN.
     secrets:
-      AXIOM_XFER_2103_D8D88A709EA8967654227CE2330CEA5C: ${{ secrets.AXIOM_XFER_2103_D8D88A709EA8967654227CE2330CEA5C }}
-      AXIOM_DESKTOP_2103: ${{ secrets.AXIOM_DESKTOP_2103 }}
+      AXIOM_XFER_2104_0DBF3DFD8A61B57D86D59BB6FCF703A6: ${{ secrets.AXIOM_XFER_2104_0DBF3DFD8A61B57D86D59BB6FCF703A6 }}
+      AXIOM_DESKTOP_2104: ${{ secrets.AXIOM_DESKTOP_2104 }}
       AXIOM_STORE_TOKEN: >-
         ${{ github.event_name != 'push' && !inputs.browser_probe_only && inputs.web_preview != 'validate' &&
             ((github.event_name == 'workflow_dispatch' && !inputs.publish_release && !inputs.protocol_publish && inputs.web_preview != 'publish') ||
