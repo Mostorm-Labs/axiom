@@ -138,6 +138,9 @@ def build(target, directory, output, ndk=None, offline=False, nearhub_import=Tru
         raise ValueError('macOS ad hoc signing requires the macos-arm64 target')
     _compile_install(target, directory, output, ndk, offline, nearhub_import,
                      skia_cache=skia_cache, skia_install_root=skia_install_root)
+    if target == 'windows-x64' and os.getenv('AXIOM_RECIPIENT'):
+        from tools.release.local_delivery import sign_windows
+        sign_windows('winrn', output/'bin/axiom.dll')
     if macos_adhoc_sign:
         sign_macos_development_framework(output)
     metadata = {'format': 'axiom-native-development-v1', 'target': target, 'runtime_name': 'axiom',

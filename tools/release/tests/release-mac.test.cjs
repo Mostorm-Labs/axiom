@@ -109,7 +109,7 @@ test('SDK and RN resolve the frozen selector for Windows, Apple and delivery',()
     const source=block.split('    runs-on: ')[1].split('${{ ')[1].split(' }}\n')[0]
       .replaceAll('needs.mac-owner','needs.owner')
     const run=new Function('inputs','matrix','needs','fromJSON','return ('+source+')')
-    return run(inputs,matrix,{identity:{outputs:{direct:'true'}},owner:{outputs:{selector,owner:typeof JSON.parse(selector)==='string'?'hosted':'490'}}},JSON.parse)
+    return run(inputs,matrix,{identity:{outputs:{direct:'true',recipient:inputs.recipient}},owner:{outputs:{selector,owner:typeof JSON.parse(selector)==='string'?'hosted':'490'}}},JSON.parse)
   }
   for (const target of ['macos-15',...['axiom-delivery-490','axiom-check-666'].map(label=>
     ({group:'Default',labels:['self-hosted','macOS','ARM64',label]}))]) {
@@ -121,6 +121,11 @@ test('SDK and RN resolve the frozen selector for Windows, Apple and delivery',()
     const windows=select(sdk,'build',selector,{platform:'windows'})
     const winrn=select(rn,'native',selector,{platform:'winrn'},{owner})
     if (owner==='hosted') {
+      const sealed = {owner,recipient:'age-public'}
+      assert.equal(select(sdk,'build',selector,{platform:'windows'},sealed).group,'nearcast-tx-release-service')
+      assert.equal(select(rn,'native',selector,{platform:'winrn'},sealed).group,'windows-build-signing')
+      assert.equal(select(sdk,'build',selector,{platform:'web'},sealed),'macos-15')
+      assert.equal(select(rn,'native',selector,{platform:'apple'},sealed),'macos-15')
       assert.equal(windows,'windows-2025')
       assert.equal(winrn,'windows-2025')
       assert.equal(select(sdk,'handoff',selector,{role:'winrn'}),'macos-15')
@@ -161,4 +166,49 @@ test('hosted release routes never request a local regression child or remote cle
   assert.match(sdk,/share.ps1" -Preflight[\s\S]*dispatch.ps1" -Preflight[\s\S]*verify.cmd[\s\S]*steps.share.outputs.dll/)
   for(const name of ['share','dispatch','receive'])
     assert.match(fs.readFileSync(path.join(root,'desktop',name+'.ps1'),'utf8'),/require-runner\.ps1/)
+})
+
+test('sealed Windows assignment binds both dedicated registrations before checkout',async()=>{
+  // The two producer registrations from Build 233, now called through sdk.
+  for (const [text, name, group, machine, id] of [
+    [sdk,'Build and verify windows','nearcast-tx-release-service','windows-ci-02',463],
+    [rn,'react-native / native (winrn)','windows-build-signing','windows-ci-01',464]
+  ]) {
+    const guard=text.split('id: dedicated\n')[1].split('          script: |\n')[1].split('\n      - ')[0]
+    const verify=new AsyncFunction('github','context','process',guard)
+    const env={RUNNER_NAME:machine,RUNNER_OS:'Windows',RUNNER_ENVIRONMENT:'self-hosted',
+      RUNNER_ARCH:'X64',GITHUB_REF_PROTECTED:'true'}
+    const context={eventName:'push',ref:'refs/tags/v2.10.1',runId:42,sha:'a'.repeat(40)}
+    const job={name:'sdk / '+name,runner_name:machine,runner_group_name:group,runner_id:id,run_id:42,
+      run_attempt:1,head_sha:context.sha,status:'in_progress',labels:['self-hosted','Windows','X64','build',machine]}
+    const run=(changes={},extra={})=>verify({rest:{actions:{
+      listJobsForWorkflowRunAttempt:async()=>({data:{total_count:1,jobs:[{...job,...changes}]}})
+    }}},context,{env:{...env,...extra}})
+    await run()
+    for (const changed of [{runner_id:927-id},{runner_name:'other'},{runner_group_name:'Default'},
+      {run_id:4},{run_attempt:2},{head_sha:'foreign'},{status:'queued'},{labels:[]}])
+      await assert.rejects(run(changed))
+    for (const change of [{RUNNER_ENVIRONMENT:'github-hosted'},{GITHUB_REF_PROTECTED:'false'}])
+      await assert.rejects(run({},change))
+  }
+})
+
+test('only the tag verifier and publishers may unwrap packets, uploads are exact and expire',()=>{
+  for (const text of [rn,yaml('sdk-preview-release')]) assert.doesNotMatch(text,/AXIOM_HANDOFF_KEY/)
+  for (const job of ['protocol-candidate','build','react-native','handoff','cleanup-delivery']) {
+    const block=sdk.split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
+    assert.doesNotMatch(block,/AXIOM_HANDOFF_KEY|AXIOM_NPM_TOKEN/)
+  }
+  assert.match(sdk,/verify-release:\n    environment: .*'axiom-verify'/)
+  assert.match(sdk,/if: github.event_name == 'push'[\s\S]*registry_receipt.py --verify-push/)
+  assert.match(sdk,/Verified protocol packet [\s\S]*exchange restore protocol-artifact/)
+  assert.match(sdk,/gh release upload .+\.zip release-assets\/SHA256SUMS release-assets\/release.json\n +python3 -m tools.release.local_delivery verify-draft/)
+  for(const text of [sdk,rn]) {
+    for (const upload of text.split('uses: actions/upload-artifact@').slice(1)) {
+      const step=upload.split('\n      - ')[0]
+      assert.match(step,/^[a-f0-9]{40}\n/)
+      assert.match(step,/path: .*sealed\.age\n +retention-days: 1[\s\S]*if-no-files-found: error\n +overwrite: false/)
+    }
+    assert.match(text,/always\(\).*steps.dedicated.outcome == 'success'[\s\S]*'sealed-'/)
+  }
 })

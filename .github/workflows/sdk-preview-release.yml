@@ -58,9 +58,9 @@ jobs:
     # Keep publication credentials out of verification, including protected main.
     secrets:
       AXIOM_STORE_TOKEN: >-
-        ${{ !inputs.browser_probe_only && inputs.web_preview != 'validate' &&
+        ${{ github.event_name != 'push' && !inputs.browser_probe_only && inputs.web_preview != 'validate' &&
             ((github.event_name == 'workflow_dispatch' && !inputs.publish_release && !inputs.protocol_publish && inputs.web_preview != 'publish') ||
-             (github.ref_protected && ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish_release)) ||
+             (github.ref_protected && ((startsWith(github.ref, 'refs/tags/v') && inputs.publish_release) ||
               (github.ref == 'refs/heads/main' && (inputs.protocol_publish || inputs.web_preview == 'publish'))))) &&
             secrets.AXIOM_STORE_TOKEN || '' }}
       AXIOM_NPM_TOKEN: >-

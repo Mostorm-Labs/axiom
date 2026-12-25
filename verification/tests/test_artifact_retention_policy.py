@@ -39,6 +39,9 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
         conformance = (WORKFLOWS / 'g0-conformance.yml').read_text()
         self.assertIn("inputs.cadence == 'RELEASE' && 30 || 1", conformance)
         preview = (WORKFLOWS / 'sdk-execute.yml').read_text()
-        self.assertNotIn('actions/upload-artifact', preview)
+        for text, count in ((preview, 3), ((WORKFLOWS / 'rn-execute.yml').read_text(), 1)):
+            self.assertEqual(text.count('actions/upload-artifact@'), count)
+            self.assertEqual(text.count('path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age'), count)
+            self.assertEqual(text.count('overwrite: false'), count)
         rn = (WORKFLOWS / 'rn-execute.yml').read_text()
         self.assertIn('inputs.publish && 14 || 1', (WORKFLOWS / 'semantic-toolchain-producer.yml').read_text())

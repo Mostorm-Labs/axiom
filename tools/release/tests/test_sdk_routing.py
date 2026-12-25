@@ -18,7 +18,7 @@ class TestRouting(TestCase):
             self.assertNotIn('self-hosted', block)
         self.assertEqual(workflow.count('actions: write'), 1)
         self.assertIn('permissions: &queue-permissions\n      actions: write\n      contents: read\n    uses: ./.github/workflows/sdk-route.yml', workflow)
-        self.assertEqual(workflow.count('actions/upload-artifact'), 0)
+        self.assertEqual(workflow.count('actions/upload-artifact'), 3)
         self.assertEqual(workflow.count('actions/download-artifact'), 0)
         self.assertIn('Verified protocol SHA256', workflow)
         for job in ['publish', 'publish-npm', 'publish-rn-npm', 'publish-mcp']:

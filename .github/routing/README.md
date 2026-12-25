@@ -41,9 +41,9 @@ among matching free registrations. Before rollout verify the two ARM64 Macs
 are the only eligible members in Default, including offline workers. Add
 `axiom-delivery-490` only to 02 and `axiom-check-666` only to 03. A missing
 pin can strand later jobs. Test both labels before enabling a full build.
-Local delivery retains the two Windows groups. An explicitly hosted full
-release also selects hosted regression, SDK and nested RN Windows jobs.
-The hosted policy never falls back to a local worker.
+A protected SDK tag push requires hosted regression and hosted Macs.
+Windows packaging stays on 463 and 464 for hardware tests and signing.
+A failure cannot fall back to a different machine.
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
@@ -60,91 +60,104 @@ unassigned cancellation if hosted is approved. Explicit release choices
 never fail over. A read-only owner probe freezes one local identity or
 hosted lane before a full build. A later busy owner waits. Failures after
 assignment never select a second publisher. The hosted lane uses fresh
-macOS 15 ARM64 and Windows 2025 x64 instances. Only its ordered jobs can
+macOS 15 ARM64 and Windows 2025 x64 instances for regression. Only its ordered jobs can
 advance the run.
 Never rerun a publication attempt. Inspect existing tags, drafts, receipts
 and registry state before another authorized release.
 
-### Before creating a release tag
+### Protected tag push
 
-The designated operator runs `sdk-registry-check.yml` on protected main.
-Restrict the `axiom-registry-read` environment to main and give it only
-`AXIOM_NPM_READ_TOKEN`, an authenticated, read-only identity with visibility
-of the full `@mostorm` scope. Keep publishing and storage access out of it.
-Use the dedicated `https://npm.nearhub.cc/` endpoint. Verify that the publisher
-can create new packages as well as publish existing packages. Read checks
-cannot prove write privileges.
+Use only the authorized publisher and the reviewed, merged tree. Protect the exact
+release tag against update and deletion. Limit tag creation and workflow changes
+to trusted operators. Restrict each of these environments to that exact tag,
+disallow admin bypass, and keep PRs and branches out. No additional human
+approval or main protection change is required for this path.
 
-Leave `first_publish` empty for existing packages. Only after the registry
-owner confirms absence and creation rights, supply the exact comma-separated
-`@mostorm/name@version` coordinates for first publication of Protocol and/or
-MCP. Derive versions from the SDK and MCP manifests. This declaration applies
-to this SHA and is checked against authenticated metadata and exact version
-lookups, including an existing Web version as a positive control. A generic
-404, inconsistent visibility, an occupied version or failed authentication
-blocks publication. Use the same operator to create the immutable tag once
-the preflight has succeeded. The SDK run verifies that earlier result and
-rechecks all coordinates with the publisher before creating the draft.
+* `axiom-transfer` is for producers. Give the two Windows service identities
+  access to their already qualified CurrentUser code signing facility. Pin the
+  unique leaf DER SHA-256 as `AXIOM_WINDOWS_SIGNER_SHA256`. No certificate
+  is imported. On 463 keep a distinct limited interactive user in Session 1,
+  hardware D3D12, WebGL2 and both external consumer receipts. Both hosts need
+  the registered MSVC 14.51 tools. Signing precedes manifest creation.
+  The shipped DLLs and Demo executable are verified again before encryption.
+* `axiom-verify` gets only the current handoff identity. `axiom-release` gets
+  the same identity for publication. Generate one fresh X25519 pair with
+  `age-keygen -pq=false` from age 1.4.0 in an isolated, trusted secret manager.
+  Securely inject just the identity line as environment secret
+  `AXIOM_HANDOFF_KEY` in these two environments. Never log it or set it on
+  the repository, a producer, or a build host. Keep the public recipient.
+* In `axiom-release` pin `AXIOM_REGISTRY_SIGNER` to the authorized operator's
+  OpenSSH Ed25519 public key (type and base64 only). Independently review the
+  three registry tools and set `AXIOM_REGISTRY_TOOL_SHA256` to the result of
+  `python3 -I -B tools/release/registry_receipt.py --pin` from that clean tree.
+  Check the pin before invoking the reader. Confirm the existing publishing
+  and notification inputs and HTTPS registry access. Only after qualification,
+  set `AXIOM_RELEASE_MAC_POLICY` and `AXIOM_RELEASE_MAC_TARGETS` to exactly
+  `hosted`. Clear the allowlist to block new releases. Pinning a local
+  target also blocks this tag path.
 
-A formal candidate runs one full regression after identity checks and before
-owner selection. Its proof binds the same tag, SHA, run and attempt. A push
-to main does not produce this proof. Before the first write, the release
-checks the sole Protocol candidate job (legacy or SDK-prefixed name), its
-digest and the private bytes. A failure cannot be repaired by rerunning a job.
+Before tagging, compare the tested synthetic PR merge and its ordered parents to
+the current main merge. Use a clean checkout outside the credential store.
+The publisher uses an existing local npm login with authorized read visibility
+of the whole scope, a trusted Node/npm installation, GitHub CLI and an existing
+SSH signing agent. The example writes a public signed message outside the
+worktree. Set FIRST to an empty string for existing packages. Include only
+owner-confirmed first coordinates with verified creation rights.
 
-### Hosted qualification
+```bash
+FIRST='@mostorm/axiom-protocol@2.10.1,@mostorm/axiom-mcp@0.6.1'
+python3 -I -B tools/release/registry_receipt.py \
+  --tested-merge "$TESTED_MERGE" --checks "$PR_CHECKS_RUN" \
+  --recipient "$AGE_PUBLIC_RECIPIENT" --public-key "$SIGNER_PUBLIC_KEY_FILE" \
+  --first "$FIRST" > "$OUTSIDE_WORKTREE/receipt.txt"
+```
 
-Select `hosted` in both release variables only after qualifying the entire
-route. Windows producers need registered MSVC 14.51 and the locked SDKs.
-The SDK machine must also supply a distinct limited interactive Session 1
-with hardware D3D12 and WebGL2. The service tests, desktop case and installed
-and unpacked consumer receipts still run on the same machine. A standard
-[hosted Windows runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
-runs as administrator and does not establish that second session. A WARP
-regression cannot satisfy this gate.
+The tool uses the installed npm client's own authentication from an empty
+directory, TLS only, no project config, redirects or credential output. It
+checks identity, a positive Web sample, all eight lists and exact versions.
+Only an explicitly confirmed Protocol or MCP coordinate can use the two
+matching missing-package responses. Unknown visibility and conflicts stop
+the run. Read access cannot prove publishing rights.
 
-Require a qualified signing facility before packaging. In `axiom-transfer`
-pin the approved leaf certificate DER SHA-256 as `AXIOM_WINDOWS_SIGNER_SHA256`.
-The hosted producers verify embedded Authenticode signatures on the SDK,
-Demo and RN Windows binaries before creating delivery receipts. No signing
-key or signing service is provisioned by these workflows. Missing desktop
-evidence, an unsigned build or a missing pin blocks delivery. Each hosted
-producer removes its own temporary staging even on failure. Private objects
-expire at the store. The publisher has read-only access.
+For a separately authorized release, use that exact message as the entire
+annotation of one new protected version tag on the verified commit within
+one hour. Never push an empty message or a lightweight tag. The workflow
+verifies the detached SSH signature inside the message, the actor, tool pin,
+package and first-creation scope, recipient, tag, SHA, tree, PR gate and unique
+first push run. It performs the full regression once in this same tag run
+and rechecks all eight coordinates with the publisher before the first write.
 
-### Environment and storage rollout
+### Encrypted Actions exchange
 
-1. Restrict Default to trusted workflows. Provision Python 3.12, Node,
-   Xcode, NDK dependencies and Chrome on eligible Macs. Verify the private
-   LAN path from both Windows workers to each approved local receiver.
-   Confirm Apple ad-hoc framework signing and strict verification, without
-   importing a private key. This workflow does not provide Developer ID signing.
-2. Protect main and release tags, restrict workflow editing and environment
-   administration. Restrict `axiom-release` to protected release refs with
-   no bypass. The authorized operator and the automatic checks below are
-   required. There is no second reviewer or approval flag in the workflow.
-   Set environment secrets `AXIOM_NPM_TOKEN`, `WECOM_ROBOTS_KEY`
-   and a read-only `AXIOM_STORE_TOKEN`. Use HTTPS npm.nearhub.cc with
-   verified TLS and authenticated access from every approved lane. Restrict
-   `axiom-transfer` to trusted revisions and provide a separate transfer
-   token for create-only writes and reads. Keep `axiom-validation` free of
-   publishing credentials. Do not expose environment credentials to PRs.
-3. Configure `AXIOM_STORE_URL` as a private HTTPS object prefix accepting
-   bearer-authenticated PUT with If-None-Match: * and GET without redirects.
-   Keys are RUN/REVISION/{delivery,preview,protocol}/FILENAME. Require server
-   enforcement of immutability, narrow token scope, encryption, audit and
-   automatic expiry after the approved retry window. Hosted full builds
-   exchange only receipt-listed files. Protocol and preview candidates use
-   this store across runners. Recheck source revision, run and SHA256 on
-   restore. Never upload keys or workspace trees. Missing storage blocks
-   these paths. No public Actions artifacts are used.
-4. Start with nonpublishing checks, then full dry runs on each target.
-   Verify one probe, pinned owner, Windows receipts, all packages, strict
-   signature verification, cleanup and network access. Add only qualified
-   targets to the release list. Test the hosted path before enabling auto.
-   Roll back by disabling PR enrollment and selecting a verified release
-   target, or clear the release allowlist to block new publication.
-   Keep in-flight work on the original revision and owner.
+The four producers encrypt 15 items, the verifier encrypts two manifests and
+the Protocol job encrypts one tarball. Each uploads one `sealed.age` only.
+In a public repository readers may download ciphertext and see its size.
+Allow HTTPS to GitHub, its signed release and Actions download hosts and the
+private npm registry for the publishing job. Pinned age archives are verified
+before execution. The download client sends GitHub authorization only to the
+API, accepts a single signed HTTPS hop to the allowed storage hosts and
+checks artifact ID, digest, role, tag, repository, run, attempt, revision,
+Build and each independent file digest. Protocol is restored twice from its
+original job receipt, before the draft and again for npm. Only nine ZIPs,
+SHA256SUMS and release.json may be published on GitHub.
+
+Producer cleanup runs on the producing machine even on failure. Check for
+run-specific staging after a hard shutdown. Ciphertext expires after one day
+even if cancellation interrupts cleanup. Retire both temporary identities
+after delivery or abandonment. Never rerun an old build or silently rebuild
+expired objects. No external storage, repository decryption key or mutable
+fallback is used for tag pushes.
+
+### Other modes
+
+The existing manual publication modes still require protected refs, including
+protected main for the standalone registry workflow. The registry-read
+environment is branch-restricted and must never receive a publisher token.
+Legacy preview, validation and manual Protocol recovery use the existing
+private HTTPS store where applicable. Its write side requires create-only
+PUT with If-None-Match: *, its read side uses GET without redirects, and
+keys follow RUN/REVISION/{delivery,preview,protocol}/FILENAME. Those modes
+cannot use the new tag's key or reissue a sealed candidate.
 
 ### Local delivery
 

@@ -35,6 +35,15 @@ class MacPolicy(TestCase):
         for host in ['02','03']:
             self.assertIn(policy.LABELS[host], policy.selector(host)['labels'])
 
+    def test_sealed_tag_is_hosted_only_without_storage_service(self):
+        env = dict(self.env, SEALED='true', MODE='hosted', CAPABLE='hosted', HANDOFF='true',
+                   STORE_URL='', STORAGE='false')
+        self.assertEqual(policy.plan(env), 'hosted')
+        for change in (dict(MODE='auto'), dict(CAPABLE='hosted,02'), dict(PROTECTED='false'),
+                       dict(HANDOFF='false'), dict(NPM='false'), dict(GITHUB_RUN_ATTEMPT='2')):
+            with self.assertRaises(ValueError):
+                policy.plan(env | change)
+
     def test_fail_before_publication(self):
         for key in ['CAPABLE','PROTECTED','NPM','STORAGE','NOTIFY','STORE_URL']:
             with self.subTest(key=key), self.assertRaises(ValueError):

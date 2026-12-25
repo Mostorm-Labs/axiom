@@ -83,7 +83,7 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
     assert.doesNotMatch(text,/secrets:\s*inherit/)
     assert.equal((text.match(/^    secrets:/gm)||[]).length,count)
   }
-  for (const [file,keys] of [['sdk-execute',publication],['rn-execute',[store]]]) {
+  for (const [file,keys] of [['sdk-execute',[...publication,'AXIOM_HANDOFF_KEY']],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
     for (const value of Object.values(declarations)) assert.equal(value,'required: false')
   }
@@ -106,10 +106,11 @@ test('publication references require protected publication, validation gets at m
   const push = {...main,event_name:'push',ref:tag}
   for (const [event,inputs] of [[push,{}],[{...main,ref:tag},{publish_release:true}],
       [main,{web_preview:'publish'}],[main,{protocol_publish:true}]]) {
-    assert.deepEqual(forward(entry,event,inputs),markers(publication))
+    const permitted = event===push ? publication.slice(1) : publication
+    assert.deepEqual(forward(entry,event,inputs),markers(permitted))
     assert.deepEqual(forward(entry,{...event,ref_protected:false},inputs),{})
     for (const key of publication) {
-      const rest = markers(publication.filter(name=>name!==key))
+      const rest = markers(permitted.filter(name=>name!==key))
       assert.deepEqual(forward(entry,event,inputs,null,rest),rest)
     }
   }
@@ -123,7 +124,10 @@ test('publication references require protected publication, validation gets at m
     assert.deepEqual(forward(entry,main,inputs),{})
   const rnCall = bindings('sdk-execute','react-native',[store])
   for (const owner of ['490','666','','hosted'])
-    assert.deepEqual(forward(rnCall,push,{},owner),owner==='hosted'?markers([store]):{})
+    {
+      assert.deepEqual(forward(rnCall,push,{},owner),{})
+      assert.deepEqual(forward(rnCall,main,{},owner),owner==='hosted'?markers([store]):{})
+    }
 })
 
 test('immutable delivery stops on draft, tag drift and failed upload without replay',()=>{
@@ -141,9 +145,10 @@ test('immutable delivery stops on draft, tag drift and failed upload without rep
       else echo commit
       fi
     }
+    python3() { [[ "$3" == verify-draft && "$MODE" != unexpected ]]; }
     display_version=test
     check_release_ref() {${write}`
-  for(const [mode,expected] of [['ok','create upload edit'],['fail','create upload'],['duplicate',''],['drift','']]){
+  for(const [mode,expected] of [['ok','create upload edit'],['fail','create upload'],['unexpected','create upload'],['duplicate',''],['drift','']]){
     const result=spawnSync('/bin/bash',['-c',fixture],{encoding:'utf8',env:{
       GITHUB_REPOSITORY:'example/test',GITHUB_REF:tag,GITHUB_SHA:'commit',GITHUB_REF_NAME:'v2.10.1',MODE:mode}})
     assert.equal(result.status===0,mode==='ok',result.stderr)
