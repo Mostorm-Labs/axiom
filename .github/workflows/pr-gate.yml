@@ -3,7 +3,16 @@ run-name: >-
   ${{ github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'verify' }}
   #${{ github.event.number }} ${{ github.base_ref }} ${{ github.event.pull_request.base.sha }}
   ${{ github.sha }} ${{ github.event.pull_request.changed_files }}
-  ${{ vars.AXIOM_APPLE_POOL == 'isolated-v1' && 'review' || 'hosted' }}
+  ${{ vars.AXIOM_APPLE_POOL == 'isolated-dual-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02' && vars.AXIOM_PR_02_ID) ||
+  ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03' && vars.AXIOM_PR_03_ID) ||
+  (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'local-first' ||
+  ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'auto' &&
+  !startsWith(github.sha, '0') && !startsWith(github.sha, '1') && !startsWith(github.sha, '2') && !startsWith(github.sha, '3'))) && (vars.AXIOM_PR_02_ID || vars.AXIOM_PR_03_ID))) &&
+  (github.event.action != 'edited' || github.event.changes.base) &&
+  github.repository == 'Mostorm-Labs/axiom' && github.event.pull_request.head.repo.full_name == github.repository &&
+  github.event.pull_request.user.login == 'luckievan' && github.actor == 'luckievan' &&
+  github.triggering_actor == github.actor && github.base_ref == 'main' &&
+  vars.AXIOM_APPLE_REVIEW == format('{0}:{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) && 'review' || 'hosted' }}
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
@@ -11,7 +20,7 @@ permissions:
   contents: read
 concurrency:
   group: >-
-    pr-checks-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.pull_request.base.sha }}-${{ github.sha }}-${{ github.event.pull_request.changed_files }}-${{ github.actor_id }}-${{ vars.AXIOM_APPLE_POOL == 'isolated-v1' }}-${{ github.run_attempt }}
+    pr-checks-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.pull_request.base.sha }}-${{ github.sha }}-${{ github.event.pull_request.changed_files }}-${{ github.actor_id }}-${{ vars.AXIOM_APPLE_POOL == 'isolated-dual-v1' }}-${{ github.run_attempt }}
   cancel-in-progress: false
 jobs:
   classify:
@@ -20,6 +29,17 @@ jobs:
       actions: read
     runs-on: ubuntu-24.04
     outputs:
+      reviewed: >-
+        ${{ vars.AXIOM_APPLE_POOL == 'isolated-dual-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02' && vars.AXIOM_PR_02_ID) ||
+        ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03' && vars.AXIOM_PR_03_ID) ||
+        (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'local-first' ||
+        ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'auto' &&
+        !startsWith(github.sha, '0') && !startsWith(github.sha, '1') && !startsWith(github.sha, '2') && !startsWith(github.sha, '3'))) && (vars.AXIOM_PR_02_ID || vars.AXIOM_PR_03_ID))) &&
+        (github.event.action != 'edited' || github.event.changes.base) &&
+        github.repository == 'Mostorm-Labs/axiom' && github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login == 'luckievan' && github.actor == 'luckievan' &&
+        github.triggering_actor == github.actor && github.base_ref == 'main' &&
+        vars.AXIOM_APPLE_REVIEW == format('{0}:{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) }}
       prior: ${{ steps.prior.outputs.result }}
       selected: ${{ steps.select.outputs.selected }}
       simulator: ${{ steps.select.outputs.simulator }}
@@ -33,7 +53,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: prior
-        if: github.event.action == 'edited' && !github.event.changes.base && github.run_attempt == 1 && vars.AXIOM_APPLE_POOL != 'isolated-v1'
+        if: github.event.action == 'edited' && !github.event.changes.base && github.run_attempt == 1
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           result-encoding: string
@@ -189,7 +209,7 @@ jobs:
       platform: android
   ios_bundle:
     needs: classify
-    if: vars.AXIOM_APPLE_POOL != 'isolated-v1' && contains(fromJSON(needs.classify.outputs.selected), 'apple')
+    if: needs.classify.outputs.reviewed != 'true' && contains(fromJSON(needs.classify.outputs.selected), 'apple')
     uses: ./.github/workflows/pr-ios.yml
     with:
       simulator: ${{ needs.classify.outputs.simulator }}
@@ -206,7 +226,8 @@ jobs:
     uses: ./.github/workflows/pr-apple-check.yml
     with:
       role: ${{ matrix.role }}
-      bundled: ${{ vars.AXIOM_APPLE_POOL != 'isolated-v1' }}
+      reviewed: ${{ needs.classify.outputs.reviewed == 'true' }}
+      bundled: ${{ needs.classify.outputs.reviewed != 'true' }}
       outcome: ${{ fromJSON(toJSON(needs.ios_bundle.outputs))[matrix.role == 'ios-arm64' && 'device' || 'simulator'] }}
   apple_adapter:
     needs: [classify, ios_bundle]
@@ -215,7 +236,8 @@ jobs:
     uses: ./.github/workflows/pr-apple-check.yml
     with:
       role: adapter
-      bundled: ${{ vars.AXIOM_APPLE_POOL != 'isolated-v1' }}
+      reviewed: ${{ needs.classify.outputs.reviewed == 'true' }}
+      bundled: ${{ needs.classify.outputs.reviewed != 'true' }}
       outcome: ${{ needs.ios_bundle.outputs.adapter }}
   macos:
     needs: classify
@@ -224,25 +246,15 @@ jobs:
     uses: ./.github/workflows/pr-apple-check.yml
     with:
       role: macos-arm64
+      reviewed: ${{ needs.classify.outputs.reviewed == 'true' }}
   mac_host:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'mac_host')
-    runs-on: macos-15
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            .github
-            tools
-      - name: Check Darwin shell syntax and main assignment behavior with simulated identities
-        run: |
-          set -euo pipefail
-          for script in mac-checkout mac-identity mac-tools; do
-            /bin/bash -n ".github/routing/$script.sh"
-          done
-          node --test .github/routing/main-route.test.cjs
+    permissions: *apple-read
+    uses: ./.github/workflows/pr-apple-check.yml
+    with:
+      role: mac_host
+      reviewed: ${{ needs.classify.outputs.reviewed == 'true' }}
   ci:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'ci')
@@ -258,7 +270,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/lint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= .github/workflows/*.yml
       - run: node --test .github/routing/*.test.cjs tools/release/tests/*.test.cjs
-      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
+      - run: python3 -m unittest tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_mac_policy tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
   release:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'release')
@@ -298,7 +310,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Require the selected bundle including evidence uploads
-        if: always() && vars.AXIOM_APPLE_POOL != 'isolated-v1' && contains(fromJSON(needs.classify.outputs.selected), 'apple')
+        if: always() && needs.classify.outputs.reviewed != 'true' && contains(fromJSON(needs.classify.outputs.selected), 'apple')
         env:
           RESULT: ${{ needs.ios_bundle.result }}
         run: test "$RESULT" = success

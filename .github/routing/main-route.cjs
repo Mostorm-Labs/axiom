@@ -8,7 +8,7 @@ module.exports = async function route({github, context, core, platform, createdA
   const api = github.rest.actions
   const repo = context.repo
   const filename = 'main-local-' + platform + '.yml'
-  const deadline = now() + 180000
+  let deadline = now() + (platform === 'mac' ? 300000 : 180000)
   let run
   while (!run && now() < deadline) {
     const {data} = await api.listWorkflowRuns({...repo, workflow_id:filename, branch:'main',
@@ -21,6 +21,7 @@ module.exports = async function route({github, context, core, platform, createdA
     run = matches[0]
     if (!run) await sleep(10000)
   }
+  if (!run && platform === 'mac') throw Error('Missing main Mac run')
   if (!run) return 'hosted'
   if (platform === 'mac' && (run.head_repository.id !== 1306396623 ||
       run.triggering_actor?.login !== run.actor.login)) throw Error('Unexpected main Mac source')
@@ -32,6 +33,13 @@ module.exports = async function route({github, context, core, platform, createdA
     const {data:{jobs}} = await api.listJobsForWorkflowRun(request)
     if (jobs.length > 1) throw Error('Unexpected local job count')
     const job = jobs[0]
+    if (platform === 'mac' && job) {
+      if (job.created_at) deadline = Date.parse(job.created_at) + 300000
+      if (!job.runner_id && (job.steps?.length || job.runner_name || job.status === 'in_progress'))
+        throw Error('Unexpected partial Mac assignment')
+      if (!assigned && !job.runner_id && job.status === 'completed' && job.conclusion === 'skipped')
+        return 'hosted'
+    }
     if (job?.runner_id) {
       if (!runners.has(job.runner_id) || runners.get(job.runner_id) !== job.runner_name ||
           (assigned && assigned !== job.runner_id)) throw Error('Unexpected runner')

@@ -28,7 +28,9 @@ class TestRouting(TestCase):
         rn = (ROOT/'.github/workflows/rn-sdk-release.yml').read_text()
         self.assertIn("github.event_name != 'pull_request'", rn)
         self.assertIn('github.triggering_actor == github.actor', rn)
-        self.assertNotIn('secrets.', rn)
+        self.assertEqual(rn.count('secrets.'), 1)
+        self.assertIn('secrets.AXIOM_STORE_TOKEN', rn)
+        self.assertIn("inputs.release_build_number && 'axiom-transfer'", rn)
         self.assertNotIn('contents: write', rn)
 
     def test_direct_pr_policy_is_restricted_in_both_workflows(self):

@@ -141,7 +141,7 @@ def record(role):
             print(f'- {filename} SHA256 `{digests[filename]}`', file=summary)
             print(f'::notice::Verified {filename} SHA256 {digests[filename]}')
     receipt = dict(identity(), role=role, digests=digests)
-    if os.environ.get('DELIVER') == 'true' and role != 'apple':
+    if os.environ.get('DELIVER') == 'true' and role != 'apple' and os.getenv('PORTABLE') != 'true':
         receipt['cert'] = certificate(role, stage_path()/'tls')
         if role == 'web':
             receipt.update(endpoints())
@@ -169,7 +169,11 @@ def combine(receipts, output):
             check_tarball(output/name, package, expected['revision'], build)
     for name in ('SHA256SUMS', 'release.json'):
         files[name] = sha256(output/name)
-        save(output/name, files[name])
+        if os.getenv('PORTABLE') == 'true':
+            from tools.release.portable_delivery import current
+            current('PUT', output/name, 'delivery')
+        else:
+            save(output/name, files[name])
     return files
 
 
@@ -179,6 +183,9 @@ def restore(files, output):
         if not re.fullmatch('[a-zA-Z0-9_.-]+', name) or name.startswith('.'):
             raise ValueError('Unexpected delivery filename')
         source = stage_path()/name
+        if os.getenv('PORTABLE') == 'true':
+            from tools.release.portable_delivery import current
+            current('GET', source, 'delivery', digest)
         if source.is_symlink() or not source.is_file():
             raise ValueError('Missing delivery file')
         with source.open('rb') as src, (output/name).open('xb') as dst:
@@ -194,6 +201,18 @@ if __name__ == '__main__':
         print(f"::notice::Verified 9 release ZIPs, 5 RN packages and MCP for {identity()}")
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             print('files='+json.dumps(result, separators=(',', ':')), file=f)
+    elif sys.argv[1] == 'upload':
+        from tools.release.portable_delivery import current
+        receipt = json.loads(os.environ['RECEIPT'])
+        role = receipt['role']
+        if (any(receipt[k] != v for k, v in identity().items())
+                or set(receipt['digests']) != ROLES[role] | rn_names(role, read_identity(REPO)).keys()):
+            raise ValueError('Unexpected upload receipt')
+        for name, digest in receipt['digests'].items():
+            path = stage_path()/name
+            if path.is_symlink() or sha256(path) != digest:
+                raise ValueError('Package changed before upload')
+            current('PUT', path, 'delivery')
     elif sys.argv[1] == 'restore':
         restore(json.loads(os.environ['DELIVERY_FILES']), Path(sys.argv[2]))
     else:

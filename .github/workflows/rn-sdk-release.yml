@@ -6,6 +6,9 @@ on:
       reviewed_sha:
         required: true
         type: string
+      owner:
+        required: true
+        type: string
       release_build_number:
         required: true
         type: string
@@ -16,6 +19,8 @@ on:
         value: ${{ jobs.native.outputs.winrn }}
   workflow_dispatch:
     inputs:
+      target:
+        type: string
       role:
         type: string
       lane:
@@ -65,6 +70,7 @@ jobs:
       role: ${{ matrix.role }}
       build: '0'
   native:
+    environment: ${{ inputs.release_build_number && 'axiom-transfer' || 'axiom-validation' }}
     name: ${{ inputs.role && format('{0} {1}', inputs.lane, inputs.role) || format('native ({0})', matrix.platform) }}
     if: >-
       (github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
@@ -77,6 +83,7 @@ jobs:
       ((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
        (!github.event.repository.private && github.actor == 'luckievan')) &&
       github.event_name != 'pull_request' && github.run_attempt == 1 &&
+       contains(fromJSON('["490","666","hosted"]'), inputs.owner) &&
        inputs.reviewed_sha == github.sha && inputs.release_build_number == format('{0}', github.run_number) &&
        (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))))
     permissions:
@@ -90,9 +97,10 @@ jobs:
       ${{ fromJSON(inputs.lane == 'hosted' && (matrix.platform == 'winrn' && '"windows-2025"' || '"macos-15"') ||
       matrix.platform == 'winrn' &&
       '{"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}' ||
-      (inputs.release_build_number && vars.AXIOM_DELIVERY_MAC_LABEL &&
-        format('{{"group":"Default","labels":["self-hosted","macOS","ARM64",{0}]}}', toJSON(vars.AXIOM_DELIVERY_MAC_LABEL)) ||
-        '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}')) }}
+      inputs.owner == 'hosted' && '"macos-15"' ||
+      (inputs.owner == '490' || inputs.target == '02') && '{"group":"Default","labels":["self-hosted","macOS","ARM64","axiom-delivery-490"]}' ||
+        (inputs.owner == '666' || inputs.target == '03') && '{"group":"Default","labels":["self-hosted","macOS","ARM64","axiom-check-666"]}' ||
+        '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
     timeout-minutes: 210
     outputs:
       apple: ${{ steps.apple.outputs.apple }}
@@ -104,6 +112,7 @@ jobs:
       PYTHONUTF8: '1'
       AXIOM_BUILD_NUMBER: ${{ inputs.release_build_number || '0' }}
       SOURCE_REF: ${{ inputs.tag }}
+      PORTABLE: ${{ inputs.owner == 'hosted' }}
       DELIVER: ${{ inputs.release_build_number != '' }}
     steps:
       - &parent
@@ -200,7 +209,7 @@ jobs:
         timeout-minutes: 2
         env:
           MAC_JOB: ${{ inputs.role && 'local apple' || 'react-native / native (apple)' }}
-          MAC_SCOPE: ${{ inputs.release_build_number && 'delivery' || 'validation' }}
+          MAC_SCOPE: ${{ inputs.owner || inputs.target || 'pool' }}
         with: &mac-assignment
           retries: 2
           script: |
@@ -209,10 +218,15 @@ jobs:
             const ids = new Map([['mac-ci-arm64-02', 490], ['mac-ci-arm64-03-Gin', 666]])
             const attempt = Number(GITHUB_RUN_ATTEMPT)
             if (GITHUB_REPOSITORY !== 'Mostorm-Labs/axiom' || GITHUB_REPOSITORY_ID !== '1306396623' ||
-                !Number.isSafeInteger(attempt) || attempt < 1 || !MAC_JOB ||
-                !['validation','delivery'].includes(MAC_SCOPE) || !ids.has(RUNNER_NAME) ||
-                RUNNER_ENVIRONMENT !== 'self-hosted' || RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64')
-              throw Error('Unexpected Mac or release context')
+                attempt !== 1 || !MAC_JOB || RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64')
+              throw Error('Unexpected release Mac context')
+            if (MAC_SCOPE === 'hosted') {
+              if (RUNNER_ENVIRONMENT !== 'github-hosted') throw Error('Unexpected hosted Mac')
+              core.exportVariable('AXIOM_RELEASE_MAC_ID','hosted')
+              return
+            }
+            if (!['pool','490','666','02','03'].includes(MAC_SCOPE) || !ids.has(RUNNER_NAME) ||
+                RUNNER_ENVIRONMENT !== 'self-hosted') throw Error('Unexpected release Mac')
             for (let poll = 0; poll < 6; poll++) {
               const {data} = await github.request(
                 'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
@@ -228,9 +242,11 @@ jobs:
                     !['self-hosted','macOS','ARM64'].every(label => job.labels?.includes(label)) ||
                     job.runner_name !== RUNNER_NAME || job.runner_id !== ids.get(RUNNER_NAME))
                   throw Error('Unexpected release Mac assignment')
-                // Retained packages, LAN keys and publication stay on their original host.
-                if (MAC_SCOPE === 'delivery' && job.runner_id !== 490)
-                  throw Error('Local delivery requires Mac 490. Check AXIOM_DELIVERY_MAC_LABEL')
+                const expected = {'02':490,'03':666,'490':490,'666':666}[MAC_SCOPE]
+                const label = job.runner_id===490 ? 'axiom-delivery-490' : 'axiom-check-666'
+                if (expected && (job.runner_id!==expected || !job.labels.includes(label)))
+                  throw Error('Unexpected pinned release owner')
+                core.exportVariable('AXIOM_MAC_SCOPE', MAC_SCOPE)
                 core.info('Verified ' + MAC_JOB + ' on ' + RUNNER_NAME + ' (' + job.runner_id + ')')
                 core.exportVariable('AXIOM_RELEASE_MAC_ID', String(job.runner_id))
                 return
@@ -333,6 +349,14 @@ jobs:
         run: |
           source .github/routing/native-mac.sh
           python -m tools.release.local_delivery apple
+      - name: Upload only receipt-bound files to private storage
+        if: env.PORTABLE == 'true' && env.DELIVER == 'true'
+        working-directory: w${{ github.run_id }}
+        env:
+          AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
+          AXIOM_STORE_TOKEN: ${{ secrets.AXIOM_STORE_TOKEN }}
+          RECEIPT: ${{ steps.apple.outputs.apple || steps.winrn.outputs.winrn }}
+        run: python -m tools.release.local_delivery upload
       - name: Remove isolated Windows checkout
         if: always() && runner.name == 'windows-ci-01'
         shell: powershell
@@ -350,6 +374,33 @@ jobs:
           done
           exit 1
 
+  # An assignment probe holds no publishing credentials and performs no build.
+  owner:
+    name: ${{ inputs.lane }} owner
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.run_attempt == 1 && github.actor == 'github-actions[bot]' && github.triggering_actor == github.actor &&
+      inputs.role == 'owner' && inputs.tag == github.sha && inputs.parent && inputs.build &&
+      (inputs.lane == 'local' || inputs.lane == 'hosted')
+    permissions:
+      actions: read
+      contents: read
+    runs-on: &check-mac >-
+      ${{ fromJSON(inputs.lane == 'hosted' && '"macos-15"' ||
+        inputs.lane == 'blocked' && '["self-hosted","axiom-unassigned-queue-test"]' ||
+        inputs.target == '02' && '{"group":"Default","labels":["self-hosted","macOS","ARM64","axiom-delivery-490"]}' ||
+        inputs.target == '03' && '{"group":"Default","labels":["self-hosted","macOS","ARM64","axiom-check-666"]}' ||
+        '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
+    timeout-minutes: 5
+    steps:
+      - *parent
+      - name: Verify selected owner
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          MAC_JOB: ${{ format('{0} owner', inputs.lane) }}
+          MAC_SCOPE: ${{ inputs.lane == 'hosted' && 'hosted' || inputs.target }}
+        with: *mac-assignment
+
   validation:
     name: ${{ inputs.lane }} ${{ inputs.role }}
     if: >-
@@ -362,10 +413,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    runs-on: >-
-      ${{ fromJSON(inputs.lane == 'hosted' && '"macos-15"' ||
-        inputs.lane == 'blocked' && '["self-hosted","axiom-unassigned-queue-test"]' ||
-        '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
+    runs-on: *check-mac
     timeout-minutes: 120
     env:
       ROLE: ${{ inputs.role }}
@@ -387,7 +435,7 @@ jobs:
         timeout-minutes: 2
         env:
           MAC_JOB: ${{ format('local {0}', inputs.role) }}
-          MAC_SCOPE: validation
+          MAC_SCOPE: ${{ inputs.owner || inputs.target || 'pool' }}
         with: *mac-assignment
       - *python
       - id: source

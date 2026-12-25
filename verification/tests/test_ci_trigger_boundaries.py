@@ -199,19 +199,20 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         rn = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")
         github_job = release.split("\n  publish:\n", 1)[1].split("\n  publish-npm:\n", 1)[0]
         collector = release.split("  verify-release:\n", 1)[1].split("  publish-web-preview:", 1)[0]
-        self.assertIn("needs: [identity, build, react-native, handoff]", collector)
+        self.assertIn("needs: [identity, mac-owner, build, react-native, handoff]", collector)
         handoff = release.split("\n  handoff:\n", 1)[1].split("\n  verify-release:", 1)[0]
         for job in ("build", "react-native", "release-conformance", "release-semantic",
                     "protocol-candidate", "desktop-preflight"):
             self.assertIn(job, handoff.split("    needs: ")[1].splitlines()[0])
             self.assertIn(f"needs.{job}.result == 'success'", handoff)
         self.assertIn("local_delivery collect", collector)
-        self.assertIn("needs: [identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]", github_job)
+        self.assertIn("needs: [mac-owner, identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]", github_job)
         self.assertIn("--verify-release release-assets", github_job)
         self.assertIn("gh release create", github_job)
-        for forbidden in ("gh release", "npm publish", "contents: write", "secrets."):
+        for forbidden in ("gh release", "npm publish", "contents: write", "secrets.AXIOM_NPM_TOKEN"):
             self.assertNotIn(forbidden, rn)
-        # Protocol handoff stays on the release Mac.
+        # Transfer has separate credentials. The RN job has no publication token.
+        self.assertEqual(rn.count('secrets.'), rn.count('secrets.AXIOM_STORE_TOKEN'))
         for workflow in (release, rn):
             self.assertNotIn("actions/cache", workflow)
             self.assertEqual(workflow.count("actions: write"), 1)
@@ -224,7 +225,7 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertEqual(release.count("actions/download-artifact"), 0)
         self.assertIn("Verified protocol SHA256", release)
         npm_job = release.split("\n  publish-rn-npm:\n", 1)[1]
-        self.assertIn("needs: [publish, verify-release]", npm_job)
+        self.assertIn("needs: [mac-owner, publish, verify-release]", npm_job)
         self.assertIn("needs.verify-release.outputs.files", npm_job)
         self.assertIn("npm publish", npm_job)
 
@@ -234,7 +235,7 @@ class CiTriggerBoundaryTest(unittest.TestCase):
             self.assertIn("['mac-ci-arm64-02', 490], ['mac-ci-arm64-03-Gin', 666]", text)
             self.assertIn("job.runner_id !== ids.get(RUNNER_NAME)", text)
             self.assertIn("RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64'", text)
-            self.assertIn("MAC_SCOPE === 'delivery' && job.runner_id !== 490", text)
+            self.assertIn("job.runner_id!==expected || !job.labels.includes(label)", text)
         self.assertIn("windows-ci-01/Windows/X64", rn)
         self.assertIn("native-mac.sh", rn)
         ndk = (ROOT / ".github/routing/ndk.sh").read_text()
