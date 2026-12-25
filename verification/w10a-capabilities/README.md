@@ -46,9 +46,9 @@ a synthetic sticky + image with missing CJK and Excalifont bytes supplied via
 authorized resolver as documented in [W6](../w6-project/README.md). Each test
 must use isolated copies and identify actual build and resources. Definitions:
 **measured** means this audit run; **historical** means linked past report;
-**missing** means the entry itself has no such operation; **blocked** means no
-current-baseline end-to-end observation; **N/A** means routing alone is not an
-owner. Do not convert historical or mocked evidence into current Runtime proof.
+**missing** means the entry itself has no such operation; **blocked** means an
+unresolved verification or environment limitation; **N/A** means routing alone
+is not an owner. Do not convert historical or mocked evidence into current Runtime proof.
 
 | Entry | Open / read | Modify | Preview | Save / reopen | Resources, authorization, errors |
 | --- | --- | --- | --- | --- | --- |
@@ -57,7 +57,7 @@ owner. Do not convert historical or mocked evidence into current Runtime proof.
 | TypeScript MCP default draft | **Measured rejection** of the identical renamed AXMB. | **Missing** for AXMB in default draft. | **Missing** `render_draft`. | **N/A**, no output; input hash unchanged. | The error text contains a Python UnicodeDecodeError traceback including local helper path, unlike Native `INVALID_JSON`; do not treat error text as equivalent. Both returned tool error. |
 | Native CLI `project` | **Measured** W6 real AXMB read, 2 objects and 3 resources. | **Measured** create shape; bounded subset. Transform also exercised by the Live project path. | CLI project has **no direct preview command**; can use another authorized owner/Live route. | **Measured** save-as and managed copy reopened; stale stamp rejected. | Requires explicit helper, library and font grants, no source overwrite; W9 records managed example. |
 | Web command / WebMCP | **Measured:** W1 Scene read of this image/sticky document rejects unsupported content; W6 host opens AXMB via separate project adapter. | W1 Scene edits cannot represent full fixture; other Controller/project operations are separate. | **Measured** W1 PNG and flagged WebMCP screenshot. | W1/WebMCP **missing** project file open/save; W6 Demo host save-as is separate. | **Measured:** W8 on real Web/WASM rejects Scene read for this fixture; a separate host capture/reopen retains its three resource IDs and hashes. [W8](../w8-drawing-sandbox/README.md) |
-| Web CLI Playground (W2) | **Blocked:** default local server failed to initialize twice in this run. | **Blocked** after startup failure. | **Blocked** after startup failure. | **Missing** project open/save in W2; Scene/PNG downloads only. | An isolated larger-backlog experiment passed the full Scene interaction test; default server remains unverified. See local run. |
+| Web CLI Playground (W2) | **Measured:** after the verification-server fix, five independent cold starts reached Ready. | **Measured:** Scene patch, import and atomic operations with grants. | **Measured:** PNG preview. | **Missing** project open/save; Scene/PNG downloads verified. | Two pre-fix default-server failures and the controlled queue experiment are retained below; the server fix does not change Runtime or storage. |
 | Live / Gateway | **N/A** direct filesystem open; authorized target owner supplies project basis. | Project create/transform when advertised; authorization and fresh full basis per call. | Screenshot when advertised. | Only managed owner advertises managed save; external project returns `saveAsRequired`. | Gateway forwards under independent client/browser grants; no resource bytes or lease in public project basis. **Measured** through Native MCP/Live and TypeScript Gateway/Headless; details below. |
 | Headless | Host admin opens AXMB and binds authorized resources. | Authorized project operations through Native Runtime. | PNG via authorized Controller/Live screenshot. | W5 private managed store or explicit save-as; restart/reopen possible. | Resource missing/mismatch rejects; write interruption fences owner. **Measured** with the matching Native SDK, including restore after restart; details below. |
 
@@ -163,18 +163,34 @@ This development build was ad hoc signed, not published or notarized.
   Scene read rejects unsupported objects while a host-owned copy preserves all
   three resources. Real W1/WebMCP partial writes and a deliberately discarded
   response required fresh reads; this is fault injection, not a network outage.
-- **Unresolved W2 default-server failure:** the existing Web CLI browser test
-  failed twice against this matching SDK, each time after 60 seconds with
-  `Starting SDK…` instead of `Ready`. A separate CDP diagnostic captured
-  `net::ERR_CONNECTION_RESET` for three SDK module requests; one separate
-  diagnostic run reached Ready within 12 seconds. In a controlled source-only
-  experiment, the unchanged W2 test passed twice with the independent
-  [backlog wrapper](web-cli-backlog-server.py) setting Python's HTTP server
-  accept queue to 128. This supports a queue-related hypothesis but does not
-  prove the sole cause or repair the default server. The default W2 entry is
-  **blocked by a reproducible local verification failure**, not a passing
-  browser result. The unflagged WebMCP test separately passed its unsupported
-  fallback; flagged real WebMCP passed as described above.
+- **W2 failure and verification-server fix:** before the fix, the unchanged
+  default-server browser test failed twice after 60 seconds at `Starting SDK…`.
+  One CDP diagnostic captured `net::ERR_CONNECTION_RESET` for the SDK
+  `internal/anchor-layer.mjs`, `api/internal/scene-json.mjs` and
+  `api/internal/web-commands.mjs` requests; another cold diagnostic reached
+  Ready. Python 3.12.14's default `ThreadingHTTPServer.request_queue_size` was
+  5; tracing the actual server socket confirmed `listen(5)` and that the prior
+  independent wrapper actually called `listen(128)`. Under a controlled test
+  that briefly stopped acceptance and sent 40 concurrent HTTP requests for
+  four actual SDK modules, two default-queue runs returned 5 successful
+  responses each with 35 and 30 connection resets respectively (the latter
+  also had three `OSError` and two broken pipes); with 128, two runs returned
+  40/40 correct bytes. This demonstrates that a small accept queue can cause
+  the observed class of failures under a burst; it does not prove it was the
+  sole cause of every original failure. No Runtime or product code was changed.
+
+  The W2 verification server now requests an accept queue of at least 128,
+  respecting larger interpreter defaults. The new regression uses the actual
+  server, traces its `listen` call, briefly stops acceptance, dispatches 40
+  connections for real SDK modules, compares every returned content hash, and
+  verifies clean process, staging directory and socket teardown. It passed
+  three cold rounds with the matching Web SDK at 40/40 each and three with a
+  synthetic SDK. Five separate Chrome cold starts then passed every original
+  W2 interaction assertion with 19 SDK requests and zero page-target SDK
+  network failures each. The queue is bounded and the test does not establish
+  behavior under unlimited load or prove that other reset causes cannot occur.
+  The unflagged WebMCP test separately passed its unsupported fallback; flagged
+  real WebMCP passed as described above.
 
 - Source-level tests passed 18/18 for W0/Web CLI/WebMCP and W7/W8 pure tests,
   26/26 for Live mock-agent and project bundle/file tests, and 29/29 for TS MCP
@@ -242,13 +258,12 @@ node --test verification/webmcp/adapter.test.mjs verification/web-commands/contr
 node --test packages/axiom-live/test/*.test.mjs verification/w6-project/project-bundle.test.mjs \
   verification/w6-project/project-files.test.mjs
 python3 tools/command-contract/generate.py --check
-# Baseline W2 reproduction; this failed twice in the run above:
+# Default W2 server and original browser interaction assertions:
+AXIOM_W1_WEB_SDK="$PWD/out/w10a/web-build/sdk/web" \
+  python3 verification/web-cli/server_concurrency_test.py
 AXIOM_W1_WEB_SDK="$PWD/out/w10a/web-build/sdk/web" \
   node --test --test-force-exit verification/web-cli/browser.test.mjs
-# Independent experiment, not a production fix or proof of the sole cause:
-PYTHON="$PWD/verification/w10a-capabilities/web-cli-backlog-server.py" \
-  AXIOM_W1_WEB_SDK="$PWD/out/w10a/web-build/sdk/web" \
-  node --test --test-force-exit verification/web-cli/browser.test.mjs
+# Omit AXIOM_W1_WEB_SDK for the synthetic server concurrency case.
 # After the complete matching Web SDK is built using W5 instructions:
 export AXIOM_W1_WEB_SDK="$PWD/out/w10a/web-build/sdk/web"
 export AXIOM_W3_WEB_SDK="$AXIOM_W1_WEB_SDK"
