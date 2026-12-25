@@ -1,12 +1,13 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
 
-from tools.ci.test_mcp_sdk import extract_verified
+from tools.ci.test_mcp_sdk import extract_verified, install_headless
 from tools.release.version_identity import identity, manifest_identity
 
 REVISION = 'a' * 40
@@ -52,6 +53,42 @@ class McpSdkArtifactTest(unittest.TestCase):
             z.writestr('manifest.json', json.dumps(manifest))
             if extra: z.writestr(extra, b'bad')
         return archive
+
+    @patch('tools.ci.test_mcp_sdk.validate_js_features')
+    @patch('tools.ci.test_mcp_sdk.read_identity', return_value=identity('2.6.0', 0))
+    def test_headless_installs_only_the_verified_sdk_without_editing_the_checkout(self, _identity, _features):
+        from tools.ci.web_receipt import receipt
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'packages/axiom-mcp'
+            source.mkdir(parents=True)
+            package = {'name': 'consumer', 'version': '1.0.0', 'dependencies': {'@mostorm/axiom': '^2.6.0'}}
+            lock = {'lockfileVersion': 3, 'packages': {'': package, 'node_modules/@mostorm/axiom': {'version': '2.6.0'}}}
+            manifest = source / 'package.json'
+            locked = source / 'package-lock.json'
+            manifest.write_text(json.dumps(package))
+            locked.write_text(json.dumps(lock))
+            archive = self.archive(root)
+            expected = receipt(archive, '42', REVISION, 1)
+            context = dict(HOME=directory, GITHUB_SHA=REVISION, GITHUB_RUN_ID='42', GITHUB_RUN_ATTEMPT='2',
+                           WEB_RECEIPT=expected)
+            with patch('tools.ci.test_mcp_sdk.ROOT', root), patch.dict(os.environ, context):
+                with patch('tools.ci.test_mcp_sdk.subprocess.run') as npm:
+                    for invalid in ('', receipt(archive, '41', REVISION, 1), receipt(archive, '42', 'b' * 40, 1),
+                                    receipt(archive, '42', REVISION, 3), expected[:-1] + 'x'):
+                        with patch.dict(os.environ, WEB_RECEIPT=invalid), self.assertRaises(ValueError):
+                            install_headless(archive)
+                    locked.write_text(json.dumps(lock).replace('"2.6.0"', '"2.5.0"'))
+                    with self.assertRaisesRegex(ValueError, 'dependency'):
+                        install_headless(archive)
+                    locked.write_text(json.dumps(lock))
+                    npm.assert_not_called()
+                install_headless(archive)
+                self.assertEqual((source / 'node_modules/@mostorm/axiom/axiom.mjs').read_bytes(), b'ok')
+                self.assertEqual(manifest.read_text(), json.dumps(package))
+                self.assertEqual(locked.read_text(), json.dumps(lock))
+                with self.assertRaisesRegex(ValueError, 'clean'):
+                    install_headless(archive)
 
     @patch('tools.ci.test_mcp_sdk.validate_js_features')
     @patch('tools.ci.test_mcp_sdk.read_identity', return_value=identity('2.6.0', 0))

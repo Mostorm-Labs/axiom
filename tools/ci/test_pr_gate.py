@@ -35,6 +35,24 @@ class GateTests(unittest.TestCase):
         self.assertFalse(check(["unknown"], {"classify": {"result": "success"}}))
         self.assertFalse(check(["web", "web"], {"classify": {"result": "success"}}))
 
+    def test_headless_alone_requires_the_verified_web_producer(self):
+        needs = {job: {"result": "success"} for job in ("classify", "headless")}
+        self.assertFalse(check(["headless"], needs))
+        for result in ("skipped", "failure", "cancelled", "success"):
+            needs["sdk"] = {"result": result}
+            self.assertEqual(check(["headless"], needs), result == "success")
+        workflow = (ROOT / ".github/workflows/pr-gate.yml").read_text()
+        producer = workflow.split("\n  sdk:\n", 1)[1].split("\n  win_sdk:", 1)[0]
+        for line in ("if:", "mcp_artifact:"):
+            self.assertIn("contains(fromJSON(needs.classify.outputs.selected), 'headless')",
+                          producer.split(line, 1)[1].splitlines()[0])
+        job = re.split(r"\n  [\w-]+:", workflow.split("\n  headless:\n", 1)[1])[0]
+        self.assertIn("needs: [classify, sdk]", job)
+        self.assertIn("name: ci-sdk-web-mcp", job)
+        self.assertIn("WEB_RECEIPT: ${{ needs.sdk.outputs.web_receipt }}", job)
+        self.assertLess(job.index("tools.ci.test_mcp_sdk --headless"), job.index("npm run build"))
+        self.assertNotIn("secrets.", job)
+
     def test_mixed_release_gate_rejects_dag_mismatch(self):
         needs = {job: {"result": "success"} for job in ("classify", "ci", "release")}
         needs["sdk"] = {"result": "skipped"}
