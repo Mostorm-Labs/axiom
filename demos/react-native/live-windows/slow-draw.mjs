@@ -71,6 +71,27 @@ function receiptBasis(reply, basis, id) {
 export function createSlowDraw(rpc, report = () => {}) {
   const active = new Map();
   let last;
+  // The single presentation file is independent of the document. On Windows
+  // an open reader can transiently prevent an atomic replacement, especially
+  // for the terminal event, which no subsequent sample would repair.
+  let revision = 0;
+  let pending;
+  const present = (progress, basis, target) => {
+    const current = ++revision;
+    clearTimeout(pending);
+    const delays = [16, 48, 120, 250, 500, 1000];
+    const attempt = index => {
+      if (current !== revision) return;
+      try { report(progress, basis, target); }
+      catch (error) {
+        if (index >= delays.length || !['EACCES','EBUSY','EPERM'].includes(error?.code)) return;
+        // Retry only publication. Never issue or replay an SDK operation.
+        pending = setTimeout(() => attempt(index + 1), delays[index]);
+        pending.unref();
+      }
+    };
+    attempt(0);
+  };
 
   const run = async ({target, basis, changes, delayMs}, requestSignal) => {
     target = rpc.select(target);
@@ -88,7 +109,7 @@ export function createSlowDraw(rpc, report = () => {}) {
     let expected = basis;
     const publish = (phase, next = null, reason = null) => {
       running.progress = {drawId, phase, total, applied, delayMs, next, lastCommitted: lastCommitted ?? null, reason};
-      try { report(running.progress, expected, target); } catch { /* Presentation never controls a commit. */ }
+      present(running.progress, expected, target);
     };
     const read = async () => {
       signal.throwIfAborted();

@@ -42,7 +42,13 @@ function localToolRegistry(server, requestSignal) {
       const text = value => ({content: [{type: 'text', text: JSON.stringify(value)}]});
       server.registerTool('live_draw_slow', {
         description: 'Demo only: add editable shapes one at a time, in array order, with a pause between commits. ' +
-          'Read a fresh basis before starting. Stops on a conflict or lost board. Earlier commits remain; never retry an unknown write.',
+            'Pass the exact target from live_select and fresh basis from live_read. Each changes entry is a JSON string. ' +
+            'Use exactly these fields, changing geometry, colors and a unique 32-digit lowercase hex ID per shape: ' +
+            '{"action":"add","after":{"id":"c1c16694a88546fab318da778973647e","kind":"shape","shape":"ellipse",' +
+            '"width":40,"height":40,"transform":[1,0,0,1,400,200],"style":{"fill":[1,0,0,1],"stroke":[0,0,0,1],' +
+            '"fillEnabled":true,"strokeEnabled":false,"strokeWidth":1,"opacity":1}}}. ' +
+            'Shapes: rectangle, ellipse, triangle, diamond, parallelogram. Omit delayMs to use the configured speed. ' +
+            'Stops on conflict or lost board. Check the result. Do not repeat rejected or unknown writes.',
         inputSchema: {target, basis: z.any(),
           changes: z.array(z.string().max(2048).describe('JSON text for {action:"add",after:{id,kind:"shape",shape,width,height,transform,style}}. ' +
             'Use nonzero 32-digit lowercase hex IDs, a translation transform, and RGBA arrays with channels in 0–1.')).min(1).max(maxSlowShapes),

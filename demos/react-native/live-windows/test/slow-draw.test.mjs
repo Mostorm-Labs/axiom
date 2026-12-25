@@ -153,3 +153,50 @@ test('an unknown write is never replayed or reported as a confirmed click', asyn
 test('the indicator anchor uses the complete document transform', () => {
   assert.deepEqual(shapeLanding({...newShape(1), transform: [0, 2, -2, 0, 10, 100]}), {x: -30, y: 120});
 });
+
+for (const [outcome,code] of [['complete','EPERM'], ['cancelled','EBUSY'], ['unknown','EACCES']]) {
+  test('a transient progress-file lock retries only the terminal notice on ' + outcome, async () => {
+    let attempts = 0;
+    const reported = [];
+    const {host, run, draw} = mounted({
+      progress: event => {
+        if (['complete','stopped'].includes(event.phase) && ++attempts === 1) {
+          throw Object.assign(new Error('sharing violation'), {code});
+        }
+        reported.push(event);
+      },
+      afterWrite: () => {
+        if (outcome === 'unknown') throw new Error('LIVE_WRITE_OUTCOME_UNKNOWN');
+      },
+    });
+    const pending = run({changes:[patch(1)]});
+    if (outcome === 'cancelled') draw.cancel(target);
+    const result = await pending;
+    await sleep(80);
+    assert.equal(result.status, outcome === 'complete' ? 'applied' : 'stopped');
+    assert.equal(attempts, 2);
+    assert.equal(host.writes.length, outcome === 'cancelled' ? 0 : 1);
+    assert.equal(reported.at(-1).phase, outcome === 'complete' ? 'complete' : 'stopped');
+    assert.equal(reported.at(-1).reason, result.reason ?? null);
+    assert.equal(reported.at(-1).applied, outcome === 'complete' ? 1 : 0);
+  });
+}
+
+test('a delayed terminal publication cannot overwrite a newer drawing', async () => {
+  let failedId;
+  const samples = [];
+  const {host, run} = mounted({progress: event => {
+    if (!failedId && event.phase === 'complete') {
+      failedId = event.drawId;
+      throw Object.assign(new Error('sharing violation'), {code:'EBUSY'});
+    }
+    samples.push(event);
+  }});
+  await run({changes:[patch(1)]});
+  const boundary = samples.length;
+  await run({changes:[patch(2)]});
+  assert.ok(failedId);
+  assert.ok(samples.slice(boundary).every(sample => sample.drawId !== failedId));
+  assert.equal(samples.at(-1).phase, 'complete');
+  assert.equal(host.writes.length, 2);
+});

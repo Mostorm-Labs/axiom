@@ -57,6 +57,17 @@ export function useSlowDrawPresentation(connectionId: string | undefined, state:
     return () => { listening = false; clearTimeout(timer); };
   }, [connectionId, mount]);
 
+  // Consume each update once. A terminal notice yields to the connection
+  // hint after a short hold. A stalled writer cannot leave a cursor pinned.
+  useEffect(() => {
+    if (!sample) return;
+    const phase = sample.progress.phase;
+    const lifetime = phase === 'complete' ? 2400 : phase === 'stopped' ? 6000 : 15000;
+    const remaining = Math.max(0, lifetime - Math.max(0, Date.now() - sample.at));
+    const timer = setTimeout(() => setSample(value => value === sample ? undefined : value), remaining);
+    return () => clearTimeout(timer);
+  }, [sample]);
+
   const progress = !!connectionId && session && sample?.connectionId === connectionId && sample.documentId === session.documentId &&
     mountKeys.every(key => sample.mount?.[key] === session.target[key]) ? sample.progress : undefined;
   const commit = progress?.lastCommitted;
