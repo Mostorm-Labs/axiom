@@ -3,7 +3,7 @@
 if ($env:GITHUB_RUN_ATTEMPT -cne '1' -or "$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'Windows/X64') {
     throw 'Unexpected desktop runner or attempt'
 }
-if ($env:PORTABLE -ceq 'true') {
+if ($env:PORTABLE -ceq 'true' -and !$env:AXIOM_RECIPIENT) {
     if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REPOSITORY_ID -cne '1306396623' -or
         $env:GITHUB_WORKFLOW_REF -cne "Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@$env:GITHUB_REF" -or
         $env:GITHUB_REF -cnotmatch '^refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$' -or

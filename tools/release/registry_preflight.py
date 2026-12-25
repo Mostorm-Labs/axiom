@@ -56,17 +56,16 @@ def inspect(name, version, first, read):
     path = '/' + name.replace('/', '%2f')
     status, package = read(path)
     code, exact = read(path + '/' + version)
-    if status not in (200, 404):
+    if status not in (200, 404) or (status == 200 and 'error' in package):
         return 'unknown'
     if code == 200:
         return 'occupied' if (exact.get('name'), exact.get('version')) == (name, version) else 'unknown'
-    if code != 404 or any(field in exact for field in ('version', 'versions', 'dist-tags')):
+    if code != 404 or set(exact) != {'error'}:
         return 'unknown'
     if status == 404:
         # A generic 404 may hide a private package. Only the trusted operator can
         # attest first creation for an exact coordinate on this reviewed SHA.
-        if (first and not any(field in package for field in ('versions', 'dist-tags'))
-                and package.get('error') == exact.get('error')
+        if (first and package == exact
                 and exact.get('error') in ('no such package', 'no such package available')):
             return 'first creation'
         return 'unknown'
@@ -75,9 +74,12 @@ def inspect(name, version, first, read):
         return 'unknown'
     if name == WEB and CONTROL not in versions:
         return 'unknown'
-    if version in versions or version in package.get('dist-tags', {}).values():
+    tags = package.get('dist-tags', {})
+    if not isinstance(tags, dict):
+        return 'unknown'
+    if version in versions or version in tags.values():
         return 'occupied'
-    if first or exact.get('error') != 'version not found':
+    if first or exact['error'] != f"this version doesn't exist: {version}":
         return 'unknown'
     return 'available'
 

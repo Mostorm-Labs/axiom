@@ -220,9 +220,10 @@ class CiTriggerBoundaryTest(unittest.TestCase):
             self.assertEqual(workflow.count("actions: write\n      contents: read\n    uses: ./.github/workflows/sdk-route.yml"), 1)
         self.assertNotIn("actions: write", rn.split("  native:\n", 1)[1])
         self.assertNotIn("actions: write", release.split("  protocol-candidate:\n", 1)[1])
-        self.assertNotIn("actions/upload-artifact", rn)
+        self.assertEqual(rn.count("actions/upload-artifact"), 1)
+        self.assertIn("/sealed.age", rn)
         self.assertNotIn("actions/download-artifact", rn)
-        self.assertEqual(release.count("actions/upload-artifact"), 0)
+        self.assertEqual(release.count("actions/upload-artifact"), 3)
         self.assertEqual(release.count("actions/download-artifact"), 0)
         self.assertIn("Verified protocol SHA256", release)
         npm_job = release.split("\n  publish-rn-npm:\n", 1)[1]

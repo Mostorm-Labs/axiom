@@ -69,7 +69,10 @@ def stage_path():
     # GITHUB_WORKSPACE. Keep this run's files in their own sibling of _temp.
     temp = Path(os.environ['RUNNER_TEMP'])
     portable = os.getenv('PORTABLE') == 'true'
-    if portable and os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
+    dedicated = (os.getenv('AXIOM_RECIPIENT') and os.getenv('RUNNER_ENVIRONMENT') == 'self-hosted'
+                 and os.getenv('RUNNER_OS') == 'Windows' and os.getenv('RUNNER_ARCH') == 'X64'
+                 and os.getenv('RUNNER_NAME') in ('windows-ci-01', 'windows-ci-02'))
+    if portable and not dedicated and os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
         raise ValueError('Portable transfers require a hosted runner')
     folder = (temp if portable else temp.parent) / ('axiom-delivery-' + run)
     folder.mkdir(mode=0o700, exist_ok=True)
@@ -119,6 +122,58 @@ def save(path, digest):
         raise ValueError('Handoff changed the file')
 
 
+UNSIGNED_WINDOWS_TAG = 'refs/tags/v2.10.1'
+WINDOWS_HOSTS = {'windows': 'windows-ci-02', 'winrn': 'windows-ci-01'}
+
+
+def windows_signing_required(role):
+    """The exception belongs only to these dedicated producers on this protected push."""
+    e = os.environ
+    if (role not in WINDOWS_HOSTS or e.get('RUNNER_ENVIRONMENT') != 'self-hosted'
+            or e.get('RUNNER_NAME') != WINDOWS_HOSTS[role]
+            or e.get('RUNNER_OS') != 'Windows' or e.get('RUNNER_ARCH') != 'X64'
+            or e.get('GITHUB_REPOSITORY_ID') != '1306396623' or e.get('GITHUB_EVENT_NAME') != 'push'
+            or e.get('GITHUB_REF_PROTECTED') != 'true' or e.get('GITHUB_RUN_ATTEMPT') != '1'
+            or not re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', e.get('GITHUB_REF', ''))
+            or e.get('GITHUB_WORKFLOW_REF') != 'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@' + e['GITHUB_REF']
+            or e.get('AXIOM_BUILD_NUMBER') != e['GITHUB_RUN_NUMBER']):
+        raise ValueError('Unqualified signing request')
+    if e['GITHUB_REF'] != UNSIGNED_WINDOWS_TAG:
+        return True
+    if (e.get('GITHUB_REPOSITORY') != 'Mostorm-Labs/axiom' or e.get('PORTABLE') != 'true'
+            or e.get('DELIVER') != 'true' or not re.fullmatch('age1[a-z0-9]{58}', e.get('AXIOM_RECIPIENT', ''))):
+        raise ValueError('Unexpected unsigned Windows producer')
+    return False
+
+
+def sign_windows(role, path):
+    """Return whether this release applied Authenticode, preserving existing bytes otherwise."""
+    if not path.is_file() or path.is_symlink() or path.name not in ('axiom.dll', 'axiom_example.exe'):
+        raise ValueError('Unexpected Windows signing input')
+    if not windows_signing_required(role):
+        return False
+    e = os.environ
+    pin = e.get('WINDOWS_SIGNER_SHA256', '')
+    if not re.fullmatch('[a-fA-F0-9]{64}', pin):
+        raise ValueError('Missing qualified Windows signer')
+    system = Path(e['SystemRoot'])
+    exe = system / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$hash = [Security.Cryptography.SHA256]::Create()
+$cert = @(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {
+    $_.HasPrivateKey -and [BitConverter]::ToString($hash.ComputeHash($_.RawData)).Replace('-', '') -ieq $env:PIN
+})
+if ($cert.Count -ne 1) { throw 'Expected one qualified signing certificate' }
+$result = Set-AuthenticodeSignature -FilePath $env:PAYLOAD -Certificate $cert[0] -HashAlgorithm SHA256
+if ($result.Status -ne 'Valid') { throw 'Signing failed' }
+"""
+    subprocess.run([str(exe), '-NoProfile', '-NonInteractive', '-Command', script], check=True,
+                   env={**{k:e[k] for k in ('SystemRoot','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA')},
+                        'PIN':pin, 'PAYLOAD':str(path.resolve())})
+    return True
+
+
 def verify_authenticode(stream, suffix):
     """Verify the actual shipped binary, never a detached claim from a build step."""
     pin = os.getenv('WINDOWS_SIGNER_SHA256', '')
@@ -143,11 +198,21 @@ if ([BitConverter]::ToString($hash).Replace('-', '') -ine $env:PIN) { throw 'Une
 
 
 def verify_windows_payloads(role, files):
+    if role not in WINDOWS_HOSTS:
+        return
+    signed = not os.getenv('AXIOM_RECIPIENT') or windows_signing_required(role)
+
+    def check(payload, suffix):
+        if signed:
+            verify_authenticode(payload, suffix)
+        elif hashlib.file_digest(payload, 'sha256').digest() == hashlib.sha256().digest():
+            raise ValueError('Empty Windows payload')
+
     if role == 'winrn':
         path, = files.values()
         with tarfile.open(path, 'r:gz') as archive:
             with archive.extractfile('package/native/windows/bin/axiom.dll') as payload:
-                verify_authenticode(payload, '.dll')
+                check(payload, '.dll')
     elif role == 'windows':
         for name, members in [('axiom-sdk-windows.zip', ['bin/axiom.dll']),
                               ('axiom-demo-windows.zip', ['axiom.dll', 'axiom_example.exe'])]:
@@ -156,7 +221,8 @@ def verify_windows_payloads(role, files):
                     if archive.namelist().count(member) != 1:
                         raise ValueError('Expected one Windows payload')
                     with archive.open(member) as payload:
-                        verify_authenticode(payload, Path(member).suffix)
+                        check(payload, Path(member).suffix)
+    return 'verified' if signed else 'not-performed'
 
 
 def record(role):
@@ -181,14 +247,20 @@ def record(role):
         files[filename] = path
         digests[filename] = sha256(path)
     if os.getenv('PORTABLE') == 'true' and os.getenv('DELIVER') == 'true':
-        verify_windows_payloads(role, files)
+        signing = verify_windows_payloads(role, files)
+    else:
+        signing = None
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+        if signing == 'not-performed':
+            print(f'- {role} Authenticode signing and verification were not performed.', file=summary)
         for filename, path in sorted(files.items()):
             if os.environ.get('DELIVER') == 'true':
                 save(path, digests[filename])
             print(f'- {filename} SHA256 `{digests[filename]}`', file=summary)
             print(f'::notice::Verified {filename} SHA256 {digests[filename]}')
     receipt = dict(identity(), role=role, digests=digests)
+    if signing:
+        receipt['authenticode'] = signing
     if os.environ.get('DELIVER') == 'true' and role != 'apple' and os.getenv('PORTABLE') != 'true':
         receipt['cert'] = certificate(role, stage_path()/'tls')
         if role == 'web':
@@ -209,7 +281,17 @@ def combine(receipts, output):
         if (set(data['digests']) != ROLES[role] | rn_names(role, build).keys()
                 or not all(re.fullmatch('[0-9a-f]{64}', d) for d in data['digests'].values())):
             raise ValueError('Incomplete or invalid package receipt')
+        if os.getenv('AXIOM_RECIPIENT') and role in WINDOWS_HOSTS:
+            status = 'not-performed' if os.environ['GITHUB_REF'] == UNSIGNED_WINDOWS_TAG else 'verified'
+            if data.get('authenticode') != status:
+                raise ValueError('Unexpected Authenticode receipt')
         files.update(data['digests'])
+    if os.getenv('AXIOM_RECIPIENT'):
+        from tools.release import exchange
+        ids = json.loads(os.environ['ARTIFACTS'])
+        if ids.keys() != ROLES.keys():
+            raise ValueError('Missing encrypted producer')
+        exchange.restore({r: (data['digests'], ids[r]) for r, data in receipts.items()}, stage_path())
     restore(files, output)
     verify_release(output, expected['revision'], build)
     for role in RN:
@@ -217,12 +299,36 @@ def combine(receipts, output):
             check_tarball(output/name, package, expected['revision'], build)
     for name in ('SHA256SUMS', 'release.json'):
         files[name] = sha256(output/name)
+        if os.getenv('AXIOM_RECIPIENT'):
+            continue
         if os.getenv('PORTABLE') == 'true':
             from tools.release.portable_delivery import current
             current('PUT', output/name, 'delivery')
         else:
             save(output/name, files[name])
+    if os.getenv('AXIOM_RECIPIENT'):
+        metadata = {n: files[n] for n in ('SHA256SUMS','release.json')}
+        exchange.seal('metadata', metadata, output)
+        return dict(artifacts=ids, files=files)
     return files
+
+
+def unpack_delivery(payload, output):
+    if 'artifacts' not in payload:
+        if os.getenv('METADATA'):
+            raise ValueError('Missing encrypted delivery')
+        return restore(payload, output)
+    from tools.release import exchange
+    files, ids = payload['files'], payload['artifacts']
+    entries = {}
+    for role, fixed in ROLES.items():
+        names = fixed | rn_names(role, read_identity(REPO)).keys()
+        entries[role] = ({n: files[n] for n in names}, ids[role])
+    entries['metadata'] = ({n: files[n] for n in ('SHA256SUMS', 'release.json')}, os.environ['METADATA'])
+    if set(files) != {n for group, _ in entries.values() for n in group} or ids.keys() != ROLES.keys():
+        raise ValueError('Unexpected encrypted delivery')
+    exchange.restore(entries, stage_path())
+    restore(files, output)
 
 
 def restore(files, output):
@@ -231,7 +337,7 @@ def restore(files, output):
         if not re.fullmatch('[a-zA-Z0-9_.-]+', name) or name.startswith('.'):
             raise ValueError('Unexpected delivery filename')
         source = stage_path()/name
-        if os.getenv('PORTABLE') == 'true':
+        if os.getenv('PORTABLE') == 'true' and not (os.getenv('AXIOM_RECIPIENT') or os.getenv('METADATA')):
             from tools.release.portable_delivery import current
             current('GET', source, 'delivery', digest)
         if source.is_symlink() or not source.is_file():
@@ -242,8 +348,28 @@ def restore(files, output):
             raise ValueError(f'Changed delivery file {name}')
 
 
+def verify_draft(draft, directory, tag):
+    public = {name for entries in ROLES.values() for name in entries if name.endswith('.zip')}
+    public.update(('SHA256SUMS', 'release.json'))
+    assets = draft['assets']
+    if (draft['draft'] is not True or draft['tag_name'] != tag or len(assets) != 11
+            or {item['name'] for item in assets} != public):
+        raise ValueError('Unexpected draft contents')
+    for item in assets:
+        path = directory / item['name']
+        if (item['state'] != 'uploaded' or item['size'] != path.stat().st_size
+                or item['digest'] != 'sha256:' + sha256(path)):
+            raise ValueError('Release asset mismatch')
+
+
 if __name__ == '__main__':
-    if sys.argv[1] == 'collect':
+    if sys.argv[1] == 'verify-draft':
+        tag = os.environ['GITHUB_REF_NAME']
+        releases = json.loads(subprocess.check_output(['gh', 'api', '--paginate', '--slurp',
+                              'repos/Mostorm-Labs/axiom/releases?per_page=100']))
+        draft, = [r for page in releases for r in page if r['tag_name'] == tag]
+        verify_draft(draft, Path(sys.argv[2]), tag)
+    elif sys.argv[1] == 'collect':
         result = combine({role: json.loads(os.environ[role.upper()+'_RECEIPT']) for role in ROLES},
                          Path('out/verified'))
         print(f"::notice::Verified 9 release ZIPs, 5 RN packages and MCP for {identity()}")
@@ -256,12 +382,16 @@ if __name__ == '__main__':
         if (any(receipt[k] != v for k, v in identity().items())
                 or set(receipt['digests']) != ROLES[role] | rn_names(role, read_identity(REPO)).keys()):
             raise ValueError('Unexpected upload receipt')
+        if os.getenv('AXIOM_RECIPIENT'):
+            from tools.release import exchange
+            exchange.seal(role, receipt['digests'], stage_path())
+            sys.exit(0)
         for name, digest in receipt['digests'].items():
             path = stage_path()/name
             if path.is_symlink() or sha256(path) != digest:
                 raise ValueError('Package changed before upload')
             current('PUT', path, 'delivery')
     elif sys.argv[1] == 'restore':
-        restore(json.loads(os.environ['DELIVERY_FILES']), Path(sys.argv[2]))
+        unpack_delivery(json.loads(os.environ['DELIVERY_FILES']), Path(sys.argv[2]))
     else:
         record(sys.argv[1])

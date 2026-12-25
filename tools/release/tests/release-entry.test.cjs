@@ -83,7 +83,15 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
     assert.doesNotMatch(text,/secrets:\s*inherit/)
     assert.equal((text.match(/^    secrets:/gm)||[]).length,count)
   }
-  for (const [file,keys] of [['sdk-execute',publication],['rn-execute',[store]]]) {
+  const sdkExecution = read('sdk-execute')
+  const handoff = 'AXIOM_XFER_2101_C6987942919829D1E3F59AF4BB2FD519'
+  const refs = [...sdkExecution.matchAll(/secrets\.(AXIOM_XFER_\w+)/g)]
+  assert.deepEqual(refs.map(m=>m[1]),Array(6).fill(handoff))
+  assert.doesNotMatch(sdkExecution,/secrets\s*\[|AXIOM_HANDOFF_KEY/)
+  for (const line of sdkExecution.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
+    assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.1' && github.ref_protected/)
+  }
+  for (const [file,keys] of [['sdk-execute',[...publication,handoff]],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
     for (const value of Object.values(declarations)) assert.equal(value,'required: false')
   }
@@ -106,10 +114,11 @@ test('publication references require protected publication, validation gets at m
   const push = {...main,event_name:'push',ref:tag}
   for (const [event,inputs] of [[push,{}],[{...main,ref:tag},{publish_release:true}],
       [main,{web_preview:'publish'}],[main,{protocol_publish:true}]]) {
-    assert.deepEqual(forward(entry,event,inputs),markers(publication))
+    const permitted = event===push ? publication.slice(1) : publication
+    assert.deepEqual(forward(entry,event,inputs),markers(permitted))
     assert.deepEqual(forward(entry,{...event,ref_protected:false},inputs),{})
     for (const key of publication) {
-      const rest = markers(publication.filter(name=>name!==key))
+      const rest = markers(permitted.filter(name=>name!==key))
       assert.deepEqual(forward(entry,event,inputs,null,rest),rest)
     }
   }
@@ -123,7 +132,10 @@ test('publication references require protected publication, validation gets at m
     assert.deepEqual(forward(entry,main,inputs),{})
   const rnCall = bindings('sdk-execute','react-native',[store])
   for (const owner of ['490','666','','hosted'])
-    assert.deepEqual(forward(rnCall,push,{},owner),owner==='hosted'?markers([store]):{})
+    {
+      assert.deepEqual(forward(rnCall,push,{},owner),{})
+      assert.deepEqual(forward(rnCall,main,{},owner),owner==='hosted'?markers([store]):{})
+    }
 })
 
 test('immutable delivery stops on draft, tag drift and failed upload without replay',()=>{
@@ -141,9 +153,10 @@ test('immutable delivery stops on draft, tag drift and failed upload without rep
       else echo commit
       fi
     }
+    python3() { [[ "$3" == verify-draft && "$MODE" != unexpected ]]; }
     display_version=test
     check_release_ref() {${write}`
-  for(const [mode,expected] of [['ok','create upload edit'],['fail','create upload'],['duplicate',''],['drift','']]){
+  for(const [mode,expected] of [['ok','create upload edit'],['fail','create upload'],['unexpected','create upload'],['duplicate',''],['drift','']]){
     const result=spawnSync('/bin/bash',['-c',fixture],{encoding:'utf8',env:{
       GITHUB_REPOSITORY:'example/test',GITHUB_REF:tag,GITHUB_SHA:'commit',GITHUB_REF_NAME:'v2.10.1',MODE:mode}})
     assert.equal(result.status===0,mode==='ok',result.stderr)
@@ -224,4 +237,41 @@ test('one formal regression must bind the current tag, main tip, run and attempt
     ...['43','1',version,tag].map(part=>({PROOF:expected.replace(part,'x')}))]) await assert.rejects(simulate(change))
   for (const ref of [tag,'refs/heads/main']) await assert.rejects(simulate({},ref))
   await simulate({FORMAL:'false',RESULT:'skipped',PROOF:''})
+})
+
+test('signed registry reader accepts only exact missing versions over one authenticated TLS request',async()=>{
+  const reader=fs.readFileSync(path.resolve(__dirname,'../registry_reader.cjs'),'utf8')
+  const endpoint='/@mostorm%2faxiom/2.10.1'
+  const absent="this version doesn't exist: 2.10.1"
+  async function simulate(statusCode,body,redirect=false){
+    let output=''
+    const process={argv:['node','reader','/fixture/npm-cli.js',endpoint],stdout:{write:s=>{output+=s}}}
+    let requests=0
+    class Agent { addRequest(){requests++} }
+    const modules={
+      '@npmcli/config':class { async load(){} },
+      '@npmcli/config/lib/definitions':{},
+      'npm-registry-fetch':async(url,opts)=>{
+        assert.equal(url,'https://npm.nearhub.cc'+endpoint)
+        assert.equal(opts.strictSSL,true)
+        const request={path:endpoint,method:'GET'},server={host:'npm.nearhub.cc',port:443}
+        opts.agent.addRequest(request,server)
+        if(redirect) opts.agent.addRequest(request,server)
+        throw {statusCode,body}
+      }
+    }
+    const mocks={'node:https':{Agent},'node:module':{createRequire:()=>name=>modules[name]},'node:path':path}
+    await require('node:vm').runInNewContext(reader,{require:name=>mocks[name],process})
+    assert.equal(requests,1)
+    if(process.exitCode){
+      assert.equal(output,'')
+      return null
+    }
+    return JSON.parse(output)
+  }
+  assert.deepEqual(await simulate(404,{error:absent}),[404,{error:absent}])
+  for(const code of [301,302,401,403,500]) assert.equal(await simulate(code,{error:absent}),null)
+  for(const body of [{error:'version not found'},{error:'not found'},{error:absent+'0'},
+    {error:absent,name:'other'},{error:absent,version:'2.10.1'}]) assert.equal(await simulate(404,body),null)
+  assert.equal(await simulate(404,{error:absent},true),null)
 })
