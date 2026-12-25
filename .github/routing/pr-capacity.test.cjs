@@ -2,17 +2,31 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const equivalent = require('./pr-equivalent.cjs')
 test('metadata only reuses the same successful original gate', async () => {
-  const current = {id:4,run_attempt:1,head_sha:'sha',display_title:'metadata #1 main base merge 5 hosted',actor:{id:8},path:'pr'}
-  const previous = {...current,id:3,event:'pull_request',display_title:'verify #1 main base merge 5 hosted',
-    head_repository:{id:1306396623},status:'completed',conclusion:'success'}
-  const pr = {head:{sha:'sha',repo:{id:1306396623}},base:{ref:'main'}}
-  async function run(change={},event={},step='Validate selected jobs') {
-    const actions = {getWorkflowRun:async()=>({data:current}),
+  const repo = {id:1306396623}, actor = {id:8}
+  const current = {id:4,run_attempt:1,head_sha:'sha',display_title:'metadata #1 main base merge 5 hosted',
+    actor,triggering_actor:actor,path:'.github/workflows/pr-gate.yml',event:'pull_request',
+    repository:repo,head_repository:repo,workflow_id:123}
+  const previous = {...current,id:3,display_title:'verify #1 main base merge 5 hosted',
+    status:'completed',conclusion:'success'}
+  const pr = {id:42,number:1,draft:false,state:'open',merge_commit_sha:'merge',changed_files:5,
+    head:{sha:'sha',repo},base:{ref:'main',sha:'base',repo}}
+  current.pull_requests = previous.pull_requests = [pr]
+  async function run(change={},event={},step='Validate selected jobs',broken=false) {
+    const jobs = Array.from({length:102},(_,id)=>({id,run_id:3,name:'job',conclusion:'skipped'}))
+    Object.assign(jobs[101],{name:'pr-gate',runner_id:1,conclusion:'success',steps:[{name:step,conclusion:'success'}]})
+    const actions = {getWorkflowRun:async({run_id})=>({data:run_id===4?current:previous}),
       listWorkflowRuns:async()=>({data:{total_count:1,workflow_runs:[{...previous,...change}]}}),
-      listJobsForWorkflowRunAttempt:async()=>({data:{total_count:1,jobs:[{name:'pr-gate',runner_id:1,
-        conclusion:'success',steps:[{name:step,conclusion:'success'}]}]}})}
-    return equivalent({github:{rest:{actions}},context:{payload:{action:'edited',pull_request:pr,...event}}})
+      listJobsForWorkflowRunAttempt:async({page})=>({data:{total_count:102,jobs:jobs.slice((page-1)*100,broken?100:page*100)}})}
+    return equivalent({github:{rest:{actions,pulls:{get:async()=>({data:pr})}}},
+      context:{runId:4,sha:'merge',payload:{sender:actor,repository:repo,action:'edited',pull_request:pr,...event}}})
   }
+  assert.equal(await run({}, {},undefined,true),'')
+  assert.equal(await run({pull_requests:[]}), '')
+  assert.equal(await run({pull_requests:[{...pr,id:123}]}), '')
+  assert.equal(await run({triggering_actor:{id:9}}),'')
+  assert.equal(await run({}, {pull_request:{...pr,draft:true}}),'')
+  assert.equal(await run({}, {pull_request:{...pr,head:{sha:'sha',repo:{id:1}}}}),'')
+  for (const action of ['ready_for_review','converted_to_draft']) assert.equal(await run({}, {action}),'')
   assert.equal(await run(),'3')
   for (const change of [{id:5},{run_attempt:2},{head_sha:'wrong'},{event:'push'},{actor:{id:9}},
     {conclusion:'failure'},{status:'in_progress'},{display_title:'verify #1 main new merge 5 hosted'}])
@@ -20,6 +34,9 @@ test('metadata only reuses the same successful original gate', async () => {
   assert.equal(await run({}, {changes:{base:{}}}),'')
   assert.equal(await run({}, {action:'synchronize'}),'')
   assert.equal(await run({}, {},'Verify equivalent metadata event'),'')
+  pr.base.ref='integration/axiom-w10-w24'
+  for (const r of [current,previous]) r.display_title=r.display_title.replace('main',pr.base.ref)
+  assert.equal(await run(),'3')
 })
 
 const fs = require('node:fs')

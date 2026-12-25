@@ -10,6 +10,7 @@ jobs:
   classify:
     runs-on: ubuntu-24.04
     outputs:
+      desktop: ${{ steps.classify.outputs.desktop }}
       mode: ${{ steps.classify.outputs.mode }}
       targets: ${{ steps.classify.outputs.targets }}
     steps:
@@ -23,13 +24,14 @@ jobs:
         run: |
           set -euo pipefail
           map=$(python3 -m tools.ci.skia_selection)
+          echo "desktop=$(python3 -c 'import json,sys; print(str(json.load(sys.stdin)["desktop"]).lower())' <<< "$map")" >> "$GITHUB_OUTPUT"
           echo "classification=$map" >> "$GITHUB_STEP_SUMMARY"
           echo "mode=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["mode"])' <<< "$map")" >> "$GITHUB_OUTPUT"
           echo "targets=$(python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["targets"], separators=(",",":")))' <<< "$map")" >> "$GITHUB_OUTPUT"
 
   producer-check:
     needs: classify
-    if: needs.classify.outputs.mode == 'full' || needs.classify.outputs.mode == 'platform'
+    if: needs.classify.outputs.mode == 'full' || needs.classify.outputs.mode == 'platform' || needs.classify.outputs.mode == 'both'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -38,10 +40,10 @@ jobs:
 
   consumer:
     needs: classify
-    if: needs.classify.outputs.mode == 'consumer'
+    if: needs.classify.outputs.mode == 'consumer' || needs.classify.outputs.mode == 'both'
     uses: ./.github/workflows/r1-full-consumer-validation.yml
     with:
-      include_macos: false
+      include_macos: ${{ needs.classify.outputs.desktop == 'true' }}
 
   result:
     if: ${{ always() }}

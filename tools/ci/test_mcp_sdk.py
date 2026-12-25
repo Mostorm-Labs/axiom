@@ -84,6 +84,13 @@ def main(archive, revision, output=None):
             raise ValueError('installed SDK identity mismatch')
         subprocess.run(['npm', 'test'], cwd=consumer, env=env, check=True)
         subprocess.run(['npm', 'run', 'test:contract'], cwd=consumer, env=env, check=True)
+        browser = ROOT / 'verification/web-commands/browser.test.mjs'
+        if browser.is_file() and env.get('GITHUB_EVENT_NAME') == 'pull_request':
+            chrome = shutil.which('google-chrome')
+            if not chrome:
+                raise RuntimeError('Web command verification requires Chrome')
+            subprocess.run(['node', '--test', str(browser)], cwd=ROOT, check=True,
+                           env=dict(env, AXIOM_W1_WEB_SDK=str(sdk), AXIOM_P0_CHROME=chrome))
         if output is not None:
             from tools.release.mcp_package import pack
             pack(source, consumer, output, env)

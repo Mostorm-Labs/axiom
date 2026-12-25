@@ -2,10 +2,24 @@ name: P1 Windows native compilation
 
 on:
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
     paths:
-      - 'demos/react-native/**'
+      - 'demos/react-native/hosts/windows/**'
+      - 'demos/react-native/live-windows/**'
+      - 'demos/react-native/prepare.py'
+      - 'demos/react-native/**/package*.json'
+      - 'sdk/react-native/windows/**'
+      - 'sdk/react-native/native/**'
+      - 'sdk/native/**'
+      - 'tools/windows-remote/build_rnw.ps1'
+      - 'tools/release/build_native_sdk.py'
       - 'packages/axiom-live/**'
-      - 'packages/axiom-mcp/**'
+      - 'packages/axiom-live-protocol/**'
+      - 'packages/axiom-mcp/src/live-rpc.ts'
+      - 'packages/axiom-mcp/src/live.ts'
+      - 'packages/axiom-mcp/src/*wire*'
+      - '!**/*.md'
+      - '!**/.gitignore'
       - '.github/workflows/p1-windows-native.yml'
 
 permissions:
@@ -13,6 +27,9 @@ permissions:
 
 jobs:
   windows-native:
+    if: >-
+      !github.event.pull_request.draft &&
+      (github.event.action != 'edited' || github.event.changes.base)
     runs-on: windows-2025
     timeout-minutes: 180
     env:

@@ -2,10 +2,10 @@ import os
 
 
 def check(mode, classifier, producer, consumer):
-    if classifier != 'success' or mode not in ('none', 'consumer', 'platform', 'full'):
+    if classifier != 'success' or mode not in ('none', 'consumer', 'platform', 'full', 'both'):
         return False
-    return (producer == ('success' if mode in ('platform', 'full') else 'skipped') and
-            consumer == ('success' if mode == 'consumer' else 'skipped'))
+    return (producer == ('success' if mode in ('platform', 'full', 'both') else 'skipped') and
+            consumer == ('success' if mode in ('consumer', 'both') else 'skipped'))
 
 
 if __name__ == '__main__':

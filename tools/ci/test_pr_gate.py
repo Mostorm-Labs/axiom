@@ -141,7 +141,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual({x['target'] for x in full} - {x['target'] for x in ordinary}, {'macos-arm64-metal', 'macos-x64-metal'})
         self.assertTrue({'ios-arm64-metal', 'ios-simulator-arm64-metal'} <= {x['target'] for x in ordinary})
         caller = (ROOT / '.github/workflows/r1-full-producer-contract.yml').read_text()
-        self.assertIn('include_macos: false', caller)
+        self.assertIn("include_macos: ${{ needs.classify.outputs.desktop == 'true' }}", caller)
         self.assertIn('include_macos:\n        required: false\n        type: boolean\n        default: true', skia)
 
     def test_gate_process_fails_closed_on_bad_environment(self):
