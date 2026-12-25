@@ -14,7 +14,7 @@ class QueueTests(TestCase):
     def watch(self, states, lane='local', role='g1'):
         self.cancels = []
         clock = [295]
-        base = dict(id=1, steps=[], name=f'{lane} {role}', run_id=12, run_attempt=1, head_sha='abc', html_url='job',
+        base = dict(id=1, steps=[], name=f'rn / {lane} {role}', run_id=12, run_attempt=1, head_sha='abc', html_url='job',
                     status='queued', conclusion=None, created_at='1970-01-01T00:00:00Z',
                     runner_name=None, runner_id=0)
         def request(path, body=None):
@@ -25,7 +25,8 @@ class QueueTests(TestCase):
             state = states.pop(0)
             if isinstance(state, int):
                 raise HTTPError(path, state, 'API error', {}, None)
-            return {'jobs': [{**base, **state}]}
+            guard = dict(base, name='rn / source / verify', id=9, **self.success)
+            return {'jobs': [guard | state.pop('guard', {}), {**base, **state}]}
         with redirect_stdout(StringIO()):
             return route.watch(12, role, lane, 'abc', request, lambda: clock[0],
                                lambda delay: clock.__setitem__(0, clock[0] + delay))
@@ -81,6 +82,13 @@ class QueueTests(TestCase):
         self.assertFalse(self.cancels)
         with self.assertRaises(RuntimeError):
             self.watch([self.cancelled])
+
+    def test_child_requires_successful_source_and_exact_reusable_name(self):
+        for change in [dict(guard=dict(conclusion='failure')), dict(guard=dict(run_id=13)),
+                       dict(guard=dict(name='other / source / verify')), dict(name='local g1')]:
+            with self.assertRaises(RuntimeError):
+                self.watch([self.mac | self.success | change])
+            self.assertFalse(self.cancels)
 
     def test_wrong_assignment_and_revision(self):
         for state in [self.win, dict(head_sha='bad'), dict(run_id=13), dict(run_attempt=2)]:

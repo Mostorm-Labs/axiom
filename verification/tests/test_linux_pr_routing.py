@@ -47,7 +47,7 @@ class HostedLinuxRoutingTest(unittest.TestCase):
                 for os, key in [('ubuntu-24.04','linux-x86_64'),('windows-2025','windows-x64-msvc-static'),('macos-15','macos-arm64'),('macos-15-intel','macos-x64'),('macos-15','ios-arm64')]:
                     with self.subTest(workflow=name, job=job, os=os, key=key):
                         self.assertEqual(os, evaluate(expression, github, {'os':os,'key':key}, {'checkout_ref':''}))
-        text=(ROOT/'sdk-preview-release.yml').read_text()
+        text=(ROOT/'sdk-execute.yml').read_text()
         identity=text.split('  identity:\n',1)[1].split('  browser-probe:\n',1)[0]
         self.assertIn('github.event.repository.private', identity)
 
@@ -101,7 +101,7 @@ class LinuxPrRoutingTest(unittest.TestCase):
         self.assertIn('python tools/bootstrap_deps.py --windows-llvm', native)
 
     def test_tag_jobs_verify_main_before_checkout(self):
-        text = (ROOT / 'sdk-preview-release.yml').read_text()
+        text = (ROOT / 'sdk-execute.yml').read_text()
         block = text.split('  identity:\n', 1)[1].split('  browser-probe:\n', 1)[0]
         self.assertLess(block.index('Require a trusted main commit for publication'), block.index('uses: actions/checkout'))
         self.assertIn("main.sha !== context.sha", block)

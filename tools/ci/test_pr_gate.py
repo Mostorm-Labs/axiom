@@ -46,7 +46,7 @@ class GateTests(unittest.TestCase):
         self.assertFalse(check(["ci", "release", "web"], needs))
 
     def test_pre_checkout_windows_identity_and_pr_trust(self):
-        for name in ("sdk-preview-release", "main-local-win"):
+        for name in ("sdk-execute", "main-local-win"):
             workflow = (ROOT / f".github/workflows/{name}.yml").read_text()
             step = workflow.split("      - name: Verify Windows desktop machine before checkout\n")[1]
             guard = ('if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" '

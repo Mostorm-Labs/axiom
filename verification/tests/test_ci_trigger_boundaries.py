@@ -18,7 +18,7 @@ def trigger_block(name: str) -> str:
 
 class CiTriggerBoundaryTest(unittest.TestCase):
     def test_linux_probe_is_removed_and_identity_keeps_public_pr_hosted(self):
-        workflow = (WORKFLOWS / 'sdk-preview-release.yml').read_text(encoding='utf-8')
+        workflow = (WORKFLOWS / 'sdk-execute.yml').read_text(encoding='utf-8')
         self.assertNotIn('linux-runner-probe:', workflow)
         identity = workflow.split('  identity:\n', 1)[1].split('  browser-probe:\n', 1)[0]
         self.assertIn('ubuntu-24.04', identity)
@@ -184,9 +184,10 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertNotIn("windows", workflow.lower())
 
     def test_product_release_preserves_consumer_checks(self):
-        release = (WORKFLOWS / "sdk-preview-release.yml").read_text(encoding="utf-8")
+        release = (WORKFLOWS / "sdk-execute.yml").read_text(encoding="utf-8")
         self.assertNotIn("  pull_request:", release)
-        self.assertIn("  push:", release)
+        self.assertIn("  push:", (WORKFLOWS / "sdk-preview-release.yml").read_text())
+        self.assertIn("  workflow_call:", release)
         self.assertIn("tools/release/build_preview.py", release)
         builder = (ROOT / "tools/release/build_preview.py").read_text(encoding="utf-8")
         for required in ('SDKWindowsPublicAdapter', 'FC02Text', 'FC00XRuntimeComposition',
@@ -195,8 +196,8 @@ class CiTriggerBoundaryTest(unittest.TestCase):
             self.assertIn(required, builder)
 
     def test_react_native_release_reuses_product_release_record(self):
-        release = (WORKFLOWS / "sdk-preview-release.yml").read_text(encoding="utf-8")
-        rn = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")
+        release = (WORKFLOWS / "sdk-execute.yml").read_text(encoding="utf-8")
+        rn = (WORKFLOWS / "rn-execute.yml").read_text(encoding="utf-8")
         github_job = release.split("\n  publish:\n", 1)[1].split("\n  publish-npm:\n", 1)[0]
         collector = release.split("  verify-release:\n", 1)[1].split("  publish-web-preview:", 1)[0]
         self.assertIn("needs: [identity, mac-owner, build, react-native, handoff]", collector)
@@ -230,8 +231,8 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertIn("npm publish", npm_job)
 
     def test_react_native_android_and_web_probe_use_local_toolchains(self):
-        rn = (WORKFLOWS / "rn-sdk-release.yml").read_text(encoding="utf-8")
-        for text in (rn, (WORKFLOWS / "sdk-preview-release.yml").read_text()):
+        rn = (WORKFLOWS / "rn-execute.yml").read_text(encoding="utf-8")
+        for text in (rn, (WORKFLOWS / "sdk-execute.yml").read_text()):
             self.assertIn("['mac-ci-arm64-02', 490], ['mac-ci-arm64-03-Gin', 666]", text)
             self.assertIn("job.runner_id !== ids.get(RUNNER_NAME)", text)
             self.assertIn("RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64'", text)

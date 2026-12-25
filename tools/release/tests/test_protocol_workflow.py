@@ -1,7 +1,7 @@
 """Exercise the actual Actions job predicates without publishing anything."""
 import json,re,subprocess,unittest
 from pathlib import Path
-WORKFLOW=Path(__file__).resolve().parents[3]/'.github/workflows/sdk-preview-release.yml'
+WORKFLOW=Path(__file__).resolve().parents[3]/'.github/workflows/sdk-execute.yml'
 def predicate(job,github,inputs,needs):
  text=WORKFLOW.read_text();block=re.split(r'\n  (?=\S)',text.split('\n  '+job+':\n',1)[1],maxsplit=1)[0];condition=block.split('    if: >-\n',1)[1].split('\n    needs:',1)[0]
  expression=' '.join(line.strip() for line in condition.splitlines())
