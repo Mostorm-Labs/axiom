@@ -11,6 +11,12 @@ Dispatch **Axiom SDK and demo release** on main with all defaults for a full ver
 
 Keep the ordinary desktop user logged into Session 1 on 02. Each verification uses a unique passwordless limited task with no triggers. Its scheduler limit is 22 minutes. The controller waits at most 23 minutes and removes the task and handoff. Inspect the identified directory and task after an interrupted machine shutdown.
 
+## Replaying PR selection
+
+Run `python3 tools/ci/classify.py BASE_SHA HEAD_SHA CHANGED_FILE_COUNT` with both commits available. For #228, `python3 tools/ci/classify.py eda4978b4^1 eda4978b4^2 2` selects only `ci`. The PR workflow still runs `classify` and `pr-gate`. The simulator flag only matters when Apple is selected.
+
+The classifier compares both versions of known workflows to isolate pre-checkout checks and main routing jobs. Changes outside those blocks keep the owning workflow checks. Release changes run contract and packaging tests on hosted Linux. The trusted Apple controller uses paths alone and never reads PR workflow bodies. Mixed changes combine their scopes, including both sides of renames. Missing or inconsistent diffs select all lanes. Main push regression runs independently.
+
 ## Scope and trust
 
 All Linux checks, including reusable, manual and release workflows, use GitHub-hosted Ubuntu runners.

@@ -4,7 +4,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.ci.classify import CORE, LANES, WEB, changed_paths, classify, gate
+from tools.ci.classify import (
+    CORE, LANES, WEB, RN_RELEASE, SDK_RELEASE, changed_paths, classify, gate, routing_changes,
+)
 
 
 class ClassificationTests(unittest.TestCase):
@@ -32,7 +34,41 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify([".github/routing/README.md"]), {"docs"})
         self.assertEqual(classify(["tools/ci/test_native_verification.py"]), {"ci"})
         self.assertEqual(classify([".github/workflows/sdk-preview-release.yml"]),
-                         CORE | {"ci", "infrastructure", "protocol_package", "mcp"})
+                         {"ci", "release"})
+
+    def test_parent_liveness_scope(self):
+        # #228 added a timeout and polling inside &parent alongside its Node test.
+        paths = [RN_RELEASE, "tools/release/tests/parent-read.test.cjs"]
+        old = (b"      - &parent\n        name: Verify parent and runner before checkout\n"
+               b"        with:\n          script: |\n            readParent()\n"
+               b"      - name: Package\n        run: pack\n")
+        new = old.replace(b"        with:", b"        timeout-minutes: 3\n        with:").replace(
+            b"readParent()", b"while (queued) await readParent()")
+        for change, expected in [(new, {"ci"}), (new.replace(b"pack", b"publish"), {"ci", "release"}),
+                                 (new + b"      - run: publish\n", {"ci", "release"}),
+                                 (new.replace(b"&parent", b"&other"), {"ci", "release"})]:
+            with patch("tools.ci.classify.subprocess.check_output", side_effect=[old, change]):
+                identities = routing_changes(paths, "base", "head")
+            self.assertEqual(classify(paths, routing_only=identities), expected)
+            self.assertEqual(classify(paths + ["sdk/android/a", "docs/a"], routing_only=identities),
+                             expected | {"docs", "android", "rn"})
+        self.assertEqual(classify(paths), {"ci", "release"})
+
+    def test_release_and_platform_union(self):
+        for path in (SDK_RELEASE, "tools/release/npm_publish.py", "tools/release/tests/test_mcp_package.py"):
+            self.assertEqual(classify([path, "sdk/web/a"]), WEB | {"release", "ci"})
+        self.assertEqual(classify([".github/routing/sdk_route.py", "sdk/windows/src/a"]), {"ci", "windows", "rn"})
+        self.assertEqual(classify([".github/workflows/pr-gate.yml", "tools/ci/pr_gate.py"]), {"ci"})
+
+    def test_main_routing_preserves_regression_jobs(self):
+        path = ".github/workflows/main-regression.yml"
+        old = b"  route_mac:\n    timeout-minutes: 175\n  web:\n    needs: route_mac\n"
+        new = old.replace(b"175", b"180")
+        for change, narrow in [(new, True), (new.replace(b"needs: route_mac", b"needs: route_win"), False)]:
+            with patch("tools.ci.classify.subprocess.check_output", side_effect=[old, change]):
+                routing = routing_changes([path], "base", "head")
+            selected = classify([path], routing_only=routing)
+            self.assertEqual(selected, {"ci"} if narrow else CORE | {"ci", "infrastructure"})
 
     def test_main_runner_scope(self):
         common = [".github/routing/README.md", ".github/routing/mac-tools.sh",
@@ -55,9 +91,9 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify(["sdk/react-native/windows/main.cpp"]), {"rn", "windows"})
         self.assertEqual(classify(["sdk/react-native/src/controller.ts"]), {"rn"})
         self.assertEqual(classify(["demos/web/index.html", "docs/a"]), {"live", "web", "docs"})
-        self.assertEqual(classify(["tools/ci/classify.py"]), LANES)
+        self.assertEqual(classify(["tools/ci/classify.py"]), {"ci"})
         for path in ("runtime/scene/x.cpp", "schema/axiom/v1/x.proto", "CMakeLists.txt",
-                     "deps.lock.json", ".github/workflows/sdk-preview-release.yml"):
+                     "deps.lock.json"):
             self.assertTrue({"mcp", "rn", "plugin", "protocol_package", "apple", "windows",
                              "web", "android", "core"} <= classify([path]), path)
 

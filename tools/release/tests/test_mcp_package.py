@@ -73,5 +73,5 @@ class McpReleaseTest(TestCase):
         self.assertIn('needs: [publish-npm, verify-release]', job)
         self.assertIn('*npm-restore', job)
         self.assertNotIn('npm pack', job)
-        self.assertIn('mcp', classify(['.github/workflows/sdk-preview-release.yml']))
+        self.assertIn('release', classify(['.github/workflows/sdk-preview-release.yml']))
         self.assertIn('mcp', classify(['tools/release/mcp_package.py']))

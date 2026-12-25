@@ -35,6 +35,29 @@ class GateTests(unittest.TestCase):
         self.assertFalse(check(["unknown"], {"classify": {"result": "success"}}))
         self.assertFalse(check(["web", "web"], {"classify": {"result": "success"}}))
 
+    def test_mixed_release_gate_rejects_dag_mismatch(self):
+        needs = {job: {"result": "success"} for job in ("classify", "ci", "release")}
+        needs["sdk"] = {"result": "skipped"}
+        self.assertTrue(check(["ci", "release"], needs))
+        needs["sdk"]["result"] = "failure"
+        self.assertFalse(check(["ci", "release"], needs))
+        needs["sdk"]["result"] = "success"
+        needs["release"]["result"] = "skipped"
+        self.assertFalse(check(["ci", "release", "web"], needs))
+
+    def test_pre_checkout_windows_identity_and_pr_trust(self):
+        for name in ("sdk-preview-release", "main-local-win"):
+            workflow = (ROOT / f".github/workflows/{name}.yml").read_text()
+            step = workflow.split("      - name: Verify Windows desktop machine before checkout\n")[1]
+            guard = ('if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" '
+                     "-cne 'windows-ci-02/Windows/X64') { throw 'Wrong runner' }")
+            self.assertIn(guard, step.split("\n      - ", 1)[0])
+        pr = (ROOT / ".github/workflows/pr-gate.yml").read_text()
+        self.assertNotIn("pull_request_target:", pr)
+        self.assertNotIn("self-hosted", pr)
+        self.assertNotIn(": write", pr)
+        self.assertNotIn("persist-credentials: true", pr)
+
     def test_workflow_calls_gate_with_all_required_results(self):
         workflow = (ROOT / '.github/workflows/pr-gate.yml').read_text()
         gate = workflow.split('  pr-gate:\n', 1)[1]
@@ -46,7 +69,7 @@ class GateTests(unittest.TestCase):
         self.assertIn('python3 -m tools.ci.pr_gate', gate)
         for job in set().union(*map(set, JOBS.values())) | {'classify'}:
             self.assertIn(f'  {job}:\n', workflow)
-            self.assertIn(job, gate.split('runs-on:', 1)[0])
+            self.assertIn(job, gate.split('needs: [', 1)[1].split(']', 1)[0].split(', '))
         self.assertEqual(workflow.count('name: pr-gate'), 1)
 
     def test_sdk_uploads_evidence_not_the_build_tree(self):
