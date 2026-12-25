@@ -885,7 +885,16 @@
       "STALE",
       "CONFLICT",
       "UNKNOWN_TOOL",
-      "NATIVE_SDK_UNAVAILABLE"
+      "NATIVE_SDK_UNAVAILABLE",
+      "INVALID_JSON",
+      "DUPLICATE_KEY",
+      "FILE_READ_ERROR",
+      "INVALID_FILE",
+      "FILE_TOO_LARGE",
+      "AUTHORIZED_DIRECTORY_CHANGED",
+      "OUTPUT_EXISTS",
+      "FILE_WRITE_ERROR",
+      "FILE_WRITE_OUTCOME_UNKNOWN"
     ],
     "liveBeforeDispatch": [
       "LIVE_ACCESS_DENIED",

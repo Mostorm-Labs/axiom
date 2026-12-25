@@ -22,7 +22,14 @@ try {
   const initial=await read(x), other=await read(y);
   const added=await commands.batch({target:x,basis:initial.basis,changes:[{action:'add',after:${JSON.stringify(shared)}},{action:'add',after:shape('10000000000000000000000000000002',150)}]});
   const otherAdd=await commands.execute({command:"live_import",target:y,basis:other.basis,scene:{version:1,objects:[{...${JSON.stringify(shared)},transform:[1,0,0,1,400,30]}]}});
-  let otherRead=await read(y);const atomic=await commands.batch({target:y,basis:otherRead.basis,atomic:true,changes:[{action:"add",after:shape("10000000000000000000000000000005",500)}]});
+  let otherRead=await read(y);const disabledInput={...shape('10000000000000000000000000000006',330),style:{...shape('10000000000000000000000000000006',330).style,strokeEnabled:false,stroke:[0.8,0.4,0.2,1],strokeWidth:7}};
+  const disabledAdd=await commands.batch({target:y,basis:otherRead.basis,changes:[{action:'add',after:disabledInput}]});otherRead=await read(y);
+  const disabledRead=otherRead.scene.objects.find(o=>o.id===disabledInput.id);
+  const disabledAgain=await commands.batch({target:y,basis:otherRead.basis,changes:[{action:'add',after:{...disabledInput,style:{...disabledInput.style,stroke:[0.2,0.3,0.4,1],strokeWidth:11}}}]});
+  otherRead=await read(y);const beforeEnable=otherRead.scene.objects.find(o=>o.id===disabledInput.id);
+  const enable=await commands.batch({target:y,basis:otherRead.basis,changes:[{action:'update',before:beforeEnable,after:{...beforeEnable,style:{...beforeEnable.style,strokeEnabled:true,stroke:[1,0,0,1],strokeWidth:7}}}]});
+  otherRead=await read(y);const enabledRead=otherRead.scene.objects.find(o=>o.id===disabledInput.id);
+  const atomic=await commands.batch({target:y,basis:otherRead.basis,atomic:true,changes:[{action:"add",after:shape("10000000000000000000000000000005",500)}]});
   await b.undo();otherRead=await read(y);const isolation={count:otherRead.scene.objects.length,x:otherRead.scene.objects[0].transform[4],status:otherAdd.status,atomic:atomic.status};
   let scene=await read(x);
   const same=await commands.batch({target:x,basis:scene.basis,changes:[{action:"add",after:scene.scene.objects[0]}]});
@@ -43,7 +50,7 @@ try {
   const beforeRetry=writes;const retry=await code(()=>commands.batch({target:x,basis:scene.basis,changes:[]}));const afterRetry=writes;
   const afterLost=await read(x);granted=false;const denied=await code(()=>read(x));granted=true;revoke();const revoked=await code(()=>read(x));
   const undo=await a.undo();const afterUndo=await a.exportSceneJson();
-  return {build:await a.readBuildInfo(),same,conflict,directConflict,directStale,initial:initial.scene.objects.length,isolation,added,sceneCount:scene.scene.objects.length,image:{width:bitmap.width,height:bitmap.height,mimeType:image.mimeType,bytes:image.bytes.length,colored},cap,absent,stale,partial,lost,retry,beforeRetry,afterRetry,lostX:afterLost.scene.objects.find(o=>o.id===actual.id).transform[4],originalX:actual.transform[4],denied,revoked,undo,undoX:afterUndo.scene.objects.find(o=>o.id===actual.id).transform[4]};
+  return {build:await a.readBuildInfo(),disabledAdd,disabledRead,disabledAgain,enable,enabledRead,same,conflict,directConflict,directStale,initial:initial.scene.objects.length,isolation,added,sceneCount:scene.scene.objects.length,image:{width:bitmap.width,height:bitmap.height,mimeType:image.mimeType,bytes:image.bytes.length,colored},cap,absent,stale,partial,lost,retry,beforeRetry,afterRetry,lostX:afterLost.scene.objects.find(o=>o.id===actual.id).transform[4],originalX:actual.transform[4],denied,revoked,undo,undoX:afterUndo.scene.objects.find(o=>o.id===actual.id).transform[4]};
  }};
 }catch(e){window.p0error=String(e?.stack||e);}
 </script>`;
@@ -51,7 +58,8 @@ test('public command API against browser and built WASM', {skip:!sdk&&'set AXIOM
   const wasm=createHash('sha256').update(await readFile(sdk+'/axiom.wasm')).digest('hex');
   await withBrowser({sdk,html},async({evaluate,browserVersion})=>{
     const r=await evaluate('window.p0.run()');
-    assert.equal(r.initial,0);assert.equal(r.isolation.count,1);assert.equal(r.isolation.x,400);assert.equal(r.isolation.status,"applied");assert.equal(r.isolation.atomic,"applied");assert.equal(r.added.status,'applied');assert.equal(r.added.results.length,2);
+    assert.equal(r.disabledAdd.status,'applied');assert.equal(r.disabledRead.style.strokeEnabled,false);assert.notDeepEqual(r.disabledRead.style.stroke,[0.8,0.4,0.2,1]);assert.notEqual(r.disabledRead.style.strokeWidth,7);assert.equal(r.disabledAgain.results[0].status,'alreadyApplied');assert.equal(r.enable.status,'applied');assert.equal(r.enabledRead.style.strokeEnabled,true);assert.deepEqual(r.enabledRead.style.stroke,[1,0,0,1]);assert.equal(r.enabledRead.style.strokeWidth,7);
+    assert.equal(r.initial,0);assert.equal(r.isolation.count,2);assert.equal(r.isolation.x,400);assert.equal(r.isolation.status,"applied");assert.equal(r.isolation.atomic,"applied");assert.equal(r.added.status,'applied');assert.equal(r.added.results.length,2);
     assert.equal(r.directConflict,"CONFLICT");assert.equal(r.directStale,"STALE");assert.equal(r.same.results[0].status,"alreadyApplied");assert.equal(r.conflict,"LIVE_WRITE_OUTCOME_UNKNOWN");
     assert.equal(r.image.mimeType,'image/png');assert.ok(r.image.width>0&&r.image.height>0&&r.image.bytes>0&&r.image.colored>0);
     assert.ok(r.cap.methods.includes('scene.patch'));assert.equal(r.absent,'LIVE_CAPABILITY_UNSUPPORTED');assert.equal(r.stale,'LIVE_WRITE_OUTCOME_UNKNOWN');

@@ -41,8 +41,37 @@ test('replacing the granted directory does not redirect a file operation', async
   try {
     await client.connect(new StdioClientTransport({command:process.execPath,args:['--experimental-strip-types',server,'--directory',dir,'--target','board.axiom.json'],stderr:'pipe'}));
     await rename(dir,moved);await symlink(outside,dir);
-    assert.equal((await client.callTool({name:'create_board',arguments:{}})).isError,true);
+    const result:any = await client.callTool({name:'create_board',arguments:{}});
+    assert.equal(result.isError,true);assert.equal(result.content[0].text,'AUTHORIZED_DIRECTORY_CHANGED');
     await assert.rejects(readFile(path.join(outside,'board.axiom.json')));
     await assert.rejects(readFile(path.join(moved,'board.axiom.json')));
   } finally {await client.close();await rm(parent,{recursive:true,force:true});}
+});
+
+
+test('file and parse errors are stable codes without helper paths', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'axiom-mcp-errors-'));
+  const target = path.join(dir, 'board.axiom.json');
+  const client = new Client({name:'error-codes',version:'1'});
+  const call = async (name:string, args:any = {}) => await client.callTool({name, arguments:args}) as any;
+  const expectCode = async (name:string, expected:string, args:any = {}) => {
+    const result = await call(name, args);
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, expected);
+  };
+  try {
+    await client.connect(new StdioClientTransport({command:process.execPath,args:[server,'--directory',dir,'--target','board.axiom.json'],stderr:'pipe'}));
+    await expectCode('query_board','FILE_READ_ERROR');
+    await writeFile(target, Buffer.from([0xff]));
+    await expectCode('open_board','INVALID_JSON');
+    await writeFile(target, '{"version":1,"version":1,"objects":[]}');
+    await expectCode('open_board','DUPLICATE_KEY');
+    await writeFile(target, '{"version":1,"objects":[{}]}');
+    await expectCode('open_board','INVALID_OBJECT');
+    await writeFile(target, '{"version":1,"objects":[]}');
+    const opened = JSON.parse((await call('open_board')).content[0].text);
+    await expectCode('patch_board','STALE',{revision:'foreign',changes:[]});
+    await expectCode('save_as','OUTPUT_NOT_AUTHORIZED',{revision:opened.revision});
+    await expectCode('create_board','OUTPUT_EXISTS');
+  } finally { await client.close(); await rm(dir,{recursive:true,force:true}); }
 });

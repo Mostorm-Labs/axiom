@@ -63,12 +63,13 @@ def main():
             assert actual['inputSchema'] == resolve(tool['inputSchema']), (tool['name'], actual['inputSchema'], resolve(tool['inputSchema']))
         assert set(observed) == {t['name'] for t in generated if t['domain'] == 'draft'}
         live_source = (ROOT / 'packages/axiom-mcp/src/live-stdio.ts').read_text()
-        live_tools = {name: description for name, description in re.findall(
-            r"registerTool\('([^']+)',\{description:'([^']+)'", live_source)}
-        expected_live = {t['name']: t['description'] for t in generated if t['domain'] == 'live'}
-        assert {name: live_tools[name] for name in expected_live} == expected_live
+        live_tools = dict(re.findall(
+            r"registerTool\('([^']+)',\{description:commandDescriptions\.([a-z_]+)", live_source))
+        expected_live = {t['name'] for t in generated if t['domain'] == 'live'}
+        assert live_tools == {name: name for name in expected_live}
         # P1 extends W0 discovery; these two routes are not W0 commands.
-        assert set(live_tools) - set(expected_live) == {'live_sessions', 'live_select'}
+        extensions = set(re.findall(r"registerTool\('([^']+)',\{description:'", live_source))
+        assert extensions == {'live_sessions', 'live_select'}
         for t in generated:
             if t.get('method'):
                 assert "'" + t['method'] + "'" in live_source, t['name']

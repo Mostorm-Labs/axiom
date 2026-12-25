@@ -1,11 +1,16 @@
 #include "tools.hpp"
+#include "../draft/command-descriptors.hpp"
 #include <algorithm>
 #include <set>
 namespace axiom::cli::live {
 namespace {
 Json text(const Json& value) { return {{"content",Json::array({{{"type","text"},{"text",value.dump()}}})}}; }
 Json error(const std::string& reason) {return {{"isError",true},{"content",Json::array({{{"type","text"},{"text",reason}}})}};}
-Json tool(const char* name,const char* description,const Json& properties,const Json& required=Json::array()) {return {{"name",name},{"description",description},{"inputSchema",{{"type","object"},{"properties",properties},{"required",required},{"additionalProperties",false}}}};}
+Json tool(const char* name,const char* description,const Json& properties,const Json& required=Json::array()) {
+  static const Json descriptions = Json::parse(draft::command_descriptions);
+  const auto text = descriptions.contains(name) ? descriptions.at(name).get<std::string>() : std::string(description ? description : "");
+  return {{"name",name},{"description",text},{"inputSchema",{{"type","object"},{"properties",properties},{"required",required},{"additionalProperties",false}}}};
+}
 bool base64(const std::string& s) {
   if(s.empty() || s.size()%4 || s.size()>((8u*1024u*1024u+2)/3)*4) return false;
   size_t pad = s.back()=='=' ? (s.size()>1 && s[s.size()-2]=='=' ? 2 : 1) : 0;
@@ -18,7 +23,7 @@ bool Tools::allowed(const Json& t,const std::string& p)const{try{return policy_.
 Json Tools::list_tools()const {
   Json target={{"type","object"},{"properties",{{"sessionId",{{"type","string"}}},{"canvasId",{{"type","string"}}},{"connectionId",{{"type","string"}}}}},{"required",Json::array({"sessionId","canvasId","connectionId"})},{"additionalProperties",false}};
   Json t={{"target",target}}, write=t, patch=t, project=t, transform=t, managed=t; write["basis"]=Json::object();write["scene"]=Json::object();patch["basis"]=Json::object();patch["changes"]={{"type","array"},{"maxItems",4096}};project["basis"]=Json::object();project["shape"]={{"type","object"}};transform["basis"]=Json::object();transform["transform"]={{"type","object"}};managed["basis"]=Json::object();managed["managed"]={{"type","object"}};
-  return Json::array({tool("live_targets","List granted live targets.",Json::object()),tool("live_sessions","List granted sessions and canvases.",Json::object()),tool("live_select","Validate a complete current target.",t,Json::array({"target"})),tool("live_revoke","Revoke a target; an in-flight write may have an unknown result.",t,Json::array({"target"})),tool("live_read","Read a live scene and its complete basis.",t,Json::array({"target"})),tool("live_project_basis","Read a complete basis without reducing the document to Scene JSON.",t,Json::array({"target"})),tool("live_project_create_shape","Create a shape in the complete document with a fresh project basis and explicit object ID.",project,Json::array({"target","basis","shape"})),tool("live_project_transform","Transform existing objects in the complete document with a fresh project basis.",transform,Json::array({"target","basis","transform"})),tool("live_managed_info","Read managed identity and version.",t,Json::array({"target"})),tool("live_managed_save","Save a managed project with a fresh basis and expected version.",managed,Json::array({"target","basis","managed"})),tool("live_import","Import using a fresh basis; inspect partial and unknown outcomes.",write,Json::array({"target","basis","scene"})),tool("live_patch","Patch using a fresh basis; inspect partial and unknown outcomes.",patch,Json::array({"target","basis","changes"})),tool("live_patch_atomic","Request an atomic patch when the agent supports it.",patch,Json::array({"target","basis","changes"})),tool("live_screenshot","Read a PNG; this is not a durability acknowledgement.",t,Json::array({"target"}))});
+  return Json::array({tool("live_targets",nullptr,Json::object()),tool("live_sessions","List granted sessions and canvases.",Json::object()),tool("live_select","Validate a complete current target.",t,Json::array({"target"})),tool("live_revoke",nullptr,t,Json::array({"target"})),tool("live_read",nullptr,t,Json::array({"target"})),tool("live_project_basis",nullptr,t,Json::array({"target"})),tool("live_project_create_shape",nullptr,project,Json::array({"target","basis","shape"})),tool("live_project_transform",nullptr,transform,Json::array({"target","basis","transform"})),tool("live_managed_info",nullptr,t,Json::array({"target"})),tool("live_managed_save",nullptr,managed,Json::array({"target","basis","managed"})),tool("live_import",nullptr,write,Json::array({"target","basis","scene"})),tool("live_patch",nullptr,patch,Json::array({"target","basis","changes"})),tool("live_patch_atomic",nullptr,patch,Json::array({"target","basis","changes"})),tool("live_screenshot",nullptr,t,Json::array({"target"}))});
 }
 Json Tools::call_tool(const std::string& name,const Json& args){
   try {
