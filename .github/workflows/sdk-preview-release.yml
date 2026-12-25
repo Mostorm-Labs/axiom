@@ -55,6 +55,29 @@ jobs:
       checks: read
       contents: write
     uses: Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@main
+    # Keep publication credentials out of verification, including protected main.
+    secrets:
+      AXIOM_STORE_TOKEN: >-
+        ${{ !inputs.browser_probe_only && inputs.web_preview != 'validate' &&
+            ((github.event_name == 'workflow_dispatch' && !inputs.publish_release && !inputs.protocol_publish && inputs.web_preview != 'publish') ||
+             (github.ref_protected && ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish_release)) ||
+              (github.ref == 'refs/heads/main' && (inputs.protocol_publish || inputs.web_preview == 'publish'))))) &&
+            secrets.AXIOM_STORE_TOKEN || '' }}
+      AXIOM_RELEASE_APPROVAL: >-
+        ${{ github.ref_protected && !inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview != 'validate' &&
+            ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish_release)) ||
+             (github.ref == 'refs/heads/main' && (inputs.protocol_publish || inputs.web_preview == 'publish'))) &&
+            secrets.AXIOM_RELEASE_APPROVAL || '' }}
+      AXIOM_NPM_TOKEN: >-
+        ${{ github.ref_protected && !inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview != 'validate' &&
+            ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish_release)) ||
+             (github.ref == 'refs/heads/main' && (inputs.protocol_publish || inputs.web_preview == 'publish'))) &&
+            secrets.AXIOM_NPM_TOKEN || '' }}
+      WECOM_ROBOTS_KEY: >-
+        ${{ github.ref_protected && !inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview != 'validate' &&
+            ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish_release)) ||
+             (github.ref == 'refs/heads/main' && (inputs.protocol_publish || inputs.web_preview == 'publish'))) &&
+            secrets.WECOM_ROBOTS_KEY || '' }}
     with:
       reviewed_sha: ${{ inputs.reviewed_sha }}
       protocol_validate: ${{ inputs.protocol_validate || false }}

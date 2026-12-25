@@ -1,6 +1,9 @@
 name: rn execution
 on:
   workflow_call:
+    secrets:
+      AXIOM_STORE_TOKEN:
+        required: false
     inputs:
       reviewed_sha:
         required: false
