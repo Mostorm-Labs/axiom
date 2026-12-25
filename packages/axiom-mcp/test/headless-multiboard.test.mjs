@@ -4,13 +4,15 @@ import {randomBytes} from 'node:crypto';
 import {mkdir,mkdtemp,realpath,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
+import WebSocket from 'ws';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {startLoopbackGateway} from '../dist/gateway.js';
 import {createHeadlessHost,createHeadlessController} from '../../../sdk/native/node/controller.mjs';
 import {captureCheckpoint} from '../../../sdk/native/node/checkpoint.mjs';
 import {createExclusiveOwner} from '../headless/owner.mjs';
-import {createHeadlessGatewayAgent} from '../headless/agent.mjs';
+import {createLiveAgent} from '../../axiom-live/index.mjs';
+import {createWebCommandClient} from '../../../sdk/web/axiom.mjs';
 
 const sdk=process.env.AXIOM_W5_NATIVE_SDK, library=sdk&&path.join(sdk,'lib/axiom.framework/axiom');
 const origin='http://127.0.0.1:43082',token=()=>randomBytes(32).toString('hex');
@@ -31,9 +33,11 @@ test('two real Headless documents retain per-session grants and revoke independe
       await owner.takeFromBrowser(async revision=>{const checkpoint=await captureCheckpoint(browser,docs[i],revision);await browser.close();return checkpoint;});owner.authorize();
     }
     gateway=await startLoopbackGateway({origin,browsers:boards.map((b,i)=>({...b,token:browsers[i],peerId:'device-'+i})),clients:boards.map((b,i)=>({token:clients[i],targets:[b]}))});
+    class OriginSocket extends WebSocket {constructor(url){super(url,{origin});}}
     for(let i=0;i<2;i++){
-      const agent=createHeadlessGatewayAgent({owner:owners[i],origin,sessionId:boards[i].sessionId,canvasId:boards[i].canvasId});agents.push(agent);
-      agent.start({url:`ws://127.0.0.1:${gateway.port}/agent`,token:browsers[i]});
+      const agent=createLiveAgent({controller:owners[i].controller,sessionId:boards[i].sessionId,canvasId:boards[i].canvasId,
+        sessionName:'same',canvasName:'same',WebSocket:OriginSocket,commands:createWebCommandClient(),authorize:()=>owners[i].authorized});agents.push(agent);
+      agent.start({url:`ws://127.0.0.1:${gateway.port}/agent`,token:browsers[i],gateway:true});
       const c=new Client({name:'w5-isolation',version:'1'});await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${gateway.port}/mcp`),{requestInit:{headers:{Authorization:`Bearer ${clients[i]}`}}}));connections.push(c);
     }
     for(let n=0;n<200&&!agents.every(a=>a.state==='connected');n++)await delay(25);
@@ -41,11 +45,27 @@ test('two real Headless documents retain per-session grants and revoke independe
     const call=(i,name,args={})=>connections[i].callTool({name,arguments:args});
     const a=value(await call(0,'live_targets')),b=value(await call(1,'live_targets'));
     assert.equal(a.length,1);assert.equal(b.length,1);assert.equal(a[0].sessionId,boards[0].sessionId);assert.equal(b[0].sessionId,boards[1].sessionId);
+    for(let i=0;i<2;i++) {const sessions=value(await call(i,'live_sessions'));assert.equal(sessions.length,1);assert.equal(sessions[0].canvases[0].sessionName,'same');assert.equal(sessions[0].canvases[0].canvasName,'same');}
     assert((await call(0,'live_read',{target:b[0]})).isError);assert((await call(1,'live_read',{target:a[0]})).isError);
     const readA=value(await call(0,'live_read',{target:a[0]})),readB=value(await call(1,'live_read',{target:b[0]}));
     assert((await call(1,'live_patch',{target:b[0],basis:readA.basis,changes:[]})).isError);
     assert.equal(readB.basis.documentId,docs[1]);
-    owners[0].revoke();gateway.revokeBrowser(browsers[0]);assert((await call(0,'live_read',{target:a[0]})).isError);
+    const shape={id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',kind:'shape',shape:'rectangle',transform:[1,0,0,1,30,30],width:100,height:70,
+      style:{fill:[0.9,0.8,0.2,1],stroke:[0,0,0,1],fillEnabled:true,strokeEnabled:true,strokeWidth:4,opacity:1}};
+    assert.equal(value(await call(0,'live_import',{target:a[0],basis:readA.basis,scene:{version:1,objects:[shape]}})).status,'applied');
+    assert((await call(0,'live_import',{target:a[0],basis:readA.basis,scene:{version:1,objects:[shape]}})).isError);
+    assert.equal(value(await call(0,'live_read',{target:a[0]})).scene.objects[0].id,shape.id);
+    assert.deepEqual(value(await call(1,'live_read',{target:b[0]})).scene.objects,[]);
+    owners[0].revoke();agents[0].stop();assert((await call(0,'live_read',{target:a[0]})).isError);
+    owners[0].authorize();agents[0].start({url:`ws://127.0.0.1:${gateway.port}/agent`,token:browsers[0],gateway:true});
+    for(let n=0;n<200&&agents[0].state!=='connected';n++)await delay(25);
+    assert.equal(agents[0].state,'connected');const replacement=value(await call(0,'live_targets'))[0];
+    assert.notEqual(replacement.connectionId,a[0].connectionId);
+    assert((await call(0,'live_patch',{target:replacement,basis:readA.basis,changes:[]})).isError);
+    const fresh=value(await call(0,'live_read',{target:replacement}));
+    assert.equal(fresh.scene.objects[0].id,shape.id);
+    assert(!(await call(0,'live_patch',{target:replacement,basis:fresh.basis,changes:[]})).isError);
+    owners[0].revoke();gateway.revokeBrowser(browsers[0]);assert((await call(0,'live_read',{target:replacement})).isError);
     assert.equal(value(await call(1,'live_read',{target:b[0]})).basis.documentId,docs[1]);
   } finally {
     for(const agent of agents)agent.stop();for(const c of connections)await c.close();if(gateway)await gateway.close();
