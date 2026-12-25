@@ -145,8 +145,9 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
             if(!s || s.status!==1 || !uint(s.generation) || !uint(s.selectionRevision) || !Array.isArray(s.roots) || s.roots.length>4096 || s.count!==s.roots.length ||
                 !s.roots.every(id128) || new Set(s.roots).size!==s.roots.length ||
                 !(s.roots.length===0 ? s.primary==='0'.repeat(32) : s.primary===s.roots[0]) || !(s.groupScope===null || id128(s.groupScope))) throw fail(-32004,'INVALID_SELECTION');
+            if(s.scopeEpoch!==undefined && !uint(s.scopeEpoch))throw fail(-32004,'INVALID_SELECTION');
             if(!canRead()) throw fail(-32001,'ACCESS_DENIED');
-            return {generation:s.generation,selectionRevision:s.selectionRevision,roots:s.roots,primary:s.primary==='0'.repeat(32)?null:s.primary,groupScope:s.groupScope};
+            return {generation:s.generation,selectionRevision:s.selectionRevision,roots:s.roots,primary:s.primary==='0'.repeat(32)?null:s.primary,groupScope:s.groupScope,...(s.scopeEpoch===undefined?{}:{scopeEpoch:s.scopeEpoch})};
           }
           if (message.method==='document.query') {
             if(!exact(p,['target','filter']) || !validObjectFilter(p.filter)) throw fail(-32602,'INVALID_PARAMS');

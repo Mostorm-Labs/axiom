@@ -18,7 +18,7 @@ export type LiveRpcToolPolicy = {allow(target: Target, permission: LiveRpcPermis
 
 // Each MCP client supplies its own policy; a missing or throwing policy denies.
 export function registerLiveRpcTools(server: McpServer, rpc: LiveRpcServer, policy: LiveRpcToolPolicy) {
-  type Selection = {generation:string;selectionRevision:string;roots:string[];primary:string|null;groupScope:string|null};
+  type Selection = {generation:string;selectionRevision:string;roots:string[];primary:string|null;groupScope:string|null;scopeEpoch?:string};
   type Subscription = {target:Target;state:Selection;busy:boolean};
   const subscriptions=new Map<string,Subscription>();
   const parseSelection=(value:unknown):Selection=>{
@@ -26,9 +26,10 @@ export function registerLiveRpcTools(server: McpServer, rpc: LiveRpcServer, poli
     const uint=(x:unknown):x is string=>typeof x==='string' && /^(0|[1-9][0-9]{0,19})$/.test(x) && BigInt(x)<=0xffffffffffffffffn;
     if(!s || typeof s!=='object' || !uint(s.generation) || !uint(s.selectionRevision) || !Array.isArray(s.roots) || s.roots.length>4096 ||
       !s.roots.every(id) || new Set(s.roots).size!==s.roots.length || (s.roots.length ? s.primary!==s.roots[0] : s.primary!==null) ||
-      !(s.groupScope===null || id(s.groupScope)))throw new Error('LIVE_AGENT_ERROR');
-    return {generation:s.generation,selectionRevision:s.selectionRevision,roots:[...s.roots],primary:s.primary,groupScope:s.groupScope};
+      !(s.groupScope===null || id(s.groupScope)) || !(s.scopeEpoch===undefined || uint(s.scopeEpoch)))throw new Error('LIVE_AGENT_ERROR');
+    return {generation:s.generation,selectionRevision:s.selectionRevision,roots:[...s.roots],primary:s.primary,groupScope:s.groupScope,...(s.scopeEpoch===undefined?{}:{scopeEpoch:s.scopeEpoch})};
   };
+  const publicSelection=({scopeEpoch:_scopeEpoch,...state}:Selection)=>state;
   const allowed = (t: Target, permission: LiveRpcPermission): boolean => {
     try { return policy?.allow?.({...t}, permission) === true; } catch { return false; }
   };
@@ -50,7 +51,7 @@ export function registerLiveRpcTools(server: McpServer, rpc: LiveRpcServer, poli
     const selected=checked(target,'read'),state=parseSelection(await rpc.call(selected,'document.selection'));
     checked(selected,'read');if(subscriptions.size>=16)throw new Error('LIVE_LIMIT_EXCEEDED');
     const subscription=randomUUID();subscriptions.set(subscription,{target:selected,state,busy:false});
-    return text({subscription,type:'snapshot',state});
+    return text({subscription,type:'snapshot',state:publicSelection(state)});
   });
   server.registerTool('live_selection_poll',{description:commandDescriptions.live_selection_poll,inputSchema:{subscription:z.string().uuid()}},async({subscription})=>{
     const sub=subscriptions.get(subscription);if(!sub)throw new Error('LIVE_SUBSCRIPTION_UNAVAILABLE');
@@ -59,10 +60,11 @@ export function registerLiveRpcTools(server: McpServer, rpc: LiveRpcServer, poli
       const selected=checked(sub.target,'read'),next=parseSelection(await rpc.call(selected,'document.selection'));
       checked(selected,'read');if(subscriptions.get(subscription)!==sub)throw new Error('LIVE_SUBSCRIPTION_UNAVAILABLE');
       const previous=sub.state,from=BigInt(previous.selectionRevision),to=BigInt(next.selectionRevision);
+      if(previous.scopeEpoch!==next.scopeEpoch)throw new Error('LIVE_SUBSCRIPTION_UNAVAILABLE');
       sub.state=next;
-      if(to===from && JSON.stringify([previous.roots,previous.primary,previous.groupScope])===JSON.stringify([next.roots,next.primary,next.groupScope]))return text({type:'unchanged',state:next});
-      if(to!==from+1n)return text({type:'resync',reason:'gap',state:next});
-      return text({type:'delta',from:previous.selectionRevision,state:next,
+      if(to===from && JSON.stringify([previous.roots,previous.primary,previous.groupScope])===JSON.stringify([next.roots,next.primary,next.groupScope]))return text({type:'unchanged',state:publicSelection(next)});
+      if(to!==from+1n)return text({type:'resync',reason:'gap',state:publicSelection(next)});
+      return text({type:'delta',from:previous.selectionRevision,state:publicSelection(next),
         added:next.roots.filter(id=>!previous.roots.includes(id)),removed:previous.roots.filter(id=>!next.roots.includes(id))});
     } catch(error) {subscriptions.delete(subscription);throw error;}
     finally {sub.busy=false;}

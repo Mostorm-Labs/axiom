@@ -123,6 +123,8 @@ with a new snapshot. Each session holds at most 16 tokens; no per-subscriber
 event queue or background polling blocks edits. `live_selection_unsubscribe`
 releases a token. Revocation, connection replacement, and session close fence
 old tokens; hosts must stop the Agent when they revoke or switch boards.
+The W12 Headless owner additionally fences an old observation token when its
+authorization epoch changes even if the socket stays connected.
 Native CLI Live supports object query but does not yet expose these selection
 observation tools. These endpoints do not change the default MCP entry point.
 

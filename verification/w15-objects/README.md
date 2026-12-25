@@ -6,7 +6,9 @@ the Operation. The Live Agent and Gateway hold only authorization, target and
 per-client observation state. A subscriber polls on demand; it does not retain
 an event journal or backpressure editing. A skipped selection revision yields a
 `resync` snapshot rather than a fabricated sequence. Browser disconnect or
-grant withdrawal invalidates the old target and subscription. The host must
+grant withdrawal invalidates the old target and subscription. The Headless
+owner also rejects an old token across a revoke and new grant on the same
+socket. The host must
 stop its Agent on local board switch or revocation.
 
 Build matching independent SDKs from the locked Semantic Store and prebuilt

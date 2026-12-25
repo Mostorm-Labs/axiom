@@ -62,8 +62,13 @@ test('two real Headless documents retain per-session grants and revoke independe
     assert.equal(objects.basis.documentId,docs[0]);assert.equal(objects.objects.length,1);assert.equal(objects.objects[0].parentId,null);
     assert.equal(value(await call(0,'live_selection_poll',{subscription:watch.subscription})).type,'unchanged');
     assert.deepEqual(value(await call(1,'live_read',{target:b[0]})).scene.objects,[]);
-    owners[0].revoke();agents[0].stop();assert((await call(0,'live_read',{target:a[0]})).isError);
+    // A new W12 grant must not revive a token even if the Agent socket was not stopped.
+    owners[0].revoke();owners[0].authorize();
     assert((await call(0,'live_selection_poll',{subscription:watch.subscription})).isError);
+    const regrantedWatch=value(await call(0,'live_selection_subscribe',{target:a[0]}));
+    assert.equal(regrantedWatch.type,'snapshot');assert.deepEqual(regrantedWatch.state.roots,[]);
+    owners[0].revoke();agents[0].stop();assert((await call(0,'live_read',{target:a[0]})).isError);
+    assert((await call(0,'live_selection_poll',{subscription:regrantedWatch.subscription})).isError);
     owners[0].authorize();agents[0].start({url:`ws://127.0.0.1:${gateway.port}/agent`,token:browsers[0],gateway:true});
     for(let n=0;n<200&&agents[0].state!=='connected';n++)await delay(25);
     assert.equal(agents[0].state,'connected');const replacement=value(await call(0,'live_targets'))[0];

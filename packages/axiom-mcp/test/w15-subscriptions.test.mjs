@@ -38,3 +38,11 @@ test('selection tokens reject malformed Agent values without retaining them',asy
   await assert.rejects(a.call('live_selection_poll',{subscription:watch.subscription}),/LIVE_AGENT_ERROR/);
   await assert.rejects(a.call('live_selection_poll',{subscription:watch.subscription}),/LIVE_SUBSCRIPTION_UNAVAILABLE/);
 });
+
+test('a new authorization epoch invalidates an old token on the same route',async()=>{
+  const a=make();a.set({...state(1),scopeEpoch:'4'});
+  const watch=value(await a.call('live_selection_subscribe',{target}));assert.equal(watch.state.scopeEpoch,undefined);
+  a.set({...state(2,[id(1)]),scopeEpoch:'6'});
+  await assert.rejects(a.call('live_selection_poll',{subscription:watch.subscription}),/LIVE_SUBSCRIPTION_UNAVAILABLE/);
+  const fresh=value(await a.call('live_selection_subscribe',{target}));assert.deepEqual(fresh.state.roots,[id(1)]);
+});
