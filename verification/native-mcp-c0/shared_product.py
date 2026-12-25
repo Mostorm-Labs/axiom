@@ -245,7 +245,18 @@ def main(binary):
             assert line(supervisor.stdout)['type'] == 'stopped'
             supervisor.wait(timeout=8)
             assert supervisor.returncode == 0 and all(stopped(pid) for pid in child_pids)
-            print('shared takeover passed; owner PIDs:', first, second)
+            # Killing the supervisor itself must also close the owner's
+            # control channel and leave no detached owner or socket.
+            supervisor = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, env=env)
+            final_ready = line(supervisor.stdout)
+            assert final_ready['type'] == 'ready'
+            third = final_ready['pid']; child_pids.append(third)
+            supervisor.kill(); supervisor.wait(timeout=8)
+            deadline = time.monotonic() + 6
+            while not stopped(third) and time.monotonic() < deadline:
+                time.sleep(.05)
+            assert stopped(third) and not os.path.exists(os.path.join(directory,'broker.sock'))
+            print('shared takeover passed; owner PIDs:', first, second, third)
         finally:
             if rival and rival.poll() is None:
                 rival.terminate()
