@@ -72,17 +72,32 @@ export async function createExclusiveOwner({host, documentId}) {
   };
   const invoke = (method, args, write) => {
     if(!allowed()) return Promise.reject(Error('OWNER_UNAVAILABLE'));
+    const epoch=authorizationEpoch;
+    const admitted=()=>allowed() && epoch===authorizationEpoch;
     return queue(async()=>{
-      if(!allowed()) return fail('OWNER_UNAVAILABLE');
-      if(!write) return method==='resources.list' ? controller.resources.list() : controller[method](...args);
+      if(!admitted()) return fail('OWNER_UNAVAILABLE');
+      if(!write) {
+        const result=await (method==='resources.list' ? controller.resources.list() : controller[method](...args));
+        if(!admitted()) return fail('OWNER_UNAVAILABLE');
+        return result;
+      }
       try {
         await save('pending',record.checkpoint);
-        const result=await controller[method](...args);
-        if(result?.failed?.outcome==='unknown') return fail('WRITE_OUTCOME_UNKNOWN');
-        const checkpoint=await captureCheckpoint(controller,documentId,next(record.checkpoint));
-        await save('clean',checkpoint);
-        return result;
+        if(!admitted()) {
+          // No Runtime call was dispatched. Restore the clean marker before
+          // rejecting, without giving this request the next grant's authority.
+          await save('clean',record.checkpoint);
+        } else {
+          const result=await controller[method](...args);
+          if(result?.failed?.outcome==='unknown') return fail('WRITE_OUTCOME_UNKNOWN');
+          const checkpoint=await captureCheckpoint(controller,documentId,next(record.checkpoint));
+          if(!admitted()) {await save('pending',checkpoint);return fail('WRITE_OUTCOME_UNKNOWN');}
+          await save('clean',checkpoint);
+          if(!admitted()) {await save('pending',checkpoint);return fail('WRITE_OUTCOME_UNKNOWN');}
+          return result;
+        }
       } catch(error) {fence();mode='blocked';throw error;}
+      return fail('OWNER_UNAVAILABLE');
     });
   };
   let publicOwner;
@@ -158,11 +173,15 @@ export async function createExclusiveOwner({host, documentId}) {
     // The caller must publish it under its own authorized file policy.
     async exportProject() {
       if(!allowed()) return fail('OWNER_UNAVAILABLE');
+      const epoch=authorizationEpoch;
       return queue(async()=>{
-        if(!allowed() || record.status!=='clean') return fail('OWNER_UNAVAILABLE');
+        if(!allowed() || epoch!==authorizationEpoch || record.status!=='clean') return fail('OWNER_UNAVAILABLE');
         try {
           const {bytes,checkpoint}=await prepareProject();
-          await save('clean',checkpoint);return bytes;
+          if(!allowed() || epoch!==authorizationEpoch) return fail('OWNER_UNAVAILABLE');
+          await save('clean',checkpoint);
+          if(!allowed() || epoch!==authorizationEpoch) return fail('OWNER_UNAVAILABLE');
+          return bytes;
         } catch(error) {fence();mode='blocked';throw error;}
       });
     },
@@ -170,10 +189,10 @@ export async function createExclusiveOwner({host, documentId}) {
     // store. A path, existing file, or a flock alone is never that identity.
     async importManaged() {
       if(!allowed()) return fail('OWNER_UNAVAILABLE');
+      const epoch=authorizationEpoch;
       return queue(async()=>{
-        if(!allowed() || record.status!=='clean') return fail('OWNER_UNAVAILABLE');
+        if(!allowed() || epoch!==authorizationEpoch || record.status!=='clean') return fail('OWNER_UNAVAILABLE');
         if(record.managed) return fail('MANAGED_ALREADY_IMPORTED');
-        const epoch=authorizationEpoch;
         try {
           try {await host.readManaged();return fail('MANAGED_ALREADY_EXISTS');}
           catch(error) {if(error?.message!=='MANAGED_FILE_MISSING') throw error;}
