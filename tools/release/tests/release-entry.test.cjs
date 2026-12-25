@@ -64,7 +64,7 @@ test('only main workers own local jobs, outer workflows keep stable run identity
 
 // Replay the workflow expressions with synthetic names, never credential values.
 const store = 'AXIOM_STORE_TOKEN'
-const publication = [store, 'AXIOM_RELEASE_APPROVAL', 'AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY']
+const publication = [store, 'AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY']
 const markers = names => Object.fromEntries(names.map(name => [name, name]))
 function bindings(file, job, keys) {
   const body = read(file).split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
@@ -149,4 +149,79 @@ test('immutable delivery stops on draft, tag drift and failed upload without rep
     assert.equal(result.status===0,mode==='ok',result.stderr)
     assert.equal(result.stdout.trim().split('\n').join(' '),expected)
   }
+})
+
+test('registry input is isolated to protected main with the release operator',()=>{
+  const pre = read('sdk-registry-check')
+  assert.doesNotMatch(pre,/pull_request|secrets: inherit|AXIOM_NPM_TOKEN|write|http:\/\//)
+  assert.match(pre,/environment: axiom-registry-read/)
+  assert.match(pre,/secrets.AXIOM_NPM_READ_TOKEN/)
+  const expr = pre.split('    if: >-\n')[1].split('    runs-on:')[0]
+  const admit = new Function('github','vars','return (' + expr + ')')
+  const gh = {repository_id:'1306396623',repository:'Mostorm-Labs/axiom',ref_protected:true,
+    ref:'refs/heads/main',sha:version,workflow_sha:version,actor:trusted.login,triggering_actor:trusted.login,
+    event:{repository:{private:false}},event_name:'workflow_dispatch',run_attempt:1}
+  assert.equal(admit(gh,{}),true)
+  for (const change of [{actor:'unknown',triggering_actor:'unknown'},{repository_id:'1'},{ref:tag},
+    {workflow_sha:other},{event_name:'pull_request'},{run_attempt:2},{ref_protected:false},
+    {triggering_actor:'other'}]) assert.equal(admit({...gh,...change},{}),false)
+  const execution = read('sdk-execute')
+  assert.doesNotMatch(execution+read('sdk-preview-release'),/AXIOM_RELEASE_APPROVAL/)
+  const publish=execution.split('\n  publish:\n')[1].split('\n  publish-npm:')[0]
+  const proof=publish.indexOf('*protocol-proof'), lookup=publish.indexOf('registry_preflight.py')
+  assert.ok(proof>0 && lookup>proof && publish.indexOf('gh release create')>lookup)
+  assert.match(publish,/needs.identity.outputs.first_publish/)
+  assert.match(execution,/protocol_run\.py[\s\S]*--job "\$SOURCE_RUN" "\$SOURCE_SHA"/)
+  assert.equal(execution.split('*protocol-proof').length-1,2)
+})
+
+test('only the same operator and SHA can carry a completed pre-tag check forward',async()=>{
+  const proof = require('../../../.github/routing/registry-proof.cjs')
+  const first = '@mostorm/axiom-protocol@1.2.3,@mostorm/axiom-mcp@0.1.1'
+  const pre = {...base,id:42,head_branch:'main',path:'.github/workflows/sdk-registry-check.yml',
+    event:'workflow_dispatch',display_title:'Axiom npm preflight / '+first,updated_at:'2026-01-01T00:00:00Z',
+    status:'completed',conclusion:'success'}
+  const job = {run_id:42,run_attempt:1,head_sha:version,runner_id:77,status:'completed',conclusion:'success',
+    name:'check',steps:[{name:'Check exact versions without publishing',conclusion:'success'}]}
+  const context = {repo, actor:trusted.login, runId:43,sha:version}
+  function simulate(run={},change={},more=[]) {
+    const actions={
+      listWorkflowRuns: async options=>{
+        assert.equal(options.workflow_id,'sdk-registry-check.yml')
+        assert.equal(options.head_sha,version)
+        return {data:{workflow_runs:[{...pre,...run},...more]}}
+      },
+      getWorkflowRun: async()=>({data:{created_at:'2026-01-01T00:01:00Z'}}),
+      listJobsForWorkflowRun: async()=>({data:{total_count:1,jobs:[{...job,...change}]}})
+    }
+    return proof({github:{rest:{actions}},context})
+  }
+  assert.equal(await simulate(),first)
+  assert.equal(await simulate({display_title:'Axiom npm preflight / none'}),'')
+  for (const change of [{id:45},{head_sha:other},{repository:{id:1}},{head_repository:{id:1}},
+    {event:'pull_request'},{run_attempt:2},{head_branch:'dev'},{status:'queued'},{conclusion:'failure'},
+    {actor:{login:'other'}},{triggering_actor:{login:'other'}},{display_title:'Axiom npm preflight / *'},
+    {updated_at:'2026-01-01T00:02:00Z'}]) await assert.rejects(simulate(change))
+  for (const change of [{runner_id:0},{run_attempt:2},{run_id:1},{head_sha:other},{steps:[]},
+    {conclusion:'skipped'}]) await assert.rejects(simulate({},change))
+  await assert.rejects(simulate({},{},[{...pre,id:43,conclusion:'failure'}]))
+})
+
+test('one formal regression must bind the current tag, main tip, run and attempt',async()=>{
+  const execution=read('sdk-execute')
+  assert.equal(execution.split('uses: ./.github/workflows/main-regression.yml').length-1,1)
+  assert.match(execution,/hosted: .*needs.identity.outputs.target == 'hosted'/)
+  const proof = execution.split('  regression-proof:\n')[1].split('          script: |\n')[1].split('\n  desktop-preflight:')[0]
+  const run = new (Object.getPrototypeOf(async function(){}).constructor)('github','context','process',proof)
+  const context = {repo,runId:43,sha:version,ref:tag}
+  const expected = [43,1,version,tag].join(':')
+  function simulate(change={}, stale='') {
+    const repos={getCommit:async ({ref})=>({data:{sha:ref===stale?other:version}})}
+    return run({rest:{repos}},context,{env:{FORMAL:'true',RESULT:'success',PROOF:expected,GITHUB_RUN_ATTEMPT:'1',...change}})
+  }
+  await simulate()
+  for (const change of [{GITHUB_RUN_ATTEMPT:'2'},{RESULT:'skipped'},{RESULT:'failure'},{PROOF:''},
+    ...['43','1',version,tag].map(part=>({PROOF:expected.replace(part,'x')}))]) await assert.rejects(simulate(change))
+  for (const ref of [tag,'refs/heads/main']) await assert.rejects(simulate({},ref))
+  await simulate({FORMAL:'false',RESULT:'skipped',PROOF:''})
 })

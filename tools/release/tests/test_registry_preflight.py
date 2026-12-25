@@ -1,0 +1,90 @@
+"""Offline, synthetic responses only. Never read npm configuration."""
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+import os
+import unittest
+from unittest.mock import patch
+
+from tools.release import registry_preflight as registry
+
+
+class RegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.packages = registry.coordinates()
+        self.assertEqual(len(self.packages), 8)
+        self.first = ','.join(name + '@' + self.packages[name] for name in (registry.PROTOCOL, registry.MCP))
+        self.responses = {
+            '/-/whoami': (200, {'username': 'reader'}),
+            '/@mostorm%2faxiom/2.3.0': (200, {'name': registry.WEB, 'version': '2.3.0'}),
+        }
+        for name, version in self.packages.items():
+            path = '/' + name.replace('/', '%2f')
+            if name in (registry.PROTOCOL, registry.MCP):
+                self.responses[path] = self.responses[path + '/' + version] = (404, {'error': 'no such package'})
+            else:
+                self.responses[path] = (200, {'name': name, 'versions': {'2.3.0': {}}})
+                self.responses[path + '/' + version] = (404, {'error': 'version not found'})
+
+    def check(self):
+        return registry.check(self.packages, self.first, self.responses.__getitem__)
+
+    def test_first_creation_is_explicit_per_coordinate(self):
+        result = self.check()
+        self.assertEqual(list(result.values()).count('available'), 6)
+        for spec in self.first.split(','):
+            self.assertEqual(result[spec], 'first creation')
+            self.assertEqual(registry.check(self.packages, '', self.responses.__getitem__)[spec], 'unknown')
+        for invalid in (self.first + ',' + self.first, registry.WEB + '@' + self.packages[registry.WEB],
+                        registry.MCP + '@0.0.0-invalid', '@other/pkg@0.1.0', 'none'):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                registry.check(self.packages, invalid, self.responses.__getitem__)
+
+    def test_disagreement_or_occupied_is_never_free(self):
+        for name, version in self.packages.items():
+            path = '/' + name.replace('/', '%2f')
+            spec = name + '@' + version
+            with self.subTest(name=name), patch.dict(self.responses):
+                self.responses[path + '/' + version] = (200, dict(name=name, version=version))
+                self.assertEqual(self.check()[spec], 'occupied')
+                self.responses[path + '/' + version] = (404, {'error': 'version not found'})
+                self.responses[path] = (200, dict(name=name, versions={'2.3.0': {}, version: {}}))
+                self.assertEqual(self.check()[spec], 'occupied')
+                self.responses[path] = (404, {'error': 'not found'})
+                self.assertEqual(self.check()[spec], 'unknown')
+
+    def test_untrusted_absence_denial_and_missing_scope(self):
+        for path in ('/-/whoami', '/@mostorm%2faxiom/2.3.0'):
+            for code in (200, 401, 403, 404):
+                with patch.dict(self.responses, {path: (code, {})}), self.assertRaises(ValueError):
+                    self.check()
+        for name in (registry.PROTOCOL, registry.RN):
+            path = '/' + name.replace('/', '%2f')
+            version = self.packages[name]
+            for url in (path, path + '/' + version):
+                for code in (200, 401, 403, 404, 500):
+                    with patch.dict(self.responses, {url: (code, {'error': 'unauthorized'})}):
+                        self.assertEqual(self.check()[name + '@' + version], 'unknown')
+        key = '/@mostorm%2faxiom-react-native'
+        with patch.dict(self.responses, {key: (404, dict(error='no such package')),
+                                        key + '/' + self.packages[registry.RN]: (404, dict(error='no such package'))}):
+            self.assertEqual(self.check()[registry.RN + '@' + self.packages[registry.RN]], 'unknown')
+
+    def test_https_get_only_without_redirects_or_diagnostics_containing_credentials(self):
+        with patch.dict(os.environ, {'NODE_AUTH_TOKEN': 'synthetic-only'}, clear=True), \
+                patch.object(registry.http.client, 'HTTPSConnection') as https:
+            conn = https.return_value
+            for status in (301, 302, 401, 403, 503):
+                conn.getresponse.return_value.status = status
+                with self.assertRaises(ValueError):
+                    registry.get('/-/whoami')
+                https.assert_called_with('npm.nearhub.cc', timeout=15)
+                self.assertEqual(conn.request.call_args.args, ('GET', '/-/whoami'))
+                self.assertIn('Authorization', conn.request.call_args.kwargs['headers'])
+            conn.request.side_effect = OSError('synthetic-only')
+            output = StringIO()
+            with redirect_stdout(output), redirect_stderr(output):
+                self.assertEqual(registry.main(), 1)
+            self.assertNotIn('synthetic-only', output.getvalue())
+            del os.environ['NODE_AUTH_TOKEN']
+            with self.assertRaises(ValueError):
+                registry.get('/-/whoami')

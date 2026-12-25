@@ -11,6 +11,8 @@ import ipaddress
 import base64
 import secrets
 import tarfile
+import tempfile
+import zipfile
 
 from tools.release.consumer_package import (
     package_fonts, verify_release,
@@ -65,7 +67,11 @@ def stage_path():
         raise ValueError('Unexpected run')
     # The runner clears _temp between jobs. Other checkouts may clean all of
     # GITHUB_WORKSPACE. Keep this run's files in their own sibling of _temp.
-    folder = Path(os.environ['RUNNER_TEMP']).parent / ('axiom-delivery-' + run)
+    temp = Path(os.environ['RUNNER_TEMP'])
+    portable = os.getenv('PORTABLE') == 'true'
+    if portable and os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
+        raise ValueError('Portable transfers require a hosted runner')
+    folder = (temp if portable else temp.parent) / ('axiom-delivery-' + run)
     folder.mkdir(mode=0o700, exist_ok=True)
     if folder.is_symlink() or folder.is_junction():
         raise ValueError('Unexpected release handoff')
@@ -113,6 +119,46 @@ def save(path, digest):
         raise ValueError('Handoff changed the file')
 
 
+def verify_authenticode(stream, suffix):
+    """Verify the actual shipped binary, never a detached claim from a build step."""
+    pin = os.getenv('WINDOWS_SIGNER_SHA256', '')
+    if not re.fullmatch('[0-9a-fA-F]{64}', pin):
+        raise ValueError('Missing qualified Windows signer')
+    with tempfile.TemporaryDirectory() as folder:
+        target = Path(folder) / ('payload' + suffix)
+        with target.open('xb') as output:
+            shutil.copyfileobj(stream, output)
+        system = Path(os.environ['SystemRoot'])
+        exe = system / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        script = """
+$ErrorActionPreference = 'Stop'
+$s = Get-AuthenticodeSignature -LiteralPath $env:PAYLOAD
+if ($s.Status -ne 'Valid' -or $s.SignatureType -ne 'Authenticode') { throw 'Invalid embedded signature' }
+$hash = [Security.Cryptography.SHA256]::Create().ComputeHash($s.SignerCertificate.RawData)
+if ([BitConverter]::ToString($hash).Replace('-', '') -ine $env:PIN) { throw 'Unexpected Windows signer' }
+"""
+        subprocess.run([str(exe), '-NoProfile', '-NonInteractive', '-Command', script], check=True,
+                       env={'SystemRoot': str(system), 'TEMP': folder, 'TMP': folder,
+                            'PAYLOAD': str(target), 'PIN': pin})
+
+
+def verify_windows_payloads(role, files):
+    if role == 'winrn':
+        path, = files.values()
+        with tarfile.open(path, 'r:gz') as archive:
+            with archive.extractfile('package/native/windows/bin/axiom.dll') as payload:
+                verify_authenticode(payload, '.dll')
+    elif role == 'windows':
+        for name, members in [('axiom-sdk-windows.zip', ['bin/axiom.dll']),
+                              ('axiom-demo-windows.zip', ['axiom.dll', 'axiom_example.exe'])]:
+            with zipfile.ZipFile(files[name]) as archive:
+                for member in members:
+                    if archive.namelist().count(member) != 1:
+                        raise ValueError('Expected one Windows payload')
+                    with archive.open(member) as payload:
+                        verify_authenticode(payload, Path(member).suffix)
+
+
 def record(role):
     build = read_identity(REPO)
     revision = os.environ['GITHUB_SHA']
@@ -134,6 +180,8 @@ def record(role):
         check_tarball(path, name, revision, build)
         files[filename] = path
         digests[filename] = sha256(path)
+    if os.getenv('PORTABLE') == 'true' and os.getenv('DELIVER') == 'true':
+        verify_windows_payloads(role, files)
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
         for filename, path in sorted(files.items()):
             if os.environ.get('DELIVER') == 'true':

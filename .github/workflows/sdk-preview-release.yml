@@ -63,11 +63,6 @@ jobs:
              (github.ref_protected && ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish_release)) ||
               (github.ref == 'refs/heads/main' && (inputs.protocol_publish || inputs.web_preview == 'publish'))))) &&
             secrets.AXIOM_STORE_TOKEN || '' }}
-      AXIOM_RELEASE_APPROVAL: >-
-        ${{ github.ref_protected && !inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview != 'validate' &&
-            ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish_release)) ||
-             (github.ref == 'refs/heads/main' && (inputs.protocol_publish || inputs.web_preview == 'publish'))) &&
-            secrets.AXIOM_RELEASE_APPROVAL || '' }}
       AXIOM_NPM_TOKEN: >-
         ${{ github.ref_protected && !inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview != 'validate' &&
             ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish_release)) ||

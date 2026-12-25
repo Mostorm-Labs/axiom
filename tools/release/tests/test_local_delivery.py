@@ -1,4 +1,8 @@
+import io
 import json
+import subprocess
+import tarfile
+import zipfile
 import os
 import tempfile
 from pathlib import Path
@@ -11,6 +15,53 @@ from tools.release.preview_package import sha256
 
 @patch.dict(os.environ, GITHUB_RUN_ID='7373', GITHUB_SHA='a'*40, AXIOM_BUILD_NUMBER='18')
 class DeliveryTest(TestCase):
+    def test_hosted_staging_stays_local_to_the_job(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, PORTABLE='true', RUNNER_TEMP=temp):
+            with patch.dict(os.environ, RUNNER_ENVIRONMENT='self-hosted'), self.assertRaises(ValueError):
+                delivery.stage_path()
+            with patch.dict(os.environ, RUNNER_ENVIRONMENT='github-hosted'):
+                self.assertEqual(delivery.stage_path(), Path(temp)/'axiom-delivery-7373')
+
+    def test_check_the_actual_sdk_demo_and_rn_payloads_before_upload(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(delivery, 'verify_authenticode') as check:
+            files = {name: Path(temp)/name for name in delivery.ROLES['windows']}
+            with zipfile.ZipFile(files['axiom-sdk-windows.zip'], 'w') as z:
+                z.writestr('bin/axiom.dll', b'sdk')
+            with zipfile.ZipFile(files['axiom-demo-windows.zip'], 'w') as z:
+                z.writestr('axiom.dll', b'sdk')
+                z.writestr('axiom_example.exe', b'app')
+            rn = Path(temp)/'rn.tgz'
+            with tarfile.open(rn, 'w:gz') as t:
+                member = tarfile.TarInfo('package/native/windows/bin/axiom.dll')
+                member.size = 2
+                t.addfile(member, io.BytesIO(b'rn'))
+            checked = []
+            check.side_effect = lambda f, ext: checked.append((f.read(), ext))
+            delivery.verify_windows_payloads('windows', files)
+            delivery.verify_windows_payloads('winrn', {rn.name: rn})
+            self.assertEqual(checked, [(b'sdk', '.dll'), (b'sdk', '.dll'), (b'app', '.exe'), (b'rn', '.dll')])
+            with zipfile.ZipFile(files['axiom-demo-windows.zip'], 'w') as z:
+                z.writestr('axiom.dll', b'sdk')
+            with self.assertRaises(ValueError):
+                delivery.verify_windows_payloads('windows', files)
+
+    def test_missing_pin_or_failed_authenticode_never_passes(self):
+        with patch.dict(os.environ, {'SystemRoot':'system', 'AXIOM_STORE_TOKEN':'synthetic'}, clear=True), \
+                patch.object(delivery.subprocess, 'run') as run:
+            with self.assertRaises(ValueError):
+                delivery.verify_authenticode(io.BytesIO(b'unsigned'), '.exe')
+            run.assert_not_called()
+            os.environ['WINDOWS_SIGNER_SHA256'] = 'a' * 64
+            run.side_effect = subprocess.CalledProcessError(1, 'powershell')
+            with self.assertRaises(subprocess.CalledProcessError):
+                delivery.verify_authenticode(io.BytesIO(b'untrusted'), '.dll')
+            script = run.call_args.args[0][-1]
+            self.assertIn("Status -ne 'Valid'", script)
+            self.assertIn('SignerCertificate.RawData', script)
+            self.assertTrue(run.call_args.kwargs['check'])
+            self.assertNotIn('AXIOM_STORE_TOKEN', run.call_args.kwargs['env'])
+            self.assertFalse(Path(run.call_args.kwargs['env']['PAYLOAD']).exists())
+
     def test_missing_duplicate_and_changed_handoffs_are_rejected(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, RUNNER_TEMP=str(Path(temp)/'_temp')):
             root = Path(temp)
