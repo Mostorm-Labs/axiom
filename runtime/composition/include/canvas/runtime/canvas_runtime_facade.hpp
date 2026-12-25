@@ -58,6 +58,7 @@ class CanvasRuntimeFacade : public RuntimeFacade {
   [[nodiscard]] ProgrammaticTextResult deleteProgrammaticObjects(const ProgrammaticDeleteRequest&) override;
   [[nodiscard]] ProgrammaticObjectQueryResult queryProgrammaticObjects(const ProgrammaticObjectQuery&) const override;
   [[nodiscard]] ProgrammaticSceneIndex readProgrammaticSceneIndex() const override;
+  [[nodiscard]] ProgrammaticHierarchy readProgrammaticHierarchy() const override;
   [[nodiscard]] ProgrammaticStrokeResult groupProgrammaticObjects(const ProgrammaticGroupRequest&) override;
   [[nodiscard]] ProgrammaticTextResult replaceProgrammaticImage(const ImageReplaceRequest&, std::uint64_t) override;
   [[nodiscard]] ProgrammaticTextResult updateProgrammaticCell(const ProgrammaticCellUpdate&) override;

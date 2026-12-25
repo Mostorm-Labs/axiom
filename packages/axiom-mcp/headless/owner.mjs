@@ -106,6 +106,14 @@ export async function createExclusiveOwner({host, documentId}) {
     readBuildInfo:()=>invoke('readBuildInfo',[],false),
     readSceneBasis:()=>invoke('readSceneBasis',[],false),
     readSceneIndex:()=>invoke('readSceneIndex',[],false),
+    readObjectHierarchy:()=>invoke('readObjectHierarchy',[],false),
+    readSelection:()=>{
+      const epoch=authorizationEpoch;
+      return invoke('readSelection',[],false).then(value=>{
+        if(!allowed() || epoch!==authorizationEpoch) return fail('OWNER_UNAVAILABLE');
+        return {...value,scopeEpoch:String(epoch)};
+      });
+    },
     queryObjects:input=>invoke('queryObjects',[input],false),
     resources:Object.freeze({list:()=>invoke('resources.list',[],false)}),
     createShape:input=>invoke('createShape',[input],true),

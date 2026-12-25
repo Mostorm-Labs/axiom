@@ -613,6 +613,9 @@ class Runtime final {
     Json readBoardOverview() {
         return invoke("readBoardOverview").value.at("value");
     }
+    Json readObjectHierarchy() {
+        return invoke("readObjectHierarchy").value.at("value");
+    }
     Json readSection(std::string id) {
         return invoke("readSection", {{"objectId", id}}).value.at("value");
     }

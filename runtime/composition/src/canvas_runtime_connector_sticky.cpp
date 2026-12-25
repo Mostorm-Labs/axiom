@@ -43,6 +43,24 @@ ProgrammaticSceneIndex CanvasRuntimeFacade::readProgrammaticSceneIndex() const {
   for(const auto& object:roots) result.objects.emplace_back(object.id,static_cast<std::uint32_t>(object.kind));
   result.error=ProgrammaticInkError::kNone;return result;
 }
+ProgrammaticHierarchy CanvasRuntimeFacade::readProgrammaticHierarchy() const {
+  ProgrammaticHierarchy result;
+  if (!ownerThread() || !composition_ || !composition_->canMutate() || !runtime_.historySceneReady() || runtime_.pendingSelectionCreated()) {
+    result.error=ProgrammaticInkError::kBusy; return result;
+  }
+  if (runtime_.semanticObjects_.size()>4096) return result;
+  result.generation=runtime_.semanticGeneration().value();
+  result.selectionRevision=runtime_.selection_.revision();
+  const auto selected=runtime_.selection_.selected();
+  const auto objects=runtime_.semanticObjects_.allObjects();
+  result.objects.reserve(objects.size());
+  for (const auto& object:objects) {
+    const auto& t=object.transform;
+    result.objects.push_back({object.id,object.placement.parent_id,static_cast<std::uint32_t>(object.kind),
+      {t.a,t.b,t.c,t.d,t.tx,t.ty},std::find(selected.begin(),selected.end(),object.id)!=selected.end()});
+  }
+  result.error=ProgrammaticInkError::kNone; return result;
+}
 ProgrammaticPlainTextSnapshot CanvasRuntimeFacade::readProgrammaticPlainText(foundation::ObjectId id) const {
   ProgrammaticPlainTextSnapshot result;
   if (!ownerThread() || !composition_ || !composition_->canMutate() || !runtime_.historySceneReady()) { result.error=ProgrammaticInkError::kBusy;return result; }

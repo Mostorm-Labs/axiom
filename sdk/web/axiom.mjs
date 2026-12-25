@@ -1002,6 +1002,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       updateCrop:options=>enqueue(()=>call('image',{action:'update',...options})),
       commitCrop:token=>enqueue(()=>call('image',{action:'done',token})),cancelCrop:token=>enqueue(()=>call('image',{action:'cancel',token})),
       queryObjects:(input={})=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='bounds'&&k!=='kinds'))throw new AxiomError('INVALID_ARGUMENT');return call('queryObjects',input).value;},
+      readObjectHierarchy:()=>call('readObjectHierarchy').value,
       readSceneIndex:()=>call('readSceneIndex').value,
       readSceneBasis:()=>readSceneBasis(api,id),
       exportSceneJson:()=>exportSceneJson(api,id),

@@ -120,6 +120,7 @@ export function createTransportController(port) {
     ungroup:objectId=>run(async()=>{const s=await read('state');return request('section',{action:11,objectId:objectId??s.primary,generation:s.generation,selectionRevision:s.selectionRevision});}),
     enterGroup:objectId=>run(async()=>{const s=await read('state');return request('section',{action:8,objectId:objectId??s.primary});}),leaveGroup:()=>section(9),
     queryObjects:(input={})=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='bounds'&&k!=='kinds'))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return read('queryObjects',input);},
+    readObjectHierarchy:()=>read('readObjectHierarchy'),
     readSceneIndex:()=>read('readSceneIndex'),
     readSceneBasis:()=>readSceneBasis(api,port.owner),
     exportSceneJson:()=>exportSceneJson(api,port.owner),

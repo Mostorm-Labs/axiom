@@ -310,3 +310,9 @@ controller composes the bounded import/export/patch behavior in
 `sdk/api/scene-json.md`. Native Session calls remain owner-thread, non-reentrant,
 and use the existing response-buffer ownership rules. Windows DLL packaging
 and HWND execution need independent platform verification.
+The additive `readObjectHierarchy` Session JSON read uses the existing `axiom_call`
+transport and buffer ownership rules. It returns bounded canonical identities,
+parent IDs, kinds, parent-local transforms and direct selection flags, with
+decimal generation and selection revision; identity order is not stacking order.
+The owner-thread and non-reentrant ABI rules remain unchanged. This change adds
+no DLL export; a Windows build and external DLL consumer require separate proof.

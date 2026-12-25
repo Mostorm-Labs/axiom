@@ -637,6 +637,7 @@ class Session::Impl {
             result["features"]["programmaticTransform"] = 1;
             result["features"]["programmaticDelete"] = 1;
             result["features"]["programmaticQuery"] = 1;
+            result["features"]["objectHierarchy"] = 1;
             result["features"]["programmaticGroup"] = 1;
             result["features"]["programmaticStyle"] = 1;
             result["features"]["programmaticOrder"] = 1;
@@ -1416,6 +1417,20 @@ class Session::Impl {
                     {"objectId", hexId(result.objectId)}};
             if(!result.operationId.isZero())reply["commit"]={{"operationId",hexId(result.operationId)},{"runtimeEpoch",std::to_string(result.commitEpoch)},{"ordinal",std::to_string(result.commitOrdinal)}};
             return reply;
+        }
+        if (command == "readObjectHierarchy") {
+            if (!bytes.empty() || j.size()!=1) return error("INVALID_ARGUMENT");
+            static const std::array<const char*,12> names{"","shape","image","vectorPath","text","vectorStroke","dabStroke","connector","sticky","group","section","table"};
+            const auto result=facade().readProgrammaticHierarchy();
+            if(result.error!=runtime::ProgrammaticInkError::kNone) return error(result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":"UNSUPPORTED");
+            J objects=J::array();
+            for(const auto& object:result.objects) {
+                J parent=nullptr; if(object.parentId) parent=hexId(*object.parentId);
+                objects.push_back({{"objectId",hexId(object.objectId)},{"parentId",std::move(parent)},
+                    {"kind",names.at(object.kind)},{"transform",object.transform},{"selected",object.selected}});
+            }
+            return {{"ok",true},{"value",{{"generation",std::to_string(result.generation)},
+                {"selectionRevision",std::to_string(result.selectionRevision)},{"objects",std::move(objects)}}}};
         }
         if (command == "readSceneIndex") {
             if (!bytes.empty() || j.size()!=1) return error("INVALID_ARGUMENT");
