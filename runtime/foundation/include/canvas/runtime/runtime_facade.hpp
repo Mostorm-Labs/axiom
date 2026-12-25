@@ -39,6 +39,7 @@ class RuntimeFacade {
   [[nodiscard]] virtual ProgrammaticTextResult deleteProgrammaticObjects(const ProgrammaticDeleteRequest&) { return {}; }
   [[nodiscard]] virtual ProgrammaticObjectQueryResult queryProgrammaticObjects(const ProgrammaticObjectQuery&) const { return {}; }
   [[nodiscard]] virtual ProgrammaticSceneIndex readProgrammaticSceneIndex() const { return {}; }
+  [[nodiscard]] virtual ProgrammaticHierarchy readProgrammaticHierarchy() const { return {}; }
   [[nodiscard]] virtual ProgrammaticStrokeResult groupProgrammaticObjects(const ProgrammaticGroupRequest&) { return {}; }
   [[nodiscard]] virtual ProgrammaticTextResult replaceProgrammaticImage(const ImageReplaceRequest&, std::uint64_t) { return {}; }
   [[nodiscard]] virtual ProgrammaticTextResult updateProgrammaticCell(const ProgrammaticCellUpdate&) { return {}; }

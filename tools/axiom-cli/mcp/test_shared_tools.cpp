@@ -39,8 +39,8 @@ int main(){
       ++shared_count;
     }
   }
-  assert(shared_count==12);
-  auto target=registry.register_connection({"agent","",[&](const Json& msg){std::lock_guard lock(wire.mutex);wire.messages.push_back(msg);wire.cv.notify_all();return true;},[]{},{}},{{"sessionId","s"},{"canvasId","c"},{"generation","g"},{"capabilities",Json::array({"scene.read","scene.patch","document.basis","document.createShape"})}});
+  assert(shared_count==13);
+  auto target=registry.register_connection({"agent","",[&](const Json& msg){std::lock_guard lock(wire.mutex);wire.messages.push_back(msg);wire.cv.notify_all();return true;},[]{},{}},{{"sessionId","s"},{"canvasId","c"},{"generation","g"},{"capabilities",Json::array({"scene.read","scene.patch","document.basis","document.createShape","document.query"})}});
   registry.activate("agent");
   auto to_target=[](const Json& j)->Target{return {j.at("sessionId"),j.at("canvasId"),j.at("connectionId")};};
   auto dispatch=[&](Session& session,const Json& request)->Json {
@@ -82,5 +82,10 @@ int main(){
     registry.response("agent",{{"jsonrpc","2.0"},{"id",msg["id"]},{"result",{{"ok",true}}}});
     auto unknown=pending.get();assert(unknown["isError"]==true && unknown["content"][0]["text"]=="LIVE_WRITE_OUTCOME_UNKNOWN");close(client);
   }
+  assert(descriptors.call_tool("live_objects",{{"target",target},{"filter",{{"unknown",true}}}}).value("isError",false));
+  auto query=std::async(std::launch::async,[&]{return descriptors.call_tool("live_objects",{{"target",target},{"filter",{{"selected",true}}}});});
+  auto queryMessage=wire.next(7);assert(queryMessage["method"]=="document.query");
+  registry.response("agent",{{"jsonrpc","2.0"},{"id",queryMessage["id"]},{"result",{{"objects",Json::array()}}}});
+  assert(!query.get().value("isError",false));
   unlink((dir+"/owner.lock").c_str());assert(rmdir(dir.c_str())==0);
 }

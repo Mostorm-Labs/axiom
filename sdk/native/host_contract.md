@@ -202,6 +202,13 @@ authored colors, including strokes drawn while dark mode is active.
 
 ## CPU offscreen sessions
 
+`readObjectHierarchy` is an owner-thread, non-reentrant Session JSON read with
+no input bytes. Its returned JSON buffer follows the existing copy/release
+rules. It returns at most 4096 canonical IDs, parent IDs, kinds, parent-local
+transforms and direct selection flags, with decimal semantic generation and
+selection revision. Identity order is not stacking order; unsupported or busy
+reads fail instead of returning an incomplete hierarchy. This adds no C symbol.
+
 `axiom_native_create_headless` creates a logical viewport and opens the same
 Session and Runtime used by the native view binding, without a platform view.
 Call `axiom_native_initialize` first, and use its owner thread for creation,

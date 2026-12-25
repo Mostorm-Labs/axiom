@@ -30,7 +30,7 @@ bool utf16_limit(const std::string& s, std::size_t max_units) {
 }
 bool id(const Json& v) { return v.is_string() && !v.get_ref<const std::string&>().empty() && utf16_limit(v.get_ref<const std::string&>(),256); }
 bool name(const Json& v) { return v.is_string() && utf16_limit(v.get_ref<const std::string&>(),256); }
-const std::set<std::string> methods = {"scene.read", "scene.import", "scene.patch", "scene.patchAtomic", "scene.screenshot", "document.basis", "document.createShape", "document.transform", "document.managedInfo", "document.managedSave"};
+const std::set<std::string> methods = {"scene.read", "scene.import", "scene.patch", "scene.patchAtomic", "scene.screenshot", "document.basis", "document.query", "document.createShape", "document.transform", "document.managedInfo", "document.managedSave"};
 bool write_method(const std::string& m) { return m == "scene.import" || m == "scene.patch" || m == "scene.patchAtomic" || m == "document.createShape" || m == "document.transform" || m == "document.managedSave"; }
 std::string random_id() {
   unsigned char bytes[16];

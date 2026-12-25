@@ -20,5 +20,9 @@ export const commandDescriptions = {
   "live_import": "Import with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying.",
   "live_patch": "Patch with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying.",
   "live_patch_atomic": "Request atomic patch only if the selected Agent advertises scene.patchAtomic.",
+  "live_objects": "Read canonical object identities, parents, kinds and selection with optional exact filters.",
+  "live_selection_subscribe": "Subscribe to selection observations on this MCP session; returns the initial snapshot and a bounded token.",
+  "live_selection_poll": "Read the next observed selection delta or an explicit gap with a fresh snapshot.",
+  "live_selection_unsubscribe": "Release a selection observation token.",
   "live_screenshot": "Read a PNG; this is not a durability or presentation acknowledgement."
 } as const;

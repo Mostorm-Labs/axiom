@@ -983,6 +983,162 @@
     "method": "scene.patchAtomic"
   },
   {
+    "name": "live_objects",
+    "description": "Read canonical object identities, parents, kinds and selection with optional exact filters.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        },
+        "filter": {
+          "type": "object",
+          "properties": {
+            "objectId": {
+              "type": "string",
+              "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+            },
+            "parentId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "enum": [
+                "shape",
+                "image",
+                "vectorPath",
+                "text",
+                "vectorStroke",
+                "dabStroke",
+                "connector",
+                "sticky",
+                "group",
+                "section",
+                "table"
+              ]
+            },
+            "selected": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "domain": "live",
+    "permission": "read",
+    "method": "document.query"
+  },
+  {
+    "name": "live_selection_subscribe",
+    "description": "Subscribe to selection observations on this MCP session; returns the initial snapshot and a bounded token.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "domain": "live",
+    "permission": "read",
+    "method": "document.selection"
+  },
+  {
+    "name": "live_selection_poll",
+    "description": "Read the next observed selection delta or an explicit gap with a fresh snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "subscription": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscription"
+      ]
+    },
+    "domain": "live",
+    "permission": "read",
+    "method": "document.selection"
+  },
+  {
+    "name": "live_selection_unsubscribe",
+    "description": "Release a selection observation token.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "subscription": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscription"
+      ]
+    },
+    "domain": "live",
+    "permission": "read"
+  },
+  {
     "name": "live_screenshot",
     "description": "Read a PNG; this is not a durability or presentation acknowledgement.",
     "inputSchema": {

@@ -37,6 +37,14 @@ the active lease stays inside the owner. Ordinary browser controllers do not
 advertise this capability. External files need save-as or explicit import into
 the owner's private store.
 
+When the matching SDK advertises `features.objectHierarchy`, `document.query`
+reads canonical IDs, parent IDs, kinds, parent-local transforms and direct
+selection flags with exact optional filters. The result has a complete basis,
+but a separate `document.basis` read is required for a project write. The
+`document.selection` capability reads the existing selection owner; it does
+not attach an Operation custody subscriber. Both calls recheck Gateway grants
+after the SDK read. Hosts must stop the Agent on revocation or board switch.
+
 ```js
 import {createLiveAgent} from '@mostorm/axiom-live';
 const agent = createLiveAgent({controller, sessionId, canvasId,

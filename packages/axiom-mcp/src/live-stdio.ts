@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import {randomUUID} from 'node:crypto';
 import { commandDescriptions } from './command-descriptions.js';
 import { LiveRpcServer, type Target } from './live-rpc.js';
 
@@ -9,6 +10,7 @@ const shape = z.object({objectId:z.string().regex(/^[0-9a-f]{32}$/),kind:z.enum(
   bounds:z.object({x:z.number(),y:z.number(),width:z.number().positive(),height:z.number().positive()}).strict(),style:z.any().optional()}).strict();
 const transform = z.object({objectIds:z.array(z.string().regex(/^[0-9a-f]{32}$/)).min(1).max(4096),matrix:z.tuple([z.number(),z.number(),z.number(),z.number(),z.number(),z.number()])}).strict();
 const managed = z.object({managedId:z.string().regex(/^[0-9a-f]{32}$/),documentId:z.string().regex(/^[0-9a-f]{32}$/),version:z.string().regex(/^[1-9][0-9]{0,19}$/),sha256:z.string().regex(/^sha256:[0-9a-f]{64}$/)}).strict();
+const objectFilter=z.object({objectId:z.string().regex(/^(?!0{32}$)[0-9a-f]{32}$/).optional(),parentId:z.string().regex(/^(?!0{32}$)[0-9a-f]{32}$/).nullable().optional(),kind:z.enum(['shape','image','vectorPath','text','vectorStroke','dabStroke','connector','sticky','group','section','table']).optional(),selected:z.boolean().optional()}).strict();
 const text = (value: unknown) => ({content:[{type:'text' as const,text:JSON.stringify(value)}]});
 
 export type LiveRpcPermission = 'read' | 'write' | 'revoke';
@@ -16,6 +18,18 @@ export type LiveRpcToolPolicy = {allow(target: Target, permission: LiveRpcPermis
 
 // Each MCP client supplies its own policy; a missing or throwing policy denies.
 export function registerLiveRpcTools(server: McpServer, rpc: LiveRpcServer, policy: LiveRpcToolPolicy) {
+  type Selection = {generation:string;selectionRevision:string;roots:string[];primary:string|null;groupScope:string|null;scopeEpoch?:string};
+  type Subscription = {target:Target;state:Selection;busy:boolean};
+  const subscriptions=new Map<string,Subscription>();
+  const parseSelection=(value:unknown):Selection=>{
+    const s=value as Selection, id=(x:unknown):x is string=>typeof x==='string' && /^(?!0{32}$)[0-9a-f]{32}$/.test(x);
+    const uint=(x:unknown):x is string=>typeof x==='string' && /^(0|[1-9][0-9]{0,19})$/.test(x) && BigInt(x)<=0xffffffffffffffffn;
+    if(!s || typeof s!=='object' || !uint(s.generation) || !uint(s.selectionRevision) || !Array.isArray(s.roots) || s.roots.length>4096 ||
+      !s.roots.every(id) || new Set(s.roots).size!==s.roots.length || (s.roots.length ? s.primary!==s.roots[0] : s.primary!==null) ||
+      !(s.groupScope===null || id(s.groupScope)) || !(s.scopeEpoch===undefined || uint(s.scopeEpoch)))throw new Error('LIVE_AGENT_ERROR');
+    return {generation:s.generation,selectionRevision:s.selectionRevision,roots:[...s.roots],primary:s.primary,groupScope:s.groupScope,...(s.scopeEpoch===undefined?{}:{scopeEpoch:s.scopeEpoch})};
+  };
+  const publicSelection=({scopeEpoch:_scopeEpoch,...state}:Selection)=>state;
   const allowed = (t: Target, permission: LiveRpcPermission): boolean => {
     try { return policy?.allow?.({...t}, permission) === true; } catch { return false; }
   };
@@ -31,6 +45,33 @@ export function registerLiveRpcTools(server: McpServer, rpc: LiveRpcServer, poli
   server.registerTool('live_revoke',{description:commandDescriptions.live_revoke,inputSchema:{target}},async({target})=>{rpc.revoke(checked(target,'revoke'));return text({revoked:true});});
   server.registerTool('live_read',{description:commandDescriptions.live_read,inputSchema:{target}},async({target})=>text(await rpc.call(checked(target,'read'),'scene.read')));
   server.registerTool('live_project_basis',{description:commandDescriptions.live_project_basis,inputSchema:{target}},async({target})=>text(await rpc.call(checked(target,'read'),'document.basis')));
+  server.registerTool('live_objects',{description:commandDescriptions.live_objects,inputSchema:{target,filter:objectFilter.optional()}},async({target,filter})=>text(await rpc.call(checked(target,'read'),'document.query',{filter:filter??{}})));
+  server.registerTool('live_selection_subscribe',{description:commandDescriptions.live_selection_subscribe,inputSchema:{target}},async({target})=>{
+    if(subscriptions.size>=16)throw new Error('LIVE_LIMIT_EXCEEDED');
+    const selected=checked(target,'read'),state=parseSelection(await rpc.call(selected,'document.selection'));
+    checked(selected,'read');if(subscriptions.size>=16)throw new Error('LIVE_LIMIT_EXCEEDED');
+    const subscription=randomUUID();subscriptions.set(subscription,{target:selected,state,busy:false});
+    return text({subscription,type:'snapshot',state:publicSelection(state)});
+  });
+  server.registerTool('live_selection_poll',{description:commandDescriptions.live_selection_poll,inputSchema:{subscription:z.string().uuid()}},async({subscription})=>{
+    const sub=subscriptions.get(subscription);if(!sub)throw new Error('LIVE_SUBSCRIPTION_UNAVAILABLE');
+    if(sub.busy)throw new Error('LIVE_BUSY_NOT_DISPATCHED');sub.busy=true;
+    try {
+      const selected=checked(sub.target,'read'),next=parseSelection(await rpc.call(selected,'document.selection'));
+      checked(selected,'read');if(subscriptions.get(subscription)!==sub)throw new Error('LIVE_SUBSCRIPTION_UNAVAILABLE');
+      const previous=sub.state,from=BigInt(previous.selectionRevision),to=BigInt(next.selectionRevision);
+      if(previous.scopeEpoch!==next.scopeEpoch)throw new Error('LIVE_SUBSCRIPTION_UNAVAILABLE');
+      sub.state=next;
+      if(to===from && JSON.stringify([previous.roots,previous.primary,previous.groupScope])===JSON.stringify([next.roots,next.primary,next.groupScope]))return text({type:'unchanged',state:publicSelection(next)});
+      if(to!==from+1n)return text({type:'resync',reason:'gap',state:publicSelection(next)});
+      return text({type:'delta',from:previous.selectionRevision,state:publicSelection(next),
+        added:next.roots.filter(id=>!previous.roots.includes(id)),removed:previous.roots.filter(id=>!next.roots.includes(id))});
+    } catch(error) {subscriptions.delete(subscription);throw error;}
+    finally {sub.busy=false;}
+  });
+  server.registerTool('live_selection_unsubscribe',{description:commandDescriptions.live_selection_unsubscribe,inputSchema:{subscription:z.string().uuid()}},async({subscription})=>{
+    if(!subscriptions.delete(subscription))throw new Error('LIVE_SUBSCRIPTION_UNAVAILABLE');return text({unsubscribed:true});
+  });
   server.registerTool('live_project_create_shape',{description:commandDescriptions.live_project_create_shape,inputSchema:{target,basis:z.any(),shape}},async({target,basis,shape})=>text(await rpc.call(checked(target,'write'),'document.createShape',{basis,shape})));
   server.registerTool('live_project_transform',{description:commandDescriptions.live_project_transform,inputSchema:{target,basis:z.any(),transform}},async({target,basis,transform})=>text(await rpc.call(checked(target,'write'),'document.transform',{basis,transform})));
   server.registerTool('live_managed_info',{description:commandDescriptions.live_managed_info,inputSchema:{target}},async({target})=>text(await rpc.call(checked(target,'read'),'document.managedInfo')));

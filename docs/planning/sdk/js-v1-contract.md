@@ -311,3 +311,9 @@ throws `AxiomError` with its validation code and details. The call does not
 mutate the input, allocate an SDK handle, consult a Runtime, resolve fonts, or
 guarantee that a target can import the scene; import retains its own complete
 validation, basis, resource, receipt, and partial-failure rules.
+The additive `readObjectHierarchy()` Session read returns at most 4096 canonical
+identities, parent identities, object kinds, parent-local transforms and direct
+selection flags, with generation and selection revision. It rejects a result it
+cannot return completely; identity order is not stacking order. The Controller
+returns owned value DTOs. Existing owner-thread, closing and error semantics
+apply, and transforms remain subject to the existing generation fence.

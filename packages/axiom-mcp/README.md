@@ -102,3 +102,36 @@ node test/demo-render.mjs <相同输出目录> <匹配的Web-SDK目录> login-fi
 ```
 
 脚本不会覆盖输出文件。`mcp-calls.json` 和 `mcp-adjust-calls.json` 记录真实调用及重开结果；`login-final.axiom.json` 是 MCP 保存的可编辑 Scene 文件；`login-final.png` 是 SDK `exportImage` 的渲染，`login-final-canvas.png` 是无头浏览器画布截图，`login-final-render-evidence.json` 记录 build 和导入数量。这些并非 MCP 截图工具或真实桌面用户交互的证明。当前示例使用 Noto Sans Latin，标签为英文。
+### Canonical objects and selection observation
+
+On the opt-in TypeScript Live Gateway, `live_objects` accepts a selected target
+and optional exact `objectId`, `parentId` (including null for roots), `kind`,
+and `selected` filters. It returns canonical identity and parent-local
+transform values, a full basis and a selection revision. The SDK rejects
+documents with more than 4096 objects; it does not omit hidden or nested
+objects. To modify objects, first call `live_project_basis`, then use
+`live_project_transform` with that complete basis. Transform values are world
+delta matrices. This is a Runtime commit, not a durability acknowledgement.
+
+`live_selection_subscribe` creates a per-MCP-session token and returns an
+initial snapshot. `live_selection_poll` returns `unchanged`, a `delta` with
+added and removed root IDs when one selection revision was observed, or a
+`resync` with reason `gap` and a full current snapshot when revisions were
+missed. This is a pull observation, not a retained event journal: it cannot
+replay changes between polls or across disconnects. A new connection starts
+with a new snapshot. Each session holds at most 16 tokens; no per-subscriber
+event queue or background polling blocks edits. `live_selection_unsubscribe`
+releases a token. Revocation, connection replacement, and session close fence
+old tokens; hosts must stop the Agent when they revoke or switch boards.
+The W12 Headless owner additionally fences an old observation token when its
+authorization epoch changes even if the socket stays connected.
+Native CLI Live supports object query but does not yet expose these selection
+observation tools. These endpoints do not change the default MCP entry point.
+
+```js
+const target = JSON.parse((await client.callTool({name:'live_targets',arguments:{}})).content[0].text)[0];
+const watch = JSON.parse((await client.callTool({name:'live_selection_subscribe',arguments:{target}})).content[0].text);
+const event = JSON.parse((await client.callTool({name:'live_selection_poll',arguments:{subscription:watch.subscription}})).content[0].text);
+// On event.type === 'resync', replace the local selection with event.state.
+await client.callTool({name:'live_selection_unsubscribe',arguments:{subscription:watch.subscription}});
+```
