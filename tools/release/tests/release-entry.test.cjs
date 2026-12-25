@@ -65,6 +65,7 @@ test('only main workers own local jobs, outer workflows keep stable run identity
 // Replay the workflow expressions with synthetic names, never credential values.
 const store = 'AXIOM_STORE_TOKEN'
 const publication = [store, 'AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY']
+const desktop = 'AXIOM_DESKTOP_2102'
 const handoff = 'AXIOM_XFER_2102_B2C7E74F822961CF0A1CE6C90A9C4FE8'
 const markers = names => Object.fromEntries(names.map(name => [name, name]))
 function bindings(file, job, keys) {
@@ -86,14 +87,14 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
   }
   const sdkExecution = read('sdk-execute')
   const refs = [...sdkExecution.matchAll(/secrets\.(AXIOM_XFER_\w+)/g)]
-  assert.deepEqual(refs.map(m=>m[1]),Array(6).fill(handoff))
+  assert.deepEqual(refs.map(m=>m[1]),Array(7).fill(handoff))
   assert.doesNotMatch(sdkExecution,/secrets\s*\[|AXIOM_HANDOFF_KEY/)
   for (const line of sdkExecution.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
     assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.2' && github.ref_protected/)
   }
-  for (const [file,keys] of [['sdk-execute',[...publication,handoff]],['rn-execute',[store]]]) {
+  for (const [file,keys] of [['sdk-execute',[...publication,handoff,desktop]],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
-    for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+(key===handoff))
+    for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff,desktop].includes(key)))
   }
 })
 
@@ -111,7 +112,24 @@ function forward(bindings, github, inputs, owner, secrets=markers(publication)) 
 // A job-scoped environment supplies the value only for a name passed by the caller.
 // Reproduce Build 234 with an available environment slot but no wrapper mapping.
 test('the sealed release requires an exact caller binding and a nonempty, tag-scoped handoff',()=>{
-  const entry = bindings('sdk-preview-release','sdk',[...publication,handoff])
+  const entry = bindings('sdk-preview-release','sdk',[...publication,handoff,desktop])
+  assert.equal(entry[desktop],'${{ secrets.'+desktop+' }}')
+  const body=name=>read('sdk-execute').split('\n  '+name+':\n')[1].split(/\n  \S/)[0]
+  const consumer=body('desktop-ready')+body('desktop-accept')
+  assert.deepEqual([...consumer.matchAll(/secrets\.(\w+)/g)].map(match=>match[1]),[desktop])
+  assert.match(body('desktop-ready'),/steps: &hardware-acceptance/)
+  assert.match(body('desktop-accept'),/steps: \*hardware-acceptance/)
+  for (const phase of ['ready','accept']) {
+    const job=body('desktop-'+phase)
+    assert.match(job,/permissions: \*mac-read/)
+    assert.match(job,/environment: axiom-desktop-2102/)
+    assert.match(job,/github\.ref == 'refs\/tags\/v2\.10\.2' && github\.ref_protected/)
+    assert.match(job,/github\.actor == 'luckievan' && github\.triggering_actor == github\.actor/)
+    assert.doesNotMatch(job,/secrets\s*\[|toJSON\(secrets\)/i)
+  }
+  assert.doesNotMatch(consumer,/AXIOM_XFER_|AXIOM_NPM_TOKEN|AXIOM_STORE_TOKEN|WECOM_|: write|secrets: inherit/)
+  assert.match(consumer,/environment: axiom-desktop-2102/)
+  assert.match(consumer,/github\.ref == 'refs\/tags\/v2\.10\.2' && github\.ref_protected/)
   const expression = read('sdk-execute').match(/^ +HANDOFF: (.+)$/m)[1]
   const push = {event_name:'push',ref:tag,ref_protected:true}
   const sameName = '${{ secrets.'+handoff+' }}'
@@ -132,7 +150,7 @@ test('the sealed release requires an exact caller binding and a nonempty, tag-sc
 })
 
 test('publication references require protected publication, validation gets at most storage',()=>{
-  const entry = bindings('sdk-preview-release','sdk',[...publication,handoff])
+  const entry = bindings('sdk-preview-release','sdk',[...publication,handoff,desktop])
   const main = {event_name:'workflow_dispatch',ref:'refs/heads/main',ref_protected:true}
   const push = {...main,event_name:'push',ref:tag}
   for (const [event,inputs] of [[push,{}],[{...main,ref:tag},{publish_release:true}],
@@ -154,7 +172,7 @@ test('publication references require protected publication, validation gets at m
   for (const inputs of [{browser_probe_only:true},{web_preview:'validate'}])
     assert.deepEqual(forward(entry,main,inputs),{})
   const rnCall = bindings('sdk-execute','react-native',[store])
-  assert.deepEqual(forward(rnCall,push,{},'hosted',markers([...publication,handoff])),{})
+  assert.deepEqual(forward(rnCall,push,{},'hosted',markers([...publication,handoff,desktop])),{})
   for (const owner of ['490','666','','hosted'])
     {
       assert.deepEqual(forward(rnCall,push,{},owner),{})
@@ -209,7 +227,7 @@ test('registry input is isolated to protected main with the release operator',()
   assert.ok(proof>0 && lookup>proof && publish.indexOf('gh release create')>lookup)
   assert.match(publish,/needs.identity.outputs.first_publish/)
   assert.match(execution,/protocol_run\.py[\s\S]*--job "\$SOURCE_RUN" "\$SOURCE_SHA"/)
-  assert.equal(execution.split('*protocol-proof').length-1,2)
+  assert.equal(execution.split('*protocol-proof').length-1,3)
 })
 
 test('only the same operator and SHA can carry a completed pre-tag check forward',async()=>{
@@ -298,4 +316,54 @@ test('signed registry reader accepts only exact missing versions over one authen
   for(const body of [{error:'version not found'},{error:'not found'},{error:absent+'0'},
     {error:absent,name:'other'},{error:absent,version:'2.10.2'}]) assert.equal(await simulate(404,body),null)
   assert.equal(await simulate(404,{error:absent},true),null)
+})
+
+test('Web upload allows exactly one TLS PUT of the verified archive through npm',async()=>{
+  const {createHash} = require('node:crypto')
+  const source=fs.readFileSync(path.resolve(__dirname,'../web_put.cjs'),'utf8')
+  const body=Buffer.from('isolated Web fixture')
+  const integrity='sha512-'+createHash('sha512').update(body).digest('base64')
+  const manifest={name:'@mostorm/axiom',version:'2.10.2',private:false,publishConfig:{access:'restricted',tag:'latest'}}
+  const sent=[]
+  const server={host:'npm.nearhub.cc',port:443}
+  const web={method:'PUT',path:'/@mostorm%2faxiom'}
+  const process={env:{NODE_AUTH_TOKEN:'fixture'}}
+  const npm=name=>{
+    if (name==='../package.json') return {version:'fixture'}
+    assert.equal(name,'libnpmpublish')
+    return {publish:async(pkg,bytes,options)=>{
+      assert.deepEqual(pkg,manifest)
+      assert.deepEqual(bytes,body)
+      assert.equal(options.registry,'https://npm.nearhub.cc/')
+      assert.equal(options['@mostorm:registry'],options.registry)
+      assert.equal(options.access,'restricted')
+      assert.equal(options.defaultTag,'latest')
+      assert.equal(options.retry.retries,0)
+      assert.equal(options.strictSSL,true)
+      const {agent}=options
+      for(const change of [{host:'other.invalid'},{port:80},{rejectUnauthorized:false}])
+        assert.throws(()=>agent.addRequest(web,{...server,...change}))
+      for(const change of [{method:'GET'},{path:'/@mostorm%2faxiom-mcp'}])
+        assert.throws(()=>agent.addRequest({...web,...change},server))
+      agent.addRequest(web,server)
+      assert.throws(()=>agent.addRequest(web,server))
+      return {status:201}
+    }}
+  }
+  const fixture=name=>({
+    'node:module':{createRequire:()=>npm},
+    'node:crypto':{createHash},
+    'node:https':{Agent:class {addRequest(){sent.push(true)}}},
+    'node:fs':{readFileSync:p=>p==='source/package.json'?JSON.stringify(manifest):body}
+  })[name]
+  const upload=new Function('require','process','module',source+'\nreturn upload')(fixture,process,{exports:{}})
+  const run=(sri=integrity)=>upload('cli','archive',sri)
+  await assert.rejects(run('wrong'))
+  // libnpmpublish gives a manifest-level tag priority over defaultTag.
+  manifest.tag='web-preview'
+  await assert.rejects(run())
+  delete manifest.tag
+  assert.equal(sent.length,0)
+  await run()
+  assert.equal(sent.length,1)
 })

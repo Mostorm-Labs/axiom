@@ -69,10 +69,7 @@ def stage_path():
     # GITHUB_WORKSPACE. Keep this run's files in their own sibling of _temp.
     temp = Path(os.environ['RUNNER_TEMP'])
     portable = os.getenv('PORTABLE') == 'true'
-    dedicated = (os.getenv('AXIOM_RECIPIENT') and os.getenv('RUNNER_ENVIRONMENT') == 'self-hosted'
-                 and os.getenv('RUNNER_OS') == 'Windows' and os.getenv('RUNNER_ARCH') == 'X64'
-                 and os.getenv('RUNNER_NAME') in ('windows-ci-01', 'windows-ci-02'))
-    if portable and not dedicated and os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
+    if portable and os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
         raise ValueError('Portable transfers require a hosted runner')
     folder = (temp if portable else temp.parent) / ('axiom-delivery-' + run)
     folder.mkdir(mode=0o700, exist_ok=True)
@@ -127,10 +124,9 @@ WINDOWS_HOSTS = {'windows': 'windows-ci-02', 'winrn': 'windows-ci-01'}
 
 
 def windows_signing_required(role):
-    """The exception belongs only to these dedicated producers on this protected push."""
+    """Only this tag uses hosted, unsigned Windows producers. Other tags retain the original signing policy."""
     e = os.environ
-    if (role not in WINDOWS_HOSTS or e.get('RUNNER_ENVIRONMENT') != 'self-hosted'
-            or e.get('RUNNER_NAME') != WINDOWS_HOSTS[role]
+    if (role not in WINDOWS_HOSTS
             or e.get('RUNNER_OS') != 'Windows' or e.get('RUNNER_ARCH') != 'X64'
             or e.get('GITHUB_REPOSITORY_ID') != '1306396623' or e.get('GITHUB_EVENT_NAME') != 'push'
             or e.get('GITHUB_REF_PROTECTED') != 'true' or e.get('GITHUB_RUN_ATTEMPT') != '1'
@@ -139,8 +135,12 @@ def windows_signing_required(role):
             or e.get('AXIOM_BUILD_NUMBER') != e['GITHUB_RUN_NUMBER']):
         raise ValueError('Unqualified signing request')
     if e['GITHUB_REF'] != UNSIGNED_WINDOWS_TAG:
+        if e.get('RUNNER_ENVIRONMENT') != 'self-hosted' or e.get('RUNNER_NAME') != WINDOWS_HOSTS[role]:
+            raise ValueError('Unqualified signing host')
         return True
-    if (e.get('GITHUB_REPOSITORY') != 'Mostorm-Labs/axiom' or e.get('PORTABLE') != 'true'
+    if (e.get('RUNNER_ENVIRONMENT') != 'github-hosted'
+            or e.get('GITHUB_JOB') != {'windows': 'build-windows', 'winrn': 'native'}[role]
+            or e.get('GITHUB_REPOSITORY') != 'Mostorm-Labs/axiom' or e.get('PORTABLE') != 'true'
             or e.get('DELIVER') != 'true' or not re.fullmatch('age1[a-z0-9]{58}', e.get('AXIOM_RECIPIENT', ''))):
         raise ValueError('Unexpected unsigned Windows producer')
     return False

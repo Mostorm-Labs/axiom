@@ -13,7 +13,7 @@ from unittest import TestCase
 from unittest.mock import patch
 import zipfile
 
-from tools.release import exchange as x, local_delivery as delivery, registry_receipt as receipt
+from tools.release import desktop_packet, exchange as x, local_delivery as delivery, registry_receipt as receipt
 
 RUN = '4321'
 SHA = 'a' * 40
@@ -89,6 +89,11 @@ class Exchange(TestCase):
         for role, names in delivery.ROLES.items():
             files, ids[role] = self.packet(role, names | delivery.rn_names(role, delivery.read_identity(delivery.REPO)).keys())
             receipts[role] = dict(delivery.identity(), role=role, digests=files)
+        from tools.release.web_first import restore, ARCHIVE
+        browser = self.root / 'web-first'
+        restore(dict(digests=receipts['web']['digests'], packet=ids['web']), browser)
+        self.assertEqual(list(browser.iterdir()), [browser / ARCHIVE])
+        self.assertEqual(x.digest(browser / ARCHIVE), receipts['web']['digests'][ARCHIVE])
         os.environ['ARTIFACTS'] = json.dumps(ids)
         for role in ('windows', 'winrn'):
             for status in (None, 'verified'):
@@ -116,7 +121,7 @@ class Exchange(TestCase):
         if 'AXIOM_SEALED_IDENTITY' in os.environ:
             with patch.dict(os.environ, AXIOM_EXPECTED_RECIPIENT='age1'+'b'*58), self.assertRaises(ValueError):
                 x.restore({'protocol': packet}, self.root)
-        for target in ('proof', 'publish'):
+        for target in ('web-first/protocol-artifact', 'proof', 'publish'):
             folder = self.root / target
             folder.mkdir()
             x.restore({'protocol': packet}, folder)
@@ -169,8 +174,78 @@ class Exchange(TestCase):
             with self.assertRaises(ValueError):
                 delivery.verify_draft(draft | change, self.root, 'v2.10.2')
 
+    def test_isolated_hardware_request_and_wrong_identity_rejection(self):
+        # Use a second real, temporary key when testing with the pinned age binary.
+        desktop = 'age1'+'d'*58
+        key = 'fixture'
+        if self.real_age:
+            generator = x.install(None).with_name('age-keygen')
+            secret = subprocess.check_output([generator, '-pq=false'], stderr=subprocess.DEVNULL)
+            desktop = subprocess.check_output([generator, '-y'], input=secret).decode().strip()
+            key = secret.decode().splitlines()[-1]
+        hosted = self.root/'hosted'
+        hosted.mkdir()
+        data = {'install/bin/axiom.dll': b'dll', 'adapter/axiom_windows_public_adapter_tests.exe': b'exe'}
+        files = {}
+        for name in delivery.ROLES['windows']:
+            data['packages/'+name] = name.encode()
+            files[name] = hashlib.sha256(name.encode()).hexdigest()
+        request = dict(run=RUN, parent=RUN, attempt='1', revision=SHA, workflow=SHA,
+                       build=delivery.read_identity(delivery.REPO)['displayVersion'],
+                       dll=hashlib.sha256(b'dll').hexdigest(), adapter=hashlib.sha256(b'exe').hexdigest())
+        with zipfile.ZipFile(hosted/'request.zip','x') as z:
+            z.writestr('request.json', json.dumps(request))
+            for name, content in data.items():
+                z.writestr(name, content)
+        def receipt():
+            return json.dumps(dict(delivery.identity(), role='windows', digests=files, authenticode='not-performed'))
+
+        env = dict(RUNNER_OS='Windows', RUNNER_ARCH='X64', RELEASE_RECIPIENT=self.recipient,
+                   AXIOM_RECIPIENT=desktop, GITHUB_JOB='build-windows', WINDOWS_RECEIPT=receipt(), ROOT=str(hosted))
+        out = io.StringIO()
+        with patch.dict(os.environ, env):
+            for change in [dict(GITHUB_RUN_ATTEMPT='2'), dict(GITHUB_RUN_ID='999'), dict(GITHUB_SHA='b'*40),
+                           dict(RELEASE_RECIPIENT=desktop), dict(GITHUB_JOB='native'),
+                           dict(RUNNER_ENVIRONMENT='self-hosted')]:
+                with patch.dict(os.environ, change), self.assertRaises(ValueError):
+                    desktop_packet.run('seal', out)
+            with patch.dict(files, {'axiom-sdk-windows.zip': 'a'*64}):
+                with patch.dict(os.environ, WINDOWS_RECEIPT=receipt()), self.assertRaises(ValueError):
+                    desktop_packet.run('seal', out)
+            desktop_packet.run('seal', out)
+        proof = dict(row.split('=') for row in out.getvalue().splitlines())
+        artifact = self.upload('desktop')
+        target = self.root/'consumption'
+        target.mkdir()
+        env.update(ROOT=str(target), GITHUB_JOB='desktop-accept', RUNNER_NAME='windows-ci-02', RUNNER_ENVIRONMENT='self-hosted',
+                   HOSTED_DLL=proof['dll'], PACKET_DIGEST=proof['packet'], DESKTOP_ARTIFACT=artifact,
+                   AXIOM_EXPECTED_RECIPIENT=desktop)
+        with patch.dict(os.environ, env):
+            if self.real_age:
+                with self.assertRaises(ValueError):  # release key cannot open the desktop packet
+                    desktop_packet.run('receive', out)
+            os.environ['AXIOM_SEALED_IDENTITY'] = key
+            if self.real_age:
+                self.assertEqual(desktop_packet.recipient(), desktop)
+            for change in [dict(RUNNER_NAME='windows-ci-01'), dict(GITHUB_RUN_ATTEMPT='2'),
+                           dict(GITHUB_RUN_ID='24'), dict(RELEASE_RECIPIENT=desktop),
+                           dict(PACKET_DIGEST='a'*64),dict(GITHUB_SHA='b'*40),dict(GITHUB_JOB='publish')]:
+                with patch.dict(os.environ, change), self.assertRaises(ValueError):
+                    desktop_packet.run('receive', out)
+            with self.assertRaises(ValueError):
+                x.restore({'web': ({'request.zip':proof['packet']}, artifact)}, target)
+            with patch.dict(self.archives, {'1':self.archives['1']+b'!'}), self.assertRaises(ValueError):
+                desktop_packet.run('receive', out)
+            desktop_packet.run('receive', out)
+            self.assertEqual(x.digest(target/'request.zip'), proof['packet'])
+            self.assertEqual(json.loads((target/'packet/request.json').read_text()), request)
+            with patch.dict(os.environ, HOSTED_DLL='0'*64):
+                os.remove(target/'request.zip')
+                with self.assertRaises(ValueError):
+                    desktop_packet.run('receive', out)
+
     def test_preserve_binaries_and_report_no_authenticode_only_for_this_release(self):
-        env = dict(RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows', RUNNER_ARCH='X64',
+        env = dict(RUNNER_ENVIRONMENT='github-hosted', RUNNER_OS='Windows', RUNNER_ARCH='X64',
                    DELIVER='true', ROOT=str(self.root), GITHUB_OUTPUT=str(self.root/'outputs'),
                    GITHUB_STEP_SUMMARY=str(self.root/'summary'))
         payload = self.root / 'axiom.dll'
@@ -182,7 +257,7 @@ class Exchange(TestCase):
         with zipfile.ZipFile(folder/'axiom-demo-windows.zip', 'w') as z:
             z.writestr('axiom.dll', payload.read_bytes())
             z.writestr('axiom_example.exe', b'demo')
-        with patch.dict(os.environ, env, RUNNER_NAME='windows-ci-02'), patch.object(subprocess, 'run') as cmd:
+        with patch.dict(os.environ, env, GITHUB_JOB='build-windows'), patch.object(subprocess, 'run') as cmd:
             self.assertFalse(delivery.sign_windows('windows', payload))
             with patch.dict(os.environ, WINDOWS_SIGNER_SHA256='a'*64):
                 self.assertFalse(delivery.sign_windows('windows', payload))
@@ -193,11 +268,12 @@ class Exchange(TestCase):
             self.assertIn('not performed', (self.root/'summary').read_text())
             for change in [dict(GITHUB_EVENT_NAME='pull_request'), dict(GITHUB_REF_PROTECTED='false'),
                            dict(GITHUB_RUN_ATTEMPT='2'), dict(DELIVER='false'), dict(PORTABLE='false'),
-                           dict(GITHUB_WORKFLOW_REF='other'), dict(RUNNER_NAME='windows-ci-01'),
+                           dict(GITHUB_WORKFLOW_REF='other'), dict(GITHUB_JOB='native'),
+                           dict(RUNNER_ENVIRONMENT='self-hosted', RUNNER_NAME='windows-ci-02'),
                            dict(AXIOM_RECIPIENT=''), dict(GITHUB_REPOSITORY_ID='1'), dict(AXIOM_BUILD_NUMBER='1')]:
                 with patch.dict(os.environ, change), self.assertRaises(ValueError):
                     delivery.sign_windows('windows', payload)
-            with patch.dict(os.environ, RUNNER_NAME='windows-ci-01'):
+            with patch.dict(os.environ, GITHUB_JOB='native'):
                 self.assertFalse(delivery.sign_windows('winrn', payload))
                 path = self.root / 'rn.tgz'
                 for content in (b'rn', b''):
