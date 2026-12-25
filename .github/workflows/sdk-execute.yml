@@ -44,26 +44,28 @@ jobs:
       entry: sdk
       revision: ${{ inputs.reviewed_sha }}
   regression-proof:
-    if: >-
-      ((github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish')
-    needs: identity
+    needs: [identity, full-regression]
+    if: ${{ !cancelled() && needs.identity.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
-      actions: read
+      contents: read
     steps:
-      - name: Require passing main regression for exact revision
+      - name: Bind regression to this SDK candidate
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          FORMAL: ${{ github.event_name == 'push' || inputs.publish_release }}
+          RESULT: ${{ needs.full-regression.result }}
+          PROOF: ${{ needs.full-regression.outputs.evidence }}
         with:
-          retries: 3
           script: |
-            const {data} = await github.rest.actions.listWorkflowRuns({
-              ...context.repo, workflow_id:'main-regression.yml', branch:'main', event:'push', head_sha:context.sha, per_page:100
-            })
-            const latest = data.workflow_runs.filter(r => r.head_sha === context.sha &&
-              r.head_branch === 'main' && r.event === 'push').sort((a,b) => b.id-a.id)[0]
-            if (latest?.status !== 'completed' || latest.conclusion !== 'success')
-              core.setFailed('No successful latest main regression for this exact revision')
+            const {FORMAL, RESULT, PROOF, GITHUB_RUN_ATTEMPT} = process.env
+            if (FORMAL === 'false' && RESULT === 'skipped' && !PROOF) return
+            if (FORMAL !== 'true' || RESULT !== 'success' || GITHUB_RUN_ATTEMPT !== '1' ||
+                PROOF !== [context.runId, 1, context.sha, context.ref].join(':'))
+              throw Error('Missing or invalid SDK regression')
+            const {data} = await github.rest.repos.getCommit({...context.repo, ref:context.ref})
+            if (data.sha !== context.sha) throw Error('Release tag changed')
+
   desktop-preflight:
     needs: identity
     if: >-
@@ -86,6 +88,12 @@ jobs:
       build: ${{ needs.identity.outputs.build_number }}
       cadence: RELEASE
       preview: ${{ inputs.web_preview == 'validate' }}
+
+  full-regression:
+    needs: identity
+    if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
+    permissions: *queue-permissions
+    uses: ./.github/workflows/main-regression.yml
 
   release-semantic:
     needs: [identity, mac-owner]
@@ -449,8 +457,8 @@ jobs:
 
   # Select once for the run-local Web/RN files and temporary LAN keys.
   mac-owner:
-    needs: identity
-    if: github.event_name != 'pull_request'
+    needs: [identity, regression-proof]
+    if: ${{ !cancelled() && needs.identity.result == 'success' && needs.regression-proof.result == 'success' && github.event_name != 'pull_request' }}
     permissions: *queue-permissions
     uses: ./.github/workflows/sdk-route.yml
     with:

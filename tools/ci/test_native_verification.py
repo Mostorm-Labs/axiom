@@ -62,6 +62,24 @@ class NativeVerificationTest(unittest.TestCase):
                        dict(AXIOM_BUILD_NUMBER='1'), dict(GITHUB_EVENT_NAME='workflow_dispatch')]:
             self.assertFalse(verify_native_sdk.unqualified_check({**env, **change}))
 
+    def test_sdk_regression_build_zero(self):
+        sha = 'a' * 40
+        prefix = 'Mostorm-Labs/axiom/.github/workflows/'
+        for event, actor, ref, workflow in [
+            ('push', 'luckievan', 'refs/tags/v1.2.3', 'sdk-preview-release'),
+            ('workflow_dispatch', 'luckievan', 'refs/tags/v1.2.3', 'sdk-preview-release'),
+            ('workflow_dispatch', 'github-actions[bot]', 'refs/heads/main', 'main-local-mac'),
+            ('workflow_dispatch', 'github-actions[bot]', 'refs/heads/main', 'main-local-win'),
+        ]:
+            env = dict(ENV, GITHUB_REPOSITORY_ID='1306396623', GITHUB_REPOSITORY='Mostorm-Labs/axiom',
+                       GITHUB_EVENT_NAME=event, GITHUB_ACTOR=actor, GITHUB_REF=ref, GITHUB_SHA=sha,
+                       GITHUB_WORKFLOW_REF=prefix + workflow + '.yml@' + ref,
+                       AXIOM_REGRESSION_SHA=sha, GITHUB_RUN_ATTEMPT='1')
+            self.assertTrue(verify_native_sdk.unqualified_check(env))
+            for field in ['GITHUB_SHA', 'GITHUB_RUN_ATTEMPT', 'GITHUB_ACTOR', 'GITHUB_WORKFLOW_REF',
+                          'AXIOM_BUILD_NUMBER', 'AXIOM_REGRESSION_SHA', 'GITHUB_REPOSITORY_ID']:
+                self.assertFalse(verify_native_sdk.unqualified_check(dict(env, **{field: '2'})))
+
     def test_pr_identity_is_required_before_compilation(self):
         invalid = [dict(GITHUB_EVENT_NAME='push'), dict(GITHUB_EVENT_NAME='workflow_dispatch'),
                    dict(GITHUB_ACTIONS='false'), dict(AXIOM_BUILD_NUMBER='1'),
@@ -96,11 +114,11 @@ class NativeVerificationTest(unittest.TestCase):
 
     def test_workflow_separates_pr_evidence_from_production_provenance(self):
         workflow = (verify_native_sdk.REPO / '.github/workflows/ci-native.yml').read_text()
-        self.assertIn("if: (github.event_name == 'pull_request' || github.event_name == 'push')", workflow)
+        self.assertIn("if: (github.event_name == 'pull_request' || github.event_name == 'push' || inputs.regression_sha != '')", workflow)
         self.assertIn('python tools/ci/verify_native_sdk.py "$TARGET"', workflow)
         self.assertIn("if: github.event_name != 'pull_request'", workflow)
         self.assertIn('python tools/release/build_native_sdk.py --target "$TARGET"', workflow)
-        self.assertIn("if: success() && (github.event_name == 'pull_request' || github.event_name == 'push')", workflow)
+        self.assertIn("if: success() && (github.event_name == 'pull_request' || github.event_name == 'push' || inputs.regression_sha != '')", workflow)
         self.assertIn('path: out/ci-native-evidence-${{ matrix.target }}.json', workflow)
         self.assertIn("if: always() && github.event_name != 'pull_request'", workflow)
         self.assertIn('path: out/install-${{ matrix.target }}/native-manifest.json', workflow)

@@ -20,25 +20,33 @@ qualification workflows. Locked published dependencies remain
 the normal consumer source. Every Linux job uses hosted Ubuntu.
 
 `Main regression` runs the complete active-product consumer and cross-platform
-graph for each main push, with a final result job. macOS desktop is not an
+graph only before formal SDK publication, with a final result job. macOS desktop is not an
 active required product: macOS-only paths receive the whitespace check, while
 shared Apple and iOS paths still select iOS device and simulator SDK builds and
 the iPhone/iPad adapter. Generic SDK infrastructure and release contract tests
 run on Ubuntu and Windows; their Mac runs and macOS native/Semantic/Skia desktop
 consumer targets remain available on explicit dispatch. The iOS SDK builds
-already exercise the locked Semantic resolver and offline Store, so PR/main do
+already exercise the locked Semantic resolver and offline Store, so PR/regression do
 not repeat separate iOS Semantic cross-compiles. Platform-neutral iOS/iPadOS
 logical profiles run on Ubuntu; the Apple native adapter still uses macOS.
 The release workflow and directly dispatched full Semantic/Skia consumer
-workflows retain their original macOS targets. `Axiom SDK and demo release` additionally
-requires the newest main push regression for the exact source SHA to have
-succeeded and runs release conformance and semantic validation before either
-tag publication or Web preview publication. Its existing SDK/native build,
-packaging, consumer verification and publication permissions remain in place.
-Main regression and release conformance fail when selected jobs or decision
-evidence are missing or non-passing. A manual main regression does not replace
-the required push run. A new release system therefore cannot publish a commit
-until its first main-push regression has completed successfully.
+workflows retain their original macOS targets.
+
+The SDK tag push or manual tag dispatch with publish_release and reviewed_sha
+calls Main regression once after source, approval and identity checks. No main
+push, PR merge, preview, standalone RN or protocol job starts this graph.
+The trusted main workflow revision and resolved tag must match the candidate.
+Local children dispatch on main and reject drift before checkout. Each checks
+the active parent and route. The parent tracks the returned run ID, validates
+all lanes and binds success to the release run, attempt, SHA and tag before
+owner selection, signing or delivery. PR results never qualify. Web preview
+publication keeps release conformance and semantic checks without the full graph.
+
+Keep formal publication serialized. Existing releases block new regression.
+Never retry an ambiguous dispatch or rebuild a workflow attempt. A fresh run
+for a failed unpublished candidate requires fresh evidence. Drain old releases
+before switching workflows. Use a new tag on the updated main tip. To roll back,
+revert the controller, children and SDK gate together before another release.
 
 A tag-push workflow is loaded from the tagged revision. A tag on a historical
 commit predating this gate therefore runs that historical workflow; repository
@@ -60,10 +68,10 @@ for that exact run and revision. Manual and release builds retain the
 fresh-run guard. Release publication retries must reuse the original verified
 artifacts and never recompile them under an existing Build.
 
-For trusted main pushes, the [runner routing rules](../../../.github/routing/README.md)
+For formal SDK regressions, the [runner routing rules](../../../.github/routing/README.md)
 describe the isolated local builds and queue deadlines. The two hosted
 controllers alone can cancel their own unassigned sibling runs. Public PRs
-always run hosted. G1 provides the Debug Semantic build when selected alongside
+default to hosted. G1 provides the Debug Semantic build when selected alongside
 the environment contracts. Standalone environment validation retains its build.
 The release-set source snapshot runs on failure or explicit dispatch.
 
@@ -71,7 +79,7 @@ The release-set source snapshot runs on failure or explicit dispatch.
 
 Use `g0-conformance.yml` for the PR graph, standalone PROTOCOL diagnostics,
 NIGHTLY and RELEASE. The scheduled run starts at 02:17 UTC and compares two
-runs. Main push runs one logical pass. Manual RELEASE requires a full main
+runs. SDK tag push runs one logical pass. Manual RELEASE requires a full main
 ancestor SHA. Both RELEASE and the SDK dry run require five fresh HOSTED profiles. G1 remains
 independent. `g0-platform-adapters.yml` selects android, apple or windows.
 PRs changing only ordinary shared implementation files in the classifier
