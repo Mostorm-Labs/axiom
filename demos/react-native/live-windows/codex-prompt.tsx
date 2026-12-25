@@ -1,5 +1,5 @@
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType} from 'react';
-import {StyleSheet, Text, TextInput, TurboModuleRegistry, View, type TurboModule} from 'react-native';
+import {findNodeHandle, StyleSheet, Text, TextInput, TurboModuleRegistry, UIManager, View, type TurboModule} from 'react-native';
 import {demoLiveTransport, type DemoController} from '../src/demo-platform';
 import {WindowsEditorOverlaySlot} from '../src/demo-windows-overlay-slot';
 import {createCodexDrawing, promptLimit, type DrawingCommit, type DrawingPreparation, type DrawingStatus, type NativeCodexDrawing} from './codex-drawing.mjs';
@@ -72,6 +72,29 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
   }, [liveOpen, visible, canvasOnly]);
   const sent = useRef('');
   const editing = useRef(false);
+  // Windows RichEdit advances its revision on endEditing as well as change.
+  // TextInput.clear() only knows about changes, so clicking Send can cause
+  // its command to be discarded as stale after focus moves to the button.
+  const revision = useRef<{tag:number; count:number} | null>(null);
+  function observeEdit(count?:number) {
+    const tag = findNodeHandle(input.current);
+    if (tag == null || count == null || !Number.isSafeInteger(count)) return false;
+    const last = revision.current;
+    if (last?.tag === tag && count < last.count) return false;
+    revision.current = {tag, count};
+    return true;
+  }
+  function replaceDraft(value:string) {
+    const last = revision.current;
+    if (last && last.tag === findNodeHandle(input.current)) {
+      // The native count check also protects any text typed since this event.
+      UIManager.dispatchViewManagerCommand(last.tag, 'setTextAndSelection',
+        [last.count, value, value.length, value.length]);
+    } else if (!value) {
+      input.current?.clear();
+    }
+    setPrompt(value);
+  }
   const [keyboardTop, setKeyboardTop] = useState(0);
   const lifetime = useRef(false);
   const current = useRef(isCurrentBoard);
@@ -93,12 +116,11 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
       if (next === 'starting') {
         // Clear the submitted text once. Keep this same editable RichEdit,
         // selection owner and IME through all presentation transitions.
-        input.current?.clear();
         editing.current = false;
-        setPrompt('');
+        replaceDraft('');
       } else if (!['connecting','waiting','planning','drawing','finishing'].includes(next)) {
         if (next !== 'done' && !editing.current) {
-          setPrompt(sent.current);
+          replaceDraft(sent.current);
         }
         sent.current = '';
       }
@@ -144,11 +166,22 @@ export function WindowsCodexPrompt({controller, isCurrentBoard, mount, visible, 
       <View style={styles.row}>
         <TextInput ref={input} testID="demo-codex-input" accessibilityLabel="描述要绘制的内容"
           multiline scrollEnabled submitBehavior="newline" placeholder="让 Codex 绘图…" placeholderTextColor={colors.muted}
-          value={prompt} onChangeText={text=>{if (text.length) editing.current=true;setPrompt(text);}}
+          value={prompt} onChange={({nativeEvent}) => {
+            observeEdit(nativeEvent.eventCount);
+            editing.current = true;
+            setPrompt(nativeEvent.text);
+          }}
+          onEndEditing={({nativeEvent}) => {
+            const {eventCount, text} = nativeEvent as {eventCount?:number; text:string};
+            if (observeEdit(eventCount) && sent.current && !editing.current && text === sent.current) {
+              // The button may already have started the turn before this blur arrived.
+              replaceDraft('');
+            }
+          }}
           onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
           autoCorrect={false} spellCheck={false} maxLength={promptLimit}
           hitSlop={{top:4,bottom:4,left:0,right:0}}
-          style={[styles.input,{height:controlHeight,fontSize:compact ? 15 : 16,color:colors.ink,
+          style={[styles.input,{height:controlHeight,paddingTop:compact ? 8 : 10,fontSize:compact ? 15 : 16,color:colors.ink,
             borderColor:focused ? colors.selection : colors.edge}]} />
         <View style={{width:72}}>
           <Button controlHeight={controlHeight} label={working ? 'Stop' : '发送'}
@@ -167,7 +200,7 @@ const styles = StyleSheet.create({
   panel: {padding:4},
   row: {flexDirection:'row', alignItems:'center', gap:6},
   // RNW RichEdit's default face displayed missing glyphs for Chinese input on Windows.
-  input: {flex:1, minWidth:0, borderWidth:1, borderRadius:5, paddingHorizontal:8, paddingVertical:4,
+  input: {flex:1, minWidth:0, borderWidth:1, borderRadius:5, paddingHorizontal:8, paddingBottom:2,
     fontFamily:'Microsoft YaHei UI', fontSize:16},
   status: {fontSize:13, textAlign:'center', paddingHorizontal:10, paddingVertical:5},
 });
