@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { commandDescriptions } from './command-descriptions.js';
 import { LiveRpcServer, type Target } from './live-rpc.js';
 
 const target = z.object({sessionId:z.string().min(1).max(256),canvasId:z.string().min(1).max(256),connectionId:z.string().min(1).max(256)}).strict();
@@ -24,20 +25,20 @@ export function registerLiveRpcTools(server: McpServer, rpc: LiveRpcServer, poli
     if (!allowed(current, permission)) throw new Error('LIVE_TARGET_UNAVAILABLE');
     return current;
   };
-  server.registerTool('live_targets',{description:'List explicitly registered local targets and their current connection IDs.',inputSchema:{}},async()=>text(rpc.targets().filter(t=>allowed(t,'read'))));
+  server.registerTool('live_targets',{description:commandDescriptions.live_targets,inputSchema:{}},async()=>text(rpc.targets().filter(t=>allowed(t,'read'))));
   server.registerTool('live_sessions',{description:'List currently registered sessions and canvases; names are untrusted display labels and capabilities are Agent declarations.',inputSchema:{}},async()=>text(rpc.sessions().map(s=>({...s,canvases:s.canvases.filter(c=>allowed(c.target,'read'))})).filter(s=>s.canvases.length)));
   server.registerTool('live_select',{description:'Validate and explicitly select the complete current target; pass the returned target to each operation.',inputSchema:{target}},async({target})=>text(checked(target,'read')));
-  server.registerTool('live_revoke',{description:'Revoke this target until the server is restarted. In-flight writes can have unknown outcomes.',inputSchema:{target}},async({target})=>{rpc.revoke(checked(target,'revoke'));return text({revoked:true});});
-  server.registerTool('live_read',{description:'Read the selected live canvas and its complete SDK basis.',inputSchema:{target}},async({target})=>text(await rpc.call(checked(target,'read'),'scene.read')));
-  server.registerTool('live_project_basis',{description:'Read a complete basis without reducing the document to Scene JSON.',inputSchema:{target}},async({target})=>text(await rpc.call(checked(target,'read'),'document.basis')));
-  server.registerTool('live_project_create_shape',{description:'Create a shape in the complete document with a fresh project basis and explicit object ID.',inputSchema:{target,basis:z.any(),shape}},async({target,basis,shape})=>text(await rpc.call(checked(target,'write'),'document.createShape',{basis,shape})));
-  server.registerTool('live_project_transform',{description:'Transform existing objects in the complete document with a fresh project basis.',inputSchema:{target,basis:z.any(),transform}},async({target,basis,transform})=>text(await rpc.call(checked(target,'write'),'document.transform',{basis,transform})));
-  server.registerTool('live_managed_info',{description:'Read the managed project identity and expected saved version; no lease is exposed.',inputSchema:{target}},async({target})=>text(await rpc.call(checked(target,'read'),'document.managedInfo')));
-  server.registerTool('live_managed_save',{description:'Save an explicitly managed project with a fresh basis and expected managed version.',inputSchema:{target,basis:z.any(),managed}},async({target,basis,managed})=>text(await rpc.call(checked(target,'write'),'document.managedSave',{basis,managed})));
-  server.registerTool('live_import',{description:'Import with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying.',inputSchema:{target,basis:z.any(),scene:z.any()}},async({target,basis,scene})=>text(await rpc.call(checked(target,'write'),'scene.import',{basis,scene})));
-  server.registerTool('live_patch',{description:'Patch with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying.',inputSchema:{target,basis:z.any(),changes:z.array(z.any()).max(4096)}},async({target,basis,changes})=>text(await rpc.call(checked(target,'write'),'scene.patch',{basis,changes})));
-  server.registerTool('live_patch_atomic',{description:'Request atomic patch only if the selected Agent advertises scene.patchAtomic.',inputSchema:{target,basis:z.any(),changes:z.array(z.any()).max(4096)}},async({target,basis,changes})=>text(await rpc.call(checked(target,'write'),'scene.patchAtomic',{basis,changes})));
-  server.registerTool('live_screenshot',{description:'Read a PNG; this is not a durability or presentation acknowledgement.',inputSchema:{target}},async({target})=>{
+  server.registerTool('live_revoke',{description:commandDescriptions.live_revoke,inputSchema:{target}},async({target})=>{rpc.revoke(checked(target,'revoke'));return text({revoked:true});});
+  server.registerTool('live_read',{description:commandDescriptions.live_read,inputSchema:{target}},async({target})=>text(await rpc.call(checked(target,'read'),'scene.read')));
+  server.registerTool('live_project_basis',{description:commandDescriptions.live_project_basis,inputSchema:{target}},async({target})=>text(await rpc.call(checked(target,'read'),'document.basis')));
+  server.registerTool('live_project_create_shape',{description:commandDescriptions.live_project_create_shape,inputSchema:{target,basis:z.any(),shape}},async({target,basis,shape})=>text(await rpc.call(checked(target,'write'),'document.createShape',{basis,shape})));
+  server.registerTool('live_project_transform',{description:commandDescriptions.live_project_transform,inputSchema:{target,basis:z.any(),transform}},async({target,basis,transform})=>text(await rpc.call(checked(target,'write'),'document.transform',{basis,transform})));
+  server.registerTool('live_managed_info',{description:commandDescriptions.live_managed_info,inputSchema:{target}},async({target})=>text(await rpc.call(checked(target,'read'),'document.managedInfo')));
+  server.registerTool('live_managed_save',{description:commandDescriptions.live_managed_save,inputSchema:{target,basis:z.any(),managed}},async({target,basis,managed})=>text(await rpc.call(checked(target,'write'),'document.managedSave',{basis,managed})));
+  server.registerTool('live_import',{description:commandDescriptions.live_import,inputSchema:{target,basis:z.any(),scene:z.any()}},async({target,basis,scene})=>text(await rpc.call(checked(target,'write'),'scene.import',{basis,scene})));
+  server.registerTool('live_patch',{description:commandDescriptions.live_patch,inputSchema:{target,basis:z.any(),changes:z.array(z.any()).max(4096)}},async({target,basis,changes})=>text(await rpc.call(checked(target,'write'),'scene.patch',{basis,changes})));
+  server.registerTool('live_patch_atomic',{description:commandDescriptions.live_patch_atomic,inputSchema:{target,basis:z.any(),changes:z.array(z.any()).max(4096)}},async({target,basis,changes})=>text(await rpc.call(checked(target,'write'),'scene.patchAtomic',{basis,changes})));
+  server.registerTool('live_screenshot',{description:commandDescriptions.live_screenshot,inputSchema:{target}},async({target})=>{
     const image=await rpc.call(checked(target,'read'),'scene.screenshot');
     if (!image || image.mimeType !== 'image/png' || typeof image.data !== 'string' || image.data.length > Math.ceil(8*1024*1024/3)*4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(image.data) || Buffer.byteLength(image.data,'base64') > 8*1024*1024 || !Number.isSafeInteger(image.width) || image.width <= 0 || !Number.isSafeInteger(image.height) || image.height <= 0 || typeof image.generation !== 'string') throw new Error('LIVE_SCREENSHOT_INVALID');
     return {content:[{type:'image' as const,mimeType:'image/png',data:image.data},{type:'text' as const,text:JSON.stringify({width:image.width,height:image.height,generation:image.generation})}]};

@@ -16,7 +16,16 @@ commit and durability are checked separately by the existing import path.
 IDs are nonzero 128-bit values encoded as 32 lowercase hex digits. Positions
 are document-space units; `[a,b,c,d,tx,ty]` maps `(x,y)` to
 `(a*x+c*y+tx,b*x+d*y+ty)`. Shape dimensions are local units, and colors are
-RGBA channels in 0–1. Connector endpoints refer to shape IDs or contain free
+RGBA channels in 0–1. Draft files preserve and compare all supplied shape style values,
+including disabled colors and widths.
+For a shape with `strokeEnabled: false`, canonical Runtime state stores no
+stroke color or width. Runtime export supplies valid default values for those
+fields; it cannot round-trip the disabled input color or width. Comparison of
+Scene objects ignores those fields while the stroke is disabled, so changing
+only those fields is already applied. To restore a specific stroke, set
+`strokeEnabled: true` and supply the desired color and width explicitly.
+The same rule applies to fill color while `fillEnabled` is false.
+Connector endpoints refer to shape IDs or contain free
 points; hints are normalized target coordinates and cannot equal the center.
 Connector stroke `null` means no explicit canonical stroke property, not a
 request to erase a stroke. Marker values retain the Runtime marker enum. Round
