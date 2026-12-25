@@ -1,6 +1,16 @@
 name: sdk execution
 on:
   workflow_call:
+    # The publication policy checks actual values only in publication modes.
+    secrets:
+      AXIOM_STORE_TOKEN:
+        required: false
+      AXIOM_RELEASE_APPROVAL:
+        required: false
+      AXIOM_NPM_TOKEN:
+        required: false
+      WECOM_ROBOTS_KEY:
+        required: false
     inputs:
       reviewed_sha:
         type: string
@@ -766,6 +776,8 @@ jobs:
     needs: [identity, mac-owner]
     permissions: *queue-permissions
     uses: ./.github/workflows/rn-execute.yml
+    secrets:
+      AXIOM_STORE_TOKEN: ${{ needs.mac-owner.outputs.owner == 'hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
     with:
       owner: ${{ needs.mac-owner.outputs.owner }}
       release_build_number: ${{ needs.identity.outputs.build_number }}
