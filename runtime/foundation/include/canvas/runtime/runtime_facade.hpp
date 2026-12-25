@@ -29,6 +29,7 @@ class RuntimeFacade {
   [[nodiscard]] virtual ProgrammaticEraseResult applyProgrammaticErase(const ProgrammaticEraseRequest&) { return {}; }
   [[nodiscard]] virtual ProgrammaticShapeResult createProgrammaticShape(const ProgrammaticShapeRequest&) { return {}; }
   [[nodiscard]] virtual ProgrammaticShapeResult insertProgrammaticShapesAtomic(const std::vector<ProgrammaticShapeRequest>&, std::uint64_t) { return {}; }
+  [[nodiscard]] virtual ProgrammaticShapeResult insertProgrammaticShapesGrouped(const std::vector<ProgrammaticShapeRequest>&, std::uint64_t, foundation::ObjectId, foundation::ObjectId) { return {}; }
   [[nodiscard]] virtual ProgrammaticShapeSnapshot readProgrammaticShape(foundation::ObjectId) const { return {}; }
   [[nodiscard]] virtual ProgrammaticStrokeResult createProgrammaticText(const ProgrammaticTextRequest&) { return {}; }
   [[nodiscard]] virtual ProgrammaticTextResult updateProgrammaticText(const ProgrammaticTextUpdate&) { return {}; }
@@ -36,6 +37,9 @@ class RuntimeFacade {
   [[nodiscard]] virtual std::optional<std::string> readProgrammaticText(foundation::ObjectId) const { return {}; }
   [[nodiscard]] virtual ProgrammaticPlainTextSnapshot readProgrammaticPlainText(foundation::ObjectId) const { return {}; }
   [[nodiscard]] virtual ProgrammaticTextResult transformProgrammaticObjects(const ProgrammaticTransformRequest&) { return {}; }
+  [[nodiscard]] virtual ProgrammaticInkError beginProgrammaticIntentGroup(foundation::ObjectId, std::uint64_t) noexcept { return ProgrammaticInkError::kRejected; }
+  [[nodiscard]] virtual std::optional<ProgrammaticIntentGroup> readProgrammaticIntentGroup(foundation::ObjectId) const { return {}; }
+  [[nodiscard]] virtual ProgrammaticInkError finishProgrammaticIntentGroup(foundation::ObjectId) noexcept { return ProgrammaticInkError::kRejected; }
   [[nodiscard]] virtual ProgrammaticTextResult deleteProgrammaticObjects(const ProgrammaticDeleteRequest&) { return {}; }
   [[nodiscard]] virtual ProgrammaticObjectQueryResult queryProgrammaticObjects(const ProgrammaticObjectQuery&) const { return {}; }
   [[nodiscard]] virtual ProgrammaticSceneIndex readProgrammaticSceneIndex() const { return {}; }

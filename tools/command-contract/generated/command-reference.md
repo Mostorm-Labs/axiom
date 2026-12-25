@@ -19,6 +19,12 @@ Contract 0.1.0; W0 candidate, not a new SDK ABI.
 | `live_project_basis` | read | Read a complete basis without reducing the document to Scene JSON. |
 | `live_project_create_shape` | write | Create a shape in the complete document with a fresh project basis and explicit object ID. |
 | `live_project_transform` | write | Transform existing objects in the complete document with a fresh project basis. |
+| `live_intent_begin` | write | Begin a session-owned Runtime intent group using a fresh project basis and caller group ID. |
+| `live_intent_read` | read | Read the committed batch receipts of this session-owned group with a fresh project basis. |
+| `live_intent_finish` | write | Close this intent group and retain its committed receipts without undoing them. |
+| `live_intent_preview` | write | Prepare a grouped transform and return value-only preview matrices without committing. |
+| `live_intent_transform` | write | Commit one transform batch into the session-owned intent group. |
+| `live_intent_insert` | write | Atomically insert root shapes as one batch in the session-owned intent group. |
 | `live_managed_info` | read | Read the managed project identity and expected saved version; no lease is exposed. |
 | `live_managed_save` | write | Save an explicitly managed project with a fresh basis and expected managed version. |
 | `live_import` | write | Import with a fresh SDK basis. Inspect partial results and unknown outcomes before retrying. |

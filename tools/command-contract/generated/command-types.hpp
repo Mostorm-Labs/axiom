@@ -58,6 +58,42 @@ struct LiveProjectTransformParams {
   LiveBasis basis;
   Json transform;
 };
+struct LiveIntentBeginParams {
+  LiveTarget target;
+  LiveBasis basis;
+  std::string groupId;
+};
+struct LiveIntentReadParams {
+  LiveTarget target;
+  LiveBasis basis;
+  std::string groupId;
+};
+struct LiveIntentFinishParams {
+  LiveTarget target;
+  LiveBasis basis;
+  std::string groupId;
+};
+struct LiveIntentPreviewParams {
+  LiveTarget target;
+  LiveBasis basis;
+  std::string groupId;
+  std::string batchId;
+  Json transform;
+};
+struct LiveIntentTransformParams {
+  LiveTarget target;
+  LiveBasis basis;
+  std::string groupId;
+  std::string batchId;
+  Json transform;
+};
+struct LiveIntentInsertParams {
+  LiveTarget target;
+  LiveBasis basis;
+  std::string groupId;
+  std::string batchId;
+  Json objects;
+};
 struct LiveManagedInfoParams {
   LiveTarget target;
 };

@@ -12,6 +12,12 @@ TypeScript declarations and a modular WASM engine. Each instance owns a fresh
 engine, document and input lifetime. Application HTML IDs, toolbar state, globals
 and sample `_sdk_*` exports are not dependencies of the public module.
 
+W16 candidate: grouped programmatic transforms and shape insertions, and cooperative incremental
+Scene cancellation are bounded by `sdk/api/scene-json.md`. Runtime retains the
+group History and in-memory commit receipts; each successful transform remains
+an Operation, and neither a group nor preview is a persistence acknowledgement.
+The JavaScript facade owns only value transport and signal observation.
+
 - All Id128 values retain 32 lowercase hexadecimal digits. All uint64 revisions,
   stamps and tokens use decimal strings. Unknown enums and malformed values
   reject; they do not select a fallback object or primary-only operation.

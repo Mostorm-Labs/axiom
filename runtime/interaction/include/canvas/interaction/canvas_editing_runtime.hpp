@@ -223,6 +223,14 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] runtime::ClipboardResult clipboardCommand(const runtime::ClipboardRequest&, const runtime::MultiSelectionProjection&);
   [[nodiscard]] bool beginExplicitIntent() noexcept;
   [[nodiscard]] bool prepareExplicitIntent(std::span<const semantic::Operation> operations);
+  [[nodiscard]] bool prepareGroupedExplicitIntent(
+      semantic::ObjectId groupId, std::span<const semantic::Operation> operations);
+  [[nodiscard]] bool prepareGroupedExplicitIntent(
+      semantic::ObjectId groupId, semantic::ObjectId batchId,
+      std::span<const semantic::Operation> operations);
+  [[nodiscard]] bool beginIntentGroup(semantic::ObjectId groupId) noexcept;
+  [[nodiscard]] std::optional<runtime::ProgrammaticIntentGroup> readIntentGroup(semantic::ObjectId groupId) const;
+  [[nodiscard]] bool finishIntentGroup(semantic::ObjectId groupId) noexcept;
   [[nodiscard]] bool commitExplicitIntent() noexcept;
   void abortExplicitIntent() noexcept;
   [[nodiscard]] bool registerInputSource(input::InputSourceId source,
@@ -276,6 +284,9 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
       const runtime::CanvasAppearance&, std::optional<foundation::ObjectId> = std::nullopt) noexcept;
   [[nodiscard]] bool insertProgrammaticShapesAtomic(
       std::span<const runtime::ProgrammaticShapeRequest>, std::uint64_t generation) noexcept;
+  [[nodiscard]] bool insertProgrammaticShapesGrouped(
+      std::span<const runtime::ProgrammaticShapeRequest>, std::uint64_t generation,
+      semantic::ObjectId groupId, semantic::ObjectId batchId) noexcept;
   [[nodiscard]] std::optional<foundation::ObjectId> createProgrammaticText(
       double x, double y, double width, std::string_view content,
       std::optional<foundation::ObjectId> parent = std::nullopt,
@@ -287,7 +298,10 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] std::optional<bool> orderProgrammaticObjects(const std::vector<foundation::ObjectId>&, bool) noexcept;
   [[nodiscard]] std::optional<bool> styleProgrammaticObjects(const std::vector<foundation::ObjectId>&, const runtime::AppearancePatch&) noexcept;
   [[nodiscard]] std::optional<bool> transformProgrammaticObjects(
-      std::span<const foundation::ObjectId>, const semantic::Transform2D&, std::uint64_t generation) noexcept;
+      std::span<const foundation::ObjectId>, const semantic::Transform2D&, std::uint64_t generation,
+      std::optional<semantic::ObjectId> groupId = std::nullopt,
+      std::optional<semantic::ObjectId> batchId = std::nullopt, bool preview = false,
+      std::vector<runtime::ProgrammaticTextResult::PreviewTransform>* previewValues = nullptr) noexcept;
   [[nodiscard]] std::optional<bool> deleteProgrammaticObjects(
       std::span<const foundation::ObjectId>, std::uint64_t generation) noexcept;
   [[nodiscard]] bool selectTool(ToolMode mode) noexcept;
@@ -803,7 +817,11 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   bool commitPartialEraseItems(std::uint64_t,std::vector<semantic::EraseMaskAddItem>)noexcept;
   std::shared_ptr<CpuPendingEraseState> cpuPending_;
   std::optional<RuntimeSceneRecord> editingPendingBasis_;
-  [[nodiscard]] bool prepareExplicitIntentInternal(std::span<const semantic::Operation>, bool);
+  [[nodiscard]] bool prepareExplicitIntentInternal(std::span<const semantic::Operation>, bool,
+      std::optional<semantic::ObjectId> = std::nullopt);
+  [[nodiscard]] bool canAppendIntentGroup(semantic::ObjectId, semantic::ObjectId) const noexcept;
+  [[nodiscard]] std::optional<std::vector<semantic::ObjectRecord>> prepareProgrammaticShapes(
+      std::span<const runtime::ProgrammaticShapeRequest>) const;
   [[nodiscard]] bool submitHistoryIntent(std::span<const semantic::Operation>,
       std::span<const HistoryExpectation>, EditorHistory::IntentCommit, void*);
   bool textReady() const noexcept override;
@@ -1056,6 +1074,9 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   interaction::EditorHistory history_;
   std::unique_ptr<semantic::PreparedOperationIntent> explicitIntent_;
   std::optional<interaction::EditorHistory::PreparedEntry> explicitIntentHistory_;
+  std::unordered_map<semantic::ObjectId, runtime::ProgrammaticIntentGroup, foundation::ObjectIdHash> intentGroups_;
+  std::optional<semantic::ObjectId> pendingIntentGroup_;
+  std::optional<runtime::ProgrammaticIntentBatch> pendingIntentBatch_;
   bool explicitIntentActive_ = false;
   render::SkiaRenderer skiaRenderer_;
   std::uint64_t erasePresentationInputRevision_=1;

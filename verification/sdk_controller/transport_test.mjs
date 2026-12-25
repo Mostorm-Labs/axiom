@@ -125,6 +125,77 @@ test('Atomic RN transport never falls back if native capability is missing',asyn
  assert.deepEqual(calls,['version']);await c.close();
 });
 
+test('Portable controller advertises cooperative cancellation and cancels before native dispatch',async()=>{
+ const calls=[],target={runtimeEpoch:'1',viewId:'2',viewEpoch:'3',attachmentEpoch:'4'};
+ const documentId='10000000000000000000000000000000',id='20000000000000000000000000000000';
+ const basis={owner:'A',documentId,target,generation:'1'};
+ const object={id,kind:'shape',shape:'rectangle',transform:[1,0,0,1,5,6],width:10,height:12,
+   style:{fill:[1,1,1,1],stroke:[0,0,0,1],fillEnabled:true,strokeEnabled:true,strokeWidth:1,opacity:1}};
+ const c=module.createTransportController({owner:'A',version:'test',async request(command){
+   calls.push(command);
+   if(command==='version')return {ok:true,features:{scenePatchAtomic:1}};
+   if(command==='state')return {ok:true,value:{documentId,target,generation:'1'}};
+   if(command==='readSceneIndex')return {ok:true,value:{generation:'1',objects:[]}};
+   throw Error('unexpected native write');
+ },subscribe(){return()=>{};},async close(){}});
+ const info=await c.readBuildInfo();assert.equal(info.features.sceneIncrementalCancellation,1);
+ const signal=new AbortController();signal.abort();
+ const result=await c.importSceneJson({version:1,objects:[object]},{basis,signal:signal.signal});
+ assert.equal(result.failed.code,'CANCELLED');assert.equal(result.failed.outcome,'rejected');
+ assert.equal(calls.includes('createShape'),false);await c.close();
+});
+
+test('Portable incremental Scene submission captures values while borrowing the signal',async()=>{
+ let release;const gate=new Promise(r=>release=r),calls=[];
+ const target={runtimeEpoch:'1',viewId:'2',viewEpoch:'3',attachmentEpoch:'4'};
+ const documentId='10000000000000000000000000000000',id='20000000000000000000000000000000';
+ let generation='1',first=true;
+ const basis={owner:'A',documentId,target:{...target},generation};
+ const object={id,kind:'shape',shape:'rectangle',transform:[1,0,0,1,5,6],width:10,height:12,
+   style:{fill:[1,1,1,1],stroke:[0,0,0,1],fillEnabled:true,strokeEnabled:true,strokeWidth:1,opacity:1}};
+ const c=module.createTransportController({owner:'A',version:'test',async request(command,args){
+   calls.push({command,args});
+   if(command==='state'){if(first){first=false;await gate;}return {ok:true,value:{documentId,target,generation}};}
+   if(command==='readSceneIndex')return {ok:true,value:{generation,objects:[]}};
+   if(command==='createShape'){generation='2';return {ok:true,commit:{operationId:id,runtimeEpoch:'1',ordinal:'1'}};}
+   throw Error('unexpected command');
+ },subscribe(){return()=>{};},async close(){}});
+ const controller=new AbortController();
+ const pending=c.importSceneJson({version:1,objects:[object]},{basis,signal:controller.signal});
+ object.transform[4]=999;basis.target.viewEpoch='99';release();
+ const result=await pending;
+ assert.equal(result.status,'applied');assert.equal(calls.find(x=>x.command==='createShape').args.bounds.x,5);
+ await c.close();
+});
+
+test('Intent group transport fences SDK owner and delegates value requests',async()=>{
+ const calls=[],groupId='10000000000000000000000000000001',batchId='10000000000000000000000000000002';
+ const basis={owner:'A',documentId:'10000000000000000000000000000003',target:{runtimeEpoch:'1',viewId:'2',viewEpoch:'3',attachmentEpoch:'4'},generation:'5'};
+ const c=module.createTransportController({owner:'A',version:'test',async request(command,args){
+   calls.push({command,args});
+   if(command==='version')return {ok:true,features:{programmaticIntentGroup:1}};
+   if(command==='readIntentGroup')return {ok:true,bytes:new Uint8Array(),value:{closed:false,historyApplied:true,batches:[]}};
+   if(command==='previewGroupTransformObjects')return {ok:true,bytes:new Uint8Array(),changed:true,preview:[]};
+   if(command==='beginIntentGroup'||command==='finishIntentGroup')return {ok:true,bytes:new Uint8Array()};
+   return {ok:true,bytes:new Uint8Array(),changed:true};
+ },subscribe(){return()=>{};},async close(){}});
+ await assert.rejects(c.beginIntentGroup({groupId,basis:{...basis,owner:'foreign'}}),e=>e.code==='WRONG_RUNTIME');
+ assert.equal(calls.length,0);
+ assert.deepEqual(await c.beginIntentGroup({groupId,basis}),{ok:true});
+ assert.deepEqual(await c.previewIntentGroupTransform({groupId,batchId,basis,objectIds:[groupId],matrix:[1,0,0,1,2,0]}),{ok:true,changed:true,preview:[]});
+ await c.transformIntentGroup({groupId,batchId,basis,objectIds:[groupId],matrix:[1,0,0,1,2,0]});
+ assert.equal((await c.readIntentGroup({groupId,basis})).historyApplied,true);
+ const object={id:'10000000000000000000000000000004',kind:'shape',shape:'rectangle',transform:[1,0,0,1,5,6],width:10,height:12,
+   style:{fill:[1,1,1,1],stroke:[0,0,0,1],fillEnabled:true,strokeEnabled:true,strokeWidth:1,opacity:1}};
+ await c.insertIntentGroupShapes({groupId,batchId,basis,objects:[object]});
+ const beforeUnsupported=calls.length;
+ await assert.rejects(c.insertIntentGroupShapes({groupId,batchId,basis,objects:[{...object,transform:[2,0,0,1,5,6]}]}),e=>e.code==='UNSUPPORTED_ATOMIC');
+ assert.equal(calls.length,beforeUnsupported);
+ const begin=calls.find(x=>x.command==='beginIntentGroup');
+ assert.deepEqual(begin.args.basis,{documentId:basis.documentId,target:basis.target,generation:basis.generation});
+ await c.finishIntentGroup({groupId,basis});await c.close();
+});
+
 test('Native reads reject while close is waiting for its owner',async()=>{
  let release;const barrier=new Promise(r=>release=r);
  const c=module.createTransportController({owner:'A',version:'0.3.0',async request(){return {ok:true,value:{}};},subscribe(){return()=>{};},close:()=>barrier});

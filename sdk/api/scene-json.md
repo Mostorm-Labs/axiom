@@ -68,6 +68,20 @@ successful item. An `unknown` failed outcome requires inspecting
 the target at a fresh generation before retrying; reported commits establish
 Runtime application, not presentation or Axis durability.
 
+`readBuildInfo().features.sceneIncrementalCancellation === 1` advertises that
+the incremental APIs optionally accept an `AbortSignal` in their options.
+Cancellation is cooperative between items: a pending item is allowed to
+finish, and no subsequent item is dispatched after cancellation is observed.
+The result reports the known committed prefix and the first cancelled item as
+`failed` with code `CANCELLED` and outcome `rejected`; `remainingFrom` still
+points after that item. If the pending item's result is unknown, that unknown
+outcome takes precedence over cancellation. Re-read and reconcile the failed
+item before any deliberate retry. Cancellation does not undo committed items,
+and a caller waiting on an unresponsive in-flight operation may still wait for
+that operation to settle. A signal that stops providing a boolean `aborted`
+value reports `INVALID_SIGNAL` at the next item, preserving the known prefix.
+Atomic APIs do not accept this option.
+
 `readBuildInfo().features.scenePatchAtomic === 1` advertises the separate
 `importSceneJsonAtomic(scene, {basis})` and `applyScenePatchAtomic(changes,
 {basis})` methods. This first version accepts only additions of root shapes
@@ -83,3 +97,55 @@ below 4096. Inputs are copied at invocation. A rejected native command has not
 committed; a lost response or transport failure after dispatch has unknown
 outcome, and requires a fresh read before any deliberate retry. Runtime commit
 does not imply presentation, local durability or cloud acknowledgement.
+
+### Grouped programmatic edits
+
+`readBuildInfo().features.programmaticIntentGroup === 1` advertises the
+Runtime-owned grouped edit path. `beginIntentGroup({groupId,basis})`
+starts an empty group. The caller supplies a fresh nonzero 128-bit `groupId`
+and distinct nonzero 128-bit `batchId` values for its requests; a group ID
+is scoped to the current Runtime lifetime. The host must isolate these IDs
+between its authorized clients: an ID is not an access grant. Every request
+also carries a fresh, complete SDK `basis` for the current document and target.
+
+`previewIntentGroupTransform({groupId,batchId,basis,objectIds,matrix})`
+prepares the same bounded transform as a commit and returns parent-local
+object matrices as value data. It does not present pixels, write a canonical
+Operation or add a History item. Its basis can become stale immediately;
+the caller must read a fresh basis before a later commit. Preparing, rejecting
+or cancelling a preview never commits it.
+
+`transformIntentGroup` accepts the same request and applies its supported
+object transform as one atomic Runtime Operation. `insertIntentGroupShapes`
+accepts one nonempty array of at most 4096 root shapes with translation-only
+transforms, assigning one canonical InsertObjects Operation to the batch.
+Existing or repeated object IDs reject the batch; there is no implicit replay.
+Successful calls with the
+same group are one local History action. These calls commit incrementally:
+the entire group is not an atomic transaction and earlier successful batches
+remain committed if a later batch rejects. A no-change transform records the
+batch ID with an empty `commits` array and creates no Operation or History
+action. An intervening edit to a group target, or one that cannot be
+safely reordered, causes an append or subsequent Undo to reject rather than
+remove that edit. Independent edits retain their own History action. Undo and
+Redo use the normal local History ordering and emit compensating Operations.
+
+`readIntentGroup({groupId,basis})` returns the committed batch IDs and each
+Operation ID, Runtime epoch, ordinal and semantic generation. A repeated
+committed `batchId` is rejected before a new write. After a lost response,
+obtain a fresh basis and inspect this receipt before deciding what to do; do
+not automatically resend. `finishIntentGroup` closes the group while retaining
+its committed receipt; it does not undo already committed batches. A lost
+finish response can be resolved by reading `closed`. `historyApplied` is false
+if the entry is undone, discarded, or the group has no committed batch; it is
+not a durability indicator. Runtime destruction, process failure or restore
+discards this in-memory receipt; absence after that point does not establish
+whether an earlier write committed. Consult the authorized document and its
+durable Operation history instead. At most 128 group IDs and 4096 committed
+Operations per group are retained per Runtime lifetime; no silent eviction or
+cross-Runtime token reuse occurs.
+
+This initial grouped path supports programmatic transforms and root shape
+insertions only. It does not silently fall back to independent `ScenePatch`
+operations, supply an isolated renderer, or extend the default MCP. The host rechecks read/write permission
+for every request and owns cancellation, presentation and persistence policy.

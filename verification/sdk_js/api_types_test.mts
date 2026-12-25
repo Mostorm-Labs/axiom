@@ -48,10 +48,23 @@ const legacyImportFeature:0|1=sdk.readBuildInfo().features.nearhubLegacyImport;
 const programmaticInkFeature:1=sdk.readBuildInfo().features.programmaticInk;
 const atomicFeature:1=sdk.readBuildInfo().features.scenePatchAtomic;
 const atomicBasis=await sdk.readSceneBasis();
+const cancellationFeature:1=sdk.readBuildInfo().features.sceneIncrementalCancellation;
+const groupFeature:1=sdk.readBuildInfo().features.programmaticIntentGroup;
+const groupId='10000000000000000000000000000001',batchId='10000000000000000000000000000002';
+await sdk.beginIntentGroup({groupId,basis:atomicBasis});
+const preview=await sdk.previewIntentGroupTransform({groupId,batchId,basis:atomicBasis,objectIds:[groupId],matrix:[1,0,0,1,5,0]});
+const previewMatrix:[number,number,number,number,number,number]|undefined=preview.preview[0]?.matrix;
+const group=await sdk.readIntentGroup({groupId,basis:atomicBasis});
+const groupGeneration:string|undefined=group.batches[0]?.commits[0]?.generation;
+// @ts-expect-error group transforms require a batch identity
+await sdk.transformIntentGroup({groupId,basis:atomicBasis,objectIds:[groupId],matrix:[1,0,0,1,5,0]});
+await sdk.applyScenePatch([],{basis:atomicBasis,signal:new AbortController().signal});
+// @ts-expect-error cancellation signals expose a boolean aborted state
+await sdk.applyScenePatch([],{basis:atomicBasis,signal:{aborted:'yes'}});
 const atomicResult=await sdk.applyScenePatchAtomic([],{basis:atomicBasis});
 const atomicStatus:'applied'|'noChange'=atomicResult.status;
 await sdk.importSceneJsonAtomic({version:1,objects:[]},{basis:atomicBasis});
-void [atomicFeature,atomicStatus];
+void [atomicFeature,atomicStatus,cancellationFeature,groupFeature,previewMatrix,groupGeneration];
 void [legacyImportFeature,programmaticInkFeature,sdk.importLegacyJson,sdk.beginLegacyImport];
 void sdk.submitStroke({brush:{size:4,color:[0,0,1,1],pressureSource:2},samples:[{x:1,y:2,tMs:0,pressure:.5}]});
 void sdk.erasePath({points:[[1,2],[3,4]],diameter:6});

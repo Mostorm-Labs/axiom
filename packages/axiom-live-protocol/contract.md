@@ -72,6 +72,31 @@ six-number affine matrix and delegates to the SDK `transformObjects` path.
 Project and Scene reads are distinct per-session write fences: a project
 write needs a fresh `document.basis`, while Scene writes still need `scene.read`.
 
+The optional `document.intentBegin`, `document.intentRead`,
+`document.intentFinish`, `document.intentPreview`, `document.intentTransform`
+and `document.intentInsert` capabilities use the SDK grouped edit contract in
+`sdk/api/scene-json.md`. The Agent advertises them only when the matching SDK
+and all required Controller methods are available. Each request carries the
+complete fresh project basis, the Runtime group identity, and a host-derived
+`scopeEpoch` (the owner’s decimal string, or an Agent-generated decimal token
+for the current activation when the owner does not supply one).
+Preview and mutations additionally carry a batch identity and typed transform
+or root shapes. Preview requires write permission even though it does not
+commit; receipt reads require read permission. Each request consumes the fresh
+project basis. The Agent checks authorization and the owner epoch before and
+after dispatch; an admitted write can still finish after revocation.
+
+The TypeScript MCP adapter binds caller-selected group IDs to private random
+Runtime IDs per MCP session and logical target. A different MCP session cannot
+use or query the group merely by guessing the caller ID. Reconnection requires
+a newly selected target and basis; a changed owner authorization epoch fences
+old groups. Hosts without a scope epoch must stop the Agent when consent is
+withdrawn or the board changes. A lost write response remains unknown: after
+the old request settles or disconnects, reselect, read a fresh basis and query
+the session-owned group. Never replay automatically. The receipt survives
+History pruning while that Runtime lives; it is not persisted across Runtime
+restart, and an unavailable receipt does not prove an earlier write absent.
+
 When a trusted exclusive owner supplies managed-project capabilities, it may
 advertise `document.managedInfo` and `document.managedSave`. The former returns
 the managed ID, document ID, saved revision and content hash, or

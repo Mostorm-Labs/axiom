@@ -9,6 +9,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/scene/geometry_chunk.hpp"
 
 #include <algorithm>
+#include <limits>
 
 namespace canvas {
 
@@ -244,6 +245,7 @@ bool IncrementalRuntimeCoordinator::prepareIntent(const ISemanticSceneCompiler& 
         input.changes->afterGeneration() != input.after_generation ||
         input.after_generation <= input.before_generation) return false;
     try {
+        if (binding_._scene.revision().value() == std::numeric_limits<std::uint64_t>::max()) return false;
         if (checkpointFails(RuntimeCheckpoint::kBeforeRuntimePrepare)) return false;
         auto runtime = runtimeScene_.prepare(input.post_state);
         if (!runtime) return false;
@@ -254,6 +256,10 @@ bool IncrementalRuntimeCoordinator::prepareIntent(const ISemanticSceneCompiler& 
         if (checkpointFails(RuntimeCheckpoint::kBeforeBoundsPrepare)) return false;
         auto snapshot = effective.compileFull(input.post_state);
         if (!snapshot) return false;
+        // Scene revisions also advance for derived resource publications, so
+        // they must not be forced to equal the semantic generation.
+        snapshot.value().sourceRevision = SceneRevision(std::max(
+            binding_._scene.revision().value() + 1U, input.after_generation.value()));
         if (checkpointFails(RuntimeCheckpoint::kAfterBoundsPrepare)) return false;
         auto scene = binding_._scene.prepareIntent(std::move(snapshot.value()), input.after_generation,
                                                     &IncrementalRuntimeCoordinator::transactionCheckpoint, this);

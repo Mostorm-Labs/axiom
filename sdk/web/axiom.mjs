@@ -1,10 +1,10 @@
 import {bindCpuWorkerOwner,unbindCpuWorkerOwner} from './internal/cpu-worker-owner.mjs';
 import {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError} from '../api/axiom.mjs';
-import {copyDiagnosticsOptions, copyValue, fontImportArgs} from '../api/internal/values.mjs';
+import {copyDiagnosticsOptions, copyValue, fontImportArgs, intentGroupArgs} from '../api/internal/values.mjs';
 import {adaptController} from '../api/internal/controller.mjs';
 import {createManagedFonts, fontAssetSource} from '../api/internal/managed-fonts.mjs';
 import {attachAnchorLayer} from './internal/anchor-layer.mjs';
-import {readSceneBasis,exportSceneJson,importSceneJson,applyScenePatch,importSceneJsonAtomic,applyScenePatchAtomic} from '../api/internal/scene-json.mjs';
+import {readSceneBasis,exportSceneJson,importSceneJson,applyScenePatch,importSceneJsonAtomic,applyScenePatchAtomic,validateIntentGroupShapes} from '../api/internal/scene-json.mjs';
 export {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError};
 export {validateSceneJson} from '../api/internal/scene-json.mjs';
 export {createWebCommandClient} from '../api/internal/web-commands.mjs';
@@ -846,6 +846,14 @@ export async function createRuntime({mount, documentId, restore, initialResource
         throw error;
       } finally {signal?.removeEventListener('abort',abort);}
     };
+    const groupCommand=(name,input,mode='basic')=>{
+      try {
+        const args=intentGroupArgs(id,input,mode);
+        if(mode==='shapes')validateIntentGroupShapes(args.objects);
+        if(call('version').features?.programmaticIntentGroup!==1)throw new AxiomError('UNSUPPORTED');
+        return enqueue(()=>call(name,args),false).then(result=>name==='readIntentGroup'?result.value:result);
+      } catch(error) {return Promise.reject(error);}
+    };
     const api={fonts,importLegacyJson,beginLegacyImport,
       version:SDK_VERSION, canvas:canonical,
       diagnostics:Object.freeze({
@@ -862,7 +870,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
           return enqueue(()=>call('diagnostics',{action:'setInkPreviewColor',color:value}).value,false);
         },
       }),
-      readBuildInfo:()=>call('version'),
+      readBuildInfo:()=>{const info=call('version');return {...info,features:{...info.features,sceneIncrementalCancellation:1}};},
       readState:()=>call('state').value,
       exportImage:async (options={})=>{
         const keys=['format','scale','padding','quality','background','includePattern','bounds','generation'];
@@ -1010,6 +1018,12 @@ export async function createRuntime({mount, documentId, restore, initialResource
       applyScenePatch:(changes,options)=>applyScenePatch(api,id,changes,options),
       importSceneJsonAtomic:(scene,options)=>importSceneJsonAtomic(api,id,args=>enqueue(()=>call('insertSceneShapesAtomic',args),false),scene,options),
       applyScenePatchAtomic:(changes,options)=>applyScenePatchAtomic(api,id,args=>enqueue(()=>call('insertSceneShapesAtomic',args),false),changes,options),
+      beginIntentGroup:input=>groupCommand('beginIntentGroup',input),
+      readIntentGroup:input=>groupCommand('readIntentGroup',input),
+      finishIntentGroup:input=>groupCommand('finishIntentGroup',input),
+      transformIntentGroup:input=>groupCommand('groupTransformObjects',input,'transform'),
+      previewIntentGroupTransform:input=>groupCommand('previewGroupTransformObjects',input,'transform'),
+      insertIntentGroupShapes:input=>groupCommand('groupInsertSceneShapes',input,'shapes'),
       groupObjects:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='objectIds'&&k!=='generation'))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('groupObjects',args),false);},
       deleteObjects:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='objectIds'&&k!=='generation'))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('deleteObjects',args),false);},
       transformObjects:input=>{let args;try{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['objectIds','matrix','generation'].includes(k)))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(input);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('transformObjects',args),false);},

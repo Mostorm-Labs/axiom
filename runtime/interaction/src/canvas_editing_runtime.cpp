@@ -1896,8 +1896,13 @@ std::optional<bool> CanvasEditingRuntime::deleteProgrammaticObjects(
 
 std::optional<bool> CanvasEditingRuntime::transformProgrammaticObjects(
     std::span<const foundation::ObjectId> ids, const semantic::Transform2D& delta,
-    std::uint64_t generation) noexcept {
+    std::uint64_t generation, std::optional<semantic::ObjectId> groupId,
+    std::optional<semantic::ObjectId> batchId, bool preview,
+    std::vector<runtime::ProgrammaticTextResult::PreviewTransform>* previewValues) noexcept {
   if (!textReady() || explicitIntentActive_ || appearanceSession_ || ids.empty() || ids.size()>65535 ||
+      groupId.has_value()!=batchId.has_value() ||
+      (preview && (!groupId || !previewValues)) ||
+      (groupId && (groupId->isZero() || batchId->isZero() || !canAppendIntentGroup(*groupId,*batchId))) ||
       generation!=semanticGeneration_.current().value() ||
       (interaction_->textSession() && interaction_->textSession()->active()) ||
       !std::isfinite(delta.a) || !std::isfinite(delta.b) || !std::isfinite(delta.c) ||
@@ -1927,12 +1932,32 @@ std::optional<bool> CanvasEditingRuntime::transformProgrammaticObjects(
       if (next==current->transform) continue;
       forward.items.push_back({id,next});inverse.items.push_back({id,current->transform});
     }
-    if (forward.items.empty()) return false;
+    if (forward.items.empty()) {
+      if (groupId && !preview) intentGroups_.at(*groupId).batches.push_back({*batchId,{}});
+      return false;
+    }
     const auto f=allocateOperationId(),i=allocateOperationId();if (f.isZero() || i.isZero()) return std::nullopt;
+    if (groupId) {
+      const semantic::Operation operation{f,documentId_,1,1,std::move(forward)};
+      if (!beginExplicitIntent() || !prepareGroupedExplicitIntent(*groupId,*batchId,std::span(&operation,1U)))
+        return std::nullopt;
+      if (preview) {
+        previewValues->clear();previewValues->reserve(ids.size());
+        for (const auto id:ids) {
+          const auto* item=explicitIntent_->postState().find(id);
+          if (!item) {abortExplicitIntent();return std::nullopt;}
+          const auto& m=item->transform;
+          previewValues->push_back({id,{m.a,m.b,m.c,m.d,m.tx,m.ty}});
+        }
+        abortExplicitIntent();return true;
+      }
+      if (!commitExplicitIntent()) return std::nullopt;
+      return true;
+    }
     if (!applyLocalHistoryOperation({f,documentId_,1,1,std::move(forward)},
                                     {i,documentId_,1,1,std::move(inverse)})) return std::nullopt;
     return true;
-  } catch (...) { return std::nullopt; }
+  } catch (...) { if (groupId && explicitIntentActive_) abortExplicitIntent();return std::nullopt; }
 }
 
 std::optional<std::string> CanvasEditingRuntime::readProgrammaticText(foundation::ObjectId id) const {
@@ -2032,11 +2057,8 @@ std::optional<bool> CanvasEditingRuntime::updateProgrammaticText(
   } catch (...) { return std::nullopt; }
 }
 
-bool CanvasEditingRuntime::insertProgrammaticShapesAtomic(
-    std::span<const runtime::ProgrammaticShapeRequest> requests, std::uint64_t generation) noexcept {
-  if (!textReady() || explicitIntentActive_ || appearanceSession_ || requests.empty() ||
-      requests.size() > 4096 || generation != semanticGeneration().value()) return false;
-  try {
+std::optional<std::vector<semantic::ObjectRecord>> CanvasEditingRuntime::prepareProgrammaticShapes(
+    std::span<const runtime::ProgrammaticShapeRequest> requests) const {
     std::vector<semantic::ObjectRecord> objects;
     std::vector<foundation::ObjectId> ids;
     objects.reserve(requests.size()); ids.reserve(requests.size());
@@ -2049,7 +2071,7 @@ bool CanvasEditingRuntime::insertProgrammaticShapesAtomic(
           !std::isfinite(request.y) || !std::isfinite(request.width) || !std::isfinite(request.height) ||
           std::abs(request.x) > 1e7 || std::abs(request.y) > 1e7 ||
           request.width <= 0 || request.height <= 0 || request.width > 1e7 || request.height > 1e7 ||
-          !validAppearance(request.appearance) || !nextSiblingOrderKey(order)) return false;
+          !validAppearance(request.appearance) || !nextSiblingOrderKey(order)) return std::nullopt;
       semantic::ObjectRecord object;
       object.id = *request.objectId;
       object.kind = semantic::ObjectKind::kShape;
@@ -2060,11 +2082,37 @@ bool CanvasEditingRuntime::insertProgrammaticShapesAtomic(
       object.placement.order_key = semantic::OrderKey(order);
       ids.push_back(object.id); objects.push_back(std::move(object));
     }
+    return objects;
+}
+
+bool CanvasEditingRuntime::insertProgrammaticShapesAtomic(
+    std::span<const runtime::ProgrammaticShapeRequest> requests, std::uint64_t generation) noexcept {
+  if (!textReady() || explicitIntentActive_ || appearanceSession_ || requests.empty() ||
+      requests.size() > 4096 || generation != semanticGeneration().value()) return false;
+  try {
+    auto objects=prepareProgrammaticShapes(requests);if(!objects)return false;
+    std::vector<foundation::ObjectId> ids;ids.reserve(objects->size());
+    for(const auto& object:*objects)ids.push_back(object.id);
     const auto forward = allocateOperationId(), inverse = allocateOperationId();
     if (forward.isZero() || inverse.isZero()) return false;
-    return applyLocalHistoryOperation({forward, documentId_, 1, 1, semantic::InsertObjectsOp{std::move(objects)}},
+    return applyLocalHistoryOperation({forward, documentId_, 1, 1, semantic::InsertObjectsOp{std::move(*objects)}},
                                      {inverse, documentId_, 1, 1, semantic::DeleteObjectsOp{std::move(ids)}});
   } catch (...) { return false; }
+}
+
+bool CanvasEditingRuntime::insertProgrammaticShapesGrouped(
+    std::span<const runtime::ProgrammaticShapeRequest> requests, std::uint64_t generation,
+    semantic::ObjectId groupId, semantic::ObjectId batchId) noexcept {
+  if (!textReady() || explicitIntentActive_ || appearanceSession_ || requests.empty() ||
+      requests.size()>4096U || generation!=semanticGeneration().value() || groupId.isZero() || batchId.isZero() ||
+      !canAppendIntentGroup(groupId,batchId)) return false;
+  try {
+    auto objects=prepareProgrammaticShapes(requests);if(!objects)return false;
+    const auto operationId=allocateOperationId();if(operationId.isZero())return false;
+    const semantic::Operation operation{operationId,documentId_,1,1,semantic::InsertObjectsOp{std::move(*objects)}};
+    return beginExplicitIntent() && prepareGroupedExplicitIntent(groupId,batchId,std::span(&operation,1U)) &&
+           commitExplicitIntent();
+  } catch (...) { if(explicitIntentActive_)abortExplicitIntent();return false; }
 }
 
 std::optional<foundation::ObjectId> CanvasEditingRuntime::createProgrammaticShape(
@@ -2555,8 +2603,72 @@ bool CanvasEditingRuntime::prepareExplicitIntent(std::span<const semantic::Opera
   return false;
 }
 
+bool CanvasEditingRuntime::prepareGroupedExplicitIntent(
+    semantic::ObjectId groupId, std::span<const semantic::Operation> operations) {
+  return prepareGroupedExplicitIntent(groupId, operations.empty() ? semantic::ObjectId{} :
+                                      operations.front().id.value(), operations);
+}
+
+bool CanvasEditingRuntime::beginIntentGroup(semantic::ObjectId groupId) noexcept try {
+  if (closed_ || explicitIntentActive_ || publicationCallbackActive_ || groupId.isZero() ||
+      intentGroups_.size()>=128U || intentGroups_.contains(groupId)) return false;
+  return intentGroups_.emplace(groupId,runtime::ProgrammaticIntentGroup{}).second;
+} catch (const std::bad_alloc&) { return false; }
+
+bool CanvasEditingRuntime::canAppendIntentGroup(semantic::ObjectId groupId, semantic::ObjectId batchId) const noexcept {
+  const auto found=intentGroups_.find(groupId);
+  if(found==intentGroups_.end() || found->second.closed || found->second.batches.size()>=4096U || batchId.isZero())return false;
+  const auto& batches=found->second.batches;
+  if(std::any_of(batches.begin(),batches.end(),[batchId](const auto& value){return value.batchId==batchId;}))return false;
+  const bool committed=std::any_of(batches.begin(),batches.end(),[](const auto& value){return !value.commits.empty();});
+  return !committed || history_.containsAppliedGroup(groupId);
+}
+
+bool CanvasEditingRuntime::prepareGroupedExplicitIntent(
+    semantic::ObjectId groupId, semantic::ObjectId batchId,
+    std::span<const semantic::Operation> operations) try {
+  if (!explicitIntentActive_ || groupId.isZero() || batchId.isZero() ||
+      operations.empty() || operations.size()>4096U) {
+    abortExplicitIntent(); return false;
+  }
+  auto found=intentGroups_.find(groupId);
+  if (found==intentGroups_.end()) {
+    if (intentGroups_.size()>=128U) { abortExplicitIntent(); return false; }
+    found=intentGroups_.emplace(groupId,runtime::ProgrammaticIntentGroup{}).first;
+  }
+  auto& group=found->second;
+  if (!canAppendIntentGroup(groupId,batchId)) {
+    abortExplicitIntent(); return false;
+  }
+  if (!prepareExplicitIntentInternal(operations,true,groupId)) { abortExplicitIntent(); return false; }
+  runtime::ProgrammaticIntentBatch batch;batch.batchId=batchId;batch.commits.reserve(explicitIntent_->records().size());
+  for (const auto& record:explicitIntent_->records())
+    batch.commits.push_back({record.operation_id.value(),record.commit_stamp.runtime_epoch.value(),
+                             record.commit_stamp.ordinal.value(),record.after_generation.value()});
+  group.batches.reserve(group.batches.size()+1U);
+  pendingIntentGroup_=groupId;pendingIntentBatch_=std::move(batch);
+  return true;
+} catch (const std::bad_alloc&) {
+  abortExplicitIntent(); return false;
+}
+
+std::optional<runtime::ProgrammaticIntentGroup> CanvasEditingRuntime::readIntentGroup(semantic::ObjectId groupId) const {
+  if (closed_ || explicitIntentActive_ || publicationCallbackActive_) return std::nullopt;
+  const auto found=intentGroups_.find(groupId);
+  if (found==intentGroups_.end()) return std::nullopt;
+  auto result=found->second;result.historyApplied=history_.containsAppliedGroup(groupId);return result;
+}
+
+bool CanvasEditingRuntime::finishIntentGroup(semantic::ObjectId groupId) noexcept {
+  if (closed_ || explicitIntentActive_ || publicationCallbackActive_) return false;
+  const auto found=intentGroups_.find(groupId);
+  if (found==intentGroups_.end()) return false;
+  found->second.closed=true;return true;
+}
+
 bool CanvasEditingRuntime::prepareExplicitIntentInternal(
-    std::span<const semantic::Operation> operations, bool recordHistory) try {
+    std::span<const semantic::Operation> operations, bool recordHistory,
+    std::optional<semantic::ObjectId> groupId) try {
   if (!explicitIntentActive_ || explicitIntent_ || operations.empty() || !competingCanonicalAdmission())
     return false;
   for (const auto& op : operations) if (op.document_id != documentId_) return false;
@@ -2601,8 +2713,11 @@ bool CanvasEditingRuntime::prepareExplicitIntentInternal(
   const SceneCommitInput input(first, last, finalView, &merged);
   std::optional<EditorHistory::PreparedEntry> entry;
   if (recordHistory) {
-    entry = history_.prepareIntentRecord(std::move(forwards), std::move(inverses),
-                                         std::move(beforeExpectations), std::move(afterExpectations));
+    entry = groupId
+        ? history_.prepareGroupedIntentRecord(*groupId, std::move(forwards), std::move(inverses),
+              std::move(beforeExpectations), std::move(afterExpectations), semanticObjects_, prepared->postState())
+        : history_.prepareIntentRecord(std::move(forwards), std::move(inverses),
+              std::move(beforeExpectations), std::move(afterExpectations));
     if (!entry) return false;
   }
   if (localOperationSink_ && !localOperationSink_->preparePublication(operations))
@@ -2622,10 +2737,20 @@ bool CanvasEditingRuntime::prepareExplicitIntentInternal(
 }
 
 bool CanvasEditingRuntime::commitExplicitIntent() noexcept {
+  static_assert(std::is_nothrow_move_constructible_v<runtime::ProgrammaticIntentBatch>);
   if (!explicitIntentActive_ || !explicitIntent_ || !explicitIntentHistory_ ||
       !competingCanonicalAdmission() || !sceneCoordinator_->intentBasisMatches()) {
     abortExplicitIntent();
     return false;
+  }
+  runtime::ProgrammaticIntentGroup* group=nullptr;
+  if (pendingIntentGroup_) {
+    const auto found=intentGroups_.find(*pendingIntentGroup_);
+    if (found==intentGroups_.end() || found->second.closed || !pendingIntentBatch_ ||
+        found->second.batches.size()==found->second.batches.capacity()) {
+      abortExplicitIntent();return false;
+    }
+    group=&found->second;
   }
   publicationCallbackActive_ = true;
   if (!operationEngine_.commitIntent(*explicitIntent_, semanticGeneration_, canonicalCommitClock_)) {
@@ -2633,6 +2758,8 @@ bool CanvasEditingRuntime::commitExplicitIntent() noexcept {
     abortExplicitIntent();
     return false;
   }
+  if (group) group->batches.push_back(std::move(*pendingIntentBatch_));
+  pendingIntentGroup_.reset();pendingIntentBatch_.reset();
   history_.commitPrepared(std::move(*explicitIntentHistory_));
   explicitIntentHistory_.reset();
   sceneCoordinator_->commitIntent();
@@ -2660,6 +2787,8 @@ void CanvasEditingRuntime::abortExplicitIntent() noexcept {
         sceneCoordinator_->abortIntent();
     explicitIntent_.reset();
     explicitIntentHistory_.reset();
+    pendingIntentGroup_.reset();
+    pendingIntentBatch_.reset();
     explicitIntentActive_ = false;
 }
 
@@ -2669,6 +2798,15 @@ bool CanvasEditingRuntime::submitHistoryIntent(std::span<const semantic::Operati
   if (!historyExpectationsMatch(semanticObjects_, expectations) || !beginExplicitIntent()) return false;
   if (!prepareExplicitIntentInternal(operations, false) || !sceneCoordinator_->intentBasisMatches() ||
       !canonicalWriteAdmission()) { abortExplicitIntent(); return false; }
+  // A delete can expand to children or dependent connectors. Only objects
+  // captured by this history intent may be removed by its compensation.
+  // Checking the prepared plans also handles objects introduced earlier in
+  // the same staged intent, without applying any part of the intent.
+  for (const auto& plan : explicitIntent_->plans())
+    for (const auto id : plan.deletes)
+      if (std::none_of(expectations.begin(), expectations.end(), [id](const auto& item) {
+            return item.objectId == id && item.aspect != HistoryAspect::kDocumentBackground;
+          })) { abortExplicitIntent(); return false; }
   publicationCallbackActive_ = true;
   if (!operationEngine_.commitIntent(*explicitIntent_, semanticGeneration_, canonicalCommitClock_)) {
     publicationCallbackActive_ = false; abortExplicitIntent(); return false;

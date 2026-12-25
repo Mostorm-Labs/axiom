@@ -13,6 +13,26 @@ const keys = (value, required, optional = []) => isObject(value) && required.eve
 const targetFields=['runtimeEpoch','viewId','viewEpoch','attachmentEpoch'];
 const sameBasis = (a,b) => keys(a,['owner','documentId','target','generation']) && keys(a.target,targetFields) &&
   a.owner===b.owner && a.documentId===b.documentId && a.generation===b.generation && targetFields.every(k=>a.target[k]===b.target[k]);
+// Cancellation is observed between completed incremental submissions. The
+// signal is borrowed; all other request values are copied before any await.
+const sceneOptions = value => {
+  if (!keys(value, ['basis'], ['signal']) || !isObject(value.basis) ||
+      (value.signal !== undefined && (!value.signal || typeof value.signal.aborted !== 'boolean')))
+    throw new AxiomError('INVALID_ARGUMENT');
+  return {basis:copyValue(value.basis),signal:value.signal};
+};
+const cancelledSignal=Symbol('cancelled signal'),invalidSignal=Symbol('invalid signal');
+const checkCancellation = signal => {
+  if (signal === undefined) return false;
+  try {
+    const aborted=signal.aborted;
+    if(aborted===true) throw cancelledSignal;
+    if(aborted===false) return;
+  } catch (error) {
+    if(error===cancelledSignal) throw error;
+  }
+  throw invalidSignal;
+};
 export async function readSceneBasis(source, owner) {
   const state=await source.readState();
   return {owner,documentId:state.documentId,target:Object.fromEntries(targetFields.map(k=>[k,state.target[k]])),generation:state.generation};
@@ -77,6 +97,13 @@ export function validateSceneJson(scene) {
     }
   }
   return true;
+}
+export function validateIntentGroupShapes(objects) {
+  validateSceneJson({version:1,objects});
+  if(objects.length===0) throw new AxiomError('INVALID_ARGUMENT');
+  for(const [index,object] of objects.entries())
+    if(object.kind!=='shape' || object.transform.slice(0,4).some((value,i)=>value!==[1,0,0,1][i]))
+      throw new AxiomError('UNSUPPORTED_ATOMIC','UNSUPPORTED_ATOMIC',{index,id:object.id});
 }
 
 // Read every canonical root and fence all projections by the same generation.
@@ -186,9 +213,8 @@ export async function applyScenePatchAtomic(source, owner, submit, input, option
 // writing; each item then commits independently with a generation fence.
 export async function importSceneJson(source, owner, input, options) {
   const fail = (code, details={}) => {throw new AxiomError(code,code,details);};
-  const scene=copyValue(input);options=copyValue(options);
+  const scene=copyValue(input);options=sceneOptions(options);
   validateSceneJson(scene);
-  if(!keys(options,['basis']) || !isObject(options.basis)) fail('INVALID_ARGUMENT');
   successor(options.basis.generation); // Validate the full-width generation.
   for(const [index,object] of scene.objects.entries()) {
     if((object.kind==='shape'||object.kind==='text') && object.transform.slice(0,4).some((x,i)=>x!==[1,0,0,1][i]))
@@ -222,9 +248,11 @@ export async function importSceneJson(source, owner, input, options) {
   if((await source.readSceneIndex()).generation!==before.generation || !sameBasis(basis,await readSceneBasis(source,owner))) fail('STALE');
   const results=[];let generation=before.generation;
   for(const [index,object] of scene.objects.entries()) {
-    if(plan[index]) {results.push({id:object.id,status:'alreadyApplied'});continue;}
     try {
+      checkCancellation(options.signal);
+      if(plan[index]) {results.push({id:object.id,status:'alreadyApplied'});continue;}
       if(!sameBasis({...basis,generation},await readSceneBasis(source,owner))) fail('STALE');
+      checkCancellation(options.signal);
       let receipt;
       if(object.kind==='shape') receipt=await source.createShape({objectId:object.id,generation,kind:object.shape,
         bounds:{x:object.transform[4],y:object.transform[5],width:object.width,height:object.height},style:object.style});
@@ -236,8 +264,9 @@ export async function importSceneJson(source, owner, input, options) {
       if(!receipt.commit) throw new AxiomError('UNKNOWN_COMMIT');
       generation=successor(generation);results.push({id:object.id,status:'applied',commit:receipt.commit});
     } catch(error) {
-      const known=['STALE','INVALID_ARGUMENT','PERMISSION_DENIED','BUSY'].includes(error.code);
-      return {status:'failed',basis:{...basis,generation},generation,results,failed:{index,id:object.id,code:error.code||'UNKNOWN',outcome:known?'rejected':'unknown'},remainingFrom:index+1};
+      const code=error===cancelledSignal?'CANCELLED':error===invalidSignal?'INVALID_SIGNAL':typeof error?.code==='string'?error.code:'UNKNOWN';
+      const known=error===cancelledSignal||error===invalidSignal||['STALE','INVALID_ARGUMENT','PERMISSION_DENIED','BUSY'].includes(code);
+      return {status:'failed',basis:{...basis,generation},generation,results,failed:{index,id:object.id,code,outcome:known?'rejected':'unknown'},remainingFrom:index+1};
     }
   }
   return {status:'applied',basis:{...basis,generation},generation,results};
@@ -247,8 +276,8 @@ export async function importSceneJson(source, owner, input, options) {
 // Updates are restricted to a single Runtime operation per item.
 export async function applyScenePatch(source, owner, input, options) {
   const fail = (code,details={}) => {throw new AxiomError(code,code,details);};
-  const changes=copyValue(input);options=copyValue(options);
-  if(!Array.isArray(changes)||changes.length>4096||!keys(options,['basis'])||!isObject(options.basis)) fail('INVALID_ARGUMENT');
+  const changes=copyValue(input);options=sceneOptions(options);
+  if(!Array.isArray(changes)||changes.length>4096) fail('INVALID_ARGUMENT');
   successor(options.basis.generation);
   const seen=new Set();
   for(const [index,change] of changes.entries()) {
@@ -302,15 +331,17 @@ export async function applyScenePatch(source, owner, input, options) {
   let generation=index.generation;const results=[];
   for(const [i,change] of changes.entries()) {
     const plan=plans[i],object=change.after||change.before,id=object.id;
-    if(plan.kind==='none'){results.push({id,status:plan.status||'alreadyApplied'});continue;}
     try {
+      checkCancellation(options.signal);
+      if(plan.kind==='none'){results.push({id,status:plan.status||'alreadyApplied'});continue;}
       if(!sameBasis({...basis,generation},await readSceneBasis(source,owner))) fail('STALE');
+      checkCancellation(options.signal);
       let receipt;
       if(plan.kind==='add') {
         if(object.kind==='connector') receipt=await source.createConnector({objectId:id,generation,transform:object.transform,start:object.start,end:object.end,
           routing:object.routing,bend:object.bend,startMarker:object.startMarker,endMarker:object.endMarker,style:object.style});
         else {
-          const imported=await importSceneJson(source,owner,{version:1,objects:[object]},{basis:{...basis,generation}});
+          const imported=await importSceneJson(source,owner,{version:1,objects:[object]},{basis:{...basis,generation},signal:options.signal});
           if(imported.status!=='applied') return {status:'failed',basis:{...basis,generation},generation,results,failed:{...imported.failed,index:i},remainingFrom:i+1};
           receipt=imported.results[0];
         }
@@ -323,8 +354,9 @@ export async function applyScenePatch(source, owner, input, options) {
       if(!receipt.commit) throw new AxiomError('UNKNOWN_COMMIT');
       generation=successor(generation);results.push({id,status:'applied',commit:receipt.commit});
     } catch(error) {
-      const known=['STALE','INVALID_ARGUMENT','PERMISSION_DENIED','BUSY','CONFLICT'].includes(error.code);
-      return {status:'failed',basis:{...basis,generation},generation,results,failed:{index:i,id,code:error.code||'UNKNOWN',outcome:known?'rejected':'unknown'},remainingFrom:i+1};
+      const code=error===cancelledSignal?'CANCELLED':error===invalidSignal?'INVALID_SIGNAL':typeof error?.code==='string'?error.code:'UNKNOWN';
+      const known=error===cancelledSignal||error===invalidSignal||['STALE','INVALID_ARGUMENT','PERMISSION_DENIED','BUSY','CONFLICT'].includes(code);
+      return {status:'failed',basis:{...basis,generation},generation,results,failed:{index:i,id,code,outcome:known?'rejected':'unknown'},remainingFrom:i+1};
     }
   }
   return {status:'applied',basis:{...basis,generation},generation,results};

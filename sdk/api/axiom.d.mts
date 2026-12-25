@@ -58,6 +58,17 @@ export type SceneImportResult = {status:'applied';basis:SceneBasis;generation:Re
   {status:'failed';basis:SceneBasis;generation:Revision;results:SceneImportItem[];failed:{index:number;id:Id128;code:string;outcome:'rejected'|'unknown'};remainingFrom:number};
 export type SceneImportItem = {id:Id128;status:'alreadyApplied'|'alreadyAbsent'}|{id:Id128;status:'applied';commit:CommitStamp&{operationId:Id128}};
 export type ScenePatch = {action:'add';after:SceneObject}|{action:'remove';before:SceneObject}|{action:'update';before:SceneObject;after:SceneObject};
+export interface IntentGroupRequest {groupId:Id128;basis:SceneBasis;}
+export interface IntentGroupTransformRequest extends IntentGroupRequest {
+  batchId:Id128;objectIds:Id128[];matrix:[number,number,number,number,number,number];
+}
+export interface IntentGroupShapeRequest extends IntentGroupRequest {
+  batchId:Id128;objects:Extract<SceneObject,{kind:'shape'}>[];
+}
+export interface IntentGroupStatus {
+  closed:boolean;historyApplied:boolean;
+  batches:{batchId:Id128;commits:{operationId:Id128;runtimeEpoch:Revision;ordinal:Revision;generation:Revision}[]}[];
+}
 export type AtomicSceneResult = {basis:SceneBasis;generation:Revision;results:{id:Id128;status:'applied'|'alreadyApplied'}[]} &
   ({status:'applied';commit:CommitStamp&{operationId:Id128}} | {status:'noChange';commit?:never});
 export type RoundStrokeInsert = Omit<RoundStrokeSnapshot,'id'|'kind'> & {objectId:Id128};
@@ -183,10 +194,16 @@ interface ControlMethods {
   readSceneIndex():Promise<SceneIndex>;
   readSceneBasis():Promise<SceneBasis>;
   exportSceneJson():Promise<{basis:SceneBasis;generation:Revision;scene:SceneJson}>;
-  importSceneJson(scene:SceneJson,options:{basis:SceneBasis}):Promise<SceneImportResult>;
-  applyScenePatch(changes:ScenePatch[],options:{basis:SceneBasis}):Promise<SceneImportResult>;
+  importSceneJson(scene:SceneJson,options:{basis:SceneBasis;signal?:{readonly aborted:boolean}}):Promise<SceneImportResult>;
+  applyScenePatch(changes:ScenePatch[],options:{basis:SceneBasis;signal?:{readonly aborted:boolean}}):Promise<SceneImportResult>;
   importSceneJsonAtomic(scene:SceneJson,options:{basis:SceneBasis}):Promise<AtomicSceneResult>;
   applyScenePatchAtomic(changes:ScenePatch[],options:{basis:SceneBasis}):Promise<AtomicSceneResult>;
+  beginIntentGroup(input:IntentGroupRequest):Promise<{ok:true}>;
+  readIntentGroup(input:IntentGroupRequest):Promise<IntentGroupStatus>;
+  finishIntentGroup(input:IntentGroupRequest):Promise<{ok:true}>;
+  transformIntentGroup(input:IntentGroupTransformRequest):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
+  previewIntentGroupTransform(input:IntentGroupTransformRequest):Promise<{changed:boolean;preview:{objectId:Id128;matrix:[number,number,number,number,number,number]}[]}>;
+  insertIntentGroupShapes(input:IntentGroupShapeRequest):Promise<{changed:true;generation:Revision;commit:CommitStamp&{operationId:Id128}}>;
   deleteObjects(input:{objectIds:Id128[];generation:Revision}):Promise<{changed:true;commit:CommitStamp&{operationId:Id128}}>;
   transformObjects(input:{objectIds:Id128[];matrix:[number,number,number,number,number,number];generation:Revision}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
   createTextObject(input:{x:number;y:number;width:number;content:string;objectId?:Id128;generation?:Revision;expectedFont?:Id128}):Promise<{objectId:Id128;commit:CommitStamp&{operationId:Id128}}>;
@@ -217,7 +234,7 @@ interface ControlMethods {
     /** Runtime-local RGBA (each channel in 0–1) or null. Returns the applied setting. */
     setInkPreviewColor(color:Color|null):Promise<Color|null>;
   };
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;programmaticInk:1;programmaticShapes:1;scenePatchAtomic:1;programmaticText:1;programmaticTransform:1;programmaticDelete:1;programmaticQuery:1;objectHierarchy:1;programmaticGroup:1;programmaticStyle:1;programmaticOrder:1;programmaticCell:1;programmaticImage:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;nearhubLegacyImport:0|1;windowsInkPreview?:1;windowsRoundInk?:0|1;windowsBoardInkPreview?:0|1;windowsAnnotationInkPresenter?:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;programmaticInk:1;programmaticShapes:1;scenePatchAtomic:1;sceneIncrementalCancellation:1;programmaticIntentGroup:1;programmaticText:1;programmaticTransform:1;programmaticDelete:1;programmaticQuery:1;objectHierarchy:1;programmaticGroup:1;programmaticStyle:1;programmaticOrder:1;programmaticCell:1;programmaticImage:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;nearhubLegacyImport:0|1;windowsInkPreview?:1;windowsRoundInk?:0|1;windowsBoardInkPreview?:0|1;windowsAnnotationInkPresenter?:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
   /** Per-view display only. Dark maps HSL lightness L to 1 - L while preserving hue, saturation and alpha. */
   readBoardColorMode():BoardColorMode;

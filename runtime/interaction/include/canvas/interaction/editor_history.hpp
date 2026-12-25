@@ -65,6 +65,8 @@ class EditorHistory final {
         std::vector<HistoryExpectation> after;
         bool admissionRequired = false;
         std::vector<semantic::Operation> intentForwards;
+        std::optional<semantic::ObjectId> groupId = std::nullopt;
+        std::optional<std::size_t> replacedGroupIndex = std::nullopt;
     };
     [[nodiscard]] std::optional<PreparedEntry> prepareRecord(
         const semantic::Operation& forward, const std::vector<semantic::Operation>& inverse,
@@ -73,6 +75,11 @@ class EditorHistory final {
     [[nodiscard]] std::optional<PreparedEntry> prepareIntentRecord(
         std::vector<semantic::Operation> forwards, std::vector<semantic::Operation> inverses,
         std::vector<HistoryExpectation> before, std::vector<HistoryExpectation> after);
+    [[nodiscard]] std::optional<PreparedEntry> prepareGroupedIntentRecord(
+        semantic::ObjectId groupId, std::vector<semantic::Operation> forwards,
+        std::vector<semantic::Operation> inverses, std::vector<HistoryExpectation> before,
+        std::vector<HistoryExpectation> after, const semantic::ObjectStore& current,
+        const semantic::ObjectStore& finalState);
     // The existing submit owner invokes precommit admission on the actual plan.
     [[nodiscard]] bool executeUndoable(const semantic::Operation&);
     explicit EditorHistory(HistorySubmitPort& submit) noexcept : submit_(submit) {}
@@ -97,6 +104,7 @@ class EditorHistory final {
     [[nodiscard]] bool canUndo() const noexcept { return cursor_ > 0; }
     [[nodiscard]] bool canRedo() const noexcept { return cursor_ < entries_.size(); }
     [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
+    [[nodiscard]] bool containsAppliedGroup(semantic::ObjectId id) const noexcept;
 
   private:
     friend class HistoryCommandAdmission;

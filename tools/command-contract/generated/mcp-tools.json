@@ -541,6 +541,641 @@
     "method": "document.transform"
   },
   {
+    "name": "live_intent_begin",
+    "description": "Begin a session-owned Runtime intent group using a fresh project basis and caller group ID.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        },
+        "basis": {
+          "type": "object",
+          "required": [
+            "owner",
+            "documentId",
+            "target",
+            "generation"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "documentId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "target": {
+              "type": "object",
+              "required": [
+                "runtimeEpoch",
+                "viewId",
+                "viewEpoch",
+                "attachmentEpoch"
+              ],
+              "properties": {
+                "runtimeEpoch": {
+                  "type": "string"
+                },
+                "viewId": {
+                  "type": "string"
+                },
+                "viewEpoch": {
+                  "type": "string"
+                },
+                "attachmentEpoch": {
+                  "type": "string"
+                }
+              }
+            },
+            "generation": {
+              "type": "string"
+            }
+          },
+          "description": "Complete opaque SDK basis from the selected live target; preserve every field and do not construct or narrow."
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "groupId"
+      ]
+    },
+    "domain": "live",
+    "permission": "write",
+    "method": "document.intentBegin"
+  },
+  {
+    "name": "live_intent_read",
+    "description": "Read the committed batch receipts of this session-owned group with a fresh project basis.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        },
+        "basis": {
+          "type": "object",
+          "required": [
+            "owner",
+            "documentId",
+            "target",
+            "generation"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "documentId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "target": {
+              "type": "object",
+              "required": [
+                "runtimeEpoch",
+                "viewId",
+                "viewEpoch",
+                "attachmentEpoch"
+              ],
+              "properties": {
+                "runtimeEpoch": {
+                  "type": "string"
+                },
+                "viewId": {
+                  "type": "string"
+                },
+                "viewEpoch": {
+                  "type": "string"
+                },
+                "attachmentEpoch": {
+                  "type": "string"
+                }
+              }
+            },
+            "generation": {
+              "type": "string"
+            }
+          },
+          "description": "Complete opaque SDK basis from the selected live target; preserve every field and do not construct or narrow."
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "groupId"
+      ]
+    },
+    "domain": "live",
+    "permission": "read",
+    "method": "document.intentRead"
+  },
+  {
+    "name": "live_intent_finish",
+    "description": "Close this intent group and retain its committed receipts without undoing them.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        },
+        "basis": {
+          "type": "object",
+          "required": [
+            "owner",
+            "documentId",
+            "target",
+            "generation"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "documentId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "target": {
+              "type": "object",
+              "required": [
+                "runtimeEpoch",
+                "viewId",
+                "viewEpoch",
+                "attachmentEpoch"
+              ],
+              "properties": {
+                "runtimeEpoch": {
+                  "type": "string"
+                },
+                "viewId": {
+                  "type": "string"
+                },
+                "viewEpoch": {
+                  "type": "string"
+                },
+                "attachmentEpoch": {
+                  "type": "string"
+                }
+              }
+            },
+            "generation": {
+              "type": "string"
+            }
+          },
+          "description": "Complete opaque SDK basis from the selected live target; preserve every field and do not construct or narrow."
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "groupId"
+      ]
+    },
+    "domain": "live",
+    "permission": "write",
+    "method": "document.intentFinish"
+  },
+  {
+    "name": "live_intent_preview",
+    "description": "Prepare a grouped transform and return value-only preview matrices without committing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        },
+        "basis": {
+          "type": "object",
+          "required": [
+            "owner",
+            "documentId",
+            "target",
+            "generation"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "documentId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "target": {
+              "type": "object",
+              "required": [
+                "runtimeEpoch",
+                "viewId",
+                "viewEpoch",
+                "attachmentEpoch"
+              ],
+              "properties": {
+                "runtimeEpoch": {
+                  "type": "string"
+                },
+                "viewId": {
+                  "type": "string"
+                },
+                "viewEpoch": {
+                  "type": "string"
+                },
+                "attachmentEpoch": {
+                  "type": "string"
+                }
+              }
+            },
+            "generation": {
+              "type": "string"
+            }
+          },
+          "description": "Complete opaque SDK basis from the selected live target; preserve every field and do not construct or narrow."
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "batchId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "transform": {
+          "type": "object",
+          "required": [
+            "objectIds",
+            "matrix"
+          ],
+          "properties": {
+            "objectIds": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4096,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              }
+            },
+            "matrix": {
+              "type": "array",
+              "minItems": 6,
+              "maxItems": 6,
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "groupId",
+        "batchId",
+        "transform"
+      ]
+    },
+    "domain": "live",
+    "permission": "write",
+    "method": "document.intentPreview"
+  },
+  {
+    "name": "live_intent_transform",
+    "description": "Commit one transform batch into the session-owned intent group.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        },
+        "basis": {
+          "type": "object",
+          "required": [
+            "owner",
+            "documentId",
+            "target",
+            "generation"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "documentId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "target": {
+              "type": "object",
+              "required": [
+                "runtimeEpoch",
+                "viewId",
+                "viewEpoch",
+                "attachmentEpoch"
+              ],
+              "properties": {
+                "runtimeEpoch": {
+                  "type": "string"
+                },
+                "viewId": {
+                  "type": "string"
+                },
+                "viewEpoch": {
+                  "type": "string"
+                },
+                "attachmentEpoch": {
+                  "type": "string"
+                }
+              }
+            },
+            "generation": {
+              "type": "string"
+            }
+          },
+          "description": "Complete opaque SDK basis from the selected live target; preserve every field and do not construct or narrow."
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "batchId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "transform": {
+          "type": "object",
+          "required": [
+            "objectIds",
+            "matrix"
+          ],
+          "properties": {
+            "objectIds": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4096,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              }
+            },
+            "matrix": {
+              "type": "array",
+              "minItems": 6,
+              "maxItems": 6,
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "groupId",
+        "batchId",
+        "transform"
+      ]
+    },
+    "domain": "live",
+    "permission": "write",
+    "method": "document.intentTransform"
+  },
+  {
+    "name": "live_intent_insert",
+    "description": "Atomically insert root shapes as one batch in the session-owned intent group.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "required": [
+            "sessionId",
+            "canvasId",
+            "connectionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "canvasId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "connectionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "additionalProperties": false
+        },
+        "basis": {
+          "type": "object",
+          "required": [
+            "owner",
+            "documentId",
+            "target",
+            "generation"
+          ],
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "documentId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "target": {
+              "type": "object",
+              "required": [
+                "runtimeEpoch",
+                "viewId",
+                "viewEpoch",
+                "attachmentEpoch"
+              ],
+              "properties": {
+                "runtimeEpoch": {
+                  "type": "string"
+                },
+                "viewId": {
+                  "type": "string"
+                },
+                "viewEpoch": {
+                  "type": "string"
+                },
+                "attachmentEpoch": {
+                  "type": "string"
+                }
+              }
+            },
+            "generation": {
+              "type": "string"
+            }
+          },
+          "description": "Complete opaque SDK basis from the selected live target; preserve every field and do not construct or narrow."
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "batchId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "objects": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4096,
+          "items": {
+            "type": "object"
+          },
+          "description": "Root shape values; the matching SDK performs full Scene validation."
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "groupId",
+        "batchId",
+        "objects"
+      ]
+    },
+    "domain": "live",
+    "permission": "write",
+    "method": "document.intentInsert"
+  },
+  {
     "name": "live_managed_info",
     "description": "Read the managed project identity and expected saved version; no lease is exposed.",
     "inputSchema": {

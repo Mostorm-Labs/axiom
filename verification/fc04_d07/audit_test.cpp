@@ -492,6 +492,223 @@ TEST_F(D07, ExplicitIntentGroupProducesOneUndoUnit) {
     EXPECT_NE(sink.events[4].operation, operations[0].id);
     EXPECT_NE(sink.events[5].operation, operations[1].id);
 }
+TEST_F(D07, ExplicitIntentPreservesUnrelatedRemoteEditAcrossUndoRedo) {
+    const auto original = *Access::objects(rt()).find(id(3));
+    const std::array operations{move(584), color(585)};
+    ASSERT_NO_FATAL_FAILURE(submitRealExplicitIntent(rt(), operations));
+    auto unrelated = original.transform;
+    unrelated.tx += 17;
+    ASSERT_EQ(c.applyExternalOperation(
+                  op(586, semantic::SetTransformsOp{{{id(3), unrelated}}}),
+                  semantic::ApplySource::kRemoteSync).disposition,
+              semantic::ApplyDisposition::kApplied);
+    const auto expected = *Access::objects(rt()).find(id(3));
+    ASSERT_TRUE(rt().undo());
+    EXPECT_EQ(*Access::objects(rt()).find(id(3)), expected);
+    EXPECT_EQ(Access::objects(rt()).find(id(1))->transform.tx, 40);
+    ASSERT_TRUE(rt().redo());
+    EXPECT_EQ(*Access::objects(rt()).find(id(3)), expected);
+    EXPECT_EQ(Access::objects(rt()).find(id(1))->transform.tx, 200);
+}
+TEST_F(D07, GroupedCommitsUndoTogetherWithoutRemovingInterveningLocalEdit) {
+    const auto original = read();
+    const auto originalProperties = Access::objects(rt()).find(id(2))->properties;
+    const auto first = op(587, semantic::SetTransformsOp{{{id(1), {1, 0, 0, 1, 200, 30}}}});
+    const auto other = op(588, semantic::SetTransformsOp{{{id(3), {1, 0, 0, 1, 350, 30}}}});
+    const auto second = op(589, semantic::PatchPropertiesOp{
+        {{id(2), 3, semantic::PropertyPatchAction::kSet, semantic::PropertyValue{0.5F}}}});
+    const auto group = id(900);
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    ASSERT_TRUE(rt().prepareGroupedExplicitIntent(group, std::span(&first, 1)));
+    ASSERT_TRUE(rt().commitExplicitIntent());
+    ASSERT_TRUE(history().executeUndoable(other));
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    ASSERT_TRUE(rt().prepareGroupedExplicitIntent(group, std::span(&second, 1)));
+    ASSERT_TRUE(rt().commitExplicitIntent());
+    const auto committed = read();
+    EXPECT_EQ(committed.history, original.history + 2U);
+    ASSERT_TRUE(rt().undo());
+    EXPECT_EQ(Access::objects(rt()).find(id(1))->transform.tx, 40);
+    EXPECT_EQ(Access::objects(rt()).find(id(2))->properties, originalProperties);
+    EXPECT_EQ(Access::objects(rt()).find(id(3))->transform.tx, 350);
+    ASSERT_TRUE(rt().redo());
+    EXPECT_EQ(read().objects, committed.objects);
+    ASSERT_TRUE(rt().undo());
+    ASSERT_TRUE(rt().undo());
+    EXPECT_EQ(read().objects, original.objects);
+}
+TEST_F(D07, GroupedCommitRejectsInterveningEditOnGroupTarget) {
+    const auto first = op(590, semantic::SetTransformsOp{{{id(1), {1, 0, 0, 1, 200, 30}}}});
+    const auto other = op(591, semantic::SetTransformsOp{{{id(1), {1, 0, 0, 1, 250, 30}}}});
+    const auto second = op(592, semantic::PatchPropertiesOp{
+        {{id(2), 3, semantic::PropertyPatchAction::kSet, semantic::PropertyValue{0.5F}}}});
+    const auto group = id(901);
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    ASSERT_TRUE(rt().prepareGroupedExplicitIntent(group, std::span(&first, 1)));
+    ASSERT_TRUE(rt().commitExplicitIntent());
+    ASSERT_TRUE(history().executeUndoable(other));
+    const auto before = read();
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    EXPECT_FALSE(rt().prepareGroupedExplicitIntent(group, std::span(&second, 1)));
+    EXPECT_EQ(read(), before);
+}
+TEST_F(D07, GroupedCommitsOnSameTargetUndoToOriginalAndRedoFinalValue) {
+    const auto original = read();
+    const auto first = op(593, semantic::SetTransformsOp{{{id(1), {1, 0, 0, 1, 200, 30}}}});
+    const auto second = op(594, semantic::SetTransformsOp{{{id(1), {1, 0, 0, 1, 300, 30}}}});
+    const auto group = id(902);
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    ASSERT_TRUE(rt().prepareGroupedExplicitIntent(group, std::span(&first, 1)));
+    ASSERT_TRUE(rt().commitExplicitIntent());
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    ASSERT_TRUE(rt().prepareGroupedExplicitIntent(group, std::span(&second, 1)));
+    ASSERT_TRUE(rt().commitExplicitIntent());
+    const auto committed = read();
+    EXPECT_EQ(committed.history, original.history + 1U);
+    ASSERT_TRUE(rt().undo());
+    EXPECT_EQ(read().objects, original.objects);
+    ASSERT_TRUE(rt().redo());
+    EXPECT_EQ(read().objects, committed.objects);
+}
+TEST_F(D07, RejectedGroupedAppendKeepsTheCommittedPrefixUndoable) {
+    const auto original = read();
+    const auto first = op(595, semantic::SetTransformsOp{{{id(1), {1, 0, 0, 1, 200, 30}}}});
+    const auto invalid = op(596, semantic::SetTransformsOp{{{id(99), {1, 0, 0, 1, 300, 30}}}});
+    const auto group = id(903);
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    ASSERT_TRUE(rt().prepareGroupedExplicitIntent(group, std::span(&first, 1)));
+    ASSERT_TRUE(rt().commitExplicitIntent());
+    const auto committed = read();
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    EXPECT_FALSE(rt().prepareGroupedExplicitIntent(group, std::span(&invalid, 1)));
+    EXPECT_EQ(read(), committed);
+    ASSERT_TRUE(rt().undo());
+    EXPECT_EQ(read().objects, original.objects);
+    ASSERT_TRUE(rt().redo());
+    EXPECT_EQ(read().objects, committed.objects);
+}
+TEST_F(D07, CancellingPreparedGroupedAppendKeepsCommittedPrefixUndoable) {
+    const auto original=read();
+    const auto first=op(603,semantic::SetTransformsOp{{{id(1),{1,0,0,1,200,30}}}});
+    const auto second=op(604,semantic::SetTransformsOp{{{id(2),{1,0,0,1,300,30}}}});
+    const auto group=id(906);
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    ASSERT_TRUE(rt().prepareGroupedExplicitIntent(group,std::span(&first,1)));
+    ASSERT_TRUE(rt().commitExplicitIntent());
+    const auto committed=read();
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    ASSERT_TRUE(rt().prepareGroupedExplicitIntent(group,std::span(&second,1)));
+    EXPECT_EQ(read(),committed);
+    rt().abortExplicitIntent();
+    EXPECT_EQ(read(),committed);
+    ASSERT_TRUE(rt().undo());EXPECT_EQ(read().objects,original.objects);
+    ASSERT_TRUE(rt().redo());EXPECT_EQ(read().objects,committed.objects);
+}
+TEST_F(D07, GroupedAppendScenePreparationFailurePreservesHistoryAndPrefix) {
+    const auto first=op(605,semantic::SetTransformsOp{{{id(1),{1,0,0,1,200,30}}}});
+    const auto second=op(606,semantic::SetTransformsOp{{{id(2),{1,0,0,1,300,30}}}});
+    const auto group=id(907);
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    ASSERT_TRUE(rt().prepareGroupedExplicitIntent(group,std::span(&first,1)));
+    ASSERT_TRUE(rt().commitExplicitIntent());
+    const auto committed=read();
+    for(const auto checkpoint:{RuntimeCheckpoint::kBeforeRuntimePrepare,
+        RuntimeCheckpoint::kBeforeRecordPrepare,RuntimeCheckpoint::kBeforeSpatialPrepare,
+        RuntimeCheckpoint::kBeforePublication}) {
+        SCOPED_TRACE(static_cast<int>(checkpoint));
+        IncrementalRuntimeTestAccess::fail(Access::coordinator(rt()),checkpoint);
+        ASSERT_TRUE(rt().beginExplicitIntent());
+        EXPECT_FALSE(rt().prepareGroupedExplicitIntent(group,std::span(&second,1)));
+        IncrementalRuntimeTestAccess::clear(Access::coordinator(rt()));
+        EXPECT_EQ(read(),committed);
+    }
+    ASSERT_TRUE(rt().undo());
+    EXPECT_EQ(Access::objects(rt()).find(id(1))->transform.tx,40);
+    ASSERT_TRUE(rt().redo());
+    EXPECT_EQ(read().objects,committed.objects);
+}
+TEST_F(D07, GroupReceiptSurvivesCancellationAndRejectsDuplicateBatch) {
+    const auto first=op(607,semantic::SetTransformsOp{{{id(1),{1,0,0,1,200,30}}}});
+    const auto second=op(608,semantic::SetTransformsOp{{{id(2),{1,0,0,1,300,30}}}});
+    const auto group=id(908),batch=id(909),cancelled=id(910);
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    ASSERT_TRUE(rt().prepareGroupedExplicitIntent(group,batch,std::span(&first,1)));
+    EXPECT_FALSE(rt().readIntentGroup(group).has_value());
+    ASSERT_TRUE(rt().commitExplicitIntent());
+    auto status=rt().readIntentGroup(group);ASSERT_TRUE(status);
+    ASSERT_EQ(status->batches.size(),1U);EXPECT_EQ(status->batches[0].batchId,batch);
+    ASSERT_EQ(status->batches[0].commits.size(),1U);
+    EXPECT_EQ(status->batches[0].commits[0].operationId,first.id.value());
+    const auto committed=read();
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    EXPECT_FALSE(rt().prepareGroupedExplicitIntent(group,batch,std::span(&second,1)));
+    EXPECT_EQ(read(),committed);
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    ASSERT_TRUE(rt().prepareGroupedExplicitIntent(group,cancelled,std::span(&second,1)));
+    rt().abortExplicitIntent();
+    status=rt().readIntentGroup(group);ASSERT_TRUE(status);EXPECT_EQ(status->batches.size(),1U);
+    ASSERT_TRUE(rt().finishIntentGroup(group));
+    status=rt().readIntentGroup(group);ASSERT_TRUE(status);EXPECT_TRUE(status->closed);
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    EXPECT_FALSE(rt().prepareGroupedExplicitIntent(group,cancelled,std::span(&second,1)));
+    EXPECT_EQ(read(),committed);
+}
+TEST_F(D07, GroupReceiptSurvivesHistoryPruningButCannotBeReopened) {
+    const auto first=op(609,semantic::SetTransformsOp{{{id(1),{1,0,0,1,200,30}}}});
+    const auto unrelated=op(612,semantic::SetTransformsOp{{{id(3),{1,0,0,1,350,30}}}});
+    const auto later=op(613,semantic::SetTransformsOp{{{id(2),{1,0,0,1,300,30}}}});
+    const auto group=id(911);
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    ASSERT_TRUE(rt().prepareGroupedExplicitIntent(group,id(912),std::span(&first,1)));
+    ASSERT_TRUE(rt().commitExplicitIntent());
+    ASSERT_TRUE(rt().undo());
+    ASSERT_TRUE(history().executeUndoable(unrelated));
+    const auto before=read();
+    const auto status=rt().readIntentGroup(group);ASSERT_TRUE(status);
+    ASSERT_EQ(status->batches.size(),1U);EXPECT_FALSE(status->historyApplied);
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    EXPECT_FALSE(rt().prepareGroupedExplicitIntent(group,id(913),std::span(&later,1)));
+    EXPECT_EQ(read(),before);
+    const auto retained=rt().readIntentGroup(group);ASSERT_TRUE(retained);
+    ASSERT_EQ(retained->batches.size(),1U);
+    EXPECT_EQ(retained->batches[0].commits[0].operationId,first.id.value());
+}
+TEST_F(D07, GroupedUndoMustNotDeleteAnInterveningRemoteChild) {
+    semantic::ObjectRecord section;
+    section.id=id(7);section.kind=semantic::ObjectKind::kSection;section.kind_version=1;
+    section.placement.order_key=semantic::OrderKey({7});
+    section.content=semantic::SectionContent{{0,0,100,80},"Section",4,16};
+    const auto create=op(597,semantic::InsertObjectsOp{{section}});
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    ASSERT_TRUE(rt().prepareGroupedExplicitIntent(id(904),std::span(&create,1)));
+    ASSERT_TRUE(rt().commitExplicitIntent());
+    auto child=shape(8);child.placement.parent_id=section.id;
+    ASSERT_EQ(c.applyExternalOperation(op(598,semantic::InsertObjectsOp{{child}}),
+                                      semantic::ApplySource::kRemoteSync).disposition,
+              semantic::ApplyDisposition::kApplied);
+    const auto before=read();
+    EXPECT_FALSE(rt().undo());
+    EXPECT_EQ(read(),before);
+}
+TEST_F(D07, GroupedUndoMustNotDeleteAnInterveningRemoteConnector) {
+    const auto created=shape(4);
+    const auto insert=op(599,semantic::InsertObjectsOp{{created}});
+    ASSERT_TRUE(rt().beginExplicitIntent());
+    ASSERT_TRUE(rt().prepareGroupedExplicitIntent(id(905),std::span(&insert,1)));
+    ASSERT_TRUE(rt().commitExplicitIntent());
+    semantic::ObjectRecord connector;
+    connector.id=id(5);connector.kind=semantic::ObjectKind::kConnector;connector.kind_version=1;
+    connector.placement.order_key=semantic::OrderKey({5});
+    connector.content=semantic::ConnectorContent{
+        {semantic::AttachedEndpoint{created.id,semantic::StablePortAnchor{2}}},
+        {semantic::FreePointEndpoint{{200,75}}},semantic::ConnectorRouting::kStraight};
+    ASSERT_EQ(c.applyExternalOperation(op(602,semantic::InsertObjectsOp{{connector}}),
+                                      semantic::ApplySource::kRemoteSync).disposition,
+              semantic::ApplyDisposition::kApplied);
+    const auto before=read();
+    EXPECT_FALSE(rt().undo());
+    EXPECT_EQ(read(),before);
+}
 TEST_F(D07, ExplicitIntentStagesInsertedObjectBeforeTransform) {
     const auto initial = read();
     const auto inserted = shape(4);

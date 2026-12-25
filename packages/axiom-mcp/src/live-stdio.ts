@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import {randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 import { commandDescriptions } from './command-descriptions.js';
 import { LiveRpcServer, type Target } from './live-rpc.js';
 
@@ -11,6 +11,7 @@ const shape = z.object({objectId:z.string().regex(/^[0-9a-f]{32}$/),kind:z.enum(
 const transform = z.object({objectIds:z.array(z.string().regex(/^[0-9a-f]{32}$/)).min(1).max(4096),matrix:z.tuple([z.number(),z.number(),z.number(),z.number(),z.number(),z.number()])}).strict();
 const managed = z.object({managedId:z.string().regex(/^[0-9a-f]{32}$/),documentId:z.string().regex(/^[0-9a-f]{32}$/),version:z.string().regex(/^[1-9][0-9]{0,19}$/),sha256:z.string().regex(/^sha256:[0-9a-f]{64}$/)}).strict();
 const objectFilter=z.object({objectId:z.string().regex(/^(?!0{32}$)[0-9a-f]{32}$/).optional(),parentId:z.string().regex(/^(?!0{32}$)[0-9a-f]{32}$/).nullable().optional(),kind:z.enum(['shape','image','vectorPath','text','vectorStroke','dabStroke','connector','sticky','group','section','table']).optional(),selected:z.boolean().optional()}).strict();
+const intentId=z.string().regex(/^(?!0{32}$)[0-9a-f]{32}$/);
 const text = (value: unknown) => ({content:[{type:'text' as const,text:JSON.stringify(value)}]});
 
 export type LiveRpcPermission = 'read' | 'write' | 'revoke';
@@ -21,6 +22,8 @@ export function registerLiveRpcTools(server: McpServer, rpc: LiveRpcServer, poli
   type Selection = {generation:string;selectionRevision:string;roots:string[];primary:string|null;groupScope:string|null;scopeEpoch?:string};
   type Subscription = {target:Target;state:Selection;busy:boolean};
   const subscriptions=new Map<string,Subscription>();
+  type IntentGroup={sessionId:string;canvasId:string;internalId:string;scopeEpoch:string|null|undefined};
+  const intentGroups=new Map<string,IntentGroup>();
   const parseSelection=(value:unknown):Selection=>{
     const s=value as Selection, id=(x:unknown):x is string=>typeof x==='string' && /^(?!0{32}$)[0-9a-f]{32}$/.test(x);
     const uint=(x:unknown):x is string=>typeof x==='string' && /^(0|[1-9][0-9]{0,19})$/.test(x) && BigInt(x)<=0xffffffffffffffffn;
@@ -74,6 +77,43 @@ export function registerLiveRpcTools(server: McpServer, rpc: LiveRpcServer, poli
   });
   server.registerTool('live_project_create_shape',{description:commandDescriptions.live_project_create_shape,inputSchema:{target,basis:z.any(),shape}},async({target,basis,shape})=>text(await rpc.call(checked(target,'write'),'document.createShape',{basis,shape})));
   server.registerTool('live_project_transform',{description:commandDescriptions.live_project_transform,inputSchema:{target,basis:z.any(),transform}},async({target,basis,transform})=>text(await rpc.call(checked(target,'write'),'document.transform',{basis,transform})));
+  const intentScope=async(t:Target)=>{
+    const state=parseSelection(await rpc.call(checked(t,'read'),'document.selection'));
+    checked(t,'read');return state.scopeEpoch??null;
+  };
+  const ownedIntent=async(t:Target,groupId:string,permission:LiveRpcPermission)=>{
+    const selected=checked(t,permission),group=intentGroups.get(groupId);
+    if(!group || group.scopeEpoch===undefined || group.sessionId!==selected.sessionId || group.canvasId!==selected.canvasId)
+      throw new Error('LIVE_TARGET_UNAVAILABLE');
+    if(await intentScope(selected)!==group.scopeEpoch) {intentGroups.delete(groupId);throw new Error('LIVE_TARGET_UNAVAILABLE');}
+    checked(selected,permission);return {selected,group};
+  };
+  server.registerTool('live_intent_begin',{description:commandDescriptions.live_intent_begin,inputSchema:{target,basis:z.any(),groupId:intentId}},async({target,basis,groupId})=>{
+    const selected=checked(target,'write');
+    if(intentGroups.size>=16 || intentGroups.has(groupId))throw new Error('LIVE_LIMIT_EXCEEDED');
+    const group:IntentGroup={sessionId:selected.sessionId,canvasId:selected.canvasId,internalId:randomBytes(16).toString('hex'),scopeEpoch:undefined};
+    intentGroups.set(groupId,group);
+    try {group.scopeEpoch=await intentScope(selected);} catch(error) {intentGroups.delete(groupId);throw error;}
+    checked(selected,'write');
+    return text(await rpc.call(selected,'document.intentBegin',{basis,groupId:group.internalId,scopeEpoch:group.scopeEpoch}));
+  });
+  server.registerTool('live_intent_read',{description:commandDescriptions.live_intent_read,inputSchema:{target,basis:z.any(),groupId:intentId}},async({target,basis,groupId})=>{
+    const {selected,group}=await ownedIntent(target,groupId,'read');
+    return text(await rpc.call(selected,'document.intentRead',{basis,groupId:group.internalId,scopeEpoch:group.scopeEpoch}));
+  });
+  server.registerTool('live_intent_finish',{description:commandDescriptions.live_intent_finish,inputSchema:{target,basis:z.any(),groupId:intentId}},async({target,basis,groupId})=>{
+    const {selected,group}=await ownedIntent(target,groupId,'write');
+    return text(await rpc.call(selected,'document.intentFinish',{basis,groupId:group.internalId,scopeEpoch:group.scopeEpoch}));
+  });
+  for(const [name,method] of [['live_intent_preview','document.intentPreview'],['live_intent_transform','document.intentTransform']] as const)
+    server.registerTool(name,{description:commandDescriptions[name],inputSchema:{target,basis:z.any(),groupId:intentId,batchId:intentId,transform}},async({target,basis,groupId,batchId,transform})=>{
+      const {selected,group}=await ownedIntent(target,groupId,'write');
+      return text(await rpc.call(selected,method,{basis,groupId:group.internalId,batchId,transform,scopeEpoch:group.scopeEpoch}));
+    });
+  server.registerTool('live_intent_insert',{description:commandDescriptions.live_intent_insert,inputSchema:{target,basis:z.any(),groupId:intentId,batchId:intentId,objects:z.array(z.any()).min(1).max(4096)}},async({target,basis,groupId,batchId,objects})=>{
+    const {selected,group}=await ownedIntent(target,groupId,'write');
+    return text(await rpc.call(selected,'document.intentInsert',{basis,groupId:group.internalId,batchId,objects,scopeEpoch:group.scopeEpoch}));
+  });
   server.registerTool('live_managed_info',{description:commandDescriptions.live_managed_info,inputSchema:{target}},async({target})=>text(await rpc.call(checked(target,'read'),'document.managedInfo')));
   server.registerTool('live_managed_save',{description:commandDescriptions.live_managed_save,inputSchema:{target,basis:z.any(),managed}},async({target,basis,managed})=>text(await rpc.call(checked(target,'write'),'document.managedSave',{basis,managed})));
   server.registerTool('live_import',{description:commandDescriptions.live_import,inputSchema:{target,basis:z.any(),scene:z.any()}},async({target,basis,scene})=>text(await rpc.call(checked(target,'write'),'scene.import',{basis,scene})));
@@ -94,7 +134,7 @@ export async function startLiveStdio(args: string[]) {
   if (!['http:', 'https:'].includes(origin.protocol) || origin.origin !== args[3] || origin.username || origin.password) throw new Error('LIVE_ORIGIN_INVALID');
   const rpc = new LiveRpcServer(process.env.AXIOM_LIVE_TOKEN ?? '', new Set([origin.origin]), args.length === 5);
   const port = await rpc.listen(Number(args[1]));
-  const server = new McpServer({name:'@mostorm/axiom-mcp-live',version:'0.6.0'});
+  const server = new McpServer({name:'@mostorm/axiom-mcp-live',version:'0.7.0'});
   registerLiveRpcTools(server, rpc, {allow: () => true});
   const transport = new StdioServerTransport();
   transport.onclose = () => { void rpc.close(); };

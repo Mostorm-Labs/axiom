@@ -303,6 +303,9 @@ ProgrammaticTextResult CanvasRuntimeFacade::transformProgrammaticObjects(const P
       (runtime_.interaction_->textSession() && runtime_.interaction_->textSession()->active())) { result.error=ProgrammaticInkError::kBusy;return result; }
   if (request.generation!=runtime_.semanticGeneration().value()) { result.error=ProgrammaticInkError::kStale;return result; }
   if (request.objectIds.empty() || request.objectIds.size()>65535 ||
+      request.intentGroupId.has_value()!=request.intentBatchId.has_value() ||
+      (request.intentGroupId && (request.intentGroupId->isZero() || request.intentBatchId->isZero())) ||
+      (request.preview && !request.intentGroupId) ||
       !std::all_of(request.matrix.begin(),request.matrix.end(),[](double n){return std::isfinite(n);})) { result.error=ProgrammaticInkError::kInvalid;return result; }
   std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash> seen;
   for (const auto id:request.objectIds) {
@@ -312,13 +315,32 @@ ProgrammaticTextResult CanvasRuntimeFacade::transformProgrammaticObjects(const P
   }
   const auto& m=request.matrix;
   const semantic::Transform2D delta{m[0],m[1],m[2],m[3],m[4],m[5]};
-  const auto changed=runtime_.transformProgrammaticObjects(request.objectIds,delta,request.generation);
+  const auto changed=runtime_.transformProgrammaticObjects(request.objectIds,delta,request.generation,
+                                                           request.intentGroupId,request.intentBatchId,
+                                                           request.preview,&result.preview);
   if (!changed) return result;
   result.error=ProgrammaticInkError::kNone;result.changed=*changed;
-  if (result.changed) { const auto outcome=runtime_.operationOutcome();if(outcome.applied) {
+  if (result.changed && !request.preview) { const auto outcome=runtime_.operationOutcome();if(outcome.applied) {
     result.operationId=outcome.applied->operation_id.value();result.runtimeEpoch=outcome.applied->commit_stamp.runtime_epoch.value();
     result.ordinal=outcome.applied->commit_stamp.ordinal.value();} }
   return result;
+}
+ProgrammaticInkError CanvasRuntimeFacade::beginProgrammaticIntentGroup(foundation::ObjectId group, std::uint64_t generation) noexcept {
+  if(!ownerThread() || !composition_ || !composition_->canMutate())return ProgrammaticInkError::kBusy;
+  if(!runtime_.multiSelectionPermissionAllowed_)return ProgrammaticInkError::kPermission;
+  if(group.isZero())return ProgrammaticInkError::kInvalid;
+  if(generation!=runtime_.semanticGeneration().value())return ProgrammaticInkError::kStale;
+  return runtime_.beginIntentGroup(group)?ProgrammaticInkError::kNone:ProgrammaticInkError::kRejected;
+}
+std::optional<ProgrammaticIntentGroup> CanvasRuntimeFacade::readProgrammaticIntentGroup(foundation::ObjectId group) const {
+  if (!ownerThread() || !composition_ || !composition_->canMutate() || group.isZero()) return std::nullopt;
+  return runtime_.readIntentGroup(group);
+}
+ProgrammaticInkError CanvasRuntimeFacade::finishProgrammaticIntentGroup(foundation::ObjectId group) noexcept {
+  if(!ownerThread() || !composition_ || !composition_->canMutate())return ProgrammaticInkError::kBusy;
+  if(!runtime_.multiSelectionPermissionAllowed_)return ProgrammaticInkError::kPermission;
+  if(group.isZero())return ProgrammaticInkError::kInvalid;
+  return runtime_.finishIntentGroup(group)?ProgrammaticInkError::kNone:ProgrammaticInkError::kRejected;
 }
 ProgrammaticStrokeResult CanvasRuntimeFacade::createProgrammaticText(const ProgrammaticTextRequest& request) {
   ProgrammaticStrokeResult result;
@@ -415,6 +437,26 @@ ProgrammaticShapeResult CanvasRuntimeFacade::insertProgrammaticShapesAtomic(
   result.operationId = outcome.applied->operation_id.value();
   result.runtimeEpoch = outcome.applied->commit_stamp.runtime_epoch.value();
   result.ordinal = outcome.applied->commit_stamp.ordinal.value();
+  return result;
+}
+ProgrammaticShapeResult CanvasRuntimeFacade::insertProgrammaticShapesGrouped(
+    const std::vector<ProgrammaticShapeRequest>& requests, std::uint64_t generation,
+    foundation::ObjectId group, foundation::ObjectId batch) {
+  ProgrammaticShapeResult result;
+  if (!ownerThread() || !composition_ || !composition_->canMutate() || !runtime_.canonicalWriteAdmission() ||
+      !runtime_.textReady() || runtime_.explicitIntentActive_ || runtime_.appearanceSession_ ||
+      runtime_.creationActive() || runtime_.selectionTransformActive() || runtime_.dispatchRuntime_.activeCount()!=0) {
+    result.error=ProgrammaticInkError::kBusy;return result;
+  }
+  if (!runtime_.multiSelectionPermissionAllowed_) {result.error=ProgrammaticInkError::kPermission;return result;}
+  if (generation!=runtime_.semanticGeneration().value()) {result.error=ProgrammaticInkError::kStale;return result;}
+  if (group.isZero() || batch.isZero() || requests.empty() || requests.size()>4096U) {
+    result.error=ProgrammaticInkError::kInvalid;return result;
+  }
+  if (!runtime_.insertProgrammaticShapesGrouped(requests,generation,group,batch)) return result;
+  const auto outcome=runtime_.operationOutcome();if(!outcome.applied)return result;
+  result.error=ProgrammaticInkError::kNone;result.operationId=outcome.applied->operation_id.value();
+  result.runtimeEpoch=outcome.applied->commit_stamp.runtime_epoch.value();result.ordinal=outcome.applied->commit_stamp.ordinal.value();
   return result;
 }
 ProgrammaticShapeResult CanvasRuntimeFacade::createProgrammaticShape(const ProgrammaticShapeRequest& request) {

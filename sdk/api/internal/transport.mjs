@@ -1,7 +1,7 @@
 import {AxiomError} from '../axiom.mjs';
-import {copyValue, fontImportArgs} from './values.mjs';
+import {copyValue, fontImportArgs, intentGroupArgs} from './values.mjs';
 import {createManagedFonts, fontAssetSource} from './managed-fonts.mjs';
-import {readSceneBasis,exportSceneJson,importSceneJson,applyScenePatch,importSceneJsonAtomic,applyScenePatchAtomic} from './scene-json.mjs';
+import {readSceneBasis,exportSceneJson,importSceneJson,applyScenePatch,importSceneJsonAtomic,applyScenePatchAtomic,validateIntentGroupShapes} from './scene-json.mjs';
 
 // Private native transport adapter. No raw transport is returned by the factory.
 export function createTransportController(port) {
@@ -75,8 +75,18 @@ export function createTransportController(port) {
     isOpen: () => !closed && !closing,
     onObserverError: error => port.onFontObserverError?.(error),
   });
+  const groupCommand=async(name,input,mode='basic')=>{
+    const args=intentGroupArgs(port.owner,input,mode);
+    if(mode==='shapes')validateIntentGroupShapes(args.objects);
+    if((await request('version')).features?.programmaticIntentGroup!==1)throw new AxiomError('UNSUPPORTED');
+    const result=await enqueue(name,args);
+    if(name==='readIntentGroup')return result.value;
+    // Native transports attach a byte channel to every reply; these commands
+    // return values only and must match the Web facade and declared DTOs.
+    const {bytes:ignored,...value}=result;return value;
+  };
   const api={version:port.version,fonts,
-    readBuildInfo:()=>request('version'),readState:()=>read('state'),readSelection:()=>read('selection'),
+    readBuildInfo:()=>request('version').then(info=>({...info,features:{...info.features,sceneIncrementalCancellation:1}})),readState:()=>read('state'),readSelection:()=>read('selection'),
     diagnostics:Object.freeze({
       readCacheProfile:()=>read('diagnostics',{action:'readCacheProfile'}),
       readCacheUsage:()=>read('diagnostics',{action:'readCacheUsage'}),
@@ -128,6 +138,12 @@ export function createTransportController(port) {
     applyScenePatch:(changes,options)=>applyScenePatch(api,port.owner,changes,options),
     importSceneJsonAtomic:(scene,options)=>importSceneJsonAtomic(api,port.owner,args=>enqueue('insertSceneShapesAtomic',args),scene,options),
     applyScenePatchAtomic:(changes,options)=>applyScenePatchAtomic(api,port.owner,args=>enqueue('insertSceneShapesAtomic',args),changes,options),
+    beginIntentGroup:input=>groupCommand('beginIntentGroup',input),
+    readIntentGroup:input=>groupCommand('readIntentGroup',input),
+    finishIntentGroup:input=>groupCommand('finishIntentGroup',input),
+    transformIntentGroup:input=>groupCommand('groupTransformObjects',input,'transform'),
+    previewIntentGroupTransform:input=>groupCommand('previewGroupTransformObjects',input,'transform'),
+    insertIntentGroupShapes:input=>groupCommand('groupInsertSceneShapes',input,'shapes'),
     groupObjects:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='objectIds'&&k!=='generation'))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('groupObjects',input);},
     deleteObjects:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='objectIds'&&k!=='generation'))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('deleteObjects',input);},
     transformObjects:input=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['objectIds','matrix','generation'].includes(k)))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return enqueue('transformObjects',input);},
@@ -186,9 +202,10 @@ export function createTransportController(port) {
       format:patch=>textIntent(15,{format:patch}).then(()=>{}),finish:()=>textIntent(2).then(s=>s.phase===0),completeComposition:()=>textIntent(14).then(s=>s.composition==='0')},
     async close(){if(closed)return;if(closing)throw new AxiomError('BUSY');closing=true;try{await tail;await port.close();closed=true;}finally{closing=false;}}
   };
-  // Every argument is copied immediately, including values awaited by compound commands.
+  // Compound Scene commands copy their value DTOs themselves and borrow only
+  // the optional cancellation signal; other arguments are copied here.
   const wrap=object=>Object.freeze(Object.fromEntries(Object.entries(object).map(([key,value])=>[key,
-    value===fonts?value:typeof value==='function'&&key!=='close'&&!key.startsWith('subscribe')?async(...args)=>{check();if(closing)throw new AxiomError('BUSY');return value(...copy(args));}:
+    value===fonts?value:typeof value==='function'&&key!=='close'&&!key.startsWith('subscribe')?async(...args)=>{check();if(closing)throw new AxiomError('BUSY');return value(...(['importSceneJson','applyScenePatch'].includes(key)?args:copy(args)));}:
     value&&typeof value==='object'?wrap(value):value])));
   return wrap(api);
 }

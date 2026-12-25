@@ -52,6 +52,10 @@ export function adaptController(engine) {
           subscriptions.add(s);
           return () => {s.active = false; s.off(); subscriptions.delete(s);};
         };
+      } else if (root && ['importSceneJson', 'applyScenePatch'].includes(key)) {
+        // These compound operations copy their value arguments before their
+        // first await and deliberately borrow the cancellation signal.
+        target[key] = async (...args) => {check(); return value.apply(source, args);};
       } else if (typeof value === 'function') {
         target[key] = async (...args) => {check(); return value.apply(source, copy(args));};
       } else if (value && typeof value === 'object') target[key] = adapt(value);

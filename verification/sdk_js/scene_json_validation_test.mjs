@@ -1,7 +1,7 @@
 import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {validateSceneJson,exportSceneJson,applyScenePatch,importSceneJsonAtomic,applyScenePatchAtomic} from '../../sdk/api/internal/scene-json.mjs';
+import {validateSceneJson,exportSceneJson,applyScenePatch,importSceneJson,importSceneJsonAtomic,applyScenePatchAtomic} from '../../sdk/api/internal/scene-json.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('../../docs/planning/sdk/examples/scene-json-194-flow.json', import.meta.url)));
 const modified = fn => {const scene = structuredClone(fixture); fn(scene); return scene;};
@@ -43,6 +43,67 @@ test('patch reports the committed prefix and rejected item', async () => {
   const result=await applyScenePatch(source,'test-owner',[{action:'update',before,after},{action:'remove',before:other}],{basis});
   assert.equal(result.status,'failed');assert.equal(result.generation,'2');assert.equal(result.results.length,1);
   assert.deepEqual(result.failed,{index:1,id:other.id,code:'BUSY',outcome:'rejected'});assert.equal(result.remainingFrom,2);
+});
+test('incremental cancellation preserves the committed prefix and stops before the next write', async () => {
+  const first=fixture.objects[0],second=fixture.objects[1];
+  const controller=new AbortController();let generation='1',writes=0;
+  const basis={owner:'test-owner',documentId:first.id,target:{runtimeEpoch:'1',viewId:'2',viewEpoch:'3',attachmentEpoch:'4'},generation};
+  const source={readState:()=>({...basis,generation}),readSceneIndex:()=>({generation,objects:[]}),
+    createShape:()=>{writes++;generation='2';controller.abort();return {commit:{operationId:first.id,runtimeEpoch:'1',ordinal:'1'}};}};
+  const result=await applyScenePatch(source,'test-owner',[
+    {action:'add',after:first},{action:'add',after:second}],{basis,signal:controller.signal});
+  assert.equal(writes,1);assert.equal(result.status,'failed');assert.equal(result.generation,'2');
+  assert.deepEqual(result.results.map(item=>item.id),[first.id]);
+  assert.deepEqual(result.failed,{index:1,id:second.id,code:'CANCELLED',outcome:'rejected'});
+  assert.equal(result.remainingFrom,2);
+});
+test('an already cancelled incremental import performs no write', async () => {
+  const object=fixture.objects[0],controller=new AbortController();controller.abort();let writes=0;
+  const basis={owner:'test-owner',documentId:object.id,target:{runtimeEpoch:'1',viewId:'2',viewEpoch:'3',attachmentEpoch:'4'},generation:'1'};
+  const source={readState:()=>basis,readSceneIndex:()=>({generation:'1',objects:[]}),createShape:()=>{writes++;}};
+  const result=await importSceneJson(source,'test-owner',{version:1,objects:[object]}, {basis,signal:controller.signal});
+  assert.equal(writes,0);assert.equal(result.generation,'1');assert.deepEqual(result.results,[]);
+  assert.deepEqual(result.failed,{index:0,id:object.id,code:'CANCELLED',outcome:'rejected'});
+});
+test('cancellation cannot turn a lost write result into a known rejection', async () => {
+  const first=fixture.objects[0],second=fixture.objects[1];
+  const controller=new AbortController();let writes=0;
+  const basis={owner:'test-owner',documentId:first.id,target:{runtimeEpoch:'1',viewId:'2',viewEpoch:'3',attachmentEpoch:'4'},generation:'1'};
+  const source={readState:()=>basis,readSceneIndex:()=>({generation:'1',objects:[]}),
+    createShape:()=>{writes++;controller.abort();throw new Error('lost response');}};
+  const result=await applyScenePatch(source,'test-owner',[
+    {action:'add',after:first},{action:'add',after:second}],{basis,signal:controller.signal});
+  assert.equal(writes,1);assert.equal(result.failed.index,0);assert.equal(result.failed.outcome,'unknown');
+  assert.equal(result.results.length,0);
+});
+test('an adapter cancellation error after dispatch is an unknown write outcome', async () => {
+  const object=fixture.objects[0];let writes=0;
+  const basis={owner:'test-owner',documentId:object.id,target:{runtimeEpoch:'1',viewId:'2',viewEpoch:'3',attachmentEpoch:'4'},generation:'1'};
+  const source={readState:()=>basis,readSceneIndex:()=>({generation:'1',objects:[]}),
+    createShape:()=>{writes++;throw Object.assign(new Error('lost response'),{code:'CANCELLED'});}};
+  const result=await importSceneJson(source,'test-owner',{version:1,objects:[object]},{basis});
+  assert.equal(writes,1);assert.equal(result.failed.code,'CANCELLED');assert.equal(result.failed.outcome,'unknown');
+});
+test('a thrown null after one commit still reports the prefix and unknown item', async () => {
+  const first=fixture.objects[0],second=fixture.objects[1];let generation='1',writes=0;
+  const basis={owner:'test-owner',documentId:first.id,target:{runtimeEpoch:'1',viewId:'2',viewEpoch:'3',attachmentEpoch:'4'},generation};
+  const source={readState:()=>({...basis,generation}),readSceneIndex:()=>({generation,objects:[]}),
+    createShape:()=>{if(++writes===1){generation='2';return {commit:{operationId:first.id,runtimeEpoch:'1',ordinal:'1'}};}throw null;}};
+  const result=await applyScenePatch(source,'test-owner',[
+    {action:'add',after:first},{action:'add',after:second}],{basis});
+  assert.equal(result.status,'failed');assert.equal(result.generation,'2');assert.equal(result.results.length,1);
+  assert.deepEqual(result.failed,{index:1,id:second.id,code:'UNKNOWN',outcome:'unknown'});
+});
+test('a failing cancellation signal preserves earlier committed results', async () => {
+  const first=fixture.objects[0],second=fixture.objects[1];let generation='1',writes=0;
+  const basis={owner:'test-owner',documentId:first.id,target:{runtimeEpoch:'1',viewId:'2',viewEpoch:'3',attachmentEpoch:'4'},generation};
+  const source={readState:()=>({...basis,generation}),readSceneIndex:()=>({generation,objects:[]}),
+    createShape:()=>{writes++;generation='2';return {commit:{operationId:first.id,runtimeEpoch:'1',ordinal:'1'}};}};
+  const signal={get aborted(){if(generation==='2')throw Error('signal unavailable');return false;}};
+  const result=await applyScenePatch(source,'test-owner',[
+    {action:'add',after:first},{action:'add',after:second}],{basis,signal});
+  assert.equal(writes,1);assert.equal(result.results.length,1);assert.equal(result.generation,'2');
+  assert.deepEqual(result.failed,{index:1,id:second.id,code:'INVALID_SIGNAL',outcome:'rejected'});
 });
 test('atomic shape import submits once, replays without a write, and rejects unsupported batches', async () => {
   const first=fixture.objects[0], second=fixture.objects[1];

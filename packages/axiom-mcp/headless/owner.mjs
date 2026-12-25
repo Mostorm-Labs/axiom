@@ -118,6 +118,12 @@ export async function createExclusiveOwner({host, documentId}) {
     resources:Object.freeze({list:()=>invoke('resources.list',[],false)}),
     createShape:input=>invoke('createShape',[input],true),
     transformObjects:input=>invoke('transformObjects',[input],true),
+    beginIntentGroup:input=>invoke('beginIntentGroup',[input],false),
+    readIntentGroup:input=>invoke('readIntentGroup',[input],false),
+    finishIntentGroup:input=>invoke('finishIntentGroup',[input],false),
+    previewIntentGroupTransform:input=>invoke('previewIntentGroupTransform',[input],false),
+    transformIntentGroup:input=>invoke('transformIntentGroup',[input],true),
+    insertIntentGroupShapes:input=>invoke('insertIntentGroupShapes',[input],true),
     managedInfo:()=>publicStamp(publicOwner.managedLease()),
     saveManagedVersion:async expected=>{
       if(!expected || typeof expected!=='object' || Array.isArray(expected) || Object.keys(expected).sort().join(',')!=='documentId,managedId,sha256,version') return fail('MANAGED_VERSION_CONFLICT');
