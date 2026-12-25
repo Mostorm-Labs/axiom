@@ -4,6 +4,7 @@ import type {NativeProps, SelectionPopupHandle} from './AxiomSelectionPopupNativ
 export type {SelectionPopupHandle} from './AxiomSelectionPopupNativeComponent';
 
 export const hasNativePopup = false;
+export const hasNativeChrome = false;
 
 export function SelectionPopup(_props: NativeProps & RefAttributes<SelectionPopupHandle>) {
   return null;

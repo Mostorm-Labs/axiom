@@ -37,4 +37,22 @@ const transformed = filename => babel.transformSync(fixture,{babelrc:false,confi
 assert.match(transformed(path.join(directory,'example.tsx')),/Untitled/);
 assert.match(transformed(path.join(__dirname,'unrelated.js')),/无名称/);
 assert.doesNotMatch(fs.readFileSync(path.join(__dirname,'AxiomRNPhysical.cpp'),'utf8'),han);
+// The Windows host paints the editor chrome even when selection controls
+// must stay in the main RNW island. Check the module Metro actually stages.
+const adapter = babel.transformFileSync(path.join(directory, 'src/selection-popup.windows.tsx'), {
+  babelrc:false, configFile:false,
+  plugins:['@babel/plugin-transform-typescript', '@babel/plugin-transform-modules-commonjs'],
+}).code;
+for (const [host, chrome, portal] of [
+  [null, false, false],
+  [{getConstants:() => ({version:1})}, true, false],
+  [{getConstants:() => ({selectionPortal:false})}, true, false],
+  [{getConstants:() => ({selectionPortal:true})}, true, true],
+]) {
+  const context = {exports:{}, require:name => name === 'react-native'
+    ? {TurboModuleRegistry:{get:() => host}} : {}};
+  require('node:vm').runInNewContext(adapter, context);
+  assert.equal(context.exports.hasNativeChrome, chrome);
+  assert.equal(context.exports.hasNativePopup, portal);
+}
 console.log('Checked '+count+' literals and the Windows host.');

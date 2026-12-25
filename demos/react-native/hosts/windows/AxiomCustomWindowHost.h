@@ -10,11 +10,13 @@
 
 namespace MostormAxiom {
 
-// Presence means that this build registers the native portal and paints its own panel edges.
+// Chrome painting does not require a separate WinUI island for selections.
 REACT_MODULE(AxiomDemoWindowHost, L"AxiomDemoWindowHost")
 struct AxiomDemoWindowHost {
   REACT_CONSTANT(version)
   int version = 1;
+  REACT_CONSTANT(selectionPortal)
+  bool selectionPortal = false;
 };
 
 struct AxiomWindowHost {
