@@ -1,6 +1,13 @@
 name: SDK validation queue
 on:
   workflow_call:
+    outputs:
+      owner:
+        value: ${{ jobs.controller.outputs.owner }}
+      selector:
+        value: ${{ jobs.controller.outputs.selector }}
+      policy:
+        value: ${{ jobs.controller.outputs.policy }}
     inputs:
       role:
         required: true
@@ -8,6 +15,12 @@ on:
       build:
         required: true
         type: string
+      policy:
+        type: string
+        default: ''
+      formal:
+        type: boolean
+        default: false
       cadence:
         type: string
         default: NIGHTLY
@@ -22,6 +35,10 @@ jobs:
       github.actor == (github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan')
     runs-on: ubuntu-24.04
     timeout-minutes: 300
+    outputs:
+      owner: ${{ steps.route.outputs.owner }}
+      selector: ${{ steps.route.outputs.selector }}
+      policy: ${{ steps.route.outputs.policy }}
     permissions:
       actions: write
       contents: read
@@ -31,8 +48,11 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: .github/routing
-      - name: Watch assignment and require a verified result
+      - id: route
+        name: Watch assignment and require a verified result
         env:
+          POLICY: ${{ inputs.policy || vars.AXIOM_MAC_POLICY }}
+          FORMAL: ${{ inputs.formal }}
           ROLE: ${{ inputs.role }}
           BUILD: ${{ inputs.build }}
           CADENCE: ${{ inputs.cadence }}

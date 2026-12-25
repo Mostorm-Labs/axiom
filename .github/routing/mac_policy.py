@@ -1,0 +1,51 @@
+"""Select a lane once. GitHub schedules any eligible local runner in that lane."""
+import os
+
+LABELS = {'02': 'axiom-delivery-490', '03': 'axiom-check-666'}
+MODES = {'auto', 'local-first', 'hosted', *LABELS}
+
+
+def choose(mode, allowed, seed):
+    if mode not in MODES or not allowed or not allowed <= {'hosted', *LABELS}:
+        raise ValueError('Invalid Mac policy or empty capability allowlist')
+    if mode in {'auto', 'local-first'}:
+        local = allowed - {'hosted'}
+        if not local or (mode == 'auto' and 'hosted' in allowed and seed % len(allowed) == 0):
+            return 'hosted'
+        return 'pool' if len(local) == 2 else next(iter(local))
+    if mode not in allowed:
+        raise ValueError('Requested Mac lacks approval for this operation')
+    return mode
+
+
+def selector(target):
+    if target == 'hosted':
+        return 'macos-15'
+    labels = ['self-hosted', 'macOS', 'ARM64']
+    if target != 'pool':
+        labels.append(LABELS[target])
+    return dict(group='Default', labels=labels)
+
+
+def plan(env):
+    formal = env['PUBLISH'] == 'true'
+    if formal and (env['GITHUB_RUN_ATTEMPT'] != '1' or env['PROTECTED'] != 'true'):
+        raise ValueError('Publication requires a fresh protected source')
+    allowed = set(env['CAPABLE'].split(',')) if formal else {'02', '03', 'hosted'}
+    mode = env['MODE'] or ('02' if formal else 'local-first')
+    target = choose(mode, allowed, int(env['GITHUB_RUN_ID']))
+    if formal:
+        for key in ('APPROVAL', 'NPM', 'STORAGE', 'NOTIFY'):
+            if env.get(key) != 'true':
+                raise ValueError('Missing protected release input ' + key)
+        if not env.get('STORE_URL', '').startswith('https://'):
+            raise ValueError('Private HTTPS storage is required')
+    return target
+
+
+if __name__ == '__main__':
+    target = plan(os.environ)
+    allowed = os.environ['CAPABLE'].split(',') if os.environ['PUBLISH'] == 'true' else ['02','03','hosted']
+    fallback = os.environ['MODE'] in ('', 'auto', 'local-first') and 'hosted' in allowed
+    print('fallback=' + str(fallback).lower())
+    print('target=' + target)

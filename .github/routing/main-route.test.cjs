@@ -20,7 +20,7 @@ async function simulate(state, runs=[run]) {
     listJobsForWorkflowRun:async () => ({data:{jobs:[state(cancelled)]}}),
     cancelWorkflowRun:async request => {
       assert.equal(request.run_id,12)
-      assert.equal(time,180000)
+      assert.equal(time,300000)
       cancelled = true
     }
   }
@@ -33,12 +33,13 @@ test('accept only successful expected runner', async () => {
     await assert.rejects(simulate(()=>({...job,...change})))
 })
 test('ignore foreign revisions, fail on ambiguity', async () => {
-  assert.equal(await simulate(()=>job,[{...run,head_sha:'b'}]),'hosted')
+  await assert.rejects(simulate(()=>job,[{...run,head_sha:'b'}]),/Missing main Mac run/)
   await assert.rejects(simulate(()=>job,[run,run]))
   await assert.rejects(simulate(()=>gin,[{...run,triggering_actor:{login:'other'}}]),/Unexpected main Mac source/)
   await assert.rejects(simulate(()=>gin,[{...run,head_repository:{...run.head_repository,id:2}}]),/Unexpected main Mac source/)
 })
 test('only a confirmed unassigned cancellation permits fallback', async () => {
+  assert.equal(await simulate(()=>({status:'completed',conclusion:'skipped',runner_id:0})),'hosted')
   const queued={status:'queued',runner_id:0}
   const cancelled={status:'completed',conclusion:'cancelled',runner_id:0}
   assert.equal(await simulate(stop=>stop?cancelled:queued),'hosted')

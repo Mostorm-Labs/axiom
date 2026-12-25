@@ -17,6 +17,10 @@ if [[ "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/main-lo
 elif [[ "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@* ||
         "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml@* ]]; then
   test "${GITHUB_WORKFLOW_REF#*@}" = "$GITHUB_REF"
+  if [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]; then
+    test "${AXIOM_RELEASE_MAC_ID:-}" = hosted
+    exit 0
+  fi
   test "$RUNNER_ENVIRONMENT" = self-hosted
   test "$GITHUB_REPOSITORY/$GITHUB_REPOSITORY_ID" = Mostorm-Labs/axiom/1306396623
   test "$GITHUB_ACTOR" = "$GITHUB_TRIGGERING_ACTOR"
@@ -27,11 +31,12 @@ elif [[ "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/sdk-p
   case "$RUNNER_NAME/${AXIOM_RELEASE_MAC_ID:-}" in
     mac-ci-arm64-02/490) ;;
     mac-ci-arm64-03-Gin/666)
-      # No access to retained packages via a validation job.
-      test "${GITHUB_WORKFLOW_REF%@*}" = Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml
-      test "$GITHUB_EVENT_NAME/$GITHUB_RUN_ATTEMPT" = workflow_dispatch/1
-      test "$DELIVER" = false
-      case "$GITHUB_JOB" in native|validation) ;; *) exit 1 ;; esac
+      test "$GITHUB_RUN_ATTEMPT" = 1
+      case "${AXIOM_MAC_SCOPE:-}/$GITHUB_JOB" in
+        pool/native|pool/validation|03/native|03/validation) test "$DELIVER" = false ;;
+        666/build|666/native|666/protocol-candidate|666/validation) ;;
+        *) exit 1 ;;
+      esac
       ;;
     *) echo "Unexpected release Mac" >&2; exit 1 ;;
   esac

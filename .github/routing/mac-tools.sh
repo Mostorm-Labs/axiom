@@ -2,7 +2,7 @@
 set -euo pipefail
 bootstrap_python=(python3)
 python_bin=/Library/Frameworks/Python.framework/Versions/3.12/bin
-if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml@* ]]; then
+if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/*-release.yml@* ]]; then
   test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
   python_bin="${pythonLocation:?}/bin"
 else

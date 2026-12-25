@@ -9,15 +9,20 @@ permissions:
   contents: read
   pull-requests: read
 env:
+  PR_POLICY: ${{ (vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') }}
+  PR_02_ID: ${{ vars.AXIOM_PR_02_ID }}
+  PR_03_ID: ${{ vars.AXIOM_PR_03_ID }}
   PARENT: ${{ github.event.workflow_run.id }}
   REVIEW: ${{ vars.AXIOM_APPLE_REVIEW }}
 jobs:
   plan:
     if: >-
-      vars.AXIOM_APPLE_POOL == 'isolated-v1' &&
+      vars.AXIOM_APPLE_POOL == 'isolated-dual-v1' &&
       github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main' &&
       github.run_attempt == 1 && github.event.workflow_run.run_attempt == 1 &&
       github.event.workflow_run.event == 'pull_request' &&
+      startsWith(github.event.workflow_run.display_title, 'verify #') &&
+      endsWith(github.event.workflow_run.display_title, ' review') &&
       github.event.workflow_run.path == '.github/workflows/pr-gate.yml' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.actor.login == 'luckievan' &&
@@ -64,7 +69,7 @@ jobs:
           MERGE: ${{ needs.plan.outputs.merge }}
           ROLE: ${{ matrix.role }}
         run: python3 .github/routing/pr_apple.py
-      - name: Verified on isolated PR VM
+      - name: Verified on isolated PR Mac
         if: steps.dispatch.outputs.route == 'local'
         run: echo 'Local check passed'
       - name: Confirmed unassigned cancellation
