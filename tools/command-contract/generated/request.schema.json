@@ -78,6 +78,185 @@
       },
       "additionalProperties": false
     },
+    "ProjectShape": {
+      "type": "object",
+      "required": [
+        "objectId",
+        "kind",
+        "bounds"
+      ],
+      "properties": {
+        "objectId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "kind": {
+          "enum": [
+            "rectangle",
+            "ellipse",
+            "triangle",
+            "diamond",
+            "parallelogram"
+          ]
+        },
+        "bounds": {
+          "type": "object",
+          "required": [
+            "x",
+            "y",
+            "width",
+            "height"
+          ],
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "width": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "height": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "style": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ProjectTransform": {
+      "type": "object",
+      "required": [
+        "objectIds",
+        "matrix"
+      ],
+      "properties": {
+        "objectIds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4096,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          }
+        },
+        "matrix": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 6,
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ProjectBasisResult": {
+      "type": "object",
+      "required": [
+        "basis",
+        "index",
+        "resources"
+      ],
+      "properties": {
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "index": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Generation-fenced root index, or null when the SDK cannot enumerate this hierarchy."
+        },
+        "indexStatus": {
+          "const": "unsupported"
+        },
+        "visibleIndex": {
+          "type": "object",
+          "description": "Optional visible scene identities; not a complete canonical index."
+        },
+        "resources": {
+          "type": "object",
+          "description": "Generation-fenced manifest entries without resource tokens or bytes."
+        }
+      }
+    },
+    "ProjectShapeResult": {
+      "type": "object",
+      "required": [
+        "objectId",
+        "commit"
+      ],
+      "properties": {
+        "objectId": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "object"
+        }
+      },
+      "description": "Runtime commit receipt; durability depends on the selected owner."
+    },
+    "ManagedStamp": {
+      "type": "object",
+      "required": [
+        "managedId",
+        "documentId",
+        "version",
+        "sha256"
+      ],
+      "properties": {
+        "managedId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "documentId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Managed project identity and saved version; not a lease."
+    },
+    "ManagedResult": {
+      "type": "object",
+      "description": "ManagedStamp on success, or {status: saveAsRequired} or {status: conflict} when no file write was dispatched."
+    },
+    "ProjectTransformResult": {
+      "type": "object",
+      "required": [
+        "changed"
+      ],
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "commit": {
+          "type": "object"
+        }
+      }
+    },
     "Scene": {
       "type": "object",
       "description": "Scene JSON v1; validate with the matching SDK as well as its schema."
@@ -523,6 +702,85 @@
         "target"
       ]
     },
+    "live_project_basis": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "live_project_create_shape": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "shape": {
+          "$ref": "#/$defs/ProjectShape"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "shape"
+      ]
+    },
+    "live_project_transform": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "transform": {
+          "$ref": "#/$defs/ProjectTransform"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "transform"
+      ]
+    },
+    "live_managed_info": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        }
+      },
+      "required": [
+        "target"
+      ]
+    },
+    "live_managed_save": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "managed": {
+          "$ref": "#/$defs/ManagedStamp"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "managed"
+      ]
+    },
     "live_import": {
       "type": "object",
       "properties": {
@@ -605,6 +863,11 @@
     "live_targets": "LiveTargets",
     "live_revoke": "RevokeResult",
     "live_read": "LiveReadResult",
+    "live_project_basis": "ProjectBasisResult",
+    "live_project_create_shape": "ProjectShapeResult",
+    "live_project_transform": "ProjectTransformResult",
+    "live_managed_info": "ManagedResult",
+    "live_managed_save": "ManagedResult",
     "live_import": "LiveIncrementalResult",
     "live_patch": "LiveIncrementalResult",
     "live_patch_atomic": "LiveAtomicResult",
@@ -642,13 +905,18 @@
     "otherErrors": "Owner and platform errors can pass through; this list is not exhaustive. An unknown write must be reread and reconciled, never blindly replayed."
   },
   "x-capabilities": {
-    "negotiation": "Agent registration advertises exact scene.* methods per connection; atomic patch requires scene.patchAtomic. SDK-less native render is unavailable.",
+    "negotiation": "Agent registration advertises exact scene.* and document.* methods per connection; atomic patch requires scene.patchAtomic. SDK-less native render is unavailable.",
     "methods": [
       "scene.read",
       "scene.import",
       "scene.patch",
       "scene.patchAtomic",
-      "scene.screenshot"
+      "scene.screenshot",
+      "document.basis",
+      "document.createShape",
+      "document.transform",
+      "document.managedInfo",
+      "document.managedSave"
     ]
   }
 }

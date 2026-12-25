@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>受管工程</title><link rel="stylesheet" href="/style.css"></head>
+<body><main>
+  <h1>受管工程</h1>
+  <p>请在可信宿主终端核对配对标识，并等待宿主批准。刷新或断开后需要重新配对。</p>
+  <p>配对标识：<strong id="pairing-code">等待连接</strong></p>
+  <p id="status" role="status">正在连接…</p>
+  <div class="actions">
+    <button id="open" disabled>打开受管工程</button>
+    <button id="add-shape" disabled>添加矩形</button>
+    <button id="move-image" disabled>移动图片</button>
+    <label>便签文字 <input id="sticky-text" maxlength="4096"></label>
+    <button id="edit-sticky" disabled>更新便签</button>
+    <label>预览范围 <input id="preview-bounds" placeholder="自动，或 left,top,right,bottom"></label>
+    <button id="preview" disabled>生成预览</button>
+    <button id="save" disabled>保存并交还</button>
+    <button id="return" disabled>交还</button>
+  </div>
+  <p>新建便签文字使用 Excalifont 与 Noto CJK；已有文字保留其字体。</p>
+  <p>对象数：<span id="object-count">—</span></p>
+  <p>资源：<span id="resources">—</span></p>
+  <div id="mount" aria-label="工程画布"></div>
+  <img id="preview-image" alt="工程预览" hidden>
+</main><script type="module" src="/app.mjs"></script></body></html>

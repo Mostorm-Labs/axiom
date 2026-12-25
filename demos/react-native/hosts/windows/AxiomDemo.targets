@@ -5,6 +5,7 @@
     <AxiomDemoSpec>$(MSBuildThisFileDirectory)..\..\src\AxiomSelectionPopupNativeComponent.ts</AxiomDemoSpec>
     <AxiomDemoGenerated>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntDir)', 'AxiomDemoGenerated'))</AxiomDemoGenerated>
     <AxiomDemoCodegen Condition="'$(AxiomDemoCodegen)' == ''">$(SolutionDir)..\node_modules\@react-native-windows\codegen\bin.js</AxiomDemoCodegen>
+    <AxiomDemoPopupHeader>$(AxiomDemoGenerated)react\components\AxiomDemoSpec\AxiomSelectionPopup.g.h</AxiomDemoPopupHeader>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(MSBuildProjectName)' == 'AxiomReactNative'">
     <ClCompile>
@@ -16,10 +17,11 @@
     </Link>
   </ItemDefinitionGroup>
   <Target Name="GenerateAxiomDemoPopup" BeforeTargets="ClCompile"
+          Inputs="$(AxiomDemoSpec);$(AxiomDemoCodegen)" Outputs="$(AxiomDemoPopupHeader)"
           Condition="'$(MSBuildProjectName)' == 'AxiomReactNative'">
     <Error Condition="!Exists('$(AxiomDemoCodegen)')" Text="Install @react-native-windows/codegen matching RNW in the Demo app, or set AxiomDemoCodegen to its bin.js." />
     <Exec Command="node &quot;$(AxiomDemoCodegen)&quot; --file &quot;$(AxiomDemoSpec)&quot; --libraryName AxiomDemoSpec --namespace MostormAxiom --outputDirectory &quot;$(AxiomDemoGenerated).&quot; --componentsWindows" />
-    <Error Condition="!Exists('$(AxiomDemoGenerated)react\components\AxiomDemoSpec\AxiomSelectionPopup.g.h')" Text="RNW did not generate the Demo popup component." />
+    <Error Condition="!Exists('$(AxiomDemoPopupHeader)')" Text="RNW did not generate the Demo popup component." />
   </Target>
   <!-- Skia's ICU loader also searches next to the Demo executable. -->
   <Target Name="CopyAxiomDemoIcu" AfterTargets="Build" Condition="'$(MSBuildProjectName)' == 'AxiomRNPhysical'">

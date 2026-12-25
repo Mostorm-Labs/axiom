@@ -8,8 +8,8 @@ import urllib.request
 
 REPO = 'Mostorm-Labs/axiom'
 WORKFLOW = 'pr-apple-local.yml'
-MAC = ('axiom-pr-vm-01', 'axiom-pr-isolated')
-ROLES = ('ios-arm64', 'ios-simulator-arm64', 'adapter', 'macos-arm64')
+PR_LABELS = {'self-hosted', 'macOS', 'ARM64'}
+ROLES = ('ios-arm64', 'ios-simulator-arm64', 'adapter', 'macos-arm64', 'mac_host')
 QUEUE_SECONDS = 300
 
 
@@ -46,10 +46,26 @@ def verify_source(data, run, env):
         raise RuntimeError('Unexpected dispatched workflow')
 
 
+def expected_mac(job):
+    hosts = {'02': (490, 'mac-ci-arm64-02', 'axiom-delivery-490'),
+             '03': (666, 'mac-ci-arm64-03-Gin', 'axiom-check-666')}
+    policy = os.environ.get('PR_POLICY', 'local-first')
+    for key, (identity, name, label) in hosts.items():
+        if policy not in ('local-first', 'auto', key):
+            continue
+        labels = PR_LABELS | ({label} if policy == key else set())
+        if (job['runner_id'] == identity and job['runner_name'] == name
+                and job.get('runner_group_id') == 1 and job.get('runner_group_name') == 'default'
+                and set(job.get('labels') or []) == labels):
+            return True
+    return False
+
+
 def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep):
     path = f'runs/{run}'
     assigned = False
     runner_id = None
+    first_identity = None
     cancelling = None
     start = now()
     last = None
@@ -58,7 +74,9 @@ def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep):
     while True:
         jobs = (first_read(request, url, sleep) if first else request(url))['jobs']
         first = False
-        active = [j for j in jobs if j['conclusion'] != 'skipped']
+        if len(jobs) > 1 or (jobs and jobs[0]['conclusion'] == 'skipped'):
+            raise RuntimeError('Ambiguous or skipped worker')
+        active = jobs
         if not active:
             if now() - start > 120:
                 raise RuntimeError('Missing candidate')
@@ -68,16 +86,20 @@ def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep):
         if (job['name'] != f'{lane} {role}' or job['head_sha'] != sha or
                 job['run_attempt'] != 1 or job['run_id'] != run):
             raise RuntimeError('Wrong candidate')
+        identity = job['id'], job['created_at']
+        if first_identity is None:
+            first_identity = identity
+        if identity != first_identity or job['status'] not in ('queued', 'in_progress', 'completed'):
+            raise RuntimeError('Ambiguous candidate')
         elapsed = now() - datetime.fromisoformat(job['created_at'].replace('Z', '+00:00')).timestamp()
         status = job['status']
         if job['runner_id']:
-            actual = job['runner_name'], str(job['runner_group_name']).lower()
-            if (actual != MAC or job['runner_id'] == 490 or
-                    runner_id not in (None, job['runner_id'])):
+            if not expected_mac(job) or runner_id not in (None, job['runner_id']):
                 raise RuntimeError('Wrong runner')
             runner_id = job['runner_id']
             assigned = True
-        elif status == 'in_progress' or job.get('steps') or job.get('runner_name'):
+        elif (status == 'in_progress' or job['steps'] or job['runner_name']
+              or job['runner_group_id'] or job['runner_group_name']):
             # A partial assignment record is never permission to switch machines.
             assigned = True
         state = status, assigned, tuple(s['name'] for s in job.get('steps', []) if s['status'] == 'in_progress')
@@ -85,7 +107,8 @@ def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep):
             last, logged = state, now()
             print(job['html_url'], job['runner_name'], job['runner_id'], state, int(elapsed), flush=True)
         if status == 'completed':
-            if cancelling is not None and not assigned and job['conclusion'] == 'cancelled':
+            if (cancelling is not None and not assigned and job['conclusion'] == 'cancelled'
+                    and job['runner_id'] == 0 and job['steps'] == []):
                 return False
             if assigned and job['runner_id'] and job['conclusion'] == 'success':
                 return True
@@ -114,15 +137,44 @@ def validate(source, pr, parents, base, review):
 
 
 def snapshot(parent):
+    branch = api('branches/main', actions=False)
+    if (branch['commit']['sha'] != os.environ['GITHUB_SHA'] or
+            not os.environ['REVIEW'].startswith(os.environ['GITHUB_SHA'] + ':')):
+        raise ValueError('Unapproved or changed main')
     source = api(f'runs/{parent}')
     link, = source['pull_requests']
     number = int(link['number'])
     pr = api(f'pulls/{number}', actions=False)
     merge = api(f'commits/refs/pull/{number}/merge', actions=False)
+    policy = os.environ['PR_POLICY']
+    if (policy not in ('02', '03', 'auto', 'local-first')
+            or (policy == 'auto' and merge['sha'][0] in '0123')):
+        raise ValueError('Local policy disallows this merge')
     validate(source, pr, merge['parents'], os.environ['GITHUB_SHA'], os.environ['REVIEW'])
+    if (link['id'] != pr['id'] or link['base']['sha'] != pr['base']['sha']
+            or link['head']['sha'] != pr['head']['sha'] or source['workflow_id'] != 464187055
+            or source['display_title'] != f"verify #{number} main {pr['base']['sha']} {merge['sha']} {pr['changed_files']} review"):
+        raise ValueError('Wrong request identity')
     if source['id'] != parent or merge['sha'] != pr['merge_commit_sha']:
         raise ValueError('PR merge changed')
     return merge['sha']
+
+
+def verify_assignment(run, role, sha):
+    # Do not rely solely on the asynchronous controller to reject a wrong host.
+    job, = api(f'runs/{run}/attempts/1/jobs?per_page=100')['jobs']
+    if (job['run_id'] != run or job['run_attempt'] != 1 or job['head_sha'] != sha
+            or job['name'] != f'local {role}' or job['status'] != 'in_progress'
+            or not expected_mac(job)):
+        raise ValueError('Unverified worker assignment')
+
+
+def unique_controller(parent):
+    sha = os.environ['GITHUB_SHA']
+    data = api(f'workflows/pr-apple-controller.yml/runs?event=workflow_run&head_sha={sha}&per_page=100')
+    matches = [r['id'] for r in data['workflow_runs'] if r['display_title'] == f'Apple request {parent}']
+    if data['total_count'] != len(data['workflow_runs']) or matches != [int(os.environ['GITHUB_RUN_ID'])]:
+        raise ValueError('Missing or duplicate Apple controller')
 
 
 def dispatch(parent, role, merge):
@@ -138,6 +190,7 @@ def dispatch(parent, role, merge):
         time.sleep(15)
     if len(requests) != 1 or requests[0]['status'] not in ('queued', 'in_progress') or snapshot(parent) != merge:
         raise ValueError('Missing, stale or ambiguous PR request')
+    unique_controller(parent)
     response = api(f'workflows/{WORKFLOW}/dispatches', {
         'ref': 'main', 'inputs': dict(parent=str(parent), role=role, merge=merge,
                                       base=os.environ['GITHUB_SHA'])})
@@ -174,6 +227,8 @@ def classify_request(parent):
             roles.append('ios-simulator-arm64')
     if 'macos' in lanes:
         roles.append('macos-arm64')
+    if 'mac_host' in lanes:
+        roles.append('mac_host')
     return roles
 
 
@@ -200,3 +255,7 @@ if __name__ == '__main__':
         dispatch(parent, os.environ['ROLE'], os.environ['MERGE'])
     elif os.environ['MODE'] != 'verify' or snapshot(parent) != os.environ['MERGE']:
         raise ValueError('Stale local assignment')
+    else:
+        run = int(os.environ['GITHUB_RUN_ID'])
+        verify_source(api(f'runs/{run}'), run, os.environ)
+        verify_assignment(run, os.environ['ROLE'], os.environ['GITHUB_SHA'])

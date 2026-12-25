@@ -4,6 +4,31 @@ const METHODS = ['scene.read', 'scene.import', 'scene.patch', 'scene.screenshot'
 const MAX_FRAME = 12 * 1024 * 1024, MAX_IMAGE = 8 * 1024 * 1024, MAX_PENDING = 32, MAX_IDS = 4096, MAX_ID_LENGTH = 128;
 const fail = (code, message) => Object.assign(new Error(message), {rpcCode: code});
 const fresh = () => globalThis.crypto.randomUUID();
+const uint = x => typeof x==='string' && /^(0|[1-9][0-9]{0,19})$/.test(x) && BigInt(x)<=0xffffffffffffffffn;
+const id128 = x => typeof x==='string' && /^[0-9a-f]{32}$/.test(x) && !/^0+$/.test(x);
+const exact = (x,keys) => !!x && typeof x==='object' && !Array.isArray(x) && Object.keys(x).length===keys.length && keys.every(k=>Object.hasOwn(x,k));
+const basisValid = b => exact(b,['owner','documentId','target','generation']) && id128(b.owner) && id128(b.documentId) && uint(b.generation) &&
+  exact(b.target,['runtimeEpoch','viewId','viewEpoch','attachmentEpoch']) && Object.values(b.target).every(uint);
+const sameBasis = (a,b) => basisValid(a) && basisValid(b) && a.owner===b.owner && a.documentId===b.documentId && a.generation===b.generation &&
+  ['runtimeEpoch','viewId','viewEpoch','attachmentEpoch'].every(k=>a.target[k]===b.target[k]);
+const validShape = x => {
+  if(!x || typeof x!=='object' || Array.isArray(x) || Object.keys(x).some(k=>!['objectId','kind','bounds','style'].includes(k)) ||
+    !id128(x.objectId) || !['rectangle','ellipse','triangle','diamond','parallelogram'].includes(x.kind) ||
+    !exact(x.bounds,['x','y','width','height'])) return false;
+  return Object.values(x.bounds).every(n=>typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<=1e7) && x.bounds.width>0 && x.bounds.height>0 &&
+    (x.style===undefined || (x.style && typeof x.style==='object' && !Array.isArray(x.style)));
+};
+const validTransform = x => exact(x,['objectIds','matrix']) && Array.isArray(x.objectIds) && x.objectIds.length>0 && x.objectIds.length<=4096 &&
+  x.objectIds.every(id128) && new Set(x.objectIds).size===x.objectIds.length && Array.isArray(x.matrix) && x.matrix.length===6 &&
+  x.matrix.every(n=>typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<=1e7);
+const validManaged = x => exact(x,['managedId','documentId','version','sha256']) && id128(x.managedId) && id128(x.documentId) && uint(x.version) && x.version!=='0' && /^sha256:[0-9a-f]{64}$/.test(x.sha256);
+const safeResources = catalog => {
+  if(!catalog || !uint(catalog.revision) || !uint(catalog.binding) || !Array.isArray(catalog.entries) || catalog.entries.length>4096) throw fail(-32004,'INVALID_RESOURCES');
+  return {revision:catalog.revision,binding:catalog.binding,entries:catalog.entries.map(e=>{
+    if(!id128(e.resourceId) || !Number.isSafeInteger(e.kind) || !uint(e.revision) || !uint(e.byteLength) || !/^sha256:[0-9a-f]{64}$/.test(e.sha256)) throw fail(-32004,'INVALID_RESOURCES');
+    return {resourceId:e.resourceId,kind:e.kind,revision:e.revision,byteLength:e.byteLength,sha256:e.sha256};
+  })};
+};
 
 function utf8Size(value) {
   let size = 0;
@@ -67,12 +92,15 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
       let registrationTimer = setTimeout(() => { if (current() && !connectionId) disconnect(); }, 5000);
       let rateWindow = Date.now(), requests = 0;
       const seenIds = new Set();
-      let capabilities = [], authenticated = !gateway;
+      let capabilities = [], authenticated = !gateway, projectBasis;
       const register = () => {
         const sendRegistration = info => {
           if (!live()) return;
           capabilities = METHODS.filter(name => name !== 'scene.screenshot' || typeof controller.exportImage === 'function');
           if (atomicPatch && info?.features?.scenePatchAtomic === 1 && typeof controller.applyScenePatchAtomic === 'function') capabilities.push('scene.patchAtomic');
+          if (typeof controller.readSceneBasis==='function' && typeof controller.readSceneIndex==='function' && typeof controller.resources?.list==='function' && typeof controller.createShape==='function') capabilities.push('document.basis','document.createShape');
+          if (capabilities.includes('document.basis') && typeof controller.transformObjects==='function') capabilities.push('document.transform');
+          if (capabilities.includes('document.basis') && typeof controller.managedInfo==='function' && typeof controller.saveManagedVersion==='function') capabilities.push('document.managedInfo','document.managedSave');
           ws.send(JSON.stringify({jsonrpc:'2.0', id:'register', method:'session.register',
             params:gateway ? {protocol:'axiom-live-trusted/1', sessionId, canvasId, generation, capabilities, ...(sessionName === undefined ? {} : {sessionName}), ...(canvasName === undefined ? {} : {canvasName})}
               : {protocol:'axiom-live/1', token, sessionId, canvasId, generation, capabilities, ...(sessionName === undefined ? {} : {sessionName}), ...(canvasName === undefined ? {} : {canvasName})}}));
@@ -124,6 +152,58 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
           if (!p || typeof p !== 'object' || Array.isArray(p)) throw fail(-32602, 'INVALID_PARAMS');
           if (p.target?.sessionId !== sessionId || p.target?.canvasId !== canvasId || p.target?.connectionId !== targetConnection) throw fail(-32002, 'TARGET_UNAVAILABLE');
           if (!capabilities.includes(message.method)) throw fail(-32003, 'UNSUPPORTED_CAPABILITY');
+          if(message.method==='document.managedInfo') {
+            if(!exact(p,['target'])) throw fail(-32602,'INVALID_PARAMS');
+            const canRead=()=>{try{return live() && (!gateway || authorize('read',p.target)===true);}catch{return false;}};
+            if(!canRead())throw fail(-32001,'ACCESS_DENIED');
+            let value;
+            try {value=await controller.managedInfo();}
+            catch(error) {if(error?.message==='MANAGED_NOT_IMPORTED')value={status:'saveAsRequired'};else throw error;}
+            if(!validManaged(value) && !(exact(value,['status']) && value.status==='saveAsRequired'))throw fail(-32004,'INVALID_MANAGED_INFO');
+            if(!canRead())throw fail(-32001,'ACCESS_DENIED');return value;
+          }
+          if (message.method==='document.basis' || message.method==='document.createShape' || message.method==='document.transform' || message.method==='document.managedSave') {
+            const writing=message.method!=='document.basis';
+            const canAccess=()=>{try{return live() && (!gateway || authorize(writing?'write':'read',p.target)===true);}catch{return false;}};
+            if(!canAccess()) throw fail(-32001,'ACCESS_DENIED');
+            if(!writing) {
+              if(!exact(p,['target'])) throw fail(-32602,'INVALID_PARAMS');
+              projectBasis=undefined;basisRequired=true;
+              const readIndex=async()=>{try{return await controller.readSceneIndex();}catch(error){if(error?.code==='UNSUPPORTED')return null;throw error;}};
+              const basis=await controller.readSceneBasis(), index=await readIndex();
+              const readVisible=async()=>{
+                if(index!==null || typeof controller.queryObjects!=='function')return undefined;
+                const query=await controller.queryObjects();
+                if(!query || !Array.isArray(query.objects) || query.objects.length>4096 || query.objects.some(item=>!item || typeof item!=='object'))throw fail(-32006,'STALE');
+                return {generation:query.generation,objects:query.objects.map(({objectId,kind})=>({objectId,kind}))};
+              };
+              const visibleIndex=await readVisible();
+              const resources=safeResources(await controller.resources.list());
+              const finalResources=safeResources(await controller.resources.list()), finalIndex=await readIndex(), finalVisible=await readVisible(), after=await controller.readSceneBasis();
+              const validIndex=value=>exact(value,['generation','objects']) && Array.isArray(value.objects) && value.objects.length<=4096 &&
+                value.objects.every(e=>exact(e,['objectId','kind']) && id128(e.objectId) && ['shape','image','vectorPath','text','vectorStroke','dabStroke','connector','sticky','group','section','table'].includes(e.kind)) && value.generation===basis?.generation;
+              if(!basisValid(basis) || !sameBasis(basis,after) || (index!==null && !validIndex(index)) || (visibleIndex!==undefined && !validIndex(visibleIndex)) ||
+                 JSON.stringify(index)!==JSON.stringify(finalIndex) || JSON.stringify(visibleIndex)!==JSON.stringify(finalVisible) || JSON.stringify(resources)!==JSON.stringify(finalResources)) throw fail(-32006,'STALE');
+              if(!canAccess()) throw fail(-32001,'ACCESS_DENIED');
+              projectBasis=structuredClone(basis);return {basis,index,resources,...(index===null?{indexStatus:'unsupported',...(visibleIndex===undefined?{}:{visibleIndex})}:{})};
+            }
+            const shapeWrite=message.method==='document.createShape',managedWrite=message.method==='document.managedSave',inputKey=shapeWrite?'shape':managedWrite?'managed':'transform';
+            if(!exact(p,['target','basis',inputKey]) || !(shapeWrite?validShape(p.shape):managedWrite?validManaged(p.managed):validTransform(p.transform))) throw fail(-32602,'INVALID_PARAMS');
+            if(!projectBasis || !sameBasis(projectBasis,p.basis)) throw fail(-32006,'READ_REQUIRED');
+            const basis=projectBasis;projectBasis=undefined;basisRequired=true;
+            if(!sameBasis(basis,await controller.readSceneBasis())) throw fail(-32006,'STALE');
+            if(!canAccess()) throw fail(-32001,'ACCESS_DENIED');
+            let result;
+            try {result=shapeWrite ? await controller.createShape({...p.shape,generation:basis.generation}) : managedWrite ? await controller.saveManagedVersion(p.managed) : await controller.transformObjects({...p.transform,generation:basis.generation});}
+            catch(error) {
+              if(managedWrite && error?.message==='MANAGED_VERSION_CONFLICT')result={status:'conflict'};
+              else if(managedWrite && error?.message==='MANAGED_NOT_IMPORTED')result={status:'saveAsRequired'};
+              else throw error;
+            }
+            if(!canAccess()) throw fail(-32001,'ACCESS_DENIED');
+            return result;
+          }
+          if(message.method==='scene.read' || ['scene.import','scene.patch','scene.patchAtomic'].includes(message.method)) projectBasis=undefined;
           if (gateway) {
             const mapping = {'scene.read':'live_read','scene.screenshot':'live_screenshot','scene.import':'live_import','scene.patch':'live_patch','scene.patchAtomic':'live_patch_atomic'};
             const command = mapping[message.method];

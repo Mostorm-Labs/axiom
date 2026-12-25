@@ -354,7 +354,8 @@ in the installed copy before CocoaPods embeds it. The SDK archive is unchanged.
 The [RNW solution](hosts/windows/windows/AxiomRNPhysical.sln) and
 [application entry](hosts/windows/AxiomRNPhysical.cpp) are included.
 Use an x64 Visual Studio developer PowerShell with MSVC v145, the
-Windows 10.0.26100.0 SDK, RN 0.84.1 and RNW 0.84.0.
+Windows 10.0.26100.0 SDK, RN 0.84.1 and RNW 0.84.0. RNW autolinking also
+requires PowerShell 7 to be discoverable by the React Native Windows CLI.
 
 ```powershell
 py -3.12 demos/react-native/prepare.py windows

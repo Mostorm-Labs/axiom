@@ -83,7 +83,7 @@ bool line(int fd, std::string& buffer, std::string& out, bool auth) {
 struct Session::State {
   std::shared_ptr<Gate> gate;
   Grant grant;
-  std::map<Key, std::uint64_t> reads;
+  std::map<Key, std::pair<std::uint64_t,std::string>> reads;
   std::shared_ptr<void> attachment;
 };
 Session::Session(std::shared_ptr<State> state) : state_(std::move(state)) {}
@@ -102,8 +102,8 @@ bool Session::allow(const Target& t, const std::string& action) {
   if (!permitted) return false;
   return true;
 }
-Session::WriteTicket Session::begin_write(const Target& t) {
-  if (!valid(t)) return {};
+Session::WriteTicket Session::begin_write(const Target& t, const std::string& kind) {
+  if (!valid(t) || (kind != "scene" && kind != "project")) return {};
   std::lock_guard lock(state_->gate->mutex);
   auto& g = *state_->gate; auto b = board(t);
   if (g.fenced && !g.authorized[b]) return {};
@@ -113,7 +113,8 @@ Session::WriteTicket Session::begin_write(const Target& t) {
   if (!permitted) return {};
   auto it = state_->reads.find(key(t));
   if (it == state_->reads.end()) return {};
-  auto epoch = it->second; state_->reads.erase(it);
+  auto [epoch,read_kind] = it->second; state_->reads.erase(it);
+  if (kind != read_kind) return {};
   if (epoch != g.epochs[b]) return {};
   WriteTicket ticket; ticket.target_ = t; ticket.epoch_ = epoch; ticket.valid_ = true; ticket.issuer_ = state_;
   return ticket;
@@ -124,8 +125,8 @@ bool Session::validate_write(const WriteTicket& ticket) const {
   auto& g = *state_->gate; auto b = board(ticket.target_);
   return (!g.fenced || g.authorized[b]) && g.epochs[b] == ticket.epoch_;
 }
-Session::ReadTicket Session::begin_read(const Target& t) {
-  if (!valid(t)) return {};
+Session::ReadTicket Session::begin_read(const Target& t, const std::string& kind) {
+  if (!valid(t) || (kind != "scene" && kind != "project")) return {};
   std::lock_guard lock(state_->gate->mutex);
   auto& g = *state_->gate; auto b = board(t);
   if (g.fenced && !g.authorized[b]) return {};
@@ -135,7 +136,7 @@ Session::ReadTicket Session::begin_read(const Target& t) {
   if (!permitted) return {};
   state_->reads.erase(key(t));
   ReadTicket ticket;
-  ticket.target_ = t; ticket.epoch_ = g.epochs[b]; ticket.valid_ = true; ticket.issuer_ = state_;
+  ticket.target_ = t; ticket.kind_ = kind; ticket.epoch_ = g.epochs[b]; ticket.valid_ = true; ticket.issuer_ = state_;
   return ticket;
 }
 void Session::finish_read(const ReadTicket& ticket, bool succeeded) {
@@ -143,7 +144,7 @@ void Session::finish_read(const ReadTicket& ticket, bool succeeded) {
   std::lock_guard lock(state_->gate->mutex);
   auto& g = *state_->gate; auto b = board(ticket.target_);
   if ((!g.fenced || g.authorized[b]) && g.epochs[b] == ticket.epoch_)
-    state_->reads[key(ticket.target_)] = ticket.epoch_;
+    state_->reads[key(ticket.target_)] = {ticket.epoch_,ticket.kind_};
 }
 
 struct Owner::Impl {

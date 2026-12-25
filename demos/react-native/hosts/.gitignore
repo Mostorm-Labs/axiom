@@ -25,4 +25,7 @@ windows/windows/packages/
 windows/windows/AxiomRNPhysical/Generated Files/
 windows/windows/AxiomRNPhysical/Bundle/
 windows/windows/AxiomRNPhysical/AutolinkedNativeModules.g.*
+windows/windows/AxiomRNPhysical/obj/
+windows/windows/AxiomRNPhysical/x64/
+windows/windows/AxiomRNPhysical/packages.lock.json
 .assemble-*/

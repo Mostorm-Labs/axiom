@@ -117,7 +117,8 @@ def verify_installed(
 def install(
     target_name: str, lock_path: Path = LOCK_PATH, *,
     install_root: Path = INSTALL_ROOT, base_url: str | None = None,
-    profile_path: Path = DEFAULT_PROFILE, variant: str = "release",
+    profile_path: Path = DEFAULT_PROFILE, variant: str = "release", offline: bool = False,
+    archive_output: Path | None = None,
 ) -> dict:
     started = time.monotonic()
     lock = load_lock(lock_path)
@@ -132,7 +133,10 @@ def install(
     install_name = f"{target_name}/{variant}" if "variants" in target_entry else target_name
     destination = install_root / install_name
     previous = destination.parent / f".{destination.name}.previous"
-    if not destination.exists() and previous.exists():
+    # Export only freshly downloaded, lock-verified bytes. Never overwrite a cache.
+    if archive_output is not None and (offline or destination.exists() or previous.exists()):
+        raise RuntimeError("archive export requires a fresh online install root")
+    if not offline and not destination.exists() and previous.exists():
         previous.replace(destination)
     try:
         manifest = verify_installed(destination, lock, target_name, profile_path, variant)
@@ -141,8 +145,9 @@ def install(
             "seconds": round(time.monotonic() - started, 3), "source": "installed",
             "path": str(destination),
         }
-    except (RuntimeError, OSError, KeyError, TypeError):
-        pass
+    except (RuntimeError, OSError, KeyError, TypeError) as error:
+        if offline:
+            raise RuntimeError(f"locked Skia SDK is unavailable offline at {destination}: {error}") from error
 
     install_root.mkdir(parents=True, exist_ok=True)
     # The destination is nested below the install root (target/variant).  Make
@@ -165,6 +170,11 @@ def install(
         if summary["sdk_id"] != target["sdk_id"]:
             raise RuntimeError("verified archive SDK ID does not match lock")
         verify_installed(extract, lock, target_name, profile_path, variant)
+        if archive_output is not None:
+            with archive.open("rb") as source, archive_output.open("xb") as output:
+                shutil.copyfileobj(source, output)
+            if file_sha256(archive_output) != target["sha256"]:
+                raise RuntimeError("exported archive SHA-256 mismatch")
         if previous.exists():
             shutil.rmtree(previous)
         if destination.exists():
@@ -194,11 +204,14 @@ def main() -> int:
     parser.add_argument("--lock", type=Path, default=LOCK_PATH)
     parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE)
     parser.add_argument("--install-root", type=Path, default=INSTALL_ROOT)
+    parser.add_argument("--offline", action="store_true", help="Verify an installed SDK without downloading or modifying it")
+    parser.add_argument("--archive-output", type=Path)
     parser.add_argument("--summary-file", type=Path)
     args = parser.parse_args()
     result = install(
         args.target, args.lock.resolve(), install_root=args.install_root.resolve(),
-        profile_path=args.profile.resolve(), variant=args.variant,
+        profile_path=args.profile.resolve(), variant=args.variant, offline=args.offline,
+        archive_output=args.archive_output,
     )
     if args.summary_file:
         with args.summary_file.open("a", encoding="utf-8") as summary:

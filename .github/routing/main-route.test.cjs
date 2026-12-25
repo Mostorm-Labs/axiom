@@ -20,7 +20,7 @@ async function simulate(state, runs=[run]) {
     listJobsForWorkflowRun:async () => ({data:{jobs:[state(cancelled)]}}),
     cancelWorkflowRun:async request => {
       assert.equal(request.run_id,12)
-      assert.equal(time,180000)
+      assert.equal(time,300000)
       cancelled = true
     }
   }
@@ -33,12 +33,13 @@ test('accept only successful expected runner', async () => {
     await assert.rejects(simulate(()=>({...job,...change})))
 })
 test('ignore foreign revisions, fail on ambiguity', async () => {
-  assert.equal(await simulate(()=>job,[{...run,head_sha:'b'}]),'hosted')
+  await assert.rejects(simulate(()=>job,[{...run,head_sha:'b'}]),/Missing main Mac run/)
   await assert.rejects(simulate(()=>job,[run,run]))
   await assert.rejects(simulate(()=>gin,[{...run,triggering_actor:{login:'other'}}]),/Unexpected main Mac source/)
   await assert.rejects(simulate(()=>gin,[{...run,head_repository:{...run.head_repository,id:2}}]),/Unexpected main Mac source/)
 })
 test('only a confirmed unassigned cancellation permits fallback', async () => {
+  assert.equal(await simulate(()=>({status:'completed',conclusion:'skipped',runner_id:0})),'hosted')
   const queued={status:'queued',runner_id:0}
   const cancelled={status:'completed',conclusion:'cancelled',runner_id:0}
   assert.equal(await simulate(stop=>stop?cancelled:queued),'hosted')
@@ -90,7 +91,7 @@ test('main Mac preflight and controller require the same exact assignment', asyn
   let poll = 0
   await assert.rejects(simulate(()=>poll++ ? job : {...gin,status:'in_progress'}),/Unexpected/)
 })
-test('main Mac checkout and tools cannot admit Gin for PR, release or RN', () => {
+test('main Mac proof cannot be reused for PR, release or RN', () => {
   const workflowRef = name => 'Mostorm-Labs/axiom/.github/workflows/' + name + '.yml@refs/heads/main'
   function allowed(host, changes={}) {
     const env = {RUNNER_NAME:host.runner_name,RUNNER_OS:'macOS',RUNNER_ARCH:'ARM64',
@@ -114,7 +115,7 @@ test('main Mac checkout and tools cannot admit Gin for PR, release or RN', () =>
     assert.equal(allowed(gin,{GITHUB_WORKFLOW_REF:workflowRef(ref)}),false)
   }
   for (const ref of ['sdk-preview-release','rn-sdk-release'])
-    assert.ok(allowed(job,{GITHUB_WORKFLOW_REF:workflowRef(ref),AXIOM_MAIN_MAC_ID:undefined}))
+    assert.equal(allowed(job,{GITHUB_WORKFLOW_REF:workflowRef(ref),AXIOM_MAIN_MAC_ID:undefined}),false)
   for (const name of ['mac-checkout.sh','mac-tools.sh'])
     assert.match(fs.readFileSync(path.join(__dirname,name),'utf8'),/bash \.github\/routing\/mac-identity\.sh/)
   assert.match(workflow,/if: always\(\) && steps\.identity\.outcome == 'success' && runner\.environment == 'self-hosted'/)

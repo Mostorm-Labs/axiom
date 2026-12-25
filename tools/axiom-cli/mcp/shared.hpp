@@ -22,6 +22,7 @@ class Session {
     bool valid() const { return valid_; }
    private:
     Target target_;
+    std::string kind_;
     std::uint64_t epoch_ = 0;
     bool valid_ = false;
     std::weak_ptr<void> issuer_;
@@ -39,13 +40,13 @@ class Session {
   // begin_write consumes one read; validate_write checks the same in-flight
   // authorization again without consuming another read. A host must keep the
   // ticket local to that one tool call and never use it for a later request.
-  WriteTicket begin_write(const Target&);
+  WriteTicket begin_write(const Target&, const std::string& kind = "scene");
   bool validate_write(const WriteTicket&) const;
   // Connection-local protocol state. Access only from this session's dispatch
   // thread; it is destroyed with the session after the connection closes.
   std::shared_ptr<void>& attachment();
   bool allow(const Target&, const std::string& action);
-  ReadTicket begin_read(const Target&);
+  ReadTicket begin_read(const Target&, const std::string& kind = "scene");
   void finish_read(const ReadTicket&, bool succeeded);
  private:
   struct State;

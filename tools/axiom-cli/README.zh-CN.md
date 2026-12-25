@@ -13,6 +13,8 @@ cat examples/scene.json | ./bin/axiom scene validate - --json
 
 样例是合成数据，包含图形、文字、笔迹和连接线。`--bounds` 依次为左、上、右、下，单位为文档坐标；`--output -` 将 Scene JSON 或 PNG 写入标准输出，错误写入标准错误。输出路径必须不存在；成功结果和错误均为结构化 JSON，错误码为进程退出状态。
 
+源码工作树另提供显式启用的 `axiom project` 候选，用 W5 独占 owner 读写完整 AXMB；它需要 Node、Python 和匹配的 Native SDK，不属于上述独立候选包。通过 `AXIOM_CLI_PROJECT_HELPER` 指定可信源码辅助程序，再用 `inspect`、`add-shape` 或 `transform` 操作授权目录；`--resource` 明确授权外部字体等资源，输出名称必须不存在。具体命令、恢复目录和限制见 [英文说明](README.md)。当前不提供原位保存。
+
 包内 `licenses/` 包含 SDK 依赖及 CLI 使用的 nlohmann-json 许可。离线验收覆盖中文文件名与中文内容的读回，但不证明中文字体或字形渲染可用。
 
 ## MCP 本地工具

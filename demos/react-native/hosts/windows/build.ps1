@@ -11,6 +11,9 @@ Push-Location $PSScriptRoot
 try {
     node test-english.cjs
     if ($LASTEXITCODE) { throw 'Windows Demo language check failed' }
+    # RN CLI silently drops the Windows commands if loading RNW's dependency config fails.
+    node -e "require('@react-native-windows/find-dotnet-tools').findPowerShell()"
+    if ($LASTEXITCODE) { throw 'RNW CLI requires PowerShell 7. Prepare the locked npm dependencies and make pwsh.exe available before building.' }
     node node_modules/react-native/cli.js autolink-windows --no-telemetry
     if ($LASTEXITCODE) { throw 'RNW autolink failed' }
 

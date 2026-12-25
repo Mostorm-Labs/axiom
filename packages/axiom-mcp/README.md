@@ -13,7 +13,7 @@
   "mcpServers": {
     "axiom": {
       "command": "npx",
-      "args": ["-y", "--package=@mostorm/axiom-mcp@0.5.0", "axiom-mcp", "--directory", "/绝对路径/授权目录", "--target", "source.axiom.json", "--output", "result.axiom.json"]
+      "args": ["-y", "--package=@mostorm/axiom-mcp@0.6.1", "axiom-mcp", "--directory", "/绝对路径/授权目录", "--target", "source.axiom.json", "--output", "result.axiom.json"]
     }
   }
 }
@@ -31,6 +31,12 @@
 ## 实时宿主
 
 宿主从 `@mostorm/axiom-mcp` 导入 `createLiveBridge` 和 `registerLiveTools`，显式传入 SDK controller 和每次检查的授权函数，注册 `live_read`、`live_import`、`live_patch` 和 `live_screenshot`；宿主负责绑定操作者、画板身份和生命周期。截图调用公开的 SDK PNG 导出并返回图像和 generation，最大 8 MiB。它不发现 Runtime，不启动远程服务，也不自动连接现有桌面画板。SDK basis 含完整目标与 generation；SDK 检查陈旧、冲突，原样返回逐项结果及部分失败，未知结果必须先重新读取而非自动重试。适配器只串行化经过自己的调用；用户输入仍由 Runtime 协调。撤权阻止后续调用，不取消已开始的操作。成功是 Runtime 提交，既不表示已展示也不表示已持久化。
+
+`live_project_basis` 可读取工程对象索引与资源摘要，避免将图片等内容压缩成 Scene JSON；`live_project_create_shape` 和 `live_project_transform` 使用该客户端刚读取的完整 basis，分别创建图形或变换已有对象。每次写入消费 basis；授权、重连、撤销和未知写处理继续遵循 Live 规则。W5 Headless owner 在响应前保存本地检查点，普通浏览器 Runtime 不自动承诺文件持久化。这些操作是有限的工程编辑能力，并非完整的任意对象编辑器。
+
+SDK 的根对象索引不支持层级文档时，`live_project_basis` 返回 `index:null` 和 `indexStatus:"unsupported"`，但仍提供完整 basis 与资源摘要；若支持查询，还会单独返回 `visibleIndex` 中的可见对象 ID 和类型，可用于编辑。可见场景并非完整对象索引，也可使用从可信宿主另行取得的 ID。
+
+W5 独占受管工程可调用 `live_managed_info` 读取工程身份和已保存版本，再凭该客户端新读取的 `live_project_basis` 及完整版本调用 `live_managed_save`。版本冲突返回 `{"status":"conflict"}`；外部工程返回 `{"status":"saveAsRequired"}`，需另存或经可信管理通道显式导入受管副本。租约不暴露给 MCP；断连后的未知结果必须回读核对，不得自动重放。
 
 实时内容可以包含尚未保存的用户修改；文件模式只看到已写入的文件。
 
@@ -79,7 +85,7 @@ agent.stop();
 
 仓库及安装包中的 `dist/gateway-example.js` 是独立回环宿主，读取临时进程环境 `AXIOM_GATEWAY_ORIGIN`、`AXIOM_GATEWAY_SESSION_ID`、`AXIOM_GATEWAY_CANVAS_ID`、`AXIOM_GATEWAY_BROWSER_TOKEN`、`AXIOM_GATEWAY_CLIENT_TOKEN`；在已构建包内运行 `node dist/gateway-example.js`，它只输出端点而不输出凭据。通过可信渠道分别向浏览器和 MCP 客户端提供对应 secret；在客户端进程设置相同 session/canvas、客户端 secret 和 `AXIOM_GATEWAY_MCP_URL`，运行 `node dist/gateway-client-example.js` 可发现、精确选择并读取画板。两个示例不提供用户界面、持久授权或凭据分发。完成后停止服务并销毁临时凭据。
 
-约束：最多 16 个浏览器连接、32 个 MCP 会话、每个目标一个在途请求；帧和请求上限 12 MiB、PNG 上限 8 MiB，没有打开的 HTTP 流且空闲 15 分钟的 MCP 会话会被清理。独立 MCP Server/transport 绑定每个会话；锁定的 `@modelcontextprotocol/sdk` 为 1.32.3，高于官方跨客户端串线修复版本 1.26.0。浏览器使用 `@mostorm/axiom-live` 0.2.0，MCP 包候选 0.5.0；对应 SDK 2.9.0 开发候选。协议参见 [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[HTTP 授权](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) 和 [SDK 会话隔离公告](https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-345p-7cg4-v4c7)。
+约束：最多 16 个浏览器连接、32 个 MCP 会话、每个目标一个在途请求；帧和请求上限 12 MiB、PNG 上限 8 MiB，没有打开的 HTTP 流且空闲 15 分钟的 MCP 会话会被清理。独立 MCP Server/transport 绑定每个会话；锁定的 `@modelcontextprotocol/sdk` 为 1.32.3，高于官方跨客户端串线修复版本 1.26.0。浏览器使用 `@mostorm/axiom-live` 0.2.0，MCP 包候选 0.6.1；对应 SDK 2.10.1 开发候选。协议参见 [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[HTTP 授权](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) 和 [SDK 会话隔离公告](https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-345p-7cg4-v4c7)。
 
 ## 复现和证据
 

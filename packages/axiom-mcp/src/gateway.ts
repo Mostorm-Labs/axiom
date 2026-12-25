@@ -21,7 +21,7 @@ const key = (target: Target) => JSON.stringify([target.sessionId,target.canvasId
 const validId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 256;
 const matches = (a:string,b:string) => {const x=Buffer.from(a),y=Buffer.from(b);return x.length === y.length && timingSafeEqual(x,y);};
 const fail = (code:string): never => {throw new Error(code);};
-const write = (method:string) => ['scene.import','scene.patch','scene.patchAtomic'].includes(method);
+const write = (method:string) => ['scene.import','scene.patch','scene.patchAtomic','document.createShape','document.transform','document.managedSave'].includes(method);
 const has = (grants:Grant[],target:Pick<Target,'sessionId'|'canvasId'>,permission:Permission) =>
   grants.some(g=>g.sessionId===target.sessionId && g.canvasId===target.canvasId && g.permissions.includes(permission));
 
@@ -79,7 +79,7 @@ async function startGateway(options:GatewayOptions,secure?:SecureGatewayOptions)
   };
   const allowed=(s:Session,t:Target,p:LiveRpcPermission) => s.active && clients.includes(s.grant) && has(s.grant.targets,t,p);
   const createSession=async(grant:GatewayClientGrant) => {
-    const server=new McpServer({name:'@mostorm/axiom-mcp-gateway',version:'0.5.0'});
+    const server=new McpServer({name:'@mostorm/axiom-mcp-gateway',version:'0.6.1'});
     let s:Session;
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:()=>randomUUID(),enableJsonResponse:true,
       onsessioninitialized:id=>{if(s.active) sessions.set(id,s);}});
@@ -91,16 +91,16 @@ async function startGateway(options:GatewayOptions,secure?:SecureGatewayOptions)
         if (!allowed(s,t,permission)) return fail('LIVE_TARGET_UNAVAILABLE');
         const k=key(t);
         if (write(method)) {
-          const basis=s.reads.get(k);s.reads.delete(k);
-          if (basis===undefined) return fail('LIVE_READ_REQUIRED_NOT_DISPATCHED');
-          if (!isDeepStrictEqual(basis,args.basis)) return fail('LIVE_BASIS_MISMATCH_NOT_DISPATCHED');
-        } else if (method==='scene.read') s.reads.delete(k);
+          const read=s.reads.get(k) as {kind:string;basis:unknown}|undefined;s.reads.delete(k);
+          if (read===undefined || read.kind!==(method.startsWith('document.')?'document.basis':'scene.read')) return fail('LIVE_READ_REQUIRED_NOT_DISPATCHED');
+          if (!isDeepStrictEqual(read.basis,args.basis)) return fail('LIVE_BASIS_MISMATCH_NOT_DISPATCHED');
+        } else if (method==='scene.read' || method==='document.basis') s.reads.delete(k);
         const value=await rpc.call(t,method,args);
         if (!allowed(s,t,permission)) return fail(write(method)?'LIVE_WRITE_OUTCOME_UNKNOWN':'LIVE_TARGET_UNAVAILABLE');
-        if(method==='scene.read' && value?.basis) {
+        if((method==='scene.read' || method==='document.basis') && value?.basis) {
           for(const existing of s.reads.keys()) {const pair=JSON.parse(existing);if(pair[0]===t.sessionId && pair[1]===t.canvasId) s.reads.delete(existing);}
           if(s.reads.size>=16) s.reads.delete(s.reads.keys().next().value!);
-          s.reads.set(k,structuredClone(value.basis));
+          s.reads.set(k,{kind:method,basis:structuredClone(value.basis)});
         }
         return value;
       },

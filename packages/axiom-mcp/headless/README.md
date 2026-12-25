@@ -4,7 +4,7 @@ This source-profile integration combines the Native C SDK, the existing SDK
 Controller adapter, `@mostorm/axiom-live`, and the W4 Gateway. It is not yet an
 npm export or a production deployment. The default MCP and Gateway entry points
 do not start it. It currently requires macOS, Python 3, Node 22.14+, the
-matching 2.9.0.0 Native development framework and a mode-0700 private POSIX
+matching 2.10.1.0 Native development framework and a mode-0700 private POSIX
 directory owned by the host user. The directory is an explicitly authorized
 single-document store. Other operating systems and hostile processes with the
 same OS account are not qualified.
@@ -89,3 +89,94 @@ loopback listeners. The service and storage tests run actual Runtime and MCP
 calls; explicitly noted response-loss windows are test-injected. Browser input
 is synthetic. Cross-machine transport, other browsers, physical input, and
 power-loss durability have not been qualified.
+
+## Opt-in managed Web page
+
+The trusted stdin operator may enable an additional **loopback-only** managed
+Web adapter after explicitly importing a project into the W5 private store.
+It is disabled by default and does not grant the general W4 Agent any W5
+administrative capability. It serves its own page and a matching local Web SDK
+on `127.0.0.1`; this is a separate, same-machine source example, not the LAN
+Demo or a production service. The existing standalone Web Demo remains usable
+offline and continues to save external files as copies.
+
+Start the normal service and use `openProjectFile` (with authorized resource
+bytes and `authorize:true`) followed by `importManaged`. Keep the private
+stdin/stdout channel and the returned lease secret. The following administrative
+messages illustrate the remaining steps; substitute the actual values returned
+by the earlier calls and use an absolute, physical matching Web SDK directory.
+For this page alone, trusted `start` can instead set `webOnly:true` alongside
+`library`, `directory`, `documentId` and an optional `projectDirectory`; this
+starts no W4 listener or Agent and requires no external credentials. It returns
+`port:null`. A stored project may use explicit `autoAuthorize:true` unless the
+host starts in `recoveryReadOnly` mode.
+
+```json
+{"id":1,"action":"start","config":{"webOnly":true,"library":"/absolute/native-sdk/lib/axiom.framework/axiom","directory":"/absolute/private-w5-store","documentId":"the-document-id","projectDirectory":"/absolute/authorized-projects"}}
+{"id":2,"action":"openProjectFile","name":"source.axiom","resources":[],"authorize":true}
+{"id":3,"action":"importManaged"}
+{"id":10,"action":"startManagedWeb","sdkDirectory":"/absolute/matching-web-sdk"}
+{"id":11,"action":"webPairs"}
+{"id":12,"action":"webApprove","code":"the-page-pairing-id","managedId":"the-existing-managed-id","documentId":"the-existing-document-id","permissions":["read","write"],"ttlSeconds":300}
+{"id":13,"action":"webRevoke","code":"the-page-pairing-id"}
+```
+
+The empty resource array is valid only when the source and installed Runtime
+already supply every referenced resource. Otherwise the trusted operator must
+provide each explicitly authorized resource as `{sha256,bytes}` with canonical
+base64; missing or mismatched bytes reject the import.
+
+`startManagedWeb` returns a loopback URL without credentials. Open it locally;
+compare the short-lived pairing ID on the page with the one printed on trusted
+stderr or returned by `webPairs`. Only the stdin operator can approve that
+exact pending connection, select the existing managed/document IDs, select
+`["read"]` or `["read","write"]`, and set a 1–3600 second grant. The ID is
+not an authorization token. A grant is kept in host memory and is bound to one
+connection, generation and project. Refresh, disconnect, expiry, revocation,
+host failure, or a second page requires a new pairing and approval. The page
+never receives the W5 lease, management credentials, or filesystem paths.
+Host and nonempty WebSocket Origin must exactly match the numeric loopback
+listener; cross-site requests and non-loopback peers reject. Initial static
+navigation can omit Origin, as browsers do, but grants nothing. CSP blocks
+external script and framing. Static font routes serve only the repository's
+licensed SDK faces; document and user resource bytes travel only after approval.
+
+On write-authorized open, W5 stops its Agent, drains admitted work and hands
+the full checkpoint to the page. The dedicated page offers bounded editing
+controls for a rectangle, image transform and sticky text; it does not expose
+general host administration or the complete Demo toolbar, and pointer/IME
+input on its canvas is disabled. Before save or return it fences input, checks
+for pending edits, verifies a complete SDK render, captures every resource and
+closes the browser Runtime. W5 validates the document, checkpoint, resources,
+current owner, lease and expected file version. `saved` is sent only after the
+managed file and checkpoint are durable. A plain return transfers the checkpoint
+without replacing the file. Reopen requires an explicit page action. If a font,
+image or rendering resource is unavailable, the operation fails and the source
+file remains unchanged. The retained sample's ASCII and CJK sticky edits are
+tested with its explicitly supplied font on Web and Native; this does not
+qualify arbitrary fonts or glyphs. Arbitrary external writers remain outside
+the managed-owner guarantee.
+
+Disconnect during browser ownership or an admitted save is an unknown outcome:
+the page does not reconnect or replay, and W5 retains its recovery marker.
+A fresh pairing can be approved **read-only** to inspect the current managed
+file, without granting a writer or clearing the marker. A default service
+restart refuses the marker. For deliberate inspection after restart, a trusted
+operator can set `recoveryReadOnly:true` on `start`, call `startManagedWeb` with
+`recoveryOnly:true`, then approve a fresh read-only pairing. This never resumes
+or replays the lost write; reconciliation and eventual removal of the blocked
+marker remain explicit host responsibilities. A dispatched save may finish
+before withdrawal takes effect, so inspect the file before deciding what to do.
+Recovery mode also suppresses `autoAuthorize` and all write actions when the
+last checkpoint happens to be clean, so an unanswered save is still inspected
+before any writer is deliberately granted again.
+
+Run the real browser/service acceptance and the in-flight disconnect test after
+building matching SDKs and installing the local MCP test dependencies:
+
+```sh
+export AXIOM_W6_NATIVE_SDK="$PWD/out/w6-native-sdk"
+export AXIOM_W6_WEB_SDK="$PWD/out/w6-web-build/sdk/web"
+export AXIOM_W6_PROJECT_SAMPLE="$PWD/verification/w6-project/fixtures/axis-web.axiom"
+node --test packages/axiom-mcp/test/managed-web.test.mjs packages/axiom-mcp/test/managed-web-races.test.mjs
+```

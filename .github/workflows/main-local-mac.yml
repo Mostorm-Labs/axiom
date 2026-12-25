@@ -11,7 +11,14 @@ jobs:
       github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
       github.ref == 'refs/heads/main' && github.actor == 'luckievan' &&
       github.triggering_actor == github.actor && github.run_attempt == '1'
-    runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
+      && contains(fromJSON('["02","03","local-first","auto"]'), vars.AXIOM_MAC_POLICY || 'local-first')
+      && !(vars.AXIOM_MAC_POLICY == 'auto' && (startsWith(github.sha, '0') || startsWith(github.sha, '1') ||
+          startsWith(github.sha, '2') || startsWith(github.sha, '3')))
+    runs-on:
+      group: Default
+      labels: ${{ fromJSON(vars.AXIOM_MAC_POLICY == '02' && '["self-hosted","macOS","ARM64","axiom-delivery-490"]' ||
+        vars.AXIOM_MAC_POLICY == '03' && '["self-hosted","macOS","ARM64","axiom-check-666"]' ||
+        '["self-hosted","macOS","ARM64"]') }}
     timeout-minutes: 165
     env:
       DIRECT: 'true'
@@ -48,6 +55,8 @@ jobs:
                 if (data.total_count !== 1 || job.run_id !== context.runId || job.run_attempt !== 1 ||
                     job.name !== 'verify' || job.head_sha !== context.sha || job.head_branch !== 'main' ||
                     job.runner_group_id !== 1 || job.runner_group_name?.toLowerCase() !== 'default' ||
+                    (job.labels?.includes('axiom-delivery-490') && job.runner_id !== 490) ||
+                    (job.labels?.includes('axiom-check-666') && job.runner_id !== 666) ||
                     job.runner_name !== RUNNER_NAME || job.runner_id !== expected.get(RUNNER_NAME))
                   throw Error('Unexpected Mac assignment')
                 core.info('Verified main Mac ' + RUNNER_NAME + ' (' + job.runner_id + ')')

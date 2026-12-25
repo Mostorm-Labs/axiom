@@ -138,16 +138,22 @@ already assembled Demo. Open the LAN URL and verify that the demo initializes be
 with the user. Tell the user if the development certificate needs site-specific
 browser approval.
 
-## Windows RNW remote verification
+## Windows RNW remote development and verification
 
-When the user asks “用 Windows 远程验证”, follow the
-[Windows RNW remote verification runbook](docs/planning/sdk/react-native/windows-remote-debug.md).
-Reuse a requested commit already on `origin`. For work that still needs to be
-sent to Windows, commit the requested changes on a Mac feature branch if needed
-and push that branch. Use SSH to run the native RNW Demo from the Windows
-verification worktree at the specified full commit SHA. Report the actual SHA,
-Demo readiness, verified interactions, and log location. Merge and release
-only when separately requested.
+For SSH, SCP and SFTP tasks from another device, including “用 Windows 远程验证”,
+start with the [Windows RNW remote development runbook](docs/planning/sdk/react-native/windows-remote-debug.md).
+It uses Axiom's [pinned axfoundation bundle](tools/windows-remote/axfoundation.lock.json)
+for first-time setup, device checks, worktree reuse, locks and deployment. Read
+the registered device rules and check the account, free space, active tasks and
+running version before changing the device. Resolve requests for installation,
+elevation, migration or a version conflict with the device operator.
+
+Reuse a requested commit already on `origin`. Push a feature branch first when
+local changes need verification. Build the RNW Demo in the registered task
+worktree at the full requested SHA. Stage the complete package before seeking
+authorization for a foreground switch. Report the actual SHA, Demo readiness,
+verified interactions and log location. Merge and release only when separately
+requested.
 
 ## Dependency policy: consume published SDKs first
 

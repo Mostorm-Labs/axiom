@@ -48,8 +48,20 @@ export async function createHeadlessHost({library, directory, python = 'python3'
       try {
         const {owner} = await send('open', {options, bytes:Buffer.from(snapshot).toString('base64')});
         if (!/^[0-9a-f]{32}$/.test(owner)) throw Error('INCOMPATIBLE_ENGINE');
+        let controller;
         const port = {
           owner, version:SDK_VERSION,
+          // Font recovery may use only bytes already held by this document's
+          // resource owner. No filesystem path or ambient font source is read.
+          fontSource:asset=>({key:`native-custody:${owner}:${asset.sha256}`,async read(report){
+            const catalog=await controller.resources.list();
+            const entry=catalog.entries.find(item=>item.kind===2 && item.sha256===asset.sha256 && BigInt(item.byteLength)===BigInt(asset.byteLength));
+            if(!entry)throw Error('FONT_RESOURCE_UNAVAILABLE');
+            const token=await controller.resources.token(entry.resourceId);if(!token)throw Error('FONT_RESOURCE_UNAVAILABLE');
+            const bytes=new Uint8Array(await controller.resources.readBytes(token));
+            if(bytes.length!==asset.byteLength)throw Error('FONT_RESOURCE_UNAVAILABLE');
+            report(bytes.length,bytes.length);return bytes;
+          }}),
           async request(command, args = {}, bytes) {
             if (bytes !== undefined && (!(bytes instanceof Uint8Array) || bytes.byteLength > 128 * 1024 * 1024)) throw Error('INVALID_BYTES');
             const result = await send('call', {request:{command, ...args}, bytes:Buffer.from(bytes ?? []).toString('base64')});
@@ -59,7 +71,7 @@ export async function createHeadlessHost({library, directory, python = 'python3'
           subscribe() {throw Error('SUBSCRIPTIONS_UNSUPPORTED');},
           async close() {await send('close'); sessionOpen = false;},
         };
-        const controller = createTransportController(port);
+        controller = createTransportController(port);
         const info = await controller.readBuildInfo();
         if (info.sdkVersion !== SDK_VERSION || info.apiVersion !== 1) {await controller.close(); throw Error('INCOMPATIBLE_ENGINE');}
         return controller;
@@ -67,6 +79,18 @@ export async function createHeadlessHost({library, directory, python = 'python3'
     },
     async readStore() {if (directory === undefined) throw Error('STORE_UNAVAILABLE'); return (await send('store.read')).state;},
     async writeStore(state) {if (directory === undefined) throw Error('STORE_UNAVAILABLE'); await send('store.write', {state});},
+    async readManaged() {
+      if (directory === undefined) throw Error('STORE_UNAVAILABLE');
+      const result=await send('managed.read');return new Uint8Array(Buffer.from(result.bytes,'base64'));
+    },
+    async createManaged(bytes) {
+      if(directory===undefined || !(bytes instanceof Uint8Array) || bytes.length>32*1024*1024) throw Error('INVALID_OPTIONS');
+      return (await send('managed.create',{bytes:Buffer.from(bytes).toString('base64')})).sha256;
+    },
+    async replaceManaged(bytes,expected) {
+      if(directory===undefined || !(bytes instanceof Uint8Array) || bytes.length>32*1024*1024 || !/^sha256:[0-9a-f]{64}$/.test(expected)) throw Error('INVALID_OPTIONS');
+      return (await send('managed.replace',{bytes:Buffer.from(bytes).toString('base64'),expected})).sha256;
+    },
     async close() {if (sessionOpen && !failed) throw Error('SESSION_ACTIVE'); closed = true; child.stdin.end(); await exited;},
   });
 }

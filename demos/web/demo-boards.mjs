@@ -69,6 +69,7 @@ export function createDemoBoardHost({container, source, newOptions, onSwitch = (
       activate(board);
     },
     create: preset => stage(preset, newOptions?.(active), false),
+    openProject: options => stage(null, options, false),
     replace: options => stage(null, options, true),
     switchTo(board) {
       if (pending || !boards.includes(board)) throw new Error('画板暂不可切换');

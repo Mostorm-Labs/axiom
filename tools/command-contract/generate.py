@@ -35,6 +35,9 @@ def generate(contract):
           'export type LiveBasis = JsonObject & { readonly owner: string; readonly documentId: string; readonly target: JsonObject & { readonly runtimeEpoch: string; readonly viewId: string; readonly viewEpoch: string; readonly attachmentEpoch: string }; readonly generation: string; readonly __liveBasis: unique symbol };',
           'export type LiveTarget = { sessionId: string; canvasId: string; connectionId: string };',
           'export type Scene = JsonObject;', 'export type Changes = JsonObject[];',
+          "export type ProjectShape = { objectId: string; kind: 'rectangle' | 'ellipse' | 'triangle' | 'diamond' | 'parallelogram'; bounds: {x:number; y:number; width:number; height:number}; style?: JsonObject };",
+          'export type ProjectTransform = { objectIds: string[]; matrix: [number, number, number, number, number, number] };',
+          'export type ManagedStamp = { managedId: string; documentId: string; version: string; sha256: string };',
           'export type Bounds = [number, number, number, number];', 'export type SourceVersion = string;',
           "export type DraftItemResult = { id: string; status: 'applied' | 'alreadyApplied' | 'alreadyAbsent' };",
           'export type DraftPatchResult = { revision: DraftRevision; results: DraftItemResult[] };',
@@ -52,7 +55,7 @@ def generate(contract):
     primitive_ts = {'string': 'string', 'number': 'number'}
     primitive_cpp = {'string': 'std::string', 'number': 'double'}
     ref_cpp = {'DraftRevision': 'DraftRevision', 'LiveBasis': 'LiveBasis', 'LiveTarget': 'LiveTarget',
-               'Scene': 'Json', 'Changes': 'Json', 'Bounds': 'Json', 'SourceVersion': 'std::string'}
+               'Scene': 'Json', 'Changes': 'Json', 'ProjectShape': 'Json', 'ProjectTransform': 'Json', 'ManagedStamp': 'Json', 'Bounds': 'Json', 'SourceVersion': 'std::string'}
     for command in contract['commands']:
         name = ''.join(x.capitalize() for x in command['name'].split('_')) + 'Params'
         fields_ts, fields_cpp = [], []

@@ -49,9 +49,9 @@ class LockedTools(unittest.TestCase):
             self.assertFalse(wheel.exists())
 
     def test_desktop_precedes_build(self):
-        text = (ROOT / '.github/workflows/sdk-preview-release.yml').read_text()
+        text = (ROOT / '.github/workflows/sdk-execute.yml').read_text()
         build = text.split('\n  build:\n')[1].split('\n  react-native:')[0]
-        self.assertIn('needs: [identity, desktop-preflight]', build)
+        self.assertIn('needs: [identity, desktop-preflight, mac-owner]', build)
         self.assertIn("needs.desktop-preflight.result == 'success'", build)
         self.assertIn("needs.desktop-preflight.result == 'skipped'", build)
         self.assertIn('Launch and verify the limited Session 1 Worker', build)
