@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Conservative, union-based routing for the PR workflow."""
 import json
+import re
 import subprocess
 import sys
 
 LANES = frozenset({"mac_host", "rn", "macos", "live", "docs", "skill", "plugin", "mcp", "protocol_package",
-                   "core", "web", "windows", "android", "apple", "ci",
+                   "core", "web", "windows", "android", "apple", "ci", "release",
                    "infrastructure", "semantic_producer", "skia_producer"})
 WEB = frozenset({"web", "plugin", "mcp"})
 NATIVE = frozenset({"windows", "android", "apple", "rn"})
@@ -24,7 +25,30 @@ MAC_HOST = frozenset({
     ".github/routing/main-mac-python.cjs",
     ".github/routing/main-mac-python.test.cjs",
 })
+RN_RELEASE = ".github/workflows/rn-sdk-release.yml"
+SDK_RELEASE = ".github/workflows/sdk-preview-release.yml"
+MAIN_WIN = ".github/workflows/main-local-win.yml"
+RELEASE = frozenset({
+    RN_RELEASE, SDK_RELEASE,
+    ".github/workflows/web-preview-registry-readback.yml",
+    "tools/release/consumer_package.py", "tools/release/preview_package.py",
+    "tools/release/npm_publish.py", "tools/release/npm_preview_readback.py",
+    "tools/release/local_delivery.py", "tools/release/wecom_release.py",
+    "tools/release/tests/test_consumer_package.py", "tools/release/tests/test_local_delivery.py",
+    "tools/release/tests/test_mcp_package.py", "tools/release/tests/test_native_development_signing.py",
+    "tools/release/tests/test_npm_preview_readback.py", "tools/release/tests/test_npm_publish.py",
+    "tools/release/tests/test_preview_package.py", "tools/release/tests/test_version_identity.py",
+    "tools/release/tests/test_wecom_release.py",
+})
 CI_ONLY = frozenset({
+    "tools/ci/classify.py", "tools/ci/pr_gate.py", ".github/workflows/pr-gate.yml",
+    "tools/ci/test_pr_apple.py", "tools/ci/test_pr_ios.py", "tools/ci/test_windows_warm.py",
+    ".github/routing/pr-equivalent.cjs", ".github/routing/pr-capacity.test.cjs",
+    ".github/routing/pr_apple.py", ".github/routing/pr_summary.py",
+    ".github/routing/apple-result.cjs", ".github/routing/apple-result.test.cjs",
+    ".github/routing/sdk_route.py", "tools/release/tests/release-mac.test.cjs",
+    ".github/workflows/pr-capacity.yml", ".github/workflows/pr-apple-controller.yml",
+    ".github/workflows/pr-apple-check.yml", ".github/workflows/sdk-route.yml",
     ".github/routing/main-route.cjs",  # main assignment, tested with both runner identities
     ".github/routing/main-route.test.cjs",
     "tools/release/tests/test_sdk_queue.py",
@@ -38,7 +62,36 @@ CI_ONLY = frozenset({
 })
 
 
-def classify(paths):
+# Only mask the indented bodies of known pre-checkout steps. Keep the headers,
+# step order and every other line, including permissions and sibling steps.
+IDENTITY_STEP = re.compile(
+    r"^(      - (?:&(?:parent|verify-delivery-mac)\n        )?"
+    r"name: Verify (?:parent and runner|release Mac|Windows desktop machine) before checkout\n)"
+    r"(?:        [^\n]*\n|\n)+", re.MULTILINE)
+
+
+ROUTING_BLOCKS = {
+    RN_RELEASE: IDENTITY_STEP,
+    SDK_RELEASE: IDENTITY_STEP,
+    MAIN_WIN: IDENTITY_STEP,
+    ".github/workflows/main-regression.yml": re.compile(
+        r"^(  route_(?:mac|win):\n)(?:    [^\n]*\n|\n)+", re.MULTILINE),
+}
+
+
+def routing_changes(paths, ancestor, head):
+    candidates = set(paths) & ROUTING_BLOCKS.keys()
+    result = set()
+    for path in candidates:
+        old, new = (subprocess.check_output(["git", "show", f"{rev}:{path}"]).decode()
+                    for rev in (ancestor, head))
+        block = ROUTING_BLOCKS[path]
+        if old != new and block.sub(r"\1", old) == block.sub(r"\1", new):
+            result.add(path)
+    return result
+
+
+def classify(paths, *, routing_only=frozenset()):
     """Return the union of affected lanes; unrecognized paths require all lanes."""
     if not paths:
         return set(LANES)
@@ -49,7 +102,7 @@ def classify(paths):
         if path.startswith("docs/") or path in ("README.md", "AGENTS.md", ".github/routing/README.md"):
             result.add("docs")
         elif path.startswith(("tools/ci/test_mcp_", "tools/release/mcp_package.py",
-                              "tools/release/tests/test_mcp_package.py", "packages/axiom-mcp/",
+                              "packages/axiom-mcp/",
                               "verification/mcp-p0-e2e/")):
             result.add("mcp")
         elif path.startswith(("packages/axiom-live/", "packages/axiom-live-protocol/")):
@@ -67,14 +120,15 @@ def classify(paths):
             result |= {"ci", "mac_host"}
         elif path in CI_ONLY:
             result.add("ci")
-        elif path == ".github/workflows/main-local-win.yml":
+        elif path in routing_only:
+            result.add("ci")
+        elif path in RELEASE:
+            result |= {"ci", "release"}
+        elif path == MAIN_WIN:
             result |= {"ci", "windows", "rn"}
         elif path == ".github/routing/apple-adapter.sh":
             result |= {"ci", "apple"}
         elif path.startswith((".github/", "tools/ci/")):
-            # Edits to routing itself must exercise every optional branch.
-            if path in ("tools/ci/classify.py", "tools/ci/pr_gate.py", ".github/workflows/pr-gate.yml"):
-                return set(LANES)
             result |= CORE | {"ci", "infrastructure"}
             if "semantic" in path:
                 result.add("semantic_producer")
@@ -150,9 +204,16 @@ def classify(paths):
 
 
 def changed_paths(base, head, expected_count=None):
+    return diff_paths(find_merge_base(base, head), head, expected_count)
+
+
+def find_merge_base(base, head):
+    return subprocess.check_output(["git", "merge-base", base, head]).decode("ascii").strip()
+
+
+def diff_paths(merge_base, head, expected_count):
     # --no-renames reports both old and new names, including paths with newlines.
     # Comparing exact revisions avoids API pagination and path-filter limits.
-    merge_base = subprocess.check_output(["git", "merge-base", base, head]).decode("ascii").strip()
     if expected_count is not None:
         # GitHub counts a rename once. Compare a rename-aware diff count to the
         # event total before using the rename-disabled list for routing.
@@ -202,8 +263,10 @@ def main():
         raise SystemExit("usage: classify.py BASE HEAD [CHANGED_FILE_COUNT]")
     try:
         count = int(sys.argv[3]) if len(sys.argv) == 4 else None
-        paths = changed_paths(sys.argv[1], sys.argv[2], count)
-        selected = classify(paths)
+        ancestor = find_merge_base(sys.argv[1], sys.argv[2])
+        paths = diff_paths(ancestor, sys.argv[2], count)
+        routing_only = routing_changes(paths, ancestor, sys.argv[2])
+        selected = classify(paths, routing_only=routing_only)
     except (subprocess.SubprocessError, OSError, UnicodeError, ValueError):
         paths = []
         selected = set(LANES)

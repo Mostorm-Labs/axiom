@@ -65,6 +65,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {fetch-depth: 2, persist-credentials: false}
       - run: git diff --check HEAD^1 HEAD
+      - run: python3 tools/check_docs.py
   skill:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'skill')
@@ -249,15 +250,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - name: Lint main runner workflows and PR gate
+      - name: Lint all workflows
         run: |
           set -euo pipefail
           curl -fsSL --retry 2 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$RUNNER_TEMP/lint.tar.gz"
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/lint.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/lint.tar.gz" -C "$RUNNER_TEMP" actionlint
-          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= .github/workflows/main-local-{mac,win}.yml .github/workflows/pr-gate.yml
-      - run: node --test .github/routing/main-route.test.cjs tools/release/tests/parent-read.test.cjs .github/routing/apple-result.test.cjs .github/routing/pr-capacity.test.cjs
+          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= .github/workflows/*.yml
+      - run: node --test .github/routing/*.test.cjs tools/release/tests/*.test.cjs
       - run: python3 -m unittest tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
+  release:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'release')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: python3 -m unittest discover -s tools/release/tests -v
+      - run: python3 -m unittest discover -s .github/desktop -v
   infrastructure:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')
@@ -282,7 +294,7 @@ jobs:
   pr-gate:
     name: pr-gate
     if: ${{ always() }}
-    needs: [classify, ios_bundle, mac_host, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, infrastructure, release_contract, semantic_producer, skia_producer]
+    needs: [classify, ios_bundle, mac_host, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
     runs-on: ubuntu-24.04
     steps:
       - name: Require the selected bundle including evidence uploads

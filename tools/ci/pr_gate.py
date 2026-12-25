@@ -6,6 +6,7 @@ import sys
 from tools.ci.classify import LANES
 
 JOBS = {
+    "release": ("release",),
     "mac_host": ("mac_host",),
     "rn": ("rn",), "macos": ("macos",), "live": ("live",),
     "docs": ("docs",), "skill": ("skill",), "plugin": ("plugin",),
@@ -24,6 +25,9 @@ def check(selection, needs):
     if not set(selection) <= LANES or set(JOBS) != LANES:
         return False
     if needs.get("classify", {}).get("result") != "success":
+        return False
+    # A failed extra dependency signals a mismatch between routing and the DAG.
+    if any(job.get("result") not in ("success", "skipped") for job in needs.values()):
         return False
     return all(needs.get(job, {}).get("result") == "success"
                for lane in selection for job in JOBS[lane])
