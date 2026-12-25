@@ -5,13 +5,14 @@ import http from 'node:http';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {launchChrome} from '../../tools/release/chrome_probe.mjs';
+import {closeChrome} from './chrome_shutdown.mjs';
 import {stageWebConsumer} from './web_consumer_files.mjs';
 import {createStartupProgressFixture} from './startup_progress_fixture.mjs';
 import {verifyPointerCapture} from './pointer_capture_browser.mjs';
 import {createManagedFontFixture} from './managed_font_fixture.mjs';
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'axiom-js-sdk-'));
 const profile=path.join(root,'profile'), files=path.join(root,'consumer');
-let browser,server,socket;let failure;let observation;
+let browser,server,socket,started;let failure;let observation;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 try {
   await stageWebConsumer(process.argv[2], files);
@@ -53,7 +54,8 @@ try {
     if(pathname!==url.pathname)res.setHeader('Access-Control-Allow-Origin','*');
     res.setHeader('Content-Type',p.endsWith('.wasm')?'application/wasm':p.endsWith('.mjs')?'text/javascript':p.endsWith('.html')?'text/html':'application/octet-stream');res.end(await fs.readFile(p));
   }catch{res.statusCode=404;res.end();}});await new Promise(r=>server.listen(0,'127.0.0.1',r));
-  const started=await launchChrome(process.argv[3],profile);browser=started.browser;const port=started.port;
+  const stderrPath=process.argv[4]?path.resolve(process.argv[4])+'.chrome-stderr.log':undefined;
+  started=await launchChrome(process.argv[3],profile,{stderrPath});browser=started.browser;const port=started.port;
   const page=await fetch(`http://127.0.0.1:${port}/json/new?about:blank`,{method:'PUT'}).then(r=>r.json());
   socket=new WebSocket(page.webSocketDebuggerUrl);await new Promise((r,j)=>{socket.addEventListener('open',r,{once:true});socket.addEventListener('error',j,{once:true});});
   let serial=0;const pending=new Map(),errors=[],consoleErrors=[];
@@ -61,12 +63,7 @@ try {
   const send=(method,params={})=>new Promise((resolve,reject)=>{const id=++serial;const timer=setTimeout(()=>{pending.delete(id);reject(Error(`CDP timeout: ${method}`));},method==='Page.navigate'?120000:90000);pending.set(id,{resolve,reject,timer});socket.send(JSON.stringify({id,method,params}));});
   // Browser.close may tear down this target socket before its response arrives.
   // Prove real process termination instead of waiting for a vanished transport.
-  const closeBrowser=()=>new Promise((resolve,reject)=>{
-    const done=(code,signal)=>{clearTimeout(timer);observation.browserExit={code,signal};observation.shutdown=started.diagnostics();code===0&&!signal?resolve():reject(Error(`Chrome exit: ${code}/${signal}`));};
-    const timer=setTimeout(()=>{browser.removeListener('exit',done);observation.shutdown=started.diagnostics();reject(Error('Chrome exit timeout'));},30000);
-    if(browser.exitCode!==null||browser.signalCode!==null){done(browser.exitCode,browser.signalCode);return;}
-    browser.once('exit',done);socket.send(JSON.stringify({id:++serial,method:'Browser.close',params:{}}));
-  });
+  const closeBrowser=()=>closeChrome(browser,()=>socket.send(JSON.stringify({id:++serial,method:'Browser.close',params:{}})),started.diagnostics,observation);
   const browserVersion=await send('Browser.getVersion');
   observation={consumer:files,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics()};
   await send('Runtime.enable');await send('Page.enable');
@@ -201,6 +198,8 @@ try {
   }
 }catch(error){failure=error;console.error(error.stack||error);}
 finally{socket?.close();browser?.kill();if(server)await new Promise(r=>server.close(r));
+  if(started){let flushTimer;try{await Promise.race([started.finishDiagnostics(),new Promise((_,reject)=>{flushTimer=setTimeout(()=>reject(Error('Chrome stderr log flush timeout')),5000);})]);}
+    catch(error){failure??=error;console.error(error.stack||error);}finally{clearTimeout(flushTimer);}}
   if(process.argv[4]){const output=path.resolve(process.argv[4]);await fs.mkdir(path.dirname(output),{recursive:true});await fs.writeFile(output,JSON.stringify({command:process.argv,...observation,exitCode:failure?1:0,error:failure?String(failure):undefined},null,2)+'\n');}
   const safe=await fs.realpath(os.tmpdir()),actual=await fs.realpath(root);if(!actual.startsWith(safe+path.sep)||!path.basename(actual).startsWith('axiom-js-sdk-'))throw Error('unsafe temporary path');
   await fs.rm(root,{recursive:true,force:true,maxRetries:6,retryDelay:100});}
