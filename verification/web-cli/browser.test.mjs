@@ -24,12 +24,16 @@ test('playground UI against isolated Chrome, real W1 SDK and WASM', {skip:!sdk&&
     const version=await fetch(`http://127.0.0.1:${launched.port}/json/version`).then(r=>r.json());
     const page=await fetch(`http://127.0.0.1:${launched.port}/json/new?about:blank`,{method:'PUT'}).then(r=>r.json());
     socket=new WebSocket(page.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject;});
-    let id=0;const pending=new Map();socket.onmessage=event=>{const m=JSON.parse(event.data);if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}};
+    let id=0;const pending=new Map(),sdkRequests=new Map(),sdkFailures=[];
+    socket.onmessage=event=>{const m=JSON.parse(event.data);if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}
+      else if(m.method==='Network.requestWillBeSent' && m.params.request.url.startsWith(origin+'/sdk/')) sdkRequests.set(m.params.requestId,m.params.request.url);
+      else if(m.method==='Network.loadingFailed' && sdkRequests.has(m.params.requestId)) sdkFailures.push({url:sdkRequests.get(m.params.requestId),error:m.params.errorText});
+      else if(m.method==='Network.responseReceived' && sdkRequests.has(m.params.requestId) && m.params.response.status>=400) sdkFailures.push({url:sdkRequests.get(m.params.requestId),status:m.params.response.status});};
     const send=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;const timer=setTimeout(()=>{pending.delete(n);reject(Error(`CDP timeout: ${method}`));},90000);pending.set(n,{resolve,reject,timer});socket.send(JSON.stringify({id:n,method,params}));});
     const evalJs=async expression=>{const x=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(x.exceptionDetails)throw Error(JSON.stringify(x.exceptionDetails));return x.result.value;};
-    await send('Page.enable');await send('Runtime.enable');await send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:root});await send('Page.navigate',{url:origin+'/'});
+    await send('Page.enable');await send('Runtime.enable');await send('Network.enable');await send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:root});await send('Page.navigate',{url:origin+'/'});
     for(let i=0;i<600;i++){const status=await evalJs("document.getElementById('status')?.textContent");if(status?.startsWith('Ready'))break;if(status?.includes('failed'))throw Error(await evalJs("document.getElementById('output').textContent"));await delay(100);}
-    assert.match(await evalJs("document.getElementById('status').textContent"),/^Ready/);
+    assert.match(await evalJs("document.getElementById('status').textContent"),/^Ready/,JSON.stringify(sdkFailures));
     await evalJs("document.getElementById('help').click()");assert.match(await evalJs("document.getElementById('output').textContent"),/One command per line/);
     await evalJs("document.getElementById('example').click()");assert.match(await evalJs("document.getElementById('input').value"),/select A/);
     await evalJs("(()=>{const i=document.getElementById('input');i.value='rea';i.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}))})()");assert.equal(await evalJs("document.getElementById('input').value"),'read ');
@@ -54,7 +58,9 @@ test('playground UI against isolated Chrome, real W1 SDK and WASM', {skip:!sdk&&
     assert.match(await run('export scene\nexport png'),/"exported": "png"/);
     let json,png;for(let i=0;i<100;i++){try{json=await readFile(path.join(root,'axiom-scene.json'));png=await readFile(path.join(root,'axiom-board.png'));break;}catch{await delay(50);}}
     assert.ok(JSON.parse(json).objects.some(x=>x.id===a.id));assert.deepEqual([...png.subarray(0,8)],[137,80,78,71,13,10,26,10]);
-    console.log(JSON.stringify({browser:version.Browser,wasm:createHash('sha256').update(await readFile(path.join(sdk,'axiom.wasm'))).digest('hex'),preview,conflict:'LIVE_WRITE_OUTCOME_UNKNOWN',partial:'one applied; failed index 1; remainingFrom 2'}));
+    assert([...sdkRequests.values()].some(url=>url.endsWith('/axiom.wasm')),'expected a real SDK WASM request');
+    assert.deepEqual(sdkFailures,[],'SDK module requests must not fail');
+    console.log(JSON.stringify({browser:version.Browser,wasm:createHash('sha256').update(await readFile(path.join(sdk,'axiom.wasm'))).digest('hex'),sdkRequests:sdkRequests.size,sdkFailures,preview,conflict:'LIVE_WRITE_OUTCOME_UNKNOWN',partial:'one applied; failed index 1; remainingFrom 2'}));
   } finally {
     try { await closeBrowser(browser,socket); }
     finally {
