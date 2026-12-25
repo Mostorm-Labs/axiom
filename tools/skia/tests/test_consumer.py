@@ -238,7 +238,12 @@ class ConsumerTest(unittest.TestCase):
                      mock.patch.object(fetch, "verify_archive", self.extract):
                     github = fetch.install(
                         self.target, lock_path, install_root=root / "github",
+                        archive_output=root / "verified.zip",
                     )
+                    self.assertEqual((root / "verified.zip").read_bytes(), self.archive_bytes)
+                    with self.assertRaisesRegex(RuntimeError, "fresh online"):
+                        fetch.install(self.target, lock_path, install_root=root / "github",
+                                      archive_output=root / "verified.zip")
                     mirror = fetch.install(
                         self.target, lock_path, install_root=root / "mirror",
                         base_url=f"http://127.0.0.1:{server.server_port}",

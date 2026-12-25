@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 
-LANES = frozenset({"mac_host", "rn", "macos", "live", "docs", "skill", "plugin", "mcp", "protocol_package",
+LANES = frozenset({"windows_remote", "cli", "headless", "skia_tests", "identity", "mac_host", "rn", "macos", "live", "docs", "skill", "plugin", "mcp", "protocol_package",
                    "core", "web", "windows", "android", "apple", "ci", "release",
                    "infrastructure", "semantic_producer", "skia_producer"})
 WEB = frozenset({"web", "plugin", "mcp"})
@@ -42,7 +42,7 @@ RELEASE = frozenset({
     "tools/release/tests/test_wecom_release.py",
 })
 CI_ONLY = frozenset({
-    "tools/ci/classify.py", "tools/ci/pr_gate.py", ".github/workflows/pr-gate.yml",
+    "tools/ci/version_scope.py", "tools/ci/test_scope.py", "tools/ci/classify.py", "tools/ci/pr_gate.py", ".github/workflows/pr-gate.yml",
     "tools/ci/test_pr_apple.py", "tools/ci/test_pr_ios.py", "tools/ci/test_windows_warm.py",
     ".github/routing/pr-equivalent.cjs", ".github/routing/pr-capacity.test.cjs",
     ".github/routing/pr_apple.py", ".github/routing/pr_summary.py",
@@ -72,7 +72,14 @@ IDENTITY_STEP = re.compile(
     r"(?:        [^\n]*\n|\n)+", re.MULTILINE)
 
 
+VERIFY_NATIVE = "tools/ci/verify_native_sdk.py"
+APPLE_HOST = {".github/routing/" + path for path in (
+    "pr-build.sb", "pr-build.sh", "pr-sandbox.sh", "mac_policy.py",
+)} | {".github/workflows/pr-apple-local.yml", "tools/release/tests/test_mac_policy.py"}
+
 ROUTING_BLOCKS = {
+    VERIFY_NATIVE: re.compile(
+        r"^(                and env.get\('RUNNER_NAME'\) in )\('[a-zA-Z0-9-]+', '[a-zA-Z0-9-]+'\)$", re.M),
     RN_RELEASE: IDENTITY_STEP,
     SDK_RELEASE: IDENTITY_STEP,
     MAIN_WIN: IDENTITY_STEP,
@@ -103,6 +110,51 @@ def classify(paths, *, routing_only=frozenset()):
             return set(LANES)
         if path.startswith("docs/") or path in ("README.md", "AGENTS.md", ".github/routing/README.md"):
             result.add("docs")
+        elif path in ("demos/react-native/hosts/.gitignore", ".gitignore") or (
+                path.endswith("/README.md") and path.startswith((
+                    "demos/", "tools/windows-remote/", "verification/", "tools/axiom-cli/", "tools/command-contract/",
+                    "packages/axiom-mcp/", "packages/axiom-live/"))):
+            result.add("docs")
+        elif path.startswith("tools/windows-remote/") or path == "tools/release/tests/test_windows_remote_package.py":
+            result |= {"windows_remote", "rn"}
+        elif path == ".github/workflows/p1-windows-native.yml":
+            result |= {"ci", "rn"}
+        elif path in ("tools/ci/check_skia_result.py", "tools/ci/skia_selection.py",
+                      ".github/workflows/r1-full-producer-contract.yml"):
+            result |= {"ci", "skia_producer", "skia_tests"}
+        elif path in APPLE_HOST or (path == VERIFY_NATIVE and path in routing_only):
+            result |= {"ci", "mac_host", "apple", "macos"}
+        elif path.startswith(("packages/axiom-mcp/headless/", "verification/w12-sessions/",
+                              "verification/w5-headless/", "verification/w6-project/managed-owner.",
+                              "verification/w6-project/native-roundtrip.",
+                              "packages/axiom-mcp/test/headless-gateway.",
+                              "packages/axiom-mcp/test/headless-service.",
+                              "packages/axiom-mcp/test/headless-project.",
+                              "packages/axiom-mcp/test/headless-multiboard.")):
+            result.add("headless")
+        elif path.startswith(("tools/axiom-cli/", "verification/native-mcp-c3/")):
+            result.add("cli")
+            if path.endswith((".mjs", ".ts")) or "/mcp/" in path:
+                result.add("mcp")
+        elif path.startswith(("tools/command-contract/", "verification/command-contract/",
+                              "verification/w11-contracts/")):
+            result |= {"cli", "mcp", "web", "rn"}
+        elif path.startswith("verification/web-commands/"):
+            result |= {"web", "mcp"}
+        elif path == "tools/release/chrome_probe.mjs":
+            result.add("web")
+        elif path == "tools/release/build_preview.py":
+            result |= {"web", "windows", "mcp", "release"}
+        elif path == ".github/workflows/r1-full-consumer-validation.yml":
+            result |= {"ci", "skia_producer"}
+        elif path.startswith("tools/skia/tests/"):
+            result.add("skia_tests")
+        elif path == "tools/skia/fetch.py":
+            result |= NATIVE | {"macos", "web", "skia_producer"}
+        elif path == "r1-full-skia-sdk.lock.json":
+            result |= CORE | {"infrastructure", "skia_producer"}
+        elif path == "packages/axiom-mcp/test/headless-browser.test.mjs":
+            result |= {"headless", "mcp"}
         elif path.startswith(("tools/ci/test_mcp_", "tools/release/mcp_package.py",
                               "packages/axiom-mcp/",
                               "verification/mcp-p0-e2e/")):
@@ -269,6 +321,9 @@ def main():
         paths = diff_paths(ancestor, sys.argv[2], count)
         routing_only = routing_changes(paths, ancestor, sys.argv[2])
         selected = classify(paths, routing_only=routing_only)
+        from version_scope import synchronized
+        if synchronized(paths, ancestor, sys.argv[2]):
+            selected = {"identity"}
     except (subprocess.SubprocessError, OSError, UnicodeError, ValueError):
         paths = []
         selected = set(LANES)

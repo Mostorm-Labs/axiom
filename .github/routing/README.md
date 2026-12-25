@@ -99,6 +99,37 @@ Each producing machine keeps checked files under a unique delivery directory bes
 
 The Mac checks all nine ZIPs, five RN tarballs and the tested MCP tarball and generates the shared release record and checksums. A dry run removes the temporary delivery directories on all three machines. For publication, only the Mac retains the verified files by run ID to support publication-only retries. Each publication job checks its copy against the successful verification output. Remove the specific retained directory when publication and its retry window are complete. Interrupted runs may need per-run cleanup. GitHub Release creation, npm and notifications remain separate from read-only builds.
 
+## PR evidence and scope
+
+The PR gate accepts an edited title or body on main and integration/axiom-w10-w24
+only after checking the original hosted run, the linked PR and live merge SHA,
+actor, repository, base, head, file count, attempt and all job pages. A
+forwarded gate cannot serve as the original. Incomplete, failed or superseded
+evidence cannot authorize a merge. Changing the base requires fresh verification.
+Draft events check the diff and classifier and deliberately leave a failing
+formal gate. Marking ready starts verification even without another commit.
+Windows P1 also listens for ready events on its native and transport paths.
+
+Web and Windows have separate SDK calls. MCP consumes the same-run Web receipt
+as soon as Web succeeds. The final gate checks both calls when selected.
+Unreviewed Apple jobs can go directly to hosted runners. Reviewed requests
+still require a decision and independent role results. A missing decision
+never permits local execution.
+
+The version shortcut accepts the synchronized SDK and MCP patch update pattern
+only when every touched blob matches the expected substitutions. Its job checks
+the merged dependency lock, RN dependencies, generated SDK files and package
+identity. A partial change, mode change, extra path or different edit uses
+normal selection. This shortcut does not change release qualification.
+
+CLI changes run CTest with the macOS Native SDK and the portable Windows
+profile. Headless ownership changes run the real Native multiboard test.
+The Windows P1 host build is distinct from the Windows DLL package tests.
+Skia test-only changes run the test suite. Each PR consumer smoke exports
+a freshly verified archive in its own job and reopens that same file for both
+build probes. Changes to the Skia lock include macOS desktop targets. Mixed
+producer and lock changes require both results.
+
 ## Version tags with a selected-workflow runner group
 
 The public entry files keep their original trigger, path, run ID and run
