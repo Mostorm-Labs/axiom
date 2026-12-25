@@ -63,9 +63,21 @@ class DemoHosts(unittest.TestCase):
                 for target, suffix in ((common, ''), (adapter, '-' + platform)):
                     src = ROOT / ('sdk/react-native' + suffix) / 'package.json'
                     shutil.copyfile(src, target / 'package.json')
-                binary = {'windows': 'axiom.dll', 'android': 'libaxiom.so'}.get(platform, 'axiom')
-                (adapter / 'native').mkdir()
-                (adapter / 'native' / binary).write_bytes(b'test-only')
+                # Real adapters have an include/axiom directory as well as the runtime.
+                native = adapter / 'native'
+                headers = native / (platform if platform in ('windows', 'android') else '') / 'include/axiom'
+                headers.mkdir(parents=True)
+                (headers / 'native.h').write_bytes(b'header')
+                binaries = {
+                    'windows': ['windows/bin/axiom.dll'],
+                    'android': ['android/lib/arm64-v8a/libaxiom.so', 'android/lib/x86_64/libaxiom.so'],
+                    'macos': ['macos/axiom.framework/axiom'],
+                    'ios': ['apple/axiom.xcframework/ios-arm64/axiom.framework/axiom',
+                            'apple/axiom.xcframework/ios-arm64-simulator/axiom.framework/axiom'],
+                }[platform]
+                for binary in binaries:
+                    (native / binary).parent.mkdir(parents=True)
+                    (native / binary).write_bytes(binary.encode())
                 deps = {demo.COMMON: 'file:vendor/common', demo.COMMON + '-' + platform: 'file:vendor/platform'}
                 (host / 'package.json').write_text(json.dumps(dict(private=True, dependencies=deps)))
                 env = dict(PATH=os.environ['PATH'], HOME=tmp, NPM_CONFIG_USERCONFIG=str(host / 'empty'),
@@ -78,9 +90,88 @@ class DemoHosts(unittest.TestCase):
                 subprocess.run(['node', '-e', 'require.resolve("@mostorm/axiom-react-native");'
                                 'require.resolve("@mostorm/axiom-react-native/demo")'],
                                cwd=host, env=env, check=True)
-                (adapter / 'native' / binary).write_bytes(b'changed')
-                with self.assertRaisesRegex(ValueError, 'differs'):
+                installed = host / 'node_modules' / (demo.COMMON + '-' + platform) / 'native'
+                for binary in binaries:
+                    path = installed / binary
+                    path.write_bytes(b'changed')
+                    with self.assertRaisesRegex(ValueError, 'differs'):
+                        demo.check_installed(host, platform)
+                    path.unlink()
+                    path.mkdir()
+                    with self.assertRaisesRegex(ValueError, 'Unsafe'):
+                        demo.check_installed(host, platform)
+                    path.rmdir()
+                    path.write_bytes(binary.encode())
+                if platform == 'android':
+                    binary = binaries[1]
+                    # One ABI is a supported local input, but both sets must match.
+                    (native / binary).unlink()
+                    (native / binary).parent.rmdir()
+                    with self.assertRaises(ValueError):
+                        demo.check_installed(host, platform)
+                    (installed / binary).unlink()
+                    (installed / binary).parent.rmdir()
                     demo.check_installed(host, platform)
+                if platform == 'windows':
+                    binary, = binaries
+                    with patch.object(demo, 'sha256', side_effect=PermissionError):
+                        with self.assertRaises(PermissionError):
+                            demo.check_installed(host, platform)
+                    (installed / binary).unlink()
+                    (native / binary).unlink()
+                    for tree in (native, installed):
+                        (tree / 'axiom.dll').write_bytes(b'wrong location')
+                    with self.assertRaises(FileNotFoundError):
+                        demo.check_installed(host, platform)
+
+    def test_reject_windows_reparse_point_before_descent(self):
+        import stat
+        from types import SimpleNamespace
+        from tools.release import rn_demo as demo
+        host = Path('host')
+        junction = SimpleNamespace(st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        with patch.object(Path, 'lstat', return_value=junction) as inspect:
+            with self.assertRaisesRegex(ValueError, 'Unsafe'):
+                demo._plain_path(host, host / 'node_modules' / demo.COMMON / 'package.json')
+            inspect.assert_called_once()
+
+    @unittest.skipIf(os.name == 'nt', 'symlink creation needs privileges on Windows')
+    def test_reject_links_before_reading_sdk_files(self):
+        from tools.release import rn_demo as demo
+        with tempfile.TemporaryDirectory() as tmp:
+            host = Path(tmp) / 'host'
+            for package in (host / 'vendor/common', host / 'node_modules' / demo.COMMON):
+                (package / 'src').mkdir(parents=True)
+                (package / 'package.json').write_text('{}')
+                (package / 'src/index.ts').write_bytes(b'fixture')
+                (package / 'example.tsx').write_bytes(b'fixture')
+            adapter = host / 'vendor/platform'
+            (adapter / 'native/windows/bin').mkdir(parents=True)
+            (adapter / 'native/windows/bin/axiom.dll').write_bytes(b'fixture')
+            (adapter / 'package.json').write_text('{}')
+            installed = host / 'node_modules' / (demo.COMMON + '-windows')
+            shutil.copytree(adapter, installed)
+            demo.check_installed(host, 'windows')
+            for package in (adapter, installed):
+                for path in (package / 'native/windows/bin/axiom.dll', package / 'native/windows/bin',
+                             package / 'package.json', package):
+                    with self.subTest(path=path.relative_to(host)):
+                        outside = Path(tmp) / 'outside'
+                        path.rename(outside)
+                        path.symlink_to(outside, target_is_directory=outside.is_dir())
+                        with self.assertRaisesRegex(ValueError, 'Unsafe'):
+                            demo.check_installed(host, 'windows')
+                        path.unlink()
+                        outside.rename(path)
+            alias = installed / 'native/windows/bin/axiom.dll'
+            alias.rename(alias.with_suffix('.copy'))
+            alias.symlink_to('axiom.copy')
+            with self.assertRaisesRegex(ValueError, 'Unsafe'):
+                demo.check_installed(host, 'windows')
+            alias.unlink()
+            alias.hardlink_to(adapter / 'native/windows/bin/axiom.dll')
+            with self.assertRaisesRegex(ValueError, 'Unsafe'):
+                demo.check_installed(host, 'windows')
 
     def test_platform_wiring(self):
         android = HOSTS / 'android/android'

@@ -4,11 +4,14 @@ import json
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 
+from tools.release.consumer_package import IOS_FRAMEWORKS
 from tools.release.demo_package import stage_react_native_sources
 from tools.release.native_package import PLATFORMS, RN_TARGETS, copy_platform_payload
+from tools.release.preview_package import sha256
 from tools.release.version_identity import read_identity, render_sdk_files, validate_manifest
 
 REPO = Path(__file__).resolve().parents[2]
@@ -103,22 +106,61 @@ def check_dependencies(host, platform):
             raise ValueError('Stale or remote Demo dependency')
 
 
+def _plain_path(host, path, *, directory=False):
+    """Validate every component below the host before opening an npm copy."""
+    current = host
+    for part in path.relative_to(host).parts:
+        if part == '..':
+            raise ValueError('Unsafe Demo SDK path')
+        current = current / part
+        info = current.lstat()
+        file = current == path and not directory
+        if (getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT or
+                (file and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1)) or
+                (not file and not stat.S_ISDIR(info.st_mode))):
+            raise ValueError(f'Unsafe Demo SDK path: {current}')
+    return path
+
+
+def _runtime_paths(host, package, platform):
+    # Headers live under include/axiom. Only a framework binary may be called
+    # axiom; neither the header directory nor a misplaced file proves a runtime.
+    if platform == 'ios':
+        return {Path('native/apple') / framework / 'axiom' for framework in IOS_FRAMEWORKS}
+    if platform == 'macos':
+        return {Path('native/macos/axiom.framework/axiom')}
+    if platform == 'windows':
+        return {Path('native/windows') / PLATFORMS['windows-x64'][2]}
+    # Local Android installs can supply either ABI or both. Require the same
+    # nonempty set of known ABIs on both sides, with a real binary in each.
+    lib = Path('native/android/lib')
+    root = _plain_path(host, package / lib, directory=True)
+    supplied = {p.name for p in root.iterdir()}
+    allowed = {Path(PLATFORMS[t][2]).parent.name for t in RN_TARGETS['android']}
+    if not supplied or not supplied <= allowed:
+        raise ValueError('Unexpected Demo native runtime')
+    return {lib / abi / 'libaxiom.so' for abi in supplied}
+
+
 def check_installed(host, platform):
-    """Check the actual npm copies, including reuse of a Windows install."""
+    """Check the actual npm copies before macOS bundle symlinks are restored."""
+    if platform not in RN_TARGETS:
+        raise ValueError('Unexpected Demo platform')
     for name, folder in ((COMMON, 'common'), (COMMON + '-' + platform, 'platform')):
         src = host / 'vendor' / folder
         dst = host / 'node_modules' / name
-        if dst.is_symlink() or read(src / 'package.json') != read(dst / 'package.json'):
+        if read(_plain_path(host, src / 'package.json')) != read(_plain_path(host, dst / 'package.json')):
             raise ValueError('Unexpected installed SDK package')
         if name == COMMON:
-            files = [src / 'src/index.ts', src / 'example.tsx']
+            files = ('src/index.ts', 'example.tsx')
         else:
-            files = [p for p in (src / 'native').rglob('*') if p.name in ('axiom', 'axiom.dll', 'libaxiom.so')]
-        if not files:
-            raise ValueError('Missing Demo native runtime')
-        for path in files:
-            installed = dst / path.relative_to(src)
-            if not installed.resolve().is_relative_to(dst.resolve()) or path.read_bytes() != installed.read_bytes():
+            files = _runtime_paths(host, src, platform)
+            if files != _runtime_paths(host, dst, platform):
+                raise ValueError('Installed SDK differs from the local package')
+        for relative in files:
+            source = _plain_path(host, src / relative)
+            installed = _plain_path(host, dst / relative)
+            if sha256(source) != sha256(installed):
                 raise ValueError('Installed SDK differs from the local package')
 
 
