@@ -62,6 +62,70 @@ test('only main workers own local jobs, outer workflows keep stable run identity
   assert.equal((sdkBody.match(/check_release_ref\n +gh release/g)||[]).length,3)
 })
 
+// Replay the workflow expressions with synthetic names, never credential values.
+const store = 'AXIOM_STORE_TOKEN'
+const publication = [store, 'AXIOM_RELEASE_APPROVAL', 'AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY']
+const markers = names => Object.fromEntries(names.map(name => [name, name]))
+function bindings(file, job, keys) {
+  const body = read(file).split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
+  const block = body.split(/^    secrets:\n/m)[1].split(/\n    \S/)[0]
+  const rows = block.trimEnd().split(/\n(?=      \S)/).map(row => {
+    const colon = row.indexOf(':')
+    return [row.slice(0,colon).trim(), row.slice(colon+1).trim()]
+  })
+  assert.deepEqual(rows.map(([key]) => key).sort(), [...keys].sort())
+  return Object.fromEntries(rows)
+}
+
+test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
+  for (const [name,count] of [['sdk-preview-release',1],['sdk-execute',2],['rn-execute',1],['rn-sdk-release',0]]) {
+    const text = read(name)
+    assert.doesNotMatch(text,/secrets:\s*inherit/)
+    assert.equal((text.match(/^    secrets:/gm)||[]).length,count)
+  }
+  for (const [file,keys] of [['sdk-execute',publication],['rn-execute',[store]]]) {
+    const declarations = bindings(file,'workflow_call',keys)
+    for (const value of Object.values(declarations)) assert.equal(value,'required: false')
+  }
+})
+
+function forward(bindings, github, inputs, owner, secrets=markers(publication)) {
+  const result = {}
+  for (const [key,value] of Object.entries(bindings)) {
+    const expression = value.match(/^(?:>-\s*)?\$\{\{([\s\S]+)\}\}$/)[1].replaceAll('needs.mac-owner','needs.owner')
+    const evaluate = new Function('github','inputs','needs','secrets','startsWith','return ('+expression+')')
+    const passed = evaluate(github,inputs,{owner:{outputs:{owner}}},secrets,(a,b)=>a.startsWith(b))
+    if (passed) result[key] = passed
+  }
+  return result
+}
+
+test('publication references require protected publication, validation gets at most storage',()=>{
+  const entry = bindings('sdk-preview-release','sdk',publication)
+  const main = {event_name:'workflow_dispatch',ref:'refs/heads/main',ref_protected:true}
+  const push = {...main,event_name:'push',ref:tag}
+  for (const [event,inputs] of [[push,{}],[{...main,ref:tag},{publish_release:true}],
+      [main,{web_preview:'publish'}],[main,{protocol_publish:true}]]) {
+    assert.deepEqual(forward(entry,event,inputs),markers(publication))
+    assert.deepEqual(forward(entry,{...event,ref_protected:false},inputs),{})
+    for (const key of publication) {
+      const rest = markers(publication.filter(name=>name!==key))
+      assert.deepEqual(forward(entry,event,inputs,null,rest),rest)
+    }
+  }
+  for (const inputs of [{},{protocol_validate:true}]) {
+    assert.deepEqual(forward(entry,main,inputs),markers([store]))
+    assert.deepEqual(forward(entry,{...main,ref_protected:false},inputs),markers([store]))
+  }
+  for (const inputs of [{publish_release:true},{protocol_publish:true},{web_preview:'publish'}])
+    assert.deepEqual(forward(entry,{...main,ref:'refs/heads/topic'},inputs),{})
+  for (const inputs of [{browser_probe_only:true},{web_preview:'validate'}])
+    assert.deepEqual(forward(entry,main,inputs),{})
+  const rnCall = bindings('sdk-execute','react-native',[store])
+  for (const owner of ['490','666','','hosted'])
+    assert.deepEqual(forward(rnCall,push,{},owner),owner==='hosted'?markers([store]):{})
+})
+
 test('immutable delivery stops on draft, tag drift and failed upload without replay',()=>{
   const {spawnSync}=require('node:child_process')
   const write=read('sdk-execute').split('          check_release_ref() {')[1].split('\n      - name:')[0]
