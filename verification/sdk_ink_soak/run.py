@@ -19,6 +19,7 @@ PROFILES = {
     "mixed": "curve,circle,zigzag,short,style,switch,navigation,concurrent,history,lifecycle",
     "continuous": "continuous",
     "lifecycle": "lifecycle",
+    "background": "plain,dots,grid",
 }
 
 
@@ -241,6 +242,10 @@ def main(argv=None):
         p.error("Choose --platform windows|android or --profile board")
     if args.input == "mouse" and (args.profile != "continuous" or args.platform != "windows"):
         p.error("Mouse input requires --platform windows --profile continuous")
+    if args.profile == "background" and (args.platform != "windows" or args.duration < 30):
+        p.error("Background comparison requires Windows and at least 30 seconds")
+    if args.min_cycles and args.profile == "background":
+        p.error("Background comparison does not run lifecycle cycles")
     if args.min_cycles < 0 or (args.min_cycles and args.profile == "continuous"):
         p.error("--min-cycles requires a non-negative count and a lifecycle scenario")
     if args.platform == "android" and not args.device:

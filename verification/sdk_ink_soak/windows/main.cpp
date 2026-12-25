@@ -4,6 +4,8 @@
 #include <tlhelp32.h>
 #include <pdh.h>
 #include <pdhmsg.h>
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -154,6 +156,9 @@ struct Probe {
     bool overlay = false;
     std::vector<std::string> phases;
     std::string phase = "startup", action, input;
+    bool paper = false;
+    LONG offsetX = 0, offsetY = 0;
+    Ms steadyAfter = 0;
     int seconds, index = 0, iteration = 0, contrastCount = 0;
     Ms start = GetTickCount64(), sampled = 0, touchAfter = 0;
     std::unique_ptr<Pen> pen, secondPen;
@@ -170,6 +175,17 @@ struct Probe {
         require(!phases.empty(), "empty scenario");
         require(input != "mouse" || (phases.size()==1 && phases.front()=="continuous"), "mouse is continuous-only");
         SetWindowTextW(parent.handle, L"Axiom Ink Soak - Esc to stop");
+        paper = phases == std::vector<std::string>{"plain","dots","grid"};
+        if (paper) {
+            RECT area{};
+            require(SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0), "read primary work area");
+            const auto width = area.right-area.left, height = area.bottom-area.top;
+            require(width >= 720 && height >= 480, "primary work area too small");
+            require(SetWindowPos(parent.handle,HWND_TOPMOST,area.left,area.top,width,height,SWP_SHOWWINDOW),
+                    "size background test canvas");
+            offsetX = (width-720)/2;
+            offsetY = (height-480)/2;
+        }
         SetForegroundWindow(parent.handle);
     }
 
@@ -197,7 +213,7 @@ struct Probe {
     }
     POINT at(long x, long y) const {
         awake();
-        POINT p{x,y};
+        POINT p{x+offsetX,y+offsetY};
         require(ClientToScreen(child,&p) && WindowFromPoint(p) == child, "target outside test canvas");
         return p;
     }
@@ -316,12 +332,19 @@ struct Probe {
         emit("lifecycle", {{"action",action},{"status",status()}});
     }
 
-    void pinch(const Json& initial) {
+    void pinch(const Json& initial, std::vector<double>* updateMs = nullptr) {
         prepareTouch();
         touch({{0,at(275,220),down},{1,at(445,220),down}});
         for (int n = 1; n <= 14; ++n) {
+            const auto begin = std::chrono::steady_clock::now();
             touch({{0,at(275-n*5,220+n*2),move},{1,at(445+n*5,220+n*2),move}});
-            require(color(at(275-n*5,220+n*2)) == RGB(255,255,255), "ink during pinch");
+            if (updateMs) {
+                require(SUCCEEDED(DwmFlush()), "compose navigation update");
+                updateMs->push_back(std::chrono::duration<double,std::milli>(
+                    std::chrono::steady_clock::now()-begin).count());
+            } else {
+                require(color(at(275-n*5,220+n*2)) == RGB(255,255,255), "ink during pinch");
+            }
         }
         touch({{0,at(205,248),up},{1,at(515,248),up}});
         waitFor("pinch did not zoom", [&] {
@@ -419,6 +442,7 @@ struct Probe {
     }
 
     void writeStroke() {
+        const auto operationStart = elapsed();
         recover();
         if (action == "annotation") {
             close();
@@ -434,13 +458,15 @@ struct Probe {
         const int expected = action == "cancel" ? 0 : concurrent ? 2 : 1;
         const int tint = style ? iteration % 3 : 0;
         const double alpha = 1.0 - tint * .2;
-        control("tool",{{"value",0}});
-        board->select(action == "marker" ? "marker-compact-v1" : "round-handdrawn");
+        if (!paper) {
+            control("tool",{{"value",0}});
+            board->select(action == "marker" ? "marker-compact-v1" : "round-handdrawn");
+        }
         if (style) {
             control("ink", {{"color",{int(tint==0),int(tint==1),int(tint==2),1}},
                              {"size",12+6*tint},{"opacity",alpha}});
         }
-        if (contrast) useContrastPreview(*board);
+        if (contrast && !paper) useContrastPreview(*board);
         if (action == "off") settings({{"enabled",false}});
         require(status() == (action == "off" ? "disabled" : "ready"), "unexpected configured preview status");
         frame();
@@ -454,7 +480,15 @@ struct Probe {
         // Pause the owner only for the final part of sampled lines. A new
         // pixel past the paused frontier must belong to Windows Ink.
         const POINT test = mouseWave() ? point(.75) : at(440,240);
-        if (probe) waitFor("expected blank probe lane", [&] { return color(test) == RGB(255,255,255); });
+        COLORREF paperPixel = CLR_INVALID;
+        if (probe && paper) {
+            waitFor("previous stroke still in probe lane", [&] {
+                paperPixel = color(test);
+                return paperPixel != CLR_INVALID && !dryRed(paperPixel) && !wetOnWhite(paperPixel);
+            });
+        } else if (probe) {
+            waitFor("expected blank probe lane", [&] { return color(test) == RGB(255,255,255); });
+        }
         if (input == "mouse") mouse.send(point(0),child,MOUSEEVENTF_LEFTDOWN);
         else if (finger) {
             prepareTouch();
@@ -478,6 +512,12 @@ struct Probe {
             if (!finger && dispatch) pump();
         }
 
+        const auto wetPixel = [&](COLORREF pixel) {
+            if (!paper) return wetOnWhite(pixel);
+            return std::abs(int(GetRValue(pixel))-GetRValue(paperPixel)/2) < 12 &&
+                std::abs(int(GetGValue(pixel))-(GetGValue(paperPixel)+110)/2) < 12 &&
+                std::abs(int(GetBValue(pixel))-(GetBValue(paperPixel)+255)/2) < 12;
+        };
         auto preview = "unchecked";
         if (probe) {
             if (negative) {
@@ -489,7 +529,7 @@ struct Probe {
             } else {
                 waitFor("independent Windows Ink preview absent or wrong style", [&] {
                     const auto pixel = color(test);
-                    if (contrast) return wetOnWhite(pixel) && (!mouseWave() || hasWindowsInk(color(point(.25))));
+                    if (contrast) return wetPixel(pixel) && (!mouseWave() || hasWindowsInk(color(point(.25))));
                     const int channels[]{GetRValue(pixel),GetGValue(pixel),GetBValue(pixel)};
                     for (int c=0;c<3;++c)
                         if (std::abs(channels[c]-(c==tint ? 255 : 255*(1-alpha)))>16) return false;
@@ -524,7 +564,8 @@ struct Probe {
         }
         if (contrast) {
             DwmFlush();
-            require(hasWindowsInk(color(test)), "Ink retired before owner presentation");
+            const auto pixel = color(test);
+            require(hasWindowsInk(pixel) || (paper && wetPixel(pixel)), "Ink retired before owner presentation");
         }
         Ms commit = 0;
         waitFor("stroke commit and presentation", [&] {
@@ -547,7 +588,7 @@ struct Probe {
                 require(color(at(440,240)) == RGB(255,255,255) && color(at(240,240)) == RGB(255,255,255),
                         "mouse wave flattened into a chord");
             }
-            settings({{"color","brush"},{"opacity","brush"}});
+            if (!paper) settings({{"color","brush"},{"opacity","brush"}});
         }
         settle(50);
         require(state().at("objects") == before+expected, "late duplicate");
@@ -572,10 +613,105 @@ struct Probe {
         }
         if (action != "off") recover();
         dispatchPreview();
-        emit("op", {{"index",++index},{"action",action},{"strokes",expected},{"input",finger ? "touch" : input == "mouse" ? "mouse" : "pen"},
+        emit("op", {{"beginMs",operationStart},{"index",++index},{"action",action},{"strokes",expected},{"input",finger ? "touch" : input == "mouse" ? "mouse" : "pen"},
              {"preview",preview},{"commitMs",commit},{"presentMs",presented},{"status",status()}});
         if (action == "off") settings({{"enabled",true}});
         if (action == "reopen" || action == "annotation") lifecycle();
+    }
+
+    Json paperPixels() const {
+        constexpr int side = 96;
+        const auto origin = at(32,32);
+        at(32+side-1,32+side-1);
+        const auto screen = GetDC(nullptr);
+        require(screen != nullptr, "acquire screen for paper proof");
+        const auto copy = CreateCompatibleDC(screen);
+        const auto bitmap = CreateCompatibleBitmap(screen,side,side);
+        const auto previous = copy && bitmap ? SelectObject(copy,bitmap) : nullptr;
+        const bool selected = previous && previous != HGDI_ERROR;
+        bool valid = selected && BitBlt(copy,0,0,side,side,screen,origin.x,origin.y,SRCCOPY);
+        ReleaseDC(nullptr,screen);
+        std::array<int,side> rows{}, columns{};
+        int marks = 0, base = 0;
+        for (int y=0; valid && y<side; ++y) {
+            for (int x=0; x<side; ++x) {
+                const auto pixel = GetPixel(copy,x,y);
+                valid = pixel != CLR_INVALID;
+                if (!valid) break;
+                if (pixel == RGB(248,249,251)) ++base;
+                if (GetRValue(pixel) < 244 && GetGValue(pixel) < 247 && GetBValue(pixel) < 251) {
+                    ++marks;
+                    ++rows[y];
+                    ++columns[x];
+                }
+            }
+        }
+        if (selected) SelectObject(copy,previous);
+        if (bitmap) DeleteObject(bitmap);
+        if (copy) DeleteDC(copy);
+        require(valid, "read background pixels");
+        return {{"pixels",side*side},{"basePixels",base},{"patternPixels",marks},
+                {"horizontal",*std::max_element(rows.begin(),rows.end())},
+                {"vertical",*std::max_element(columns.begin(),columns.end())}};
+    }
+
+    void configurePaper() {
+        const Json args = {{"mode",phase},{"color",{248/255.,249/255.,251/255.,1.}},
+                           {"patternColor",{217/255.,222/255.,231/255.,1.}}};
+        control("background",{{"value",args}});
+        frame();
+        settle(300);
+        const auto current = state();
+        const auto background = board->call({{"command","background"}}).at("value");
+        require(background.at("mode") == phase && current.at("objects") == 0 &&
+                current.at("lastCommit").at("presentedGeneration") == current.at("generation"),
+                "background not committed and presented on empty board");
+        const auto pixels = paperPixels();
+        const int marks = pixels.at("patternPixels");
+        const int horizontal = pixels.at("horizontal"), vertical = pixels.at("vertical");
+        const auto modeMatches = phase == "plain" ? marks == 0 :
+            phase == "dots" ? marks > 0 && horizontal < 48 && vertical < 48 : horizontal >= 72 && vertical >= 72;
+        emit("paper", {{"background",background},{"pixels",pixels},{"documentId",current.at("documentId")},
+                       {"generation",current.at("generation")},{"camera",current.at("camera")}});
+        require(modeMatches && pixels.at("basePixels").get<int>() > 96*96/2,
+                "screen pattern or base color does not match SDK background mode");
+        steadyAfter = elapsed() + 750;
+    }
+
+    void paperNavigation() {
+        const auto operationStart = elapsed();
+        const auto initial = state();
+        std::vector<double> updateMs;
+        pinch(initial,&updateMs);
+        const auto pinched = state().at("camera");
+        const auto& original = initial.at("camera");
+        require(std::abs(pinched.at("x").get<double>()-original.at("x").get<double>()) > 0.001 ||
+                std::abs(pinched.at("y").get<double>()-original.at("y").get<double>()) > 0.001,
+                "two-finger pan did not move camera");
+        const auto gesture = elapsed()-operationStart;
+        restore(original);
+        require(SUCCEEDED(DwmFlush()), "compose restored camera");
+        dispatchPreview();
+        emit("op", {{"beginMs",operationStart},{"index",++index},{"action",action},{"strokes",0},
+                    {"input","touch"},{"preview","unchecked"},{"status",status()},
+                    {"gestureMs",gesture},{"updateMs",updateMs},{"camera",pinched}});
+    }
+
+    void runPaper() {
+        for (size_t i=0; i<phases.size(); ++i) {
+            phase = phases[i];
+            configurePaper();
+            const auto deadline = Ms(seconds)*1000*(i+1)/phases.size();
+            emit("phase", {{"name",phase},{"steadyAfter",steadyAfter},{"steadyUntil",deadline}});
+            for (iteration=0; elapsed()<deadline; ++iteration) {
+                awake();
+                action = std::array{"line","line","curve","curve","paperNavigation"}[iteration%5];
+                if (action == "paperNavigation") paperNavigation();
+                else writeStroke();
+                if (elapsed()-sampled>=5000) sample();
+            }
+            emit("paperEnd", {{"name",phase}});
+        }
     }
 
     void run() {
@@ -587,6 +723,12 @@ struct Probe {
             secondPen = std::make_unique<Pen>(2);
         }
         open();
+        if (paper) {
+            // Keep the calibration fixed through navigation and all background modes.
+            control("tool",{{"value",0}});
+            board->select("round-handdrawn");
+            useContrastPreview(*board);
+        }
         const auto version = board->call({{"command","version"}});
 #if defined(AXIOM_SOAK_PREVIEW_EVENTS)
         previewEvents = version.at("features").value("windowsInkPreviewEvents",0)==1;
@@ -600,9 +742,20 @@ struct Probe {
         emit("start", {{"sdk",version.at("sdkVersion")},{"revision",version.at("sourceRevision")},
             {"dirty",version.at("dirty")},{"device","Win32 HWND"},{"mode","windows"},{"pid",GetCurrentProcessId()},
             {"status",status()},{"seconds",seconds},{"previewEvents",previewEvents},{"inkScope",scoped}});
+        if (paper) {
+            RECT rect{};
+            require(GetClientRect(child,&rect), "read canvas dimensions");
+            DEVMODEW display{};
+            display.dmSize = sizeof(display);
+            require(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&display), "read display mode");
+            emit("display", {{"width",display.dmPelsWidth},{"height",display.dmPelsHeight},
+                 {"hz",display.dmDisplayFrequency},{"canvasWidth",rect.right},{"canvasHeight",rect.bottom},
+                 {"dpi",GetDpiForWindow(child)}});
+        }
         watchPreview();
         sample();
-        while (elapsed()<Ms(seconds)*1000) {
+        if (paper) runPaper();
+        else while (elapsed()<Ms(seconds)*1000) {
             awake();
             nextAction();
             writeStroke();

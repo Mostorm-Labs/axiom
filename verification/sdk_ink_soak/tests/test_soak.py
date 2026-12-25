@@ -131,6 +131,38 @@ class EvidenceTests(unittest.TestCase):
         self.assertNotIn("<script>", html)
 
 
+class BackgroundEvidenceTests(unittest.TestCase):
+    def test_steady_window_excludes_warmup_and_boundary_crossing(self):
+        mode = "plain"
+        enter = {"kind": "phase", "phase": mode, "steadyAfter": 10, "steadyUntil": 100}
+        proof = {"kind": "paper", "phase": mode, "background": {"mode": mode}, "documentId": "board"}
+        leave = {"kind": "paperEnd", "phase": mode, "t": 102}
+        stroke = {"kind": "op", "phase": mode, "action": "line", "strokes": 1, "input": "pen",
+                  "commitMs": 5, "presentMs": 30}
+        motion = {"kind": "op", "phase": mode, "action": "paperNavigation", "strokes": 0,
+                  "beginMs": 55, "t": 90, "gestureMs": 35, "updateMs": [2, 55, 101]}
+        rows = [{"kind": "display"}, proof, enter, dict(stroke, beginMs=4, t=15, presentMs=250),
+                dict(stroke, beginMs=22, t=30), dict(stroke, input="touch", beginMs=39, t=50),
+                motion, dict(stroke, beginMs=99, t=101, presentMs=400), leave]
+        result = report.summarize_background(rows, {"phases": [mode], "input": "both"},
+                                             lambda ok, message: self.assertTrue(ok, message))
+        stats = result["backgroundModes"][mode]
+        self.assertEqual((stats["operations"], stats["excluded"]), (3, 2))
+        self.assertEqual(stats["presentMs"]["max"], 30)
+        self.assertEqual(stats["navigationUpdatesOver50Ms"], 2)
+        self.assertEqual(stats["navigationUpdatesOver100Ms"], 1)
+
+    def test_incomplete_background_records_produce_failure(self):
+        info = {"mode": "windows", "run": "1", "utc": "test", "profile": "background",
+                "phases": ["plain"], "input": "pen", "seconds": 30}
+        records = [{"kind": "display", "t": 2}, {"kind": "phase", "phase": "plain", "t": 4,
+                    "name": "plain", "steadyAfter": 5, "steadyUntil": 30},
+                   {"kind": "paper", "phase": "plain", "t": 5, "background": {"mode": "plain"}}]
+        result, _ = report.summarize(info, map(json.dumps, records))
+        self.assertEqual(result["verdict"], "FAIL")
+        self.assertIn("背景对照记录不完整或格式无效", result["failures"])
+
+
 class DriverTests(unittest.TestCase):
     def test_duration(self):
         for text, expected in [("10m",600),("2h",7200),("8h",28800),("24h",86400)]:

@@ -55,6 +55,8 @@ def summarize(info, rows):
     start = end = None
     count = strokes = waits = last = gap = 0
     mode = info["mode"]
+    paper = info["profile"] == "background"
+    paper_events = []
     expected_status = "unsupported" if mode == "fallback" else "ready"
     if info.get("failure"):
         failures.append(info["failure"])
@@ -70,6 +72,8 @@ def summarize(info, rows):
             require(isinstance(t, int) and t >= last, "事件时间不连续")
             last = t
             require(end is None, "结束标记之后仍有事件")
+            if paper:
+                paper_events.append(row)
             if kind == "start":
                 require(line_no == 1, "起始标记错误")
                 start = row
@@ -99,7 +103,8 @@ def summarize(info, rows):
                 require(t - last_op <= 35000, "操作中断超过 35 秒")
                 last_op = t
                 require(row["index"] == count, "操作序号缺失或重复")
-                require(n == {"cancel": 0, "concurrent": 2}.get(action, 1), "提交笔数不符")
+                expected_strokes = 0 if paper and action == "paperNavigation" else {"cancel": 0, "concurrent": 2}.get(action, 1)
+                require(n == expected_strokes, "提交笔数不符")
                 require(row["status"] == ("disabled" if action == "off" and mode != "fallback"
                                           else expected_status), "操作完成时加速状态异常")
                 seen = action in ("line", "style") and mode != "fallback"
@@ -123,7 +128,11 @@ def summarize(info, rows):
                     eligible += 1
                 if test:
                     probe_count += 1
-                require(0 <= row["commitMs"] <= row["presentMs"] <= 3000, "提交或呈现超时")
+                if paper and action == "paperNavigation":
+                    require(0 < row["gestureMs"] <= 3000 and len(row["updateMs"]) == 14
+                            and all(value > 0 for value in row["updateMs"]), "导航耗时或更新采样异常")
+                else:
+                    require(0 <= row["commitMs"] <= row["presentMs"] <= 3000, "提交或呈现超时")
                 if n:
                     commit.append(row["commitMs"])
                     present.append(row["presentMs"])
@@ -179,7 +188,7 @@ def summarize(info, rows):
                     eligible += 1
                 timeline.append({"t": t, "phase": row["phase"], "detail": row["message"]})
                 require(False, row["message"])
-            else:
+            elif not (paper and kind in ("paper", "paperEnd", "display")):
                 require(False, "未知事件类型")
         except (TypeError, KeyError, ValueError, UnicodeError) as e:
             failures.append(f"事件行 {line_no} 无效 / {e}")
@@ -206,7 +215,7 @@ def summarize(info, rows):
     for key in cycles:
         require(lifecycle[key] >= info.get("minCycles", 0), "生命周期次数不足 / " + key)
         require(lifecycle[key] == actions[key], "生命周期开始和完成数不符")
-    if info["seconds"] >= 300 and info["profile"] != "continuous":
+    if info["seconds"] >= 300 and info["profile"] not in ("continuous", "background"):
         require(all(lifecycle[k] for k in cycles), "生命周期场景覆盖不全")
     if info["seconds"] >= 300 and info["profile"] == "mixed":
         require(all(actions[k] for k in ("marker", "off", "cancel", "eraser", "concurrent",
@@ -234,7 +243,13 @@ def summarize(info, rows):
                 increase = comparable_growth(samples, key)
                 if increase:
                     warnings.append(f"相同负载下 {key} 中位数连续四轮增长，{increase[0]} → {increase[1]}")
-    return dict(sdkRecoveries=sum(sdk_recoveries.values()) if status_events else None,
+    paper_stats = {}
+    if paper:
+        try:
+            paper_stats = summarize_background(paper_events, info, require)
+        except (KeyError, TypeError, ValueError):
+            require(False, "背景对照记录不完整或格式无效")
+    return dict(**paper_stats, sdkRecoveries=sum(sdk_recoveries.values()) if status_events else None,
                 previewSessions=len(sdk_recoveries), previewEvents=status_events, previewReasons=status_reasons,
                 timeline=timeline, pixelChecks=probe_count, widthChecks=width_checks,
                 accelerationProbes=eligible, accelerationRate=previews["seen"]/eligible if eligible else None,
@@ -244,6 +259,60 @@ def summarize(info, rows):
                 actions=actions, inputs=inputs, previews=previews, lifecycle=lifecycle, recoveries=recoveries,
                 sampleCount=len(samples), statuses=statuses, resources=resources, lineP95Ms=comparison,
                 commitP95Ms=percentile(commit), presentP95Ms=percentile(present)), samples
+
+
+def distribution(values):
+    return dict(n=len(values), p50=percentile(values, 50), p95=percentile(values),
+                max=max(values, default=None))
+
+
+def summarize_background(rows, info, require):
+    display = next((row for row in rows if row["kind"] == "display"), {})
+    require(bool(display), "缺少显示器和画板尺寸记录")
+    result = {}
+    document_ids = set()
+    for mode in info["phases"]:
+        records = [row for row in rows if row.get("phase") == mode]
+        proof = next((row for row in records if row["kind"] == "paper"), {})
+        window = next((row for row in records if row["kind"] == "phase"), {})
+        end = next((row for row in records if row["kind"] == "paperEnd"), {})
+        if proof:
+            document_ids.add(proof["documentId"])
+        require(proof.get("background", {}).get("mode") == mode, f"{mode} 缺少背景回读")
+        start = window.get("steadyAfter", 0)
+        until = window.get("steadyUntil", 0)
+        observed_until = min(until, end["t"] if end else max((r["t"] for r in records), default=0))
+        require(bool(window) and bool(end) and end["t"] >= until > start, f"{mode} 稳态窗口未完成")
+        operations = [r for r in records if r["kind"] == "op"]
+        steady = [r for r in operations if start <= r["beginMs"] <= r["t"] <= until]
+        writes = [r for r in steady if r["strokes"]]
+        nav = [r for r in steady if r["action"] == "paperNavigation"]
+        require(bool(writes) and bool(nav), f"{mode} 缺少稳态书写或导航")
+        if info["input"] == "both":
+            require({r["input"] for r in writes} == {"pen", "touch"}, f"{mode} 缺少笔或触摸书写")
+        updates = [update for row in nav for update in row["updateMs"]]
+        errors = [r for r in records if r["kind"] == "error"]
+        result[mode] = dict(
+            proof=proof, steadyStartMs=start, steadyEndMs=observed_until,
+            steadySeconds=max(0, observed_until-start)/1000, completed=len(operations),
+            operations=len(steady), excluded=len(operations)-len(steady),
+            writing=len(writes), navigation=len(nav), inputs=Counter(r["input"] for r in writes),
+            actions=Counter(r["action"] for r in steady),
+            commitMs=distribution([r["commitMs"] for r in writes]),
+            presentMs=distribution([r["presentMs"] for r in writes]),
+            gestureMs=distribution([r["gestureMs"] for r in nav]),
+            navigationUpdateMs=distribution(updates), navigationUpdatesOver50Ms=sum(v>50 for v in updates),
+            navigationUpdatesOver100Ms=sum(v>100 for v in updates),
+            writingPresentOver50Ms=sum(r["presentMs"]>50 for r in writes),
+            writingPresentOver100Ms=sum(r["presentMs"]>100 for r in writes),
+            timeouts=sum(any(term in r["message"] for term in (
+                "timed out", "stroke commit and presentation", "pinch did not zoom")) for r in errors),
+            errors=errors,
+            slowestWrite=max(writes, key=lambda r: r["presentMs"], default=None),
+            slowestNavigation=max(nav, key=lambda r: r["gestureMs"], default=None),
+            slowestNavigationUpdate=max(nav, key=lambda r: max(r["updateMs"]), default=None))
+    require(len(document_ids) == 1, "背景模式未使用同一文档")
+    return dict(backgroundModes=result, display=display)
 
 
 def render(r, samples):
@@ -289,6 +358,24 @@ def render(r, samples):
     comparison = (f'同一直线场景，首尾各 {line["window"]} 次呈现 P95 为 {line["first"]} → {line["last"]} ms。'
                   if line else "直线抽样不足 40 次，无首尾对比。")
     source = " · ".join(f"{esc(k)} {n}" for k,n in r["inputs"].items())
+    background = ""
+    if "backgroundModes" in r:
+        def latency(stats):
+            return " / ".join(str(round(stats[key], 1)) if stats[key] is not None else "—"
+                              for key in ("p50", "p95", "max"))
+
+        rows = []
+        for name, stats in r["backgroundModes"].items():
+            rows.append(f'<tr><td>{esc(name)}</td><td>{stats["steadySeconds"]:.2f}</td>'
+                        f'<td>{stats["writing"]} / {stats["navigation"]}</td>'
+                        f'<td>{latency(stats["commitMs"])}</td><td>{latency(stats["presentMs"])}</td>'
+                        f'<td>{latency(stats["gestureMs"])}</td><td>{latency(stats["navigationUpdateMs"])}</td>'
+                        f'<td>{stats["navigationUpdatesOver50Ms"]} / {stats["timeouts"]}</td></tr>')
+        background = ('<section><h2>背景稳态对比</h2><p>耗时单位为毫秒，依次为 P50、P95、最大值。</p>'
+                      '<table><tr><th>背景</th><th>秒</th><th>书写 / 导航</th><th>提交</th><th>呈现</th>'
+                      '<th>双指手势</th><th>导航更新</th><th>更新 >50 ms / 超时</th></tr>'
+                      + "".join(rows) + '</table><small>导航更新包含注入节拍、消息处理和 DWM 同步等待。'
+                      '相邻更新耗时可用于同负载对照。</small></section>')
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Axiom 书写长稳报告</title>
 <style>
@@ -301,7 +388,7 @@ td:first-child,th:first-child{{text-align:left}}h2,h3{{margin:6px 0}}svg{{max-he
 </style><h1>Axiom 书写长稳测试</h1><h2><b>{r["verdict"]}</b>　{LABELS[mode]}</h2>
 <p>{esc(start.get("device", info.get("device", "")))} · {esc(info["profile"])} · 目标 {info["seconds"]} 秒</p>
 <small>SDK {esc(start.get("sdk","—"))} · {esc(start.get("revision","—"))} · {esc(info["utc"])}</small>
-{messages}<header>{cards}</header><section><h2>场景覆盖</h2>
+{messages}<header>{cards}</header>{background}<section><h2>场景覆盖</h2>
 <table><tr><th>场景</th><th>完成操作</th><th>提交笔数</th></tr>{"".join(body)}</table>
 <p>{ratio} · 笔宽核对 {r["widthChecks"]} 次</p><p>输入 {source}</p>
 <p>加速层像素可见 {previews.get("seen",0)} 次，确认未出现 {previews.get("absent",0)} 次。

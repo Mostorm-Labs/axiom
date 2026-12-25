@@ -117,3 +117,23 @@ python3 verification/sdk_ink_soak/bundle.py --sdk out/ink-install --apk "$APK" -
 ```sh
 python3 -m unittest discover -s verification/sdk_ink_soak/tests
 ```
+
+## Windows 画板背景对照
+
+在交互桌面先执行 30 秒预检，再执行一次 600 秒对照。每次指定新的输出目录。
+
+```powershell
+py -3 run.py --platform windows --profile background --input both --duration 30s --output out/background-preflight
+py -3 run.py --platform windows --profile background --input both --duration 600s --output out/background-600
+py -3 report.py out/background-600
+```
+
+同一个普通 HWND 和临时文档依次切换 `plain`、`dots`、`grid`。三种模式使用 NearHub Windows 画板「浅色点阵」
+的底色 `#F8F9FB` 和纹理色 `#D9DEE7`，对应菜单中的「无纹理」「浅色点阵」「方格」。通过产品使用的 SDK
+背景命令设置，检查文档回读、已呈现代次及实屏像素。探针占用主屏工作区，在中心重复两次直线、两次曲线和一次
+双指平移缩放。混合输入交替使用笔和触摸书写，书写后撤销，导航后恢复镜头。直线保留 Windows Ink 加速层和
+正式笔迹交接检查，预览对比色在计时前一次性配置。每种背景统计完整落入稳态窗口的动作，排除切换、预热和越过窗口末端的动作。
+
+`summary.json` 的 `backgroundModes` 包含每种模式的耗时分位数、长延迟样本数、最慢动作及其原始序号。
+导航更新耗时包含固定注入节拍、消息处理和 DWM 同步等待，以 >50 ms 和 >100 ms 计数。
+用这些结果比较同设备、同负载下的长延迟。测量面板掉帧和笔尖到屏幕的延迟时，使用实屏采样。
