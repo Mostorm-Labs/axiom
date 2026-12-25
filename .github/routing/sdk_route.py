@@ -61,14 +61,20 @@ def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep, ta
     while True:
         jobs = (first_read(request, url, sleep) if first else request(url))['jobs']
         first = False
-        active = [j for j in jobs if j['conclusion'] != 'skipped']
+        guards = [j for j in jobs if j['name'] == 'rn / source / verify']
+        if len(guards) > 1 or (guards and (guards[0]['conclusion'] not in (None, 'success')
+                or guards[0]['head_sha'] != sha or guards[0]['run_id'] != run or guards[0]['run_attempt'] != 1)):
+            raise RuntimeError('Rejected release source')
+        active = [j for j in jobs if j not in guards and j['conclusion'] != 'skipped']
         if not active:
             if now() - start > 120:
                 raise RuntimeError('Missing candidate')
             sleep(5)
             continue
+        if len(active) != 1 or not guards or guards[0]['conclusion'] != 'success':
+            raise RuntimeError('Missing source proof or ambiguous child')
         job, = active
-        if (job['name'] != f'{lane} {role}' or job['head_sha'] != sha or
+        if (job['name'] != f'rn / {lane} {role}' or job['head_sha'] != sha or
                 job['run_attempt'] != 1 or job['run_id'] != run):
             raise RuntimeError('Wrong candidate')
         if role == 'owner':

@@ -40,7 +40,7 @@ WEB_ENV = {**ENV, "CHANNEL": "web", "WEB_IDENTITY": json.dumps(WEB_IDENTITY), "W
 BUILD_AND_SOURCE = f"构建号 139 · 源码 [8f61e8fee0e1]({wecom.REPO_URL}/commit/{CURRENT})"
 MOCK_KEY = "mock-robot-key"
 COMPARE = f"{wecom.REPO_URL}/compare/{PREVIOUS}...{CURRENT}"
-WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/sdk-preview-release.yml"
+WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/sdk-execute.yml"
 
 
 class WeComReleaseTest(unittest.TestCase):

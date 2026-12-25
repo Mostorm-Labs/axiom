@@ -98,3 +98,72 @@ and registry state before a separately approved fresh release.
 Each producing machine keeps checked files under a unique delivery directory beside the runner temporary directory, outside checkout cleanup. The jobs exchange only run-bound receipts, public certificates and checksums through GitHub job outputs. The temporary HTTPS receiver on the selected Mac listens only on private addresses for up to ten minutes. Both Windows clients must reach the same Mac via the LAN. No firewall changes or persistent services are required. Certificates are pinned for each side. Only three fixed Windows outputs can be sent. A missing file, different digest or mismatched identity fails verification.
 
 The Mac checks all nine ZIPs, five RN tarballs and the tested MCP tarball and generates the shared release record and checksums. A dry run removes the temporary delivery directories on all three machines. For publication, only the Mac retains the verified files by run ID to support publication-only retries. Each publication job checks its copy against the successful verification output. Remove the specific retained directory when publication and its retry window are complete. Interrupted runs may need per-run cleanup. GitHub Release creation, npm and notifications remain separate from read-only builds.
+
+## Version tags with a selected-workflow runner group
+
+The public entry files keep their original trigger, path, run ID and run
+number. Neither entry schedules a runner itself. Only new revisions containing
+these entry files support this layout.
+
+| Caller or trigger | Jobs that can request a local Mac |
+| --- | --- |
+| Main push | main-local-mac.yml on main |
+| Reviewed Apple dispatch | pr-apple-local.yml on main, subject to the separate approval procedure |
+| sdk-preview-release.yml tag push or manual selection | sdk-execute.yml on main for build, protocol, transfer, verification, cleanup, publication and notification |
+| SDK react-native job | rn-execute.yml from the same control commit for native packaging |
+| rn-sdk-release.yml independent dispatch or SDK queue child | rn-execute.yml on main for owner, native or validation |
+
+The Axiom Mac subset of **Selected workflows** is below. Never replace the
+shared Default list with this subset. Inventory other repositories, Linux,
+existing Windows groups, low-frequency workflows and in-flight callers first.
+Windows jobs now defined in the execution files also need those paths if their
+own groups use workflow restrictions. Keep existing Windows selectors.
+
+```text
+Mostorm-Labs/axiom/.github/workflows/main-local-mac.yml@refs/heads/main
+Mostorm-Labs/axiom/.github/workflows/pr-apple-local.yml@refs/heads/main
+Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@refs/heads/main
+Mostorm-Labs/axiom/.github/workflows/rn-execute.yml@refs/heads/main
+```
+
+GitHub checks the [direct job definition](https://docs.github.com/en/enterprise-cloud@latest/actions/how-tos/manage-runners/self-hosted-runners/manage-access).
+Use explicit branch refs in group settings. In workflow calls use
+`@main` and relative nested calls per the
+[reuse syntax](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows).
+Reserve the tag name `main` so it cannot shadow the branch. Only trusted
+administrators may change main, tags, workflow inputs or environment policy.
+No wildcard or per-version group edit is required. Do not grant the group to
+the tag wrappers, the hosted release-source guard or sdk-route controller.
+
+The [job context](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)
+identifies the control revision on GitHub.com. The guard checks the current
+main SHA, the caller path and entry bytes, event, attempt, operator, repository
+IDs and selected ref resolution. Child runs also require their parent before
+scheduling and again on assignment. The policy and controller use their job
+workflow SHA. Product checkouts use the original caller SHA. An existing
+protocol-only retry keeps its independently verified source revision.
+Release environments and scoped secrets belong to execution jobs. Calling
+jobs declare the maximum permissions required below them, with no inherited
+secrets. Individual jobs narrow them. These fields require GitHub.com support.
+
+For manual checks choose the reviewed branch or tag in the original dispatch
+UI and supply its complete commit in reviewed_sha (RN standalone uses tag).
+A main-only default remains available. For formal publication the selected
+version tag must still resolve to the approved main tip, match sdk/version.json
+and pass protected-ref, latest regression, capability and environment gates.
+No force update, rerun or substitution of main sources. A tag change blocks
+subsequent delivery. Cleanup still uses the selected owner and original run.
+API reads and publication cannot be atomic. Keep tag mutations locked during
+delivery. Inspect existing drafts and package receipts after any interruption.
+
+Before rollout verify 02 has axiom-delivery-490 and 03 has axiom-check-666.
+The shared labels alone cannot return later jobs to 03. Until qualified,
+select a qualified pinned owner or hosted lane. Keep the PR pool unchanged.
+First deploy the workers on main. In an authorized nonpublishing drill verify
+the actual job workflow refs and caller SHA, exact Jobs API names including
+`rn / source / verify`, assignment, one cancellation-only fallback after
+300 seconds and cleanup. Then review group changes with all affected owners.
+Older tags retain old workflows and may be blocked. Never retag a published
+version or rerun an old build. For rollback stop new dispatches, drain work,
+restore the previously reviewed access policy before reverting the workflow
+set together, and retain verified artifacts and receipts.

@@ -68,7 +68,7 @@ class McpReleaseTest(TestCase):
             self.assertEqual([c.args for c in npm.call_args_list], [('whoami',), ('whoami',)])
 
     def test_mcp_is_gated_by_web_and_verified_payload(self):
-        workflow = (ROOT/'.github/workflows/sdk-preview-release.yml').read_text()
+        workflow = (ROOT/'.github/workflows/sdk-execute.yml').read_text()
         job = workflow.split('  publish-mcp:\n')[1].split('  publish-protocol:')[0]
         self.assertIn('needs: [mac-owner, publish-npm, verify-release]', job)
         self.assertIn('*npm-restore', job)

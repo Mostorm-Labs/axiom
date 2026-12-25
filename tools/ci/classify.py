@@ -29,7 +29,8 @@ RN_RELEASE = ".github/workflows/rn-sdk-release.yml"
 SDK_RELEASE = ".github/workflows/sdk-preview-release.yml"
 MAIN_WIN = ".github/workflows/main-local-win.yml"
 RELEASE = frozenset({
-    RN_RELEASE, SDK_RELEASE,
+    RN_RELEASE, SDK_RELEASE, ".github/workflows/sdk-execute.yml",
+    ".github/workflows/rn-execute.yml", ".github/workflows/release-source.yml",
     ".github/workflows/web-preview-registry-readback.yml",
     "tools/release/consumer_package.py", "tools/release/preview_package.py",
     "tools/release/npm_publish.py", "tools/release/npm_preview_readback.py",
@@ -46,6 +47,7 @@ CI_ONLY = frozenset({
     ".github/routing/pr-equivalent.cjs", ".github/routing/pr-capacity.test.cjs",
     ".github/routing/pr_apple.py", ".github/routing/pr_summary.py",
     ".github/routing/apple-result.cjs", ".github/routing/apple-result.test.cjs",
+    "tools/release/tests/release-entry.test.cjs",
     ".github/routing/sdk_route.py", "tools/release/tests/release-mac.test.cjs",
     ".github/workflows/pr-capacity.yml", ".github/workflows/pr-apple-controller.yml",
     ".github/workflows/pr-apple-check.yml", ".github/workflows/sdk-route.yml",

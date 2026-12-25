@@ -6,7 +6,7 @@ const path = require('node:path')
 const test = require('node:test')
 const root = path.resolve(__dirname, '../../../.github')
 const yaml = name => fs.readFileSync(path.join(root,'workflows',name + '.yml'),'utf8')
-const sdk = yaml('sdk-preview-release'), rn = yaml('rn-sdk-release')
+const sdk = yaml('sdk-execute'), rn = yaml('rn-execute')
 const verifier = text => text.split('with: &mac-assignment\n')[1].split('          script: |\n')[1].split('\n      - ')[0]
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const run = new AsyncFunction('github','context','core','process','setTimeout',verifier(sdk))
@@ -22,7 +22,7 @@ const historical = [
 ].map(([run_id,id,name])=>({...base,run_id,id,name,...gin}))
 
 async function verify(job, overrides={}, patch={}, response) {
-  const env = {RUNNER_OS:'macOS', RUNNER_ARCH:'ARM64', RUNNER_ENVIRONMENT:'self-hosted',
+  const env = {GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@refs/tags/v2.9.0',RUNNER_OS:'macOS', RUNNER_ARCH:'ARM64', RUNNER_ENVIRONMENT:'self-hosted',
     RUNNER_NAME:job.runner_name,GITHUB_REPOSITORY:'Mostorm-Labs/axiom',GITHUB_REPOSITORY_ID:'1306396623',
     GITHUB_RUN_ATTEMPT:'1',GITHUB_REF_NAME:base.head_branch,MAC_JOB:job.name,MAC_SCOPE:'pool',...overrides}
   const exports = []
@@ -30,9 +30,11 @@ async function verify(job, overrides={}, patch={}, response) {
     assert.match(endpoint,/attempts\/\{attempt_number\}\/jobs$/)
     assert.equal(args.run_id,job.run_id)
     assert.equal(args.attempt_number,1)
-    return {data:response || {total_count:1,jobs:[{...job,...patch}]}}
+    const prefix=env.GITHUB_WORKFLOW_REF.includes('rn-sdk-release.yml')?'rn / ':'sdk / '
+    return {data:response || {total_count:1,jobs:[{...job,name:prefix+job.name,...patch}]}}
   }
-  await run({request},{runId:job.run_id,sha:base.head_sha},
+  const rest={repos:{getCommit:async()=>({data:{sha:env.DRIFT?'other':base.head_sha}})}}
+  await run({request,rest},{runId:job.run_id,sha:base.head_sha,ref:'refs/tags/v2.9.0'},
     {info:()=>{},exportVariable:(...args)=>exports.push(args)}, {env}, fn=>fn())
   assert.deepEqual(exports,env.MAC_SCOPE==='hosted' ? [['AXIOM_RELEASE_MAC_ID','hosted']] :
     [['AXIOM_MAC_SCOPE',env.MAC_SCOPE],['AXIOM_RELEASE_MAC_ID', String(job.runner_id)]])
@@ -76,7 +78,7 @@ test('reject mismatches, partial evidence, different source, or ambiguous assign
     for (const patch of [{RUNNER_ARCH:'X64'},{RUNNER_OS:'Windows'},{RUNNER_NAME:'mac-ci-arm64-03-gin'},
       {RUNNER_ENVIRONMENT:'github-hosted'},{GITHUB_REPOSITORY_ID:'1'},{MAC_SCOPE:''}])
       await assert.rejects(verify(job,patch),/Unexpected/)
-    for (const jobs of [[job,job],[job]]) await assert.rejects(verify(job,{},{},{total_count:2,jobs}),/Ambiguous/)
+    for (const jobs of [[job,job],[job]]) await assert.rejects(verify(job,{},{},{total_count:2,jobs:jobs.map(j=>({...j,name:'sdk / '+j.name}))}),/Ambiguous/)
   }
 })
 test('checkout and tools require a distinct release proof and never reuse main authorization',()=>{
@@ -120,4 +122,13 @@ test('SDK and RN resolve the frozen selector without changing Windows groups',()
     assert.equal(select(sdk,'handoff',selector,{role:'winrn'}).group,'windows-build-signing')
   }
   assert.match(sdk.split('\n  cleanup-delivery:\n')[1],/runs-on: \*handoff-host/)
+})
+
+test('standalone RN, nested Apple and cleanup require exact assignment even on drift',async()=>{
+  await verify(historical[0],{GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml@refs/tags/v2.9.0'})
+  await verify(historical[3])
+  await assert.rejects(verify(historical[2],{DRIFT:true}),/Release tag changed/)
+  const cleanup={...historical[2],name:'cleanup-delivery (web)'}
+  await verify(cleanup,{DRIFT:true})
+  await assert.rejects(verify(cleanup,{DRIFT:true},{runner_id:490}),/Unexpected/)
 })
