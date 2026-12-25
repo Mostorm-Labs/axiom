@@ -3,11 +3,11 @@ run-name: >-
   ${{ github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'verify' }}
   #${{ github.event.number }} ${{ github.base_ref }} ${{ github.event.pull_request.base.sha }}
   ${{ github.sha }} ${{ github.event.pull_request.changed_files }}
-  ${{ vars.AXIOM_APPLE_POOL == 'isolated-dual-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02' && vars.AXIOM_PR_02_ID) ||
-  ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03' && vars.AXIOM_PR_03_ID) ||
+  ${{ vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02') ||
+  ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03') ||
   (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'local-first' ||
   ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'auto' &&
-  !startsWith(github.sha, '0') && !startsWith(github.sha, '1') && !startsWith(github.sha, '2') && !startsWith(github.sha, '3'))) && (vars.AXIOM_PR_02_ID || vars.AXIOM_PR_03_ID))) &&
+  !startsWith(github.sha, '0') && !startsWith(github.sha, '1') && !startsWith(github.sha, '2') && !startsWith(github.sha, '3'))))) &&
   (github.event.action != 'edited' || github.event.changes.base) &&
   github.repository == 'Mostorm-Labs/axiom' && github.event.pull_request.head.repo.full_name == github.repository &&
   github.event.pull_request.user.login == 'luckievan' && github.actor == 'luckievan' &&
@@ -20,7 +20,7 @@ permissions:
   contents: read
 concurrency:
   group: >-
-    pr-checks-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.pull_request.base.sha }}-${{ github.sha }}-${{ github.event.pull_request.changed_files }}-${{ github.actor_id }}-${{ vars.AXIOM_APPLE_POOL == 'isolated-dual-v1' }}-${{ github.run_attempt }}
+    pr-checks-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.pull_request.base.sha }}-${{ github.sha }}-${{ github.event.pull_request.changed_files }}-${{ github.actor_id }}-${{ vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' }}-${{ github.run_attempt }}
   cancel-in-progress: false
 jobs:
   classify:
@@ -30,11 +30,11 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       reviewed: >-
-        ${{ vars.AXIOM_APPLE_POOL == 'isolated-dual-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02' && vars.AXIOM_PR_02_ID) ||
-        ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03' && vars.AXIOM_PR_03_ID) ||
+        ${{ vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02') ||
+        ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03') ||
         (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'local-first' ||
         ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'auto' &&
-        !startsWith(github.sha, '0') && !startsWith(github.sha, '1') && !startsWith(github.sha, '2') && !startsWith(github.sha, '3'))) && (vars.AXIOM_PR_02_ID || vars.AXIOM_PR_03_ID))) &&
+        !startsWith(github.sha, '0') && !startsWith(github.sha, '1') && !startsWith(github.sha, '2') && !startsWith(github.sha, '3'))))) &&
         (github.event.action != 'edited' || github.event.changes.base) &&
         github.repository == 'Mostorm-Labs/axiom' && github.event.pull_request.head.repo.full_name == github.repository &&
         github.event.pull_request.user.login == 'luckievan' && github.actor == 'luckievan' &&

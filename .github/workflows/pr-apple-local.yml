@@ -23,22 +23,20 @@ jobs:
   check:
     name: local ${{ inputs.role }}
     if: >-
-      vars.AXIOM_APPLE_POOL == 'isolated-dual-v1' &&
+      vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' &&
       github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main' &&
       github.actor == 'github-actions[bot]' && github.triggering_actor == github.actor &&
       github.run_attempt == 1 && github.sha == inputs.base &&
       startsWith(vars.AXIOM_APPLE_REVIEW, format('{0}:', github.sha)) &&
       contains(fromJSON('["ios-arm64","ios-simulator-arm64","macos-arm64","adapter","mac_host"]'), inputs.role)
     runs-on:
-      group: axiom-pr-isolated
-      labels: ${{ fromJSON((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02' && '["self-hosted","macOS","ARM64","axiom-pr-apple","axiom-pr-02"]' ||
-        (vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03' && '["self-hosted","macOS","ARM64","axiom-pr-apple","axiom-pr-03"]' ||
-        '["self-hosted","macOS","ARM64","axiom-pr-apple"]') }}
+      group: Default
+      labels: ${{ fromJSON((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02' && '["self-hosted","macOS","ARM64","axiom-delivery-490"]' ||
+        (vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03' && '["self-hosted","macOS","ARM64","axiom-check-666"]' ||
+        '["self-hosted","macOS","ARM64"]') }}
     timeout-minutes: 180
     env:
       PR_POLICY: ${{ (vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') }}
-      PR_02_ID: ${{ vars.AXIOM_PR_02_ID }}
-      PR_03_ID: ${{ vars.AXIOM_PR_03_ID }}
       MERGE: ${{ inputs.merge }}
       ROLE: ${{ inputs.role }}
       AXIOM_BUILD_NUMBER: '0'
@@ -47,7 +45,7 @@ jobs:
     steps:
       - run: |
           test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
-          [[ "$RUNNER_NAME" == axiom-pr-02 || "$RUNNER_NAME" == axiom-pr-03 ]]
+          [[ "$RUNNER_NAME" == mac-ci-arm64-02 || "$RUNNER_NAME" == mac-ci-arm64-03-Gin ]]
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
@@ -72,27 +70,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$MERGE"
-          export GITHUB_SHA="$MERGE"
-          export AXIOM_SDK_STORE="$RUNNER_TEMP/store"
-          python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
-          if [[ "$ROLE" == mac_host ]]; then
-            export PATH="/opt/axiom/node22/bin:$PATH"
-            for script in mac-checkout mac-identity mac-tools; do
-              /bin/bash -n ".github/routing/$script.sh"
-            done
-            node --test .github/routing/main-route.test.cjs
-          elif [[ "$ROLE" == adapter ]]; then
-            export PATH="/opt/axiom/node24/bin:$PATH"
-            test "$(node --version)" = v24.18.0
-            (cd verification && npm ci --ignore-scripts && npm run build)
-            bash .github/routing/apple-adapter.sh
-            test -n "$(find verification/evidence/g0/gt-g0-13 -type f -print -quit)"
-          else
-            export PATH="/opt/axiom/node22/bin:$PATH"
-            [[ "$(node --version)" == v22.* ]]
-            python -m pip install cmake==3.30.5 ninja==1.11.1.4
-            python tools/ci/verify_native_sdk.py "$ROLE"
-            test -s "out/ci-native-evidence-$ROLE.json"
-          fi
-      - if: always() && contains(fromJSON('["axiom-pr-02","axiom-pr-03"]'), runner.name)
+          marker=$(uuidgen)
+          echo "::stop-commands::$marker"
+          trap 'echo "::$marker::"' EXIT
+          /bin/bash "$GITHUB_WORKSPACE/guard/.github/routing/pr-sandbox.sh"
+      - if: always() && contains(fromJSON('["mac-ci-arm64-02","mac-ci-arm64-03-Gin"]'), runner.name)
         run: rm -rf -- "w$GITHUB_RUN_ID" guard

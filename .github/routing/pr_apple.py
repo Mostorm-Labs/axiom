@@ -8,7 +8,7 @@ import urllib.request
 
 REPO = 'Mostorm-Labs/axiom'
 WORKFLOW = 'pr-apple-local.yml'
-PR_LABELS = {'self-hosted', 'macOS', 'ARM64', 'axiom-pr-apple'}
+PR_LABELS = {'self-hosted', 'macOS', 'ARM64'}
 ROLES = ('ios-arm64', 'ios-simulator-arm64', 'adapter', 'macos-arm64', 'mac_host')
 QUEUE_SECONDS = 300
 
@@ -47,19 +47,18 @@ def verify_source(data, run, env):
 
 
 def expected_mac(job):
-    # Only separate registrations in the restricted group can execute reviewed code.
-    ids = {f'axiom-pr-{host}': os.environ.get(f'PR_{host}_ID') for host in ('02', '03')}
+    hosts = {'02': (490, 'mac-ci-arm64-02', 'axiom-delivery-490'),
+             '03': (666, 'mac-ci-arm64-03-Gin', 'axiom-check-666')}
     policy = os.environ.get('PR_POLICY', 'local-first')
-    if policy not in ('local-first', 'auto') and job['runner_name'] != 'axiom-pr-' + policy:
-        return False
-    expected = ids.get(job['runner_name'])
-    group = job.get('runner_group_id')
-    return (expected and list(ids.values()).count(expected) == 1
-            and isinstance(job['runner_id'], int) and job['runner_id'] > 0
-            and job['runner_id'] not in (490, 666) and str(job['runner_id']) == expected
-            and isinstance(group, int) and group > 1
-            and job['runner_group_name'] == 'axiom-pr-isolated'
-            and PR_LABELS <= set(job.get('labels') or []))
+    for key, (identity, name, label) in hosts.items():
+        if policy not in ('local-first', 'auto', key):
+            continue
+        labels = PR_LABELS | ({label} if policy == key else set())
+        if (job['runner_id'] == identity and job['runner_name'] == name
+                and job.get('runner_group_id') == 1 and job.get('runner_group_name') == 'default'
+                and set(job.get('labels') or []) == labels):
+            return True
+    return False
 
 
 def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep):
@@ -139,13 +138,18 @@ def validate(source, pr, parents, base, review):
 
 def snapshot(parent):
     branch = api('branches/main', actions=False)
-    if not branch['protected'] or branch['commit']['sha'] != os.environ['GITHUB_SHA']:
-        raise ValueError('Unprotected or changed main')
+    if (branch['commit']['sha'] != os.environ['GITHUB_SHA'] or
+            not os.environ['REVIEW'].startswith(os.environ['GITHUB_SHA'] + ':')):
+        raise ValueError('Unapproved or changed main')
     source = api(f'runs/{parent}')
     link, = source['pull_requests']
     number = int(link['number'])
     pr = api(f'pulls/{number}', actions=False)
     merge = api(f'commits/refs/pull/{number}/merge', actions=False)
+    policy = os.environ['PR_POLICY']
+    if (policy not in ('02', '03', 'auto', 'local-first')
+            or (policy == 'auto' and merge['sha'][0] in '0123')):
+        raise ValueError('Local policy disallows this merge')
     validate(source, pr, merge['parents'], os.environ['GITHUB_SHA'], os.environ['REVIEW'])
     if (link['id'] != pr['id'] or link['base']['sha'] != pr['base']['sha']
             or link['head']['sha'] != pr['head']['sha'] or source['workflow_id'] != 464187055
@@ -252,4 +256,6 @@ if __name__ == '__main__':
     elif os.environ['MODE'] != 'verify' or snapshot(parent) != os.environ['MERGE']:
         raise ValueError('Stale local assignment')
     else:
-        verify_assignment(int(os.environ['GITHUB_RUN_ID']), os.environ['ROLE'], os.environ['GITHUB_SHA'])
+        run = int(os.environ['GITHUB_RUN_ID'])
+        verify_source(api(f'runs/{run}'), run, os.environ)
+        verify_assignment(run, os.environ['ROLE'], os.environ['GITHUB_SHA'])

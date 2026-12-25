@@ -13,7 +13,7 @@ spec.loader.exec_module(route)
 
 class QueueTests(TestCase):
     def setUp(self):
-        env = patch.dict(route.os.environ, PR_02_ID='902', PR_03_ID='903')
+        env = patch.dict(route.os.environ, PR_POLICY='local-first')
         env.start()
         self.addCleanup(env.stop)
 
@@ -36,7 +36,7 @@ class QueueTests(TestCase):
             return route.watch(12, role, lane, 'abc', request, lambda: clock[0],
                                lambda delay: clock.__setitem__(0, clock[0] + delay))
 
-    mac = dict(runner_id=903, runner_group_id=9, labels=sorted(route.PR_LABELS), runner_name='axiom-pr-03', runner_group_name='axiom-pr-isolated')
+    mac = dict(runner_id=666, runner_group_id=1, labels=sorted(route.PR_LABELS), runner_name='mac-ci-arm64-03-Gin', runner_group_name='default')
     win = dict(runner_id=464, runner_name='windows-ci-01', runner_group_name='windows-build-signing')
     success = dict(status='completed', conclusion='success')
     cancelled = dict(status='completed', conclusion='cancelled')
@@ -82,19 +82,27 @@ class QueueTests(TestCase):
             with self.assertRaises(RuntimeError):
                 self.watch([{}, {}, self.cancelled | change])
 
-    def test_protected_base_required_before_pr_lookup(self):
-        for branch in [dict(protected=False), dict(protected=True, commit=dict(sha='other'))]:
+    def test_approved_base_required_before_pr_lookup(self):
+        for branch in [dict(protected=False, commit=dict(sha="base")), dict(protected=True, commit=dict(sha='other'))]:
             with patch.object(route, 'api', return_value=branch) as api, \
-                    patch.dict(route.os.environ, GITHUB_SHA='base'):
-                with self.assertRaisesRegex(ValueError, 'Unprotected or changed main'):
+                    patch.dict(route.os.environ, GITHUB_SHA='base', REVIEW='stale:head'):
+                with self.assertRaisesRegex(ValueError, 'Unapproved or changed main'):
                     route.snapshot(1)
                 api.assert_called_once_with('branches/main', actions=False)
+
+    def test_hosted_policy_blocks_spoofed_request_before_dispatch(self):
+        for policy in ('hosted', 'unknown', 'auto'):
+            with patch.dict(route.os.environ, GITHUB_SHA='base', REVIEW='base:head', PR_POLICY=policy), patch.object(
+                    route, 'api', side_effect=[dict(commit=dict(sha='base')),
+                                               dict(pull_requests=[dict(number=1)]), {}, dict(sha='1abc')]):
+                with self.assertRaisesRegex(ValueError, 'Local policy'):
+                    route.snapshot(1)
 
     def test_worker_proof_precedes_reviewed_checkout(self):
         job = dict(self.mac, run_id=12, run_attempt=1, head_sha='abc',
                    name='local mac_host', status='in_progress')
         for change in [{}, dict(runner_id=490), dict(runner_id=999), dict(runner_id=None),
-                       dict(runner_group_name='Default'), dict(runner_group_id=1), dict(labels=['self-hosted','macOS','ARM64','axiom-delivery-490']), dict(status='queued'), dict(run_attempt=2)]:
+                       dict(runner_group_name='Default'), dict(runner_group_id=2), dict(labels=['self-hosted','macOS','ARM64','axiom-delivery-490']), dict(status='queued'), dict(run_attempt=2)]:
             with patch.object(route, 'api', return_value={'jobs': [job | change]}):
                 if change:
                     with self.assertRaises(ValueError):
@@ -120,41 +128,43 @@ class QueueTests(TestCase):
                 self.watch([{}, {}, evidence, self.cancelled])
             self.assertEqual(self.cancels, [300])
 
-    def test_original_main_registrations_cannot_run_pr(self):
-        # 51712609223 main on 03 and 51698550239 delivery on 02.
-        for runner, name, labels in [(666, 'mac-ci-arm64-03-Gin', []),
-                                     (490, 'mac-ci-arm64-02', ['axiom-delivery-490'])]:
-            old = dict(runner_id=runner, runner_name=name, runner_group_id=1,
-                       runner_group_name='default', labels=['self-hosted', 'macOS', 'ARM64', *labels])
-            with self.assertRaisesRegex(RuntimeError, 'Wrong runner'):
-                self.watch([old | self.success])
-            self.assertFalse(self.cancels)
+    def test_unprotected_exact_base_reaches_parent_validation(self):
+        with patch.dict(route.os.environ, GITHUB_SHA='base', REVIEW='base:head'), patch.object(
+                route, 'api', side_effect=[dict(protected=False, commit=dict(sha='base')),
+                                           RuntimeError('parent lookup')]):
+            with self.assertRaisesRegex(RuntimeError, 'parent lookup'):
+                route.snapshot(1)
 
     def test_isolation_required(self):
         workflows = Path(__file__).resolve().parents[2] / '.github/workflows'
         for name in ('check', 'controller', 'local'):
             text = (workflows / f'pr-apple-{name}.yml').read_text()
-            self.assertIn("vars.AXIOM_APPLE_POOL == 'isolated-dual-v1'", text)
+            self.assertIn("vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1'", text)
             self.assertIn('vars.AXIOM_APPLE_REVIEW', text)
-            self.assertNotIn('mac-ci-arm64-02', text)
-        self.assertIn('group: axiom-pr-isolated', text)
-        self.assertNotIn('group: Default', text)
-        self.assertIn('["self-hosted","macOS","ARM64","axiom-pr-apple"]', text)
+
+        self.assertIn('group: Default', text)
+        self.assertIn('pr-sandbox.sh', text)
+        self.assertIn('["mac-ci-arm64-02","mac-ci-arm64-03-Gin"]', text)
+        self.assertIn('::stop-commands::', text)
+        self.assertIn('["self-hosted","macOS","ARM64"]', text)
         self.assertLess(text.index('MODE: verify'), text.index('ref: ${{ inputs.merge }}'))
         for name in ('main-local-mac', 'sdk-preview-release', 'rn-sdk-release'):
             self.assertNotIn('axiom-pr-apple', (workflows / f'{name}.yml').read_text())
 
-    def test_either_isolated_registration_and_mismatches(self):
-        other = self.mac | dict(runner_id=902, runner_name='axiom-pr-02')
+    def test_either_existing_registration_and_mismatches(self):
+        other = self.mac | dict(runner_id=490, runner_name='mac-ci-arm64-02')
         for host in (other, self.mac):
             self.assertTrue(self.watch([host | self.success]))
-        for wrong in [other | dict(runner_id=903), self.mac | dict(runner_id=666)]:
+        for wrong in [other | dict(runner_id=666), self.mac | dict(runner_id=903)]:
             with self.assertRaises(RuntimeError):
                 self.watch([wrong | self.success])
         with patch.dict(route.os.environ, PR_POLICY='02'):
-            self.assertTrue(route.expected_mac(other))
+            self.assertTrue(route.expected_mac(other | dict(labels=[*route.PR_LABELS, "axiom-delivery-490"])))
             self.assertFalse(route.expected_mac(self.mac))
-        with patch.dict(route.os.environ, PR_02_ID='903'):
+        with patch.dict(route.os.environ, PR_POLICY='03'):
+            self.assertTrue(route.expected_mac(self.mac | dict(labels=[*route.PR_LABELS, 'axiom-check-666'])))
+            self.assertFalse(route.expected_mac(other))
+        with patch.dict(route.os.environ, PR_POLICY='hosted'):
             self.assertFalse(route.expected_mac(self.mac))
 
     def test_initial_visibility_only(self):
@@ -196,3 +206,37 @@ class QueueTests(TestCase):
                 route.validate(source, pr, parents, 'b', review)
         with self.assertRaises(ValueError):
             route.validate(source, pr, parents[::-1], 'b', 'b:h')
+
+
+class MacSandboxTests(TestCase):
+    def test_reviewed_process_has_no_token_or_sibling_access(self):
+        import os
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+
+        if sys.platform != 'darwin':
+            self.skipTest('macOS sandbox required')
+        routing = Path(__file__).resolve().parents[2] / '.github/routing'
+        with tempfile.TemporaryDirectory(dir='/private/tmp') as directory:
+            root = Path(directory)
+            tree = root / 'tree'
+            tree.mkdir()
+            for name in ('pr-build.sb', 'pr-sandbox.sh'):
+                shutil.copyfile(routing / name, root / name)
+            (root / 'mock-key').write_text('canary')
+            (root / 'pr-build.sh').write_text('''set -eu
+test -z "${GH_TOKEN-}${GITHUB_ENV-}${SSH_AUTH_SOCK-}"
+echo "$HOME" > home
+touch "$TMPDIR/ok"
+if cat ../mock-key >/dev/null 2>&1 || touch ../escape 2>/dev/null; then exit 1; fi
+''')
+            env = dict(os.environ, GH_TOKEN='mock', GITHUB_ENV='mock', SSH_AUTH_SOCK='mock')
+            for key in ('GITHUB_ACTIONS GITHUB_EVENT_NAME GITHUB_WORKFLOW_REF GITHUB_RUN_ID '
+                        'GITHUB_RUN_ATTEMPT RUNNER_NAME ROLE MERGE AXIOM_BUILD_NUMBER '
+                        'AXIOM_APPLE_PHYSICAL_EXECUTION AXIOM_EVIDENCE_SOURCE_COMMIT').split():
+                env[key] = 'test'
+            subprocess.run(['/bin/bash', root / 'pr-sandbox.sh'], cwd=tree, env=env, check=True)
+            self.assertFalse(Path((tree / 'home').read_text().strip()).exists())
+            self.assertFalse((root / 'escape').exists())
