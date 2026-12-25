@@ -42,7 +42,7 @@ are the only eligible members in Default, including offline workers. Add
 `axiom-delivery-490` only to 02 and `axiom-check-666` only to 03. A missing
 pin can strand later jobs. Test both labels before enabling a full build.
 A protected SDK tag push requires hosted regression and hosted Macs.
-Windows packaging stays on 463 and 464 for hardware tests and signing.
+Windows packaging stays on 463 and 464 for hardware tests and package checks.
 A failure cannot fall back to a different machine.
 
 | Variable | Purpose | Default |
@@ -73,13 +73,17 @@ to trusted operators. Restrict each of these environments to that exact tag,
 disallow admin bypass, and keep PRs and branches out. No additional human
 approval or main protection change is required for this path.
 
-* `axiom-transfer` is for producers. Give the two Windows service identities
-  access to their already qualified CurrentUser code signing facility. Pin the
-  unique leaf DER SHA-256 as `AXIOM_WINDOWS_SIGNER_SHA256`. No certificate
-  is imported. On 463 keep a distinct limited interactive user in Session 1,
-  hardware D3D12, WebGL2 and both external consumer receipts. Both hosts need
-  the registered MSVC 14.51 tools. Signing precedes manifest creation.
-  The shipped DLLs and Demo executable are verified again before encryption.
+* `axiom-transfer` is for producers. On 463 keep a distinct limited interactive
+  user in Session 1, hardware D3D12, WebGL2 and both external consumer receipts.
+  Both hosts need the registered MSVC 14.51 tools.
+  Only the protected `v2.10.1` push ships the Windows SDK, Demo and RN binaries
+  without requiring Authenticode. Both producers preserve existing bytes and
+  report `not-performed` for signing and signature verification. Payload checks,
+  digests, Apple signing and the SSH registry receipt still apply.
+  Other protected release tags require the qualified CurrentUser signing
+  facility on both Windows hosts and the leaf DER SHA-256 pin in
+  `AXIOM_WINDOWS_SIGNER_SHA256`. Sign before manifest creation and verify the
+  shipped DLLs and Demo executable again before encryption.
 * `axiom-verify` gets only the current handoff identity. `axiom-release` gets
   the same identity for publication. Generate one fresh X25519 pair with
   `age-keygen -pq=false` from age 1.4.0 in an isolated, trusted secret manager.

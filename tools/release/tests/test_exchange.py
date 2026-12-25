@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import tarfile
 from unittest import TestCase
 from unittest.mock import patch
 import zipfile
@@ -86,6 +87,12 @@ class Exchange(TestCase):
             files, ids[role] = self.packet(role, names | delivery.rn_names(role, delivery.read_identity(delivery.REPO)).keys())
             receipts[role] = dict(delivery.identity(), role=role, digests=files)
         os.environ['ARTIFACTS'] = json.dumps(ids)
+        for role in ('windows', 'winrn'):
+            for status in (None, 'verified'):
+                receipts[role]['authenticode'] = status
+                with self.assertRaisesRegex(ValueError, 'Authenticode receipt'):
+                    delivery.combine(receipts, self.root / 'wrong')
+            receipts[role]['authenticode'] = 'not-performed'
 
         def manifests(folder, *_):
             self.assertEqual(len(list(folder.iterdir())), 15)
@@ -156,11 +163,57 @@ class Exchange(TestCase):
             with self.assertRaises(ValueError):
                 delivery.verify_draft(draft | change, self.root, 'v2.10.1')
 
+    def test_preserve_binaries_and_report_no_authenticode_only_for_this_release(self):
+        env = dict(RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows', RUNNER_ARCH='X64',
+                   DELIVER='true', ROOT=str(self.root), GITHUB_OUTPUT=str(self.root/'outputs'),
+                   GITHUB_STEP_SUMMARY=str(self.root/'summary'))
+        payload = self.root / 'axiom.dll'
+        payload.write_bytes(b'existing bytes')
+        folder = self.root / 'packet/packages'
+        folder.mkdir(parents=True)
+        with zipfile.ZipFile(folder/'axiom-sdk-windows.zip', 'w') as z:
+            z.writestr('bin/axiom.dll', payload.read_bytes())
+        with zipfile.ZipFile(folder/'axiom-demo-windows.zip', 'w') as z:
+            z.writestr('axiom.dll', payload.read_bytes())
+            z.writestr('axiom_example.exe', b'demo')
+        with patch.dict(os.environ, env, RUNNER_NAME='windows-ci-02'), patch.object(subprocess, 'run') as cmd:
+            self.assertFalse(delivery.sign_windows('windows', payload))
+            with patch.dict(os.environ, WINDOWS_SIGNER_SHA256='a'*64):
+                self.assertFalse(delivery.sign_windows('windows', payload))
+            self.assertEqual(payload.read_bytes(), b'existing bytes')
+            delivery.record('windows')
+            record = json.loads((self.root/'outputs').read_text().split('=', 1)[1])
+            self.assertEqual(record['authenticode'], 'not-performed')
+            self.assertIn('not performed', (self.root/'summary').read_text())
+            for change in [dict(GITHUB_EVENT_NAME='pull_request'), dict(GITHUB_REF_PROTECTED='false'),
+                           dict(GITHUB_RUN_ATTEMPT='2'), dict(DELIVER='false'), dict(PORTABLE='false'),
+                           dict(GITHUB_WORKFLOW_REF='other'), dict(RUNNER_NAME='windows-ci-01'),
+                           dict(AXIOM_RECIPIENT=''), dict(GITHUB_REPOSITORY_ID='1'), dict(AXIOM_BUILD_NUMBER='1')]:
+                with patch.dict(os.environ, change), self.assertRaises(ValueError):
+                    delivery.sign_windows('windows', payload)
+            with patch.dict(os.environ, RUNNER_NAME='windows-ci-01'):
+                self.assertFalse(delivery.sign_windows('winrn', payload))
+                path = self.root / 'rn.tgz'
+                for content in (b'rn', b''):
+                    with tarfile.open(path, 'w:gz') as t:
+                        member = tarfile.TarInfo('package/native/windows/bin/axiom.dll')
+                        member.size = len(content)
+                        t.addfile(member, io.BytesIO(content))
+                    if content:
+                        self.assertEqual(delivery.verify_windows_payloads('winrn', {path.name:path}), 'not-performed')
+                    else:
+                        with self.assertRaises(ValueError):
+                            delivery.verify_windows_payloads('winrn', {path.name:path})
+            cmd.assert_not_called()
+
     def test_only_dedicated_windows_signing_context(self):
         payload = self.root / 'axiom.dll'
         payload.touch()
         env = {k:str(self.root) for k in ('SystemRoot','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA')}
-        with patch.dict(os.environ, env, RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows',
+        other = 'refs/tags/v2.10.2'
+        with patch.dict(os.environ, env, GITHUB_REF=other,
+                        GITHUB_WORKFLOW_REF=ENV['GITHUB_WORKFLOW_REF'].replace(TAG, other),
+                        RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows',
                         RUNNER_NAME='windows-ci-02', RUNNER_ARCH='X64', WINDOWS_SIGNER_SHA256='a'*64), \
                 patch.object(subprocess, 'run') as sign:
             delivery.sign_windows('windows', payload)

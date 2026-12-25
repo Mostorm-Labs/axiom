@@ -380,7 +380,7 @@ jobs:
         working-directory: w${{ github.run_id }}
         shell: cmd
         env:
-          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
+          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.1') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
         run: |
           call .github\routing\native-windows.cmd || exit /b 1
           python -m tools.release.local_delivery winrn || exit /b 1

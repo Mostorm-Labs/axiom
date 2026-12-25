@@ -122,19 +122,40 @@ def save(path, digest):
         raise ValueError('Handoff changed the file')
 
 
-def sign_windows(role, path):
-    """Only an already qualified local service certificate can sign these payloads."""
+UNSIGNED_WINDOWS_TAG = 'refs/tags/v2.10.1'
+WINDOWS_HOSTS = {'windows': 'windows-ci-02', 'winrn': 'windows-ci-01'}
+
+
+def windows_signing_required(role):
+    """The exception belongs only to these dedicated producers on this protected push."""
     e = os.environ
-    pin = e.get('WINDOWS_SIGNER_SHA256', '')
-    if (not re.fullmatch('[a-fA-F0-9]{64}', pin) or e.get('RUNNER_ENVIRONMENT') != 'self-hosted'
-            or e.get('RUNNER_NAME') != {'windows': 'windows-ci-02', 'winrn': 'windows-ci-01'}[role]
+    if (role not in WINDOWS_HOSTS or e.get('RUNNER_ENVIRONMENT') != 'self-hosted'
+            or e.get('RUNNER_NAME') != WINDOWS_HOSTS[role]
+            or e.get('RUNNER_OS') != 'Windows' or e.get('RUNNER_ARCH') != 'X64'
             or e.get('GITHUB_REPOSITORY_ID') != '1306396623' or e.get('GITHUB_EVENT_NAME') != 'push'
             or e.get('GITHUB_REF_PROTECTED') != 'true' or e.get('GITHUB_RUN_ATTEMPT') != '1'
             or not re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', e.get('GITHUB_REF', ''))
             or e.get('GITHUB_WORKFLOW_REF') != 'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@' + e['GITHUB_REF']
-            or e.get('AXIOM_BUILD_NUMBER') != e['GITHUB_RUN_NUMBER']
-            or not path.is_file() or path.is_symlink() or path.name not in ('axiom.dll', 'axiom_example.exe')):
+            or e.get('AXIOM_BUILD_NUMBER') != e['GITHUB_RUN_NUMBER']):
         raise ValueError('Unqualified signing request')
+    if e['GITHUB_REF'] != UNSIGNED_WINDOWS_TAG:
+        return True
+    if (e.get('GITHUB_REPOSITORY') != 'Mostorm-Labs/axiom' or e.get('PORTABLE') != 'true'
+            or e.get('DELIVER') != 'true' or not re.fullmatch('age1[a-z0-9]{58}', e.get('AXIOM_RECIPIENT', ''))):
+        raise ValueError('Unexpected unsigned Windows producer')
+    return False
+
+
+def sign_windows(role, path):
+    """Return whether this release applied Authenticode, preserving existing bytes otherwise."""
+    if not path.is_file() or path.is_symlink() or path.name not in ('axiom.dll', 'axiom_example.exe'):
+        raise ValueError('Unexpected Windows signing input')
+    if not windows_signing_required(role):
+        return False
+    e = os.environ
+    pin = e.get('WINDOWS_SIGNER_SHA256', '')
+    if not re.fullmatch('[a-fA-F0-9]{64}', pin):
+        raise ValueError('Missing qualified Windows signer')
     system = Path(e['SystemRoot'])
     exe = system / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     script = r"""
@@ -150,6 +171,7 @@ if ($result.Status -ne 'Valid') { throw 'Signing failed' }
     subprocess.run([str(exe), '-NoProfile', '-NonInteractive', '-Command', script], check=True,
                    env={**{k:e[k] for k in ('SystemRoot','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA')},
                         'PIN':pin, 'PAYLOAD':str(path.resolve())})
+    return True
 
 
 def verify_authenticode(stream, suffix):
@@ -176,11 +198,21 @@ if ([BitConverter]::ToString($hash).Replace('-', '') -ine $env:PIN) { throw 'Une
 
 
 def verify_windows_payloads(role, files):
+    if role not in WINDOWS_HOSTS:
+        return
+    signed = not os.getenv('AXIOM_RECIPIENT') or windows_signing_required(role)
+
+    def check(payload, suffix):
+        if signed:
+            verify_authenticode(payload, suffix)
+        elif hashlib.file_digest(payload, 'sha256').digest() == hashlib.sha256().digest():
+            raise ValueError('Empty Windows payload')
+
     if role == 'winrn':
         path, = files.values()
         with tarfile.open(path, 'r:gz') as archive:
             with archive.extractfile('package/native/windows/bin/axiom.dll') as payload:
-                verify_authenticode(payload, '.dll')
+                check(payload, '.dll')
     elif role == 'windows':
         for name, members in [('axiom-sdk-windows.zip', ['bin/axiom.dll']),
                               ('axiom-demo-windows.zip', ['axiom.dll', 'axiom_example.exe'])]:
@@ -189,7 +221,8 @@ def verify_windows_payloads(role, files):
                     if archive.namelist().count(member) != 1:
                         raise ValueError('Expected one Windows payload')
                     with archive.open(member) as payload:
-                        verify_authenticode(payload, Path(member).suffix)
+                        check(payload, Path(member).suffix)
+    return 'verified' if signed else 'not-performed'
 
 
 def record(role):
@@ -214,14 +247,20 @@ def record(role):
         files[filename] = path
         digests[filename] = sha256(path)
     if os.getenv('PORTABLE') == 'true' and os.getenv('DELIVER') == 'true':
-        verify_windows_payloads(role, files)
+        signing = verify_windows_payloads(role, files)
+    else:
+        signing = None
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+        if signing == 'not-performed':
+            print(f'- {role} Authenticode signing and verification were not performed.', file=summary)
         for filename, path in sorted(files.items()):
             if os.environ.get('DELIVER') == 'true':
                 save(path, digests[filename])
             print(f'- {filename} SHA256 `{digests[filename]}`', file=summary)
             print(f'::notice::Verified {filename} SHA256 {digests[filename]}')
     receipt = dict(identity(), role=role, digests=digests)
+    if signing:
+        receipt['authenticode'] = signing
     if os.environ.get('DELIVER') == 'true' and role != 'apple' and os.getenv('PORTABLE') != 'true':
         receipt['cert'] = certificate(role, stage_path()/'tls')
         if role == 'web':
@@ -242,6 +281,10 @@ def combine(receipts, output):
         if (set(data['digests']) != ROLES[role] | rn_names(role, build).keys()
                 or not all(re.fullmatch('[0-9a-f]{64}', d) for d in data['digests'].values())):
             raise ValueError('Incomplete or invalid package receipt')
+        if os.getenv('AXIOM_RECIPIENT') and role in WINDOWS_HOSTS:
+            status = 'not-performed' if os.environ['GITHUB_REF'] == UNSIGNED_WINDOWS_TAG else 'verified'
+            if data.get('authenticode') != status:
+                raise ValueError('Unexpected Authenticode receipt')
         files.update(data['digests'])
     if os.getenv('AXIOM_RECIPIENT'):
         from tools.release import exchange

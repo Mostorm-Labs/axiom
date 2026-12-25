@@ -818,7 +818,7 @@ jobs:
         if: env.DIRECT == 'true' && matrix.platform == 'windows'
         timeout-minutes: 55
         env:
-          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
+          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.1') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
         shell: cmd
         run: |
           call "w%GITHUB_RUN_ID%\.github\desktop\verify.cmd" || exit /b 1
@@ -856,7 +856,7 @@ jobs:
         shell: cmd
         working-directory: w${{ github.run_id }}
         env:
-          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
+          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.1') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
         run: |
           python .github/routing/pr_summary.py windows || exit /b 1
           if /i "%FULL_CI%"=="true" (
@@ -1350,6 +1350,9 @@ jobs:
 
           `SHA256SUMS` and `release.json` identify the shared source revision and build number. The Web, React Native, MCP and Protocol packages use the private registry at `https://npm.nearhub.cc/`.
           EOF
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v2.10.1 ]]; then
+            printf '\nWindows SDK, Demo and React Native binaries are supplied without Authenticode assurance. This release did not sign or verify their Authenticode signatures.\n' >> release-notes.txt
+          fi
           printf '\nSee the [release workflow](%s/%s/actions/runs/%s) for npm publication status.\n' \
             "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> release-notes.txt
           display_version=$(python3 -c 'import json; print(json.load(open("release-assets/release.json"))["sdk_version"])')
