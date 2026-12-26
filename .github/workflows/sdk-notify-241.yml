@@ -1,0 +1,54 @@
+name: Axiom SDK 2.10.8.241 WeCom notice (one shot)
+on:
+  workflow_dispatch:
+    inputs:
+      tested_merge:
+        description: Full SHA of the tested notification PR merge
+        required: true
+        type: string
+      gate_run:
+        description: Successful original PR checks run ID for that merge
+        required: true
+        type: string
+      confirm:
+        description: Send the original SDK 2.10.8.241 announcement once
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: axiom-sdk-wecom-241
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    # Even a timeout consumes the one allowed attempt. Never re-run this workflow.
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.confirm &&
+      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
+      github.ref == 'refs/heads/main' && github.workflow_sha == github.sha &&
+      github.actor == 'luckievan' && github.actor_id == '136231429' &&
+      github.triggering_actor == github.actor && github.run_number == '1' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout: tools
+      - name: Verify the tested main merge, Build 241, recovery readback and notification history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_MERGE: ${{ inputs.tested_merge }}
+          GATE_RUN: ${{ inputs.gate_run }}
+        run: python3 -I -B tools/release/notify_241.py prepare
+      - name: Send WeCom notification
+        timeout-minutes: 1
+        env:
+          WECOM_ROBOTS_KEY: ${{ secrets.WECOM_ROBOTS_KEY }}
+        run: python3 -I -B tools/release/notify_241.py send
