@@ -54,7 +54,7 @@ remains disposable. Water pressure coverage is contact-weighted; concentration i
 recovered after union, eliminating per-segment constant-pressure endpoint patches.
 The sparse/subdivided ramp test improved from4.29219 to.00078125 alpha error.
 
-Final evidence: verification/evidence/ink-v2/chalk-watercolor-v3. Matching Chrome
+Final evidence: [chalk-watercolor-v3](https://github.com/Mostorm-Labs/axiom/tree/db121ecb52f8c44c51be55f9fcb9dbe4c825cd45/verification/evidence/ink-v2/chalk-watercolor-v3) ([offline recovery](../../../verification/evidence/ink-v2.md)). Matching Chrome
 DPR1/2 each105 checks and actual WebGL cached/resumed/Direct probe pass. Native
 full suite219/246 with27 named baseline findings; four extra direct UI failures
 reproduce on clean1229d0a1, and FC04.MSE-18 invokes two of those failures. Final
