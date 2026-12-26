@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build, independently exercise, and package one locked Axiom SDK release target."""
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -17,7 +18,7 @@ from tools.semantic.cmake_consumer import consumer_cmake_arguments
 from tools.release.preview_package import sha256, stage_external_fonts
 from tools.release.consumer_package import JS_REQUIRED, package as build_consumer_assets, require_sdk_only
 from tools.release.npm_publish import prepare_web_preview
-from tools.release.version_identity import ci_build_number, require_fresh_build, unqualified_check
+from tools.release.version_identity import ci_build_number, read_identity, require_fresh_build, unqualified_check
 
 
 def run(args, env=None):
@@ -130,6 +131,37 @@ def verify_js_bundle(archive, demo_archive, env, emsdk, chrome, revision, npm_pr
 
 
 
+def check_windows_tests(xml, required):
+    cases = xml.findall('.//testcase')
+    if (len(cases) != 34 or len(required) != 34 or 'SDKWindowsPublicAdapter' not in required
+            or {c.get('name') for c in cases} != required
+            or any(c.get('status') not in ('run', 'passed')
+                   or any(c.find(tag) is not None for tag in ('failure', 'error', 'skipped')) for c in cases)):
+        raise RuntimeError('missing, skipped or failed required native consumer regression')
+    print('Windows SDK CTest 34/34 including SDKWindowsPublicAdapter', flush=True)
+
+
+def check_windows_consumers(build, assets, digests, dll, revision, version):
+    for receipt in ('windows-external.json', 'windows-zip-external.json'):
+        result = json.loads((build / receipt).read_text(encoding='utf-8'))
+        info = result['build_identity']
+        if (result['status'] != 'PASS' or result['dll_sha256'] != dll
+                or info['sdkVersion'] != version or info['sourceRevision'] != revision or info['dirty'] is not False):
+            raise RuntimeError('Windows consumer identity mismatch: ' + receipt)
+    for archive, name in zip(assets, ('bin/axiom.dll', 'axiom.dll'), strict=True):
+        with zipfile.ZipFile(archive) as package:
+            if package.namelist().count(name) != 1:
+                raise RuntimeError('Expected one Windows DLL')
+            with package.open(name) as member:
+                if hashlib.file_digest(member, 'sha256').hexdigest() != dll:
+                    raise RuntimeError('Windows SDK or Demo DLL differs from tested install')
+        if sha256(archive) != digests[archive.name]:
+            raise RuntimeError('Windows archive changed during consumer checks')
+    print('Verified installed and ZIP consumers, SDK and Demo DLL SHA256', dll, flush=True)
+    (build / 'windows-consumers.json').write_text(json.dumps(dict(
+        revision=revision, version=version, run=os.getenv('GITHUB_RUN_ID'), digests=digests)), encoding='utf-8')
+
+
 def main(*, desktop_gate=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--platform', required=True, choices=['windows', 'web'])
@@ -140,9 +172,12 @@ def main(*, desktop_gate=None):
     p.add_argument('--revision', required=True)
     p.add_argument('--emsdk', type=Path)
     p.add_argument('--chrome', type=Path)
+    p.add_argument('--native-install', type=Path, help='Also install the RN Windows binding from this graph')
     p.add_argument('--npm-preview-dir', type=Path)
 
     args = p.parse_args()
+    if args.native_install and (args.platform != 'windows' or args.native_install.exists() or desktop_gate is not None):
+        p.error('--native-install requires a fresh Windows consumer directory')
     if args.npm_preview_dir is not None and args.platform != 'web':
         p.error('--npm-preview-dir requires --platform web')
     if not (unqualified_check(os.environ) and args.npm_preview_dir is None
@@ -184,6 +219,9 @@ def main(*, desktop_gate=None):
                     'EMSDK_NODE': str(emsdk_node(emsdk)[0])})
         env['PATH'] = str(emsdk / 'upstream/emscripten') + os.pathsep + env['PATH']
         configure += ['-DAXIOM_CPU_PENDING_ERASE=ON', '-DCMAKE_TOOLCHAIN_FILE=' + (emsdk / 'upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake').as_posix(), '-DAXIOM_BUILD_JS_SDK=ON']
+    if args.native_install:
+        configure += ['-DAXIOM_BUILD_NATIVE_SDK=ON', '-DAXIOM_ENABLE_NEARHUB_IMPORT=ON',
+                      '-DAXIOM_INSTALL_DEVELOPER_COMPONENTS=OFF']
     run(configure, env)
     if args.platform == 'windows':
         targets = ['axiom_sdk', 'axiom_sdk_public_resources_tests',
@@ -199,6 +237,9 @@ def main(*, desktop_gate=None):
                    'axiom_brush_batch_frame_retry_tests']
     else:
         targets = ['axiom_js_runtime']
+    if args.native_install:
+        # Distinct export surfaces, both named axiom.dll in different target directories.
+        targets.append('axiom_native')
     run(['cmake', '--build', build, '--target', *targets, '--parallel', '6'], env)
     if args.platform == 'windows':
         required = {'SDKPublicDocumentSnapshot','SDKPublicDocumentOperations','SDKPublicDocumentIdentity','SDKPublicResources',
@@ -216,18 +257,22 @@ def main(*, desktop_gate=None):
             return desktop_gate(required, build, args.output, args.revision, env)
         run(['ctest', '--test-dir', build, '-R','^('+'|'.join(sorted(required))+')$',
              '--no-tests=error', '--output-on-failure','--output-junit',build/'sdk-consumer-regressions.xml'], env)
-        cases=ET.parse(build/'sdk-consumer-regressions.xml').getroot().findall('.//testcase')
-        if {c.get('name') for c in cases}!=required or any(c.find(s) is not None for c in cases for s in ('failure','error','skipped')):
-            raise RuntimeError('missing, skipped or failed required native consumer regression')
+        check_windows_tests(ET.parse(build/'sdk-consumer-regressions.xml').getroot(), required)
         run([build / 'runtime/semantic/tests/axiom_fc08_section_codec_tests.exe'], env)
         run(['cmake', '--install', build, '--component', 'AxiomSDK', '--prefix', prefix], env)
+        if args.native_install:
+            from tools.release.build_native_sdk import finish_install
+            run(['cmake', '--install', build, '--component', 'AxiomNative', '--prefix', args.native_install.resolve()], env)
+            finish_install('windows-x64', args.native_install.resolve(), True, False)
         font_assets = build / 'external-font-assets'
         stage_external_fonts(repo, font_assets)
+        dll = sha256(prefix / 'bin/axiom.dll')
         demo = build / ('dll-demo-' + args.revision[:12])
         run([sys.executable, '-X', 'utf8', repo / 'verification/sdk_windows_dll/run_external.py', '--prefix', prefix,
              '--output', build / 'windows-external.json', '--export-dir', demo, '--font-assets', font_assets], env)
     else:
         run([emsdk_node(emsdk)[0], repo / 'verification/sdk_js/api_test.mjs'], env)
+        run([emsdk_node(emsdk)[0], repo / 'verification/sdk_js/startup_progress_unit_test.mjs'], env)
         run([emsdk_node(emsdk)[0], '--test', repo / 'verification/sdk_js/pointer_input_test.mjs'], env)
         run([emsdk_node(emsdk)[0], repo / 'verification/sdk_js/verify_browser.mjs', build / 'sdk/web', args.chrome,build/'js-browser.json'], env)
         run(['cmake', '--install', build, '--prefix', prefix], env)
@@ -236,11 +281,13 @@ def main(*, desktop_gate=None):
     if args.platform == 'web':
         verify_js_bundle(assets[0], assets[1], env, emsdk, args.chrome, args.revision, args.npm_preview_dir)
     else:
+        digests = {asset.name: sha256(asset) for asset in assets}
         with tempfile.TemporaryDirectory(prefix='axiom-dll-zip-') as temp:
             with zipfile.ZipFile(assets[0]) as archive:
                 archive.extractall(temp)
             run([sys.executable, '-X', 'utf8', repo / 'verification/sdk_windows_dll/run_external.py', '--prefix', temp,
                  '--output', build / 'windows-zip-external.json', '--font-assets', font_assets], env)
+        check_windows_consumers(build, assets, digests, dll, args.revision, read_identity(repo)['displayVersion'])
 
 
 if __name__ == '__main__':

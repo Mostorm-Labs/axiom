@@ -9,7 +9,7 @@ import zipfile
 
 def record(platform):
     if platform == 'windows':
-        folder = Path(os.environ['ROOT']) / 'packet/packages'
+        folder = Path(os.environ['ROOT']) / ('packages' if os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted' else 'packet/packages')
         target = 'windows'
     elif platform == 'web':
         folder = Path('out/preview-assets')

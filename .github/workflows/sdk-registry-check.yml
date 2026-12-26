@@ -1,0 +1,42 @@
+name: SDK registry preflight
+run-name: Axiom npm preflight / ${{ inputs.first_publish || 'none' }}
+on:
+  workflow_dispatch:
+    inputs:
+      first_publish:
+        description: 'Confirmed new package names only, comma-separated full @mostorm/name@version coordinates'
+        type: string
+        required: false
+permissions:
+  contents: read
+jobs:
+  check:
+    if: >-
+      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.workflow_sha == github.sha &&
+      github.actor == github.triggering_actor &&
+      github.actor == (github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan')
+    runs-on: ubuntu-24.04
+    environment: axiom-registry-read
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools/release
+            sdk
+            packages/axiom-mcp
+      - name: Require the live main tip
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const {data} = await github.rest.repos.getCommit({...context.repo, ref:'refs/heads/main'})
+            if (data.sha !== context.sha) throw Error('Main changed')
+      - name: Check exact versions without publishing
+        env:
+          FIRST_PUBLISH: ${{ inputs.first_publish }}
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_READ_TOKEN }}
+        run: python3 -I -B tools/release/registry_preflight.py

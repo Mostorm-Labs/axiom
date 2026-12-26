@@ -1,17 +1,23 @@
 """Check the actual needs results, including selected jobs that never ran."""
 import json
 import os
+import re
 import sys
 
-from tools.ci.classify import LANES
+from tools.ci.classify import LANES, mac_mode
+from tools.ci.pr_mac import validate
 
 JOBS = {
+    "rnw": ("rnw",), "web_server": ("sdk", "web_server"),
+    "windows_remote": ("windows_remote",),
+    "cli": ("cli",), "headless": ("sdk", "headless"),
+    "identity": ("identity",), "skia_tests": ("skia_tests",),
     "release": ("release",),
     "mac_host": ("mac_host",),
     "rn": ("rn",), "macos": ("macos",), "live": ("live",),
     "docs": ("docs",), "skill": ("skill",), "plugin": ("plugin",),
     "mcp": ("sdk", "mcp"), "protocol_package": ("protocol_package",),
-    "core": ("core", "semantic"), "web": ("sdk",), "windows": ("sdk", "windows_adapter"),
+    "core": ("core", "semantic"), "web": ("sdk",), "windows": ("win_sdk", "windows_adapter"),
     "android": ("android", "android_adapter"),
     "apple": ("apple", "apple_adapter"), "ci": ("ci",),
     "infrastructure": ("infrastructure", "release_contract"),
@@ -19,7 +25,33 @@ JOBS = {
 }
 
 
-def check(selection, needs):
+def mac_proof(selection, needs, env):
+    mode = mac_mode(selection)
+    plan = needs["classify"].get("outputs", {})
+    if mode != "none" and (plan.get("mac") != mode or plan.get("reviewed") not in ("true", "false")):
+        return False
+    active = {job for job in ("headless", "mac_bundle") if needs.get(job, {}).get("result") == "success"}
+    if mode == "none":
+        return not active
+    if plan["reviewed"] == "true":
+        return mode == "single" and not active
+    job = "headless" if mode == "headless" else "mac_bundle"
+    if active != {job}:
+        return False
+    try:
+        outputs = needs[job]["outputs"]
+        web = needs["sdk"]["outputs"]["web_receipt"] if job == "headless" else ""
+        proof = json.loads(outputs["evidence"])
+        validate(proof, selection, plan["simulator"], web, env)
+        for step in ("darwin", "native", "device", "simulator", "adapter"):
+            if outputs.get(step) != ("success" if step in proof["steps"] else "skipped"):
+                return False
+    except (ValueError, TypeError, KeyError):
+        return False
+    return True
+
+
+def check(selection, needs, env=os.environ):
     if not isinstance(selection, list) or not selection or len(set(selection)) != len(selection):
         return False
     if not set(selection) <= LANES or set(JOBS) != LANES:
@@ -29,8 +61,36 @@ def check(selection, needs):
     # A failed extra dependency signals a mismatch between routing and the DAG.
     if any(job.get("result") not in ("success", "skipped") for job in needs.values()):
         return False
-    return all(needs.get(job, {}).get("result") == "success"
-               for lane in selection for job in JOBS[lane])
+    if not mac_proof(selection, needs, env):
+        return False
+    required = {job for lane in selection for job in JOBS[lane]}
+    try:
+        if "rnw" in selection or "web_server" in selection:
+            prefix = env["GITHUB_RUN_ID"] + ":" + env["GITHUB_SHA"] + ":"
+            current = int(env["GITHUB_RUN_ATTEMPT"])
+        if "rnw" in selection:
+            both = "windows" in selection
+            if both:
+                required.remove("win_sdk")
+                if needs.get("win_sdk", {}).get("result") != "skipped":
+                    return False
+            expected = r"windows\+rnw" if both else "rnw"
+            proof = re.fullmatch(prefix + "([1-9][0-9]*):" + expected, needs["rnw"]["outputs"]["verified"])
+            if not proof or int(proof[1]) > current:
+                return False
+        if "web_server" in selection and "headless" in selection:
+            # mac_proof already required the installed-server step and Web digest.
+            required.remove("web_server")
+            if needs.get("web_server", {}).get("result") != "skipped":
+                return False
+        elif "web_server" in selection:
+            web = needs["sdk"]["outputs"]["web_receipt"]
+            proof = re.fullmatch(prefix + "([1-9][0-9]*):[0-9a-f]{64}", web)
+            if not proof or int(proof[1]) > current or needs["web_server"]["outputs"]["verified"] != web:
+                return False
+    except (ValueError, TypeError, KeyError):
+        return False
+    return all(needs.get(job, {}).get("result") == "success" for job in required)
 
 
 if __name__ == "__main__":

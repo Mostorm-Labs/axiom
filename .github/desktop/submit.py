@@ -1,6 +1,7 @@
 """One-shot native Windows verification. Split the fixed gate at the interactive test."""
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -43,6 +44,10 @@ def prepare(tests, build, output, revision, env):
     print('::notice::FC08 codec passed')
     prefix = stage / 'install'
     run(['cmake','--install',build,'--component','AxiomSDK','--prefix',prefix],env)
+    signed = False
+    if os.getenv('AXIOM_RECIPIENT'):
+        from tools.release.local_delivery import sign_windows
+        signed = sign_windows('windows', prefix/'bin/axiom.dll')
     stage_external_fonts(repo,stage/'assets')
     ad = stage / 'adapter'
     ad.mkdir()
@@ -67,12 +72,27 @@ def prepare(tests, build, output, revision, env):
         shutil.copy2(deploy/name,demo/name)
     shutil.copytree(deploy/'share',demo/'share')
     shutil.copytree(stage/'assets',demo/'share/axiom',dirs_exist_ok=True)
+    if signed:
+        # Use the identical signed DLL for both consumer runs and the Demo.
+        shutil.copy2(prefix/'bin/axiom.dll', demo/'axiom.dll')
+        sign_windows('windows', demo/'axiom_example.exe')
     package('windows',prefix,demo,repo,stage/'packages',revision)
     if output.resolve() != (stage/'packages').resolve():
         raise ValueError('Unexpected distribution path')
 
 
-if os.environ['RUNNER_NAME'] != 'windows-ci-02' or os.environ['GITHUB_RUN_ATTEMPT'] != '1':
+if os.getenv('PORTABLE') == 'true':
+    if (os.environ['RUNNER_ENVIRONMENT'] != 'github-hosted' or os.environ['GITHUB_REPOSITORY_ID'] != '1306396623'
+            or (os.environ['RUNNER_OS'], os.environ['RUNNER_ARCH']) != ('Windows', 'X64')
+            or os.environ['GITHUB_EVENT_NAME'] not in ('push', 'workflow_dispatch')
+            or not re.fullmatch(r'refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)', os.environ['GITHUB_REF'])
+            or os.environ['GITHUB_WORKFLOW_REF'] != 'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@' + os.environ['GITHUB_REF']
+            or os.environ['PARENT_RUN'] != os.environ['GITHUB_RUN_ID'] or os.environ['DELIVER'] != 'true'
+            or os.environ['AXIOM_BUILD_NUMBER'] != os.environ['GITHUB_RUN_NUMBER']):
+        raise RuntimeError('Unexpected hosted producer')
+elif os.environ['RUNNER_NAME'] != 'windows-ci-02' or os.environ['RUNNER_ENVIRONMENT'] != 'self-hosted':
+    raise RuntimeError('Unexpected desktop producer')
+if os.environ['GITHUB_RUN_ATTEMPT'] != '1':
     raise RuntimeError('Unexpected runner or attempt')
 preview.main(desktop_gate=prepare)
 revision = os.environ['GITHUB_SHA']

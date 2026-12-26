@@ -2,6 +2,9 @@ name: PR Apple check
 on:
   workflow_call:
     inputs:
+      reviewed:
+        required: true
+        type: boolean
       bundled:
         type: boolean
         default: false
@@ -16,23 +19,25 @@ permissions:
   contents: read
 jobs:
   decision:
-    if: ${{ !inputs.bundled }}
+    if: ${{ inputs.reviewed && !inputs.bundled }}
     name: Apple request ${{ inputs.role }} ${{ github.sha }}
     runs-on: ubuntu-24.04
     timeout-minutes: 270
     outputs:
-      route: ${{ steps.eligible.outcome == 'skipped' && 'hosted' || steps.observe.outputs.result }}
+      route: ${{ steps.observe.outputs.result }}
     steps:
       - name: Check reviewed pair
         id: eligible
         if: >-
-          vars.AXIOM_APPLE_POOL == 'isolated-v1' &&
+          inputs.reviewed && vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' &&
           github.repository == 'Mostorm-Labs/axiom' && github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.event.pull_request.user.login == 'luckievan' && github.actor == 'luckievan' &&
           github.triggering_actor == github.actor && github.base_ref == 'main' &&
           vars.AXIOM_APPLE_REVIEW == format('{0}:{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha)
         run: test "$GITHUB_RUN_ATTEMPT" = 1
+      - if: inputs.reviewed && steps.eligible.outcome != 'success'
+        run: exit 1
       - if: steps.eligible.outcome == 'success'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -53,22 +58,55 @@ jobs:
             })
   native:
     needs: decision
-    if: needs.decision.outputs.route == 'hosted' && inputs.role != 'adapter'
+    if: >-
+      !cancelled() && !inputs.bundled &&
+      ((!inputs.reviewed && needs.decision.result == 'skipped') ||
+       (inputs.reviewed && needs.decision.result == 'success' && needs.decision.outputs.route == 'hosted')) &&
+      inputs.role != 'adapter' && inputs.role != 'mac_host'
     uses: ./.github/workflows/ci-native.yml
     with:
       targets: ${{ format('["{0}"]', inputs.role) }}
   adapter:
     needs: decision
-    if: needs.decision.outputs.route == 'hosted' && inputs.role == 'adapter'
+    if: >-
+      !cancelled() && !inputs.bundled &&
+      ((!inputs.reviewed && needs.decision.result == 'skipped') ||
+       (inputs.reviewed && needs.decision.result == 'success' && needs.decision.outputs.route == 'hosted')) &&
+      inputs.role == 'adapter'
     uses: ./.github/workflows/g0-platform-adapters.yml
     with:
       platform: apple
+  darwin:
+    needs: decision
+    if: >-
+      !cancelled() && !inputs.bundled &&
+      ((!inputs.reviewed && needs.decision.result == 'skipped') ||
+       (inputs.reviewed && needs.decision.result == 'success' && needs.decision.outputs.route == 'hosted')) &&
+      inputs.role == 'mac_host'
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            tools
+      - name: Check Darwin shell syntax and main assignment behavior with simulated identities
+        run: |
+          set -euo pipefail
+          for script in mac-checkout mac-identity mac-tools; do
+            /bin/bash -n ".github/routing/$script.sh"
+          done
+          node --test .github/routing/main-route.test.cjs
   required:
     if: always()
-    needs: [decision, native, adapter]
+    needs: [decision, native, adapter, darwin]
     runs-on: ubuntu-24.04
     steps:
       - env:
+          REVIEWED: ${{ inputs.reviewed }}
+          DARWIN: ${{ needs.darwin.result }}
           ROLE: ${{ inputs.role }}
           BUNDLED: ${{ inputs.bundled }}
           OUTCOME: ${{ inputs.outcome }}
@@ -77,6 +115,22 @@ jobs:
           NATIVE: ${{ needs.native.result }}
           ADAPTER: ${{ needs.adapter.result }}
         run: |
+          if [[ "$REVIEWED/$BUNDLED" == false/false ]]; then
+            test "$DECISION" = skipped
+            test -z "$ROUTE"
+            case "$ROLE" in
+              mac_host) test "$DARWIN/$NATIVE/$ADAPTER" = success/skipped/skipped ;;
+              adapter) test "$DARWIN/$NATIVE/$ADAPTER" = skipped/skipped/success ;;
+              ios-arm64|ios-simulator-arm64|macos-arm64) test "$DARWIN/$NATIVE/$ADAPTER" = skipped/success/skipped ;;
+              *) exit 1 ;;
+            esac
+            exit 0
+          fi
+          if [[ "$ROUTE/$ROLE" == hosted/mac_host ]]; then
+            test "$DECISION/$DARWIN/$NATIVE/$ADAPTER" = success/success/skipped/skipped
+            exit 0
+          fi
+          test "$DARWIN" = skipped
           if [[ "$BUNDLED" == true ]]; then
             test "$DECISION/$NATIVE/$ADAPTER/$OUTCOME" = skipped/skipped/skipped/success
             exit 0

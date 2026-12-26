@@ -31,7 +31,7 @@ module.exports = async function observe({github, context, core, role, base,
       if (job.run_id !== run.id || job.run_attempt !== 1 || job.head_sha !== base ||
           job.conclusion !== 'success') throw Error('Apple route failed')
       const passed = name => job.steps.some(s => s.name === name && s.conclusion === 'success')
-      const local = passed('Verified on isolated PR VM')
+      const local = passed('Verified on reviewed PR Mac')
       const hosted = passed('Confirmed unassigned cancellation')
       if (local === hosted) throw Error('Invalid execution decision')
       return local ? 'local' : 'hosted'

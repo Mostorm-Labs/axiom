@@ -40,7 +40,7 @@ WEB_ENV = {**ENV, "CHANNEL": "web", "WEB_IDENTITY": json.dumps(WEB_IDENTITY), "W
 BUILD_AND_SOURCE = f"构建号 139 · 源码 [8f61e8fee0e1]({wecom.REPO_URL}/commit/{CURRENT})"
 MOCK_KEY = "mock-robot-key"
 COMPARE = f"{wecom.REPO_URL}/compare/{PREVIOUS}...{CURRENT}"
-WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/sdk-preview-release.yml"
+WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/sdk-execute.yml"
 
 
 class WeComReleaseTest(unittest.TestCase):
@@ -283,7 +283,16 @@ class WeComWorkflowTest(unittest.TestCase):
         full = {"publish": "success", "publish-npm": "success", "publish-rn-npm": "success", "publish-mcp": "success", "publish-protocol": "success"}
         web = {"publish-web-preview": "success", "publish-protocol": "success"}
         cases = [
+            ("push", "refs/tags/v2.3.0", {}, full | {"mcp":"false","publish-mcp":"skipped"}, False, True),
+            ("push", "refs/tags/v2.3.0", {}, full | {"mcp":"false","rn":"false","publish-mcp":"skipped","publish-rn-npm":"skipped"}, False, True),
+            ("push", "refs/tags/v2.3.0", {}, full | {"mcp":"false"}, False, False),
+            ("push", "refs/tags/v2.3.0", {}, full | {"publish-mcp":"skipped"}, False, False),
+            ("push", "refs/tags/v2.3.0", {}, full | {"mcp":""}, False, False),
             ("push", "refs/tags/v2.3.0", {}, full, False, True),
+            ("push", "refs/tags/v2.3.0", {}, full | {"publish-rn-npm":"skipped"}, False, False),
+            ("push", "refs/tags/v2.3.0", {}, full | {"rn":"false", "publish-rn-npm":"skipped"}, False, True),
+            ("push", "refs/tags/v2.3.0", {}, full | {"rn":"false"}, False, False),
+            ("push", "refs/tags/v2.3.0", {}, full | {"rn":""}, False, False),
             ("workflow_dispatch", "refs/tags/v2.3.0", {"publish_release": True, "web_preview": "off"}, full, False, True),
             ("workflow_dispatch", "refs/heads/main", {"web_preview": "publish"}, web, False, True),
             ("workflow_dispatch", "refs/tags/v2.3.0", {"publish_release": True, "web_preview": "validate"},
@@ -313,6 +322,7 @@ for (const [event_name, ref, inputs, results, cancelled, expected] of contexts) 
     const github = {repository: 'Mostorm-Labs/axiom', event_name, ref};
     const needs = Object.fromEntries(['publish', 'publish-npm', 'publish-rn-npm', 'publish-mcp', 'publish-web-preview', 'publish-protocol']
         .map(job => [job, {result: results[job] || 'skipped'}]));
+    needs.identity = {outputs: {include_rn: results.rn ?? 'true', include_mcp: results.mcp ?? 'true'}};
     if (run(github, inputs, needs, () => cancelled, (value, prefix) => value.startsWith(prefix)) !== expected) {
         throw new Error(JSON.stringify({github, inputs, results, cancelled, expected}));
     }
