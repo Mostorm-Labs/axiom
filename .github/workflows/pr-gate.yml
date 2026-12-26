@@ -43,6 +43,9 @@ jobs:
         vars.AXIOM_APPLE_REVIEW == format('{0}:{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) }}
       prior: ${{ steps.prior.outputs.result }}
       selected: ${{ steps.select.outputs.selected }}
+      targets: ${{ steps.select.outputs.targets }}
+      groups: ${{ steps.select.outputs.groups }}
+      plan: ${{ steps.select.outputs.plan }}
       mac: ${{ steps.select.outputs.mac }}
       simulator: ${{ steps.select.outputs.simulator }}
     steps:
@@ -71,6 +74,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "${{ github.event.pull_request.draft }}" == true || "$PRIOR" =~ ^[1-9][0-9]+$ ]]; then
+            echo 'targets=[]' >> "$GITHUB_OUTPUT"
+            echo 'groups=[]' >> "$GITHUB_OUTPUT"
+          fi
           if [[ "${{ github.event.pull_request.draft }}" == true ]]; then
             git diff --check "$BASE...$HEAD"
             python3 -m unittest tools.ci.test_classify
@@ -88,7 +95,7 @@ jobs:
           git archive "$BASE" tools/ci | tar -x -C "$trusted"
           planner="$trusted/tools/ci/impact.py"
           floor="$trusted/floor.json"
-          if [[ ! -f "$planner" ]] || ! git diff --quiet "$BASE...$HEAD" -- tools/ci .github/workflows/pr-gate.yml; then
+          if [[ ! -f "$planner" ]] || ! git diff --quiet "$BASE...$HEAD" -- tools/ci .github/workflows/{pr-gate,pr-mac,pr-apple-check,p1-windows-native,ci-native,ci-sdk,g0-platform-adapters,g0-conformance,g1-semantic-codec}.yml; then
             # This scope only *adds* protection. The trusted classifier owns
             # the exact Linux-only paths and decides which edits need replay.
             replay=1
@@ -128,8 +135,13 @@ jobs:
               floor = json.loads((trusted / "floor.json").read_text())
               if not set(floor["selected"]) <= selected or (floor["simulator"] and plan["simulator"] is not True):
                   raise SystemExit("selection below trusted base")
+              if not set(floor.get("targets", [])) <= set(plan["targets"]):
+                  raise SystemExit("target checks below trusted base")
+              if any(plan["execution"].get(k) != value for k, value in floor.get("execution", {}).items()):
+                  raise SystemExit("trusted executor or prerequisite changed")
           PYTHON
           git diff --check "$BASE...$HEAD"
+          python3 -c 'import json,os; from tools.ci.targets import emit_plan; emit_plan(json.load(open("selection.json")), os.environ)'
           cp selection.json plan.json
           python3 -c 'import json,os; x=json.load(open("selection.json"))["selected"]; f=open(os.environ["GITHUB_OUTPUT"],"a"); print("selected="+json.dumps(x,separators=(",",":")),file=f)'
           python3 -c 'import json;print("simulator="+json.dumps(json.load(open("selection.json"))["simulator"]))' >> "$GITHUB_OUTPUT"
@@ -280,7 +292,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
+        os: ${{ fromJSON(contains(fromJSON(needs.classify.outputs.targets), 'cli-mac') && '["windows-2025"]' || '["macos-15","windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     env:
       AXIOM_BUILD_NUMBER: '0'
@@ -317,6 +329,8 @@ jobs:
       selected: ${{ needs.classify.outputs.selected }}
       simulator: ${{ needs.classify.outputs.simulator }}
       web_receipt: ${{ needs.sdk.outputs.web_receipt }}
+      check_targets: ${{ contains(fromJSON(needs.classify.outputs.groups), 'mac') }}
+      pr_targets: ${{ needs.classify.outputs.targets }}
   mac_bundle:
     needs: classify
     if: >-
@@ -324,10 +338,14 @@ jobs:
       (needs.classify.outputs.mac == 'single' || needs.classify.outputs.mac == 'hosted')
     uses: ./.github/workflows/pr-mac.yml
     with:
+      check_targets: ${{ contains(fromJSON(needs.classify.outputs.groups), 'mac') }}
+      pr_targets: ${{ needs.classify.outputs.targets }}
       selected: ${{ needs.classify.outputs.selected }}
       simulator: ${{ needs.classify.outputs.simulator }}
   protocol_package:
     needs: classify
+    outputs:
+      target_proof: ${{ steps.proof.outputs.target_proof }}
     if: contains(fromJSON(needs.classify.outputs.selected), 'protocol_package')
     runs-on: ubuntu-24.04
     steps:
@@ -337,6 +355,33 @@ jobs:
         with: {node-version: '22'}
       - name: Check generated package and packaging contracts
         run: test -f sdk/protocol/package.json && python3 tools/ci/protocol_package.py
+      - id: proof
+        if: contains(fromJSON(needs.classify.outputs.targets), 'protocol')
+        env:
+          PR_TARGETS: ${{ needs.classify.outputs.targets }}
+        run: python3 -m tools.ci.target_checks protocol_package
+  target_linux:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.groups), 'target_linux')
+    runs-on: ubuntu-24.04
+    outputs:
+      target_proof: ${{ steps.proof.outputs.target_proof }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - if: >-
+          contains(fromJSON(needs.classify.outputs.targets), 'selection') ||
+          contains(fromJSON(needs.classify.outputs.targets), 'control') ||
+          contains(fromJSON(needs.classify.outputs.targets), 'input')
+        run: python3 -m pip install cmake==3.30.5 ninja==1.11.1.4
+      - id: proof
+        env:
+          PR_TARGETS: ${{ needs.classify.outputs.targets }}
+        run: python3 -m tools.ci.target_checks target_linux
   core:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'core')
@@ -352,6 +397,7 @@ jobs:
     if: contains(fromJSON(needs.classify.outputs.selected), 'web_server') || contains(fromJSON(needs.classify.outputs.selected), 'web') || contains(fromJSON(needs.classify.outputs.selected), 'mcp') || contains(fromJSON(needs.classify.outputs.selected), 'headless')
     uses: ./.github/workflows/ci-sdk.yml
     with:
+      pr_targets: ${{ needs.classify.outputs.targets }}
       platforms: '["web"]'
       mcp_artifact: ${{ contains(fromJSON(needs.classify.outputs.selected), 'web_server') || contains(fromJSON(needs.classify.outputs.selected), 'mcp') || contains(fromJSON(needs.classify.outputs.selected), 'headless') }}
   web_server:
@@ -391,6 +437,7 @@ jobs:
     if: contains(fromJSON(needs.classify.outputs.selected), 'rnw')
     uses: ./.github/workflows/p1-windows-native.yml
     with:
+      pr_targets: ${{ needs.classify.outputs.targets }}
       windows: ${{ contains(fromJSON(needs.classify.outputs.selected), 'windows') }}
   windows_adapter:
     needs: classify
@@ -403,12 +450,14 @@ jobs:
     if: contains(fromJSON(needs.classify.outputs.selected), 'android')
     uses: ./.github/workflows/ci-native.yml
     with:
+      pr_targets: ${{ needs.classify.outputs.targets }}
       targets: '["android-arm64-v8a","android-x86_64"]'
   android_adapter:
-    needs: classify
+    needs: [classify, android]
     if: contains(fromJSON(needs.classify.outputs.selected), 'android')
     uses: ./.github/workflows/g0-platform-adapters.yml
     with:
+      pr_targets: ${{ needs.classify.outputs.targets }}
       platform: android
   apple:
     needs: [classify, mac_bundle, headless]
@@ -468,6 +517,7 @@ jobs:
       - if: "!contains(fromJSON(needs.classify.outputs.selected), 'docs')"
         run: python3 tools/check_docs.py
       - run: python3 -m unittest tools.ci.test_impact -v
+      - run: python3 -m unittest tools.ci.test_targets -v
       - run: python3 tools/check_runtime_abi_manifest.py --root .
       - run: python3 tools/fc08/check_runtime_inputs.py
       - name: Lint all workflows
@@ -514,7 +564,7 @@ jobs:
   pr-gate:
     name: pr-gate
     if: ${{ always() }}
-    needs: [classify, web_server, rnw, windows_remote, cli, identity, headless, skia_tests, win_sdk, mac_bundle, mac_host, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
+    needs: [classify, target_linux, web_server, rnw, windows_remote, cli, identity, headless, skia_tests, win_sdk, mac_bundle, mac_host, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
     runs-on: ubuntu-24.04
     steps:
       - name: Draft checks cannot authorize a merge

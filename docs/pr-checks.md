@@ -12,10 +12,10 @@
 python3 tools/ci/impact.py BASE HEAD MERGE CHANGED_FILE_COUNT
 python3 tools/ci/impact.py --mode compare BASE HEAD MERGE
 python3 tools/ci/impact.py --replay > /tmp/axiom-replay.jsonl
-python3 -m unittest tools.ci.test_impact tools.ci.test_scope tools.ci.test_pr_gate
+python3 -m unittest tools.ci.test_impact tools.ci.test_targets tools.ci.test_scope tools.ci.test_pr_gate
 ```
 
-本地使用完整历史和实际两亲合并提交。不要检出或执行历史代码。tools/ci/policy/mode 通过独立评审变更，enabled 启用已审核缩减，compare 只对照并派发现行选择，legacy 取消缩减并保留新增必要项。任何漏选、发布方无法识别门禁或证据不完整时回退 legacy。当前 PR 的模式编辑不能给自己减测。重放始终检查 enabled 的冻结预期。
+本地使用完整历史和实际两亲合并提交。不要检出或执行历史代码。tools/ci/policy/mode 通过独立评审变更，enabled 启用已审核缩减，compare 保留候选差异并派发现行选择与新增必要项，legacy 取消缩减并保留新增必要项。任何漏选、发布方无法识别门禁或证据不完整时回退 legacy。当前 PR 的模式编辑不能给自己减测。重放始终检查 enabled 的冻结预期。
 
 ### 修改分类规则时如何派发
 
@@ -30,7 +30,7 @@ classify.py 的 PR_PLAN_INPUTS 只登记 Linux 直接消费的路径。修改任
 | 五个输入加 sdk/react-native/windows/AxiomModule.h | RNW 宿主、Windows SDK 和适配器 | ci、rn、rnw、windows |
 | 五个输入加 sdk/native/src/metal_surface.mm | 共享原生消费者 | ci、rn、rnw、windows、apple、macos、android |
 
-首次安装以 772a44ec 的旧分类器为准。旧规则把这五个路径各自视为 17 项共享输入，加文档共 18 项。候选为 ci、docs，但实际派发保留 18 项。表中更新后的选择来自本地模拟，只有主线接受新分类器后才适用。不得直接用工作区运行 impact.py 的输出代替带下限的派发。
+P0/P1 首次安装沿用 772a44ec 的分类规则，#261 清理后的基线为 db121ecb。旧规则把这五个路径各自视为 17 项共享输入，加文档共 18 项。候选为 ci、docs，但实际派发保留 18 项。表中更新后的选择来自本地模拟，只有主线接受新分类器后才适用。不得直接用工作区运行 impact.py 的输出代替带下限的派发。
 
 策略改动从 base 提取受信分类器，先生成同一差异的下限。再用候选的 `--floor` 取并集，核对下限文件摘要、合并身份、模拟器和 Mac 模式。主线已有历史表时，重放用 `--trusted-history` 保护已登记样本、原有证据及检查下限。仅当主线尚未安装该规划器时，使用旧 classify.py 并强制重放。replay_inputs 可核对触发重放的路径。其他 tools/ci 文件沿用各自消费者，未登记的工具仍选共享构建与基础设施。可执行位、异常文件类型和 PR 门禁写权限变更触发保守检查。
 
@@ -42,13 +42,53 @@ classify.py 的 PR_PLAN_INPUTS 只登记 Linux 直接消费的路径。修改任
 - 首条记录审核的是手工确认、主线与操作者限制、只读权限、固定 checkout、一次运行及一次尝试、准备和发送分离、发送前消费票据、模板摘要与唯一发送目标。正式模板、网络失败和模拟 POST 由 tools/release/tests/test_wecom_release.py 验证，临时入口存在时同套件验证超时、重复和原始资产。删除后要求旧入口引用消失且恢复完整旧测试。新通知需另行评审实际调用、权限、依赖、模板及模拟发送，先在独立策略变更登记两态，不自动学习新脚本。
 - Web 服务实现或服务回归测试改动保留 headless，以复用 pr-mac 的已安装服务器步骤与 Web 收据。这里保守地连带运行现有组合任务，不拆平台。
 
+## P2 按目标派发与 P3 消费者传播
+
+Linux 的 classify 检查差异完整性、合并双亲、格式、规则版本和任务引用。普通 PR 使用 base 的 `tools/ci/impact.py` 和 `targets.py`。变更策略或登记的执行工作流时，先用 base 的 legacy 模式算强制下限。独立检查还要求受信的任务、执行作业、前置条件和模拟器选择完整保留。首次引入时旧主线没有目标清单，原有任务全部保留。只改选择器或回放表仍走 Linux 契约和真实历史重放。改 `tools/ci/target_checks.py` 会实际调用跨平台执行器，并验证 CLI、Apple 编译、原生 ABI、材质、工程文件、JNI、协议、WebGL、RNW 和三组运行时检查。
+
+### 如何读计划与回执
+
+- `selected` 保留原作业分类。`targets` 是必须实际执行的附加任务。`execution` 列出每项的执行组及所需作业，`groups` 只控制固定的执行入口。最终作业取决于两层选择。普通网页不申请 Mac，RNW 不带图形时不申请独立的 Windows SDK 和 WARP。Linux 目标作业只在有对应任务时启动。
+- `reasons[].target_rule` 的 owner、edges、evidence 和 decision 记录来源、提供者到消费者的路径、构建或导入声明和回退原因。代码中的 CONSUMERS 沿接口传播，按节点去重，循环到已访问节点即停止。PREREQUISITES 只排序必需的构建或验证前置，出现环或未知任务直接失败。Web ZIP、原生安装包等构建前置不会自动触发其全部消费者。
+- 门禁按运行、合并提交、树、策略摘要、分类轮次、精确任务集合核验。每个执行组只能回报自己的已通过项。相同运行内的上游成功项仅允许从分类轮次到当前轮次间复用。缺项、错误的合并树、未来轮次、分类后任务被改写、未运行的选中作业、上传失败都会阻断。原来的 Windows 组合标记、Apple 分项及上传 ID、Web ZIP 摘要和已安装服务证明仍是必要条件。
+- `pr-gate` 的 `Validate selected jobs` 仍为唯一正式门禁。等价说明更新、草稿、容量恢复、受审机器的准入和正式发布来源规则不变。执行器只有固定的作业和命令，PR 路径不成为命令。不授予签名、部署或发布资格。发布者、主线全量回归与专用真机验证独立。
+
+### 允许缩减的精确路径
+
+下表是单独修改实现时的预期派发，列举的是验证入口，不代表这些平台均已实跑。只考虑普通文件的原地编辑。共同祖先、head、base、受测合并四份文件模式必须匹配，构建或导入声明必须与受信摘要吻合。跨文件移动、增删、改权限、改宏或平台条件、改接口、声明漂移、策略同改和未知输入都保留原覆盖及新增必测项。
+
+| 实现 | 关键依据 | 作业与验证 |
+| --- | --- | --- |
+| runtime/render/src/webgl_surface_backend.cpp | runtime/render/CMakeLists.txt 的 Emscripten 条件与私有源 | Linux Web 构建检查 Emscripten、Skia、Ninja 对象，Chrome 必须观察到 WebGL 上下文丢失及恢复。该记录不证明硬件 GPU |
+| sdk/react-native/windows/AxiomModule.h | AxiomPackageProvider.h 引用及 AxiomReactNative.vcxproj | rn 合同和托管 rnw。安装同版本 DLL，检查依赖、自动链接、规范和弹窗生成头、MostormAxiom.dll 与宿主 EXE。涉及表面、窗口、D3D 或其他图形信号时追加 windows，保留 G0 WARP 和独立 SDK 用例 |
+| sdk/native/src/metal_surface.mm | sdk/native/CMakeLists.txt 的 APPLE 分支 | 一台托管 Mac 编译 macOS、iOS 设备和模拟器，核对三个对象和适配器。Metal 变更还必须执行 SDKAppleHost 的挂接、卸载和重挂接，不能以编译成功替代。一般执行器或 ABI 改动只要求此宿主编译 |
+| sdk/native/src/android_surface.cpp | 同一目标的 ANDROID 分支，sdk/android/CMakeLists.txt 链接实际安装库 | rn、Android 两个 ABI。同一运行交接校验过的未发布安装件，构建产品 JNI，核对头文件、ELF 架构、16 KB 对齐、导出，在 G0 的 x86_64 模拟器内另行加载产品库并调用 initializeRuntime。G0 应用自身的 instrumentation 继续执行 |
+| runtime/interaction/src/selection_session.cpp | runtime/interaction/CMakeLists.txt | Linux G4SelectionSession、G4EditorHistory 与 Web |
+| runtime/input/src/input_router.cpp | runtime/input/CMakeLists.txt | Linux G4InputRouter 与 Web |
+| runtime/control/src/canvas_control_service.cpp | runtime/control/CMakeLists.txt | Linux DUIM1Control 与 Web |
+| sdk/native/node/project-bundle.mjs | MCP headless/owner.mjs、tools/axiom-cli/project.mjs、tools/release/demo_package.py | Linux 两组 w6-project 读写、Web 与 MCP，Mac 安装后验证 owner、Native、Chrome、Demo、CLI 和受管项目往返。格式或版本变化再保留原生范围及两端 CLI |
+
+### 接口、生成物和混改
+
+- 普通 Web 与页面沿用 Linux SDK 及其已知使用方。#252 类服务启动保留已安装 Web 的 Darwin 检查。与 headless 同选时只由该组合跑启动回归。Web、MCP 和 Mac 共用同轮 Web 产物。RNW 与 Metal 一起修改只合并对应义务，不会单独触发 Android 或 Web。
+- RN 中央 `src/specs`、平台配置和暂存工具按 `tools/release/native_package.py` 的实际复制关系追加 Windows、Android、iOS、macOS。Windows 的 Demo 弹窗另由 AxiomDemo.targets 生成。Android 编译 Kotlin 和生成的 NativeAxiomSpec，Apple 分别构建两个未签名的 Demo 目标。只改平台桥接保留对应宿主。JNI、模拟器和 G0 适配器不证明真机交互。
+- `native.h` 与导出表追加 Mac 符号比对、C 消费及无窗口测试、JNI、RN 三组宿主、Windows、CLI 和原生 Headless。Windows DLL 头保留其 SDK、ABI 和 RNW 验证。CLI 独立修改仍走原矩阵。已选托管组合并且已有桌面安装时，由 Mac 组完成 CLI 编译和测试，矩阵保留 Windows。只需项目 CLI 使用方时，复用 Mac 已安装副本。
+- 协议输入传播到私有 Session 和下游使用方。协议包由现有打包入口重建并比对生成物，运行原生与 Node 双向用例，再在 Chrome 中加载安装后的包，验证 20 种操作、64 位整数和未知字段保留。命令合同另跑 generate.py --check 和 TypeScript 类型用例，CLI CTest 保留 C++ 与协议向量验证。SkSL 变化保留 Web、Android、Windows 和 Apple，核对实际 Ninja 生成命令，再运行 Skia 材质与视网膜预览测试。新建但没登记的着色器会失败。
+- 未逐一证明的共享实现、公共接口、构建入口和动态关系继续使用旧范围并追加已知消费者。当前图是审核过的增量边界，不能推导全仓任意新符号的依赖。删除已登记测试仍会调用相应用例，缺失或空结果阻断。测试内部断言的充分性仍需审查。
+
+### 维护和回退
+
+1. 对照真实 CMake、包导出、宿主暂存、源码导入和反向调用。只在 `tools/ci/policy/targets.json` 登记已复核的模块。构建声明漂移时先保留宽范围，复核后再提交新的 SHA-256 摘要。不得根据单条历史路径自动更新。
+2. 每个模块有 enabled、compare、legacy 三态。compare 保留候选差异，实际取旧范围和新义务并集。legacy 撤销该模块的缩减，已知新增检查仍执行。首次确认漏选、无效证明或发布方无法识别时，单独把受影响模块改回 legacy。全局回退使用 `tools/ci/policy/mode`。若执行器自身故障，应修复或回退对应实现，不将缺少的证明写成成功。
+3. 先用历史下限和对应的单改、混改、跨目录移动、未知输入、禁用构建、缺回执及旧树反例验证。修改分类文件不能给当前 PR 减项。恢复 enabled 前检查正式 PR 的实际作业、条件跳过、产物和门禁日志，另行核对受测合并树。
+
 ### 冻结回放
 
 history.tsv 保存 31 个合并提交及期望选择，含 #208 的真实改名。#250–258 的 observed、run、conclusion 来自已有运行记录，核对 GitHub Git commit API 的受测树与最终合并树一致。其余 22 个仅由最终双亲恢复差异，缺当时选择和临时合并记录，以短横标出。回放使用当前规则，不能当作实跑。缺 Git 对象或期望不匹配会中止。
 
 - #257、#258 各从 18 项减到 ci、release，去掉通用 15 项与 infrastructure。三条路径由已审核通知证明接管。未测实际节时。
 - #252 的历史选择 17 项，现行基线 6 项，版本重建及服务规则已演进。试点补 headless 到 7 项。#250 的历史失败保留，现行重放较日志多 identity、rnw、web_server，试点不再缩减。
-- 其余 28 项相对现行计划不变。#254、#255 保留四项，release-mac.test.cjs 有浅检出反例。#256 保留 18 项，test_recover_241.py 覆盖 schema、本地安装、原件和重复写入。#251 只比较 verify 记录，不将 metadata 视为第二次实跑。
+- 按作业分类，#222 变更 native.h，追加 CLI，其余 27 项不变。另有 8 个样本含目标任务，最低要求见 minimum_targets。旧日志未采集这些新任务。#254、#255 保留四项，release-mac.test.cjs 有浅检出反例。#256 保留 18 项，test_recover_241.py 覆盖 schema、本地安装、原件和重复写入。#251 只比较 verify 记录，不将 metadata 视为第二次实跑。
 
 
 | 改动示例 | 额外检查 |
@@ -67,7 +107,7 @@ history.tsv 保存 31 个合并提交及期望选择，含 #208 的真实改名�
 | 共享运行时、底层协议、根构建 | G0、G1、协议、Web、Windows、iOS、macOS、Android、适配器、RN、Live、MCP、Orca、技能 |
 | 工具链和工作流 | 共用覆盖加基础设施，涉及生产器时加对应合同。精确登记的路由、分类和门禁见下表 |
 
-具体路径见 tools/ci/classify.py。iOS 沿用既有设备和模拟器选择，Android 两个 ABI。RN 合同测试不代表真实设备交互或发布资格。main、正式 SDK、专用真机与 soak 继续按原工作流执行。PR 不产生发布身份。
+上表为旧作业范围，精确规则及额外任务见 tools/ci/classify.py 和 tools/ci/targets.py。iOS 沿用既有设备和模拟器选择，Android 两个 ABI。RN 合同测试不代表真实设备交互或发布资格。main、正式 SDK、专用真机与 soak 继续按原工作流执行。PR 不产生发布身份。
 
 ## 对照
 
@@ -112,7 +152,7 @@ mac_host 不接入自托管组，不运行真实发布操作。Mac 准备脚本�
 
 两组预测均为 classify、docs、ci、mac_host 和 pr-gate。排队从作业创建
 算到开始，执行从开始算到结束。并行时间不能累加。新规则下两组均未实跑，
-托管 Mac 排队仍可能超过 5–10 分钟。修改分类器自身的 PR 必须全量验证。
+托管 Mac 排队仍可能超过 5–10 分钟。修改分类器自身的 PR 依据受信基线保留必要验证。
 
 ## 托管 Apple、元数据编辑与容量恢复
 

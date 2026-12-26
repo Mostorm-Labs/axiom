@@ -2,6 +2,12 @@ name: PR hosted Mac
 on:
   workflow_call:
     inputs:
+      check_targets:
+        type: boolean
+        default: false
+      pr_targets:
+        type: string
+        default: '[]'
       selected:
         required: true
         type: string
@@ -12,6 +18,8 @@ on:
         type: string
         default: ''
     outputs:
+      target_proof:
+        value: ${{ jobs.verify.outputs.target_proof }}
       evidence:
         value: ${{ jobs.verify.outputs.evidence }}
       darwin:
@@ -33,6 +41,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 360
     outputs:
+      target_proof: ${{ steps.targets.outputs.target_proof }}
       evidence: ${{ steps.requirements.outputs.evidence }}
       darwin: ${{ steps.darwin.outcome }}
       native: ${{ steps.native.outcome }}
@@ -152,6 +161,12 @@ jobs:
                  verification/w5-headless/*.test.mjs verification/w6-project/{managed-owner,native-roundtrip}.test.mjs)
           if [[ -d verification/w12-sessions ]]; then tests+=(verification/w12-sessions/*.test.mjs); fi
           node --test --test-reporter=tap "${tests[@]}" | tee out/headless.tap
+      - name: Run selected Apple and installed cross-consumer checks
+        id: targets
+        if: success() && inputs.check_targets
+        env:
+          PR_TARGETS: ${{ inputs.pr_targets }}
+        run: python3 -m tools.ci.target_checks mac
       # The adapter generates tracked evidence and uses its own Node version.
       - name: Isolate Apple reference workspace at the same PR merge
         id: reference

@@ -1,7 +1,13 @@
 name: G0 platform adapters
 on:
   workflow_call:
+    outputs:
+      target_proof:
+        value: ${{ jobs.android-instrumentation.outputs.target_proof }}
     inputs:
+      pr_targets:
+        type: string
+        default: '[]'
       platform:
         required: true
         type: string
@@ -18,13 +24,18 @@ concurrency:
   cancel-in-progress: true
 jobs:
   android-instrumentation:
+    outputs:
+      target_proof: ${{ steps.proof.outputs.target_proof }}
+    env:
+      PR_TARGETS: ${{ inputs.pr_targets || '[]' }}
     if: inputs.platform == 'android'
     name: GT-G0-12 Android instrumentation (emulator)
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: ${{ github.event_name == 'pull_request' && contains(fromJSON(inputs.pr_targets || '[]'), 'jni') && 90 || 35 }}
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
@@ -95,6 +106,19 @@ jobs:
             verification/native/platform/android/instrumentation/app/build/outputs/apk/debug/app-debug.apk \
             verification/native/platform/android/instrumentation/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
             > out/g0-12-android-alignment/SHA256SUMS
+      - uses: actions/download-artifact@v4
+        if: github.event_name == 'pull_request' && contains(fromJSON(env.PR_TARGETS), 'jni')
+        with:
+          pattern: pr-jni-android-*
+          merge-multiple: true
+          path: out/pr-android
+      - name: Build both product JNI libraries against verified native installs
+        if: github.event_name == 'pull_request' && contains(fromJSON(env.PR_TARGETS), 'jni')
+        run: |
+          if [[ "${{ contains(fromJSON(env.PR_TARGETS), 'rn-android') }}" == true ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          fi
+          python3 -m tools.ci.target_checks android-build
       - name: Run instrumentation and generate facts-only Evidence
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -105,7 +129,11 @@ jobs:
           disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: |
+            if [ "${{ github.event_name == 'pull_request' && contains(fromJSON(env.PR_TARGETS), 'jni') }}" = true ]; then python3 -m tools.ci.target_checks emulator; fi
             python3 verification/tools/run_android_instrumentation.py --app-apk verification/native/platform/android/instrumentation/app/build/outputs/apk/debug/app-debug.apk --test-apk verification/native/platform/android/instrumentation/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk --output out/g0-12-android-instrumentation && env AXIOM_EVIDENCE_SOURCE_COMMIT="$GITHUB_SHA" AXIOM_ANDROID_PHYSICAL_EXECUTION=false AXIOM_ANDROID_INSTRUMENTATION_RESULT="$GITHUB_WORKSPACE/out/g0-12-android-instrumentation/instrumentation-result.json" node verification/tools/generate_android_adapter_evidence.mjs
+      - id: proof
+        if: github.event_name == 'pull_request' && contains(fromJSON(env.PR_TARGETS), 'jni')
+        run: python3 -m tools.ci.target_checks android_adapter
       - name: Validate schemas, workspace, and Evidence
         run: |
           python3 verification/tools/validate_workspace.py

@@ -3,10 +3,15 @@ name: P1 Windows native compilation
 on:
   workflow_call:
     inputs:
+      pr_targets:
+        type: string
+        default: '[]'
       windows:
         type: boolean
         required: true
     outputs:
+      target_proof:
+        value: ${{ jobs.windows-native.outputs.target_proof }}
       verified:
         value: ${{ jobs.windows-native.outputs.verified }}
 
@@ -17,6 +22,7 @@ jobs:
   windows-native:
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     outputs:
+      target_proof: ${{ steps.targets.outputs.target_proof }}
       verified: ${{ steps.proof.outputs.verified }}
     runs-on: windows-2025
     timeout-minutes: 180
@@ -106,6 +112,12 @@ jobs:
           foreach ($source in @('AxiomRNPhysical.cpp', 'AxiomDemoLiveIdentity.cpp')) {
             if (-not (Select-String -Quiet -SimpleMatch -Path rnw-build.log -Pattern $source)) { throw "Missing compiler evidence for $source" }
           }
+      - name: Require generated RNW bindings and linked products
+        id: targets
+        if: contains(fromJSON(inputs.pr_targets), 'rnw-link')
+        env:
+          PR_TARGETS: ${{ inputs.pr_targets }}
+        run: python -m tools.ci.target_checks rnw
       - id: proof
         shell: bash
         run: echo "verified=$GITHUB_RUN_ID:$GITHUB_SHA:$GITHUB_RUN_ATTEMPT:${{ inputs.windows && 'windows+rnw' || 'rnw' }}" >> "$GITHUB_OUTPUT"

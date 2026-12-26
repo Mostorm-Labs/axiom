@@ -16,7 +16,7 @@ PLANNER = [
 ]
 
 
-class ImpactTests(unittest.TestCase):
+class Repository(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -65,6 +65,8 @@ class ImpactTests(unittest.TestCase):
             self.merges[base, tip] = self.git("commit-tree", tip + "^{tree}", "-p", base, "-p", tip, "-m", "merge")
         return api.compare(base, tip, self.merges[base, tip], **options)
 
+
+class ImpactTests(Repository):
     def test_reviewed_add_delete_and_shadow(self):
         self.assertEqual(self.plan()["selected"], ["ci", "release"])
         shadow = self.plan(mode="compare")
@@ -265,6 +267,7 @@ class ImpactTests(unittest.TestCase):
         self.assertGreaterEqual(len(api.history(trusted)), 30)
         candidate = api.POLICY / "history.tsv"
         variants = [rows[:1], rows[:-1]]
+        variants.append([rows[0], *(row.rsplit("\t", 1)[0] + "\t-" for row in rows[1:])])
         for field, value in ((2, ""), (7, "unverified")):
             changed = rows[1].split("\t")
             changed[field] = value
