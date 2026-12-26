@@ -85,12 +85,20 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
     assert.equal((text.match(/^    secrets:/gm)||[]).length,count)
   }
   const sdkExecution = read('sdk-execute')
-  const refs = [...sdkExecution.matchAll(/secrets\.(AXIOM_XFER_\w+)/g)]
+  const [normal, repair] = sdkExecution.split('\n  recover-241:\n')
+  const refs = [...normal.matchAll(/secrets\.(AXIOM_XFER_\w+)/g)]
   assert.deepEqual(refs.map(m=>m[1]),Array(6).fill(handoff))
   assert.doesNotMatch(sdkExecution,/secrets\s*\[|AXIOM_HANDOFF_KEY/)
-  for (const line of sdkExecution.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
+  for (const line of normal.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
     assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.8' && github.ref_protected/)
   }
+  const extra = [...repair.matchAll(/secrets\.(\w+)/g)].map(m=>m[1])
+  assert.deepEqual(extra,[handoff,'AXIOM_NPM_TOKEN'])
+  for (const [index,line] of repair.split('\n').filter(line=>line.includes('secrets.')).entries()) {
+    assert.match(line,/github.event_name == 'workflow_dispatch' && github.ref == 'refs\/tags\/v2\.10\.8' && github.ref_protected && github.run_attempt == 1/)
+    assert.ok(line.includes('steps.'+(index ? 'admit' : 'approval')+".outcome == 'success' && secrets."+extra[index]+" || ''"))
+  }
+  assert.ok(repair.indexOf('age_tool.py prepare') < repair.indexOf('AXIOM_SEALED_IDENTITY:'))
   for (const [file,keys] of [['sdk-execute',[...publication,handoff]],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
     for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff].includes(key)))
@@ -383,4 +391,32 @@ test('Web upload allows exactly one TLS PUT of the verified archive through npm'
   assert.equal(sent.length,0)
   await run()
   assert.equal(sent.length,1)
+})
+
+test('Build 241 allows a single exact private HTTPS request for a selected member', () => {
+  const {OnlyPut} = require('../recover_241.cjs')
+  const {Agent} = require('node:https')
+  const options = {host: 'npm.nearhub.cc', port: 443}
+  const original = Agent.prototype.addRequest
+  let sent = 0
+  Agent.prototype.addRequest = () => { sent++ } // offline, never opens a socket
+  try {
+    for (const name of ['@mostorm/axiom', '@mostorm/axiom-mcp', '@other/axiom-protocol'])
+      assert.throws(() => new OnlyPut(name))
+    for (const suffix of ['protocol','react-native','react-native-ios','react-native-macos',
+                          'react-native-android','react-native-windows']) {
+      const agent = new OnlyPut('@mostorm/axiom-' + suffix)
+      const req = {method:'PUT', path:'/@mostorm%2faxiom-' + suffix}
+      for (const bad of [{port:80},{host:'elsewhere'},{rejectUnauthorized:false}])
+        assert.throws(() => agent.addRequest(req,{...options,...bad}))
+      assert.throws(() => agent.addRequest({...req,path:'/@mostorm%2faxiom'},options))
+      assert.throws(() => agent.addRequest({...req,method:'POST'},options))
+      agent.addRequest(req,options)
+      assert.throws(() => agent.addRequest(req,options))
+      agent.destroy()
+    }
+    assert.equal(sent,6)
+  } finally {
+    Agent.prototype.addRequest = original
+  }
 })
