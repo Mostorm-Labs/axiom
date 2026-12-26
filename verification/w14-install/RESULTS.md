@@ -451,3 +451,52 @@ driver and early dirty baseline scripts differ, and unique profiles, test
 stores, package metadata, dependency caches, and `tool-bin/node` have not been
 proved safely replaceable: retain them and any remaining original evidence.
 No original or shared cache was deleted in this follow-up.
+
+### Reproducing the project round trip without the historical export
+
+The historical `3231dec...` project hash above identifies the old export; it
+is not a required hash for a new run. In a new isolated directory, the exact
+committed W6 synthetic input `axis-web.axiom` was checked against independent
+SHA-256 `65e2261dd6565641eaca58964f98724641e6dc97697469e5e1b93ef9fab44a6b`.
+The matching old-source and current installed W5 hosts then ran the sequential
+old/new/old managed drill with fresh grants. Their object counts were
+2→3→4→5 and managed versions 7→10→13; the initial fixture and sentinel were
+unchanged and the prior exports were checked. The new-source host's separately
+returned save-as receipt was
+`a975a085856c7301ffa64a9b0cdea4ff07a9c56413c705afc15200fd350fffbd`;
+the input readback matched that same-run producer receipt. The different
+historical and fresh file hashes reflect separate timestamped exports, not a
+reconstruction of the historical bytes.
+
+An independent installed Runtime inspected the trusted W6 fixture and the
+fresh export before the Native editor received it. It verified the document ID,
+both original object identities and contents, the two added rectangle identities,
+dimensions and transforms, three resource records and their exact content
+hashes, and all original embedded blob bytes. The authorized CJK font was also
+checked against SHA-256 `2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b`.
+The input PNG differed from the original fixture PNG. This source proof was
+passed separately to the later reopen verifier; the generated file's own hash
+alone was not used as proof of its origin or content.
+
+The independent Native ABI client moved the existing rectangle exactly 12 units,
+checked all other objects unchanged, captured revision 12 and saved without
+replacement; a repeat publication was rejected. Its fresh output SHA-256 was
+`4e03cb57c41c805355b24f504154cb1fd1a0c4ecd923c6b1ac7c93f28bd38014`
+and PNG SHA-256 was
+`cba274990c6cf778bcbcfa3c63f570d9da85f617ffb0c8dc165ce481881ad1b9`.
+After the editor exited, an installed W5 host and official MCP client reopened
+it and matched the source proof, all four object identities and transforms,
+the three resource records, original and output hashes, and the exported PNG.
+The source input PNG SHA-256 was
+`c26e1df8cefecfabe5a9469c2fa972f4763135a8cf8e8b6bd891f18674bd3e0a`;
+the edit changed it and the reopened PNG matched the edited one.
+
+These processes used private HOME and temporary directories, candidate-only
+user-home writes, denied source-file reads, and denied non-loopback networking.
+The old installation was readable for the producer, while its source checkout
+was denied; explicit controls rejected both source reads and an outside-candidate
+write, preserved the canary, and returned EPERM on non-loopback connect. The
+editor itself denied all network access. No browser was started and the earlier
+browser failures, absent raw log, Windows and Linux limits remain unchanged.
+The executable verifier and editor bytes used in this run match the committed
+scripts; the results concern an independent headless SDK client, not a product UI.

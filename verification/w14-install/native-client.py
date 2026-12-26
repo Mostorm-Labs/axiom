@@ -200,6 +200,15 @@ def main():
         changed = call('transformObjects', objectIds=[SHAPE], matrix=[1,0,0,1,12,0], generation=before['generation'])[0]
         if not changed.get('changed'): raise ValueError('EDIT_NOT_APPLIED')
         after = state(); shape_after = call('readShape', objectId=SHAPE)[0]['value']; after_index = call('queryObjects')[0]['value']
+        before_objects = {obj['objectId']:obj for obj in before_index['objects']}
+        after_objects = {obj['objectId']:obj for obj in after_index['objects']}
+        if len(before_objects) != len(before_index['objects']) or set(before_objects) != set(after_objects): raise ValueError('OBJECT_SET_CHANGED')
+        if any(before_objects[key] != after_objects[key] for key in before_objects if key != SHAPE): raise ValueError('OTHER_OBJECT_CHANGED')
+        expected_shape = dict(shape_before)
+        expected_shape['generation'] = shape_after['generation']
+        expected_shape['transform'] = list(shape_before['transform'])
+        expected_shape['transform'][4] += 12
+        if shape_after != expected_shape: raise ValueError('SHAPE_EDIT_MISMATCH')
         png = call('exportImage', options={'format':'png'})[1]
         if shape_before == shape_after or before_png == png or not png.startswith(b'\x89PNG\r\n\x1a\n'): raise ValueError('EDIT_READBACK_FAILED')
         revision = str(int(m['documentRevision']) + 1); recovery = frontier(revision); current_catalog = catalog()

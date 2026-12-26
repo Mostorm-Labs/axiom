@@ -7,16 +7,29 @@ import path from 'node:path';
 import {createInterface} from 'node:readline';
 import {pathToFileURL} from 'node:url';
 
-const [consumerArg,sdkArg,runArg]=process.argv.slice(2);
-if(!runArg)throw Error('usage: native-client-reopen.mjs CONSUMER SDK RUN');
+const [consumerArg,sdkArg,runArg,proofArg]=process.argv.slice(2);
+if(!runArg)throw Error('usage: native-client-reopen.mjs CONSUMER SDK RUN [FRESH_SOURCE_PROOF]');
 const consumer=await realpath(consumerArg),sdk=await realpath(sdkArg),run=await realpath(runArg);
 const report=JSON.parse(await readFile(path.join(run,'client-2.log'),'utf8'));
+if(proofArg) {
+  const proof=JSON.parse(await readFile(proofArg,'utf8'));
+  assert.equal(proof.sourceSha256,'65e2261dd6565641eaca58964f98724641e6dc97697469e5e1b93ef9fab44a6b');
+  assert.equal(report.originalSha256,proof.inputSha256);assert.equal(report.documentId,proof.documentId);
+  assert.equal(report.before.documentId,proof.documentId);assert.equal(report.after.documentId,proof.documentId);
+  assert.deepEqual(report.objectsBefore.objects,proof.objects);
+  assert.deepEqual(report.shapeBefore,proof.shapes['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab']);
+  assert.equal(report.pngBeforeSha256,proof.pngSha256);assert.notEqual(report.pngSha256,proof.pngSha256);
+  assert.deepEqual(report.blobHashes,proof.blobHashes);assert.equal(report.duplicateRejected,true);
+  const normalize=items=>items.map(({resourceId,kind,revision,byteLength,sha256})=>({resourceId,kind,revision,byteLength,sha256})).sort((a,b)=>a.resourceId.localeCompare(b.resourceId));
+  assert.deepEqual(normalize(report.resources.entries),proof.resources);
+}
 const modules=path.join(consumer,'node_modules'),host=path.join(modules,'@mostorm/axiom-headless-local/bin/axiom-headless.mjs');
 const {Client}=await import(pathToFileURL(path.join(modules,'@modelcontextprotocol/sdk/dist/esm/client/index.js')));
 const {StreamableHTTPClientTransport}=await import(pathToFileURL(path.join(modules,'@modelcontextprotocol/sdk/dist/esm/client/streamableHttp.js')));
 const sha=b=>createHash('sha256').update(b).digest('hex'),token=()=>randomBytes(32).toString('hex');
 const input=path.join(run,'projects/new.axiom'),output=path.join(run,'projects/independent.axiom');
 assert.equal(sha(await readFile(input)),report.originalSha256);assert.equal(sha(await readFile(output)),report.projectSha256);
+assert.equal(sha(await readFile(path.join(run,'projects/independent.png'))),report.pngSha256);
 const store=path.join(run,'reopen-store');await mkdir(store,{mode:0o700});
 const env={PATH:process.env.PATH,HOME:path.join(run,'home'),TMPDIR:path.join(run,'tmp'),LANG:'C.UTF-8'};
 const child=spawn(process.execPath,[host],{cwd:run,env,stdio:['pipe','pipe','pipe']});

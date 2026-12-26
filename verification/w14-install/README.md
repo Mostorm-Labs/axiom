@@ -195,16 +195,18 @@ HOME="$CANDIDATE/home" TMPDIR="$CANDIDATE/tmp" /usr/bin/sandbox-exec -p "$PROFIL
   node "$CANDIDATE/browser-diagnostic.mjs" \
   "$CANDIDATE/generated-ts/node_modules/@mostorm/axiom" \
   "$CANDIDATE/generated-host" "$CANDIDATE/native-sdk" \
-  "$CANDIDATE/upgrade-rollback-run/projects/new.axiom" \
+  "${AXIOM_W14_DIAGNOSTIC_PROJECT:?provide a verified synthetic project}" \
   "$CANDIDATE/independent-web-new-diagnostic" 099372fee96a421a025acc50fbe95712770a3edb
 ```
 
 The Chrome profile and HOME are created below the new output directory. The
-known `.axiom` input is synthetic and was closed before this run; its SHA-256
-is `3231dec166d958b6e2f9fc4f99073b1ac5a15aca67a17595e0a22cad36b7b940`.
-Verify its digest before any further attempt; a changed file or existing output
-requires inspection, not automatic replay. This headless test needs an exclusive
-browser window and does not start or share an interactive demo.
+historical input was synthetic and closed before that run; its SHA-256 was
+`3231dec166d958b6e2f9fc4f99073b1ac5a15aca67a17595e0a22cad36b7b940`.
+That is historical evidence, not a required hash for a fresh export. Any new
+diagnostic input must be an independently verified synthetic project inside the
+candidate and closed before use. A changed file or existing output requires
+inspection, not automatic replay. This headless test needs an exclusive browser
+window and does not start or share an interactive demo.
 
 `isolation-probe.py` calibrates source, candidate, temporary write and network
 checks on a controlled macOS child. It uses private `sandbox_check` SPI and
@@ -237,48 +239,71 @@ producer must be stopped before starting the independent client; the W5
 reopener starts only after that client exits. The scripts use new output names
 and do not automatically replay an uncertain operation.
 
-The following records the macOS run; use a **new** run directory and acquire
-the coordinator's exclusive build/browser window before compiling or running.
-Verify the install manifest, source revision and SDK binary against trusted
-handoff values, and use only a private test copy of the previously closed W5
-output. `$SOURCE` below is the worktree, and `$CANDIDATE` is its isolated
-candidate directory containing the installed `native-sdk`, `generated-host`
-and retained W5 drill. The profile uses no ambient source files at runtime.
+The following reproduces the macOS test without the old acceptance directory.
+Acquire the coordinator's exclusive build/browser window first. Recreate and
+verify the old and current installed consumers and SDKs as described above;
+the example uses their isolated paths below. Verify manifests, revisions,
+versions, binary hashes and the explicitly authorized CJK font against the
+trusted identities in RESULTS. Use a new private run directory and a current
+system macOS SDK. The W6 fixture's committed SHA-256 is an independent input
+authority; the newly exported project's SHA-256 varies with its timestamp.
+`verify-fresh-input.mjs` requires the producer's same-run receipt, checks that
+receipt against the known fixture, opens both through an independent Runtime,
+and checks the document, original objects, both created shapes, all resources,
+blobs and PNG before allowing the independent editor to consume the export.
+Do not replace this proof with a hash calculated only from an untrusted input.
 
 ```sh
-SOURCE="$(pwd -P)"
-CANDIDATE="$SOURCE/out/w14-candidate"
-RUN="$CANDIDATE/native-client-new-run"
-EXPECTED=3231dec166d958b6e2f9fc4f99073b1ac5a15aca67a17595e0a22cad36b7b940
-mkdir -m 700 "$RUN"
-mkdir -m 700 "$RUN/home" "$RUN/tmp" "$RUN/projects"
-cp "$SOURCE/verification/w14-install/native-client.py" "$RUN/client.py"
-cp "$SOURCE/verification/w14-install/native-client-reopen.mjs" "$RUN/reopen.mjs"
-cp "$CANDIDATE/upgrade-rollback-run/projects/new.axiom" "$RUN/projects/new.axiom"
-test "$(shasum -a 256 "$RUN/projects/new.axiom" | cut -d ' ' -f 1)" = "$EXPECTED"
-clang -isysroot /Applications/Xcode-27.0.0.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk \
-  -std=c11 -Wall -Wextra -Werror -I "$CANDIDATE/native-sdk/include" \
-  -F "$CANDIDATE/native-sdk/lib" "$SOURCE/verification/w14-install/native-client-driver.c" \
-  -framework axiom -Wl,-rpath,"$CANDIDATE/native-sdk/lib" -o "$RUN/native-client-driver"
+set -eu
+SOURCE="$(pwd -P)"; USER_ROOT="$HOME"
+CANDIDATE="$SOURCE/out/w14-candidate"; OLD="$SOURCE/out/w14-old"
+RUN="$CANDIDATE/fresh-replay-new"
+mkdir -m 700 "$RUN" "$RUN/bin" "$RUN/home" "$RUN/tmp" "$RUN/client" "$RUN/client/projects"
+cp "$(command -v node)" "$RUN/bin/node"
+cp "$SOURCE/verification/w6-project/fixtures/axis-web.axiom" "$RUN/fixture.axiom"
+test "$(shasum -a 256 "$RUN/fixture.axiom" | cut -d ' ' -f 1)" = 65e2261dd6565641eaca58964f98724641e6dc97697469e5e1b93ef9fab44a6b
+cp "$SOURCE/verification/w14-install/upgrade-rollback.mjs" "$RUN/producer.mjs"
+cp "$SOURCE/verification/w14-install/verify-fresh-input.mjs" "$RUN/proof.mjs"
+cp "$SOURCE/verification/w14-install/native-client.py" "$RUN/client/client.py"
+cp "$SOURCE/verification/w14-install/native-client-reopen.mjs" "$RUN/client/reopen.mjs"
+clang -isysroot "$(xcrun --sdk macosx --show-sdk-path)" -std=c11 -Wall -Wextra -Werror \
+  -I "$CANDIDATE/native-sdk/include" -F "$CANDIDATE/native-sdk/lib" \
+  "$SOURCE/verification/w14-install/native-client-driver.c" -framework axiom \
+  -Wl,-rpath,"$CANDIDATE/native-sdk/lib" -o "$RUN/client/driver"
+BASE="(version 1)(allow default)(deny file-read-data (subpath \"$USER_ROOT\"))(allow file-read-data (subpath \"$CANDIDATE\"))(allow file-read-data (subpath \"$OLD\"))(deny file-read-data (subpath \"$OLD/source\"))(deny file-write* (subpath \"$USER_ROOT\"))(allow file-write* (subpath \"$CANDIDATE\"))"
+HOST_PROFILE="$BASE(deny network-outbound)(allow network-outbound (remote ip \"localhost:*\"))"
+# Calibrate actual source-read and user-write denials, candidate exceptions,
+# non-loopback denial and loopback allowance with a controlled child.
 python3 "$SOURCE/verification/w14-install/isolation-probe.py" \
   --source "$SOURCE/CMakeLists.txt" --candidate "$CANDIDATE/native-sdk/native-manifest.json" \
-  --user-root /Users/qing --candidate-root "$CANDIDATE"
-BASE="(version 1)(allow default)(deny file-read-data (subpath \"/Users/qing\"))(allow file-read-data (subpath \"$CANDIDATE\"))(deny file-write* (subpath \"/Users/qing\"))(allow file-write* (subpath \"$CANDIDATE\"))"
-CLIENT_PROFILE="$BASE(deny network-outbound)(deny network-inbound)"
-/usr/bin/sandbox-exec -p "$CLIENT_PROFILE" /bin/cat "$SOURCE/CMakeLists.txt" >/dev/null  # must fail
-/usr/bin/sandbox-exec -p "$CLIENT_PROFILE" /bin/cat "$CANDIDATE/native-sdk/native-manifest.json" >/dev/null  # must pass
-HOME="$RUN/home" TMPDIR="$RUN/tmp" PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-  /usr/bin/sandbox-exec -p "$CLIENT_PROFILE" /usr/bin/python3 "$RUN/client.py" \
-  "$RUN/native-client-driver" "$RUN/projects" "$EXPECTED" independent > "$RUN/client-2.log"
-HOST_PROFILE="$BASE(deny network-outbound)(allow network-outbound (remote ip \"localhost:*\"))"
-HOME="$RUN/home" TMPDIR="$RUN/tmp" PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-  /usr/bin/sandbox-exec -p "$HOST_PROFILE" node "$RUN/reopen.mjs" \
-  "$CANDIDATE/generated-host" "$CANDIDATE/native-sdk" "$RUN" > "$RUN/reopen.log"
+  --user-root "$USER_ROOT" --candidate-root "$CANDIDATE"
+# Independently check the exact profile used by the producer.
+if /usr/bin/sandbox-exec -p "$HOST_PROFILE" /bin/cat "$SOURCE/CMakeLists.txt" >/dev/null 2>&1; then exit 1; fi
+if [ -f "$OLD/source/CMakeLists.txt" ] && /usr/bin/sandbox-exec -p "$HOST_PROFILE" /bin/cat "$OLD/source/CMakeLists.txt" >/dev/null 2>&1; then exit 1; fi
+/usr/bin/sandbox-exec -p "$HOST_PROFILE" /bin/cat "$RUN/fixture.axiom" >/dev/null  # must pass
+HOME="$RUN/home" TMPDIR="$RUN/tmp" PATH="$RUN/bin:/usr/bin:/bin:/opt/homebrew/bin" \
+  PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 /usr/bin/sandbox-exec -p "$HOST_PROFILE" \
+  "$RUN/bin/node" "$RUN/producer.mjs" "$OLD/generated2-host" "$OLD/native-sdk" \
+  "$CANDIDATE/generated2-host" "$CANDIDATE/native-sdk" "$RUN/fixture.axiom" "$RUN/producer" > "$RUN/producer.log"
+HOME="$RUN/home" TMPDIR="$RUN/tmp" PATH="$RUN/bin:/usr/bin:/bin:/opt/homebrew/bin" \
+  PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 /usr/bin/sandbox-exec -p "$HOST_PROFILE" \
+  "$RUN/bin/node" "$RUN/proof.mjs" "$CANDIDATE/generated2-host" "$CANDIDATE/native-sdk" \
+  "$RUN/fixture.axiom" "$RUN/producer/projects/new.axiom" "$RUN/producer.log" > "$RUN/proof.json"
+EXPECTED="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["phases"][1]["outputSha256"])' "$RUN/producer.log")"
+mkdir -m 700 "$RUN/client/home" "$RUN/client/tmp"
+cp -n "$RUN/producer/projects/new.axiom" "$RUN/client/projects/new.axiom"
+CLIENT_PROFILE="(version 1)(allow default)(deny file-read-data (subpath \"$USER_ROOT\"))(allow file-read-data (subpath \"$CANDIDATE\"))(deny file-write* (subpath \"$USER_ROOT\"))(allow file-write* (subpath \"$CANDIDATE\"))(deny network-outbound)(deny network-inbound)"
+HOME="$RUN/client/home" TMPDIR="$RUN/client/tmp" PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+  /usr/bin/sandbox-exec -p "$CLIENT_PROFILE" /usr/bin/python3 "$RUN/client/client.py" \
+  "$RUN/client/driver" "$RUN/client/projects" "$EXPECTED" independent > "$RUN/client/client-2.log"
+HOME="$RUN/client/home" TMPDIR="$RUN/client/tmp" PATH="$RUN/bin:/usr/bin:/bin:/opt/homebrew/bin" \
+  PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 /usr/bin/sandbox-exec -p "$HOST_PROFILE" \
+  "$RUN/bin/node" "$RUN/client/reopen.mjs" "$CANDIDATE/generated2-host" \
+  "$CANDIDATE/native-sdk" "$RUN/client" "$RUN/proof.json" > "$RUN/client/reopen.log"
 ```
 
-The exact macOS SDK path above was present on the tested machine; select the
-installed system SDK when reproducing elsewhere. Confirm sandbox controls and
-both process exit statuses before treating outputs as evidence. If publication
-or process outcome is unknown, stop, inspect and read back existing files;
-do not replay against the same names. The test client is not a general-purpose
-file importer, GUI application, or platform qualification suite.
+All commands must succeed before proceeding. The historical project hash in
+RESULTS identifies that earlier run only; do not require it for a fresh export.
+If publication or process outcome is unknown, stop, inspect and read back
+existing files; do not replay against the same names. The test client is not a
+general-purpose file importer, GUI application, or platform qualification suite.
