@@ -608,9 +608,7 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
     add_test(NAME G4SkiaBrushPrimitiveDab COMMAND axiom_render_skia_brush_primitive_tests)
     add_executable(axiom_render_chalk_texture_tests
         tests/chalk_texture_test.cpp)
-    target_link_libraries(axiom_render_chalk_texture_tests PRIVATE canvas_runtime_render)
-    target_include_directories(axiom_render_chalk_texture_tests PRIVATE
-      "${CANVAS_SKIA_SDK_ROOT}")
+    target_link_libraries(axiom_render_chalk_texture_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
     target_compile_features(axiom_render_chalk_texture_tests PRIVATE cxx_std_20)
     if(MSVC)
       target_compile_options(axiom_render_chalk_texture_tests
@@ -624,10 +622,7 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
     add_test(NAME G4SkiaChalkTexture COMMAND axiom_render_chalk_texture_tests)
     add_executable(axiom_render_chalk_continuous_texture_tests
         tests/chalk_continuous_texture_test.cpp)
-    target_link_libraries(axiom_render_chalk_continuous_texture_tests PRIVATE canvas_runtime_render)
-    target_include_directories(axiom_render_chalk_continuous_texture_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/runtime/render/include
-        "${CANVAS_SKIA_SDK_ROOT}")
+    target_link_libraries(axiom_render_chalk_continuous_texture_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
     target_compile_features(axiom_render_chalk_continuous_texture_tests PRIVATE cxx_std_20)
     if(MSVC)
       target_compile_options(axiom_render_chalk_continuous_texture_tests
@@ -901,10 +896,10 @@ if(CANVAS_RENDER_BUILD_TESTS AND BUILD_TESTING)
 
     if(MSVC)
         target_compile_options(axiom_render_frame_orchestration_tests
-            PRIVATE /W4 /permissive- /WX /EHsc)
+            PRIVATE /W4 /permissive- /WX /EHsc /UNDEBUG)
     else()
         target_compile_options(axiom_render_frame_orchestration_tests
-            PRIVATE -Wall -Wextra -Wpedantic -Werror)
+            PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
     endif()
 
     add_test(NAME G3FrameOrchestration COMMAND axiom_render_frame_orchestration_tests)

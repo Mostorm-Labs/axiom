@@ -330,7 +330,7 @@ int main() {
     const fs::path invalid = scratch / "invalid-canonical.axsnap";
     auto invalid_bytes = fixture_bytes;
     assert(invalid_bytes.size() > 20U && invalid_bytes[0] == 0x0aU && invalid_bytes[2] == 0x0aU && invalid_bytes[3] == 0x10U);
-    std::fill(invalid_bytes.begin() + 4, invalid_bytes.begin() + 20, 0U);
+    std::fill(invalid_bytes.begin() + 4, invalid_bytes.begin() + 20, std::uint8_t{0});
     std::ofstream(invalid, std::ios::binary).write(reinterpret_cast<const char*>(invalid_bytes.data()), static_cast<std::streamsize>(invalid_bytes.size()));
     expectFailure(binary, " --fixture '" + invalid.string() + "' --output-dir '" + clean_output.string() + "'", clean_output);
 
