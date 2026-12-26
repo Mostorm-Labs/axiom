@@ -126,3 +126,21 @@ is `3231dec166d958b6e2f9fc4f99073b1ac5a15aca67a17595e0a22cad36b7b940`.
 Verify its digest before any further attempt; a changed file or existing output
 requires inspection, not automatic replay. This headless test needs an exclusive
 browser window and does not start or share an interactive demo.
+
+`isolation-probe.py` calibrates source, candidate, temporary write and network
+checks on a controlled macOS child. It uses private `sandbox_check` SPI and
+is not a browser or a complete security assessment. For this task's retained
+candidate, run from the worktree root:
+
+```sh
+python3 verification/w14-install/isolation-probe.py \
+  --source "$PWD/CMakeLists.txt" \
+  --candidate "$PWD/out/w14-candidate/native-sdk/native-manifest.json" \
+  --user-root /Users/qing --candidate-root "$PWD/out/w14-candidate"
+```
+
+The optional process inspection checks an exact executable and two policy
+queries only; it does not validate a process tree or establish network
+isolation. See RESULTS for the prerequisites and remaining independent-client
+gap. Do not launch WebKit in the real user's account as a substitute for an
+isolated GUI environment.

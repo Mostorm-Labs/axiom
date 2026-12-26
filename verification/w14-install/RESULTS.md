@@ -214,3 +214,30 @@ This identifies the second attempt's startup failure; it does not prove the same
 cause for the first, silent failure. The application did not load, so there
 is no independent Web editing, resource preservation or cross-application
 acceptance. The tested source-read and user-file isolation was not relaxed.
+
+### Isolation environment investigation
+
+The follow-up did not start another browser. No provisioned offline VM or
+independent GUI environment with verified source and user-data denial was
+identified on this host. In a controlled child process, the probe in
+`isolation-probe.py` verified actual rejection of a source read and an
+outside-candidate write, successful candidate reads and writes, and rejection
+of a non-loopback connection while a loopback control connected. These checks
+calibrate the test profile; they do not establish the isolation of Chrome,
+WebKit or their child processes. A restricted outer Seatbelt profile followed
+by a new sandbox initialization returned `Operation not permitted` (exit 71),
+consistent with the second Chrome failure. A generic `sandbox_check` network
+denial cannot by itself distinguish complete network denial from a profile
+that allows selected destinations.
+
+A sandboxed WKWebView consumer is a possible investigation, not an established
+working environment or browser result. It needs a disposable isolated GUI
+account or offline VM that does not expose the real source or user data, a
+private nonpersistent WebKit data store, independently verified source-read,
+user-write and network denial for the app and every WebKit helper, and only
+the installed SDK and synthetic fixture. App Sandbox creates a container in
+the account's home, so changing HOME in the current account is not sufficient
+evidence. File-URL module loading, WASM and secure-context support also remain
+unverified. If any prerequisite fails, stop without editing; do not disable a
+browser sandbox or relax the source and user-data protections. The original
+fixture and the second Chrome log were rehashed and matched the values above.
