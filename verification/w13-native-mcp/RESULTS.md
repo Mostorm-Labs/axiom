@@ -119,8 +119,9 @@ listed eight tools, while `open_board` and `query_board` returned
 `FILE_OPERATION_FAILED` without changing the fixture; W11
 `file_outcome_test.py` also failed. The worker reported Python 3.12.10 lacks
 `O_DIRECTORY`, `O_NOFOLLOW`, `O_NONBLOCK` and `dir_fd`. This is a reported
-platform result, not a local Windows run; the exact child executable and
-installed-package hashes remain for that worker to confirm.
+platform result relayed by the coordinator, not a local Windows run. The later
+interpreter and helper checks are recorded below; package artifact hashes and
+full candidate revisions remain pending.
 
 The helper in the 0.6.6 baseline, the `a127f7c4fc8d599359de903e393e34b6793e5220`
 0.7.0 source, and the macOS-installed 0.7.0 package's `dist/files.py` is
@@ -137,8 +138,8 @@ reads relative to the handle with `O_NOFOLLOW|O_NONBLOCK`, and creates and
 fsyncs a temporary file before a no-replace, directory-relative hard link.
 Missing `O_DIRECTORY` or `O_NOFOLLOW` raises `AttributeError` before the root
 is opened, caught as `FILE_OPERATION_FAILED`; a missing executable can produce
-the same public error, so the exact invoked interpreter must be checked before
-attributing a particular remote run solely to flags. On macOS, a test-only
+the same public error. The later remote interpreter check below establishes
+that the reported Python process did start for the tested environment. On macOS, a test-only
 subprocess removed those three attributes before loading the installed 0.7.0
 helper: both read and create returned `FILE_OPERATION_FAILED`, the source was
 unchanged and no output appeared. This is a controlled simulation of missing
@@ -159,15 +160,44 @@ actual content before any deliberate transfer or new write; never reuse a
 foreign revision. HIMEKO reports no WSL distribution, and no alternative
 Windows-hosted POSIX path has been qualified in this task.
 
-For minimal confirmation on the existing Windows worker: record `where python3`
-and `python3 -c` output for version, flag and `os.supports_dir_fd` availability;
-compare the running `dist/files.py` digest to the value above; test the helper's
-read and exclusive create directly with a disposable authorized directory and
-record exit code, stderr and pre/post file hashes; distinguish interpreter
-startup failure from helper failure. Continue the independently planned Native
-checks with existing target security tests for directory replacement, reparse
-points, no-replace and unknown outcome, using synthetic inputs. Do not present
-handshake, a mocked helper, or an SDK-less CLI as a successful cross-entry
-100-round file comparison. Windows 0.7.0 execution and secure TS-on-Windows
-file operations remain unverified/unsupported by the observed path; Live and
-other product paths are separate.
+### HIMEKO follow-up relayed by the coordinator
+
+On Windows x64, both Native candidates reportedly completed 100/100 rounds.
+In each candidate's injected lost-response case the worker reports exactly one
+write and matching subsequent draft and file readbacks. These are Native
+readback results: they do **not** establish a TypeScript file rollback. The
+exact two candidate source/build revisions, artifact hashes, per-operation
+latency distributions, complete client/error coverage, and the fault-injection
+mechanism are still needed to identify and interpret those measurements.
+
+The 0.6.6 and 0.7.0 Windows `dist/files.py` both matched SHA-256
+`a934e9dbdb72906f4d20ed74c02db9a0138df2e9f9d807eafad9da536f54335c`.
+The coordinator reports `where.exe python3` in the process environment and
+Node `spawnSync` with the MCP SDK `getDefaultEnvironment` both resolved to the
+same CPython 3.12.10 venv in the test tree. The SDK environment lacked
+`PATHEXT`: there `where.exe python3` returned 1, `where.exe python3.exe` found
+the same interpreter, and Node launched it successfully. On that interpreter
+`O_DIRECTORY`, `O_NOFOLLOW`, and `O_NONBLOCK` were absent and
+`os.supports_dir_fd` was empty. The helper's first flag expression raised
+`AttributeError`. Direct helper read and create on **both** versions exited 1,
+with empty stdout and `FILE_OPERATION_FAILED` on stderr; the input digest
+`e5c43f767d75cfdf2f984d55d75b26470aaadcb0b40915ba810e043bcba15ea6`
+was unchanged and no output file appeared. These direct helper checks do not
+prove a complete 0.7.0 end-to-end result. The 0.6.6 end-to-end file failures
+and W11 failure remain as previously reported. Neither a Windows TS file
+comparison nor Native-to-TS file fallback passed.
+
+### Platform decision and open evidence
+
+macOS results cover the synthetic file-draft paths, the explicitly injected
+response-loss rollback to installed TS, the separate Native render and direct
+browser Web Runtime tests described above. Windows has the relayed Native
+100-round/readback observations but lacks a usable tested TS file fallback and
+cannot be marked as a passing Native-versus-TS switch. Linux has no real-host
+execution or accepted full Native SDK/Skia target; it remains uncovered. W14
+must separately accept each platform before changing the default entry; this
+record does not change it. Confirmation is still needed for Windows source and
+build revisions, manifest/CLI/TS package and helper hashes, client and command
+line, latency sample counts and quantiles, loss-injection order, output and
+security test coverage, and final worker receipt. No result implies power-loss
+durability, real product UI, remote transport, or full Live qualification.
