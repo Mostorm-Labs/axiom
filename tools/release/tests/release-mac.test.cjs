@@ -65,12 +65,12 @@ test('publication follows one approved owner and rejects cross-host reuse or rer
     const block=sdk.split('\n  '+name+':\n')[1].split(/\n  [a-z-]+:\n/)[0]
     if (name==='publish-web-preview') assert.match(block,/environment: axiom-release\n/)
     else if (name==='publish-npm') {
-      assert.match(block,/environment: .*github.event_name == 'push' && 'axiom-transfer-2104'/)
+      assert.match(block,/environment: .*github.event_name == 'push' && 'axiom-transfer-2105'/)
       assert.match(block,/runs-on: .*github.event_name == 'push' && 'ubuntu-24.04'/)
       assert.match(block,/needs.publish.outputs.web_proof/)
       assert.doesNotMatch(block,/AXIOM_SEALED_IDENTITY|AXIOM_XFER_/)
     }
-    else assert.match(block,/environment: .*github.event_name == 'push' && 'axiom-release-2104' \|\| 'axiom-release'/)
+    else assert.match(block,/environment: .*github.event_name == 'push' && 'axiom-release-2105' \|\| 'axiom-release'/)
     assert.match(block,/fromJSON\(needs.mac-owner.outputs.selector\)/)
     assert.match(block.split('uses: actions\/checkout')[0],/\*verify-delivery-mac|MAC_SCOPE:/)
   }
@@ -122,27 +122,19 @@ test('SDK and RN resolve the frozen selector for Windows, Apple and delivery',()
     ({group:'Default',labels:['self-hosted','macOS','ARM64',label]}))]) {
     const selector=JSON.stringify(target)
     assert.deepEqual(select(sdk,'build',selector,{platform:'web'}),target)
-    assert.deepEqual(select(sdk,'handoff',selector,{role:'web'}),target)
     const owner=typeof target==='string'?'hosted':target.labels.at(-1).split('-').at(-1)
     assert.deepEqual(select(rn,'native',selector,{platform:'apple'},{owner}),target)
-    const windows=select(sdk,'build-windows',selector,{platform:'windows'})
     const winrn=select(rn,'native',selector,{platform:'winrn'},{owner})
     if (owner==='hosted') {
       const sealed = {owner,recipient:'age-public'}
-      assert.equal(select(sdk,'build-windows',selector,{platform:'windows'},sealed),'windows-2025')
       assert.equal(select(rn,'native',selector,{platform:'winrn'},sealed),'windows-2025')
       assert.equal(select(sdk,'build',selector,{platform:'web'},sealed),'macos-15')
       assert.equal(select(rn,'native',selector,{platform:'apple'},sealed),'macos-15')
-      assert.equal(windows,'windows-2025')
       assert.equal(winrn,'windows-2025')
-      assert.equal(select(sdk,'handoff',selector,{role:'winrn'}),'macos-15')
       continue
     }
-    assert.equal(windows.group,'nearcast-tx-release-service')
     assert.equal(winrn.group,'windows-build-signing')
-    assert.equal(select(sdk,'handoff',selector,{role:'winrn'}).group,'windows-build-signing')
   }
-  assert.match(sdk.split('\n  cleanup-delivery:\n')[1],/runs-on: \*handoff-host/)
 })
 
 test('standalone RN, nested Apple and cleanup require exact assignment even on drift',async()=>{
@@ -162,54 +154,24 @@ test('hosted release routes never request a local regression child or remote cle
   }
   const main=yaml('main-regression')
   assert.match(main,/MAC_POLICY: .*inputs.hosted && 'hosted'/)
-  assert.match(main,/RELEASE_HOSTED: .*inputs.hosted/)
+  assert.doesNotMatch(main, /route_win|main-local-win|platform:'win'/)
+  assert.match(main, /windows:\n    needs: admit\n    uses: .*ci-sdk.yml[\s\S]*platforms: '\["windows"\]'/)
+  assert.match(sdk, /uses: .*main-regression.yml\n    with:\n      hosted: true/)
   for (const text of [sdk,rn]) {
     assert.match(text,/github-hosted\/Windows\/X64/)
     assert.match(text,/install_msvc_14_51.ps1[\s\S]*windows-tools.ps1/)
     assert.match(text,/WINDOWS_SIGNER_SHA256:[\s\S]*local_delivery upload[\s\S]*if: always\(\) && env.PORTABLE == 'true'/)
     assert.match(text,/prefix \+ context.runId/)
   }
-  assert.equal(sdk.split(/role: .*owner == 'hosted' && '\["web"\]'/).length-1,2)
-  assert.match(sdk,/share.ps1" -Preflight[\s\S]*dispatch.ps1" -Preflight[\s\S]*verify.cmd[\s\S]*steps.share.outputs.dll/)
+  const nested = rn.split('\n  native:\n')[1].split('\n    permissions:')[0]
+  assert.match(nested, /!inputs.release_build_number && github.event_name == 'workflow_dispatch'/)
+  assert.match(nested, /inputs.owner == 'hosted' &&\s+inputs.reviewed_sha == github.sha && inputs.release_build_number == format/)
+  assert.doesNotMatch(sdk, /windows-ci-0|desktop_packet|desktop-(ready|accept|preflight)|g0-physical|\.github\\desktop\\(dispatch|share|verify)|Session 1|AXIOM_DESKTOP|nearcast-tx-release-service/)
+  assert.match(sdk, /build-windows:\n[\s\S]*?runs-on: windows-2025\n[\s\S]*?steps: \*producer-steps/)
+  assert.match(sdk, /build_preview\.py --platform windows .*--output "%ROOT%\\packages"[\s\S]*WINDOWS_PROOF=[\s\S]*local_delivery windows/)
+  assert.match(yaml('g0-physical'), /workflow_dispatch:/)
   for(const name of ['share','dispatch','receive'])
     assert.match(fs.readFileSync(path.join(root,'desktop',name+'.ps1'),'utf8'),/require-runner\.ps1/)
-})
-
-test('only hardware consumption is bound to 463, for both phases and the same SHA',async()=>{
-  const desktop=sdk.split('\n  desktop-ready:\n')[1].split(/\n  \S/)[0]
-  const guard=desktop.split('id: assignment\n')[1].split('          script: |\n')[1].split('\n      - ')[0]
-  const verify=new AsyncFunction('github','context','process','setTimeout',guard)
-  for (const phase of ['ready','accept']) {
-    const env={RUNNER_NAME:'windows-ci-02',RUNNER_OS:'Windows',RUNNER_ENVIRONMENT:'self-hosted',
-      RUNNER_ARCH:'X64',PHASE:phase,GITHUB_JOB:'desktop-'+phase,RELEASE_RECIPIENT:'age1'+'a'.repeat(58)}
-    const context={eventName:'push',ref:'refs/tags/v2.10.4',runId:42,sha:'a'.repeat(40)}
-    const job={id:123,name:'sdk / desktop-'+phase,runner_name:env.RUNNER_NAME,
-      runner_group_name:'nearcast-tx-release-service',runner_id:463,run_id:42,
-      run_attempt:1,head_sha:context.sha,status:'in_progress',labels:['self-hosted','Windows','X64','build',env.RUNNER_NAME]}
-    const run=(changes={},extra={},sha=context.sha,frames=[])=>{
-      const actions={listJobsForWorkflowRunAttempt:async({run_id,attempt_number})=>{
-        assert.equal(run_id,42)
-        assert.equal(attempt_number,1)
-        return {data:frames.shift() || {total_count:1,jobs:[{...job,...changes}]}}
-      }}
-      return verify({rest:{actions,repos:{getCommit:async()=>({data:{sha}})}}},context,
-        {env:{...env,...extra}},resolve=>resolve())
-    }
-    await run()
-    await run({}, {}, context.sha,[{total_count:0,jobs:[]},{total_count:2,jobs:[job]},
-      {total_count:1,jobs:[{...job,runner_id:0,status:'queued'}]}])
-    for (const frame of [{total_count:2,jobs:[job,job]}, {total_count:1,jobs:[{...job,status:'completed'}]},
-      {total_count:2,jobs:[{...job,id:124}]}, {total_count:2,jobs:[{...job,runner_id:464}]}])
-      await assert.rejects(run({}, {}, context.sha,[frame]))
-    for (const changed of [{runner_id:464},{runner_name:'other'},{runner_group_name:'Default'}, {name:'wrong'},
-      {run_id:4},{run_attempt:2},{head_sha:'foreign'},{status:'queued'},{labels:[]}])
-      await assert.rejects(run(changed))
-    await assert.rejects(run({},{RUNNER_ENVIRONMENT:'github-hosted'}))
-    await assert.rejects(run({},{GITHUB_JOB:'build-windows'}))
-    await assert.rejects(run({}, {}, 'different'))
-  }
-  assert.doesNotMatch(desktop,/verify\.cmd|build_native_sdk|npm publish|upload-artifact/)
-  assert.match(desktop,/share.ps1 -Preflight[\s\S]*dispatch.ps1 -Preflight[\s\S]*desktop_packet[\s\S]*HOSTED_DLL[\s\S]*dispatch.ps1 -CleanupOnly/)
 })
 
 test('only the tag verifier and publishers may unwrap packets, uploads are exact and expire',()=>{
@@ -219,7 +181,7 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
   assert.doesNotMatch(wrapper,/AXIOM_HANDOFF_KEY|AXIOM_SEALED_IDENTITY|secrets\s*\[|secrets:\s*inherit/)
   const jobBody = name => sdk.split('\n  '+name+':\n')[1].split(/\n  \S/)[0]
   const credentials = jobBody('credentials')
-  assert.match(credentials,/environment: .*github.event_name == 'push' && 'axiom-release-2104'/)
+  assert.match(credentials,/environment: .*github.event_name == 'push' && 'axiom-release-2105'/)
   assert.doesNotMatch(credentials,/AXIOM_SEALED_IDENTITY/)
   for (const name of ['publish','publish-protocol']) {
     assert.match(jobBody(name),/ - \*protocol-proof/)
@@ -228,15 +190,15 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
   assert.match(jobBody('publish-mcp'),/ - \*npm-restore/)
   for (const name of ['verify-release','publish','publish-rn-npm','publish-web-first']) {
     assert.match(jobBody(name),/AXIOM_EXPECTED_RECIPIENT: .+outputs.recipient/)
-    assert.match(jobBody(name),/AXIOM_SEALED_IDENTITY: .*secrets\.AXIOM_XFER_2104_/)
+    assert.match(jobBody(name),/AXIOM_SEALED_IDENTITY: .*secrets\.AXIOM_XFER_2105_/)
   }
-  assert.match(rn,/environment: .*github.event_name == 'push' && 'axiom-transfer-2104'/)
+  assert.match(rn,/environment: .*github.event_name == 'push' && 'axiom-transfer-2105'/)
   for (const job of ['protocol-candidate','build','build-windows','react-native','handoff','cleanup-delivery']) {
     const block=jobBody(job)
-    if (['protocol-candidate','build'].includes(job)) assert.match(block,/environment: .*'axiom-transfer-2104'/)
+    if (['protocol-candidate','build'].includes(job)) assert.match(block,/environment: .*'axiom-transfer-2105'/)
     assert.doesNotMatch(block,/AXIOM_HANDOFF_KEY|AXIOM_XFER_|AXIOM_SEALED_IDENTITY|AXIOM_NPM_TOKEN/)
   }
-  assert.match(sdk,/verify-release:\n    environment: .*'axiom-verify-2104'/)
+  assert.match(sdk,/verify-release:\n    environment: .*'axiom-verify-2105'/)
   assert.match(sdk,/if: github.event_name == 'push'[\s\S]*registry_receipt.py --verify-push/)
   assert.match(sdk,/Verified protocol packet [\s\S]*exchange restore protocol-artifact/)
   assert.match(sdk,/gh release upload .+\.zip release-assets\/SHA256SUMS release-assets\/release.json\n +python3 -m tools.release.local_delivery verify-draft/)
@@ -255,12 +217,13 @@ test('the protected tag writes Web first and only advances from verified results
   const run = (name, overrides={}, event={}) => {
     const source = job(name).split('    if: >-\n')[1].split(/\n    \S/)[0]
       .replace(/needs\.([\w-]+)/g,"needs['$1']")
-    const success = {result:'success',outputs:{recipient:'release',owner:'hosted',proof:'proof',packet:'packet',accepted:'packet'}}
-    const needs = new Proxy({'desktop-ready':{result:'success',outputs:{recipient:'hardware'}},
-      'protocol-check':{result:'skipped'},'desktop-preflight':{result:'skipped'},...overrides},
-      {get:(jobs,key)=>jobs[key] || success})
+    const success = {result:'success',outputs:{recipient:'release',owner:'hosted',proof:'proof',
+      web_packet:'web',windows_packet:'windows',apple_packet:'apple',winrn_packet:'winrn',include_rn:'true'}}
+    const needs = Object.fromEntries(job(name).match(/needs: \[([^\]]+)\]/)[1].split(', ').map(key=>[key,success]))
+    if ('protocol-check' in needs) needs['protocol-check']={result:'skipped'}
+    Object.assign(needs, overrides)
     return new Function('github','needs','inputs','cancelled','startsWith','return ('+source+')')(
-      {event_name:'push',ref:'refs/tags/v2.10.4',ref_protected:true,...event},needs,{},()=>false,(s,p)=>s.startsWith(p))
+      {event_name:'push',ref:'refs/tags/v2.10.5',ref_protected:true,...event},needs,{},()=>false,(s,p)=>s.startsWith(p))
   }
   for (const scope of ['true','false','']) {
     const selected=run('publish-rn-npm',{'verify-release':{result:'success',outputs:{include_rn:scope}}})
@@ -270,38 +233,47 @@ test('the protected tag writes Web first and only advances from verified results
   assert.match(rn,/inputs.release_build_number && !inputs.include_rn.*\["apple"\]/)
   assert.match(job('publish-rn-npm'),/tools.release.rn_publish[\s\S]*if: github.event_name == 'workflow_dispatch'[\s\S]*npm publish/)
   const first=job('publish-web-first')
-  assert.match(first,/runs-on: macos-15[\s\S]*environment: axiom-release-2104/)
+  assert.match(first,/runs-on: macos-15[\s\S]*environment: axiom-release-2105/)
   assert.doesNotMatch(first,/: write|gh release|npm publish/)
-  assert.match(first,/\*protocol-proof[\s\S]*web_first restore[\s\S]*vars.AXIOM_DESKTOP_RECIPIENT[\s\S]*web_first publish/)
+  assert.match(first,/\*protocol-proof[\s\S]*web_first restore[\s\S]*Recheck main and tag[\s\S]*web_first publish/)
   assert.ok(run('publish-web-first'))
-  for(const key of ['identity','regression-proof','desktop-ready','build','release-conformance','release-semantic','protocol-candidate']) {
+  for(const key of ['identity','regression-proof','build','release-conformance','release-semantic','protocol-candidate']) {
     for(const result of ['skipped','cancelled','failure']) {
       assert.ok(!run('publish-web-first',{[key]:{result,outputs:{}}}))
     }
   }
   for(const event of [{ref_protected:false},{ref:'refs/tags/v2.10.2'},{event_name:'workflow_dispatch'}])
     assert.ok(!run('publish-web-first',{},event))
-  assert.ok(!run('publish-web-first',{'desktop-ready':{result:'success',outputs:{recipient:'release'}}}))
+  assert.ok(!run('publish-web-first',{identity:{result:'success',outputs:{recipient:''}}}))
   for(const name of ['build-windows','react-native','publish']) {
     assert.ok(run(name))
     for(const predecessor of [{result:'failure'},{result:'success',outputs:{proof:''}}])
       assert.ok(!run(name,{'publish-web-first':predecessor}))
   }
+  for (const stage of ['build','build-windows','react-native','handoff'])
+    assert.ok(!run(stage,{'mac-owner':{result:'success',outputs:{owner:'490'}}}))
   assert.ok(run('handoff'))
-  for(const state of [{result:'failure'},{result:'skipped'},{result:'success',outputs:{accepted:'other'}}])
-    assert.ok(!run('handoff',{'desktop-accept':state}))
+  for (const stage of ['build','build-windows','react-native','release-semantic','release-conformance']) {
+    for (const result of ['cancelled','skipped','failure'])
+      assert.ok(!run('handoff',{[stage]:{result,outputs:{}}}))
+  }
+  assert.ok(!run('handoff',{'build-windows':{result:'success',outputs:{windows_packet:''}}}))
+  const nativeOnly = {'react-native':{result:'success',outputs:{apple_packet:'apple',winrn_packet:''}}}
+  assert.ok(!run('handoff',nativeOnly))
+  assert.ok(run('handoff',{...nativeOnly,identity:{result:'success',outputs:{include_rn:'false'}}}))
+  for (const stage of ['verify-release','cleanup-delivery','regression-proof']) {
+    for (const result of ['failure','cancelled','skipped'])
+      assert.ok(!run('publish',{[stage]:{result}}))
+  }
   assert.match(job('publish'),/WEB_PROOF: .*needs\.publish-web-first\.outputs\.proof[\s\S]*web_first verify[\s\S]*gh release create/)
   assert.match(job('publish-npm'),/if: github\.event_name == 'workflow_dispatch'[\s\S]*npm publish/)
-  assert.match(job('identity'),/refs\/tags\/v2\.10\.4.*test "\$GITHUB_EVENT_NAME" = push/)
+  assert.match(job('identity'),/refs\/tags\/v2\.10\.5.*test "\$GITHUB_EVENT_NAME" = push/)
 })
 
-test('the hardware public key must be independently pinned before the Web write',()=>{
-  const check=sdk.split('ACTUAL: ${{ needs.desktop-ready.outputs.recipient }}\n')[1].split('run: |\n')[1].split('\n')[0]
-  const key='age1'+'d'.repeat(58), release='age1'+'r'.repeat(58)
-  const verify=(pin,value)=>spawnSync('bash',['-c',check],{env:{EXPECTED:pin,ACTUAL:value,AXIOM_EXPECTED_RECIPIENT:release}}).status
-  assert.equal(verify(key,key),0)
-  for(const [pin,value] of [['',key],['',''],[key,release],[release,release],[key,key.toUpperCase()]])
-    assert.notEqual(verify(pin,value),0)
+test('the first registry write still rechecks both source refs',()=>{
+  const step=sdk.split('name: Recheck main and tag')[1].split('\n      - ')[0]
+  assert.match(step,/commits\/refs\/heads\/main.*GITHUB_SHA/)
+  assert.match(step,/commits\/\$GITHUB_REF.*GITHUB_SHA/)
 })
 
 test('protected SDK push selects one hosted lane and runs RELEASE checks in that attempt',async()=>{
@@ -313,10 +285,10 @@ test('protected SDK push selects one hosted lane and runs RELEASE checks in that
   assert.doesNotMatch(direct,/: write|secrets\.|sdk_route\.py|dispatches|self-hosted|continue-on-error/)
   const bind=new AsyncFunction('github','context','core','process',
     direct.split('          script: |\n')[1].split('\n      - ')[0])
-  const repo={owner:'Mostorm-Labs',repo:'axiom'},sha='a'.repeat(40),ref='refs/tags/v2.10.4'
+  const repo={owner:'Mostorm-Labs',repo:'axiom'},sha='a'.repeat(40),ref='refs/tags/v2.10.5'
   const runId=190,actor='luckievan',eventName='push',repository={id:1306396623}
   const path='.github/workflows/sdk-preview-release.yml'
-  const base={id:runId,path,run_attempt:1,run_number:42,head_sha:sha,head_branch:'v2.10.4',event:eventName,
+  const base={id:runId,path,run_attempt:1,run_number:42,head_sha:sha,head_branch:'v2.10.5',event:eventName,
     repository,head_repository:repository,actor:{login:actor},triggering_actor:{login:actor},status:'in_progress'}
   const proof=[runId,1,sha,ref].join(':')
   const simulate=async(role,overrides={},run={},drift='')=>{

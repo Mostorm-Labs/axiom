@@ -59,30 +59,6 @@ jobs:
           result-encoding: string
           script: |
             return require('./.github/routing/main-route.cjs')({github, context, core, platform:'mac'})
-  route_win:
-    needs: admit
-    permissions:
-      actions: write
-      contents: read
-    runs-on: ubuntu-24.04
-    timeout-minutes: 175
-    outputs:
-      target: ${{ steps.route.outputs.result }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          sparse-checkout: .github/routing
-      - id: route
-        env:
-          RELEASE_HOSTED: ${{ inputs.hosted }}
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        with:
-          result-encoding: string
-          script: |
-            return require('./.github/routing/main-route.cjs')({github, context, core, platform:'win',
-              policy:process.env.RELEASE_HOSTED === 'true' ? 'hosted' : 'local-first'})
   conformance:
     needs: admit
     uses: ./.github/workflows/g0-conformance.yml
@@ -100,8 +76,7 @@ jobs:
       regression_sha: ${{ github.sha }}
       platforms: '["web"]'
   windows:
-    needs: route_win
-    if: ${{ !cancelled() && (needs.route_win.result == 'success' && needs.route_win.outputs.target == 'hosted') }}
+    needs: admit
     uses: ./.github/workflows/ci-sdk.yml
     with:
       regression_sha: ${{ github.sha }}
@@ -142,7 +117,7 @@ jobs:
     if: ${{ always() }}
     outputs:
       evidence: ${{ steps.proof.outputs.evidence }}
-    needs: [admit, conformance, semantic, route_mac, route_win, web, windows, apple, native, infrastructure, release_contract, windows_adapter, android_adapter]
+    needs: [admit, conformance, semantic, route_mac, web, windows, apple, native, infrastructure, release_contract, windows_adapter, android_adapter]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

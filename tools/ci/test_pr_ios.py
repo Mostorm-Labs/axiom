@@ -48,8 +48,7 @@ class HostedBundle(unittest.TestCase):
             self.assertEqual(path.read_text().strip(), 'evidence=' + proof)
 
         jobs = {k: dict(result='success') for k in REQUIRED}
-        for name in ('route_mac', 'route_win'):
-            jobs[name]['outputs'] = {'target': 'hosted'}
+        jobs['route_mac']['outputs'] = {'target': 'hosted'}
         outputs = dict(device='success', simulator='success', adapter='success', evidence=proof)
         jobs['apple']['outputs'] = outputs
         self.assertEqual(check(jobs, env), proof)

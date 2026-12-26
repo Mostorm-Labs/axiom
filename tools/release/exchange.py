@@ -4,7 +4,6 @@ import http.client
 import json
 import os
 from pathlib import Path
-import platform
 import re
 import shutil
 import subprocess
@@ -13,14 +12,11 @@ import tempfile
 from urllib.parse import urlsplit
 import zipfile
 
+from tools.release.age_tool import install
+
 REPO = 'Mostorm-Labs/axiom'
 API = '/repos/' + REPO + '/actions/artifacts/'
 LIMIT = 2 * 1024**3
-# github.com/FiloSottile/age/releases/tag/v1.4.0. No PATH lookups or plugins.
-AGE = {
-    ('Darwin', 'arm64'): ('darwin-arm64.tar.gz', '4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876'),
-    ('Windows', 'amd64'): ('windows-amd64.zip', '127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f'),
-}
 
 
 def require(ok):
@@ -59,39 +55,15 @@ def request(host, path, dest=None, token=None):
 
 
 def download(host, path, dest, token=None):
+    require(host == 'api.github.com')
     location = request(host, path, dest, token)
     if location is not None:
         u = urlsplit(location)
         require(u.scheme == 'https' and u.hostname and u.netloc == u.hostname and u.query
                 and re.search(r'(?:^|&)(?:sig|X-Amz-Signature)=[^&]+', u.query)
                 and not u.fragment and u.path.startswith('/') and not u.path.startswith('//')
-                and (u.hostname == 'release-assets.githubusercontent.com' if host == 'github.com'
-                     else re.fullmatch(r'productionresults[a-z0-9]+\.blob\.core\.windows\.net|results-receiver\.actions\.githubusercontent\.com', u.hostname)))
+                and re.fullmatch(r'productionresults[a-z0-9]+\.blob\.core\.windows\.net|results-receiver\.actions\.githubusercontent\.com', u.hostname))
         require(request(u.hostname, u.path + '?' + u.query, dest) is None)
-
-
-def install(folder):
-    suffix, checksum = AGE[platform.system(), platform.machine().lower()]
-    archive = folder / suffix
-    download('github.com', '/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-' + suffix, archive)
-    require(digest(archive) == checksum)
-    binary = folder / ('age.exe' if suffix.endswith('.zip') else 'age')
-    with binary.open('xb') as target:
-        if suffix.endswith('.zip'):
-            with zipfile.ZipFile(archive) as z:
-                target.write(z.read('age/age.exe'))
-                with (folder / 'age-keygen.exe').open('xb') as keygen:
-                    keygen.write(z.read('age/age-keygen.exe'))
-        else:
-            with tarfile.open(archive) as z:
-                with z.extractfile('age/age') as stream:
-                    shutil.copyfileobj(stream, target)
-                generator = folder / 'age-keygen'
-                with z.extractfile('age/age-keygen') as stream, generator.open('xb') as keygen:
-                    shutil.copyfileobj(stream, keygen)
-                generator.chmod(0o700)
-    binary.chmod(0o700)
-    return binary
 
 
 def identity_line():
@@ -137,24 +109,15 @@ def binding(role, files):
             and e['GITHUB_WORKFLOW_REF'] == REPO + '/.github/workflows/sdk-preview-release.yml@' + tag
             and re.fullmatch('[1-9][0-9]*', run) and re.fullmatch('[0-9a-f]{40}', sha)
             and re.fullmatch('[1-9][0-9]*', e['GITHUB_RUN_NUMBER'])
-            and role in ('protocol', 'web', 'windows', 'winrn', 'apple', 'metadata', 'desktop')
+            and role in ('protocol', 'web', 'windows', 'winrn', 'apple', 'metadata')
             and files and all(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_.-]*', n)
                               and re.fullmatch('[0-9a-f]{64}', d) for n, d in files.items()))
     return dict(repository=1306396623, run=run, tag=tag, attempt=1, sha=sha,
                 build=e['GITHUB_RUN_NUMBER'], role=role, digests=files)
 
 
-def desktop_tag():
-    from tools.release.local_delivery import unsigned_windows_tag
-    return unsigned_windows_tag()
-
-
 def seal(role, files, directory):
     context = binding(role, files)
-    if role == 'desktop':
-        require(os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted' and os.environ['RUNNER_OS'] == 'Windows'
-                and os.environ['GITHUB_JOB'] == 'build-windows' and set(files) == {'request.zip'}
-                and context['tag'] == desktop_tag())
     root = Path(os.environ['RUNNER_TEMP']) / ('sealed-' + context['run'])
     root.mkdir(mode=0o700)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -191,14 +154,7 @@ def fetch(context, receipt, dest):
 
 def restore(entries, directory):
     e = os.environ
-    if 'desktop' in entries:
-        require(set(entries) == {'desktop'} and set(entries['desktop'][0]) == {'request.zip'}
-                and e['RUNNER_ENVIRONMENT'] == 'self-hosted' and e['RUNNER_NAME'] == 'windows-ci-02'
-                and e['RUNNER_OS'] == 'Windows' and e['RUNNER_ARCH'] == 'X64'
-                and e['GITHUB_JOB'] == 'desktop-accept' and e['GITHUB_REF'] == desktop_tag()
-                and e['AXIOM_EXPECTED_RECIPIENT'] != e['RELEASE_RECIPIENT'])
-    else:
-        require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'macOS')
+    require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'macOS')
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         binary = install(tmp)

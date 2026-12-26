@@ -163,12 +163,11 @@ def check_controls(actor, recipient, public_key):
     wrapper = (workflows / 'sdk-preview-release.yml').read_text()
     execute = (workflows / 'sdk-execute.yml').read_text()
     slot, = re.findall(r'^      (AXIOM_XFER_' + suffix + r'_[0-9A-F]{32}):$', execute, re.M)
-    desktop = 'AXIOM_DESKTOP_' + suffix
-    for key in (slot, desktop):
-        require(wrapper.count('      ' + key + ': ${{ secrets.' + key + ' }}\n') == 1)
-        require('      ' + key + ':\n        required: true\n' in execute)
-    require('secrets: inherit' not in wrapper + execute)
-    scopes = {'release': {slot}, 'verify': {slot}, 'desktop': {desktop}, 'transfer': set()}
+    require(re.fullmatch('age1[a-z0-9]{58}', recipient))
+    require(wrapper.count('      ' + slot + ': ${{ secrets.' + slot + ' }}\n') == 1)
+    require('      ' + slot + ':\n        required: true\n' in execute)
+    require('secrets: inherit' not in wrapper + execute and 'AXIOM_DESKTOP_' not in wrapper + execute)
+    scopes = {'release': {slot}, 'verify': {slot}, 'transfer': set()}
 
     def entries(path, field):
         page = api(path + '?per_page=100')
@@ -177,7 +176,7 @@ def check_controls(actor, recipient, public_key):
 
     for prefix in ('actions/secrets', 'actions/organization-secrets'):
         keys = {x['name'] for x in entries(prefix, 'secrets')}
-        require(not keys.intersection({slot, desktop}))
+        require(slot not in keys)
         if prefix == 'actions/secrets':
             require({'AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY'} <= keys)
     for role, expected in scopes.items():
@@ -191,9 +190,7 @@ def check_controls(actor, recipient, public_key):
         require(policy['type'] == 'tag' and policy['name'] == tag)
         require({x['name'] for x in entries(path + '/secrets', 'secrets')} == expected)
     variables = {x['name']: x['value'] for x in entries('environments/axiom-release-' + suffix + '/variables', 'variables')}
-    pin = variables['AXIOM_DESKTOP_RECIPIENT']
-    require(re.fullmatch('age1[a-z0-9]{58}', pin) and pin != recipient and
-            variables['AXIOM_RELEASE_MAC_POLICY'] == variables['AXIOM_RELEASE_MAC_TARGETS'] == 'hosted'
+    require(variables['AXIOM_RELEASE_MAC_POLICY'] == variables['AXIOM_RELEASE_MAC_TARGETS'] == 'hosted'
             and variables['AXIOM_REGISTRY_TOOL_SHA256'] == tool_digest()
             and public_key.name.endswith('.pub') and
             variables['AXIOM_REGISTRY_SIGNER'] == ' '.join(public_key.read_text().split()[:2]))

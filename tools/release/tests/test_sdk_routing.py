@@ -18,7 +18,7 @@ class TestRouting(TestCase):
             self.assertNotIn('self-hosted', block)
         self.assertEqual(workflow.count('actions: write'), 1)
         self.assertIn('permissions: &queue-permissions\n      actions: write\n      contents: read\n    uses: ./.github/workflows/sdk-route.yml', workflow)
-        self.assertEqual(workflow.count('actions/upload-artifact'), 4)
+        self.assertEqual(workflow.count('actions/upload-artifact'), 3)
         self.assertEqual(workflow.count('actions/download-artifact'), 0)
         self.assertIn('Verified protocol SHA256', workflow)
         for job in ['publish', 'publish-npm', 'publish-rn-npm', 'publish-mcp']:
@@ -30,7 +30,7 @@ class TestRouting(TestCase):
         self.assertIn('github.triggering_actor == github.actor', rn)
         self.assertEqual(rn.count('secrets.'), 1)
         self.assertIn('secrets.AXIOM_STORE_TOKEN', rn)
-        self.assertIn("inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2104' || 'axiom-transfer')", rn)
+        self.assertIn("inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2105' || 'axiom-transfer')", rn)
         self.assertNotIn('contents: write', rn)
 
     def test_direct_pr_policy_is_restricted_in_both_workflows(self):
@@ -70,8 +70,9 @@ class TestRouting(TestCase):
         module.loader.exec_module(summary)
         version = json.loads((ROOT / 'sdk/version.json').read_text())['version']
         with tempfile.TemporaryDirectory() as temp, patch.dict(
-                os.environ, ROOT=temp, AXIOM_BUILD_NUMBER='150', GITHUB_STEP_SUMMARY=temp+'/summary'):
-            folder = Path(temp) / 'packet/packages'
+                os.environ, ROOT=temp, RUNNER_ENVIRONMENT='github-hosted', AXIOM_BUILD_NUMBER='150',
+                GITHUB_STEP_SUMMARY=temp+'/summary'):
+            folder = Path(temp) / 'packages'
             folder.mkdir(parents=True)
             for name in ['axiom-sdk-windows.zip', 'axiom-demo-windows.zip']:
                 with zipfile.ZipFile(folder/name, 'w') as archive:

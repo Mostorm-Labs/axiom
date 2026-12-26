@@ -88,10 +88,10 @@ jobs:
       build: '0'
   native:
     needs: source
-    environment: ${{ inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2104' || 'axiom-transfer') || 'axiom-validation' }}
+    environment: ${{ inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2105' || 'axiom-transfer') || 'axiom-validation' }}
     name: ${{ inputs.role && format('{0} {1}', inputs.lane, inputs.role) || format('native ({0})', matrix.platform) }}
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
+      (!inputs.release_build_number && github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
       github.run_attempt == 1 && github.actor == github.triggering_actor &&
       (github.actor == 'github-actions[bot]' || github.actor == (github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan')) &&
       inputs.tag == github.sha && inputs.parent && inputs.build &&
@@ -101,7 +101,7 @@ jobs:
       ((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
        (!github.event.repository.private && github.actor == 'luckievan')) &&
       github.event_name != 'pull_request' && github.run_attempt == 1 &&
-       contains(fromJSON('["490","666","hosted"]'), inputs.owner) &&
+       inputs.owner == 'hosted' &&
        inputs.reviewed_sha == github.sha && inputs.release_build_number == format('{0}', github.run_number) &&
        (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))))
     permissions:
@@ -353,6 +353,11 @@ jobs:
         shell: powershell
         run: |
           & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
+      - name: Stage and verify pinned age without credentials
+        if: github.event_name == 'push' && inputs.recipient != ''
+        timeout-minutes: 5
+        working-directory: w${{ github.run_id }}
+        run: python -I -B tools/release/age_tool.py prepare
       - name: Stage private Windows inputs
         if: runner.os == 'Windows'
         working-directory: w${{ github.run_id }}
@@ -366,7 +371,7 @@ jobs:
         working-directory: w${{ github.run_id }}
         shell: cmd
         env:
-          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.4') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
+          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.5') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
         run: |
           call .github\routing\native-windows.cmd || exit /b 1
           python -m tools.release.local_delivery winrn || exit /b 1

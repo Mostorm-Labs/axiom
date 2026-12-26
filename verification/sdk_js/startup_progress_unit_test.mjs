@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 
-const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'axiom-startup-unit-'));
 
 const ARTIFACT_DECODED = 14_400_000;
@@ -18,10 +18,7 @@ async function stageTestSdk(dir) {
   await fs.mkdir(path.join(dir, 'internal'), {recursive: true});
   await fs.mkdir(path.join(dir, 'api/internal'), {recursive: true});
 
-  const copyApiFiles = ['axiom.mjs', 'internal/values.mjs', 'internal/controller.mjs', 'internal/managed-fonts.mjs', 'internal/scene-json.mjs'];
-  for (const rel of copyApiFiles) {
-    await fs.copyFile(path.join(repoRoot, 'sdk/api', rel), path.join(dir, 'api', rel));
-  }
+  await fs.cp(path.join(repoRoot, 'sdk/api'), path.join(dir, 'api'), {recursive: true});
 
   let webEntry = await fs.readFile(path.join(repoRoot, 'sdk/web/axiom.mjs'), 'utf8');
   webEntry = webEntry.replaceAll("'../api/", "'./api/");
@@ -43,10 +40,11 @@ export const wasmArtifact = Object.freeze({
 
 export default async function factory(moduleArg = {}) {
   const url = moduleArg.locateFile('axiom.wasm');
-  const observe = (target, pending) => moduleArg.axiomObserveFetch?.(target, pending) ?? pending;
+  const Module = moduleArg;
+  ${await fs.readFile(path.join(repoRoot, 'sdk/web/internal/observe-fetch.js'), 'utf8')}
   const hooks = globalThis.__axiomStartupTestHooks;
   const attempt = async () => {
-    const response = await observe(url, globalThis.fetch(url));
+    const response = await fetch(url);
     if (!response.ok) throw new Error('HTTP ' + response.status);
     const reader = response.body.getReader();
     while (true) {
@@ -464,6 +462,32 @@ try {
     });
   }
 
+  // Resource Timing starts inside fetch. Returning the promise can take more
+  // than the stale-entry tolerance on a busy machine, even for one request.
+  {
+    let calls = 0;
+    const {events} = await runScenario({
+      name: 'gzip-slow-fetch-return',
+      fetchHandler: (url, harness) => {
+        calls++;
+        const startTime = performance.now();
+        const now = performance.now;
+        performance.now = () => now() + 12;
+        return Promise.resolve(makeFakeResponse({
+          type: 'basic',
+          headers: {'Content-Type': 'application/wasm', 'Content-Encoding': 'gzip',
+                    'X-Axiom-Wasm-SHA256': ARTIFACT_SHA256},
+          chunks: [{bytes: ARTIFACT_DECODED, afterEnqueue: () => harness.pushEntry({
+            name: url, startTime, encodedBodySize: 4_200_000, transferSize: 4_200_300,
+            decodedBodySize: ARTIFACT_DECODED, responseStatus: 200,
+          })}],
+        }));
+      },
+    });
+    assert.equal(calls, 1);
+    assert.deepEqual(events.at(-2).transfer, {source: 'network', loadedBytes: 4_200_000, totalBytes: 4_200_000});
+  }
+
   // 8. Delayed PerformanceObserver delivery (entry arrives 10ms AFTER EOF while compiling).
   {
     const {events} = await runScenario({
@@ -607,7 +631,7 @@ try {
     assert.deepEqual(loadings.at(-1).transfer, UNKNOWN_TRANSFER);
   }
 
-  console.log('Web SDK startup progress unit regression tests PASS (12 suites)');
+  console.log('Web SDK startup progress unit regression tests PASS (13 suites)');
 } finally {
   await fs.rm(tempRoot, {recursive: true, force: true});
 }

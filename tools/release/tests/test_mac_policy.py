@@ -44,6 +44,13 @@ class MacPolicy(TestCase):
             with self.assertRaises(ValueError):
                 policy.plan(env | change)
 
+    def test_full_manual_publication_cannot_select_local(self):
+        env = dict(self.env, FULL_RELEASE='true', MODE='hosted', CAPABLE='hosted')
+        self.assertEqual(policy.plan(env), 'hosted')
+        for change in (dict(MODE='auto'), dict(CAPABLE='02,hosted'), dict(MODE='02', CAPABLE='02')):
+            with self.assertRaises(ValueError):
+                policy.plan(env | change)
+
     def test_fail_before_publication(self):
         for key in ['CAPABLE','PROTECTED','NPM','STORAGE','NOTIFY','STORE_URL']:
             with self.subTest(key=key), self.assertRaises(ValueError):
