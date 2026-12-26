@@ -228,6 +228,7 @@ def main(*, desktop_gate=None):
              '--output', build / 'windows-external.json', '--export-dir', demo, '--font-assets', font_assets], env)
     else:
         run([emsdk_node(emsdk)[0], repo / 'verification/sdk_js/api_test.mjs'], env)
+        run([emsdk_node(emsdk)[0], repo / 'verification/sdk_js/startup_progress_unit_test.mjs'], env)
         run([emsdk_node(emsdk)[0], '--test', repo / 'verification/sdk_js/pointer_input_test.mjs'], env)
         run([emsdk_node(emsdk)[0], repo / 'verification/sdk_js/verify_browser.mjs', build / 'sdk/web', args.chrome,build/'js-browser.json'], env)
         run(['cmake', '--install', build, '--prefix', prefix], env)
