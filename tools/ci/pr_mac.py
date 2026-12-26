@@ -8,7 +8,7 @@ import subprocess
 
 TARGETS = {"native": "macos-arm64", "device": "ios-arm64", "simulator": "ios-simulator-arm64"}
 UPLOADS = set(TARGETS) | {"adapter"}
-HEADLESS = {"consumer", "download", "install", "build", "tests"}
+HEADLESS = {"consumer", "download", "install", "server", "build", "tests"}
 APPLE = {"device", "reference", "adapter_node", "workspace", "adapter"}
 ALL = {"darwin", "native", "simulator"} | HEADLESS | APPLE
 

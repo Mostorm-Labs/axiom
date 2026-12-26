@@ -109,6 +109,8 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify(["sdk/react-native/windows/main.cpp"]), {"rn", "windows"})
         self.assertEqual(classify(["sdk/react-native/src/controller.ts"]), {"rn"})
         self.assertEqual(classify(["demos/web/index.html", "docs/a"]), {"live", "web", "docs"})
+        self.assertEqual(classify(["demos/web/serve.py"]), {"web", "live", "headless"})
+        self.assertEqual(classify(["verification/sdk_js/test_server.py"]), {"web", "headless"})
         self.assertEqual(classify(["tools/ci/classify.py"]), {"ci"})
         for path in ("runtime/scene/x.cpp", "schema/axiom/v1/x.proto", "CMakeLists.txt",
                      "deps.lock.json"):

@@ -18,6 +18,11 @@ Run `python3 tools/ci/classify.py BASE_SHA HEAD_SHA CHANGED_FILE_COUNT` with bot
 
 The classifier compares both versions of known workflows to isolate pre-checkout checks and main routing jobs. Changes outside those blocks keep the owning workflow checks. Release changes run contract and packaging tests on hosted Linux. The trusted Apple controller uses paths alone and never reads PR workflow bodies. Mixed changes combine their scopes, including both sides of renames. Missing or inconsistent diffs select all lanes. Ordinary main pushes run none of the three regression workflows.
 
+Changes to the standalone Web server or its process tests select the hosted Mac
+headless job as well as Web. After the same-run Web SDK is verified and installed,
+that job runs the release startup tests and serves a staged Demo from the installed
+package. The ten-second readiness limit applies even when reverse DNS is unavailable.
+
 ## Scope and trust
 
 All Linux checks, including reusable, manual and release workflows, use GitHub-hosted Ubuntu runners.
