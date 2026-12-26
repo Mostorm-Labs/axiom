@@ -23,21 +23,24 @@ def coverage_batch(source: str) -> str:
         raise ValueError("unexpected coverage shader entry point")
     source = source.replace(entry, "half4 segment(float2 p, float4 batchEnds, float4 nib, float4 limits) {\n"
                             + "\n".join(declarations))
-    # Constant indices work on the SkSL ES2 subset too. All these shaders
-    # produce opaque coverage on black, so Lighten is a per-channel maximum.
-    source += """
+    # A constant-trip loop allows ES2 indexing without emitting four copies
+    # of the brush in the backend shader. CoverageBatch packs a dense prefix.
+    return source + """
 uniform float4 segments[16];
 half4 main(float2 p) {
     half4 result = half4(0);
+    for (int i = 0; i < 16; i += 4) {
+        float4 limits = segments[i + 2];
+        if (limits.w == 0) break;
+        float4 bounds = segments[i + 3];
+        if (p.x >= bounds.x && p.y >= bounds.y && p.x < bounds.z && p.y < bounds.w) {
+            // Opaque coverage on black makes Lighten a per-channel maximum.
+            result = max(result, segment(p, segments[i], segments[i + 1], limits));
+        }
+    }
+    return result;
+}
 """
-    for i in range(0, 16, 4):
-        source += f"""
-    if (segments[{i+2}].w > 0 && p.x >= segments[{i+3}].x && p.y >= segments[{i+3}].y &&
-        p.x < segments[{i+3}].z && p.y < segments[{i+3}].w) {{
-        result = max(result, segment(p, segments[{i}], segments[{i+1}], segments[{i+2}]));
-    }}
-"""
-    return source + "    return result;\n}\n"
 
 
 def main() -> int:

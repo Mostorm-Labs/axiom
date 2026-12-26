@@ -19,11 +19,14 @@
 #include "include/utils/SkNoDrawCanvas.h"
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkPicture.h"
+#include "include/core/SkPictureRecorder.h"
 #include "include/core/SkSurface.h"
 #include <type_traits>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #if defined(G5_TEST_WEBGL)
 #include "exact_contour_replay_oracle.hpp"
 #include "navigation_alpha_mask_oracle.hpp"
@@ -142,6 +145,33 @@ void checkBackgroundBatching() {
     const auto red = [](const SkBitmap& bitmap, int x, int y) {
         return int(SkColorGetR(bitmap.getColor(x, y)));
     };
+    // Replay the recorded GPU shader on raster. The integrated weights are
+    // native Ganesh drawCircle references for this fractional camera phase.
+    for (const auto& [dpr, expected] : {std::pair{1.F, 5.70}, {1.5F, 10.74}, {2.F, 18.55}}) {
+        const foundation::DocumentBackground paper{BackgroundMode::kDots, {0, 0, 0, 1}, {1, 1, 1, 1}};
+        const auto frame = plan(1, {}, 1, {1.25, 0, 0, 1.25, -43.25, 72.75},
+                                {0, 0, 256, 128}, paper, false, dpr);
+        SkPictureRecorder recorder;
+        internal::drawReferenceBackgroundToSkCanvas(*recorder.beginRecording(256, 128), frame);
+        SkBitmap result;
+        result.allocN32Pixels(256, 128);
+        SkCanvas canvas(result);
+        canvas.clear(SK_ColorBLACK);
+        canvas.drawPicture(recorder.finishRecordingAsPicture());
+        double sum = 0, xMoment = 0, yMoment = 0;
+        const int size = static_cast<int>(30 * dpr);
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                const double coverage = red(result, x, y) / 255.;
+                sum += coverage;
+                xMoment += coverage * (x + .5);
+                yMoment += coverage * (y + .5);
+            }
+        }
+        require(std::abs(sum / expected - 1) < .04, "dot contrast changed at fractional phase");
+        require(std::hypot(xMoment / sum - 16.75 * dpr, yMoment / sum - 12.75 * dpr) < .08,
+                "dot AA shifted center");
+    }
     // An integral number of both 24-unit cells and 512-unit paper repeats.
     // Converting this translation to float first would lose the subpixel pan.
     constexpr double shift = 1536.0 * 1'000'000;

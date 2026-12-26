@@ -16,6 +16,7 @@
 #include <fstream>
 #include <cstdio>
 #include <cstdlib>
+#include <span>
 
 namespace {
 using namespace canvas;
@@ -99,7 +100,8 @@ void materials() {
     for (int i = 0; i <= 64; ++i)
         knots.push_back({20.0 + 3 * i, 54 + 16 * std::sin(i * .2), std::uint16_t(18000 + i * 650)});
     for (auto [profile, revision] : {std::pair{"round-handdrawn", 3}, {"round-handdrawn", 4},
-                                    {"crayon-wax-v1", 7}, {"chalk-compact-v1", 4},
+                                    {"crayon-wax-v1", 3}, {"crayon-wax-v1", 4},
+                                    {"crayon-wax-v1", 5}, {"crayon-wax-v1", 7}, {"chalk-compact-v1", 4},
                                     {"pencil-compact-v1", 2}, {"watercolor-lite-v1", 4}}) {
         auto config = *ink::BrushPackageCatalog{}.loadDefault(profile, revision).package.compactConfig;
         config.size = 18;
@@ -114,6 +116,20 @@ void materials() {
         } else {
             require(count.shaders > 0 && count.shaders <= 20, "per-knot shader submission");
             compare(pixels(draw), pixels(draw, true), 2, .01);
+            // Disable the extra V3 taper subdivisions and initial cap to
+            // exercise each possible partial batch after two full batches.
+            config.startTaper = config.endTaper = 0;
+            config.startCap = false;
+            for (std::size_t tail = 1; tail <= 3; ++tail) {
+                const auto partial = [&](SkCanvas& c) {
+                    internal::drawCompactCoverageToSkCanvas(
+                        c, config, std::span(knots).first(9 + tail), 0, -1, 4321);
+                };
+                Count submissions;
+                partial(submissions);
+                require(submissions.shaders == 3, "partial coverage batch was not packed");
+                compare(pixels(partial), pixels(partial, true), 2, .01);
+            }
         }
     }
 }

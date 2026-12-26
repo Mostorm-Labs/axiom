@@ -1203,12 +1203,14 @@ const sk_sp<SkRuntimeEffect>& backgroundPatternEffect() {
             uniform float2 density;
             uniform int dots;
             uniform int grid;
+            uniform float4 dotAxes;
+            uniform float dotCorner;
 
             half4 main(float2 p) {
                 // Distances in zoomed world axes, in logical pixels. Keep the
                 // repeat arithmetic at full precision even on mobile GPUs.
                 float2 q = p + phase;
-                float2 d = abs(q - period * floor(q / period + 0.5));
+                float2 d = q - period * floor(q / period + 0.5);
                 float alpha;
                 if (dots != 0) {
                     float radius = length(d);
@@ -1216,9 +1218,18 @@ const sk_sp<SkRuntimeEffect>& backgroundPatternEffect() {
                     if (density.x != density.y && radius > 0.0) {
                         pixels = radius / length(d / density);
                     }
-                    alpha = ink.a * saturate((1.2 - radius) * pixels + 0.5);
+                    float edge = (1.2 - radius) * pixels + 0.5;
+                    if (dotCorner > 0.) {
+                        // Ganesh covers more of a corner pixel than the linear
+                        // radial ramp. Measure the normal in device axes so the
+                        // coverage stays symmetric when the camera rotates.
+                        float2 n = float2(dot(d, dotAxes.xy), dot(d, dotAxes.zw));
+                        float diagonal = 2. * n.x * n.y / max(dot(n, n), 0.000001);
+                        edge += dotCorner * diagonal * diagonal;
+                    }
+                    alpha = ink.a * saturate(edge);
                 } else {
-                    float2 lines = clamp((0.5 - d) * density + 0.5, float2(0), min(density, float2(1)));
+                    float2 lines = clamp((0.5 - abs(d)) * density + 0.5, float2(0), min(density, float2(1)));
                     // Match source-over at grid intersections.
                     float under = grid != 0 ? ink.a * lines.x : 0.0;
                     alpha = under + (1.0 - under) * ink.a * lines.y;
@@ -1361,9 +1372,18 @@ void drawDocumentBackground(SkCanvas& canvas, const FramePlan& plan) {
     builder.uniform("density") = density;
     builder.uniform("dots") = int(dots);
     builder.uniform("grid") = int(background.mode == BackgroundMode::kGrid);
+    builder.uniform("dotAxes") = SkV4{deviceToPattern.getScaleX(), deviceToPattern.getSkewY(),
+                                     deviceToPattern.getSkewX(), deviceToPattern.getScaleY()};
+    // Fit to native GPU circle coverage at 1x. Reduce the correction from
+    // 1/5 pixel at 1x to 1/40 at 2x. Raster circles already match the ramp.
+    const float dpr = std::max(1.F, std::min(density.x, density.y));
+    // Keep recorded dots analytic for playback at the destination resolution.
+    const bool raster = !canvas.recordingContext() &&
+                        (!dots || canvas.imageInfo().colorType() != kUnknown_SkColorType);
+    builder.uniform("dotCorner") = dots && !raster ? .2F / (dpr * dpr * dpr) : 0.F;
     auto pattern = builder.makeShader();
     if (!pattern) return;
-    if (!canvas.recordingContext() && deviceToPattern.isScaleTranslate() &&
+    if (raster && deviceToPattern.isScaleTranslate() &&
         deviceToPattern.getScaleX() > 0 && deviceToPattern.getScaleY() > 0 &&
         deviceToPattern.getTranslateX() == 0 && deviceToPattern.getTranslateY() == 0) {
         if (auto tile = rasterPatternTile(pattern, period, density, ruled)) pattern = std::move(tile);

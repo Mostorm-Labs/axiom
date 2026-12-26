@@ -169,8 +169,8 @@ const sk_sp<SkRuntimeEffect>& watercolorWashEffect(bool material){
     static const auto paint=compile(kWatercolorWash_material,kWatercolorWash_materialSize);
     return material?paint:coverage;
 }
-// Four capsules fit in sixteen float4 uniforms. Never index dynamically
-// and never approximate a brush by a nearest-segment or single-channel field.
+// The coverage loop reads four float4 uniforms per capsule. Keep the
+// per-channel maximum even for multi-channel watercolor coverage.
 template<const auto& Source>
 const sk_sp<SkRuntimeEffect>& batchEffect() {
     static const auto effect = SkRuntimeEffect::MakeForShader(SkString(Source)).effect;
@@ -233,7 +233,8 @@ public:
     }
     void flush() {
         if (!used_) return;
-        for (auto i = used_; i < data_.size(); i += 4) data_[i + 2].w = 0;
+        // The shader stops at the first unused slot, including after a full batch.
+        if (used_ < data_.size()) data_[used_ + 2].w = 0;
         if (!builder_.uniform("segments").set(data_.data(), int(data_.size())))
             throw std::runtime_error("Invalid coverage batch uniform size");
         draw(bounds_);
