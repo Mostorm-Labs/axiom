@@ -1,11 +1,12 @@
-// Private POSIX source-profile adapter. Paths are fixed by the trusted host,
+// Private source-profile adapter. Paths are fixed by the trusted host,
 // and the helper uses dir-relative no-follow operations and no-replace publish.
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {absolute, helperArgs} from './host-path.mjs';
 
 const helper=fileURLToPath(new URL('./project-files.py',import.meta.url));
 async function invoke(request, python) {
-  const child=spawn(python,['-u',helper],{stdio:['pipe','pipe','ignore']});
+  const child=spawn(python,[...helperArgs,helper],{stdio:['pipe','pipe','ignore']});
   const parts=[];let length=0,failed=false;
   child.stdout.on('data',chunk=>{length+=chunk.length;if(length>48*1024*1024){failed=true;child.kill();}else parts.push(chunk);});
   const done=new Promise(resolve=>{child.once('error',()=>resolve(false));child.once('close',()=>resolve(true));});
@@ -18,7 +19,7 @@ async function invoke(request, python) {
 }
 
 export async function authorizeProjectDirectory(directory,{python='python3'}={}) {
-  if(typeof directory!=='string' || !directory.startsWith('/') || typeof python!=='string') throw Error('PROJECT_DIRECTORY_INVALID');
+  if(!absolute(directory) || typeof python!=='string') throw Error('PROJECT_DIRECTORY_INVALID');
   const identity=await invoke({op:'identify',directory},python);
   return Object.freeze({
     async read(name) {

@@ -5,10 +5,11 @@ import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {createTransportController} from '../../api/internal/transport.mjs';
 import {SDK_VERSION} from '../../api/axiom.mjs';
+import {absolute, helperArgs} from './host-path.mjs';
 
 export async function createHeadlessHost({library, directory, python = 'python3', onFailure = () => {}}) {
-  if (typeof library !== 'string' || !library.startsWith('/') || (directory !== undefined && (typeof directory !== 'string' || !directory.startsWith('/')))) throw Error('INVALID_OPTIONS');
-  const child = spawn(python, ['-u', fileURLToPath(new URL('./worker.py', import.meta.url)), library],
+  if (!absolute(library) || (directory !== undefined && !absolute(directory))) throw Error('INVALID_OPTIONS');
+  const child = spawn(python, [...helperArgs, fileURLToPath(new URL('./worker.py', import.meta.url)), library],
     {stdio:['pipe','pipe','ignore']});
   const lines = createInterface({input:child.stdout, crlfDelay:Infinity});
   const pending = new Map();

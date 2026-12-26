@@ -31,6 +31,8 @@ def main():
     parser.add_argument('--output', type=Path, required=True, help='new consumer next to the packs directory')
     parser.add_argument('--tarball', type=Path, action='append', required=True)
     parser.add_argument('--revision', required=True, help='expected full source revision')
+    parser.add_argument('--platform', choices=('macos-arm64', 'windows-x64'), default='macos-arm64')
+    parser.add_argument('--adapter-revision', help='required for the adapted historical Windows drill only')
     args = parser.parse_args()
     if not re.fullmatch('[0-9a-f]{40}', args.revision):
         parser.error('revision must be a full lowercase SHA-1')
@@ -62,7 +64,9 @@ def main():
                     or manifest.get('sdk_version') != version + '.0' or package.get('buildNumber') != 0):
                 raise ValueError('Web SDK identity differs from the local build')
             if name == '@mostorm/axiom-headless-local' and (manifest.get('format') != 'axiom-headless-local-v1'
-                    or manifest.get('platform') != 'macos-arm64' or manifest.get('dirty') is not False
+                    or manifest.get('platform') != args.platform or manifest.get('dirty') is not False
+                    or manifest.get('windows_adapter_revision') != args.adapter_revision
+                    or manifest.get('qualification') != 'NOT_QUALIFIED'
                     or manifest.get('mcp_version') != source['version']
                     or manifest.get('sdk_version') != lock['packages']['node_modules/@mostorm/axiom']['version'] + '.0'):
                 raise ValueError('host identity differs from the source lock')

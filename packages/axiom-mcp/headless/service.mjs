@@ -32,6 +32,7 @@ async function startAgent(explicit=false) {
   agent.start({url:`ws://127.0.0.1:${gateway.port}/agent`,token:config.browserToken});
 }
 async function command(message, earlyRevocation) {
+  if(finished)throw Error('NOT_STARTED');
   if(message.action==='start'&&!host) {
     config=message.config;
     if(!config || typeof config!=='object')throw Error('INVALID_CONFIG');
@@ -88,8 +89,17 @@ async function command(message, earlyRevocation) {
   if(message.action==='saveManaged') return {managed:await owner.saveManaged(message.managed)};
   if(message.action==='saveProjectAs') {
     if(!projectDirectory)throw Error('PROJECT_DIRECTORY_UNAVAILABLE');
-    const bytes=await owner.exportProject(), result=await projectDirectory.create(message.name,bytes);
-    return {status:'saved',sha256:result.sha256};
+    const bytes=await owner.exportProject();
+    try {
+      const result=await projectDirectory.create(message.name,bytes);
+      return {status:'saved',sha256:result.sha256};
+    } catch(error) {
+      if(process.platform==='win32' && error?.message==='PROJECT_PUBLISH_OUTCOME_UNKNOWN') {
+        managedWeb?.fence();owner.revoke();stopAgent();
+        await cleanup();lines.close();
+      }
+      throw error;
+    }
   }
   if(message.action==='beginBrowser') {await owner.beginBrowser();return {nextRevision:owner.nextRevision};}
   if(message.action==='takeFromBrowser') {
@@ -126,7 +136,7 @@ lines.on('line',line=>{
         'PROJECT_NAME_INVALID','PROJECT_FILE_INVALID','PROJECT_FILE_CHANGED','PROJECT_FILE_EXISTS','PROJECT_FILE_IO_FAILED','PROJECT_PUBLISH_OUTCOME_UNKNOWN',
         'CHECKPOINT_DOCUMENT_MISMATCH','REVISION_EXHAUSTED','MANAGED_NOT_IMPORTED','MANAGED_ALREADY_IMPORTED','MANAGED_ALREADY_EXISTS',
         'MANAGED_LEASE_STALE','MANAGED_VERSION_CONFLICT','MANAGED_SOURCE_CHANGED','MANAGED_FILE_MISSING','MANAGED_FILE_INVALID',
-        'MANAGED_OUTCOME_UNKNOWN','PAIRING_UNAVAILABLE','MANAGED_IDENTITY_MISMATCH','WEB_RECOVERY_REQUIRED'].includes(error?.message)?error.message:'HOST_FAILED';
+        'MANAGED_OUTCOME_UNKNOWN','STORE_OUTCOME_UNKNOWN','PAIRING_UNAVAILABLE','MANAGED_IDENTITY_MISMATCH','WEB_RECOVERY_REQUIRED'].includes(error?.message)?error.message:'HOST_FAILED';
       reply(message?.id??null,undefined,code);
       if(!started){await cleanup();lines.close();process.exitCode=1;}
     }

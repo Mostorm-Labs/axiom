@@ -74,7 +74,7 @@ def owned(handle):
         check(close(handle))
 
 
-def relative(root, name, access, disposition=FILE_OPEN):
+def relative(root, name, access, disposition=FILE_OPEN, *, share=SHARE_ALL):
     # One counted UTF-16 component, never a path or stream. Do not traverse a reparse point.
     length = len(name.encode('utf-16-le'))
     if not 0 < length <= 510 or name.endswith((' ', '.')) or re.search(r'[\\/:*\x00?"<>|]', name):
@@ -83,7 +83,7 @@ def relative(root, name, access, disposition=FILE_OPEN):
     attrs = Attributes(c.sizeof(Attributes), root, c.pointer(string), 0x40, None, None)  # OBJ_CASE_INSENSITIVE
     handle = H()
     status = nt_create(c.byref(handle), access | SYNCHRONIZE, c.byref(attrs), (P * 2)(), None,
-                       0x80, SHARE_ALL if disposition == FILE_OPEN else 0, disposition,
+                       0x80, share if disposition == FILE_OPEN else 0, disposition,
                        OPEN_REPARSE_POINT | SYNCHRONOUS, None, 0)
     if status < 0:
         raise c.WinError(dos_error(status))
@@ -110,7 +110,7 @@ def regular(handle, directory):
 
 
 @contextmanager
-def directory(request):
+def directory(request, *, leaf_access=0, share=SHARE_ALL):
     path = request['directory'].replace('/', '\\')
     if not re.fullmatch(r'[A-Za-z]:\\[^\x00]*', path):
         raise ValueError('AUTHORIZED_DIRECTORY_CHANGED')
@@ -120,8 +120,10 @@ def directory(request):
             root = handles.enter_context(owned(create(path[:3], READ_ATTRIBUTES | TRAVERSE, SHARE_ALL,
                                                      None, 3, 0x02000000 | OPEN_REPARSE_POINT, None)))
             regular(root, True)
-            for part in path[3:].split('\\') if path[3:] else ():
-                root = handles.enter_context(relative(root, part, READ_ATTRIBUTES | TRAVERSE))
+            parts = path[3:].split('\\') if path[3:] else ()
+            for i, part in enumerate(parts):
+                access = READ_ATTRIBUTES | TRAVERSE | (leaf_access if i == len(parts)-1 else 0)
+                root = handles.enter_context(relative(root, part, access, share=share))
                 regular(root, True)
             canonical = c.create_unicode_buffer(32768)
             count = final_path(root, canonical, len(canonical), 0)
