@@ -57,7 +57,7 @@ jobs:
     uses: Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@main
     # Only verify and release environments supply the handoff identity. Never forward it to RN.
     secrets:
-      AXIOM_XFER_2107_EAADEABBFDA7908F4836A11BF5414F03: ${{ secrets.AXIOM_XFER_2107_EAADEABBFDA7908F4836A11BF5414F03 }}
+      AXIOM_XFER_2108_11C916D41575D88A5BFD4B4314F82D72: ${{ secrets.AXIOM_XFER_2108_11C916D41575D88A5BFD4B4314F82D72 }}
       AXIOM_STORE_TOKEN: >-
         ${{ github.event_name != 'push' && !inputs.browser_probe_only && inputs.web_preview != 'validate' &&
             ((github.event_name == 'workflow_dispatch' && !inputs.publish_release && !inputs.protocol_publish && inputs.web_preview != 'publish') ||
