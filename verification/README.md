@@ -62,3 +62,40 @@ npm run validate
 npm run build
 npm run typecheck
 ```
+
+## 按需生成和归档
+
+### Web 资格验证
+
+沿用 Web SDK 的 Emscripten、锁定的 WebGL2 Skia 和 Semantic SDK 配置。
+在独立构建目录使用 Ninja，并在 Web SDK 的 CMake 配置命令中加入
+`-DAXIOM_BUILD_QUALIFICATION_WEB_HOST=ON`。保留
+`-DCANVAS_BUILD_RENDER=ON -DCANVAS_RENDER_ENABLE_SKIA_HEADLESS=ON`。
+此宿主默认关闭，原生构建无需 Emscripten。
+
+```sh
+cmake --build "$WEB_BUILD" --target axiom_ink_playground_web
+```
+
+在已有测试服务器中提供 `$WEB_BUILD/verification/runtime_qualification/`
+的 `index.html`、`web_preview_lifecycle_test.html`、`evidence_worker.js`
+和同一次构建的 `axiom_ink_playground_web.js`、`axiom_ink_playground_web.wasm`。
+两个页面默认从同目录加载，也可用 `?binary=/build/verification/runtime_qualification`
+指定同源构建目录。检查首页 HUD 的 `skia-webgl2` 和生命周期页面的五项 PASS。
+该验证宿主同步等待 WebGL 完成，仅用于功能验证，不能用于测量产品延迟。
+
+### G1 语义语料
+
+从仓库根目录运行下列命令，使用固定清单校验全部 90 例。只在输出目录生成
+大文件 `inputs/C1-SIZE-HARD-LIMIT.json`。保留的清单、其余输入和来源记录应逐字节一致。
+
+```sh
+python3 verification/tools/materialize_g1_04_c.py out/g1-04-c/generated
+```
+
+语义测试和观察导出目标构建时自动物化到
+`<build>/runtime/semantic/tests/g1-04-c/generated/`。观察导出程序可直接传入
+该目录的 `manifest.json`，传入仓库原清单时也会使用构建目录的完整语料。
+Python 和 Node 验证使用独立临时目录。
+
+[Ink v2 历史实测证据与离线恢复](evidence/ink-v2.md)

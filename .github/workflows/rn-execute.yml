@@ -343,7 +343,6 @@ jobs:
             !/verification/corpus/
             !/verification/evidence/
             !/verification/pocs/
-            !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
             ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
             ${{ !github.event.repository.private && '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf' || '' }}
       - id: retry
@@ -675,7 +674,6 @@ jobs:
             ${{ inputs.role == 'protocol' && '!/docs/' || '' }}
             ${{ inputs.role == 'protocol' && '!/verification/corpus/' || '' }}
             ${{ inputs.role == 'protocol' && '!/verification/evidence/' || '' }}
-            !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
             ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
             ${{ !github.event.repository.private && '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf' || '' }}
       - id: retry

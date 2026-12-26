@@ -5,3 +5,7 @@ assets/fonts/**/*.ttf -text
 tests/fc08/fixtures/** -text
 tests/fc08/corpus/wire/*.pb -text
 verification/fixtures/g5/** -text
+
+# The C1 manifest pins the byte identity of the compiler and JSON sources.
+verification/fixture-author/compile_g1_04_c.py text eol=lf
+verification/corpus/semantic/v1/g1-04-c/**/*.json text eol=lf

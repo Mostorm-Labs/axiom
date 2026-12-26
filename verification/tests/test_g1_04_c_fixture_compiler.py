@@ -45,6 +45,27 @@ def walk_values(value: object):
 
 
 class G104CFixtureCompilerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        cls.generated = Path(temporary.name) / "generated"
+        subprocess.run([sys.executable, ROOT / "verification/tools/materialize_g1_04_c.py",
+                        cls.generated], check=True)
+
+    def test_materializer_rejects_changed_boundary_input(self):
+        spec = importlib.util.spec_from_file_location(
+            "materializer", ROOT / "verification/tools/materialize_g1_04_c.py")
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "generated"
+            shutil.copytree(self.generated, output)
+            with (output / tool.DERIVED).open("r+b") as stream:
+                stream.write(b"!")
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                tool.verify(output)
+
     def load_compiler(self):
         self.assertTrue(TOOL.is_file(), f"missing C2 compiler: {TOOL}")
         spec = importlib.util.spec_from_file_location("g1_04_c_fixture_compiler", TOOL)
@@ -120,8 +141,12 @@ class G104CFixtureCompilerTest(unittest.TestCase):
             module.materialize(ROOT, output, cases_path=CASES, expected_path=EXPECTED, suite_path=CORE)
             generated_files = sorted(path.relative_to(output) for path in output.rglob("*") if path.is_file())
             committed_files = sorted(path.relative_to(GENERATED) for path in GENERATED.rglob("*") if path.is_file())
-            self.assertEqual(committed_files, generated_files)
-            for relative in generated_files:
+            derived = Path("inputs/C1-SIZE-HARD-LIMIT.json")
+            self.assertNotIn(derived, committed_files)
+            self.assertEqual(sorted([*committed_files, derived]), generated_files)
+            self.assertEqual(sha256_bytes((output / derived).read_bytes()),
+                             "4d3ee5a29dcde3e6245fd4cb34277cbab9b4a685a2296abd5ade8ab46cc96b26")
+            for relative in committed_files:
                 self.assertEqual((GENERATED / relative).read_bytes(), (output / relative).read_bytes(), relative)
 
     def test_recorded_hashes_and_inventory_recompute(self) -> None:
@@ -426,7 +451,7 @@ class G104CFixtureCompilerTest(unittest.TestCase):
         self.assertEqual([], same_payload["initialState"]["priorOperations"])
         self.assertIn(created_id, {record["id"] for record in same_payload["initialState"]["objects"]})
 
-        hard_limit = json.loads((GENERATED / "inputs/C1-SIZE-HARD-LIMIT.json").read_text(encoding="utf-8"))
+        hard_limit = json.loads((self.generated / "inputs/C1-SIZE-HARD-LIMIT.json").read_text(encoding="utf-8"))
         items = hard_limit["operation"]["payload"]["value"]["items"]
         self.assertEqual(65_536, len(items))
         self.assertNotEqual(100000.0, items[0]["width"])
@@ -442,7 +467,7 @@ class G104CFixtureCompilerTest(unittest.TestCase):
         self.assertEqual({case["id"] for case in cases}, set(REALIZATION_RULES))
 
     def test_every_generated_fixture_satisfies_realization_rule(self) -> None:
-        audit = build_case_intent_audit(CASES, GENERATED)
+        audit = build_case_intent_audit(CASES, self.generated)
         self.assertEqual(90, len(audit))
         self.assertTrue(all(entry["result"] == "PASS" for entry in audit))
 
@@ -470,7 +495,7 @@ class G104CFixtureCompilerTest(unittest.TestCase):
         self.assertIn("No explicit realization predicate", source)
 
     def test_success_fixture_audit_entries_have_distinguishing_descriptions(self) -> None:
-        audit = {entry["caseId"]: entry for entry in build_case_intent_audit(CASES, GENERATED)}
+        audit = {entry["caseId"]: entry for entry in build_case_intent_audit(CASES, self.generated)}
         expected = {
             "C1-INSERT-VALID",
             "C1-PLACEMENT-VALID",
@@ -486,7 +511,7 @@ class G104CFixtureCompilerTest(unittest.TestCase):
             self.assertTrue(all("stimulus predicate for" not in item for item in assertions), case_id)
 
     def test_every_realization_audit_entry_has_distinguishing_descriptions(self) -> None:
-        audit = build_case_intent_audit(CASES, GENERATED)
+        audit = build_case_intent_audit(CASES, self.generated)
         self.assertEqual(90, len(audit))
         specific = 0
         for entry in audit:
