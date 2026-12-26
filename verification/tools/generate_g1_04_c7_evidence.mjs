@@ -165,7 +165,7 @@ function compileFixturesTwice() {
   const temporaryRoot = mkdtempSync(resolve(tmpdir(), "g1-04-c7-fixtures-"));
   const first = resolve(temporaryRoot, "first");
   const second = resolve(temporaryRoot, "second");
-  for (const output of [first, second]) execFileSync("python3", [resolve(verificationRoot, "fixture-author/compile_g1_04_c.py"), "--output", output], { cwd: repoRoot, stdio: "pipe" });
+  for (const output of [first, second]) execFileSync("python3", [resolve(verificationRoot, "tools/materialize_g1_04_c.py"), output], { cwd: repoRoot, stdio: "pipe" });
   const firstFiles = listFiles(first);
   const secondFiles = listFiles(second);
   if (JSON.stringify(firstFiles) !== JSON.stringify(secondFiles)) throw new Error("fixture regeneration file inventory differs");

@@ -1,3 +1,4 @@
+#include <filesystem>
 #include "g1_04_c_fixture_runtime.hpp"
 
 #include <nlohmann/json.hpp>
@@ -84,7 +85,10 @@ int main(int argc, char** argv) {
         std::cerr << "usage: canvas_semantic_g1_04_c_observation_export <manifest-path>\n";
         return 2;
     }
-    const auto report = runAcceptedCorpus(argv[1]);
+    // Only redirect the repository inventory. Explicit alternate corpora stay independent.
+    const auto path = std::filesystem::weakly_canonical(argv[1]);
+    const auto accepted = std::filesystem::weakly_canonical(G1_C_ACCEPTED_MANIFEST);
+    const auto report = runAcceptedCorpus(path == accepted ? G1_C_MANIFEST : argv[1]);
     if (!report.ok || report.acceptedCases != 90U || report.observations != 180U ||
         report.unchangedObservations != 180U || report.unexpectedHarnessErrors != 0U) {
         std::cerr << "unable to observe accepted C3 corpus: " << report.error << '\n';
