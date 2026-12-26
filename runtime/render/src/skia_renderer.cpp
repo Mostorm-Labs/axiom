@@ -1432,19 +1432,12 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
     }
     if (result.code == BackendSubmissionCode::kAccepted && selectionOverlay != nullptr) {
         G5_TARGET(acquired.frame.surface,true);
-    auto* canvas = acquired.frame.surface->getCanvas();
+        auto* canvas = acquired.frame.surface->getCanvas();
         if (selectionOverlay->creationPreview()) {
             internal::drawTransientObjectToSkCanvas(*canvas, plan, *selectionOverlay->creationPreview(),selectionOverlay->creationRoute());
             internal::drawInkEntriesToSkCanvas(*canvas, plan, images_, &textResources_,cache);
         }
-        if (const auto& hover=selectionOverlay->creationHover()) {
-            SkPaint ghostPaint;ghostPaint.setAlphaf(0.25F);
-            canvas->saveLayer(nullptr,&ghostPaint);
-            if(hover->sibling) internal::drawTransientObjectToSkCanvas(*canvas,plan,*hover->sibling);
-            internal::drawTransientObjectToSkCanvas(*canvas,plan,hover->primary,hover->route?&*hover->route:nullptr);
-            canvas->restore();
-        }
-        internal::drawEditingOverlayToSkCanvas(*canvas, plan.frame.metrics, *selectionOverlay);
+        internal::drawTransientChrome(*canvas, plan, *selectionOverlay);
     }
     provider.release();
     if (result.code != BackendSubmissionCode::kAccepted) {clearRenderCache();return result;}

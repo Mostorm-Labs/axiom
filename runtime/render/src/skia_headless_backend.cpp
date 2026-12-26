@@ -4,6 +4,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/foundation/internal/frame_timing.hpp"
 #include "canvas/foundation/internal/reference_validation_metrics.hpp"
 #include "skia_erase_mask.hpp"
+#include "transient_display_state.hpp"
 #include "reference_validation_cache.hpp"
 #include "canvas/render/skia_headless_backend.hpp"
 #include "canvas/semantic/table_content.hpp"
@@ -41,12 +42,14 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "skia_render_cache_internal.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -383,6 +386,140 @@ SkPaint strokePaint(const semantic::SolidStroke& stroke, foundation::BoardColorM
     return paint;
 }
 
+// Scene visualBounds are local and already include brush support, sketch
+// jitter, hatching, marker geometry and stroke expansion. Keep the original
+// support even for a very small mask: clear can remove, never add, pixels.
+SkRect entryLayerBounds(const ReferenceTraversalEntry& entry) {
+    const auto& record = entry.record;
+    SkRect bounds = rect(record.visualBounds);
+    SkRect geometry = rect(record.geometryBounds);
+    if (const auto* compact = std::get_if<CompactStrokeReferenceCommand>(&entry.command);
+        compact && &compact->content.get() != std::get_if<semantic::CompactStrokeContent>(&record.content.get())) {
+        // Standalone commands may replace the stroke without reprojecting
+        // its scene record. The canonical path aliases immutable content.
+        const auto& stroke = compact->content.get().stroke;
+        const auto radius = foundation::compactStrokeSupportRadius(stroke.config);
+        SkRect support = SkRect::MakeEmpty();
+        for (const auto& knot : stroke.knots)
+            support.join(SkRect::MakeLTRB(knot.x - radius, knot.y - radius,
+                                          knot.x + radius, knot.y + radius));
+        return support;
+    }
+    if (bounds.isEmpty()) {
+        // A raw reference command need not have passed through SceneCompiler.
+        semantic::ObjectRecord source;
+        source.kind = record.kind;
+        source.content = record.content.get();
+        source.properties = record.properties;
+        const auto derived = scene::computeBounds(source, record.textLayout.get(),
+            std::get_if<scene::ConnectorGeometry>(&record.derivedGeometry));
+        bounds = rect(derived.visual);
+        geometry = rect(derived.geometry);
+    }
+    if (const auto* section = std::get_if<SectionReferenceCommand>(&entry.command)) {
+        // The unstyled boundary still draws a one-unit border.
+        bounds.join(geometry.makeOutset(.5F, .5F));
+        if (section->titleLayout) {
+            const auto title = scene::sectionTitleBounds(section->content.get());
+            bounds.join(SkRect::MakeXYWH(title.x, title.y, title.width, title.height));
+        }
+    } else if (std::holds_alternative<ConnectorReferenceCommand>(entry.command) ||
+               std::holds_alternative<ShapeReferenceCommand>(entry.command) ||
+               std::holds_alternative<StickyReferenceCommand>(entry.command)) {
+        const auto* route = std::get_if<scene::ConnectorGeometry>(&record.derivedGeometry);
+        // Plain curved shafts may have miter joins. A square dash cap can
+        // project further than half the width on either axis.
+        if (const auto* stroke = objectStroke(record)) {
+            double factor = stroke->cap == semantic::StrokeCap::kSquare ? std::sqrt(2.) : 1.;
+            if (const auto* join = std::get_if<semantic::MiterJoin>(&stroke->join); route && route->curved && join)
+                factor = std::max(factor, join->limit);
+            const float pad = skScalar(stroke->width * .5 * factor);
+            bounds.join(geometry.makeOutset(pad, pad));
+        }
+    } else if (const auto* image = std::get_if<ImageReferenceCommand>(&entry.command)) {
+        if (image->showCropSource) bounds.join(rect(imageCropSourceBounds(image->content)));
+    } else if (const auto* brush = std::get_if<BrushStrokeReferenceCommand>(&entry.command)) {
+        // Legacy vector chalk adds grain discs along the outline.
+        if (brush->content.get().stroke.snapshot.material_mode == 3U) bounds.outset(2.8F, 2.8F);
+    } else if (const auto* brush = std::get_if<DabBrushStrokeReferenceCommand>(&entry.command)) {
+        const auto& stroke = brush->content.get().stroke;
+        const auto& dabs = stroke.dab_output.dabs;
+        if (!dabs.empty() && (stroke.snapshot.material_mode == 4U || stroke.snapshot.package_revision >= 3U)) {
+            // Rotated texture squares extend to half the diagonal. Continuous
+            // chalk also jitters and enlarges overlay stamps around the spine.
+            const bool continuous = stroke.snapshot.material_mode != 4U && stroke.snapshot.package_revision >= 4U;
+            float width = 0;
+            if (continuous) {
+                for (const auto& dab : dabs) width += skScalar(dab.size);
+                width = std::max(.5F, width / dabs.size());
+            }
+            for (const auto& dab : dabs) {
+                float radius = skScalar(dab.size * .5 * std::sqrt(2.));
+                if (continuous) radius = std::max(width * (dabs.size() == 1 ? 1.F : .5F),
+                    radius * 1.5F * 1.18F + .24F * width);
+                const float x = skScalar(dab.center.x), y = skScalar(dab.center.y);
+                bounds.join(SkRect::MakeLTRB(x - radius, y - radius, x + radius, y + radius));
+            }
+        }
+    }
+    // Overflow buttons are drawn outside the label's clip. Include them if
+    // the whole object is being faded for object-eraser feedback.
+    if (entry.presentationOpacity < 1) {
+        const auto expand = [&](const auto& layout, bool scale) {
+            if (!layout || !layout->overflow) return;
+            auto r = rect(layout->expandButton).makeOutset(.75F, .75F);
+            if (scale) r = SkMatrix::Scale(layout->labelScaleX, layout->labelScaleY).mapRect(r);
+            bounds.join(r);
+        };
+        if (const auto* shape = std::get_if<ShapeReferenceCommand>(&entry.command); shape && shape->showExpandButton)
+            expand(shape->labelLayout, shape->labelLayout && shape->labelLayout->shapeLabel);
+        if (const auto* sticky = std::get_if<StickyReferenceCommand>(&entry.command); sticky && sticky->showExpandButton)
+            expand(sticky->labelLayout, true);
+        if (const auto* text = std::get_if<RichTextReferenceCommand>(&entry.command); text && text->showExpandButton)
+            expand(text->layout, text->applyLabelScale);
+    }
+    return bounds;
+}
+
+void saveBoundedLayer(SkCanvas& canvas, SkRect bounds, float opacity, bool alignCoverage = false) {
+    const auto clip = canvas.getLocalClipBounds();
+    SkMatrix inverse;
+    if (bounds.isEmpty() || !bounds.isFinite() || !canvas.getTotalMatrix().invert(&inverse)) {
+        bounds = clip;
+    } else {
+        // Pad by two physical pixels for AA and filtered coverage. Map the
+        // whole device square back, including rotation and nonuniform scale.
+        bounds.outset(2 * (std::abs(inverse.getScaleX()) + std::abs(inverse.getSkewX())),
+                      2 * (std::abs(inverse.getScaleY()) + std::abs(inverse.getSkewY())));
+        if (alignCoverage) {
+            // Transformed CPU coverage must share the cache's device tile grid.
+            // Rebasing at a fractional crop can change shader rounding and
+            // the AA evaluator for a swept mask crossing a tile boundary.
+            const auto device = canvas.getTotalMatrix().mapRect(bounds);
+            const auto origin = canvas.getDeviceClipBounds().topLeft();
+            constexpr float tile = internal::kCompactCoverageTileExtent;
+            const auto down = [](float v, int base) { return base + tile * std::floor((v - base) / tile); };
+            const auto up = [](float v, int base) { return base + tile * std::ceil((v - base) / tile); };
+            bounds = inverse.mapRect(SkRect::MakeLTRB(down(device.left(), origin.x()), down(device.top(), origin.y()),
+                                                        up(device.right(), origin.x()), up(device.bottom(), origin.y())));
+        }
+        if (!bounds.intersect(clip)) {
+            canvas.save();
+            canvas.clipRect(SkRect::MakeEmpty());
+            return;
+        }
+    }
+    if (opacity < 1) canvas.saveLayerAlphaf(&bounds, std::max(0.F, opacity));
+    else canvas.saveLayer(&bounds, nullptr);
+}
+
+void saveEntryLayer(SkCanvas& canvas, const ReferenceTraversalEntry& entry, float opacity,
+                    const SkMatrix& localToCanvas = SkMatrix::I()) {
+    const bool alignCoverage = !canvas.recordingContext() && !localToCanvas.isTranslate() &&
+        std::holds_alternative<CompactStrokeReferenceCommand>(entry.command);
+    saveBoundedLayer(canvas, localToCanvas.mapRect(entryLayerBounds(entry)), opacity, alignCoverage);
+}
+
 // Applied to the isolated paper layer, so the cutout reveals whatever is
 // beneath the note and opacity is applied once to both paper and flap.
 void foldStickyCorner(SkCanvas& canvas, const semantic::StickyContent& note,
@@ -440,8 +577,9 @@ void drawConnectorMarkers(SkCanvas& canvas, const scene::ConnectorGeometry& rout
     }
 }
 
-bool drawSketchAppearance(SkCanvas& canvas, const RuntimeSceneRecord& record,
-                          foundation::BoardColorMode mode, bool applyOpacity=true) {
+bool drawSketchAppearance(SkCanvas& canvas, const ReferenceTraversalEntry& entry) {
+    const auto& record = entry.record;
+    const auto mode = entry.colorMode;
     const auto* route=std::get_if<scene::ConnectorGeometry>(&record.derivedGeometry);
     // Preserve the existing diagnostic renderer for terminal routing failures.
     // Pending remains a styled interactive route; failure is never disguised as ink.
@@ -454,7 +592,13 @@ bool drawSketchAppearance(SkCanvas& canvas, const RuntimeSceneRecord& record,
     const auto& body=derived?derived->body:regular;
     semantic::FillStyleValue fill=sticky?semantic::FillStyleValue{semantic::SolidFill{{1,1,.5F,1}}}:semantic::FillStyleValue{semantic::NoFill{}};
     for(const auto& e:record.properties.entries)if(e.field_id==0x100U)if(const auto* v=std::get_if<semantic::FillStyleValue>(&e.value))fill=*v;
-    SkPaint layer;layer.setAlphaf(applyOpacity?objectOpacity(record):1);canvas.saveLayer(nullptr,&layer);
+    SkAutoCanvasRestore restoreLayer(&canvas, false);
+    // A section already groups the boundary and caption. The sticky flap
+    // uses Clear and SrcATop even when the paper itself is fully opaque.
+    if (!std::holds_alternative<SectionReferenceCommand>(entry.command)) {
+        const auto opacity = objectOpacity(record);
+        if (sticky || opacity < 1) saveEntryLayer(canvas, entry, opacity);
+    }
     if(const auto* solid=std::get_if<semantic::SolidFill>(&fill);solid&&solid->color.a>0){SkPaint p;p.setAntiAlias(true);p.setColor4f(color(solid->color, mode));drawPath(canvas,body,p);}
     if(const auto* pattern=std::get_if<semantic::PatternFillV1>(&fill);pattern&&derived){canvas.save();canvas.clipPath(internal::semanticPath(body));SkPaint p;p.setAntiAlias(true);p.setColor4f(color(pattern->color, mode));p.setStyle(SkPaint::kStroke_Style);p.setStrokeWidth(skScalar(pattern->width));drawPath(canvas,derived->hatches,p);canvas.restore();}
     const semantic::SolidStroke legacy{{1,128.F/255,0,1},4};
@@ -480,7 +624,7 @@ bool drawSketchAppearance(SkCanvas& canvas, const RuntimeSceneRecord& record,
         }
     }
     if (sticky) foldStickyCorner(canvas, std::get<semantic::StickyContent>(record.content.get()), stroke, mode);
-    canvas.restore();return true;
+    return true;
 }
 
 void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageResourceResolver* images,
@@ -493,8 +637,8 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
         if constexpr (std::is_same_v<T, TableReferenceCommand>) {
             const auto& table=command.content.get();
             SkAutoCanvasRestore restore(&canvas, false);
-            if (const float opacity = objectOpacity(record); opacity != 1.0F)
-                canvas.saveLayerAlphaf(nullptr, opacity);
+            if (const float opacity = objectOpacity(record); opacity < 1)
+                saveEntryLayer(canvas, entry, opacity);
             for(std::size_t i=0;i<table.cells.size();++i){const auto r=semantic::tableCellRect(table,i);SkPaint fill;fill.setColor4f(color(table.cells[i].fill, mode));canvas.drawRect(SkRect::MakeLTRB(skScalar(r[0]),skScalar(r[1]),skScalar(r[2]),skScalar(r[3])),fill);}
             if(table.grid.width>0){SkPaint gridPaint;gridPaint.setAntiAlias(true);gridPaint.setColor4f(color(table.grid.color, mode));gridPaint.setStyle(SkPaint::kStroke_Style);
                 const auto sketch=scene::sketchGeometry(record.content,record.properties);gridPaint.setStrokeWidth(skScalar(table.grid.width*(sketch?sketch->outlineWidthScale:1)));
@@ -546,7 +690,7 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                     canvas.restore();
                 }
             };
-            if(drawSketchAppearance(canvas,record,mode)){drawLabel();return;}
+            if(drawSketchAppearance(canvas,entry)){drawLabel();return;}
             // Canonical normalization omits NoFill, whose semantic default is transparent.
             // Preserve the historical headless golden only in its dedicated legacy path.
             const auto fallback = legacyHeadlessGolden ? semantic::ColorValue{1, 0, 0, 1}
@@ -556,8 +700,8 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 // Fill and outline use SrcOver. Only group opacity requires an
                 // intermediate target for these primitives.
                 SkAutoCanvasRestore restore(&canvas, false);
-                if (const float opacity = objectOpacity(record); opacity != 1.0F)
-                    canvas.saveLayerAlphaf(nullptr, opacity);
+                if (const float opacity = objectOpacity(record); opacity < 1)
+                    saveEntryLayer(canvas, entry, opacity);
                 if (fillColor.a > 0.0F) {
                     SkPaint paint;
                     paint.setAntiAlias(true);
@@ -635,7 +779,7 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 nullptr, SkCanvas::kStrict_SrcRectConstraint);
             canvas.restore();
         } else if constexpr (std::is_same_v<T, VectorPathReferenceCommand>) {
-            if(drawSketchAppearance(canvas,record,mode))return;
+            if(drawSketchAppearance(canvas,entry))return;
             SkPaint paint; paint.setAntiAlias(false); paint.setColor4f(color(propertyColor(record, 0x00000100U, {0.0F, 0.0F, 1.0F, 1.0F}), mode)); drawPath(canvas, command.content.get().geometry, paint);
         } else if constexpr (std::is_same_v<T, RichTextReferenceCommand>) {
             if (command.layout && textResources) {
@@ -727,7 +871,7 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 internal::drawDabInstancesToSkCanvas(canvas, stroke.dab_output.dabs, color);
             }
         } else if constexpr (std::is_same_v<T, ConnectorReferenceCommand>) {
-            if(drawSketchAppearance(canvas,record,mode))return;
+            if(drawSketchAppearance(canvas,entry))return;
             const auto* start = std::get_if<semantic::FreePointEndpoint>(&command.content.get().start.value);
             const auto* end = std::get_if<semantic::FreePointEndpoint>(&command.content.get().end.value);
             const auto* derived = std::get_if<scene::ConnectorGeometry>(&record.derivedGeometry);
@@ -745,9 +889,9 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
             // Keep its authored solid/dash style while the readback remains
             // Pending; only terminal failures use the diagnostic treatment.
             if(derived && derived->showsWarning()) internal::applyConnectorWarningPaint(paint);
-            const auto opacity=objectOpacity(record);
-            if(opacity==1.0F) canvas.save();
-            else {SkPaint layer;layer.setAlphaf(opacity);canvas.saveLayer(nullptr,&layer);}
+            SkAutoCanvasRestore restoreLayer(&canvas, false);
+            if (const auto opacity = objectOpacity(record); opacity < 1)
+                saveEntryLayer(canvas, entry, opacity);
             if (derived != nullptr && derived->route.size() >= 2U) {
                 const auto shaft = scene::connectorShaft(*derived);
                 if (derived->curved) {
@@ -777,7 +921,6 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                                 skScalar(end->point.y), paint);
             }
             if (derived) drawConnectorMarkers(canvas, *derived, paint);
-            canvas.restore();
         } else if constexpr (std::is_same_v<T, StickyReferenceCommand>) {
             const auto width = static_cast<float>(command.content.get().width);
             const auto height = static_cast<float>(command.content.get().height);
@@ -789,7 +932,7 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                                         record.visualBounds.left + width, record.visualBounds.top + height}
                 : foundation::WorldRect{0.0F, 0.0F, width, height};
             if(legacyHeadlessGolden&&record.properties.entries.empty())drawSolidRect(canvas,bounds,{1,1,.5F,1},mode);
-            else (void)drawSketchAppearance(canvas,record,mode);
+            else (void)drawSketchAppearance(canvas,entry);
             if (command.labelLayout && textResources) {
                 canvas.save();
                 canvas.clipRect(SkRect::MakeXYWH(0.0F, 0.0F, width, height));
@@ -817,8 +960,10 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
         } else if constexpr (std::is_same_v<T, SectionReferenceCommand>) {
             const auto& b=command.content.get().boundary;
             const auto area=SkRect::MakeXYWH(skScalar(b.x),skScalar(b.y),skScalar(b.width),skScalar(b.height));
-            SkPaint opacity;opacity.setAlphaf(objectOpacity(record));canvas.saveLayer(nullptr,&opacity);
-            if(!drawSketchAppearance(canvas,record,mode,false)) {
+            SkAutoCanvasRestore restoreLayer(&canvas, false);
+            if (const auto opacity = objectOpacity(record); opacity < 1)
+                saveEntryLayer(canvas, entry, opacity);
+            if(!drawSketchAppearance(canvas,entry)) {
                 const auto fill=propertyColor(record,0x100U,{0,0,0,0});
                 if(fill.a>0)drawSolidRect(canvas,{skScalar(b.x),skScalar(b.y),skScalar(b.x+b.width),skScalar(b.y+b.height)},fill,mode);
                 // Unstyled legacy boundary presentation; versioned document appearance is above.
@@ -831,7 +976,6 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 textResources->drawSectionTitle(canvas,*command.titleLayout,skScalar(title.width),skScalar(title.height),mode);
                 canvas.restore();
             }
-            canvas.restore();
         } else if constexpr (std::is_same_v<T, GroupReferenceCommand>) {
             // Group is an ordered traversal entry with no pixel contribution.
         }
@@ -860,14 +1004,6 @@ bool isInkReferenceEntry(const ReferenceTraversalEntry& entry) noexcept {
            std::holds_alternative<DabBrushStrokeReferenceCommand>(entry.command);
 }
 
-bool isDrawableNonInkReferenceEntry(const ReferenceTraversalEntry& entry) noexcept {
-    // Group entries describe traversal only and have no pixels of their own.
-    // They must not force an ink layer, otherwise kClear erases composite
-    // against the layer's opaque backdrop in an ink-only frame.
-    return entry.contributesPixels && !isInkReferenceEntry(entry) &&
-           !std::holds_alternative<GroupReferenceCommand>(entry.command);
-}
-
 bool isBrushReferenceEntry(const ReferenceTraversalEntry& entry) noexcept {
     // Compact ink is always a destination-independent source, including
     // translated copies. Its permanent/transient masks clear only that source.
@@ -883,17 +1019,15 @@ bool hasNonIdentityTransform(const ReferenceTraversalEntry& entry) noexcept {
 }
 
 bool shouldIsolateInkEntry(const ReferenceTraversalEntry& entry,
-                           bool hasDrawableNonInk) noexcept {
-    // BrushSession canonical content has always used the opaque white target
-    // semantics. Preserve that behavior even for an ink-only frame. Legacy
-    // VectorStroke/DabStroke content uses direct kClear when it is standalone,
-    // but needs isolation when a real shape/image/etc. is underneath it.
+                           bool hasBackdrop) noexcept {
+    // Legacy standalone VectorStroke/DabStroke content uses direct Clear.
+    // A backdrop (including another stroke) needs object-local clearing.
     // V4 contours and V5/V6 materials apply masks to their isolated stroke,
     // including after a transform.
     const auto* compact = std::get_if<CompactStrokeReferenceCommand>(&entry.command);
     if (compact && compact->content.get().stroke.config.algorithmVersion >= 4 &&
         !entry.record.eraseMasks.empty()) return true;
-    return (hasDrawableNonInk && isInkReferenceEntry(entry)) ||
+    return (hasBackdrop && isInkReferenceEntry(entry)) ||
            (isBrushReferenceEntry(entry) && !hasNonIdentityTransform(entry));
 }
 
@@ -1164,8 +1298,18 @@ std::string digest(const std::vector<std::uint8_t>& bytes) {
 namespace internal {
 
 bool requiresInkIsolation(const FramePlan& plan) {
-    return plan.transparentBackground || plan.background != foundation::DocumentBackground{} ||
-        std::any_of(plan.referenceDrawList.entries.begin(),plan.referenceDrawList.entries.end(),isDrawableNonInkReferenceEntry);
+    if (plan.transparentBackground || plan.background != foundation::DocumentBackground{}) return true;
+    // Preserve the standalone legacy destination-clear contract. A second
+    // stroke is also a backdrop when a legacy mask can reach it.
+    bool haveInk = false, masked = false;
+    for (const auto& entry : plan.referenceDrawList.entries) {
+        if (!entry.contributesPixels || std::holds_alternative<GroupReferenceCommand>(entry.command)) continue;
+        if (!isInkReferenceEntry(entry)) return true;
+        masked = masked || !entry.record.eraseMasks.empty();
+        if (haveInk && masked) return true;
+        haveInk = true;
+    }
+    return false;
 }
 
 bool isInkReference(const ReferenceTraversalEntry& entry){return isInkReferenceEntry(entry);}
@@ -1184,9 +1328,8 @@ void drawPresentationEraseMasksToSkCanvas(SkCanvas& canvas,const ReferenceTraver
     eraseMasks(canvas,entry.presentationEraseMasks);
 }
 
-void drawTransientObjectToSkCanvas(SkCanvas& canvas, const FramePlan& plan,
-                                  const semantic::ObjectRecord& object,
-                                  const scene::ConnectorGeometry* route) {
+static std::optional<ReferenceTraversalEntry> transientEntry(const semantic::ObjectRecord& object,
+                                                              const scene::ConnectorGeometry* route) {
     RuntimeSceneRecord record{};
     record.objectId = object.id; record.kind = object.kind; record.kindVersion = object.kind_version;
     record.transform = object.transform; record.properties = object.properties; record.content = object.content;
@@ -1199,7 +1342,7 @@ void drawTransientObjectToSkCanvas(SkCanvas& canvas, const FramePlan& plan,
     record.geometryBounds = bounds.geometry;
     record.visualBounds = bounds.visual;
     record.worldBounds = bounds.world;
-    ReferenceTraversalEntry entry{}; entry.record = record; entry.colorMode = plan.colorMode;
+    ReferenceTraversalEntry entry{}; entry.record = std::move(record);
     if (const auto* shape = std::get_if<semantic::ShapeContent>(&object.content))
         entry.command = ShapeReferenceCommand{*shape};
     else if (const auto* connector = std::get_if<semantic::ConnectorContent>(&object.content))
@@ -1210,8 +1353,46 @@ void drawTransientObjectToSkCanvas(SkCanvas& canvas, const FramePlan& plan,
         entry.command = TableReferenceCommand{*table, nullptr};
     else if (const auto* section = std::get_if<semantic::SectionContent>(&object.content))
         entry.command = SectionReferenceCommand{*section, nullptr};
-    else return;
-    drawTransientEntryToSkCanvas(canvas, plan, entry);
+    else return std::nullopt;
+    return entry;
+}
+
+void drawTransientObjectToSkCanvas(SkCanvas& canvas, const FramePlan& plan,
+                                  const semantic::ObjectRecord& object,
+                                  const scene::ConnectorGeometry* route) {
+    if (auto entry = transientEntry(object, route)) {
+        entry->colorMode = plan.colorMode;
+        drawTransientEntryToSkCanvas(canvas, plan, *entry);
+    }
+}
+
+void drawTransientChrome(SkCanvas& canvas, const FramePlan& plan, const EditingOverlay& overlay) {
+    if (const auto& hover = overlay.creationHover()) {
+        SkAutoCanvasRestore restore(&canvas, true);
+        scaleToDevice(canvas, plan.frame.metrics);
+        canvas.clipRect(rect(plan.referenceDrawList.viewportClip));
+        const auto world = matrix(plan.referenceDrawList.worldToView);
+        std::array entries{hover->sibling ? transientEntry(*hover->sibling, nullptr) : std::nullopt,
+                           transientEntry(hover->primary, hover->route ? &*hover->route : nullptr)};
+        // Siblings share one ghost opacity even where their geometry overlaps.
+        SkRect bounds = SkRect::MakeEmpty();
+        for (auto& entry : entries) {
+            if (!entry) continue;
+            entry->colorMode = plan.colorMode;
+            const auto transform = SkMatrix::Concat(world, matrix(entry->record.transform));
+            bounds.join(transform.mapRect(entryLayerBounds(*entry)));
+        }
+        if (!bounds.isEmpty()) {
+            saveBoundedLayer(canvas, bounds, .25F);
+            for (const auto& entry : entries) {
+                if (!entry) continue;
+                SkAutoCanvasRestore object(&canvas, true);
+                canvas.concat(SkMatrix::Concat(world, matrix(entry->record.transform)));
+                drawCommand(canvas, *entry, nullptr, nullptr, true);
+            }
+        }
+    }
+    drawEditingOverlayToSkCanvas(canvas, plan.frame.metrics, overlay);
 }
 
 void drawTransientEntryToSkCanvas(SkCanvas& canvas, const FramePlan& plan,
@@ -1308,6 +1489,63 @@ void drawReferenceBackgroundToSkCanvas(SkCanvas& canvas,const FramePlan& plan) {
     drawDocumentBackground(canvas,plan);
 }
 
+// Cache admission still depends on whether an entry can be represented
+// as an independent source. Direct SrcOver painting needs no such allocation
+// until a clear or a presentation effect actually consumes the source.
+static void drawReferenceEntry(SkCanvas& canvas, const FramePlan& plan,
+    const ReferenceTraversalEntry& entry, const SkMatrix& world, bool hasBackdrop,
+    ImageResourceResolver* images, SkiaTextResources* text, SkiaRenderCache* cache,
+    const CompactDeviceGrid* grid, bool legacyHeadless = false) {
+    const auto transform = SkMatrix::Concat(world, matrix(entry.record.transform));
+    const bool isolate = shouldIsolateInkEntry(entry, hasBackdrop) || entry.presentationEraseActive ||
+                         (plan.isolateEraseMasks && !entry.record.eraseMasks.empty());
+    const bool previewMask = !entry.presentationEraseMasks.empty();
+    const bool feedback = previewMask || entry.presentationOpacity < 1;
+    const auto* compact = std::get_if<CompactStrokeReferenceCommand>(&entry.command);
+    // Raster cache hits round the material to premultiplied bytes before
+    // SrcOver. Even an opaque brush has fractional coverage at the edge.
+    const bool roundMaterial = compact && !canvas.recordingContext();
+    const bool directLayer = isolate && (roundMaterial || !entry.record.eraseMasks.empty());
+    SkAutoCanvasRestore restore(&canvas, false);
+
+    // A bounded layer changes the device clip. Preserve the old tile origin
+    // for compact coverage and its procedural material across mask edits.
+    CompactDeviceGrid originalGrid;
+    if (!grid && (feedback || directLayer) && compact) {
+        const auto clip = canvas.getDeviceClipBounds();
+        originalGrid = {clip.left(), clip.top(), clip.right(), clip.bottom()};
+        grid = &originalGrid;
+    }
+    if (feedback) saveEntryLayer(canvas, entry, entry.presentationOpacity, transform);
+    bool cached = false;
+    if (cache) {
+        try { cached = cache->draw(canvas, plan, entry, isolate || previewMask || cache->canRetainCompact(canvas, entry)); }
+        catch (const std::bad_alloc&) { cache->clear(); }
+    }
+    if (!cached) {
+        G5_ROUTE(g5DirectRoute,entry.record.eraseMasks.empty()?g5::Route::canonical_direct:g5::Route::edit_mask_direct);
+        G5_CANVAS(canvas,false);
+        if (cache) cache->noteDirect();
+        // Permanent and transient Clear affect only this entry. Applying
+        // feedback opacity on restore avoids nesting two more layers.
+        if (!feedback) {
+            if (directLayer) saveEntryLayer(canvas, entry, 1, transform);
+            else canvas.save();
+        }
+        canvas.concat(transform);
+        if (legacyHeadless) {
+            drawCommand(canvas, entry, images, text, false, true, nullptr, grid);
+        } else {
+            const auto body = cache ? cache->readyBody(entry, PreparedConsumer::kDirect) : nullptr;
+            drawInkBodyToSkCanvas(canvas, entry, images, text, grid, nullptr, false, nullptr, false, body.get());
+        }
+        drawEraseMasksToSkCanvas(canvas, entry);
+    } else if (previewMask) {
+        canvas.concat(transform);
+    }
+    if (previewMask) drawPresentationEraseMasksToSkCanvas(canvas, entry);
+}
+
 void drawValidatedReferenceRangeToSkCanvas(SkCanvas& canvas,const FramePlan& plan,
     std::size_t begin,std::size_t end,ImageResourceResolver* images,SkiaTextResources* textResources,
     bool includeInk,SkiaRenderCache* cache,const CompactDeviceGrid* grid) {
@@ -1315,7 +1553,7 @@ void drawValidatedReferenceRangeToSkCanvas(SkCanvas& canvas,const FramePlan& pla
     scaleToDevice(canvas, plan.frame.metrics);
     canvas.clipRect(rect(plan.referenceDrawList.viewportClip));
     const SkMatrix worldMatrix = matrix(plan.referenceDrawList.worldToView);
-    const bool hasDrawableNonInk = internal::requiresInkIsolation(plan);
+    const bool hasBackdrop = internal::requiresInkIsolation(plan);
     for (std::size_t index=begin;index<end;++index) {
         const auto& entry=plan.referenceDrawList.entries[index];
         if (!includeInk && isInkReferenceEntry(entry)) continue;
@@ -1324,43 +1562,7 @@ void drawValidatedReferenceRangeToSkCanvas(SkCanvas& canvas,const FramePlan& pla
             if(ink==SkiaRenderCache::InkDraw::kRetry)break;
             if(ink==SkiaRenderCache::InkDraw::kDrawn)continue;
         }
-        SkAutoCanvasRestore feedbackRestore(&canvas, false);
-        if (entry.presentationOpacity != 1.0F) {
-            SkPaint feedback; feedback.setAlphaf(std::clamp(entry.presentationOpacity,0.0F,1.0F));
-            canvas.saveLayer(nullptr, &feedback);
-        }
-        const bool isolatedInk = shouldIsolateInkEntry(entry, hasDrawableNonInk) ||
-            entry.presentationEraseActive ||
-            (plan.isolateEraseMasks && !entry.record.eraseMasks.empty());
-        // Clip a disposable object layer, never the composite/backdrop. Keep
-        // canonical source stamps intact as only the presentation trace grows.
-        SkAutoCanvasRestore eraseRestore(&canvas, false);
-        const bool transientErase = !entry.presentationEraseMasks.empty();
-        if (transientErase) canvas.saveLayer(nullptr, nullptr);
-        bool cached = false;
-        if (cache) {
-            try {cached=cache->draw(canvas,plan,entry,isolatedInk || transientErase || cache->canRetainCompact(canvas,entry));}
-            catch(const std::bad_alloc&) {cache->clear();}
-        }
-        if (!cached) {
-            G5_ROUTE(g5DirectRoute,entry.record.eraseMasks.empty()?g5::Route::canonical_direct:g5::Route::edit_mask_direct);
-            G5_CANVAS(canvas,false);
-            if (cache) cache->noteDirect();
-            canvas.save();
-            if (isolatedInk) canvas.saveLayer(nullptr, nullptr);
-            canvas.concat(SkMatrix::Concat(worldMatrix, matrix(entry.record.transform)));
-            const auto body=cache?cache->readyBody(entry,PreparedConsumer::kDirect):nullptr;
-            drawInkBodyToSkCanvas(canvas,entry,images,textResources,grid,nullptr,false,nullptr,false,body.get());
-            drawEraseMasksToSkCanvas(canvas, entry);
-            if (isolatedInk) canvas.restore();
-            canvas.restore();
-        }
-        if (transientErase) {
-            canvas.save();
-            canvas.concat(SkMatrix::Concat(worldMatrix, matrix(entry.record.transform)));
-            eraseMasks(canvas, entry.presentationEraseMasks);
-            canvas.restore();
-        }
+        drawReferenceEntry(canvas, plan, entry, worldMatrix, hasBackdrop, images, textResources, cache, grid);
     }
     canvas.restore();
 }
@@ -1405,27 +1607,12 @@ void drawInkEntriesToSkCanvas(SkCanvas& canvas, const FramePlan& plan,
     scaleToDevice(canvas, plan.frame.metrics);
     canvas.clipRect(rect(plan.referenceDrawList.viewportClip));
     const SkMatrix worldMatrix = matrix(plan.referenceDrawList.worldToView);
-    const bool hasDrawableNonInk = internal::requiresInkIsolation(plan);
+    const bool hasBackdrop = internal::requiresInkIsolation(plan);
     for (std::size_t index=0;index<plan.referenceDrawList.entries.size();++index) {
         if(approximateRetainedRuns&&cache&&cache->compositeRetainedRun(canvas,plan,index,true))continue;
         const auto& entry=plan.referenceDrawList.entries[index];
         if (!isInkReferenceEntry(entry)) continue;
-        const bool isolatedInk = shouldIsolateInkEntry(entry, hasDrawableNonInk) ||
-            entry.presentationEraseActive ||
-            (plan.isolateEraseMasks && !entry.record.eraseMasks.empty());
-        if(cache){
-            try{if(cache->draw(canvas,plan,entry,isolatedInk || cache->canRetainCompact(canvas,entry)))continue;}
-            catch(const std::bad_alloc&){cache->clear();}
-            cache->noteDirect();
-        }
-        canvas.save();
-        if (isolatedInk) canvas.saveLayer(nullptr, nullptr);
-        canvas.concat(SkMatrix::Concat(worldMatrix, matrix(entry.record.transform)));
-        const auto body=cache?cache->readyBody(entry,PreparedConsumer::kDirect):nullptr;
-        drawInkBodyToSkCanvas(canvas,entry,images,textResources,nullptr,nullptr,false,nullptr,false,body.get());
-        drawEraseMasksToSkCanvas(canvas, entry);
-        if (isolatedInk) canvas.restore();
-        canvas.restore();
+        drawReferenceEntry(canvas, plan, entry, worldMatrix, hasBackdrop, images, textResources, cache, nullptr);
     }
     canvas.restore();
 }
@@ -1486,20 +1673,12 @@ BackendSubmissionResult SkiaHeadlessBackend::submit(const FramePlan& plan) {
     scaleToDevice(*canvas, plan.frame.metrics);
     canvas->clipRect(rect(plan.referenceDrawList.viewportClip));
     const SkMatrix worldMatrix = matrix(plan.referenceDrawList.worldToView);
-    const bool hasDrawableNonInk = internal::requiresInkIsolation(plan);
+    const bool hasBackdrop = internal::requiresInkIsolation(plan);
     std::vector<semantic::ObjectKind> kinds;
     kinds.reserve(plan.referenceDrawList.entries.size());
     for (const auto& entry : plan.referenceDrawList.entries) {
-        const bool isolatedInk = shouldIsolateInkEntry(entry, hasDrawableNonInk) ||
-            entry.presentationEraseActive ||
-            (plan.isolateEraseMasks && !entry.record.eraseMasks.empty());
-        canvas->save();
-        if (isolatedInk) canvas->saveLayer(nullptr, nullptr);
-        canvas->concat(SkMatrix::Concat(worldMatrix, matrix(entry.record.transform)));
-        drawCommand(*canvas, entry, _images, &_textResources, false, true);
-        internal::drawEraseMasksToSkCanvas(*canvas, entry);
-        if (isolatedInk) canvas->restore();
-        canvas->restore();
+        internal::drawReferenceEntry(*canvas, plan, entry, worldMatrix, hasBackdrop, _images,
+                                     &_textResources, nullptr, nullptr, true);
         kinds.push_back(entry.record.kind);
     }
     canvas->restore();
