@@ -294,4 +294,54 @@ merged Native candidate and official client: 100/100 full draft patch/read
 pairs, error checks and injected loss/readback passed. Patch p50/p95/p99 was
 0.144/0.349/0.491 ms; read was 0.102/0.317/0.447 ms. The final scene and
 fault-file SHA-256 matched the Windows values above. This local run qualifies
-the reproduction script on macOS only; it has not yet been run on Windows.
+the reproduction script on macOS; the later Windows retest is recorded below.
+
+## Windows retest of verification changes
+
+The coordinator relayed the following HIMEKO retest; it is not a local run and
+the original report was not independently inspected here. The reported result
+SHA-256 is `3a13c4908b17346223c99956164c0ae4a4de75419300f332a26f53c4da55944b`.
+The worker did not have commit `9916423ec7082dbc1bcedf0384e341e9831f3c9c`;
+five verification files were transferred by content and SHA-256. Eight input
+files were checked against both the `a127f7c4fc8d599359de903e393e34b6793e5220`
+worktree and its Git blobs. The worker reused the same-source 2.11.0.0 SDK,
+CLI SHA-256 `3a02ab0c8c290f0929b3e241d73e581a54ebe440752dd86b5791c8cd577dcde4`,
+and TS 0.7.0 server SHA-256
+`2afb3478e41996d99e5a379db059edb7e29ba3e30714c895c46d24fba9ea0cdf`.
+
+The corrected `test_live_discovery.py` passed 4/4 and `test_contract.py`
+passed descriptions and all eight draft cases. The Live stdio probe discovered
+22 contract tools and two extensions; preview and transform each returned
+`LIVE_TARGET_UNAVAILABLE` for an absent target before dispatch. No real
+Windows Live edit was tested. The original CTest result remains 10/11; the
+full suite was not rerun.
+
+The retained `native-probe.mjs`, SHA-256
+`ac4dde51520fa8fd968bd8b819fd0fe75f160f419390aa6e5ac3a5a648a4ffe3`,
+ran with Node 24.18.0 and the official MCP SDK 1.32.3 client. It reported 100
+samples each, nearest-rank p50/p95/p99 in milliseconds: patch
+0.338/0.426/0.519 and read 0.247/0.320/0.368. Nine tools and three error
+boundaries passed. In a separate session the relay forwarded one save and
+dropped its actual response; after the 1500 ms timeout -32001, the worker
+checked the draft, revision and output without replay. The final scene and
+fault-file hashes matched the previous Windows report. This probe contains no
+TS file rollback and does not supersede the Windows TS failures.
+
+The previous worker probe, SHA-256
+`5ed08eb5f0b94d4b6655b5025a98017d1ae45e1d7febb08130fab1f979d7c82a`,
+selected the two candidates with argument 1 or 2 and measured 100 sequential
+patch/read pairs in one resident session. Its `performance.now` interval ran
+from request construction through successful `callTool` and JSON parsing;
+it excluded cloning, deep comparison, handshake, open, save and the fault
+drill. Percentiles used `ceil(n*p)-1`, rounded to three decimal places. The new
+probe starts its timer immediately before the tool call and ends after parsing
+the result, with cloning and deep equality outside the timed region. These are
+separate samples, not interchangeable platform performance guarantees.
+
+The independent TS package's README requires POSIX operations; Windows handle
+protection is compiled into the private CLI target, not provided by the TS
+package. Supporting secure TS files on Windows requires a separate platform
+bridge, package delivery and post-publication unknown-write regression work.
+The 0.6.6 and 0.7.0 Windows TS file and fallback failures and W11 failures remain;
+Linux remains untested. Neither platform is approved for switching the default.
+W14 must make a separate platform-specific decision.
