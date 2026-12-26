@@ -2,14 +2,26 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
-import {mkdtemp, realpath, rm} from 'node:fs/promises';
-import {createHeadlessController, createHeadlessHost} from '../../sdk/native/node/controller.mjs';
-import {captureCheckpoint, restoreCheckpoint} from '../../sdk/native/node/checkpoint.mjs';
-import {createExclusiveOwner} from '../../packages/axiom-mcp/headless/owner.mjs';
-import {openProjectBundle} from '../../sdk/native/node/project-bundle.mjs';
+import {mkdtemp as posixTemp, realpath, rm} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {pathToFileURL} from 'node:url';
 
 const sdk=process.env.AXIOM_W5_NATIVE_SDK;
-const library=sdk && path.join(sdk,'lib/axiom.framework/axiom');
+const windows=process.platform==='win32';
+const install=process.env.AXIOM_W5_INSTALLED_ROOT;
+if(windows && sdk && !install)throw Error('set AXIOM_W5_INSTALLED_ROOT to the verified local package');
+const base=install?pathToFileURL(path.resolve(install)+path.sep):new URL('../../',import.meta.url);
+const {createHeadlessController,createHeadlessHost}=await import(new URL('sdk/native/node/controller.mjs',base));
+const {captureCheckpoint,restoreCheckpoint}=await import(new URL('sdk/native/node/checkpoint.mjs',base));
+const {createExclusiveOwner}=await import(new URL('packages/axiom-mcp/headless/owner.mjs',base));
+const {openProjectBundle}=await import(new URL('sdk/native/node/project-bundle.mjs',base));
+const library=sdk && path.join(sdk,windows?'bin/axiom.dll':'lib/axiom.framework/axiom');
+// Node mkdir mode does not create a private Windows DACL. Use the same
+// private directory contract as the installed Windows host.
+const mkdtemp=windows?async prefix=>execFileSync('python3.exe',['-I','-B','-S','-X','utf8','-c',
+  'import sys,tempfile;print(tempfile.mkdtemp(prefix=sys.argv[1],dir=sys.argv[2]))',
+  path.basename(prefix),path.dirname(prefix)],{encoding:'utf8'}).trim():posixTemp;
 const documentId='1234567890abcdef1234567890abcdef';
 const options={documentId,permission:'localSingleUser'};
 const shape={id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',kind:'shape',shape:'rectangle',transform:[1,0,0,1,30,30],width:100,height:70,
@@ -20,6 +32,7 @@ test('new project uses the exclusive Runtime and reopens after checkpoint and ex
   let host,owner,reviewHost,review;
   try {
     host=await createHeadlessHost({library,directory});owner=await createExclusiveOwner({host,documentId});
+    if(windows)await assert.rejects(createHeadlessHost({library,directory}),/OWNER_BUSY/);
     await owner.createProject();
     await assert.rejects(owner.createProject(),/OWNER_UNAVAILABLE/);
     await assert.rejects(owner.exportProject(),/OWNER_UNAVAILABLE/);
@@ -56,6 +69,44 @@ test('unknown initial checkpoint is fenced and inspected without replay', {skip:
     assert.equal(owner.mode,'stored');assert.equal(writes,1);
     await owner.resume();owner.authorize();
     assert.equal((await owner.controller.queryObjects({})).objects.length,0);
+  } finally {
+    if(owner)await owner.close();else if(host)await host.close();
+    await rm(directory,{recursive:true,force:true});
+  }
+});
+
+test('a lost managed replacement receipt leaves one published AXMB and a persistent fence', {skip:!sdk && 'set AXIOM_W5_NATIVE_SDK'}, async()=>{
+  const directory=await realpath(await mkdtemp(path.join(tmpdir(),'axiom-w5-replace-')));
+  let host,owner,attempts=0,published,receipt;
+  try {
+    host=await createHeadlessHost({library,directory});
+    const injected={...host,async replaceManaged(bytes,expected) {
+      attempts++;
+      published=Uint8Array.from(bytes);
+      receipt=await host.replaceManaged(bytes,expected);
+      throw Error('TEST_LOST_RESPONSE');
+    }};
+    owner=await createExclusiveOwner({host:injected,documentId});
+    await owner.createProject();owner.authorize();
+    const prior=await owner.importManaged();
+    const basis=await owner.controller.readSceneBasis();
+    await owner.controller.createShape({objectId:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab',
+      generation:basis.generation,kind:'rectangle',bounds:{x:40,y:40,width:30,height:20}});
+    await assert.rejects(owner.saveManaged(prior),/TEST_LOST_RESPONSE/);
+    assert.equal(owner.mode,'blocked');assert.equal(attempts,1);
+    await owner.close();owner=undefined;host=undefined;
+    host=await createHeadlessHost({library,directory});
+    const pending=await host.readStore();
+    assert.equal(pending.status,'pending');assert.equal(pending.managed.sha256,prior.sha256);
+    owner=await createExclusiveOwner({host,documentId});
+    assert.equal(owner.mode,'blocked');await assert.rejects(owner.resume());
+    const recovery=await owner.readManagedForRecovery();
+    assert.deepEqual(recovery.bytes,published);
+    assert.equal(recovery.managed.sha256,receipt);
+    assert.equal(receipt,'sha256:'+createHash('sha256').update(published).digest('hex'));
+    assert.equal(recovery.managed.version,pending.checkpoint.restore.documentRevision);
+    assert(BigInt(recovery.managed.version)>BigInt(prior.version));
+    assert.deepEqual(await host.readStore(),pending);assert.equal(attempts,1);
   } finally {
     if(owner)await owner.close();else if(host)await host.close();
     await rm(directory,{recursive:true,force:true});

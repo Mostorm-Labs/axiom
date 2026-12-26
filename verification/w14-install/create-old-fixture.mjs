@@ -12,7 +12,7 @@ const nodeRoot=path.join(consumer,'node_modules/@mostorm/axiom-headless-local/sd
 const {createHeadlessHost}=await import(pathToFileURL(path.join(nodeRoot,'controller.mjs')));
 const {captureProjectBundle}=await import(pathToFileURL(path.join(nodeRoot,'project-bundle.mjs')));
 const documentId='1234567890abcdef1234567890abcdef';
-const host=await createHeadlessHost({library:path.join(sdk,'lib/axiom.framework/axiom')});let controller;
+const host=await createHeadlessHost({library:path.join(sdk,process.platform==='win32'?'bin/axiom.dll':'lib/axiom.framework/axiom')});let controller;
 try {
   controller=await host.open({documentId,permission:'localSingleUser'});
   const info=await controller.readBuildInfo();assert.equal(info.sourceRevision,'e9c8bfa4af681ff7f34978ee4f5573715bd18e85');assert.equal(info.sdkVersion,'2.10.0.0');assert.equal(info.dirty,false);
