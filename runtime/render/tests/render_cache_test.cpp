@@ -518,14 +518,17 @@ void checkLocalEditPresentation() {
     std::uint64_t serial=0;
     auto check=[&](bool local, WorldToViewAffine camera={}, foundation::DocumentBackground background={}) {
         const auto frame=plan(++serial,scene,target.generation(),camera,{0,0,256,128},background);
-        const auto before=renderer.renderCacheWork().directGroups;
+        // A full repaint may composite retained groups. Account for both
+        // fresh rasterization and cache hits to distinguish local repair.
+        const auto before=renderer.renderCacheWork();
         auto result=renderer.renderFrame(target,frame,nullptr,&slice);
         for (unsigned i=0;i<32 && result.code==BackendSubmissionCode::kRetry;++i)
             result=renderer.renderFrame(target,frame,nullptr,&slice);
         require(result.code==BackendSubmissionCode::kAccepted,"local edit submission");
         require(oracle.renderFrame(reference,frame).code==BackendSubmissionCode::kAccepted &&
                 pixels(target)==pixels(reference),"local edit differs from full paint");
-        const auto draws=renderer.renderCacheWork().directGroups-before;
+        const auto after=renderer.renderCacheWork();
+        const auto draws=(after.rasterizedGroups-before.rasterizedGroups)+(after.hits-before.hits);
         require(local ? draws<16 : draws>=1024, local ? "unchanged shapes repainted" : "unsafe scene reuse");
     };
     check(false);

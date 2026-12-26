@@ -228,7 +228,7 @@ if(CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR CANVAS_RENDER_ENABLE_SKIA_PROGRAMMABLE_
     endif()
     target_sources(canvas_runtime_render PRIVATE src/cpu_worker_protocol.cpp)
     target_sources(canvas_runtime_render PRIVATE src/skia_renderer.cpp src/navigation_overview.cpp src/compact_preview_coverage.cpp src/material_preview_cache.cpp)
-    target_sources(canvas_runtime_render PRIVATE src/skia_render_cache.cpp src/skia_ink_layers.cpp src/skia_mask_history.cpp src/skia_navigation_tiles.cpp src/skia_prepared_geometry.cpp
+    target_sources(canvas_runtime_render PRIVATE src/skia_render_cache.cpp src/skia_object_runs.cpp src/skia_ink_layers.cpp src/skia_mask_history.cpp src/skia_navigation_tiles.cpp src/skia_prepared_geometry.cpp
         src/prepared_body_job.cpp src/navigation_pixel_validity.cpp)
     target_sources(canvas_runtime_render PRIVATE src/skia_brush_renderer.cpp)
     target_link_libraries(canvas_runtime_render PRIVATE CanvasSkia::Skia CanvasSkia::Paragraph)
@@ -397,6 +397,12 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
         target_compile_options(axiom_render_batch_tests PRIVATE -fno-rtti)
     endif()
     add_test(NAME G5SkiaBatch COMMAND axiom_render_batch_tests)
+    add_executable(axiom_render_object_run_tests tests/skia_object_run_test.cpp)
+    target_link_libraries(axiom_render_object_run_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
+    target_compile_definitions(axiom_render_object_run_tests PRIVATE
+      G47_LATIN_FONT="${CanvasSkia_FONT_PATH}"
+      G47_IMAGE_FIXTURE="${PROJECT_SOURCE_DIR}/verification/fixtures/g47/image-stripes.png")
+    add_test(NAME G5SkiaObjectRuns COMMAND axiom_render_object_run_tests)
     add_executable(axiom_render_cache_tests tests/render_cache_test.cpp)
     target_link_libraries(axiom_render_cache_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
     target_include_directories(axiom_render_cache_tests PRIVATE "${CANVAS_SKIA_SDK_ROOT}")

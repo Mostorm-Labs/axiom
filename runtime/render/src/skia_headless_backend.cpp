@@ -1647,6 +1647,33 @@ static void drawReferenceEntry(SkCanvas& canvas, const FramePlan& plan,
     if (previewMask) drawPresentationEraseMasksToSkCanvas(canvas, entry);
 }
 
+SkRect objectDeviceBounds(const ReferenceTraversalEntry& entry, const SkMatrix& world,
+                          const SkMatrix& device) {
+    auto bounds = entryLayerBounds(entry);
+    if (const auto* rich = std::get_if<RichTextReferenceCommand>(&entry.command); rich && rich->layout) {
+        // Free text has no object clip. Reserve room for glyph overhang,
+        // combining marks and synthetic italics outside the layout box.
+        auto box = rect(rich->layout->localBounds);
+        float em = 0;
+        for (const auto& run : rich->layout->runs) em = std::max(em, run.fontSize);
+        box.outset(2 * em, 2 * em);
+        if (rich->applyLabelScale)
+            box = SkMatrix::Scale(rich->layout->labelScaleX, rich->layout->labelScaleY).mapRect(box);
+        bounds.join(box);
+    }
+    if (const auto* table = std::get_if<TableReferenceCommand>(&entry.command)) {
+        const auto& data = table->content.get();
+        const auto pad = skScalar(data.grid.width);
+        bounds.join(SkRect::MakeWH(skScalar(semantic::tableWidth(data)), skScalar(semantic::tableHeight(data)))
+                        .makeOutset(pad, pad));
+    }
+    if (bounds.isEmpty() || !bounds.isFinite()) return SkRect::MakeEmpty();
+    // Match drawReferenceEntry's multiplication order. In particular, a
+    // large world offset can cancel the camera translation before DPR.
+    const auto local = SkMatrix::Concat(world, matrix(entry.record.transform));
+    return SkMatrix::Concat(device, local).mapRect(bounds).makeOutset(2, 2);
+}
+
 void drawValidatedReferenceRangeToSkCanvas(SkCanvas& canvas,const FramePlan& plan,
     std::size_t begin,std::size_t end,ImageResourceResolver* images,SkiaTextResources* textResources,
     bool includeInk,SkiaRenderCache* cache,const CompactDeviceGrid* grid) {
@@ -1658,6 +1685,8 @@ void drawValidatedReferenceRangeToSkCanvas(SkCanvas& canvas,const FramePlan& pla
     for (std::size_t index=begin;index<end;++index) {
         const auto& entry=plan.referenceDrawList.entries[index];
         if (!includeInk && isInkReferenceEntry(entry)) continue;
+        if (cache && !isInkReferenceEntry(entry) &&
+            cache->drawObjectRun(canvas, plan, index, end, worldMatrix, images, textResources)) continue;
         if(cache&&std::holds_alternative<CompactStrokeReferenceCommand>(entry.command)){
             const auto ink=cache->drawDamagedInk(canvas,plan,entry,images,textResources,grid);
             if(ink==SkiaRenderCache::InkDraw::kRetry)break;
