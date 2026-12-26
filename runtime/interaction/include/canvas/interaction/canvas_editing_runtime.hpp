@@ -210,10 +210,6 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] bool invalidateViewportChange(std::uint64_t previousGeneration) noexcept;
   friend class canvas::runtime::CanvasRuntimeFacade;
   friend class canvas::runtime::MultiSelectionPort;
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-  friend class canvas::qualification::Access;
-  std::shared_ptr<canvas::qualification::State> fc08Qualification_;
-#endif
   public:
   enum class ToolMode : std::uint8_t { kBrush = 0, kObjectEraser = 1, kPartialEraser = 2 };
   explicit CanvasEditingRuntime(render::ViewId viewId = render::ViewId{1});

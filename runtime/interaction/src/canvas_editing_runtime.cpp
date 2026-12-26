@@ -15,9 +15,6 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/semantic/codec.hpp"
 #include "canvas/semantic/connector_validation.hpp"
 #include "canvas/semantic/rich_text_state.hpp"
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-#include "qualification_checkpoint.hpp"
-#endif
 #include "canvas/semantic/commit_publication_projection.hpp"
 #include "canvas/scene/direct_render_scene.hpp"
 #include "canvas/scene/uniform_grid_spatial_index.hpp"
@@ -782,9 +779,6 @@ void CanvasEditingRuntime::serviceResourceRetirements(render::ResourceServiceMod
 }
 
 void CanvasEditingRuntime::close() noexcept {
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-  canvas::qualification::deactivateGroup(fc08Qualification_.get());
-#endif
   if (closed_) return;
   sectionTitleEditor_.reset();
   skiaRenderer_.retireAllCpuPendingHandoffs();
@@ -1833,9 +1827,6 @@ void CanvasEditingRuntime::onSessionCancel(
 
 void CanvasEditingRuntime::cancelAllPointers() noexcept {
   exactDemand_.reset();
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-  canvas::qualification::clearGroup(fc08Qualification_.get());
-#endif
   cancelConnectorRouting();
   cancelRegionSelection();acquisitionClickPointers_.clear();
   textPointerKeys_.clear();
@@ -2748,10 +2739,6 @@ bool CanvasEditingRuntime::applyResourceManifestOperation(const semantic::Operat
 bool CanvasEditingRuntime::applyLocalHistoryOperation(
     semantic::Operation forward, semantic::Operation inverse,
     std::span<const std::uint8_t> verifiedBytes) noexcept {
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-  if (canvas::qualification::observing(fc08Qualification_)) return false;
-  canvas::qualification::FaultScope fc08Scope{fc08Qualification_.get()};
-#endif
   if (!competingCanonicalAdmission()) return false;
   if (!historySceneReady() || forward.id.isZero()) return false;
   if (interaction::isContainerCommand(forward, semanticObjects_)) return history_.executeUndoable(forward);
@@ -2779,12 +2766,6 @@ bool CanvasEditingRuntime::applyLocalHistoryOperation(
   for(const auto id:prepared.plan->deletes)capture(id,nullptr);
   auto historyEntry=history_.prepareRecord(forward,{inverse},std::move(before),std::move(after));
   if(!historyEntry) return false;
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-  const canvas::qualification::ApplyContext fc08Context{fc08Qualification_.get(), this,
-      semanticGeneration_.current().value(), canonicalCommitClock_.lastCommittedOrdinal().value(),
-      canvas::qualification::kApplyPlan | canvas::qualification::kHistoryEntry};
-  if (canvas::qualification::notify(&fc08Context, canvas::qualification::Point::kCmdAdmitted, forward)) return false;
-#endif
   PublicationReservation publication(localOperationSink_, forward, verifiedBytes);
   if (!publication)
       return false;
@@ -5106,25 +5087,6 @@ interaction::SubmitResult CanvasEditingRuntime::submitAdmitted(
   if (!publication)
       return interaction::SubmitResult::rejected();
   auto* commandAdmission = &admission;
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-  class QualifiedAdmission final : public semantic::OperationAdmission {
-    semantic::OperationAdmission& inner_;
-    canvas::qualification::ApplyContext context_;
-    bool forward_;
-   public:
-    QualifiedAdmission(semantic::OperationAdmission& inner, canvas::qualification::ApplyContext context, bool forward)
-      : inner_(inner), context_(context), forward_(forward) {}
-    bool admit(const semantic::PreparedApplyPlan& plan, const semantic::StatefulValidationContext& before,
-        const semantic::StagedObjectView& after) override {
-      if (!inner_.admit(plan,before,after)) return false;
-      return !forward_ || !canvas::qualification::notify(&context_, canvas::qualification::Point::kCmdAdmitted, plan.operation);
-    }
-  } qualified(admission, {fc08Qualification_.get(), this, semanticGeneration_.current().value(),
-      canonicalCommitClock_.lastCommittedOrdinal().value(),
-      canvas::qualification::kApplyPlan | canvas::qualification::kHistoryEntry},
-      source == semantic::ApplySource::kLocalInteraction);
-  commandAdmission = &qualified;
-#endif
   auto applied = resourceManifestPort_
       ? operationEngine_.apply(operation, source, semanticObjects_, *resourceManifestPort_, appliedOperations_, semanticGeneration_, canonicalCommitClock_, commandAdmission)
       : operationEngine_.apply(operation, source, semanticObjects_, appliedOperations_, semanticGeneration_, canonicalCommitClock_, commandAdmission);

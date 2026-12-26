@@ -71,7 +71,7 @@ jobs:
           sparse-checkout: |
             /*
             !/docs/
-            !/.aegis/results/
+            !/verification/fixtures/g5/
             !/verification/corpus/
             !/verification/evidence/
             !/verification/pocs/
