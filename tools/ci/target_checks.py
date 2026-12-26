@@ -103,6 +103,9 @@ def linux(tasks):
         for path, (module, _, _) in targets.PRIVATE.items():
             if module in RUNTIME and module in tasks:
                 compiled(directory, Path(path).name)
+        if "selection" in tasks:
+            # The selection lane also exercises the editor history consumer.
+            compiled(directory, "editor_history.cpp")
         passed.update(set(tasks) & RUNTIME.keys())
     return passed
 

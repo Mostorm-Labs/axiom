@@ -341,6 +341,31 @@ class Evidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 checks.android_install(target, path, self.source)
 
+    def test_linux_runtime_requires_all_four_builds_and_tests(self):
+        tasks = {"control", "selection", "input"}
+        tests = {"DUIM1Control": "axiom_dui_m1_control_tests",
+                 "G4EditorHistory": "axiom_editor_history_tests",
+                 "G4InputRouter": "axiom_input_router_tests",
+                 "G4SelectionSession": "axiom_selection_session_tests"}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(checks, "OUT", Path(tmp)), \
+                patch.object(checks, "run"), patch.object(checks, "ctests") as ctests:
+            build = Path(tmp) / "pr-runtime"
+            (build / "obj").mkdir(parents=True)
+            (build / "facts.json").write_text(json.dumps({"environment": {
+                "AXIOM_SEMANTIC_RUNTIME_ROOT": tmp, "AXIOM_PROTOC": tmp}}))
+            objects = [f"obj/{name}.cpp.o" for name in (
+                "canvas_control_service", "editor_history", "input_router", "selection_session")]
+            (build / ".ninja_log").write_text("".join(f"0\t1\t2\t{obj}\t3\n" for obj in objects))
+            for obj in objects:
+                (build / obj).write_bytes(b"object")
+            self.assertEqual(checks.linux(tasks), tasks)
+            ctests.assert_called_once_with(build, tests)
+            for obj in objects:
+                (build / obj).unlink()
+                with self.subTest(obj=obj), self.assertRaisesRegex(ValueError, "missing object"):
+                    checks.linux(tasks)
+                (build / obj).write_bytes(b"object")
+
     def test_missing_skipped_or_duplicate_ctest_and_unregistered_shader(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)

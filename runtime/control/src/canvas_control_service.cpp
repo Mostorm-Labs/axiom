@@ -90,7 +90,10 @@ CanvasControlReceipt CanvasControlService::enqueue(const CanvasControlRequest& r
     return makeReceipt(key, CanvasControlReceiptState::kQueueFull,
                        CanvasControlError::kQueueFull, 0U, "client registry full");
   }
-  const auto capture = isSelectionScoped(request.payload.kind)?port_.snapshot(request.target):CanvasControlSnapshot{};
+  // GCC 13 and 14 ICE on empty aggregate braces for this nested snapshot.
+  const auto capture = isSelectionScoped(request.payload.kind)
+                           ? port_.snapshot(request.target)
+                           : CanvasControlSnapshot();
   // Section carries explicit owned targets. Its producer lane does not read
   // mutable Runtime state; the owner rechecks lifecycle/context at execution.
   if (wasDestroyed(request.target) ||
