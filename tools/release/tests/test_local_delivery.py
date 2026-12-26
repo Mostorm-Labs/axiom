@@ -17,6 +17,10 @@ from tools.release.preview_package import sha256
 # recipient or signing context. The hosted exchange tests set those explicitly.
 @patch.dict(os.environ, clear=True, GITHUB_RUN_ID='7373', GITHUB_SHA='a'*40, AXIOM_BUILD_NUMBER='18')
 class DeliveryTest(TestCase):
+    def setUp(self):
+        # Replay the complete historical eight-coordinate plan on any checkout.
+        self.enterContext(patch.object(delivery, 'release_plan', return_value={'reactNative', 'mcp'}))
+
     def test_hosted_staging_stays_local_to_the_job(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, PORTABLE='true', RUNNER_TEMP=temp):
             with patch.dict(os.environ, RUNNER_ENVIRONMENT='self-hosted'), self.assertRaises(ValueError):

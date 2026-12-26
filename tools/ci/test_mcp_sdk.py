@@ -44,13 +44,25 @@ def extract_verified(archive, revision, destination):
     return metadata
 
 
+def check_dependency(spec, locked, version):
+    """Allow the independent MCP lock to stay at a compatible SDK patch."""
+    from tools.release.version_identity import SEMVER
+    dependency = locked['node_modules/@mostorm/axiom']['version']
+    if (not re.fullmatch(SEMVER, dependency) or not re.fullmatch(SEMVER, version)
+            or spec != '^' + dependency or locked['']['dependencies']['@mostorm/axiom'] != spec):
+        raise ValueError('MCP dependency and lock disagree')
+    minimum = tuple(map(int, dependency.split('.')))
+    actual = tuple(map(int, version.split('.')))
+    if (actual < minimum or actual[:2] != minimum[:2]
+            or (minimum[:2] == (0, 0) and actual != minimum)):
+        raise ValueError('MCP dependency must admit the checked SDK patch')
+
+
 def install_sdk(temp, sdk, metadata, consumer):
     """Resolve only the Web dependency locally in a disposable MCP copy."""
     spec = json.loads((consumer / 'package.json').read_text())['dependencies']['@mostorm/axiom']
     locked = json.loads((consumer / 'package-lock.json').read_text())['packages']
-    if (spec != '^' + metadata['version'] or locked['']['dependencies']['@mostorm/axiom'] != spec
-            or locked['node_modules/@mostorm/axiom']['version'] != metadata['version']):
-        raise ValueError('MCP dependency must match the checked SDK version')
+    check_dependency(spec, locked, metadata['version'])
     env = os.environ.copy()
     for key in tuple(env):
         if key.upper() in ('NODE_AUTH_TOKEN', 'NPM_TOKEN') or key.upper().startswith('NPM_CONFIG_'):

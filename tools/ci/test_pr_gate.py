@@ -43,7 +43,10 @@ def combined(selection, simulator="true", reviewed=False):
     needs.update({job: {"result": "success"} for lane in selection for job in JOBS[lane]})
     if "web_server" in selection:
         needs["sdk"]["outputs"] = {"web_receipt": WEB}
-        needs["web_server"]["outputs"] = {"verified": WEB}
+        if "headless" in selection:
+            needs["web_server"] = dict(result="skipped")
+        else:
+            needs["web_server"]["outputs"] = {"verified": WEB}
     if "rnw" in selection:
         scope = "windows+rnw" if "windows" in selection else "rnw"
         needs["rnw"]["outputs"] = {"verified": NATIVE + ":" + scope}
@@ -84,6 +87,16 @@ class GateTests(unittest.TestCase):
             for invalid in ("", NATIVE + ":other", "41:" + WEB[3:], WEB.replace(":1:", ":3:")):
                 needs[job]["outputs"]["verified"] = invalid
                 self.assertFalse(check(lanes, needs, ENV))
+
+    def test_server_reuse_requires_the_real_installed_bundle_step(self):
+        lanes = ["headless", "web_server"]
+        needs = combined(lanes)
+        self.assertTrue(check(lanes, needs, ENV))
+        mac = needs["headless"]["outputs"]
+        proof = json.loads(mac["evidence"])
+        proof["steps"].remove("server")
+        mac["evidence"] = json.dumps(proof)
+        self.assertFalse(check(lanes, needs, ENV))
 
     def test_headless_alone_requires_the_verified_web_producer(self):
         needs = combined(["headless"])

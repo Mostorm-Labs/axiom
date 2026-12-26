@@ -78,7 +78,12 @@ def check(selection, needs, env=os.environ):
             proof = re.fullmatch(prefix + "([1-9][0-9]*):" + expected, needs["rnw"]["outputs"]["verified"])
             if not proof or int(proof[1]) > current:
                 return False
-        if "web_server" in selection:
+        if "web_server" in selection and "headless" in selection:
+            # mac_proof already required the installed-server step and Web digest.
+            required.remove("web_server")
+            if needs.get("web_server", {}).get("result") != "skipped":
+                return False
+        elif "web_server" in selection:
             web = needs["sdk"]["outputs"]["web_receipt"]
             proof = re.fullmatch(prefix + "([1-9][0-9]*):[0-9a-f]{64}", web)
             if not proof or int(proof[1]) > current or needs["web_server"]["outputs"]["verified"] != web:

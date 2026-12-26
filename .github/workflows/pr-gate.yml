@@ -291,14 +291,15 @@ jobs:
     uses: ./.github/workflows/g1-semantic-codec.yml
   sdk:
     needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'web') || contains(fromJSON(needs.classify.outputs.selected), 'mcp') || contains(fromJSON(needs.classify.outputs.selected), 'headless')
+    if: contains(fromJSON(needs.classify.outputs.selected), 'web_server') || contains(fromJSON(needs.classify.outputs.selected), 'web') || contains(fromJSON(needs.classify.outputs.selected), 'mcp') || contains(fromJSON(needs.classify.outputs.selected), 'headless')
     uses: ./.github/workflows/ci-sdk.yml
     with:
       platforms: '["web"]'
       mcp_artifact: ${{ contains(fromJSON(needs.classify.outputs.selected), 'web_server') || contains(fromJSON(needs.classify.outputs.selected), 'mcp') || contains(fromJSON(needs.classify.outputs.selected), 'headless') }}
   web_server:
     needs: [classify, sdk]
-    if: contains(fromJSON(needs.classify.outputs.selected), 'web_server')
+    # The headless bundle already runs the same server probe after npm install.
+    if: contains(fromJSON(needs.classify.outputs.selected), 'web_server') && needs.classify.outputs.mac != 'headless'
     runs-on: macos-15
     timeout-minutes: 15
     outputs:

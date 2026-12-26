@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import re
-import sys
 
 from tools.release.version_identity import read_identity
 
@@ -76,12 +75,18 @@ def check_graph(folder, target, build):
     return digest(folder / "CMakeCache.txt")
 
 
+def trusted(env):
+    repo = "Mostorm-Labs/axiom"
+    return (env.get("GITHUB_REPOSITORY") == repo and env.get("GITHUB_REPOSITORY_ID") == "1306396623"
+            and env.get("GITHUB_WORKFLOW_REF") == repo + "/.github/workflows/sdk-preview-release.yml@" + env["GITHUB_REF"]
+            and env.get("GITHUB_EVENT_NAME") == "push" and env.get("GITHUB_RUN_ATTEMPT") == "1"
+            and env.get("GITHUB_REF_PROTECTED") == "true" and env.get("RUNNER_ENVIRONMENT") == "github-hosted")
+
+
 def inspect(role, env=os.environ, root=ROOT):
     build = read_identity(root, env)
     require(tuple(env[k] for k in ("RUNNER_OS", "RUNNER_ARCH", "GITHUB_JOB")) == HOSTS[role]
-            and env["RUNNER_ENVIRONMENT"] == "github-hosted" and env["GITHUB_EVENT_NAME"] == "push"
-            and env["GITHUB_RUN_ATTEMPT"] == "1" and env["GITHUB_REF_PROTECTED"] == "true"
-            and env["GITHUB_REF"] == "refs/tags/v" + build["version"]
+            and trusted(env) and env["GITHUB_REF"] == "refs/tags/v" + build["version"]
             and env["GITHUB_RUN_NUMBER"] == str(build["buildNumber"]) and build["buildNumber"] > 0,
             "Wrong protected producer or Build")
     out = root / "out"
@@ -107,8 +112,7 @@ def validate_receipts(needs, env):
     """A common-only proof never authorizes the first write on its own."""
     run, sha, tag = (env["GITHUB_" + k] for k in ("RUN_ID", "SHA", "REF"))
     build = read_identity(ROOT, env)
-    require(env["GITHUB_EVENT_NAME"] == "push" and env["GITHUB_RUN_ATTEMPT"] == "1"
-            and env["GITHUB_REF_PROTECTED"] == "true" and tag == "refs/tags/v" + build["version"]
+    require(trusted(env) and tag == "refs/tags/v" + build["version"]
             and env["GITHUB_RUN_NUMBER"] == str(build["buildNumber"]) and build["buildNumber"] > 0
             and re.fullmatch("[1-9][0-9]*", run) and re.fullmatch("[a-f0-9]{40}", sha), "Wrong candidate")
     proof = f"{run}:1:{sha}:{tag}"
@@ -121,7 +125,7 @@ def validate_receipts(needs, env):
 
     require(scope["include_rn"] == str(include_rn()).lower() and scope["include_mcp"] == str(include_mcp()).lower(),
             "Wrong signed scope")
-    ids = set()
+    ids, packets = set(), set()
     for role, fixed in delivery_roles().items():
         job = {"web": "build", "apple": "react-native"}.get(role, "build-windows")
         outputs = needs[job]["outputs"]
@@ -137,8 +141,11 @@ def validate_receipts(needs, env):
             require(item["authenticode"] == ("not-performed" if tag == unsigned_windows_tag() else "verified"),
                     "Wrong signing policy")
         packet = outputs[role + "_packet"]
-        require(re.fullmatch("[1-9][0-9]*:" + SHA, packet) and packet.split(":")[0] not in ids, "Wrong packet")
-        ids.add(packet.split(":")[0])
+        require(re.fullmatch("[1-9][0-9]*:" + SHA, packet), "Wrong packet")
+        identifier, digest = packet.split(":")
+        require(identifier not in ids and digest not in packets, "Duplicate SDK packet")
+        ids.add(identifier)
+        packets.add(digest)
     windows = needs["build-windows"]["outputs"]
     if include_rn():
         require(json.loads(windows["windows"])["graphs"]["windows"] == json.loads(windows["winrn"])["graphs"]["winrn"],

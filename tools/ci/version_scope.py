@@ -80,8 +80,12 @@ def render(path, source, sdk, mcp):
         if path.endswith("-lock.json"):
             root = data["packages"][""]
             replace(root, "version", mcp)
-            replace(data["packages"]["node_modules/" + WEB], "version")
-        replace(root["dependencies"], WEB, prefix="^")
+        # An MCP patch may keep its own previous SDK lock. Updating the
+        # dependency as part of an SDK bump still requires the known old pin.
+        if sdk[0] != sdk[1]:
+            replace(root["dependencies"], WEB, prefix="^")
+            if path.endswith("-lock.json"):
+                replace(data["packages"]["node_modules/" + WEB], "version")
     else:
         replace(data, "version")
         if path.startswith("sdk/react-native-"):
@@ -104,7 +108,7 @@ def reconstructed(paths, old, new):
                 return set()
         sdk, mcp = [patch_pair(*(json.loads(blob(ref, path))["version"] for ref in (old, new)))
                     for path in (VERSION, MCP + "package.json")]
-        if sdk[0] != sdk[1] and not set(PACKAGES) | DECLARATIONS | {VERSION} <= files:
+        if sdk[0] != sdk[1] and not (set(PACKAGES) | DECLARATIONS | {VERSION}) <= files:
             return set()
         if mcp[0] != mcp[1] and not SERVER - {MCP + "test/headless-browser.test.mjs"} <= files:
             return set()

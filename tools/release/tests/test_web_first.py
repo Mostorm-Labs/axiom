@@ -16,7 +16,8 @@ class WebFirst(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
-        stack.enter_context(patch.object(web.registry, 'release_plan', return_value={'reactNative', 'mcp'}))
+        for owner in (web.registry, web.local_delivery):
+            stack.enter_context(patch.object(owner, 'release_plan', return_value={'reactNative', 'mcp'}))
         self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         self.output = self.root / 'output'
         fixture = test_registry_preflight.RegistryTests()

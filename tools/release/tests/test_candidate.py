@@ -58,7 +58,9 @@ class Candidate(TestCase):
                 self.assertEqual(candidate.validate_receipts(needs, ENV), PROOF)
                 for key, value in (("GITHUB_RUN_ID", "7"), ("GITHUB_SHA", "b"*40), ("GITHUB_REF", "refs/tags/v0.0.1"),
                                    ("GITHUB_REF_PROTECTED", "false"), ("GITHUB_RUN_ATTEMPT", "2"),
-                                   ("GITHUB_EVENT_NAME", "pull_request"), ("AXIOM_BUILD_NUMBER", "0")):
+                                   ("GITHUB_EVENT_NAME", "pull_request"), ("AXIOM_BUILD_NUMBER", "0"),
+                                   ("GITHUB_REPOSITORY_ID", "1"), ("GITHUB_WORKFLOW_REF", "other"),
+                                   ("RUNNER_ENVIRONMENT", "self-hosted")):
                     with self.assertRaises(ValueError):
                         candidate.validate_receipts(needs, ENV | {key: value})
                 for job in needs:
@@ -66,7 +68,8 @@ class Candidate(TestCase):
                         with self.assertRaises(ValueError):
                             candidate.validate_receipts(needs | {job: {"result": state}}, ENV)
 
-    def test_missing_duplicate_foreign_and_repackaged(self):
+    @patch.object(delivery, "release_plan", return_value={"reactNative"})
+    def test_missing_duplicate_foreign_and_repackaged(self, _):
         needs = self.fixtures()
         for job, field, wrong in (("react-native", "adapter", "11"), ("react-native", "semantic", "skipped"),
                                   ("react-native", "validation", ""), ("build", "web_packet", "1:bad"),

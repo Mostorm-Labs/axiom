@@ -17,7 +17,7 @@ from tools.release import exchange as x, local_delivery as delivery, registry_re
 
 RUN = '4321'
 SHA = 'a' * 40
-TAG = 'refs/tags/v2.10.6'
+TAG = 'refs/tags/v' + delivery.read_identity(delivery.REPO, {})['version']
 ENV = dict(GITHUB_REPOSITORY=x.REPO, GITHUB_REPOSITORY_ID='1306396623', GITHUB_RUN_ID=RUN,
            GITHUB_SHA=SHA, GITHUB_RUN_NUMBER='123', GITHUB_RUN_ATTEMPT='1', GITHUB_REF=TAG,
            GITHUB_REF_PROTECTED='true', GITHUB_EVENT_NAME='push',
@@ -213,7 +213,8 @@ class Exchange(TestCase):
         with patch.dict(os.environ, RUNNER_ENVIRONMENT='self-hosted'), self.assertRaises(ValueError):
             x.restore({}, self.root)
 
-    def test_preserve_binaries_and_report_no_authenticode_only_for_this_release(self):
+    @patch.object(delivery, 'release_plan', return_value={'unsignedWindows'})
+    def test_preserve_binaries_and_report_no_authenticode_only_for_this_release(self, _):
         env = dict(RUNNER_ENVIRONMENT='github-hosted', RUNNER_OS='Windows', RUNNER_ARCH='X64',
                    DELIVER='true', ROOT=str(self.root), GITHUB_OUTPUT=str(self.root/'outputs'),
                    GITHUB_STEP_SUMMARY=str(self.root/'summary'))

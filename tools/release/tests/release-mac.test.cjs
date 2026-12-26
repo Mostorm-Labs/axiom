@@ -231,11 +231,21 @@ test('the protected tag writes Web first and only advances from verified results
     if ('release-semantic' in needs) needs['release-semantic']={result:'skipped'}
     Object.assign(needs, overrides)
     return new Function('github','needs','inputs','cancelled','startsWith','return ('+source+')')(
-      {event_name:'push',ref:'refs/tags/v2.10.6',ref_protected:true,...event},needs,{},()=>false,(s,p)=>s.startsWith(p))
+      {event_name:'push',repository:'Mostorm-Labs/axiom',ref:'refs/tags/v2.10.6',ref_protected:true,...event},needs,{},()=>false,(s,p)=>s.startsWith(p))
   }
   for (const scope of ['true','false','']) {
     const selected=run('publish-rn-npm',{'verify-release':{result:'success',outputs:{include_rn:scope}}})
     assert.equal(selected,scope==='true')
+    assert.equal(run('publish-mcp',{'verify-release':{result:'success',outputs:{include_mcp:scope}}}),scope==='true')
+  }
+  for (const include_rn of ['true','false']) for (const include_mcp of ['true','false']) {
+    const decisions = {identity:{result:'success',outputs:{include_rn,include_mcp}},
+      'publish-rn-npm':{result:include_rn==='true'?'success':'skipped'},
+      'publish-mcp':{result:include_mcp==='true'?'success':'skipped'}}
+    assert.ok(run('notify-wecom',decisions))
+    for (const key of ['publish-rn-npm','publish-mcp','publish-npm','publish-protocol','publish'])
+      for (const result of ['failure','cancelled'])
+        assert.ok(!run('notify-wecom',{...decisions,[key]:{result}}))
   }
   assert.match(job('react-native'),/include_rn: .*needs.identity.outputs.include_rn == 'true'/)
   assert.match(rn,/inputs.release_build_number.*\["apple"\]/)
@@ -360,4 +370,65 @@ test('protected SDK push selects one hosted lane and runs RELEASE checks in that
   assert.match(job('release-semantic'),/github.event_name != 'push'/)
   assert.match(rn,/--core --semantic --target macos-arm64[\s\S]*--offline --status[\s\S]*run: bash .github\/routing\/semantic-check.sh/)
   assert.match(rn,/id: adapter[\s\S]*bash .github\/routing\/apple-adapter.sh[\s\S]*verify_files/)
+})
+
+test('protected non-Apple work requires a hosted Linux x64 assignment before checkout', async () => {
+  const env = {GITHUB_REPOSITORY:'Mostorm-Labs/axiom', GITHUB_REPOSITORY_ID:'1306396623',
+    GITHUB_REF_PROTECTED:'true', GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@' + base.head_branch,
+    RUNNER_OS:'Linux', RUNNER_ARCH:'X64', MAC_SCOPE:'hosted', RUNNER_ENVIRONMENT:'github-hosted',
+    GITHUB_RUN_ATTEMPT:'1', MAC_JOB:'Build and verify web'}
+  const check = patch => run({rest:{repos:{getCommit:async()=>({data:{sha:base.head_sha}})}}},
+    {eventName:'push',ref:'refs/tags/'+base.head_branch,sha:base.head_sha},{},{env:{...env,...patch}})
+  for (const MAC_JOB of ['protocol-candidate','Build and verify web','verify-release','publish','publish-rn-npm',
+    'publish-web-first','publish-mcp','publish-protocol','Notify WeCom of the SDK publication']) await check({MAC_JOB})
+  for (const patch of [{RUNNER_OS:'macOS'},{RUNNER_ARCH:'ARM64'},{MAC_JOB:'native'},{GITHUB_RUN_ATTEMPT:'2'},
+    {GITHUB_REF_PROTECTED:'false'},{RUNNER_ENVIRONMENT:'self-hosted'},{MAC_SCOPE:'pool'}])
+    await assert.rejects(check(patch), /Unexpected protected Linux/)
+})
+
+test('always clean on the same hosted machine and never certify a failed removal', async t => {
+  const extract = text => text.split('Check removal on this hosted producer even on cancellation\n')[1]
+    .split('          script: |\n')[1].split('core.setOutput(\'proof\',proof)')[0] + "core.setOutput('proof',proof)"
+  assert.equal(extract(rn),extract(sdk))
+  for (const text of [rn,sdk])
+    assert.match(text,/id: cleanup\n +if: always\(\) && github.event_name == 'push' && runner.environment == 'github-hosted'/)
+  assert.equal((sdk.match(/- \*local-cleanup/g)||[]).length,2)
+  const execute = new AsyncFunction('process','context','core','require',extract(sdk))
+  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'cleanup-'))
+  t.after(()=>fs.rmSync(tmp,{force:true,recursive:true}))
+  const env = {RUNNER_TEMP:tmp,GITHUB_WORKSPACE:tmp,GITHUB_RUN_ATTEMPT:'1',GITHUB_JOB:'native',RUNNER_NAME:'fixture'}
+  const ctx = {runId:42,sha:'a'.repeat(40)}
+  const logs=[], receipts=[]
+  const core = {summary:{addRaw(line){logs.push(line);return this},write:async()=>{}},
+    setOutput:(name,value)=>receipts.push([name,value])}
+  const prepare = name => fs.mkdirSync(path.join(tmp,name),{recursive:true})
+  for (const name of ['w42','a42','w43','axiom-delivery-42','sealed-42','sdk-42','mirror-42','axiom-tools-42']) prepare(name)
+  const faulty = {...fs,rmSync:(p,opts)=>{
+    if (p.endsWith('w42')) throw Error('busy')
+    return fs.rmSync(p,opts)
+  }}
+  await assert.rejects(execute({env},ctx,core,m=>m==='node:fs'?faulty:require(m)),/Incomplete local cleanup/)
+  assert.deepEqual(receipts,[])
+  assert.deepEqual(fs.readdirSync(tmp).sort(),['w42','w43'])
+  await execute({env},ctx,core,require)
+  assert.deepEqual(receipts,[['proof','42:1:'+ctx.sha+':native']])
+  assert.deepEqual(fs.readdirSync(tmp),['w43'])
+  assert.equal(logs.length,2)
+})
+
+test('cleanup aggregation rejects another attempt, missing receipts and cancellations',()=>{
+  const script=sdk.split('  cleanup-delivery:\n')[1].split("<<'PYTHON'\n")[1].split('\n          PYTHON')[0]
+    .replace(/^          /gm,'')
+  const sha='c'.repeat(40)
+  const run = needs => spawnSync('python3',['-c',script],{env:{...process.env,RESULTS:JSON.stringify(needs),
+    GITHUB_EVENT_NAME:'push',GITHUB_RUN_ID:'42',GITHUB_SHA:sha}}).status
+  const jobs = ['build','build-windows','react-native','protocol-candidate','verify-release']
+  const needs = Object.fromEntries(jobs.map(name=>[name,{result:'success',
+    outputs:{cleanup:'42:1:'+sha+':'+(name==='react-native'?'native':name)}}]))
+  assert.equal(run(needs),0)
+  for (const name of jobs) {
+    for (const patch of [{result:'failure'},{result:'cancelled'},{result:'skipped'},
+      {outputs:{}},{outputs:{cleanup:needs[name].outputs.cleanup.replace('42:1','42:2')}}])
+      assert.notEqual(run({...needs,[name]:{...needs[name],...patch}}),0)
+  }
 })

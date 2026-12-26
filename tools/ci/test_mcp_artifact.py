@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from tools.ci.test_mcp_sdk import extract_verified, install_headless
+from tools.ci.test_mcp_sdk import check_dependency, extract_verified, install_headless
 from tools.release.version_identity import identity, manifest_identity
 
 REVISION = 'a' * 40
@@ -19,9 +19,17 @@ class McpSdkArtifactTest(unittest.TestCase):
         version = json.loads((root / 'sdk/version.json').read_text())['version']
         package = json.loads((root / 'packages/axiom-mcp/package.json').read_text())
         lock = json.loads((root / 'packages/axiom-mcp/package-lock.json').read_text())
-        self.assertEqual(package['dependencies']['@mostorm/axiom'], '^' + version)
-        self.assertEqual(lock['packages']['']['dependencies']['@mostorm/axiom'], '^' + version)
-        self.assertEqual(lock['packages']['node_modules/@mostorm/axiom']['version'], version)
+        check_dependency(package['dependencies']['@mostorm/axiom'], lock['packages'], version)
+
+    def test_unchanged_mcp_lock_accepts_a_new_sdk_patch_only(self):
+        locked = {'': {'dependencies': {'@mostorm/axiom': '^2.6.5'}},
+                  'node_modules/@mostorm/axiom': {'version': '2.6.5'}}
+        check_dependency('^2.6.5', locked, '2.6.6')
+        for value in ('2.6.4', '3.0.0', '2.7.0', '2.6.5-beta'):
+            with self.assertRaises(ValueError):
+                check_dependency('^2.6.5', locked, value)
+        with self.assertRaises(ValueError):
+            check_dependency('^2.6.6', locked, '2.6.6')
 
     def test_same_run_receipt(self):
         from tools.ci.web_receipt import receipt, verify

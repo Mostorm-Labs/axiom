@@ -53,14 +53,31 @@ class ScopeTests(unittest.TestCase):
                 else:
                     self.assertEqual(selected, {"apple", "macos", "mac_host", "ci"})
 
-    def test_version_requires_exact_reconstruction(self):
-        paths = version.SDK | version.SERVER | version.README
-        old = {p: (ROOT / p).read_text() for p in paths}
-        new = old.copy()
-        for path in ("sdk/version.json", version.MCP + "package.json"):
+    def version_fixture(self):
+        # Model a base where both products are synchronized, independently of
+        # whether the checked-out SDK is ahead of the standalone MCP lock.
+        old = {p: (ROOT / p).read_text() for p in version.CANDIDATES}
+        def bump(path):
             value = json.loads(old[path])["version"]
-            prefix, patch_number = value.rsplit(".", 1)
-            new = {p: text.replace(value, prefix + "." + str(int(patch_number)+1)) for p, text in new.items()}
+            prefix, number = value.rsplit(".", 1)
+            return value, prefix + "." + str(int(number)+1)
+        sdk, mcp = bump(version.VERSION), bump(version.MCP + "package.json")
+        old[version.PLAN] = json.dumps({"reactNative": sdk[0], "unsignedWindows": sdk[0]}, indent=2) + "\n"
+        for path in (version.MCP + "package.json", version.MCP + "package-lock.json"):
+            data = json.loads(old[path])
+            root = data.get("packages", {}).get("", data)
+            root["dependencies"][version.WEB] = "^" + sdk[0]
+            if "packages" in data:
+                data["packages"]["node_modules/" + version.WEB]["version"] = sdk[0]
+            old[path] = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+        for path in version.README:
+            old[path] = "SDK " + sdk[0] + " MCP " + mcp[0]
+        return old, sdk, mcp
+
+    def test_version_requires_exact_reconstruction(self):
+        old, sdk, mcp = self.version_fixture()
+        paths = version.SDK | version.SERVER | version.README
+        new = {p: version.render(p, old[p], sdk, mcp) for p in paths}
         tree = b"100644 blob a\tx\0" * len(paths)
         with patch.object(version, "blob", side_effect=lambda ref, p: (old if ref == "a" else new)[p]), \
                 patch("subprocess.check_output", return_value=tree):
@@ -73,14 +90,23 @@ class ScopeTests(unittest.TestCase):
                 self.assertFalse(version.synchronized(paths, "a", "b"))
                 new[path] = saved
 
+    def test_sdk_and_mcp_can_bump_independently(self):
+        old, sdk, mcp = self.version_fixture()
+        browser = version.MCP + "test/headless-browser.test.mjs"
+        for files, left, right in (
+                (version.SDK | version.HOSTS.keys() | {browser}, sdk, (mcp[0], mcp[0])),
+                (version.SERVER - {browser}, (sdk[0], sdk[0]), mcp)):
+            new = old | {p: version.render(p, old[p], left, right) for p in files}
+            tree = b"100644 blob a\tx\0" * len(files)
+            with patch.object(version, "blob", side_effect=lambda ref, p: (old if ref == "a" else new)[p]), \
+                    patch("subprocess.check_output", return_value=tree):
+                self.assertTrue(version.synchronized(files, "a", "b"))
+                with patch("subprocess.check_output", return_value=tree.replace(b"100644", b"100755", 1)):
+                    self.assertFalse(version.synchronized(files, "a", "b"))
+
     def test_version_metadata_can_be_subtracted_from_a_mixed_diff(self):
         paths = version.CANDIDATES
-        old = {p: (ROOT / p).read_text() for p in paths}
-        def bump(path):
-            value = json.loads(old[path])["version"]
-            prefix, number = value.rsplit(".", 1)
-            return value, prefix + "." + str(int(number)+1)
-        sdk, mcp = bump(version.VERSION), bump(version.MCP + "package.json")
+        old, sdk, mcp = self.version_fixture()
         new = {p: version.render(p, text, sdk, mcp) for p, text in old.items()}
         for path in version.HOSTS:
             # Some external dependencies even share the old MCP version.
@@ -106,6 +132,22 @@ class ScopeTests(unittest.TestCase):
                     self.assertNotEqual(saved, new[path])
                     self.assertFalse(version.reconstructed(paths, "a", "b"))
                     new[path] = saved
+
+    def test_only_a_pure_added_server_check_can_narrow_the_hosted_workflow(self):
+        from tools.ci.classify import server_checks_only
+        workflow, validator = ".github/workflows/pr-mac.yml", "tools/ci/pr_mac.py"
+        paths = {workflow, validator, "verification/sdk_js/test_server.py"}
+        head = {p: (ROOT / p).read_text() for p in (workflow, validator)}
+        old = head.copy()
+        begin = head[workflow].index("      - name: Check standalone Web server")
+        end = head[workflow].index("      - id: build", begin)
+        old[workflow] = head[workflow][:begin] + head[workflow][end:].replace("steps.server.", "steps.install.", 1)
+        old[validator] = head[validator].replace('"install", "server", "build"', '"install", "build"')
+        with patch.object(version, "blob", side_effect=lambda ref,p: (old if ref == "a" else head)[p]):
+            self.assertEqual(server_checks_only(paths, "a", "b"), {workflow, validator})
+            for name in head:
+                with patch.dict(head, {name: head[name] + "\nextra: true\n"}):
+                    self.assertFalse(server_checks_only(paths, "a", "b"))
 
     def test_server_and_independent_rnw_are_consumer_specific(self):
         from tools.ci.classify import plan

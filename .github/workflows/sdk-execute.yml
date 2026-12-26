@@ -359,7 +359,8 @@ jobs:
               throw Error('Invalid cleanup scope')
             const targets = ['axiom-delivery-', 'sealed-', 'sdk-', 'mirror-', 'axiom-protocol-', 'axiom-tools-']
               .map(prefix => join(RUNNER_TEMP, prefix + context.runId))
-            targets.push(join(GITHUB_WORKSPACE,'w' + context.runId),join(GITHUB_WORKSPACE,'a' + context.runId))
+            targets.push(join(GITHUB_WORKSPACE,'w' + context.runId),join(GITHUB_WORKSPACE,'a' + context.runId),
+                         join(GITHUB_WORKSPACE,'out','sdk-store'),join(RUNNER_TEMP,'axiom-age'))
             const failed = []
             for (const target of targets) {
               try {
@@ -1211,9 +1212,9 @@ jobs:
             echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
           else
             echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+            echo /opt/homebrew/bin >> "$GITHUB_PATH"
+            echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
           fi
-          echo /opt/homebrew/bin >> "$GITHUB_PATH"
-          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
@@ -1343,9 +1344,9 @@ jobs:
             echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
           else
             echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+            echo /opt/homebrew/bin >> "$GITHUB_PATH"
+            echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
           fi
-          echo /opt/homebrew/bin >> "$GITHUB_PATH"
-          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
@@ -1459,7 +1460,10 @@ jobs:
           exit 1
 
   publish-npm:
-    if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      !cancelled() && needs.mac-owner.result == 'success' && needs.publish.result == 'success' &&
+      needs.verify-release.result == 'success' &&
+      (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
     needs: [mac-owner, publish, verify-release]
     runs-on: ${{ github.event_name == 'push' && 'ubuntu-24.04' || fromJSON(needs.mac-owner.outputs.selector) }}
     environment: ${{ github.event_name == 'push' && 'axiom-transfer-2106' || 'axiom-release' }}
@@ -1496,9 +1500,9 @@ jobs:
             echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
           else
             echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+            echo /opt/homebrew/bin >> "$GITHUB_PATH"
+            echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
           fi
-          echo /opt/homebrew/bin >> "$GITHUB_PATH"
-          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         if: github.event_name == 'workflow_dispatch'
         with:
@@ -1562,6 +1566,8 @@ jobs:
 
   publish-rn-npm:
     if: >-
+      !cancelled() && needs.mac-owner.result == 'success' && needs.publish.result == 'success' &&
+      needs.verify-release.result == 'success' &&
       (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v') &&
       needs.verify-release.outputs.include_rn == 'true'
     needs: [mac-owner, publish, verify-release]
@@ -1584,9 +1590,9 @@ jobs:
             echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
           else
             echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+            echo /opt/homebrew/bin >> "$GITHUB_PATH"
+            echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
           fi
-          echo /opt/homebrew/bin >> "$GITHUB_PATH"
-          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
       - &npm-checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -1712,6 +1718,8 @@ jobs:
 
   publish-mcp:
     if: >-
+      !cancelled() && needs.mac-owner.result == 'success' && needs.publish-npm.result == 'success' &&
+      needs.verify-release.result == 'success' &&
       (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v') &&
       needs.verify-release.outputs.include_mcp == 'true'
     needs: [mac-owner, publish-npm, verify-release]
@@ -1765,9 +1773,9 @@ jobs:
             echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
           else
             echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+            echo /opt/homebrew/bin >> "$GITHUB_PATH"
+            echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
           fi
-          echo /opt/homebrew/bin >> "$GITHUB_PATH"
-          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
@@ -1895,9 +1903,9 @@ jobs:
             echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
           else
             echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+            echo /opt/homebrew/bin >> "$GITHUB_PATH"
+            echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
           fi
-          echo /opt/homebrew/bin >> "$GITHUB_PATH"
-          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
