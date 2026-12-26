@@ -17,7 +17,7 @@ from tools.release import exchange as x, local_delivery as delivery, registry_re
 
 RUN = '4321'
 SHA = 'a' * 40
-TAG = 'refs/tags/v2.10.5'
+TAG = 'refs/tags/v2.10.6'
 ENV = dict(GITHUB_REPOSITORY=x.REPO, GITHUB_REPOSITORY_ID='1306396623', GITHUB_RUN_ID=RUN,
            GITHUB_SHA=SHA, GITHUB_RUN_NUMBER='123', GITHUB_RUN_ATTEMPT='1', GITHUB_REF=TAG,
            GITHUB_REF_PROTECTED='true', GITHUB_EVENT_NAME='push',
@@ -199,13 +199,13 @@ class Exchange(TestCase):
         for n in names:
             (self.root / n).write_bytes(n.encode())
         assets = [dict(name=n, size=len(n), state='uploaded', digest='sha256:'+x.digest(self.root/n)) for n in names]
-        draft = dict(draft=True, assets=assets, tag_name='v2.10.5')
-        delivery.verify_draft(draft, self.root, 'v2.10.5')
+        draft = dict(draft=True, assets=assets, tag_name='v2.10.6')
+        delivery.verify_draft(draft, self.root, 'v2.10.6')
         for change in (dict(draft=False),dict(tag_name='other'),dict(assets=assets[:-1]),
                        dict(assets=assets+[dict(name='candidate.tgz')]),
                        dict(assets=[dict(assets[0], digest='changed')]+assets[1:])):
             with self.assertRaises(ValueError):
-                delivery.verify_draft(draft | change, self.root, 'v2.10.5')
+                delivery.verify_draft(draft | change, self.root, 'v2.10.6')
 
     def test_no_desktop_role_or_self_hosted_decryption(self):
         with self.assertRaises(ValueError):
@@ -237,7 +237,7 @@ class Exchange(TestCase):
                 delivery.record('windows')
             record = dict(revision=SHA, version=delivery.read_identity(delivery.REPO)['displayVersion'],
                           run=RUN, digests={a.name:x.digest(a) for a in folder.glob('*.zip')})
-            for change in [dict(revision='b'*40), dict(version='2.10.5.99'), dict(run='999'), dict(digests={})]:
+            for change in [dict(revision='b'*40), dict(version='2.10.6.99'), dict(run='999'), dict(digests={})]:
                 proof.write_text(json.dumps(record | change))
                 with self.assertRaisesRegex(ValueError, 'consumer proof'):
                     delivery.record('windows')
