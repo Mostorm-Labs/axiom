@@ -42,6 +42,10 @@ def publish(root, files):
     pending = []
     for file, name in names.items():
         archive = root / file
+        if archive.is_symlink() or not archive.is_file():
+            raise ValueError('Expected a local RN archive')
+        # A relative owner/name.tgz is parsed by npm as a hosted Git repository.
+        archive = archive.resolve(strict=True)
         exchange.binding('winrn' if name.endswith('-windows') else 'apple', {file: files[file]})
         if exchange.digest(archive) != files[file]:
             raise ValueError('Changed RN archive')
@@ -54,8 +58,9 @@ def publish(root, files):
     for archive, name, expected in pending:
         if state(name, version, build['buildNumber'], expected) == 'identical':
             continue
-        npm('publish', str(archive), '--ignore-scripts', '--access=restricted', '--tag=latest')
-        if state(name, version, build['buildNumber'], expected) != 'identical':
+        result = npm('publish', str(archive), '--ignore-scripts', '--access=restricted', '--tag=latest')
+        verified = state(name, version, build['buildNumber'], expected)
+        if result.returncode or verified != 'identical':
             raise ValueError('RN publication could not be confirmed')
     print('Verified five selected private RN packages and latest tags.')
 

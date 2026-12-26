@@ -376,6 +376,7 @@ jobs:
 
   credentials:
     needs: source
+    if: ${{ !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/tags/v2.10.8' && inputs.publish_release && inputs.protocol_publish) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: ${{ github.event_name == 'push' && 'axiom-release-2108' || (inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && 'axiom-release' || 'axiom-validation' }}
@@ -1645,7 +1646,7 @@ jobs:
           npm whoami --registry=https://npm.nearhub.cc/
           version=${GITHUB_REF_NAME#v}
           for package in mostorm-axiom-react-native mostorm-axiom-react-native-{macos,ios,android,windows}; do
-            npm publish "release-assets/$package-$version.tgz" \
+            npm publish "$PWD/release-assets/$package-$version.tgz" \
               --ignore-scripts --access restricted --tag latest --registry=https://npm.nearhub.cc/ \
               --fetch-retries=0 --fetch-timeout=210000
           done
@@ -1784,6 +1785,7 @@ jobs:
           sparse-checkout: |
             tools
             sdk
+            schema/axiom/v1/proto
       - name: Require main ancestry for protocol-only retry
         if: inputs.protocol_publish
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -1817,6 +1819,7 @@ jobs:
           sparse-checkout: |
             tools
             sdk
+            schema/axiom/v1/proto
       - *stage-age
       - name: Load locked Node and isolate npm credentials
         working-directory: w${{ github.run_id }}
@@ -1955,3 +1958,123 @@ jobs:
             sleep 1
           done
           exit 1
+
+  # The frozen tag wrapper calls this controller on main. Only this mutually
+  # exclusive combination selects recovery. No identity/build/publication DAG.
+  recover-241:
+    needs: source
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/tags/v2.10.8' && inputs.publish_release && inputs.protocol_publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    environment: axiom-release-2108
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Require the hosted release boundary
+        env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+          ALLOWED: >-
+            ${{ github.event_name == 'workflow_dispatch' &&
+                github.ref == 'refs/tags/v2.10.8' &&
+                github.ref_protected &&
+                github.run_attempt == 1 &&
+                github.actor == 'luckievan' &&
+                github.triggering_actor == github.actor &&
+                github.repository_id == '1306396623' &&
+                github.sha == 'fff43c1099517aac6f93016fc90abe20cea18f6c' &&
+                inputs.reviewed_sha == github.sha &&
+                inputs.publish_release &&
+                inputs.protocol_publish &&
+                !inputs.protocol_validate &&
+                !inputs.browser_probe_only &&
+                inputs.web_preview == 'off' &&
+                inputs.protocol_source_run == '51917728750' &&
+                startsWith(inputs.protocol_source_revision, 'fff43c1099517aac6f93016fc90abe20cea18f6c:axiom-six-241-v1.') }}
+          POLICY: ${{ vars.AXIOM_RELEASE_MAC_POLICY }}
+          TARGETS: ${{ vars.AXIOM_RELEASE_MAC_TARGETS }}
+        run: |
+          test "$ALLOWED" = true
+          test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = github-hosted/Linux/X64
+          test "$POLICY/$TARGETS" = hosted/hosted
+          test "$CONTROL_REF" = Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@refs/heads/main
+          [[ "$CONTROL_SHA" =~ ^[0-9a-f]{40}$ ]]
+          printf 'CONTROL_SHA=%s\nCONTROL_REF=%s\n' "$CONTROL_SHA" "$CONTROL_REF" >> "$GITHUB_ENV"
+      - *host-python
+      - *npm-home
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.CONTROL_SHA }}
+          path: control
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            sdk
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: original
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            sdk
+            schema/axiom/v1/proto
+      - id: approval
+        name: Require the original signed release and fresh signed approval of the tested controller
+        working-directory: control
+        env: &recovery-proof
+          GH_TOKEN: ${{ github.token }}
+          SIGNER: ${{ vars.AXIOM_REGISTRY_SIGNER }}
+          TOOL_PIN: ${{ vars.AXIOM_REGISTRY_TOOL_SHA256 }}
+          RECOVERY_APPROVAL: ${{ inputs.protocol_source_revision }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$CONTROL_SHA"
+          python -m tools.release.recover_241 authorize
+      - name: Stage pinned age outside credential-bearing steps
+        timeout-minutes: 5
+        working-directory: original
+        run: python -I -B tools/release/age_tool.py prepare
+      - name: Stage only the original locked Semantic host and runtime
+        working-directory: original
+        env:
+          READ_TOKEN: ${{ github.token }}
+        run: python tools/release/stage_locked_assets.py --semantic-only linux-x86_64
+      - name: Check the original schema with the original locked tools before opening any packets
+        working-directory: original
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python tools/bootstrap_deps.py --node
+          export PATH="$PWD/.deps/node/bin:$PATH"
+          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+          npm ci --prefix sdk/protocol --ignore-scripts --no-audit --no-fund
+          python tools/release/protocol_package.py check
+      - name: Restore only Build 241 Protocol, Apple and RNW receipts
+        working-directory: control
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/tags/v2.10.8' && github.ref_protected && github.run_attempt == 1 && steps.approval.outcome == 'success' && secrets.AXIOM_XFER_2108_11C916D41575D88A5BFD4B4314F82D72 || '' }}
+        run: python -m tools.release.recover_241 restore
+      - name: Validate all original archives without decryption or registry access
+        working-directory: control
+        run: python -m tools.release.recover_241 check
+      - id: admit
+        name: Recheck live main, tag, original evidence and sealed digests
+        working-directory: control
+        env: *recovery-proof
+        run: python -m tools.release.recover_241 recheck
+      - name: Verify Web and deliver only missing members with exact readback
+        working-directory: control
+        env:
+          NODE_AUTH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/tags/v2.10.8' && github.ref_protected && github.run_attempt == 1 && steps.admit.outcome == 'success' && secrets.AXIOM_NPM_TOKEN || '' }}
+        run: python -m tools.release.recover_241 publish
+      - name: Remove only the recovery job's temporary copies
+        if: always() && runner.environment == 'github-hosted'
+        run: |
+          set -eu
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          root="$RUNNER_TEMP/repair-241-$GITHUB_RUN_ID"
+          rm -rf -- "$root"
+          test ! -e "$root"

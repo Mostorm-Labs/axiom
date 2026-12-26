@@ -165,23 +165,28 @@ def restore(entries, directory):
         verify_recipient(binary)
         for role, (files, receipt) in entries.items():
             context = binding(role, files)
-            archive, cipher, packet = (tmp / (role + ext) for ext in ('.zip', '.age', '.tar'))
-            fetch(context, receipt, archive)
-            with zipfile.ZipFile(archive) as z:
-                require(z.namelist() == ['sealed.age'] and z.infolist()[0].file_size <= LIMIT)
-                with z.open('sealed.age') as src, cipher.open('xb') as dst:
-                    shutil.copyfileobj(src, dst)
-            transform(binary, cipher, packet)
-            with tarfile.open(packet, 'r:') as tar:
-                require(tar.getnames() == ['binding.json', *sorted(files)]
-                        and all(m.isfile() for m in tar) and tar.getmember('binding.json').size <= 16384)
-                require(json.load(tar.extractfile('binding.json')) == context)
-                for name, expected in files.items():
-                    with tar.extractfile(name) as src, (directory / name).open('xb') as dst:
-                        shutil.copyfileobj(src, dst)
-                    require(digest(directory / name) == expected)
-            for path in (archive, cipher, packet):
-                path.unlink()
+            restore_packet(context, receipt, directory, binary, tmp)
+
+
+def restore_packet(context, receipt, directory, binary, tmp):
+    role, files = context['role'], context['digests']
+    archive, cipher, packet = (tmp / (role + ext) for ext in ('.zip', '.age', '.tar'))
+    fetch(context, receipt, archive)
+    with zipfile.ZipFile(archive) as z:
+        require(z.namelist() == ['sealed.age'] and z.infolist()[0].file_size <= LIMIT)
+        with z.open('sealed.age') as src, cipher.open('xb') as dst:
+            shutil.copyfileobj(src, dst)
+    transform(binary, cipher, packet)
+    with tarfile.open(packet, 'r:') as tar:
+        require(tar.getnames() == ['binding.json', *sorted(files)]
+                and all(m.isfile() for m in tar) and tar.getmember('binding.json').size <= 16384)
+        require(json.load(tar.extractfile('binding.json')) == context)
+        for name, expected in files.items():
+            with tar.extractfile(name) as src, (directory / name).open('xb') as dst:
+                shutil.copyfileobj(src, dst)
+            require(digest(directory / name) == expected)
+    for path in (archive, cipher, packet):
+        path.unlink()
 
 
 if __name__ == '__main__':

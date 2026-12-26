@@ -237,6 +237,30 @@ or later failure stops further publication. Preserve the Web package, tag and
 run and inspect the evidence before deciding recovery. Never publish Web again
 or accept another run's matching version.
 
+### Build 241 private package recovery
+
+Build 241 already delivered Web and the eleven public files. Keep the original
+push and its artifacts. A manual Protocol retry reads a different store and
+cannot recover these sealed bytes. The RN validation workflow cannot publish.
+
+Only the protected v2.10.8 wrapper calls the reviewed main controller for this
+repair. Its reserved combination of both publication flags excludes the normal
+build graph. The reviewed revision is the original tag commit. The source run is
+51917728750. The revision field carries that same commit followed by a colon and
+a fresh signed approval in the axiom-six-241-v1 namespace. Approval binds the
+tested merge, checks, current controller, original package digests and immutable
+release evidence. It expires in one hour. Never put credentials in inputs.
+
+The single hosted dispatch requires the original signed receipt, gate and
+cleanup jobs, unchanged tag and Release, and the same six live encrypted
+artifact receipts. It opens only the packets needed for Protocol and RN. It
+checks the original schema and locked tools, verifies Web by download, then
+checks every coordinate before writing and each target immediately before use.
+An existing identical version is read back only. Stop on a mismatch, expired
+artifact, ambiguous response or interrupted write. Do not rerun, repackage or
+substitute an upload. This job does not edit GitHub Release, notify, or publish
+Web, MCP or Headless. Audit the seven downloads and consumer installs separately.
+
 ### Encrypted Actions exchange
 
 Prepare the pinned age 1.4.0 archive before supplying any identity. Hosted
