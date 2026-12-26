@@ -2,6 +2,7 @@ from contextlib import redirect_stdout
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
 from pathlib import Path
+import sys
 from unittest import TestCase
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -16,6 +17,21 @@ class QueueTests(TestCase):
         env = patch.dict(route.os.environ, PR_POLICY='local-first')
         env.start()
         self.addCleanup(env.stop)
+
+    def test_multi_lane_and_headless_stay_hosted_for_reviewed_pairs(self):
+        mac = 'sdk/macos/impl.mm'
+        headless = 'verification/w5-headless/owner.test.mjs'
+        for paths, roles in [([mac], ['macos-arm64']), ([headless], []), ([mac, headless], []),
+                             (['docs/readme.md'], []), (['tools/ci/headless_native.py'], []),
+                             (['.github/routing/mac-tools.sh'], ['mac_host']),
+                             (['sdk/react-native-ios/a'], ['ios-arm64', 'adapter', 'ios-simulator-arm64']),
+                             ([mac, 'sdk/react-native-ios/a'], []), (['.github/workflows/pr-mac.yml'], []),
+                             ([mac, headless, 'sdk/react-native-ios/a', '.github/routing/mac-tools.sh'], [])]:
+            responses = [{'pull_requests': [{'number': 7}]}, {'changed_files': len(paths)},
+                         [{'filename': path} for path in paths]]
+            with patch.object(route, 'api', side_effect=responses), patch('sys.path', sys.path.copy()), \
+                    patch.dict(route.os.environ, GITHUB_WORKSPACE=str(Path(__file__).resolve().parents[2])):
+                self.assertEqual(route.classify_request(12), roles, paths)
 
     def watch(self, states, lane='local', role='ios-arm64'):
         self.cancels = []

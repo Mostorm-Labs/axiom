@@ -209,7 +209,7 @@ def classify_request(parent):
     # The trusted classifier reads metadata only. No checkout of the PR here.
     import sys
     sys.path.insert(0, os.environ['GITHUB_WORKSPACE'])
-    from tools.ci.classify import classify, needs_simulator
+    from tools.ci.classify import classify, mac_mode, needs_simulator
     source = api(f'runs/{parent}')
     number = int(source['pull_requests'][0]['number'])
     count = api(f'pulls/{number}', actions=False)['changed_files']
@@ -220,6 +220,8 @@ def classify_request(parent):
     if len(files) != count:
         raise ValueError('Incomplete file list')
     lanes = classify(paths)
+    if mac_mode(lanes) != 'single':
+        return []
     roles = []
     if 'apple' in lanes:
         roles += ['ios-arm64', 'adapter']

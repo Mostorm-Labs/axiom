@@ -104,6 +104,19 @@ def routing_changes(paths, ancestor, head):
     return result
 
 
+MAC_LANES = frozenset({"apple", "mac_host", "macos", "headless"})
+
+
+def mac_mode(selection):
+    lanes = MAC_LANES.intersection(selection)
+    if "headless" in lanes:
+        return "headless"
+    if not lanes:
+        return "none"
+    # Only a standalone lane can use the existing explicitly reviewed route.
+    return "single" if len(lanes) == 1 else "hosted"
+
+
 def classify(paths, *, routing_only=frozenset()):
     """Return the union of affected lanes; unrecognized paths require all lanes."""
     if not paths:
@@ -128,6 +141,10 @@ def classify(paths, *, routing_only=frozenset()):
             result |= {"ci", "skia_producer", "skia_tests"}
         elif path in APPLE_HOST or (path == VERIFY_NATIVE and path in routing_only):
             result |= {"ci", "mac_host", "apple", "macos"}
+        elif path in (".github/workflows/pr-mac.yml", "tools/ci/pr_mac.py"):
+            result |= MAC_LANES | {"ci", "web", "mcp"}
+        elif path == "tools/ci/headless_native.py":
+            result |= {"ci", "macos", "headless", "web", "mcp"}
         elif path.startswith(("packages/axiom-mcp/headless/", "verification/w12-sessions/",
                               "verification/w5-headless/", "verification/w6-project/managed-owner.",
                               "verification/w6-project/native-roundtrip.",
@@ -334,7 +351,7 @@ def main():
     except (subprocess.SubprocessError, OSError, UnicodeError, ValueError):
         paths = []
         selected = set(LANES)
-    print(json.dumps({"selected": sorted(selected), "simulator": needs_simulator(paths)}))
+    print(json.dumps({"selected": sorted(selected), "simulator": needs_simulator(paths), "mac": mac_mode(selected)}))
 
 
 if __name__ == "__main__":

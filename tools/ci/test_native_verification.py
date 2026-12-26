@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.ci import verify_native_sdk
+from tools.ci import headless_native, verify_native_sdk
 from tools.release import build_native_sdk, native_package
 from tools.release.version_identity import read_identity
 
@@ -17,6 +17,53 @@ ENV = {'GITHUB_ACTIONS': 'true', 'GITHUB_EVENT_NAME': 'pull_request',
 
 
 class NativeVerificationTest(unittest.TestCase):
+    def test_headless_signs_only_a_fresh_copy_of_the_matching_install(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            out = root / 'out'
+
+            def install(target, build, output, ndk):
+                framework = output / 'lib/axiom.framework'
+                (framework / 'Versions/A').mkdir(parents=True)
+                (framework / 'Versions/A/axiom').write_bytes(b'original')
+                (framework / 'axiom').symlink_to('Versions/A/axiom')
+
+            with patch.object(verify_native_sdk.subprocess, 'check_output', return_value=SHA), \
+                    patch.object(verify_native_sdk, '_compile_install', side_effect=install):
+                evidence = verify_native_sdk.verify('macos-arm64', ENV, root)
+            path = out / 'ci-native-evidence-macos-arm64.json'
+            binary = Path('lib/axiom.framework/axiom')
+            source = out / 'ci-native-install-macos-arm64'
+            with patch.object(headless_native, 'sign_macos_development_framework') as sign:
+                path.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    headless_native.prepare(out, ENV)
+                for key in ('run_id', 'run_attempt', 'target', 'source_revision', 'format', 'qualification'):
+                    path.write_text(json.dumps(evidence | {key: 'wrong'}))
+                    with self.assertRaisesRegex(ValueError, 'identity'):
+                        headless_native.prepare(out, ENV)
+                path.write_text(json.dumps(evidence))
+                link = source / 'alias'
+                for target in (source / binary, Path('..') / source.name / binary):
+                    link.symlink_to(target)
+                    with self.assertRaisesRegex(ValueError, 'link'):
+                        headless_native.prepare(out, ENV)
+                    link.unlink()
+                sign.assert_not_called()
+                sign.side_effect = lambda dest: (dest / binary).write_bytes(b'signed')
+                self.assertEqual(headless_native.prepare(out, ENV), f'12:{SHA}:2')
+                sign.assert_called_once_with(out / 'headless-sdk')
+                self.assertEqual((source / binary).read_bytes(), b'original')
+                self.assertEqual((out / 'headless-sdk' / binary).read_bytes(), b'signed')
+                self.assertEqual(json.loads(path.read_text()), evidence)
+                with self.assertRaises(FileExistsError):
+                    headless_native.prepare(out, ENV)
+                (out / 'headless-sdk').rename(out / 'previous')
+                (source / binary).write_bytes(b'tampered')
+                with self.assertRaisesRegex(ValueError, 'differs'):
+                    headless_native.prepare(out, ENV)
+                sign.assert_called_once()
+
     def test_retry_produces_evidence_but_no_packagable_provenance(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)

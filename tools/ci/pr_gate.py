@@ -3,7 +3,8 @@ import json
 import os
 import sys
 
-from tools.ci.classify import LANES
+from tools.ci.classify import LANES, mac_mode
+from tools.ci.pr_mac import validate
 
 JOBS = {
     "windows_remote": ("windows_remote",),
@@ -22,7 +23,33 @@ JOBS = {
 }
 
 
-def check(selection, needs):
+def mac_proof(selection, needs, env):
+    mode = mac_mode(selection)
+    plan = needs["classify"].get("outputs", {})
+    if mode != "none" and (plan.get("mac") != mode or plan.get("reviewed") not in ("true", "false")):
+        return False
+    active = {job for job in ("headless", "mac_bundle") if needs.get(job, {}).get("result") == "success"}
+    if mode == "none":
+        return not active
+    if plan["reviewed"] == "true":
+        return mode == "single" and not active
+    job = "headless" if mode == "headless" else "mac_bundle"
+    if active != {job}:
+        return False
+    try:
+        outputs = needs[job]["outputs"]
+        web = needs["sdk"]["outputs"]["web_receipt"] if job == "headless" else ""
+        proof = json.loads(outputs["evidence"])
+        validate(proof, selection, plan["simulator"], web, env)
+        for step in ("darwin", "native", "device", "simulator", "adapter"):
+            if outputs.get(step) != ("success" if step in proof["steps"] else "skipped"):
+                return False
+    except (ValueError, TypeError, KeyError):
+        return False
+    return True
+
+
+def check(selection, needs, env=os.environ):
     if not isinstance(selection, list) or not selection or len(set(selection)) != len(selection):
         return False
     if not set(selection) <= LANES or set(JOBS) != LANES:
@@ -31,6 +58,8 @@ def check(selection, needs):
         return False
     # A failed extra dependency signals a mismatch between routing and the DAG.
     if any(job.get("result") not in ("success", "skipped") for job in needs.values()):
+        return False
+    if not mac_proof(selection, needs, env):
         return False
     return all(needs.get(job, {}).get("result") == "success"
                for lane in selection for job in JOBS[lane])

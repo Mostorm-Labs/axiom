@@ -112,3 +112,17 @@ test('duplicate completion sees the old attempt, or a human retries just before 
     assert.deepEqual(await simulate({attempt,manualAtEnd:true}),[])
   }
 })
+
+test('one unassigned hosted Mac can account for all dependent role failures only', async()=>{
+  const names = ['headless / Hosted Mac verification','mac_bundle / Hosted Mac verification']
+  const extra = ['macos / required','mac_host / required','apple (ios-arm64) / required',
+    'apple (ios-simulator-arm64) / required','apple_adapter / required']
+    .map((name,i)=>({name,id:10+i,conclusion:'failure'}))
+  for (const name of names) {
+    assert.deepEqual((await simulate({job:{name},extra})).map(x=>x[1].job_id),[3])
+    for (const changed of [{runner_id:7},{steps:[{}]},{conclusion:'failure'}])
+      assert.deepEqual(await simulate({job:{name,...changed},extra}),[])
+    assert.deepEqual(await simulate({job:{name},extra:[...extra,{id:8,name:'mcp',conclusion:'failure'}]}),[])
+  }
+  assert.deepEqual(await simulate({job:{name:names[0]},extra:[{id:8,name:names[1]}]}),[])
+})
