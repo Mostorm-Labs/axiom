@@ -1,5 +1,8 @@
 # W14 local installation verification
 
+For the Windows Native SDK, CLI and TS file probes, see
+[Windows x64 verification](#windows-x64-verification).
+
 `installed.mjs` runs the installed, explicitly selected W5 host and installed
 official MCP client from a private npm consumer. It takes the consumer root,
 matching Native SDK root, and a new output directory. It uses a private HOME,
@@ -307,3 +310,81 @@ RESULTS identifies that earlier run only; do not require it for a fresh export.
 If publication or process outcome is unknown, stop, inspect and read back
 existing files; do not replay against the same names. The test client is not a
 general-purpose file importer, GUI application, or platform qualification suite.
+
+## Windows x64 verification
+
+Use an x64 MSVC developer shell with CMake, Ninja, dumpbin, Windows
+PowerShell, the locked Node release and standard x64 CPython 3.12+ with
+`venv`. Start at a clean checkout of the **expected full revision**, including
+these scripts. Use a private scratch parent and task-local HOME, USERPROFILE,
+APPDATA, LOCALAPPDATA, TEMP and TMP in that shell. Keep outputs outside source
+inputs, for example under the ignored `out` directory. Use only synthetic
+data. Choose a new `$Work` below that parent.
+
+Prepare the locked core dependencies per `tools/setup_build_environment.py`
+(including the exact LF Git blob of nlohmann-json 3.12.0 `json.hpp`). Point
+`AXIOM_SDK_STORE` to a private copy of the verified Semantic v2 index, Windows
+host and target. Set `$SkiaRoot` to the read-only installation root containing
+`windows-x64-d3d12/release` from the accepted full Skia lock. Use a task-local
+npm cache under LOCALAPPDATA. To populate a cold cache, run
+`python -B verification/w13-native-mcp/prepare-typescript.py --output $Warm`
+once with a separate new `$Warm` under the scratch parent. The actual check
+builds a new TS stage offline and compares the external versions, resolved
+URLs and integrities with the source lock.
+
+```powershell
+# $Revision is the trusted 40-character commit. $Work and $SkiaRoot are absolute.
+if ((git rev-parse HEAD) -ne $Revision -or (git status --porcelain)) { throw 'wrong source' }
+New-Item -ItemType Directory -Path $Work -ErrorAction Stop | Out-Null
+python -B tools/setup_build_environment.py --semantic --target windows-x64-msvc-static --offline --status
+if ($LASTEXITCODE) { throw 'Semantic resolution failed' }
+python -B tools/release/build_native_sdk.py --target windows-x64 --offline `
+  --skia-install-root $SkiaRoot --build "$Work/build" --output "$Work/sdk"
+if ($LASTEXITCODE) { throw 'Native SDK build failed' }
+python -B verification/w14-install/windows-verify.py --revision $Revision `
+  --sdk "$Work/sdk" --output "$Work/check" --offline
+$verificationExit = $LASTEXITCODE
+```
+
+The driver reuses the Native install validator, builds and installs the
+Release CLI per `tools/axiom-cli/README.md`, checks its inputs and inventory,
+runs CTest and compiles `verification/sdk_controller/native_headless_test.c`.
+A separate C program and ctypes process each check the loaded DLL and issue
+`version` on a headless session. Both hosts have the matching DLL and ICU
+beside them. The C consumer uses a system-only PATH. The Python probe uses a
+private executable copy and the matching base interpreter installation.
+The TS server uses the W13 source facade without WASM. The actual MCP
+environment must resolve `python3` to the private venv.
+
+Read `check/results.json`, `check/ctest.log` and the per-process stdout and
+stderr before interpreting the exit code. A failed check or blocked
+prerequisite returns nonzero. A setup failure can stop before a report
+exists. The W5 check only imports
+`fcntl`, checks the required OS facilities and asks the project helper to
+identify an empty directory. A missing prerequisite blocks the project path.
+No W5 store is opened.
+
+The W13 Native-only probe runs 100 rounds. Two **independent** official
+client processes then test the original fixture and a separate Native output.
+Each TS session receives only a directory and target, with no output
+argument. Both reads and the direct helper result are recorded even when
+the server returns a file error.
+The second process uses W13's relay to forward one save and drop its actual
+response. It checks timeout, revision, full draft, source, published bytes
+and the independent fault-file digest when available. It verifies the loaded
+CLI module, both process exits and absence of a remaining writer before
+starting TS. W13's `compare.mjs` requires an initial TS read to succeed
+before reaching its recovery phase. This check runs the recovery phase even
+if the first TS read fails. On uncertainty preserve the directory, stop and
+inspect the writer and output. Never replay a save or reuse an old revision. The driver
+refuses an existing output. Scene drafts do not qualify AXMB, product
+interoperability, durability, upgrade, rollback or a default change.
+
+For a separate installed CLI smoke check, use a fresh working directory
+with only Windows system locations on PATH. Copy the synthetic
+`tools/axiom-cli/examples/scene.json` there as `scene.json`. With the installed
+`check/cli/bin/axiom.exe`, run `scene validate scene.json --json` and
+`scene query scene.json --json`, checking every returned object. Create
+`shape.json` with the same version and just the fixture's first shape, then
+run `scene render shape.json --bounds 0,0,220,160 --output shape.png`.
+Check the PNG signature and dimensions and compare the original file bytes.
