@@ -92,7 +92,7 @@ test('real Chrome hands off to MCP Headless and reopens full checkpoint', {skip:
     await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));server=http;origin=`http://127.0.0.1:${http.address().port}`;
     const config={origin,board,browserToken,peerId:'device-a',documentId,directory,library:path.join(native,'lib/axiom.framework/axiom'),autoAuthorize:true,clients:[{token:clientToken,targets:[board]},{token:peerToken,targets:[board]},{token:readToken,targets:[{...board,permissions:['read']}]}]};
     daemon=service();gateway=await daemon.send('start',{config});const browserGrant=await daemon.send('beginBrowser');
-    await launch();const webBuild=await evaluate('window.w5.open()');assert.equal(webBuild.sdkVersion,'2.10.6.0');
+    await launch();const webBuild=await evaluate('window.w5.open()');assert.equal(webBuild.sdkVersion,'2.10.7.0');
     await evaluate('window.w5.importFont()');
     await evaluate(`window.w5.start(${JSON.stringify(`ws://127.0.0.1:${gateway.port}/agent`)},${JSON.stringify(browserToken)})`);
     for(let n=0;n<200&&await evaluate('window.w5.state()')!=='connected';n++)await delay(25);
@@ -123,7 +123,7 @@ test('real Chrome hands off to MCP Headless and reopens full checkpoint', {skip:
     assert.notEqual(target.connectionId,oldHeadless.connectionId);assert((await call(client,'live_read',{target:oldHeadless})).isError);
     read=result(await call(client,'live_read',{target}));assert.equal(read.scene.objects[0].transform[4],70);
     const {checkpoint}=await daemon.send('giveToBrowser');assert((await call(client,'live_read',{target})).isError);
-    await launch();const reopenedBuild=await evaluate(`window.w5.open(${JSON.stringify(checkpoint)})`);assert.equal(reopenedBuild.sdkVersion,'2.10.6.0');
+    await launch();const reopenedBuild=await evaluate(`window.w5.open(${JSON.stringify(checkpoint)})`);assert.equal(reopenedBuild.sdkVersion,'2.10.7.0');
     assert.deepEqual((await evaluate('window.w5.read()')).scene,read.scene);
     assert.deepEqual(await evaluate('window.w5.resources()'),originalResources);
     assert(await evaluate(`window.w5.staleRejected(${JSON.stringify(oldBasis)})`));

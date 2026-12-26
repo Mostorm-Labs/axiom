@@ -115,8 +115,15 @@ class Exchange(TestCase):
 
     @patch.object(delivery, 'release_plan', return_value={'reactNative', 'unsignedWindows', 'mcp'})
     def test_cross_machine_exchange_18_files(self, _):
+        self.check_rn_exchange(18)
+
+    @patch.object(delivery, 'release_plan', return_value={'reactNative', 'unsignedWindows'})
+    def test_cross_machine_exchange_17_files_without_mcp(self, _):
+        self.check_rn_exchange(17)
+
+    def check_rn_exchange(self, total):
         receipts, ids = {}, {}
-        for role, names in delivery.ROLES.items():
+        for role, names in delivery.delivery_roles().items():
             files, ids[role] = self.packet(role, names | delivery.rn_names(role, delivery.read_identity(delivery.REPO)).keys())
             receipts[role] = dict(delivery.identity(), role=role, digests=files)
         from tools.release.web_first import restore, ARCHIVE
@@ -132,8 +139,18 @@ class Exchange(TestCase):
                     delivery.combine(receipts, self.root / 'wrong')
             receipts[role]['authenticode'] = 'not-performed'
 
+        # Protocol is sealed separately. A receipt from the other MCP plan must fail.
+        web = receipts['web']['digests'].copy()
+        self.assertEqual(delivery.MCP_ARCHIVE in web, total == 18)
+        if delivery.MCP_ARCHIVE in web:
+            del web[delivery.MCP_ARCHIVE]
+        else:
+            web[delivery.MCP_ARCHIVE] = 'b'*64
+        with patch.dict(receipts['web'], digests=web), self.assertRaisesRegex(ValueError, 'package receipt'):
+            delivery.combine(receipts, self.root / 'wrong')
+
         def manifests(folder, *_):
-            self.assertEqual(len(list(folder.iterdir())), 15)
+            self.assertEqual(len(list(folder.iterdir())), total - 3)
             for n in ('SHA256SUMS', 'release.json'):
                 (folder / n).write_bytes(b'confidential fixture:' + n.encode())
 
@@ -143,7 +160,7 @@ class Exchange(TestCase):
         del os.environ['AXIOM_RECIPIENT']
         shutil.rmtree(delivery.stage_path())
         delivery.unpack_delivery(output, self.root / 'delivery')
-        self.assertEqual(len(output['files']), 17)
+        self.assertEqual(len(output['files']) + 1, total)
         for name, sha in output['files'].items():
             self.assertEqual(x.digest(self.root / 'delivery' / name), sha)
         os.environ['AXIOM_RECIPIENT'] = self.recipient
@@ -199,13 +216,13 @@ class Exchange(TestCase):
         for n in names:
             (self.root / n).write_bytes(n.encode())
         assets = [dict(name=n, size=len(n), state='uploaded', digest='sha256:'+x.digest(self.root/n)) for n in names]
-        draft = dict(draft=True, assets=assets, tag_name='v2.10.6')
-        delivery.verify_draft(draft, self.root, 'v2.10.6')
+        draft = dict(draft=True, assets=assets, tag_name='v2.10.7')
+        delivery.verify_draft(draft, self.root, 'v2.10.7')
         for change in (dict(draft=False),dict(tag_name='other'),dict(assets=assets[:-1]),
                        dict(assets=assets+[dict(name='candidate.tgz')]),
                        dict(assets=[dict(assets[0], digest='changed')]+assets[1:])):
             with self.assertRaises(ValueError):
-                delivery.verify_draft(draft | change, self.root, 'v2.10.6')
+                delivery.verify_draft(draft | change, self.root, 'v2.10.7')
 
     def test_no_desktop_role_or_self_hosted_decryption(self):
         with self.assertRaises(ValueError):
@@ -238,7 +255,7 @@ class Exchange(TestCase):
                 delivery.record('windows')
             record = dict(revision=SHA, version=delivery.read_identity(delivery.REPO)['displayVersion'],
                           run=RUN, digests={a.name:x.digest(a) for a in folder.glob('*.zip')})
-            for change in [dict(revision='b'*40), dict(version='2.10.6.99'), dict(run='999'), dict(digests={})]:
+            for change in [dict(revision='b'*40), dict(version='2.10.7.99'), dict(run='999'), dict(digests={})]:
                 proof.write_text(json.dumps(record | change))
                 with self.assertRaisesRegex(ValueError, 'consumer proof'):
                     delivery.record('windows')
