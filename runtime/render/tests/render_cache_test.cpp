@@ -15,6 +15,7 @@
 #include "../../interaction/src/partial_erase_geometry.hpp"
 #include "include/core/SkPathUtils.h"
 #include "include/utils/SkNoDrawCanvas.h"
+#include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSurface.h"
 #include <type_traits>
@@ -109,6 +110,66 @@ FramePlan plan(std::uint64_t frameId, std::vector<ReferenceTraversalEntry> entri
     list.worldToView=transform; list.entries=std::move(entries);
     return FramePlan{frame, std::move(list),background,transparent};
 }
+
+void checkBackgroundBatching() {
+    using foundation::BackgroundMode;
+    class PatternCounter final : public SkNoDrawCanvas {
+    public:
+        PatternCounter() : SkNoDrawCanvas(256, 128) {}
+        unsigned rects = 0, marks = 0;
+        void onDrawRect(const SkRect&, const SkPaint& paint) override {
+            require(paint.getShader(), "missing background shader");
+            ++rects;
+        }
+        void onDrawPoints(PointMode, size_t, const SkPoint[], const SkPaint&) override { ++marks; }
+        void onDrawOval(const SkRect&, const SkPaint&) override { ++marks; }
+    };
+    const auto draw = [](BackgroundMode mode, WorldToViewAffine camera, float dpr = 1,
+                         foundation::WorldRect clip = {0, 0, 256, 128}) {
+        const foundation::DocumentBackground paper{mode, {0, 0, 1, 1}, {1, 0, 0, .5F}};
+        const auto frame = plan(1, {}, 1, camera, clip, paper, false, dpr);
+        PatternCounter count;
+        internal::drawReferenceBackgroundToSkCanvas(count, frame);
+        require(count.rects == 1 && count.marks == 0, "background must use one shader rect");
+        SkBitmap pixels;
+        pixels.allocN32Pixels(256, 128);
+        SkCanvas canvas(pixels);
+        internal::drawReferenceBackgroundToSkCanvas(canvas, frame);
+        return pixels;
+    };
+    const auto red = [](const SkBitmap& bitmap, int x, int y) {
+        return int(SkColorGetR(bitmap.getColor(x, y)));
+    };
+    // An integral number of both 24-unit cells and 512-unit paper repeats.
+    // Converting this translation to float first would lose the subpixel pan.
+    constexpr double shift = 1536.0 * 1'000'000;
+    for (auto mode : {BackgroundMode::kDots, BackgroundMode::kGrid, BackgroundMode::kNotebook}) {
+        const auto nearby = draw(mode, {1, 0, 0, 1, -3.25, 5.75}, 2);
+        const auto distant = draw(mode, {1, 0, 0, 1, shift - 3.25, 5.75 - shift}, 2);
+        for (int y = 0; y < 128; ++y) {
+            for (int x = 0; x < 256; ++x) {
+                require(nearby.getColor(x, y) == distant.getColor(x, y), "large pan changed pattern phase");
+            }
+        }
+        require(red(nearby, 41, 59) >= 125 && red(nearby, 35, 52) < 25, "HiDPI pattern phase");
+    }
+    const auto grid = draw(BackgroundMode::kGrid, {1, 0, 0, 1, .5, .5});
+    require(std::abs(red(grid, 24, 12) - 128) <= 1 && std::abs(red(grid, 24, 24) - 192) <= 1,
+            "translucent grid must composite both strokes at crossings");
+    const auto dense = draw(BackgroundMode::kDots, {.5, 0, 0, .5, 0, 0});
+    const auto sparse = draw(BackgroundMode::kDots, {.499, 0, 0, .499, 0, 0});
+    require(red(dense, 12, 12) > 100 && !red(sparse, 12, 12) && red(sparse, 24, 24) > 100,
+            "12 logical pixel density threshold");
+    const auto wide = draw(BackgroundMode::kGrid, {}, 1, {8, 0, 12300, 128});
+    require(!red(wide, 0, 12) && !red(wide, 24, 12) && red(wide, 48, 12) > 55,
+            "clip and 512-cell density cap");
+    const auto fractional = draw(BackgroundMode::kGrid, {.67, 0, 0, .67, -2.5, 0}, 1.25F);
+    require(red(fractional, 17, 9) > 70 && red(fractional, 238, 9) > 70 && !red(fractional, 230, 9),
+            "fractional tile pitch rounded during repetition");
+    const auto rotated = draw(BackgroundMode::kNotebook, {0, 1, -1, 0, 0, 0});
+    require(red(rotated, 24, 12) > 55 && red(rotated, 12, 24) < 25, "rotated notebook rules");
+}
+
 ReferenceTraversalEntry stroke(std::uint64_t id, double y=40) {
     semantic::ObjectRecord object; object.id=ObjectId::fromUint64(id);
     object.kind=semantic::ObjectKind::kVectorStroke; object.kind_version=3;
@@ -3727,6 +3788,10 @@ void checkMaskedCanonicalPreparation(bool gpuV4=false) {
 int main(int argc,char** argv) {
     const bool gpuCandidate=argc>1&&std::string_view(argv[1])=="--gpu-candidate";
     try {
+        if (argc > 1 && std::string_view(argv[1]) == "--background-batching") {
+            checkBackgroundBatching();
+            return finishNative(0);
+        }
         if (argc>1 && std::string_view(argv[1])=="--local-edit-presentation") {
             checkLocalEditPresentation();
             checkDenseLocalEditCoverage(0);

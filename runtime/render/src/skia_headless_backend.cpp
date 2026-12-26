@@ -30,12 +30,14 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "include/core/SkPaint.h"
 #include "include/core/SkPath.h"
 #include "include/core/SkPathBuilder.h"
+#include "include/core/SkRegion.h"
 #include "include/core/SkSamplingOptions.h"
 #include "include/core/SkShader.h"
 #include "include/core/SkSurface.h"
 #include "include/core/SkTileMode.h"
 #include "include/effects/SkDashPathEffect.h"
 #include "include/effects/SkGradient.h"
+#include "include/effects/SkRuntimeEffect.h"
 #include "skia_render_cache_internal.hpp"
 
 #include <algorithm>
@@ -45,8 +47,10 @@ namespace g5 = canvas::foundation::internal::g5;
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 namespace canvas::render {
 namespace {
@@ -948,6 +952,109 @@ const sk_sp<SkImage>& paperGrain(foundation::BackgroundMode mode) {
     return notebook;
 }
 
+sk_sp<SkShader> paperShader(foundation::BackgroundMode mode, const SkMatrix& local) {
+    const auto& grain = paperGrain(mode);
+    return grain ? grain->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat,
+        SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear), local) : nullptr;
+}
+
+const sk_sp<SkRuntimeEffect>& backgroundPatternEffect() {
+    static const auto effect = [] {
+        auto result = SkRuntimeEffect::MakeForShader(SkString(R"sksl(
+            layout(color) uniform float4 ink;
+            uniform float period;
+            uniform float2 phase;
+            uniform float2 density;
+            uniform int dots;
+            uniform int grid;
+
+            half4 main(float2 p) {
+                // Distances in zoomed world axes, in logical pixels. Keep the
+                // repeat arithmetic at full precision even on mobile GPUs.
+                float2 q = p + phase;
+                float2 d = abs(q - period * floor(q / period + 0.5));
+                float alpha;
+                if (dots != 0) {
+                    float radius = length(d);
+                    float pixels = density.x;
+                    if (density.x != density.y && radius > 0.0) {
+                        pixels = radius / length(d / density);
+                    }
+                    alpha = ink.a * saturate((1.2 - radius) * pixels + 0.5);
+                } else {
+                    float2 lines = clamp((0.5 - d) * density + 0.5, float2(0), min(density, float2(1)));
+                    // Match source-over at grid intersections.
+                    float under = grid != 0 ? ink.a * lines.x : 0.0;
+                    alpha = under + (1.0 - under) * ink.a * lines.y;
+                }
+                return half4(ink.rgb * alpha, alpha);
+            }
+        )sksl"));
+        if (!result.effect) throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    return effect;
+}
+
+// On raster, evaluating SkSL across a mostly empty viewport costs more than
+// the original primitives. Shade one bounded repeat with the same effect.
+sk_sp<SkShader> rasterPatternTile(const sk_sp<SkShader>& pattern, float period,
+                                  SkV2 density, bool ruled) {
+    const float dx = ruled ? 1.0F : period * density.x;
+    const float dy = period * density.y;
+    const bool exact = integral(dx) && integral(dy);
+    // Integral repeats already sample at device pixel centers. For a fractional
+    // pitch oversample the AA ramp, then restore the unrounded logical period.
+    const float samples = exact ? 1.0F : 4.0F;
+    const int limit = ruled ? 4096 : 256; // Notebook rules only need a single column.
+    if (!(dx >= 1 && dy >= 1 && dx * samples <= limit && dy * samples <= limit)) return nullptr;
+    const int w = ruled ? 1 : static_cast<int>(std::ceil(dx * samples));
+    const int h = static_cast<int>(std::ceil(dy * samples));
+    SkBitmap tile;
+    if (!tile.tryAllocPixels(SkImageInfo::MakeN32Premul(w, h))) return nullptr;
+    {
+        SkCanvas raster(tile);
+        raster.scale(float(w) / period, float(h) / period);
+        SkPaint paint;
+        paint.setBlendMode(SkBlendMode::kSrc);
+        paint.setShader(pattern);
+        raster.drawPaint(paint);
+    }
+    tile.setImmutable();
+    auto image = tile.asImage();
+    return image ? image->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat,
+        SkSamplingOptions(exact ? SkFilterMode::kNearest : SkFilterMode::kLinear),
+        SkMatrix::Scale(period / float(w), period / float(h))) : nullptr;
+}
+
+// Skip empty spans on CPU without issuing any per-mark canvas draws. Only
+// build row bands for dots. Grid lines also need the column bands.
+void clipRasterPattern(SkCanvas& canvas, bool dots, SkV2 phase, SkV2 density, float period) {
+    const auto bounds = canvas.getDeviceClipBounds();
+    const auto bands = [&](bool vertical, float dpr, float offset) {
+        const int low = vertical ? bounds.left() : bounds.top();
+        const int high = vertical ? bounds.right() : bounds.bottom();
+        const double radius = (dots ? 1.2 : 0.5) * dpr;
+        const double pitch = double(period) * dpr;
+        if (pitch < 1 || !std::isfinite(pitch)) return SkRegion(bounds);
+        const double first = low - std::remainder(low + double(offset) * dpr, pitch);
+        std::vector<SkIRect> strips;
+        for (double center = first; center - radius < high; center += pitch) {
+            if (center + radius <= low) continue;
+            const int lo = static_cast<int>(std::max<double>(low, std::floor(center - radius)));
+            const int hi = static_cast<int>(std::min<double>(high, std::ceil(center + radius)));
+            strips.push_back(vertical ? SkIRect::MakeLTRB(lo, bounds.top(), hi, bounds.bottom())
+                                      : SkIRect::MakeLTRB(bounds.left(), lo, bounds.right(), hi));
+        }
+        SkRegion region;
+        region.setRects(strips);
+        return region;
+    };
+    auto region = bands(false, density.y, phase.y);
+    if (!dots) region.op(bands(true, density.x, phase.x), SkRegion::kUnion_Op);
+    canvas.clipRegion(region);
+}
+
 void drawDocumentBackground(SkCanvas& canvas, const FramePlan& plan) {
     if (plan.transparentBackground) { canvas.clear(SK_ColorTRANSPARENT); return; }
     const auto& background = plan.background;
@@ -956,34 +1063,33 @@ void drawDocumentBackground(SkCanvas& canvas, const FramePlan& plan) {
     };
     canvas.clear(color(background.color).toSkColor());
     if (background.mode == foundation::BackgroundMode::kPlain || background.patternColor[3] == 0) return;
-    const auto transform = matrix(plan.referenceDrawList.worldToView);
+    const auto& view = plan.referenceDrawList.worldToView;
+    const auto transform = matrix(view);
     SkMatrix inverse;
     if (!transform.invert(&inverse)) return;
     const auto clip = rect(plan.referenceDrawList.viewportClip);
+    using foundation::BackgroundMode;
+    // Density depends only on extent. Dropping a large translation here keeps
+    // the 512-cell threshold stable even when float world bounds lose precision.
+    if (background.mode != BackgroundMode::kParchment) inverse.setTranslateX(0).setTranslateY(0);
     SkRect world;
     inverse.mapRect(&world, clip);
-    const double scale = std::hypot(plan.referenceDrawList.worldToView.a,
-                                    plan.referenceDrawList.worldToView.b);
+    const double scale = std::hypot(view.a, view.b);
     if (!world.isFinite() || !std::isfinite(scale) || scale <= 0) return;
     SkAutoCanvasRestore restore(&canvas, true);
     scaleToDevice(canvas, plan.frame.metrics);
     canvas.clipRect(clip);
-    canvas.concat(transform);
-    using foundation::BackgroundMode;
-    if (foundation::isPaperBackground(background.mode)) {
-        const auto& grain = paperGrain(background.mode);
-        if (grain) {
-            const float size = background.mode == BackgroundMode::kParchment ? 1.5F : 1.0F;
-            auto shader = grain->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat,
-                SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear), SkMatrix::Scale(size, size));
-            if (shader) {
-                SkPaint paper;
-                paper.setColor4f(color(background.patternColor), nullptr);
-                paper.setShader(std::move(shader));
-                canvas.drawRect(world, paper);
-            }
+    if (canvas.isClipEmpty()) return;
+    const auto ink = color(background.patternColor);
+    if (background.mode == BackgroundMode::kParchment) {
+        canvas.concat(transform);
+        if (auto shader = paperShader(background.mode, SkMatrix::Scale(1.5F, 1.5F))) {
+            SkPaint paper;
+            paper.setColor4f(ink, nullptr);
+            paper.setShader(std::move(shader));
+            canvas.drawRect(world, paper);
         }
-        if (background.mode == BackgroundMode::kParchment) return;
+        return;
     }
     double step = 24;
     // Density is view-derived. The document retains the same world origin and
@@ -992,29 +1098,56 @@ void drawDocumentBackground(SkCanvas& canvas, const FramePlan& plan) {
         step *= 2;
         if (!std::isfinite(step)) return;
     }
-    const double firstX = std::floor(world.left()/step)*step;
-    const double firstY = std::floor(world.top()/step)*step;
-    const unsigned columns = static_cast<unsigned>(std::ceil(world.width()/step)) + 2;
-    const unsigned rows = static_cast<unsigned>(std::ceil(world.height()/step)) + 2;
-    SkPaint paint;
-    paint.setAntiAlias(true); paint.setColor4f(color(background.patternColor), nullptr);
-    paint.setStrokeWidth(static_cast<float>(1/scale));
-    if (background.mode == BackgroundMode::kDots) {
-        for (unsigned x=0;x<columns;++x) for (unsigned y=0;y<rows;++y)
-            canvas.drawCircle(static_cast<float>(firstX+x*step), static_cast<float>(firstY+y*step),
-                              static_cast<float>(1.2/scale), paint);
-    } else {
-        if (background.mode == BackgroundMode::kGrid) {
-            for (unsigned x=0;x<columns;++x) {
-                const auto position = static_cast<float>(firstX+x*step);
-                canvas.drawLine(position,world.top(),position,world.bottom(),paint);
-            }
-        }
-        for (unsigned y=0;y<rows;++y) {
-            const auto position = static_cast<float>(firstY+y*step);
-            canvas.drawLine(world.left(),position,world.right(),position,paint);
+    // Fold the world position of view (0,0) into each repeat in double
+    // precision. The shader only sees viewport-sized local coordinates.
+    const double det = view.a * view.d - view.b * view.c;
+    if (det == 0 || !scalarRange(step * scale)) return;
+    const double x = (view.c * view.ty - view.d * view.tx) / det;
+    const double y = (view.b * view.tx - view.a * view.ty) / det;
+    const auto axes = matrix(WorldToViewAffine{view.a / scale, view.b / scale,
+                                               view.c / scale, view.d / scale});
+    // Use the actual device footprint for a one-physical-pixel AA ramp.
+    // SkSL derivatives are unavailable on the raster backend.
+    SkMatrix deviceToPattern;
+    if (!SkMatrix::Concat(canvas.getTotalMatrix(), axes).invert(&deviceToPattern)) return;
+    const float period = skScalar(step * scale);
+    const SkV2 phase{skScalar(std::remainder(x, step) * scale),
+                     skScalar(std::remainder(y, step) * scale)};
+    const SkV2 density{
+        1 / std::hypot(deviceToPattern.getScaleX(), deviceToPattern.getSkewX()),
+        1 / std::hypot(deviceToPattern.getScaleY(), deviceToPattern.getSkewY())};
+    const bool dots = background.mode == BackgroundMode::kDots;
+    const bool ruled = background.mode == BackgroundMode::kNotebook;
+    SkRuntimeShaderBuilder builder(backgroundPatternEffect());
+    builder.uniform("ink") = ink;
+    builder.uniform("period") = period;
+    builder.uniform("phase") = phase;
+    builder.uniform("density") = density;
+    builder.uniform("dots") = int(dots);
+    builder.uniform("grid") = int(background.mode == BackgroundMode::kGrid);
+    auto pattern = builder.makeShader();
+    if (!pattern) return;
+    if (!canvas.recordingContext() && deviceToPattern.isScaleTranslate() &&
+        deviceToPattern.getScaleX() > 0 && deviceToPattern.getScaleY() > 0 &&
+        deviceToPattern.getTranslateX() == 0 && deviceToPattern.getTranslateY() == 0) {
+        if (auto tile = rasterPatternTile(pattern, period, density, ruled)) pattern = std::move(tile);
+        if (!ruled) clipRasterPattern(canvas, dots, phase, density, period);
+    }
+    if (ruled) {
+        // The notebook has two independent repeats. Combine its original
+        // mipmapped grain and horizontal rules in the same destination draw.
+        auto local = SkMatrix::Scale(skScalar(scale), skScalar(scale));
+        local.preTranslate(skScalar(-std::remainder(x, kPaperTileSize)),
+                           skScalar(-std::remainder(y, kPaperTileSize)));
+        if (auto paper = paperShader(background.mode, local)) {
+            auto tinted = SkShaders::Blend(SkBlendMode::kSrcIn, std::move(paper),
+                                           SkShaders::Color(ink, nullptr));
+            pattern = SkShaders::Blend(SkBlendMode::kSrcOver, std::move(tinted), std::move(pattern));
         }
     }
+    SkPaint paint;
+    paint.setShader(pattern->makeWithLocalMatrix(axes));
+    canvas.drawRect(clip, paint);
 }
 
 std::string digest(const std::vector<std::uint8_t>& bytes) {
