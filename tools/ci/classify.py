@@ -45,8 +45,18 @@ RELEASE = frozenset({
     "tools/release/tests/test_preview_package.py", "tools/release/tests/test_version_identity.py",
     "tools/release/tests/test_wecom_release.py",
 })
-CI_ONLY = frozenset({
-    "tools/ci/version_scope.py", "tools/ci/test_scope.py", "tools/ci/classify.py", "tools/ci/pr_gate.py", ".github/workflows/pr-gate.yml",
+# Consumed by the Linux classifier, its replay and the final gate. Keep this
+# exact: adjacent files prepare SDKs, execute platform jobs or verify receipts.
+PR_PLAN_INPUTS = frozenset({
+    "tools/ci/classify.py", "tools/ci/test_classify.py",
+    "tools/ci/version_scope.py", "tools/ci/test_scope.py",
+    "tools/ci/pr_gate.py", "tools/ci/test_pr_gate.py",
+    "tools/ci/impact.py", "tools/ci/test_impact.py",
+    "tools/ci/policy/history.tsv", "tools/ci/policy/mode", "tools/ci/policy/notices.txt",
+    ".github/workflows/pr-gate.yml",
+})
+CI_ONLY = PR_PLAN_INPUTS | frozenset({
+    "tools/ci/test_native_verification.py",
     "tools/ci/test_pr_apple.py", "tools/ci/test_pr_ios.py", "tools/ci/test_windows_warm.py",
     ".github/routing/pr-equivalent.cjs", ".github/routing/pr-capacity.test.cjs",
     ".github/routing/pr_apple.py", ".github/routing/pr_summary.py",
@@ -196,9 +206,6 @@ def _owners(paths, *, routing_only=frozenset()):
             result.add("plugin")
         elif path == "tools/ci/validate_special.py":
             result |= {"skill", "plugin", "ci"}
-        elif path in ("tools/ci/test_pr_gate.py", "tools/ci/test_classify.py",
-                      "tools/ci/test_native_verification.py"):
-            result.add("ci")
         elif path in MAC_HOST:
             result |= {"ci", "mac_host"}
         elif path in CI_ONLY:
@@ -432,6 +439,7 @@ def plan(base, head, count=None):
                         "standalone server and installed Web SDK" if lanes == {"web", "web_server"} else
                         "documentation" if lanes == {"docs"} else
                         "release workflow and package contracts" if "release" in lanes else
+                        "Linux PR planning, replay and gate contracts" if path in PR_PLAN_INPUTS else
                         "CI routing and gate contracts" if lanes == {"ci"} else
                         "RNW host or shared native dependency" if "rnw" in lanes else
                         "platform or package consumer")
