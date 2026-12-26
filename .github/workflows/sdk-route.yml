@@ -72,7 +72,7 @@ jobs:
             const repository = 'Mostorm-Labs/axiom'
             const entry = '.github/workflows/sdk-preview-release.yml'
             const owner = e.ROLE === 'owner'
-            if (eventName !== 'push' || ref !== 'refs/tags/v2.10.4' || e.PROTECTED !== 'true' ||
+            if (eventName !== 'push' || ref !== 'refs/tags/v2.10.5' || e.PROTECTED !== 'true' ||
                 e.FORMAL !== 'true' || e.POLICY !== 'hosted' || e.CADENCE !== 'RELEASE' ||
                 !['owner','g0','g1'].includes(e.ROLE) || actor !== 'luckievan' ||
                 repo.owner + '/' + repo.repo !== repository || e.GITHUB_RUN_ATTEMPT !== '1' ||

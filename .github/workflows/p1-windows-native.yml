@@ -12,6 +12,7 @@ on:
       - 'sdk/react-native/native/**'
       - 'sdk/native/**'
       - 'tools/windows-remote/build_rnw.ps1'
+      - 'tools/release/age_tool.py'
       - 'tools/release/build_native_sdk.py'
       - 'packages/axiom-live/**'
       - 'packages/axiom-live-protocol/**'
@@ -43,6 +44,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Download and verify the pinned Windows age archive
+        timeout-minutes: 5
+        run: python -I -B tools/release/age_tool.py prepare
+      - name: Check Windows age and age-keygen from cache offline
+        run: python -I -B tools/release/age_tool.py offline
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

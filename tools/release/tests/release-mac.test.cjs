@@ -65,12 +65,12 @@ test('publication follows one approved owner and rejects cross-host reuse or rer
     const block=sdk.split('\n  '+name+':\n')[1].split(/\n  [a-z-]+:\n/)[0]
     if (name==='publish-web-preview') assert.match(block,/environment: axiom-release\n/)
     else if (name==='publish-npm') {
-      assert.match(block,/environment: .*github.event_name == 'push' && 'axiom-transfer-2104'/)
+      assert.match(block,/environment: .*github.event_name == 'push' && 'axiom-transfer-2105'/)
       assert.match(block,/runs-on: .*github.event_name == 'push' && 'ubuntu-24.04'/)
       assert.match(block,/needs.publish.outputs.web_proof/)
       assert.doesNotMatch(block,/AXIOM_SEALED_IDENTITY|AXIOM_XFER_/)
     }
-    else assert.match(block,/environment: .*github.event_name == 'push' && 'axiom-release-2104' \|\| 'axiom-release'/)
+    else assert.match(block,/environment: .*github.event_name == 'push' && 'axiom-release-2105' \|\| 'axiom-release'/)
     assert.match(block,/fromJSON\(needs.mac-owner.outputs.selector\)/)
     assert.match(block.split('uses: actions\/checkout')[0],/\*verify-delivery-mac|MAC_SCOPE:/)
   }
@@ -182,7 +182,7 @@ test('only hardware consumption is bound to 463, for both phases and the same SH
   for (const phase of ['ready','accept']) {
     const env={RUNNER_NAME:'windows-ci-02',RUNNER_OS:'Windows',RUNNER_ENVIRONMENT:'self-hosted',
       RUNNER_ARCH:'X64',PHASE:phase,GITHUB_JOB:'desktop-'+phase,RELEASE_RECIPIENT:'age1'+'a'.repeat(58)}
-    const context={eventName:'push',ref:'refs/tags/v2.10.4',runId:42,sha:'a'.repeat(40)}
+    const context={eventName:'push',ref:'refs/tags/v2.10.5',runId:42,sha:'a'.repeat(40)}
     const job={id:123,name:'sdk / desktop-'+phase,runner_name:env.RUNNER_NAME,
       runner_group_name:'nearcast-tx-release-service',runner_id:463,run_id:42,
       run_attempt:1,head_sha:context.sha,status:'in_progress',labels:['self-hosted','Windows','X64','build',env.RUNNER_NAME]}
@@ -219,7 +219,7 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
   assert.doesNotMatch(wrapper,/AXIOM_HANDOFF_KEY|AXIOM_SEALED_IDENTITY|secrets\s*\[|secrets:\s*inherit/)
   const jobBody = name => sdk.split('\n  '+name+':\n')[1].split(/\n  \S/)[0]
   const credentials = jobBody('credentials')
-  assert.match(credentials,/environment: .*github.event_name == 'push' && 'axiom-release-2104'/)
+  assert.match(credentials,/environment: .*github.event_name == 'push' && 'axiom-release-2105'/)
   assert.doesNotMatch(credentials,/AXIOM_SEALED_IDENTITY/)
   for (const name of ['publish','publish-protocol']) {
     assert.match(jobBody(name),/ - \*protocol-proof/)
@@ -228,15 +228,15 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
   assert.match(jobBody('publish-mcp'),/ - \*npm-restore/)
   for (const name of ['verify-release','publish','publish-rn-npm','publish-web-first']) {
     assert.match(jobBody(name),/AXIOM_EXPECTED_RECIPIENT: .+outputs.recipient/)
-    assert.match(jobBody(name),/AXIOM_SEALED_IDENTITY: .*secrets\.AXIOM_XFER_2104_/)
+    assert.match(jobBody(name),/AXIOM_SEALED_IDENTITY: .*secrets\.AXIOM_XFER_2105_/)
   }
-  assert.match(rn,/environment: .*github.event_name == 'push' && 'axiom-transfer-2104'/)
+  assert.match(rn,/environment: .*github.event_name == 'push' && 'axiom-transfer-2105'/)
   for (const job of ['protocol-candidate','build','build-windows','react-native','handoff','cleanup-delivery']) {
     const block=jobBody(job)
-    if (['protocol-candidate','build'].includes(job)) assert.match(block,/environment: .*'axiom-transfer-2104'/)
+    if (['protocol-candidate','build'].includes(job)) assert.match(block,/environment: .*'axiom-transfer-2105'/)
     assert.doesNotMatch(block,/AXIOM_HANDOFF_KEY|AXIOM_XFER_|AXIOM_SEALED_IDENTITY|AXIOM_NPM_TOKEN/)
   }
-  assert.match(sdk,/verify-release:\n    environment: .*'axiom-verify-2104'/)
+  assert.match(sdk,/verify-release:\n    environment: .*'axiom-verify-2105'/)
   assert.match(sdk,/if: github.event_name == 'push'[\s\S]*registry_receipt.py --verify-push/)
   assert.match(sdk,/Verified protocol packet [\s\S]*exchange restore protocol-artifact/)
   assert.match(sdk,/gh release upload .+\.zip release-assets\/SHA256SUMS release-assets\/release.json\n +python3 -m tools.release.local_delivery verify-draft/)
@@ -260,7 +260,7 @@ test('the protected tag writes Web first and only advances from verified results
       'protocol-check':{result:'skipped'},'desktop-preflight':{result:'skipped'},...overrides},
       {get:(jobs,key)=>jobs[key] || success})
     return new Function('github','needs','inputs','cancelled','startsWith','return ('+source+')')(
-      {event_name:'push',ref:'refs/tags/v2.10.4',ref_protected:true,...event},needs,{},()=>false,(s,p)=>s.startsWith(p))
+      {event_name:'push',ref:'refs/tags/v2.10.5',ref_protected:true,...event},needs,{},()=>false,(s,p)=>s.startsWith(p))
   }
   for (const scope of ['true','false','']) {
     const selected=run('publish-rn-npm',{'verify-release':{result:'success',outputs:{include_rn:scope}}})
@@ -270,7 +270,7 @@ test('the protected tag writes Web first and only advances from verified results
   assert.match(rn,/inputs.release_build_number && !inputs.include_rn.*\["apple"\]/)
   assert.match(job('publish-rn-npm'),/tools.release.rn_publish[\s\S]*if: github.event_name == 'workflow_dispatch'[\s\S]*npm publish/)
   const first=job('publish-web-first')
-  assert.match(first,/runs-on: macos-15[\s\S]*environment: axiom-release-2104/)
+  assert.match(first,/runs-on: macos-15[\s\S]*environment: axiom-release-2105/)
   assert.doesNotMatch(first,/: write|gh release|npm publish/)
   assert.match(first,/\*protocol-proof[\s\S]*web_first restore[\s\S]*vars.AXIOM_DESKTOP_RECIPIENT[\s\S]*web_first publish/)
   assert.ok(run('publish-web-first'))
@@ -292,7 +292,7 @@ test('the protected tag writes Web first and only advances from verified results
     assert.ok(!run('handoff',{'desktop-accept':state}))
   assert.match(job('publish'),/WEB_PROOF: .*needs\.publish-web-first\.outputs\.proof[\s\S]*web_first verify[\s\S]*gh release create/)
   assert.match(job('publish-npm'),/if: github\.event_name == 'workflow_dispatch'[\s\S]*npm publish/)
-  assert.match(job('identity'),/refs\/tags\/v2\.10\.4.*test "\$GITHUB_EVENT_NAME" = push/)
+  assert.match(job('identity'),/refs\/tags\/v2\.10\.5.*test "\$GITHUB_EVENT_NAME" = push/)
 })
 
 test('the hardware public key must be independently pinned before the Web write',()=>{
@@ -313,10 +313,10 @@ test('protected SDK push selects one hosted lane and runs RELEASE checks in that
   assert.doesNotMatch(direct,/: write|secrets\.|sdk_route\.py|dispatches|self-hosted|continue-on-error/)
   const bind=new AsyncFunction('github','context','core','process',
     direct.split('          script: |\n')[1].split('\n      - ')[0])
-  const repo={owner:'Mostorm-Labs',repo:'axiom'},sha='a'.repeat(40),ref='refs/tags/v2.10.4'
+  const repo={owner:'Mostorm-Labs',repo:'axiom'},sha='a'.repeat(40),ref='refs/tags/v2.10.5'
   const runId=190,actor='luckievan',eventName='push',repository={id:1306396623}
   const path='.github/workflows/sdk-preview-release.yml'
-  const base={id:runId,path,run_attempt:1,run_number:42,head_sha:sha,head_branch:'v2.10.4',event:eventName,
+  const base={id:runId,path,run_attempt:1,run_number:42,head_sha:sha,head_branch:'v2.10.5',event:eventName,
     repository,head_repository:repository,actor:{login:actor},triggering_actor:{login:actor},status:'in_progress'}
   const proof=[runId,1,sha,ref].join(':')
   const simulate=async(role,overrides={},run={},drift='')=>{

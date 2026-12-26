@@ -4,7 +4,6 @@ import http.client
 import json
 import os
 from pathlib import Path
-import platform
 import re
 import shutil
 import subprocess
@@ -13,14 +12,11 @@ import tempfile
 from urllib.parse import urlsplit
 import zipfile
 
+from tools.release.age_tool import install
+
 REPO = 'Mostorm-Labs/axiom'
 API = '/repos/' + REPO + '/actions/artifacts/'
 LIMIT = 2 * 1024**3
-# github.com/FiloSottile/age/releases/tag/v1.4.0. No PATH lookups or plugins.
-AGE = {
-    ('Darwin', 'arm64'): ('darwin-arm64.tar.gz', '4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876'),
-    ('Windows', 'amd64'): ('windows-amd64.zip', '127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f'),
-}
 
 
 def require(ok):
@@ -59,39 +55,15 @@ def request(host, path, dest=None, token=None):
 
 
 def download(host, path, dest, token=None):
+    require(host == 'api.github.com')
     location = request(host, path, dest, token)
     if location is not None:
         u = urlsplit(location)
         require(u.scheme == 'https' and u.hostname and u.netloc == u.hostname and u.query
                 and re.search(r'(?:^|&)(?:sig|X-Amz-Signature)=[^&]+', u.query)
                 and not u.fragment and u.path.startswith('/') and not u.path.startswith('//')
-                and (u.hostname == 'release-assets.githubusercontent.com' if host == 'github.com'
-                     else re.fullmatch(r'productionresults[a-z0-9]+\.blob\.core\.windows\.net|results-receiver\.actions\.githubusercontent\.com', u.hostname)))
+                and re.fullmatch(r'productionresults[a-z0-9]+\.blob\.core\.windows\.net|results-receiver\.actions\.githubusercontent\.com', u.hostname))
         require(request(u.hostname, u.path + '?' + u.query, dest) is None)
-
-
-def install(folder):
-    suffix, checksum = AGE[platform.system(), platform.machine().lower()]
-    archive = folder / suffix
-    download('github.com', '/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-' + suffix, archive)
-    require(digest(archive) == checksum)
-    binary = folder / ('age.exe' if suffix.endswith('.zip') else 'age')
-    with binary.open('xb') as target:
-        if suffix.endswith('.zip'):
-            with zipfile.ZipFile(archive) as z:
-                target.write(z.read('age/age.exe'))
-                with (folder / 'age-keygen.exe').open('xb') as keygen:
-                    keygen.write(z.read('age/age-keygen.exe'))
-        else:
-            with tarfile.open(archive) as z:
-                with z.extractfile('age/age') as stream:
-                    shutil.copyfileobj(stream, target)
-                generator = folder / 'age-keygen'
-                with z.extractfile('age/age-keygen') as stream, generator.open('xb') as keygen:
-                    shutil.copyfileobj(stream, keygen)
-                generator.chmod(0o700)
-    binary.chmod(0o700)
-    return binary
 
 
 def identity_line():

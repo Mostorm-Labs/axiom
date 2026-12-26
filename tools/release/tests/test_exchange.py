@@ -17,7 +17,7 @@ from tools.release import desktop_packet, exchange as x, local_delivery as deliv
 
 RUN = '4321'
 SHA = 'a' * 40
-TAG = 'refs/tags/v2.10.4'
+TAG = 'refs/tags/v2.10.5'
 ENV = dict(GITHUB_REPOSITORY=x.REPO, GITHUB_REPOSITORY_ID='1306396623', GITHUB_RUN_ID=RUN,
            GITHUB_SHA=SHA, GITHUB_RUN_NUMBER='123', GITHUB_RUN_ATTEMPT='1', GITHUB_REF=TAG,
            GITHUB_REF_PROTECTED='true', GITHUB_EVENT_NAME='push',
@@ -177,6 +177,9 @@ class Exchange(TestCase):
 
     def test_redirect_is_single_hop_tls_and_drops_authentication(self):
         dest = self.root / 'out'
+        with patch.object(x, 'request') as request, self.assertRaises(ValueError):
+            x.download('github.com', '/public', dest, 'fixture')
+        request.assert_not_called()
         location = 'https://productionresults123.blob.core.windows.net/a?sig=fixture'
         with patch.object(x, 'request', side_effect=[location, None]) as request:
             x.download('api.github.com', '/id/zip', dest, 'fixture')
@@ -196,13 +199,13 @@ class Exchange(TestCase):
         for n in names:
             (self.root / n).write_bytes(n.encode())
         assets = [dict(name=n, size=len(n), state='uploaded', digest='sha256:'+x.digest(self.root/n)) for n in names]
-        draft = dict(draft=True, assets=assets, tag_name='v2.10.4')
-        delivery.verify_draft(draft, self.root, 'v2.10.4')
+        draft = dict(draft=True, assets=assets, tag_name='v2.10.5')
+        delivery.verify_draft(draft, self.root, 'v2.10.5')
         for change in (dict(draft=False),dict(tag_name='other'),dict(assets=assets[:-1]),
                        dict(assets=assets+[dict(name='candidate.tgz')]),
                        dict(assets=[dict(assets[0], digest='changed')]+assets[1:])):
             with self.assertRaises(ValueError):
-                delivery.verify_draft(draft | change, self.root, 'v2.10.4')
+                delivery.verify_draft(draft | change, self.root, 'v2.10.5')
 
     def test_isolated_hardware_request_and_wrong_identity_rejection(self):
         # Use a second real, temporary key when testing with the pinned age binary.
