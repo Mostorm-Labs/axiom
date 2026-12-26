@@ -30,7 +30,7 @@ class TestRouting(TestCase):
         self.assertIn('github.triggering_actor == github.actor', rn)
         self.assertEqual(rn.count('secrets.'), 1)
         self.assertIn('secrets.AXIOM_STORE_TOKEN', rn)
-        self.assertIn("inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2106' || 'axiom-transfer')", rn)
+        self.assertIn("inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2107' || 'axiom-transfer')", rn)
         self.assertNotIn('contents: write', rn)
 
     def test_direct_pr_policy_is_restricted_in_both_workflows(self):
