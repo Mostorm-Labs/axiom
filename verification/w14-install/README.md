@@ -95,6 +95,62 @@ version `0.0.0` is a test label, not a historical published version.
 Scene drafts and does not execute Web WASM or edit an AXMB document. The small
 fixture generator uses the installed old SDK and app-owned AXMB adapter.
 
+For the historical old-source repack, use a separate clean checkout at
+`e9c8bfa4af681ff7f34978ee4f5573715bd18e85` and the matching 2.10.0.0 SDK.
+`repack-old.py` derives its ephemeral adapter from the checked-in W14 packer,
+checks the old checkout's exact revision and cleanliness, uses the old source
+for the host and MCP build, and uses the current checked-in package verifier.
+It writes a local `0.0.0` host label; it does not recreate a historical
+published artifact or promise a byte-identical npm archive. After verifying the
+old SDK and collecting matching isolated build dependencies, run:
+
+```sh
+python3 verification/w14-install/repack-old.py --old-source "$OLD_SOURCE" \
+  --dependencies "$OLD_BUILD_NODE_MODULES" --output "$NEW_OLD_HOST_STAGE"
+npm pack "$NEW_OLD_HOST_STAGE" --ignore-scripts --pack-destination "$PACKS"
+```
+
+The old build dependency preparation used the W13 source-profile helper with
+only its source root changed to the old checkout. Its exact adapter can be
+reconstructed in a private, disposable `$WORK` directory as follows; no old
+checkout file is modified. Use the package cache and npm configuration only
+for this task, and use `--offline` after the required tarballs are cached.
+
+```sh
+python3 - "$PWD/verification/w13-native-mcp/prepare-typescript.py" "$WORK/prepare-old.py" <<'PY'
+from pathlib import Path
+import hashlib, sys
+path = Path(sys.argv[1])
+if hashlib.sha256(path.read_bytes()).hexdigest() != '71f1eeb4fc12fc9fc0c8e04efd5149333b3df4d49b02eb92f70b15bca3539137':
+    raise SystemExit('W13 helper changed; inspect before reproducing')
+source = path.read_text()
+old = 'ROOT = Path(__file__).resolve().parents[2]'
+new = 'ROOT = Path(os.environ["AXIOM_W14_OLD_ROOT"]).resolve()'
+if source.count(old) != 1:
+    raise SystemExit('W13 helper changed; inspect before reproducing')
+Path(sys.argv[2]).write_text(source.replace(old, new, 1))
+PY
+AXIOM_W14_OLD_ROOT="$OLD_SOURCE" python3 "$WORK/prepare-old.py" --output "$NEW_BUILD_DEPS" --offline
+OLD_BUILD_NODE_MODULES="$NEW_BUILD_DEPS/mcp/node_modules"
+```
+
+This helper resolves a source-profile SDK facade and development tools, not a
+complete Web/WASM SDK. Its initial npm lock resolution can differ in
+transitive versions from the repository lock; do not cite it as the locked
+consumer installation. For the actual old and new installed consumers, use
+`make-consumer-lock.py` above with each matching revision's original lock and
+verified local tarballs, then `npm ci --offline` in fresh consumers and compare
+all runtime versions, resolved URLs and integrities against that source lock.
+The npm cache is task-local and must already contain the exact lock entries;
+missing entries are an offline failure, not permission to change dependencies.
+
+`native-file-client.mjs` retains the official-client Scene draft file and PNG
+check, including Chinese paths, an unchanged source and rejected overwrite.
+It takes explicit canonical repository, candidate and old CLI directories and
+does not constitute AXMB or Live acceptance. The two source-denied CLI runs
+used task-specific copies of this diagnostic; the generalized script has had
+syntax and parameter checks only and is not itself a new test result.
+
 `independent-browser.mjs` is a separate installed Web SDK consumer and is not
 the W6 paired test host or a product UI. Neither source-denied attempt passed.
 The second attempt's Chrome subprocesses failed sandbox initialization before
