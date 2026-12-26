@@ -1,6 +1,6 @@
 param([switch]$Preflight)
 $ErrorActionPreference = 'Stop'
-if ($env:RUNNER_NAME -cne 'windows-ci-02' -or $env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'Unexpected runner' }
+. "$PSScriptRoot\require-runner.ps1"
 . "$PSScriptRoot\identity.ps1"
 $access = [Security.AccessControl.DirectorySecurity]::new()
 $access.SetAccessRuleProtection($true, $false)

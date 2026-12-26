@@ -1,7 +1,17 @@
 name: Main local mac
+run-name: SDK regression ${{ inputs.parent }}
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      parent:
+        required: true
+        type: string
+      revision:
+        required: true
+        type: string
+      tag:
+        required: true
+        type: string
 permissions:
   contents: read
   actions: read  # Verify GitHub's job assignment before checkout.
@@ -9,9 +19,13 @@ jobs:
   verify:
     if: >-
       github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
-      github.ref == 'refs/heads/main' && github.actor == 'luckievan' &&
-      github.triggering_actor == github.actor && github.run_attempt == '1'
-    runs-on: {group: Default, labels: [self-hosted, macOS, ARM64]}
+      github.ref == 'refs/heads/main' && github.sha == inputs.revision &&
+      github.actor == 'github-actions[bot]' && github.triggering_actor == github.actor && github.run_attempt == '1'
+    runs-on:
+      group: Default
+      labels: ${{ fromJSON(vars.AXIOM_MAC_POLICY == '02' && '["self-hosted","macOS","ARM64","axiom-delivery-490"]' ||
+        vars.AXIOM_MAC_POLICY == '03' && '["self-hosted","macOS","ARM64","axiom-check-666"]' ||
+        '["self-hosted","macOS","ARM64"]') }}
     timeout-minutes: 165
     env:
       DIRECT: 'true'
@@ -21,10 +35,31 @@ jobs:
       GIT_CONFIG_VALUE_0: 'true'
       PYTHONUTF8: '1'
       AXIOM_BUILD_NUMBER: '0'
+      AXIOM_REGRESSION_SHA: ${{ inputs.revision }}
       FULL_CI: 'false'
       DELIVER: 'false'
       WEB_PREVIEW: 'false'
     steps:
+      - name: Verify active SDK regression before checkout
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          retries: 3
+          script: |
+            const {parent, revision, tag} = context.payload.inputs
+            const request = {...context.repo, run_id: Number(parent)}
+            const {data:p} = await github.rest.actions.getWorkflowRun(request)
+            if (String(p.id) !== parent || p.repository.id !== 1306396623 || p.head_repository.id !== p.repository.id ||
+                p.path !== '.github/workflows/sdk-preview-release.yml' || p.head_sha !== context.sha ||
+                revision !== context.sha || p.head_branch !== tag || !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(tag) ||
+                !['push','workflow_dispatch'].includes(p.event) || p.status !== 'in_progress' ||
+                p.run_attempt !== 1 || p.actor.login !== 'luckievan' || p.triggering_actor.login !== p.actor.login)
+              throw Error('Unexpected SDK parent')
+            const {data:{jobs}} = await github.rest.actions.listJobsForWorkflowRun({...request, per_page:100})
+            if (!jobs.some(j => j.name === 'sdk / identity' && j.conclusion === 'success') ||
+                !jobs.some(j => j.name === 'sdk / full-regression / route_mac' && j.status === 'in_progress'))
+              throw Error('Missing SDK route')
+            const {data} = await github.rest.repos.getCommit({...context.repo, ref:'refs/tags/'+tag})
+            if (data.sha !== revision) throw Error('Tag changed')
       - name: Verify Mac before checkout
         id: identity
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -48,6 +83,8 @@ jobs:
                 if (data.total_count !== 1 || job.run_id !== context.runId || job.run_attempt !== 1 ||
                     job.name !== 'verify' || job.head_sha !== context.sha || job.head_branch !== 'main' ||
                     job.runner_group_id !== 1 || job.runner_group_name?.toLowerCase() !== 'default' ||
+                    (job.labels?.includes('axiom-delivery-490') && job.runner_id !== 490) ||
+                    (job.labels?.includes('axiom-check-666') && job.runner_id !== 666) ||
                     job.runner_name !== RUNNER_NAME || job.runner_id !== expected.get(RUNNER_NAME))
                   throw Error('Unexpected Mac assignment')
                 core.info('Verified main Mac ' + RUNNER_NAME + ' (' + job.runner_id + ')')

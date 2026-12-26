@@ -1,2 +1,2 @@
 self-hosted-runner:
-  labels: [build, windows-ci-02]
+  labels: [build, windows-ci-02, axiom-delivery-490, axiom-pr-apple, axiom-check-666]

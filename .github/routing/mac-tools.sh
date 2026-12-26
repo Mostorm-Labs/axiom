@@ -2,7 +2,7 @@
 set -euo pipefail
 bootstrap_python=(python3)
 python_bin=/Library/Frameworks/Python.framework/Versions/3.12/bin
-if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml@* ]]; then
+if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/*-release.yml@* ]]; then
   test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
   python_bin="${pythonLocation:?}/bin"
 else
@@ -17,7 +17,12 @@ else
   fi
 fi
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-root=$(mktemp -d "$RUNNER_TEMP/axiom.XXXXXXXX")
+if [[ "${GITHUB_EVENT_NAME:-}" == push && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  root="$RUNNER_TEMP/axiom-tools-$GITHUB_RUN_ID"
+  mkdir -m 700 "$root"
+else
+  root=$(mktemp -d "$RUNNER_TEMP/axiom.XXXXXXXX")
+fi
 mkdir "$root/home" "$root/tmp"
 # Stage only the archive named by the lock. bootstrap_deps verifies its SHA256
 # before extraction and replaces a missing or corrupt seed from upstream.

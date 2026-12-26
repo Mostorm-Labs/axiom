@@ -30,11 +30,29 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify(["docs/a", "sdk/web/a"]), WEB | {"docs"})
         self.assertEqual(classify(["sdk/react-native-macos/a", "sdk/react-native-ios/b"]), {"macos", "rn", "apple"})
 
+    def test_hosted_mac_bundle_exercises_all_affected_consumers(self):
+        for path in (".github/workflows/pr-mac.yml", "tools/ci/pr_mac.py"):
+            self.assertEqual(classify([path]), {"ci", "mac_host", "macos", "apple", "headless", "web", "mcp"})
+
+    def test_mac_consumer_path_exercises_both_producers(self):
+        self.assertEqual(classify(["tools/ci/headless_native.py"]),
+                         {"ci", "macos", "headless", "web", "mcp"})
+        self.assertEqual(classify(["sdk/macos/a", "verification/w5-headless/b"]),
+                         {"macos", "rn", "headless"})
+
     def test_scoped_ci_inputs(self):
         self.assertEqual(classify([".github/routing/README.md"]), {"docs"})
         self.assertEqual(classify(["tools/ci/test_native_verification.py"]), {"ci"})
         self.assertEqual(classify([".github/workflows/sdk-preview-release.yml"]),
                          {"ci", "release"})
+
+    def test_release_scope_retains_native_consumers_and_union(self):
+        for name in ("sdk/release-plan.json", "tools/release/rn_publish.py", "tools/release/rn_demo.py"):
+            self.assertEqual(classify([name]), {"ci", "release", "rn"})
+            self.assertEqual(classify([name, "sdk/react-native-ios/package.json"]),
+                             {"ci", "release", "rn", "apple"})
+        for name in ("registry_receipt.py", "exchange.py", "web_first.py"):
+            self.assertEqual(classify(["tools/release/" + name]), {"ci", "release"})
 
     def test_parent_liveness_scope(self):
         # #228 added a timeout and polling inside &parent alongside its Node test.
@@ -57,7 +75,7 @@ class ClassificationTests(unittest.TestCase):
     def test_release_and_platform_union(self):
         for path in (SDK_RELEASE, "tools/release/npm_publish.py", "tools/release/tests/test_mcp_package.py"):
             self.assertEqual(classify([path, "sdk/web/a"]), WEB | {"release", "ci"})
-        self.assertEqual(classify([".github/routing/sdk_route.py", "sdk/windows/src/a"]), {"ci", "windows", "rn"})
+        self.assertEqual(classify([".github/routing/sdk_route.py", "sdk/windows/src/a"]), {"ci", "windows", "rn", "rnw"})
         self.assertEqual(classify([".github/workflows/pr-gate.yml", "tools/ci/pr_gate.py"]), {"ci"})
 
     def test_main_routing_preserves_regression_jobs(self):
@@ -88,9 +106,16 @@ class ClassificationTests(unittest.TestCase):
 
     def test_consumer_closure(self):
         self.assertEqual(classify(["demos/windows-cpp/main.cpp"]), {"windows"})
-        self.assertEqual(classify(["sdk/react-native/windows/main.cpp"]), {"rn", "windows"})
+        self.assertEqual(classify([".github/routing/native-windows.cmd"]),
+                         {"ci", "release", "windows", "rn", "rnw"})
+        self.assertIn("rnw", classify(["tools/release/build_preview.py"]))
+        self.assertEqual(classify([".github/routing/web-pr.sh"]),
+                         {"ci", "release", "web", "web_server", "mcp"})
+        self.assertEqual(classify(["sdk/react-native/windows/main.cpp"]), {"rn", "windows", "rnw"})
         self.assertEqual(classify(["sdk/react-native/src/controller.ts"]), {"rn"})
         self.assertEqual(classify(["demos/web/index.html", "docs/a"]), {"live", "web", "docs"})
+        self.assertEqual(classify(["demos/web/serve.py"]), {"web", "web_server"})
+        self.assertEqual(classify(["verification/sdk_js/test_server.py"]), {"web", "web_server"})
         self.assertEqual(classify(["tools/ci/classify.py"]), {"ci"})
         for path in ("runtime/scene/x.cpp", "schema/axiom/v1/x.proto", "CMakeLists.txt",
                      "deps.lock.json"):

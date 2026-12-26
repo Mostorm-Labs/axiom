@@ -1,14 +1,43 @@
 name: Main regression
 on:
-  push:
-    branches: [main]
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      hosted:
+        type: boolean
+        required: true
+    outputs:
+      evidence:
+        value: ${{ jobs.gate.outputs.evidence }}
 permissions:
   contents: read
   actions: read
 jobs:
+  admit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          CONTROL: ${{ fromJSON(toJSON(job)).workflow_sha }}
+        with:
+          script: |
+            const {GITHUB_WORKFLOW_REF, GITHUB_TRIGGERING_ACTOR, GITHUB_RUN_ATTEMPT, CONTROL} = process.env
+            const {repo, payload, ref, sha, actor, eventName} = context
+            const path = 'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@'
+            if (payload.repository.id !== 1306396623 || GITHUB_WORKFLOW_REF !== path + ref ||
+                actor !== 'luckievan' || actor !== GITHUB_TRIGGERING_ACTOR || GITHUB_RUN_ATTEMPT !== '1' ||
+                !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(ref) || CONTROL !== sha ||
+                !(eventName === 'push' && !payload.deleted && !payload.forced ||
+                  eventName === 'workflow_dispatch' && payload.inputs?.publish_release === 'true' &&
+                  payload.inputs.reviewed_sha === sha))
+              throw Error('Not a formal SDK candidate')
+            for (const source of [ref, 'refs/heads/main']) {
+              const {data} = await github.rest.repos.getCommit({...repo, ref:source})
+              if (data.sha !== sha) throw Error('Candidate changed')
+            }
+            for await (const {data} of github.paginate.iterator(github.rest.repos.listReleases, {...repo, per_page:100}))
+              if (data.some(r => r.tag_name === ref.slice(10))) throw Error('Release already exists')
   route_mac:
-    if: github.event_name == 'push' && github.repository == 'Mostorm-Labs/axiom' && github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == '1'
+    needs: admit
     permissions:
       actions: write
       contents: read
@@ -20,106 +49,90 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
           sparse-checkout: .github/routing
       - id: route
+        env:
+          MAC_POLICY: ${{ inputs.hosted && 'hosted' || vars.AXIOM_MAC_POLICY }}
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
-          retries: 3
           result-encoding: string
           script: |
-            const {data} = await github.rest.actions.getWorkflowRun({...context.repo, run_id:context.runId})
-            return require('./.github/routing/main-route.cjs')({github, context, core, platform:'mac', createdAt:data.created_at})
-  route_win:
-    if: github.event_name == 'push' && github.repository == 'Mostorm-Labs/axiom' && github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == '1'
-    permissions:
-      actions: write
-      contents: read
-    runs-on: ubuntu-24.04
-    timeout-minutes: 175
-    outputs:
-      target: ${{ steps.route.outputs.result }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/routing
-      - id: route
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        with:
-          retries: 3
-          result-encoding: string
-          script: |
-            const {data} = await github.rest.actions.getWorkflowRun({...context.repo, run_id:context.runId})
-            return require('./.github/routing/main-route.cjs')({github, context, core, platform:'win', createdAt:data.created_at})
+            return require('./.github/routing/main-route.cjs')({github, context, core, platform:'mac'})
   conformance:
+    needs: admit
     uses: ./.github/workflows/g0-conformance.yml
     with:
       cadence: NIGHTLY
       logical_apple_on_linux: true
   semantic:
+    needs: admit
     uses: ./.github/workflows/g1-semantic-codec.yml
+  # On a signed push the SDK producers run these checks on the exact packages.
+  # The partial receipt below cannot satisfy the subsequent candidate gate.
   web:
     needs: route_mac
-    if: &mac-hosted ${{ !cancelled() && (needs.route_mac.result == 'skipped' || needs.route_mac.outputs.target == 'hosted') }}
+    if: &mac-hosted ${{ !cancelled() && github.event_name != 'push' && (needs.route_mac.result == 'success' && needs.route_mac.outputs.target == 'hosted') }}
     uses: ./.github/workflows/ci-sdk.yml
     with:
+      regression_sha: ${{ github.sha }}
       platforms: '["web"]'
   windows:
-    needs: route_win
-    if: ${{ !cancelled() && (needs.route_win.result == 'skipped' || needs.route_win.outputs.target == 'hosted') }}
+    if: github.event_name != 'push'
+    needs: admit
     uses: ./.github/workflows/ci-sdk.yml
     with:
+      regression_sha: ${{ github.sha }}
       platforms: '["windows"]'
   apple:
     needs: route_mac
     if: *mac-hosted
-    uses: ./.github/workflows/ci-native.yml
+    uses: ./.github/workflows/pr-ios.yml
     with:
-      targets: '["ios-arm64","ios-simulator-arm64"]'
+      regression_sha: ${{ github.sha }}
+      simulator: ${{ 'true' }}
   native:
+    if: github.event_name != 'push'
+    needs: admit
     uses: ./.github/workflows/ci-native.yml
     with:
+      regression_sha: ${{ github.sha }}
       targets: '["android-arm64-v8a","android-x86_64"]'
   infrastructure:
+    needs: admit
     uses: ./.github/workflows/build-environment-contract.yml
     with:
       semantic_checked: true
   release_contract:
+    needs: admit
     uses: ./.github/workflows/semantic-release-set-contract.yml
   windows_adapter:
+    needs: admit
     uses: ./.github/workflows/g0-platform-adapters.yml
     with:
       platform: windows
   android_adapter:
+    needs: admit
     uses: ./.github/workflows/g0-platform-adapters.yml
     with:
       platform: android
-  apple_adapter:
-    needs: route_mac
-    if: *mac-hosted
-    uses: ./.github/workflows/g0-platform-adapters.yml
-    with:
-      platform: apple
   gate:
-    name: main-regression
+    name: ${{ github.event_name == 'push' && 'common-regression' || 'main-regression' }}
     if: ${{ always() }}
-    needs: [conformance, semantic, route_mac, route_win, web, windows, apple, native, infrastructure, release_contract, windows_adapter, android_adapter, apple_adapter]
+    outputs:
+      evidence: ${{ steps.proof.outputs.evidence }}
+    needs: [admit, conformance, semantic, route_mac, web, windows, apple, native, infrastructure, release_contract, windows_adapter, android_adapter]
     runs-on: ubuntu-24.04
     steps:
-      - env:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /tools/ci/check_regression.py
+      - id: proof
+        env:
+          STAGED: ${{ github.event_name == 'push' }}
           RESULTS: ${{ toJSON(needs) }}
-        run: |
-          python3 - <<'PY'
-          import json, os
-          jobs = json.loads(os.environ['RESULTS'])
-          expected = {name: 'success' for name in jobs}
-          for route, covered in [('route_mac', ['web', 'apple', 'apple_adapter']), ('route_win', ['windows'])]:
-              if jobs[route]['result'] == 'skipped':
-                  expected[route] = 'skipped'
-              elif jobs[route]['outputs'].get('target') == 'local':
-                  expected.update(dict.fromkeys(covered, 'skipped'))
-              elif jobs[route]['outputs'].get('target') != 'hosted':
-                  raise SystemExit('Missing route decision')
-          if not jobs or any(jobs[k]['result'] != v for k,v in expected.items()):
-              raise SystemExit('Missing or failed regression checks')
-          PY
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+        run: python3 -I tools/ci/check_regression.py

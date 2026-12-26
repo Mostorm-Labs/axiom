@@ -33,9 +33,26 @@ def ci_build_number(env):
     return identity('0.0.0', int(value))['buildNumber']
 
 
+def regression_check(env):
+    sha = env.get('AXIOM_REGRESSION_SHA', '')
+    if (not re.fullmatch('[0-9a-f]{40}', sha) or env.get('GITHUB_SHA') != sha or
+            env.get('GITHUB_RUN_ATTEMPT') != '1' or env.get('GITHUB_REPOSITORY_ID') != '1306396623' or
+            env.get('GITHUB_REPOSITORY') != 'Mostorm-Labs/axiom'):
+        return False
+    prefix = 'Mostorm-Labs/axiom/.github/workflows/'
+    workflow = env.get('GITHUB_WORKFLOW_REF')
+    ref = env.get('GITHUB_REF', '')
+    event = env.get('GITHUB_EVENT_NAME')
+    if ref == 'refs/heads/main':
+        return (event == 'workflow_dispatch' and env.get('GITHUB_ACTOR') == 'github-actions[bot]' and
+                workflow in {prefix + f'main-local-{os_name}.yml@' + ref for os_name in ('mac', 'win')})
+    return (event in ('push', 'workflow_dispatch') and env.get('GITHUB_ACTOR') == 'luckievan' and
+            bool(re.fullmatch('refs/tags/v' + SEMVER, ref)) and workflow == prefix + 'sdk-preview-release.yml@' + ref)
+
+
 def unqualified_check(env):
     return (env.get('GITHUB_ACTIONS') == 'true' and env.get('AXIOM_BUILD_NUMBER') == '0'
-            and (env.get('GITHUB_EVENT_NAME') == 'pull_request' or
+            and (regression_check(env) or env.get('GITHUB_EVENT_NAME') == 'pull_request' or
                  (env.get('GITHUB_EVENT_NAME') == 'push' and env.get('GITHUB_REF') == 'refs/heads/main'
                   and env.get('GITHUB_REPOSITORY') == 'Mostorm-Labs/axiom')))
 

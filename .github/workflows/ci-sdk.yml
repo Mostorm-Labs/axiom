@@ -6,6 +6,9 @@ on:
         description: Same-run Web SDK archive identity
         value: ${{ jobs.sdk.outputs.web_receipt }}
     inputs:
+      regression_sha:
+        type: string
+        required: false
       platforms:
         required: true
         type: string
@@ -18,7 +21,10 @@ permissions:
 jobs:
   sdk:
     name: SDK ${{ matrix.platform }}
-    runs-on: windows-2025
+    runs-on: ${{ matrix.platform == 'web' && 'ubuntu-24.04' || 'windows-2025' }}
+    defaults:
+      run:
+        shell: pwsh
     timeout-minutes: 120
     outputs:
       web_receipt: ${{ steps.web.outputs.receipt }}
@@ -29,6 +35,7 @@ jobs:
     env:
       PYTHONUTF8: '1'
       AXIOM_BUILD_NUMBER: '0'
+      AXIOM_REGRESSION_SHA: ${{ inputs.regression_sha }}
       AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
       SEMANTIC_TARGET: ${{ matrix.platform == 'web' && 'web-wasm32' || 'windows-x64-msvc-static' }}
       SKIA_TARGET: ${{ matrix.platform == 'web' && 'web-wasm-webgl2' || 'windows-x64-d3d12' }}
@@ -68,7 +75,7 @@ jobs:
       - name: Probe Chrome
         if: matrix.platform == 'web'
         shell: pwsh
-        run: node tools/release/chrome_probe.mjs "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" out/chrome-probe.json
+        run: node tools/release/chrome_probe.mjs "/usr/bin/google-chrome" out/chrome-probe.json
       - run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
         if: matrix.platform != 'windows' || github.event_name != 'pull_request'
       - name: Resolve locked Semantic SDK
@@ -101,13 +108,13 @@ jobs:
         shell: pwsh
         run: |
           $taskArgs = @('--platform', '${{ matrix.platform }}', '--facts', 'out/ci-facts.json', '--skia', ".deps/skia-sdk/$env:SKIA_TARGET/release", '--build', 'out/ci-build-${{ matrix.platform }}', '--output', 'out/ci-assets', '--revision', '${{ github.sha }}')
-          if ('${{ matrix.platform }}' -eq 'web') { $taskArgs += @('--emsdk', '.deps/emsdk', '--chrome', "$env:ProgramFiles\Google\Chrome\Application\chrome.exe") }
+          if ('${{ matrix.platform }}' -eq 'web') { $taskArgs += @('--emsdk', '.deps/emsdk', '--chrome', "/usr/bin/google-chrome") }
           python tools/release/build_preview.py @taskArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - id: web
         if: matrix.platform == 'web' && inputs.mcp_artifact
         run: python -m tools.ci.web_receipt produce out/ci-assets/axiom-sdk-js.zip
-      - name: Upload verified Web SDK for MCP consumer
+      - name: Upload verified Web SDK for downstream consumers
         if: matrix.platform == 'web' && inputs.mcp_artifact
         uses: actions/upload-artifact@v4
         with:

@@ -50,7 +50,7 @@ def resolve(cache, url, digest, size):
 
 
 if __name__ == '__main__':
-    platform = {'darwin': 'mac', 'win32': 'windows'}[sys.platform]
+    platform = {'darwin': 'mac', 'win32': 'windows', 'linux': 'linux'}[sys.platform]
     cache = Path(os.environ['RUNNER_TEMP']).parent / f'axiom-{platform}-wheels'
     cache.mkdir(mode=0o700, exist_ok=True)
     if cache.is_symlink() or (sys.platform == 'win32' and cache.is_junction()):

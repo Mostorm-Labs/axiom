@@ -20,7 +20,7 @@ from tools.release.preview_package import require_font_free_payload, sha256
 from tools.release.version_identity import SEMVER, validate_manifest, identity
 
 PACKAGE_NAME = '@mostorm/axiom'
-REGISTRY = 'http://npm.nearhub.cc/'
+REGISTRY = 'https://npm.nearhub.cc/'
 WEB_PREVIEW_TAG = 'web-preview'
 PREVIEW_VERSION = rf'{SEMVER}-web\.([1-9][0-9]*)\.([1-9][0-9]*)'
 

@@ -36,6 +36,30 @@ def choose_serial(requested: str | None) -> str:
     return rows[0]
 
 
+def parse_result(log: str, exit_code: int) -> dict:
+    # The failed instrumentation reports its exception instead of a snapshot.
+    errors = re.findall(r"^INSTRUMENTATION_RESULT: error=(.*)$", log, re.MULTILINE)
+    if errors:
+        raise RuntimeError("Android instrumentation failed: " + errors[0][:500])
+    statuses = re.findall(r"^INSTRUMENTATION_RESULT: status=(.*)$", log, re.MULTILINE)
+    if statuses != ["HARNESS_STARTED"]:
+        raise RuntimeError(f"unexpected Android instrumentation status: {statuses}")
+    snapshots = re.findall(r"^INSTRUMENTATION_RESULT: snapshot=(.*)$", log, re.MULTILINE)
+    codes = re.findall(r"^INSTRUMENTATION_CODE: (.*)$", log, re.MULTILINE)
+    if exit_code or codes != ["-1"] or len(snapshots) != 1:
+        raise RuntimeError("expected one successful Android instrumentation result and snapshot")
+    snapshot = json.loads(snapshots[0])
+    if (not isinstance(snapshot, dict)
+            or snapshot.get("format") != "axiom-android-instrumentation-snapshot-v1"
+            or snapshot.get("documentAttached") is not True
+            or not all(type(snapshot.get(key)) is int and snapshot[key] > 0 for key in (
+                "surfaceGeneration", "deviceGeneration", "metricsGeneration", "pointerBatchCount", "nativeWindowToken"))
+            or snapshot["surfaceGeneration"] < 2 or snapshot["deviceGeneration"] != 2
+            or snapshot["pointerBatchCount"] != 3):
+        raise RuntimeError("incomplete or invalid Android instrumentation snapshot")
+    return snapshot
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--app-apk", type=Path, required=True)
@@ -43,8 +67,11 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--serial")
     args = parser.parse_args()
-    serial = choose_serial(args.serial)
     args.output.mkdir(parents=True, exist_ok=True)
+    # Never leave the previous invocation's success behind on a failed launch.
+    result_path = args.output / "instrumentation-result.json"
+    result_path.unlink(missing_ok=True)
+    serial = choose_serial(args.serial)
     app_apk = args.app_apk.resolve(strict=True)
     test_apk = args.test_apk.resolve(strict=True)
     subprocess.run(["adb", "-s", serial, "install", "-r", str(app_apk)], check=True)
@@ -55,20 +82,14 @@ def main() -> int:
             "dev.mostorm.axiom.verification.android.test/"
             "dev.mostorm.axiom.verification.android.HarnessInstrumentation",
         ],
+        timeout=60,
         check=False,
         text=True,
         capture_output=True,
     )
     log = completed.stdout + completed.stderr
     (args.output / "instrumentation-log.txt").write_text(log, encoding="utf-8")
-    snapshot_match = re.findall(r"INSTRUMENTATION_RESULT: snapshot=(\{.*\})", log)
-    status_match = re.findall(r"INSTRUMENTATION_RESULT: status=([A-Z_]+)", log)
-    if not snapshot_match or not status_match:
-        raise RuntimeError("instrumentation did not emit structured status and snapshot")
-    snapshot = json.loads(snapshot_match[-1])
-    status = status_match[-1]
-    if status != "HARNESS_STARTED":
-        raise RuntimeError(f"Android instrumentation status was {status}")
+    snapshot = parse_result(log, completed.returncode)
     qemu = adb(serial, "shell", "getprop", "ro.kernel.qemu").strip() == "1"
     properties = {}
     for name in (
@@ -84,7 +105,7 @@ def main() -> int:
     result = {
         "format": "axiom-android-instrumentation-result-v1",
         "formatVersion": 1,
-        "status": status,
+        "status": "HARNESS_STARTED",
         "snapshot": snapshot,
         "device": {
             "emulator": qemu,
@@ -93,7 +114,7 @@ def main() -> int:
         },
         "exitCode": completed.returncode,
     }
-    (args.output / "instrumentation-result.json").write_text(
+    result_path.write_text(
         json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     return 0

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.ci import verify_native_sdk
+from tools.ci import headless_native, verify_native_sdk
 from tools.release import build_native_sdk, native_package
 from tools.release.version_identity import read_identity
 
@@ -17,6 +17,53 @@ ENV = {'GITHUB_ACTIONS': 'true', 'GITHUB_EVENT_NAME': 'pull_request',
 
 
 class NativeVerificationTest(unittest.TestCase):
+    def test_headless_signs_only_a_fresh_copy_of_the_matching_install(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            out = root / 'out'
+
+            def install(target, build, output, ndk):
+                framework = output / 'lib/axiom.framework'
+                (framework / 'Versions/A').mkdir(parents=True)
+                (framework / 'Versions/A/axiom').write_bytes(b'original')
+                (framework / 'axiom').symlink_to('Versions/A/axiom')
+
+            with patch.object(verify_native_sdk.subprocess, 'check_output', return_value=SHA), \
+                    patch.object(verify_native_sdk, '_compile_install', side_effect=install):
+                evidence = verify_native_sdk.verify('macos-arm64', ENV, root)
+            path = out / 'ci-native-evidence-macos-arm64.json'
+            binary = Path('lib/axiom.framework/axiom')
+            source = out / 'ci-native-install-macos-arm64'
+            with patch.object(headless_native, 'sign_macos_development_framework') as sign:
+                path.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    headless_native.prepare(out, ENV)
+                for key in ('run_id', 'run_attempt', 'target', 'source_revision', 'format', 'qualification'):
+                    path.write_text(json.dumps(evidence | {key: 'wrong'}))
+                    with self.assertRaisesRegex(ValueError, 'identity'):
+                        headless_native.prepare(out, ENV)
+                path.write_text(json.dumps(evidence))
+                link = source / 'alias'
+                for target in (source / binary, Path('..') / source.name / binary):
+                    link.symlink_to(target)
+                    with self.assertRaisesRegex(ValueError, 'link'):
+                        headless_native.prepare(out, ENV)
+                    link.unlink()
+                sign.assert_not_called()
+                sign.side_effect = lambda dest: (dest / binary).write_bytes(b'signed')
+                self.assertEqual(headless_native.prepare(out, ENV), f'12:{SHA}:2')
+                sign.assert_called_once_with(out / 'headless-sdk')
+                self.assertEqual((source / binary).read_bytes(), b'original')
+                self.assertEqual((out / 'headless-sdk' / binary).read_bytes(), b'signed')
+                self.assertEqual(json.loads(path.read_text()), evidence)
+                with self.assertRaises(FileExistsError):
+                    headless_native.prepare(out, ENV)
+                (out / 'headless-sdk').rename(out / 'previous')
+                (source / binary).write_bytes(b'tampered')
+                with self.assertRaisesRegex(ValueError, 'differs'):
+                    headless_native.prepare(out, ENV)
+                sign.assert_called_once()
+
     def test_retry_produces_evidence_but_no_packagable_provenance(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)
@@ -62,6 +109,24 @@ class NativeVerificationTest(unittest.TestCase):
                        dict(AXIOM_BUILD_NUMBER='1'), dict(GITHUB_EVENT_NAME='workflow_dispatch')]:
             self.assertFalse(verify_native_sdk.unqualified_check({**env, **change}))
 
+    def test_sdk_regression_build_zero(self):
+        sha = 'a' * 40
+        prefix = 'Mostorm-Labs/axiom/.github/workflows/'
+        for event, actor, ref, workflow in [
+            ('push', 'luckievan', 'refs/tags/v1.2.3', 'sdk-preview-release'),
+            ('workflow_dispatch', 'luckievan', 'refs/tags/v1.2.3', 'sdk-preview-release'),
+            ('workflow_dispatch', 'github-actions[bot]', 'refs/heads/main', 'main-local-mac'),
+            ('workflow_dispatch', 'github-actions[bot]', 'refs/heads/main', 'main-local-win'),
+        ]:
+            env = dict(ENV, GITHUB_REPOSITORY_ID='1306396623', GITHUB_REPOSITORY='Mostorm-Labs/axiom',
+                       GITHUB_EVENT_NAME=event, GITHUB_ACTOR=actor, GITHUB_REF=ref, GITHUB_SHA=sha,
+                       GITHUB_WORKFLOW_REF=prefix + workflow + '.yml@' + ref,
+                       AXIOM_REGRESSION_SHA=sha, GITHUB_RUN_ATTEMPT='1')
+            self.assertTrue(verify_native_sdk.unqualified_check(env))
+            for field in ['GITHUB_SHA', 'GITHUB_RUN_ATTEMPT', 'GITHUB_ACTOR', 'GITHUB_WORKFLOW_REF',
+                          'AXIOM_BUILD_NUMBER', 'AXIOM_REGRESSION_SHA', 'GITHUB_REPOSITORY_ID']:
+                self.assertFalse(verify_native_sdk.unqualified_check(dict(env, **{field: '2'})))
+
     def test_pr_identity_is_required_before_compilation(self):
         invalid = [dict(GITHUB_EVENT_NAME='push'), dict(GITHUB_EVENT_NAME='workflow_dispatch'),
                    dict(GITHUB_ACTIONS='false'), dict(AXIOM_BUILD_NUMBER='1'),
@@ -96,11 +161,11 @@ class NativeVerificationTest(unittest.TestCase):
 
     def test_workflow_separates_pr_evidence_from_production_provenance(self):
         workflow = (verify_native_sdk.REPO / '.github/workflows/ci-native.yml').read_text()
-        self.assertIn("if: (github.event_name == 'pull_request' || github.event_name == 'push')", workflow)
+        self.assertIn("if: (github.event_name == 'pull_request' || github.event_name == 'push' || inputs.regression_sha != '')", workflow)
         self.assertIn('python tools/ci/verify_native_sdk.py "$TARGET"', workflow)
         self.assertIn("if: github.event_name != 'pull_request'", workflow)
         self.assertIn('python tools/release/build_native_sdk.py --target "$TARGET"', workflow)
-        self.assertIn("if: success() && (github.event_name == 'pull_request' || github.event_name == 'push')", workflow)
+        self.assertIn("if: success() && (github.event_name == 'pull_request' || github.event_name == 'push' || inputs.regression_sha != '')", workflow)
         self.assertIn('path: out/ci-native-evidence-${{ matrix.target }}.json', workflow)
         self.assertIn("if: always() && github.event_name != 'pull_request'", workflow)
         self.assertIn('path: out/install-${{ matrix.target }}/native-manifest.json', workflow)

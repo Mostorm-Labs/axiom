@@ -440,7 +440,7 @@ To install from the private registry, put the following in your application's
 `.npmrc` and set `NODE_AUTH_TOKEN` in your environment. Do not commit credentials:
 
 ```ini
-@mostorm:registry=http://npm.nearhub.cc/
+@mostorm:registry=https://npm.nearhub.cc/
 //npm.nearhub.cc/:always-auth=true
 //npm.nearhub.cc/:_authToken=${NODE_AUTH_TOKEN}
 ```

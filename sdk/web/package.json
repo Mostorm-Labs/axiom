@@ -6,7 +6,7 @@
   "axiomFeatures": {"nearhubLegacyImport": true, "webCommands": true},
   "publishConfig": {
     "access": "restricted",
-    "registry": "http://npm.nearhub.cc/",
+    "registry": "https://npm.nearhub.cc/",
     "tag": "latest"
   },
   "exports": {

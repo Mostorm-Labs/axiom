@@ -1,6 +1,11 @@
 set -euo pipefail
-source .github/routing/mac-tools.sh
-chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+if [[ "$RUNNER_OS" == Linux ]]; then
+  source .github/routing/hosted-linux.sh
+  chrome=$(command -v google-chrome)
+else
+  source .github/routing/mac-tools.sh
+  chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+fi
 export PYTHONUTF8=1
 node tools/release/chrome_probe.mjs "$chrome" out/preview-build-web/chrome-probe.json
 python tools/setup_build_environment.py --core --semantic --target web-wasm32 --facts-output out/preview-facts.json --status
@@ -20,6 +25,10 @@ if [[ "$WEB_PREVIEW" == true ]]; then preview=(--npm-preview-dir out/web-preview
 python tools/release/build_preview.py --platform web --facts out/preview-facts.json --skia .deps/skia-sdk/web-wasm-webgl2/release --build out/preview-build-web --output out/preview-assets --revision "$GITHUB_SHA" --emsdk .deps/emsdk --chrome "$chrome" ${preview[@]+"${preview[@]}"}
 python .github/routing/pr_summary.py web
 if [[ "$FULL_CI" == true ]]; then
-  python -m tools.ci.test_mcp_sdk out/preview-assets/axiom-sdk-js.zip "$GITHUB_SHA" out/preview-assets
+  mcp=$(python -c 'from tools.release.local_delivery import include_mcp; print(str(include_mcp()).lower())')
+  if [[ "$GITHUB_EVENT_NAME" == push ]]; then test "$mcp" = "${INCLUDE_MCP:?}"; fi
+  if [[ "$mcp" == true ]]; then
+    python -m tools.ci.test_mcp_sdk out/preview-assets/axiom-sdk-js.zip "$GITHUB_SHA" out/preview-assets
+  fi
   python -m tools.release.local_delivery web
 fi
