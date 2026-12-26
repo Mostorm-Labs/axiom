@@ -48,9 +48,12 @@
   addEventListener("error", event => { hud.textContent = `Ink Playground error: ${event.message}`; });
   addEventListener("unhandledrejection", event => { hud.textContent = `Ink Playground rejection: ${event.reason}`; });
   try {
-  const imported = await import("./axiom_ink_playground_web.js");
+  // The configured page sits beside the matching JS, WASM and worker.
+  const directory = new URL((new URLSearchParams(location.search).get("binary") || ".") + "/", location.href);
+  if (directory.origin !== location.origin) throw new Error("Expected a same-origin build directory");
+  const imported = await import(new URL("axiom_ink_playground_web.js", directory));
   const createAxiomInkPlayground = imported.default;
-  const module = await createAxiomInkPlayground({canvas});
+  const module = await createAxiomInkPlayground({canvas, locateFile: name => new URL(name, directory).href});
   const host = module._axiom_ink_create();
   // The Web App owns canvas/context creation. WASM only wraps the current
   // context through the provider registration seam.
@@ -91,7 +94,7 @@
     runtimeTranslationX = module._axiom_ink_viewport_translation_x(host);
     runtimeTranslationY = module._axiom_ink_viewport_translation_y(host);
   };
-  const evidenceWorker = new Worker("./evidence_worker.js");
+  const evidenceWorker = new Worker(new URL("evidence_worker.js", directory));
   let evidenceTimer = 0;
   let evidenceVersion = 0;
   let renderPending = false;
@@ -167,7 +170,9 @@
     renderPending = false;
     // Keep the two surfaces independently dirty-gated. A frame tick may
     // submit the retained amber preview without clearing/repainting canonical.
-    module._axiom_ink_preview_render(host);
+    const frame = module._axiom_ink_preview_render(host);
+    if (!frame) throw new Error("WebGL frame failed");
+    if (frame === 2) requestRender();
     syncToolSelection();
     const pointCount = trace.length;
     hud.textContent = JSON.stringify({

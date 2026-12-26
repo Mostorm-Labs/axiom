@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   assertMaterializationPath,
+  compileFixturesTwice,
   validateCiRunRecord,
 } from "../../../tools/generate_g1_04_c8_evidence.mjs";
 
@@ -151,4 +152,11 @@ test("C8 generator consumes the native observation envelope and emits exactly ei
   assert.equal(core.sourceRef, sourceRef);
   assert.equal(core.selectedCaseCount, 90);
   assert.deepEqual(core.resultStatusCounts, { PASS: 90, FAIL: 0, OBSERVATION_ONLY: 0 });
+});
+
+test("regenerate all C1 cases twice against the accepted inventory", () => {
+  const result = compileFixturesTwice();
+  assert.equal(result.fileCount, 181);
+  assert.equal(result.blockingCaseCount, 90);
+  assert.equal(result.trackedCorpusIdentical, true);
 });

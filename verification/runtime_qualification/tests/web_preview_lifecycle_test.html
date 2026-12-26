@@ -10,13 +10,14 @@
 <canvas id="arcPreview" width="256" height="256"></canvas></div>
 <pre id="result">RUNNING</pre>
 <script type="module">
-// Runs the production WASM bridge and Skia/WebGL providers, with deterministic
+// Runs the qualification WASM bridge and Skia/WebGL providers, with deterministic
 // input samples. This is a browser regression, not physical-touch evidence.
 const results = [];
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 try {
   const binaryBase = new URL((new URLSearchParams(location.search).get("binary") || ".") + "/",
     location.href).href.replace(/\/$/, "");
+  assert(new URL(binaryBase).origin === location.origin, "same-origin build directory");
   const create = (await import(`${binaryBase}/axiom_ink_playground_web.js`)).default;
   const module = await create({ canvas: document.getElementById("ink"),
     locateFile: path => `${binaryBase}/${path}` });
@@ -30,7 +31,7 @@ try {
   const send = (pointer, phase, x, y, gap = 16_000_000) => {
     timestamp += gap;
     assert(module._axiom_ink_platform_batch(host, 1, pointer,
-      BigInt(++sequence), BigInt(timestamp), x, y, .5, phase, 1, x, y),
+      BigInt(++sequence), BigInt(timestamp), x, y, .5, phase, 1, 2, x, y),
       `pointer ${pointer} phase ${phase} accepted`);
     assert(module._axiom_ink_preview_render(host), "preview tick");
   };
@@ -64,25 +65,25 @@ try {
       "active preview must have pixels");
   };
   const finish = (pointer, y) => send(pointer, 2, 160, y);
-  const test = (name, action) => {
-    action();
+  const test = async (name, action) => {
+    await action();
     results.push({ name, result: "PASS" });
   };
-  test("canonical handoff hides final preview without another pointer event", () => {
+  await test("canonical handoff hides final preview without another pointer event", () => {
     begin(1, 30);
     finish(1, 30);
     assert(!visible(), "retired preview pixels are still visible");
     assert(canonicalInkPixels() > 0, "canonical stroke must persist");
     assert(!observe().preview_surface.preview_dirty, "handoff must retire dirty state");
   });
-  test("five sequential strokes restore and retire preview", () => {
+  await test("five sequential strokes restore and retire preview", () => {
     for (let i = 0; i < 5; ++i) {
       begin(10 + i, 50 + i * 20);
       finish(10 + i, 50 + i * 20);
       assert(!visible(), `stroke ${i} must retire preview`);
     }
   });
-  test("retiring one pointer preserves the second active contour", () => {
+  await test("retiring one pointer preserves the second active contour", () => {
     begin(30, 180);
     begin(31, 205);
     finish(30, 180);
@@ -102,7 +103,7 @@ try {
     finish(31, 205);
     assert(!visible(), "last concurrent pointer must hide preview");
   });
-  test("pointer cancel hides the empty preview", () => {
+  await test("pointer cancel hides the empty preview", () => {
     const ordinal = observe().runtime_identity.canonical_commit_ordinal;
     begin(40, 230);
     send(40, 3, 110, 230);
@@ -110,12 +111,18 @@ try {
     assert(observe().runtime_identity.canonical_commit_ordinal === ordinal,
       "cancel must not commit canonical");
   });
-  test("eraser with no hit retires its preview", () => {
+  await test("eraser with no hit retires its preview", async () => {
     assert(module._axiom_ink_select_tool(host, 1), "object eraser selection");
     send(50, 0, 210, 20, 500_000_000);
     send(50, 1, 240, 20);
     assert(visible(), "eraser indicator visible");
     send(50, 2, 240, 20);
+    // Object erasure leaves a 240 ms trail. Drive the same idle ticks as the host.
+    const deadline = performance.now() + 1000;
+    while (visible() && performance.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 16));
+      assert(module._axiom_ink_preview_render(host), "idle eraser tick");
+    }
     assert(!visible(), "no-hit eraser preview must retire");
   });
   module._axiom_ink_destroy(host);
