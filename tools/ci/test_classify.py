@@ -106,6 +106,11 @@ class ClassificationTests(unittest.TestCase):
 
     def test_consumer_closure(self):
         self.assertEqual(classify(["demos/windows-cpp/main.cpp"]), {"windows"})
+        self.assertEqual(classify([".github/routing/native-windows.cmd"]),
+                         {"ci", "release", "windows", "rn", "rnw"})
+        self.assertIn("rnw", classify(["tools/release/build_preview.py"]))
+        self.assertEqual(classify([".github/routing/web-pr.sh"]),
+                         {"ci", "release", "web", "web_server", "mcp"})
         self.assertEqual(classify(["sdk/react-native/windows/main.cpp"]), {"rn", "windows", "rnw"})
         self.assertEqual(classify(["sdk/react-native/src/controller.ts"]), {"rn"})
         self.assertEqual(classify(["demos/web/index.html", "docs/a"]), {"live", "web", "docs"})

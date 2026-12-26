@@ -1,7 +1,10 @@
 """Replay protected regression and final-byte receipts without online authority."""
+from contextlib import ExitStack
 from copy import deepcopy
 import json
 import os
+import sys
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -108,3 +111,75 @@ class Candidate(TestCase):
                 write(graph | {key: value})
                 with self.assertRaises(ValueError):
                     candidate.check_graph(path, "winrn", build)
+
+    def test_cross_target_evidence_includes_compiler_and_abi(self):
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            build = candidate.read_identity(candidate.ROOT)
+            (root / "axiom-sdk-version.json").write_text(json.dumps(build))
+            graph = dict(CMAKE_BUILD_TYPE="Release", CMAKE_GENERATOR="Ninja", AXIOM_BUILD_NUMBER="123",
+                         AXIOM_ENABLE_NEARHUB_IMPORT="ON", CANVAS_RENDER_ENABLE_SKIA_HEADLESS="ON",
+                         CANVAS_SEMANTIC_ENABLE_PROTOBUF="ON", AXIOM_BUILD_NATIVE_SDK="ON")
+            def check(target, **options):
+                settings = graph | options
+                (root / "CMakeCache.txt").write_text("".join(f"{k}:STRING={v}\n" for k, v in settings.items()))
+                return candidate.check_graph(root, target, build)
+            ios = dict(CMAKE_CXX_COMPILER="/usr/bin/clang++", CMAKE_OSX_ARCHITECTURES="arm64",
+                       CMAKE_OSX_SYSROOT="iphoneos", CMAKE_OSX_DEPLOYMENT_TARGET="17.0")
+            check("ios-arm64", **ios)
+            with self.assertRaises(ValueError):
+                check("ios-simulator-arm64", **ios)
+            android = dict(ANDROID_ABI="arm64-v8a", ANDROID_STL="c++_static", ANDROID_PLATFORM="android-26",
+                           CMAKE_TOOLCHAIN_FILE=str(root / "build/cmake/android.toolchain.cmake"))
+            version = candidate.contract("apple")["toolchain"]["ndk"]
+            (root / "source.properties").write_text("Pkg.Revision = " + version)
+            check("android-arm64-v8a", **android)
+            with self.assertRaises(ValueError):
+                check("android-x86_64", **android)
+            (root / "source.properties").write_text("Pkg.Revision = 1")
+            with self.assertRaises(ValueError):
+                check("android-arm64-v8a", **android)
+            emsdk = root / "upstream/emscripten"
+            emsdk.mkdir(parents=True)
+            web = dict(AXIOM_BUILD_JS_SDK="ON", AXIOM_CPU_PENDING_ERASE="ON",
+                       CMAKE_TOOLCHAIN_FILE=str(emsdk / "cmake/Modules/Platform/Emscripten.cmake"))
+            (emsdk / "emscripten-version.txt").write_text(json.dumps(candidate.contract("web")["toolchain"]["emscripten"]))
+            check("web", **web)
+            (emsdk / "emscripten-version.txt").write_text('"other"')
+            with self.assertRaises(ValueError):
+                check("web", **web)
+
+    def test_windows_production_uses_one_graph_and_distinct_staged_bindings(self):
+        from tools.release import build_native_sdk, build_preview as preview
+        with ExitStack() as stack:
+            tmp = Path(stack.enter_context(TemporaryDirectory()))
+            output, native = tmp / "build", tmp / "native"
+            archive = tmp / "sdk.zip"
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("bin/axiom.dll", b"consumer")
+            facts = tmp / "facts.json"
+            facts.write_text(json.dumps(dict(environment=dict(AXIOM_PROTOC=str(tmp),
+                                                                AXIOM_SEMANTIC_RUNTIME_ROOT=str(tmp)))))
+            args = ["build_preview.py", "--platform", "windows", "--facts", str(facts), "--skia", str(tmp),
+                    "--build", str(output), "--native-install", str(native), "--revision", SHA, "--output", str(tmp)]
+            stack.enter_context(patch.object(sys, "argv", args))
+            stack.enter_context(patch.object(preview.subprocess, "check_output", side_effect=[SHA, ""]))
+            stack.enter_context(patch.object(preview, "consumer_cmake_arguments", return_value=[]))
+            stack.enter_context(patch.object(preview.ET, "parse"))
+            for name in ("stage_external_fonts", "check_windows_tests", "check_windows_consumers", "sha256"):
+                stack.enter_context(patch.object(preview, name))
+            install = stack.enter_context(patch.object(build_native_sdk, "finish_install"))
+            stack.enter_context(patch.object(preview, "build_consumer_assets", return_value=[archive]))
+            run = stack.enter_context(patch.object(preview, "run"))
+            preview.main()
+            commands = [c.args[0] for c in run.call_args_list]
+            configure, = [c for c in commands if c[:2] == ["cmake", "-S"]]
+            self.assertIn("-DAXIOM_BUILD_NATIVE_SDK=ON", configure)
+            self.assertIn("-DAXIOM_BUILD_WINDOWS_SDK=ON", configure)
+            build, = [c for c in commands if c[:2] == ["cmake", "--build"]]
+            self.assertTrue({"axiom_sdk", "axiom_native"} <= set(build))
+            components = {c[4]: c[-1] for c in commands if c[:2] == ["cmake", "--install"]}
+            self.assertEqual(set(components), {"AxiomSDK", "AxiomNative"})
+            self.assertNotEqual(*components.values())
+            install.assert_called_once_with("windows-x64", native.resolve(), True, False)
+            self.assertEqual(sum("run_external.py" in str(c) for c in commands), 2)

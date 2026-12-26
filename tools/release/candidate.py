@@ -32,7 +32,11 @@ def contract(role, root=ROOT):
     system, arch, job = HOSTS[role]
     targets = {"web": ["web-wasm32"], "windows": ["windows-x64-msvc-static"],
                "winrn": ["windows-x64"], "apple": list(NATIVE)}
-    return dict(runner=system, arch=arch, producer=job, targets=targets[role],
+    deps = json.loads((root / "deps.lock.json").read_text())["dependencies"]
+    compilers = {"web": {"emscripten": deps["emscripten"]["version"]},
+                 "windows": {"msvc": "14.51"}, "winrn": {"msvc": "14.51"},
+                 "apple": {"apple": "AppleClang", "ndk": deps["android_ndk"]["version"]}}
+    return dict(runner=system, arch=arch, producer=job, targets=targets[role], toolchain=compilers[role],
                 generator="Ninja", config="Release", nearhub=True,
                 locks={name: hashlib.sha256((root / name).read_text(encoding="utf-8").encode()).hexdigest()
                        for name in LOCKS})
@@ -49,11 +53,18 @@ def check_graph(folder, target, build):
                     CANVAS_RENDER_ENABLE_SKIA_HEADLESS="ON", CANVAS_SEMANTIC_ENABLE_PROTOBUF="ON")
     if target == "web":
         expected.update(AXIOM_BUILD_JS_SDK="ON", AXIOM_CPU_PENDING_ERASE="ON")
-        require(settings["CMAKE_TOOLCHAIN_FILE"].endswith("/Emscripten.cmake"), "Unexpected Web compiler")
+        toolchain = Path(settings["CMAKE_TOOLCHAIN_FILE"])
+        require(toolchain.as_posix().endswith("/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake"),
+                "Unexpected Web compiler")
+        version = json.loads((toolchain.parents[3] / "emscripten-version.txt").read_text())
+        require(version == contract("web")["toolchain"]["emscripten"], "Wrong Emscripten revision")
     elif target in ("windows", "winrn"):
         expected.update(CMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded", AXIOM_BUILD_WINDOWS_SDK="ON")
-        require("14.51." in settings["CMAKE_CXX_COMPILER"].replace("\\", "/")
-                and "/hostx64/x64/" in settings["CMAKE_CXX_COMPILER"].replace("\\", "/").lower(),
+        compiler = settings["CMAKE_CXX_COMPILER"]
+        if os.name == "nt" and "~" in compiler:
+            compiler = str(Path(compiler).resolve(strict=True))
+        compiler = compiler.replace("\\", "/").lower()
+        require(re.search(r"/msvc/14\.51\.[0-9]+/bin/hostx64/x64/cl\.exe$", compiler),
                 "Wrong MSVC compiler or architecture")
         if target == "winrn":
             expected["AXIOM_BUILD_NATIVE_SDK"] = "ON"
@@ -63,8 +74,13 @@ def check_graph(folder, target, build):
             expected["ANDROID_ABI"] = target.removeprefix("android-")
             expected["ANDROID_STL"] = "c++_static"
             expected["ANDROID_PLATFORM"] = "android-26"
-            require(settings["CMAKE_TOOLCHAIN_FILE"].endswith("/android.toolchain.cmake"), "Wrong NDK")
+            toolchain = Path(settings["CMAKE_TOOLCHAIN_FILE"])
+            require(toolchain.as_posix().endswith("/build/cmake/android.toolchain.cmake"), "Wrong NDK")
+            revision = contract("apple")["toolchain"]["ndk"]
+            require("Pkg.Revision = " + revision in (toolchain.parents[2] / "source.properties").read_text().splitlines(),
+                    "Wrong NDK revision")
         else:
+            require(Path(settings["CMAKE_CXX_COMPILER"]).name in ("clang++", "c++"), "Wrong Apple compiler")
             expected["CMAKE_OSX_ARCHITECTURES"] = "arm64"
             expected["CMAKE_OSX_DEPLOYMENT_TARGET"] = "15.0" if target == "macos-arm64" else "17.0"
             if target.startswith("ios-"):

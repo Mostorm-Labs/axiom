@@ -167,7 +167,13 @@ def _owners(paths, *, routing_only=frozenset()):
         elif path == "tools/release/chrome_probe.mjs":
             result.add("web")
         elif path == "tools/release/build_preview.py":
-            result |= {"web", "windows", "mcp", "release"}
+            result |= {"web", "windows", "rnw", "mcp", "release"}
+        elif path == ".github/routing/web-pr.sh":
+            result |= {"ci", "release", "web", "web_server", "mcp"}
+        elif path == ".github/routing/native-windows.cmd":
+            result |= {"ci", "release", "windows", "rnw", "rn"}
+        elif path == ".github/routing/native-mac.sh":
+            result |= {"ci", "release", "apple", "macos", "android", "rn"}
         elif path == ".github/workflows/r1-full-consumer-validation.yml":
             result |= {"ci", "skia_producer"}
         elif path.startswith("tools/skia/tests/"):
@@ -203,8 +209,7 @@ def _owners(paths, *, routing_only=frozenset()):
                       "tools/release/tests/test_rn_publish.py", "tools/release/rn_demo.py"):
             result |= {"ci", "release", "rn"}
         elif path in RELEASE or path in {
-                ".github/routing/registry-proof.cjs", ".github/routing/native-mac.sh",
-                ".github/routing/native-windows.cmd", ".github/routing/web-pr.sh",
+                ".github/routing/registry-proof.cjs",
                 ".github/workflows/sdk-registry-check.yml", "tools/release/registry_reader.cjs",
                 "tools/release/age_tool.py", "tools/release/tests/test_age_tool.py",
                 "tools/release/candidate.py", "tools/release/tests/test_candidate.py",
@@ -407,9 +412,9 @@ def plan(base, head, count=None):
             raise ValueError("empty diff")
         routing = routing_changes(paths, ancestor, head)
         if __package__:
-            from .version_scope import reconstructed
+            from .version_scope import CANDIDATES, reconstructed
         else:
-            from version_scope import reconstructed
+            from version_scope import CANDIDATES, reconstructed
         version = reconstructed(paths, ancestor, head)
         server = server_checks_only(paths, ancestor, head)
         selected = set()
@@ -421,8 +426,15 @@ def plan(base, head, count=None):
             else:
                 lanes = classify([path], routing_only=routing)
                 rule = ("unknown path, all checks" if lanes == LANES else
+                        "metadata not reproduced, normal consumer checks" if path in CANDIDATES else
                         "shared input, all consumers" if CORE <= lanes else
-                        "routing-only change" if path in routing else "owner and consumers")
+                        "routing-only change" if path in routing else
+                        "standalone server and installed Web SDK" if lanes == {"web", "web_server"} else
+                        "documentation" if lanes == {"docs"} else
+                        "release workflow and package contracts" if "release" in lanes else
+                        "CI routing and gate contracts" if lanes == {"ci"} else
+                        "RNW host or shared native dependency" if "rnw" in lanes else
+                        "platform or package consumer")
             selected.update(lanes)
             reasons.append(dict(path=path, rule=rule, lanes=sorted(lanes)))
     except (subprocess.SubprocessError, OSError, UnicodeError, ValueError) as error:

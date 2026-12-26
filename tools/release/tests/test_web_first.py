@@ -108,6 +108,31 @@ class WebFirst(unittest.TestCase):
         self.assertEqual(self.calls, 1)
         self.assertEqual(self.connection.request.call_count, 2)
 
+    def without_mcp(self, plan):
+        with patch.object(web.local_delivery, 'release_plan', return_value=plan), \
+                patch.object(web.registry, 'release_plan', return_value=plan):
+            receipt = json.loads(os.environ['WEB_RECEIPT'])
+            receipt['digests'].pop(web.local_delivery.MCP_ARCHIVE)
+            os.environ.update(WEB_RECEIPT=json.dumps(receipt),
+                              FIRST_PUBLISH=web.registry.PROTOCOL + '@' + self.version)
+            self.context = web.binding()
+            for path in list(self.data):
+                if 'axiom-mcp' in path or (not plan and 'react-native' in path):
+                    del self.data[path]
+            self.deliver(True)
+            proof = self.output.read_text().strip().removeprefix('proof=')
+            self.stream = io.BytesIO(self.raw)
+            with patch.dict(os.environ, GITHUB_JOB='publish', WEB_PROOF=proof):
+                self.deliver(False)
+            self.assertEqual(self.calls, 1)
+            self.assertEqual(self.connection.request.call_count, 2)
+
+    def test_two_packages_still_require_the_first_web_write_and_readback(self):
+        self.without_mcp(set())
+
+    def test_seven_packages_still_require_the_first_web_write_and_readback(self):
+        self.without_mcp({'reactNative'})
+
     def test_no_waiver_for_other_packages_or_first_creation(self):
         for name, version in web.registry.coordinates().items():
             if name == web.WEB:
