@@ -70,6 +70,14 @@ cannot silently re-enable it on restart; a later trusted `authorize` explicitly
 grants it again. Keep the stdin channel private and supply secrets there, not
 in arguments, URLs, logs, or files served to the browser.
 
+For a new document in an empty store, the trusted operator can send
+`{"id":2,"action":"createProject","authorize":true}` after `start`.
+The W5 owner opens an empty Runtime and checkpoints it before granting the
+Agent. This does not create a `.axiom` file: use `importManaged` for managed
+identity and `saveProjectAs` to publish a separately authorized, non-overwriting
+file. If creation or checkpointing has an unknown result, stop the owner and
+inspect the store before deciding what to do; do not replay the request.
+
 ## Reproduce the isolated tests
 
 Use a clean checkout, the locked Emscripten 6.0.6 compiler, Chrome, the locked

@@ -57,6 +57,11 @@ async function command(message, earlyRevocation) {
   if(message.action==='webRevoke') {if(!managedWeb)throw Error('NOT_STARTED');if(earlyRevocation instanceof Error)throw earlyRevocation;return earlyRevocation??managedWeb.revoke(message.code);}
   if(config.recoveryReadOnly===true && !['status','stop'].includes(message.action))throw Error('RECOVERY_REQUIRED');
   if(managedWeb?.ownsBrowser && !['status','stop'].includes(message.action))throw Error('WEB_RECOVERY_REQUIRED');
+  if(message.action==='createProject') {
+    await owner.createProject();
+    if(message.authorize===true)await startAgent(true);
+    return {mode:owner.mode};
+  }
   if(message.action==='openProject' || message.action==='openProjectFile') {
     if(!Array.isArray(message.resources) || message.resources.length>4096) throw Error('INVALID_REQUEST');
     const resources=new Map();let total=0;

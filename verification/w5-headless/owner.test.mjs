@@ -6,6 +6,7 @@ import {mkdtemp, realpath, rm} from 'node:fs/promises';
 import {createHeadlessController, createHeadlessHost} from '../../sdk/native/node/controller.mjs';
 import {captureCheckpoint, restoreCheckpoint} from '../../sdk/native/node/checkpoint.mjs';
 import {createExclusiveOwner} from '../../packages/axiom-mcp/headless/owner.mjs';
+import {openProjectBundle} from '../../sdk/native/node/project-bundle.mjs';
 
 const sdk=process.env.AXIOM_W5_NATIVE_SDK;
 const library=sdk && path.join(sdk,'lib/axiom.framework/axiom');
@@ -13,6 +14,53 @@ const documentId='1234567890abcdef1234567890abcdef';
 const options={documentId,permission:'localSingleUser'};
 const shape={id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',kind:'shape',shape:'rectangle',transform:[1,0,0,1,30,30],width:100,height:70,
   style:{fill:[0.9,0.8,0.2,1],stroke:[0,0,0,1],fillEnabled:true,strokeEnabled:true,strokeWidth:4,opacity:1}};
+
+test('new project uses the exclusive Runtime and reopens after checkpoint and export', {skip:!sdk && 'set AXIOM_W5_NATIVE_SDK'}, async()=>{
+  const directory=await realpath(await mkdtemp(path.join(tmpdir(),'axiom-w5-create-')));
+  let host,owner,reviewHost,review;
+  try {
+    host=await createHeadlessHost({library,directory});owner=await createExclusiveOwner({host,documentId});
+    await owner.createProject();
+    await assert.rejects(owner.createProject(),/OWNER_UNAVAILABLE/);
+    await assert.rejects(owner.exportProject(),/OWNER_UNAVAILABLE/);
+    owner.authorize();
+    const basis=await owner.controller.readSceneBasis();
+    const created=await owner.controller.createShape({objectId:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab',generation:basis.generation,kind:'rectangle',bounds:{x:40,y:40,width:30,height:20}});
+    assert.equal(created.objectId,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab');
+    const bytes=await owner.exportProject();
+    assert.equal(Buffer.from(bytes.subarray(0,4)).toString(),'AXMB');
+    await owner.close();owner=undefined;host=undefined;
+    reviewHost=await createHeadlessHost({library});review=(await openProjectBundle(reviewHost,bytes)).controller;
+    assert.equal((await review.readState()).objects,1);
+    assert.equal((await review.readShape(created.objectId)).id,created.objectId);
+  } finally {
+    if(review)await review.close();if(reviewHost)await reviewHost.close();
+    if(owner)await owner.close();else if(host)await host.close();
+    await rm(directory,{recursive:true,force:true});
+  }
+});
+
+test('unknown initial checkpoint is fenced and inspected without replay', {skip:!sdk && 'set AXIOM_W5_NATIVE_SDK'}, async()=>{
+  const directory=await realpath(await mkdtemp(path.join(tmpdir(),'axiom-w5-create-unknown-')));
+  let host,owner,writes=0;
+  try {
+    host=await createHeadlessHost({library,directory});
+    const injected={...host,async writeStore(value){writes++;await host.writeStore(value);throw Error('TEST_LOST_RESPONSE');}};
+    owner=await createExclusiveOwner({host:injected,documentId});
+    await assert.rejects(owner.createProject(),/TEST_LOST_RESPONSE/);
+    assert.equal(owner.mode,'blocked');assert.equal(writes,1);
+    await assert.rejects(owner.createProject(),/OWNER_UNAVAILABLE/);
+    await owner.close();owner=undefined;host=undefined;
+    host=await createHeadlessHost({library,directory});
+    owner=await createExclusiveOwner({host,documentId});
+    assert.equal(owner.mode,'stored');assert.equal(writes,1);
+    await owner.resume();owner.authorize();
+    assert.equal((await owner.controller.queryObjects({})).objects.length,0);
+  } finally {
+    if(owner)await owner.close();else if(host)await host.close();
+    await rm(directory,{recursive:true,force:true});
+  }
+});
 
 test('exclusive handoff, owner process restart, fencing, and return handoff', {skip:!sdk && 'set AXIOM_W5_NATIVE_SDK'}, async()=>{
   const directory=await realpath(await mkdtemp(path.join(tmpdir(),'axiom-w5-exclusive-')));

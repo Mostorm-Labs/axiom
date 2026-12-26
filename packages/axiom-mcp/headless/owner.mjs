@@ -164,6 +164,20 @@ export async function createExclusiveOwner({host, documentId}) {
       try {if(record.managed)await validateManagedFile();controller=await restoreCheckpoint(host,record.checkpoint,options);mode='headless';}
       catch(error) {mode='blocked';throw error;}
     },
+    // Create through the same Runtime and checkpoint owner as an imported
+    // project. Publication remains a separate, explicitly authorized action.
+    async createProject() {
+      if(mode!=='empty') return fail('OWNER_UNAVAILABLE');
+      mode='transition';
+      try {
+        controller=await host.open(options);
+        const checkpoint=await captureCheckpoint(controller,documentId,'1');
+        await save('clean',checkpoint,false);mode='headless';
+      } catch(error) {
+        if(controller) await controller.close().catch(()=>{});
+        controller=undefined;mode='blocked';throw error;
+      }
+    },
     // Administrative import: no existing writer or stored document may be
     // replaced. The original container is kept with the durable checkpoint.
     async openProject(bytes, resolveResource) {
