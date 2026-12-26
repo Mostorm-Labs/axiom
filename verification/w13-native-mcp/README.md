@@ -77,3 +77,30 @@ W12 headless authorization, rendering comparison, real production clients,
 other documents, remote transport, release packaging, or Windows/Linux until
 actually run there. Native exposes `render_draft`; TypeScript does not. Default
 entry selection and publication are outside W13.
+
+## Full installed-package cross-check
+
+With a clean checkout of the tested product revision, build the full Web SDK
+with `verification/w5-headless/build_web.py` using offline Semantic facts,
+locked Emscripten 6.0.6 and verified locked Web Skia. Install its SDK component
+with `cmake --install <web-build>/sdk/web --prefix <web-install>`. Validate
+`<web-install>/js` with `tools.release.web_package.validate_js_features`, and
+create a local `js-sdk` ZIP using `tools.release.preview_package.package_tree`
+with the exact clean revision and SDK version. Verify/extract it with
+`tools.ci.test_mcp_sdk.extract_verified` before `npm pack` of the extracted
+SDK. Pack the matching MCP source with compiled `dist` and its original
+`package.json` (`npm pack <package-directory> --ignore-scripts`); install both
+local tarballs together in a fresh external npm consumer. Use the exact lock
+for all remaining MCP dependencies. These are local candidate packages only.
+
+From that consumer run a copy of `packages/axiom-mcp/test/installed.mjs` with
+its `test/assets/login.axiom.json` copied beside it. Run the W13 driver with
+`MCP_SDK_ROOT` and `TS_SERVER` pointing inside that consumer and Native built
+from the same product source. To verify the Native Runtime render separately,
+run `verification/native-mcp-c0/sdk-file-client.mjs` with the installed MCP SDK
+root, the synthetic Scene fixture and the installed Native CLI; its macOS test
+uses `sandbox-exec`. To check the actual installed Web Runtime separately,
+run `AXIOM_W1_WEB_SDK=<consumer>/node_modules/@mostorm/axiom node --test
+--test-force-exit verification/web-commands/browser.test.mjs` with Chrome.
+The latter is a direct Web command test, not an MCP Live test. See RESULTS for
+which paths actually executed a Runtime and the package identities.

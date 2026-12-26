@@ -62,3 +62,51 @@ real host remain missing. Live and W12 session behavior, production clients,
 large documents, cross-process crash recovery, power-loss durability, remote
 transport and release packaging remain unqualified. W14 owns any platform
 default switch; this task does not change it.
+
+## Installed MCP and full SDK follow-up
+
+A further macOS arm64 run used the actual installed npm packages, rather than
+the source-profile SDK used in the table above. A full Web SDK was built from
+clean `6e5cbda7f2b471562842b9cac7c5fc280af92771` using Emscripten 6.0.6,
+locked Web Semantic SDK and the verified prebuilt Web Skia SDK. This commit
+differs from the Native build revision `e26fc1d24039c5bba14f42493626dcefcfdf89d5`
+only in the three W13 verification files; product source is byte-identical.
+The SDK ZIP's revision, version and all files were verified using the existing
+`tools.ci.test_mcp_sdk.extract_verified` path before local npm packing. The
+installed SDK manifest's 48 file hashes were checked. The locally built MCP
+0.7.0 tarball and SDK 2.11.0 tarball were installed into a separate consumer;
+there was no publication.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Web SDK ZIP | `c7e5585ed7fa061f4599a8610a3234689370c3a5df230a08322bf0e08ab1d04c` |
+| Web SDK npm tarball | `d74e5ec557f8629c822b43d405b3286d4244541ad3fa068f1e54a81db49a54ed` |
+| MCP npm tarball | `81abc8b953e354f61e34b6fd152987582364087c19403f94b2bb2231895d693d` |
+| Installed Web WASM | `ce48b4dedeb836d16d75a42ab0efeb71392bc2a89249b7eebb1dfb033e7c83cf` |
+| Installed MCP server | `2afb3478e41996d99e5a379db059edb7e29ba3e30714c895c46d24fba9ea0cdf` |
+
+The installed package's bin passed its external official-client create, patch,
+save, reopen and duplicate-output check. Its Live bridge check used a mock
+Controller; it is not Live integration evidence. The W13 official-client
+comparison against the installed server and the matching Native build passed
+100 patch/read pairs per side, all content and error checks, and the same
+response-loss/readback/explicit TypeScript rollback drill. Nearest-rank
+p50/p95/p99 in ms: Native patch 0.101/0.148/0.227, Native read
+0.066/0.119/0.270, TS patch 0.159/0.329/0.650, TS read
+0.126/0.189/0.414. The final scene digest matches the earlier runs. These
+file-draft calls load the installed JS facade's Scene validator, but **do not
+execute Web WASM** and do not commit to a Runtime document.
+
+Separately, the official Native MCP file client exercised `render_draft`
+with the real Native framework, checked PNG signature/metadata, write/read,
+Chinese text and path, no overwrite and unchanged source. This rendering path
+really loads the Native Runtime; it is not a TypeScript render comparison.
+A separate real Chrome 159.0.8154.113 test loaded the installed SDK's WASM and
+ran `verification/web-commands/browser.test.mjs` (1 passed, zero skipped):
+real Controller operations, read/write and PNG, atomic and partial results,
+injected lost-response readback and no blind retry. The Web command API was
+called directly in the browser, not through the installed MCP server. This
+proves neither MCP Live end-to-end nor persistence, production UI or Linux and
+Windows execution. The initial `npm pack --prefix` attempt used the wrong
+working-directory convention and failed with ENOENT; the recorded packages
+were built successfully using explicit package directory arguments.
