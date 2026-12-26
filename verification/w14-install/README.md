@@ -120,7 +120,8 @@ checkout file is modified. Use the package cache and npm configuration only
 for this task, and use `--offline` after the required tarballs are cached.
 
 ```sh
-python3 - "$PWD/verification/w13-native-mcp/prepare-typescript.py" "$WORK/prepare-old.py" <<'PY'
+git show 9d21e3626869aea853cb0b9cdb63e3196fdf68be:verification/w13-native-mcp/prepare-typescript.py > "$WORK/w13-original.py"
+python3 - "$WORK/w13-original.py" "$WORK/prepare-old.py" <<'PY'
 from pathlib import Path
 import hashlib, sys
 path = Path(sys.argv[1])
@@ -330,7 +331,14 @@ npm cache under LOCALAPPDATA. To populate a cold cache, run
 `python -B verification/w13-native-mcp/prepare-typescript.py --output $Warm`
 once with a separate new `$Warm` under the scratch parent. The actual check
 builds a new TS stage offline and compares the external versions, resolved
-URLs and integrities with the source lock.
+URLs and integrities with the source lock. The W13 helper invokes the
+package build to include both Python files. The MCP archive comes from
+`tools.release.mcp_package.pack` with its original SDK dependency restored.
+The driver packs the same-source SDK facade separately and installs both
+archives in an empty consumer with npm ci, lifecycle scripts disabled and
+the runtime lock entries pinned. This tests the actual MCP tarball and
+installed SDK Scene exports. The facade contains no WASM. A complete Web
+SDK and the normal release gates are still required for publication.
 
 ```powershell
 # $Revision is the trusted 40-character commit. $Work and $SkiaRoot are absolute.
@@ -354,7 +362,13 @@ A separate C program and ctypes process each check the loaded DLL and issue
 beside them. The C consumer uses a system-only PATH. The Python probe uses a
 private executable copy and the matching base interpreter installation.
 The TS server uses the W13 source facade without WASM. The actual MCP
-environment must resolve `python3` to the private venv.
+environment must resolve `python.exe` to the private venv. The installed
+bin test, Windows file boundary cases, W11 adapter and post-publication
+checks and W13 dual-client comparison run against this clean installation.
+For a POSIX rerun use the same MCP tarball and matching SDK, a trusted
+`python3`, the installed client probe, W11 and the W13 comparison. Pass the
+installed `dist/files.py` to `file_outcome_test.py` for the cleanup injection.
+The Windows variant injects a close error after real no-replace publication.
 
 Read `check/results.json`, `check/ctest.log` and the per-process stdout and
 stderr before interpreting the exit code. A failed check or blocked
@@ -364,7 +378,7 @@ exists. The W5 check only imports
 identify an empty directory. A missing prerequisite blocks the project path.
 No W5 store is opened.
 
-The W13 Native-only probe runs 100 rounds. Two **independent** official
+The W13 Native-only probe also runs 100 rounds. Two **independent** official
 client processes then test the original fixture and a separate Native output.
 Each TS session receives only a directory and target, with no output
 argument. Both reads and the direct helper result are recorded even when

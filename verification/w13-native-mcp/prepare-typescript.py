@@ -39,10 +39,8 @@ npm = 'npm.cmd' if os.name == 'nt' else 'npm'
 flags = ['--ignore-scripts', '--no-audit', '--no-fund'] + (['--offline'] if a.offline else [])
 subprocess.run([npm, 'install', '--package-lock-only', *flags], cwd=mcp, env=env, check=True)
 subprocess.run([npm, 'ci', *flags], cwd=mcp, env=env, check=True)
-# Avoid the package's POSIX `cp` script on Windows.
-tsc = mcp / 'node_modules/typescript/bin/tsc'
-subprocess.run(['node', str(tsc)], cwd=mcp, env=env, check=True)
-shutil.copy2(mcp / 'src/files.py', mcp / 'dist/files.py')
+# Use the same build as the package, including the private file helpers.
+subprocess.run([npm, 'run', 'build', '--ignore-scripts'], cwd=mcp, env=env, check=True)
 print('MCP_SDK_ROOT=' + str(mcp / 'node_modules/@modelcontextprotocol/sdk'))
 print('TS_SERVER=' + str(mcp / 'dist/server.js'))
 print('This source-profile facade has no built WASM and qualifies only the Scene draft path.')

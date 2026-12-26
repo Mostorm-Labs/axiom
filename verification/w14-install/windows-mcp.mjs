@@ -2,15 +2,17 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const [mode, referenceHash] = process.argv.slice(2);
 assert(process.platform === 'win32' && ['ts-read', 'reopen'].includes(mode));
 const run = realpathSync(process.cwd()), root = path.dirname(run);
-const mcp = path.join(root, 'ts/mcp');
-const clientDir = path.join(mcp, 'node_modules/@modelcontextprotocol/sdk/dist/esm/client');
+const modules = path.join(root, 'npm/node_modules');
+const mcp = path.join(modules, '@mostorm/axiom-mcp');
+assert.equal(realpathSync(mcp), mcp);
+const clientDir = path.join(modules, '@modelcontextprotocol/sdk/dist/esm/client');
 const {Client} = await import(pathToFileURL(path.join(clientDir, 'index.js')));
 const {StdioClientTransport, getDefaultEnvironment} = await import(pathToFileURL(path.join(clientDir, 'stdio.js')));
 const executable = path.join(root, 'cli/bin/axiom.exe');
@@ -24,7 +26,7 @@ const result = {mode, node: process.version, sourceSha256: hash(fixture), passed
 writeFileSync(source, fixture, {flag: 'wx'});
 
 function python(args, input) {
-  const p = spawnSync('python3', ['-B', ...args], {
+  const p = spawnSync('python.exe', ['-I', '-S', '-B', '-X', 'utf8', ...args], {
     input, encoding: 'utf8', env: getDefaultEnvironment(), windowsHide: true
   });
   if (p.error) throw p.error;
@@ -36,20 +38,27 @@ function checkInterpreter() {
     '[n for n in ("O_DIRECTORY","O_NOFOLLOW","O_NONBLOCK") if not hasattr(os,n)],os.open in os.supports_dir_fd]))']);
   assert.equal(p.status, 0);
   const [actual, version, missing, dirFd] = JSON.parse(p.stdout);
-  const matches = realpathSync(actual) === realpathSync(path.join(root, 'python/Scripts/python3.exe'));
+  const matches = realpathSync(actual) === realpathSync(path.join(root, 'python/Scripts/python.exe'));
   result.python3 = {version, missing, dirFd, matches};
-  assert(matches, 'unexpected python3 on the MCP PATH');
+  assert(matches, 'unexpected CPython on the MCP PATH');
 }
 
 // A read-only helper diagnostic distinguishes a missing executable from a POSIX flag failure.
 function diagnose(target) {
-  const {dev, ino} = statSync(directory, {bigint: true});
-  const request = JSON.stringify({op: 'read', directory, name: path.basename(target), dev: String(dev), ino: String(ino)});
   const helper = path.join(mcp, 'dist/files.py');
+  const name = path.basename(target);
+  const stamp = python([helper], JSON.stringify({op: 'identify', directory, name}));
+  assert.equal(stamp.status, 0, stamp.stderr);
+  const {dev, ino} = JSON.parse(stamp.stdout);
+  assert.match(dev, /^[0-9a-f]{16}$/);
+  assert.match(ino, /^[0-9a-f]{32}$/);
+  const request = JSON.stringify({op: 'read', directory, name, dev, ino});
   const p = python([helper], request);
   result.helper = {exit: p.status, error: p.stderr.trim()};
   if (p.status === 0) {
-    assert.deepEqual(JSON.parse(JSON.parse(p.stdout).text), expected);
+    const text = JSON.parse(p.stdout).text;
+    assert.deepEqual(Buffer.from(text), readFileSync(target));
+    assert.deepEqual(JSON.parse(text), expected);
     return;
   }
   const observer = [
@@ -154,6 +163,7 @@ async function readOnly(target) {
   try {
     await session('ts', args, async call => {
       assert.equal(result.ts.server.version, JSON.parse(readFileSync(path.join(mcp, 'package.json'))).version);
+      let revision;
       for (const name of ['open_board', 'query_board']) {
         assert(result.ts.tools.includes(name));
         const reply = await call(name);
@@ -161,7 +171,22 @@ async function readOnly(target) {
         if (!reply.isError) {
           const data = JSON.parse(reply.content[0].text);
           assert.deepEqual(name === 'open_board' ? data.scene : data, expected);
+          if (name === 'open_board') {
+            assert.equal(data.sourceVersion, hash(original));
+            assert(typeof data.revision === 'string' && data.revision.length);
+            revision = data.revision;
+          }
         }
+      }
+      if (revision) {
+        const draft = await call('query_draft');
+        assert(!draft.isError);
+        assert.deepEqual(JSON.parse(draft.content[0].text), {scene: expected, revision});
+        const checked = await call('check_source', {sourceVersion: hash(original)});
+        assert(!checked.isError);
+        assert.deepEqual(JSON.parse(checked.content[0].text), {matches: true, sourceVersion: hash(original)});
+        result.ts.revisionMatched = true;
+        result.ts.sourceVersion = hash(original);
       }
     });
     diagnose(target);
@@ -171,7 +196,8 @@ async function readOnly(target) {
     assert.deepEqual(readFileSync(target), original);
     result.unchanged = true;
   }
-  return result.ts.open_board === 'ok' && result.ts.query_board === 'ok' && result.helper.exit === 0;
+  return result.ts.open_board === 'ok' && result.ts.query_board === 'ok'
+    && result.ts.revisionMatched === true && result.helper.exit === 0;
 }
 
 try {

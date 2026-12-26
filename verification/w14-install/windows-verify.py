@@ -1,5 +1,6 @@
 """Local Windows x64 Native and Scene checks. Keep every run in a fresh private directory."""
 import argparse
+import base64
 import ctypes as ct
 import hashlib
 import json
@@ -171,6 +172,55 @@ def check_consumers(sdk, out, env, manifest):
                 headlessPngSha256=sha(run / 'headless.png'))
 
 
+def install_mcp(out, source, mcp, sdk, locked, offline):
+    """Consume the real release MCP tarball and a separate same-source Scene-only SDK tarball."""
+    from tools.release.mcp_package import ARCHIVE, metadata, pack, verify
+    packages, consumer = out / 'packs', out / 'npm'
+    consumer.mkdir()
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ('NODE_AUTH_TOKEN', 'NPM_TOKEN')
+           and not k.upper().startswith('NPM_CONFIG_')}
+    env.update(npm_config_userconfig=str(out / 'user.npmrc'), npm_config_globalconfig=str(out / 'global.npmrc'),
+               npm_config_registry='https://registry.npmjs.org/', npm_config_offline=str(offline).lower())
+    pack(source, mcp, packages, env)
+    archive = packages / ARCHIVE
+    verify(archive, metadata(source), mcp)
+    command(['npm.cmd', 'pack', '--ignore-scripts', '--pack-destination', packages], sdk, env)
+    facade, = packages.glob('mostorm-axiom-*.tgz')
+    runtime = {k: v for k, v in locked.items() if k and not v.get('dev') and not k.startswith('node_modules/@mostorm/')}
+    entries, dependencies = dict(runtime), {}
+    for tarball, directory in [(archive, mcp), (facade, sdk)]:
+        meta = load(directory / 'package.json')
+        spec = 'file:../packs/' + tarball.name
+        dependencies[meta['name']] = spec
+        integrity = base64.b64encode(hashlib.sha512(tarball.read_bytes()).digest()).decode('ascii')
+        entry = {k: meta[k] for k in ('version', 'dependencies', 'engines', 'bin') if k in meta}
+        entries['node_modules/' + meta['name']] = dict(entry, resolved=spec, integrity='sha512-' + integrity)
+    package = dict(name='w14-scene-consumer', version='1.0.0', private=True, dependencies=dependencies, type='module')
+    entries[''] = package
+    (consumer / 'package.json').write_text(json.dumps(package))
+    (consumer / 'package-lock.json').write_text(json.dumps(dict(lockfileVersion=3, requires=True, packages=entries)))
+    command(['npm.cmd', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], consumer, env)
+    modules = consumer / 'node_modules'
+    installed = modules / '@mostorm/axiom-mcp'
+    installed_sdk = modules / '@mostorm/axiom'
+    for directory in (installed, installed_sdk):
+        require(directory.resolve() == directory, 'linked consumer package')
+    require(load(installed / 'package.json') == metadata(source)
+            and inventory(installed / 'dist') == inventory(mcp / 'dist'), 'installed MCP differs from tested build')
+    for file in ('axiom.mjs', 'api/axiom.mjs', 'api/internal/scene-json.mjs'):
+        require(sha(installed_sdk / file) == sha(sdk / file), 'installed Scene facade differs')
+    received = load(modules / '.package-lock.json')['packages']
+    require(set(received) == set(entries) - {''}, 'installed dependency set changed')
+    for name, expected in entries.items():
+        if name:
+            require(all(received[name][key] == expected[key] for key in ('version', 'integrity', 'resolved')),
+                    'installed dependency mismatch ' + name)
+    shutil.copyfile(source / 'test/installed.mjs', consumer / 'installed.mjs')
+    shutil.copyfile(source / 'test/assets/login.axiom.json', consumer / 'login.axiom.json')
+    shutil.copyfile(HERE / 'windows-files.mjs', consumer / 'windows-files.mjs')
+    return dict(mcpSha256=sha(archive), sourceFacadeSha256=sha(facade), external=len(runtime))
+
+
 def prepare_ts(out, offline):
     stage = out / 'ts'
     command([sys.executable, '-B', W13 / 'prepare-typescript.py', '--output', stage,
@@ -188,9 +238,12 @@ def prepare_ts(out, offline):
             load(sdk / 'package.json')['version'] == load(ROOT / 'sdk/version.json')['version'],
             'wrong Web source facade')
     require(inventory(mcp / 'src') == inventory(source / 'src') and
-            sha(mcp / 'dist/files.py') == sha(source / 'src/files.py'), 'TS source/helper mismatch')
+            all(sha(mcp / 'dist' / f) == sha(source / 'src' / f) for f in ('files.py', 'windows_files.py')),
+            'TS source/helper mismatch')
+    installed = install_mcp(out, source, mcp, sdk, locked, offline)
     return dict(version=locked['']['version'], external=len(external),
                 client=locked['node_modules/@modelcontextprotocol/sdk']['version'],
+                installed=installed, windowsSha256=sha(mcp / 'dist/windows_files.py'),
                 serverSha256=sha(mcp / 'dist/server.js'), helperSha256=sha(mcp / 'dist/files.py'),
                 facadeSha256=sha(sdk / 'axiom.mjs'))
 
@@ -262,8 +315,26 @@ def main():
     fixture = run / 'scene.json'
     shutil.copyfile(ROOT / 'tools/axiom-cli/examples/scene.json', fixture)
     node = shutil.which('node')
-    native = [W13 / 'native-probe.mjs', out / 'ts/mcp/node_modules/@modelcontextprotocol/sdk',
-              out / 'cli/bin/axiom.exe', fixture, run, '100']
+    modules = out / 'npm/node_modules'
+    client, cli = modules / '@modelcontextprotocol/sdk', out / 'cli/bin/axiom.exe'
+    server = modules / '@mostorm/axiom-mcp/dist/server.js'
+    python = out / 'python/Scripts/python.exe'
+    w11 = HERE.parent / 'w11-contracts'
+    checks = {
+        'installed': ([node, out / 'npm/installed.mjs'], out / 'npm'),
+        'file-boundaries': ([node, out / 'npm/windows-files.mjs'], out / 'npm'),
+        'w11': ([python, '-B', w11 / 'compare.py', cli, server], run),
+        'outcome': ([python, '-B', w11 / 'file_outcome_test.py', server.with_name('files.py')], run),
+        'w13': ([node, W13 / 'compare.mjs', client, cli, server, fixture, run, '100'], run),
+    }
+    info['checks'] = {}
+    for label, (cmd, cwd) in checks.items():
+        p = command(cmd, cwd, env, check=False)
+        (out / (label + '.stdout')).write_bytes(p.stdout)
+        (out / (label + '.stderr')).write_bytes(p.stderr)
+        info['checks'][label] = p.returncode
+        print(label, p.returncode, flush=True)
+    native = [W13 / 'native-probe.mjs', client, cli, fixture, run, '100']
     cases = ('native', 'ts-read', 'reopen')
     for case in cases:
         reference = (info.get('native', {}).get('result') or {}).get('faultFileSha256')
@@ -286,7 +357,8 @@ def main():
         print(case, p.returncode, flush=True)
         (out / 'results.json').write_text(json.dumps(info, indent=2) + '\n', encoding='utf8')
     check_source(args.revision)
-    passed = info['w5']['ready'] and not tests.returncode and all(info[case]['passed'] for case in cases)
+    passed = (info['w5']['ready'] and not tests.returncode and not any(info['checks'].values())
+              and all(info[case]['passed'] for case in cases))
     return 0 if passed else 1
 
 
