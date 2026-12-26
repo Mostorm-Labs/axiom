@@ -123,8 +123,17 @@ jobs:
         run: |
           python -m tools.ci.test_mcp_sdk --headless out/mcp-sdk/axiom-sdk-js.zip
           echo "web=$WEB_RECEIPT" >> "$GITHUB_OUTPUT"
-      - id: build
+      - name: Check standalone Web server startup and serve the installed SDK
+        id: server
         if: "!cancelled() && steps.install.outcome == 'success'"
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          python -m unittest verification.sdk_js.test_server -v
+          python tools/release/demo_package.py --web-sdk packages/axiom-mcp/node_modules/@mostorm/axiom --output out/ci-web-demo
+          python verification/sdk_js/test_server.py --demo out/ci-web-demo
+      - id: build
+        if: "!cancelled() && steps.server.outcome == 'success'"
         working-directory: packages/axiom-mcp
         run: npm run build
       - name: Run MCP headless and native project tests

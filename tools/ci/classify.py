@@ -220,6 +220,8 @@ def classify(paths, *, routing_only=frozenset()):
             result.add("rn")
         elif path.startswith(("verification/sdk_js/", "verification/sdk_web_", "demos/web/")):
             result.add("web")
+            if path in ("demos/web/serve.py", "verification/sdk_js/test_server.py"):
+                result.add("headless")
             if path.startswith("demos/web/"):
                 result.add("live")
         elif path.startswith(("sdk/react-native-", "demos/react-native/hosts/")):

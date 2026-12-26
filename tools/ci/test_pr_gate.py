@@ -102,6 +102,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(job.count("/out/headless-sdk"), 2)
         order = ["main-route.test.cjs", "verify_native_sdk.py", "ci-native-evidence-macos-arm64.json",
                  "tools.ci.headless_native", "ci-sdk-web-mcp", "test_mcp_sdk --headless",
+                 "unittest verification.sdk_js.test_server", "test_server.py --demo",
                  "npm run build", "node --test --test-reporter=tap", "git worktree add", "apple-adapter.sh",
                  "tools.ci.pr_mac"]
         self.assertEqual([job.index(x) for x in order], sorted(job.index(x) for x in order))

@@ -86,10 +86,10 @@ test('actual hosted Mac conditions isolate each lane and stop dependent steps',(
       expected.push('device','device_upload','reference','adapter_node','workspace','adapter','adapter_upload')
       if (sim) expected.push('simulator','simulator_upload')
     }
-    if (mask & 8) expected.push('consumer','download','install','build','tests')
+    if (mask & 8) expected.push('consumer','download','install','server','build','tests')
     assert.deepEqual(execute(selected,sim).sort(),expected.sort(),selected.join(','))
   }
-  for (const failure of ['native','native_upload','consumer','download','install','build']) {
+  for (const failure of ['native','native_upload','consumer','download','install','server','build']) {
     const ran=execute(roles,true,failure)
     assert.ok(!ran.includes('tests') && ran.includes('adapter_upload') && ran.includes('requirements'))
   }
