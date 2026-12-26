@@ -2,6 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { existsSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
@@ -21,13 +22,35 @@ if ((args.length !== 4 && args.length !== 6) || args[0] !== '--directory' || arg
     !path.isAbsolute(args[1]) || !validName(args[3]) || (args.length === 6 &&
     (args[4] !== '--output' || !validName(args[5]) || args[5] === args[3])))
   throw new Error('Usage: server --directory <absolute directory> --target <name.axiom.json> [--output <different-name.axiom.json>]');
-const directory = await realpath(args[1]);
-const identity = await stat(directory, { bigint:true });
-if (!identity.isDirectory()) throw new Error('Directory required');
+const windows = process.platform === 'win32';
+// Do not resolve a Windows junction before the handle-based grant sees it.
+const directory = windows ? args[1] : await realpath(args[1]);
 const helper = fileURLToPath(new URL('./files.py', import.meta.url));
-async function fileOp(op: 'read'|'create', name: string, text?: string): Promise<any> {
+function windowsPython(): string {
+  // Never search the working directory implicitly for an executable.
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+    if (!/^[a-z]:[\\/]/i.test(dir)) continue;
+    const exe = path.join(dir, 'python.exe');
+    if (existsSync(exe)) return exe;
+  }
+  throw new Error('Windows file mode requires trusted x64 CPython 3.12+ on PATH');
+}
+const python = windows ? windowsPython() : 'python3';
+const pythonArgs = windows ? ['-I', '-S', '-B', '-X', 'utf8', helper] : [helper];
+let identity: {dev:string; ino:string};
+if (windows) {
+  if (args[5]?.toLowerCase() === args[3].toLowerCase()) throw new Error('Invalid output name');
+  identity = await fileOp('identify', args[3]);
+  if (!/^[0-9a-f]{16}$/.test(identity.dev) || !/^[0-9a-f]{32}$/.test(identity.ino))
+    throw new Error('Invalid directory identity');
+} else {
+  const info = await stat(directory, { bigint:true });
+  if (!info.isDirectory()) throw new Error('Directory required');
+  identity = {dev:String(info.dev),ino:String(info.ino)};
+}
+async function fileOp(op: 'identify'|'read'|'create', name: string, text?: string): Promise<any> {
   return await new Promise((resolve, reject) => {
-    const child = spawn('python3', [helper], {stdio:['pipe','pipe','pipe']});
+    const child = spawn(python, pythonArgs, {stdio:['pipe','pipe','pipe']});
     const out: Buffer[] = [], err: Buffer[] = [];
     child.stdout.on('data', chunk => out.push(chunk));
     child.stderr.on('data', chunk => err.push(chunk));
@@ -36,9 +59,15 @@ async function fileOp(op: 'read'|'create', name: string, text?: string): Promise
       const reported = Buffer.concat(err).toString().trim();
       const allowed = new Set(['AUTHORIZED_DIRECTORY_CHANGED','INVALID_FILE','FILE_TOO_LARGE','INVALID_JSON','DUPLICATE_KEY','OUTPUT_EXISTS','FILE_READ_ERROR','FILE_WRITE_ERROR','FILE_WRITE_OUTCOME_UNKNOWN','FILE_OPERATION_FAILED']);
       if (code !== 0) return reject(new Error(allowed.has(reported) ? reported : (op === 'create' ? 'FILE_WRITE_OUTCOME_UNKNOWN' : 'FILE_OPERATION_FAILED')));
-      try { resolve(JSON.parse(Buffer.concat(out).toString())); } catch { reject(new Error(op === 'create' ? 'FILE_WRITE_OUTCOME_UNKNOWN' : 'FILE_OPERATION_FAILED')); }
+      try {
+        const reply = JSON.parse(Buffer.concat(out).toString());
+        if (op === 'create' && reply?.status !== 'saved') throw new Error();
+        resolve(reply);
+      } catch { reject(new Error(op === 'create' ? 'FILE_WRITE_OUTCOME_UNKNOWN' : 'FILE_OPERATION_FAILED')); }
     });
-    child.stdin.end(JSON.stringify({op,name,text,directory,dev:String(identity.dev),ino:String(identity.ino)}));
+    // A broken input pipe must not crash the server or trigger a second write.
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify({op,name,text,directory,...(op === 'identify' ? {output:args[5]} : identity)}));
   });
 }
 async function readScene() {
@@ -65,7 +94,7 @@ const requireRevision = (expected:string) => {
   if (!scene) throw new Error('NO_OPEN_BOARD');
   if (expected !== revision) throw new Error('STALE');
 };
-const server = new McpServer({name:'@mostorm/axiom-mcp',version:'0.7.0'});
+const server = new McpServer({name:'@mostorm/axiom-mcp',version:'0.7.1'});
 server.registerTool('create_board',{description:commandDescriptions.create_board,inputSchema:{}},async()=>serial(async()=>{
   await fileOp('create',args[3],'{"version":1,"objects":[]}\n');
   return textResult({status:'saved'});

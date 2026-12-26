@@ -3,9 +3,13 @@
 This source-profile integration combines the Native C SDK, the existing SDK
 Controller adapter, `@mostorm/axiom-live`, and the W4 Gateway. It is not yet an
 npm export or a production deployment. The default MCP and Gateway entry points
-do not start it. It currently requires macOS, Python 3, Node 22.14+, the
-matching 2.11.0.0 Native development framework and a mode-0700 private POSIX
-directory owned by the host user. The directory is an explicitly authorized
+do not start it. It requires Python 3, Node 22.14+, the matching 2.11.0.0
+Native development SDK and a host-owned private directory. Use mode 0700 on
+macOS. Windows x64 requires trusted CPython 3.12.10+, a private NTFS store
+and private project directory created with `os.mkdir(path, 0o700)`, and the
+matching ICU data beside the private Python host as described in the local
+package README. A non-shared handle pins the lock until the worker exits.
+The directory is an explicitly authorized
 single-document store. Other operating systems and hostile processes with the
 same OS account are not qualified.
 

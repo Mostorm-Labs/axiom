@@ -1,10 +1,10 @@
 # Local W5 project host candidate
 
-This opt-in, macOS arm64 development candidate combines the existing W5
+This opt-in macOS arm64 or Windows x64 development candidate combines the existing W5
 exclusive owner with the Native SDK. It requires Node 22.14 or newer, Python 3,
-an independently installed matching Native SDK, and a private POSIX store.
+an independently installed matching Native SDK, and private storage.
 It is not a public SDK export, a production package, or a default MCP entry.
-It does not currently support Windows or Linux. The regular TypeScript MCP,
+Linux remains unqualified. The regular TypeScript MCP,
 Native CLI, Gateway and Web entry points remain separate.
 
 Verify the tarball against a checksum obtained from a trusted source before
@@ -18,6 +18,17 @@ python3 node_modules/@mostorm/axiom-headless-local/bin/verify.py \
   --sdk-version EXPECTED_X.Y.Z.BUILD
 node_modules/.bin/axiom-headless
 ```
+
+On Windows, add `--platform windows-x64` to the verifier. Use a trusted
+64-bit CPython 3.12.10 or newer as `python3.exe` on a restricted PATH with
+the interpreter runtime, Node and Windows system directories. Put the matching
+Native SDK's `assets/icudtl.dat` beside this private host executable and pass
+the absolute installed `bin/axiom.dll` path. Create each new store and project
+directory with CPython `os.mkdir(path, 0o700)` on a fixed local NTFS volume.
+The process user must own the directory and its files. Only that user, OWNER
+RIGHTS, SYSTEM and local Administrators may have allow entries. Network shares,
+links, reparse points and independently writing processes are unsupported.
+Keep the package, interpreter and DLL in trusted installation directories.
 
 The manifest and checksum detect changed bytes only when the expected identity
 and checksum come from a trusted channel; they are not signatures. The process

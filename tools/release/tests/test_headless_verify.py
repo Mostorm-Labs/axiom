@@ -19,6 +19,17 @@ class VerifyHeadlessTest(unittest.TestCase):
             (root / 'HEADLESS-MANIFEST.json').write_text(json.dumps(identity))
             self.assertEqual(verify(root, 'a'*40, '2.11.0.0'), 1)
             with self.assertRaises(ValueError):
+                verify(root, 'a'*40, '2.11.0.0', 'windows-x64')
+            identity['platform'] = 'windows-x64'
+            identity['windows_adapter_revision'] = 'c'*40
+            (root / 'HEADLESS-MANIFEST.json').write_text(json.dumps(identity))
+            with self.assertRaises(ValueError):
+                verify(root, 'a'*40, '2.11.0.0', 'windows-x64')
+            self.assertEqual(verify(root, 'a'*40, '2.11.0.0', 'windows-x64', 'c'*40), 1)
+            identity['platform'] = 'macos-arm64'
+            del identity['windows_adapter_revision']
+            (root / 'HEADLESS-MANIFEST.json').write_text(json.dumps(identity))
+            with self.assertRaises(ValueError):
                 verify(root, 'b'*40, '2.11.0.0')
             (root / 'host.js').write_bytes(b'changed')
             with self.assertRaises(ValueError):

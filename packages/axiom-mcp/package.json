@@ -1,12 +1,12 @@
 {
   "name": "@mostorm/axiom-mcp",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "type": "module",
   "engines": {
     "node": ">=22.14"
   },
   "scripts": {
-    "build": "tsc && cp src/files.py dist/files.py",
+    "build": "tsc && node -e \"for (const name of ['files.py','windows_files.py']) require('node:fs').copyFileSync('src/'+name,'dist/'+name)\"",
     "prepack": "npm run build",
     "start": "node dist/server.js",
     "test": "npm run build && node --experimental-strip-types --test test/*.test.ts",

@@ -6,7 +6,10 @@ import {readFile,realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-const [consumerArg,sdkArg,fixtureArg,generatedArg,producerArg]=process.argv.slice(2);
+const [consumerArg,sdkArg,fixtureArg,generatedArg,producerArg,windowsRevision]=process.argv.slice(2);
+const windows=process.platform==='win32';
+const expected=windows?windowsRevision:'099372fee96a421a025acc50fbe95712770a3edb';
+assert.match(expected,/^[a-f0-9]{40}$/);
 if(!producerArg)throw Error('usage: verify-fresh-input.mjs CONSUMER SDK FIXTURE GENERATED PRODUCER_JSON');
 const consumer=await realpath(consumerArg),sdk=await realpath(sdkArg);
 const fixture=await readFile(fixtureArg),generated=await readFile(generatedArg),producer=JSON.parse(await readFile(producerArg,'utf8'));
@@ -29,12 +32,13 @@ const expectedBlobs=['sha256:2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb
   'sha256:574ab04d4598e048edf2c4f579664ff9865a8db729fd0db01a774cc9e9b38247',
   'sha256:dc57afaaae6b549662646ed700ead425358d30c5eff61a6b3368eea2b33fe0c9'];
 assert.deepEqual([...newBundle.blobs.keys()].sort(),expectedBlobs);
-const library=path.join(sdk,'lib/axiom.framework/axiom');
+const library=path.join(sdk,windows?'bin/axiom.dll':'lib/axiom.framework/axiom');
 async function inspect(bytes,resolveResource) {
   const host=await createHeadlessHost({library});let controller;
   try {
     controller=(await openProjectBundle(host,new Uint8Array(bytes),{resolveResource})).controller;
-    const info=await controller.readBuildInfo();assert.equal(info.sourceRevision,'099372fee96a421a025acc50fbe95712770a3edb');assert.equal(info.dirty,false);
+    const info=await controller.readBuildInfo();assert.equal(info.sourceRevision,expected);assert.equal(info.dirty,false);
+    if(windows){assert.equal(info.sdkVersion,'2.11.0.0');assert.equal(info.platform,'windows');}
     const state=await controller.readState(),objects=await controller.queryObjects(),resources=await controller.resources.list();
     const shapes={};for(const obj of objects.objects.filter(o=>o.kind==='shape'))shapes[obj.objectId]=await controller.readShape(obj.objectId);
     const png=(await controller.exportImage({format:'png'})).bytes;

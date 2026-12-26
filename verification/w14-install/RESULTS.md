@@ -500,3 +500,81 @@ editor itself denied all network access. No browser was started and the earlier
 browser failures, absent raw log, Windows and Linux limits remain unchanged.
 The executable verifier and editor bytes used in this run match the committed
 scripts; the results concern an independent headless SDK client, not a product UI.
+
+## Windows x64 rerun with retained probes
+
+On 2026-12-27 (UTC+8), the [Windows entry](README.md#windows-x64-verification)
+returned **1**. The Native Scene and SDK checks passed. Both TS file
+scenarios failed and W5 was blocked. Keep the current default.
+
+The local fast-forward from integration
+`74a4046cd1e7a1335d76b49947268edbfa303793` produced the clean tested
+commit `f4016957d792078d87e4330e38eeb2c502ab8eaa`, tree
+`af6b191738179e9f17ccabcc41173dc4bd331518`. It includes the original
+`099372fee96a421a025acc50fbe95712770a3edb`. The only differences since that
+candidate are under `verification/w14-install`. The W13 tree is
+`9a1e9d8981789501177d8e6e1b61cf2ea7c1cb2f`. The SDK embeds the tested
+commit, excluding the subsequent documentation of this run.
+
+Windows 10 19045 x64, MSVC 14.51.36231, Windows SDK 10.0.26100.0, CMake
+4.3.3, Ninja 1.13.2, Node 24.18.0, npm 11.16.0 and CPython 3.12.10.
+The core inputs matched their pinned Git blobs. Semantic v2 resolved
+offline from a private Store copy. The shared full Skia Windows D3D12
+release verified offline in place. After warming a private npm cache, the
+SDK build and verification commands in the README ran with `--offline`
+using new outputs. TS 0.7.0 used the source facade without WASM, with 100
+external lock entries checked, including the official MCP SDK 1.32.3.
+
+| Measured file | SHA-256 |
+| --- | --- |
+| windows-verify.py | `fe5164a07c5c7791e7ab5a4ae989913bd01a407a10419370ff05150af579d077` |
+| windows-version.c | `c8fb98a1df14f822aae02fbd031e6088a30ab3e280594b737eb2699528aab9ad` |
+| windows-mcp.mjs | `fa6ffde4c1c9db3045993452c2199888e6ca4b3a98a6d33795405f49f9793990` |
+| native-manifest.json | `f67876988ae5713936ee4a9d864d798468a2d91308ba1f9f74aadf9012359609` |
+| axiom.exe | `950e26c0fec0753fe9ce7b8210167d91132dcab6b1c159ee9e211f0685d322fd` |
+| axiom.dll | `4303882ea02a8ddc558eb7ac6faf4238bd902f6421a86599fc33ddb0459d0bc7` |
+| icudtl.dat | `9f48c7f9c7c94d516a14870707e910ab94d75ae640ff6842c4af53276cd26ebe` |
+| dist/server.js | `2afb3478e41996d99e5a379db059edb7e29ba3e30714c895c46d24fba9ea0cdf` |
+| dist/files.py | `a934e9dbdb72906f4d20ed74c02db9a0138df2e9f9d807eafad9da536f54335c` |
+| results.json (this run only) | `5b87bf15c058d613659576abdf5a81ff906adacac6fecc29e1b7d63c417af7d8` |
+
+All 22 Native manifest hashes and the complete 19-file CLI installation
+matched. C and ctypes loaded the expected DLL and returned identical
+`version` JSON with API 1, platform `windows`, Native SDK 2.11.0.0, Build 0,
+the tested source revision and dirty=false. The SDK remains
+`NOT_QUALIFIED`. Both consumers had empty stderr. The repository headless C
+test passed. CTest passed 11/11. The installed CLI imported `axiom.dll`
+and the MSVC runtime. The additional system-PATH CLI checks validated and
+queried all four fixture objects and rendered a 220 × 160 shape PNG
+(`694b41591ca5e33dcd602294ab3937b99dcad6abb36c46c186dbd2ec8b78daee`).
+Negative controls rejected a different expected revision, a disposable SDK
+copy with a byte appended to its ICU file, and an existing output directory.
+
+| Official client scenario | Exit | Observation |
+| --- | ---: | --- |
+| W13 Native 0.1.0 | 0 | Nine tools, 100 complete patch/read pairs, matching scenes and revisions, STALE, INVALID_ARGUMENTS and OUTPUT_EXISTS, independent lost-response readback |
+| TS original | 1 | Eight tools, open_board and query_board both returned FILE_OPERATION_FAILED |
+| TS after Native exit | 1 | Native readback and exit checks passed, then eight TS tools and the same two file errors |
+
+Resident nearest-rank p50/p95/p99 in ms were 0.333/0.448/0.532 for
+`patch_board` and 0.233/0.312/0.406 for `query_draft` (100 samples each).
+In each of two fresh directories the relay forwarded one save and dropped
+the actual response. The second drill observed timeout -32001, verified
+the complete live draft and revision and checked the unchanged source
+(`e5c43f767d75cfdf2f984d55d75b26470aaadcb0b40915ba810e043bcba15ea6`).
+The saved Scene matched in full and its SHA-256 in both drills was
+`a1f3e54d4f86516db1ad3f5be22ae2dc71026544b6733c14b6d96332e8218e53`.
+The monitored writer loaded the installed DLL. Its PID and the relay PID
+had exited and zero matching writers remained before the new TS session.
+No save was replayed. Both TS sessions left input bytes and directory
+entries unchanged.
+
+Each TS process used the verified private Python launcher. Both direct
+helper reads exited 1 with `FILE_OPERATION_FAILED`. In both cases a separate
+read-only trace observed `AttributeError` at `dist/files.py` line 23 on
+`os.O_DIRECTORY`. The W5 `fcntl` import and empty-directory identify both
+exited 1, the latter reporting `PROJECT_FILE_IO_FAILED`. The required POSIX
+flags and directory-relative operations were unavailable. The W5 path
+stopped before opening any store. This run establishes no Windows AXMB
+round trip, W5 installation, product interaction, upgrade, rollback, Live
+persistence, crash recovery or release qualification.

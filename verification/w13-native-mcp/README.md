@@ -28,8 +28,9 @@ and that SDK, as in `tools/axiom-cli/README.md`; on Windows install the matching
 DLL and `icudtl.dat` alongside `axiom.exe`. The native SDK is an unqualified
 local development build. Use a matching Web SDK for TypeScript's
 `@mostorm/axiom`, the MCP package's lockfile and a Node >=22.14 installation.
-The TypeScript file helper launches `python3`; ensure that command is available
-on PATH. Keep build and temporary outputs local and isolated.
+The TypeScript file helper needs `python3` on POSIX. Windows x64 needs
+trusted 64-bit CPython 3.12+ as `python.exe` on an absolute PATH entry.
+Keep build and temporary outputs local and isolated.
 
 For this Scene draft test, `prepare-typescript.py` stages the same-source Web
 facade and API with the same path rewrites used by `sdk/web/CMakeLists.txt`,

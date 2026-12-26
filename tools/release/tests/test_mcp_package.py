@@ -31,7 +31,8 @@ class McpReleaseTest(TestCase):
     def test_only_clean_dist_with_real_dependency_is_accepted(self):
         self.write(self.package)
         mcp.verify(self.archive, self.package)
-        for files in (mcp.REQUIRED - {'dist/files.py'}, mcp.REQUIRED | {'dist/../key'},
+        for files in (mcp.REQUIRED - {'dist/files.py'}, mcp.REQUIRED - {'dist/windows_files.py'},
+                      mcp.REQUIRED | {'dist/../key'},
                       mcp.REQUIRED | {'node_modules/sdk.js'}):
             self.write(self.package, files)
             with self.assertRaises(ValueError):

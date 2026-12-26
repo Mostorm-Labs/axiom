@@ -18,7 +18,23 @@ def unique_object(pairs):
         result[key] = value
     return result
 
-try:
+def decode_scene(data):
+    if len(data) > LIMIT:
+        raise ValueError('FILE_TOO_LARGE')
+    text = data.decode('utf-8')
+    try:
+        json.loads(text, object_pairs_hook=unique_object)
+    except (ValueError, RecursionError) as error:
+        if isinstance(error, ValueError) and str(error) == 'DUPLICATE_KEY':
+            raise
+        raise ValueError('INVALID_JSON') from error
+    return {'text': text}
+
+def mark_published():
+    global published
+    published = True
+
+def posix_operation():
     try:
         root = os.open(request['directory'], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError:
@@ -35,16 +51,7 @@ try:
                     raise ValueError('INVALID_FILE')
                 with os.fdopen(fd, 'rb', closefd=False) as stream:
                     data = stream.read(LIMIT + 1)
-                if len(data) > LIMIT:
-                    raise ValueError('FILE_TOO_LARGE')
-                text = data.decode('utf-8')
-                try:
-                    json.loads(text, object_pairs_hook=unique_object)
-                except (ValueError, RecursionError) as error:
-                    if isinstance(error, ValueError) and str(error) == 'DUPLICATE_KEY':
-                        raise
-                    raise ValueError('INVALID_JSON') from error
-                result = {'text': text}
+                result = decode_scene(data)
             finally:
                 os.close(fd)
         elif request['op'] == 'create':
@@ -59,16 +66,26 @@ try:
                     stream.flush()
                     os.fsync(fd)
                 os.link(temp, name, src_dir_fd=root, dst_dir_fd=root, follow_symlinks=False)
-                published = True
+                mark_published()
                 result = {'status': 'saved'}
             finally:
                 os.close(fd)
                 os.unlink(temp, dir_fd=root)
         else:
             raise ValueError('INVALID_OPERATION')
-        print(json.dumps(result))
+        return result
     finally:
         os.close(root)
+
+try:
+    if os.name == 'nt':
+        # Isolated Python excludes the script directory. Load only the bundled adapter.
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from windows_files import operation
+        result = operation(request, LIMIT, decode_scene, mark_published)
+    else:
+        result = posix_operation()
+    print(json.dumps(result), flush=True)
 except Exception as error:
     if published:
         code = 'FILE_WRITE_OUTCOME_UNKNOWN'

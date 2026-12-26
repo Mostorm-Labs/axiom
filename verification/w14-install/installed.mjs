@@ -3,12 +3,14 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash,randomBytes} from 'node:crypto';
-import {mkdir,readFile,realpath,writeFile} from 'node:fs/promises';
+import {mkdir as posixMkdir,readFile,realpath,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {createInterface} from 'node:readline';
 import {pathToFileURL} from 'node:url';
 
 const [consumerArg,sdkArg,outputArg]=process.argv.slice(2);
+const win=process.platform==='win32' ? await import('./windows-host.mjs') : null;
+const mkdir=win?.privateDirectory??posixMkdir;
 if(!consumerArg||!sdkArg||!outputArg)throw Error('usage: installed.mjs CONSUMER SDK NEW_OUTPUT');
 const consumer=await realpath(consumerArg),sdk=await realpath(sdkArg),out=path.resolve(outputArg);
 await mkdir(out,{mode:0o700});
@@ -19,7 +21,7 @@ const {Client}=await import(pathToFileURL(path.join(modules,'@modelcontextprotoc
 const {StreamableHTTPClientTransport}=await import(pathToFileURL(path.join(modules,'@modelcontextprotocol/sdk/dist/esm/client/streamableHttp.js')));
 const digest=x=>createHash('sha256').update(x).digest('hex'), token=()=>randomBytes(32).toString('hex');
 const documentId='1234567890abcdef1234567890abcdef';
-const env={PATH:process.env.PATH,HOME:home,TMPDIR:out,LANG:'C.UTF-8'};
+const env=win?.hostEnvironment(sdk,home)??{PATH:process.env.PATH,HOME:home,TMPDIR:out,LANG:'C.UTF-8'};
 
 function service() {
   const child=spawn(process.execPath,[host],{cwd:out,env,stdio:['pipe','pipe','pipe']}),pending=new Map();
@@ -39,7 +41,7 @@ function service() {
 async function run(store,source) {
   await mkdir(store,{mode:0o700});const daemon=service();let client;
   const board={sessionId:'w14',canvasId:'canvas',permissions:['read','write']},clientToken=token();
-  const config={directory:store,library:path.join(sdk,'lib/axiom.framework/axiom'),documentId,
+  const config={directory:store,library:path.join(sdk,win?'bin/axiom.dll':'lib/axiom.framework/axiom'),documentId,
     origin:'http://127.0.0.1:43219',board,browserToken:token(),peerId:'w14',
     clients:[{token:clientToken,targets:[board]}],projectDirectory:projects};
   try {
@@ -62,6 +64,11 @@ async function run(store,source) {
     const before=json(await call('live_project_basis',{target}));
     const beforeImage=await call('live_screenshot',{target});
     const beforePng=Buffer.from(beforeImage.content.find(x=>x.type==='image').data,'base64');
+    if(win) {
+      const objects=before.index?.objects??before.visibleIndex?.objects;
+      assert.equal(objects.length,source?1:0);
+      if(source)assert.equal(digest(beforePng),first.pngSha256,'reopened rendering changed');
+    }
     const objectId=source?'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbc':'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab';
     const created=json(await call('live_project_create_shape',{target,basis:before.basis,shape:{objectId,kind:'rectangle',bounds:{x:source?100:40,y:40,width:30,height:20}}}));
     assert.equal(created.objectId,objectId);

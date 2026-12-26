@@ -1,7 +1,6 @@
 """Private owner-thread transport for the opt-in local headless host."""
 import base64
 import ctypes
-import fcntl
 import hashlib
 import json
 import os
@@ -9,6 +8,12 @@ import secrets
 import stat
 import sys
 import time
+
+if os.name == 'nt':
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from windows_store import Store
+else:
+    import fcntl
 
 MAX_FRAME = 192 * 1024 * 1024
 MAX_BYTES = 128 * 1024 * 1024
@@ -64,6 +69,9 @@ def unpack(value):
 
 def acquire(directory):
     global directory_fd, lock_fd
+    if os.name == 'nt':
+        directory_fd = Store(directory)
+        return
     if not isinstance(directory, str) or not os.path.isabs(directory) or os.path.realpath(directory) != directory:
         raise ValueError('INVALID_DIRECTORY')
     opened_dir = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -84,6 +92,8 @@ def acquire(directory):
     directory_fd, lock_fd = opened_dir, opened_lock
 
 def read_store():
+    if os.name == 'nt':
+        return directory_fd.read_store()
     try: fd = os.open('checkpoint.json', os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory_fd)
     except FileNotFoundError: return None
     try:
@@ -96,6 +106,8 @@ def read_store():
     finally: os.close(fd)
 
 def write_store(value):
+    if os.name == 'nt':
+        return directory_fd.write_store(value)
     data = json.dumps(value, separators=(',', ':')).encode()
     if len(data) > 64 * 1024 * 1024: raise ValueError('INVALID_STORE')
     name = '.checkpoint-' + secrets.token_hex(16)
@@ -110,6 +122,8 @@ def write_store(value):
         except FileNotFoundError: pass
 
 def read_managed():
+    if os.name == 'nt':
+        return directory_fd.read_managed(MAX_PROJECT)
     try: fd = os.open('project.axiom', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
     except FileNotFoundError: raise ValueError('MANAGED_FILE_MISSING')
     except OSError: raise ValueError('MANAGED_FILE_INVALID')
@@ -126,6 +140,8 @@ def read_managed():
 
 def write_managed(data, expected):
     if not data or len(data) > MAX_PROJECT: raise ValueError('PROJECT_TOO_LARGE')
+    if os.name == 'nt':
+        return directory_fd.write_managed(data, expected, MAX_PROJECT)
     before = None
     if expected is not None:
         if not isinstance(expected, str) or len(expected) != 71 or not expected.startswith('sha256:') or any(c not in '0123456789abcdef' for c in expected[7:]):
@@ -221,7 +237,7 @@ try:
             response = {'id':request_id, 'result':result}
         except Exception as error:
             response = {'id':message.get('id') if isinstance(message, dict) else None,
-                        'error':str(error) if str(error) in ('NATIVE_OUTCOME_UNKNOWN', 'OPEN_REJECTED', 'CLOSE_REJECTED', 'OWNER_BUSY', 'MANAGED_FILE_MISSING', 'MANAGED_FILE_INVALID', 'MANAGED_SOURCE_CHANGED', 'MANAGED_ALREADY_EXISTS', 'MANAGED_OUTCOME_UNKNOWN', 'PROJECT_TOO_LARGE') else 'HOST_REQUEST_FAILED'}
+                        'error':str(error) if str(error) in ('NATIVE_OUTCOME_UNKNOWN', 'OPEN_REJECTED', 'CLOSE_REJECTED', 'OWNER_BUSY', 'STORE_OUTCOME_UNKNOWN', 'MANAGED_FILE_MISSING', 'MANAGED_FILE_INVALID', 'MANAGED_SOURCE_CHANGED', 'MANAGED_ALREADY_EXISTS', 'MANAGED_OUTCOME_UNKNOWN', 'PROJECT_TOO_LARGE') else 'HOST_REQUEST_FAILED'}
         sys.stdout.write(json.dumps(response, separators=(',', ':')) + '\n')
         sys.stdout.flush()
         if response.get('error') == 'NATIVE_OUTCOME_UNKNOWN':
@@ -230,4 +246,6 @@ finally:
     if session is not None:
         lib.axiom_native_close(session)
     if lock_fd is not None: os.close(lock_fd)
-    if directory_fd is not None: os.close(directory_fd)
+    if directory_fd is not None:
+        if os.name == 'nt': directory_fd.close()
+        else: os.close(directory_fd)

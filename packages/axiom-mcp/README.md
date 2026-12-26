@@ -6,24 +6,27 @@
 
 ## 文件草稿
 
-使用 Node.js 22.14+ 和 Python 3；两个包发布并配置可访问的 npm registry 后，可运行 `npm install @mostorm/axiom-mcp`。以下为发布后的客户端配置示例，替换授权目录，按需自行配置：
+使用 Node.js 22.14+ 和 Python 3。Windows x64 文件模式需在 PATH 的绝对目录中提供受信的 64 位 CPython 3.12+（`python.exe`）。POSIX 继续使用 `python3`。两个包发布并配置可访问的 npm registry 后，可运行 `npm install @mostorm/axiom-mcp`。以下为发布后的客户端配置示例，替换授权目录，按需自行配置。
 
 ```json
 {
   "mcpServers": {
     "axiom": {
       "command": "npx",
-      "args": ["-y", "--package=@mostorm/axiom-mcp@0.7.0", "axiom-mcp", "--directory", "/绝对路径/授权目录", "--target", "source.axiom.json", "--output", "result.axiom.json"]
+      "args": ["-y", "--package=@mostorm/axiom-mcp@0.7.1", "axiom-mcp", "--directory", "/绝对路径/授权目录", "--target", "source.axiom.json", "--output", "result.axiom.json"]
     }
   }
 }
 ```
 
-目录必须存在；源和输出必须是不同的简单文件名。`--output` 可省略，省略时 `save_as` 明确拒绝。启动时固定目录设备号和 inode；每次文件访问用 Python `dir_fd`、`O_NOFOLLOW` 和核验的目录句柄，避免通过相对路径、目标符号链接或替换目录重定向。平台需支持这些 POSIX 操作；没有测试 Windows。请仅在明确授权且不被恶意进程写入的目录和目标上运行：有目录写权限的对手可以替换临时项或自行修改输出，源文件被同时写入时也不保证读到原子快照。
+目录必须存在，源和输出必须是不同的简单文件名。省略 `--output` 时 `save_as` 明确拒绝。只在明确授权且不被其他进程修改的目录和目标上运行。并发修改时不保证读到原子快照。
+
+- POSIX 以设备号和 inode 固定目录，使用 `dir_fd` 和 `O_NOFOLLOW`。
+- Windows x64 使用本地盘符绝对路径和规范目录名。随包的 Python 助手通过标准库调用 Windows 句柄接口，固定卷序列号和完整文件 ID，逐级拒绝重解析点。读取拒绝非普通文件和多硬链接，目标和输出不能仅大小写不同。不要使用 UNC、设备名、短名或目录联接。两个平台均限制为 8 MiB，拒绝非法 UTF-8 和重复 JSON 键。Windows 文件模式不需要安装 Native CLI，也不提供 W5 工程宿主。
 
 - `new_board` 创建内存空草稿；`open_board` 加载并校验源文件，返回草稿、会话 revision 及源文件内容 SHA-256。`query_draft` 可按 ID 查询；`query_board` 读取源文件。
 - `patch_board` 接受当前 revision 和有序的 `add`、`update`、`remove` 数组，值采用 SDK Scene JSON 对象。更新和删除需要完整 `before`，更新需相同 ID；旧 revision 和内容冲突拒绝。完整草稿经过 Web SDK 根入口的校验后一次性替换内存状态，失败不修改草稿；同值增加/修改和已不存在删除返回逐项幂等状态。校验不保证 Runtime 字体、导入或渲染成功。
-- `save_as` 只创建启动时授权的新输出：先在目录句柄下写临时文件并同步，再以排他硬链接发布，现有目标、包括符号链接，一律拒绝覆盖。不会自动覆盖已存在文件；如写入或系统调用中途失败，检查输出和临时文件后再决定如何恢复。未同步目录的情况下成功不保证断电耐久。
+- `save_as` 只创建启动时授权的新输出。助手在目录句柄下写入和同步临时文件，POSIX 使用排他硬链接，Windows 使用相对已核验目录句柄的无覆盖重命名。现有名称一律拒绝覆盖。写入响应丢失或返回 `FILE_WRITE_OUTCOME_UNKNOWN` 时先停止旧写者并只读核实输出和临时文件，不自动重放。成功不保证断电耐久。
 - `check_source` 对比 `open_board` 返回的版本与当前源文件字节，便于发现外部变更；它不是原子替换租约。此原型不提供覆盖保存，因而不会用先检查后覆盖冒充并发安全。`create_board` 只排他创建授权的空源文件。
 
 草稿 revision 是进程内令牌；重启、重新打开、新建后旧值失效。外部编辑源文件不会自动合并到草稿；调用者应检查版本并重新打开、解决冲突，再另存新文件。`new_board` 和 `open_board` 替换当前草稿，调用者须先保存需要保留的内容。
@@ -95,7 +98,7 @@ agent.stop();
 
 仓库及安装包中的 `dist/gateway-example.js` 是独立回环宿主，读取临时进程环境 `AXIOM_GATEWAY_ORIGIN`、`AXIOM_GATEWAY_SESSION_ID`、`AXIOM_GATEWAY_CANVAS_ID`、`AXIOM_GATEWAY_BROWSER_TOKEN`、`AXIOM_GATEWAY_CLIENT_TOKEN`；在已构建包内运行 `node dist/gateway-example.js`，它只输出端点而不输出凭据。通过可信渠道分别向浏览器和 MCP 客户端提供对应 secret；在客户端进程设置相同 session/canvas、客户端 secret 和 `AXIOM_GATEWAY_MCP_URL`，运行 `node dist/gateway-client-example.js` 可发现、精确选择并读取画板。两个示例不提供用户界面、持久授权或凭据分发。完成后停止服务并销毁临时凭据。
 
-约束：最多 16 个浏览器连接、32 个 MCP 会话、每个目标一个在途请求；帧和请求上限 12 MiB、PNG 上限 8 MiB，没有打开的 HTTP 流且空闲 15 分钟的 MCP 会话会被清理。独立 MCP Server/transport 绑定每个会话；锁定的 `@modelcontextprotocol/sdk` 为 1.32.3，高于官方跨客户端串线修复版本 1.26.0。浏览器使用 `@mostorm/axiom-live` 0.3.0，MCP 包候选 0.7.0；对应 SDK 2.11.0 开发候选。协议参见 [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[HTTP 授权](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) 和 [SDK 会话隔离公告](https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-345p-7cg4-v4c7)。
+约束：最多 16 个浏览器连接、32 个 MCP 会话、每个目标一个在途请求；帧和请求上限 12 MiB、PNG 上限 8 MiB，没有打开的 HTTP 流且空闲 15 分钟的 MCP 会话会被清理。独立 MCP Server/transport 绑定每个会话；锁定的 `@modelcontextprotocol/sdk` 为 1.32.3，高于官方跨客户端串线修复版本 1.26.0。浏览器使用 `@mostorm/axiom-live` 0.3.0，MCP 包候选 0.7.1；对应 SDK 2.11.0 开发候选。协议参见 [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[HTTP 授权](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) 和 [SDK 会话隔离公告](https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-345p-7cg4-v4c7)。
 
 ## 复现和证据
 

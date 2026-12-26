@@ -1,5 +1,6 @@
 """Pack the tested MCP dist and publish only the restored, verified archive."""
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -10,7 +11,8 @@ from tools.release.version_identity import SEMVER
 
 NAME = '@mostorm/axiom-mcp'
 ARCHIVE = 'axiom-mcp.tgz'
-REQUIRED = {'dist/server.js', 'dist/index.js', 'dist/index.d.ts', 'dist/files.py', 'README.md'}
+REQUIRED = {'dist/server.js', 'dist/index.js', 'dist/index.d.ts', 'dist/files.py',
+            'dist/windows_files.py', 'README.md'}
 
 
 def verify(path, expected, tested=None):
@@ -50,7 +52,8 @@ def pack(source, tested, output, env):
     package = metadata(source)
     (tested / 'package.json').write_text(json.dumps(package, indent=2) + '\n')
     output.mkdir(parents=True, exist_ok=True)
-    subprocess.run(['npm', 'pack', '--ignore-scripts', '--pack-destination', output.resolve()],
+    npm = 'npm.cmd' if os.name == 'nt' else 'npm'
+    subprocess.run([npm, 'pack', '--ignore-scripts', '--pack-destination', output.resolve()],
                    cwd=tested, check=True, env=env)
     path = output / f"mostorm-axiom-mcp-{package['version']}.tgz"
     verify(path, package, tested)

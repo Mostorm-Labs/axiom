@@ -21,6 +21,10 @@ def name_valid(name):
 
 
 def main(request):
+    if os.name == 'nt':
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from windows_store import project
+        return project(request, name_valid, LIMIT)
     directory = request.get('directory')
     if not isinstance(directory, str) or not os.path.isabs(directory) or os.path.realpath(directory) != directory:
         fail('PROJECT_DIRECTORY_INVALID')

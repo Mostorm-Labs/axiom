@@ -3,11 +3,13 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash,randomBytes} from 'node:crypto';
-import {copyFile,mkdir,readFile,realpath,writeFile} from 'node:fs/promises';
+import {copyFile,mkdir as posixMkdir,readFile,realpath,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {createInterface} from 'node:readline';
 import {pathToFileURL} from 'node:url';
 const [oldConsumerArg,oldSdkArg,newConsumerArg,newSdkArg,fixtureArg,outputArg,documentArg,resourceMode]=process.argv.slice(2);
+const win=process.platform==='win32' ? await import('./windows-host.mjs') : null;
+const mkdir=win?.privateDirectory??posixMkdir;
 if(!outputArg)throw Error('usage: upgrade-rollback.mjs OLD_CONSUMER OLD_SDK NEW_CONSUMER NEW_SDK FIXTURE NEW_OUTPUT [DOCUMENT_ID] [none]');
 const oldConsumer=await realpath(oldConsumerArg),oldSdk=await realpath(oldSdkArg),newConsumer=await realpath(newConsumerArg),newSdk=await realpath(newSdkArg),fixture=await realpath(fixtureArg),out=path.resolve(outputArg);
 await mkdir(out,{mode:0o700});const store=path.join(out,'store'),projects=path.join(out,'projects'),home=path.join(out,'home');
@@ -20,9 +22,9 @@ const moduleRoot=path.join(newConsumer,'node_modules/@modelcontextprotocol/sdk/d
 const {Client}=await import(pathToFileURL(path.join(moduleRoot,'index.js')));
 const {StreamableHTTPClientTransport}=await import(pathToFileURL(path.join(moduleRoot,'streamableHttp.js')));
 const env={PATH:process.env.PATH,HOME:home,TMPDIR:out,LANG:'C.UTF-8'};
-function service(consumer){
+function service(consumer,sdk){
   const host=path.join(consumer,'node_modules/@mostorm/axiom-headless-local/bin/axiom-headless.mjs');
-  const child=spawn(process.execPath,[host],{cwd:out,env,stdio:['pipe','pipe','pipe']}),pending=new Map();let id=0,stderr='';
+  const child=spawn(process.execPath,[host],{cwd:out,env:win?.hostEnvironment(sdk,home)??env,stdio:['pipe','pipe','pipe']}),pending=new Map();let id=0,stderr='';
   child.stderr.on('data',x=>stderr=(stderr+x.toString()).slice(-1000));
   const exited=new Promise(resolve=>child.once('exit',(code,signal)=>resolve({code,signal})));
   createInterface({input:child.stdout}).on('line',line=>{const m=JSON.parse(line),p=pending.get(m.id);if(p){pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error(m.error)):p.resolve(m.result);}});
@@ -31,9 +33,9 @@ function service(consumer){
 }
 let phase='initial',lastPublic;
 async function run(label,consumer,sdk,shapeId,input) {
-  phase=label;const daemon=service(consumer);let client,stopped=false;
+  phase=label;const daemon=service(consumer,sdk);let client,stopped=false;
   const board={sessionId:'upgrade',canvasId:'canvas',permissions:['read','write']},clientToken=token();
-  const config={directory:store,projectDirectory:projects,library:path.join(sdk,'lib/axiom.framework/axiom'),documentId,
+  const config={directory:store,projectDirectory:projects,library:path.join(sdk,win?'bin/axiom.dll':'lib/axiom.framework/axiom'),documentId,
     origin:'http://127.0.0.1:43219',board,browserToken:token(),peerId:'upgrade-host',clients:[{token:clientToken,targets:[board]}],autoAuthorize:true};
   try {
     const start=await daemon.send('start',{config});
@@ -76,5 +78,7 @@ try {
   assert.equal(await readFile(path.join(projects,'sentinel.txt'),'utf8'),'unchanged');
   assert.equal(hash(await readFile(path.join(projects,'old.axiom'))),a.outputSha256);
   assert.equal(hash(await readFile(path.join(projects,'new.axiom'))),b.outputSha256);
-  console.log(JSON.stringify({phases:[a,b,c],sourceHash,sentinelPreserved:true,scope:'local old-source repack, new candidate, old-source repack; no published old host package'},null,2));
+  console.log(JSON.stringify({phases:[a,b,c],sourceHash,sentinelPreserved:true,scope:win?
+    'adapted historical Windows host, current host, adapted historical host. Original rollback unqualified':
+    'local old-source repack, new candidate, old-source repack; no published old host package'},null,2));
 }catch(error){console.error(JSON.stringify({phase,error:String(error),storePreserved:store,sourceHash}));process.exitCode=1;}

@@ -20,7 +20,8 @@ const parse=r=>{assert(!r.isError,JSON.stringify(r));return JSON.parse(r.content
 const quantiles=values=>{const a=[...values].sort((x,y)=>x-y), q=p=>Number(a[Math.ceil(a.length*p)-1].toFixed(3));return {n:a.length,p50_ms:q(.5),p95_ms:q(.95),p99_ms:q(.99)};};
 const commands={native:[native,'mcp'],typescript:[process.execPath,server]};
 async function connect(label,directory,target,output,dropLog) {
-  let [command,...args]=commands[label]; args.push('--directory',directory,'--target',target,'--output',output);
+  let [command,...args]=commands[label]; args.push('--directory',directory,'--target',target);
+  if(output)args.push('--output',output);
   if(dropLog){args=[relay,dropLog,command,...args];command=process.execPath;}
   const client=new Client({name:'axiom-w13-sdk-client',version:'1.0.0'});
   await client.connect(new StdioClientTransport({command,args,stderr:'inherit'}));return client;
@@ -58,12 +59,19 @@ try {
  try {
   const opened=parse(await call(failing,'open_board'));const before=opened.scene.objects[0];after=structuredClone(before);after.transform[4]+=7;
   const updated=parse(await call(failing,'patch_board',{revision:opened.revision,changes:[{action:'update',before,after}]}));
-  let timedOut=false;try {await failing.callTool({name:'save_as',arguments:{revision:updated.revision}},undefined,{timeout:1500});} catch {timedOut=true;}assert(timedOut);
+  let timedOut=false;try {await failing.callTool({name:'save_as',arguments:{revision:updated.revision}},undefined,{timeout:1500});} catch (e) {timedOut=true;assert.equal(e.code,-32001);}assert(timedOut);
   assert.equal(await readFile(log,'utf8'),'forwarded save\ndropped save response\n');
-  const read=parse(await call(failing,'query_draft'));assert.deepEqual(read.scene.objects[0],after);
-  assert.deepEqual(JSON.parse(await readFile(path.join(fault,'saved.axiom.json'),'utf8')).objects[0],after);
+  const read=parse(await call(failing,'query_draft'));assert.equal(read.revision,updated.revision);
+  const expected=structuredClone(initial);expected.objects[0]=after;
+  assert.deepEqual(read.scene,expected);
+  assert.deepEqual(JSON.parse(await readFile(path.join(fault,'saved.axiom.json'),'utf8')),expected);
+  assert.deepEqual(await readFile(path.join(fault,'source.axiom.json')),source);
  } finally {await failing.close();}
- const fallback=await connect('typescript',fault,'saved.axiom.json','unused.axiom.json');
- try {assert.deepEqual(parse(await call(fallback,'open_board')).scene.objects[0],after);} finally {await fallback.close();}
+ const fallback=await connect('typescript',fault,'saved.axiom.json');
+ try {
+  const reopened=parse(await call(fallback,'open_board')),expected=structuredClone(initial);expected.objects[0]=after;
+  assert.deepEqual(reopened.scene,expected);
+  assert.equal(reopened.sourceVersion,sha(await readFile(path.join(fault,'saved.axiom.json'))));
+ } finally {await fallback.close();}
  console.log(JSON.stringify({platform:process.platform,architecture:process.arch,node:process.version,client:'@modelcontextprotocol/sdk Client and StdioClientTransport',nativeSha256:sha(await readFile(native)),typescriptServerSha256:sha(await readFile(server)),fixtureSha256:sha(source),results,rollback:'native save response deliberately dropped after server response; no replay; inspect live draft and saved file, stop native, open saved file through TypeScript',limitations:'synthetic Scene draft, local files; injected response loss, no Runtime document or production client UI'},null,2));
 } finally {await rm(dir,{recursive:true,force:true});}
