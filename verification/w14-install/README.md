@@ -6,6 +6,8 @@ For the Windows Native SDK, CLI and TS file probes, see
 For the opt-in Windows W5 AXMB host, see the separate [clean install and
 recovery checks](WINDOWS-W5.md) and [observed results](WINDOWS-W5-RESULTS.md).
 The adapted historical drill leaves the original Windows rollback gate open.
+See the [Windows candidate results and independent AXMB probe](WINDOWS-FINAL.md)
+for the subsequent offline installation and readback.
 
 `installed.mjs` runs the installed, explicitly selected W5 host and installed
 official MCP client from a private npm consumer. It takes the consumer root,

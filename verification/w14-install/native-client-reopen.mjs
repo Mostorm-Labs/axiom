@@ -8,6 +8,8 @@ import {createInterface} from 'node:readline';
 import {pathToFileURL} from 'node:url';
 
 const [consumerArg,sdkArg,runArg,proofArg]=process.argv.slice(2);
+const win=process.platform==='win32'?await import('./windows-host.mjs'):null;
+if(win)assert(proofArg,'Windows requires a same-run proof');
 if(!runArg)throw Error('usage: native-client-reopen.mjs CONSUMER SDK RUN [FRESH_SOURCE_PROOF]');
 const consumer=await realpath(consumerArg),sdk=await realpath(sdkArg),run=await realpath(runArg);
 const report=JSON.parse(await readFile(path.join(run,'client-2.log'),'utf8'));
@@ -30,8 +32,8 @@ const sha=b=>createHash('sha256').update(b).digest('hex'),token=()=>randomBytes(
 const input=path.join(run,'projects/new.axiom'),output=path.join(run,'projects/independent.axiom');
 assert.equal(sha(await readFile(input)),report.originalSha256);assert.equal(sha(await readFile(output)),report.projectSha256);
 assert.equal(sha(await readFile(path.join(run,'projects/independent.png'))),report.pngSha256);
-const store=path.join(run,'reopen-store');await mkdir(store,{mode:0o700});
-const env={PATH:process.env.PATH,HOME:path.join(run,'home'),TMPDIR:path.join(run,'tmp'),LANG:'C.UTF-8'};
+const store=path.join(run,'reopen-store');await (win?.privateDirectory??mkdir)(store,{mode:0o700});
+const env=win?.hostEnvironment(sdk,path.join(run,'home'))??{PATH:process.env.PATH,HOME:path.join(run,'home'),TMPDIR:path.join(run,'tmp'),LANG:'C.UTF-8'};
 const child=spawn(process.execPath,[host],{cwd:run,env,stdio:['pipe','pipe','pipe']});
 const pending=new Map();let counter=0,stderr='',client,stopped=false;
 child.stderr.on('data',x=>stderr=(stderr+x.toString()).slice(-2000));
@@ -41,8 +43,8 @@ createInterface({input:child.stdout}).on('line',line=>{const m=JSON.parse(line),
 const send=(action,fields={})=>new Promise((resolve,reject)=>{const id=++counter,timer=setTimeout(()=>{pending.delete(id);reject(Error('SERVICE_TIMEOUT '+stderr));},60000);
   pending.set(id,{resolve,reject,timer});child.stdin.write(JSON.stringify({id,action,...fields})+'\n');});
 try {
-  const board={sessionId:'w14-native-client',canvasId:'canvas',permissions:['read','write']},clientToken=token();
-  const config={directory:store,projectDirectory:path.join(run,'projects'),library:path.join(sdk,'lib/axiom.framework/axiom'),
+  const board={sessionId:'w14-native-client',canvasId:'canvas',permissions:win?['read']:['read','write']},clientToken=token();
+  const config={directory:store,projectDirectory:path.join(run,'projects'),library:path.join(sdk,win?'bin/axiom.dll':'lib/axiom.framework/axiom'),
     documentId:report.documentId,origin:'http://127.0.0.1:43219',board,browserToken:token(),peerId:'w14-native-client',
     clients:[{token:clientToken,targets:[board]}]};
   const start=await send('start',{config});

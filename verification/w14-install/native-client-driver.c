@@ -3,6 +3,12 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <wchar.h>
+#include <windows.h>
+#endif
 
 #define MAX_INPUT (128u * 1024u * 1024u)
 
@@ -30,7 +36,16 @@ static int write_buffer(axiom_native_buffer h) {
     return ok;
 }
 
+#ifdef _WIN32
+int wmain(int argc, wchar_t **argv) {
+    wchar_t loaded[32768];
+    HMODULE dll = GetModuleHandleW(L"axiom.dll");
+    DWORD length = dll ? GetModuleFileNameW(dll, loaded, ARRAYSIZE(loaded)) : 0;
+    if (argc != 2 || !length || length >= ARRAYSIZE(loaded) || _wcsicmp(loaded, argv[1]) ||
+        _setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1) return 6;
+#else
 int main(void) {
+#endif
     char session[33] = {0};
     if (axiom_native_initialize(NULL, 0) != AXIOM_NATIVE_OK) return 2;
     for (;;) {
