@@ -72,3 +72,145 @@ temporary SDK directories. Do not mix its artifacts with 2.11.0.0. W5's
 operations, so W5 cannot currently be claimed as a Windows standalone host.
 The baseline TS Windows failure and the Linux SDK gap remain unresolved. No
 platform has yet passed the complete W14 gate; existing defaults stay unchanged.
+
+## Same-source local candidates and version round trips
+
+The product candidate was committed locally as
+`099372fee96a421a025acc50fbe95712770a3edb`, parent
+`4c915dfb8bcfa35e7c1ea7f065d684742c42032e`, tree
+`f2c964a5f3d7301da60279b6e054da6c4a14332a`. The integration branch was
+rechecked at the same parent; its local merge with the product candidate is
+the candidate itself. No push or publication was performed. The later
+verification-only changes in this directory do not change the tested product
+source. Recheck the remote and repeat affected tests if integration advances.
+
+On 2026-12-27, clean macOS arm64 candidates were built from the exact product
+commit. The Native SDK and CLI package report 2.11.0.0, Build 0,
+`dirty:false`, NOT_QUALIFIED. All 23 Native manifest hashes matched, and
+`readBuildInfo()` from the installed Runtime returned the exact source
+revision. The CLI ZIP passed strict ad hoc signature verification and the
+existing offline command, error, no-overwrite and PNG checks. The matching Web
+SDK archive was independently extracted with the release verifier; all 48
+installed npm files matched its manifest, with root-only SDK exports. The
+matching MCP npm package reports 0.7.0. The local host tarball reports its
+source and dirty state and its 82 installed files matched its manifest.
+
+| Local candidate | SHA-256 |
+| --- | --- |
+| Native manifest | `b9871d38f9ad31c0ff4ad339cb6857624431080e1f6a2fa1b1f9f1a8dcb0a954` |
+| Native CLI | `d586ac567b5dadf275a63951294c6459095be83782ccfd4a5e24118cb888ef36` |
+| Native CLI ZIP | `0099d256eec91fe5ae9ad121b09c02bbb7ba00e5ca596c4caff573e783fea8b0` |
+| Web SDK ZIP | `8cf8b67b9dc7b9d48e912bcdee9be6fc5793b38c10a030b3764210143727add4` |
+| Web SDK npm tarball | `a8e2529338299b3823d10f76030bf7303e0ba41cbd42632eb6da40e29a4c783c` |
+| Web WASM | `a1ff560230c185e06ad2a8f4e156f12bffdad8adaede511e73f28c66cf95677f` |
+| MCP 0.7.0 npm tarball | `81abc8b953e354f61e34b6fd152987582364087c19403f94b2bb2231895d693d` |
+| Local W5 host npm tarball | `7d37398b1fe7f5bd10b82c303e73970482e246b4bbd87aabb1fb1b340a2bdbcf` |
+
+The old candidate was independently built from clean
+`e9c8bfa4af681ff7f34978ee4f5573715bd18e85`, tree
+`32d2389838780443c256b6cee590de28a265bd75`, with the same accepted Semantic
+and Skia locks. Native 2.10.0.0's 23 files, strict ad hoc signatures, CLI
+offline checks and Runtime `readBuildInfo()` passed; the installed 2.10.0 Web
+SDK's 48 files matched its verified archive. The old MCP package is 0.6.0.
+The W5 host was locally repackaged from this old source with W14's staging
+mechanism and a `0.0.0` local package label: this is a real old-source
+installation, but is not a claim that such a package was previously published.
+The first old Native build failed before configuration because the isolated
+HOME lacked the Semantic Store. A private copy of the accepted Store packages
+then resolved offline, and the separate second build passed without network.
+
+| Old-source local candidate | SHA-256 |
+| --- | --- |
+| Native manifest | `b3c3b164630fb5c04e74f192b1dffe8d512775db2adca5ecd6e2f1a354496181` |
+| Native CLI | `87c3d3f85e7ec5cfda35bb9d9dc3488f945b5032d891ffb6d075d1df05ced2eb` |
+| Native CLI ZIP | `866a920bb61fdde0d796e49a5a7493fbeb088085558634de45fa9d23568b5b54` |
+| Web SDK ZIP | `1799a82b4d95d54ed67dd42c75f3da079c8f324dd7f21d87e78af8fe41897500` |
+| Web SDK npm tarball | `a99d44d2d070bd851e2b917afbf52788e1b91934509a1a7a723985f9d96e561e` |
+| Web WASM | `0848ba718052775ea4558241452da3ccb1211d33f3741e052c106e5c1ad7528f` |
+| MCP 0.6.0 npm tarball | `354c5248adf69d848821996deb670448ad77584083c04489e036988758b843a2` |
+| Local old-source W5 host tarball | `9681f0a76c942fcb82c01bd21fd573f3be35e0fc352fa4f2eadc79c2897ee1a3` |
+
+The initial npm resolution used exact direct dependencies but two transitives
+were newer than the repository lock. That result is not presented as a locked
+dependency install. A first attempt to seed the repository lock offline failed
+because the private npm cache lacked an exact tarball; it was fetched into the
+task-local cache. `make-consumer-lock.py` then seeded old and new host and TS
+consumers from their respective source locks and local tarball integrities.
+All four performed a fresh `npm ci --offline`; the 96 non-development
+dependencies matched their source lock's versions, URLs and integrities. Host
+manifests and both SDK manifests matched again, and the tests below were rerun
+against those locked installations. A deliberately wrong source revision was
+rejected before an output directory was created. `npm ci` validates package
+integrity; the package manifests do not independently inventory every npm
+dependency file after installation.
+
+With repository file-data reads denied outside the disposable candidate and
+installed package paths, an official MCP client exercised the current installed
+W5 host and Native CLI. The host created an AXMB project, edited it through the
+Gateway, verified the PNG changed, saved a managed version, published a
+no-replace `.axiom`, stopped, and opened and edited it in a second process.
+The source and sentinel were unchanged. The extracted Native CLI separately
+passed its Scene draft file and PNG checks. Installed 0.7.0 TS and Native each
+passed 100 draft patch/read rounds, stale and duplicate-output checks and an
+injected dropped-save-response drill; the saved file and live draft were read
+back before stopping Native and explicitly reopening in TS, without replay.
+Those calls are Scene-draft checks; they do not execute Web WASM or prove Live
+or AXMB persistence. A separate installed-TS Live bridge assertion uses a mock
+Controller and is not a real Live result.
+
+For a resource-bearing AXMB fixture, an old-source installed W5 owner edited and
+saved a synthetic project, stopped, the new owner reopened the **same** private
+managed store and saved a second edit, then the old owner reopened and saved a
+third edit. Object counts advanced 2→3→4→5 and saved versions 7→10→13;
+fresh grants, targets and bases were used after each restart. The original,
+both earlier exports and a sentinel remained unchanged. This run included the
+authorized CJK font resource but preceded the corrected npm transitive locks.
+The same old/new/old drill was repeated with the locked installations and a
+small AXMB fixture generated by the old 2.10.0.0 Runtime: object counts
+0→1→2→3, saved versions 5→8→11, original and earlier files and sentinel
+preserved. Separately, locked installed TS 0.6.0→0.7.0→0.6.0 opened, edited
+and saved three distinct `.axiom.json` drafts, preserving the source and
+sentinel. None of these results demonstrates power-loss durability.
+
+The independent installed Web SDK browser consumer is **not yet passed**. Its
+first run used a fresh profile, private HOME and the repository-data denial
+sandbox; Chrome's DevTools endpoint appeared, but no output file or diagnostic
+was produced before the driver waited indefinitely. After confirming the input
+hash was unchanged, the task's driver process was terminated. The profile had
+no remaining matching process, open files or listening DevTools port. The
+cause is not established. The driver now records CDP timeouts, disconnects and
+cleanup; it has not been rerun. The original failed profile and log must remain
+available until diagnosis, and the retry must retain the source-denial sandbox.
+The prepared retry profile additionally denies writes under the user home
+outside the task candidate; its repository-read denial, candidate-read allow,
+outside-write denial and candidate-write allow controls were checked without
+starting a browser.
+Consequently no cross-application acceptance, no macOS default switch, and no
+complete W14 acceptance is claimed. Windows and Linux limitations above remain.
+
+### Source-denied browser diagnostic retry
+
+The subsequent retry used the corrected bounded CDP and cleanup driver, a
+fresh Chrome profile and HOME, the locked installed Web SDK and host, and an
+outer macOS sandbox denying repository file data except the disposable
+candidate and denying writes in the user home except that candidate. Controls
+confirmed both denials and both candidate-path exceptions. Before starting
+Chrome, an independent Native read opened the closed synthetic AXMB input,
+SHA-256 `3231dec166d958b6e2f9fc4f99073b1ac5a15aca67a17595e0a22cad36b7b940`,
+and observed four objects (sticky, image, two shapes), three resource blobs and
+three Runtime resources. This is Native preflight, not browser validation.
+
+The loopback server started and Chrome reported a DevTools endpoint, but the
+CDP connection closed before `application_ready`. Chrome stderr repeatedly
+reported `sandbox initialization failed: Operation not permitted` and GPU and
+network subprocess exits, followed by `GPU process isn't usable`; the browser
+terminated with SIGTRAP. Crashpad attempts to write in the real user Chrome
+directory were denied by the outer sandbox. No browser AXMB or PNG was
+published, and the input SHA-256 remained unchanged. The isolated profile had
+no matching process, open files or listening DevTools port after exit. The
+full diagnostic log SHA-256 was
+`3ad3cd6bfc8787828fadc9e757cfd55d5143508f74bb856dad15875e4e39183a`.
+This identifies the second attempt's startup failure; it does not prove the same
+cause for the first, silent failure. The application did not load, so there
+is no independent Web editing, resource preservation or cross-application
+acceptance. The tested source-read and user-file isolation was not relaxed.
