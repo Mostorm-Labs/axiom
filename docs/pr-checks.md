@@ -6,7 +6,7 @@
 
 正式 verify 的 Linux classify 复用现有差异与版本重建，在合并提交上核对 base、head 双亲。普通运行从 base 提取分类代码，首次安装或改策略时保留 base 的选择下限及模拟器要求。PR 修改工作流本身仍须独立审查，仓内脚本无法替代外部规则。草稿和已验证的等价运行沿用原分支。没有第二个门禁或第二套平台作业。
 
-每次正式分类保留一天的 pr-plan 制品，含 plan.json。摘要列出前 200 条原因。baseline 为现行分类器对同一差异的结果，candidate 是试点计划，selected 才派发。trusted 是策略变更时额外生效的下限。status 是 NUL 分隔的 Git name-status 字段序列转成的数组。新增或删除任务按 reasons 逐项对照，未知路径见 unknown。检查执行与组合回执仍以 pr_gate.py 为准。
+每次正式分类保留一天的 pr-plan 制品，含 plan.json。摘要列出前 200 条原因。baseline 为受信分类器对同一差异的结果，candidate 是试点计划，selected 才派发。策略变更时 trusted 包括主线要求追加的检查，floor_kept 列出候选没有选择、实际仍须运行的项。added 和 removed 只比较候选与基线。status 是 NUL 分隔的 Git name-status 字段序列转成的数组。逐个文件看 reasons 的 rule、lanes 及候选的 explanation、candidate，未知路径见 unknown。检查执行与组合回执仍以 pr_gate.py 为准。
 
 ```sh
 python3 tools/ci/impact.py BASE HEAD MERGE CHANGED_FILE_COUNT
@@ -16,6 +16,23 @@ python3 -m unittest tools.ci.test_impact tools.ci.test_scope tools.ci.test_pr_ga
 ```
 
 本地使用完整历史和实际两亲合并提交。不要检出或执行历史代码。tools/ci/policy/mode 通过独立评审变更，enabled 启用已审核缩减，compare 只对照并派发现行选择，legacy 取消缩减并保留新增必要项。任何漏选、发布方无法识别门禁或证据不完整时回退 legacy。当前 PR 的模式编辑不能给自己减测。重放始终检查 enabled 的冻结预期。
+
+### 修改分类规则时如何派发
+
+classify.py 的 PR_PLAN_INPUTS 只登记 Linux 直接消费的路径。修改任一登记文件都在 classify 读取完整 Git 历史并重放，文件增删和改名两端都参与判断。ci 作业运行工作流语法、分类与门禁负例、路由及发布边界、ABI、FC08 和文档检查。若另选 docs，文档检查由该作业运行一次。删除必要的脚本、测试或数据使对应步骤失败。独立的 pr-gate 仍要求 ci 成功。
+
+| 路径 | 直接消费者 | 更新后的受信基线单改 |
+| --- | --- | --- |
+| tools/ci/impact.py、tools/ci/test_impact.py | Linux 选择、对照及其契约测试 | ci |
+| tools/ci/policy/history.tsv | 双亲差异重放与冻结预期 | ci |
+| tools/ci/policy/mode、tools/ci/policy/notices.txt | 试点模式与通知两态证明 | ci |
+| 同时改以上五个输入及 docs/pr-checks.md | 以上检查及文档校验 | ci、docs |
+| 五个输入加 sdk/react-native/windows/AxiomModule.h | RNW 宿主、Windows SDK 和适配器 | ci、rn、rnw、windows |
+| 五个输入加 sdk/native/src/metal_surface.mm | 共享原生消费者 | ci、rn、rnw、windows、apple、macos、android |
+
+首次安装以 772a44ec 的旧分类器为准。旧规则把这五个路径各自视为 17 项共享输入，加文档共 18 项。候选为 ci、docs，但实际派发保留 18 项。表中更新后的选择来自本地模拟，只有主线接受新分类器后才适用。不得直接用工作区运行 impact.py 的输出代替带下限的派发。
+
+策略改动从 base 提取受信分类器，先生成同一差异的下限。再用候选的 `--floor` 取并集，核对下限文件摘要、合并身份、模拟器和 Mac 模式。主线已有历史表时，重放用 `--trusted-history` 保护已登记样本、原有证据及检查下限。仅当主线尚未安装该规划器时，使用旧 classify.py 并强制重放。replay_inputs 可核对触发重放的路径。其他 tools/ci 文件沿用各自消费者，未登记的工具仍选共享构建与基础设施。可执行位、异常文件类型和 PR 门禁写权限变更触发保守检查。
 
 ### 低风险边界
 
@@ -48,7 +65,7 @@ history.tsv 保存 31 个合并提交及期望选择，含 #208 的真实改名�
 | Windows Demo、Windows 专用验证 | Windows SDK 与适配器 |
 | macOS 实现 | macOS ARM64 编译与 RN 合同 |
 | 共享运行时、底层协议、根构建 | G0、G1、协议、Web、Windows、iOS、macOS、Android、适配器、RN、Live、MCP、Orca、技能 |
-| 工具链和工作流 | 共用覆盖加基础设施，涉及生产器时加对应合同，路由与门禁本身全选 |
+| 工具链和工作流 | 共用覆盖加基础设施，涉及生产器时加对应合同。精确登记的路由、分类和门禁见下表 |
 
 具体路径见 tools/ci/classify.py。iOS 沿用既有设备和模拟器选择，Android 两个 ABI。RN 合同测试不代表真实设备交互或发布资格。main、正式 SDK、专用真机与 soak 继续按原工作流执行。PR 不产生发布身份。
 
@@ -56,7 +73,7 @@ history.tsv 保存 31 个合并提交及期望选择，含 #208 的真实改名�
 
 [PR 205 的检查](https://github.com/Mostorm-Labs/axiom/actions/runs/51309210963) 实测最终成功 20 项，含第二次尝试总计 35 分 05 秒。第一次 Windows SDK 排队 12 秒，执行 22 分 14 秒。按相同文件清单离线重放，新规则预计 7 项，包括分类、RN、Live、Web SDK、Windows SDK、Windows 适配器和汇总。减少 13 个任务并不等于墙钟时间缩短 65%。Windows 编译仍可能超过 5–10 分钟目标，新规则在该历史提交上的实际排队和执行时间未知。
 
-计时按单次 attempt 的 job started_at 减 created_at 和 completed_at 减 started_at 计算。总时长按 run 创建到完成计算，包含依赖等待和重试，不累加并行任务。路由自身改动需要全量验证，不能当作普通 PR 的耗时样本。
+计时按单次 attempt 的 job started_at 减 created_at 和 completed_at 减 started_at 计算。总时长按 run 创建到完成计算，包含依赖等待和重试，不累加并行任务。首次安装的下限可能与后续路由改动不同，应分开统计。
 
 ## 主线脚本与平台检查
 
@@ -72,7 +89,7 @@ main-route.cjs 由 main-regression 调用。PR 的通用分配、发布编排、
 | main-local-win.yml | ci、Windows SDK、Windows 适配器与 RN 合同 |
 | apple-adapter.sh | ci、iOS 设备及模拟器编译、Apple 适配器 |
 | 路由 README 或 docs | docs |
-| 分类器、PR 汇总实现及 pr-gate.yml | 旧规则 CI_ONLY，策略修改额外取受信基线与候选并集 |
+| 分类器、版本范围、PR 汇总实现及对应测试、pr-gate.yml | ci 和真实历史重放。策略修改额外取受信基线与候选并集 |
 
 mac_host 不接入自托管组，不运行真实发布操作。Mac 准备脚本也供发布使用，
 因此保留发布边界测试。PR 的 SDK 打包作业不调用这些主线分配脚本，

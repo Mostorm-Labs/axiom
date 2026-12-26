@@ -38,6 +38,18 @@ def fingerprint(ref, paths):
     return digest.hexdigest()
 
 
+def changed_planner_modes(refs, paths):
+    """Absence on either side is OK. Scripts and data must stay regular files."""
+    if not paths:
+        return set()
+    changed = set()
+    for ref in sorted(set(refs)):
+        for entry in git("ls-tree", "-z", ref, "--", *paths).split(b"\0"):
+            if entry and not entry.startswith(b"100644 blob "):
+                changed.add(entry.split(b"\t", 1)[1].decode())
+    return changed
+
+
 def notice(old, new, paths):
     workflows = [p for p in paths if re.fullmatch(r"\.github/workflows/[\w-]+\.yml", p)]
     scripts = [p for p in paths if re.fullmatch(r"tools/release/\w+\.py", p)]
@@ -82,6 +94,8 @@ def compare(base, head, merge, count=None, mode="enabled"):
         raise ValueError("incomplete diff; refusing selection")
     policy = sorted(p for p in paths if p.startswith("tools/ci/") or
                     p == ".github/workflows/pr-gate.yml")
+    replay_inputs = sorted(classify.PR_PLAN_INPUTS.intersection(paths))
+    mode_changes = changed_planner_modes((ancestor, head, base, merge), replay_inputs)
     fallback = []
     if policy:
         fallback.append("policy change: baseline floor")
@@ -116,6 +130,18 @@ def compare(base, head, merge, count=None, mode="enabled"):
         if proof and path in proof["paths"]:
             checks = {"ci", "release"}
             reason = "reviewed dispatch, sender and paired mock suite: " + proof["direction"]
+        if path == ".github/workflows/pr-gate.yml":
+            # The gate's read-only contract is enforced by test_scope. Never
+            # treat a write grant or a privileged trigger as a planner edit.
+            workflow = git("show", merge + ":" + path)
+            if re.search(rb"""(?:\bpull_request_target\b|:\s*['"]?write(?:-all)?\b)""", workflow):
+                checks.update(classify.LANES)
+                reason = "PR gate privilege change; require all checks"
+                fallback.append(reason)
+        if path in mode_changes:
+            checks.update(classify.LANES)
+            reason = "unexpected planner file type or permissions; require all checks"
+            fallback.append(reason)
         if path.startswith("docs/") and not path.endswith(".md"):
             checks |= {"docs", "ci"}
             reason = "machine-readable documentation or executable input"
@@ -148,6 +174,7 @@ def compare(base, head, merge, count=None, mode="enabled"):
     status = git("diff", "--name-status", "-M", "-z", ancestor, head, "--").decode().split("\0")
     return dict(base=base, head=head, ancestor=ancestor, merge=merge,
                 changed_count=count, status=status[:-1],
+                replay_inputs=replay_inputs,
                 evidence={"ci": "workflow lint, routing, ABI and FC08 contracts",
                           "release": "release and desktop contract suites",
                           "headless": "pr-mac installed server and Web receipt"},
@@ -163,44 +190,78 @@ def compare(base, head, merge, count=None, mode="enabled"):
                 simulator=old["simulator"], mac=classify.mac_mode(selected))
 
 
-def replay():
-    with (POLICY / "history.tsv").open() as stream:
-        for case in csv.DictReader(stream, delimiter="\t"):
-            merge = case["merge"]
-            count = None if case["event_count"] == "-" else int(case["event_count"])
-            report = compare(merge + "^1", merge + "^2", merge, count)
-            if case["tested_tree"] not in ("-", report["tree"]):
-                raise ValueError("observed merge tree mismatch")
-            minimum = case["minimum"]
-            report["baseline_only"] = (sorted(set(report["baseline"]) - set(case["observed"].split(",")))
-                                       if case["run"] != "-" else None)
-            report["observed_only"] = (sorted(set(case["observed"].split(",")) - set(report["baseline"]))
-                                       if case["run"] != "-" else None)
-            expected = minimum.split(",")
-            if expected != report["selected"]:
-                raise ValueError("unexpected checks for " + case["pr"])
-            print(json.dumps(dict(case=case, plan=report)))
+def apply_floor(result, floor):
+    """Use the trusted plan for the same diff, including pre-planner bases."""
+    for key in ("base", "head", "ancestor", "merge", "tree"):
+        if key in floor and floor[key] != result[key]:
+            raise ValueError("stale trusted " + key)
+    required = set(floor["selected"])
+    if not required or not required <= classify.LANES or type(floor["simulator"]) is not bool:
+        raise ValueError("invalid trusted floor")
+    reasons = {item["path"]: item for item in floor["reasons"]}
+    if set(reasons) != {item["path"] for item in result["reasons"]}:
+        raise ValueError("trusted and candidate paths disagree")
+    for item in result["reasons"]:
+        original = reasons[item["path"]]
+        item["rule"], item["lanes"] = original["rule"], original["lanes"]
+    # Keep both the proposed delta and the actual, non-reducible dispatch
+    # visible. In particular the first installation has no trusted impact.py.
+    result["baseline"] = floor.get("baseline", floor["selected"])
+    result["trusted"] = sorted(required)
+    result["added"] = sorted(set(result["candidate"]) - set(result["baseline"]))
+    result["removed"] = sorted(set(result["baseline"]) - set(result["candidate"]))
+    result["floor_kept"] = sorted(required - set(result["candidate"]))
+    result["selected"] = sorted(required.union(result["selected"]))
+    result["simulator"] |= floor["simulator"]
+    result["mac"] = classify.mac_mode(set(result["selected"]))
+    result["fallback"].append("bootstrap or policy change: union with trusted base")
+    return result
+
+
+def history(path):
+    with path.open() as stream:
+        rows = list(csv.DictReader(stream, delimiter="\t"))
+    cases = {row["merge"]: row for row in rows}
+    if (len(cases) != len(rows) or len(cases) < 30
+            or len({row["pr"] for row in rows}) != len(rows)
+            or any(not re.fullmatch("[0-9a-f]{40}", rev) for rev in cases)):
+        raise ValueError("incomplete or invalid historical replay corpus")
+    return cases
+
+
+def replay(trusted_history=None):
+    cases = history(POLICY / "history.tsv")
+    if trusted_history:
+        for merge, prior in history(trusted_history).items():
+            current = cases.get(merge)
+            if (not current or any(current[k] != v for k, v in prior.items() if k != "minimum")
+                    or not set(prior["minimum"].split(",")) <= set(current["minimum"].split(","))):
+                raise ValueError("missing trusted replay coverage for " + merge)
+    for merge, case in cases.items():
+        count = None if case["event_count"] == "-" else int(case["event_count"])
+        report = compare(merge + "^1", merge + "^2", merge, count)
+        if case["tested_tree"] not in ("-", report["tree"]):
+            raise ValueError("observed merge tree mismatch")
+        observed = set(case["observed"].split(","))
+        report["baseline_only"] = sorted(set(report["baseline"]) - observed) if case["run"] != "-" else None
+        report["observed_only"] = sorted(observed - set(report["baseline"])) if case["run"] != "-" else None
+        if case["minimum"].split(",") != report["selected"]:
+            raise ValueError("unexpected checks for " + case["pr"])
+        print(json.dumps(dict(case=case, plan=report)))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument("--trusted-history", type=Path)
     parser.add_argument("--mode", choices=["legacy", "compare", "enabled"], default=(POLICY / "mode").read_text().strip())
     parser.add_argument("--floor", type=Path)
     parser.add_argument("refs", nargs="*")
     args = parser.parse_args()
     if args.replay:
-        replay()
+        replay(args.trusted_history)
     else:
         result = compare(*args.refs, mode=args.mode)
         if args.floor:
-            floor = json.loads(args.floor.read_text())
-            baseline = set(floor["selected"])
-            if not baseline or not baseline <= classify.LANES:
-                raise ValueError("invalid trusted floor")
-            result["trusted"] = sorted(baseline)
-            result["selected"] = sorted(baseline.union(result["selected"]))
-            result["simulator"] |= floor["simulator"]
-            result["mac"] = classify.mac_mode(set(result["selected"]))
-            result["fallback"].append("bootstrap or policy change: union with trusted base")
+            apply_floor(result, json.loads(args.floor.read_text()))
         print(json.dumps(result))

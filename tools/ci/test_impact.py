@@ -7,6 +7,13 @@ import unittest
 from unittest.mock import patch
 
 from tools.ci import impact as api
+from tools.ci.pr_gate import check
+
+
+PLANNER = [
+    "tools/ci/impact.py", "tools/ci/test_impact.py",
+    "tools/ci/policy/history.tsv", "tools/ci/policy/mode", "tools/ci/policy/notices.txt",
+]
 
 
 class ImpactTests(unittest.TestCase):
@@ -18,6 +25,7 @@ class ImpactTests(unittest.TestCase):
         self.git("init", "-q")
         self.git("config", "user.name", "fixture")
         self.git("config", "user.email", "fixture@example.invalid")
+        self.merges = {}
         self.workflow = ".github/workflows/manual.yml"
         self.script = "tools/release/announce.py"
         self.shared = [api.TEST, api.FORMAL, api.SENDER, "tools/release/registry_receipt.py"]
@@ -52,8 +60,10 @@ class ImpactTests(unittest.TestCase):
 
     def plan(self, base=None, tip=None, **options):
         base, tip = base or self.base, tip or self.tip
-        merge = self.git("commit-tree", tip + "^{tree}", "-p", base, "-p", tip, "-m", "merge")
-        return api.compare(base, tip, merge, **options)
+        # Both planners see the same merge object even across a clock tick.
+        if (base, tip) not in self.merges:
+            self.merges[base, tip] = self.git("commit-tree", tip + "^{tree}", "-p", base, "-p", tip, "-m", "merge")
+        return api.compare(base, tip, self.merges[base, tip], **options)
 
     def test_reviewed_add_delete_and_shadow(self):
         self.assertEqual(self.plan()["selected"], ["ci", "release"])
@@ -124,3 +134,143 @@ class ImpactTests(unittest.TestCase):
         result = self.plan(tip=self.commit())
         self.assertIsNone(result["notice"])
         self.assertEqual(result["selected"], result["baseline"])
+
+    def test_linux_only_edits_need_replay_on_both_sides_of_the_diff(self):
+        start = self.tip
+        for path in PLANNER:
+            for change in ("add", "modify", "delete"):
+                with self.subTest(path=path, change=change):
+                    if change == "delete":
+                        Path(path).unlink()
+                    else:
+                        self.write(path, change)
+                    end = self.commit()
+                    result = self.plan(start, end, count=1)
+                    self.assertEqual(result["replay_inputs"], [path])
+                    self.assertEqual(result["candidate"], ["ci"])
+                    self.assertEqual(result["selected"], ["ci"])
+                    self.assertEqual(result["mac"], "none")
+                    self.assertIn("Linux PR planning", result["reasons"][0]["rule"])
+                    start = end
+
+    def test_linux_dispatch_replays_and_requires_ci(self):
+        gate = (Path(__file__).resolve().parents[2] / ".github/workflows/pr-gate.yml").read_text()
+        classify = gate.split("\n  classify:\n", 1)[1].split("\n  docs:\n", 1)[0]
+        ci = gate.split("\n  ci:\n", 1)[1].split("\n  release:\n", 1)[0]
+        for step in ("replay_inputs", "--replay", "--trusted-history", "--floor",
+                     "selection below trusted base"):
+            self.assertIn(step, classify)
+        for step in ("ubuntu-24.04", "actionlint", "tools.ci.test_impact", "tools.ci.test_classify",
+                     "tools.ci.test_scope", "tools.ci.test_pr_gate", "tools/check_docs.py",
+                     "tools/check_runtime_abi_manifest.py", "tools/fc08/check_runtime_inputs.py"):
+            self.assertIn(step, ci)
+        jobs = {"classify": {"result": "success"}}
+        self.assertFalse(check(["ci"], jobs))
+        for status in ("failure", "skipped", "cancelled", "success"):
+            jobs["ci"] = {"result": status}
+            self.assertEqual(check(["ci"], jobs), status == "success")
+
+    def test_trusted_bootstrap_and_next_policy_edit(self):
+        for path in PLANNER:
+            self.write(path, "policy")
+        self.write("docs/guide.md", "guide")
+        end = self.commit()
+        # Simulate a base classifier predating these newly registered files.
+        with patch.object(api.classify, "CI_ONLY", api.classify.CI_ONLY.difference(PLANNER)):
+            old = api.classify.plan(self.tip, end, 6)
+        result = api.apply_floor(self.plan(self.tip, end), old)
+        self.assertEqual(result["candidate"], ["ci", "docs"])
+        self.assertEqual(result["selected"], old["selected"])
+        self.assertEqual(set(result["floor_kept"]), api.classify.CORE | {"infrastructure"})
+        self.assertEqual(result["mac"], "headless")
+        self.assertEqual(result["replay_inputs"], sorted(PLANNER))
+        # With the reviewed planner in the base, no platform is requested.
+        for path in PLANNER:
+            self.write(path, "updated")
+        next_head = self.commit()
+        trusted = self.plan(end, next_head, mode="legacy")
+        next_plan = api.apply_floor(self.plan(end, next_head), trusted)
+        for field in ("baseline", "trusted", "candidate", "selected"):
+            self.assertEqual(next_plan[field], ["ci"])
+        self.assertEqual(next_plan["floor_kept"], [])
+        self.assertEqual(next_plan["mac"], "none")
+
+    def test_policy_cannot_drop_required_checks_or_reuse_stale_selection(self):
+        self.write(PLANNER[0], "policy")
+        self.write("sdk/native/src/metal_surface.mm", "surface")
+        end = self.commit()
+        trusted = self.plan(self.tip, end, mode="legacy")
+        candidate = self.plan(self.tip, end)
+        self.assertEqual(set(candidate["candidate"]), {"ci", "apple", "macos", "android", "rn", "rnw", "windows"})
+        candidate.update(candidate=["docs"], selected=["docs"], simulator=False, mac="none")
+        result = api.apply_floor(candidate, trusted)
+        self.assertEqual(set(result["selected"]), set(trusted["selected"]) | {"docs"})
+        self.assertTrue(result["simulator"])
+        self.assertEqual(result["mac"], "hosted")
+        for invalid in (dict(head="stale"), dict(merge="stale"), dict(reasons=[]),
+                        dict(selected=[]), dict(selected=["bogus"])):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                api.apply_floor(candidate, trusted | invalid)
+
+    def test_planner_move_and_mixed_consumer(self):
+        self.write(PLANNER[1], "test")
+        start = self.commit()
+        dest = Path("sdk/react-native/windows/AxiomModule.h")
+        dest.parent.mkdir(parents=True)
+        source = Path(PLANNER[1])
+        for old, new in ((source, dest), (dest, source)):
+            old.rename(new)
+            end = self.commit()
+            moved = self.plan(start, end, count=1)
+            self.assertEqual(set(moved["selected"]), {"ci", "rn", "rnw", "windows"})
+            self.assertEqual(moved["replay_inputs"], [PLANNER[1]])
+            self.assertEqual(moved["mac"], "none")
+            start = end
+
+    def test_all_planner_files_keep_real_consumers(self):
+        for path in PLANNER:
+            self.write(path, "policy")
+        for path, expected in (
+            ("sdk/react-native/windows/AxiomModule.h", {"ci", "rn", "rnw", "windows"}),
+            ("sdk/native/src/metal_surface.mm", {"ci", "rn", "rnw", "windows", "apple", "macos", "android"}),
+            ("tools/ci/policy/unknown.py", api.classify.CORE | {"ci", "infrastructure"}),
+            ("unregistered/new.py", api.classify.LANES),
+        ):
+            with self.subTest(path=path):
+                self.write(path, "consumer")
+                end = self.commit()
+                result = api.apply_floor(self.plan(self.tip, end), self.plan(self.tip, end, mode="legacy"))
+                self.assertEqual(result["replay_inputs"], sorted(PLANNER))
+                self.assertEqual(set(result["candidate"]), expected)
+                self.assertEqual(set(result["selected"]), expected)
+                Path(path).unlink()
+
+    def test_executable_planning_input_is_not_linux_only(self):
+        self.write(PLANNER[0], "policy")
+        start = self.commit()
+        self.git("update-index", "--chmod=+x", PLANNER[0])
+        self.git("commit", "-qm", "mode change")
+        result = self.plan(start, "HEAD")
+        self.assertEqual(set(result["selected"]), api.classify.LANES)
+
+    def test_gate_write_permission_is_not_a_planner_only_change(self):
+        self.write(PLANNER[0], "policy")
+        self.write(".github/workflows/pr-gate.yml", "permissions:\n  actions: write\n")
+        result = self.plan(self.tip, self.commit())
+        self.assertEqual(set(result["selected"]), api.classify.LANES)
+
+    def test_frozen_replay_must_not_be_emptied_or_weakened(self):
+        trusted = Path(__file__).with_name("policy") / "history.tsv"
+        rows = trusted.read_text().splitlines()
+        self.assertGreaterEqual(len(api.history(trusted)), 30)
+        candidate = api.POLICY / "history.tsv"
+        variants = [rows[:1], rows[:-1]]
+        for field, value in ((2, ""), (7, "unverified")):
+            changed = rows[1].split("\t")
+            changed[field] = value
+            variants.append([rows[0], "\t".join(changed), *rows[2:]])
+        for lines in variants:
+            candidate.write_text("\n".join(lines))
+            with patch.object(api, "compare") as compare, self.assertRaises(ValueError):
+                api.replay(trusted)
+            compare.assert_not_called()
