@@ -121,12 +121,6 @@ def cache_root():
         raise ValueError('invalid runner temp')
     if os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted':
         return temp / 'axiom-age'
-    # The runner clears _temp between ready and accept. Share only the pinned public archive.
-    if (os.environ['RUNNER_ENVIRONMENT'] == 'self-hosted' and os.environ['RUNNER_NAME'] == 'windows-ci-02'
-            and os.environ['GITHUB_JOB'] in ('desktop-ready', 'desktop-accept')
-            and os.environ['GITHUB_REPOSITORY_ID'] == '1306396623' and os.environ['GITHUB_REF_PROTECTED'] == 'true'
-            and os.environ['GITHUB_EVENT_NAME'] == 'push' and os.environ['GITHUB_RUN_ATTEMPT'] == '1'):
-        return temp.parent / 'axiom-age'
     raise ValueError('unexpected age runner')
 
 
@@ -170,7 +164,7 @@ def stage(mode):
     if mode not in ('prepare', 'offline') or any(os.getenv(k) for k in (
             'AXIOM_SEALED_IDENTITY', 'GH_TOKEN', 'GITHUB_TOKEN', 'NODE_AUTH_TOKEN', 'AXIOM_STORE_TOKEN')):
         raise ValueError('expected isolated age preparation')
-    if mode == 'prepare' and os.getenv('GITHUB_JOB') != 'desktop-accept':
+    if mode == 'prepare':
         archive(prepare=True)
     with tempfile.TemporaryDirectory() as tmp:
         binary = install(Path(tmp))

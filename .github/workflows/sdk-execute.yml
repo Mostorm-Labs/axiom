@@ -6,8 +6,6 @@ on:
     secrets:
       AXIOM_XFER_2105_2C8259C5AEE9567DADB66089B40E5FE1:
         required: true
-      AXIOM_DESKTOP_2105:
-        required: true
       AXIOM_STORE_TOKEN:
         required: false
       AXIOM_NPM_TOKEN:
@@ -83,15 +81,6 @@ jobs:
               if (data.sha !== context.sha) throw Error('Release tag or main changed')
             }
 
-  desktop-preflight:
-    needs: [identity, mac-owner]
-    if: >-
-      contains(fromJSON('["490","666"]'), needs.mac-owner.outputs.owner) &&
-      github.event_name == 'workflow_dispatch' && !inputs.publish_release && !inputs.browser_probe_only &&
-      !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off'
-    uses: ./.github/workflows/g0-physical.yml
-    with:
-      reviewed_sha: ${{ github.sha }}
   release-conformance:
     needs: [identity, mac-owner, regression-proof]
     if: ${{ !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate }}
@@ -114,7 +103,7 @@ jobs:
     permissions: *queue-permissions
     uses: ./.github/workflows/main-regression.yml
     with:
-      hosted: ${{ needs.identity.outputs.target == 'hosted' || github.event_name == 'push' }}
+      hosted: true
 
   release-semantic:
     needs: [identity, mac-owner, regression-proof]
@@ -360,7 +349,8 @@ jobs:
         env:
           PUBLISH: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') }}
           PROTECTED: ${{ github.ref_protected }}
-          MODE: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && (vars.AXIOM_RELEASE_MAC_POLICY || '02') || vars.AXIOM_MAC_POLICY }}
+          MODE: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && (vars.AXIOM_RELEASE_MAC_POLICY || '02') || (!inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview == 'off' && 'hosted') || vars.AXIOM_MAC_POLICY }}
+          FULL_RELEASE: ${{ github.event_name == 'push' || inputs.publish_release }}
           STORE_URL: ${{ vars.AXIOM_STORE_URL }}
           CAPABLE: ${{ vars.AXIOM_RELEASE_MAC_TARGETS }}
           SEALED: ${{ github.event_name == 'push' }}
@@ -487,7 +477,6 @@ jobs:
           # Only the trusted dispatch/tag paths above may request local delivery.
           echo "direct=${{ github.event_name != 'pull_request' }}" >> "$GITHUB_OUTPUT"
           python3 -m unittest tools.release.tests.test_sdk_routing -v
-          python3 -m unittest discover -s .github/desktop -v
           python3 -m unittest tools.release.tests.test_wecom_release -v
           python3 tools/release/version_identity.py --ci --require-fresh-build
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
@@ -548,7 +537,7 @@ jobs:
       - if: always() && steps.mac_identity.outcome == 'success'
         run: /usr/bin/python3 -c 'import os,shutil; shutil.rmtree("probe"+os.environ["GITHUB_RUN_ID"],ignore_errors=True)'
 
-  # Select once for the run-local Web/RN files and temporary LAN keys.
+  # Select once for all producers and publishers.
   mac-owner:
     needs: [identity, regression-proof]
     if: >-
@@ -566,157 +555,9 @@ jobs:
       formal: ${{ needs.identity.outputs.fallback != 'true' }}
       build: ${{ needs.identity.outputs.build_number }}
 
-  desktop-ready:
-    needs: [identity, mac-owner]
-    if: >-
-      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
-      github.event_name == 'push' && github.ref == 'refs/tags/v2.10.5' && github.ref_protected &&
-      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@refs/tags/v2.10.5' &&
-      github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == 1 &&
-      !cancelled() && needs.identity.result == 'success' && needs.identity.outputs.recipient != '' &&
-      needs.mac-owner.result == 'success' && needs.mac-owner.outputs.owner == 'hosted'
-    permissions: *mac-read
-    environment: axiom-desktop-2105
-    runs-on: {group: nearcast-tx-release-service, labels: [self-hosted, Windows, X64, build, windows-ci-02]}
-    timeout-minutes: 50
-    outputs:
-      recipient: ${{ steps.key.outputs.recipient }}
-    defaults:
-      run:
-        shell: powershell
-    env:
-      PHASE: ready
-      PARENT_RUN: ${{ github.run_id }}
-      AXIOM_BUILD_NUMBER: ${{ github.run_number }}
-      RELEASE_RECIPIENT: ${{ needs.identity.outputs.recipient }}
-      PYTHONUTF8: '1'
-    steps: &hardware-acceptance
-      - name: Bind the single acceptance assignment before checkout
-        id: assignment
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        with:
-          script: |
-            const {RUNNER_NAME,RUNNER_ENVIRONMENT,RUNNER_OS,RUNNER_ARCH,PHASE,RELEASE_RECIPIENT} = process.env
-            if (!['ready','accept'].includes(PHASE) || process.env.GITHUB_JOB !== 'desktop-' + PHASE ||
-                !/^age1[a-z0-9]{58}$/.test(RELEASE_RECIPIENT) ||
-                RUNNER_ENVIRONMENT !== 'self-hosted' || RUNNER_OS !== 'Windows' || RUNNER_ARCH !== 'X64' ||
-                RUNNER_NAME !== 'windows-ci-02') throw Error('Unexpected desktop context')
-            let jobId
-            for (let poll = 0; ; poll++) {
-              const {data} = await github.rest.actions.listJobsForWorkflowRunAttempt({
-                ...context.repo,run_id:context.runId,attempt_number:1,per_page:100})
-              const jobs = data.jobs.filter(j=>j.name === 'sdk / desktop-' + PHASE)
-              if (jobs.length > 1 || data.total_count > 100 || data.total_count < data.jobs.length)
-                throw Error('Ambiguous desktop assignment')
-              const [j] = jobs
-              if (j) {
-                if (!(j.id > 0) || (jobId && j.id !== jobId) || j.head_sha !== context.sha ||
-                    j.run_id !== context.runId || j.run_attempt !== 1 || j.conclusion ||
-                    !['in_progress','queued','waiting','pending'].includes(j.status) ||
-                    (j.runner_id && j.runner_id !== 463) || (j.runner_name && j.runner_name !== RUNNER_NAME) ||
-                    (j.runner_group_name && j.runner_group_name !== 'nearcast-tx-release-service') ||
-                    !['self-hosted','Windows','X64','build',RUNNER_NAME].every(l=>j.labels.includes(l)))
-                  throw Error('Untrusted desktop assignment')
-                jobId = j.id
-                if (j.status === 'in_progress' && j.runner_id === 463 && j.runner_name === RUNNER_NAME &&
-                    j.runner_group_name === 'nearcast-tx-release-service' && data.total_count === data.jobs.length) break
-              }
-              if (poll === 5) throw Error('Missing desktop assignment')
-              await new Promise(resolve=>setTimeout(resolve,3000))
-            }
-            for (const ref of [context.ref, 'refs/heads/main']) {
-              if ((await github.rest.repos.getCommit({...context.repo,ref})).data.sha !== context.sha)
-                throw Error('Release source changed')
-            }
-      - id: staging
-        run: |
-          if ((Test-Path -LiteralPath "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID") -or
-              (Test-Path -LiteralPath "$env:RUNNER_TEMP\sdk-$env:GITHUB_RUN_ID")) { throw 'Stale desktop staging' }
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ github.sha }}
-          path: w${{ github.run_id }}
-          persist-credentials: false
-          sparse-checkout: |
-            .github/desktop
-            .github/routing
-            tools
-            sdk
-      - name: Load the pinned consumer tools
-        working-directory: w${{ github.run_id }}
-        run: |
-          if (Test-Path -LiteralPath "$env:RUNNER_TEMP\sdk-$env:GITHUB_RUN_ID") { throw 'Stale desktop staging' }
-          "OWN_STAGING=true" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          & .\.github\desktop\windows-tools.ps1
-      - *stage-age
-      - id: probe
-        working-directory: w${{ github.run_id }}
-        run: '& .\.github\desktop\share.ps1 -Preflight'
-      - name: Verify hardware D3D12 and WebGL2 in a limited interactive desktop
-        working-directory: w${{ github.run_id }}
-        timeout-minutes: 5
-        env:
-          PACKET_ID: ${{ steps.probe.outputs.id }}
-          LAUNCHER_SHA: ${{ steps.probe.outputs.launcher }}
-        run: '& .\.github\desktop\dispatch.ps1 -Preflight'
-      - name: Remove the hardware probe
-        if: always() && steps.probe.outputs.id != ''
-        working-directory: w${{ github.run_id }}
-        env:
-          PACKET_ID: ${{ steps.probe.outputs.id }}
-        run: '& .\.github\desktop\dispatch.ps1 -CleanupOnly'
-      - name: Prove independent desktop identity or receive the exact hosted packet
-        id: key
-        working-directory: w${{ github.run_id }}
-        env:
-          AXIOM_SEALED_IDENTITY: ${{ secrets.AXIOM_DESKTOP_2105 }}
-          GH_TOKEN: ${{ env.PHASE == 'accept' && github.token || '' }}
-        run: |
-          python -m tools.release.desktop_packet ${{ env.PHASE == 'ready' && 'ready' || 'receive' }}
-          if ($LASTEXITCODE) { throw 'Desktop identity or packet verification failed' }
-      - id: share
-        if: env.PHASE == 'accept'
-        working-directory: w${{ github.run_id }}
-        run: '& .\.github\desktop\share.ps1'
-      - name: Verify the original packet and both consumers
-        if: env.PHASE == 'accept'
-        id: receipt
-        timeout-minutes: 26
-        working-directory: w${{ github.run_id }}
-        env:
-          PACKET_ID: ${{ steps.share.outputs.id }}
-          PACKET_SHA: ${{ steps.share.outputs.sha }}
-          LAUNCHER_SHA: ${{ steps.share.outputs.launcher }}
-          DISPLAY_VERSION: ${{ steps.share.outputs.build }}
-          EVIDENCE: ${{ env.ROOT }}
-          DLL_SHA: ${{ steps.share.outputs.dll }}
-          ADAPTER_SHA: ${{ steps.share.outputs.adapter }}
-        run: |
-          if ($env:PACKET_SHA -ne $env:PACKET_DIGEST -or $env:DLL_SHA -cne $env:HOSTED_DLL) { throw 'Packet changed' }
-          & .\.github\desktop\dispatch.ps1
-          "accepted=$env:PACKET_DIGEST" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-      - name: Remove the packet and scheduled task
-        if: always() && steps.share.outputs.id != ''
-        working-directory: w${{ github.run_id }}
-        env:
-          PACKET_ID: ${{ steps.share.outputs.id }}
-        run: '& .\.github\desktop\dispatch.ps1 -CleanupOnly'
-      - name: Remove only this assignment's staging and checkout
-        if: always() && steps.staging.outcome == 'success'
-        run: |
-          $paths = @("$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID")
-          if ($env:OWN_STAGING -ceq 'true') { $paths += "$env:RUNNER_TEMP\sdk-$env:GITHUB_RUN_ID" }
-          foreach ($path in $paths) {
-            if (Test-Path -LiteralPath $path) {
-              if ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected staging' }
-              Remove-Item -LiteralPath $path -Recurse -Force
-              if (Test-Path -LiteralPath $path) { throw 'Staging remains' }
-            }
-          }
-
   build:
     environment: ${{ github.event_name == 'push' && 'axiom-transfer-2105' || 'axiom-transfer' }}
-    needs: [identity, desktop-preflight, mac-owner, desktop-ready]
+    needs: [identity, mac-owner]
     permissions: *mac-read
     outputs:
       web: ${{ steps.web.outputs.web }}
@@ -724,14 +565,9 @@ jobs:
       npm_preview_version: ${{ steps.preview.outputs.version }}
       npm_preview_sha256: ${{ steps.preview.outputs.sha256 }}
     if: >-
-      !cancelled() && (github.event_name != 'push' || needs.desktop-ready.result == 'success') &&
-      needs.identity.result == 'success' && needs.mac-owner.result == 'success' &&
-      contains(fromJSON('["490","666","hosted"]'), needs.mac-owner.outputs.owner) &&
-      ((github.event_name == 'workflow_dispatch' && !inputs.publish_release && inputs.web_preview == 'off' &&
-        (needs.desktop-preflight.result == 'success' ||
-          (needs.mac-owner.outputs.owner == 'hosted' && needs.desktop-preflight.result == 'skipped'))) ||
-       ((github.event_name == 'push' || inputs.publish_release ||
-         inputs.web_preview == 'publish') && needs.desktop-preflight.result == 'skipped')) &&
+      !cancelled() && needs.identity.result == 'success' && needs.mac-owner.result == 'success' &&
+      (needs.mac-owner.outputs.owner == 'hosted' || (github.event_name == 'workflow_dispatch' &&
+       inputs.web_preview == 'publish' && contains(fromJSON('["490","666"]'), needs.mac-owner.outputs.owner))) &&
       (github.event_name != 'workflow_dispatch' || (!inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview != 'validate'))
     name: Build and verify ${{ matrix.platform }}
     runs-on: ${{ fromJSON(needs.mac-owner.outputs.selector) }}
@@ -756,16 +592,18 @@ jobs:
       SKIA_TARGET: ${{ matrix.platform == 'web' && 'web-wasm-webgl2' || 'windows-x64-d3d12' }}
       WEB_PREVIEW: ${{ inputs.web_preview == 'validate' || inputs.web_preview == 'publish' }}
     steps: &producer-steps
-      - name: Verify Windows desktop machine before checkout
-        if: env.DIRECT == 'true' && matrix.platform == 'windows'
+      - name: Require the hosted x64 Windows producer before checkout
+        if: matrix.platform == 'windows'
         shell: powershell
         run: |
-          if ($env:PORTABLE -eq 'true') {
-            if ("$env:RUNNER_ENVIRONMENT/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'github-hosted/Windows/X64') { throw 'Wrong hosted runner' }
-          } else {
-            if ($env:RUNNER_ENVIRONMENT -cne 'self-hosted') { throw 'Wrong runner type' }
-            if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-02/Windows/X64') { throw 'Wrong runner' }
-          }
+          if ("$env:RUNNER_ENVIRONMENT/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'github-hosted/Windows/X64' -or
+              $env:PORTABLE -cne 'true' -or $env:DIRECT -cne 'true' -or $env:DELIVER -cne 'true' -or
+              $env:GITHUB_REPOSITORY_ID -cne '1306396623' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or
+              $env:GITHUB_JOB -cne 'build-windows' -or $env:PARENT_RUN -cne $env:GITHUB_RUN_ID -or
+              $env:AXIOM_BUILD_NUMBER -cne $env:GITHUB_RUN_NUMBER -or
+              $env:GITHUB_WORKFLOW_REF -cne "Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@$env:GITHUB_REF" -or
+              $env:GITHUB_REF -cnotmatch '^refs/(heads/main|tags/v[0-9]+[.][0-9]+[.][0-9]+)$' -or
+              $env:GITHUB_EVENT_NAME -cnotin @('push','workflow_dispatch')) { throw 'Unexpected hosted producer' }
       - name: Verify release Mac before checkout
         id: mac_identity
         if: env.DIRECT == 'true' && matrix.platform == 'web'
@@ -908,25 +746,6 @@ jobs:
         run: |
           & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
       - *stage-age
-      - name: Require a distinct real desktop on the Windows producer
-        if: env.PORTABLE == 'true' && !env.AXIOM_RECIPIENT && matrix.platform == 'windows'
-        shell: powershell
-        id: desktop_packet
-        run: '& "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\share.ps1" -Preflight'
-      - name: Require hardware D3D12 and WebGL2 in the limited Session 1
-        if: steps.desktop_packet.outcome == 'success'
-        shell: powershell
-        timeout-minutes: 5
-        env:
-          PACKET_ID: ${{ steps.desktop_packet.outputs.id }}
-          LAUNCHER_SHA: ${{ steps.desktop_packet.outputs.launcher }}
-        run: '& "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1" -Preflight'
-      - name: Clean the desktop preflight packet on the producer
-        if: always() && steps.desktop_packet.outputs.id != ''
-        shell: powershell
-        env:
-          PACKET_ID: ${{ steps.desktop_packet.outputs.id }}
-        run: '& "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1" -CleanupOnly'
       - name: Stage private Windows inputs
         if: env.DIRECT == 'true' && matrix.platform == 'windows'
         shell: powershell
@@ -956,50 +775,30 @@ jobs:
           python tools/bootstrap_deps.py --node || exit /b 1
           set "PATH=%CD%\.deps\node;%PATH%"
           python -m unittest tools.release.tests.test_preview_package tools.release.tests.test_consumer_package tools.release.tests.test_npm_publish tools.release.tests.test_native_package tools.release.tests.test_version_identity -v || exit /b 1
-      - name: Locked SDK and Windows tests
+      - name: Verify the hosted Windows SDK, installed DLL and packaged ZIP
         if: env.DIRECT == 'true' && matrix.platform == 'windows'
-        timeout-minutes: 55
-        env:
-          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.5') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
+        working-directory: w${{ github.run_id }}
+        timeout-minutes: 75
         shell: cmd
         run: |
-          call "w%GITHUB_RUN_ID%\.github\desktop\verify.cmd" || exit /b 1
-      - name: Submit the immutable desktop test packet
-        if: env.AXIOM_RECIPIENT == '' && env.DIRECT == 'true' && matrix.platform == 'windows'
-        shell: powershell
-        id: share
-        run: |
-          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\share.ps1"
-      - name: Launch and verify the limited Session 1 Worker
-        if: env.AXIOM_RECIPIENT == '' && env.DIRECT == 'true' && matrix.platform == 'windows'
-        shell: powershell
-        timeout-minutes: 26
-        env:
-          PACKET_ID: ${{ steps.share.outputs.id }}
-          PACKET_SHA: ${{ steps.share.outputs.sha }}
-          LAUNCHER_SHA: ${{ steps.share.outputs.launcher }}
-          DISPLAY_VERSION: ${{ steps.share.outputs.build }}
-          EVIDENCE: ${{ github.workspace }}/w${{ github.run_id }}/out/b
-          DLL_SHA: ${{ steps.share.outputs.dll }}
-          ADAPTER_SHA: ${{ steps.share.outputs.adapter }}
-        run: |
-          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1"
-      - name: Verify task removal and delete handoff
-        if: always() && steps.share.outputs.id != ''
-        shell: powershell
-        timeout-minutes: 3
-        env:
-          PACKET_ID: ${{ steps.share.outputs.id }}
-        run: |
-          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\dispatch.ps1" -CleanupOnly
+          call "%VCVARS%" -vcvars_ver=14.51 || exit /b 1
+          set "PATH=%ROOT%\v\Scripts;%PATH%"
+          python -B tools\fc08\check_runtime_inputs.py || exit /b 1
+          python -c "import shutil; p=shutil.which('cl.exe'); assert '14.51.' in p and 'hostx64' in p.lower()" || exit /b 1
+          python .github\routing\core.py || exit /b 1
+          python tools/setup_build_environment.py --core --semantic --target windows-x64-msvc-static --facts-output out/facts.json --status || exit /b 1
+          python tools/setup_build_environment.py --semantic --target windows-x64-msvc-static --offline --status || exit /b 1
+          python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target windows-x64-d3d12 --variant release || exit /b 1
+          python tools/release/build_preview.py --platform windows --facts out/facts.json --skia .deps/skia-sdk/windows-x64-d3d12/release --build out/b --output "%ROOT%\packages" --revision %GITHUB_SHA% || exit /b 1
       - id: windows
-        name: Record local Windows package identities
+        name: Bind tested Windows archives to delivery
         if: env.DIRECT == 'true' && matrix.platform == 'windows'
         shell: cmd
         working-directory: w${{ github.run_id }}
         env:
           WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.5') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
         run: |
+          set "WINDOWS_PROOF=out/b/windows-consumers.json"
           python .github/routing/pr_summary.py windows || exit /b 1
           if /i "%FULL_CI%"=="true" (
             python -m tools.release.local_delivery windows || exit /b 1
@@ -1043,28 +842,6 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           overwrite: false
-      - name: Seal the exact desktop packet to the hardware consumer only
-        id: packet
-        if: matrix.platform == 'windows' && env.AXIOM_RECIPIENT
-        working-directory: w${{ github.run_id }}
-        env:
-          AXIOM_RECIPIENT: ${{ needs.desktop-ready.outputs.recipient }}
-          RELEASE_RECIPIENT: ${{ needs.identity.outputs.recipient }}
-          WINDOWS_RECEIPT: ${{ steps.windows.outputs.windows }}
-        run: |
-          Remove-Item -LiteralPath "$env:RUNNER_TEMP\sealed-$env:GITHUB_RUN_ID" -Recurse -Force
-          python -m tools.release.desktop_packet seal
-      - name: Retain only the encrypted hardware test request
-        id: desktop
-        if: steps.packet.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: axiom-${{ github.run_id }}-1-desktop
-          path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: error
-          overwrite: false
       - name: Remove portable staging on this producer even on failure
         if: always() && env.PORTABLE == 'true' && runner.environment == 'github-hosted'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -1077,7 +854,7 @@ jobs:
               require('node:fs').rmSync(path, {recursive:true,force:true,maxRetries:3})
             }
       - name: Remove isolated Windows checkout
-        if: always() && env.DIRECT == 'true' && matrix.platform == 'windows' && (runner.name == 'windows-ci-02' || (env.PORTABLE == 'true' && runner.environment == 'github-hosted'))
+        if: always() && env.DIRECT == 'true' && matrix.platform == 'windows' && env.PORTABLE == 'true' && runner.environment == 'github-hosted'
         shell: powershell
         run: |
           $p = Join-Path $env:GITHUB_WORKSPACE "w$env:GITHUB_RUN_ID"
@@ -1096,21 +873,17 @@ jobs:
 
   build-windows:
     name: Build and verify ${{ matrix.platform }}
-    needs: [identity, mac-owner, desktop-ready, desktop-preflight, publish-web-first]
+    needs: [identity, mac-owner, publish-web-first]
     if: >-
       !cancelled() && needs.identity.result == 'success' && needs.mac-owner.result == 'success' &&
-      ((github.event_name == 'push' && needs.mac-owner.outputs.owner == 'hosted' &&
-        needs.desktop-ready.result == 'success' && needs.desktop-ready.outputs.recipient != '' &&
-        needs.publish-web-first.result == 'success' && needs.publish-web-first.outputs.proof != '') ||
+      needs.mac-owner.outputs.owner == 'hosted' &&
+      ((github.event_name == 'push' && needs.publish-web-first.result == 'success' &&
+        needs.publish-web-first.outputs.proof != '') ||
        (github.event_name == 'workflow_dispatch' && !inputs.browser_probe_only && !inputs.protocol_validate &&
-        !inputs.protocol_publish && inputs.web_preview == 'off' &&
-        (inputs.publish_release || needs.desktop-preflight.result == 'success' ||
-         (needs.mac-owner.outputs.owner == 'hosted' && needs.desktop-preflight.result == 'skipped'))))
+        !inputs.protocol_publish && inputs.web_preview == 'off'))
     environment: ${{ github.event_name == 'push' && 'axiom-transfer-2105' || 'axiom-transfer' }}
     permissions: *mac-read
-    runs-on: >-
-      ${{ fromJSON((github.event_name == 'push' || needs.mac-owner.outputs.owner == 'hosted') && '"windows-2025"' ||
-      '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}') }}
+    runs-on: windows-2025
     timeout-minutes: 120
     strategy:
       matrix:
@@ -1118,49 +891,15 @@ jobs:
     outputs:
       windows: ${{ steps.windows.outputs.windows }}
       windows_packet: ${{ steps.windows.outputs.windows && steps.sealed.outputs.artifact-id && format('{0}:{1}', steps.sealed.outputs.artifact-id, steps.sealed.outputs.artifact-digest) || '' }}
-      packet: ${{ steps.packet.outputs.packet }}
-      dll: ${{ steps.packet.outputs.dll }}
-      artifact: ${{ steps.desktop.outputs.artifact-id && format('{0}:{1}', steps.desktop.outputs.artifact-id, steps.desktop.outputs.artifact-digest) || '' }}
     env: *producer-env
     steps: *producer-steps
-
-  desktop-accept:
-    needs: [identity, desktop-ready, build-windows]
-    if: >-
-      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
-      github.event_name == 'push' && github.ref == 'refs/tags/v2.10.5' && github.ref_protected &&
-      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@refs/tags/v2.10.5' &&
-      github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == 1 &&
-      !cancelled() && needs.identity.result == 'success' && needs.identity.outputs.recipient != '' &&
-      needs.desktop-ready.result == 'success' && needs.desktop-ready.outputs.recipient != '' &&
-      needs.build-windows.result == 'success' && needs.build-windows.outputs.packet != ''
-    permissions: *mac-read
-    environment: axiom-desktop-2105
-    runs-on: {group: nearcast-tx-release-service, labels: [self-hosted, Windows, X64, build, windows-ci-02]}
-    timeout-minutes: 50
-    outputs:
-      accepted: ${{ steps.receipt.outputs.accepted }}
-    defaults:
-      run:
-        shell: powershell
-    env:
-      PHASE: accept
-      AXIOM_EXPECTED_RECIPIENT: ${{ needs.desktop-ready.outputs.recipient }}
-      WINDOWS_RECEIPT: ${{ needs.build-windows.outputs.windows }}
-      PACKET_DIGEST: ${{ needs.build-windows.outputs.packet }}
-      HOSTED_DLL: ${{ needs.build-windows.outputs.dll }}
-      DESKTOP_ARTIFACT: ${{ needs.build-windows.outputs.artifact }}
-      PARENT_RUN: ${{ github.run_id }}
-      AXIOM_BUILD_NUMBER: ${{ github.run_number }}
-      RELEASE_RECIPIENT: ${{ needs.identity.outputs.recipient }}
-      PYTHONUTF8: '1'
-    steps: *hardware-acceptance
 
   react-native:
     if: >-
       !cancelled() && needs.identity.result == 'success' && needs.mac-owner.result == 'success' &&
+      needs.mac-owner.outputs.owner == 'hosted' &&
       (github.event_name != 'push' || (needs.publish-web-first.result == 'success' &&
-       needs.publish-web-first.outputs.proof != '' && needs.mac-owner.outputs.owner == 'hosted')) &&
+       needs.publish-web-first.outputs.proof != '')) &&
       github.event_name != 'pull_request' && !inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
     needs: [identity, mac-owner, publish-web-first]
     permissions: *queue-permissions
@@ -1175,85 +914,28 @@ jobs:
       reviewed_sha: ${{ github.sha }}
 
   handoff:
-    name: Local delivery ${{ matrix.role }}
-    # Free the shared Mac and desktop before starting either sender's deadline.
-    needs: [identity, mac-owner, build, build-windows, desktop-accept, react-native, release-conformance, release-semantic, protocol-candidate, protocol-check, desktop-preflight]
+    name: Check hosted delivery
+    needs: [identity, mac-owner, build, build-windows, react-native, release-conformance, release-semantic, protocol-candidate, protocol-check]
     if: >-
       !cancelled() && needs.identity.result == 'success' &&
       needs.build.result == 'success' && needs.build-windows.result == 'success' && needs.react-native.result == 'success' &&
-      (github.event_name != 'push' || (needs.desktop-accept.result == 'success' &&
-       needs.desktop-accept.outputs.accepted != '' && needs.desktop-accept.outputs.accepted == needs.build-windows.outputs.packet)) &&
+      needs.mac-owner.result == 'success' && needs.mac-owner.outputs.owner == 'hosted' &&
       needs.release-conformance.result == 'success' && needs.release-semantic.result == 'success' &&
       (((github.event_name == 'push' || inputs.publish_release) && needs.protocol-candidate.result == 'success' && needs.protocol-check.result == 'skipped') ||
        (github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.protocol-check.result == 'success' && needs.protocol-candidate.result == 'skipped')) &&
-      ((github.event_name == 'workflow_dispatch' && !inputs.publish_release && (needs.desktop-preflight.result == 'success' ||
-          (needs.mac-owner.outputs.owner == 'hosted' && needs.desktop-preflight.result == 'skipped'))) ||
-       ((github.event_name == 'push' || inputs.publish_release) && needs.desktop-preflight.result == 'skipped'))
-    strategy:
-      fail-fast: false
-      matrix:
-        # Portable producers upload and clean up in their own disposable jobs.
-        role: ${{ fromJSON(needs.mac-owner.outputs.owner == 'hosted' && '["web"]' || '["web","windows","winrn"]') }}
-    runs-on: &handoff-host >-
-      ${{ fromJSON(needs.mac-owner.outputs.owner == 'hosted' && '"macos-15"' ||
-      matrix.role == 'windows' && '{"group":"nearcast-tx-release-service","labels":["self-hosted","Windows","X64","build","windows-ci-02"]}' ||
-      matrix.role == 'winrn' && '{"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}' ||
-      needs.mac-owner.outputs.selector) }}
-    timeout-minutes: 15
+      (github.event_name != 'push' || (needs.build.outputs.web_packet != '' &&
+       needs.build-windows.outputs.windows_packet != '' && needs.react-native.outputs.apple_packet != '' &&
+       (needs.identity.outputs.include_rn == 'false' || needs.react-native.outputs.winrn_packet != '')))
+    runs-on: macos-15
+    timeout-minutes: 5
     permissions: *mac-read
     steps:
-      - name: Verify release Mac before checkout
-        id: mac_identity
-        if: matrix.role == 'web'
+      - name: Verify the hosted handoff before collecting sealed packets
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        timeout-minutes: 2
         env:
-          MAC_JOB: Local delivery web
+          MAC_JOB: Check hosted delivery
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
         with: *mac-assignment
-      - name: Require original runner and load bundled Node
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        env:
-          ROLE: ${{ matrix.role }}
-        with:
-          script: |
-            // Mac identity and architecture were checked in mac_identity.
-            const machines = {web:process.env.RUNNER_NAME+'/macOS/ARM64',windows:'windows-ci-02/Windows/X64',winrn:'windows-ci-01/Windows/X64'}
-            const {RUNNER_NAME, RUNNER_OS, RUNNER_ARCH, ROLE} = process.env
-            if ([RUNNER_NAME,RUNNER_OS,RUNNER_ARCH].join('/') !== machines[ROLE]) throw Error('Unexpected host')
-            core.addPath(require('node:path').dirname(process.execPath))
-      - id: checkout_source
-        continue-on-error: true
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: &handoff-source
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          sparse-checkout: .github/routing
-          path: transfer-${{ github.run_id }}
-      - id: retry_source
-        if: steps.checkout_source.outcome == 'failure'
-        continue-on-error: true
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: *handoff-source
-      - name: Require a successful checkout
-        if: steps.retry_source.outcome == 'failure'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: *handoff-source
-      - name: Transfer only the expected Windows files over temporary mutual TLS
-        if: needs.mac-owner.outputs.owner != 'hosted'
-        working-directory: transfer-${{ github.run_id }}
-        env:
-          ROLE: ${{ matrix.role }}
-          WINDOWS_RECEIPT: ${{ needs.build-windows.outputs.windows }}
-          WEB_RECEIPT: ${{ needs.build.outputs.web }}
-          WINRN_RECEIPT: ${{ needs.react-native.outputs.winrn }}
-        run: node .github/routing/handoff.mjs
-      - name: Remove handoff checkout
-        if: always() && (matrix.role != 'web' || steps.mac_identity.outcome == 'success')
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        with:
-          script: |
-            require('node:fs').rmSync('transfer-' + context.runId, {recursive:true,force:true,maxRetries:3})
 
   verify-release:
     environment: ${{ needs.identity.outputs.recipient && 'axiom-verify-2105' || 'axiom-transfer' }}
@@ -1347,42 +1029,20 @@ jobs:
     needs: [identity, mac-owner, build, build-windows, react-native, handoff, verify-release]
     if: >-
       always() && needs.mac-owner.result == 'success' && needs.identity.outputs.direct == 'true' && github.event_name != 'pull_request' &&
-      contains(fromJSON('["490","666","hosted"]'), needs.mac-owner.outputs.owner) &&
+      needs.mac-owner.outputs.owner == 'hosted' &&
       !inputs.browser_probe_only && inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
-    strategy:
-      fail-fast: false
-      matrix:
-        # Portable producers upload and clean up in their own disposable jobs.
-        role: ${{ fromJSON(needs.mac-owner.outputs.owner == 'hosted' && '["web"]' || '["web","windows","winrn"]') }}
-    runs-on: *handoff-host
+    name: cleanup-delivery (web)
+    runs-on: macos-15
     timeout-minutes: 5
     permissions:
       actions: read
     steps:
-      - name: Verify release Mac before checkout
-        id: mac_identity
-        if: matrix.role == 'web'
+      - name: Verify release host after producer and verifier cleanup
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        timeout-minutes: 2
         env:
           MAC_JOB: cleanup-delivery (web)
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
         with: *mac-assignment
-      - name: Remove run keys and temporary packages
-        if: needs.mac-owner.outputs.owner != 'hosted'
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        env:
-          ROLE: ${{ matrix.role }}
-          KEEP: ${{ matrix.role == 'web' && needs.verify-release.result == 'success' && (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v') }}
-        with:
-          script: |
-            const machines = {web:process.env.RUNNER_NAME,windows:'windows-ci-02',winrn:'windows-ci-01'}
-            if (process.env.RUNNER_NAME !== machines[process.env.ROLE]) throw Error('Unexpected cleanup host')
-            const dest = require('node:path').join(process.env.RUNNER_TEMP, '..', 'axiom-delivery-' + context.runId)
-            const fs = require('node:fs')
-            const opts = {recursive:true,force:true,maxRetries:3}
-            if (process.env.KEEP === 'true') fs.rmSync(dest+'/tls',opts)
-            else fs.rmSync(dest,opts)
 
   publish-web-preview:
     if: >-
@@ -1845,15 +1505,14 @@ jobs:
           exit 1
 
   publish-web-first:
-    needs: [identity, mac-owner, desktop-ready, build, regression-proof, release-conformance, release-semantic, protocol-candidate]
+    needs: [identity, mac-owner, build, regression-proof, release-conformance, release-semantic, protocol-candidate]
     if: >-
       github.event_name == 'push' && github.ref == 'refs/tags/v2.10.5' && github.ref_protected &&
       needs.mac-owner.outputs.owner == 'hosted' && needs.identity.outputs.recipient != '' &&
       !cancelled() && needs.identity.result == 'success' && needs.mac-owner.result == 'success' &&
-      needs.desktop-ready.result == 'success' && needs.build.result == 'success' &&
+      needs.build.result == 'success' &&
       needs.regression-proof.result == 'success' && needs.release-conformance.result == 'success' &&
-      needs.release-semantic.result == 'success' && needs.protocol-candidate.result == 'success' &&
-      needs.desktop-ready.outputs.recipient != '' && needs.desktop-ready.outputs.recipient != needs.identity.outputs.recipient
+      needs.release-semantic.result == 'success' && needs.protocol-candidate.result == 'success'
     runs-on: macos-15
     timeout-minutes: 25
     environment: axiom-release-2105
@@ -1882,13 +1541,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.10.5' && github.ref_protected && secrets.AXIOM_XFER_2105_2C8259C5AEE9567DADB66089B40E5FE1 || '' }}
         run: python3 -m tools.release.web_first restore
-      - name: Recheck source and independently pinned hardware recipient before the first registry write
+      - name: Recheck main and tag before the first registry write
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED: ${{ vars.AXIOM_DESKTOP_RECIPIENT }}
-          ACTUAL: ${{ needs.desktop-ready.outputs.recipient }}
         run: |
-          [[ "$EXPECTED" =~ ^age1[a-z0-9]{58}$ && "$ACTUAL" == "$EXPECTED" && "$ACTUAL" != "$AXIOM_EXPECTED_RECIPIENT" ]]
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/heads/main" --jq .sha)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)" = "$GITHUB_SHA"
       - name: Check selected coordinates, deliver Web latest once and prove installed bytes

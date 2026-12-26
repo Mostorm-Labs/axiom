@@ -41,7 +41,7 @@ class ClassificationTests(unittest.TestCase):
             self.assertEqual(classify([name]), {"ci", "release", "rn"})
             self.assertEqual(classify([name, "sdk/react-native-ios/package.json"]),
                              {"ci", "release", "rn", "apple"})
-        for name in ("registry_receipt.py", "exchange.py", "web_first.py", "desktop_packet.py"):
+        for name in ("registry_receipt.py", "exchange.py", "web_first.py"):
             self.assertEqual(classify(["tools/release/" + name]), {"ci", "release"})
 
     def test_parent_liveness_scope(self):

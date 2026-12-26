@@ -58,14 +58,13 @@ test('only main workers own local jobs, outer workflows keep stable run identity
   }
   const sdkBody=read('sdk-execute')
   assert.match(sdkBody,/uses: .\/.github\/workflows\/rn-execute.yml/)
-  assert.match(sdkBody,/cleanup-delivery:[\s\S]*always\(\)[\s\S]*runs-on: \*handoff-host/)
+  assert.match(sdkBody,/cleanup-delivery:[\s\S]*always\(\)[\s\S]*runs-on: macos-15/)
   assert.equal((sdkBody.match(/check_release_ref\n +gh release/g)||[]).length,3)
 })
 
 // Replay the workflow expressions with synthetic names, never credential values.
 const store = 'AXIOM_STORE_TOKEN'
 const publication = [store, 'AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY']
-const desktop = 'AXIOM_DESKTOP_2105'
 const handoff = 'AXIOM_XFER_2105_2C8259C5AEE9567DADB66089B40E5FE1'
 const markers = names => Object.fromEntries(names.map(name => [name, name]))
 function bindings(file, job, keys) {
@@ -92,9 +91,9 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
   for (const line of sdkExecution.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
     assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.5' && github.ref_protected/)
   }
-  for (const [file,keys] of [['sdk-execute',[...publication,handoff,desktop]],['rn-execute',[store]]]) {
+  for (const [file,keys] of [['sdk-execute',[...publication,handoff]],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
-    for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff,desktop].includes(key)))
+    for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff].includes(key)))
   }
 })
 
@@ -112,7 +111,7 @@ test('age is staged before every sealed operation, outside identity and token st
   const sdkJob = name => job('sdk-execute', name)
   isolated(sdkJob('protocol-candidate'))
   for (const [name, operation] of [
-    ['protocol-candidate', 'tools.release.exchange seal'], ['desktop-ready', 'id: key'],
+    ['protocol-candidate', 'tools.release.exchange seal'],
     ['build', 'tools.release.local_delivery windows'], ['verify-release', 'id: collect'],
     ['publish', 'AXIOM_SEALED_IDENTITY:'], ['publish-rn-npm', '&npm-restore'],
     ['publish-mcp', '*npm-restore'], ['publish-web-first', '*protocol-proof'],
@@ -122,7 +121,6 @@ test('age is staged before every sealed operation, outside identity and token st
     const stage = body.search(/- [*&]stage-age\n/)
     assert.ok(stage > body.indexOf('steps:') && stage < body.indexOf(operation), name)
   }
-  assert.match(sdkJob('desktop-accept'), /steps: \*hardware-acceptance/)
   assert.match(sdkJob('build-windows'), /steps: \*producer-steps/)
   const native = job('rn-execute','native')
   isolated(native)
@@ -146,24 +144,8 @@ function forward(bindings, github, inputs, owner, secrets=markers(publication)) 
 // A job-scoped environment supplies the value only for a name passed by the caller.
 // Reproduce Build 234 with an available environment slot but no wrapper mapping.
 test('the sealed release requires an exact caller binding and a nonempty, tag-scoped handoff',()=>{
-  const entry = bindings('sdk-preview-release','sdk',[...publication,handoff,desktop])
-  assert.equal(entry[desktop],'${{ secrets.'+desktop+' }}')
-  const body=name=>read('sdk-execute').split('\n  '+name+':\n')[1].split(/\n  \S/)[0]
-  const consumer=body('desktop-ready')+body('desktop-accept')
-  assert.deepEqual([...consumer.matchAll(/secrets\.(\w+)/g)].map(match=>match[1]),[desktop])
-  assert.match(body('desktop-ready'),/steps: &hardware-acceptance/)
-  assert.match(body('desktop-accept'),/steps: \*hardware-acceptance/)
-  for (const phase of ['ready','accept']) {
-    const job=body('desktop-'+phase)
-    assert.match(job,/permissions: \*mac-read/)
-    assert.match(job,/environment: axiom-desktop-2105/)
-    assert.match(job,/github\.ref == 'refs\/tags\/v2\.10\.5' && github\.ref_protected/)
-    assert.match(job,/github\.actor == 'luckievan' && github\.triggering_actor == github\.actor/)
-    assert.doesNotMatch(job,/secrets\s*\[|toJSON\(secrets\)/i)
-  }
-  assert.doesNotMatch(consumer,/AXIOM_XFER_|AXIOM_NPM_TOKEN|AXIOM_STORE_TOKEN|WECOM_|: write|secrets: inherit/)
-  assert.match(consumer,/environment: axiom-desktop-2105/)
-  assert.match(consumer,/github\.ref == 'refs\/tags\/v2\.10\.5' && github\.ref_protected/)
+  const entry = bindings('sdk-preview-release','sdk',[...publication,handoff])
+  assert.doesNotMatch(read('sdk-preview-release') + read('sdk-execute'), /AXIOM_DESKTOP_|axiom-desktop-|desktop-(ready|accept|preflight)|desktop_packet/)
   const expression = read('sdk-execute').match(/^ +HANDOFF: (.+)$/m)[1]
   const push = {event_name:'push',ref:tag,ref_protected:true}
   const sameName = '${{ secrets.'+handoff+' }}'
@@ -184,7 +166,7 @@ test('the sealed release requires an exact caller binding and a nonempty, tag-sc
 })
 
 test('publication references require protected publication, validation gets at most storage',()=>{
-  const entry = bindings('sdk-preview-release','sdk',[...publication,handoff,desktop])
+  const entry = bindings('sdk-preview-release','sdk',[...publication,handoff])
   const main = {event_name:'workflow_dispatch',ref:'refs/heads/main',ref_protected:true}
   const push = {...main,event_name:'push',ref:tag}
   for (const [event,inputs] of [[push,{}],[{...main,ref:tag},{publish_release:true}],
@@ -206,7 +188,7 @@ test('publication references require protected publication, validation gets at m
   for (const inputs of [{browser_probe_only:true},{web_preview:'validate'}])
     assert.deepEqual(forward(entry,main,inputs),{})
   const rnCall = bindings('sdk-execute','react-native',[store])
-  assert.deepEqual(forward(rnCall,push,{},'hosted',markers([...publication,handoff,desktop])),{})
+  assert.deepEqual(forward(rnCall,push,{},'hosted',markers([...publication,handoff])),{})
   for (const owner of ['490','666','','hosted'])
     {
       assert.deepEqual(forward(rnCall,push,{},owner),{})
@@ -299,8 +281,8 @@ test('only the same operator and SHA can carry a completed pre-tag check forward
 test('one formal regression must bind the current tag, main tip, run and attempt',async()=>{
   const execution=read('sdk-execute')
   assert.equal(execution.split('uses: ./.github/workflows/main-regression.yml').length-1,1)
-  assert.match(execution,/hosted: .*needs.identity.outputs.target == 'hosted'/)
-  const proof = execution.split('  regression-proof:\n')[1].split('          script: |\n')[1].split('\n  desktop-preflight:')[0]
+  assert.match(execution,/main-regression\.yml\n +with:\n +hosted: true/)
+  const proof = execution.split('  regression-proof:\n')[1].split('          script: |\n')[1].split('\n  release-conformance:')[0]
   const run = new (Object.getPrototypeOf(async function(){}).constructor)('github','context','process',proof)
   const context = {repo,runId:43,sha:version,ref:tag}
   const expected = [43,1,version,tag].join(':')

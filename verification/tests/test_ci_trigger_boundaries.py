@@ -202,8 +202,8 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         collector = release.split("  verify-release:\n", 1)[1].split("  publish-web-preview:", 1)[0]
         self.assertIn("needs: [identity, mac-owner, build, build-windows, react-native, handoff]", collector)
         handoff = release.split("\n  handoff:\n", 1)[1].split("\n  verify-release:", 1)[0]
-        for job in ("build", "build-windows", "desktop-accept", "react-native", "release-conformance", "release-semantic",
-                    "protocol-candidate", "desktop-preflight"):
+        for job in ("build", "build-windows", "react-native", "release-conformance", "release-semantic",
+                    "protocol-candidate", "protocol-check"):
             self.assertIn(job, handoff.split("    needs: ")[1].splitlines()[0])
             self.assertIn(f"needs.{job}.result == 'success'", handoff)
         self.assertIn("local_delivery collect", collector)
@@ -223,7 +223,7 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertEqual(rn.count("actions/upload-artifact"), 1)
         self.assertIn("/sealed.age", rn)
         self.assertNotIn("actions/download-artifact", rn)
-        self.assertEqual(release.count("actions/upload-artifact"), 4)
+        self.assertEqual(release.count("actions/upload-artifact"), 3)
         self.assertEqual(release.count("actions/download-artifact"), 0)
         self.assertIn("Verified protocol SHA256", release)
         npm_job = release.split("\n  publish-rn-npm:\n", 1)[1]

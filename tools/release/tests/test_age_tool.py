@@ -1,4 +1,4 @@
-"""Exercise the downloader, local cache and ready/receive boundary without a network or keys."""
+"""Exercise the downloader, local cache and hosted installation boundary without a network or keys."""
 from contextlib import ExitStack
 import hashlib
 import io
@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from tools.release import age_tool as tool, desktop_packet, exchange
+from tools.release import age_tool as tool, exchange
 
 
 class PinnedAge(unittest.TestCase):
@@ -23,9 +23,7 @@ class PinnedAge(unittest.TestCase):
         runner = self.tmp / '_temp'
         runner.mkdir()
         stack.enter_context(patch.dict(os.environ, tool.clean_env() | dict(
-            RUNNER_ENVIRONMENT='self-hosted', RUNNER_NAME='windows-ci-02', RUNNER_TEMP=str(runner),
-            GITHUB_REPOSITORY_ID='1306396623', GITHUB_JOB='desktop-ready', GITHUB_EVENT_NAME='push',
-            GITHUB_REF_PROTECTED='true', GITHUB_RUN_ATTEMPT='1'), clear=True))
+            RUNNER_ENVIRONMENT='github-hosted', RUNNER_TEMP=str(runner)), clear=True))
         stack.enter_context(patch.object(tool.platform, 'system', return_value='Windows'))
         stack.enter_context(patch.object(tool.platform, 'machine', return_value='AMD64'))
         buf = io.BytesIO()
@@ -63,38 +61,30 @@ class PinnedAge(unittest.TestCase):
         out.write_bytes(data)
         return subprocess.CompletedProcess(args, code, status + b'\n', b'private-fixture')
 
-    def test_cold_ready_then_offline_accept(self):
+    def test_cold_then_offline(self):
         self.responses = [(0, b'200', self.good)]
         tool.stage('prepare')
         self.assertEqual(self.dest.read_bytes(), self.good)
         tool.stage('prepare')
-        with patch.object(exchange, 'public_recipient', return_value='desktop'), \
-                patch.dict(os.environ, RELEASE_RECIPIENT='different'):
-            desktop_packet.run('ready', io.StringIO())
-        os.environ['GITHUB_JOB'] = 'desktop-accept'
-        tool.stage('prepare')
-        self.assertEqual(tool.cache_root(), self.directory)
         self.dest.unlink()
         with self.assertRaisesRegex(ValueError, 'missing offline'):
-            tool.stage('prepare')
+            tool.stage('offline')
         self.assertEqual(len(self.calls), 2)
 
     def test_warm_replacement_rejected_before_identity(self):
         self.directory.mkdir()
-        with patch.object(exchange, 'public_recipient') as recipient:
+        with patch.object(exchange, 'verify_recipient') as recipient, patch.dict(os.environ, RUNNER_OS='macOS'):
             for data in [b'partial', b'!' * len(self.good)]:
                 self.dest.write_bytes(data)
                 with self.assertRaisesRegex(ValueError, 'mismatch'):
                     tool.stage('prepare')
                 with self.assertRaisesRegex(ValueError, 'mismatch'):
-                    desktop_packet.run('ready', io.StringIO())
+                    exchange.restore({}, self.tmp)
                 self.assertEqual(self.dest.read_bytes(), data)
             recipient.assert_not_called()
         self.assertFalse(self.calls)
 
     def test_hosted_installs_recheck_bytes_even_after_successful_staging(self):
-        os.environ['RUNNER_ENVIRONMENT'] = 'github-hosted'
-        self.assertNotEqual(tool.cache_root(), self.directory)
         self.responses = [(0, b'200', self.good)]
         tool.stage('prepare')
         tool.stage('offline')
@@ -111,7 +101,7 @@ class PinnedAge(unittest.TestCase):
         os.link(source, self.dest)
         with self.assertRaisesRegex(ValueError, 'unsafe'):
             tool.stage('prepare')
-        with patch.dict(os.environ, RUNNER_NAME='other'), self.assertRaisesRegex(ValueError, 'runner'):
+        with patch.dict(os.environ, RUNNER_ENVIRONMENT='self-hosted'), self.assertRaisesRegex(ValueError, 'runner'):
             tool.stage('prepare')
         for key in ('AXIOM_SEALED_IDENTITY', 'GH_TOKEN', 'NODE_AUTH_TOKEN'):
             with patch.dict(os.environ, {key: 'fixture'}), self.assertRaisesRegex(ValueError, 'isolated'):

@@ -64,12 +64,14 @@ class GateTests(unittest.TestCase):
         self.assertFalse(check(["ci", "release", "web"], needs))
 
     def test_pre_checkout_windows_identity_and_pr_trust(self):
-        for name in ("sdk-execute", "main-local-win"):
-            workflow = (ROOT / f".github/workflows/{name}.yml").read_text()
-            step = workflow.split("      - name: Verify Windows desktop machine before checkout\n")[1]
-            guard = ('if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" '
-                     "-cne 'windows-ci-02/Windows/X64') { throw 'Wrong runner' }")
-            self.assertIn(guard, step.split("\n      - ", 1)[0])
+        hosted = (ROOT / ".github/workflows/sdk-execute.yml").read_text()
+        guard = hosted.split("    steps: &producer-steps\n", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("github-hosted/Windows/X64", guard)
+        self.assertIn("$env:GITHUB_JOB -cne 'build-windows'", guard)
+        self.assertIn("$env:PARENT_RUN -cne $env:GITHUB_RUN_ID", guard)
+        local = (ROOT / ".github/workflows/main-local-win.yml").read_text()
+        step = local.split("      - name: Verify Windows desktop machine before checkout\n")[1]
+        self.assertIn("-cne 'windows-ci-02/Windows/X64') { throw 'Wrong runner' }", step.split("\n      - ", 1)[0])
         pr = (ROOT / ".github/workflows/pr-gate.yml").read_text()
         self.assertNotIn("pull_request_target:", pr)
         self.assertNotIn("self-hosted", pr)
@@ -204,28 +206,22 @@ class GateTests(unittest.TestCase):
         sha = 'a' * 40
         env = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_RUN_ID='42', GITHUB_RUN_ATTEMPT='1', GITHUB_SHA=sha,
                    GITHUB_REF='refs/tags/v1.2.3', CONTROL_SHA=sha)
-        for mac in ('local','hosted'):
-            for win in ('local','hosted'):
-                jobs = {k: dict(result='success') for k in names}
-                for lane, target, covered in [('route_mac', mac, ['web','apple']),
-                                              ('route_win', win, ['windows'])]:
-                    jobs[lane]['outputs'] = dict(target=target)
-                    if target == 'local':
-                        for k in covered:
-                            jobs[k]['result'] = 'skipped'
-                proof = f'42:1:{sha}:refs/tags/v1.2.3'
-                if mac == 'hosted':
-                    jobs['apple']['outputs'] = dict(device='success', simulator='success',
-                                                    adapter='success', evidence=proof)
-                self.assertEqual(check_regression(jobs, env), proof)
-                self.assertEqual(check_regression(jobs, dict(env, GITHUB_EVENT_NAME='push')),
-                                 proof if mac == win == 'hosted' else None)
-                for k in names:
-                    self.assertFalse(check_regression({n:v for n,v in jobs.items() if n != k}, env))
-                    for result in ('failure','cancelled','abandoned'):
-                        self.assertFalse(check_regression({**jobs, k:dict(jobs[k], result=result)}, env))
-                for field in ('GITHUB_RUN_ATTEMPT','GITHUB_SHA','GITHUB_REF','CONTROL_SHA'):
-                    self.assertFalse(check_regression(jobs, dict(env, **{field:'2'})))
+        self.assertNotIn('route_win', main)
+        self.assertIn('  windows:\n    needs: admit\n    uses: ./.github/workflows/ci-sdk.yml', main)
+        proof = f'42:1:{sha}:refs/tags/v1.2.3'
+        jobs = {k: dict(result='success') for k in names}
+        jobs['route_mac']['outputs'] = dict(target='hosted')
+        jobs['apple']['outputs'] = dict(device='success', simulator='success', adapter='success', evidence=proof)
+        for event in ('push', 'workflow_dispatch'):
+            env['GITHUB_EVENT_NAME'] = event
+            self.assertEqual(check_regression(jobs, env), proof)
+            self.assertFalse(check_regression(jobs | {'route_mac':dict(result='success', outputs=dict(target='local'))}, env))
+            for k in names:
+                self.assertFalse(check_regression({n:v for n,v in jobs.items() if n != k}, env))
+                for result in ('failure','cancelled','abandoned','skipped'):
+                    self.assertFalse(check_regression({**jobs, k:dict(jobs[k], result=result)}, env))
+            for field in ('GITHUB_RUN_ATTEMPT','GITHUB_SHA','GITHUB_REF','CONTROL_SHA'):
+                self.assertFalse(check_regression(jobs, dict(env, **{field:'2'})))
 
     def test_skia_selected_result_is_not_silently_skipped(self):
         self.assertTrue(check_skia('none', 'success', 'skipped', 'skipped'))

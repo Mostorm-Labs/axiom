@@ -248,7 +248,7 @@ def record(role):
     build = read_identity(REPO)
     revision = os.environ['GITHUB_SHA']
     if role == 'windows':
-        directory = Path(os.environ['ROOT'])/'packet/packages'
+        directory = Path(os.environ['ROOT'])/'packages'
     elif role == 'web':
         directory = Path('out/preview-assets')
         package_fonts(REPO, directory, revision)
@@ -260,6 +260,11 @@ def record(role):
     if set(files) != ROLES[role]:
         raise ValueError(f'Unexpected {role} file set')
     digests = {name: sha256(path) for name, path in files.items()}
+    if role == 'windows':
+        proof = json.loads(Path(os.environ['WINDOWS_PROOF']).read_text(encoding='utf-8'))
+        if proof != dict(revision=revision, version=build['displayVersion'],
+                         run=os.environ['GITHUB_RUN_ID'], digests=digests):
+            raise ValueError('Windows consumer proof does not match delivery')
     for filename, name in rn_names(role, build).items():
         path = Path('out/rn-tarballs')/filename
         check_tarball(path, name, revision, build)

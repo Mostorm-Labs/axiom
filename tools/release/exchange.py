@@ -109,24 +109,15 @@ def binding(role, files):
             and e['GITHUB_WORKFLOW_REF'] == REPO + '/.github/workflows/sdk-preview-release.yml@' + tag
             and re.fullmatch('[1-9][0-9]*', run) and re.fullmatch('[0-9a-f]{40}', sha)
             and re.fullmatch('[1-9][0-9]*', e['GITHUB_RUN_NUMBER'])
-            and role in ('protocol', 'web', 'windows', 'winrn', 'apple', 'metadata', 'desktop')
+            and role in ('protocol', 'web', 'windows', 'winrn', 'apple', 'metadata')
             and files and all(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_.-]*', n)
                               and re.fullmatch('[0-9a-f]{64}', d) for n, d in files.items()))
     return dict(repository=1306396623, run=run, tag=tag, attempt=1, sha=sha,
                 build=e['GITHUB_RUN_NUMBER'], role=role, digests=files)
 
 
-def desktop_tag():
-    from tools.release.local_delivery import unsigned_windows_tag
-    return unsigned_windows_tag()
-
-
 def seal(role, files, directory):
     context = binding(role, files)
-    if role == 'desktop':
-        require(os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted' and os.environ['RUNNER_OS'] == 'Windows'
-                and os.environ['GITHUB_JOB'] == 'build-windows' and set(files) == {'request.zip'}
-                and context['tag'] == desktop_tag())
     root = Path(os.environ['RUNNER_TEMP']) / ('sealed-' + context['run'])
     root.mkdir(mode=0o700)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -163,14 +154,7 @@ def fetch(context, receipt, dest):
 
 def restore(entries, directory):
     e = os.environ
-    if 'desktop' in entries:
-        require(set(entries) == {'desktop'} and set(entries['desktop'][0]) == {'request.zip'}
-                and e['RUNNER_ENVIRONMENT'] == 'self-hosted' and e['RUNNER_NAME'] == 'windows-ci-02'
-                and e['RUNNER_OS'] == 'Windows' and e['RUNNER_ARCH'] == 'X64'
-                and e['GITHUB_JOB'] == 'desktop-accept' and e['GITHUB_REF'] == desktop_tag()
-                and e['AXIOM_EXPECTED_RECIPIENT'] != e['RELEASE_RECIPIENT'])
-    else:
-        require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'macOS')
+    require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'macOS')
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         binary = install(tmp)

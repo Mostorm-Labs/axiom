@@ -4,12 +4,13 @@ Dispatch **Axiom SDK and demo release** on main with all defaults for a full ver
 
 | Machine | Local verification roles |
 | --- | --- |
-| mac-ci-arm64-02 (490) | Web and Chrome, Apple device and simulator, Android arm64 and x86_64, RN packaging, reviewed PR and release checks |
-| mac-ci-arm64-03-Gin (666) | Main, SDK, RN and approved release execution, plus reviewed PR checks |
-| windows-ci-02 (463) | Windows SDK, Demo, 33 service tests, Session 1 test and both external consumers |
-| windows-ci-01 (464) | Noninteractive Windows x64 native build and RN Windows package |
+| mac-ci-arm64-02 (490) | Web and Chrome, Apple device and simulator, Android arm64 and x86_64, standalone RN packaging and reviewed PR checks |
+| mac-ci-arm64-03-Gin (666) | Manual validation, standalone RN and reviewed PR checks |
 
-Keep the ordinary desktop user logged into Session 1 on 02. Each verification uses a unique passwordless limited task with no triggers. Its scheduler limit is 22 minutes. The controller waits at most 23 minutes and removes the task and handoff. Inspect the identified directory and task after an interrupted machine shutdown.
+The local pool is for separate verification workflows. Run physical-device
+qualification and ink soak independently when needed. An SDK release neither
+schedules an interactive machine nor claims hardware, physical IME or touch
+qualification. Its Windows jobs use GitHub-hosted x64 workers.
 
 ## Replaying PR selection
 
@@ -21,7 +22,7 @@ The classifier compares both versions of known workflows to isolate pre-checkout
 
 All Linux checks, including reusable, manual and release workflows, use GitHub-hosted Ubuntu runners.
 
-Only luckievan can request local release builds in a public repository. A private repository may set AXIOM_LOCAL_ACTOR to designate its operator instead. Review the selected SHA before dispatching. Release tags must point to current main and match the logical version. For v2.10.5 only the protected tag push can publish the complete SDK. Web preview publication remains a separate explicit main dispatch. Keep organization runner and workflow write access restricted. An author able to edit the workflow can also edit its conditions.
+Only luckievan can request local validation builds in a public repository. A private repository may set AXIOM_LOCAL_ACTOR to designate its operator instead. Review the selected SHA before dispatching. Release tags must point to current main and match the logical version. For v2.10.5 only the protected tag push can publish the complete SDK. Web preview publication remains a separate explicit main dispatch. Keep organization runner and workflow write access restricted. An author able to edit the workflow can also edit its conditions.
 
 Public-repository PRs default to hosted machines. Only the [reviewed Apple path](../../docs/pr-apple-queue.md) can opt in to the existing Default Mac registrations for a specific audited pair. PR checks use ci-sdk.yml and ci-native.yml independently of the release workflow. PRs never use 464 or release handoff. For a local-first verification, two read-only sibling workflows handle Web, iOS and the Apple adapter on either eligible Mac and desktop SDK tests on Windows 463. Hosted controllers wait up to 300 seconds for Mac or 180 seconds for Windows for assignment and allow 90 more seconds to confirm cancellation. After local dispatch only confirmed unassigned cancellation selects hosted checks. A missing dispatch receipt blocks release. An assigned failure, ambiguous run or uncertain cancellation blocks the gate. Regression checks use Build 0 independently of the release build number.
 
@@ -46,8 +47,8 @@ are the only eligible members in Default, including offline workers. Add
 `axiom-delivery-490` only to 02 and `axiom-check-666` only to 03. A missing
 pin can strand later jobs. Test both labels before enabling a full build.
 A protected SDK tag push requires hosted regression and hosted Macs.
-For v2.10.5 Windows SDK and RN producers use windows-2025. Only the interactive
-hardware qualification runs on 463. There is no dispatch to 464.
+Full SDK production uses GitHub-hosted macOS 15 ARM64 and Windows 2025 x64.
+The Windows SDK, Demo, regression and RN Windows builds all run on hosted workers.
 A failure cannot fall back to a different machine.
 
 | Variable | Purpose | Default |
@@ -62,8 +63,8 @@ directly to hosted (leading SHA nibble 0–3 for main and reviewed PRs, run ID
 modulo eligible target count for SDK). The local pool has no machine order.
 Local-first uses hosted only after 300 seconds queued and confirmed
 unassigned cancellation if hosted is approved. Explicit release choices
-never fail over. On manual runs a read-only owner probe freezes one local identity or
-hosted lane before a full build. A later busy owner waits. Failures after
+never fail over. Full SDK builds require a hosted owner. Only standalone
+validation and preview paths can use a local owner. Failures after
 assignment never select a second publisher. The hosted lane uses fresh
 macOS 15 ARM64 and Windows 2025 x64 instances for regression. Only its ordered jobs can
 advance the run.
@@ -78,20 +79,9 @@ to trusted operators. Restrict each of these environments to that exact tag,
 disallow admin bypass, and keep PRs and branches out. No additional human
 approval or main protection change is required for this path.
 
-* `axiom-transfer-2105` is for hosted producers. For the dedicated acceptance
-  machine, verify the exact `sdk-execute.yml@refs/heads/main` grant for this
-  repository in the `nearcast-tx-release-service` group, the online registration
-  `windows-ci-02` (463), a separate limited Session 1, hardware D3D12, WebGL2
-  and MSVC 14.51. Keep both external consumer checks.
-* `axiom-desktop-2105` gets only `AXIOM_DESKTOP_2105`, a separate single-use
-  age identity generated outside the repository. Pin its public recipient as
-  `AXIOM_DESKTOP_RECIPIENT` in `axiom-release-2105`. Keep the private identity
-  absent from the organization, repository and all other environments.
-  Before creating the tag, verify the exact environment restrictions, key
-  ownership, distinct recipients, registration, toolchain and desktop readiness.
-  A missing prerequisite blocks tagging. The runner checks the limited session
-  before Web publication and again before accepting the sealed packet.
-* Windows packaging and acceptance are separate.
+* `axiom-transfer-2105` is for hosted producers. Give them the public
+  recipient only. No additional test recipient or environment is needed.
+* The Windows producer must finish both external consumer checks before sealing.
   Only the protected `v2.10.5` push ships the Windows SDK, Demo and RN binaries
   without requiring Authenticode. Both producers preserve existing bytes and
   report `not-performed` for signing and signature verification. Payload checks,
@@ -170,9 +160,8 @@ tag-only secret names, rules and pins are still required for a new candidate.
 The pre-tag signer checks operator authorization, existing refs, releases and
 active runs, exact creation and immutability rules, environment restrictions,
 named handoff mappings, key isolation and public pins before the authenticated
-package checks. This is a metadata check. Independently confirm the desktop
-grant and live session. Only the assigned runners can prove possession and
-produce real consumer receipts. The signed tree and coordinate list control
+package checks. The hosted jobs establish actual key possession and produce
+the consumer receipts. The signed tree and coordinate list control
 the optional RN lane, artifact collection, registry writes and notification.
 A native-only release still builds every native slice, checks the packed Mac
 framework and runs its C consumer. The four native Demos use same-checkout
@@ -195,26 +184,25 @@ different Build to continue an existing release. Treat capacity cancellation
 with no assignment and no steps separately from a failed executed check.
 Neither is a successful gate.
 
-### First write and hardware acceptance for v2.10.5
+### First write and hosted Windows checks for v2.10.5
 
-Use one signed tag, one Build, one first attempt. The hosted regression, G0/G1,
-Protocol proof, desktop readiness and verified Web producer precede the first
-write. The hosted publisher compares the desktop recipient with its independent
-pin, reads all eight coordinates over HTTPS and installs the local Web tarball.
+Use one signed preflight receipt, one protected tag, one Build and one first
+attempt. The hosted regression, G0/G1, Protocol proof and verified Web producer
+precede the first write. The hosted publisher reads all eight coordinates over
+HTTPS and installs the local Web tarball.
 It publishes only `@mostorm/axiom@2.10.5` under `latest` with restricted access
 and checks registry metadata, downloaded integrity, installed files and root
 exports. The manual `web-preview` channel retains its separate semantics.
 
 Windows and RN production require that Web receipt. The hosted Windows producer
-runs 33 tests and seals an additional test request to the desktop recipient.
-The hardware job checks the exact packet, both ZIPs, DLL, adapter, revision,
-run, attempt and Build. It only tests those bytes using the real interactive
-adapter, installed and unpacked consumers and Demo. Consumer probes may compile
-against the delivered SDK. No SDK rebuild, repack, publisher token, full-release
-decryption identity or upload is available to this job. It returns the accepted
-digest, removes the temporary scheduled task and clears the staging directories.
+runs all 34 named SDK tests, including the public adapter, window input and
+DLL lifetime checks. The Win32/D3D12 WARP check stays in the hosted regression.
+External consumers exercise the installed SDK and the extracted SDK ZIP.
+Both receipts must pass for the same clean revision, full version and DLL
+digest. The SDK and Demo ZIPs must contain that DLL. The producer compares
+both ZIP digests again before encryption. Any mismatch stops delivery.
 
-Before opening a GitHub draft, the publisher requires that exact acceptance,
+Before opening a GitHub draft, the publisher requires the verified artifacts,
 restores the original Web bytes, recomputes the same-run receipt, reads back
 the same package and checks the other seven coordinates again. Any ambiguity
 or later failure stops further publication. Preserve the Web package, tag and
@@ -224,18 +212,15 @@ or accept another run's matching version.
 ### Encrypted Actions exchange
 
 Prepare the pinned age 1.4.0 archive before supplying any identity. Hosted
-jobs stage it under runner temp. Only the dedicated desktop shares the public
-archive across jobs, in the runner's sibling `axiom-age` directory. Ready can
-populate a cold cache. Accept requires an offline hit. Every installation
-checks size and SHA-256 again before extracting fresh executables. A corrupt
+jobs stage it under runner temp. Every installation checks size and SHA-256
+again before extracting fresh executables. A corrupt
 entry stops the job and requires inspection. Never cache unpacked tools or keys.
 
 Preparation allows one signed HTTPS redirect from GitHub to
 `release-assets.githubusercontent.com`. Only transient GET failures get up
 to three attempts within 180 seconds total. Inspect the hop and error class
 without recording signed URLs. The hosted Windows PR check runs both tools
-from the verified download and then repeats offline. This does not establish
-connectivity or desktop readiness on runner 463.
+from the verified download and then repeats offline.
 
 With RN selected, four producers encrypt 15 items, the verifier encrypts two manifests and
 the Protocol job encrypts one tarball. Each uploads one `sealed.age` only.
@@ -245,14 +230,13 @@ private npm registry for the publishing job. Pinned age archives are verified
 before execution. The download client sends GitHub authorization only to the
 API, accepts a single signed HTTPS hop to the allowed storage hosts and
 checks artifact ID, digest, role, tag, repository, run, attempt, revision,
-Build and each independent file digest. The extra desktop packet uses its own
-role and recipient and never enters the 18-object delivery. Without RN there are 13 objects including Protocol. Protocol is restored
+Build and each independent file digest. Without RN there are 13 objects including Protocol. Protocol is restored
 from its original job receipt before Web, before the draft and again for npm. Only nine ZIPs,
 SHA256SUMS and release.json may be published on GitHub.
 
 Producer cleanup runs on the producing machine even on failure. Check for
 run-specific staging after a hard shutdown. Ciphertext expires after one day
-even if cancellation interrupts cleanup. Retire the release, desktop and SSH identities
+even if cancellation interrupts cleanup. Retire the release and SSH identities
 after delivery or abandonment. Never rerun an old build or silently rebuild
 expired objects. No external storage, repository decryption key or mutable
 fallback is used for tag pushes.
@@ -267,12 +251,6 @@ private HTTPS store where applicable. Its write side requires create-only
 PUT with If-None-Match: *, its read side uses GET without redirects, and
 keys follow RUN/REVISION/{delivery,preview,protocol}/FILENAME. Those modes
 cannot use the new tag's key or reissue a sealed candidate.
-
-### Local delivery
-
-Each producing machine keeps checked files under a unique delivery directory beside the runner temporary directory, outside checkout cleanup. The jobs exchange only run-bound receipts, public certificates and checksums through GitHub job outputs. The temporary HTTPS receiver on the selected Mac listens only on private addresses for up to ten minutes. Both Windows clients must reach the same Mac via the LAN. No firewall changes or persistent services are required. Certificates are pinned for each side. Only three fixed Windows outputs can be sent. A missing file, different digest or mismatched identity fails verification.
-
-The Mac checks all nine ZIPs, five RN tarballs and the tested MCP tarball and generates the shared release record and checksums. A dry run removes the temporary delivery directories on all three machines. For publication, only the Mac retains the verified files by run ID to support publication-only retries. Each publication job checks its copy against the successful verification output. Remove the specific retained directory when publication and its retry window are complete. Interrupted runs may need per-run cleanup. GitHub Release creation, npm and notifications remain separate from read-only builds.
 
 ## PR evidence and scope
 
@@ -313,17 +291,14 @@ these entry files support this layout.
 
 | Caller or trigger | Jobs that can request a local Mac |
 | --- | --- |
-| Formal SDK regression via bot dispatch | main-local-mac.yml on main (Windows group separately allows main-local-win.yml on main) |
 | Reviewed Apple dispatch | pr-apple-local.yml on main, subject to the separate approval procedure |
-| sdk-preview-release.yml tag push or manual selection | sdk-execute.yml on main for build, protocol, transfer, verification, cleanup, publication and notification |
-| SDK react-native job | rn-execute.yml from the same control commit for native packaging |
+| sdk-preview-release.yml validation or preview | sdk-execute.yml on main subject to the selected policy |
 | rn-sdk-release.yml independent dispatch or SDK queue child | rn-execute.yml on main for owner, native or validation |
 
 The Axiom Mac subset of **Selected workflows** is below. Never replace the
 shared Default list with this subset. Inventory other repositories, Linux,
 existing Windows groups, low-frequency workflows and in-flight callers first.
-Windows jobs now defined in the execution files also need those paths if their
-own groups use workflow restrictions. Keep existing Windows selectors.
+The full SDK release needs no local runner grant.
 
 ```text
 Mostorm-Labs/axiom/.github/workflows/main-local-mac.yml@refs/heads/main

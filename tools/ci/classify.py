@@ -36,7 +36,7 @@ RELEASE = frozenset({
     "tools/release/npm_publish.py", "tools/release/npm_preview_readback.py",
     "tools/release/registry_receipt.py", "tools/release/registry_preflight.py",
     "tools/release/web_first.py", "tools/release/web_put.cjs", "tools/release/exchange.py",
-    "tools/release/desktop_packet.py", "tools/release/tests/test_registry_preflight.py",
+    "tools/release/tests/test_registry_preflight.py",
     "tools/release/tests/test_web_first.py", "tools/release/tests/test_exchange.py",
     "tools/release/local_delivery.py", "tools/release/wecom_release.py",
     "tools/release/tests/test_consumer_package.py", "tools/release/tests/test_local_delivery.py",

@@ -36,8 +36,8 @@ def plan(env):
     target = choose(mode, allowed, int(env['GITHUB_RUN_ID']))
     if formal:
         sealed = env.get('SEALED') == 'true'
-        if sealed and (mode != 'hosted' or allowed != {'hosted'}):
-            raise ValueError('Sealed release requires hosted Macs only')
+        if (sealed or env.get('FULL_RELEASE') == 'true') and (mode != 'hosted' or allowed != {'hosted'}):
+            raise ValueError('Full release requires hosted Macs only')
         for key in ('NPM', 'HANDOFF' if sealed else 'STORAGE', 'NOTIFY'):
             if env.get(key) != 'true':
                 raise ValueError('Missing protected release input ' + key)

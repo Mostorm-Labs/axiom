@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build, independently exercise, and package one locked Axiom SDK release target."""
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -17,7 +18,7 @@ from tools.semantic.cmake_consumer import consumer_cmake_arguments
 from tools.release.preview_package import sha256, stage_external_fonts
 from tools.release.consumer_package import JS_REQUIRED, package as build_consumer_assets, require_sdk_only
 from tools.release.npm_publish import prepare_web_preview
-from tools.release.version_identity import ci_build_number, require_fresh_build, unqualified_check
+from tools.release.version_identity import ci_build_number, read_identity, require_fresh_build, unqualified_check
 
 
 def run(args, env=None):
@@ -130,6 +131,37 @@ def verify_js_bundle(archive, demo_archive, env, emsdk, chrome, revision, npm_pr
 
 
 
+def check_windows_tests(xml, required):
+    cases = xml.findall('.//testcase')
+    if (len(cases) != 34 or len(required) != 34 or 'SDKWindowsPublicAdapter' not in required
+            or {c.get('name') for c in cases} != required
+            or any(c.get('status') not in ('run', 'passed')
+                   or any(c.find(tag) is not None for tag in ('failure', 'error', 'skipped')) for c in cases)):
+        raise RuntimeError('missing, skipped or failed required native consumer regression')
+    print('Windows SDK CTest 34/34 including SDKWindowsPublicAdapter', flush=True)
+
+
+def check_windows_consumers(build, assets, digests, dll, revision, version):
+    for receipt in ('windows-external.json', 'windows-zip-external.json'):
+        result = json.loads((build / receipt).read_text(encoding='utf-8'))
+        info = result['build_identity']
+        if (result['status'] != 'PASS' or result['dll_sha256'] != dll
+                or info['sdkVersion'] != version or info['sourceRevision'] != revision or info['dirty'] is not False):
+            raise RuntimeError('Windows consumer identity mismatch: ' + receipt)
+    for archive, name in zip(assets, ('bin/axiom.dll', 'axiom.dll'), strict=True):
+        with zipfile.ZipFile(archive) as package:
+            if package.namelist().count(name) != 1:
+                raise RuntimeError('Expected one Windows DLL')
+            with package.open(name) as member:
+                if hashlib.file_digest(member, 'sha256').hexdigest() != dll:
+                    raise RuntimeError('Windows SDK or Demo DLL differs from tested install')
+        if sha256(archive) != digests[archive.name]:
+            raise RuntimeError('Windows archive changed during consumer checks')
+    print('Verified installed and ZIP consumers, SDK and Demo DLL SHA256', dll, flush=True)
+    (build / 'windows-consumers.json').write_text(json.dumps(dict(
+        revision=revision, version=version, run=os.getenv('GITHUB_RUN_ID'), digests=digests)), encoding='utf-8')
+
+
 def main(*, desktop_gate=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--platform', required=True, choices=['windows', 'web'])
@@ -216,13 +248,12 @@ def main(*, desktop_gate=None):
             return desktop_gate(required, build, args.output, args.revision, env)
         run(['ctest', '--test-dir', build, '-R','^('+'|'.join(sorted(required))+')$',
              '--no-tests=error', '--output-on-failure','--output-junit',build/'sdk-consumer-regressions.xml'], env)
-        cases=ET.parse(build/'sdk-consumer-regressions.xml').getroot().findall('.//testcase')
-        if {c.get('name') for c in cases}!=required or any(c.find(s) is not None for c in cases for s in ('failure','error','skipped')):
-            raise RuntimeError('missing, skipped or failed required native consumer regression')
+        check_windows_tests(ET.parse(build/'sdk-consumer-regressions.xml').getroot(), required)
         run([build / 'runtime/semantic/tests/axiom_fc08_section_codec_tests.exe'], env)
         run(['cmake', '--install', build, '--component', 'AxiomSDK', '--prefix', prefix], env)
         font_assets = build / 'external-font-assets'
         stage_external_fonts(repo, font_assets)
+        dll = sha256(prefix / 'bin/axiom.dll')
         demo = build / ('dll-demo-' + args.revision[:12])
         run([sys.executable, '-X', 'utf8', repo / 'verification/sdk_windows_dll/run_external.py', '--prefix', prefix,
              '--output', build / 'windows-external.json', '--export-dir', demo, '--font-assets', font_assets], env)
@@ -237,11 +268,13 @@ def main(*, desktop_gate=None):
     if args.platform == 'web':
         verify_js_bundle(assets[0], assets[1], env, emsdk, args.chrome, args.revision, args.npm_preview_dir)
     else:
+        digests = {asset.name: sha256(asset) for asset in assets}
         with tempfile.TemporaryDirectory(prefix='axiom-dll-zip-') as temp:
             with zipfile.ZipFile(assets[0]) as archive:
                 archive.extractall(temp)
             run([sys.executable, '-X', 'utf8', repo / 'verification/sdk_windows_dll/run_external.py', '--prefix', temp,
                  '--output', build / 'windows-zip-external.json', '--font-assets', font_assets], env)
+        check_windows_consumers(build, assets, digests, dll, args.revision, read_identity(repo)['displayVersion'])
 
 
 if __name__ == '__main__':
