@@ -4,6 +4,8 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/foundation/internal/frame_timing.hpp"
 #include "canvas/foundation/internal/reference_validation_metrics.hpp"
 #include "skia_erase_mask.hpp"
+#include "skia_dab_batch.hpp"
+#include "skia_lru.hpp"
 #include "transient_display_state.hpp"
 #include "reference_validation_cache.hpp"
 #include "canvas/render/skia_headless_backend.hpp"
@@ -173,11 +175,6 @@ semantic::ColorValue propertyColor(const RuntimeSceneRecord& record,
         }
     }
     return fallback;
-}
-
-void drawPath(SkCanvas& canvas, const semantic::VectorPathGeometry& geometry,
-              const SkPaint& paint) {
-    canvas.drawPath(internal::semanticPath(geometry),paint);
 }
 
 void drawSolidRect(SkCanvas& canvas, const foundation::WorldRect& bounds,
@@ -520,76 +517,167 @@ void saveEntryLayer(SkCanvas& canvas, const ReferenceTraversalEntry& entry, floa
     saveBoundedLayer(canvas, localToCanvas.mapRect(entryLayerBounds(entry)), opacity, alignCoverage);
 }
 
-// Applied to the isolated paper layer, so the cutout reveals whatever is
-// beneath the note and opacity is applied once to both paper and flap.
-void foldStickyCorner(SkCanvas& canvas, const semantic::StickyContent& note,
-                      const semantic::SolidStroke* stroke, foundation::BoardColorMode mode) {
-    const float w = skScalar(note.width);
-    const float h = skScalar(note.height);
-    const float run = std::min(23.0F, std::min(w, h) * 0.14F);
-    const float rise = run * 0.68F;
-    const float bleed = run + (stroke ? skScalar(stroke->width) : 0);
-    SkPathBuilder edge;
-    edge.moveTo(w, h - rise);
-    edge.cubicTo(w, h - rise * 0.65F, w - run * 0.45F, h, w - run, h);
-    const SkPath lip = edge.snapshot();
+// Paths are immutable local geometry. Paint, camera and object transforms
+// remain on the canvas. Weak owners prevent both address-reuse hits and
+// retention of the document or its labels by the renderer.
+struct ObjectPaths {
+    std::weak_ptr<const semantic::ObjectContent> content;
+    std::weak_ptr<const void> command;
+    semantic::PropertyBag style;
+    std::optional<scene::ConnectorGeometry> route;
+    SkPath body, outline, hatches, arrow, plain, lip, cutout, fold, shaft;
+    SkPath markers[2];
+    bool filled[2]{};
+    bool sketch = false;
+    double outlineScale = 1;
+    sk_sp<SkShader> lightShader;
 
+    void buildFold(const semantic::StickyContent& note, const semantic::SolidStroke* stroke) {
+        const float w = skScalar(note.width);
+        const float h = skScalar(note.height);
+        const float run = std::min(23.0F, std::min(w, h) * 0.14F);
+        const float rise = run * 0.68F;
+        const float bleed = run + (stroke ? skScalar(stroke->width) : 0);
+        SkPathBuilder edge;
+        edge.moveTo(w, h - rise);
+        edge.cubicTo(w, h - rise * 0.65F, w - run * 0.45F, h, w - run, h);
+        lip = edge.detach();
+
+        SkPathBuilder cut(lip);
+        cut.lineTo(w - run, h + bleed);
+        cut.lineTo(w + bleed, h + bleed);
+        cut.lineTo(w + bleed, h - rise);
+        cut.close();
+        // A curved inner seam and a gradual change of light give the turned
+        // corner thickness while retaining the colour and alpha of the paper.
+        SkPathBuilder flap(lip);
+        flap.cubicTo(w - run * 0.54F, h - rise * 0.07F,
+                     w - run * 0.31F, h - rise * 0.70F, w - run * 0.38F, h - rise);
+        flap.quadTo(w - run * 0.12F, h - rise * 0.78F, w, h - rise);
+        flap.close();
+        const SkColor4f tones[] = {{0.24F, 0.17F, 0.12F, 0.22F},
+                                   {0.45F, 0.36F, 0.24F, 0.12F},
+                                   {1, 1, 1, 0.48F}};
+        const SkPoint light[] = {{w - run * 0.42F, h - rise * 0.80F},
+                                 {w - run * 0.19F, h - rise * 0.40F}};
+        cutout = cut.detach();
+        fold = flap.detach();
+        lightShader = SkShaders::LinearGradient(light, SkGradient{
+            SkGradient::Colors{tones, SkTileMode::kClamp}, {}});
+    }
+
+    std::size_t cost() const {
+        std::size_t bytes = sizeof(*this) + 512 + style.entries.capacity() * sizeof(semantic::PropertyEntry);
+        for (const auto& property : style.entries) {
+            if (const auto* value = std::get_if<semantic::StrokeStyleValue>(&property.value))
+                if (const auto* stroke = std::get_if<semantic::SolidStroke>(value))
+                    if (const auto* dash = std::get_if<semantic::DashPattern>(&stroke->dash))
+                        bytes += dash->segments.capacity() * sizeof(double);
+        }
+        if (route) bytes += route->route.capacity() * sizeof(foundation::WorldPoint)
+                          + route->sketchObstacles.capacity() * sizeof(foundation::WorldRect);
+        for (const auto* path : {&body, &outline, &hatches, &arrow, &plain, &lip, &cutout, &fold,
+                                 &shaft, &markers[0], &markers[1]}) bytes += path->approximateBytesUsed();
+        return bytes;
+    }
+};
+
+std::shared_ptr<const ObjectPaths> objectPaths(const ReferenceTraversalEntry& entry,
+                                                const std::shared_ptr<const void>& command) {
+    const auto& record = entry.record;
+    const auto* route = std::get_if<scene::ConnectorGeometry>(&record.derivedGeometry);
+    const auto owner = record.content.shared();
+    using Key = std::pair<foundation::ObjectId, std::size_t>;
+    static thread_local internal::SkiaLru<Key, std::shared_ptr<const ObjectPaths>, 512, 4 * 1024 * 1024> cache;
+    const Key key{record.objectId, entry.command.index()};
+    if (owner && command) {
+        if (auto* found = cache.find(key)) {
+            const auto& hit = **found;
+            if (hit.content.lock() == owner && hit.command.lock() == command && hit.style == record.properties &&
+                (route ? hit.route && hit.route->sameRouteGeometry(*route) : !hit.route)) return *found;
+        }
+    }
+    auto result = std::make_shared<ObjectPaths>();
+    auto& paths = *result;
+    paths.content = owner;
+    paths.command = command;
+    paths.style = record.properties;
+    if (route) {
+        paths.route = *route;
+        for (bool start : {false, true}) {
+            const auto marker = scene::connectorMarkerGeometry(*route, start);
+            paths.markers[start] = internal::connectorMarkerPath(marker);
+            paths.filled[start] = marker.filled;
+        }
+        if (route->curved && route->route.size() >= 2) {
+            const auto shaft = scene::connectorShaft(*route);
+            SkPathBuilder path;
+            path.moveTo(shaft.front().x, shaft.front().y);
+            for (const auto point : std::span(shaft).subspan(1)) path.lineTo(point.x, point.y);
+            paths.shaft = path.detach();
+        }
+    }
+    if (!route || !route->showsWarning()) {
+        if (const auto sketch = scene::sketchGeometry(record.content, record.properties, route)) {
+            paths.sketch = true;
+            paths.body = internal::semanticPath(sketch->body);
+            paths.outline = internal::semanticPath(sketch->outline);
+            paths.hatches = internal::semanticPath(sketch->hatches);
+            paths.arrow = internal::semanticPath(sketch->arrowFill);
+            paths.outlineScale = sketch->outlineWidthScale;
+        }
+    }
+    if (const auto* note = std::get_if<semantic::StickyContent>(&record.content.get())) {
+        paths.buildFold(*note, objectStroke(record));
+        if (!paths.sketch) paths.body = paths.outline =
+            SkPath::Rect(SkRect::MakeWH(skScalar(note->width), skScalar(note->height)));
+    } else if (const auto* shape = std::get_if<ShapeReferenceCommand>(&entry.command)) {
+        const auto& data = shape->content.get();
+        if (data.shape_kind >= 3)
+            paths.plain = internal::semanticPath(scene::roundedPolyline(scene::shapePolygon(data), true, 0));
+        else if (data.shape_kind == 2)
+            paths.plain = SkPath::Oval(SkRect::MakeWH(skScalar(data.width), skScalar(data.height)));
+    } else if (const auto* path = std::get_if<VectorPathReferenceCommand>(&entry.command); path && !paths.sketch) {
+        paths.plain = internal::semanticPath(path->content.get().geometry);
+    }
+    if (owner && command) cache.insert(key, result, paths.cost());
+    return result;
+}
+
+void foldStickyCorner(SkCanvas& canvas, const ObjectPaths& paths, const semantic::SolidStroke* stroke,
+                      foundation::BoardColorMode mode) {
     SkPaint paint;
     paint.setAntiAlias(true);
     paint.setBlendMode(SkBlendMode::kClear);
-    SkPathBuilder cut(lip);
-    cut.lineTo(w - run, h + bleed);
-    cut.lineTo(w + bleed, h + bleed);
-    cut.lineTo(w + bleed, h - rise);
-    cut.close();
-    canvas.drawPath(cut.detach(), paint);
-
-    // A curved inner seam and a gradual change of light give the turned
-    // corner thickness while retaining the colour and alpha of the paper.
-    SkPathBuilder flap(lip);
-    flap.cubicTo(w - run * 0.54F, h - rise * 0.07F,
-                 w - run * 0.31F, h - rise * 0.70F, w - run * 0.38F, h - rise);
-    flap.quadTo(w - run * 0.12F, h - rise * 0.78F, w, h - rise);
-    flap.close();
-    const SkColor4f tones[] = {{0.24F, 0.17F, 0.12F, 0.22F},
-                               {0.45F, 0.36F, 0.24F, 0.12F},
-                               {1, 1, 1, 0.48F}};
-    const SkPoint light[] = {{w - run * 0.42F, h - rise * 0.80F},
-                             {w - run * 0.19F, h - rise * 0.40F}};
+    canvas.drawPath(paths.cutout, paint);
     paint.setBlendMode(SkBlendMode::kSrcATop);
-    paint.setShader(SkShaders::LinearGradient(light, SkGradient{
-        SkGradient::Colors{tones, SkTileMode::kClamp}, {}}));
-    canvas.drawPath(flap.detach(), paint);
+    paint.setShader(paths.lightShader);
+    canvas.drawPath(paths.fold, paint);
     if (stroke && stroke->width > 0 && stroke->color.a > 0)
-        canvas.drawPath(lip, strokePaint(*stroke, mode));
+        canvas.drawPath(paths.lip, strokePaint(*stroke, mode));
 }
 
-void drawConnectorMarkers(SkCanvas& canvas, const scene::ConnectorGeometry& route,
+void drawConnectorMarkers(SkCanvas& canvas, const ObjectPaths& paths, const scene::ConnectorGeometry& route,
                           SkPaint paint, bool skipFilledArrow = false) {
     paint.setPathEffect(nullptr);
     for (bool start : {false, true}) {
         if (skipFilledArrow && route.marker(start) == semantic::ConnectorDecorationValue::kArrow) continue;
-        const auto marker = scene::connectorMarkerGeometry(route, start);
-        if (!marker.count) continue;
-        paint.setStyle(marker.filled ? SkPaint::kFill_Style : SkPaint::kStroke_Style);
-        if (!marker.filled) paint.setStrokeJoin(SkPaint::kRound_Join);
-        canvas.drawPath(internal::connectorMarkerPath(marker), paint);
+        if (paths.markers[start].isEmpty()) continue;
+        paint.setStyle(paths.filled[start] ? SkPaint::kFill_Style : SkPaint::kStroke_Style);
+        if (!paths.filled[start]) paint.setStrokeJoin(SkPaint::kRound_Join);
+        canvas.drawPath(paths.markers[start], paint);
     }
 }
 
-bool drawSketchAppearance(SkCanvas& canvas, const ReferenceTraversalEntry& entry) {
+bool drawSketchAppearance(SkCanvas& canvas, const ReferenceTraversalEntry& entry, const ObjectPaths& paths) {
     const auto& record = entry.record;
     const auto mode = entry.colorMode;
     const auto* route=std::get_if<scene::ConnectorGeometry>(&record.derivedGeometry);
     // Preserve the existing diagnostic renderer for terminal routing failures.
     // Pending remains a styled interactive route; failure is never disguised as ink.
     if(route && route->showsWarning()) return false;
-    auto derived=scene::sketchGeometry(record.content,record.properties,route);
-    const bool sticky=record.kind==semantic::ObjectKind::kSticky;
-    if(!derived&&!sticky)return false;
-    semantic::VectorPathGeometry regular;
-    if(!derived){const auto& c=std::get<semantic::StickyContent>(record.content.get());regular.commands={semantic::MoveTo{{0,0}},semantic::LineTo{{c.width,0}},semantic::LineTo{{c.width,c.height}},semantic::LineTo{{0,c.height}},semantic::ClosePath{}};}
-    const auto& body=derived?derived->body:regular;
+    const bool sticky = record.kind == semantic::ObjectKind::kSticky;
+    if (!paths.sketch && !sticky) return false;
     semantic::FillStyleValue fill=sticky?semantic::FillStyleValue{semantic::SolidFill{{1,1,.5F,1}}}:semantic::FillStyleValue{semantic::NoFill{}};
     for(const auto& e:record.properties.entries)if(e.field_id==0x100U)if(const auto* v=std::get_if<semantic::FillStyleValue>(&e.value))fill=*v;
     SkAutoCanvasRestore restoreLayer(&canvas, false);
@@ -599,8 +687,8 @@ bool drawSketchAppearance(SkCanvas& canvas, const ReferenceTraversalEntry& entry
         const auto opacity = objectOpacity(record);
         if (sticky || opacity < 1) saveEntryLayer(canvas, entry, opacity);
     }
-    if(const auto* solid=std::get_if<semantic::SolidFill>(&fill);solid&&solid->color.a>0){SkPaint p;p.setAntiAlias(true);p.setColor4f(color(solid->color, mode));drawPath(canvas,body,p);}
-    if(const auto* pattern=std::get_if<semantic::PatternFillV1>(&fill);pattern&&derived){canvas.save();canvas.clipPath(internal::semanticPath(body));SkPaint p;p.setAntiAlias(true);p.setColor4f(color(pattern->color, mode));p.setStyle(SkPaint::kStroke_Style);p.setStrokeWidth(skScalar(pattern->width));drawPath(canvas,derived->hatches,p);canvas.restore();}
+    if(const auto* solid=std::get_if<semantic::SolidFill>(&fill);solid&&solid->color.a>0){SkPaint p;p.setAntiAlias(true);p.setColor4f(color(solid->color, mode));canvas.drawPath(paths.body,p);}
+    if(const auto* pattern=std::get_if<semantic::PatternFillV1>(&fill);pattern&&paths.sketch){canvas.save();canvas.clipPath(paths.body);SkPaint p;p.setAntiAlias(true);p.setColor4f(color(pattern->color, mode));p.setStyle(SkPaint::kStroke_Style);p.setStrokeWidth(skScalar(pattern->width));canvas.drawPath(paths.hatches,p);canvas.restore();}
     const semantic::SolidStroke legacy{{1,128.F/255,0,1},4};
     const semantic::SolidStroke sectionBorder{{.4F,.45F,.5F,.65F},1,semantic::StrokeCap::kButt,semantic::MiterJoin{4},semantic::SolidDash{}};
     const auto* stroke=objectStroke(record);
@@ -609,21 +697,21 @@ bool drawSketchAppearance(SkCanvas& canvas, const ReferenceTraversalEntry& entry
     if(!stroke&&!explicitStroke&&record.kind==semantic::ObjectKind::kSection)stroke=&sectionBorder;
     if(stroke && stroke->width>0 && stroke->color.a>0) {
         auto p=strokePaint(*stroke, mode);
-        if(derived)p.setStrokeWidth(skScalar(stroke->width*derived->outlineWidthScale));
+        if(paths.sketch)p.setStrokeWidth(skScalar(stroke->width*paths.outlineScale));
         {
             const auto cap=route ? internal::connectorCapOverhang(*route,p,true,true) : SkPath{};
             SkAutoCanvasRestore restore(&canvas,!cap.isEmpty());
             if(!cap.isEmpty())canvas.clipPath(cap,SkClipOp::kDifference,true);
-            drawPath(canvas,derived?derived->outline:regular,p);
+            canvas.drawPath(paths.outline,p);
         }
-        if (route) drawConnectorMarkers(canvas, *route, strokePaint(*stroke, mode),
-                                        derived && !derived->arrowFill.commands.empty());
-        if(derived && !derived->arrowFill.commands.empty()) {
+        if (route) drawConnectorMarkers(canvas, paths, *route, strokePaint(*stroke, mode),
+                                        !paths.arrow.isEmpty());
+        if(!paths.arrow.isEmpty()) {
             p.setStyle(SkPaint::kFill_Style);p.setPathEffect(nullptr);
-            drawPath(canvas,derived->arrowFill,p);
+            canvas.drawPath(paths.arrow,p);
         }
     }
-    if (sticky) foldStickyCorner(canvas, std::get<semantic::StickyContent>(record.content.get()), stroke, mode);
+    if (sticky) foldStickyCorner(canvas, paths, stroke, mode);
     return true;
 }
 
@@ -634,6 +722,11 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
     const auto mode = entry.colorMode;
     std::visit([&](const auto& command) {
         using T = std::decay_t<decltype(command)>;
+        std::shared_ptr<const ObjectPaths> paths;
+        if constexpr (std::is_same_v<T, TableReferenceCommand> || std::is_same_v<T, ConnectorReferenceCommand> ||
+                      std::is_same_v<T, ShapeReferenceCommand> || std::is_same_v<T, StickyReferenceCommand> ||
+                      std::is_same_v<T, VectorPathReferenceCommand> || std::is_same_v<T, SectionReferenceCommand>)
+            paths = objectPaths(entry, command.content.shared());
         if constexpr (std::is_same_v<T, TableReferenceCommand>) {
             const auto& table=command.content.get();
             SkAutoCanvasRestore restore(&canvas, false);
@@ -641,8 +734,8 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 saveEntryLayer(canvas, entry, opacity);
             for(std::size_t i=0;i<table.cells.size();++i){const auto r=semantic::tableCellRect(table,i);SkPaint fill;fill.setColor4f(color(table.cells[i].fill, mode));canvas.drawRect(SkRect::MakeLTRB(skScalar(r[0]),skScalar(r[1]),skScalar(r[2]),skScalar(r[3])),fill);}
             if(table.grid.width>0){SkPaint gridPaint;gridPaint.setAntiAlias(true);gridPaint.setColor4f(color(table.grid.color, mode));gridPaint.setStyle(SkPaint::kStroke_Style);
-                const auto sketch=scene::sketchGeometry(record.content,record.properties);gridPaint.setStrokeWidth(skScalar(table.grid.width*(sketch?sketch->outlineWidthScale:1)));
-                if(sketch)drawPath(canvas,sketch->outline,gridPaint);
+                gridPaint.setStrokeWidth(skScalar(table.grid.width * paths->outlineScale));
+                if(paths->sketch)canvas.drawPath(paths->outline, gridPaint);
                 else {double x=0,y=0;const auto width=semantic::tableWidth(table),height=semantic::tableHeight(table);
                     canvas.drawLine(0,0,0,skScalar(height),gridPaint);for(const auto& col:table.columns){x+=col.size;canvas.drawLine(skScalar(x),0,skScalar(x),skScalar(height),gridPaint);}
                     canvas.drawLine(0,0,skScalar(width),0,gridPaint);for(const auto& row:table.rows){y+=row.size;canvas.drawLine(0,skScalar(y),skScalar(width),skScalar(y),gridPaint);}}}
@@ -653,15 +746,10 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
             const auto drawLabel = [&] {
                 if (textResources == nullptr || !command.labelLayout) return;
                 canvas.save();
-                if(const auto rounded=scene::sketchGeometry(record.content,record.properties);rounded&&std::any_of(record.properties.entries.begin(),record.properties.entries.end(),[](const auto& e){return e.field_id==0x103U;}))canvas.clipPath(internal::semanticPath(rounded->body));
-                else if (command.content.get().shape_kind == 2U) {
-                    SkPathBuilder ovalPath;
-                    ovalPath.addOval(SkRect::MakeXYWH(
-                        0.0F, 0.0F, skScalar(command.content.get().width),
-                        skScalar(command.content.get().height)));
-                    canvas.clipPath(ovalPath.detach());
-                } else if (command.content.get().shape_kind >= 3U) {
-                    canvas.clipPath(internal::semanticPath(scene::roundedPolyline(scene::shapePolygon(command.content.get()), true, 0)));
+                if (paths->sketch && std::any_of(record.properties.entries.begin(), record.properties.entries.end(),
+                        [](const auto& e){return e.field_id == 0x103U;})) canvas.clipPath(paths->body);
+                else if (command.content.get().shape_kind >= 2U) {
+                    canvas.clipPath(paths->plain);
                 } else {
                     canvas.clipRect(SkRect::MakeXYWH(
                         0.0F, 0.0F, skScalar(command.content.get().width),
@@ -690,7 +778,7 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                     canvas.restore();
                 }
             };
-            if(drawSketchAppearance(canvas,entry)){drawLabel();return;}
+            if(drawSketchAppearance(canvas, entry, *paths)){drawLabel();return;}
             // Canonical normalization omits NoFill, whose semantic default is transparent.
             // Preserve the historical headless golden only in its dedicated legacy path.
             const auto fallback = legacyHeadlessGolden ? semantic::ColorValue{1, 0, 0, 1}
@@ -714,10 +802,8 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 }
             };
             if (command.content.get().shape_kind >= 3U) {
-                const auto geometry = internal::semanticPath(
-                    scene::roundedPolyline(scene::shapePolygon(command.content.get()), true, 0));
                 drawShape(propertyColor(record, 0x100U, {0, 0, 0, 0}),
-                          [&](const SkPaint& paint) { canvas.drawPath(geometry, paint); });
+                          [&](const SkPaint& paint) { canvas.drawPath(paths->plain, paint); });
             } else if (command.content.get().shape_kind == 2U) {
                 // Shape geometry is local to the record transform.  Using
                 // visualBounds here turns an ellipse into a transformed
@@ -779,8 +865,8 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 nullptr, SkCanvas::kStrict_SrcRectConstraint);
             canvas.restore();
         } else if constexpr (std::is_same_v<T, VectorPathReferenceCommand>) {
-            if(drawSketchAppearance(canvas,entry))return;
-            SkPaint paint; paint.setAntiAlias(false); paint.setColor4f(color(propertyColor(record, 0x00000100U, {0.0F, 0.0F, 1.0F, 1.0F}), mode)); drawPath(canvas, command.content.get().geometry, paint);
+            if(drawSketchAppearance(canvas, entry, *paths))return;
+            SkPaint paint; paint.setAntiAlias(false); paint.setColor4f(color(propertyColor(record, 0x00000100U, {0.0F, 0.0F, 1.0F, 1.0F}), mode)); canvas.drawPath(paths->plain, paint);
         } else if constexpr (std::is_same_v<T, RichTextReferenceCommand>) {
             if (command.layout && textResources) {
                 canvas.save();
@@ -814,16 +900,31 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
             auto strokeColor = stroke.brush.color;
             strokeColor.a *= stroke.brush.opacity;
             SkPaint paint; paint.setAntiAlias(false); paint.setColor4f(color(strokeColor, mode)); paint.setStyle(SkPaint::kStroke_Style); paint.setStrokeWidth(static_cast<float>(stroke.brush.nominal_size)); paint.setStrokeCap(SkPaint::kButt_Cap);
-            for (std::size_t i = 1; i < data->samples.size(); ++i) canvas.drawLine(skScalar(data->samples[i - 1].position.x), skScalar(data->samples[i - 1].position.y), skScalar(data->samples[i].position.x), skScalar(data->samples[i].position.y), paint);
+            // Lines, not a polyline: butt caps and overlapping alpha are
+            // part of the legacy sample-pair representation.
+            std::array<SkPoint, 256> points;
+            std::size_t used = 0;
+            for (std::size_t i = 1; i < data->samples.size(); ++i) {
+                const auto a = data->samples[i - 1].position, b = data->samples[i].position;
+                points[used++] = {skScalar(a.x), skScalar(a.y)};
+                points[used++] = {skScalar(b.x), skScalar(b.y)};
+                if (used == points.size() || i + 1 == data->samples.size()) {
+                    canvas.drawPoints(SkCanvas::kLines_PointMode, {points.data(), used}, paint);
+                    used = 0;
+                }
+            }
         } else if constexpr (std::is_same_v<T, DabStrokeReferenceCommand>) {
             const auto& stroke = command.content.get().stroke;
             const auto* data = std::get_if<semantic::DabStrokeData>(&stroke.data);
             if (data == nullptr) return;
+            internal::DabBatch batch(canvas);
             for (const auto& dab : data->dabs) {
-                auto dabColor = stroke.brush.color;
-                dabColor.a *= stroke.brush.opacity * dab.opacity;
-                drawSolidRect(canvas, foundation::WorldRect{static_cast<float>(dab.center.x - dab.size / 2.0), static_cast<float>(dab.center.y - dab.size / 2.0), static_cast<float>(dab.center.x + dab.size / 2.0), static_cast<float>(dab.center.y + dab.size / 2.0)}, dabColor, mode);
+                auto pigment = stroke.brush.color;
+                pigment.a *= stroke.brush.opacity * dab.opacity;
+                batch.quad(float(dab.center.x), float(dab.center.y), float(dab.size), 0,
+                           color(pigment, mode).toSkColor());
             }
+            batch.flush();
         } else if constexpr (std::is_same_v<T, CompactStrokeReferenceCommand>) {
             internal::drawCompactStrokeToSkCanvas(canvas,command.content.get().stroke.config,command.content.get().stroke.knots,command.content.get().stroke.seed,rasterWork,coverage,grid,compatibleCoverage,targets,range,preparedBody,yieldOnAllocation,mode);
         } else if constexpr (std::is_same_v<T, BrushStrokeReferenceCommand>) {
@@ -850,11 +951,13 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 grain.setAlpha(static_cast<U8CPU>(
                     std::clamp(paintState.alpha * paintState.opacity * 0.28, 0.0, 1.0) * 255.0));
                 const auto& outline = stroke.vector_output.outline;
+                internal::DabBatch batch(canvas);
                 for (std::size_t index = 0; index < outline.size(); index += 3U) {
                     const auto& point = outline[index];
                     const float radius = 1.0F + static_cast<float>((index % 5U)) * 0.45F;
-                    canvas.drawCircle(static_cast<float>(point.x), static_cast<float>(point.y), radius, grain);
+                    batch.disk(float(point.x), float(point.y), radius, grain.getColor());
                 }
+                batch.flush();
             }
         } else if constexpr (std::is_same_v<T, DabBrushStrokeReferenceCommand>) {
             const auto& stroke = command.content.get().stroke;
@@ -871,7 +974,7 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 internal::drawDabInstancesToSkCanvas(canvas, stroke.dab_output.dabs, color);
             }
         } else if constexpr (std::is_same_v<T, ConnectorReferenceCommand>) {
-            if(drawSketchAppearance(canvas,entry))return;
+            if(drawSketchAppearance(canvas, entry, *paths))return;
             const auto* start = std::get_if<semantic::FreePointEndpoint>(&command.content.get().start.value);
             const auto* end = std::get_if<semantic::FreePointEndpoint>(&command.content.get().end.value);
             const auto* derived = std::get_if<scene::ConnectorGeometry>(&record.derivedGeometry);
@@ -893,17 +996,14 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
             if (const auto opacity = objectOpacity(record); opacity < 1)
                 saveEntryLayer(canvas, entry, opacity);
             if (derived != nullptr && derived->route.size() >= 2U) {
-                const auto shaft = scene::connectorShaft(*derived);
                 if (derived->curved) {
                     // One path keeps dashes and stroke joins continuous through the curve.
-                    SkPathBuilder path;
-                    path.moveTo(shaft.front().x, shaft.front().y);
-                    for (const auto point : std::span(shaft).subspan(1)) path.lineTo(point.x, point.y);
                     const auto cap = internal::connectorCapOverhang(*derived, paint, true, true);
                     SkAutoCanvasRestore restore(&canvas, !cap.isEmpty());
                     if (!cap.isEmpty()) canvas.clipPath(cap, SkClipOp::kDifference, true);
-                    canvas.drawPath(path.detach(), paint);
+                    canvas.drawPath(paths->shaft, paint);
                 } else {
+                    const auto shaft = scene::connectorShaft(*derived);
                     for (std::size_t i = 1; i < shaft.size(); ++i) {
                         const auto cap = internal::connectorCapOverhang(*derived, paint, i == 1, i + 1 == shaft.size());
                         SkAutoCanvasRestore restore(&canvas, !cap.isEmpty());
@@ -920,7 +1020,7 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 canvas.drawLine(skScalar(start->point.x), skScalar(start->point.y), skScalar(end->point.x),
                                 skScalar(end->point.y), paint);
             }
-            if (derived) drawConnectorMarkers(canvas, *derived, paint);
+            if (derived) drawConnectorMarkers(canvas, *paths, *derived, paint);
         } else if constexpr (std::is_same_v<T, StickyReferenceCommand>) {
             const auto width = static_cast<float>(command.content.get().width);
             const auto height = static_cast<float>(command.content.get().height);
@@ -932,7 +1032,7 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                                         record.visualBounds.left + width, record.visualBounds.top + height}
                 : foundation::WorldRect{0.0F, 0.0F, width, height};
             if(legacyHeadlessGolden&&record.properties.entries.empty())drawSolidRect(canvas,bounds,{1,1,.5F,1},mode);
-            else (void)drawSketchAppearance(canvas,entry);
+            else (void)drawSketchAppearance(canvas, entry, *paths);
             if (command.labelLayout && textResources) {
                 canvas.save();
                 canvas.clipRect(SkRect::MakeXYWH(0.0F, 0.0F, width, height));
@@ -963,7 +1063,7 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
             SkAutoCanvasRestore restoreLayer(&canvas, false);
             if (const auto opacity = objectOpacity(record); opacity < 1)
                 saveEntryLayer(canvas, entry, opacity);
-            if(!drawSketchAppearance(canvas,entry)) {
+            if(!drawSketchAppearance(canvas, entry, *paths)) {
                 const auto fill=propertyColor(record,0x100U,{0,0,0,0});
                 if(fill.a>0)drawSolidRect(canvas,{skScalar(b.x),skScalar(b.y),skScalar(b.x+b.width),skScalar(b.y+b.height)},fill,mode);
                 // Unstyled legacy boundary presentation; versioned document appearance is above.
@@ -982,14 +1082,15 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
     }, entry.command);
 }
 
-void eraseMasks(SkCanvas& canvas, std::span<const semantic::EraseMaskRecord> masks) {
+void eraseMasks(SkCanvas& canvas, std::span<const semantic::EraseMaskRecord> masks, bool committed = true) {
     for (const auto& mask : masks) {
         if (const auto* filled = std::get_if<semantic::FilledPathMask>(&mask.geometry)) {
             internal::drawErasePrimitive(canvas,*filled);
         } else if (const auto* swept = std::get_if<semantic::SweptCircleMask>(&mask.geometry)) {
-            for (const auto& segment : swept->segments) {
-                internal::drawErasePrimitive(canvas,segment);
-            }
+            // A live prefix may already be composited into retained pixels.
+            // Extending a joined path would also change AA outside the damage.
+            if (committed) internal::drawEraseSweep(canvas, swept->segments);
+            else for (const auto& segment : swept->segments) internal::drawErasePrimitive(canvas, segment);
         }
     }
 }
@@ -1325,7 +1426,7 @@ void drawInkBodyToSkCanvas(SkCanvas& canvas,const ReferenceTraversalEntry& entry
     drawCommand(canvas,entry,images,text,true,false,nullptr,grid,work,compatibleCoverage,targets,nullptr,nullptr,yieldOnAllocation,preparedBody);
 }
 void drawPresentationEraseMasksToSkCanvas(SkCanvas& canvas,const ReferenceTraversalEntry& entry) {
-    eraseMasks(canvas,entry.presentationEraseMasks);
+    eraseMasks(canvas,entry.presentationEraseMasks,false);
 }
 
 static std::optional<ReferenceTraversalEntry> transientEntry(const semantic::ObjectRecord& object,

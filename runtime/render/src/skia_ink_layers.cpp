@@ -234,13 +234,9 @@ bool SkiaInkLayers::draw(SkCanvas& destination,SkSurface& scratch,const Referenc
             auto* canvas=target->getCanvas();canvas->clear(SK_ColorTRANSPARENT);
             SkPaint copy;copy.setBlendMode(SkBlendMode::kSrc);canvas->drawImage(base,SkScalar(prefix?0:guard),SkScalar(prefix?0:guard),SkSamplingOptions{},&copy);
             canvas->translate(float(guard-x),float(guard-y));canvas->clipIRect(viewport);canvas->concat(matrix);
-            for(auto i=first;i<maskCount;++i){
-                if(i<historical){
-                    const auto& primitive=*history->primitives[i];
-                    if(primitive.swept){auto bounds=matrix.mapRect(primitive.bounds);bounds.outset(3,3);
-                        if(bounds.isFinite()&&!SkRect::Intersects(bounds,SkRect::Make(crop)))continue;}
-                    primitive.draw(*canvas);++work.maskPrimitiveDraws;continue;
-                }
+            if (first < historical)
+                work.maskPrimitiveDraws += history->draw(*canvas, first, matrix, &crop);
+            for(auto i=std::max(first,historical);i<maskCount;++i){
                 const auto& active=source.masks[i-historical];
                 // Keep the same conservative hull and sequential clear for
                 // the replaceable active tail, without touching history.

@@ -137,21 +137,12 @@ std::size_t SkiaRenderCache::drawHistoricalMasks(SkCanvas& canvas,const Referenc
         if(plan){
             const auto matrix=canvas.getTotalMatrix();
             const bool cull=inkPixels&&matrix.isFinite()&&!matrix.hasPerspective();
-            std::size_t drawn=0;
-            for(const auto& primitive:plan->primitives){
-                if(cull&&primitive->swept){
-                    auto bounds=matrix.mapRect(primitive->bounds);
-                    bounds.outset(3,3);
-                    if(bounds.isFinite()&&!SkRect::Intersects(bounds,SkRect::Make(*inkPixels)))continue;
-                }
-                primitive->draw(canvas);++drawn;
-            }
-            return drawn;
+            return plan->draw(canvas, 0, matrix, cull ? inkPixels : nullptr);
         }
     }
     // Optional preparation denial preserves the original sequential Skia mask
     // evaluator and target. This is not a CPU coverage or whole-frame fallback.
-    if(inkPixels)return drawFeedbackDamageMasks(canvas,entry.record.eraseMasks,*inkPixels);
+    if(inkPixels)return drawFeedbackDamageMasks(canvas,entry.record.eraseMasks,*inkPixels,true);
     drawEraseMasksToSkCanvas(canvas,entry);
     return historicalMaskPathCount(entry);
 }
