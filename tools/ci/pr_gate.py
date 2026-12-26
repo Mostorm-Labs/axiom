@@ -4,6 +4,7 @@ import os
 import re
 import sys
 
+from tools.ci import targets
 from tools.ci.classify import LANES, mac_mode
 from tools.ci.pr_mac import validate
 
@@ -97,6 +98,7 @@ if __name__ == "__main__":
     try:
         selection = json.loads(os.environ["SELECTION"])
         needs = json.loads(os.environ["NEEDS"])
+        targets.check_receipts(selection, needs, targets.identity(os.environ))
         ok = check(selection, needs)
     except (ValueError, TypeError, KeyError):
         ok = False

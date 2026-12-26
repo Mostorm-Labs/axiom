@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "modules": {
+    "webgl": "enabled",
+    "rnw-module": "enabled",
+    "metal": "enabled",
+    "android-surface": "enabled",
+    "selection": "enabled",
+    "input": "enabled",
+    "control": "enabled",
+    "project": "enabled"
+  },
+  "anchors": {
+    "runtime/render/CMakeLists.txt": "0c9418ffb0a2cda89b8059660b0ed62e9fd9202f45c4188e9a73d8d6c8c4a3c6",
+    "sdk/native/CMakeLists.txt": "c12d400cd2e33ba01e6761435847bc506e4f9756dc84cb0df5400bfc2856b7eb",
+    "sdk/react-native/windows/AxiomPackageProvider.h": "eaa1dd357d8a0c6027a74b895a25d810aac1ea4defc82119e8b6027149b1f555",
+    "packages/axiom-mcp/headless/owner.mjs": "61343fabbb8db858fb7dbd239f49bcc2c508d8e536320e2744dd63d6b53d7aca",
+    "runtime/interaction/CMakeLists.txt": "f987ee1092441919b0260a972b4a51698b68d5b5c9b3388b7c204dc97579585a",
+    "runtime/input/CMakeLists.txt": "07fde580e5e923c84938450186ecd4071df4c3e9b06e0bbdc569aadeb4d01a77",
+    "runtime/control/CMakeLists.txt": "09f3154a1480ec01cbbad9daada0c92d19983364c6e4f07b6f84a3373da5f4a6"
+  }
+}

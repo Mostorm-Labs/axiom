@@ -1,0 +1,397 @@
+"""PR-only graph, dispatch and receipt contracts. Git fixtures are never executed."""
+import copy
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tools.ci import classify, impact, target_checks as checks, targets
+from tools.ci.test_impact import Repository
+
+ROOT = Path(__file__).resolve().parents[2]
+WEB = "runtime/render/src/webgl_surface_backend.cpp"
+METAL = "sdk/native/src/metal_surface.mm"
+ANDROID = "sdk/native/src/android_surface.cpp"
+RNW = "sdk/react-native/windows/AxiomModule.h"
+PROJECT = "sdk/native/node/project-bundle.mjs"
+SPEC = "sdk/react-native/src/specs/NativeAxiom.ts"
+
+
+class Selection(Repository):
+    def setUp(self):
+        super().setUp()
+        for path, (_, anchor, _) in targets.PRIVATE.items():
+            self.write(path, "// old implementation\n")
+            Path(anchor).parent.mkdir(parents=True, exist_ok=True)
+            Path(anchor).write_bytes((ROOT / anchor).read_bytes())
+        self.start = self.commit()
+
+    def edit(self, *paths, change="// ordinary edit\n", **kwargs):
+        for path in paths:
+            self.write(path, change)
+        return self.plan(self.start, self.commit(), **kwargs)
+
+    def test_individual_private_targets(self):
+        cases = {
+            WEB: ("web", "webgl"),
+            METAL: ("apple macos", "apple-build metal"),
+            ANDROID: ("android rn", "jni"),
+            RNW: ("rn rnw", "rnw-link"),
+            PROJECT: ("headless mcp web", "project-cli project-node project-roundtrip"),
+            "runtime/control/src/canvas_control_service.cpp": ("web", "control"),
+            "runtime/interaction/src/selection_session.cpp": ("web", "selection"),
+            "runtime/input/src/input_router.cpp": ("web", "input"),
+        }
+        self.assertEqual(set(cases), set(targets.PRIVATE))
+        for path, (lanes, tasks) in cases.items():
+            with self.subTest(path=path):
+                plan = self.edit(path, count=1)
+                self.assertEqual(plan["selected"], lanes.split())
+                self.assertEqual(plan["targets"], tasks.split())
+                self.assertEqual(plan["reasons"][0]["target_rule"]["decision"],
+                                 "verified private implementation")
+                self.start = plan["head"]
+
+    def test_two_platforms_and_shared_producers(self):
+        plan = self.edit(METAL, RNW)
+        self.assertEqual(plan["selected"], ["apple", "macos", "rn", "rnw"])
+        self.assertEqual(plan["targets"], ["apple-build", "metal", "rnw-link"])
+        self.assertEqual(plan["mac"], "hosted")
+        self.assertTrue(plan["simulator"])
+        plan = self.edit(WEB, PROJECT, "tools/axiom-cli/main.cpp", "demos/web/serve.py")
+        self.assertEqual(plan["mac"], "headless")
+        self.assertEqual(plan["targets"].count("cli-mac"), 1)
+        self.assertEqual(plan["selected"].count("web"), 1)
+        self.assertIn("web_server", plan["selected"])
+        self.assertEqual(plan["groups"].count("mac"), 1)
+        self.assertNotIn("android", plan["selected"])
+
+    def test_notification_and_rnw_and_graphics(self):
+        for path in (self.workflow, self.script):
+            Path(path).unlink()
+        self.write(impact.TEST, "original")
+        plan = self.edit(RNW)
+        self.assertEqual(plan["selected"], ["ci", "release", "rn", "rnw"])
+        self.assertNotIn("windows", plan["selected"])
+        plan = self.edit(RNW, change="draw(surface);")
+        self.assertIn("windows", plan["selected"])
+        self.assertIn("rnw-link", plan["targets"])
+
+    def test_add_delete_move_type_and_preprocessor(self):
+        Path(WEB).unlink()
+        plan = self.plan(self.start, self.commit())
+        self.assertTrue(classify.CORE <= set(plan["selected"]))
+        self.start = plan["head"]
+        plan = self.edit(WEB)
+        self.assertTrue(classify.CORE <= set(plan["selected"]))
+        self.start = plan["head"]
+        Path(WEB).rename("sdk/native/src/windows_surface.cpp")
+        plan = self.plan(self.start, self.commit(), count=1)
+        self.assertTrue({"webgl", "rnw-link"} <= set(plan["targets"]))
+        self.assertTrue(classify.CORE <= set(plan["selected"]))
+        self.start = plan["head"]
+        Path(METAL).chmod(0o755)
+        plan = self.plan(self.start, self.commit())
+        self.assertIn("android", plan["selected"])
+        self.start = plan["head"]
+        plan = self.edit(ANDROID, change="#ifdef __APPLE__")
+        self.assertIn("apple", plan["selected"])
+
+    def test_build_drift_policy_and_unknown_never_grant_reductions(self):
+        self.write("runtime/render/CMakeLists.txt", "# change\n" + Path("runtime/render/CMakeLists.txt").read_text())
+        self.start = self.commit()
+        plan = self.edit(WEB)
+        self.assertTrue(classify.CORE <= set(plan["selected"]))
+        self.start = plan["head"]
+        plan = self.edit(ANDROID, "tools/ci/policy/targets.json")
+        self.assertIn("ci", plan["selected"])
+        self.assertIn("windows", plan["selected"])
+        self.assertIn("jni", plan["targets"])
+        plan = self.edit("new-unknown-root/input.xyz")
+        self.assertEqual(set(plan["selected"]), classify.LANES)
+        self.assertTrue(plan["unknown"])
+
+    def test_module_rollbacks_preserve_obligations(self):
+        modes = targets.configuration()
+        plan = self.edit(WEB, RNW)
+        for mode in ("legacy", "compare"):
+            with patch.object(targets, "configuration", return_value=dict(modes, webgl=mode)):
+                report = self.plan(self.start, plan["head"])
+                self.assertEqual(set(report["selected"]), classify.CORE)
+                self.assertEqual(report["targets"], ["rnw-link", "webgl"])
+                self.assertEqual("android" in report["candidate"], mode == "legacy")
+        report = self.plan(self.start, plan["head"], mode="compare")
+        self.assertEqual(report["candidate"], plan["candidate"])
+        self.assertEqual(report["selected"], plan["baseline"])
+        for mode in ("compare", "legacy"):
+            report = self.plan(self.start, self.edit(SPEC, change=mode)["head"], mode=mode)
+            self.assertTrue({"rnw-link", "rn-apple", "rn-android", "jni"} <= set(report["targets"]))
+
+    def test_trusted_floor_restores_dropped_targets(self):
+        expected = self.edit(SPEC, "tools/ci/targets.py")
+        bad = dict(expected, targets=[], groups=[], execution={}, selected=["ci"], simulator=False)
+        restored = impact.apply_floor(bad, expected)
+        for key in ("selected", "targets", "groups", "simulator", "execution"):
+            self.assertEqual(restored[key], expected[key])
+        with self.assertRaises(ValueError):
+            impact.apply_floor(bad, dict(expected, targets=["unknown"]))
+
+    def test_public_node_format_adds_cli(self):
+        plan = self.edit(PROJECT, change="export const format = 4;")
+        self.assertTrue({"web", "mcp", "headless", "cli"} <= set(plan["selected"]))
+        self.assertIn("cli-mac", plan["targets"])
+
+    def test_missing_diff_and_missing_build_evidence(self):
+        with self.assertRaises(ValueError):
+            self.edit(WEB, count=2)
+        Path("sdk/native/CMakeLists.txt").unlink()
+        plan = self.edit(ANDROID)
+        self.assertIn("windows", plan["selected"])
+
+    def test_test_removal_requires_test_and_product(self):
+        path = "runtime/input/tests/input_router_test.cpp"
+        self.write(path, "assert(x);")
+        self.start = self.commit()
+        Path(path).unlink()
+        plan = self.plan(self.start, self.commit())
+        self.assertIn("input", plan["targets"])
+        self.assertTrue(classify.CORE <= set(plan["selected"]))
+
+
+class Graph(unittest.TestCase):
+    def test_interfaces_and_generated_consumers(self):
+        for path, lanes, tasks in (
+                (SPEC, "rn apple macos android rnw", "jni rn-android rn-apple rnw-link"),
+                ("sdk/native/include/axiom/native.h", "windows cli headless web android apple rnw",
+                 "native-abi jni rn-android rn-apple rnw-link apple-build"),
+                ("demos/react-native/src/AxiomSelectionPopupNativeComponent.ts", "rn rnw", "rnw-link"),
+                ("sdk/windows/include/axiom/api.h", "windows rnw ci", "rnw-link"),
+                ("sdk/web/axiom.d.mts", "rn mcp web plugin", ""),
+                ("sdk/protocol/descriptor.pb", "protocol_package", "protocol"),
+                ("schema/axiom/v1/proto/x.proto", "windows rn cli web core", "native-abi protocol jni"),
+                ("tools/command-contract/generate.py", "rn mcp web cli", "commands"),
+                ("runtime/ink/assets/new.sksl", "windows web android apple", "materials"),
+                ("packages/axiom-mcp/headless/owner.mjs", "headless web mcp", "project-roundtrip project-node"),
+                ("runtime/interaction/include/canvas/interaction/selection_session.hpp", "core web", "selection"),
+                ("docs/api/canvas_runtime_api_v1.manifest.json", "ci docs", "")):
+            with self.subTest(path=path):
+                selected, chosen, _ = targets.propagate(targets.owner(path))
+                self.assertTrue(set(lanes.split()) <= selected)
+                self.assertTrue(set(tasks.split()) <= chosen)
+        self.assertNotIn("mcp", targets.propagate("webgl")[0])
+        self.assertNotIn("cli", targets.propagate("headless")[0])
+        self.assertNotIn("rn-apple", targets.propagate("rnw-module")[1])
+
+    def test_cycles_and_deduplication(self):
+        with patch.dict(targets.CONSUMERS, editor=targets.Boundary("core", consumers=("selection-port",))):
+            selected, tasks, trace = targets.propagate("selection-port")
+            self.assertEqual(selected, {"core", "web"})
+            self.assertEqual(tasks, {"selection"})
+            self.assertEqual(len(trace), 2)
+        self.assertEqual(targets.expand_tasks(["rn-android", "jni"]), ["jni", "rn-android"])
+        with patch.dict(targets.PREREQUISITES, jni=("rn-android",)):
+            with self.assertRaises(ValueError):
+                targets.configuration()
+        for tasks, selected in ((["jni", "jni"], ["android"]), (["jni"], []),
+                                (["rn-android"], ["rn", "android"]), (["bogus"], []),
+                                (["cli-mac"], ["cli"]), ("", ["docs"])):
+            with self.assertRaises(ValueError):
+                targets.validate(tasks, selected)
+
+    def test_policy_and_executor_boundaries(self):
+        workflow = (ROOT / ".github/workflows/pr-gate.yml").read_text()
+        self.assertEqual(workflow.count("name: Validate selected jobs"), 1)
+        self.assertIn('floor.get("targets", [])', workflow)
+        self.assertIn("trusted executor or prerequisite changed", workflow)
+        self.assertIn("target_linux", workflow.split("  pr-gate:")[-1].split("runs-on:")[0])
+        for job, file in (("rnw", "p1-windows-native"), ("sdk", "ci-sdk"), ("mac", "pr-mac"),
+                          ("target_linux", "pr-gate"), ("protocol_package", "pr-gate"),
+                          ("android_adapter", "g0-platform-adapters")):
+            contents = (ROOT / (".github/workflows/" + file + ".yml")).read_text()
+            self.assertIn("tools.ci.target_checks " + job, contents)
+            self.assertIn("target_proof", contents)
+        self.assertNotIn("tools/ci/target_checks.py", classify.PR_PLAN_INPUTS)
+        with tempfile.TemporaryDirectory() as d:
+            policy = Path(d) / "config.json"
+            data = json.loads(targets.POLICY.read_bytes())
+            data["modules"]["metal"] = "disabled"
+            policy.write_text(json.dumps(data))
+            with patch.object(targets, "POLICY", policy), self.assertRaises(ValueError):
+                targets.configuration()
+
+
+class Evidence(unittest.TestCase):
+    source = dict(run="84", attempt=2, merge="1" * 40, tree="2" * 40)
+
+    def setUp(self):
+        self.selected, tasks, _ = targets.propagate("executors")
+        ordered = targets.combine(self.selected, tasks)
+        self.selected = sorted(self.selected)
+        plan = dict(self.source, selected=self.selected, tasks=ordered, mac="headless",
+                    policy=targets.digest(), simulator=True)
+        outputs = dict(plan=json.dumps(plan), selected=json.dumps(self.selected),
+                       targets=json.dumps(ordered), groups=json.dumps(targets.groups(ordered)),
+                       mac="headless", simulator="true")
+        self.needs = {"classify": dict(result="success", outputs=outputs)}
+        for executor in targets.groups(ordered):
+            proof = dict(self.source, executor=executor, passed=targets.subset(executor, ordered))
+            job = "headless" if executor == "mac" else executor
+            self.needs[job] = dict(result="success", outputs=dict(target_proof=json.dumps(proof)))
+
+    def check(self, needs):
+        targets.check_receipts(self.selected, needs, dict(self.source, attempt=3))
+
+    def test_complete_bundle_and_independent_obligations(self):
+        self.check(self.needs)
+        for job in self.needs.keys() - {"classify"}:
+            needs = copy.deepcopy(self.needs)
+            for state in ("skipped", "cancelled", "failure"):
+                needs[job]["result"] = state
+                with self.assertRaises(ValueError):
+                    self.check(needs)
+            needs[job]["result"] = "success"
+            proof = json.loads(needs[job]["outputs"].pop("target_proof"))
+            with self.assertRaises(KeyError):
+                self.check(needs)
+            for wrong in (dict(merge="0"*40), dict(run="12"), dict(tree="3"*40), dict(attempt=1),
+                          dict(attempt=4), dict(attempt=True), dict(executor="other"),
+                          dict(passed=proof["passed"][1:]), dict(passed=proof["passed"]*2)):
+                with self.subTest(job=job, wrong=wrong), self.assertRaises(ValueError):
+                    needs[job]["outputs"]["target_proof"] = json.dumps(dict(proof, **wrong))
+                    self.check(needs)
+
+    def test_missing_execution_does_not_generate_a_receipt(self):
+        env = {"PR_TARGETS": '["project-node","control"]'}
+        with patch.dict(checks.os.environ, env), patch.object(targets, "identity", return_value=self.source), \
+                patch.object(checks, "linux", return_value={"project-node"}), \
+                patch.object(targets, "emit") as emit, self.assertRaises(ValueError):
+            checks.main("target_linux")
+        emit.assert_not_called()
+
+    def test_android_emulator_needs_the_current_build_and_selected_bridge(self):
+        env = {"PR_TARGETS": '["jni","rn-android"]'}
+        build = dict(source=self.source, abis=["android-arm64-v8a", "android-x86_64"], rn=True)
+        with patch.dict(checks.os.environ, env), patch.object(targets, "identity", return_value=self.source), \
+                patch.object(targets, "emit") as emit:
+            for wrong in (dict(abis=["android-arm64-v8a"]), dict(rn=False),
+                          dict(source=dict(self.source, tree="b"*40))):
+                with patch.object(checks, "read", side_effect=[self.source, dict(build, **wrong)]), \
+                        self.assertRaises(ValueError):
+                    checks.main("android_adapter")
+            emit.assert_not_called()
+            with patch.object(checks, "read", side_effect=[self.source, build]):
+                checks.main("android_adapter")
+            self.assertEqual(emit.call_args.args[1]["passed"], ["jni", "rn-android"])
+
+    def test_invalid_plan_or_dispatch(self):
+        outputs = self.needs["classify"]["outputs"]
+        for field in ("targets", "groups", "simulator", "selected", "mac"):
+            with self.subTest(field=field), patch.dict(outputs, {field: "[]"}), self.assertRaises(ValueError):
+                self.check(self.needs)
+        plan = json.loads(outputs["plan"])
+        for wrong in (dict(tree="f"*40), dict(merge="e"*40), dict(policy="stale"), dict(attempt=0),
+                      dict(simulator=1), dict(tasks=[]), dict(selected=["docs"])):
+            outputs["plan"] = json.dumps(dict(plan, **wrong))
+            with self.assertRaises(ValueError):
+                self.check(self.needs)
+
+    def test_real_object_and_context_restore_required(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(checks, "OUT", Path(directory)):
+            build = checks.OUT / "ci-build-web"
+            obj = build / "obj/webgl_surface_backend.cpp.o"
+            obj.parent.mkdir(parents=True)
+            cache = build / "CMakeCache.txt"
+            cache.write_text("AXIOM_BUILD_JS_SDK:BOOL=ON\nCANVAS_RENDER_ENABLE_SKIA_HEADLESS:BOOL=ON\nEmscripten.cmake\n")
+            (build / ".ninja_log").write_text("0\t1\t2\tobj/webgl_surface_backend.cpp.o\t3\n")
+            browser = build / "js-browser.json"
+            result = dict(status="PASS", results=["actual WebGL loss extension"])
+            browser.write_text(json.dumps(dict(exitCode=0, result=result)))
+            with self.assertRaisesRegex(ValueError, "missing object"):
+                checks.webgl()
+            obj.write_bytes(b"object")
+            with self.assertRaisesRegex(ValueError, "context loss"):
+                checks.webgl()
+            result["results"].append("context restore preserves canonical objects")
+            browser.write_text(json.dumps(dict(exitCode=0, result=result)))
+            checks.webgl()
+            cache.write_text(cache.read_text().replace("=ON", "=OFF"))
+            with self.assertRaisesRegex(ValueError, "missing AXIOM"):
+                checks.webgl()
+
+    def test_android_producer_must_match_install_and_merge(self):
+        from tools.ci.pr_mac import files
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            target = "android-x86_64"
+            sdk = path / ("ci-native-install-" + target)
+            sdk.mkdir()
+            library = sdk / "libaxiom.so"
+            library.write_bytes(b"library")
+            manifest = dict(format="axiom-ci-native-verification-v1", target=target,
+                            source_revision=self.source["merge"], run_id=self.source["run"], run_attempt="1",
+                            files=files(sdk), qualification="NOT_QUALIFIED")
+            (path / ("ci-native-evidence-" + target + ".json")).write_text(json.dumps(manifest))
+            self.assertEqual(checks.android_install(target, path, self.source), sdk)
+            for changes in (dict(merge="0"*40), dict(run="83"), dict(attempt=0)):
+                with self.assertRaises(ValueError):
+                    checks.android_install(target, path, dict(self.source, **changes))
+            library.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                checks.android_install(target, path, self.source)
+
+    def test_linux_runtime_requires_all_four_builds_and_tests(self):
+        tasks = {"control", "selection", "input"}
+        tests = {"DUIM1Control": "axiom_dui_m1_control_tests",
+                 "G4EditorHistory": "axiom_editor_history_tests",
+                 "G4InputRouter": "axiom_input_router_tests",
+                 "G4SelectionSession": "axiom_selection_session_tests"}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(checks, "OUT", Path(tmp)), \
+                patch.object(checks, "run"), patch.object(checks, "ctests") as ctests:
+            build = Path(tmp) / "pr-runtime"
+            (build / "obj").mkdir(parents=True)
+            (build / "facts.json").write_text(json.dumps({"environment": {
+                "AXIOM_SEMANTIC_RUNTIME_ROOT": tmp, "AXIOM_PROTOC": tmp}}))
+            objects = [f"obj/{name}.cpp.o" for name in (
+                "canvas_control_service", "editor_history", "input_router", "selection_session")]
+            (build / ".ninja_log").write_text("".join(f"0\t1\t2\t{obj}\t3\n" for obj in objects))
+            for obj in objects:
+                (build / obj).write_bytes(b"object")
+            self.assertEqual(checks.linux(tasks), tasks)
+            ctests.assert_called_once_with(build, tests)
+            for obj in objects:
+                (build / obj).unlink()
+                with self.subTest(obj=obj), self.assertRaisesRegex(ValueError, "missing object"):
+                    checks.linux(tasks)
+                (build / obj).write_bytes(b"object")
+
+    def test_missing_skipped_or_duplicate_ctest_and_unregistered_shader(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            def fake(*args, **kwargs):
+                if args[0] == "ctest":
+                    (path / "pr-targets.xml").write_text("<testsuite>" + case + "</testsuite>")
+            one = '<testcase name="G4InputRouter" status="run"/>'
+            with patch.object(checks, "run", side_effect=fake):
+                for case in ("", one * 2, one.replace("run", "notrun"), one.replace("/>", "><skipped/></testcase>")):
+                    with self.assertRaises(ValueError):
+                        checks.ctests(path, checks.RUNTIME["input"])
+                case = one
+                checks.ctests(path, checks.RUNTIME["input"])
+            with patch.object(checks, "run", return_value=SimpleNamespace(stdout="nothing")), \
+                    patch.object(targets, "git", return_value=b"runtime/ink/new.sksl\0"), self.assertRaises(ValueError):
+                checks.materials(path)
+
+    def test_installed_rnw_outputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            mock_path = Path(directory)
+            installed = mock_path / "node_modules/@mostorm/axiom-react-native-windows/native/windows/bin"
+            installed.mkdir(parents=True)
+            (installed / "axiom.dll").write_bytes(b"runtime")
+            with patch.object(checks, "Path", return_value=mock_path), patch.object(checks, "specs"):
+                for name in ("AxiomCanvasView.g.h", "AxiomSelectionPopup.g.h", "MostormAxiom.dll", "AxiomRNPhysical.exe"):
+                    with self.assertRaisesRegex(ValueError, name):
+                        checks.rnw()
+                    (mock_path / name).write_bytes(b"output")
+                checks.rnw()

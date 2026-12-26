@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from tools.ci.classify import LANES, mac_mode
+from tools.ci import targets
 from tools.ci.pr_mac import ALL, UPLOADS, collect, files, required, verify_files
 from tools.ci.pr_gate import JOBS, check
 from tools.ci.check_full_decisions import check as check_full
@@ -373,6 +374,15 @@ class GateTests(unittest.TestCase):
         result = subprocess.run([sys.executable, '-m', 'tools.ci.pr_gate'], cwd=ROOT, env=env, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
         env.update({'SELECTION': '["docs"]', 'NEEDS': json.dumps({'classify': {'result': 'success'}, 'docs': {'result': 'success'}})})
+        self.assertNotEqual(subprocess.run([sys.executable, '-m', 'tools.ci.pr_gate'], cwd=ROOT, env=env, capture_output=True).returncode, 0)
+        env.update(GITHUB_SHA=targets.git("rev-parse", "HEAD").decode().strip(),
+                   GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1")
+        plan = dict(targets.identity(env), selected=["docs"], tasks=[], policy=targets.digest(),
+                    simulator=False, mac="none")
+        needs = json.loads(env["NEEDS"])
+        needs["classify"]["outputs"] = dict(plan=json.dumps(plan), selected='["docs"]',
+                                            targets="[]", groups="[]", mac="none", simulator="false")
+        env["NEEDS"] = json.dumps(needs)
         self.assertEqual(subprocess.run([sys.executable, '-m', 'tools.ci.pr_gate'], cwd=ROOT, env=env, capture_output=True).returncode, 0)
 
     def test_full_decision_requires_passing_jobs_and_matching_revision(self):
