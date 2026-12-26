@@ -144,12 +144,35 @@ all runtime versions, resolved URLs and integrities against that source lock.
 The npm cache is task-local and must already contain the exact lock entries;
 missing entries are an offline failure, not permission to change dependencies.
 
-`native-file-client.mjs` retains the official-client Scene draft file and PNG
+`native-file-client.mjs` exercises the official-client Scene draft file and PNG
 check, including Chinese paths, an unchanged source and rejected overwrite.
-It takes explicit canonical repository, candidate and old CLI directories and
-does not constitute AXMB or Live acceptance. The two source-denied CLI runs
-used task-specific copies of this diagnostic; the generalized script has had
-syntax and parameter checks only and is not itself a new test result.
+It takes explicit canonical repository, candidate and CLI directories and
+does not constitute AXMB or Live acceptance. After the original runs, the
+generalized script was executed against all three installed CLI packages;
+see RESULTS for identities, isolation controls and output hashes. A failed or
+unknown outcome retains the synthetic directory for inspection.
+
+To reproduce using private, newly created HOME and TMPDIR paths, set `REPO` to
+the canonical worktree path, `SDK` to the installed official MCP SDK directory,
+and `FIXTURE` to the synthetic Scene fixture. Set `AREA` and `CLI_DIR` to the
+canonical paths in this table and execute once per row:
+
+| Package | AREA | CLI_DIR |
+| --- | --- | --- |
+| baseline | `$REPO/out/w14-baseline` | `$REPO/out/w14-baseline/cli-install` |
+| candidate | `$REPO/out/w14-candidate` | `$REPO/out/w14-candidate/cli-install` |
+| old | `$REPO/out/w14-candidate` | `$REPO/out/w14-old/cli-install` |
+
+```sh
+HOME="$PRIVATE_HOME" TMPDIR="$PRIVATE_TMP" node \
+  "$REPO/verification/w14-install/native-file-client.mjs" "$SDK" "$FIXTURE" \
+  "$CLI_DIR/axiom-cli-macos-arm64/bin/axiom" "$REPO" "$AREA" "$CLI_DIR"
+```
+
+The private TMPDIR must be readable and writable under the selected AREA, and
+the profile must be checked to reject a known source read and non-loopback
+network connection while allowing the selected installed CLI. Stop and inspect
+the retained directory on any failure; do not automatically replay a write.
 
 `independent-browser.mjs` is a separate installed Web SDK consumer and is not
 the W6 paired test host or a product UI. Neither source-denied attempt passed.

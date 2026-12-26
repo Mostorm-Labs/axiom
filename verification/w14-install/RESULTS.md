@@ -373,3 +373,81 @@ browser interoperability pass.
 | macOS arm64 | Keep existing default: independent Native client passed its bounded round trip, but browser and real product coverage are missing. |
 | Windows x64 | Keep existing default: Native draft tests passed, but TS file reads and W5 project host failed; no project round trip or upgrade/rollback. |
 | Linux x64 | Keep existing default: accepted full Native/Skia host and real execution remain unverified. |
+
+### Follow-up: installed Native CLI file clients and old repack
+
+The follow-up fetched integration at `6a469d4768b684acfe948f10d226d80a6050b02d`
+and verified its local merge with `319a6fee6c56ad601110e7fe639c28971c330657`
+was tree `4f51a2b0785b6a25daba84c46c50e8de01ea177d` before the verification
+tool fix and this evidence update. The final change is confined to verification
+material; the exact executable test script SHA-256 was
+`31759fc01dec3381eff2935b4e459fdfe157a2b914dce6d99b6833bf79df652d`.
+It now retains its synthetic test directory after failure instead of deleting
+possible unknown-outcome files. The three previous file test scripts have the
+same assertions; their only difference is the Seatbelt path exceptions. The
+follow-up used equivalent explicit exceptions for each installation.
+
+The installed baseline, candidate, and old macOS CLI packages were exercised
+separately with the official MCP SDK client. Baseline and candidate executable
+SHA-256 were both `d586ac567b5dadf275a63951294c6459095be83782ccfd4a5e24118cb888ef36`,
+while their installed framework SHA-256 values were respectively
+`548a590415bf990ca2b3f18c45832dbaa48999a9e547bff7cc81b50773a5c975` and
+`129fe78483b4f188462fb80dd6ef3e741029b34a83cfdec7df19b777f5e87d7e`.
+Their manifests identify 2.11.0.0 and respective source revisions
+`4c915dfb8bcfa35e7c1ea7f065d684742c42032e` and
+`099372fee96a421a025acc50fbe95712770a3edb`. The old CLI executable was
+`87c3d3f85e7ec5cfda35bb9d9dc3488f945b5032d891ffb6d075d1df05ced2eb`,
+framework `39f00ea425cd5b4d1ba4616ff803e4b587308adb32e3a6a12b5d24f2dc7fe6e8`,
+and manifest identifies 2.10.0.0 at
+`e9c8bfa4af681ff7f34978ee4f5573715bd18e85`. Each discovered nine tools and
+passed create and duplicate-create rejection, open/query/check-source,
+Chinese text and directory, patch and readback, PNG signature, no-overwrite
+save-as, output readback, and unchanged source checks. The synthetic fixture
+file SHA-256 before and after the runs was
+`2606f0cf7109bf428f0166dc41e47367e0d7fdb59f37b58d2e61df06467ee4a4`.
+Each installed CLI manifest's 28 file hashes and four symlink targets, and
+each corresponding Native manifest's 23 file hashes, were rechecked.
+For each run the JSON-serialized source, saved draft, and PNG hashes were
+respectively `45724e311ea073c4f2f3977e903302402c1cffb070f375a791ab3c6bd51e4a13`,
+`96a1943f0a2946d817e8e5727639a833b067e4a89b95f9347dbf6887df34e583`, and
+`7ed0581d5e16520b28cb95b9fb508487ac377575fbf84b339626e0a955ee48e6`.
+All results are Scene-draft results, not `.axiom` project or Live tests.
+
+Each actual CLI used Seatbelt to deny network and child execution and deny
+repository file-data reads except its authorized candidate/CLI paths. Separate
+controls for each profile rejected a known source read, allowed its installed
+CLI read, and denied a non-loopback connect with EPERM. The socket-control
+process omitted the CLI's process-exec restriction because the system Python
+launcher needs an additional executable; the actual CLI profile retained the
+restriction. Earlier socket-control attempts with that restriction failed
+before connecting due to the Python launcher, not because network access passed.
+
+The checked-in `repack-old.py` was then actually run on the clean exact old
+checkout using its prior isolated source-profile development dependencies.
+It produced 80 verified package files; its manifest matched the historical
+old host staging manifest byte for byte. The W13 dependency preparation
+adapter was again reconstructed byte-for-byte from its checked-in helper but
+was not re-executed; its development npm resolution is not the locked consumer
+proof. The existing old and current host and TS consumer locks were each
+compared against their respective original source lock: all 96 non-development
+entries matched version, URL and integrity with no extra entries, and the old
+installed host's 80 manifest files verified. This follow-up did not perform a
+new offline npm install or infer dependency integrity from lock comparisons
+alone; the earlier `npm ci --offline` results remain separately recorded above.
+
+The second Chrome diagnostic's original log was removed during later external
+cleanup. Only the previously recorded failure observations and SHA-256 remain;
+the log cannot be reconstructed, and no new Chrome run was made. Both failed
+browser attempts and all platform default restrictions above remain unchanged.
+
+For later cleanup, the old `stage-old.py` and `prepare.py` now have exact
+checked-in reconstruction paths, and the earlier `lock-seed.py` and
+`sandbox-check-probe.py` are superseded by the committed consumer-lock and
+isolation helpers. The baseline/candidate/old file-client scripts share the
+assertions now rerun above; retain their originals until the coordinator accepts
+this evidence. The copied version-drill, upgrade, fixture, W13 relay/comparison
+and second browser driver match their committed sources. The first browser
+driver and early dirty baseline scripts differ, and unique profiles, test
+stores, package metadata, dependency caches, and `tool-bin/node` have not been
+proved safely replaceable: retain them and any remaining original evidence.
+No original or shared cache was deleted in this follow-up.

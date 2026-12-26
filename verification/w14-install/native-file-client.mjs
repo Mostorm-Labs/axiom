@@ -30,6 +30,7 @@ async function connect(target, output) {
   return client;
 }
 const call = (client, name, args={}) => client.callTool({name, arguments:args});
+let completed = false;
 try {
   const created = await connect('empty.axiom.json');
   try {
@@ -69,6 +70,13 @@ try {
     assert.deepEqual(JSON.parse(await readFile(path.join(directory, 'output.axiom.json'))), expected);
     assert((await call(client, 'save_as', {revision:patched.revision})).isError);
     assert.deepEqual(await readFile(source), sourceBytes);
-    console.log(JSON.stringify({client:'official MCP SDK', tools:[...names].sort(), fileAndPreview:'pass', overwriteRejected:'pass', sourceUnchanged:'pass', chineseDirectoryAndText:'pass'}));
+    console.log(JSON.stringify({client:'official MCP SDK', tools:[...names].sort(), fileAndPreview:'pass', overwriteRejected:'pass', sourceUnchanged:'pass', chineseDirectoryAndText:'pass',
+      sourceSha256:createHash('sha256').update(sourceBytes).digest('hex'),
+      outputSha256:createHash('sha256').update(await readFile(path.join(directory,'output.axiom.json'))).digest('hex'),
+      pngSha256:createHash('sha256').update(png).digest('hex')}));
+    completed = true;
   } finally { await client.close(); }
-} finally { await rm(directory, {recursive:true,force:true}); }
+} finally {
+  if (completed) await rm(directory, {recursive:true,force:true});
+  else console.error('Test files retained for readback: '+directory);
+}
