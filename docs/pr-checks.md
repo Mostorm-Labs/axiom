@@ -1,6 +1,38 @@
 # PR 检查范围与耗时口径
 
-每次 PR 更新运行 classify 和固定的 pr-gate。分类器按合并基点至 PR head 的文件路径取并集，重命名检查新旧路径，删除按原路径。Git 差异失败、两次路径集合不一致、数量与事件不符、空差异或未知顶层路径均选全量。分类任务本身失败也不能放行。汇总要求每个选中任务成功，缺失、取消、失败和跳过都会阻断。
+每次 PR 更新运行 classify 和固定的 pr-gate。分类器按合并基点至 PR head 的文件路径取并集，重命名检查新旧路径，删除按原路径。新入口拒绝差异失败、两次路径集合不一致、数量与事件不符或空差异。未知顶层路径保留全量。分类任务本身失败也不能放行。汇总要求每个选中任务成功，缺失、取消、失败和跳过都会阻断。
+
+## P0 对照与 P1 轻量试点
+
+正式 verify 的 Linux classify 复用现有差异与版本重建，在合并提交上核对 base、head 双亲。普通运行从 base 提取分类代码，首次安装或改策略时保留 base 的选择下限及模拟器要求。PR 修改工作流本身仍须独立审查，仓内脚本无法替代外部规则。草稿和已验证的等价运行沿用原分支。没有第二个门禁或第二套平台作业。
+
+每次正式分类保留一天的 pr-plan 制品，含 plan.json。摘要列出前 200 条原因。baseline 为现行分类器对同一差异的结果，candidate 是试点计划，selected 才派发。trusted 是策略变更时额外生效的下限。status 是 NUL 分隔的 Git name-status 字段序列转成的数组。新增或删除任务按 reasons 逐项对照，未知路径见 unknown。检查执行与组合回执仍以 pr_gate.py 为准。
+
+```sh
+python3 tools/ci/impact.py BASE HEAD MERGE CHANGED_FILE_COUNT
+python3 tools/ci/impact.py --mode compare BASE HEAD MERGE
+python3 tools/ci/impact.py --replay > /tmp/axiom-replay.jsonl
+python3 -m unittest tools.ci.test_impact tools.ci.test_scope tools.ci.test_pr_gate
+```
+
+本地使用完整历史和实际两亲合并提交。不要检出或执行历史代码。tools/ci/policy/mode 通过独立评审变更，enabled 启用已审核缩减，compare 只对照并派发现行选择，legacy 取消缩减并保留新增必要项。任何漏选、发布方无法识别门禁或证据不完整时回退 legacy。当前 PR 的模式编辑不能给自己减测。重放始终检查 enabled 的冻结预期。
+
+### 低风险边界
+
+- 普通 Markdown 保留 docs。docs 下的非 Markdown 输入追加 ci，已知可执行源码和头另加共享检查。ci 真实运行 ABI 清单检查和 FC08 当前输入哈希检查。历史物化来源保持原覆盖，不能由哈希验证推断已运行产品测试。
+- version_scope.py 从旧字节生成补丁版本、声明、包及锁，合并树对 base 再核一次。任一受管文件不符时保留消费检查。无关文件独立取并集。正式通知与共享发布流程保留 ci、release。未证明独立的新发布工具继续旧路线。
+- notices.txt 每行是缺席和存在两态的 SHA-256 指纹，算法见 impact.fingerprint。绑定普通文件模式、路径、完整工作流、脚本、成对测试的前后字节、正式发布入口、发送器、注册表回执及导入的恢复脚本。准入需共同祖先与 head、base 与合并树两组证明一致，并双向搜索调用点。任一字节变化、额外调用者、非成对删除、策略同改或未登记的发送逻辑不能沿用证明。仅匹配名称或消息版本没有效力。
+- 首条记录审核的是手工确认、主线与操作者限制、只读权限、固定 checkout、一次运行及一次尝试、准备和发送分离、发送前消费票据、模板摘要与唯一发送目标。正式模板、网络失败和模拟 POST 由 tools/release/tests/test_wecom_release.py 验证，临时入口存在时同套件验证超时、重复和原始资产。删除后要求旧入口引用消失且恢复完整旧测试。新通知需另行评审实际调用、权限、依赖、模板及模拟发送，先在独立策略变更登记两态，不自动学习新脚本。
+- Web 服务实现或服务回归测试改动保留 headless，以复用 pr-mac 的已安装服务器步骤与 Web 收据。这里保守地连带运行现有组合任务，不拆平台。
+
+### 冻结回放
+
+history.tsv 保存 31 个合并提交及期望选择，含 #208 的真实改名。#250–258 的 observed、run、conclusion 来自已有运行记录，核对 GitHub Git commit API 的受测树与最终合并树一致。其余 22 个仅由最终双亲恢复差异，缺当时选择和临时合并记录，以短横标出。回放使用当前规则，不能当作实跑。缺 Git 对象或期望不匹配会中止。
+
+- #257、#258 各从 18 项减到 ci、release，去掉通用 15 项与 infrastructure。三条路径由已审核通知证明接管。未测实际节时。
+- #252 的历史选择 17 项，现行基线 6 项，版本重建及服务规则已演进。试点补 headless 到 7 项。#250 的历史失败保留，现行重放较日志多 identity、rnw、web_server，试点不再缩减。
+- 其余 28 项相对现行计划不变。#254、#255 保留四项，release-mac.test.cjs 有浅检出反例。#256 保留 18 项，test_recover_241.py 覆盖 schema、本地安装、原件和重复写入。#251 只比较 verify 记录，不将 metadata 视为第二次实跑。
+
 
 | 改动示例 | 额外检查 |
 | --- | --- |
@@ -40,7 +72,7 @@ main-route.cjs 由 main-regression 调用。PR 的通用分配、发布编排、
 | main-local-win.yml | ci、Windows SDK、Windows 适配器与 RN 合同 |
 | apple-adapter.sh | ci、iOS 设备及模拟器编译、Apple 适配器 |
 | 路由 README 或 docs | docs |
-| 分类器、PR 汇总实现及 pr-gate.yml | 全量，含 mac_host |
+| 分类器、PR 汇总实现及 pr-gate.yml | 旧规则 CI_ONLY，策略修改额外取受信基线与候选并集 |
 
 mac_host 不接入自托管组，不运行真实发布操作。Mac 准备脚本也供发布使用，
 因此保留发布边界测试。PR 的 SDK 打包作业不调用这些主线分配脚本，

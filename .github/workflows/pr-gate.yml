@@ -82,7 +82,36 @@ jobs:
             echo "Verified original PR gate in run $PRIOR" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          python3 tools/ci/classify.py "$BASE" "$HEAD" "$COUNT" > selection.json
+          # Use only the base policy for reductions. On bootstrap and policy edits
+          # the PR planner can add obligations, never subtract the trusted floor.
+          trusted=$(mktemp -d)
+          git archive "$BASE" tools/ci | tar -x -C "$trusted"
+          if ! git diff --quiet "$BASE" "$GITHUB_SHA" -- tools/ci/impact.py tools/ci/policy tools/ci/classify.py tools/ci/version_scope.py; then
+            python3 tools/ci/impact.py --replay > "$RUNNER_TEMP/replay.jsonl"
+          fi
+          planner="$trusted/tools/ci/impact.py"
+          if [[ ! -f "$planner" ]] || ! git diff --quiet "$BASE" "$GITHUB_SHA" -- tools/ci .github/workflows/pr-gate.yml; then
+            if [[ -f "$planner" ]]; then
+              python3 "$planner" --mode legacy "$BASE" "$HEAD" "$GITHUB_SHA" "$COUNT" > trusted.json
+            else
+              python3 "$trusted/tools/ci/classify.py" "$BASE" "$HEAD" "$COUNT" > trusted.json
+            fi
+            python3 tools/ci/impact.py --floor trusted.json "$BASE" "$HEAD" "$GITHUB_SHA" "$COUNT" > selection.json
+          else
+            python3 "$planner" "$BASE" "$HEAD" "$GITHUB_SHA" "$COUNT" > selection.json
+          fi
+          python3 - <<'PYTHON'
+          import json, os, pathlib
+          plan = json.load(open("selection.json"))
+          if (plan["base"], plan["head"], plan["merge"]) != tuple(os.environ[k] for k in ("BASE", "HEAD", "GITHUB_SHA")):
+              raise SystemExit("selection identity mismatch")
+          if pathlib.Path("trusted.json").exists():
+              floor = json.load(open("trusted.json"))
+              if not set(floor["selected"]) <= set(plan["selected"]) or (floor["simulator"] and not plan["simulator"]):
+                  raise SystemExit("selection below trusted base")
+          PYTHON
+          git diff --check "$BASE...$HEAD"
+          cp selection.json plan.json
           python3 -c 'import json,os; x=json.load(open("selection.json"))["selected"]; f=open(os.environ["GITHUB_OUTPUT"],"a"); print("selected="+json.dumps(x,separators=(",",":")),file=f)'
           python3 -c 'import json;print("simulator="+json.dumps(json.load(open("selection.json"))["simulator"]))' >> "$GITHUB_OUTPUT"
           python3 -c 'import json;print("mac="+json.load(open("selection.json"))["mac"])' >> "$GITHUB_OUTPUT"
@@ -91,10 +120,20 @@ jobs:
           plan = json.load(open("selection.json"))
           print("### Selected checks", ", ".join(plan["selected"]))
           print("<pre>")
-          for item in plan["reasons"]:
+          print(html.escape(json.dumps({k:v for k,v in plan.items() if k not in ("reasons", "status", "unknown")})))
+          print("Unknown paths:", len(plan["unknown"]))
+          for item in plan["reasons"][:200]:
               print(html.escape(json.dumps(item)))
           print("</pre>")
           PYTHON
+      - name: Retain comparison for this attempt
+        if: steps.select.outcome == 'success' && hashFiles('plan.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-plan-${{ github.run_attempt }}
+          path: plan.json
+          retention-days: 1
+          if-no-files-found: error
   docs:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'docs')
@@ -407,6 +446,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
+      - run: python3 -m unittest tools.ci.test_impact -v
+      - run: python3 tools/check_runtime_abi_manifest.py --root .
+      - run: python3 tools/fc08/check_runtime_inputs.py
       - name: Lint all workflows
         run: |
           set -euo pipefail
