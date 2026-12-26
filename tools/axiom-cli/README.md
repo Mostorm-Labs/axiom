@@ -89,6 +89,12 @@ cmake --build /tmp/axiom-cli-build
 ctest --test-dir /tmp/axiom-cli-build --output-on-failure
 ```
 
+On Windows x64, run CMake from an MSVC x64 developer shell with the same two
+dependency paths. Build in Release and use `cmake --install <build> --config
+Release --prefix <package>` to stage `bin/axiom.exe`, the matching `axiom.dll`
+and `icudtl.dat` beside it, and the SDK licenses under `licenses/`. The
+Windows CLI provides the Scene commands and MCP stdio with the Native SDK.
+
 For a local macOS arm64 candidate, `package_macos.py` validates the installed
 SDK's manifest, including the nlohmann-json license used by the CLI, and copies
 only the SDK install, CLI, licenses, documentation,
@@ -155,9 +161,10 @@ reject before Runtime mutation.
 `-` selects standard input or output. Two inputs cannot both use stdin. Output
 to stdout contains only the requested JSON/PNG data; errors are structured JSON
 on stderr. Other successes emit JSON on stdout; `--json` is accepted for
-compatibility and output is always structured. File outputs are staged in the
-same directory, fsynced and published using a no-replace hard link, so existing
-targets, including symlinks, conflict. The parent directory is not fsynced and
+compatibility and output is always structured. File outputs are staged and
+flushed in the same directory, then published with a no-replace hard link on
+POSIX or a handle-relative no-replace rename on Windows. Existing targets,
+including symlinks, conflict. The parent directory is not fsynced and
 power-loss durability is not claimed. Source changes by other processes during
 reading are not fenced. Standard output cannot be rolled back after a write
 error. There is no overwrite option.
