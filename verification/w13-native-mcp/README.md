@@ -31,10 +31,18 @@ local development build. Use a matching Web SDK for TypeScript's
 The TypeScript file helper launches `python3`; ensure that command is available
 on PATH. Keep build and temporary outputs local and isolated.
 
+For this Scene draft test, `prepare-typescript.py` stages the same-source Web
+facade and API with the same path rewrites used by `sdk/web/CMakeLists.txt`,
+installs the other dependencies from the MCP lock, and compiles the TS server.
+It uses a local source-profile SDK without WASM; it is not a Web SDK package or
+browser qualification. An actual matching built Web SDK is also suitable.
+
 Example arguments (use absolute paths; PowerShell users use `$env:...` and native
 path separators):
 
 ```sh
+python3 verification/w13-native-mcp/prepare-typescript.py --output out/w13/ts --offline
+# Set MCP_SDK_ROOT and TS_SERVER to the two absolute paths printed above.
 mkdir -p out/w13/tmp
 node verification/w13-native-mcp/compare.mjs \
   "$MCP_SDK_ROOT" "$NATIVE_BIN" "$TS_SERVER" \
