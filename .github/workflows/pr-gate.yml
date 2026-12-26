@@ -244,10 +244,20 @@ jobs:
     needs: [classify, sdk]
     if: contains(fromJSON(needs.classify.outputs.selected), 'headless')
     runs-on: macos-15
+    timeout-minutes: 240
+    outputs:
+      native: ${{ steps.native.outcome }}
+      upload: ${{ steps.upload.outputs.artifact-id }}
+      proof: ${{ steps.consumer.outputs.proof }}
+      install: ${{ steps.install.outcome }}
+      web: ${{ steps.install.outputs.web }}
+      build: ${{ steps.build.outcome }}
+      tests: ${{ steps.tests.outcome }}
     env:
       AXIOM_BUILD_NUMBER: '0'
-      AXIOM_W5_NATIVE_SDK: ${{ github.workspace }}/out/ci-native-install-macos-arm64
-      AXIOM_W6_NATIVE_SDK: ${{ github.workspace }}/out/ci-native-install-macos-arm64
+      AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
+      AXIOM_W5_NATIVE_SDK: ${{ github.workspace }}/out/headless-sdk
+      AXIOM_W6_NATIVE_SDK: ${{ github.workspace }}/out/headless-sdk
       AXIOM_W6_PROJECT_SAMPLE: ${{ github.workspace }}/verification/w6-project/fixtures/axis-web.axiom
     steps:
       - uses: actions/checkout@v4
@@ -257,19 +267,39 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
-      - run: python tools/ci/verify_native_sdk.py macos-arm64
-      - run: codesign --force --sign - "$AXIOM_W6_NATIVE_SDK/lib/axiom.framework"
+      - name: Native macos-arm64
+        id: native
+        run: python tools/ci/verify_native_sdk.py macos-arm64
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: ci-native-evidence-macos-arm64
+          path: out/ci-native-evidence-macos-arm64.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Verify the native evidence and sign only the headless copy
+        id: consumer
+        run: python -m tools.ci.headless_native
       - uses: actions/download-artifact@v4
         with:
           name: ci-sdk-web-mcp
           path: out/mcp-sdk
       - name: Install the same verified Web SDK for the headless consumer
+        id: install
         env:
           WEB_RECEIPT: ${{ needs.sdk.outputs.web_receipt }}
-        run: python -m tools.ci.test_mcp_sdk --headless out/mcp-sdk/axiom-sdk-js.zip
-      - working-directory: packages/axiom-mcp
+        run: |
+          python -m tools.ci.test_mcp_sdk --headless out/mcp-sdk/axiom-sdk-js.zip
+          echo "web=$WEB_RECEIPT" >> "$GITHUB_OUTPUT"
+      - id: build
+        working-directory: packages/axiom-mcp
         run: npm run build
-      - run: |
+      - name: Run MCP headless and native project tests
+        id: tests
+        run: |
+          test -f "$AXIOM_W5_NATIVE_SDK/lib/axiom.framework/axiom"
+          test "$AXIOM_W6_NATIVE_SDK" = "$AXIOM_W5_NATIVE_SDK"
+          test -s "$AXIOM_W6_PROJECT_SAMPLE"
           tests=(packages/axiom-mcp/test/headless-{multiboard,gateway,service,project}.test.mjs
                  verification/w5-headless/*.test.mjs verification/w6-project/{managed-owner,native-roundtrip}.test.mjs)
           if [[ -d verification/w12-sessions ]]; then tests+=(verification/w12-sessions/*.test.mjs); fi
@@ -360,12 +390,16 @@ jobs:
       bundled: ${{ needs.classify.outputs.reviewed != 'true' }}
       outcome: ${{ needs.ios_bundle.outputs.adapter }}
   macos:
-    needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'macos')
+    needs: [classify, headless]
+    if: always() && !cancelled() && contains(fromJSON(needs.classify.outputs.selected), 'macos')
     permissions: *apple-read
     uses: ./.github/workflows/pr-apple-check.yml
     with:
       role: macos-arm64
+      bundled: ${{ contains(fromJSON(needs.classify.outputs.selected), 'headless') }}
+      outcome: >-
+        ${{ needs.headless.result == 'success' && needs.headless.outputs.upload != '' &&
+            needs.headless.outputs.proof != '' && needs.headless.outputs.native || '' }}
       reviewed: ${{ needs.classify.outputs.reviewed == 'true' }}
   mac_host:
     needs: classify

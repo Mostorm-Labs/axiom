@@ -128,6 +128,8 @@ def classify(paths, *, routing_only=frozenset()):
             result |= {"ci", "skia_producer", "skia_tests"}
         elif path in APPLE_HOST or (path == VERIFY_NATIVE and path in routing_only):
             result |= {"ci", "mac_host", "apple", "macos"}
+        elif path == "tools/ci/headless_native.py":
+            result |= {"ci", "macos", "headless", "web", "mcp"}
         elif path.startswith(("packages/axiom-mcp/headless/", "verification/w12-sessions/",
                               "verification/w5-headless/", "verification/w6-project/managed-owner.",
                               "verification/w6-project/native-roundtrip.",

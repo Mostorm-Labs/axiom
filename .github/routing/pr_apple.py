@@ -225,7 +225,8 @@ def classify_request(parent):
         roles += ['ios-arm64', 'adapter']
         if needs_simulator(paths):
             roles.append('ios-simulator-arm64')
-    if 'macos' in lanes:
+    # Headless always verifies macOS on the hosted consumer's own machine.
+    if 'macos' in lanes and 'headless' not in lanes:
         roles.append('macos-arm64')
     if 'mac_host' in lanes:
         roles.append('mac_host')

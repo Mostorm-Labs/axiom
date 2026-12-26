@@ -16,31 +16,45 @@ from tools.ci.check_skia_result import check as check_skia
 
 ROOT = Path(__file__).resolve().parents[2]
 
+ENV = dict(GITHUB_RUN_ID="42", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="a" * 40)
+NATIVE = f"42:{ENV['GITHUB_SHA']}:2"
+WEB = f"42:{ENV['GITHUB_SHA']}:1:" + "b" * 64
+
+
+def combined():
+    return {"classify": {"result": "success"},
+            "sdk": {"result": "success", "outputs": {"web_receipt": WEB}},
+            "headless": {"result": "success", "outputs": dict(native="success", proof=NATIVE, upload="23",
+                                                            web=WEB, install="success", build="success", tests="success")}}
+
 
 class GateTests(unittest.TestCase):
     def test_selected_jobs_must_all_succeed(self):
         for lane in LANES:
             good = {"classify": {"result": "success"}}
             good.update({job: {"result": "success"} for job in JOBS[lane]})
-            self.assertTrue(check([lane], good), lane)
+            if lane == "headless":
+                good = combined()
+            self.assertTrue(check([lane], good, ENV), lane)
             for job in JOBS[lane]:
-                self.assertFalse(check([lane], {k: v for k, v in good.items() if k != job}))
+                self.assertFalse(check([lane], {k: v for k, v in good.items() if k != job}, ENV))
                 for result in ("failure", "cancelled", "skipped", "", None):
                     bad = {key: dict(value) for key, value in good.items()}
                     bad[job]["result"] = result
-                    self.assertFalse(check([lane], bad), (lane, job, result))
+                    self.assertFalse(check([lane], bad, ENV), (lane, job, result))
             good["classify"]["result"] = "failure"
-            self.assertFalse(check([lane], good))
+            self.assertFalse(check([lane], good, ENV))
         self.assertFalse(check([], {"classify": {"result": "success"}}))
         self.assertFalse(check(["unknown"], {"classify": {"result": "success"}}))
         self.assertFalse(check(["web", "web"], {"classify": {"result": "success"}}))
 
     def test_headless_alone_requires_the_verified_web_producer(self):
-        needs = {job: {"result": "success"} for job in ("classify", "headless")}
-        self.assertFalse(check(["headless"], needs))
+        needs = combined()
+        producer_result = needs.pop("sdk")
+        self.assertFalse(check(["headless"], needs, ENV))
         for result in ("skipped", "failure", "cancelled", "success"):
-            needs["sdk"] = {"result": result}
-            self.assertEqual(check(["headless"], needs), result == "success")
+            needs["sdk"] = dict(producer_result, result=result)
+            self.assertEqual(check(["headless"], needs, ENV), result == "success")
         workflow = (ROOT / ".github/workflows/pr-gate.yml").read_text()
         producer = workflow.split("\n  sdk:\n", 1)[1].split("\n  win_sdk:", 1)[0]
         for line in ("if:", "mcp_artifact:"):
@@ -52,6 +66,53 @@ class GateTests(unittest.TestCase):
         self.assertIn("WEB_RECEIPT: ${{ needs.sdk.outputs.web_receipt }}", job)
         self.assertLess(job.index("tools.ci.test_mcp_sdk --headless"), job.index("npm run build"))
         self.assertNotIn("secrets.", job)
+        self.assertIn("runs-on: macos-15", job)
+        self.assertEqual(job.count("verify_native_sdk.py macos-arm64"), 1)
+        order = ["verify_native_sdk.py", "ci-native-evidence-macos-arm64.json", "tools.ci.headless_native",
+                 "ci-sdk-web-mcp", "test_mcp_sdk --headless", "npm run build", "node --test"]
+        self.assertEqual([job.index(x) for x in order], sorted(job.index(x) for x in order))
+        self.assertIn("if-no-files-found: error", job)
+        self.assertIn("steps.upload.outputs.artifact-id", job)
+        self.assertEqual(job.count("/out/headless-sdk"), 2)
+        native = workflow.split("\n  macos:\n")[1].split("\n  mac_host:")[0]
+        self.assertIn("needs: [classify, headless]", native)
+        self.assertIn("if: always() && !cancelled()", native)
+        self.assertIn("bundled: ${{ contains(fromJSON(needs.classify.outputs.selected), 'headless') }}", native)
+        self.assertIn("needs.headless.result == 'success'", native)
+        self.assertIn("needs.headless.outputs.native || ''", native)
+        required = (ROOT / ".github/workflows/pr-apple-check.yml").read_text().rsplit("run: |", 1)[1]
+        for reviewed in ("true", "false"):
+            env = dict(ROLE="macos-arm64", BUNDLED="true", REVIEWED=reviewed, DECISION="skipped",
+                       DARWIN="skipped", ADAPTER="skipped", NATIVE="skipped")
+            for outcome in ("", "success", "failure", "cancelled", "skipped"):
+                result = subprocess.run(["/bin/bash", "-ec", required], env=env | {"OUTCOME": outcome})
+                self.assertEqual(result.returncode == 0, outcome == "success")
+
+    def test_macos_and_headless_are_independent_required_results(self):
+        needs = combined()
+        needs["macos"] = {"result": "success"}
+        both = ["macos", "headless"]
+        self.assertTrue(check(both, needs, ENV))
+        for job in needs:
+            for result in ("skipped", "failure", "cancelled"):
+                self.assertFalse(check(both, needs | {job: dict(needs[job], result=result)}, ENV))
+        for key in needs["headless"]["outputs"]:
+            for value in (None, "", "failure", "cancelled", "skipped"):
+                bad = combined()
+                bad["headless"]["outputs"][key] = value
+                self.assertFalse(check(["headless"], bad, ENV), key)
+        for key, value in (("upload", "0"), ("proof", NATIVE[:-1] + "3"), ("proof", NATIVE.replace("42:", "43:")),
+                           ("web", WEB[:-1] + "c")):
+            bad = combined()
+            bad["headless"]["outputs"][key] = value
+            self.assertFalse(check(["headless"], bad, ENV))
+        for key in ENV:
+            self.assertFalse(check(both, needs, ENV | {key: "1"}))
+        for wrong in (WEB.replace("42:", "41:"), WEB.replace("a", "f"), WEB.replace(":1:", ":3:")):
+            bad = combined()
+            bad["sdk"]["outputs"]["web_receipt"] = bad["headless"]["outputs"]["web"] = wrong
+            self.assertFalse(check(["headless"], bad, ENV))
+        self.assertTrue(check(both, needs, ENV | {"GITHUB_RUN_ATTEMPT": "3"}))
 
     def test_mixed_release_gate_rejects_dag_mismatch(self):
         needs = {job: {"result": "success"} for job in ("classify", "ci", "release")}

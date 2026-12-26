@@ -5,6 +5,21 @@ native macOS and the Darwin shell checks independently. Only the approved pair
 splits the hosted iOS bundle. Metadata-only edits stay on the hosted path.
 A reviewed request cannot switch to hosted if approval disappears mid-flight.
 
+## macOS native and headless checks
+
+When headless is selected, one GitHub-hosted `macos-15` job builds the
+macOS ARM64 SDK once. It uploads the original Build 0 evidence, checks the
+revision, run, attempt and file hashes, then signs and verifies a disposable
+copy for the native consumers. The isolated MCP install verifies the same-run
+Web archive, receipt and package lock. The gate requires the upload ID, matching
+producer receipts, build and test outcomes. A failed Web producer blocks the job.
+
+When macOS is also selected, `macos / required` uses that native result and
+the reviewed controller does not dispatch another Mac for it. A macOS-only
+selection keeps its existing hosted or reviewed route without requiring Web.
+Headless alone still runs the native check. Neither selection adds a Mac job
+when both are absent. The iOS bundle and the Darwin shell role remain separate.
+
 ## Activation and trust
 
 1. Leave the pool and review unset during deployment. Audit the current main
