@@ -21,7 +21,8 @@ const key = (target: Target) => JSON.stringify([target.sessionId,target.canvasId
 const validId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 256;
 const matches = (a:string,b:string) => {const x=Buffer.from(a),y=Buffer.from(b);return x.length === y.length && timingSafeEqual(x,y);};
 const fail = (code:string): never => {throw new Error(code);};
-const write = (method:string) => ['scene.import','scene.patch','scene.patchAtomic','document.createShape','document.transform','document.managedSave'].includes(method);
+const write = (method:string) => ['scene.import','scene.patch','scene.patchAtomic','document.createShape','document.transform','document.managedSave','document.intentBegin','document.intentFinish','document.intentPreview','document.intentTransform','document.intentInsert'].includes(method);
+const needsBasis = (method:string) => write(method) || method==='document.intentRead';
 const has = (grants:Grant[],target:Pick<Target,'sessionId'|'canvasId'>,permission:Permission) =>
   grants.some(g=>g.sessionId===target.sessionId && g.canvasId===target.canvasId && g.permissions.includes(permission));
 
@@ -79,7 +80,7 @@ async function startGateway(options:GatewayOptions,secure?:SecureGatewayOptions)
   };
   const allowed=(s:Session,t:Target,p:LiveRpcPermission) => s.active && clients.includes(s.grant) && has(s.grant.targets,t,p);
   const createSession=async(grant:GatewayClientGrant) => {
-    const server=new McpServer({name:'@mostorm/axiom-mcp-gateway',version:'0.6.6'});
+    const server=new McpServer({name:'@mostorm/axiom-mcp-gateway',version:'0.7.0'});
     let s:Session;
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:()=>randomUUID(),enableJsonResponse:true,
       onsessioninitialized:id=>{if(s.active) sessions.set(id,s);}});
@@ -90,7 +91,7 @@ async function startGateway(options:GatewayOptions,secure?:SecureGatewayOptions)
         const permission=write(method)?'write':'read';
         if (!allowed(s,t,permission)) return fail('LIVE_TARGET_UNAVAILABLE');
         const k=key(t);
-        if (write(method)) {
+        if (needsBasis(method)) {
           const read=s.reads.get(k) as {kind:string;basis:unknown}|undefined;s.reads.delete(k);
           if (read===undefined || read.kind!==(method.startsWith('document.')?'document.basis':'scene.read')) return fail('LIVE_READ_REQUIRED_NOT_DISPATCHED');
           if (!isDeepStrictEqual(read.basis,args.basis)) return fail('LIVE_BASIS_MISMATCH_NOT_DISPATCHED');

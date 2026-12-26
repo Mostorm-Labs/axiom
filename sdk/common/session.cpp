@@ -633,6 +633,7 @@ class Session::Impl {
             result["features"]["nativeTextInput"] = 1;
             result["features"]["programmaticShapes"] = 1;
             result["features"]["scenePatchAtomic"] = 1;
+            result["features"]["programmaticIntentGroup"] = 1;
             result["features"]["programmaticText"] = 1;
             result["features"]["programmaticTransform"] = 1;
             result["features"]["programmaticDelete"] = 1;
@@ -1569,11 +1570,48 @@ class Session::Impl {
             return {{"ok",true},{"changed",result.changed},{"commit",{{"operationId",hexId(result.operationId)},
                 {"runtimeEpoch",std::to_string(result.runtimeEpoch)},{"ordinal",std::to_string(result.ordinal)}}}};
         }
-        if (command == "transformObjects") {
+        if (command == "beginIntentGroup" || command == "readIntentGroup" || command == "finishIntentGroup") {
+            if (!bytes.empty() || j.size()!=3 || !j.contains("basis") || !j.contains("groupId")) return error("INVALID_ARGUMENT");
+            foundation::ObjectId group;std::uint64_t generation;
+            try {
+                group=rawId(j.at("groupId"));if(group.isZero())return error("INVALID_ARGUMENT");
+                const auto& basis=j.at("basis");
+                if(!basis.is_object() || basis.size()!=3 || rawId(basis.at("documentId"))!=*owner->documentId() ||
+                   !basis.at("target").is_object() || basis.at("target").size()!=4 || basis.at("target")!=jsonTarget(target()))
+                    return error("STALE");
+                generation=decimal(basis.at("generation"));
+                if(generation!=facade().readCanvasControlSnapshot(target()).semanticGeneration)return error("STALE");
+            } catch (...) {return error("INVALID_ARGUMENT");}
+            if(command=="beginIntentGroup" || command=="finishIntentGroup") {
+                const auto outcome=command=="beginIntentGroup" ? facade().beginProgrammaticIntentGroup(group,generation)
+                                                                 : facade().finishProgrammaticIntentGroup(group);
+                if(outcome==runtime::ProgrammaticInkError::kNone)return {{"ok",true}};
+                return error(outcome==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":
+                    outcome==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":
+                    outcome==runtime::ProgrammaticInkError::kBusy?"BUSY":
+                    outcome==runtime::ProgrammaticInkError::kStale?"STALE":"REJECTED");
+            }
+            const auto status=facade().readProgrammaticIntentGroup(group);
+            if(!status)return error("UNAVAILABLE");
+            J batches=J::array();
+            for(const auto& batch:status->batches) {
+                J commits=J::array();
+                for(const auto& commit:batch.commits) commits.push_back({{"operationId",hexId(commit.operationId)},
+                    {"runtimeEpoch",std::to_string(commit.runtimeEpoch)},{"ordinal",std::to_string(commit.ordinal)},
+                    {"generation",std::to_string(commit.generation)}});
+                batches.push_back({{"batchId",hexId(batch.batchId)},{"commits",std::move(commits)}});
+            }
+            return {{"ok",true},{"value",{{"closed",status->closed},{"historyApplied",status->historyApplied},
+                                          {"batches",std::move(batches)}}}};
+        }
+        if (command == "transformObjects" || command == "groupTransformObjects" || command == "previewGroupTransformObjects") {
             if (!bytes.empty()) return error("INVALID_ARGUMENT");
             runtime::ProgrammaticTransformRequest request;
             try {
-                const std::set<std::string> fields{"command","objectIds","matrix","generation"};
+                const std::set<std::string> fields=command=="transformObjects" ?
+                    std::set<std::string>{"command","objectIds","matrix","generation"} :
+                    std::set<std::string>{"command","objectIds","matrix","basis","groupId","batchId"};
+                if(j.size()!=fields.size())throw std::invalid_argument("transform fields");
                 for (const auto& field:j.items()) if (!fields.contains(field.key())) throw std::invalid_argument("transform field");
                 const auto& idsValue=j.at("objectIds");
                 if (!idsValue.is_array() || idsValue.empty() || idsValue.size()>65535) throw std::invalid_argument("transform ids");
@@ -1582,13 +1620,27 @@ class Session::Impl {
                 if (!matrix.is_array() || matrix.size()!=6 || !std::all_of(matrix.begin(),matrix.end(),[](const J& n){return n.is_number();}))
                     throw std::invalid_argument("transform matrix");
                 request.matrix=matrix.get<std::array<double,6>>();
-                request.generation=decimal(j.at("generation"));
+                if(command=="transformObjects") request.generation=decimal(j.at("generation"));
+                else {
+                    request.preview=command=="previewGroupTransformObjects";
+                    request.intentGroupId=rawId(j.at("groupId"));request.intentBatchId=rawId(j.at("batchId"));
+                    const auto& basis=j.at("basis");
+                    if(!basis.is_object() || basis.size()!=3 || rawId(basis.at("documentId"))!=*owner->documentId() ||
+                       !basis.at("target").is_object() || basis.at("target").size()!=4 || basis.at("target")!=jsonTarget(target()))
+                        return error("STALE");
+                    request.generation=decimal(basis.at("generation"));
+                }
             } catch (...) { return error("INVALID_ARGUMENT"); }
             const auto result=facade().transformProgrammaticObjects(request);
             if (result.error!=runtime::ProgrammaticInkError::kNone)
                 return error(result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":result.error==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kStale?"STALE":"REJECTED");
             J reply={{"ok",true},{"changed",result.changed}};
-            if (result.changed) reply["commit"]={{"operationId",hexId(result.operationId)},
+            if(request.preview) {
+                J preview=J::array();
+                for(const auto& item:result.preview)preview.push_back({{"objectId",hexId(item.objectId)},{"matrix",item.matrix}});
+                reply["preview"]=std::move(preview);
+            }
+            if (result.changed && !request.preview) reply["commit"]={{"operationId",hexId(result.operationId)},
                 {"runtimeEpoch",std::to_string(result.runtimeEpoch)},{"ordinal",std::to_string(result.ordinal)}};
             return reply;
         }
@@ -1660,12 +1712,14 @@ class Session::Impl {
                 {"style",{{"fill",{a.fill.r,a.fill.g,a.fill.b,a.fill.a}},{"stroke",{a.stroke.r,a.stroke.g,a.stroke.b,a.stroke.a}},
                     {"fillEnabled",a.fillEnabled},{"strokeEnabled",a.strokeEnabled},{"strokeWidth",a.strokeWidth},{"opacity",a.opacity}}}}}};
         }
-        if (command == "insertSceneShapesAtomic") {
+        if (command == "insertSceneShapesAtomic" || command == "groupInsertSceneShapes") {
             if (!bytes.empty()) return error("INVALID_ARGUMENT");
             std::vector<runtime::ProgrammaticShapeRequest> requests;
             std::uint64_t generation;
+            foundation::ObjectId group,batch;
             try {
-                if (j.size()!=3 || !j.contains("basis") || !j.contains("objects")) throw std::invalid_argument("fields");
+                if (j.size()!=(command=="insertSceneShapesAtomic"?3U:5U) || !j.contains("basis") || !j.contains("objects")) throw std::invalid_argument("fields");
+                if(command=="groupInsertSceneShapes") {group=rawId(j.at("groupId"));batch=rawId(j.at("batchId"));}
                 const auto& basis=j.at("basis");
                 if (!basis.is_object() || basis.size()!=3 || rawId(basis.at("documentId"))!=*owner->documentId()) return error("STALE");
                 const auto& t=basis.at("target");
@@ -1695,8 +1749,10 @@ class Session::Impl {
                     requests.push_back(std::move(r));
                 }
             } catch (...) { return error("INVALID_ARGUMENT"); }
-            if (requests.empty()) return {{"ok",true},{"generation",std::to_string(generation)},{"changed",false}};
-            const auto result=facade().insertProgrammaticShapesAtomic(requests,generation);
+            if (requests.empty()) return command=="insertSceneShapesAtomic" ?
+                J{{"ok",true},{"generation",std::to_string(generation)},{"changed",false}} : error("INVALID_ARGUMENT");
+            const auto result=command=="insertSceneShapesAtomic" ? facade().insertProgrammaticShapesAtomic(requests,generation) :
+                facade().insertProgrammaticShapesGrouped(requests,generation,group,batch);
             if (result.error!=runtime::ProgrammaticInkError::kNone)
                 return error(result.error==runtime::ProgrammaticInkError::kStale?"STALE":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":"REJECTED");
             return {{"ok",true},{"changed",true},{"generation",std::to_string(facade().readCanvasControlSnapshot(target()).semanticGeneration)},

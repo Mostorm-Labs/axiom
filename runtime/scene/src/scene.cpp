@@ -815,7 +815,7 @@ foundation::Result<std::unique_ptr<Scene::PreparedIntent>> Scene::prepareIntent(
     TransactionCheckpointFn checkpoint, void* checkpointContext) {
     using Result = foundation::Result<std::unique_ptr<PreparedIntent>>;
     if (snapshot.sourceRevision.isZero() || snapshot.sourceRevision <= _revision ||
-        generation <= _semanticGeneration || snapshot.sourceRevision.value() != generation.value()) {
+        generation <= _semanticGeneration) {
         return Result::failure(makeError(foundation::ErrorCode::kInvalidRevision,
                                          "Invalid prepared Scene generation"));
     }
@@ -870,7 +870,7 @@ foundation::Result<std::unique_ptr<Scene::PreparedIntent>> Scene::prepareIntent(
         return Result::success(std::make_unique<PreparedIntent>(PreparedIntent{
             _revision, _semanticGeneration, std::move(records.value()), std::move(render.value()),
             std::move(spatial.value()), std::move(damage.value()), std::move(published), bounds,
-            std::move(invalidation), generation}));
+            std::move(invalidation), snapshot.sourceRevision, generation}));
     } catch (const std::bad_alloc&) {
         return Result::failure(makeError(foundation::ErrorCode::kOutOfMemory,
                                           "Unable to prepare Scene intent"));
@@ -892,7 +892,7 @@ void Scene::commitIntent(std::unique_ptr<PreparedIntent> prepared) noexcept {
     _stablePublishedInvalidation = std::move(_publishedInvalidation);
     _publishedRecords = std::move(prepared->publishedRecords);
     _publishedSnapshotValid = true;
-    _revision = SceneRevision(prepared->generation.value());
+    _revision = prepared->revision;
     _semanticGeneration = prepared->generation;
     _publishedSemanticGeneration = prepared->generation;
     _publishedBounds = prepared->bounds;

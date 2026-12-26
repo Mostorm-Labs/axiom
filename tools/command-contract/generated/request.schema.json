@@ -3,6 +3,249 @@
   "$id": "https://axiom.invalid/command-contract/0.1.0",
   "title": "Axiom command requests 0.1.0 (W0 candidate)",
   "$defs": {
+    "IntentShapes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4096,
+      "items": {
+        "type": "object"
+      },
+      "description": "Root shape values; the matching SDK performs full Scene validation."
+    },
+    "IntentAck": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "const": true
+        }
+      }
+    },
+    "IntentGroup": {
+      "type": "object",
+      "required": [
+        "closed",
+        "historyApplied",
+        "batches"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "closed": {
+          "type": "boolean"
+        },
+        "historyApplied": {
+          "type": "boolean"
+        },
+        "batches": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "required": [
+              "batchId",
+              "commits"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "batchId": {
+                "type": "string",
+                "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+              },
+              "commits": {
+                "type": "array",
+                "maxItems": 4096,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "operationId",
+                    "runtimeEpoch",
+                    "ordinal",
+                    "generation"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "operationId": {
+                      "type": "string",
+                      "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+                    },
+                    "runtimeEpoch": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]{0,19})$",
+                      "description": "Unsigned 64-bit decimal; values above 18446744073709551615 are invalid."
+                    },
+                    "ordinal": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]{0,19})$",
+                      "description": "Unsigned 64-bit decimal; values above 18446744073709551615 are invalid."
+                    },
+                    "generation": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]{0,19})$",
+                      "description": "Unsigned 64-bit decimal; values above 18446744073709551615 are invalid."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "IntentPreview": {
+      "type": "object",
+      "required": [
+        "ok",
+        "changed",
+        "preview"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "preview": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "required": [
+              "objectId",
+              "matrix"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "objectId": {
+                "type": "string",
+                "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+              },
+              "matrix": {
+                "type": "array",
+                "minItems": 6,
+                "maxItems": 6,
+                "items": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "IntentInsert": {
+      "type": "object",
+      "required": [
+        "ok",
+        "changed",
+        "generation",
+        "commit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "changed": {
+          "const": true
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "description": "Unsigned 64-bit decimal; values above 18446744073709551615 are invalid."
+        },
+        "commit": {
+          "type": "object",
+          "required": [
+            "operationId",
+            "runtimeEpoch",
+            "ordinal"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "operationId": {
+              "type": "string",
+              "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+            },
+            "runtimeEpoch": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,19})$",
+              "description": "Unsigned 64-bit decimal; values above 18446744073709551615 are invalid."
+            },
+            "ordinal": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,19})$",
+              "description": "Unsigned 64-bit decimal; values above 18446744073709551615 are invalid."
+            }
+          }
+        }
+      }
+    },
+    "IntentTransform": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "ok",
+            "changed"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "changed": {
+              "const": false
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "ok",
+            "changed",
+            "commit"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "changed": {
+              "const": true
+            },
+            "commit": {
+              "type": "object",
+              "required": [
+                "operationId",
+                "runtimeEpoch",
+                "ordinal"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "operationId": {
+                  "type": "string",
+                  "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+                },
+                "runtimeEpoch": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,19})$",
+                  "description": "Unsigned 64-bit decimal; values above 18446744073709551615 are invalid."
+                },
+                "ordinal": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,19})$",
+                  "description": "Unsigned 64-bit decimal; values above 18446744073709551615 are invalid."
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
     "ObjectFilter": {
       "type": "object",
       "properties": {
@@ -972,6 +1215,153 @@
         "transform"
       ]
     },
+    "live_intent_begin": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "groupId"
+      ]
+    },
+    "live_intent_read": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "groupId"
+      ]
+    },
+    "live_intent_finish": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "groupId"
+      ]
+    },
+    "live_intent_preview": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "batchId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "transform": {
+          "$ref": "#/$defs/ProjectTransform"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "groupId",
+        "batchId",
+        "transform"
+      ]
+    },
+    "live_intent_transform": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "batchId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "transform": {
+          "$ref": "#/$defs/ProjectTransform"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "groupId",
+        "batchId",
+        "transform"
+      ]
+    },
+    "live_intent_insert": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/LiveTarget"
+        },
+        "basis": {
+          "$ref": "#/$defs/LiveBasis"
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "batchId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "objects": {
+          "$ref": "#/$defs/IntentShapes"
+        }
+      },
+      "required": [
+        "target",
+        "basis",
+        "groupId",
+        "batchId",
+        "objects"
+      ]
+    },
     "live_managed_info": {
       "type": "object",
       "properties": {
@@ -1143,7 +1533,13 @@
     "live_objects": "ObjectQueryResult",
     "live_selection_subscribe": "SelectionEvent",
     "live_selection_poll": "SelectionEvent",
-    "live_selection_unsubscribe": "SelectionUnsubscribe"
+    "live_selection_unsubscribe": "SelectionUnsubscribe",
+    "live_intent_begin": "IntentAck",
+    "live_intent_read": "IntentGroup",
+    "live_intent_finish": "IntentAck",
+    "live_intent_preview": "IntentPreview",
+    "live_intent_transform": "IntentTransform",
+    "live_intent_insert": "IntentInsert"
   },
   "x-errors": {
     "draft": [
@@ -1199,7 +1595,13 @@
       "document.managedInfo",
       "document.managedSave",
       "document.query",
-      "document.selection"
+      "document.selection",
+      "document.intentBegin",
+      "document.intentRead",
+      "document.intentFinish",
+      "document.intentPreview",
+      "document.intentTransform",
+      "document.intentInsert"
     ]
   }
 }

@@ -20,6 +20,11 @@ endif()
 include(GoogleTest)
 gtest_discover_tests(axiom_fc04_d07_audit_tests TEST_PREFIX "fc04.d07." NO_PRETTY_VALUES PROPERTIES TIMEOUT 90)
 
+add_executable(axiom_w16_native_session "${PROJECT_SOURCE_DIR}/verification/w16-batch/native_session_test.cpp")
+target_link_libraries(axiom_w16_native_session PRIVATE axiom_sdk_session)
+target_compile_features(axiom_w16_native_session PRIVATE cxx_std_20)
+add_test(NAME W16NativeSession COMMAND axiom_w16_native_session)
+
 add_executable(axiom_fc04_d07_postcommit_fault "${CMAKE_CURRENT_LIST_DIR}/postcommit_fault.cpp")
 target_link_libraries(axiom_fc04_d07_postcommit_fault PRIVATE canvas_runtime_composition)
 target_compile_features(axiom_fc04_d07_postcommit_fault PRIVATE cxx_std_20)

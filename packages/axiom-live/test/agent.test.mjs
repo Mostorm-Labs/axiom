@@ -267,3 +267,46 @@ test('a socket in closing state fences queued work before its close event', asyn
   socket.readyState=2;finish({basis:{}});await tick();assert.equal(writes,0);assert.equal(response(socket,2),undefined);
   socket.close();agent.stop();
 });
+
+test('intent capabilities require the matching engine and complete facade', () => {
+  const common={readSceneBasis:async()=>({}),readSceneIndex:async()=>({}),resources:{list:async()=>({})},createShape:async()=>({}),readSelection:async()=>({}),
+    beginIntentGroup:async()=>({}),readIntentGroup:async()=>({}),finishIntentGroup:async()=>({}),previewIntentGroupTransform:async()=>({}),transformIntentGroup:async()=>({}),insertIntentGroupShapes:async()=>({})};
+  for (const overrides of [{readBuildInfo:()=>({features:{}})},{readBuildInfo:()=>({features:{programmaticIntentGroup:1}}),finishIntentGroup:undefined}]) {
+    const {agent}=setup({...common,...overrides});const socket=register(agent);
+    assert(!socket.sent[0].params.capabilities.includes('document.intentBegin'));agent.stop();
+  }
+});
+
+test('intent requests fence basis and authorization epoch and never replay a dispatched write', async () => {
+  const basis={owner:'1'.repeat(32),documentId:'2'.repeat(32),target:{runtimeEpoch:'1',viewId:'1',viewEpoch:'1',attachmentEpoch:'1'},generation:'7'};
+  let scopeEpoch='5',calls=0,finish;
+  const status={closed:false,historyApplied:true,batches:[{batchId:'4'.repeat(32),commits:[{operationId:'5'.repeat(32),runtimeEpoch:'1',ordinal:'1',generation:'8'}]}]};
+  const {agent}=setup({readBuildInfo:()=>({features:{programmaticIntentGroup:1}}),readSceneBasis:async()=>basis,readSceneIndex:async()=>({generation:'7',objects:[]}),
+    resources:{list:async()=>({revision:'0',binding:'1',entries:[]})},createShape:async()=>({}),
+    readSelection:async()=>({status:1,generation:'7',selectionRevision:'1',roots:[],count:0,primary:'0'.repeat(32),groupScope:null,scopeEpoch}),
+    beginIntentGroup:async()=>({ok:true}),readIntentGroup:async()=>status,finishIntentGroup:async()=>({ok:true}),previewIntentGroupTransform:async()=>({ok:true,changed:false,preview:[]}),
+    transformIntentGroup:async()=>{calls++;return new Promise(resolve=>finish=resolve);},insertIntentGroupShapes:async()=>({})});
+  const socket=register(agent);assert(socket.sent[0].params.capabilities.includes('document.intentBegin'));
+  const common={basis,groupId:'3'.repeat(32),scopeEpoch:'5'}, transform={objectIds:['6'.repeat(32)],matrix:[1,0,0,1,2,0]}, batchId='4'.repeat(32);
+  request(socket,1,'document.intentBegin',common);await tick();assert.equal(response(socket,1).error.code,-32006);
+  request(socket,2,'document.basis');await tick();request(socket,3,'document.intentBegin',{...common,scopeEpoch:'4'});await tick();
+  assert.equal(response(socket,3).error.code,-32002);assert.equal(calls,0);
+  request(socket,4,'document.basis');await tick();request(socket,5,'document.intentTransform',{...common,batchId,transform});await tick();assert.equal(calls,1);
+  scopeEpoch='6';finish({ok:true,changed:true,commit:{operationId:'5'.repeat(32),runtimeEpoch:'1',ordinal:'1'}});await tick();
+  assert.equal(response(socket,5).error.code,-32002);
+  request(socket,6,'document.intentRead',common);await tick();assert.equal(response(socket,6).error.code,-32006);
+  request(socket,7,'document.basis');await tick();request(socket,8,'document.intentRead',{...common,scopeEpoch:'6'});await tick();
+  assert.deepEqual(response(socket,8).result,status);assert.equal(calls,1);
+  status.batches.push(structuredClone(status.batches[0]));request(socket,9,'document.basis');await tick();
+  request(socket,10,'document.intentRead',{...common,scopeEpoch:'6'});await tick();assert.equal(response(socket,10).error.code,-32004);
+  assert.equal(calls,1);agent.stop();
+});
+
+test('fallback authorization scope survives reconnect and changes with agent activation', async () => {
+  const {agent}=setup({readSelection:async()=>({status:1,generation:'1',selectionRevision:'1',roots:[],count:0,primary:'0'.repeat(32),groupScope:null})});
+  const first=register(agent);request(first,1,'document.selection');await tick();const scope=response(first,1).result.scopeEpoch;assert.match(scope,/^(0|[1-9][0-9]*)$/);
+  first.close();await new Promise(resolve=>setTimeout(resolve,10));const second=Socket.all.at(-1);second.open();second.receive({jsonrpc:'2.0',id:'register',result:{connectionId:'new'}});
+  request(second,2,'document.selection',{}, {sessionId:'s',canvasId:'c',connectionId:'new'});await tick();assert.equal(response(second,2).result.scopeEpoch,scope);
+  agent.stop();agent.start({url:'ws://127.0.0.1:8765',token:'secret'});const third=Socket.all.at(-1);third.open();third.receive({jsonrpc:'2.0',id:'register',result:{connectionId:'conn'}});
+  request(third,3,'document.selection');await tick();assert.notEqual(response(third,3).result.scopeEpoch,scope);agent.stop();
+});

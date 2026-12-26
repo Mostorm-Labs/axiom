@@ -3,8 +3,9 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
 
-const methods = new Set(['scene.read', 'scene.import', 'scene.patch', 'scene.screenshot', 'scene.patchAtomic', 'document.basis', 'document.query', 'document.selection', 'document.createShape', 'document.transform', 'document.managedInfo', 'document.managedSave']);
-const writes = new Set(['scene.import', 'scene.patch', 'scene.patchAtomic', 'document.createShape', 'document.transform', 'document.managedSave']);
+const methods = new Set(['scene.read', 'scene.import', 'scene.patch', 'scene.screenshot', 'scene.patchAtomic', 'document.basis', 'document.query', 'document.selection', 'document.createShape', 'document.transform', 'document.managedInfo', 'document.managedSave', 'document.intentBegin', 'document.intentRead', 'document.intentFinish', 'document.intentPreview', 'document.intentTransform', 'document.intentInsert']);
+const writes = new Set(['scene.import', 'scene.patch', 'scene.patchAtomic', 'document.createShape', 'document.transform', 'document.managedSave', 'document.intentBegin', 'document.intentFinish', 'document.intentPreview', 'document.intentTransform', 'document.intentInsert']);
+const needsBasis = (method:string) => writes.has(method) || method==='document.intentRead';
 const MAX_MESSAGE = 12 * 1024 * 1024;
 const REQUEST_TIMEOUT = 15000;
 export type Target = { sessionId: string; canvasId: string; connectionId: string };
@@ -277,8 +278,8 @@ export class LiveRpcServer {
     if (!methods.has(method) || !peer.capabilities.has(method)) throw failure('LIVE_CAPABILITY_UNSUPPORTED');
     if (this.readOnly && writes.has(method)) throw failure('LIVE_ACCESS_DENIED');
     if (peer.pending.size) throw failure('LIVE_BUSY_NOT_DISPATCHED');
-    if (writes.has(method) && (peer.basis === undefined || peer.basisKind !== (method.startsWith('document.')?'document.basis':'scene.read'))) throw failure('LIVE_READ_REQUIRED_NOT_DISPATCHED');
-    if (writes.has(method) && !isDeepStrictEqual(peer.basis, args.basis)) throw failure('LIVE_BASIS_MISMATCH_NOT_DISPATCHED');
+    if (needsBasis(method) && (peer.basis === undefined || peer.basisKind !== (method.startsWith('document.')?'document.basis':'scene.read'))) throw failure('LIVE_READ_REQUIRED_NOT_DISPATCHED');
+    if (needsBasis(method) && !isDeepStrictEqual(peer.basis, args.basis)) throw failure('LIVE_BASIS_MISMATCH_NOT_DISPATCHED');
     const id = randomUUID();
     const data = JSON.stringify({jsonrpc:'2.0',id,method,params:{...args,target:peer.target}});
     if (Buffer.byteLength(data) > MAX_MESSAGE) throw failure('LIVE_LIMIT_EXCEEDED');
@@ -287,11 +288,11 @@ export class LiveRpcServer {
     // Serialization can invoke user-supplied JS hooks; recheck before dispatch.
     if (this.getPeer(target) !== peer || !this.trustedAllowed(peer, writes.has(method) ? 'write' : 'read')) throw failure('LIVE_TARGET_UNAVAILABLE');
     if (peer.pending.size) throw failure('LIVE_BUSY_NOT_DISPATCHED');
-    if (writes.has(method) && (peer.basis === undefined || peer.basisKind !== (method.startsWith('document.')?'document.basis':'scene.read'))) throw failure('LIVE_READ_REQUIRED_NOT_DISPATCHED');
-    if (writes.has(method) && !isDeepStrictEqual(peer.basis, encoded.basis)) throw failure('LIVE_BASIS_MISMATCH_NOT_DISPATCHED');
+    if (needsBasis(method) && (peer.basis === undefined || peer.basisKind !== (method.startsWith('document.')?'document.basis':'scene.read'))) throw failure('LIVE_READ_REQUIRED_NOT_DISPATCHED');
+    if (needsBasis(method) && !isDeepStrictEqual(peer.basis, encoded.basis)) throw failure('LIVE_BASIS_MISMATCH_NOT_DISPATCHED');
     return new Promise((resolve, reject) => {
       const write = writes.has(method);
-      if (write || method === 'scene.read' || method === 'document.basis') {peer.basis = undefined;peer.basisKind = undefined;}
+      if (needsBasis(method) || method === 'scene.read' || method === 'document.basis') {peer.basis = undefined;peer.basisKind = undefined;}
       const timer = setTimeout(() => {
         const pending = peer.pending.get(id);
         if (!pending) return;

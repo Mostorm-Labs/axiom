@@ -48,6 +48,7 @@ class CanvasRuntimeFacade : public RuntimeFacade {
   [[nodiscard]] ProgrammaticEraseResult applyProgrammaticErase(const ProgrammaticEraseRequest&) override;
   [[nodiscard]] ProgrammaticShapeResult createProgrammaticShape(const ProgrammaticShapeRequest&) override;
   [[nodiscard]] ProgrammaticShapeResult insertProgrammaticShapesAtomic(const std::vector<ProgrammaticShapeRequest>&, std::uint64_t) override;
+  [[nodiscard]] ProgrammaticShapeResult insertProgrammaticShapesGrouped(const std::vector<ProgrammaticShapeRequest>&, std::uint64_t, foundation::ObjectId, foundation::ObjectId) override;
   [[nodiscard]] ProgrammaticShapeSnapshot readProgrammaticShape(foundation::ObjectId) const override;
   [[nodiscard]] ProgrammaticStrokeResult createProgrammaticText(const ProgrammaticTextRequest&) override;
   [[nodiscard]] ProgrammaticTextResult updateProgrammaticText(const ProgrammaticTextUpdate&) override;
@@ -55,6 +56,9 @@ class CanvasRuntimeFacade : public RuntimeFacade {
   [[nodiscard]] std::optional<std::string> readProgrammaticText(foundation::ObjectId) const override;
   [[nodiscard]] ProgrammaticPlainTextSnapshot readProgrammaticPlainText(foundation::ObjectId) const override;
   [[nodiscard]] ProgrammaticTextResult transformProgrammaticObjects(const ProgrammaticTransformRequest&) override;
+  [[nodiscard]] ProgrammaticInkError beginProgrammaticIntentGroup(foundation::ObjectId, std::uint64_t) noexcept override;
+  [[nodiscard]] std::optional<ProgrammaticIntentGroup> readProgrammaticIntentGroup(foundation::ObjectId) const override;
+  [[nodiscard]] ProgrammaticInkError finishProgrammaticIntentGroup(foundation::ObjectId) noexcept override;
   [[nodiscard]] ProgrammaticTextResult deleteProgrammaticObjects(const ProgrammaticDeleteRequest&) override;
   [[nodiscard]] ProgrammaticObjectQueryResult queryProgrammaticObjects(const ProgrammaticObjectQuery&) const override;
   [[nodiscard]] ProgrammaticSceneIndex readProgrammaticSceneIndex() const override;

@@ -13,7 +13,7 @@
   "mcpServers": {
     "axiom": {
       "command": "npx",
-      "args": ["-y", "--package=@mostorm/axiom-mcp@0.6.6", "axiom-mcp", "--directory", "/绝对路径/授权目录", "--target", "source.axiom.json", "--output", "result.axiom.json"]
+      "args": ["-y", "--package=@mostorm/axiom-mcp@0.7.0", "axiom-mcp", "--directory", "/绝对路径/授权目录", "--target", "source.axiom.json", "--output", "result.axiom.json"]
     }
   }
 }
@@ -37,6 +37,16 @@
 SDK 的根对象索引不支持层级文档时，`live_project_basis` 返回 `index:null` 和 `indexStatus:"unsupported"`，但仍提供完整 basis 与资源摘要；若支持查询，还会单独返回 `visibleIndex` 中的可见对象 ID 和类型，可用于编辑。可见场景并非完整对象索引，也可使用从可信宿主另行取得的 ID。
 
 W5 独占受管工程可调用 `live_managed_info` 读取工程身份和已保存版本，再凭该客户端新读取的 `live_project_basis` 及完整版本调用 `live_managed_save`。版本冲突返回 `{"status":"conflict"}`；外部工程返回 `{"status":"saveAsRequired"}`，需另存或经可信管理通道显式导入受管副本。租约不暴露给 MCP；断连后的未知结果必须回读核对，不得自动重放。
+
+支持 W16 的显式 Live Agent 可使用 `live_intent_begin`、`live_intent_preview`、
+`live_intent_transform`、`live_intent_insert`、`live_intent_read` 和
+`live_intent_finish`。每次调用先取得新的 `live_project_basis`；预览只返回
+父坐标矩阵，不提交或展示像素。变换和根图形插入各自原子提交，多次提交共享一项
+Runtime History，整组不保证跨批原子性。调用者提供非零、唯一的 groupId 和 batchId；
+MCP 会话将它们绑定到私有 Runtime 组，其他会话不能复用。断线或响应丢失后重新选择目标、
+读取 basis 并查询已知批次，绝不自动重放。组回执只在当前 Runtime 生命周期中保留；
+重启后查询不到不代表先前未提交。授权撤销及重新授权会使旧会话组失效。详见
+[SDK 契约](../../sdk/api/scene-json.md)和 [Live 协议](../axiom-live-protocol/contract.md)。
 
 实时内容可以包含尚未保存的用户修改；文件模式只看到已写入的文件。
 
@@ -85,7 +95,7 @@ agent.stop();
 
 仓库及安装包中的 `dist/gateway-example.js` 是独立回环宿主，读取临时进程环境 `AXIOM_GATEWAY_ORIGIN`、`AXIOM_GATEWAY_SESSION_ID`、`AXIOM_GATEWAY_CANVAS_ID`、`AXIOM_GATEWAY_BROWSER_TOKEN`、`AXIOM_GATEWAY_CLIENT_TOKEN`；在已构建包内运行 `node dist/gateway-example.js`，它只输出端点而不输出凭据。通过可信渠道分别向浏览器和 MCP 客户端提供对应 secret；在客户端进程设置相同 session/canvas、客户端 secret 和 `AXIOM_GATEWAY_MCP_URL`，运行 `node dist/gateway-client-example.js` 可发现、精确选择并读取画板。两个示例不提供用户界面、持久授权或凭据分发。完成后停止服务并销毁临时凭据。
 
-约束：最多 16 个浏览器连接、32 个 MCP 会话、每个目标一个在途请求；帧和请求上限 12 MiB、PNG 上限 8 MiB，没有打开的 HTTP 流且空闲 15 分钟的 MCP 会话会被清理。独立 MCP Server/transport 绑定每个会话；锁定的 `@modelcontextprotocol/sdk` 为 1.32.3，高于官方跨客户端串线修复版本 1.26.0。浏览器使用 `@mostorm/axiom-live` 0.2.0，MCP 包候选 0.6.6；对应 SDK 2.10.6 开发候选。协议参见 [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[HTTP 授权](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) 和 [SDK 会话隔离公告](https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-345p-7cg4-v4c7)。
+约束：最多 16 个浏览器连接、32 个 MCP 会话、每个目标一个在途请求；帧和请求上限 12 MiB、PNG 上限 8 MiB，没有打开的 HTTP 流且空闲 15 分钟的 MCP 会话会被清理。独立 MCP Server/transport 绑定每个会话；锁定的 `@modelcontextprotocol/sdk` 为 1.32.3，高于官方跨客户端串线修复版本 1.26.0。浏览器使用 `@mostorm/axiom-live` 0.3.0，MCP 包候选 0.7.0；对应 SDK 2.11.0 开发候选。协议参见 [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[HTTP 授权](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) 和 [SDK 会话隔离公告](https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-345p-7cg4-v4c7)。
 
 ## 复现和证据
 

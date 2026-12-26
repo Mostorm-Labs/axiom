@@ -34,12 +34,16 @@ def generate(contract):
           'export type DraftRevision = string & { readonly __draftRevision: unique symbol };',
           'export type LiveBasis = JsonObject & { readonly owner: string; readonly documentId: string; readonly target: JsonObject & { readonly runtimeEpoch: string; readonly viewId: string; readonly viewEpoch: string; readonly attachmentEpoch: string }; readonly generation: string; readonly __liveBasis: unique symbol };',
           'export type LiveTarget = { sessionId: string; canvasId: string; connectionId: string };',
-          'export type Scene = JsonObject;', 'export type Changes = JsonObject[];',
+          'export type Scene = JsonObject;', 'export type Changes = JsonObject[];', 'export type IntentShapes = JsonObject[];',
           "export type ProjectShape = { objectId: string; kind: 'rectangle' | 'ellipse' | 'triangle' | 'diamond' | 'parallelogram'; bounds: {x:number; y:number; width:number; height:number}; style?: JsonObject };",
           'export type ProjectTransform = { objectIds: string[]; matrix: [number, number, number, number, number, number] };',
           'export type ManagedStamp = { managedId: string; documentId: string; version: string; sha256: string };',
           'export type ObjectFilter = { objectId?: string; parentId?: string | null; kind?: string; selected?: boolean };',
           'export type Bounds = [number, number, number, number];', 'export type SourceVersion = string;',
+          'export type IntentCommit = { operationId: string; runtimeEpoch: string; ordinal: string };',
+          'export type IntentGroup = { closed: boolean; historyApplied: boolean; batches: { batchId: string; commits: (IntentCommit & { generation: string })[] }[] };',
+          'export type IntentPreview = { ok: true; changed: boolean; preview: { objectId: string; matrix: [number, number, number, number, number, number] }[] };',
+          'export type IntentTransform = { ok: true; changed: false } | { ok: true; changed: true; commit: IntentCommit };',
           "export type DraftItemResult = { id: string; status: 'applied' | 'alreadyApplied' | 'alreadyAbsent' };",
           'export type DraftPatchResult = { revision: DraftRevision; results: DraftItemResult[] };',
           "export type LiveItemResult = { id: string; status: 'applied' | 'alreadyApplied' | 'alreadyAbsent'; commit?: JsonObject };",
@@ -56,7 +60,7 @@ def generate(contract):
     primitive_ts = {'string': 'string', 'number': 'number'}
     primitive_cpp = {'string': 'std::string', 'number': 'double'}
     ref_cpp = {'DraftRevision': 'DraftRevision', 'LiveBasis': 'LiveBasis', 'LiveTarget': 'LiveTarget',
-               'Scene': 'Json', 'Changes': 'Json', 'ProjectShape': 'Json', 'ProjectTransform': 'Json', 'ManagedStamp': 'Json', 'ObjectFilter': 'Json', 'Bounds': 'Json', 'SourceVersion': 'std::string'}
+               'Scene': 'Json', 'Changes': 'Json', 'IntentShapes': 'Json', 'ProjectShape': 'Json', 'ProjectTransform': 'Json', 'ManagedStamp': 'Json', 'ObjectFilter': 'Json', 'Bounds': 'Json', 'SourceVersion': 'std::string'}
     for command in contract['commands']:
         name = ''.join(x.capitalize() for x in command['name'].split('_')) + 'Params'
         fields_ts, fields_cpp = [], []

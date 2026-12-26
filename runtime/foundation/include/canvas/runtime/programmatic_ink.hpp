@@ -93,11 +93,27 @@ struct ProgrammaticTextResult final {
   foundation::ObjectId operationId{};
   foundation::ObjectId objectId{};
   std::uint64_t runtimeEpoch=0, ordinal=0;
+  struct PreviewTransform final { foundation::ObjectId objectId{}; std::array<double,6> matrix{}; };
+  std::vector<PreviewTransform> preview;
 };
 struct ProgrammaticTransformRequest final {
   std::vector<foundation::ObjectId> objectIds;
   std::array<double,6> matrix{1,0,0,1,0,0};
   std::uint64_t generation=0;
+  std::optional<foundation::ObjectId> intentGroupId, intentBatchId;
+  bool preview=false;
+};
+struct ProgrammaticIntentCommit final {
+  foundation::ObjectId operationId{};
+  std::uint64_t runtimeEpoch=0, ordinal=0, generation=0;
+};
+struct ProgrammaticIntentBatch final {
+  foundation::ObjectId batchId{};
+  std::vector<ProgrammaticIntentCommit> commits;
+};
+struct ProgrammaticIntentGroup final {
+  bool closed=false, historyApplied=false;
+  std::vector<ProgrammaticIntentBatch> batches;
 };
 struct ProgrammaticDeleteRequest final { std::vector<foundation::ObjectId> objectIds; std::uint64_t generation=0; };
 using ProgrammaticGroupRequest = ProgrammaticDeleteRequest;

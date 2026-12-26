@@ -1,0 +1,51 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {mkdtemp,realpath,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import WebSocket from 'ws';
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import {startLoopbackGateway} from '../dist/gateway.js';
+import {createLiveAgent} from '../../axiom-live/index.mjs';
+import {createWebCommandClient} from '../../../sdk/web/axiom.mjs';
+import {createExclusiveOwner} from '../headless/owner.mjs';
+import {createHeadlessHost,createHeadlessController} from '../../../sdk/native/node/controller.mjs';
+import {captureCheckpoint} from '../../../sdk/native/node/checkpoint.mjs';
+const sdk=process.env.AXIOM_W16_NATIVE_SDK,token=()=>randomBytes(32).toString('hex'),delay=ms=>new Promise(r=>setTimeout(r,ms));
+const value=r=>{if(r.isError)throw Error(r.content?.[0]?.text);return JSON.parse(r.content[0].text);};
+test('real native owner and MCP recover a lost committed batch without replay and fence regrant', {timeout:90000},async()=>{
+ assert.ok(sdk&&path.isAbsolute(sdk),'set AXIOM_W16_NATIVE_SDK to the matching task build');
+ const directory=await realpath(await mkdtemp(path.join(tmpdir(),'axiom-w16-native-'))),library=path.join(sdk,'lib/axiom.framework/axiom');
+ const documentId='1'.repeat(32),board={sessionId:'s',canvasId:'c',permissions:['read','write']},browserToken=token(),clientToken=token(),peerToken=token(),origin='http://127.0.0.1:43159';
+ let host,owner,controller,gateway,agent,client,peer,release,applied=0;
+ try {
+  controller=await createHeadlessController({library,options:{documentId,permission:'localSingleUser'}});
+  const shape=await controller.createShape({kind:'rectangle',bounds:{x:10,y:20,width:30,height:40}});
+  host=await createHeadlessHost({library,directory});owner=await createExclusiveOwner({host,documentId});await owner.beginBrowser();
+  await owner.takeFromBrowser(async revision=>{const checkpoint=await captureCheckpoint(controller,documentId,revision);await controller.close();controller=undefined;return checkpoint;});owner.authorize();
+  const wrapper={...owner.controller,transformIntentGroup:async input=>{const result=await owner.controller.transformIntentGroup(input);applied++;await new Promise(r=>release=r);return result;}};
+  class OriginSocket extends WebSocket {constructor(url){super(url,{origin});}}
+  agent=createLiveAgent({controller:wrapper,commands:createWebCommandClient(),sessionId:'s',canvasId:'c',WebSocket:OriginSocket,authorize:()=>owner.authorized,reconnectDelay:30});
+  gateway=await startLoopbackGateway({origin,browsers:[{...board,token:browserToken,peerId:'w16'}],clients:[{token:clientToken,targets:[board]},{token:peerToken,targets:[board]}]});
+  agent.start({url:`ws://127.0.0.1:${gateway.port}/agent`,token:browserToken,gateway:true});
+  for(let i=0;i<200&&agent.state!=='connected';i++)await delay(25);assert.equal(agent.state,'connected');
+  const connect=async credential=>{const c=new Client({name:'w16-native',version:'1'});await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${gateway.port}/mcp`),{requestInit:{headers:{Authorization:`Bearer ${credential}`}}}));return c;};
+  client=await connect(clientToken);peer=await connect(peerToken);
+  const call=(c,name,args={})=>c.callTool({name,arguments:args});let target=value(await call(client,'live_targets'))[0];assert(target);
+  const basis=async()=>value(await call(client,'live_project_basis',{target})).basis;
+  const groupId='2'.repeat(32),batchId='3'.repeat(32),transform={objectIds:[shape.objectId],matrix:[1,0,0,1,5,0]};
+  value(await call(client,'live_intent_begin',{target,basis:await basis(),groupId}));
+  assert((await call(peer,'live_intent_read',{target,basis:await basis(),groupId})).isError);
+  const preview=value(await call(client,'live_intent_preview',{target,basis:await basis(),groupId,batchId,transform}));assert.equal(preview.preview[0].matrix[4],15);
+  const pending=call(client,'live_intent_transform',{target,basis:await basis(),groupId,batchId,transform});
+  for(let i=0;i<400&&!release;i++)await delay(25);assert.equal(applied,1);assert(release);
+  gateway.disconnectBrowser(browserToken);release();assert((await pending).isError);
+  let replacement;for(let i=0;i<200;i++){if(agent.target&&agent.target.connectionId!==target.connectionId){replacement=agent.target;break;}await delay(25);}assert(replacement);target=replacement;
+  const result=value(await call(client,'live_intent_read',{target,basis:await basis(),groupId}));
+  assert.equal(result.batches.length,1);assert.equal(result.batches[0].batchId,batchId);assert.equal(result.batches[0].commits.length,1);assert.equal(applied,1);
+  assert.equal((await owner.controller.readObjectHierarchy()).objects.find(o=>o.objectId===shape.objectId).transform[4],15);
+  owner.revoke();owner.authorize();assert((await call(client,'live_intent_read',{target,basis:await basis(),groupId})).isError);
+ } finally {agent?.stop();await client?.close();await peer?.close();await gateway?.close();if(controller)await controller.close();if(owner)await owner.close();else if(host)await host.close();await rm(directory,{recursive:true,force:true});}
+});

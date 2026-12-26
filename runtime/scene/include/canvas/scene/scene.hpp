@@ -146,6 +146,7 @@ class Scene final {
         scene::SharedVector<SceneRecord> publishedRecords;
         WorldRect bounds;
         SceneInvalidationOutput invalidation;
+        SceneRevision revision;
         semantic::SemanticGeneration generation;
     };
     foundation::Result<std::unique_ptr<PreparedIntent>> prepareIntent(

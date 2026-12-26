@@ -52,3 +52,14 @@ test('Listener rejection propagates to SDK dispatch to retain the operation curs
  const fault=new Error('transfer failed');c.subscribeOperations(()=>{throw fault;});
  assert.throws(()=>listener({bytes:new Uint8Array([1])}),e=>e===fault);
 });
+
+test('Controller borrows incremental Scene cancellation signal',async()=>{
+ const {adaptController}=await import('../../sdk/api/internal/controller.mjs');
+ const controller=new AbortController(),seen=[];
+ const c=adaptController({version:'test',async close(){},async applyScenePatch(changes,options){seen.push({changes,signal:options.signal,aborted:options.signal.aborted});return {};},
+  async importSceneJson(scene,options){seen.push({scene,signal:options.signal,aborted:options.signal.aborted});return {};}});
+ await c.applyScenePatch([],{basis:{},signal:controller.signal});controller.abort();
+ await c.importSceneJson({version:1,objects:[]},{basis:{},signal:controller.signal});
+ assert.equal(seen[0].signal,controller.signal);assert.equal(seen[0].aborted,false);
+ assert.equal(seen[1].signal,controller.signal);assert.equal(seen[1].aborted,true);await c.close();
+});

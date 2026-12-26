@@ -4,6 +4,10 @@ const METHODS = ['scene.read', 'scene.import', 'scene.patch', 'scene.screenshot'
 const MAX_FRAME = 12 * 1024 * 1024, MAX_IMAGE = 8 * 1024 * 1024, MAX_PENDING = 32, MAX_IDS = 4096, MAX_ID_LENGTH = 128;
 const fail = (code, message) => Object.assign(new Error(message), {rpcCode: code});
 const fresh = () => globalThis.crypto.randomUUID();
+const freshScope = () => {
+  const words=new Uint32Array(2);globalThis.crypto.getRandomValues(words);
+  return ((BigInt(words[0])<<32n)|BigInt(words[1])).toString();
+};
 const uint = x => typeof x==='string' && /^(0|[1-9][0-9]{0,19})$/.test(x) && BigInt(x)<=0xffffffffffffffffn;
 const id128 = x => typeof x==='string' && /^[0-9a-f]{32}$/.test(x) && !/^0+$/.test(x);
 const exact = (x,keys) => !!x && typeof x==='object' && !Array.isArray(x) && Object.keys(x).length===keys.length && keys.every(k=>Object.hasOwn(x,k));
@@ -23,6 +27,15 @@ const validTransform = x => exact(x,['objectIds','matrix']) && Array.isArray(x.o
   x.objectIds.every(id128) && new Set(x.objectIds).size===x.objectIds.length && Array.isArray(x.matrix) && x.matrix.length===6 &&
   x.matrix.every(n=>typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<=1e7);
 const validManaged = x => exact(x,['managedId','documentId','version','sha256']) && id128(x.managedId) && id128(x.documentId) && uint(x.version) && x.version!=='0' && /^sha256:[0-9a-f]{64}$/.test(x.sha256);
+const validCommit = x => exact(x,['operationId','runtimeEpoch','ordinal']) && id128(x.operationId) && uint(x.runtimeEpoch) && uint(x.ordinal);
+const validIntentStatus = x => {
+  if(!exact(x,['closed','historyApplied','batches']) || typeof x.closed!=='boolean' || typeof x.historyApplied!=='boolean' ||
+      !Array.isArray(x.batches) || x.batches.length>4096) return false;
+  let count=0;const ids=new Set();
+  return x.batches.every(b=>exact(b,['batchId','commits']) && id128(b.batchId) && !ids.has(b.batchId) && !!ids.add(b.batchId) &&
+    Array.isArray(b.commits) && (count+=b.commits.length)<=4096 && b.commits.every(c=>exact(c,['operationId','runtimeEpoch','ordinal','generation']) &&
+      id128(c.operationId) && uint(c.runtimeEpoch) && uint(c.ordinal) && uint(c.generation)));
+};
 const objectKinds=['shape','image','vectorPath','text','vectorStroke','dabStroke','connector','sticky','group','section','table'];
 const validObjectFilter = x => !!x && typeof x==='object' && !Array.isArray(x) &&
   Object.keys(x).every(k=>['objectId','parentId','kind','selected'].includes(k)) &&
@@ -58,6 +71,7 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
       throw new Error('LOOPBACK_WEBSOCKET_REQUIRED');
     if (typeof token !== 'string' || !token || typeof gateway !== 'boolean') throw new Error('TOKEN_REQUIRED');
     if (gateway && (!commands || typeof commands.register !== 'function' || typeof commands.execute !== 'function' || typeof authorize !== 'function')) throw new Error('GATEWAY_COMMANDS_REQUIRED');
+    const fallbackScope=freshScope();
     granted = true; basisRequired = true;
     const connect = () => {
       if (!granted) return;
@@ -85,6 +99,9 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
           if (info?.features?.objectHierarchy===1 && typeof controller.readSceneBasis==='function' && typeof controller.readObjectHierarchy==='function') capabilities.push('document.query');
           if (typeof controller.readSelection==='function') capabilities.push('document.selection');
           if (capabilities.includes('document.basis') && typeof controller.transformObjects==='function') capabilities.push('document.transform');
+          if (info?.features?.programmaticIntentGroup===1 && capabilities.includes('document.basis') && capabilities.includes('document.selection') &&
+              ['beginIntentGroup','readIntentGroup','finishIntentGroup','previewIntentGroupTransform','transformIntentGroup','insertIntentGroupShapes'].every(k=>typeof controller[k]==='function'))
+            capabilities.push('document.intentBegin','document.intentRead','document.intentFinish','document.intentPreview','document.intentTransform','document.intentInsert');
           if (capabilities.includes('document.basis') && typeof controller.managedInfo==='function' && typeof controller.saveManagedVersion==='function') capabilities.push('document.managedInfo','document.managedSave');
           ws.send(JSON.stringify({jsonrpc:'2.0', id:'register', method:'session.register',
             params:gateway ? {protocol:'axiom-live-trusted/1', sessionId, canvasId, generation, capabilities, ...(sessionName === undefined ? {} : {sessionName}), ...(canvasName === undefined ? {} : {canvasName})}
@@ -147,7 +164,7 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
                 !(s.roots.length===0 ? s.primary==='0'.repeat(32) : s.primary===s.roots[0]) || !(s.groupScope===null || id128(s.groupScope))) throw fail(-32004,'INVALID_SELECTION');
             if(s.scopeEpoch!==undefined && !uint(s.scopeEpoch))throw fail(-32004,'INVALID_SELECTION');
             if(!canRead()) throw fail(-32001,'ACCESS_DENIED');
-            return {generation:s.generation,selectionRevision:s.selectionRevision,roots:s.roots,primary:s.primary==='0'.repeat(32)?null:s.primary,groupScope:s.groupScope,...(s.scopeEpoch===undefined?{}:{scopeEpoch:s.scopeEpoch})};
+            return {generation:s.generation,selectionRevision:s.selectionRevision,roots:s.roots,primary:s.primary==='0'.repeat(32)?null:s.primary,groupScope:s.groupScope,scopeEpoch:s.scopeEpoch??fallbackScope};
           }
           if (message.method==='document.query') {
             if(!exact(p,['target','filter']) || !validObjectFilter(p.filter)) throw fail(-32602,'INVALID_PARAMS');
@@ -173,6 +190,37 @@ export function createLiveAgent({controller, sessionId, canvasId, WebSocket: Soc
             catch(error) {if(error?.message==='MANAGED_NOT_IMPORTED')value={status:'saveAsRequired'};else throw error;}
             if(!validManaged(value) && !(exact(value,['status']) && value.status==='saveAsRequired'))throw fail(-32004,'INVALID_MANAGED_INFO');
             if(!canRead())throw fail(-32001,'ACCESS_DENIED');return value;
+          }
+          if (['document.intentBegin','document.intentRead','document.intentFinish','document.intentPreview','document.intentTransform','document.intentInsert'].includes(message.method)) {
+            const method=message.method, writing=method!=='document.intentRead';
+            const canAccess=()=>{try{return live() && (!gateway || authorize(writing?'write':'read',p.target)===true);}catch{return false;}};
+            const transform=method==='document.intentPreview'||method==='document.intentTransform',insert=method==='document.intentInsert';
+            const fields=['target','basis','groupId','scopeEpoch',...(transform?['batchId','transform']:insert?['batchId','objects']:[])];
+            if(!exact(p,fields) || !id128(p.groupId) || !(p.scopeEpoch===null || uint(p.scopeEpoch)) ||
+                ((transform||insert) && !id128(p.batchId)) || (transform && !validTransform(p.transform)) ||
+                (insert && (!Array.isArray(p.objects) || p.objects.length===0 || p.objects.length>4096))) throw fail(-32602,'INVALID_PARAMS');
+            if(!canAccess())throw fail(-32001,'ACCESS_DENIED');
+            if(!projectBasis || !sameBasis(projectBasis,p.basis))throw fail(-32006,'READ_REQUIRED');
+            const basis=projectBasis;projectBasis=undefined;basisRequired=true;
+            if(!sameBasis(basis,await controller.readSceneBasis()))throw fail(-32006,'STALE');
+            const scope=async()=>{const selection=await controller.readSelection();return selection?.scopeEpoch ?? fallbackScope;};
+            if(await scope()!==p.scopeEpoch || !canAccess())throw fail(-32002,'TARGET_UNAVAILABLE');
+            const common={groupId:p.groupId,basis};
+            const result=method==='document.intentBegin'?await controller.beginIntentGroup(common):
+              method==='document.intentRead'?await controller.readIntentGroup(common):
+              method==='document.intentFinish'?await controller.finishIntentGroup(common):
+              method==='document.intentInsert'?await controller.insertIntentGroupShapes({...common,batchId:p.batchId,objects:p.objects}):
+              method==='document.intentPreview'?await controller.previewIntentGroupTransform({...common,batchId:p.batchId,...p.transform}):
+              await controller.transformIntentGroup({...common,batchId:p.batchId,...p.transform});
+            if(!canAccess() || await scope()!==p.scopeEpoch || !canAccess())throw fail(-32002,'TARGET_UNAVAILABLE');
+            const valid=method==='document.intentRead'?validIntentStatus(result):
+              method==='document.intentBegin'||method==='document.intentFinish'?exact(result,['ok']) && result.ok===true:
+              method==='document.intentPreview'?exact(result,['ok','changed','preview']) && result.ok===true && typeof result.changed==='boolean' &&
+                Array.isArray(result.preview) && result.preview.length<=4096 && result.preview.every(v=>exact(v,['objectId','matrix']) && id128(v.objectId) && Array.isArray(v.matrix) && v.matrix.length===6 && v.matrix.every(Number.isFinite)):
+              method==='document.intentInsert'?exact(result,['ok','changed','generation','commit']) && result.ok===true && result.changed===true && uint(result.generation) && validCommit(result.commit):
+              !!result && result.ok===true && typeof result.changed==='boolean' && (result.changed?exact(result,['ok','changed','commit']) && validCommit(result.commit):exact(result,['ok','changed']));
+            if(!valid)throw fail(-32004,'INVALID_INTENT_RESULT');
+            return result;
           }
           if (message.method==='document.basis' || message.method==='document.createShape' || message.method==='document.transform' || message.method==='document.managedSave') {
             const writing=message.method!=='document.basis';

@@ -187,13 +187,96 @@ std::optional<EditorHistory::PreparedEntry> EditorHistory::prepareIntentRecord(
                          std::move(after), true, std::move(forwards)};
 } catch (const std::bad_alloc&) { return std::nullopt; }
 
+std::optional<EditorHistory::PreparedEntry> EditorHistory::prepareGroupedIntentRecord(
+    semantic::ObjectId groupId, std::vector<semantic::Operation> forwards,
+    std::vector<semantic::Operation> inverses, std::vector<HistoryExpectation> before,
+    std::vector<HistoryExpectation> after, const semantic::ObjectStore& current,
+    const semantic::ObjectStore& finalState) try {
+    if (groupId.isZero() || forwards.empty() || forwards.size() > 4096U ||
+        !historyExpectationsMatch(current, before))
+        return std::nullopt;
+    auto found = entries_.size();
+    for (std::size_t i = 0; i < entries_.size(); ++i)
+        if (entries_[i].groupId == groupId) { found = i; break; }
+    if (found == entries_.size()) {
+        auto entry = prepareIntentRecord(std::move(forwards), std::move(inverses),
+                                         std::move(before), std::move(after));
+        if (entry) entry->groupId = groupId;
+        return entry;
+    }
+    if (found >= cursor_ || !historyExpectationsMatch(current, entries_[found].after))
+        return std::nullopt;
+    const auto& prior = entries_[found];
+    if (prior.intentForwards.size() + forwards.size() > 4096U) return std::nullopt;
+    const auto touchesSameObject = [](const HistoryExpectation& a, const HistoryExpectation& b) {
+        return a.objectId == b.objectId &&
+            ((a.aspect == HistoryAspect::kDocumentBackground) ==
+             (b.aspect == HistoryAspect::kDocumentBackground));
+    };
+    // Moving the group to the newest history position must not reorder an
+    // intervening local edit on one of the group's targets.
+    for (std::size_t i = found + 1U; i < cursor_; ++i) {
+        if (entries_[i].before.empty()) return std::nullopt;
+        for (const auto& other : entries_[i].before) {
+            for (const auto& item : prior.before) if (touchesSameObject(other, item)) return std::nullopt;
+            for (const auto& item : before) if (touchesSameObject(other, item)) return std::nullopt;
+        }
+    }
+
+    auto combinedBefore = prior.before;
+    auto combinedAfter = prior.after;
+    for (auto& item : combinedAfter) {
+        if (item.aspect == HistoryAspect::kDocumentBackground) {
+            item.background = finalState.documentBackground();
+        } else {
+            const auto* record = finalState.find(item.objectId);
+            item.record = record ? std::optional<semantic::ObjectRecord>(*record) : std::nullopt;
+        }
+    }
+    for (const auto& item : before) {
+        bool covered = false;
+        for (const auto& old : combinedBefore) {
+            if (!touchesSameObject(old, item)) continue;
+            if (old.aspect == HistoryAspect::kWholeRecord) { covered = true; break; }
+            if (item.aspect == HistoryAspect::kWholeRecord) return std::nullopt;
+            if (old.aspect != item.aspect) continue;
+            if (item.aspect != HistoryAspect::kProperties || old.fields == item.fields) {
+                covered = true; break;
+            }
+            for (const auto field : item.fields)
+                if (std::find(old.fields.begin(), old.fields.end(), field) != old.fields.end())
+                    return std::nullopt;
+        }
+        if (covered) continue;
+        combinedBefore.push_back(item);
+        const auto matching = std::find_if(after.begin(), after.end(), [&](const auto& value) {
+            return value.objectId == item.objectId && value.aspect == item.aspect && value.fields == item.fields;
+        });
+        if (matching == after.end()) return std::nullopt;
+        combinedAfter.push_back(*matching);
+    }
+    auto combinedForwards = prior.intentForwards;
+    combinedForwards.insert(combinedForwards.end(), forwards.begin(), forwards.end());
+    inverses.insert(inverses.end(), prior.inverse.begin(), prior.inverse.end());
+    auto entry = prepareIntentRecord(std::move(combinedForwards), std::move(inverses),
+                                     std::move(combinedBefore), std::move(combinedAfter));
+    if (entry) { entry->groupId = groupId; entry->replacedGroupIndex = found; }
+    return entry;
+} catch (const std::bad_alloc&) { return std::nullopt; }
+
 void EditorHistory::commitPrepared(PreparedEntry&& entry) noexcept {
     G5_SCOPE(g5History,g5::Tag::history_finalize,g5::Purpose::none);
     static_assert(std::is_nothrow_move_constructible_v<PreparedEntry>);
+    static_assert(std::is_nothrow_move_assignable_v<PreparedEntry>);
 #if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
     if (canvas::qualification::observing(fc08Qualification_)) return;
 #endif
     entries_.resize(cursor_);
+    if (entry.replacedGroupIndex) {
+        entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(*entry.replacedGroupIndex));
+        --cursor_;
+        entry.replacedGroupIndex.reset();
+    }
     entries_.push_back(std::move(entry));
     cursor_ = entries_.size();
 #if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
@@ -234,6 +317,11 @@ bool EditorHistory::executeUndoable(const semantic::Operation& forward) try {
     submit_.publishAdmitted();
     return true;
 } catch (const std::bad_alloc&) { return false; }
+
+bool EditorHistory::containsAppliedGroup(semantic::ObjectId id) const noexcept {
+    for (std::size_t i=0; i<cursor_; ++i) if (entries_[i].groupId==id) return true;
+    return false;
+}
 
 bool EditorHistory::identityKnown(const semantic::OperationId& id) const noexcept {
     if (std::find(emittedOperationIds_.begin(), emittedOperationIds_.end(), id) !=

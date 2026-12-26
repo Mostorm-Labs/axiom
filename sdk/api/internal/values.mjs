@@ -39,3 +39,17 @@ export function copyValue(value, ancestors = new Set()) {
       : Object.fromEntries(Object.entries(value).map(([key, v]) => [key, copyValue(v, ancestors)]));
   } finally { ancestors.delete(value); }
 }
+
+// Group requests retain the complete caller basis; the SDK-owner token is
+// checked locally and the remaining stamp is verified by the Runtime Session.
+export function intentGroupArgs(owner, input, mode = 'basic') {
+  const value=copyValue(input);
+  const keys=mode==='transform'?['groupId','batchId','basis','objectIds','matrix']:
+    mode==='shapes'?['groupId','batchId','basis','objects']:['groupId','basis'];
+  if(!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).length!==keys.length ||
+      keys.some(key=>!Object.hasOwn(value,key)) || !value.basis || typeof value.basis!=='object' || Array.isArray(value.basis))
+    throw new AxiomError('INVALID_ARGUMENT');
+  if(value.basis.owner!==owner) throw new AxiomError('WRONG_RUNTIME');
+  const {owner:ignored,...basis}=value.basis;
+  return {...value,basis};
+}
