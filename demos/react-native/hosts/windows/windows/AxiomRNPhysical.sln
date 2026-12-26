@@ -4,6 +4,8 @@ VisualStudioVersion = 17.3.32929.385
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "AxiomRNPhysical", "AxiomRNPhysical\AxiomRNPhysical.vcxproj", "{3EE09F29-08F1-4C3C-906E-A8D20D6DB3DE}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "AxiomReactNative", "..\node_modules\@mostorm\axiom-react-native-windows\windows\AxiomReactNative.vcxproj", "{A6812F1E-610F-42B7-97DA-C4DD8DA09782}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -14,6 +16,10 @@ Global
 		{3EE09F29-08F1-4C3C-906E-A8D20D6DB3DE}.Debug|x64.Build.0 = Debug|x64
 		{3EE09F29-08F1-4C3C-906E-A8D20D6DB3DE}.Release|x64.ActiveCfg = Release|x64
 		{3EE09F29-08F1-4C3C-906E-A8D20D6DB3DE}.Release|x64.Build.0 = Release|x64
+		{A6812F1E-610F-42B7-97DA-C4DD8DA09782}.Debug|x64.ActiveCfg = Debug|x64
+		{A6812F1E-610F-42B7-97DA-C4DD8DA09782}.Debug|x64.Build.0 = Debug|x64
+		{A6812F1E-610F-42B7-97DA-C4DD8DA09782}.Release|x64.ActiveCfg = Release|x64
+		{A6812F1E-610F-42B7-97DA-C4DD8DA09782}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

@@ -167,8 +167,8 @@ function observeWasmStartup(wasmURL, artifact, notify) {
     });
   };
   return {
-    observe(url, pendingResponse) {
-      if (url !== wasmURL || finished || stopped) return pendingResponse;
+    observe(url, request) {
+      if (url !== wasmURL || finished || stopped) return request();
       const attempt = ++activeAttempt;
       const priorEntries = new Set(getResourceEntries(url));
       const attemptStart = startupNow();
@@ -202,6 +202,13 @@ function observeWasmStartup(wasmURL, artifact, notify) {
         } catch {
           disconnectObserver();
         }
+      }
+      let pendingResponse;
+      try {
+        pendingResponse = request();
+      } catch (error) {
+        disconnectObserver();
+        throw error;
       }
       return pendingResponse.then(response => {
         if (!response.ok || !response.body || finished || stopped || attempt !== activeAttempt) {

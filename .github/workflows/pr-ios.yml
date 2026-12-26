@@ -5,6 +5,9 @@ on:
       simulator:
         required: true
         type: string
+      regression_sha:
+        type: string
+        default: ''
     outputs:
       device:
         value: ${{ jobs.verify.outputs.device }}
@@ -12,6 +15,8 @@ on:
         value: ${{ jobs.verify.outputs.simulator }}
       adapter:
         value: ${{ jobs.verify.outputs.adapter }}
+      evidence:
+        value: ${{ jobs.verify.outputs.evidence }}
 permissions:
   contents: read
 jobs:
@@ -23,8 +28,10 @@ jobs:
       device: ${{ steps.device.outcome }}
       simulator: ${{ steps.simulator.outcome }}
       adapter: ${{ steps.adapter.outcome }}
+      evidence: ${{ steps.requirements.outputs.evidence }}
     env:
       AXIOM_BUILD_NUMBER: '0'
+      AXIOM_REGRESSION_SHA: ${{ inputs.regression_sha }}
       AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +50,7 @@ jobs:
         id: device
         run: python tools/ci/verify_native_sdk.py ios-arm64
       - uses: actions/upload-artifact@v4
+        id: device_upload
         if: "!cancelled() && steps.device.outcome == 'success'"
         with:
           name: ci-native-evidence-ios-arm64
@@ -54,6 +62,7 @@ jobs:
         if: "!cancelled() && steps.tools.outcome == 'success' && inputs.simulator != 'false'"
         run: python tools/ci/verify_native_sdk.py ios-simulator-arm64
       - uses: actions/upload-artifact@v4
+        id: simulator_upload
         if: "!cancelled() && steps.simulator.outcome == 'success'"
         with:
           name: ci-native-evidence-ios-simulator-arm64
@@ -79,6 +88,7 @@ jobs:
           AXIOM_APPLE_PHYSICAL_EXECUTION: 'false'
         run: bash .github/routing/apple-adapter.sh
       - uses: actions/upload-artifact@v4
+        id: adapter_upload
         if: always()
         with:
           name: gt-g0-13-apple-xctest-${{ github.sha }}
@@ -86,15 +96,29 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Require every selected result
+        id: requirements
         if: always()
         env:
           DEVICE: ${{ steps.device.outcome }}
           SIM: ${{ steps.simulator.outcome }}
           REQUEST: ${{ inputs.simulator }}
           ADAPTER: ${{ steps.adapter.outcome }}
+          DEVICE_ID: ${{ steps.device_upload.outputs.artifact-id }}
+          SIM_ID: ${{ steps.simulator_upload.outputs.artifact-id }}
+          ADAPTER_ID: ${{ steps.adapter_upload.outputs.artifact-id }}
         run: |
-          test "$DEVICE/$ADAPTER" = success/success
+          test "$DEVICE/$ADAPTER" = success/success || exit 1
           case "$REQUEST/$SIM" in
             true/success|false/skipped) ;;
             *) exit 1 ;;
           esac
+          # Only the release regression requires all three uploads and returns a proof.
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            [[ "$REQUEST" == true && "$GITHUB_RUN_ATTEMPT" == 1 &&
+               -n "$AXIOM_REGRESSION_SHA" && "$GITHUB_SHA" == "$AXIOM_REGRESSION_SHA" ]] || exit 1
+            for id in "$DEVICE_ID" "$SIM_ID" "$ADAPTER_ID"; do
+              [[ "$id" =~ ^[1-9][0-9]*$ ]] || exit 1
+            done
+            [[ "$DEVICE_ID" != "$SIM_ID" && "$DEVICE_ID" != "$ADAPTER_ID" && "$SIM_ID" != "$ADAPTER_ID" ]] || exit 1
+            echo "evidence=$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$GITHUB_REF" >> "$GITHUB_OUTPUT"
+          fi

@@ -60,6 +60,14 @@ jobs:
       - name: Build verification workspace
         working-directory: verification
         run: npm run build
+      - name: Verify Android probe lifecycle and live result parsing
+        run: |
+          android=verification/native/platform/android
+          javac -d "$RUNNER_TEMP/probe" \
+            "$android/instrumentation/app/src/androidTest/java/dev/mostorm/axiom/verification/android/LaunchProbe.java" \
+            "$android/tests/LaunchProbeTest.java"
+          java -ea -cp "$RUNNER_TEMP/probe" dev.mostorm.axiom.verification.android.LaunchProbeTest
+          python3 -m unittest verification.tests.test_android_instrumentation
       - name: Build native Android instrumentation APKs
         working-directory: verification/native/platform/android/instrumentation
         run: |

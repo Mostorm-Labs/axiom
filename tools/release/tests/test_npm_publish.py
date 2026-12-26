@@ -12,7 +12,7 @@ from tools.release.npm_publish import prepare_web_preview
 
 REPO = Path(__file__).resolve().parents[3]
 REVISION = 'd' * 40
-REGISTRY = 'http://npm.nearhub.cc/'
+REGISTRY = 'https://npm.nearhub.cc/'
 
 
 class NpmPublicationTest(unittest.TestCase):

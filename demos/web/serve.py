@@ -4,7 +4,16 @@ import argparse
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 import ssl
+
+
+class DemoServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer resolves the bound address before the caller can announce
+        # readiness. This static server needs only the actual address and port.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 class DemoHandler(SimpleHTTPRequestHandler):
@@ -45,7 +54,7 @@ def main():
     if args.tls_cert is not None:
         tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls_context.load_cert_chain(args.tls_cert, args.tls_key)
-    with ThreadingHTTPServer((args.host, args.port), partial(DemoHandler, directory=str(directory))) as server:
+    with DemoServer((args.host, args.port), partial(DemoHandler, directory=str(directory))) as server:
         server.cross_origin_isolated = args.cross_origin_isolated
         scheme = 'http'
         if tls_context is not None:

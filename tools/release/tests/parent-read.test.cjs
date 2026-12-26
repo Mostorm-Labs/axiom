@@ -3,7 +3,7 @@ require('./release-mac.test.cjs')
 const test = require('node:test')
 const fs = require('node:fs')
 const path = require('node:path')
-const yaml = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/rn-sdk-release.yml'), 'utf8')
+const yaml = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/rn-execute.yml'), 'utf8')
 const script = yaml.split('      - &parent\n')[1].split('          script: |\n')[1].split('      - name: Verify release Mac before checkout')[0]
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const run = new AsyncFunction('github','context','process','core','AbortSignal','setTimeout','globalThis',script)

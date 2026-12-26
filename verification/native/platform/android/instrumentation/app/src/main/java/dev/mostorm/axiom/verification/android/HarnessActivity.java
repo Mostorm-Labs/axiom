@@ -12,6 +12,12 @@ public final class HarnessActivity extends Activity {
     setContentView(canvas);
   }
 
+  public boolean isProbeReady() {
+    return !isFinishing() && !isDestroyed() && canvas.isAttachedToWindow()
+        && canvas.getWidth() > 0 && canvas.getHeight() > 0
+        && canvas.getHolder().getSurface() != null && canvas.getHolder().getSurface().isValid();
+  }
+
   public String runDeterministicProbe() {
     return canvas.runProbe();
   }

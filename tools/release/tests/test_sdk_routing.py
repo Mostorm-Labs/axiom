@@ -11,28 +11,30 @@ SHA = 'a' * 40
 @patch.dict(os.environ, GITHUB_SHA=SHA, GITHUB_RUN_ID='1234', AXIOM_BUILD_NUMBER='150')
 class TestRouting(TestCase):
     def test_manual_run_has_no_publication_or_product_transfer(self):
-        workflow = (ROOT/'.github/workflows/sdk-preview-release.yml').read_text()
+        workflow = (ROOT/'.github/workflows/sdk-execute.yml').read_text()
         for job in ('identity', 'regression-proof'):
             block = workflow.split('  '+job+':\n', 1)[1].split('    steps:', 1)[0]
             self.assertIn('runs-on: ubuntu-24.04', block)
             self.assertNotIn('self-hosted', block)
         self.assertEqual(workflow.count('actions: write'), 1)
         self.assertIn('permissions: &queue-permissions\n      actions: write\n      contents: read\n    uses: ./.github/workflows/sdk-route.yml', workflow)
-        self.assertEqual(workflow.count('actions/upload-artifact'), 0)
+        self.assertEqual(workflow.count('actions/upload-artifact'), 4)
         self.assertEqual(workflow.count('actions/download-artifact'), 0)
         self.assertIn('Verified protocol SHA256', workflow)
         for job in ['publish', 'publish-npm', 'publish-rn-npm', 'publish-mcp']:
             condition = workflow.split('  '+job+':\n', 1)[1].split('    needs:', 1)[0]
             self.assertIn("startsWith(github.ref, 'refs/tags/v')", condition)
             self.assertIn("github.event_name == 'push' || inputs.publish_release", condition)
-        rn = (ROOT/'.github/workflows/rn-sdk-release.yml').read_text()
+        rn = (ROOT/'.github/workflows/rn-execute.yml').read_text()
         self.assertIn("github.event_name != 'pull_request'", rn)
         self.assertIn('github.triggering_actor == github.actor', rn)
-        self.assertNotIn('secrets.', rn)
+        self.assertEqual(rn.count('secrets.'), 1)
+        self.assertIn('secrets.AXIOM_STORE_TOKEN', rn)
+        self.assertIn("inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2108' || 'axiom-transfer')", rn)
         self.assertNotIn('contents: write', rn)
 
     def test_direct_pr_policy_is_restricted_in_both_workflows(self):
-        release = (ROOT/'.github/workflows/sdk-preview-release.yml').read_text()
+        release = (ROOT/'.github/workflows/sdk-execute.yml').read_text()
         self.assertNotIn('  pull_request:', release)
         self.assertNotIn('pull_request_target:', release)
         self.assertIn("direct=${{ github.event_name != 'pull_request' }}", release)
@@ -68,8 +70,9 @@ class TestRouting(TestCase):
         module.loader.exec_module(summary)
         version = json.loads((ROOT / 'sdk/version.json').read_text())['version']
         with tempfile.TemporaryDirectory() as temp, patch.dict(
-                os.environ, ROOT=temp, AXIOM_BUILD_NUMBER='150', GITHUB_STEP_SUMMARY=temp+'/summary'):
-            folder = Path(temp) / 'packet/packages'
+                os.environ, ROOT=temp, RUNNER_ENVIRONMENT='github-hosted', AXIOM_BUILD_NUMBER='150',
+                GITHUB_STEP_SUMMARY=temp+'/summary'):
+            folder = Path(temp) / 'packages'
             folder.mkdir(parents=True)
             for name in ['axiom-sdk-windows.zip', 'axiom-demo-windows.zip']:
                 with zipfile.ZipFile(folder/name, 'w') as archive:
@@ -114,7 +117,7 @@ if(process.argv[2]==='runner') {
             text = (ROOT/'.github/workflows'/workflow).read_text()
             condition = text.split('runs-on: >-',1)[1].split('fromJSON(',1)[1].split("&&\n      '{",1)[0]
             subprocess.run(['node','-e',code,' '.join(condition.split()),'runner'],check=True)
-        text = (ROOT/'.github/workflows/sdk-preview-release.yml').read_text()
+        text = (ROOT/'.github/workflows/sdk-execute.yml').read_text()
         guard = text.split('  identity:',1)[1].split('    if: >-',1)[1].split('    runs-on:',1)[0]
         subprocess.run(['node','-e',code,' '.join(guard.split()),'event'],check=True)
 

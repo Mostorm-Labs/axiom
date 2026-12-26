@@ -13,11 +13,12 @@ permission to replace the source. `save_as` requires the current revision and
 the separately granted output. `render_draft` is an additional native tool.
 
 The canonicalized directory identity is checked for every operation. Reads
-reject symlinks, non-regular files and files over 8 MiB, and compare identity,
-size and modification metadata before and after reading. Concurrent writes can
-still evade detection on some filesystems; use a directory and files not being
+reject symlinks, Windows reparse points, non-regular files and files over 8 MiB,
+and compare identity, size and modification metadata before and after reading.
+Concurrent writes can still evade detection on some filesystems; use a directory and files not being
 modified by untrusted processes. Creation writes and synchronizes a temporary
-file in the granted directory, then publishes with an exclusive hard link.
+file in the granted directory, then publishes with an exclusive hard link on
+POSIX or a handle-relative no-replace rename on Windows.
 Existing output names, including symlinks, are never replaced. The temporary
 name is removed on ordinary failures; abrupt termination can leave it behind.
 Success does not promise crash durability because the directory is not fsynced.

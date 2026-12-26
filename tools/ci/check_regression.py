@@ -1,23 +1,43 @@
-"""Require the newest main push regression for the exact release revision."""
+"""Bind the exact common checks or the complete standalone regression to this attempt."""
 import json
 import os
-import sys
+import re
 
 
-def check(runs, sha):
-    if not isinstance(runs, list) or not sha:
-        return False
-    matches = [r for r in runs if r.get("headSha") == sha and r.get("headBranch") == "main" and r.get("event") == "push"]
-    if not matches:
-        return False
-    latest = max(matches, key=lambda r: r.get("databaseId", 0))
-    return latest.get("status") == "completed" and latest.get("conclusion") == "success"
+REQUIRED = set("admit conformance semantic route_mac web windows apple native "
+               "infrastructure release_contract windows_adapter android_adapter".split())
+
+
+def check(jobs, env):
+    if not isinstance(jobs, dict) or jobs.keys() != REQUIRED:
+        return None
+    expected = dict.fromkeys(REQUIRED, 'success')
+    staged = env.get('STAGED') == 'true'
+    if staged:
+        if env.get('GITHUB_EVENT_NAME') != 'push':
+            return None
+        expected.update(dict.fromkeys(('web', 'windows', 'apple', 'native'), 'skipped'))
+    if jobs['route_mac'].get('outputs', {}).get('target') != 'hosted':
+        return None
+    if any(jobs[k].get('result') != v for k, v in expected.items()):
+        return None
+    run, attempt, sha, ref = (env.get('GITHUB_' + key, '') for key in ('RUN_ID', 'RUN_ATTEMPT', 'SHA', 'REF'))
+    if (not re.fullmatch('[1-9][0-9]*', run) or attempt != '1' or sha != env.get('CONTROL_SHA')
+            or not re.fullmatch('[0-9a-f]{40}', sha) or not re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', ref)):
+        return None
+    proof = ':'.join((run, attempt, sha, ref))
+    if staged:
+        return 'common:' + proof
+    outputs = jobs['apple'].get('outputs')
+    if not isinstance(outputs, dict) or outputs.get('evidence') != proof or any(
+            outputs.get(role) != 'success' for role in ('device', 'simulator', 'adapter')):
+        return None
+    return proof
 
 
 if __name__ == "__main__":
-    try:
-        ok = check(json.load(sys.stdin), os.environ["GITHUB_SHA"])
-    except (ValueError, TypeError, KeyError):
-        ok = False
-    if not ok:
-        raise SystemExit("No successful latest main regression for this exact revision")
+    proof = check(json.loads(os.environ['RESULTS']), os.environ)
+    if not proof:
+        raise SystemExit("Missing or failed SDK regression checks")
+    with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+        print('evidence=' + proof, file=out)
