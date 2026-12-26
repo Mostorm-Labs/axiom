@@ -5,18 +5,19 @@ import http from 'node:http';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
 import {launchChrome} from '../../tools/release/chrome_probe.mjs';
+import {closeChrome} from './chrome_shutdown.mjs';
 import {stageWebConsumer} from './web_consumer_files.mjs';
 import {createStartupProgressFixture} from './startup_progress_fixture.mjs';
 import {verifyPointerCapture} from './pointer_capture_browser.mjs';
 import {createManagedFontFixture} from './managed_font_fixture.mjs';
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'axiom-js-sdk-'));
 const profile=path.join(root,'profile'), files=path.join(root,'consumer');
-let browser,server,socket;let failure;let observation;
+let browser,server,socket,started;let failure;let observation;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 try {
   await stageWebConsumer(process.argv[2], files);
   const mode = process.argv[5];
-  const framesOnly = mode === 'frames', controllerOnly = mode === 'controller', workerOnly = mode === 'cpu-worker';
+  const framesOnly = mode === 'frames', pendingFenceOnly = mode === 'pending-fence', controllerOnly = mode === 'controller', workerOnly = mode === 'cpu-worker';
   const startupOnly = mode === 'startup-progress', fontsOnly = mode === 'fonts';
   const pointerOnly = mode === 'pointer-capture', managedOnly = mode === 'managed-fonts';
   const programmaticOnly = mode === 'programmatic-ink';
@@ -31,6 +32,7 @@ try {
     fonts: './external-fonts.html',
     'managed-fonts': './managed-fonts.html',
     'cpu-worker': './cpu_worker.html',
+    'pending-fence': './pending_fence.html',
     controller: '../sdk_controller/browser.html',
     frames: './frame_handoff.html',
     'pointer-capture': './pointer_capture.html',
@@ -52,7 +54,8 @@ try {
     if(pathname!==url.pathname)res.setHeader('Access-Control-Allow-Origin','*');
     res.setHeader('Content-Type',p.endsWith('.wasm')?'application/wasm':p.endsWith('.mjs')?'text/javascript':p.endsWith('.html')?'text/html':'application/octet-stream');res.end(await fs.readFile(p));
   }catch{res.statusCode=404;res.end();}});await new Promise(r=>server.listen(0,'127.0.0.1',r));
-  const started=await launchChrome(process.argv[3],profile);browser=started.browser;const port=started.port;
+  const stderrPath=process.argv[4]?path.resolve(process.argv[4])+'.chrome-stderr.log':undefined;
+  started=await launchChrome(process.argv[3],profile,{stderrPath});browser=started.browser;const port=started.port;
   const page=await fetch(`http://127.0.0.1:${port}/json/new?about:blank`,{method:'PUT'}).then(r=>r.json());
   socket=new WebSocket(page.webSocketDebuggerUrl);await new Promise((r,j)=>{socket.addEventListener('open',r,{once:true});socket.addEventListener('error',j,{once:true});});
   let serial=0;const pending=new Map(),errors=[],consoleErrors=[];
@@ -60,12 +63,7 @@ try {
   const send=(method,params={})=>new Promise((resolve,reject)=>{const id=++serial;const timer=setTimeout(()=>{pending.delete(id);reject(Error(`CDP timeout: ${method}`));},method==='Page.navigate'?120000:90000);pending.set(id,{resolve,reject,timer});socket.send(JSON.stringify({id,method,params}));});
   // Browser.close may tear down this target socket before its response arrives.
   // Prove real process termination instead of waiting for a vanished transport.
-  const closeBrowser=()=>new Promise((resolve,reject)=>{
-    const done=(code,signal)=>{clearTimeout(timer);observation.browserExit={code,signal};code===0&&!signal?resolve():reject(Error(`Chrome exit: ${code}/${signal}`));};
-    const timer=setTimeout(()=>{browser.removeListener('exit',done);reject(Error('Chrome exit timeout'));},30000);
-    if(browser.exitCode!==null||browser.signalCode!==null){done(browser.exitCode,browser.signalCode);return;}
-    browser.once('exit',done);socket.send(JSON.stringify({id:++serial,method:'Browser.close',params:{}}));
-  });
+  const closeBrowser=()=>closeChrome(browser,()=>socket.send(JSON.stringify({id:++serial,method:'Browser.close',params:{}})),started.diagnostics,observation);
   const browserVersion=await send('Browser.getVersion');
   observation={consumer:files,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics()};
   await send('Runtime.enable');await send('Page.enable');
@@ -81,7 +79,7 @@ try {
   if (fontFixture) observation.fontRequests = fontFixture.requests;
   console.log(JSON.stringify(observation));
   const validFrames=value=>value?.status==='PASS'&&['pending-input','no-duplicate-completion','pending-resize','native-loss-before-dom','context-recovery','short-stroke-pinch','superseded-preview-fence'].every(id=>value.scenarios?.includes(id))&&value.delayed>0;
-  const minimumChecks = programmaticOnly ? 14 : startupOnly ? 30 : managedOnly ? 25 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : pointerOnly ? 2 : 40;
+  const minimumChecks = pendingFenceOnly ? 6 : programmaticOnly ? 14 : startupOnly ? 30 : managedOnly ? 25 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : pointerOnly ? 2 : 40;
   const passedChecks = framesOnly ? validFrames(result) : result?.results?.length >= minimumChecks;
   if(result?.status!=='PASS'||!Array.isArray(result.results)||!passedChecks||errors.length)throw Error('JS SDK browser acceptance failed'+(result?.error?': '+result.error:''));
   if(!fontsOnly&&!managedOnly&&!framesOnly&&process.env.AXIOM_EXPECTED_REVISION&&(result.buildInfo?.sourceRevision!==process.env.AXIOM_EXPECTED_REVISION||result.buildInfo?.dirty))throw Error('JS engine is not the frozen clean release revision');
@@ -101,7 +99,7 @@ try {
       ['retry/'+noto]:3, ['batch/'+noto]:2, ['controller/'+xiaolai]:1,
     }, 'Managed loads only request the needed files and reuse verified bytes');
     await closeBrowser();
-  }else if(fontsOnly||framesOnly||controllerOnly||workerOnly||pointerOnly||programmaticOnly){
+  }else if(fontsOnly||framesOnly||pendingFenceOnly||controllerOnly||workerOnly||pointerOnly||programmaticOnly){
     if(programmaticOnly && process.env.AXIOM_193_SCREENSHOT){
       const shot=await send('Page.captureScreenshot',{format:'png',clip:{x:8,y:8,width:400,height:300,scale:1}});
       await fs.writeFile(process.env.AXIOM_193_SCREENSHOT,Buffer.from(shot.data,'base64'));
@@ -200,6 +198,8 @@ try {
   }
 }catch(error){failure=error;console.error(error.stack||error);}
 finally{socket?.close();browser?.kill();if(server)await new Promise(r=>server.close(r));
+  if(started){let flushTimer;try{await Promise.race([started.finishDiagnostics(),new Promise((_,reject)=>{flushTimer=setTimeout(()=>reject(Error('Chrome stderr log flush timeout')),5000);})]);}
+    catch(error){failure??=error;console.error(error.stack||error);}finally{clearTimeout(flushTimer);}}
   if(process.argv[4]){const output=path.resolve(process.argv[4]);await fs.mkdir(path.dirname(output),{recursive:true});await fs.writeFile(output,JSON.stringify({command:process.argv,...observation,exitCode:failure?1:0,error:failure?String(failure):undefined},null,2)+'\n');}
   const safe=await fs.realpath(os.tmpdir()),actual=await fs.realpath(root);if(!actual.startsWith(safe+path.sep)||!path.basename(actual).startsWith('axiom-js-sdk-'))throw Error('unsafe temporary path');
   await fs.rm(root,{recursive:true,force:true,maxRetries:6,retryDelay:100});}
