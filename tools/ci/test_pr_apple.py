@@ -18,13 +18,15 @@ class QueueTests(TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def test_headless_keeps_macos_on_hosted_even_for_reviewed_pairs(self):
+    def test_multi_lane_and_headless_stay_hosted_for_reviewed_pairs(self):
         mac = 'sdk/macos/impl.mm'
         headless = 'verification/w5-headless/owner.test.mjs'
         for paths, roles in [([mac], ['macos-arm64']), ([headless], []), ([mac, headless], []),
                              (['docs/readme.md'], []), (['tools/ci/headless_native.py'], []),
-                             ([mac, headless, 'sdk/ios/a', '.github/routing/mac-tools.sh'],
-                              ['ios-arm64', 'adapter', 'ios-simulator-arm64', 'mac_host'])]:
+                             (['.github/routing/mac-tools.sh'], ['mac_host']),
+                             (['sdk/react-native-ios/a'], ['ios-arm64', 'adapter', 'ios-simulator-arm64']),
+                             ([mac, 'sdk/react-native-ios/a'], []), (['.github/workflows/pr-mac.yml'], []),
+                             ([mac, headless, 'sdk/react-native-ios/a', '.github/routing/mac-tools.sh'], [])]:
             responses = [{'pull_requests': [{'number': 7}]}, {'changed_files': len(paths)},
                          [{'filename': path} for path in paths]]
             with patch.object(route, 'api', side_effect=responses), patch('sys.path', sys.path.copy()), \

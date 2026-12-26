@@ -65,7 +65,8 @@ jobs:
             if (!await current()) return skip('not the current unique completed run')
             const {data} = await actions.listJobsForWorkflowRunAttempt({...repo,run_id,attempt_number:attempt,per_page:100})
             if (data.total_count !== data.jobs.length) return skip('truncated jobs')
-            const eligible = new Set(['ios_bundle / Hosted iOS verification','mac_host','mac_host / darwin',
+            const combined = new Set(['headless / Hosted Mac verification','mac_bundle / Hosted Mac verification'])
+            const eligible = new Set([...combined,'ios_bundle / Hosted iOS verification','mac_host','mac_host / darwin',
               'macos / native / Native macos-arm64',
               'skia_producer / consumer / smoke-ios-arm64-metal',
               'skia_producer / consumer / smoke-ios-simulator-arm64-metal'])
@@ -91,13 +92,18 @@ jobs:
               if (candidates.some(x=>x.id===j.id || x.name===j.name)) return skip('duplicate candidate')
               candidates.push(j)
             }
+            if (candidates.filter(j=>combined.has(j.name)).length > 1) return skip('conflicting Mac routes')
             if (!candidates.length || !failed.has('pr-gate')) return skip('missing capacity candidate or failed gate')
             failed.delete('pr-gate')
             for (const j of candidates) {
               if (j.name.startsWith('skia_producer /')) failed.delete('skia_producer / result')
               if (j.name==='mac_host / darwin') failed.delete('mac_host / required')
               if (j.name.startsWith('macos /')) failed.delete('macos / required')
-              if (j.name.startsWith('ios_bundle /')) {
+              if (combined.has(j.name)) {
+                failed.delete('macos / required')
+                failed.delete('mac_host / required')
+              }
+              if (combined.has(j.name) || j.name.startsWith('ios_bundle /')) {
                 failed.delete('apple (ios-arm64) / required')
                 failed.delete('apple (ios-simulator-arm64) / required')
                 failed.delete('apple_adapter / required')

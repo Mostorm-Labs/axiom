@@ -1,24 +1,37 @@
 # Reviewed PR Apple validation
 
 The default is GitHub-hosted macos-15. Forks, other authors, other operators and unreviewed revisions stay there. No PR job has Actions write access. The classifier selects iOS ARM64, its optional ARM64 simulator, GT-G0-13,
-native macOS and the Darwin shell checks independently. Only the approved pair
-splits the hosted iOS bundle. Metadata-only edits stay on the hosted path.
-A reviewed request cannot switch to hosted if approval disappears mid-flight.
+native macOS and the Darwin shell checks independently. A single explicitly reviewed lane can still use its
+existing route. Every combination of lanes and every headless selection
+stays hosted. Metadata edits can reuse an equivalent completed PR gate.
 
-## macOS native and headless checks
+## One hosted Mac per PR selection
 
-When headless is selected, one GitHub-hosted `macos-15` job builds the
-macOS ARM64 SDK once. It uploads the original Build 0 evidence, checks the
-revision, run, attempt and file hashes, then signs and verifies a disposable
-copy for the native consumers. The isolated MCP install verifies the same-run
-Web archive, receipt and package lock. The gate requires the upload ID, matching
-producer receipts, build and test outcomes. A failed Web producer blocks the job.
+The two mutually exclusive callers in `pr-gate.yml` use the same single
+`macos-15` job in `pr-mac.yml` with a six-hour ceiling. Only the headless
+caller waits for the Web producer. The remaining Mac lanes can start after
+classification, even when another PR job independently needs Web. A PR with
+none of these lanes requests no Mac for them.
 
-When macOS is also selected, `macos / required` uses that native result and
-the reviewed controller does not dispatch another Mac for it. A macOS-only
-selection keeps its existing hosted or reviewed route without requiring Web.
-Headless alone still runs the native check. Neither selection adds a Mac job
-when both are absent. The iOS bundle and the Darwin shell role remain separate.
+* The Darwin step checks shell syntax and assignment behavior.
+* Native macOS and headless share one ARM64 build. The job uploads the
+  original Build 0 evidence and verifies its file hashes. Only the disposable
+  consumer copy receives an ad hoc signature and strict verification.
+* iOS device and selected simulator builds have separate install directories
+  and evidence uploads. GT-G0-13 runs in a detached worktree at the same merge
+  and uploads its iPhone and iPadOS logical reference evidence separately.
+* Headless validates the same-run Web archive, receipt and package lock for
+  its isolated installation. It runs the full suite and checks the TAP counts.
+  The standalone MCP consumer retains its own installation and tests.
+
+The Ubuntu role summaries report individual step results. The single
+`pr-gate` also requires a successful selected job, the exact step set,
+unique upload IDs and matching merge, run, attempt and Web receipt.
+Successful dependencies can be reused from an earlier attempt of the same
+run. Missing evidence, cancellation and test failures block the gate.
+Only a confirmed capacity cancellation before any runner allocation or
+step execution can qualify the combined job for hosted recovery.
+The formal regression keeps its own iOS workflow.
 
 ## Activation and trust
 
@@ -48,7 +61,7 @@ when both are absent. The iOS bundle and the Darwin shell role remain separate.
 
 After reviewing all code, scripts and dependencies, a trusted administrator records the two full lowercase commit IDs as repository Actions variable AXIOM_APPLE_REVIEW in the form BASE_SHA:HEAD_SHA. This is a public approval, never a secret. Open the reviewed same-repository PR as luckievan or generate a fresh PR event as that operator. Do not rerun a reviewed attempt. Clear the approval after completion. Changes to either revision invalidate approval. The controller validates the PR path, author, triggering actor, repository, base, head, current synthetic merge and both ordered parents. The worker checks them again before fetching reviewed code. Only trusted main code receives a controller token. No PR artifacts or caches are loaded by the controller.
 
-Each role has a separate Ubuntu controller and read-only child run. The 300 seconds begin at local job creation. Assignment or execution evidence permanently prevents fallback. After a confirmed unassigned cancellation the read-only PR observer calls the existing hosted workflow for the same merge. Any ambiguity, timeout, real failure or missing result blocks the required check. Initial GET visibility failures retry at most six times. Dispatch and cancellation are never retried. Only one route may succeed. Local evidence is checked on disk and removed, with no SDK delivery, signing or artifact transfer. Existing hosted evidence rules remain unchanged.
+Each reviewed role has a separate Ubuntu controller and read-only child run. The 300 seconds begin at local job creation. Assignment or execution evidence permanently prevents fallback. After a confirmed unassigned cancellation the read-only PR observer calls the existing hosted workflow for the same merge. Any ambiguity, timeout, real failure or missing result blocks the required check. Initial GET visibility failures retry at most six times. Dispatch and cancellation are never retried. Only one route may succeed. Local evidence is checked on disk and removed, with no SDK delivery, signing or artifact transfer. Existing hosted evidence rules remain unchanged.
 
 ## Validation
 
