@@ -75,7 +75,7 @@ class ClassificationTests(unittest.TestCase):
     def test_release_and_platform_union(self):
         for path in (SDK_RELEASE, "tools/release/npm_publish.py", "tools/release/tests/test_mcp_package.py"):
             self.assertEqual(classify([path, "sdk/web/a"]), WEB | {"release", "ci"})
-        self.assertEqual(classify([".github/routing/sdk_route.py", "sdk/windows/src/a"]), {"ci", "windows", "rn"})
+        self.assertEqual(classify([".github/routing/sdk_route.py", "sdk/windows/src/a"]), {"ci", "windows", "rn", "rnw"})
         self.assertEqual(classify([".github/workflows/pr-gate.yml", "tools/ci/pr_gate.py"]), {"ci"})
 
     def test_main_routing_preserves_regression_jobs(self):
@@ -106,11 +106,16 @@ class ClassificationTests(unittest.TestCase):
 
     def test_consumer_closure(self):
         self.assertEqual(classify(["demos/windows-cpp/main.cpp"]), {"windows"})
-        self.assertEqual(classify(["sdk/react-native/windows/main.cpp"]), {"rn", "windows"})
+        self.assertEqual(classify([".github/routing/native-windows.cmd"]),
+                         {"ci", "release", "windows", "rn", "rnw"})
+        self.assertIn("rnw", classify(["tools/release/build_preview.py"]))
+        self.assertEqual(classify([".github/routing/web-pr.sh"]),
+                         {"ci", "release", "web", "web_server", "mcp"})
+        self.assertEqual(classify(["sdk/react-native/windows/main.cpp"]), {"rn", "windows", "rnw"})
         self.assertEqual(classify(["sdk/react-native/src/controller.ts"]), {"rn"})
         self.assertEqual(classify(["demos/web/index.html", "docs/a"]), {"live", "web", "docs"})
-        self.assertEqual(classify(["demos/web/serve.py"]), {"web", "live", "headless"})
-        self.assertEqual(classify(["verification/sdk_js/test_server.py"]), {"web", "headless"})
+        self.assertEqual(classify(["demos/web/serve.py"]), {"web", "web_server"})
+        self.assertEqual(classify(["verification/sdk_js/test_server.py"]), {"web", "web_server"})
         self.assertEqual(classify(["tools/ci/classify.py"]), {"ci"})
         for path in ("runtime/scene/x.cpp", "schema/axiom/v1/x.proto", "CMakeLists.txt",
                      "deps.lock.json"):

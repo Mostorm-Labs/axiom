@@ -86,7 +86,15 @@ jobs:
           python3 -c 'import json,os; x=json.load(open("selection.json"))["selected"]; f=open(os.environ["GITHUB_OUTPUT"],"a"); print("selected="+json.dumps(x,separators=(",",":")),file=f)'
           python3 -c 'import json;print("simulator="+json.dumps(json.load(open("selection.json"))["simulator"]))' >> "$GITHUB_OUTPUT"
           python3 -c 'import json;print("mac="+json.load(open("selection.json"))["mac"])' >> "$GITHUB_OUTPUT"
-          cat selection.json >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PYTHON' >> "$GITHUB_STEP_SUMMARY"
+          import html, json
+          plan = json.load(open("selection.json"))
+          print("### Selected checks", ", ".join(plan["selected"]))
+          print("<pre>")
+          for item in plan["reasons"]:
+              print(html.escape(json.dumps(item)))
+          print("</pre>")
+          PYTHON
   docs:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'docs')
@@ -199,7 +207,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - run: python3 -m tools.ci.version_scope
-      - run: python3 -m unittest tools.release.tests.test_version_identity tools.release.tests.test_npm_publish tools.release.tests.test_mcp_package
+      - run: python3 -m unittest tools.release.tests.test_version_identity tools.release.tests.test_npm_publish tools.release.tests.test_mcp_package tools.release.tests.test_registry_preflight tools.release.tests.test_release_plan
   skia_tests:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'skia_tests')
@@ -283,18 +291,49 @@ jobs:
     uses: ./.github/workflows/g1-semantic-codec.yml
   sdk:
     needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'web') || contains(fromJSON(needs.classify.outputs.selected), 'mcp') || contains(fromJSON(needs.classify.outputs.selected), 'headless')
+    if: contains(fromJSON(needs.classify.outputs.selected), 'web_server') || contains(fromJSON(needs.classify.outputs.selected), 'web') || contains(fromJSON(needs.classify.outputs.selected), 'mcp') || contains(fromJSON(needs.classify.outputs.selected), 'headless')
     uses: ./.github/workflows/ci-sdk.yml
     with:
       platforms: '["web"]'
-      mcp_artifact: ${{ contains(fromJSON(needs.classify.outputs.selected), 'mcp') || contains(fromJSON(needs.classify.outputs.selected), 'headless') }}
+      mcp_artifact: ${{ contains(fromJSON(needs.classify.outputs.selected), 'web_server') || contains(fromJSON(needs.classify.outputs.selected), 'mcp') || contains(fromJSON(needs.classify.outputs.selected), 'headless') }}
+  web_server:
+    needs: [classify, sdk]
+    # The headless bundle already runs the same server probe after npm install.
+    if: contains(fromJSON(needs.classify.outputs.selected), 'web_server') && needs.classify.outputs.mac != 'headless'
+    runs-on: macos-15
+    timeout-minutes: 15
+    outputs:
+      verified: ${{ steps.server.outputs.verified }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-sdk-web-mcp
+          path: out/web
+      - run: python -m unittest verification.sdk_js.test_server -v
+      - id: server
+        env:
+          WEB_RECEIPT: ${{ needs.sdk.outputs.web_receipt }}
+          AXIOM_BUILD_NUMBER: '0'
+        run: python -m tools.ci.web_server out/web/axiom-sdk-js.zip
   win_sdk:
     name: sdk
     needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'windows')
+    if: contains(fromJSON(needs.classify.outputs.selected), 'windows') && !contains(fromJSON(needs.classify.outputs.selected), 'rnw')
     uses: ./.github/workflows/ci-sdk.yml
     with:
       platforms: '["windows"]'
+  rnw:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'rnw')
+    uses: ./.github/workflows/p1-windows-native.yml
+    with:
+      windows: ${{ contains(fromJSON(needs.classify.outputs.selected), 'windows') }}
   windows_adapter:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'windows')
@@ -412,7 +451,7 @@ jobs:
   pr-gate:
     name: pr-gate
     if: ${{ always() }}
-    needs: [classify, windows_remote, cli, identity, headless, skia_tests, win_sdk, mac_bundle, mac_host, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
+    needs: [classify, web_server, rnw, windows_remote, cli, identity, headless, skia_tests, win_sdk, mac_bundle, mac_host, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
     runs-on: ubuntu-24.04
     steps:
       - name: Draft checks cannot authorize a merge

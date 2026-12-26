@@ -34,7 +34,7 @@ jobs:
   hosted:
     # Protected pushes have a single eligible lane. No child dispatch or queue fallback.
     if: github.event_name == 'push'
-    runs-on: ${{ inputs.role == 'owner' && 'ubuntu-24.04' || 'macos-15' }}
+    runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: read
@@ -74,13 +74,13 @@ jobs:
             const owner = e.ROLE === 'owner'
             if (eventName !== 'push' || ref !== 'refs/tags/v2.10.6' || e.PROTECTED !== 'true' ||
                 e.FORMAL !== 'true' || e.POLICY !== 'hosted' || e.CADENCE !== 'RELEASE' ||
-                !['owner','g0','g1'].includes(e.ROLE) || actor !== 'luckievan' ||
+                !['owner','g0'].includes(e.ROLE) || actor !== 'luckievan' ||
                 repo.owner + '/' + repo.repo !== repository || e.GITHUB_RUN_ATTEMPT !== '1' ||
                 e.GITHUB_WORKFLOW_REF !== repository + '/' + entry + '@' + ref ||
                 e.CONTROL_REF !== repository + '/.github/workflows/sdk-route.yml@refs/heads/main' ||
-                e.CONTROL_SHA !== sha || e.PROOF !== [runId, 1, sha, ref].join(':') ||
+                e.CONTROL_SHA !== sha || e.PROOF !== ['common', runId, 1, sha, ref].join(':') ||
                 e.RUNNER_ENVIRONMENT !== 'github-hosted' ||
-                (owner ? e.RUNNER_OS !== 'Linux' : e.RUNNER_OS !== 'macOS' || e.RUNNER_ARCH !== 'ARM64'))
+                e.RUNNER_OS !== 'Linux' || e.RUNNER_ARCH !== 'X64')
               throw Error('Untrusted hosted release validation')
             const {data: run} = await github.rest.actions.getWorkflowRun({...repo, run_id:runId})
             if (run.id !== runId || run.run_attempt !== 1 || run.event !== eventName || run.path !== entry ||
@@ -96,7 +96,7 @@ jobs:
             if (owner) {
               core.setOutput('owner','hosted')
               core.setOutput('policy','hosted')
-              core.setOutput('selector',JSON.stringify('macos-15'))
+              core.setOutput('selector',JSON.stringify('ubuntu-24.04'))
             }
       - if: inputs.role != 'owner'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
@@ -118,23 +118,12 @@ jobs:
         if: inputs.role != 'owner'
         shell: bash
         run: |
-          source .github/routing/mac-tools.sh
+          source .github/routing/hosted-linux.sh
           for key in HOME TMPDIR SSL_CERT_FILE NPM_CONFIG_USERCONFIG NPM_CONFIG_CACHE AXIOM_SDK_STORE; do
             echo "$key=${!key}" >> "$GITHUB_ENV"
           done
           echo "$root/v/bin" >> "$GITHUB_PATH"
           echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
-      - name: Stage locked consumer inputs
-        if: inputs.role == 'g1'
-        env:
-          READ_TOKEN: ${{ github.token }}
-        run: python tools/release/stage_locked_assets.py --semantic-only macos-arm64
-      - name: Resolve locked Mac consumer
-        if: inputs.role == 'g1'
-        run: python tools/setup_build_environment.py --core --semantic --target macos-arm64 --github-env "$GITHUB_ENV" --status
-      - name: Run RELEASE semantic checks
-        if: inputs.role == 'g1'
-        run: bash .github/routing/semantic-check.sh
       - name: Run RELEASE conformance
         if: inputs.role == 'g0'
         id: validation

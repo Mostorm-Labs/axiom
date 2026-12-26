@@ -1,4 +1,4 @@
-"""Bind complete Build 0 regression to one qualified SDK release attempt."""
+"""Bind the exact common checks or the complete standalone regression to this attempt."""
 import json
 import os
 import re
@@ -12,6 +12,11 @@ def check(jobs, env):
     if not isinstance(jobs, dict) or jobs.keys() != REQUIRED:
         return None
     expected = dict.fromkeys(REQUIRED, 'success')
+    staged = env.get('STAGED') == 'true'
+    if staged:
+        if env.get('GITHUB_EVENT_NAME') != 'push':
+            return None
+        expected.update(dict.fromkeys(('web', 'windows', 'apple', 'native'), 'skipped'))
     if jobs['route_mac'].get('outputs', {}).get('target') != 'hosted':
         return None
     if any(jobs[k].get('result') != v for k, v in expected.items()):
@@ -21,6 +26,8 @@ def check(jobs, env):
             or not re.fullmatch('[0-9a-f]{40}', sha) or not re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', ref)):
         return None
     proof = ':'.join((run, attempt, sha, ref))
+    if staged:
+        return 'common:' + proof
     outputs = jobs['apple'].get('outputs')
     if not isinstance(outputs, dict) or outputs.get('evidence') != proof or any(
             outputs.get(role) != 'success' for role in ('device', 'simulator', 'adapter')):

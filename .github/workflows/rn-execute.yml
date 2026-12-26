@@ -41,6 +41,22 @@ on:
         required: false
         type: string
     outputs:
+      ios_device:
+        value: ${{ jobs.native.outputs.ios_device }}
+      ios_simulator:
+        value: ${{ jobs.native.outputs.ios_simulator }}
+      adapter:
+        value: ${{ jobs.native.outputs.adapter }}
+      android_arm:
+        value: ${{ jobs.native.outputs.android_arm }}
+      android_x64:
+        value: ${{ jobs.native.outputs.android_x64 }}
+      semantic:
+        value: ${{ jobs.native.outputs.semantic }}
+      validation:
+        value: ${{ jobs.native.outputs.validation }}
+      cleanup:
+        value: ${{ jobs.native.outputs.cleanup }}
       apple:
         value: ${{ jobs.native.outputs.apple }}
       apple_packet:
@@ -110,7 +126,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON((inputs.role == 'apple' || (inputs.release_build_number && !inputs.include_rn)) && '["apple"]' || inputs.role == 'winrn' && '["winrn"]' || '["apple","winrn"]') }}
+        platform: ${{ fromJSON((inputs.role == 'apple' || inputs.release_build_number) && '["apple"]' || inputs.role == 'winrn' && '["winrn"]' || '["apple","winrn"]') }}
     runs-on: >-
       ${{ fromJSON((inputs.lane == 'hosted' || github.event_name == 'push' || inputs.owner == 'hosted') && (matrix.platform == 'winrn' && '"windows-2025"' || '"macos-15"') ||
       matrix.platform == 'winrn' &&
@@ -118,8 +134,16 @@ jobs:
       (inputs.owner == '490' || inputs.target == '02') && '{"group":"Default","labels":["self-hosted","macOS","ARM64","axiom-delivery-490"]}' ||
         (inputs.owner == '666' || inputs.target == '03') && '{"group":"Default","labels":["self-hosted","macOS","ARM64","axiom-check-666"]}' ||
         '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
-    timeout-minutes: 210
+    timeout-minutes: 360
     outputs:
+      validation: ${{ steps.validation.outputs.proof }}
+      semantic: ${{ steps.semantic.outcome }}
+      cleanup: ${{ steps.cleanup.outputs.proof }}
+      ios_device: ${{ steps.ios_device.outputs.artifact-id }}
+      ios_simulator: ${{ steps.ios_simulator.outputs.artifact-id }}
+      adapter: ${{ steps.adapter_upload.outputs.artifact-id }}
+      android_arm: ${{ steps.android_arm.outputs.artifact-id }}
+      android_x64: ${{ steps.android_x64.outputs.artifact-id }}
       apple: ${{ steps.apple.outputs.apple }}
       apple_packet: ${{ steps.apple.outputs.apple && steps.sealed.outputs.artifact-id && format('{0}:{1}', steps.sealed.outputs.artifact-id, steps.sealed.outputs.artifact-digest) || '' }}
       winrn: ${{ steps.winrn.outputs.winrn }}
@@ -237,7 +261,7 @@ jobs:
             const {RUNNER_NAME, RUNNER_OS, RUNNER_ARCH, RUNNER_ENVIRONMENT, GITHUB_REPOSITORY,
                    GITHUB_REPOSITORY_ID, GITHUB_REF_NAME, GITHUB_RUN_ATTEMPT, MAC_JOB, MAC_SCOPE} = process.env
             const prefix = process.env.GITHUB_WORKFLOW_REF.startsWith('Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@') ? 'sdk / ' : 'rn / '
-            if (context.ref.startsWith('refs/tags/') && MAC_JOB !== 'cleanup-delivery (web)') {
+            if (context.ref.startsWith('refs/tags/')) {
               const {data} = await github.rest.repos.getCommit({...context.repo,ref:context.ref})
               if (data.sha !== context.sha) throw Error('Release tag changed')
             }
@@ -393,6 +417,13 @@ jobs:
         run: |
           source .github/routing/native-mac.sh
           python -m tools.release.local_delivery apple
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            echo "$root/v/bin" >> "$GITHUB_PATH"
+            echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+            for key in HOME TMPDIR SSL_CERT_FILE NPM_CONFIG_USERCONFIG NPM_CONFIG_CACHE AXIOM_SDK_STORE; do
+              echo "$key=${!key}" >> "$GITHUB_ENV"
+            done
+          fi
       - name: Seal or privately transfer only receipt-bound files
         if: env.PORTABLE == 'true' && env.DELIVER == 'true'
         working-directory: w${{ github.run_id }}
@@ -412,8 +443,100 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           overwrite: false
+      - id: ios_device
+        if: github.event_name == 'push' && steps.apple.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ci-native-evidence-ios-arm64
+          path: w${{ github.run_id }}/out/install-ios-arm64/native-manifest.json
+          if-no-files-found: error
+          retention-days: 1
+      - id: ios_simulator
+        if: github.event_name == 'push' && steps.apple.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ci-native-evidence-ios-simulator-arm64
+          path: w${{ github.run_id }}/out/install-ios-simulator-arm64/native-manifest.json
+          if-no-files-found: error
+          retention-days: 1
+      - id: android_arm
+        if: github.event_name == 'push' && steps.apple.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ci-native-evidence-android-arm64-v8a
+          path: w${{ github.run_id }}/out/install-android-arm64-v8a/native-manifest.json
+          if-no-files-found: error
+          retention-days: 1
+      - id: android_x64
+        if: github.event_name == 'push' && steps.apple.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ci-native-evidence-android-x86_64
+          path: w${{ github.run_id }}/out/install-android-x86_64/native-manifest.json
+          if-no-files-found: error
+          retention-days: 1
+      # Run test code only after the exact signed/repacked bytes are sealed.
+      # This clean test checkout never receives a decryption or publisher identity.
+      - name: Isolate Apple reference and semantic evidence
+        if: github.event_name == 'push'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: a${{ github.run_id }}
+      - name: Resolve the locked macOS consumer
+        if: github.event_name == 'push'
+        working-directory: a${{ github.run_id }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python .github/routing/core.py
+          python tools/setup_build_environment.py --core --semantic --target macos-arm64 --github-env "$GITHUB_ENV" --status
+          python tools/setup_build_environment.py --semantic --target macos-arm64 --offline --status
+      - name: Run RELEASE semantic checks on macOS
+        id: semantic
+        if: github.event_name == 'push'
+        working-directory: a${{ github.run_id }}
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: bash .github/routing/semantic-check.sh
+      - name: Build the Apple verification workspace
+        if: github.event_name == 'push'
+        working-directory: a${{ github.run_id }}/verification
+        run: npm ci --ignore-scripts && npm run build
+      - name: GT-G0-13 Apple host/reference (iPhone + iPadOS)
+        id: adapter
+        if: github.event_name == 'push'
+        working-directory: a${{ github.run_id }}
+        env:
+          AXIOM_EVIDENCE_SOURCE_COMMIT: ${{ github.sha }}
+          AXIOM_APPLE_PHYSICAL_EXECUTION: 'false'
+        run: |
+          bash .github/routing/apple-adapter.sh
+          python -c 'from pathlib import Path; import os; from tools.ci.pr_mac import verify_files; verify_files(Path("out"), Path("verification/evidence/g0/gt-g0-13"), {"adapter"}, os.environ)'
+      - id: adapter_upload
+        if: always() && github.event_name == 'push' && steps.adapter.outcome != 'skipped'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gt-g0-13-apple-xctest-${{ github.sha }}
+          path: a${{ github.run_id }}/verification/evidence/g0/gt-g0-13
+          if-no-files-found: error
+          retention-days: 1
+      - id: validation
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          RESULTS: ${{ toJSON(steps) }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          steps = json.loads(os.environ["RESULTS"])
+          for step in ("apple","sealed","ios_device","ios_simulator","android_arm","android_x64","semantic","adapter","adapter_upload"):
+              if steps[step]["outcome"] != "success":
+                  raise SystemExit("Missing protected regression step " + step)
+          PYTHON
+          echo "proof=$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$GITHUB_REF" >> "$GITHUB_OUTPUT"
       - name: Remove portable staging on this producer even on failure
-        if: always() && env.PORTABLE == 'true' && runner.environment == 'github-hosted'
+        if: always() && github.event_name != 'push' && env.PORTABLE == 'true' && runner.environment == 'github-hosted'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
@@ -424,13 +547,13 @@ jobs:
               require('node:fs').rmSync(path, {recursive:true,force:true,maxRetries:3})
             }
       - name: Remove isolated Windows checkout
-        if: always() && matrix.platform == 'winrn' && (runner.name == 'windows-ci-01' || runner.environment == 'github-hosted')
+        if: always() && github.event_name != 'push' && matrix.platform == 'winrn' && (runner.name == 'windows-ci-01' || runner.environment == 'github-hosted')
         shell: powershell
         run: |
           $p = Join-Path $env:GITHUB_WORKSPACE "w$env:GITHUB_RUN_ID"
           if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
       - name: Remove isolated Mac checkout
-        if: always() && steps.mac_identity.outcome == 'success'
+        if: always() && github.event_name != 'push' && steps.mac_identity.outcome == 'success'
         shell: bash
         run: |
           # Finder can recreate .DS_Store between directory enumeration and removal.
@@ -439,6 +562,35 @@ jobs:
             sleep 1
           done
           exit 1
+      - name: Check removal on this hosted producer even on cancellation
+        id: cleanup
+        if: always() && github.event_name == 'push' && runner.environment == 'github-hosted'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const {RUNNER_TEMP, GITHUB_WORKSPACE, GITHUB_RUN_ATTEMPT, GITHUB_JOB} = process.env
+            const {join, isAbsolute} = require('node:path')
+            const fs = require('node:fs')
+            if (!isAbsolute(RUNNER_TEMP) || !isAbsolute(GITHUB_WORKSPACE) ||
+                !/^[1-9][0-9]*$/.test(String(context.runId)) || GITHUB_RUN_ATTEMPT !== '1')
+              throw Error('Invalid cleanup scope')
+            const targets = ['axiom-delivery-', 'sealed-', 'sdk-', 'mirror-', 'axiom-protocol-', 'axiom-tools-']
+              .map(prefix => join(RUNNER_TEMP, prefix + context.runId))
+            targets.push(join(GITHUB_WORKSPACE,'w' + context.runId),join(GITHUB_WORKSPACE,'a' + context.runId),
+                         join(GITHUB_WORKSPACE,'out','sdk-store'),join(RUNNER_TEMP,'axiom-age'))
+            const failed = []
+            for (const target of targets) {
+              try {
+                fs.rmSync(target, {recursive:true,force:true,maxRetries:3})
+                if (fs.lstatSync(target,{throwIfNoEntry:false})) failed.push(target)
+              } catch { failed.push(target) }
+            }
+            const proof = [context.runId,1,context.sha,GITHUB_JOB].join(':')
+            await core.summary.addRaw('Local cleanup ' + proof + ' on ' + process.env.RUNNER_NAME +
+              ' removed or confirmed absent ' + (targets.length-failed.length) + '/' + targets.length + ' paths.').write()
+            if (failed.length) throw Error('Incomplete local cleanup: ' + failed.join(', '))
+            core.setOutput('proof',proof)
+
 
   # An assignment probe holds no publishing credentials and performs no build.
   owner:

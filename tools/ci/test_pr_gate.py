@@ -41,6 +41,17 @@ def combined(selection, simulator="true", reviewed=False):
     plan = dict(mac=mode, simulator=simulator, reviewed="true" if reviewed else "false")
     needs = {"classify": dict(result="success", outputs=plan)}
     needs.update({job: {"result": "success"} for lane in selection for job in JOBS[lane]})
+    if "web_server" in selection:
+        needs["sdk"]["outputs"] = {"web_receipt": WEB}
+        if "headless" in selection:
+            needs["web_server"] = dict(result="skipped")
+        else:
+            needs["web_server"]["outputs"] = {"verified": WEB}
+    if "rnw" in selection:
+        scope = "windows+rnw" if "windows" in selection else "rnw"
+        needs["rnw"]["outputs"] = {"verified": NATIVE + ":" + scope}
+        if "windows" in selection:
+            needs["win_sdk"]["result"] = "skipped"
     if mode != "none" and not reviewed:
         steps = outcomes(selection, simulator)
         outputs = {k: steps[k]["outcome"] for k in UPLOADS | {"darwin"}}
@@ -68,6 +79,24 @@ class GateTests(unittest.TestCase):
         self.assertFalse(check([], {"classify": {"result": "success"}}))
         self.assertFalse(check(["unknown"], {"classify": {"result": "success"}}))
         self.assertFalse(check(["web", "web"], {"classify": {"result": "success"}}))
+
+    def test_consumer_receipts_must_match_scope_run_and_attempt(self):
+        for lanes, job in [(["web_server"], "web_server"), (["windows", "rnw"], "rnw"), (["rnw"], "rnw")]:
+            needs = combined(lanes)
+            self.assertTrue(check(lanes, needs, ENV))
+            for invalid in ("", NATIVE + ":other", "41:" + WEB[3:], WEB.replace(":1:", ":3:")):
+                needs[job]["outputs"]["verified"] = invalid
+                self.assertFalse(check(lanes, needs, ENV))
+
+    def test_server_reuse_requires_the_real_installed_bundle_step(self):
+        lanes = ["headless", "web_server"]
+        needs = combined(lanes)
+        self.assertTrue(check(lanes, needs, ENV))
+        mac = needs["headless"]["outputs"]
+        proof = json.loads(mac["evidence"])
+        proof["steps"].remove("server")
+        mac["evidence"] = json.dumps(proof)
+        self.assertFalse(check(lanes, needs, ENV))
 
     def test_headless_alone_requires_the_verified_web_producer(self):
         needs = combined(["headless"])
@@ -376,7 +405,7 @@ class GateTests(unittest.TestCase):
         env = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_RUN_ID='42', GITHUB_RUN_ATTEMPT='1', GITHUB_SHA=sha,
                    GITHUB_REF='refs/tags/v1.2.3', CONTROL_SHA=sha)
         self.assertNotIn('route_win', main)
-        self.assertIn('  windows:\n    needs: admit\n    uses: ./.github/workflows/ci-sdk.yml', main)
+        self.assertIn('  windows:\n    if: github.event_name != \'push\'\n    needs: admit\n    uses: ./.github/workflows/ci-sdk.yml', main)
         proof = f'42:1:{sha}:refs/tags/v1.2.3'
         jobs = {k: dict(result='success') for k in names}
         jobs['route_mac']['outputs'] = dict(target='hosted')

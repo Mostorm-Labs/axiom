@@ -16,8 +16,8 @@ WORKFLOWS = ROOT / ".github/workflows"
 class ScopeTests(unittest.TestCase):
     def test_routing_union(self):
         remote = ["tools/windows-remote/build_rnw.ps1", "tools/release/tests/test_windows_remote_package.py"]
-        self.assertEqual(classify(remote), {"windows_remote", "rn"})
-        self.assertEqual(classify(remote + ["demos/react-native/hosts/.gitignore"]), {"docs", "windows_remote", "rn"})
+        self.assertEqual(classify(remote), {"windows_remote", "rn", "rnw"})
+        self.assertEqual(classify(remote + ["demos/react-native/hosts/.gitignore"]), {"docs", "windows_remote", "rn", "rnw"})
         self.assertEqual(classify(remote + ["unknown"]), LANES)
         self.assertTrue(CORE <= classify(remote + ["sdk/windows/include/axiom/api.h"]))
         self.assertEqual(classify(["tools/skia/tests/test_consumer.py"]), {"skia_tests"})
@@ -53,14 +53,31 @@ class ScopeTests(unittest.TestCase):
                 else:
                     self.assertEqual(selected, {"apple", "macos", "mac_host", "ci"})
 
-    def test_version_requires_exact_reconstruction(self):
-        paths = version.SDK | version.SERVER | version.README
-        old = {p: (ROOT / p).read_text() for p in paths}
-        new = old.copy()
-        for path in ("sdk/version.json", version.MCP + "package.json"):
+    def version_fixture(self):
+        # Model a base where both products are synchronized, independently of
+        # whether the checked-out SDK is ahead of the standalone MCP lock.
+        old = {p: (ROOT / p).read_text() for p in version.CANDIDATES}
+        def bump(path):
             value = json.loads(old[path])["version"]
-            prefix, patch_number = value.rsplit(".", 1)
-            new = {p: text.replace(value, prefix + "." + str(int(patch_number)+1)) for p, text in new.items()}
+            prefix, number = value.rsplit(".", 1)
+            return value, prefix + "." + str(int(number)+1)
+        sdk, mcp = bump(version.VERSION), bump(version.MCP + "package.json")
+        old[version.PLAN] = json.dumps({"reactNative": sdk[0], "unsignedWindows": sdk[0]}, indent=2) + "\n"
+        for path in (version.MCP + "package.json", version.MCP + "package-lock.json"):
+            data = json.loads(old[path])
+            root = data.get("packages", {}).get("", data)
+            root["dependencies"][version.WEB] = "^" + sdk[0]
+            if "packages" in data:
+                data["packages"]["node_modules/" + version.WEB]["version"] = sdk[0]
+            old[path] = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+        for path in version.README:
+            old[path] = "SDK " + sdk[0] + " MCP " + mcp[0]
+        return old, sdk, mcp
+
+    def test_version_requires_exact_reconstruction(self):
+        old, sdk, mcp = self.version_fixture()
+        paths = version.SDK | version.SERVER | version.README
+        new = {p: version.render(p, old[p], sdk, mcp) for p in paths}
         tree = b"100644 blob a\tx\0" * len(paths)
         with patch.object(version, "blob", side_effect=lambda ref, p: (old if ref == "a" else new)[p]), \
                 patch("subprocess.check_output", return_value=tree):
@@ -73,17 +90,96 @@ class ScopeTests(unittest.TestCase):
                 self.assertFalse(version.synchronized(paths, "a", "b"))
                 new[path] = saved
 
+    def test_sdk_and_mcp_can_bump_independently(self):
+        old, sdk, mcp = self.version_fixture()
+        browser = version.MCP + "test/headless-browser.test.mjs"
+        for files, left, right in (
+                (version.SDK | version.HOSTS.keys() | {browser}, sdk, (mcp[0], mcp[0])),
+                (version.SERVER - {browser}, (sdk[0], sdk[0]), mcp)):
+            new = old | {p: version.render(p, old[p], left, right) for p in files}
+            tree = b"100644 blob a\tx\0" * len(files)
+            with patch.object(version, "blob", side_effect=lambda ref, p: (old if ref == "a" else new)[p]), \
+                    patch("subprocess.check_output", return_value=tree):
+                self.assertTrue(version.synchronized(files, "a", "b"))
+                with patch("subprocess.check_output", return_value=tree.replace(b"100644", b"100755", 1)):
+                    self.assertFalse(version.synchronized(files, "a", "b"))
+
+    def test_version_metadata_can_be_subtracted_from_a_mixed_diff(self):
+        paths = version.CANDIDATES
+        old, sdk, mcp = self.version_fixture()
+        new = {p: version.render(p, text, sdk, mcp) for p, text in old.items()}
+        for path in version.HOSTS:
+            # Some external dependencies even share the old MCP version.
+            self.assertEqual(json.loads(old[path])["packages"]["node_modules/react"],
+                             json.loads(new[path])["packages"]["node_modules/react"])
+        tree = b"100644 blob a\tx\0" * len(paths)
+        with patch.object(version, "blob", side_effect=lambda ref, p: (old if ref == "a" else new)[p]), \
+                patch("subprocess.check_output", return_value=tree):
+            self.assertEqual(version.reconstructed(paths | {"sdk/windows/api.cpp"}, "a", "b"), paths)
+            for path, before, after in [
+                (version.MCP + "package-lock.json", '"integrity": "', '"integrity": "z'),
+                (version.MCP + "package-lock.json", '"resolved": "', '"resolved": "other'),
+                ("demos/react-native/hosts/windows/package-lock.json", '"version": "', '"version": "1.'),
+                ("demos/react-native/hosts/ios/package-lock.json", '"integrity": "', '"integrity": "x'),
+                ("sdk/web/package.json", '"nearhubLegacyImport": true', '"nearhubLegacyImport": false'),
+                ("sdk/api/axiom.d.mts", "readonly", "volatile"),
+                (version.PLAN, "unsignedWindows", "mcp"),
+                (version.MCP + "src/server.ts", "new McpServer", "new OtherServer"),
+            ]:
+                with self.subTest(path=path):
+                    saved = new[path]
+                    new[path] = saved.replace(before, after, 1)
+                    self.assertNotEqual(saved, new[path])
+                    self.assertFalse(version.reconstructed(paths, "a", "b"))
+                    new[path] = saved
+
+    def test_only_a_pure_added_server_check_can_narrow_the_hosted_workflow(self):
+        from tools.ci.classify import server_checks_only
+        workflow, validator = ".github/workflows/pr-mac.yml", "tools/ci/pr_mac.py"
+        paths = {workflow, validator, "verification/sdk_js/test_server.py"}
+        head = {p: (ROOT / p).read_text() for p in (workflow, validator)}
+        old = head.copy()
+        begin = head[workflow].index("      - name: Check standalone Web server")
+        end = head[workflow].index("      - id: build", begin)
+        old[workflow] = head[workflow][:begin] + head[workflow][end:].replace("steps.server.", "steps.install.", 1)
+        old[validator] = head[validator].replace('"install", "server", "build"', '"install", "build"')
+        with patch.object(version, "blob", side_effect=lambda ref,p: (old if ref == "a" else head)[p]):
+            self.assertEqual(server_checks_only(paths, "a", "b"), {workflow, validator})
+            for name in head:
+                with patch.dict(head, {name: head[name] + "\nextra: true\n"}):
+                    self.assertFalse(server_checks_only(paths, "a", "b"))
+
+    def test_server_and_independent_rnw_are_consumer_specific(self):
+        from tools.ci.classify import plan
+        for path in ("demos/web/serve.py", "verification/sdk_js/test_server.py"):
+            self.assertEqual(classify([path]), {"web", "web_server"})
+        self.assertEqual(classify(["demos/react-native/hosts/ios/package-lock.json"]), {"rn", "apple"})
+        for path in ("demos/react-native/hosts/windows/package-lock.json", "packages/axiom-mcp/src/live-rpc.ts",
+                     "sdk/native/src/native_api.cpp", "runtime/scene/engine.cpp"):
+            self.assertIn("rnw", classify([path]))
+        for path in ("sdk/android/a.cpp", "sdk/ios/a.cpp", "sdk/macos/a.cpp",
+                     "tools/release/web_first.py", "packages/axiom-mcp/src/server.ts"):
+            self.assertNotIn("rnw", classify([path]))
+        with patch("tools.ci.classify.find_merge_base", side_effect=ValueError("missing evidence")):
+            result = plan("base", "head")
+            self.assertEqual(set(result["selected"]), LANES)
+            self.assertIn("incomplete", result["reasons"][0]["rule"])
+
     def test_event_and_dependencies(self):
         gate = (WORKFLOWS / "pr-gate.yml").read_text()
         p1 = (WORKFLOWS / "p1-windows-native.yml").read_text()
         for text in (gate, p1):
-            self.assertIn("ready_for_review", text)
+
             self.assertIn("github.event.pull_request.draft", text)
             self.assertNotIn("pull_request_target", text)
             self.assertNotIn(": write", text)
         self.assertNotIn("'packages/axiom-mcp/**'", p1)
-        self.assertIn("live-rpc.ts", p1)
-        self.assertIn("hosts/windows/**", p1)
+        self.assertIn("ready_for_review", gate)
+        self.assertIn("workflow_call:", p1)
+        self.assertNotIn("paths:", p1)
+        self.assertIn("uses: ./.github/workflows/p1-windows-native.yml", gate)
+        self.assertIn("contains(fromJSON(needs.classify.outputs.selected), 'rnw')", gate)
+        self.assertIn("--native-install out/p1-native-install", p1)
         self.assertIn("needs: [classify, sdk]", gate)
         self.assertIn("platforms: '[\"web\"]'", gate)
         needs = {name: {"result": "success"} for name in ("classify", "sdk", "mcp", "windows_adapter")}

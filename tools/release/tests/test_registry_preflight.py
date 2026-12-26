@@ -11,7 +11,7 @@ from tools.release import registry_preflight as registry
 class RegistryTests(unittest.TestCase):
     def setUp(self):
         # Exercise the full eight-coordinate fixture even on native-only revisions.
-        with patch.object(registry, 'release_plan', return_value={'reactNative'}):
+        with patch.object(registry, 'release_plan', return_value={'reactNative', 'mcp'}):
             self.packages = registry.coordinates()
         self.assertEqual(len(self.packages), 8)
         self.first = ','.join(name + '@' + self.packages[name] for name in (registry.PROTOCOL, registry.MCP))
@@ -44,7 +44,7 @@ class RegistryTests(unittest.TestCase):
                 plan.write_text(bad)
                 with self.assertRaises(ValueError):
                     registry.release_plan(root)
-        with patch.object(registry, 'release_plan', return_value=set()):
+        with patch.object(registry, 'release_plan', return_value={'mcp'}):
             packages = registry.coordinates()
             self.assertEqual(set(packages), {registry.WEB, registry.MCP, registry.PROTOCOL})
             self.assertEqual(len(registry.check(packages, self.first, self.responses.__getitem__)), 3)

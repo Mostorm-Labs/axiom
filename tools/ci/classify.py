@@ -5,12 +5,12 @@ import re
 import subprocess
 import sys
 
-LANES = frozenset({"windows_remote", "cli", "headless", "skia_tests", "identity", "mac_host", "rn", "macos", "live", "docs", "skill", "plugin", "mcp", "protocol_package",
+LANES = frozenset({"web_server", "rnw", "windows_remote", "cli", "headless", "skia_tests", "identity", "mac_host", "rn", "macos", "live", "docs", "skill", "plugin", "mcp", "protocol_package",
                    "core", "web", "windows", "android", "apple", "ci", "release",
                    "infrastructure", "semantic_producer", "skia_producer"})
 WEB = frozenset({"web", "plugin", "mcp"})
 NATIVE = frozenset({"windows", "android", "apple", "rn"})
-CORE = WEB | NATIVE | {"core", "protocol_package", "skill", "macos", "live"}
+CORE = WEB | NATIVE | {"core", "protocol_package", "skill", "macos", "live", "rnw", "headless", "web_server"}
 PLATFORMS = {"android": "android", "ios": "apple", "windows": "windows", "macos": "macos", "web": "web"}
 
 
@@ -117,7 +117,7 @@ def mac_mode(selection):
     return "single" if len(lanes) == 1 else "hosted"
 
 
-def classify(paths, *, routing_only=frozenset()):
+def _owners(paths, *, routing_only=frozenset()):
     """Return the union of affected lanes; unrecognized paths require all lanes."""
     if not paths:
         return set(LANES)
@@ -141,6 +141,8 @@ def classify(paths, *, routing_only=frozenset()):
             result |= {"ci", "skia_producer", "skia_tests"}
         elif path in APPLE_HOST or (path == VERIFY_NATIVE and path in routing_only):
             result |= {"ci", "mac_host", "apple", "macos"}
+        elif path in ("demos/web/serve.py", "verification/sdk_js/test_server.py", "tools/ci/web_server.py"):
+            result |= {"web", "web_server"}
         elif path in (".github/workflows/pr-mac.yml", "tools/ci/pr_mac.py"):
             result |= MAC_LANES | {"ci", "web", "mcp"}
         elif path == "tools/ci/headless_native.py":
@@ -165,7 +167,13 @@ def classify(paths, *, routing_only=frozenset()):
         elif path == "tools/release/chrome_probe.mjs":
             result.add("web")
         elif path == "tools/release/build_preview.py":
-            result |= {"web", "windows", "mcp", "release"}
+            result |= {"web", "windows", "rnw", "mcp", "release"}
+        elif path == ".github/routing/web-pr.sh":
+            result |= {"ci", "release", "web", "web_server", "mcp"}
+        elif path == ".github/routing/native-windows.cmd":
+            result |= {"ci", "release", "windows", "rnw", "rn"}
+        elif path == ".github/routing/native-mac.sh":
+            result |= {"ci", "release", "apple", "macos", "android", "rn"}
         elif path == ".github/workflows/r1-full-consumer-validation.yml":
             result |= {"ci", "skia_producer"}
         elif path.startswith("tools/skia/tests/"):
@@ -200,7 +208,13 @@ def classify(paths, *, routing_only=frozenset()):
         elif path in ("sdk/release-plan.json", "tools/release/rn_publish.py",
                       "tools/release/tests/test_rn_publish.py", "tools/release/rn_demo.py"):
             result |= {"ci", "release", "rn"}
-        elif path in RELEASE:
+        elif path in RELEASE or path in {
+                ".github/routing/registry-proof.cjs",
+                ".github/workflows/sdk-registry-check.yml", "tools/release/registry_reader.cjs",
+                "tools/release/age_tool.py", "tools/release/tests/test_age_tool.py",
+                "tools/release/candidate.py", "tools/release/tests/test_candidate.py",
+                ".github/routing/linux-wheels.txt", ".github/routing/locked-wheels.py",
+                ".github/routing/hosted-linux.sh", "tools/release/tests/test_release_plan.py"}:
             result |= {"ci", "release"}
         elif path == MAIN_WIN:
             result |= {"ci", "windows", "rn"}
@@ -214,14 +228,14 @@ def classify(paths, *, routing_only=frozenset()):
                 result.add("skia_producer")
         elif path.startswith(("sdk/protocol/", "tools/release/protocol_", "tools/release/tests/test_protocol_")):
             result.add("protocol_package")
+        elif path.startswith(("sdk/ios/", "runtime/platform/apple/ios/", "verification/sdk_ios/")):
+            result |= {"apple", "rn"}
         elif path.startswith(("sdk/web/", "runtime/platform/web/")):
             result |= WEB
         elif path == "verification/sdk_web_diagnostic/demo-project.test.mjs":
             result.add("rn")
         elif path.startswith(("verification/sdk_js/", "verification/sdk_web_", "demos/web/")):
             result.add("web")
-            if path in ("demos/web/serve.py", "verification/sdk_js/test_server.py"):
-                result.add("headless")
             if path.startswith("demos/web/"):
                 result.add("live")
         elif path.startswith(("sdk/react-native-", "demos/react-native/hosts/")):
@@ -283,6 +297,57 @@ def classify(paths, *, routing_only=frozenset()):
     return result
 
 
+def rnw_consumer(path):
+    """Source inputs of the standalone RNW build, independent of the RN JS tests."""
+    return (path.startswith(("demos/react-native/hosts/windows/", "demos/react-native/live-windows/",
+                             "sdk/react-native/windows/", "sdk/react-native/native/", "sdk/react-native-windows/",
+                             "sdk/native/", "sdk/windows/", "runtime/platform/windows/",
+                             "packages/axiom-live/", "packages/axiom-live-protocol/",
+                             "tools/windows-remote/build_rnw.ps1", "packages/axiom-mcp/src/live-rpc.ts",
+                             "packages/axiom-mcp/src/live.ts"))
+            or path in (".github/workflows/p1-windows-native.yml", "tools/release/build_native_sdk.py",
+                        "tools/release/age_tool.py", "demos/react-native/prepare.py",
+                        "sdk/react-native/react-native.config.cjs", "sdk/react-native/package.json",
+                        "demos/react-native/package.json", "demos/react-native/package-lock.json")
+            or (path.startswith("packages/axiom-mcp/src/") and "wire" in path))
+
+
+def classify(paths, *, routing_only=frozenset()):
+    selected = _owners(paths, routing_only=routing_only)
+    if any(rnw_consumer(p) and _owners([p]) != {"docs"} for p in paths):
+        selected.add("rnw")
+    return selected
+
+
+def server_checks_only(paths, ancestor, head):
+    """Recognize an additive Web check in an otherwise unchanged hosted Mac DAG."""
+    workflow, validator = ".github/workflows/pr-mac.yml", "tools/ci/pr_mac.py"
+    if not {workflow, validator, "verification/sdk_js/test_server.py"} <= set(paths):
+        return set()
+    if __package__:
+        from .version_scope import blob
+    else:
+        from version_scope import blob
+    old = blob(ancestor, validator)
+    expected = old.replace('"install", "build", "tests"', '"install", "server", "build", "tests"', 1)
+    if expected == old or blob(head, validator) != expected:
+        return set()
+    old, new = blob(ancestor, workflow), blob(head, workflow)
+    # Only an added server step with a fixed dependency and exact commands can
+    # narrow the bundle. All permissions, siblings, runners and other gates stay byte-identical.
+    step = re.compile(
+        r"      - name: [A-Za-z ]+\n        id: server\n"
+        r"""        if: "!cancelled\(\) && steps.install.outcome == 'success'"\n"""
+        r"        env:\n          PYTHONUTF8: '1'\n        run: \|\n"
+        r"          python -m unittest verification\.sdk_js\.test_server -v\n"
+        r"          python tools/release/demo_package\.py --web-sdk packages/axiom-mcp/node_modules/@mostorm/axiom --output out/ci-web-demo\n"
+        r"          python verification/sdk_js/test_server\.py --demo out/ci-web-demo\n"
+        r"""      - id: build\n        if: "!cancelled\(\) && steps.server.outcome == 'success'"\n""")
+    previous = """      - id: build\n        if: "!cancelled() && steps.install.outcome == 'success'"\n"""
+    restored, count = step.subn(previous, new)
+    return {workflow, validator} if count == 1 and restored == old else set()
+
+
 def changed_paths(base, head, expected_count=None):
     return diff_paths(find_merge_base(base, head), head, expected_count)
 
@@ -338,22 +403,51 @@ def needs_simulator(paths):
         for path in paths)
 
 
+def plan(base, head, count=None):
+    reasons = []
+    try:
+        ancestor = find_merge_base(base, head)
+        paths = diff_paths(ancestor, head, int(count) if count is not None else None)
+        if not paths:
+            raise ValueError("empty diff")
+        routing = routing_changes(paths, ancestor, head)
+        if __package__:
+            from .version_scope import CANDIDATES, reconstructed
+        else:
+            from version_scope import CANDIDATES, reconstructed
+        version = reconstructed(paths, ancestor, head)
+        server = server_checks_only(paths, ancestor, head)
+        selected = set()
+        for path in paths:
+            if path in version:
+                lanes, rule = {"identity"}, "reproduced patch metadata"
+            elif path in server:
+                lanes, rule = {"ci", "web", "web_server"}, "additive installed Web check"
+            else:
+                lanes = classify([path], routing_only=routing)
+                rule = ("unknown path, all checks" if lanes == LANES else
+                        "metadata not reproduced, normal consumer checks" if path in CANDIDATES else
+                        "shared input, all consumers" if CORE <= lanes else
+                        "routing-only change" if path in routing else
+                        "standalone server and installed Web SDK" if lanes == {"web", "web_server"} else
+                        "documentation" if lanes == {"docs"} else
+                        "release workflow and package contracts" if "release" in lanes else
+                        "CI routing and gate contracts" if lanes == {"ci"} else
+                        "RNW host or shared native dependency" if "rnw" in lanes else
+                        "platform or package consumer")
+            selected.update(lanes)
+            reasons.append(dict(path=path, rule=rule, lanes=sorted(lanes)))
+    except (subprocess.SubprocessError, OSError, UnicodeError, ValueError) as error:
+        paths = []
+        selected = set(LANES)
+        reasons.append(dict(rule="incomplete diff, all checks", detail=str(error), lanes=sorted(selected)))
+    return dict(selected=sorted(selected), simulator=needs_simulator(paths), mac=mac_mode(selected), reasons=reasons)
+
+
 def main():
     if len(sys.argv) not in (3, 4):
         raise SystemExit("usage: classify.py BASE HEAD [CHANGED_FILE_COUNT]")
-    try:
-        count = int(sys.argv[3]) if len(sys.argv) == 4 else None
-        ancestor = find_merge_base(sys.argv[1], sys.argv[2])
-        paths = diff_paths(ancestor, sys.argv[2], count)
-        routing_only = routing_changes(paths, ancestor, sys.argv[2])
-        selected = classify(paths, routing_only=routing_only)
-        from version_scope import synchronized
-        if synchronized(paths, ancestor, sys.argv[2]):
-            selected = {"identity"}
-    except (subprocess.SubprocessError, OSError, UnicodeError, ValueError):
-        paths = []
-        selected = set(LANES)
-    print(json.dumps({"selected": sorted(selected), "simulator": needs_simulator(paths), "mac": mac_mode(selected)}))
+    print(json.dumps(plan(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None)))
 
 
 if __name__ == "__main__":

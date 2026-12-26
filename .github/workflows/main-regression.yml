@@ -68,14 +68,17 @@ jobs:
   semantic:
     needs: admit
     uses: ./.github/workflows/g1-semantic-codec.yml
+  # On a signed push the SDK producers run these checks on the exact packages.
+  # The partial receipt below cannot satisfy the subsequent candidate gate.
   web:
     needs: route_mac
-    if: &mac-hosted ${{ !cancelled() && (needs.route_mac.result == 'success' && needs.route_mac.outputs.target == 'hosted') }}
+    if: &mac-hosted ${{ !cancelled() && github.event_name != 'push' && (needs.route_mac.result == 'success' && needs.route_mac.outputs.target == 'hosted') }}
     uses: ./.github/workflows/ci-sdk.yml
     with:
       regression_sha: ${{ github.sha }}
       platforms: '["web"]'
   windows:
+    if: github.event_name != 'push'
     needs: admit
     uses: ./.github/workflows/ci-sdk.yml
     with:
@@ -89,6 +92,7 @@ jobs:
       regression_sha: ${{ github.sha }}
       simulator: ${{ 'true' }}
   native:
+    if: github.event_name != 'push'
     needs: admit
     uses: ./.github/workflows/ci-native.yml
     with:
@@ -113,7 +117,7 @@ jobs:
     with:
       platform: android
   gate:
-    name: main-regression
+    name: ${{ github.event_name == 'push' && 'common-regression' || 'main-regression' }}
     if: ${{ always() }}
     outputs:
       evidence: ${{ steps.proof.outputs.evidence }}
@@ -128,6 +132,7 @@ jobs:
           sparse-checkout: /tools/ci/check_regression.py
       - id: proof
         env:
+          STAGED: ${{ github.event_name == 'push' }}
           RESULTS: ${{ toJSON(needs) }}
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
         run: python3 -I tools/ci/check_regression.py

@@ -17,11 +17,20 @@ def release_plan(root=ROOT):
     """An opt-in and a signing exception expire independently at the next version."""
     version = json.loads((root / 'sdk/version.json').read_text())['version']
     plan = json.loads((root / 'sdk/release-plan.json').read_text())
-    if not isinstance(plan, dict) or set(plan) - {'reactNative', 'unsignedWindows'} or any(
+    if not isinstance(plan, dict) or set(plan) - {'reactNative', 'unsignedWindows', 'mcp'} or any(
             not isinstance(v, str) or not re.fullmatch(r'(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}', v)
             for v in plan.values()):
         raise ValueError('Invalid SDK release scope')
-    return {k for k, v in plan.items() if v == version}
+    # These two reviewed plans predate the explicit MCP switch. Never carry a
+    # grandfathered approval forward just because a signing exception is renewed.
+    selected = {k for k, v in plan.items() if v == version}
+    if version in ('2.10.5', '2.10.6') and plan == dict(reactNative=version, unsignedWindows=version):
+        selected.add('mcp')
+    return selected
+
+
+def first_coordinates(packages):
+    return {name + '@' + packages[name] for name in (PROTOCOL, MCP) if name in packages}
 
 
 def coordinates(root=ROOT):
@@ -30,10 +39,12 @@ def coordinates(root=ROOT):
 
     version = json.loads((root / 'sdk/version.json').read_text())['version']
     packages = {WEB: version, PROTOCOL: version}
-    if 'reactNative' in release_plan(root):
+    selected = release_plan(root)
+    if 'reactNative' in selected:
         for suffix in ('', '-android', '-ios', '-macos', '-windows'):
             packages[RN + suffix] = version
-    packages[MCP] = package('packages/axiom-mcp')['version']
+    if 'mcp' in selected:
+        packages[MCP] = package('packages/axiom-mcp')['version']
     for name, expected in packages.items():
         folder = ('sdk/web' if name == WEB else 'sdk/protocol' if name == PROTOCOL
                   else 'packages/axiom-mcp' if name == MCP else 'sdk/react-native' + name[len(RN):])
@@ -101,7 +112,7 @@ def inspect(name, version, first, read):
 
 def check(packages, confirmed, read=get):
     entries = confirmed.split(',') if confirmed else []
-    eligible = {name + '@' + packages[name] for name in (PROTOCOL, MCP)}
+    eligible = first_coordinates(packages)
     if len(set(entries)) != len(entries) or not set(entries) <= eligible:
         raise ValueError('Invalid first publication scope')
     status, user = read('/-/whoami')

@@ -34,13 +34,16 @@ def binding():
     build = read_identity(ROOT)
     receipt = json.loads(e['WEB_RECEIPT'])
     files = receipt['digests']
+    from tools.release.candidate import contract
     context = exchange.binding('web', files)
-    require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'macOS'
-            and e['RUNNER_ARCH'] == 'ARM64' and e['GITHUB_ACTOR'] == e['GITHUB_TRIGGERING_ACTOR'] == 'luckievan'
+    require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'Linux'
+            and e['RUNNER_ARCH'] == 'X64' and e['GITHUB_ACTOR'] == e['GITHUB_TRIGGERING_ACTOR'] == 'luckievan'
             and context['tag'] == 'refs/tags/v' + build['version']
             and str(build['buildNumber']) == context['build']
-            and set(files) == local_delivery.ROLES['web']
-            and receipt == dict(local_delivery.identity(), role='web', digests=files)
+            and set(files) == local_delivery.delivery_roles()['web']
+            and re.fullmatch('[a-f0-9]{64}', receipt['graphs']['web'])
+            and receipt == dict(local_delivery.identity(), role='web', digests=files,
+                                contract=contract('web'), graphs={'web': receipt['graphs']['web']})
             and re.fullmatch('[1-9][0-9]*:[0-9a-f]{64}', e['WEB_PACKET']), 'Unexpected Web producer')
     return dict(context, packet=e['WEB_PACKET'], package=WEB, version=build['version'], distTag='latest')
 
@@ -55,8 +58,7 @@ def restore(context, directory):
 
 def preflight(context, reuse):
     packages = registry.coordinates()
-    require(len(packages) == (8 if 'reactNative' in registry.release_plan() else 3)
-            and packages[WEB] == context['version'], 'Wrong package set')
+    require(packages[WEB] == context['version'] and registry.PROTOCOL in packages, 'Wrong package set')
     states = registry.check(packages, os.environ['FIRST_PUBLISH'], registry.get)
     web = states.pop(WEB + '@' + context['version'])
     require(web == ('occupied' if reuse else 'available') and len(states) == len(packages) - 1

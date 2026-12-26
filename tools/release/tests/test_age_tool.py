@@ -73,7 +73,7 @@ class PinnedAge(unittest.TestCase):
 
     def test_warm_replacement_rejected_before_identity(self):
         self.directory.mkdir()
-        with patch.object(exchange, 'verify_recipient') as recipient, patch.dict(os.environ, RUNNER_OS='macOS'):
+        with patch.object(exchange, 'verify_recipient') as recipient, patch.dict(os.environ, RUNNER_OS='Linux', RUNNER_ARCH='X64', GITHUB_JOB='publish'):
             for data in [b'partial', b'!' * len(self.good)]:
                 self.dest.write_bytes(data)
                 with self.assertRaisesRegex(ValueError, 'mismatch'):

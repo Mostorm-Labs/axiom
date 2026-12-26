@@ -17,7 +17,12 @@ else
   fi
 fi
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-root=$(mktemp -d "$RUNNER_TEMP/axiom.XXXXXXXX")
+if [[ "${GITHUB_EVENT_NAME:-}" == push && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  root="$RUNNER_TEMP/axiom-tools-$GITHUB_RUN_ID"
+  mkdir -m 700 "$root"
+else
+  root=$(mktemp -d "$RUNNER_TEMP/axiom.XXXXXXXX")
+fi
 mkdir "$root/home" "$root/tmp"
 # Stage only the archive named by the lock. bootstrap_deps verifies its SHA256
 # before extraction and replaces a missing or corrupt seed from upstream.

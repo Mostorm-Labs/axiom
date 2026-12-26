@@ -17,12 +17,12 @@ from tools.release import exchange as x, local_delivery as delivery, registry_re
 
 RUN = '4321'
 SHA = 'a' * 40
-TAG = 'refs/tags/v2.10.6'
+TAG = 'refs/tags/v' + delivery.read_identity(delivery.REPO, {})['version']
 ENV = dict(GITHUB_REPOSITORY=x.REPO, GITHUB_REPOSITORY_ID='1306396623', GITHUB_RUN_ID=RUN,
            GITHUB_SHA=SHA, GITHUB_RUN_NUMBER='123', GITHUB_RUN_ATTEMPT='1', GITHUB_REF=TAG,
            GITHUB_REF_PROTECTED='true', GITHUB_EVENT_NAME='push',
            GITHUB_WORKFLOW_REF=x.REPO + '/.github/workflows/sdk-preview-release.yml@' + TAG,
-           RUNNER_OS='macOS', RUNNER_ENVIRONMENT='github-hosted', AXIOM_BUILD_NUMBER='123',
+           GITHUB_JOB='verify-release', RUNNER_OS='Linux', RUNNER_ARCH='X64', RUNNER_ENVIRONMENT='github-hosted', AXIOM_BUILD_NUMBER='123',
            AXIOM_RECIPIENT='age1' + 'a'*58, GH_TOKEN='fixture', PORTABLE='true')
 
 
@@ -101,7 +101,7 @@ class Exchange(TestCase):
             delivery.record('winrn')
 
         def manifests(folder, *_):
-            self.assertEqual(len(list(folder.iterdir())), 10)
+            self.assertEqual(len(list(folder.iterdir())), 9)
             for n in ('SHA256SUMS', 'release.json'):
                 (folder / n).write_bytes(b'fixture')
         with patch.object(delivery, 'verify_release', side_effect=manifests):
@@ -110,10 +110,10 @@ class Exchange(TestCase):
         del os.environ['AXIOM_RECIPIENT']
         shutil.rmtree(delivery.stage_path())
         delivery.unpack_delivery(output, self.root / 'delivery')
-        self.assertEqual(len(output['files']), 12)
+        self.assertEqual(len(output['files']), 11)
         self.assertFalse(any('react-native' in name for name in output['files']))
 
-    @patch.object(delivery, 'release_plan', return_value={'reactNative', 'unsignedWindows'})
+    @patch.object(delivery, 'release_plan', return_value={'reactNative', 'unsignedWindows', 'mcp'})
     def test_cross_machine_exchange_18_files(self, _):
         receipts, ids = {}, {}
         for role, names in delivery.ROLES.items():
@@ -213,7 +213,8 @@ class Exchange(TestCase):
         with patch.dict(os.environ, RUNNER_ENVIRONMENT='self-hosted'), self.assertRaises(ValueError):
             x.restore({}, self.root)
 
-    def test_preserve_binaries_and_report_no_authenticode_only_for_this_release(self):
+    @patch.object(delivery, 'release_plan', return_value={'unsignedWindows'})
+    def test_preserve_binaries_and_report_no_authenticode_only_for_this_release(self, _):
         env = dict(RUNNER_ENVIRONMENT='github-hosted', RUNNER_OS='Windows', RUNNER_ARCH='X64',
                    DELIVER='true', ROOT=str(self.root), GITHUB_OUTPUT=str(self.root/'outputs'),
                    GITHUB_STEP_SUMMARY=str(self.root/'summary'))
@@ -242,7 +243,8 @@ class Exchange(TestCase):
                 with self.assertRaisesRegex(ValueError, 'consumer proof'):
                     delivery.record('windows')
             proof.write_text(json.dumps(record))
-            delivery.record('windows')
+            with patch('tools.release.candidate.inspect', return_value={'windows': '1'*64}):
+                delivery.record('windows')
             record = json.loads((self.root/'outputs').read_text().split('=', 1)[1])
             self.assertEqual(record['authenticode'], 'not-performed')
             self.assertIn('not performed', (self.root/'summary').read_text())
@@ -253,7 +255,9 @@ class Exchange(TestCase):
                            dict(AXIOM_RECIPIENT=''), dict(GITHUB_REPOSITORY_ID='1'), dict(AXIOM_BUILD_NUMBER='1')]:
                 with patch.dict(os.environ, change), self.assertRaises(ValueError):
                     delivery.sign_windows('windows', payload)
-            with patch.dict(os.environ, GITHUB_JOB='native'):
+            with patch.dict(os.environ, GITHUB_JOB='native'), self.assertRaises(ValueError):
+                delivery.sign_windows('winrn', payload)
+            with patch.dict(os.environ, GITHUB_JOB='build-windows'):
                 self.assertFalse(delivery.sign_windows('winrn', payload))
                 path = self.root / 'rn.tgz'
                 for content in (b'rn', b''):
@@ -392,7 +396,7 @@ class SignedReceipt(TestCase):
             pub = key.with_suffix('.pub')
             signer = ' '.join(pub.read_text().split()[:2])
             version = receipt.registry.coordinates()
-            first = ','.join(n + '@' + version[n] for n in [receipt.registry.PROTOCOL,receipt.registry.MCP])
+            first = ','.join(n + '@' + version[n] for n in [receipt.registry.PROTOCOL,receipt.registry.MCP] if n in version)
             body = receipt.payload(SHA, 'e'*40, 'd'*40, 25, 'operator', ENV['AXIOM_RECIPIENT'], first, 100)
             signature = subprocess.check_output(['ssh-keygen', '-Y', 'sign', '-f', key, '-n', receipt.DOMAIN],
                                                 input=body, stderr=subprocess.DEVNULL)

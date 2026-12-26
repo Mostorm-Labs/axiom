@@ -112,7 +112,8 @@ def binding(role, files):
             and role in ('protocol', 'web', 'windows', 'winrn', 'apple', 'metadata')
             and files and all(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_.-]*', n)
                               and re.fullmatch('[0-9a-f]{64}', d) for n, d in files.items()))
-    return dict(repository=1306396623, run=run, tag=tag, attempt=1, sha=sha,
+    from tools.release.candidate import contract
+    return dict(repository=1306396623, run=run, tag=tag, attempt=1, sha=sha, contract=contract(role),
                 build=e['GITHUB_RUN_NUMBER'], role=role, digests=files)
 
 
@@ -154,7 +155,10 @@ def fetch(context, receipt, dest):
 
 def restore(entries, directory):
     e = os.environ
-    require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'macOS')
+    require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'Linux'
+            and e.get('RUNNER_ARCH') == 'X64'
+            and e.get('GITHUB_JOB') in ('verify-release', 'publish-web-first', 'publish',
+                                        'publish-rn-npm', 'publish-mcp', 'publish-protocol'))
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         binary = install(tmp)

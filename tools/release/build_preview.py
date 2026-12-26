@@ -172,9 +172,12 @@ def main(*, desktop_gate=None):
     p.add_argument('--revision', required=True)
     p.add_argument('--emsdk', type=Path)
     p.add_argument('--chrome', type=Path)
+    p.add_argument('--native-install', type=Path, help='Also install the RN Windows binding from this graph')
     p.add_argument('--npm-preview-dir', type=Path)
 
     args = p.parse_args()
+    if args.native_install and (args.platform != 'windows' or args.native_install.exists() or desktop_gate is not None):
+        p.error('--native-install requires a fresh Windows consumer directory')
     if args.npm_preview_dir is not None and args.platform != 'web':
         p.error('--npm-preview-dir requires --platform web')
     if not (unqualified_check(os.environ) and args.npm_preview_dir is None
@@ -216,6 +219,9 @@ def main(*, desktop_gate=None):
                     'EMSDK_NODE': str(emsdk_node(emsdk)[0])})
         env['PATH'] = str(emsdk / 'upstream/emscripten') + os.pathsep + env['PATH']
         configure += ['-DAXIOM_CPU_PENDING_ERASE=ON', '-DCMAKE_TOOLCHAIN_FILE=' + (emsdk / 'upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake').as_posix(), '-DAXIOM_BUILD_JS_SDK=ON']
+    if args.native_install:
+        configure += ['-DAXIOM_BUILD_NATIVE_SDK=ON', '-DAXIOM_ENABLE_NEARHUB_IMPORT=ON',
+                      '-DAXIOM_INSTALL_DEVELOPER_COMPONENTS=OFF']
     run(configure, env)
     if args.platform == 'windows':
         targets = ['axiom_sdk', 'axiom_sdk_public_resources_tests',
@@ -231,6 +237,9 @@ def main(*, desktop_gate=None):
                    'axiom_brush_batch_frame_retry_tests']
     else:
         targets = ['axiom_js_runtime']
+    if args.native_install:
+        # Distinct export surfaces, both named axiom.dll in different target directories.
+        targets.append('axiom_native')
     run(['cmake', '--build', build, '--target', *targets, '--parallel', '6'], env)
     if args.platform == 'windows':
         required = {'SDKPublicDocumentSnapshot','SDKPublicDocumentOperations','SDKPublicDocumentIdentity','SDKPublicResources',
@@ -251,6 +260,10 @@ def main(*, desktop_gate=None):
         check_windows_tests(ET.parse(build/'sdk-consumer-regressions.xml').getroot(), required)
         run([build / 'runtime/semantic/tests/axiom_fc08_section_codec_tests.exe'], env)
         run(['cmake', '--install', build, '--component', 'AxiomSDK', '--prefix', prefix], env)
+        if args.native_install:
+            from tools.release.build_native_sdk import finish_install
+            run(['cmake', '--install', build, '--component', 'AxiomNative', '--prefix', args.native_install.resolve()], env)
+            finish_install('windows-x64', args.native_install.resolve(), True, False)
         font_assets = build / 'external-font-assets'
         stage_external_fonts(repo, font_assets)
         dll = sha256(prefix / 'bin/axiom.dll')

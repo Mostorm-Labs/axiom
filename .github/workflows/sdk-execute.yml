@@ -74,7 +74,7 @@ jobs:
             const {FORMAL, RESULT, PROOF, GITHUB_RUN_ATTEMPT} = process.env
             if (FORMAL === 'false' && RESULT === 'skipped' && !PROOF) return
             if (FORMAL !== 'true' || RESULT !== 'success' || GITHUB_RUN_ATTEMPT !== '1' ||
-                PROOF !== [context.runId, 1, context.sha, context.ref].join(':'))
+                PROOF !== (context.eventName === 'push' ? 'common:' : '') + [context.runId, 1, context.sha, context.ref].join(':'))
               throw Error('Missing or invalid SDK regression')
             for (const ref of [context.ref, 'refs/heads/main']) {
               const {data} = await github.rest.repos.getCommit({...context.repo, ref})
@@ -107,7 +107,8 @@ jobs:
 
   release-semantic:
     needs: [identity, mac-owner, regression-proof]
-    if: ${{ !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate }}
+    # The protected Apple producer also runs the full macOS G1 suite.
+    if: ${{ github.event_name != 'push' && !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate }}
     permissions: *queue-permissions
     uses: ./.github/workflows/sdk-route.yml
     with:
@@ -151,6 +152,8 @@ jobs:
     runs-on: ${{ fromJSON(needs.mac-owner.outputs.selector) }}
     environment: ${{ github.event_name == 'push' && 'axiom-transfer-2106' || 'axiom-transfer' }}
     timeout-minutes: 100
+    outputs:
+      cleanup: ${{ steps.cleanup.outputs.proof }}
     permissions: &mac-read
       contents: read
       actions: read
@@ -169,12 +172,22 @@ jobs:
             const {RUNNER_NAME, RUNNER_OS, RUNNER_ARCH, RUNNER_ENVIRONMENT, GITHUB_REPOSITORY,
                    GITHUB_REPOSITORY_ID, GITHUB_REF_NAME, GITHUB_RUN_ATTEMPT, MAC_JOB, MAC_SCOPE} = process.env
             const prefix = process.env.GITHUB_WORKFLOW_REF.startsWith('Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@') ? 'sdk / ' : 'rn / '
-            if (context.ref.startsWith('refs/tags/') && MAC_JOB !== 'cleanup-delivery (web)') {
+            if (context.ref.startsWith('refs/tags/')) {
               const {data} = await github.rest.repos.getCommit({...context.repo,ref:context.ref})
               if (data.sha !== context.sha) throw Error('Release tag changed')
             }
             const ids = new Map([['mac-ci-arm64-02', 490], ['mac-ci-arm64-03-Gin', 666]])
             const attempt = Number(GITHUB_RUN_ATTEMPT)
+            if (context.eventName === 'push') {
+              if (MAC_SCOPE !== 'hosted' || RUNNER_ENVIRONMENT !== 'github-hosted' ||
+                  RUNNER_OS !== 'Linux' || RUNNER_ARCH !== 'X64' || attempt !== 1 ||
+                  GITHUB_REPOSITORY !== 'Mostorm-Labs/axiom' || GITHUB_REPOSITORY_ID !== '1306396623' ||
+                  process.env.GITHUB_REF_PROTECTED !== 'true' || !context.ref.startsWith('refs/tags/v') ||
+                  !['protocol-candidate','Build and verify web','verify-release','publish','publish-rn-npm',
+                    'publish-web-first','publish-mcp','publish-protocol','Notify WeCom of the SDK publication'].includes(MAC_JOB))
+                throw Error('Unexpected protected Linux release job')
+              return
+            }
             if (GITHUB_REPOSITORY !== 'Mostorm-Labs/axiom' || GITHUB_REPOSITORY_ID !== '1306396623' ||
                 attempt !== 1 || !MAC_JOB || RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64')
               throw Error('Unexpected release Mac context')
@@ -213,7 +226,7 @@ jobs:
             }
             throw Error('Missing release Mac assignment')
       - &host-python
-        if: runner.environment == 'github-hosted' && runner.os == 'macOS'
+        if: runner.environment == 'github-hosted' && runner.os != 'Windows'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
@@ -250,7 +263,11 @@ jobs:
           if [[ "$RUNNER_ENVIRONMENT" == self-hosted && '${{ github.event.repository.private }}' == false ]]; then
             bash .github/routing/mac-checkout.sh
           fi
-          source .github/routing/mac-tools.sh
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            source .github/routing/hosted-linux.sh
+          else
+            source .github/routing/mac-tools.sh
+          fi
           for key in HOME TMPDIR SSL_CERT_FILE NPM_CONFIG_USERCONFIG NPM_CONFIG_CACHE AXIOM_SDK_STORE; do
             echo "$key=${!key}" >> "$GITHUB_ENV"
           done
@@ -266,7 +283,7 @@ jobs:
         working-directory: w${{ github.run_id }}
         env:
           READ_TOKEN: ${{ github.token }}
-        run: python tools/release/stage_locked_assets.py --semantic-only macos-arm64
+        run: python tools/release/stage_locked_assets.py --semantic-only ${{ runner.os == 'Linux' && 'linux-x86_64' || 'macos-arm64' }}
       - name: Build fixtures and test the packed protocol in a clean consumer
         working-directory: w${{ github.run_id }}
         env:
@@ -314,10 +331,10 @@ jobs:
           [[ "$PACKET" =~ ^[1-9][0-9]*:[a-f0-9]{64}$ ]]
           echo "::notice::Verified protocol packet $PACKET"
       - name: Remove candidate staging
-        if: always() && steps.candidate.outcome != 'skipped' && steps.mac_identity.outcome == 'success'
+        if: always() && github.event_name != 'push' && steps.candidate.outcome != 'skipped' && steps.mac_identity.outcome == 'success'
         run: rm -rf "$RUNNER_TEMP/axiom-protocol-$GITHUB_RUN_ID" "$RUNNER_TEMP/sealed-$GITHUB_RUN_ID"
       - name: Remove isolated Mac checkout
-        if: always() && steps.mac_identity.outcome == 'success'
+        if: always() && github.event_name != 'push' && steps.mac_identity.outcome == 'success'
         shell: bash
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then rm -rf "$RUNNER_TEMP/axiom-delivery-$GITHUB_RUN_ID"; fi
@@ -327,6 +344,35 @@ jobs:
             sleep 1
           done
           exit 1
+      - &local-cleanup
+        name: Check removal on this hosted producer even on cancellation
+        id: cleanup
+        if: always() && github.event_name == 'push' && runner.environment == 'github-hosted'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const {RUNNER_TEMP, GITHUB_WORKSPACE, GITHUB_RUN_ATTEMPT, GITHUB_JOB} = process.env
+            const {join, isAbsolute} = require('node:path')
+            const fs = require('node:fs')
+            if (!isAbsolute(RUNNER_TEMP) || !isAbsolute(GITHUB_WORKSPACE) ||
+                !/^[1-9][0-9]*$/.test(String(context.runId)) || GITHUB_RUN_ATTEMPT !== '1')
+              throw Error('Invalid cleanup scope')
+            const targets = ['axiom-delivery-', 'sealed-', 'sdk-', 'mirror-', 'axiom-protocol-', 'axiom-tools-']
+              .map(prefix => join(RUNNER_TEMP, prefix + context.runId))
+            targets.push(join(GITHUB_WORKSPACE,'w' + context.runId),join(GITHUB_WORKSPACE,'a' + context.runId),
+                         join(GITHUB_WORKSPACE,'out','sdk-store'),join(RUNNER_TEMP,'axiom-age'))
+            const failed = []
+            for (const target of targets) {
+              try {
+                fs.rmSync(target, {recursive:true,force:true,maxRetries:3})
+                if (fs.lstatSync(target,{throwIfNoEntry:false})) failed.push(target)
+              } catch { failed.push(target) }
+            }
+            const proof = [context.runId,1,context.sha,GITHUB_JOB].join(':')
+            await core.summary.addRaw('Local cleanup ' + proof + ' on ' + process.env.RUNNER_NAME +
+              ' removed or confirmed absent ' + (targets.length-failed.length) + '/' + targets.length + ' paths.').write()
+            if (failed.length) throw Error('Incomplete local cleanup: ' + failed.join(', '))
+            core.setOutput('proof',proof)
 
   credentials:
     needs: source
@@ -384,7 +430,8 @@ jobs:
       actions: read
       contents: read
     outputs:
-      include_rn: ${{ steps.signed.outputs.include_rn }}
+      include_rn: ${{ steps.signed.outputs.include_rn || steps.manual_plan.outputs.include_rn }}
+      include_mcp: ${{ steps.signed.outputs.include_mcp || steps.manual_plan.outputs.include_mcp }}
       first_publish: ${{ steps.signed.outputs.first || steps.registry.outputs.result }}
       recipient: ${{ steps.signed.outputs.recipient }}
       fallback: ${{ needs.credentials.outputs.fallback }}
@@ -484,6 +531,15 @@ jobs:
           fi
           echo "build_number=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
 
+      - id: manual_plan
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          from tools.release.registry_preflight import release_plan
+          plan = release_plan()
+          print('include_rn=' + str('reactNative' in plan).lower())
+          print('include_mcp=' + str('mcp' in plan).lower())
+          PYTHON
       - name: Verify signed pre-tag registry receipt and tested merge
         id: signed
         if: github.event_name == 'push'
@@ -544,6 +600,7 @@ jobs:
       !cancelled() && needs.identity.result == 'success' && needs.regression-proof.result == 'success' &&
       github.event_name != 'pull_request' && (github.event_name != 'push' ||
       (needs.identity.outputs.recipient != '' && needs.identity.outputs.target == 'hosted' &&
+       contains(fromJSON('["true","false"]'), needs.identity.outputs.include_mcp) &&
        contains(fromJSON('["true","false"]'), needs.identity.outputs.include_rn)))
     permissions: *queue-permissions
     uses: ./.github/workflows/sdk-route.yml
@@ -560,6 +617,7 @@ jobs:
     needs: [identity, mac-owner]
     permissions: *mac-read
     outputs:
+      cleanup: ${{ steps.cleanup.outputs.proof }}
       web: ${{ steps.web.outputs.web }}
       web_packet: ${{ steps.web.outputs.web && steps.sealed.outputs.artifact-id && format('{0}:{1}', steps.sealed.outputs.artifact-id, steps.sealed.outputs.artifact-digest) || '' }}
       npm_preview_version: ${{ steps.preview.outputs.version }}
@@ -576,6 +634,8 @@ jobs:
       matrix:
         platform: [web]
     env: &producer-env
+      INCLUDE_MCP: ${{ needs.identity.outputs.include_mcp }}
+      INCLUDE_RN: ${{ needs.identity.outputs.include_rn }}
       AXIOM_RECIPIENT: ${{ needs.identity.outputs.recipient }}
       PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
       DIRECT: ${{ needs.identity.outputs.direct == 'true' }}
@@ -660,7 +720,7 @@ jobs:
             const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
             await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
       - uses: actions/setup-python@v5
-        if: env.DIRECT != 'true' || (runner.environment == 'github-hosted' && runner.os == 'macOS')
+        if: env.DIRECT != 'true' || (runner.environment == 'github-hosted' && runner.os != 'Windows')
         with:
           python-version: '3.12'
       - name: Probe registered MSVC 14.51 x64 installations
@@ -759,7 +819,7 @@ jobs:
         working-directory: w${{ github.run_id }}
         env:
           READ_TOKEN: ${{ github.token }}
-          SSL_CERT_FILE: /etc/ssl/cert.pem
+          SSL_CERT_FILE: ${{ runner.os == 'Linux' && '/etc/ssl/certs/ca-certificates.crt' || '/etc/ssl/cert.pem' }}
         run: ${{ runner.environment == 'github-hosted' && 'python3' || '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3' }} tools/release/stage_locked_assets.py web-wasm32 web-wasm-webgl2
       - id: web
         name: Web SDK, browser, package and consumer tests
@@ -789,7 +849,9 @@ jobs:
           python tools/setup_build_environment.py --core --semantic --target windows-x64-msvc-static --facts-output out/facts.json --status || exit /b 1
           python tools/setup_build_environment.py --semantic --target windows-x64-msvc-static --offline --status || exit /b 1
           python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target windows-x64-d3d12 --variant release || exit /b 1
-          python tools/release/build_preview.py --platform windows --facts out/facts.json --skia .deps/skia-sdk/windows-x64-d3d12/release --build out/b --output "%ROOT%\packages" --revision %GITHUB_SHA% || exit /b 1
+          set "NATIVE_ARG="
+          if /i "%INCLUDE_RN%"=="true" set "NATIVE_ARG=--native-install out/install"
+          python tools/release/build_preview.py --platform windows --facts out/facts.json --skia .deps/skia-sdk/windows-x64-d3d12/release --build out/b --output "%ROOT%\packages" --revision %GITHUB_SHA% %NATIVE_ARG% || exit /b 1
       - id: windows
         name: Bind tested Windows archives to delivery
         if: env.DIRECT == 'true' && matrix.platform == 'windows'
@@ -803,6 +865,16 @@ jobs:
           if /i "%FULL_CI%"=="true" (
             python -m tools.release.local_delivery windows || exit /b 1
           )
+      - name: Package RNW from the second component of the tested Windows build
+        id: winrn
+        env:
+          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.6') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
+        if: matrix.platform == 'windows' && env.INCLUDE_RN == 'true'
+        shell: cmd
+        working-directory: w${{ github.run_id }}
+        run: |
+          call .github\routing\native-windows.cmd joint || exit /b 1
+          python -m tools.release.local_delivery winrn || exit /b 1
       - name: Record verified npm tarball
         if: env.WEB_PREVIEW == 'true'
         id: preview
@@ -842,8 +914,34 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           overwrite: false
+      - name: Seal the selected RNW packet after the Windows packet is immutable
+        if: matrix.platform == 'windows' && env.INCLUDE_RN == 'true'
+        shell: pwsh
+        working-directory: w${{ github.run_id }}
+        env:
+          RECEIPT: ${{ steps.winrn.outputs.winrn }}
+          AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+        run: |
+          if ($env:AXIOM_RECIPIENT) {
+            if (-not '${{ steps.sealed.outputs.artifact-id }}') { throw "Windows packet missing" }
+            Remove-Item -Recurse -Force -LiteralPath "$env:RUNNER_TEMP/sealed-$env:GITHUB_RUN_ID"
+          }
+          python -m tools.release.local_delivery upload
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Retain the sealed RNW packet
+        id: sealed_rnw
+        if: matrix.platform == 'windows' && env.INCLUDE_RN == 'true' && env.AXIOM_RECIPIENT
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: axiom-${{ github.run_id }}-1-winrn
+          path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: false
       - name: Remove portable staging on this producer even on failure
-        if: always() && env.PORTABLE == 'true' && runner.environment == 'github-hosted'
+        if: always() && github.event_name != 'push' && env.PORTABLE == 'true' && runner.environment == 'github-hosted'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
@@ -854,13 +952,13 @@ jobs:
               require('node:fs').rmSync(path, {recursive:true,force:true,maxRetries:3})
             }
       - name: Remove isolated Windows checkout
-        if: always() && env.DIRECT == 'true' && matrix.platform == 'windows' && env.PORTABLE == 'true' && runner.environment == 'github-hosted'
+        if: always() && github.event_name != 'push' && env.DIRECT == 'true' && matrix.platform == 'windows' && env.PORTABLE == 'true' && runner.environment == 'github-hosted'
         shell: powershell
         run: |
           $p = Join-Path $env:GITHUB_WORKSPACE "w$env:GITHUB_RUN_ID"
           if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
       - name: Remove isolated Mac checkout
-        if: always() && steps.mac_identity.outcome == 'success'
+        if: always() && github.event_name != 'push' && steps.mac_identity.outcome == 'success'
         shell: bash
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then rm -rf "$RUNNER_TEMP/axiom-delivery-$GITHUB_RUN_ID"; fi
@@ -870,15 +968,16 @@ jobs:
             sleep 1
           done
           exit 1
+      - *local-cleanup
+
 
   build-windows:
     name: Build and verify ${{ matrix.platform }}
-    needs: [identity, mac-owner, publish-web-first]
+    needs: [identity, mac-owner]
     if: >-
       !cancelled() && needs.identity.result == 'success' && needs.mac-owner.result == 'success' &&
       needs.mac-owner.outputs.owner == 'hosted' &&
-      ((github.event_name == 'push' && needs.publish-web-first.result == 'success' &&
-        needs.publish-web-first.outputs.proof != '') ||
+      ((github.event_name == 'push' && github.ref_protected && needs.identity.outputs.recipient != '') ||
        (github.event_name == 'workflow_dispatch' && !inputs.browser_probe_only && !inputs.protocol_validate &&
         !inputs.protocol_publish && inputs.web_preview == 'off'))
     environment: ${{ github.event_name == 'push' && 'axiom-transfer-2106' || 'axiom-transfer' }}
@@ -889,6 +988,9 @@ jobs:
       matrix:
         platform: [windows]
     outputs:
+      winrn: ${{ steps.winrn.outputs.winrn }}
+      winrn_packet: ${{ steps.winrn.outputs.winrn && steps.sealed_rnw.outputs.artifact-id && format('{0}:{1}', steps.sealed_rnw.outputs.artifact-id, steps.sealed_rnw.outputs.artifact-digest) || '' }}
+      cleanup: ${{ steps.cleanup.outputs.proof }}
       windows: ${{ steps.windows.outputs.windows }}
       windows_packet: ${{ steps.windows.outputs.windows && steps.sealed.outputs.artifact-id && format('{0}:{1}', steps.sealed.outputs.artifact-id, steps.sealed.outputs.artifact-digest) || '' }}
     env: *producer-env
@@ -898,10 +1000,9 @@ jobs:
     if: >-
       !cancelled() && needs.identity.result == 'success' && needs.mac-owner.result == 'success' &&
       needs.mac-owner.outputs.owner == 'hosted' &&
-      (github.event_name != 'push' || (needs.publish-web-first.result == 'success' &&
-       needs.publish-web-first.outputs.proof != '')) &&
+      (github.event_name != 'push' || (github.ref_protected && needs.identity.outputs.recipient != '')) &&
       github.event_name != 'pull_request' && !inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
-    needs: [identity, mac-owner, publish-web-first]
+    needs: [identity, mac-owner]
     permissions: *queue-permissions
     uses: ./.github/workflows/rn-execute.yml
     secrets:
@@ -910,42 +1011,62 @@ jobs:
       owner: ${{ needs.mac-owner.outputs.owner }}
       recipient: ${{ needs.identity.outputs.recipient }}
       release_build_number: ${{ needs.identity.outputs.build_number }}
-      include_rn: ${{ github.event_name != 'push' || needs.identity.outputs.include_rn == 'true' }}
+      include_rn: ${{ needs.identity.outputs.include_rn == 'true' }}
       reviewed_sha: ${{ github.sha }}
 
   handoff:
     name: Check hosted delivery
-    needs: [identity, mac-owner, build, build-windows, react-native, release-conformance, release-semantic, protocol-candidate, protocol-check]
+    needs: [identity, mac-owner, build, build-windows, react-native, release-conformance, release-semantic, protocol-candidate, protocol-check, regression-proof]
     if: >-
       !cancelled() && needs.identity.result == 'success' &&
-      needs.build.result == 'success' && needs.build-windows.result == 'success' && needs.react-native.result == 'success' &&
+      needs.regression-proof.result == 'success' && needs.build.result == 'success' && needs.build-windows.result == 'success' && needs.react-native.result == 'success' &&
       needs.mac-owner.result == 'success' && needs.mac-owner.outputs.owner == 'hosted' &&
-      needs.release-conformance.result == 'success' && needs.release-semantic.result == 'success' &&
+      needs.release-conformance.result == 'success' &&
+      ((github.event_name == 'push' && needs.release-semantic.result == 'skipped') ||
+       (github.event_name != 'push' && needs.release-semantic.result == 'success')) &&
       (((github.event_name == 'push' || inputs.publish_release) && needs.protocol-candidate.result == 'success' && needs.protocol-check.result == 'skipped') ||
        (github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.protocol-check.result == 'success' && needs.protocol-candidate.result == 'skipped')) &&
       (github.event_name != 'push' || (needs.build.outputs.web_packet != '' &&
        needs.build-windows.outputs.windows_packet != '' && needs.react-native.outputs.apple_packet != '' &&
-       (needs.identity.outputs.include_rn == 'false' || needs.react-native.outputs.winrn_packet != '')))
-    runs-on: macos-15
+       (needs.identity.outputs.include_rn == 'false' || needs.build-windows.outputs.winrn_packet != '')))
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: *mac-read
     steps:
-      - name: Verify the hosted handoff before collecting sealed packets
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+      - name: Require hosted Linux
+        run: test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = github-hosted/Linux/X64
+      - if: github.event_name == 'push'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            tools
+            sdk
+          persist-credentials: false
+      - name: Require the actual SDK regression, platform evidence and sealed producer receipts
+        id: verified
+        if: github.event_name == 'push'
         env:
-          MAC_JOB: Check hosted delivery
-          MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
-        with: *mac-assignment
+          RESULTS: ${{ toJSON(needs) }}
+          AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
+        run: python3 -m tools.release.candidate
+    outputs:
+      proof: ${{ steps.verified.outputs.proof }}
 
   verify-release:
+    if: >-
+      !cancelled() && needs.handoff.result == 'success' &&
+      (github.event_name != 'push' || needs.handoff.outputs.proof != '')
     environment: ${{ needs.identity.outputs.recipient && 'axiom-verify-2106' || 'axiom-transfer' }}
     needs: [identity, mac-owner, build, build-windows, react-native, handoff]
     runs-on: >-
       ${{ fromJSON(needs.mac-owner.outputs.selector) }}
     timeout-minutes: 15
     outputs:
+      cleanup: ${{ steps.cleanup.outputs.proof }}
       files: ${{ steps.collect.outputs.files }}
       include_rn: ${{ needs.identity.outputs.include_rn }}
+      include_mcp: ${{ needs.identity.outputs.include_mcp }}
       recipient: ${{ needs.identity.outputs.recipient }}
       metadata: ${{ steps.sealed.outputs.artifact-id && format('{0}:{1}', steps.sealed.outputs.artifact-id, steps.sealed.outputs.artifact-digest) || '' }}
     permissions: *mac-read
@@ -990,14 +1111,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARTIFACTS: >-
             {"windows":"${{ needs.build-windows.outputs.windows_packet }}","web":"${{ needs.build.outputs.web_packet }}",
-             "apple":"${{ needs.react-native.outputs.apple_packet }}","winrn":"${{ needs.react-native.outputs.winrn_packet }}"}
+             "apple":"${{ needs.react-native.outputs.apple_packet }}","winrn":"${{ needs.build-windows.outputs.winrn_packet }}"}
           WEB_RECEIPT: ${{ needs.build.outputs.web }}
           PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
           AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
           INCLUDE_RN: ${{ needs.identity.outputs.include_rn }}
+          INCLUDE_MCP: ${{ needs.identity.outputs.include_mcp }}
           APPLE_RECEIPT: ${{ needs.react-native.outputs.apple }}
-          WINRN_RECEIPT: ${{ needs.react-native.outputs.winrn }}
+          WINRN_RECEIPT: ${{ needs.build-windows.outputs.winrn }}
         run: ${{ runner.environment == 'github-hosted' && 'python3' || '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3' }} -m tools.release.local_delivery collect
       - name: Retain only the sealed release packet
         if: needs.identity.outputs.recipient != ''
@@ -1011,10 +1133,10 @@ jobs:
           if-no-files-found: error
           overwrite: false
       - name: Remove verified staging and encrypted packet
-        if: always() && needs.identity.outputs.recipient != '' && steps.mac_identity.outcome == 'success'
+        if: always() && github.event_name != 'push' && needs.identity.outputs.recipient != '' && steps.mac_identity.outcome == 'success'
         run: rm -rf "$RUNNER_TEMP/axiom-delivery-$GITHUB_RUN_ID" "$RUNNER_TEMP/sealed-$GITHUB_RUN_ID"
       - name: Remove isolated Mac checkout
-        if: always() && steps.mac_identity.outcome == 'success'
+        if: always() && github.event_name != 'push' && steps.mac_identity.outcome == 'success'
         shell: bash
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then rm -rf "$RUNNER_TEMP/axiom-delivery-$GITHUB_RUN_ID"; fi
@@ -1024,25 +1146,37 @@ jobs:
             sleep 1
           done
           exit 1
+      - *local-cleanup
 
   cleanup-delivery:
-    needs: [identity, mac-owner, build, build-windows, react-native, handoff, verify-release]
+    needs: [identity, mac-owner, build, build-windows, react-native, protocol-candidate, handoff, verify-release]
     if: >-
-      always() && needs.mac-owner.result == 'success' && needs.identity.outputs.direct == 'true' && github.event_name != 'pull_request' &&
-      needs.mac-owner.outputs.owner == 'hosted' &&
-      !inputs.browser_probe_only && inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
-    name: cleanup-delivery (web)
-    runs-on: macos-15
+      always() && needs.mac-owner.result == 'success' && needs.identity.outputs.direct == 'true' &&
+      needs.mac-owner.outputs.owner == 'hosted' && !inputs.browser_probe_only && !inputs.protocol_validate &&
+      !inputs.protocol_publish && inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      actions: read
+    permissions: {}
     steps:
-      - name: Verify release host after producer and verifier cleanup
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+      - name: Require receipts from the original hosts
         env:
-          MAC_JOB: cleanup-delivery (web)
-          MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
-        with: *mac-assignment
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          needs = json.loads(os.environ["RESULTS"])
+          for name in ("build","build-windows","react-native","protocol-candidate","verify-release"):
+              if os.environ["GITHUB_EVENT_NAME"] != "push":
+                  if name == "protocol-candidate" and needs[name]["result"] == "skipped":
+                      continue
+              else:
+                  job = "native" if name == "react-native" else name
+                  proof = ":".join((os.environ["GITHUB_RUN_ID"], "1", os.environ["GITHUB_SHA"], job))
+                  if needs[name].get("outputs", {}).get("cleanup") != proof:
+                      raise SystemExit("Missing local cleanup proof for " + name)
+              if needs[name]["result"] != "success":
+                  raise SystemExit("Unsuccessful producer or verifier " + name)
+          PYTHON
 
   publish-web-preview:
     if: >-
@@ -1074,9 +1208,13 @@ jobs:
           echo "HOME=$home" >> "$GITHUB_ENV"
           echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
           echo "NPM_CONFIG_CACHE=$home/npm" >> "$GITHUB_ENV"
-          echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
-          echo /opt/homebrew/bin >> "$GITHUB_PATH"
-          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
+          else
+            echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+            echo /opt/homebrew/bin >> "$GITHUB_PATH"
+            echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
@@ -1175,7 +1313,9 @@ jobs:
       needs.mac-owner.result == 'success' && needs.identity.result == 'success' && needs.build.result == 'success' &&
       needs.verify-release.result == 'success' && needs.cleanup-delivery.result == 'success' &&
       needs.regression-proof.result == 'success' && needs.release-conformance.result == 'success' &&
-      needs.release-semantic.result == 'success' && needs.protocol-candidate.result == 'success' &&
+      ((github.event_name == 'push' && needs.release-semantic.result == 'skipped') ||
+       (github.event_name != 'push' && needs.release-semantic.result == 'success')) &&
+      needs.protocol-candidate.result == 'success' &&
       (github.event_name != 'push' || (needs.publish-web-first.result == 'success' && needs.publish-web-first.outputs.proof != ''))
     needs: [mac-owner, identity, build, publish-web-first, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]
     outputs:
@@ -1200,9 +1340,13 @@ jobs:
           echo "HOME=$home" >> "$GITHUB_ENV"
           echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
           echo "NPM_CONFIG_CACHE=$home/npm" >> "$GITHUB_ENV"
-          echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
-          echo /opt/homebrew/bin >> "$GITHUB_PATH"
-          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
+          else
+            echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+            echo /opt/homebrew/bin >> "$GITHUB_PATH"
+            echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
@@ -1275,8 +1419,9 @@ jobs:
 
           SDKs start with an empty font catalog. Load your application's TTF or OTF files and import their bytes before enabling text editing. See the SDK README for the import API. The optional `axiom-font-assets.zip` contains the Demo fonts.
 
-          `SHA256SUMS` and `release.json` identify the shared source revision and build number. Web, MCP, Protocol and any selected React Native packages use the private registry at `https://npm.nearhub.cc/`.
+          `SHA256SUMS` and `release.json` identify the shared source revision and build number. Web, Protocol and the optional packages listed below use the private registry at `https://npm.nearhub.cc/`.
           EOF
+          python3 -c 'from tools.release.registry_preflight import coordinates; print("\n".join("- " + name + "@" + version for name, version in coordinates().items()))' >> release-notes.txt
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v2.10.6 ]]; then
             printf '\nWindows SDK, Demo and React Native binaries are supplied without Authenticode assurance. This release did not sign or verify their Authenticode signatures.\n' >> release-notes.txt
           fi
@@ -1315,7 +1460,10 @@ jobs:
           exit 1
 
   publish-npm:
-    if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      !cancelled() && needs.mac-owner.result == 'success' && needs.publish.result == 'success' &&
+      needs.verify-release.result == 'success' &&
+      (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
     needs: [mac-owner, publish, verify-release]
     runs-on: ${{ github.event_name == 'push' && 'ubuntu-24.04' || fromJSON(needs.mac-owner.outputs.selector) }}
     environment: ${{ github.event_name == 'push' && 'axiom-transfer-2106' || 'axiom-release' }}
@@ -1348,9 +1496,13 @@ jobs:
           echo "HOME=$home" >> "$GITHUB_ENV"
           echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
           echo "NPM_CONFIG_CACHE=$home/npm" >> "$GITHUB_ENV"
-          echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
-          echo /opt/homebrew/bin >> "$GITHUB_PATH"
-          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
+          else
+            echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+            echo /opt/homebrew/bin >> "$GITHUB_PATH"
+            echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         if: github.event_name == 'workflow_dispatch'
         with:
@@ -1414,8 +1566,10 @@ jobs:
 
   publish-rn-npm:
     if: >-
+      !cancelled() && needs.mac-owner.result == 'success' && needs.publish.result == 'success' &&
+      needs.verify-release.result == 'success' &&
       (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v') &&
-      (github.event_name != 'push' || needs.verify-release.outputs.include_rn == 'true')
+      needs.verify-release.outputs.include_rn == 'true'
     needs: [mac-owner, publish, verify-release]
     runs-on: ${{ fromJSON(needs.mac-owner.outputs.selector) }}
     environment: ${{ github.event_name == 'push' && 'axiom-release-2106' || 'axiom-release' }}
@@ -1432,9 +1586,13 @@ jobs:
           echo "HOME=$home" >> "$GITHUB_ENV"
           echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
           echo "NPM_CONFIG_CACHE=$home/npm" >> "$GITHUB_ENV"
-          echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
-          echo /opt/homebrew/bin >> "$GITHUB_PATH"
-          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
+          else
+            echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+            echo /opt/homebrew/bin >> "$GITHUB_PATH"
+            echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+          fi
       - &npm-checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -1505,15 +1663,17 @@ jobs:
           exit 1
 
   publish-web-first:
-    needs: [identity, mac-owner, build, regression-proof, release-conformance, release-semantic, protocol-candidate]
+    needs: [identity, mac-owner, build, regression-proof, release-conformance, release-semantic, protocol-candidate, handoff, verify-release, cleanup-delivery]
     if: >-
       github.event_name == 'push' && github.ref == 'refs/tags/v2.10.6' && github.ref_protected &&
       needs.mac-owner.outputs.owner == 'hosted' && needs.identity.outputs.recipient != '' &&
       !cancelled() && needs.identity.result == 'success' && needs.mac-owner.result == 'success' &&
       needs.build.result == 'success' &&
       needs.regression-proof.result == 'success' && needs.release-conformance.result == 'success' &&
-      needs.release-semantic.result == 'success' && needs.protocol-candidate.result == 'success'
-    runs-on: macos-15
+      needs.release-semantic.result == 'skipped' && needs.protocol-candidate.result == 'success' &&
+      needs.handoff.result == 'success' && needs.handoff.outputs.proof != '' && needs.verify-release.result == 'success' &&
+      needs.cleanup-delivery.result == 'success' && needs.verify-release.outputs.metadata != ''
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: axiom-release-2106
     permissions:
@@ -1557,7 +1717,11 @@ jobs:
       - *npm-clean
 
   publish-mcp:
-    if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      !cancelled() && needs.mac-owner.result == 'success' && needs.publish-npm.result == 'success' &&
+      needs.verify-release.result == 'success' &&
+      (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v') &&
+      needs.verify-release.outputs.include_mcp == 'true'
     needs: [mac-owner, publish-npm, verify-release]
     runs-on: ${{ fromJSON(needs.mac-owner.outputs.selector) }}
     environment: ${{ github.event_name == 'push' && 'axiom-release-2106' || 'axiom-release' }}
@@ -1605,9 +1769,13 @@ jobs:
           echo "HOME=$home" >> "$GITHUB_ENV"
           echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
           echo "NPM_CONFIG_CACHE=$home/npm" >> "$GITHUB_ENV"
-          echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
-          echo /opt/homebrew/bin >> "$GITHUB_PATH"
-          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
+          else
+            echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+            echo /opt/homebrew/bin >> "$GITHUB_PATH"
+            echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
@@ -1700,9 +1868,11 @@ jobs:
           !inputs.browser_probe_only && inputs.web_preview == 'off')) &&
         startsWith(github.ref, 'refs/tags/v') &&
         needs.publish.result == 'success' && needs.publish-npm.result == 'success' &&
-        ((needs.publish-rn-npm.result == 'success' && (github.event_name != 'push' || needs.identity.outputs.include_rn == 'true')) ||
-         (github.event_name == 'push' && needs.identity.outputs.include_rn == 'false' && needs.publish-rn-npm.result == 'skipped')) &&
-        needs.publish-mcp.result == 'success' && needs.publish-protocol.result == 'success') ||
+        ((needs.publish-rn-npm.result == 'success' && needs.identity.outputs.include_rn == 'true') ||
+         (needs.identity.outputs.include_rn == 'false' && needs.publish-rn-npm.result == 'skipped')) &&
+        ((needs.identity.outputs.include_mcp == 'true' && needs.publish-mcp.result == 'success') ||
+         (needs.identity.outputs.include_mcp == 'false' && needs.publish-mcp.result == 'skipped')) &&
+        needs.publish-protocol.result == 'success') ||
        (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish' &&
         !inputs.publish_release && !inputs.browser_probe_only && github.ref == 'refs/heads/main' &&
         needs.publish-web-preview.result == 'success' && needs.publish-protocol.result == 'success'))
@@ -1729,9 +1899,13 @@ jobs:
           echo "HOME=$home" >> "$GITHUB_ENV"
           echo "GH_CONFIG_DIR=$home/gh" >> "$GITHUB_ENV"
           echo "NPM_CONFIG_CACHE=$home/npm" >> "$GITHUB_ENV"
-          echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
-          echo /opt/homebrew/bin >> "$GITHUB_PATH"
-          echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
+          else
+            echo "SSL_CERT_FILE=/etc/ssl/cert.pem" >> "$GITHUB_ENV"
+            echo /opt/homebrew/bin >> "$GITHUB_PATH"
+            echo /Library/Frameworks/Python.framework/Versions/3.12/bin >> "$GITHUB_PATH"
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
