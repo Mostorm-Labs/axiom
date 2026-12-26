@@ -5,7 +5,7 @@ const run = {display_title:'Apple request 11', id:12, event:'workflow_run', head
   path:'.github/workflows/pr-apple-controller.yml', head_sha:'base', run_attempt:1,
   head_repository:{full_name:'Mostorm-Labs/axiom'}}
 const job = {run_id:12, run_attempt:1, name:'Route adapter merge', head_sha:'base', status:'completed',
-  conclusion:'success', steps:[{name:'Verified on isolated PR VM',conclusion:'success'}]}
+  conclusion:'success', steps:[{name:'Verified on reviewed PR Mac',conclusion:'success'}]}
 function check(jobs, runs=[run]) {
   const actions = {
     listWorkflowRuns:async()=>({data:{workflow_runs:runs}}),
@@ -27,4 +27,73 @@ test('reject stale, wrong, missing, failed or skipped results',async()=>{
     await assert.rejects(check([{...job,...change}]))
   for (const runs of [[], [run,run], [{...run,head_branch:'fork'}], [{...run,event:'pull_request'}]])
     await assert.rejects(check([job],runs))
+})
+
+const fs = require('node:fs')
+test('only a reviewed same-repository pair splits the bundle',()=>{
+  const gate=fs.readFileSync(require.resolve('../workflows/pr-gate.yml'),'utf8')
+  const expression=gate.split('      reviewed: >-')[1].split('      prior:')[0].trim().slice(3,-2)
+  const reviewed=new Function('github','vars','steps','format','startsWith','return !!('+expression+')')
+  const repository='Mostorm-Labs/axiom'
+  const pr={head:{repo:{full_name:repository},sha:'h'},base:{sha:'b'},user:{login:'luckievan'}}
+  const github={repository,sha:'abc',event:{action:'opened',pull_request:pr},actor:'luckievan',
+    triggering_actor:'luckievan',base_ref:'main'}
+  const vars={AXIOM_APPLE_POOL:'reviewed-existing-v1',AXIOM_APPLE_REVIEW:'b:h'}
+  const check=(g={},v={},mac='single')=>reviewed({...github,...g},{...vars,...v},{select:{outputs:{mac}}},(_,b,h)=>b+':'+h,(s,p)=>s.startsWith(p))
+  assert.equal(check(),true)
+  for (const mac of ['none','hosted','headless','']) assert.equal(check({}, {}, mac), false)
+  assert.equal(check({},{AXIOM_MAC_POLICY:'hosted'}),false)
+  assert.equal(check({sha:'1abc'},{AXIOM_MAC_POLICY:'auto'}),false)
+  assert.equal(check({},{AXIOM_MAC_POLICY:'auto'}),true)
+  assert.equal(check({},{AXIOM_PR_MAC_POLICY:'03'}),true)
+  assert.equal(check({},{AXIOM_PR_MAC_POLICY:'bad'}),false)
+  assert.equal(check({},{AXIOM_APPLE_POOL:''}),false)
+  assert.equal(check({},{AXIOM_APPLE_REVIEW:'old:h'}),false)
+  assert.equal(check({triggering_actor:'other'}),false)
+  assert.equal(check({event:{action:'opened',pull_request:{...pr,head:{repo:{full_name:'fork'},sha:'h'}}}}),false)
+  assert.equal(check({event:{action:'edited',changes:{},pull_request:pr}}),false)
+  assert.equal((gate.match(/bundled: .*needs.classify.outputs.reviewed != 'true'/g)||[]).length,4)
+})
+
+test('actual hosted Mac conditions isolate each lane and stop dependent steps',()=>{
+  const yaml=fs.readFileSync(require.resolve('../workflows/pr-mac.yml'),'utf8')
+  const [header,body]=yaml.split('\n    steps:\n')
+  const flags=[...header.matchAll(/^      (APPLE|HEADLESS|MACOS): \$\{\{ (.+) \}\}$/gm)]
+  const steps=body.split(/^      - /m).slice(1).map(block=>({
+    id:block.match(/\bid: (\w+)/)[1],
+    condition:block.match(/^        if: "?([^"\n]+)"?$/m)?.[1] || 'true',
+  }))
+  function execute(selected, simulator, failure) {
+    const inputs={selected:JSON.stringify(selected),simulator:String(simulator)}
+    const env={}, results={}
+    const evaluate=expr=>new Function('env','steps','inputs','contains','fromJSON','cancelled','always',
+      'return ('+expr+')')(env,results,inputs,(list,value)=>list.includes(value),JSON.parse,()=>false,()=>true)
+    for (const [,key,expr] of flags) env[key]=String(evaluate(expr))
+    for (const {id,condition} of steps) {
+      const outcome=evaluate(condition) ? id===failure ? 'failure' : 'success' : 'skipped'
+      results[id]={outcome}
+    }
+    return Object.keys(results).filter(k=>results[k].outcome==='success')
+  }
+  const roles=['mac_host','macos','apple','headless']
+  for (let mask=1;mask<16;mask++) for (const sim of [true,false]) {
+    const selected=roles.filter((_,i)=>mask & (1<<i))
+    const expected=['checkout','requirements']
+    if (mask & 1) expected.push('darwin')
+    if (mask & 14) expected.push('python','node','tools')
+    if (mask & 10) expected.push('native','native_upload')
+    if (mask & 4) {
+      expected.push('device','device_upload','reference','adapter_node','workspace','adapter','adapter_upload')
+      if (sim) expected.push('simulator','simulator_upload')
+    }
+    if (mask & 8) expected.push('consumer','download','install','server','build','tests')
+    assert.deepEqual(execute(selected,sim).sort(),expected.sort(),selected.join(','))
+  }
+  for (const failure of ['native','native_upload','consumer','download','install','server','build']) {
+    const ran=execute(roles,true,failure)
+    assert.ok(!ran.includes('tests') && ran.includes('adapter_upload') && ran.includes('requirements'))
+  }
+  const failedDevice=execute(roles,true,'device')
+  assert.ok(!failedDevice.includes('device_upload') && failedDevice.includes('simulator_upload') &&
+    failedDevice.includes('tests'))
 })

@@ -179,6 +179,29 @@ class ConsumerTest(unittest.TestCase):
             self.assertEqual(result["bytes"], 0)
             download.assert_not_called()
 
+    def test_offline_requires_a_valid_install_without_repairing_it(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lock_path = self.write_lock(root)
+            install_root = root / "install"
+            destination = install_root / self.target
+            self.write_installed(destination)
+            with mock.patch.object(fetch, "download") as download:
+                result = fetch.install(self.target, lock_path, install_root=install_root, offline=True)
+                self.assertEqual(result["source"], "installed")
+                payload = destination / "args.gn"
+                payload.write_bytes(b"corrupt")
+                with self.assertRaisesRegex(RuntimeError, "unavailable offline"):
+                    fetch.install(self.target, lock_path, install_root=install_root, offline=True)
+                self.assertEqual(payload.read_bytes(), b"corrupt")
+                previous = destination.with_name(f".{destination.name}.previous")
+                destination.rename(previous)
+                with self.assertRaisesRegex(RuntimeError, "unavailable offline"):
+                    fetch.install(self.target, lock_path, install_root=install_root, offline=True)
+                self.assertFalse(destination.exists())
+                self.assertTrue(previous.is_dir())
+                download.assert_not_called()
+
     def test_github_and_mirror_urls_install_identical_verified_trees(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -215,7 +238,12 @@ class ConsumerTest(unittest.TestCase):
                      mock.patch.object(fetch, "verify_archive", self.extract):
                     github = fetch.install(
                         self.target, lock_path, install_root=root / "github",
+                        archive_output=root / "verified.zip",
                     )
+                    self.assertEqual((root / "verified.zip").read_bytes(), self.archive_bytes)
+                    with self.assertRaisesRegex(RuntimeError, "fresh online"):
+                        fetch.install(self.target, lock_path, install_root=root / "github",
+                                      archive_output=root / "verified.zip")
                     mirror = fetch.install(
                         self.target, lock_path, install_root=root / "mirror",
                         base_url=f"http://127.0.0.1:{server.server_port}",

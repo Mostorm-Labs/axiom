@@ -1,25 +1,32 @@
 #include "draft/files.hpp"
 #include "canvas/semantic/internal/sha256.hpp"
 
+#include <stdexcept>
+#ifdef _WIN32
+#include <cstring>
+#include <filesystem>
+#else
 #include <cerrno>
 #include <cstdlib>
 #include <fcntl.h>
 #include <memory>
 #include <random>
-#include <stdexcept>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace axiom::cli::draft {
 namespace {
 constexpr std::size_t limit = 8u * 1024u * 1024u;
 [[noreturn]] void fail(const char* code) { throw std::runtime_error(code); }
+#ifndef _WIN32
 struct Fd {
   int value;
   explicit Fd(int v) : value(v) {}
   ~Fd() { if (value >= 0) close(value); }
   Fd(const Fd&) = delete;
 };
+#endif
 bool valid_name(const std::string& name) {
   constexpr auto suffix = ".axiom.json";
   constexpr std::size_t n = 11;
@@ -30,6 +37,34 @@ bool valid_name(const std::string& name) {
   }
   return true;
 }
+#ifdef _WIN32
+bool same_id(const FILE_ID_INFO& a, const FILE_ID_INFO& b) {
+  return a.VolumeSerialNumber == b.VolumeSerialNumber &&
+      std::memcmp(a.FileId.Identifier, b.FileId.Identifier, sizeof(a.FileId.Identifier)) == 0;
+}
+
+struct FileState {
+  FILE_ID_INFO id;
+  FILE_BASIC_INFO basic;
+  FILE_STANDARD_INFO standard;
+};
+
+bool file_state(HANDLE file, FileState& state) {
+  FILE_ATTRIBUTE_TAG_INFO attributes{};
+  return GetFileType(file) == FILE_TYPE_DISK &&
+      GetFileInformationByHandleEx(file, FileAttributeTagInfo, &attributes, sizeof(attributes)) &&
+      !(attributes.FileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+      GetFileInformationByHandleEx(file, FileIdInfo, &state.id, sizeof(state.id)) &&
+      GetFileInformationByHandleEx(file, FileBasicInfo, &state.basic, sizeof(state.basic)) &&
+      GetFileInformationByHandleEx(file, FileStandardInfo, &state.standard, sizeof(state.standard));
+}
+
+bool same_file_state(const FileState& a, const FileState& b) {
+  return same_id(a.id, b.id) && a.standard.EndOfFile.QuadPart == b.standard.EndOfFile.QuadPart &&
+      a.basic.LastWriteTime.QuadPart == b.basic.LastWriteTime.QuadPart &&
+      a.basic.ChangeTime.QuadPart == b.basic.ChangeTime.QuadPart;
+}
+#else
 bool same_file_state(const struct stat& a, const struct stat& b) {
 #ifdef __APPLE__
   return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size &&
@@ -41,7 +76,65 @@ bool same_file_state(const struct stat& a, const struct stat& b) {
       a.st_ctim.tv_sec == b.st_ctim.tv_sec && a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
 #endif
 }
+#endif
 }
+#ifdef _WIN32
+namespace win = axiom::cli::windows;
+
+Files::Files(const std::string& directory, const std::string& target, const std::string& output)
+    : target_(target), output_(output) {
+  if (!valid_name(target) || (!output.empty() && !valid_name(output))) fail("INVALID_AUTHORIZATION");
+  if (!output.empty() &&
+      CompareStringOrdinal(win::wide(target).c_str(), -1, win::wide(output).c_str(), -1, TRUE) == CSTR_EQUAL)
+    fail("INVALID_AUTHORIZATION");
+  const auto path = win::wide(directory);
+  if (!std::filesystem::path(path).is_absolute()) fail("INVALID_AUTHORIZATION");
+  const auto dir = win::open_directory(path, true);
+  if (!dir || !GetFileInformationByHandleEx(dir.get(), FileIdInfo, &directory_id_, sizeof(directory_id_)))
+    fail("INVALID_AUTHORIZATION");
+  directory_ = win::final_path(dir.get());
+  if (directory_.empty()) fail("INVALID_AUTHORIZATION");
+}
+
+win::FileHandle Files::open_directory() const {
+  auto dir = win::open_directory(directory_);
+  FILE_ID_INFO id{};
+  if (!dir || !GetFileInformationByHandleEx(dir.get(), FileIdInfo, &id, sizeof(id)) || !same_id(id, directory_id_))
+    fail("AUTHORIZED_DIRECTORY_CHANGED");
+  return dir;
+}
+
+std::string Files::read() const {
+  const auto dir = open_directory();
+  const auto name = win::wide(target_);
+  const auto file = win::open_relative(dir.get(), name, FILE_READ_DATA | FILE_READ_ATTRIBUTES);
+  if (!file) fail("FILE_READ_ERROR");
+  FileState before{}, after{}, named{};
+  if (!file_state(file.get(), before)) fail("INVALID_FILE");
+  const auto size = before.standard.EndOfFile.QuadPart;
+  if (size < 0 || static_cast<std::uint64_t>(size) > limit) fail("FILE_TOO_LARGE");
+  std::string bytes;
+  const auto result = win::read_bounded(file.get(), limit, bytes);
+  if (result == win::ReadResult::too_large) fail("FILE_TOO_LARGE");
+  if (result != win::ReadResult::ok) fail("FILE_READ_ERROR");
+  const auto current = win::open_relative(dir.get(), name, FILE_READ_ATTRIBUTES);
+  if (!current || !file_state(file.get(), after) || !file_state(current.get(), named) ||
+      !same_file_state(before, after) || !same_file_state(after, named)) fail("SOURCE_CHANGED");
+  const auto verify = open_directory();
+  return bytes;
+}
+
+void Files::create(const std::string& name, const std::string& bytes) const {
+  if (bytes.size() > limit) fail("FILE_TOO_LARGE");
+  const auto dir = open_directory();
+  win::PendingOutput output(dir.get(), L".axiom-mcp-");
+  if (!output || !output.write_and_flush(bytes)) fail("FILE_WRITE_ERROR");
+  const auto verify = open_directory();
+  const auto result = output.publish(verify.get(), win::wide(name));
+  if (win::already_exists(result)) fail("OUTPUT_EXISTS");
+  if (result != ERROR_SUCCESS) fail("FILE_WRITE_ERROR");
+}
+#else
 Files::Files(const std::string& directory, const std::string& target, const std::string& output)
     : target_(target), output_(output) {
   if (directory.empty() || directory[0] != '/' || !valid_name(target) ||
@@ -114,6 +207,7 @@ void Files::create(const std::string& name, const std::string& bytes) const {
     fail("FILE_WRITE_ERROR");
   }
 }
+#endif
 void Files::create_source(const std::string& bytes) const { create(target_, bytes); }
 void Files::create_output(const std::string& bytes) const {
   if (output_.empty()) fail("OUTPUT_NOT_AUTHORIZED");

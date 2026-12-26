@@ -17,7 +17,7 @@ accept one of these SDK sources.
 
 | Input | What appears in the Demo |
 | --- | --- |
-| Default | The version from [sdk/version.json](../../sdk/version.json), resolved via your existing `@mostorm` npm configuration. The Demo UI is the version in that release |
+| Default | Current checkout and matching native installations under `out/demo-installs/<target>` for all target slices. Missing inputs stop preparation before npm |
 | `--packages DIR` | A matching `DIR/rn-common` and `DIR/rn-<platform>` pair from SDK packaging. The preparer checks build, revision and file hashes |
 | `--native-install DIR` | Current checkout UI, JS and adapter, plus the matching native install from [build_native_sdk.py](../../tools/release/build_native_sdk.py). iOS needs the device and simulator directories, each passed with this option. Android accepts one or both ABIs |
 
@@ -37,8 +37,10 @@ python3.12 demos/react-native/prepare.py ios \
   --native-install out/demo-installs/ios-simulator-arm64
 ```
 
-Open the corresponding Xcode workspace below and build Release. Preparing
-the host again without a source option switches it back to the npm release.
+Open the corresponding Xcode workspace below and build Release. The four hosts
+use local packages even when the SDK release omits RN publication. For packaged
+inputs use the same checkout and set AXIOM_BUILD_NUMBER to the matching Build.
+The host lock and installed adapter, runtime and Demo entry are checked on preparation.
 
 The prepared `vendor` directory is managed by the script. `npm ci` installs
 actual copies of the packages and replaces the host's `node_modules`.
@@ -328,7 +330,8 @@ in the installed copy before CocoaPods embeds it. The SDK archive is unchanged.
 The [RNW solution](hosts/windows/windows/AxiomRNPhysical.sln) and
 [application entry](hosts/windows/AxiomRNPhysical.cpp) are included.
 Use an x64 Visual Studio developer PowerShell with MSVC v145, the
-Windows 10.0.26100.0 SDK, RN 0.84.1 and RNW 0.84.0.
+Windows 10.0.26100.0 SDK, RN 0.84.1 and RNW 0.84.0. RNW autolinking also
+requires PowerShell 7 to be discoverable by the React Native Windows CLI.
 
 ```powershell
 py -3.12 demos/react-native/prepare.py windows

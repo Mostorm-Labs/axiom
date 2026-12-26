@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
-if ($env:RUNNER_NAME -cne 'windows-ci-02' -or $env:PACKET_ID -cnotmatch '^[0-9a-f]{32}$') { throw 'Invalid packet' }
+. "$PSScriptRoot\require-runner.ps1"
+if ($env:PACKET_ID -cnotmatch '^[0-9a-f]{32}$') { throw 'Invalid packet' }
 $dir = Join-Path $env:ProgramData "AxiomUI-$env:PACKET_ID"
 if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected path' }
 $out = Join-Path $dir 'response.json'

@@ -2,6 +2,7 @@
 """Explicit per-process MCP candidate selector. This program never retries calls."""
 import argparse
 import os
+import subprocess
 import sys
 
 
@@ -29,6 +30,9 @@ def main():
                                           else [executable, args.typescript_server])):
         parser.error('executable and server paths must be absolute')
     try:
+        if os.name == 'nt':
+            # Windows execv does not propagate the selected process's exit code.
+            return subprocess.run(argv, executable=executable, check=False).returncode
         os.execv(executable, argv)
     except OSError as exc:
         print(f'backend startup failed: {exc}', file=sys.stderr)

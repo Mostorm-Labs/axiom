@@ -1,7 +1,7 @@
 """Exercise the actual Actions job predicates without publishing anything."""
 import json,re,subprocess,unittest
 from pathlib import Path
-WORKFLOW=Path(__file__).resolve().parents[3]/'.github/workflows/sdk-preview-release.yml'
+WORKFLOW=Path(__file__).resolve().parents[3]/'.github/workflows/sdk-execute.yml'
 def predicate(job,github,inputs,needs):
  text=WORKFLOW.read_text();block=re.split(r'\n  (?=\S)',text.split('\n  '+job+':\n',1)[1],maxsplit=1)[0];condition=block.split('    if: >-\n',1)[1].split('\n    needs:',1)[0]
  expression=' '.join(line.strip() for line in condition.splitlines())
@@ -11,6 +11,7 @@ def predicate(job,github,inputs,needs):
 class WorkflowPublicationTests(unittest.TestCase):
  def setUp(self):
   self.github={'event_name':'workflow_dispatch','repository':'Mostorm-Labs/axiom','ref':'refs/heads/main'};self.inputs={'protocol_publish':False,'protocol_validate':False,'web_preview':'off','publish_release':False,'browser_probe_only':False};self.needs={k:{'result':'skipped'} for k in ['identity','protocol-candidate','publish-web-preview','publish-npm']};self.needs['identity']['result']='success'
+  for name in ('mac-owner','regression-proof'):self.needs[name]={'result':'success'}
  def run_case(self,expected,*,github=None,inputs=None,needs=None):
   statuses={k:dict(v) for k,v in self.needs.items()};statuses.update({k:{'result':v} for k,v in (needs or {}).items()});self.assertEqual(predicate('publish-protocol',{**self.github,**(github or {})},{**self.inputs,**(inputs or {})},statuses),expected)
  def dispatch_guard(self,step,env):
@@ -55,7 +56,8 @@ class WorkflowPublicationTests(unittest.TestCase):
   self.run_case(False,inputs={'web_preview':'publish'},needs={'protocol-candidate':'success','publish-web-preview':'failure'})
   self.run_case(False,inputs={'protocol_publish':True},github={'ref':'refs/heads/feature'})
   self.run_case(False,inputs={'protocol_publish':True},github={'repository':'other/repo'})
-  self.run_case(False,inputs={'protocol_publish':True},needs={'identity':'failure'})
+  for name in ('mac-owner','identity','regression-proof'):
+   self.run_case(False,inputs={'protocol_publish':True},needs={name:'failure'})
   self.run_case(False,github={'event_name':'push','ref':'refs/tags/v2.3.0'},needs={'protocol-candidate':'success','publish-npm':'failure'})
 
  def test_local_release_is_not_a_public_pr_path(self):
@@ -63,4 +65,4 @@ class WorkflowPublicationTests(unittest.TestCase):
   self.assertNotIn('mac-runner-probe:', text)
   self.assertIn("github.event.repository.private", text)
   self.assertIn("github.event_name == 'pull_request'", text)
-  self.assertIn('needs: [identity, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]', text)
+  self.assertIn('needs: [mac-owner, identity, build, publish-web-first, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]', text)

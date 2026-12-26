@@ -1,4 +1,5 @@
 name: PR hosted capacity recovery
+run-name: Capacity ${{ github.event.workflow_run.id }} attempt ${{ github.event.workflow_run.run_attempt }}
 on:
   workflow_run:
     workflows: [PR checks]
@@ -11,11 +12,10 @@ jobs:
   recover:
     if: >-
       github.repository_id == '1306396623' && github.ref == 'refs/heads/main' &&
-      github.run_attempt == 1 && github.event.workflow_run.run_attempt == 1 &&
+      github.run_attempt == 1 &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'failure' &&
-      github.event.workflow_run.head_repository.id == 1306396623 &&
-      vars.AXIOM_APPLE_POOL != 'isolated-v1'
+      github.event.workflow_run.head_repository.id == 1306396623
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -33,72 +33,98 @@ jobs:
             const id = 1306396623
             const workflow = 464187055
             const path = '.github/workflows/pr-gate.yml'
+            const attempt = source.run_attempt
+            const skip = reason => core.info('Capacity recovery skipped: '+reason)
+            if (![1,2].includes(attempt)) return skip('retry budget exhausted')
             function valid(r) {
               return r.id === source.id && r.workflow_id === workflow && r.path === path &&
                 r.repository?.id === id && r.head_repository?.id === id && r.event === 'pull_request' &&
-                r.run_attempt === 1 && r.status === 'completed' && r.conclusion === 'failure' &&
-                r.actor?.login === 'luckievan' && r.triggering_actor?.login === 'luckievan' &&
+                r.run_attempt === attempt && r.status === 'completed' && r.conclusion === 'failure' &&
+                r.actor?.login === 'luckievan' && r.triggering_actor?.login === (attempt === 1 ? 'luckievan' : 'github-actions[bot]') &&
                 r.head_sha === source.head_sha && r.pull_requests.length === 1
             }
-            if (!valid(source)) return
+            if (!valid(source)) return skip('untrusted source or manual retry')
             const link = source.pull_requests[0]
             const run_id = source.id
             async function current() {
               const {data:r} = await actions.getWorkflowRun({...repo,run_id})
-              if (!valid(r) || r.pull_requests[0].id !== link.id) return false
+              if (!valid(r) || r.pull_requests[0].id !== link.id) return skip('attempt superseded or source changed')
               const {data:p} = await pulls.get({...repo,pull_number:link.number})
               if (p.state !== 'open' || p.id !== link.id || p.user.login !== 'luckievan' ||
                   p.base.ref !== 'main' || p.base.repo.id !== id || p.head.repo?.id !== id ||
                   p.head.sha !== r.head_sha || p.head.ref !== r.head_branch ||
                   p.base.sha !== context.sha || p.base.sha !== link.base.sha || link.head.sha !== p.head.sha ||
                   !p.merge_commit_sha || r.display_title !==
-                  `verify #${p.number} main ${p.base.sha} ${p.merge_commit_sha} ${p.changed_files} hosted`) return false
+                  `verify #${p.number} main ${p.base.sha} ${p.merge_commit_sha} ${p.changed_files} hosted`) return skip('stale base, head, merge or non-hosted request')
               const {data:list} = await actions.listWorkflowRuns({...repo,workflow_id:workflow,
                 event:'pull_request',head_sha:p.head.sha,per_page:100})
               return list.total_count === list.workflow_runs.length &&
-                list.workflow_runs.some(x=>x.id===run_id && x.run_attempt===1) &&
+                list.workflow_runs.some(x=>x.id===run_id && x.run_attempt===attempt) &&
                 !list.workflow_runs.some(x=>x.id>run_id || x.status!=='completed')
             }
-            if (!await current()) return
-            const {data} = await actions.listJobsForWorkflowRunAttempt({...repo,run_id,attempt_number:1,per_page:100})
-            if (data.total_count !== data.jobs.length) return
-            const eligible = new Set(['ios_bundle / Hosted iOS verification','mac_host',
+            if (!await current()) return skip('not the current unique completed run')
+            const {data} = await actions.listJobsForWorkflowRunAttempt({...repo,run_id,attempt_number:attempt,per_page:100})
+            if (data.total_count !== data.jobs.length) return skip('truncated jobs')
+            const combined = new Set(['headless / Hosted Mac verification','mac_bundle / Hosted Mac verification'])
+            const eligible = new Set([...combined,'ios_bundle / Hosted iOS verification','mac_host','mac_host / darwin',
               'macos / native / Native macos-arm64',
               'skia_producer / consumer / smoke-ios-arm64-metal',
               'skia_producer / consumer / smoke-ios-simulator-arm64-metal'])
             const failed = new Set()
             const candidates = []
             for (const j of data.jobs) {
-              if (j.run_id!==run_id || j.run_attempt!==1 || j.head_sha!==source.head_sha ||
-                  j.status!=='completed') return
+              if (j.run_id!==run_id || j.run_attempt!==attempt || j.head_sha!==source.head_sha ||
+                  j.status!=='completed') return skip('inconsistent job metadata')
               if (['success','skipped'].includes(j.conclusion)) continue
               if (j.conclusion==='failure') {
                 failed.add(j.name)
                 continue
               }
               if (j.conclusion!=='cancelled' || !eligible.has(j.name) || j.runner_id!==0 ||
-                  j.runner_name || j.runner_group_id || j.steps.length ||
-                  JSON.stringify(j.labels)!=='["macos-15"]') return
+                  j.runner_name || j.runner_group_id || j.runner_group_name || j.steps.length ||
+                  JSON.stringify(j.labels)!=='["macos-15"]') return skip('unknown cancellation or assignment')
               const {data:notes} = await checks.listAnnotations({...repo,check_run_id:j.id,per_page:100})
               const missing = 'The job was not acquired by Runner of type hosted even after multiple attempts'
               const capacity = 'Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.'
-              if (notes.length>=100 || !notes.some(n=>n.message===missing && n.annotation_level==='failure') ||
+              if (notes.length!==2 || !notes.some(n=>n.message===missing && n.annotation_level==='failure') ||
                   !notes.some(n=>n.message===capacity && n.annotation_level==='notice') ||
-                  notes.some(n=>![missing,capacity].includes(n.message))) return
+                  notes.some(n=>![missing,capacity].includes(n.message))) return skip('unconfirmed capacity annotations')
+              if (candidates.some(x=>x.id===j.id || x.name===j.name)) return skip('duplicate candidate')
               candidates.push(j)
             }
-            if (!candidates.length || !failed.has('pr-gate')) return
+            if (candidates.filter(j=>combined.has(j.name)).length > 1) return skip('conflicting Mac routes')
+            if (!candidates.length || !failed.has('pr-gate')) return skip('missing capacity candidate or failed gate')
             failed.delete('pr-gate')
             for (const j of candidates) {
               if (j.name.startsWith('skia_producer /')) failed.delete('skia_producer / result')
+              if (j.name==='mac_host / darwin') failed.delete('mac_host / required')
               if (j.name.startsWith('macos /')) failed.delete('macos / required')
-              if (j.name.startsWith('ios_bundle /')) {
+              if (combined.has(j.name)) {
+                failed.delete('macos / required')
+                failed.delete('mac_host / required')
+              }
+              if (combined.has(j.name) || j.name.startsWith('ios_bundle /')) {
                 failed.delete('apple (ios-arm64) / required')
                 failed.delete('apple (ios-simulator-arm64) / required')
                 failed.delete('apple_adapter / required')
               }
             }
-            if (failed.size || !await current()) return
+            if (failed.size) return skip('independent failure')
+            const delay = attempt === 1 ? 30000 : 120000
+            core.info('Backoff ms '+delay+' for '+run_id+'/'+attempt)
+            await new Promise(resolve => setTimeout(resolve, delay))
+            if (!await current()) return skip('superseded during backoff')
+            // A second notification can arrive before the rerun is visible.
+            // Only the original controller may write, even after an ambiguous POST.
+            const {data:controllers} = await actions.listWorkflowRuns({...repo,
+              workflow_id:'pr-capacity.yml',event:'workflow_run',head_sha:context.sha,per_page:100})
+            const title = 'Capacity '+run_id+' attempt '+attempt
+            const matching = controllers.workflow_runs.filter(x=>x.display_title===title)
+            if (controllers.total_count!==controllers.workflow_runs.length ||
+                !matching.some(x=>x.id===context.runId) || matching.some(x=>x.id<context.runId))
+              return skip('duplicate or unconfirmed recovery controller')
+            const {data:latest} = await actions.getWorkflowRun({...repo,run_id})
+            if (!valid(latest)) return skip('retry already started')
             core.info('Confirmed unassigned capacity jobs: '+candidates.map(j=>j.id).join(','))
             if (candidates.length===1) await github.request('POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun',{...repo,job_id:candidates[0].id})
             else await github.request('POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs',{...repo,run_id})
