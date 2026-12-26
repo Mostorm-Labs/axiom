@@ -127,9 +127,6 @@ struct RuntimeSurfaceSnapshot final {
 class RuntimeCompositionCore final {
   friend class CanvasRuntimeFacade;
   friend class MultiSelectionPort;
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-  friend class canvas::qualification::Access;
-#endif
  public:
   explicit RuntimeCompositionCore(render::ViewId viewId = render::ViewId{1});
   ~RuntimeCompositionCore();

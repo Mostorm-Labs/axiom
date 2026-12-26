@@ -7,9 +7,9 @@
 
 | 包 | 交付 | 依赖 |
 | --- | --- | --- |
-| [INK-V2-01](../../../.aegis/packages/INK-V2-01-v0.1/package.json) | 信号与紧凑笔画基础、圆头笔规则/手绘切换、临时激光笔 | 无 |
-| [INK-V2-02](../../../.aegis/packages/INK-V2-02-v0.1/package.json) | 马克笔、粉笔、蜡笔的固定算法与紧凑纹理绘制 | INK-V2-01 |
-| [INK-V2-03](../../../.aegis/packages/INK-V2-03-v0.1/package.json) | 轻量水彩与六笔型完整消费者闭环 | INK-V2-01、02 |
+| [INK-V2-01](https://github.com/Mostorm-Labs/axiom/blob/772a44ecb37d43438fe9678fc17cbd17d32dc99f/.aegis/packages/INK-V2-01-v0.1/package.json) | 信号与紧凑笔画基础、圆头笔规则/手绘切换、临时激光笔 | 无 |
+| [INK-V2-02](https://github.com/Mostorm-Labs/axiom/blob/772a44ecb37d43438fe9678fc17cbd17d32dc99f/.aegis/packages/INK-V2-02-v0.1/package.json) | 马克笔、粉笔、蜡笔的固定算法与紧凑纹理绘制 | INK-V2-01 |
+| [INK-V2-03](https://github.com/Mostorm-Labs/axiom/blob/772a44ecb37d43438fe9678fc17cbd17d32dc99f/.aegis/packages/INK-V2-03-v0.1/package.json) | 轻量水彩与六笔型完整消费者闭环 | INK-V2-01、02 |
 
 本次用户要求覆盖六笔型：圆头笔（规则/手绘）、马克笔、粉笔、蜡笔、激光笔、
 水彩笔。激光笔自动消退且不保存；水彩第一版为半透明、纸纹、湿边、叠色。

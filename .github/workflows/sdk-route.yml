@@ -110,7 +110,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
-            !/.aegis/results/
+            !/verification/fixtures/g5/
             !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
             !/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf
             !/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf

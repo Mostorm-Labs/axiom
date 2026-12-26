@@ -468,7 +468,7 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
     target_link_libraries(axiom_exact_history_path_memory_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
     target_compile_definitions(axiom_exact_history_path_memory_tests PRIVATE AXIOM_UR2D_TESTS=1)
     add_test(NAME G5ExactHistoryPathResidency COMMAND axiom_exact_history_path_residency_tests
-      "${PROJECT_SOURCE_DIR}/.aegis/results/G5-convergence-idle-up-r1/local-web/G5CV1-UP-NORMAL/long1600/final.axsnap"
+      "${PROJECT_SOURCE_DIR}/verification/fixtures/g5/convergence-idle-up/long1600/final.axsnap"
       "${CMAKE_CURRENT_BINARY_DIR}/exact-history-path-residency.json" --verify)
     add_test(NAME G5ExactHistoryPathMemory COMMAND axiom_exact_history_path_memory_tests
       "${CMAKE_CURRENT_BINARY_DIR}/exact-history-path-memory.json")
@@ -478,7 +478,7 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
       target_compile_definitions(axiom_crossframe_history_runtime_tests PRIVATE AXIOM_RUNTIME_QUALIFICATION=1 AXIOM_UR2D_TESTS=1)
       target_compile_features(axiom_crossframe_history_runtime_tests PRIVATE cxx_std_20)
       add_test(NAME G5CrossframeHistoryRuntime COMMAND axiom_crossframe_history_runtime_tests
-        "${PROJECT_SOURCE_DIR}/.aegis/results/G5-web-up-attribution-and-witness-r1/local-web/G5WA1-BASELINE-TAIL/growth6/initial.axsnap"
+        "${PROJECT_SOURCE_DIR}/verification/fixtures/g5/baseline-tail/growth6/initial.axsnap"
         "${CMAKE_CURRENT_BINARY_DIR}/crossframe-history-runtime.json" 10)
       set_tests_properties(G5CrossframeHistoryRuntime PROPERTIES ENVIRONMENT "CFH_VERIFY=1" TIMEOUT 180)
       add_executable(axiom_long_query_preparation_runtime_tests tests/long_query_preparation_runtime_test.cpp)
@@ -486,7 +486,7 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
       target_compile_definitions(axiom_long_query_preparation_runtime_tests PRIVATE AXIOM_RUNTIME_QUALIFICATION=1 AXIOM_UR2D_TESTS=1)
       target_compile_features(axiom_long_query_preparation_runtime_tests PRIVATE cxx_std_20)
       add_test(NAME G5LongQueryPreparationRuntime COMMAND axiom_long_query_preparation_runtime_tests
-        "${PROJECT_SOURCE_DIR}/.aegis/results/G5-web-up-attribution-and-witness-r1/local-web/G5WA1-BASELINE-TAIL/growth6/initial.axsnap"
+        "${PROJECT_SOURCE_DIR}/verification/fixtures/g5/baseline-tail/growth6/initial.axsnap"
         "${CMAKE_CURRENT_BINARY_DIR}/long-query-preparation-runtime.json" 1)
       set_tests_properties(G5LongQueryPreparationRuntime PROPERTIES TIMEOUT 120)
 
@@ -498,14 +498,14 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
     target_compile_definitions(axiom_exact_owner_residency_tests PRIVATE AXIOM_EXACT_OWNER_RESIDENCY=1)
     target_link_libraries(axiom_exact_owner_residency_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
     add_test(NAME G5ExactOwnerResidency COMMAND axiom_exact_owner_residency_tests
-      "${PROJECT_SOURCE_DIR}/.aegis/results/G5-web-up-attribution-and-witness-r1/local-web/G5WA1-BASELINE-TAIL/growth6/initial.axsnap"
-      "${PROJECT_SOURCE_DIR}/.aegis/results/G5-web-up-attribution-and-witness-r1/local-web/G5WA1-BASELINE-TAIL/growth6/final.axsnap"
+      "${PROJECT_SOURCE_DIR}/verification/fixtures/g5/baseline-tail/growth6/initial.axsnap"
+      "${PROJECT_SOURCE_DIR}/verification/fixtures/g5/baseline-tail/growth6/final.axsnap"
       "${CMAKE_CURRENT_BINARY_DIR}/exact-owner-residency.json")
     target_compile_definitions(axiom_exact_query_working_set_tests PRIVATE AXIOM_EXACT_QUERY_WORKING_SET=1)
     target_link_libraries(axiom_exact_query_working_set_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
     add_test(NAME G5ExactQueryWorkingSet COMMAND axiom_exact_query_working_set_tests --verify
-      "${PROJECT_SOURCE_DIR}/.aegis/results/G5-web-up-attribution-and-witness-r1/local-web/G5WA1-BASELINE-TAIL/growth6/initial.axsnap"
-      "${PROJECT_SOURCE_DIR}/.aegis/results/G5-web-up-attribution-and-witness-r1/local-web/G5WA1-BASELINE-TAIL/growth6/final.axsnap"
+      "${PROJECT_SOURCE_DIR}/verification/fixtures/g5/baseline-tail/growth6/initial.axsnap"
+      "${PROJECT_SOURCE_DIR}/verification/fixtures/g5/baseline-tail/growth6/final.axsnap"
       "${CMAKE_CURRENT_BINARY_DIR}/exact-query-working-set.json")
     add_executable(axiom_image_resource_tests tests/image_resource_test.cpp)
     target_link_libraries(axiom_image_resource_tests PRIVATE canvas_runtime_render)
@@ -1165,7 +1165,7 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND AXIOM_RENDER_BUILD_I
  add_executable(axiom_immediate_erase_navigation_tests tests/immediate_erase_navigation_test.cpp)
  target_link_libraries(axiom_immediate_erase_navigation_tests PRIVATE canvas_runtime_render)
  target_include_directories(axiom_immediate_erase_navigation_tests PRIVATE "${CANVAS_SKIA_SDK_ROOT}" "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include")
- add_test(NAME G5ImmediateEraseNavigation COMMAND axiom_immediate_erase_navigation_tests "${PROJECT_SOURCE_DIR}/.aegis/results/G5-web-up-attribution-and-witness-r1/local-web/G5WA1-BASELINE-TAIL/growth6/initial.axsnap" "${CMAKE_CURRENT_BINARY_DIR}/ien.json")
+ add_test(NAME G5ImmediateEraseNavigation COMMAND axiom_immediate_erase_navigation_tests "${PROJECT_SOURCE_DIR}/verification/fixtures/g5/baseline-tail/growth6/initial.axsnap" "${CMAKE_CURRENT_BINARY_DIR}/ien.json")
  set_tests_properties(G5ImmediateEraseNavigation PROPERTIES TIMEOUT 120)
 endif()
 

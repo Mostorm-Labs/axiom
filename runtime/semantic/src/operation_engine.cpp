@@ -22,36 +22,6 @@
 #include <set>
 #include <utility>
 
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-#include "qualification_checkpoint.hpp"
-#define FC08_ENGINE_SCOPE \
-    if (canvas::qualification::observing(fc08Qualification_)) return {}; \
-    canvas::qualification::FaultScope fc08Scope{fc08Qualification_.get()}; \
-    canvas::qualification::ApplyContext fc08Context{fc08Qualification_.get(), this, \
-        generation.current().value(), canonical_commit_clock.lastCommittedOrdinal().value(), \
-        canvas::qualification::kApplyPlan};
-#define FC08_ENGINE_STAGED \
-    if (canvas::qualification::notify(&fc08Context, canvas::qualification::Point::kSemStaged, prepared.plan->operation)) \
-        return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
-#define FC08_ENGINE_RESERVED \
-    fc08Context.resources |= canvas::qualification::kChangeSet; \
-    if (canvas::qualification::notify(&fc08Context, canvas::qualification::Point::kSemReserved, prepared.plan->operation)) \
-        return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
-#define FC08_ENGINE_DONE \
-    fc08Context.generation = generation.current().value(); \
-    fc08Context.ordinal = canonical_commit_clock.lastCommittedOrdinal().value(); \
-    fc08Context.resources |= canvas::qualification::kPublished; \
-    (void)canvas::qualification::notify(&fc08Context, canvas::qualification::Point::kSemDone, prepared.plan->operation);
-#define FC08_ATOMIC_ARGUMENT , &fc08Context
-#else
-#define FC08_ENGINE_SCOPE
-#define FC08_ENGINE_STAGED
-#define FC08_ENGINE_RESERVED
-#define FC08_ENGINE_DONE
-#define FC08_ATOMIC_ARGUMENT
-#endif
-
-
 namespace canvas::semantic {
 namespace internal {
 namespace {
@@ -153,16 +123,8 @@ std::unique_ptr<PreparedEraseOperation> OperationEngine::prepareErase(Operation 
 ApplyResult OperationEngine::commitErase(PreparedEraseOperation& prepared,ApplySource source,SemanticGenerationState& generation,CanonicalCommitClock& clock)const noexcept{
  auto& s=*prepared.state_;if(!prepared.ready()||s.consumed||generation.current()!=s.basis||clock.runtimeEpoch()!=s.epoch||clock.lastCommittedOrdinal()!=s.ordinal)return {};
  SemanticGeneration after;CommitOrdinal ordinal;if(!generation.prepareSuccessor(after)||!clock.prepareSuccessor(ordinal))return {};
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
- if(canvas::qualification::observing(fc08Qualification_))return {};
- canvas::qualification::FaultScope scope{fc08Qualification_.get()};canvas::qualification::ApplyContext context{fc08Qualification_.get(),this,generation.current().value(),clock.lastCommittedOrdinal().value(),canvas::qualification::kApplyPlan|canvas::qualification::kChangeSet};
- if(canvas::qualification::notify(&context,canvas::qualification::Point::kSemStaged,s.input)||canvas::qualification::notify(&context,canvas::qualification::Point::kSemReserved,s.input)||canvas::qualification::notify(&context,canvas::qualification::Point::kSemPublish,s.input))return {};
-#endif
  s.consumed=true;for(auto& target:s.storage)target->publish();if(!s.applied.recordReservedOrApplied(s.input,std::move(s.ledger)))std::terminate();generation.commitSuccessor(after);clock.commitSuccessor(ordinal);
  auto record=std::move(*s.record);record.source=source;
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
- context.generation=after.value();context.ordinal=ordinal.value();context.resources|=canvas::qualification::kPublished;(void)canvas::qualification::notify(&context,canvas::qualification::Point::kSemDone,s.input);
-#endif
  return {ApplyDisposition::kApplied,{},CommitBlockReason::kNone,std::move(record)};
 }
 
@@ -170,13 +132,6 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareIntent(
     std::span<const Operation> operations, ApplySource source, IndexedObjectStore& objects,
     ResourceManifest& manifest, AppliedOperationLedger& applied,
     const SemanticGenerationState& generation, const CanonicalCommitClock& clock) const try {
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-    // The new path must never bypass the existing qualification checkpoints.
-    // Its hook-aware implementation is not yet available.
-    (void)operations; (void)source; (void)objects; (void)manifest; (void)applied;
-    (void)generation; (void)clock;
-    return {};
-#else
     if (operations.empty() || clock.runtimeEpoch().value() == 0 ||
         operations.size() > std::numeric_limits<std::uint64_t>::max() - generation.current().value() ||
         operations.size() > std::numeric_limits<std::uint64_t>::max() - clock.lastCommittedOrdinal().value()) return {};
@@ -240,7 +195,6 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareIntent(
         state->ledger.push_back(std::move(*reservation));
     }
     return std::unique_ptr<PreparedOperationIntent>(new PreparedOperationIntent(std::move(state)));
-#endif
 } catch (const std::bad_alloc&) { return {}; }
 
 bool OperationEngine::commitIntent(PreparedOperationIntent& intent, SemanticGenerationState& generation,
@@ -303,7 +257,6 @@ ApplyResult OperationEngine::apply(
     AppliedOperationLedger& applied_operations,
     SemanticGenerationState& generation,
     CanonicalCommitClock& canonical_commit_clock, OperationAdmission* admission) const try {
-    FC08_ENGINE_SCOPE
     const PrepareResult prepared = prepare(
         operation, StatefulValidationContext{objects, applied_operations});
     if (prepared.disposition == PrepareDisposition::kAlreadyApplied) {
@@ -318,7 +271,6 @@ ApplyResult OperationEngine::apply(
 
     if (!admitPlan(admission, *prepared.plan, {objects, applied_operations}, generation, canonical_commit_clock))
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
-    FC08_ENGINE_STAGED
     if (canonical_commit_clock.runtimeEpoch().value() == 0U) {
         return {ApplyDisposition::kCommitBlocked, {}, CommitBlockReason::kInvalidRuntimeEpoch, std::nullopt};
     }
@@ -338,8 +290,7 @@ ApplyResult OperationEngine::apply(
     }
 
     auto reserved_ledger = applied_operations.reserveContainerEntry(prepared.plan->operation, admission != nullptr);
-    FC08_ENGINE_RESERVED
-    if (internal::applyPreparedPlan(objects, *prepared.plan, admission != nullptr FC08_ATOMIC_ARGUMENT).status != internal::AtomicApplyStatus::kApplied) {
+    if (internal::applyPreparedPlan(objects, *prepared.plan, admission != nullptr).status != internal::AtomicApplyStatus::kApplied) {
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
     }
     if (!applied_operations.recordReservedOrApplied(prepared.plan->operation, std::move(reserved_ledger))) {
@@ -355,7 +306,6 @@ ApplyResult OperationEngine::apply(
         after,
         CanonicalCommitStamp{canonical_commit_clock.runtimeEpoch(), next_ordinal},
         std::move(change_set)};
-    FC08_ENGINE_DONE
     return {
         ApplyDisposition::kApplied,
         {},
@@ -374,7 +324,6 @@ ApplyResult OperationEngine::apply(
     AppliedOperationLedger& applied_operations,
     SemanticGenerationState& generation,
     CanonicalCommitClock& canonical_commit_clock, OperationAdmission* admission) const try {
-    FC08_ENGINE_SCOPE
     const PrepareResult prepared = prepare(
         operation, StatefulValidationContext{objects, applied_operations});
     if (prepared.disposition == PrepareDisposition::kAlreadyApplied) {
@@ -388,7 +337,6 @@ ApplyResult OperationEngine::apply(
     }
     if (!admitPlan(admission, *prepared.plan, {objects, applied_operations}, generation, canonical_commit_clock))
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
-    FC08_ENGINE_STAGED
     if (canonical_commit_clock.runtimeEpoch().value() == 0U) {
         return {ApplyDisposition::kCommitBlocked, {}, CommitBlockReason::kInvalidRuntimeEpoch, std::nullopt};
     }
@@ -406,8 +354,7 @@ ApplyResult OperationEngine::apply(
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
     }
     auto reserved_ledger = applied_operations.reserveContainerEntry(prepared.plan->operation, admission != nullptr);
-    FC08_ENGINE_RESERVED
-    if (internal::applyPreparedPlan(objects, *prepared.plan, admission != nullptr FC08_ATOMIC_ARGUMENT).status != internal::AtomicApplyStatus::kApplied) {
+    if (internal::applyPreparedPlan(objects, *prepared.plan, admission != nullptr).status != internal::AtomicApplyStatus::kApplied) {
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
     }
     if (!applied_operations.recordReservedOrApplied(prepared.plan->operation, std::move(reserved_ledger))) {
@@ -423,7 +370,6 @@ ApplyResult OperationEngine::apply(
         after,
         CanonicalCommitStamp{canonical_commit_clock.runtimeEpoch(), next_ordinal},
         std::move(change_set)};
-    FC08_ENGINE_DONE
     return {ApplyDisposition::kApplied, {}, CommitBlockReason::kNone, std::move(record)};
 } catch (const std::bad_alloc&) {
     if (admission || operation.kind() == OperationKind::kSetSectionContent || operation.kind() == OperationKind::kEditContainerTopology)
@@ -440,7 +386,6 @@ ApplyResult OperationEngine::apply(
     SemanticGenerationState& generation,
     CanonicalCommitClock& canonical_commit_clock,
     OperationAdmission* admission) const try {
-    FC08_ENGINE_SCOPE
     const PrepareResult prepared =
         prepare(operation, StatefulValidationContext{objects, applied_operations, &manifest});
     if (prepared.disposition == PrepareDisposition::kAlreadyApplied) {
@@ -452,7 +397,6 @@ ApplyResult OperationEngine::apply(
     if (!admitPlan(admission, *prepared.plan, {objects, applied_operations, &manifest}, generation, canonical_commit_clock)) {
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
     }
-    FC08_ENGINE_STAGED
     if (canonical_commit_clock.runtimeEpoch().value() == 0) {
         return {ApplyDisposition::kCommitBlocked, {}, CommitBlockReason::kInvalidRuntimeEpoch, std::nullopt};
     }
@@ -470,8 +414,7 @@ ApplyResult OperationEngine::apply(
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
     }
     auto reserved_ledger = applied_operations.reserveContainerEntry(prepared.plan->operation, admission != nullptr);
-    FC08_ENGINE_RESERVED
-    if (internal::applyPreparedPlan(objects, manifest, *prepared.plan, admission != nullptr FC08_ATOMIC_ARGUMENT).status != internal::AtomicApplyStatus::kApplied) {
+    if (internal::applyPreparedPlan(objects, manifest, *prepared.plan, admission != nullptr).status != internal::AtomicApplyStatus::kApplied) {
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
     }
     if (!applied_operations.recordReservedOrApplied(prepared.plan->operation, std::move(reserved_ledger))) {
@@ -487,7 +430,6 @@ ApplyResult OperationEngine::apply(
         after,
         CanonicalCommitStamp{canonical_commit_clock.runtimeEpoch(), ordinal},
         std::move(cs)};
-    FC08_ENGINE_DONE
     return {ApplyDisposition::kApplied, {}, CommitBlockReason::kNone, std::move(record)};
 } catch (const std::bad_alloc&) {
     if (admission || operation.kind() == OperationKind::kSetSectionContent || operation.kind() == OperationKind::kEditContainerTopology) {
@@ -505,7 +447,6 @@ ApplyResult OperationEngine::apply(
     SemanticGenerationState& generation,
     CanonicalCommitClock& canonical_commit_clock,
     OperationAdmission* admission) const try {
-    FC08_ENGINE_SCOPE
     const PrepareResult prepared =
         prepare(operation, StatefulValidationContext{objects, applied_operations, &manifest});
     if (prepared.disposition == PrepareDisposition::kAlreadyApplied) {
@@ -517,7 +458,6 @@ ApplyResult OperationEngine::apply(
     if (!admitPlan(admission, *prepared.plan, {objects, applied_operations, &manifest}, generation, canonical_commit_clock)) {
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
     }
-    FC08_ENGINE_STAGED
     if (canonical_commit_clock.runtimeEpoch().value() == 0) {
         return {ApplyDisposition::kCommitBlocked, {}, CommitBlockReason::kInvalidRuntimeEpoch, std::nullopt};
     }
@@ -535,8 +475,7 @@ ApplyResult OperationEngine::apply(
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
     }
     auto reserved_ledger = applied_operations.reserveContainerEntry(prepared.plan->operation, admission != nullptr);
-    FC08_ENGINE_RESERVED
-    if (internal::applyPreparedPlan(objects, manifest, *prepared.plan, admission != nullptr FC08_ATOMIC_ARGUMENT).status != internal::AtomicApplyStatus::kApplied) {
+    if (internal::applyPreparedPlan(objects, manifest, *prepared.plan, admission != nullptr).status != internal::AtomicApplyStatus::kApplied) {
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
     }
     if (!applied_operations.recordReservedOrApplied(prepared.plan->operation, std::move(reserved_ledger))) {
@@ -552,7 +491,6 @@ ApplyResult OperationEngine::apply(
         after,
         CanonicalCommitStamp{canonical_commit_clock.runtimeEpoch(), ordinal},
         std::move(cs)};
-    FC08_ENGINE_DONE
     return {ApplyDisposition::kApplied, {}, CommitBlockReason::kNone, std::move(record)};
 } catch (const std::bad_alloc&) {
     if (admission || operation.kind() == OperationKind::kSetSectionContent || operation.kind() == OperationKind::kEditContainerTopology) {
