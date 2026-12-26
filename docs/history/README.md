@@ -20,7 +20,7 @@
 历史记录中的路径相对于当时的源码树。POC-05 原报告中的 [Web 测试](../../verification/pocs/hybrid_surface/platform/web/tests/hybrid_surface.spec.mjs)
 和 [Android 宿主](../../verification/pocs/hybrid_surface/platform/react_native/android/) 现随验证工程维护。
 旧版 G5 方案仍引用两份早期记录。[DPR 说明](../../verification/evidence/performance/g5-live-dpr-drag/README.md)
-和 [待审请求](../../.aegis/results/G5-UR0b-candidate-r1/review-request.json) 按 `135bc2a7` 的原始字节保留。待审请求不代表验收通过。
+和 [待审请求](https://github.com/Mostorm-Labs/axiom/blob/772a44ecb37d43438fe9678fc17cbd17d32dc99f/.aegis/results/G5-UR0b-candidate-r1/review-request.json) 按 `135bc2a7` 的原始字节保留。待审请求不代表验收通过。
 
 ## 离线导出
 

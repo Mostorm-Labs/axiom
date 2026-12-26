@@ -10,11 +10,9 @@ from wire import Writer, record, identity, placement, transform, section, struct
 from oracles import compose, inverse, point, bits, quality
 
 ROOT=Path(__file__).resolve().parents[3]
-SEED=ROOT/'.aegis/materialized/FC-08/sources/accepted-seed/verification'
 IDS={'A':1,'B':2,'C':3,'D':4,'G':5,'S':6,'P':7,'Q':8,'a':9,'b':10,'T':11,'X':12}
 I=[1,0,0,1,0,0]
 
-def seed(name): return json.loads((SEED/'fixtures'/f'{name}.json').read_text(encoding='utf-8'))
 def key(n): return f'{n:08x}'
 def object_(name,kind='Section',parent=None,order=None,local=None):
     return record(IDS[name],kind,IDS[parent] if parent else None,order or key(IDS[name]),local or I)
@@ -58,25 +56,6 @@ def wrap(kind='Section',nonempty=True):
     before=[object_('a','Shape')] if nonempty else []
     after=[object_('S',kind)]+([object_('a','Shape','S')] if nonempty else [])
     return transition(before,sorted(after,key=lambda r:r['id']['value']))
-def cross_parent():
-    s=seed('cross-parent');g=cp(s['before']);after=cp(g)
-    after['S']={'kind':'Section','parent':None,'order':'20',**s['explicit_final_wrapper']['S']}
-    for k,v in s['final_children'].items():after[k].update(v)
-    result=transition(objects(g),objects(after))
-    for side in ('forward','inverse'):
-        for r in result[side]['payload']['edit_container_topology'].get('introduce_wrappers',{}).get('containers',[]):
-            if r['id']==identity(6):r['content']['section'].update(padding=0.,header_height=0.)
-    # The identical record preimage is retained in the inverse release.
-    for r in result['after']:
-        if r['id']==identity(6):r['content']['section'].update(padding=0.,header_height=0.)
-    result['inverse']=topology(result['after'],result['before'],1002)
-    result['redo']=cp(result['forward']);result['redo']['operation_id']=identity(1003)
-    result['world_origins']={'a':[12,3],'b':[104,55]}
-    return result
-def nested():
-    s=seed('nested-release')
-    b=objects(s['before']);a=objects(s['after'])
-    return {**transition(b,a),'frontier':[identity(2),identity(4)],'world_x_before':s['world_x_before'],'world_x_after':s['world_x_after']}
 def metadata(field='title'):
     b=object_('S');a=cp(b);s=a['content']['section']
     s[field]={'title':'新标题 e\u0301','padding':12.,'header_height':24.,'boundary':{'x':-20.,'y':-10.,'width':120.,'height':90.}}[field]

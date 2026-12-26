@@ -28,10 +28,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !/.aegis/
       - shell: bash
         run: test ! -e .aegis
       - uses: actions/setup-python@v5

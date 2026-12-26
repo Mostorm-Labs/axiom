@@ -8,14 +8,6 @@
 #include <type_traits>
 #include <set>
 #include <utility>
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-#include "qualification_checkpoint.hpp"
-#define FC08_CONTEXT_PARAMETER , const canvas::qualification::ApplyContext* fc08Context
-#define FC08_CONTEXT_ARGUMENT , fc08Context
-#else
-#define FC08_CONTEXT_PARAMETER
-#define FC08_CONTEXT_ARGUMENT
-#endif
 
 namespace canvas::semantic::internal {
 namespace {
@@ -56,7 +48,7 @@ bool preflight(const Store& store, const PreparedApplyPlan& plan) {
 }
 
 template <typename Store>
-AtomicApplyResult applyPreparedPlanInternal(Store& store, const PreparedApplyPlan& plan, bool reserved FC08_CONTEXT_PARAMETER) {
+AtomicApplyResult applyPreparedPlanInternal(Store& store, const PreparedApplyPlan& plan, bool reserved) {
     G5_SCOPE(g5Atomic,foundation::internal::g5::Tag::wa_atomic_apply,foundation::internal::g5::Purpose::none);
     if (!preflight(store, plan)) {
         return {};
@@ -65,9 +57,6 @@ AtomicApplyResult applyPreparedPlanInternal(Store& store, const PreparedApplyPla
     if (plan.background) {
         if (!foundation::validDocumentBackground(*plan.background) || !plan.creates.empty() ||
             !plan.replacements.empty() || !plan.deletes.empty() || plan.manifest) return {};
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-        if (canvas::qualification::notify(fc08Context, canvas::qualification::Point::kSemPublish, plan.operation)) return {};
-#endif
         ObjectStoreMutator::setDocumentBackground(store, *plan.background);
         return {AtomicApplyStatus::kApplied};
     }
@@ -77,9 +66,6 @@ AtomicApplyResult applyPreparedPlanInternal(Store& store, const PreparedApplyPla
             if constexpr (std::is_same_v<Store, IndexedObjectStore>) {
                 auto storage = ObjectStoreMutator::prepareContainerPlan(store, plan, reserved);
                 if (!storage) return {};
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-                if (canvas::qualification::notify(fc08Context, canvas::qualification::Point::kSemPublish, plan.operation)) return {};
-#endif
                 storage->publish();
             } else {
                 // Independent reference storage remains correctness-first.
@@ -90,9 +76,6 @@ AtomicApplyResult applyPreparedPlanInternal(Store& store, const PreparedApplyPla
                     if (!ObjectStoreMutator::replaceExisting(next, record)) return {};
                 for (const auto& id : plan.deletes)
                     if (!ObjectStoreMutator::eraseExisting(next, id)) return {};
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-                if (canvas::qualification::notify(fc08Context, canvas::qualification::Point::kSemPublish, plan.operation)) return {};
-#endif
                 ObjectStoreMutator::swapContents(store, next);
             }
             return {AtomicApplyStatus::kApplied};
@@ -101,12 +84,6 @@ AtomicApplyResult applyPreparedPlanInternal(Store& store, const PreparedApplyPla
         }
     }
 
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-    if ((!plan.creates.empty() || !plan.replacements.empty() || !plan.deletes.empty()) &&
-        canvas::qualification::notify(fc08Context, canvas::qualification::Point::kSemPublish, plan.operation)) {
-        return {};
-    }
-#endif
     for (const ObjectRecord& record : plan.creates) {
         if (!ObjectStoreMutator::insertFresh(store, record)) {
             std::terminate();
@@ -127,21 +104,21 @@ AtomicApplyResult applyPreparedPlanInternal(Store& store, const PreparedApplyPla
 
 } // namespace
 
-AtomicApplyResult applyPreparedPlan(ReferenceObjectStore& store, const PreparedApplyPlan& plan, bool reserved FC08_CONTEXT_PARAMETER) {
-    return applyPreparedPlanInternal(store, plan, reserved FC08_CONTEXT_ARGUMENT);
+AtomicApplyResult applyPreparedPlan(ReferenceObjectStore& store, const PreparedApplyPlan& plan, bool reserved) {
+    return applyPreparedPlanInternal(store, plan, reserved);
 }
 
-AtomicApplyResult applyPreparedPlan(IndexedObjectStore& store, const PreparedApplyPlan& plan, bool reserved FC08_CONTEXT_PARAMETER) {
-    return applyPreparedPlanInternal(store, plan, reserved FC08_CONTEXT_ARGUMENT);
+AtomicApplyResult applyPreparedPlan(IndexedObjectStore& store, const PreparedApplyPlan& plan, bool reserved) {
+    return applyPreparedPlanInternal(store, plan, reserved);
 }
 
-AtomicApplyResult applyPreparedPlan(ReferenceObjectStore& store, ResourceManifest& manifest, const PreparedApplyPlan& plan, bool reserved FC08_CONTEXT_PARAMETER) {
-    auto result = applyPreparedPlan(store, plan, reserved FC08_CONTEXT_ARGUMENT);
+AtomicApplyResult applyPreparedPlan(ReferenceObjectStore& store, ResourceManifest& manifest, const PreparedApplyPlan& plan, bool reserved) {
+    auto result = applyPreparedPlan(store, plan, reserved);
     if (result.status == AtomicApplyStatus::kApplied && plan.manifest.has_value()) manifest = *plan.manifest;
     return result;
 }
-AtomicApplyResult applyPreparedPlan(IndexedObjectStore& store, ResourceManifest& manifest, const PreparedApplyPlan& plan, bool reserved FC08_CONTEXT_PARAMETER) {
-    auto result = applyPreparedPlan(store, plan, reserved FC08_CONTEXT_ARGUMENT);
+AtomicApplyResult applyPreparedPlan(IndexedObjectStore& store, ResourceManifest& manifest, const PreparedApplyPlan& plan, bool reserved) {
+    auto result = applyPreparedPlan(store, plan, reserved);
     if (result.status == AtomicApplyStatus::kApplied && plan.manifest.has_value()) manifest = *plan.manifest;
     return result;
 }

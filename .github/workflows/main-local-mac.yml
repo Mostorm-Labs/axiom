@@ -104,7 +104,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             ${{ runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
-            !/.aegis/results/
+            !/verification/fixtures/g5/
             !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
             ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
             ${{ !github.event.repository.private && '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf' || '' }}
@@ -121,10 +121,6 @@ jobs:
         if: runner.os == 'macOS' && !github.event.repository.private && env.DIRECT == 'true'
         working-directory: w${{ github.run_id }}
         run: bash .github/routing/mac-checkout.sh
-      - name: Include the archived review linked by the Apple documentation check
-        working-directory: w${{ github.run_id }}
-        shell: bash
-        run: git sparse-checkout add '/.aegis/results/G5-UR0b-candidate-r1/review-request.json'
       - name: Verify and restore the reviewed public font blobs
         if: env.DIRECT == 'true' && !github.event.repository.private
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd

@@ -6,9 +6,6 @@ namespace g5 = canvas::foundation::internal::g5;
 #include <new>
 #include <type_traits>
 #include "undoable_command.hpp"
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-#include "qualification_checkpoint.hpp"
-#endif
 
 namespace canvas::interaction {
 #if defined(AXIOM_MSE_OBSERVE_ALLOCATION)
@@ -137,10 +134,6 @@ std::optional<EditorHistory::PreparedEntry> EditorHistory::prepareValidatedRecor
     const semantic::Operation& forward, const std::vector<semantic::Operation>& inverse,
     std::vector<HistoryExpectation> before, std::vector<HistoryExpectation> after, bool admitted) {
     G5_SCOPE(g5History,g5::Tag::history_prepare,g5::Purpose::none);
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-    if (canvas::qualification::observing(fc08Qualification_)) return std::nullopt;
-    canvas::qualification::FaultScope fc08Scope{fc08Qualification_.get()};
-#endif
     if (!(admitted ? supportsUndoableCommand(forward.kind()) : supportedForward(forward)) || inverse.empty() || forward.id.isZero()) {
         return std::nullopt;
     }
@@ -150,19 +143,8 @@ std::optional<EditorHistory::PreparedEntry> EditorHistory::prepareValidatedRecor
         }
     }
     try {
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-        if (canvas::qualification::historyCheckpoint(fc08Qualification_, this,
-            canvas::qualification::Point::kHistBeforeReserve, forward, entries_.size(), cursor_)) return std::nullopt;
-#endif
         entries_.reserve(cursor_+1);
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-        PreparedEntry fc08Prepared{forward,inverse,std::move(before),std::move(after),admitted,{}};
-        if (canvas::qualification::historyCheckpoint(fc08Qualification_, this,
-            canvas::qualification::Point::kHistReady, forward, entries_.size(), cursor_)) return std::nullopt;
-        return fc08Prepared;
-#else
         return PreparedEntry{forward,inverse,std::move(before),std::move(after),admitted,{}};
-#endif
     } catch(const std::bad_alloc&) { return std::nullopt; }
 }
 std::optional<EditorHistory::PreparedEntry> EditorHistory::prepareIntentRecord(
@@ -190,16 +172,9 @@ std::optional<EditorHistory::PreparedEntry> EditorHistory::prepareIntentRecord(
 void EditorHistory::commitPrepared(PreparedEntry&& entry) noexcept {
     G5_SCOPE(g5History,g5::Tag::history_finalize,g5::Purpose::none);
     static_assert(std::is_nothrow_move_constructible_v<PreparedEntry>);
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-    if (canvas::qualification::observing(fc08Qualification_)) return;
-#endif
     entries_.resize(cursor_);
     entries_.push_back(std::move(entry));
     cursor_ = entries_.size();
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-    canvas::qualification::historyTransition(fc08Qualification_, this,
-        entries_.back().forward.id, entries_.back().forward.document_id, entries_.size(), cursor_);
-#endif
 }
 
 class HistoryCommandAdmission final : public semantic::OperationAdmission {
@@ -306,28 +281,16 @@ bool EditorHistory::submitFreshIntent(std::span<const semantic::Operation> opera
 } catch (const std::bad_alloc&) { return false; }
 
 bool EditorHistory::undo() {
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-    if (canvas::qualification::observing(fc08Qualification_)) return false;
-    canvas::qualification::FaultScope fc08Scope{fc08Qualification_.get()};
-#endif
     if (!canUndo()) return false;
     if (!entries_[cursor_ - 1].intentForwards.empty())
         return submitFreshIntent(entries_[cursor_ - 1].inverse, entries_[cursor_ - 1].after, false);
     if (!submitFresh(entries_[cursor_ - 1].inverse, entries_[cursor_ - 1].after, entries_[cursor_ - 1].admissionRequired)) return false;
     --cursor_;
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-    canvas::qualification::historyTransition(fc08Qualification_, this,
-        emittedOperationIds_.back(), entries_[cursor_].forward.document_id, entries_.size(), cursor_);
-#endif
     if (entries_[cursor_].admissionRequired) submit_.publishAdmitted();
     return true;
 }
 
 bool EditorHistory::redo() try {
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-    if (canvas::qualification::observing(fc08Qualification_)) return false;
-    canvas::qualification::FaultScope fc08Scope{fc08Qualification_.get()};
-#endif
     if (!canRedo()) return false;
     if (!entries_[cursor_].intentForwards.empty())
         return submitFreshIntent(entries_[cursor_].intentForwards, entries_[cursor_].before, true);
@@ -337,10 +300,6 @@ bool EditorHistory::redo() try {
         forward.payload=semantic::RestoreObjectsOp{insert->objects};
     if (!submitFresh(std::span<const semantic::Operation>(&forward, 1), entries_[cursor_].before, entries_[cursor_].admissionRequired)) return false;
     ++cursor_;
-#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-    canvas::qualification::historyTransition(fc08Qualification_, this,
-        emittedOperationIds_.back(), entries_[cursor_ - 1].forward.document_id, entries_.size(), cursor_);
-#endif
     if (entries_[cursor_ - 1].admissionRequired) submit_.publishAdmitted();
     return true;
 } catch (const std::bad_alloc&) { return false; }

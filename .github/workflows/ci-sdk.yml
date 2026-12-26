@@ -43,10 +43,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !/.aegis/
       - name: Require an evidence-free test checkout
         shell: bash
         run: test ! -e .aegis

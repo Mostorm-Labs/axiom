@@ -4,7 +4,7 @@
 
 ## 1. Role
 
-P30/P31 implementation owner：把观测缺口变成具体可执行的纵向切片。控制面负责独立审查 UR0a、接纳本包并冻结执行窗口；本会话不自发签发 P34/G5 PASS。待审记录见 [review-request.json](../../../../.aegis/results/G5-UR0b-candidate-r1/review-request.json)。
+P30/P31 implementation owner：把观测缺口变成具体可执行的纵向切片。控制面负责独立审查 UR0a、接纳本包并冻结执行窗口；本会话不自发签发 P34/G5 PASS。待审记录见 [review-request.json](https://github.com/Mostorm-Labs/axiom/blob/772a44ecb37d43438fe9678fc17cbd17d32dc99f/.aegis/results/G5-UR0b-candidate-r1/review-request.json)。
 
 ## 2. Authority
 
