@@ -2,8 +2,10 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ACCEPTED = ROOT / "corpus/semantic/v1/g1-04-c/generated"
@@ -34,5 +36,11 @@ if __name__ == "__main__":
     output = Path(sys.argv[1]).resolve()
     if output.is_relative_to(ROOT):
         raise ValueError("use a build directory outside verification/")
-    subprocess.run([sys.executable, ROOT / "fixture-author/compile_g1_04_c.py", "--output", output], check=True)
+    # Always start empty. A previous successful build must never mask a missing output.
+    with tempfile.TemporaryDirectory() as directory:
+        fresh = Path(directory)
+        subprocess.run([sys.executable, ROOT / "fixture-author/compile_g1_04_c.py",
+                        "--output", fresh], check=True)
+        verify(fresh)
+        shutil.copytree(fresh, output, dirs_exist_ok=True)
     verify(output)
