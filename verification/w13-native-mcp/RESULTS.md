@@ -110,3 +110,64 @@ proves neither MCP Live end-to-end nor persistence, production UI or Linux and
 Windows execution. The initial `npm pack --prefix` attempt used the wrong
 working-directory convention and failed with ENOENT; the recorded packages
 were built successfully using explicit package directory arguments.
+
+## Windows TypeScript file-helper limitation
+
+The coordinator relayed an actual HIMEKO Windows 10 x64 result for source
+`1d43324ab5e5dd06510fdabe76b5860745e95ad9`: TS MCP 0.6.6 initialized and
+listed eight tools, while `open_board` and `query_board` returned
+`FILE_OPERATION_FAILED` without changing the fixture; W11
+`file_outcome_test.py` also failed. The worker reported Python 3.12.10 lacks
+`O_DIRECTORY`, `O_NOFOLLOW`, `O_NONBLOCK` and `dir_fd`. This is a reported
+platform result, not a local Windows run; the exact child executable and
+installed-package hashes remain for that worker to confirm.
+
+The helper in the 0.6.6 baseline, the `a127f7c4fc8d599359de903e393e34b6793e5220`
+0.7.0 source, and the macOS-installed 0.7.0 package's `dist/files.py` is
+byte-identical, SHA-256
+`a934e9dbdb72906f4d20ed74c02db9a0138df2e9f9d807eafad9da536f54335c`.
+Between those source revisions, `server.ts` changed only its MCP-reported
+version, from 0.6.6 to 0.7.0; the file outcome test is unchanged. Thus the
+macOS installed 0.7.0 pass does not establish Windows file support and a
+version bump alone does not remove this limitation.
+
+The Node server launches `python3` per file operation. The helper opens the
+granted directory with `O_DIRECTORY|O_NOFOLLOW`, checks its identity, opens
+reads relative to the handle with `O_NOFOLLOW|O_NONBLOCK`, and creates and
+fsyncs a temporary file before a no-replace, directory-relative hard link.
+Missing `O_DIRECTORY` or `O_NOFOLLOW` raises `AttributeError` before the root
+is opened, caught as `FILE_OPERATION_FAILED`; a missing executable can produce
+the same public error, so the exact invoked interpreter must be checked before
+attributing a particular remote run solely to flags. On macOS, a test-only
+subprocess removed those three attributes before loading the installed 0.7.0
+helper: both read and create returned `FILE_OPERATION_FAILED`, the source was
+unchanged and no output appeared. This is a controlled simulation of missing
+attributes, not a Windows platform test. W11's outcome test invokes
+`sys.executable` directly and expects an injected cleanup failure **after**
+publication; failure before opening the directory does not test that outcome.
+The TS README explicitly requires POSIX operations and does not qualify Windows.
+
+There is no Windows fallback in this TS helper. Do not remove flags, fall back
+to unchecked path operations, replace the target, or automatically replay a
+write. Native's Windows file adapter has handle-relative access, reparse-point
+checks, a flushed temporary output and a no-replace publication path, but the
+existence of that implementation is not Windows acceptance or an automatic
+fallback. It must be independently verified on the target and does not make
+TS capable of reopening there. If an already supported POSIX host is used for
+TS recovery, stop/fence the old writer and inspect the authorized output and
+actual content before any deliberate transfer or new write; never reuse a
+foreign revision. HIMEKO reports no WSL distribution, and no alternative
+Windows-hosted POSIX path has been qualified in this task.
+
+For minimal confirmation on the existing Windows worker: record `where python3`
+and `python3 -c` output for version, flag and `os.supports_dir_fd` availability;
+compare the running `dist/files.py` digest to the value above; test the helper's
+read and exclusive create directly with a disposable authorized directory and
+record exit code, stderr and pre/post file hashes; distinguish interpreter
+startup failure from helper failure. Continue the independently planned Native
+checks with existing target security tests for directory replacement, reparse
+points, no-replace and unknown outcome, using synthetic inputs. Do not present
+handshake, a mocked helper, or an SDK-less CLI as a successful cross-entry
+100-round file comparison. Windows 0.7.0 execution and secure TS-on-Windows
+file operations remain unverified/unsupported by the observed path; Live and
+other product paths are separate.
