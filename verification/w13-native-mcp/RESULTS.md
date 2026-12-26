@@ -166,9 +166,8 @@ On Windows x64, both Native candidates reportedly completed 100/100 rounds.
 In each candidate's injected lost-response case the worker reports exactly one
 write and matching subsequent draft and file readbacks. These are Native
 readback results: they do **not** establish a TypeScript file rollback. The
-exact two candidate source/build revisions, artifact hashes, per-operation
-latency distributions, complete client/error coverage, and the fault-injection
-mechanism are still needed to identify and interpret those measurements.
+candidate identities, measurements and fault-injection mechanism were later
+reported and are recorded in the final receipt below.
 
 The 0.6.6 and 0.7.0 Windows `dist/files.py` both matched SHA-256
 `a934e9dbdb72906f4d20ed74c02db9a0138df2e9f9d807eafad9da536f54335c`.
@@ -183,9 +182,9 @@ the same interpreter, and Node launched it successfully. On that interpreter
 with empty stdout and `FILE_OPERATION_FAILED` on stderr; the input digest
 `e5c43f767d75cfdf2f984d55d75b26470aaadcb0b40915ba810e043bcba15ea6`
 was unchanged and no output file appeared. These direct helper checks do not
-prove a complete 0.7.0 end-to-end result. The 0.6.6 end-to-end file failures
-and W11 failure remain as previously reported. Neither a Windows TS file
-comparison nor Native-to-TS file fallback passed.
+by themselves prove a complete 0.7.0 end-to-end result. The later worker
+receipt separately reports 0.7.0 end-to-end failures, as recorded below.
+Neither a Windows TS file comparison nor Native-to-TS file fallback passed.
 
 ### Platform decision and open evidence
 
@@ -196,8 +195,103 @@ browser Web Runtime tests described above. Windows has the relayed Native
 cannot be marked as a passing Native-versus-TS switch. Linux has no real-host
 execution or accepted full Native SDK/Skia target; it remains uncovered. W14
 must separately accept each platform before changing the default entry; this
-record does not change it. Confirmation is still needed for Windows source and
-build revisions, manifest/CLI/TS package and helper hashes, client and command
-line, latency sample counts and quantiles, loss-injection order, output and
-security test coverage, and final worker receipt. No result implies power-loss
+record does not change it. The final Windows receipt was relayed later and is
+recorded below. No result implies power-loss
 durability, real product UI, remote transport, or full Live qualification.
+
+## Final Windows worker report
+
+The following is the coordinator's relay of HIMEKO worker
+`ctx_8c3b7dea756e`, **not** a local run or an independently inspected original
+report. The reported `out/w13/report.json` SHA-256 is
+`139289567aaeb5917264c822e8b780e76b261c2aa976a8970f38f82c0255fee4`.
+Windows 10 19045 x64, MSVC 14.51, Node 24.18.0 and locked dependencies were
+used for two separate clean builds of Native SDK 2.11.0.0 (`NOT_QUALIFIED`).
+Each had 22/22 manifest file hashes verified, DLL C ABI version/source checks,
+an independent headless C consumer, and CLI read/write/render checks. A prior
+ctypes attempt lacked ICU in its host directory; a separately configured native
+host passed, so the first attempt is not counted as a pass.
+
+The worker reports Native MCP 0.1.0 using the official MCP SDK 1.32.3 Client
+and StdioClientTransport. Each candidate used 100 resident `patch_board` and
+100 `query_draft` samples, nearest-rank milliseconds:
+
+| Clean source / TS version | Patch p50/p95/p99 | Read p50/p95/p99 | CLI CTest |
+| --- | --- | --- | --- |
+| `1d43324ab5e5dd06510fdabe76b5860745e95ad9` / 0.6.6 | 0.310 / 0.413 / 0.488 | 0.219 / 0.295 / 0.339 | 11/11 |
+| `a127f7c4fc8d599359de903e393e34b6793e5220` / 0.7.0 | 0.294 / 0.420 / 0.509 | 0.214 / 0.290 / 0.371 | 10/11 |
+
+| SHA-256 | Original | Integration |
+| --- | --- | --- |
+| SDK manifest | `e1cef506c4b6010b4924efa8f12dcb8a3b55ddf8f20d13dab9be45a28b412380` | `87e5af1cd3fa1898798134cfa88ee2ae8ab57634c732665685fe22f1f8d5b082` |
+| Native CLI | `34c26d8107425f5174e7259875cb80cc5fb3bc489c47f856e35cfebc7c5ca45f` | `3a02ab0c8c290f0929b3e241d73e581a54ebe440752dd86b5791c8cd577dcde4` |
+| Native DLL | `21cf509bca5b6aadce041b4171071677002659dbb156bf4cdd18dbd41069f259` | `dbe9912e72c615e3e64b13d84d41e00d76ba5a88fda03624177fd0859358fbde` |
+| TS server.js | `13d529ed087576a149a89179b49d715defb8d7fc9837825335daa35873dbd284` | `2afb3478e41996d99e5a379db059edb7e29ba3e30714c895c46d24fba9ea0cdf` |
+
+Both ICU files had SHA-256
+`9f48c7f9c7c94d516a14870707e910ab94d75ae640ff6842c4af53276cd26ebe`.
+The independent Native probe checked nine tools, full scene and revision per
+round, `STALE`, `INVALID_ARGUMENTS`, and `OUTPUT_EXISTS`; final scene SHA-256
+was `6a68c60ada80c2dc2475995e8763d206d2aee7e208705bb5aa671b1a5f9c8201`.
+For each candidate a new sample moved the first object by 7: the relay sent
+one save and dropped its actual response; after timeout -32001 at 1500 ms,
+the worker read the live draft, revision and full output without replay. The
+source remained unchanged and saved-file SHA-256 was
+`a1f3e54d4f86516db1ad3f5be22ae2dc71026544b6733c14b6d96332e8218e53`.
+After stopping Native, reopening through the corresponding TS server failed.
+The Native checks also covered invalid paths, case-insensitive same name,
+directory replacement, size limit, concurrent creates, no overwrite and an
+existing CLI junction target. Full reparse-point coverage, actual power loss,
+Live, production clients and Runtime document persistence remain untested.
+
+Both actual TS stdio entries initialized and listed eight tools, but
+`open_board`, `query_board`, and fallback reopen returned
+`FILE_OPERATION_FAILED`; successful file rounds were zero. Both W11
+`compare.py` and `file_outcome_test.py` exited 1, the latter before publication.
+The cross-entry `compare.mjs` invocation exited at the TS open and emitted no
+complete JSON, so the independent Native samples are not a passing comparison.
+The integration CTest failure was `command_contract_vectors`; its local
+diagnosis and correction are described below. Linux remains uncovered.
+
+The worker reported the cross-entry command below for each `$i` in 1 and 2;
+its standalone Native observations used `node out/w13/native-probe.mjs $i`.
+The retained `native-probe.mjs` in this directory is an independently written
+reproduction of the described workflow, not a byte-identical copy of that
+unretained worker script.
+
+```text
+node out/w13/verification/w13-native-mcp/compare.mjs out/w13/ts$i/mcp/node_modules/@modelcontextprotocol/sdk out/w13/cli$i/bin/axiom.exe out/w13/ts$i/mcp/dist/server.js tools/axiom-cli/examples/scene.json out/w13/tmp 100
+```
+
+## Merged command contract diagnosis
+
+On macOS, `python3 tools/command-contract/generate.py --check` passed because
+it checks generated artifacts against the source contract. The separate
+`verification/command-contract/test_contract.py` failed at its Live name
+assertion: its literal-call regex saw 20 of 22 commands and missed two entries
+registered by the loop in `live-stdio.ts`. The detection was changed to match
+literal tuple entries only when they are bound to the actual registration loop;
+it still requires the entire generated name/description set and checks the
+loop methods against the contract. Four negative/positive regression checks
+cover removing each loop entry, removing its registration, and a wrong method.
+The Native draft-vector test then passed all eight corpus cases locally; the
+targeted `command_contract_vectors` CTest passed 1/1. This does not rewrite
+the reported Windows integration result of 10/11.
+
+A real official MCP client connected to the opt-in installed TS Live stdio
+server, discovered all 22 contract tools plus two P1 extensions and checked
+their descriptions. `live_intent_preview` and `live_intent_transform` each
+rejected an absent target before dispatch. Separately, the existing
+`w16-native-gateway.test.mjs` actually invoked both through the Gateway against
+a real macOS Native owner; `intent-mcp.test.mjs` checked session ownership and
+unknown-result readback with a simulated RPC. Both passed. The Live Gateway and
+opt-in Live stdio use `registerLiveRpcTools`; the default file-draft stdio does
+not expose those Live tools. This evidence shows a verification detector defect
+for these tested paths, not that all deployments or platforms are qualified.
+
+The retained independent `native-probe.mjs` was run on macOS against the
+merged Native candidate and official client: 100/100 full draft patch/read
+pairs, error checks and injected loss/readback passed. Patch p50/p95/p99 was
+0.144/0.349/0.491 ms; read was 0.102/0.317/0.447 ms. The final scene and
+fault-file SHA-256 matched the Windows values above. This local run qualifies
+the reproduction script on macOS only; it has not yet been run on Windows.

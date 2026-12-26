@@ -51,6 +51,26 @@ python3 verification/w11-contracts/compare.py "$NATIVE_BIN" "$TS_SERVER"
 python3 verification/w11-contracts/file_outcome_test.py
 ```
 
+To reproduce the Native-only portion when the TS file path is unavailable:
+
+```sh
+node verification/w13-native-mcp/native-probe.mjs \
+  "$MCP_SDK_ROOT" "$NATIVE_BIN" \
+  "$PWD/tools/axiom-cli/examples/scene.json" "$PWD/out/w13/tmp" 100
+python3 verification/command-contract/test_contract.py "$NATIVE_BIN"
+python3 verification/command-contract/test_live_discovery.py
+node verification/command-contract/live_stdio_probe.mjs "$MCP_SDK_ROOT" "$TS_SERVER"
+```
+
+The independent Native probe checks 100 full scene/revision reads and patches,
+error results, source preservation, and one injected dropped save response with
+readback before closure. It cannot establish TS interoperability or fallback.
+The Live stdio probe only checks discovery, descriptions and rejection of an
+absent target; the separate W16 Native Gateway test exercises actual calls.
+On Windows use the equivalent absolute paths and output directory in PowerShell.
+To rerun the cross-entry comparison use `compare.mjs` above and report its
+failure honestly if the TS file helper remains unavailable.
+
 `MCP_SDK_ROOT` is the directory `node_modules/@modelcontextprotocol/sdk`,
 `NATIVE_BIN` is the installed `axiom`/`axiom.exe`, and `TS_SERVER` is its
 matching `dist/server.js`. Save the JSON output and both source and artifact

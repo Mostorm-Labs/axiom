@@ -8,6 +8,37 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+
+def live_registrations(source):
+    """Extract literal registrations and literal tuples bound to a registration loop."""
+    direct = re.findall(
+        r"registerTool\('([^']+)',\{description:commandDescriptions\.([a-z_]+)", source)
+    registrations = dict(direct)
+    assert len(direct) == len(registrations), 'duplicate literal registration'
+    methods = {}
+    loop = re.compile(
+        r"for\s*\(\s*const\s*\[\s*(\w+)\s*,\s*(\w+)\s*\]\s+of\s*"
+        r"\[(?P<entries>(?:\s*\[\s*'[^']+'\s*,\s*'[^']+'\s*\]\s*,?)+)\]"
+        r"\s+as\s+const\s*\)\s*server\.registerTool\(\1\s*,\s*"
+        r"\{\s*description\s*:\s*commandDescriptions\[\1\]", re.S)
+    for match in loop.finditer(source):
+        for name, method in re.findall(r"\[\s*'([^']+)'\s*,\s*'([^']+)'\s*\]", match['entries']):
+            assert name not in registrations, ('duplicate registration', name)
+            registrations[name] = name
+            methods[name] = method
+    return registrations, methods
+
+
+def verify_live_registrations(source, generated):
+    registrations, loop_methods = live_registrations(source)
+    expected = {t['name']: t for t in generated if t['domain'] == 'live'}
+    assert registrations == {name: name for name in expected}, (
+        'live registrations mismatch', sorted(set(expected) - set(registrations)),
+        sorted(set(registrations) - set(expected)))
+    for name, method in loop_methods.items():
+        assert expected[name].get('method') == method, (name, method, expected[name].get('method'))
+
+
 def expand(value, values):
     if isinstance(value, str) and value.startswith('$'):
         return values[value[1:]]
@@ -63,10 +94,7 @@ def main():
             assert actual['inputSchema'] == resolve(tool['inputSchema']), (tool['name'], actual['inputSchema'], resolve(tool['inputSchema']))
         assert set(observed) == {t['name'] for t in generated if t['domain'] == 'draft'}
         live_source = (ROOT / 'packages/axiom-mcp/src/live-stdio.ts').read_text()
-        live_tools = dict(re.findall(
-            r"registerTool\('([^']+)',\{description:commandDescriptions\.([a-z_]+)", live_source))
-        expected_live = {t['name'] for t in generated if t['domain'] == 'live'}
-        assert live_tools == {name: name for name in expected_live}
+        verify_live_registrations(live_source, generated)
         # P1 extends W0 discovery; these two routes are not W0 commands.
         extensions = set(re.findall(r"registerTool\('([^']+)',\{description:'", live_source))
         assert extensions == {'live_sessions', 'live_select'}
