@@ -144,3 +144,62 @@ queries only; it does not validate a process tree or establish network
 isolation. See RESULTS for the prerequisites and remaining independent-client
 gap. Do not launch WebKit in the real user's account as a substitute for an
 isolated GUI environment.
+
+`native-client-driver.c` and `native-client.py` are an independent macOS
+headless application for the installed Native C ABI. The C driver links the
+installed public header and framework; the Python shell owns the AXMB
+container and atomic no-replace publication. It never opens a managed store or
+borrows a W5 lease. The editable input must be a closed, synthetic, explicitly
+authorized W5-exported project named `new.axiom`, with the known document,
+shape and resources described in RESULTS. `native-client-reopen.mjs` then
+reopens its output through the installed exclusive W5 service and official
+MCP client, checking objects, resources, PNG and both file hashes. The W5
+producer must be stopped before starting the independent client; the W5
+reopener starts only after that client exits. The scripts use new output names
+and do not automatically replay an uncertain operation.
+
+The following records the macOS run; use a **new** run directory and acquire
+the coordinator's exclusive build/browser window before compiling or running.
+Verify the install manifest, source revision and SDK binary against trusted
+handoff values, and use only a private test copy of the previously closed W5
+output. `$SOURCE` below is the worktree, and `$CANDIDATE` is its isolated
+candidate directory containing the installed `native-sdk`, `generated-host`
+and retained W5 drill. The profile uses no ambient source files at runtime.
+
+```sh
+SOURCE="$(pwd -P)"
+CANDIDATE="$SOURCE/out/w14-candidate"
+RUN="$CANDIDATE/native-client-new-run"
+EXPECTED=3231dec166d958b6e2f9fc4f99073b1ac5a15aca67a17595e0a22cad36b7b940
+mkdir -m 700 "$RUN"
+mkdir -m 700 "$RUN/home" "$RUN/tmp" "$RUN/projects"
+cp "$SOURCE/verification/w14-install/native-client.py" "$RUN/client.py"
+cp "$SOURCE/verification/w14-install/native-client-reopen.mjs" "$RUN/reopen.mjs"
+cp "$CANDIDATE/upgrade-rollback-run/projects/new.axiom" "$RUN/projects/new.axiom"
+test "$(shasum -a 256 "$RUN/projects/new.axiom" | cut -d ' ' -f 1)" = "$EXPECTED"
+clang -isysroot /Applications/Xcode-27.0.0.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk \
+  -std=c11 -Wall -Wextra -Werror -I "$CANDIDATE/native-sdk/include" \
+  -F "$CANDIDATE/native-sdk/lib" "$SOURCE/verification/w14-install/native-client-driver.c" \
+  -framework axiom -Wl,-rpath,"$CANDIDATE/native-sdk/lib" -o "$RUN/native-client-driver"
+python3 "$SOURCE/verification/w14-install/isolation-probe.py" \
+  --source "$SOURCE/CMakeLists.txt" --candidate "$CANDIDATE/native-sdk/native-manifest.json" \
+  --user-root /Users/qing --candidate-root "$CANDIDATE"
+BASE="(version 1)(allow default)(deny file-read-data (subpath \"/Users/qing\"))(allow file-read-data (subpath \"$CANDIDATE\"))(deny file-write* (subpath \"/Users/qing\"))(allow file-write* (subpath \"$CANDIDATE\"))"
+CLIENT_PROFILE="$BASE(deny network-outbound)(deny network-inbound)"
+/usr/bin/sandbox-exec -p "$CLIENT_PROFILE" /bin/cat "$SOURCE/CMakeLists.txt" >/dev/null  # must fail
+/usr/bin/sandbox-exec -p "$CLIENT_PROFILE" /bin/cat "$CANDIDATE/native-sdk/native-manifest.json" >/dev/null  # must pass
+HOME="$RUN/home" TMPDIR="$RUN/tmp" PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+  /usr/bin/sandbox-exec -p "$CLIENT_PROFILE" /usr/bin/python3 "$RUN/client.py" \
+  "$RUN/native-client-driver" "$RUN/projects" "$EXPECTED" independent > "$RUN/client-2.log"
+HOST_PROFILE="$BASE(deny network-outbound)(allow network-outbound (remote ip \"localhost:*\"))"
+HOME="$RUN/home" TMPDIR="$RUN/tmp" PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+  /usr/bin/sandbox-exec -p "$HOST_PROFILE" node "$RUN/reopen.mjs" \
+  "$CANDIDATE/generated-host" "$CANDIDATE/native-sdk" "$RUN" > "$RUN/reopen.log"
+```
+
+The exact macOS SDK path above was present on the tested machine; select the
+installed system SDK when reproducing elsewhere. Confirm sandbox controls and
+both process exit statuses before treating outputs as evidence. If publication
+or process outcome is unknown, stop, inspect and read back existing files;
+do not replay against the same names. The test client is not a general-purpose
+file importer, GUI application, or platform qualification suite.

@@ -241,3 +241,135 @@ evidence. File-URL module loading, WASM and secure-context support also remain
 unverified. If any prerequisite fails, stop without editing; do not disable a
 browser sandbox or relax the source and user-data protections. The original
 fixture and the second Chrome log were rehashed and matched the values above.
+
+### Windows x64 independent worker report
+
+The HIMEKO Windows worker reported these results for the exact product
+candidate `099372fee96a421a025acc50fbe95712770a3edb` on Windows 10 build
+19045 x64 with MSVC 14.51. The locally built Native SDK 2.11.0.0 remains
+NOT_QUALIFIED. Its 22 manifest entries matched, and the independent C version
+and headless probes, DLL and ICU checks, and CTest 11/11 passed. SHA-256:
+
+| Worker-reported artifact | SHA-256 |
+| --- | --- |
+| Native manifest | `fc19d3fc3428eb28f9329aa901c0786589350f7fbd18cee19c1288b6b6281083` |
+| CLI | `148ede4396dbbc8d02e4d0ce5630fc00086a3bca4b362e7426888c56162f0de9` |
+| DLL | `10bfc56766e547c1dada48e1797ac70571458537a5d785b9d070d1c3cff73af3` |
+| ICU | `9f48c7f9c7c94d516a14870707e910ab94d75ae640ff6842c4af53276cd26ebe` |
+| Worker report.json | `0559637445ee7039c9c2dda1e2f97efbab1d1d9c92062857ba858251da78f9d6` |
+
+With Node 24.18.0 and official MCP SDK 1.32.3, the worker discovered the nine
+Native 0.1.0 tools and passed 100 full Scene-draft write/read and revision
+rounds and three error boundaries. Write p50/p95/p99 were
+0.283/0.447/0.505 ms; read p50/p95/p99 were 0.196/0.324/0.443 ms. In each
+of two independent dropped-response trials the save was forwarded once,
+then read back without replay; the file SHA-256 was
+`a1f3e54d4f86516db1ad3f5be22ae2dc71026544b6733c14b6d96332e8218e53`.
+These are Scene draft results, not AXMB project or Live persistence results.
+
+The TS 0.7.0 source facade `server.js` SHA-256 was
+`2afb3478e41996d99e5a379db059edb7e29ba3e30714c895c46d24fba9ea0cdf`.
+Eight tools were discovered, but `open_board` and `query_board` returned
+`FILE_OPERATION_FAILED` both for the original fixture and for the saved file
+after the old writer and forwarder were stopped; CPython 3.12.10 lacks
+`os.O_DIRECTORY`. The W5 host lacks `fcntl` on Windows, and `project-files.py`
+empty-directory identify returned `PROJECT_FILE_IO_FAILED`. Thus Windows
+engineering projects, independent-client round trip, upgrade and rollback,
+and Native default selection did not pass. Linux remains unverified.
+
+### macOS independent Native SDK client round trip
+
+The resource-bearing `new.axiom` from the earlier old/new/old W5 drill was
+exported by the installed current W5 owner after an MCP edit and managed save;
+that owner had stopped before the next process opened a private copy. Its
+document ID was `481914a27d4e4ea882028dd146bd0123`, revision 11, SHA-256
+`3231dec166d958b6e2f9fc4f99073b1ac5a15aca67a17595e0a22cad36b7b940`.
+The independent test client is its own shell and a separate C process, linked
+only to the installed SDK public header and framework. It is not the W5 host,
+not a product UI, and does not use Scene JSON. It implements AXMB container
+handling and W6 no-replace publication itself; semantic editing and snapshot
+capture use the SDK's independent Runtime. It does not write a W5 managed
+store, acquire a W5 lease, or reuse a W5 revision token.
+
+The isolated client loaded the same-source SDK 2.11.0.0 framework
+`129fe78483b4f188462fb80dd6ef3e741029b34a83cfdec7df19b777f5e87d7e`
+(manifest `b9871d38f9ad31c0ff4ad339cb6857624431080e1f6a2fa1b1f9f1a8dcb0a954`,
+all 23 files previously checked) and its build identity reported clean revision
+`099372fee96a421a025acc50fbe95712770a3edb`. The linked C driver SHA-256 was
+`f3702da4365a4ec265cd6954499a995eb106d7605967ecbf900311fcb0a0a89d`.
+It restored the snapshot and resources, changed the existing rectangle's x
+translation 90→102 using the fresh generation, verified the other three
+objects unchanged, captured a fresh revision 12 checkpoint and exported PNG.
+The AXMB output SHA-256 was
+`98bf4cac6676fd15e5c78281bf07d3bbe4d9655c44cf32f565b380d6c66197fc`;
+the PNG SHA-256 was
+`cba274990c6cf778bcbcfa3c63f570d9da85f617ffb0c8dc165ce481881ad1b9`
+and differed from the before image
+`c26e1df8cefecfabe5a9469c2fa972f4763135a8cf8e8b6bd891f18674bd3e0a`.
+A second publication to the same name was rejected and both files were
+subsequently read and hashed; the original stayed unchanged.
+
+After the independent process closed, a fresh installed W5 host opened the
+output and exposed it through the official MCP client. The returned document
+identity and all four object identities, kinds and transforms matched the
+independent client's readback, including the moved shape. The three resource
+IDs, types, revisions, lengths and SHA-256 values matched; the W5 bundle
+restore verifies and publishes each required resource. Its PNG hash matched
+the independent PNG exactly. This is an independent headless Native client
+interoperation result, not proof of a separate existing product or Web browser.
+
+The client and its Native driver ran in an OS profile denying user-home
+file-data reads outside the candidate, denying user-home writes outside it,
+and denying inbound and outbound network. A known source file read failed,
+the installed candidate manifest read succeeded, and a loopback connect was
+denied with EPERM. The calibrated companion profile actually checked outside
+write denial, candidate write allow and non-loopback network denial. The
+reopening W5 host used the same source and write rules with loopback allowed
+for its Gateway. The client's first attempt failed before editing or publishing
+because the test expected the `version` reply under `value`; the source was
+read back unchanged and no output existed before correcting the harness. The
+first compile also failed for missing macOS sysroot; the second used the
+explicit SDK path. These failures are not counted as passing runs.
+
+This passes the bounded macOS independent Native client round trip only. The
+prior Chrome failures remain Web-specific gaps; no existing product UI,
+Windows project round trip, Linux execution or whole-platform default-entry
+qualification is claimed. Recheck the integration baseline and all affected
+gates before any default change.
+
+### Delivery coverage and merge boundary
+
+| Delivery | Evidence and scope |
+| --- | --- |
+| Native SDK and runtime | macOS arm64 2.11.0.0, 23/23 manifest hashes rechecked; Windows worker's x64 22/22 and CTest reported above; both are NOT_QUALIFIED. |
+| Native CLI | Same-source macOS CLI and ZIP identity and offline MCP Scene-draft checks above; Windows worker reported its same-source CLI and nine-tool checks above. |
+| npm | Same-source Web SDK 2.11.0, MCP 0.7.0 and opt-in W5 host packages installed locally; package and locked dependency evidence and hashes are above. Nothing was published. |
+| Checklist and instructions | Native, Web and local-host manifests, release verifier, `tools/release/headless-local.md` and this directory's reproducible verification instructions. These local hashes are not signatures. |
+| Verification clients | Installed W5/MCP, version drill, independent Native C ABI client and installed-host reopen checks described above. Prior browser attempts are retained as failures. |
+
+At the latest remote check, `integration/axiom-w10-w24` was still
+`4c915dfb8bcfa35e7c1ea7f065d684742c42032e`, an ancestor of the local
+candidate. The resulting local merge is therefore the final verification
+commit's tree without a merge conflict. The exact final commit and tree are
+reported separately to the coordinator after committing this evidence; they
+cannot be embedded self-referentially in this file. The tested product files
+and SDK artifacts are from `099372fee96a421a025acc50fbe95712770a3edb`;
+subsequent commits change only `verification/w14-install`. The successful
+independent client and reopen scripts were compared byte-for-byte with their
+staged copies. Any later product or exercised-script change, or integration
+advance, requires an affected-path rebuild and rerun against the new merged
+tree; the current result does not assert that future result.
+
+The baseline-to-candidate diff changes neither `sdk/`, the MCP source and
+package entry declarations, nor `packages/axiom-live`. The opt-in local host
+uses the existing authorized Gateway and its real MCP calls passed in the
+macOS runs. The matching Web package's 48 manifest entries and root exports
+were verified, and the Web adapter remains present; the two source-denied
+Chrome launches failed before application readiness, so there is no new
+browser interoperability pass.
+
+| Platform | Native default decision |
+| --- | --- |
+| macOS arm64 | Keep existing default: independent Native client passed its bounded round trip, but browser and real product coverage are missing. |
+| Windows x64 | Keep existing default: Native draft tests passed, but TS file reads and W5 project host failed; no project round trip or upgrade/rollback. |
+| Linux x64 | Keep existing default: accepted full Native/Skia host and real execution remain unverified. |
