@@ -152,11 +152,11 @@ test('release admission checks both tag and manual source before fan-out', async
 })
 test('owner proof rejects a foreign run, retry, missing result and tag drift',async()=>{
   const verifyProof = githubScript('sdk-execute','  regression-proof:\n')
-  const proof = {...env,FORMAL:'true',RESULT:'success',PROOF:'11:1:'+sha+':'+ref}
+  const proof = {...env,FORMAL:'true',RESULT:'success',PROOF:'common:11:1:'+sha+':'+ref}
   await verifyProof(mockGit(),candidate,{env:proof})
   await verifyProof({},candidate,{env:{FORMAL:'false',RESULT:'skipped'}})
   for (const change of [{RESULT:'cancelled'},{RESULT:'failure'},{RESULT:'skipped'},{PROOF:''},
-    {GITHUB_RUN_ATTEMPT:'2'},{PROOF:'12:1:'+sha+':'+ref},{PROOF:'11:1:other:'+ref}])
+    {GITHUB_RUN_ATTEMPT:'2'},{PROOF:'11:1:'+sha+':'+ref},{PROOF:'common:12:1:'+sha+':'+ref},{PROOF:'common:11:1:other:'+ref}])
     await assert.rejects(verifyProof(mockGit(),candidate,{env:{...proof,...change}}))
   await assert.rejects(verifyProof(mockGit('moved'),candidate,{env:proof}))
 })

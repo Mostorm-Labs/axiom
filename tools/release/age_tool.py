@@ -17,6 +17,7 @@ import zipfile
 VERSION = 'v1.4.0'
 BASE = f'https://github.com/FiloSottile/age/releases/download/{VERSION}/age-{VERSION}-'
 PINS = {
+    ('Linux', 'x86_64'): ('linux-amd64.tar.gz', 19429511, '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd'),
     ('Darwin', 'arm64'): ('darwin-arm64.tar.gz', 18128277, '4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876'),
     ('Windows', 'amd64'): ('windows-amd64.zip', 20272849, '127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f'),
 }

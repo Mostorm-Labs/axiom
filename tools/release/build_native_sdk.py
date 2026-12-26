@@ -138,6 +138,13 @@ def build(target, directory, output, ndk=None, offline=False, nearhub_import=Tru
         raise ValueError('macOS ad hoc signing requires the macos-arm64 target')
     _compile_install(target, directory, output, ndk, offline, nearhub_import,
                      skia_cache=skia_cache, skia_install_root=skia_install_root)
+    return finish_install(target, output, nearhub_import, macos_adhoc_sign)
+
+
+def finish_install(target, output, nearhub_import, macos_adhoc_sign):
+    """Seal and hash the actual AxiomNative component, including a joint MSVC build."""
+    if (output / 'native-manifest.json').exists():
+        raise ValueError('Refusing to reseal a previously installed SDK')
     if target == 'windows-x64' and os.getenv('AXIOM_RECIPIENT'):
         from tools.release.local_delivery import sign_windows
         sign_windows('winrn', output/'bin/axiom.dll')

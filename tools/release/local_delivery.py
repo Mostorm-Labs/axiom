@@ -35,11 +35,21 @@ RN = {'winrn': ['-windows'], 'apple': ['', '-ios', '-macos', '-android']}
 
 def include_rn():
     # Keep standalone validation independent of the signed SDK publication plan.
-    return os.getenv('GITHUB_EVENT_NAME') != 'push' or 'reactNative' in release_plan(REPO)
+    return ('/rn-sdk-release.yml@' in os.getenv('GITHUB_WORKFLOW_REF', '')
+            or 'reactNative' in release_plan(REPO))
+
+
+def include_mcp():
+    return 'mcp' in release_plan(REPO)
 
 
 def delivery_roles():
-    return ROLES if include_rn() else {k: v for k, v in ROLES.items() if k != 'winrn'}
+    roles = {name: files.copy() for name, files in ROLES.items()}
+    if not include_rn():
+        del roles['winrn']
+    if not include_mcp():
+        roles['web'].remove(MCP_ARCHIVE)
+    return roles
 
 
 def rn_names(role, build):
@@ -156,7 +166,7 @@ def windows_signing_required(role):
             raise ValueError('Unqualified signing host')
         return True
     if (e.get('RUNNER_ENVIRONMENT') != 'github-hosted'
-            or e.get('GITHUB_JOB') != {'windows': 'build-windows', 'winrn': 'native'}[role]
+            or e.get('GITHUB_JOB') != 'build-windows'
             or e.get('GITHUB_REPOSITORY') != 'Mostorm-Labs/axiom' or e.get('PORTABLE') != 'true'
             or e.get('DELIVER') != 'true' or not re.fullmatch('age1[a-z0-9]{58}', e.get('AXIOM_RECIPIENT', ''))):
         raise ValueError('Unexpected unsigned Windows producer')
@@ -255,9 +265,9 @@ def record(role):
     else:
         directory = Path('out/native-release-assets')
     files = {path.name: path for path in directory.glob('*.zip')}
-    if role == 'web':
+    if role == 'web' and (directory/MCP_ARCHIVE).exists():
         files[MCP_ARCHIVE] = directory/MCP_ARCHIVE
-    if set(files) != ROLES[role]:
+    if set(files) != delivery_roles()[role]:
         raise ValueError(f'Unexpected {role} file set')
     digests = {name: sha256(path) for name, path in files.items()}
     if role == 'windows':
@@ -283,6 +293,9 @@ def record(role):
             print(f'- {filename} SHA256 `{digests[filename]}`', file=summary)
             print(f'::notice::Verified {filename} SHA256 {digests[filename]}')
     receipt = dict(identity(), role=role, digests=digests)
+    if os.getenv('AXIOM_RECIPIENT'):
+        from tools.release import candidate
+        receipt.update(contract=candidate.contract(role), graphs=candidate.inspect(role))
     if signing:
         receipt['authenticode'] = signing
     if os.environ.get('DELIVER') == 'true' and role != 'apple' and os.getenv('PORTABLE') != 'true':
@@ -303,7 +316,7 @@ def combine(receipts, output):
     for role, data in receipts.items():
         if data['role'] != role or any(data[k] != v for k, v in expected.items()):
             raise ValueError('Receipt belongs to a different run, revision or build')
-        if (set(data['digests']) != ROLES[role] | rn_names(role, build).keys()
+        if (set(data['digests']) != delivery_roles()[role] | rn_names(role, build).keys()
                 or not all(re.fullmatch('[0-9a-f]{64}', d) for d in data['digests'].values())):
             raise ValueError('Incomplete or invalid package receipt')
         if os.getenv('AXIOM_RECIPIENT') and role in WINDOWS_HOSTS:
@@ -397,12 +410,13 @@ if __name__ == '__main__':
         draft, = [r for page in releases for r in page if r['tag_name'] == tag]
         verify_draft(draft, Path(sys.argv[2]), tag)
     elif sys.argv[1] == 'collect':
-        if os.getenv('AXIOM_RECIPIENT') and (os.environ['INCLUDE_RN'] != str(include_rn()).lower()
+        if os.getenv('AXIOM_RECIPIENT') and (os.environ['INCLUDE_MCP'] != str(include_mcp()).lower()
+                or os.environ['INCLUDE_RN'] != str(include_rn()).lower()
                 or (not include_rn() and os.getenv('WINRN_RECEIPT'))):
-            raise ValueError('Signed RN scope mismatch')
+            raise ValueError('Signed SDK delivery scope mismatch')
         result = combine({role: json.loads(os.environ[role.upper()+'_RECEIPT']) for role in delivery_roles()},
                          Path('out/verified'))
-        print(f"::notice::Verified 9 release ZIPs, {5 if include_rn() else 0} RN packages and MCP for {identity()}")
+        print(f"::notice::Verified 9 release ZIPs, {5 if include_rn() else 0} RN packages and {int(include_mcp())} MCP packages for {identity()}")
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             print('files='+json.dumps(result, separators=(',', ':')), file=f)
     elif sys.argv[1] == 'upload':
@@ -410,7 +424,7 @@ if __name__ == '__main__':
         receipt = json.loads(os.environ['RECEIPT'])
         role = receipt['role']
         if (any(receipt[k] != v for k, v in identity().items())
-                or set(receipt['digests']) != ROLES[role] | rn_names(role, read_identity(REPO)).keys()):
+                or set(receipt['digests']) != delivery_roles()[role] | rn_names(role, read_identity(REPO)).keys()):
             raise ValueError('Unexpected upload receipt')
         if os.getenv('AXIOM_RECIPIENT'):
             from tools.release import exchange

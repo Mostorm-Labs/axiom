@@ -1,12 +1,14 @@
 """Check the actual needs results, including selected jobs that never ran."""
 import json
 import os
+import re
 import sys
 
 from tools.ci.classify import LANES, mac_mode
 from tools.ci.pr_mac import validate
 
 JOBS = {
+    "rnw": ("rnw",), "web_server": ("sdk", "web_server"),
     "windows_remote": ("windows_remote",),
     "cli": ("cli",), "headless": ("sdk", "headless"),
     "identity": ("identity",), "skia_tests": ("skia_tests",),
@@ -61,8 +63,29 @@ def check(selection, needs, env=os.environ):
         return False
     if not mac_proof(selection, needs, env):
         return False
-    return all(needs.get(job, {}).get("result") == "success"
-               for lane in selection for job in JOBS[lane])
+    required = {job for lane in selection for job in JOBS[lane]}
+    try:
+        if "rnw" in selection or "web_server" in selection:
+            prefix = env["GITHUB_RUN_ID"] + ":" + env["GITHUB_SHA"] + ":"
+            current = int(env["GITHUB_RUN_ATTEMPT"])
+        if "rnw" in selection:
+            both = "windows" in selection
+            if both:
+                required.remove("win_sdk")
+                if needs.get("win_sdk", {}).get("result") != "skipped":
+                    return False
+            expected = r"windows\+rnw" if both else "rnw"
+            proof = re.fullmatch(prefix + "([1-9][0-9]*):" + expected, needs["rnw"]["outputs"]["verified"])
+            if not proof or int(proof[1]) > current:
+                return False
+        if "web_server" in selection:
+            web = needs["sdk"]["outputs"]["web_receipt"]
+            proof = re.fullmatch(prefix + "([1-9][0-9]*):[0-9a-f]{64}", web)
+            if not proof or int(proof[1]) > current or needs["web_server"]["outputs"]["verified"] != web:
+                return False
+    except (ValueError, TypeError, KeyError):
+        return False
+    return all(needs.get(job, {}).get("result") == "success" for job in required)
 
 
 if __name__ == "__main__":

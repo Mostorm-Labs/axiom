@@ -71,8 +71,7 @@ def payload(sha, tree, tested_sha, run_id, actor, recipient, first, issued):
     packages = registry.coordinates()
     require(re.fullmatch('age1[a-z0-9]{58}', recipient) and type(issued) is int)
     entries = first.split(',') if first else []
-    require(len(entries) == len(set(entries)) and set(entries) <= {
-        n + '@' + packages[n] for n in (registry.PROTOCOL, registry.MCP)})
+    require(len(entries) == len(set(entries)) and set(entries) <= registry.first_coordinates(packages))
     return json.dumps(dict(repository=RID, sha=sha, tree=tree, tested=tested_sha, checks=run_id,
                            tag='v' + packages[registry.WEB], actor=actor, recipient=recipient, issued=issued,
                            tool=tool_digest(), packages=packages, first=first),
@@ -228,6 +227,7 @@ def main():
         with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
             print('first=' + doc['first'], file=out)
             print('recipient=' + doc['recipient'], file=out)
+            print('include_mcp=' + str(registry.MCP in doc['packages']).lower(), file=out)
             print('include_rn=' + str(registry.RN in doc['packages']).lower(), file=out)
     else:
         def git(*args):

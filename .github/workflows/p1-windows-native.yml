@@ -1,36 +1,23 @@
 name: P1 Windows native compilation
 
 on:
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, edited]
-    paths:
-      - 'demos/react-native/hosts/windows/**'
-      - 'demos/react-native/live-windows/**'
-      - 'demos/react-native/prepare.py'
-      - 'demos/react-native/**/package*.json'
-      - 'sdk/react-native/windows/**'
-      - 'sdk/react-native/native/**'
-      - 'sdk/native/**'
-      - 'tools/windows-remote/build_rnw.ps1'
-      - 'tools/release/age_tool.py'
-      - 'tools/release/build_native_sdk.py'
-      - 'packages/axiom-live/**'
-      - 'packages/axiom-live-protocol/**'
-      - 'packages/axiom-mcp/src/live-rpc.ts'
-      - 'packages/axiom-mcp/src/live.ts'
-      - 'packages/axiom-mcp/src/*wire*'
-      - '!**/*.md'
-      - '!**/.gitignore'
-      - '.github/workflows/p1-windows-native.yml'
+  workflow_call:
+    inputs:
+      windows:
+        type: boolean
+        required: true
+    outputs:
+      verified:
+        value: ${{ jobs.windows-native.outputs.verified }}
 
 permissions:
   contents: read
 
 jobs:
   windows-native:
-    if: >-
-      !github.event.pull_request.draft &&
-      (github.event.action != 'edited' || github.event.changes.base)
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    outputs:
+      verified: ${{ steps.proof.outputs.verified }}
     runs-on: windows-2025
     timeout-minutes: 180
     env:
@@ -41,6 +28,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.aegis/
+      - shell: bash
+        run: test ! -e .aegis
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -66,7 +59,36 @@ jobs:
           ./demos/react-native/live-windows/test/build-channel-state.ps1
           ./demos/react-native/live-windows/test/build-native-identity.ps1
           ./demos/react-native/live-windows/test/build-native-winhttp.ps1
+      - name: Check both Windows consumers with a single locked Ninja graph
+        if: inputs.windows
+        shell: pwsh
+        run: |
+          python tools/setup_build_environment.py --core --semantic --target windows-x64-msvc-static --facts-output out/ci-facts.json --status
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/setup_build_environment.py --semantic --target windows-x64-msvc-static --offline --status
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target windows-x64-d3d12 --variant release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m tools.ci.windows_warm verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest tools.release.tests.test_preview_package tools.release.tests.test_consumer_package tools.release.tests.test_npm_publish tools.release.tests.test_version_identity -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/release/build_preview.py --platform windows --facts out/ci-facts.json --skia .deps/skia-sdk/windows-x64-d3d12/release --build out/ci-build-windows --output out/ci-assets --revision "${{ github.sha }}" --native-install out/p1-native-install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retain Windows SDK regression evidence
+        if: always() && inputs.windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-sdk-evidence-windows
+          path: |
+            out/ci-build-windows/evidence
+            out/ci-build-windows/sdk-consumer-regressions.xml
+            out/ci-build-windows/windows-external.json
+            out/ci-build-windows/windows-zip-external.json
+          if-no-files-found: error
+          retention-days: 1
       - name: Build matching native SDK from locked dependencies
+        if: ${{ !inputs.windows }}
         shell: pwsh
         run: |
           python tools/release/build_native_sdk.py --target windows-x64 --build out/p1-native-build --output out/p1-native-install
@@ -88,6 +110,9 @@ jobs:
           foreach ($source in @('AxiomRNPhysical.cpp', 'AxiomDemoLiveIdentity.cpp')) {
             if (-not (Select-String -Quiet -SimpleMatch -Path rnw-build.log -Pattern $source)) { throw "Missing compiler evidence for $source" }
           }
+      - id: proof
+        shell: bash
+        run: echo "verified=$GITHUB_RUN_ID:$GITHUB_SHA:$GITHUB_RUN_ATTEMPT:${{ inputs.windows && 'windows+rnw' || 'rnw' }}" >> "$GITHUB_OUTPUT"
       - name: Retain RNW build log
         if: always()
         uses: actions/upload-artifact@v4

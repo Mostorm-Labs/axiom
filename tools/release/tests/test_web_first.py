@@ -16,7 +16,7 @@ class WebFirst(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
-        stack.enter_context(patch.object(web.registry, 'release_plan', return_value={'reactNative'}))
+        stack.enter_context(patch.object(web.registry, 'release_plan', return_value={'reactNative', 'mcp'}))
         self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         self.output = self.root / 'output'
         fixture = test_registry_preflight.RegistryTests()
@@ -30,12 +30,14 @@ class WebFirst(unittest.TestCase):
                 'axiom.mjs': (f"export const SDK_VERSION='{self.version}.123', SDK_SEMVER='{self.version}', "
                               "SDK_BUILD_NUMBER=123; export function createRuntime(){}").encode()})
         stack.enter_context(patch.dict(os.environ, test_exchange.ENV, clear=True, PATH=os.environ['PATH'],
-                                       RUNNER_ARCH='ARM64', GITHUB_ACTOR='luckievan', GITHUB_TRIGGERING_ACTOR='luckievan',
+                                       RUNNER_ARCH='X64', GITHUB_ACTOR='luckievan', GITHUB_TRIGGERING_ACTOR='luckievan',
                                        GITHUB_OUTPUT=str(self.output), GITHUB_JOB='publish-web-first',
                                        FIRST_PUBLISH=fixture.first, NODE_AUTH_TOKEN='fixture', WEB_PACKET='42:' + '1'*64))
         files = dict.fromkeys(web.local_delivery.ROLES['web'], 'b'*64)
         files[web.ARCHIVE] = web.sha256(self.archive)
-        os.environ['WEB_RECEIPT'] = json.dumps(dict(web.local_delivery.identity(), role='web', digests=files))
+        from tools.release.candidate import contract
+        os.environ['WEB_RECEIPT'] = json.dumps(dict(web.local_delivery.identity(), role='web', digests=files,
+                                                    contract=contract('web'), graphs={'web': 'f'*64}))
         self.context = web.binding()
         stack.enter_context(patch.object(web.registry, 'get', side_effect=self.data.__getitem__))
         self.connection = stack.enter_context(patch.object(web.http.client, 'HTTPSConnection')).return_value
@@ -83,7 +85,7 @@ class WebFirst(unittest.TestCase):
             self.assertTrue(self.output.is_file())
 
     def test_native_only_plan_still_checks_web_and_both_first_creations(self):
-        with patch.object(web.registry, 'release_plan', return_value=set()):
+        with patch.object(web.registry, 'release_plan', return_value={'mcp'}):
             web.preflight(self.context, False)
             with patch.dict(os.environ, FIRST_PUBLISH=''), self.assertRaises(ValueError):
                 web.preflight(self.context, False)

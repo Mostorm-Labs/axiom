@@ -58,7 +58,7 @@ test('only main workers own local jobs, outer workflows keep stable run identity
   }
   const sdkBody=read('sdk-execute')
   assert.match(sdkBody,/uses: .\/.github\/workflows\/rn-execute.yml/)
-  assert.match(sdkBody,/cleanup-delivery:[\s\S]*always\(\)[\s\S]*runs-on: macos-15/)
+  assert.match(sdkBody,/cleanup-delivery:[\s\S]*always\(\)[\s\S]*runs-on: ubuntu-24.04[\s\S]*Missing local cleanup proof/)
   assert.equal((sdkBody.match(/check_release_ref\n +gh release/g)||[]).length,3)
 })
 
