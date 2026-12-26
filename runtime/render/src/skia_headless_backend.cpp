@@ -398,8 +398,8 @@ SkRect entryLayerBounds(const ReferenceTraversalEntry& entry) {
         const auto radius = foundation::compactStrokeSupportRadius(stroke.config);
         SkRect support = SkRect::MakeEmpty();
         for (const auto& knot : stroke.knots)
-            support.join(SkRect::MakeLTRB(knot.x - radius, knot.y - radius,
-                                          knot.x + radius, knot.y + radius));
+            support.join(SkRect::MakeLTRB(skScalar(knot.x - radius), skScalar(knot.y - radius),
+                                          skScalar(knot.x + radius), skScalar(knot.y + radius)));
         return support;
     }
     if (bounds.isEmpty()) {
@@ -418,7 +418,8 @@ SkRect entryLayerBounds(const ReferenceTraversalEntry& entry) {
         bounds.join(geometry.makeOutset(.5F, .5F));
         if (section->titleLayout) {
             const auto title = scene::sectionTitleBounds(section->content.get());
-            bounds.join(SkRect::MakeXYWH(title.x, title.y, title.width, title.height));
+            bounds.join(SkRect::MakeXYWH(skScalar(title.x), skScalar(title.y),
+                                         skScalar(title.width), skScalar(title.height)));
         }
     } else if (std::holds_alternative<ConnectorReferenceCommand>(entry.command) ||
                std::holds_alternative<ShapeReferenceCommand>(entry.command) ||
@@ -438,8 +439,8 @@ SkRect entryLayerBounds(const ReferenceTraversalEntry& entry) {
     } else if (const auto* brush = std::get_if<BrushStrokeReferenceCommand>(&entry.command)) {
         // Legacy vector chalk adds grain discs along the outline.
         if (brush->content.get().stroke.snapshot.material_mode == 3U) bounds.outset(2.8F, 2.8F);
-    } else if (const auto* brush = std::get_if<DabBrushStrokeReferenceCommand>(&entry.command)) {
-        const auto& stroke = brush->content.get().stroke;
+    } else if (const auto* dabBrush = std::get_if<DabBrushStrokeReferenceCommand>(&entry.command)) {
+        const auto& stroke = dabBrush->content.get().stroke;
         const auto& dabs = stroke.dab_output.dabs;
         if (!dabs.empty() && (stroke.snapshot.material_mode == 4U || stroke.snapshot.package_revision >= 3U)) {
             // Rotated texture squares extend to half the diagonal. Continuous

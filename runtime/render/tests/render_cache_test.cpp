@@ -3684,6 +3684,18 @@ void checkLayerBounds() {
             require(solid > 100, "missing transformed geometry");
         }
     }
+    // A standalone preview can replace the projected stroke. Its double
+    // coordinates and support radius must survive the conversion to SkRect.
+    auto replacement = stroke(73);
+    auto previewStroke = std::get<CompactStrokeReferenceCommand>(replacement.command).content.get();
+    previewStroke.stroke.config.size = 6.125;
+    previewStroke.stroke.knots = {{34.375, 85.625, 32768}, {112.875, 97.75, 48000}};
+    replacement.command = CompactStrokeReferenceCommand{previewStroke};
+    replacement.presentationOpacity = .5F;
+    const auto support = count(plan(4, {replacement}), 1).front();
+    require(support == SkRect::MakeLTRB(26.25F, 77.5F, 121.F, 105.875F),
+            "fractional replacement support or two-pixel AA margin lost");
+
     auto note = object(ObjectKind::kSticky, 1, false);
     note.record.properties.entries.pop_back(); // no border obscuring the cutout
     const auto paper = render(plan(4, {note}), SK_ColorGREEN);
