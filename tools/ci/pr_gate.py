@@ -99,6 +99,11 @@ def check(selection, needs, env=os.environ):
                     or not re.fullmatch(r"[1-9]\d*:[0-9a-f]{64}:[0-9a-f]{40}", identity)
                     or identity.split(":")[0] != sdk["web_id"] or identity.split(":")[-1] != tree):
                 return False
+        if "windows-link" in json.loads(needs["classify"].get("outputs", {}).get("targets", "[]")):
+            if "windows" not in selection or "rnw" in selection or needs["win_sdk"]["result"] != "skipped":
+                return False
+            required.remove("win_sdk")
+            required.add("windows_native")
         if "rnw" in selection:
             both = "windows" in selection
             if both:

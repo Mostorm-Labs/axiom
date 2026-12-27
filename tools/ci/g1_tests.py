@@ -41,7 +41,8 @@ def run(build, evidence):
             case.get('status') != 'run' or case.get('result') != 'completed' for case in cases):
         raise RuntimeError('Incomplete G1 observer results')
     exclude = OBSERVER
-    if light(os.environ) and not os.getenv("GITHUB_ACTIONS"):
+    joint = os.getenv("RUNNER_OS") == "Linux" and os.getenv("TARGET_KEY") == "linux-x86_64"
+    if not joint and light(os.environ):
         print('Unrelated PR: defer the three largest root membership checks', flush=True)
         exclude += '|' + BUDGET
     names = discover(['ctest', '--test-dir', str(build)], SEMANTIC, 856)

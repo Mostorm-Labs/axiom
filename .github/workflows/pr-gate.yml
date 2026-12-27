@@ -263,7 +263,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - run: node --test verification/sdk_web_diagnostic/demo-project.test.mjs
-      - run: python3 -m unittest tools.release.tests.test_native_package tools.release.tests.test_demo_hosts -v
+      - run: python3 -m unittest tools.release.tests.local_native_package tools.release.tests.local_demo_hosts -v
   live:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'live')
@@ -468,10 +468,17 @@ jobs:
   win_sdk:
     name: sdk
     needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'windows') && !contains(fromJSON(needs.classify.outputs.selected), 'rnw')
+    if: contains(fromJSON(needs.classify.outputs.selected), 'windows') && !contains(fromJSON(needs.classify.outputs.selected), 'rnw') && !contains(fromJSON(needs.classify.outputs.targets), 'windows-link')
     uses: ./.github/workflows/ci-sdk.yml
     with:
       platforms: '["windows"]'
+  windows_native:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.targets), 'windows-link')
+    uses: ./.github/workflows/p1-windows-native.yml
+    with:
+      pr_targets: ${{ needs.classify.outputs.targets }}
+      windows: true
   rnw:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'rnw')
@@ -618,7 +625,7 @@ jobs:
   pr-gate:
     name: pr-gate
     if: ${{ always() }}
-    needs: [classify, target_linux, web_server, rnw, windows_remote, cli, identity, headless, skia_tests, win_sdk, mac_bundle, mac_host, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
+    needs: [classify, target_linux, web_server, windows_native, rnw, windows_remote, cli, identity, headless, skia_tests, win_sdk, mac_bundle, mac_host, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
     runs-on: ubuntu-24.04
     steps:
       - name: Draft checks cannot authorize a merge

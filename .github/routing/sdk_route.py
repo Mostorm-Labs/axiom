@@ -57,12 +57,12 @@ PLACEHOLDERS = {
 
 
 def assigned_runner(job, lane, role, target):
+    if role == 'winrn':
+        raise RuntimeError('Unsupported role')
     actual = job['runner_id'], job['runner_name'], str(job.get('runner_group_name')).lower()
     if lane == 'hosted':
-        label = 'windows-2025' if role == 'winrn' else 'macos-15'
+        label = 'macos-15'
         valid = actual[2] == 'github actions' and job.get('labels') == [label]
-    elif role == 'winrn':
-        valid = actual == WIN
     else:
         valid = (actual[0] in MACS and MACS[actual[0]] == actual[1]
                  and job.get('runner_group_id') == 1 and actual[2] == 'default'
@@ -168,7 +168,7 @@ def route(env):
         raise ValueError('Unexpected controller')
     from mac_policy import choose, selector
     mode = env.get('POLICY') or 'local-first'
-    target = 'pool' if role in ('winrn', 'queue-test', 'owner') else choose(mode, {'02','03','hosted'}, int(env['GITHUB_RUN_ID']))
+    target = 'pool' if role in ('queue-test', 'owner') else choose(mode, {'02','03','hosted'}, int(env['GITHUB_RUN_ID']))
     if role == 'owner':
         if mode not in {'pool', '02', '03', 'hosted'}:
             raise ValueError('Invalid owner policy')

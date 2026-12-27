@@ -12,23 +12,78 @@ valid and stale receipts, the missing tree from Build 243, a positional swap
 and a disconnected call. Keep the separate PR gate AST test. Neither fixture
 performs delivery or substitutes for the real Apple producer.
 
-## RN hosts
+## Local Demo and migration
 
-The PR planner reconstructs a patch against both the original and merged
-trees. Only an exact removal of the current RN publication accompanied by
-otherwise reproducible patch metadata can omit the Apple host contribution
-of that metadata. The publication plan itself keeps its normal checks.
-An independent spec, bridge, native interface or install input can still
-require both hosts. Unknown or policy edits and legacy mode keep the floor.
+The production entry in impact.py computes the non-RN selection before
+applying the immutable base floor. Historical graph tests retain the prior
+obligations separately. No dispatch flag can opt into the old selection.
+Only a trusted old floor can add the legacy RN host jobs. The candidate
+keeps the real executors and evidence checks for that transition. The queue
+filenames rn-sdk-release.yml and rn-execute.yml remain in the runner allowlist.
+They serve native SDK builds and nonpublishing validation.
 
-Run `python3 tools/ci/impact.py --replay`. For a two-parent merge use
-`python3 tools/ci/impact.py BASE HEAD MERGE` and compare with
-`--mode legacy`. On c99773b (#272), the old floor selects 18 lanes and
-17 targets. Enabled replay selects the same lanes and Apple slices with
-16 targets, omitting only rn-apple. On 1b516f51 (#273), both select four
-lanes with zero targets. An edit of the planner itself must take the
-trusted union. These are counterfactual replays, not new Actions timings.
-The two host builds took about 1163 seconds in #272, excluding preparation.
+Use `python3 -m unittest tools.release.tests.local_native_package tools.release.tests.local_demo_hosts`
+for local package and vendor checks. The four private Demo adapters consume
+same-source installs. Follow [Demo preparation](../../demos/react-native/README.md).
+A remote lock entry, wrong ABI, stale digest or different revision must fail.
+The shared Web, SDK, CLI, MCP, G0, Protocol and native Windows obligations stay.
+Replay #272 selects 16 lanes and 14 tasks. Android host metadata no longer
+contributes a JNI task. Product JNI still runs for actual native inputs.
+Replay #273 selects four lanes and no tasks. These are plan counts only.
+
+## Linux and native producers
+
+The Linux G1 job builds with the relocated SDK consumer flags, pinned CMake
+and Ninja, Debug and the locked Store. It checks the offline second read,
+descriptor, differential fixtures, complete JUnit set and observer process
+forms. The same build runs the per-process observer cases too. Only its
+successful output on the same run, attempt and SHA can remove Linux from
+the secondary matrix. A missing or stale proof preserves the full matrix.
+Independent Windows, cross and optional Mac builds remain. Waiting for the
+proof may delay other consumers. Build minutes saved do not predict wall time.
+The infrastructure matrix owns build_environment and semantic_lock once per
+OS. The separate Ubuntu resolver still exercises the actual dependency setup.
+
+The native producer overlaps two subprocess groups on one Mac. Each uses
+three compiler slots, a separate temporary HOME, Store and Skia cache,
+target-specific build and install directories and an environment allowlist.
+Both consume the staged mirror. The parent checks the clean revision and
+tree across the join and validates all five native installs before sealing.
+The four native archives retain one receipt and one cleanup owner. A failed
+branch prevents packaging. Retry compilation with a fresh Build. Publication
+recovery uses only previously verified bytes. The obsolete six-member Build
+241 repair cannot authorize a new write. Historical tags and archives stay.
+Revert the producer or planner changes together with their receipt consumers
+on a reviewed branch if a platform fails. Keep publication blocked during rollback.
+
+## Registry pin handoff
+
+The environment for the reviewed version is `axiom-release-21011` on c0b5d08e.
+Use the environment selected by the actual reviewed controller for a future
+version. A repository variable lookup cannot establish this value. The three
+inputs, in order, are `tools/release/registry_receipt.py`,
+`tools/release/registry_preflight.py`, `tools/release/registry_reader.cjs`.
+Hash each raw file with SHA-256, concatenate the three 32-byte digests in
+that order and SHA-256 the result. In a clean reviewed checkout compare
+`python3 -m tools.release.registry_receipt --pin` against the following.
+
+```sh
+set -eo pipefail
+for p in tools/release/registry_receipt.py tools/release/registry_preflight.py tools/release/registry_reader.cjs
+do
+  openssl dgst -sha256 -binary "$p"
+done | shasum -a 256
+```
+
+The c0b5d08e source digest is `7c74d41350b2f49d65f6075c50594f556e7c3d9d26f2bcb1bee422b8e1848b38`.
+The reviewed candidate must independently reproduce
+`d48a0d92f4eefa6ad2c70ac01cf8fa750312b7264484f23f13bc73cdaf176d8a`.
+These are offline calculations only. The release owner verifies the merged
+tree and no active release, records the existing environment value and
+updates AXIOM_REGISTRY_TOOL_SHA256 before creating a new signed receipt.
+Stop if either computation differs. Never extend trust to both values.
+Roll back only after reverting the code and recomputing the prior digest.
+Do not reuse any earlier approval, package or Build for new compilation.
 
 ## Windows and CTest
 

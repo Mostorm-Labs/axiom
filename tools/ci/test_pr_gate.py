@@ -81,6 +81,16 @@ def combined(selection, simulator="true", reviewed=False, roles=None):
 
 
 class GateTests(unittest.TestCase):
+    def test_windows_native_gate_requires_independent_adapter_and_consumers(self):
+        needs = combined(["windows"])
+        needs["classify"]["outputs"]["targets"] = '["windows-link"]'
+        needs["win_sdk"]["result"] = "skipped"
+        needs["windows_native"] = {"result": "success"}
+        self.assertTrue(check(["windows"], needs, ENV))
+        for job in ("windows_adapter", "windows_native"):
+            for result in ("skipped", "failure", "cancelled"):
+                self.assertFalse(check(["windows"], {**needs, job: {"result": result}}, ENV))
+
     def test_selected_jobs_must_all_succeed(self):
         for lane in LANES:
             good = combined([lane])
@@ -402,7 +412,7 @@ class GateTests(unittest.TestCase):
         semantic = (ROOT / '.github/workflows/semantic-sdk-consumer-validation.yml').read_text()
         skia = (ROOT / '.github/workflows/r1-full-consumer-validation.yml').read_text()
         def options(text, field):
-            match = re.search(r"fromJSON\(inputs\." + field + r" && '([^']+)' \|\| '([^']+)'\)", text)
+            match = re.search(r"\(inputs\." + field + r" && '([^']+)' \|\| '([^']+)'\)", text)
             self.assertIsNotNone(match, field)
             return tuple(json.loads(item) for item in match.groups())
         full, ordinary = options(semantic, 'include_macos')

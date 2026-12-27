@@ -35,7 +35,7 @@ class Selection(Repository):
             self.write(path, change)
         return self.plan(self.start, self.commit(), **kwargs)
 
-    def test_publication_removal_only_trims_reconstructed_host_contributions(self):
+    def test_only_a_trusted_legacy_floor_can_require_demo_hosts(self):
         from tools.ci.test_scope import ScopeTests
         from tools.ci import version_scope as version
 
@@ -50,13 +50,13 @@ class Selection(Repository):
         base = self.commit()
         for p in paths:
             self.write(p, version.render(p, old[p], sdk, (mcp[0], mcp[0])))
-        normal = self.plan(base, self.commit())
+        normal = self.plan(base, self.commit(), current=True)
         self.assertEqual(normal["selected"], ["identity"])
         self.write(version.PLAN, json.dumps({"unsignedWindows": sdk[1]}, indent=2) + "\n")
         tip = self.commit()
-        removed = self.plan(base, tip)
+        removed = self.plan(base, tip, current=True)
         self.assertNotIn("rn-apple", removed["targets"])
-        self.assertTrue({"release", "rn", "web", "windows"} <= set(removed["selected"]))
+        self.assertTrue({"release", "web", "windows"} <= set(removed["selected"]))
         floor = self.plan(base, tip, mode="legacy")
         self.assertIn("rn-apple", floor["targets"])
         impact.apply_floor(removed, floor)
@@ -64,8 +64,22 @@ class Selection(Repository):
         for p in mixed:
             with self.subTest(path=p):
                 self.write(p, "changed")
-                self.assertIn("rn-apple", self.plan(base, self.commit())["targets"])
+                plan = self.plan(base, self.commit(), current=True)
+                self.assertFalse({"rn", "rnw"} & set(plan["selected"]))
+                self.assertFalse(any(t.startswith(("rn-", "rnw-")) for t in plan["targets"]))
+                self.assertIn("windows-link", plan["targets"])
                 self.write(p, "original")
+
+    def test_demo_only_and_mixed_dispatch(self):
+        for path in (RNW, SPEC, "demos/react-native/hosts/android/package-lock.json",
+                     "sdk/react-native/apple/Local.mm"):
+            self.start = self.git("rev-parse", "HEAD")
+            plan = self.edit(path, current=True, change=path)
+            self.assertEqual(plan["selected"], ["ci"])
+            self.assertEqual(plan["targets"], [])
+        self.start = self.git("rev-parse", "HEAD")
+        plan = self.edit(SPEC, "sdk/native/include/axiom/native.h", current=True)
+        self.assertTrue({"windows-link", "jni", "native-abi"} <= set(plan["targets"]))
 
     def test_individual_private_targets(self):
         cases = {
@@ -273,7 +287,10 @@ class Graph(unittest.TestCase):
                           ("target_linux", "pr-gate"), ("protocol_package", "pr-gate"),
                           ("android_adapter", "g0-platform-adapters")):
             contents = (ROOT / (".github/workflows/" + file + ".yml")).read_text()
-            self.assertIn("tools.ci.target_checks " + job, contents)
+            if job == "rnw":
+                self.assertIn("contains(fromJSON(inputs.pr_targets), 'windows-link') && 'windows_native' || 'rnw'", contents)
+            else:
+                self.assertIn("tools.ci.target_checks " + job, contents)
             self.assertIn("target_proof", contents)
         self.assertNotIn("tools/ci/target_checks.py", classify.PR_PLAN_INPUTS)
         with tempfile.TemporaryDirectory() as d:

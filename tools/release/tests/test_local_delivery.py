@@ -19,7 +19,7 @@ from tools.release.preview_package import sha256
 class DeliveryTest(TestCase):
     def setUp(self):
         # Replay the complete historical eight-coordinate plan on any checkout.
-        self.enterContext(patch.object(delivery, 'release_plan', return_value={'reactNative', 'mcp'}))
+        self.enterContext(patch.object(delivery, 'release_plan', return_value={'mcp'}))
 
     def test_hosted_staging_stays_local_to_the_job(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, PORTABLE='true', RUNNER_TEMP=temp):
@@ -28,7 +28,7 @@ class DeliveryTest(TestCase):
             with patch.dict(os.environ, RUNNER_ENVIRONMENT='github-hosted'):
                 self.assertEqual(delivery.stage_path(), Path(temp)/'axiom-delivery-7373')
 
-    def test_check_the_actual_sdk_demo_and_rn_payloads_before_upload(self):
+    def test_check_the_actual_sdk_demo_payloads_before_upload(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(delivery, 'verify_authenticode') as check:
             files = {name: Path(temp)/name for name in delivery.ROLES['windows']}
             with zipfile.ZipFile(files['axiom-sdk-windows.zip'], 'w') as z:
@@ -36,16 +36,10 @@ class DeliveryTest(TestCase):
             with zipfile.ZipFile(files['axiom-demo-windows.zip'], 'w') as z:
                 z.writestr('axiom.dll', b'sdk')
                 z.writestr('axiom_example.exe', b'app')
-            rn = Path(temp)/'rn.tgz'
-            with tarfile.open(rn, 'w:gz') as t:
-                member = tarfile.TarInfo('package/native/windows/bin/axiom.dll')
-                member.size = 2
-                t.addfile(member, io.BytesIO(b'rn'))
             checked = []
             check.side_effect = lambda f, ext: checked.append((f.read(), ext))
             delivery.verify_windows_payloads('windows', files)
-            delivery.verify_windows_payloads('winrn', {rn.name: rn})
-            self.assertEqual(checked, [(b'sdk', '.dll'), (b'sdk', '.dll'), (b'app', '.exe'), (b'rn', '.dll')])
+            self.assertEqual(checked, [(b'sdk', '.dll'), (b'sdk', '.dll'), (b'app', '.exe')])
             with zipfile.ZipFile(files['axiom-demo-windows.zip'], 'w') as z:
                 z.writestr('axiom.dll', b'sdk')
             with self.assertRaises(ValueError):
@@ -92,9 +86,9 @@ class DeliveryTest(TestCase):
     def test_collect_rejects_different_revision_run_build_role_or_package(self):
         build = delivery.read_identity(delivery.REPO)
         expected = {role: dict(delivery.identity(), role=role, digests={
-            name:'f'*64 for name in files | delivery.rn_names(role, build).keys()
+            name:'f'*64 for name in files
         }) for role, files in delivery.ROLES.items()}
-        self.assertEqual(sum(len(entry['digests']) for entry in expected.values()), 15)
+        self.assertEqual(sum(len(entry['digests']) for entry in expected.values()), 10)
         with tempfile.TemporaryDirectory() as temp, patch('tools.release.local_delivery.restore') as restore:
             for bad in [dict(run='7374'),dict(buildNumber=19),dict(revision='b'*40),
                         dict(role='web'),dict(digests={})]:
@@ -102,27 +96,6 @@ class DeliveryTest(TestCase):
                 with self.assertRaises(ValueError):
                     delivery.combine(changed, Path(temp)/'crossed')
             restore.assert_not_called()
-
-    def test_tarball_checks_manifest_and_packaged_bytes(self):
-        import tarfile
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            build = delivery.read_identity(delivery.REPO)
-            name = '@mostorm/axiom-react-native'
-            pkg = root/'package.json'
-            pkg.write_text(json.dumps(dict(name=name, private=False, **build)))
-            manifest = root/'manifest.json'
-            manifest.write_text(json.dumps(dict(source_revision='a'*40,
-                files={pkg.name:sha256(pkg)}, **delivery.manifest_identity(build))))
-            def pack():
-                with tarfile.open(root/'test.tgz', 'w:gz') as archive:
-                    for f in (pkg, manifest):
-                        archive.add(f, 'package/'+f.name)
-                delivery.check_tarball(root/'test.tgz', name, 'a'*40, build)
-            pack()
-            pkg.write_text(pkg.read_text()+' ')
-            with self.assertRaises(ValueError):
-                pack()
 
     def test_aggregate_after_checkout_and_runner_temp_cleanup(self):
         from tools.release.tests.test_consumer_package import REVISION, rn_package_fixtures, web_windows_archives
@@ -149,23 +122,14 @@ class DeliveryTest(TestCase):
                     receipts = {}
                     for role, archives in delivery.ROLES.items():
                         digests = {}
-                        for name, package in delivery.rn_names(role, build).items():
-                            pkg = Path(work)/'package.json'
-                            pkg.write_text(json.dumps(dict(name=package, private=False, **build)))
-                            manifest = Path(work)/'manifest.json'
-                            manifest.write_text(json.dumps(dict(source_revision=REVISION,
-                                files={pkg.name:sha256(pkg)}, **delivery.manifest_identity(build))))
-                            with tarfile.open(release/name, 'w:gz') as tar:
-                                for f in (pkg, manifest):
-                                    tar.add(f, 'package/'+f.name)
-                        for name in archives | delivery.rn_names(role, build).keys():
+                        for name in archives:
                             digests[name] = sha256(release/name)
                             delivery.save(release/name, digests[name])
                         receipts[role] = dict(delivery.identity(), role=role, digests=digests)
                     checkout.rmdir()
                     scratch.rmdir()
                 result = delivery.combine(receipts, root/'verified')
-                self.assertEqual(len(result), 17)
+                self.assertEqual(len(result), 12)
                 delivery.restore(result, root/'published-copy')
                 info = json.loads((root/'published-copy/release.json').read_text())
                 self.assertEqual(info['sdk_version'], version+'.18')

@@ -46,6 +46,8 @@ TASKS = {
     "gestures": ("target_linux", "ci"),
     "transforms": ("target_linux", "ci"),
     "embed-assets": ("target_linux", "web"),
+    "windows-link": ("windows_native", "windows"),
+    "command-contract": ("target_linux", "cli mcp web"),
     "native-link": ("rnw", "rnw windows"),
     **{task: ("mac", "macos") for task in render_routes.TESTS},
     "control": ("target_linux", "web"),

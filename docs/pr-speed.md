@@ -1,5 +1,7 @@
 # PR 渲染分流、Windows 编译复用和 Mac 并行验证
 
+> 下文是历史测速及当时的路由。当前 [CI 说明](../tools/ci/verification-guards.md) 已将 RN 宿主移至本地，Windows 通过安装头验证原生链接。
+
 适用范围是 [PR 检查](pr-checks.md)。保留分类、每项执行证明和唯一的 `pr-gate`。正式发布、签名、主线全量回归和容量恢复控制器不变。本文的「类」指计划中的 `selected`，不是机器数。目标指需要在执行组内产生通过回执的 `targets`。
 
 ## 如何选择

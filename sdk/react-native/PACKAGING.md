@@ -1,6 +1,6 @@
 # React Native package layout
 
-The React Native SDK is published as one shared package and one platform package.
+The local Demo stages one private shared package and one private platform package. Use [the Demo preparation script](../../demos/react-native/README.md). CI does not build or publish these packages.
 The shared package is `@mostorm/axiom-react-native`; it contains the DOM-free
 TypeScript Controller, DTOs, codegen source types and the shared API imports.
 It deliberately contains no native library, framework, asset bundle or private

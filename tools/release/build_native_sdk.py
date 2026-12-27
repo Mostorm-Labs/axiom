@@ -146,8 +146,7 @@ def finish_install(target, output, nearhub_import, macos_adhoc_sign):
     if (output / 'native-manifest.json').exists():
         raise ValueError('Refusing to reseal a previously installed SDK')
     if target == 'windows-x64' and os.getenv('AXIOM_RECIPIENT'):
-        from tools.release.local_delivery import sign_windows
-        sign_windows('winrn', output/'bin/axiom.dll')
+        raise ValueError('Only the Windows SDK and Demo producer can request delivery signing')
     if macos_adhoc_sign:
         sign_macos_development_framework(output)
     metadata = {'format': 'axiom-native-development-v1', 'target': target, 'runtime_name': 'axiom',

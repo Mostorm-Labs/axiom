@@ -3,6 +3,7 @@ source .github/routing/mac-tools.sh
 python tools/release/version_identity.py --require-fresh-build
 python -m unittest discover -s tools/release/tests
 source .github/routing/ndk.sh
+python tools/setup_build_environment.py --core
 python -m tools.release.parallel_native
 mkdir out/native-verify-macos
 package="$PWD/out/payload-macos"

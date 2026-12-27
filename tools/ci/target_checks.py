@@ -123,12 +123,12 @@ def linux(tasks):
         node_tests("verification/w6-project/project-bundle.test.mjs",
                    "verification/w6-project/project-files.test.mjs")
         passed.add("project-node")
-    if "commands" in tasks:
+    if {"commands", "command-contract"} & set(tasks):
         run(PYTHON, "tools/command-contract/generate.py", "--check")
         run("npx", "--yes", "--ignore-scripts", "--package", "typescript@5.9.3", "--",
             "tsc", "--noEmit", "--strict", "--target", "es2022", "--module", "nodenext",
             "--moduleResolution", "nodenext", "verification/command-contract/types.ts")
-        passed.add("commands")
+        passed.update({"commands", "command-contract"} & set(tasks))
     tests = {name: target for task in tasks for name, target in RUNTIME.get(task, {}).items()}
     if tests:
         from tools.semantic.cmake_consumer import consumer_cmake_arguments
@@ -198,18 +198,16 @@ def specs(adapter):
 
 
 def native_link(source):
-    """Use the installed RNW headers, import library, DLL and assets, not the parallel Windows facade."""
+    """Use the installed native headers, import library, DLL and assets, not the parallel Windows facade."""
     from tools.release.native_package import validate_install
     from tools.release.version_identity import read_identity
     install = (OUT / "p1-native-install").resolve(strict=True)
     validate_install(install, "windows-x64", read_identity(Path.cwd())["version"], source["merge"])
-    root = Path("sdk/react-native/windows")
-    calls = set()
-    for header in ("AxiomModule.h", "AxiomCanvasView.h"):
-        calls.update(re.findall(r"\b(axiom_native_\w+)\s*\(", (root / header).read_text(encoding="utf-8")))
+    header = (install / "include/axiom/native.h").read_text(encoding="utf-8")
+    calls = set(re.findall(r"\b(axiom_native_\w+)\s*\(", header))
     require({"axiom_native_initialize", "axiom_native_attach", "axiom_native_frame",
              "axiom_native_create", "axiom_native_call", "axiom_native_input"} <= calls,
-            "missing RNW import surface")
+            "missing native import surface")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         shutil.copyfile(install / "bin/axiom.dll", work / "axiom.dll")
@@ -225,9 +223,9 @@ int main(int argc, char** argv) {
             "probe.cpp", install / "lib/axiom.lib", "/link", "/MACHINE:X64", "/OPT:NOREF", cwd=work)
         imports = run("dumpbin.exe", "/imports", "probe.exe", cwd=work,
                       stdout=subprocess.PIPE, text=True, errors="replace").stdout
-        require(calls <= set(re.findall(r"\baxiom_native_\w+\b", imports)), "incomplete linked RNW API imports")
+        require(calls <= set(re.findall(r"\baxiom_native_\w+\b", imports)), "incomplete linked native API imports")
         run(work / "probe.exe", install / "assets", cwd=work)
-        print(f"Linked {len(calls)} RNW imports and initialized the installed native DLL")
+        print(f"Linked {len(calls)} native imports and initialized the installed native DLL")
 
 
 def rnw():
@@ -522,6 +520,9 @@ def main(executor):
     elif executor == "protocol_package":
         protocol()
         passed = {"protocol"}
+    elif executor == "windows_native":
+        native_link(source)
+        passed = {"windows-link"}
     elif executor == "rnw":
         passed = set()
         if "native-link" in selected:

@@ -28,54 +28,16 @@ ROLES = {
     'web': {MCP_ARCHIVE, 'axiom-sdk-js.zip', 'axiom-demo-web.zip', 'axiom-font-assets.zip'},
     'apple': {'axiom-sdk-ios.zip', 'axiom-sdk-macos.zip', 'axiom-sdk-android-arm64-v8a.zip',
               'axiom-sdk-android-x86_64.zip'},
-    'winrn': set(),
 }
-RN = {'winrn': ['-windows'], 'apple': ['', '-ios', '-macos', '-android']}
-
-
-def include_rn():
-    # Keep standalone validation independent of the signed SDK publication plan.
-    return ('/rn-sdk-release.yml@' in os.getenv('GITHUB_WORKFLOW_REF', '')
-            or 'reactNative' in release_plan(REPO))
-
-
 def include_mcp():
     return 'mcp' in release_plan(REPO)
 
 
 def delivery_roles():
     roles = {name: files.copy() for name, files in ROLES.items()}
-    if not include_rn():
-        del roles['winrn']
     if not include_mcp():
         roles['web'].remove(MCP_ARCHIVE)
     return roles
-
-
-def rn_names(role, build):
-    if not include_rn():
-        return {}
-    return {f'mostorm-axiom-react-native{suffix}-{build["version"]}.tgz':
-            f'@mostorm/axiom-react-native{suffix}' for suffix in RN.get(role, [])}
-
-
-def check_tarball(path, name, revision, build):
-    with tarfile.open(path, 'r:gz') as archive:
-        files = {}
-        for entry in archive:
-            if (not entry.isfile() or not entry.name.startswith('package/') or '..' in Path(entry.name).parts
-                    or '\\' in entry.name or entry.name in files):
-                raise ValueError('Unsafe package member')
-            files[entry.name] = hashlib.file_digest(archive.extractfile(entry), 'sha256').hexdigest()
-        package = json.load(archive.extractfile('package/package.json'))
-        manifest = json.load(archive.extractfile('package/manifest.json'))
-        if (package['name'] != name or package['version'] != build['version']
-                or package['buildNumber'] != build['buildNumber'] or package.get('private') is not False
-                or manifest['source_revision'] != revision or validate_manifest(manifest) != build):
-            raise ValueError('Wrong RN package identity')
-        for member, digest in manifest['files'].items():
-            if files.get('package/' + member) != digest:
-                raise ValueError(f'Missing or changed packed member {member}')
 
 
 def identity():
@@ -147,7 +109,7 @@ def unsigned_windows_tag():
     return None
 
 
-WINDOWS_HOSTS = {'windows': 'windows-ci-02', 'winrn': 'windows-ci-01'}
+WINDOWS_HOSTS = {'windows': 'windows-ci-02'}
 
 
 def windows_signing_required(role):
@@ -235,12 +197,7 @@ def verify_windows_payloads(role, files):
         elif hashlib.file_digest(payload, 'sha256').digest() == hashlib.sha256().digest():
             raise ValueError('Empty Windows payload')
 
-    if role == 'winrn':
-        path, = files.values()
-        with tarfile.open(path, 'r:gz') as archive:
-            with archive.extractfile('package/native/windows/bin/axiom.dll') as payload:
-                check(payload, '.dll')
-    elif role == 'windows':
+    if role == 'windows':
         for name, members in [('axiom-sdk-windows.zip', ['bin/axiom.dll']),
                               ('axiom-demo-windows.zip', ['axiom.dll', 'axiom_example.exe'])]:
             with zipfile.ZipFile(files[name]) as archive:
@@ -275,11 +232,6 @@ def record(role):
         if proof != dict(revision=revision, version=build['displayVersion'],
                          run=os.environ['GITHUB_RUN_ID'], digests=digests):
             raise ValueError('Windows consumer proof does not match delivery')
-    for filename, name in rn_names(role, build).items():
-        path = Path('out/rn-tarballs')/filename
-        check_tarball(path, name, revision, build)
-        files[filename] = path
-        digests[filename] = sha256(path)
     if os.getenv('PORTABLE') == 'true' and os.getenv('DELIVER') == 'true':
         signing = verify_windows_payloads(role, files)
     else:
@@ -316,7 +268,7 @@ def combine(receipts, output):
     for role, data in receipts.items():
         if data['role'] != role or any(data[k] != v for k, v in expected.items()):
             raise ValueError('Receipt belongs to a different run, revision or build')
-        if (set(data['digests']) != delivery_roles()[role] | rn_names(role, build).keys()
+        if (set(data['digests']) != delivery_roles()[role]
                 or not all(re.fullmatch('[0-9a-f]{64}', d) for d in data['digests'].values())):
             raise ValueError('Incomplete or invalid package receipt')
         if os.getenv('AXIOM_RECIPIENT') and role in WINDOWS_HOSTS:
@@ -327,16 +279,11 @@ def combine(receipts, output):
     if os.getenv('AXIOM_RECIPIENT'):
         from tools.release import exchange
         ids = json.loads(os.environ['ARTIFACTS'])
-        if 'winrn' not in roles and ids.get('winrn') == '':
-            del ids['winrn']
         if ids.keys() != roles.keys():
             raise ValueError('Missing encrypted producer')
         exchange.restore({r: (data['digests'], ids[r]) for r, data in receipts.items()}, stage_path())
     restore(files, output)
     verify_release(output, expected['revision'], build)
-    for role in RN:
-        for name, package in rn_names(role, build).items():
-            check_tarball(output/name, package, expected['revision'], build)
     for name in ('SHA256SUMS', 'release.json'):
         files[name] = sha256(output/name)
         if os.getenv('AXIOM_RECIPIENT'):
@@ -362,7 +309,7 @@ def unpack_delivery(payload, output):
     files, ids = payload['files'], payload['artifacts']
     entries = {}
     for role, fixed in delivery_roles().items():
-        names = fixed | rn_names(role, read_identity(REPO)).keys()
+        names = fixed
         entries[role] = ({n: files[n] for n in names}, ids[role])
     entries['metadata'] = ({n: files[n] for n in ('SHA256SUMS', 'release.json')}, os.environ['METADATA'])
     if set(files) != {n for group, _ in entries.values() for n in group} or ids.keys() != delivery_roles().keys():
@@ -411,12 +358,11 @@ if __name__ == '__main__':
         verify_draft(draft, Path(sys.argv[2]), tag)
     elif sys.argv[1] == 'collect':
         if os.getenv('AXIOM_RECIPIENT') and (os.environ['INCLUDE_MCP'] != str(include_mcp()).lower()
-                or os.environ['INCLUDE_RN'] != str(include_rn()).lower()
-                or (not include_rn() and os.getenv('WINRN_RECEIPT'))):
+                or os.getenv('WINRN_RECEIPT') or os.getenv('INCLUDE_RN')):
             raise ValueError('Signed SDK delivery scope mismatch')
         result = combine({role: json.loads(os.environ[role.upper()+'_RECEIPT']) for role in delivery_roles()},
                          Path('out/verified'))
-        print(f"::notice::Verified 9 release ZIPs, {5 if include_rn() else 0} RN packages and {int(include_mcp())} MCP packages for {identity()}")
+        print(f"::notice::Verified 9 release ZIPs, {int(include_mcp())} MCP packages for {identity()}")
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             print('files='+json.dumps(result, separators=(',', ':')), file=f)
     elif sys.argv[1] == 'upload':
@@ -424,7 +370,7 @@ if __name__ == '__main__':
         receipt = json.loads(os.environ['RECEIPT'])
         role = receipt['role']
         if (any(receipt[k] != v for k, v in identity().items())
-                or set(receipt['digests']) != delivery_roles()[role] | rn_names(role, read_identity(REPO)).keys()):
+                or set(receipt['digests']) != delivery_roles()[role]):
             raise ValueError('Unexpected upload receipt')
         if os.getenv('AXIOM_RECIPIENT'):
             from tools.release import exchange

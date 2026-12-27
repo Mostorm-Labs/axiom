@@ -83,7 +83,7 @@ def notice(old, new, paths):
     return dict(paths=pair + [TEST], direction="add" if present == new else "delete", proof=proof)
 
 
-def compare(base, head, merge, count=None, mode="enabled"):
+def _historical(base, head, merge, count=None, mode="enabled", *, local=False):
     if mode not in {"legacy", "compare", "enabled"}:
         raise ValueError("unknown rollout mode")
     base, head, merge = map(revision, (base, head, merge))
@@ -129,19 +129,20 @@ def compare(base, head, merge, count=None, mode="enabled"):
                   len(status) == 2 * len(paths) + 1 and all(s == "M" for s in status[:-1:2])
                   and not git("diff", "--summary", ancestor, head, "--")
                   and not git("diff", "--summary", base, merge, "--"))
-    # A removed publication is still a release-policy edit. Only elide the
-    # two RN host builds contributed by byte-for-byte version substitutions.
-    # Never subtract from the union: another input may need both hosts.
-    host_metadata = set()
-    if reductions and version_scope.PLAN in paths and version_scope.VERSION in paths:
-        before = version_scope.reconstructed(paths, ancestor, head, allow_rn_removal=True)
-        if (before and version_scope.PLAN not in before and
-                before == version_scope.reconstructed(paths, base, merge, allow_rn_removal=True)):
-            host_metadata = before
+    if local:
+        for item in old["reasons"]:
+            if local_demo(item["path"]) and item["rule"] != "reproduced patch metadata":
+                item.update(lanes=["ci"], rule="local Demo only")
+        old["selected"] = sorted({lane for item in old["reasons"] for lane in item["lanes"]})
+        old["simulator"] = classify.needs_simulator([p for p in paths if not local_demo(p)])
     for item in old["reasons"]:
         path = item["path"]
         checks = set(item["lanes"])
         reason = item["rule"]
+        if local and local_demo(path) and reason != "reproduced patch metadata":
+            item.update(candidate=["ci"], explanation=reason)
+            candidate.add("ci")
+            continue
         if path in versions:
             checks.update(classify.classify([path]))
             reason = "merge reconstruction failed; keep consumer checks"
@@ -179,9 +180,6 @@ def compare(base, head, merge, count=None, mode="enabled"):
             checks, additions, route = targets.resolve(
                 path, checks, (base, ancestor, head, merge), modes,
                 not policy and not unknown, apple_enabled=mode == "enabled")
-            if path in host_metadata and "rn-apple" in additions:
-                additions.remove("rn-apple")
-                route["decision"] = "version-only host input with RN publication removed"
             if route:
                 item["target_rule"] = route
                 # Keep additions local until their consumer edges are resolved.
@@ -259,6 +257,41 @@ def compare(base, head, merge, count=None, mode="enabled"):
                 mac=classify.mac_mode(selected))
 
 
+def local_demo(path):
+    return path.startswith(("sdk/react-native/", "sdk/react-native-ios/", "sdk/react-native-macos/",
+                            "sdk/react-native-android/", "sdk/react-native-windows/", "demos/react-native/",
+                            "verification/sdk_rn_", "verification/sdk_react_native_")) or path in {
+        "tools/release/rn_demo.py", "tools/release/tests/local_demo_hosts.py",
+        "tools/release/tests/local_native_package.py"}
+
+
+def compare(base, head, merge, count=None, mode="enabled"):
+    """Project legacy ownership onto supported consumers before adding the trusted floor."""
+    plan = _historical(base, head, merge, count, mode, local=True)
+    retired = {"rn", "rnw"}
+    selected = set(plan["selected"])
+    tasks = {t for t in plan["targets"] if not t.startswith(("rn-", "rnw-"))}
+    if "native-link" in tasks or ("windows" in selected and "rnw" in selected):
+        tasks.discard("native-link")
+        tasks.add("windows-link")
+    if "commands" in tasks:
+        tasks.remove("commands")
+        tasks.add("command-contract")
+    for field in ("selected", "candidate", "baseline"):
+        plan[field] = sorted(set(plan[field]) - retired or {"ci"})
+    for item in plan["reasons"]:
+        for key in ("lanes", "candidate"):
+            item[key] = sorted(set(item[key]) - retired or {"ci"})
+        if "target_rule" in item:
+            item["target_rule"]["tasks"] = sorted(set(item["target_rule"]["tasks"]) & tasks)
+    selected = set(plan["selected"])
+    tasks = targets.combine(selected, tasks)
+    plan.update(targets=tasks, groups=targets.groups(tasks), execution={t: targets.TASKS[t] for t in tasks},
+                added=sorted(set(plan["candidate"]) - set(plan["baseline"])),
+                removed=sorted(set(plan["baseline"]) - set(plan["candidate"])), mac=classify.mac_mode(selected))
+    return plan
+
+
 def apply_floor(result, floor):
     """Use the trusted plan for the same diff, including pre-planner bases."""
     for key in ("base", "head", "ancestor", "merge", "tree"):
@@ -282,6 +315,12 @@ def apply_floor(result, floor):
     result["floor_kept"] = sorted(required - set(result["candidate"]))
     result["selected"] = sorted(required.union(result["selected"]))
     protected_tasks = set(floor.get("targets", []))
+    # A legacy executor runs the original probes, including the host build.
+    if "rnw" in required and "windows-link" in result["targets"]:
+        result["targets"].remove("windows-link")
+        protected_tasks.add("native-link")
+    if "commands" in protected_tasks and "command-contract" in result["targets"]:
+        result["targets"].remove("command-contract")
     targets.mac_consumers.complete(protected_tasks, required)
     result["targets"] = targets.combine(set(result["selected"]), set(result["targets"]) | protected_tasks)
     result["groups"] = targets.groups(result["targets"])
@@ -326,7 +365,7 @@ def replay(trusted_history=None):
                 raise ValueError("missing trusted replay coverage for " + merge)
     for merge, case in cases.items():
         count = None if case["event_count"] == "-" else int(case["event_count"])
-        report = compare(merge + "^1", merge + "^2", merge, count)
+        report = _historical(merge + "^1", merge + "^2", merge, count)
         if case["tested_tree"] not in ("-", report["tree"]):
             raise ValueError("observed merge tree mismatch")
         observed = set(case["observed"].split(","))
@@ -335,7 +374,11 @@ def replay(trusted_history=None):
         if (case["minimum"].split(",") != report["selected"]
                 or "minimum_targets" not in case or frozen_targets(case) != report["targets"]):
             raise ValueError("unexpected checks for " + case["pr"])
-        print(json.dumps(dict(case=case, plan=report)))
+        current = compare(merge + "^1", merge + "^2", merge, count)
+        if set(current["selected"]) & {"rn", "rnw"} or any(
+                t.startswith(("rn-", "rnw-")) for t in current["targets"]):
+            raise ValueError("local Demo escaped into CI")
+        print(json.dumps(dict(case=case, plan=current, historical=report["selected"])))
 
 
 if __name__ == "__main__":

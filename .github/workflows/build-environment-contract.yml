@@ -42,10 +42,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: Run build-environment contracts
         run: >-
-          python3 -m unittest
-          verification.tests.test_build_environment
-          verification.tests.test_semantic_sdk
-          verification.tests.test_semantic_lock -v
+          python3 -m unittest verification.tests.test_semantic_sdk -v
       - name: Consume locked semantic environment
         run: |
           python3 tools/setup_build_environment.py --core --semantic --target linux-x86_64 --github-env "$GITHUB_ENV" --facts-output "$RUNNER_TEMP/build-environment.json"

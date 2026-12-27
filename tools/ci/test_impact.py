@@ -63,7 +63,21 @@ class Repository(unittest.TestCase):
         # Both planners see the same merge object even across a clock tick.
         if (base, tip) not in self.merges:
             self.merges[base, tip] = self.git("commit-tree", tip + "^{tree}", "-p", base, "-p", tip, "-m", "merge")
-        return api.compare(base, tip, self.merges[base, tip], **options)
+        # Freeze the historical obligations independently of the dispatch projection.
+        actual = options.pop("current", False)
+        current = api.compare(base, tip, self.merges[base, tip], **options)
+        self.assertFalse({"rn", "rnw"} & set(current["selected"]))
+        self.assertFalse(any(t.startswith(("rn-", "rnw-")) for t in current["targets"]))
+        if actual:
+            return current
+        previous = api._historical(base, tip, self.merges[base, tip], **options)
+        if not any(api.local_demo(item["path"]) for item in previous["reasons"]):
+            self.assertTrue(set(previous["selected"]) - {"rn", "rnw"} <= set(current["selected"]))
+            mapped = {"native-link": "windows-link", "commands": "command-contract"}
+            for task in previous["targets"]:
+                if not task.startswith(("rn-", "rnw-")):
+                    self.assertIn(mapped.get(task, task), current["targets"])
+        return previous
 
 
 class ImpactTests(Repository):
