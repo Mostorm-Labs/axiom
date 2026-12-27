@@ -519,7 +519,7 @@ SkIRect SkiaRenderCache::materialDamage(const ReferenceTraversalEntry& entry,con
     std::size_t first=0,a=before.size(),b=after.size();
     while(first<a&&first<b&&before[first]==after[first])++first;
     while(a>first&&b>first&&before[a-1]==after[b-1]){--a;--b;}
-    SkRect damage=SkRect::MakeEmpty();
+    SkRect changedMaskBounds=SkRect::MakeEmpty();
     const auto extend=[&](const auto& masks,std::size_t end){
         for(auto i=first;i<end;++i){
             const auto* sweep=std::get_if<semantic::SweptCircleMask>(&masks[i].geometry);
@@ -527,13 +527,13 @@ SkIRect SkiaRenderCache::materialDamage(const ReferenceTraversalEntry& entry,con
             for(const auto& segment:sweep->segments){
                 SkRect box;
                 if(!feedbackMaskBounds(segment,matrix,box))return false;
-                if(box.intersect(SkRect::Make(resident.bounds)))damage.join(box);
+                if(box.intersect(SkRect::Make(resident.bounds)))changedMaskBounds.join(box);
             }
         }
         return true;
     };
-    if(!extend(before,a)||!extend(after,b)||damage.isEmpty())return SkIRect::MakeEmpty();
-    const auto patch=damage.roundOut();
+    if(!extend(before,a)||!extend(after,b)||changedMaskBounds.isEmpty())return SkIRect::MakeEmpty();
+    const auto patch=changedMaskBounds.roundOut();
     // A wide edit is cheaper to rebuild than to copy the predecessor too.
     if(patch.width()*std::int64_t(patch.height())>resident.bounds.width()*std::int64_t(resident.bounds.height())/2)
         return SkIRect::MakeEmpty();
