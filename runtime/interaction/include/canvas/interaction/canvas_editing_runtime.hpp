@@ -400,7 +400,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   }
   // Called only by Composition before the initial document is opened.
   [[nodiscard]] bool setInitialDocumentId(semantic::DocumentId id) noexcept {
-    if (id.isZero() || closed_ || surface_.available || semanticObjects_.size() != 0U) return false;
+    if (id.isZero() || closed_ || surface_.available || semanticObjects_.size() != 0U || semanticObjects_.designState()) return false;
     documentId_ = id; return true;
   }
   [[nodiscard]] semantic::DocumentId documentId() const noexcept { return documentId_; }
@@ -411,7 +411,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
         semanticObjects_.size() != 0U || submittedOperationCount_ != 0U) return false;
     operationNamespace_ = origin; operationNamespaceBound_ = true; return true;
   }
-  [[nodiscard]] bool snapshotCaptureReady() const noexcept { return textReady(); }
+  [[nodiscard]] bool snapshotCaptureReady() const noexcept;
   // Startup-only diagnostic policy for the owned canonical and preview renderers.
   [[nodiscard]] bool configureInitialRenderCache(const render::RenderCacheOptions&) noexcept;
   [[nodiscard]] const render::RenderCacheOptions& renderCacheOptions() const noexcept {
@@ -1201,6 +1201,11 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     std::size_t historyCursor = 0;
   };
   std::optional<FirstFrameRecoveryProof> firstFrameRecoveryProof_;
+  // A restored projection allows checkpoint reads only. No History evidence.
+  std::optional<std::uint64_t> restoredFrameRevision_;
+  [[nodiscard]] bool restoredFrameCurrent() const noexcept;
+  [[nodiscard]] bool restoredFrameReadable() const noexcept;
+  [[nodiscard]] bool editingIdle() const noexcept;
   bool frameRecoveryActive_ = false;
   bool frameCompensationActive_ = false;
  protected:

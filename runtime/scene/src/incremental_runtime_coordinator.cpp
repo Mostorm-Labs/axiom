@@ -382,8 +382,8 @@ bool IncrementalRuntimeCoordinator::prepareFirstFrameRecovery(const semantic::Ob
     const semantic::DesignStateV1& state, const semantic::ResourceManifest& manifest,
     semantic::DocumentId document, semantic::SemanticGeneration generation,
     std::uint64_t resourceEpoch, std::uint64_t manifestRevision) noexcept {
-    // This private entry is called only inside Runtime's owner-bound recovery
-    // callback. Stamps and null object alone never constitute authority.
+    // Runtime supplies an owner-verified History image, a staged compensation,
+    // or a checkpoint-bound graph in a fresh owner. This only prepares Scene.
     (void)resourceEpoch;
     if (intentScene_ || intentRuntime_ || publicationGate_.transactionActive) return false;
     try {

@@ -770,6 +770,12 @@ bool CanvasEditingRuntime::refreshResourceDerivedState(bool restoredResourcesRea
   // tiles cannot outlive a replaced image/font payload.
   skiaRenderer_.setImageResolver(imageResolver_);
   previewRenderer_.setImageResolver(imageResolver_);
+  // The restored flat Frame graph has no font or image dependencies.
+  if (restoredFrameCurrent()) {
+    resourceSceneInvalid_ = false;
+    canonicalPresentationDirty_ = true;
+    return true;
+  }
   if (semanticObjects_.designState() || !runtimeSceneHost_ || !sceneCoordinator_ ||
       runtimeSceneHost_->semanticGeneration() != semanticGeneration_.current() ||
       sceneCoordinator_->runtimeScene().generation() != semanticGeneration_.current()) return false;
@@ -3296,8 +3302,32 @@ bool CanvasEditingRuntime::submitHistoryIntent(std::span<const semantic::Operati
   return true;
 }
 
+bool CanvasEditingRuntime::restoredFrameCurrent() const noexcept {
+  return restoredFrameRevision_ && runtimeSceneHost_ && sceneCoordinator_ && semanticObjects_.designState() &&
+      runtimeSceneHost_->revision().value() == *restoredFrameRevision_ &&
+      runtimeSceneHost_->semanticGeneration() == semanticGeneration_.current() &&
+      sceneCoordinator_->runtimeScene().generation() == semanticGeneration_.current() &&
+      !sceneCoordinator_->publicationGate_.transactionActive && resourceManifestPort_ &&
+      resourceManifestPort_->entries.empty() && resourceManifestPort_->retired_entries.empty() &&
+      history_.entries_.empty() && !acceptedAdoptionEvidence_ && !historyPublicationPending_;
+}
+
+bool CanvasEditingRuntime::restoredFrameReadable() const noexcept {
+  return std::this_thread::get_id() == ownerThread_ && !closed_ && surface_.available &&
+      !publicationCallbackActive_ && !resourceSceneInvalid_ && restoredFrameCurrent();
+}
+
+bool CanvasEditingRuntime::snapshotCaptureReady() const noexcept {
+  return competingCanonicalAdmission() && (historySceneReady() || restoredFrameReadable()) &&
+      editingIdle();
+}
+
 bool CanvasEditingRuntime::textReady() const noexcept {
-  return competingCanonicalAdmission() && historySceneReady() && brushSessions_.empty() && eraserTraces_.empty() && keyedStrokeIds_.empty() &&
+  return competingCanonicalAdmission() && historySceneReady() && editingIdle();
+}
+
+bool CanvasEditingRuntime::editingIdle() const noexcept {
+  return brushSessions_.empty() && eraserTraces_.empty() && keyedStrokeIds_.empty() &&
          creations_.empty() && !textCreation_ && panPointers_.empty() && dispatchRuntime_.activeCount()==0 && !selectionTransformActive() && !tableResize_;
 }
 bool CanvasEditingRuntime::textWritable(semantic::ObjectId id) const noexcept {
@@ -6580,13 +6610,41 @@ SnapshotRestoreOutcome CanvasEditingRuntime::restoreSnapshotBeforeSurface(const 
   try {
     auto state = semantic::DocumentRuntimeState::kLoading;
     constexpr auto capability = semantic::SnapshotCapability::kCurrent;
+    // Prepare Scene before bootstrapping the canonical store. On any failed
+    // checkpoint the same fresh owner must still be usable for another open.
+    struct AbortPrepared {
+      IncrementalRuntimeCoordinator* owner = nullptr;
+      ~AbortPrepared() { if (owner) owner->abortIntent(); }
+    } pending;
+    if (const auto& root = snapshot.design_state) {
+      if (!runtimeSceneHost_ || resourceManifestPort_ != &manifest || semanticObjects_.designState() ||
+          !history_.entries_.empty() || acceptedAdoptionEvidence_ || historyPublicationPending_ ||
+          sceneCoordinator_->intentScene_ || sceneCoordinator_->intentRuntime_ ||
+          sceneCoordinator_->publicationGate_.transactionActive || binding.document != documentId_ ||
+          binding.source_revision != snapshot.document_revision || binding.frontier != snapshot.recovery_frontier ||
+          binding.checkpoint_digest != snapshot.checkpoint_digest || !semantic::SnapshotCodec::encode(snapshot, capability).ok())
+        return SnapshotRestoreOutcome::kInvalid;
+      pending.owner = sceneCoordinator_.get();
+      const auto* frame = snapshot.objects.empty() ? nullptr : &snapshot.objects.front();
+      const auto epoch = presentationResourceEpoch_;
+      if (!sceneCoordinator_->prepareFirstFrameRecovery(frame, *root, snapshot.manifest, documentId_,
+              semanticGeneration_.current(), epoch, snapshot.manifest.manifest_revision) ||
+          !sceneCoordinator_->intentBasisMatches() || epoch != presentationResourceEpoch_ ||
+          resourceManifestPort_ != &manifest || surface_.available || closed_ || snapshot.document_id != documentId_)
+        return SnapshotRestoreOutcome::kSceneFailed;
+    }
     const auto restored = semantic::SnapshotBootstrapper::restore(snapshot, capability, state,
         semanticObjects_, manifest, semanticGeneration_, binding);
     if (!restored.restored) return SnapshotRestoreOutcome::kInvalid;
-    if (semanticObjects_.designState()) return SnapshotRestoreOutcome::kSceneFailed;
-    const semantic::SemanticReadView view(semanticObjects_, semanticGeneration_.current(), &manifest);
-    const canvas::SceneCommitInput input(semanticGeneration_.current(), view);
-    if (!sceneCoordinator_->recover(*sceneCompiler_, input)) return SnapshotRestoreOutcome::kSceneFailed;
+    if (pending.owner) {
+      sceneCoordinator_->commitIntent();
+      pending.owner = nullptr;
+      restoredFrameRevision_ = runtimeSceneHost_->revision().value();
+    } else {
+      const semantic::SemanticReadView view(semanticObjects_, semanticGeneration_.current(), &manifest);
+      const canvas::SceneCommitInput input(semanticGeneration_.current(), view);
+      if (!sceneCoordinator_->recover(*sceneCompiler_, input)) return SnapshotRestoreOutcome::kSceneFailed;
+    }
     // A restored board often starts at a tightly framed view. Use a finite
     // number of idle opportunities to prepare its first wider viewport.
     restoredNavigationOpportunities_ = semanticObjects_.size() != 0 ? 48U : 0U;
@@ -7245,7 +7303,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   frameIdHighWater_ = frameId;
   if (runtimeSceneHost_ == nullptr || sceneCoordinator_ == nullptr ||
       activeSurfaceProvider() == nullptr) { AXIOM_ANDROID_DIAG("present reject missing deps"); return false; }
-  if (!recoverHistoryScene()) { AXIOM_ANDROID_DIAG("present reject scene generation"); return false; }
+  if (!restoredFrameReadable() && !recoverHistoryScene()) { AXIOM_ANDROID_DIAG("present reject scene generation"); return false; }
   const auto semanticGeneration = semanticGeneration_.current();
   const auto viewport = viewportController_->state();
   const float zoom = viewport.scale > 0.0F && std::isfinite(viewport.scale)
@@ -7824,12 +7882,12 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
 
 std::optional<render::RuntimeFrameIdentity>
 CanvasEditingRuntime::lastSubmittedCanonicalFrame() const noexcept {
-  return historySceneReady() ? lastSubmittedCanonicalFrame_ : std::nullopt;
+  return (historySceneReady() || restoredFrameReadable()) ? lastSubmittedCanonicalFrame_ : std::nullopt;
 }
 
 bool CanvasEditingRuntime::receivePlatformPresented(
     const render::PresentedFeedback& feedback) noexcept {
-  if (std::this_thread::get_id() != ownerThread_ || !historySceneReady() || lifecycle_ == nullptr ||
+  if (std::this_thread::get_id() != ownerThread_ || (!historySceneReady() && !restoredFrameReadable()) || lifecycle_ == nullptr ||
       tracker_ == nullptr || frameCoordinator_.capture(render::FrameRole::kCanonical) == nullptr ||
       !lastSubmittedCanonicalFrame_.has_value()) {
     return false;

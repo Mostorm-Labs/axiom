@@ -94,6 +94,7 @@ class InspectRuntime final : public interaction::CanvasEditingRuntime {
   std::uint64_t objectOrdinalForTest() const noexcept { return nextObjectIdentityOrdinal_; }
   std::uint64_t operationOrdinalForTest() const noexcept { return nextHistoryOperationOrdinal_; }
   void allowComponentsForTest() noexcept { multiSelectionPermissionAllowed_ = true; ++multiSelectionPermissionRevision_; }
+  bool hasDesignForTest() const noexcept { return semanticObjects_.designState().has_value(); }
   bool acceptedAdoptionForTest() const noexcept { return acceptedAdoptionEvidence_.has_value(); }
   IncrementalRuntimeCoordinator& sceneForTest() noexcept { return *sceneCoordinator_; }
 };
@@ -125,6 +126,50 @@ semantic::Operation firstFrame(semantic::DocumentId document) {
 
 int main() {
   using namespace canvas;
+  {
+    // A bound checkpoint grants read-only Scene recovery. Faults must leave
+    // the same owner reusable, with no inferred ledger or History entry.
+    InspectRuntime runtime;
+    semantic::ResourceManifest manifest;
+    runtime.bindResourceManifest(&manifest);
+    const auto forward = firstFrame(runtime.documentId());
+    const auto& edit = std::get<semantic::EditDesignStateOpV1>(forward.payload);
+    semantic::SemanticSnapshot checkpoint;
+    checkpoint.document_id = runtime.documentId();
+    checkpoint.schema_version = 4;
+    checkpoint.design_state = edit.after;
+    checkpoint.objects = {*edit.objects.front().after};
+    checkpoint.manifest_present = true;
+    checkpoint.document_revision = 1;
+    checkpoint.recovery_frontier = {8, 1, 16, 1, 24, 1};
+    checkpoint.digest_algorithm = 1;
+    assert(semantic::SnapshotCodec::populateRequirements(checkpoint));
+    assert(semantic::SnapshotCodec::bindDigests(checkpoint, semantic::SnapshotCapability::kCurrent));
+    const semantic::SnapshotBootstrapper::CheckpointBinding binding{checkpoint.document_id, 1,
+        checkpoint.recovery_frontier, checkpoint.checkpoint_digest};
+    auto& coordinator = runtime.sceneForTest();
+    const auto revision = runtime.sceneRevision();
+    for (auto fault : {RuntimeCheckpoint::kBeforeRuntimePrepare, RuntimeCheckpoint::kAfterRuntimePrepare,
+                       RuntimeCheckpoint::kBeforeBoundsPrepare, RuntimeCheckpoint::kAfterBoundsPrepare}) {
+      IncrementalRuntimeTestAccess::fail(coordinator, fault);
+      assert(runtime.restoreSnapshotBeforeSurface(checkpoint, binding, manifest) ==
+             interaction::SnapshotRestoreOutcome::kSceneFailed);
+      assert(runtime.semanticObjectCount() == 0 && !runtime.hasDesignForTest() &&
+          !IncrementalRuntimeTestAccess::pending(coordinator) && runtime.sceneRevision() == revision &&
+          runtime.canonicalCommitOrdinal() == 0 && runtime.semanticGeneration().value() == 0);
+    }
+    IncrementalRuntimeTestAccess::clear(coordinator);
+    assert(runtime.restoreSnapshotBeforeSurface(checkpoint, binding, manifest) ==
+           interaction::SnapshotRestoreOutcome::kRestored);
+    assert(runtime.bindSurface(256, 256) && runtime.snapshotCaptureReady() && runtime.sceneRevision() > revision &&
+        !runtime.acceptedAdoptionForTest() && !runtime.canUndo() && !runtime.canRedo() &&
+        coordinator.runtimeScene().records().size() == 1 &&
+        coordinator.runtimeScene().records().front().objectId == edit.objects.front().object_id);
+    auto& port = static_cast<interaction::HistorySubmitPort&>(runtime);
+    assert(port.acceptedOperations() && !port.acceptedOperations()->find(forward.id) &&
+        !port.reserveDesignCompensationId() && !runtime.undo() && !runtime.redo());
+    assert(runtime.presentCanonicalFrame(100, 0.0, false));
+  }
   {
     // Real accepted ledger entries appear only after a same-owner intent
     // commits. This exercises ordinary Group behavior while design admission

@@ -190,16 +190,21 @@ DocumentSnapshotResult RuntimeCompositionCore::captureDocumentSnapshot(const Doc
         view->generation().value() != result.semanticGeneration || view->manifest() != &resources_.manifest) {
       result.status = DocumentSnapshotStatus::kStale; return result;
     }
-    // V3 cannot carry design state. Never silently omit it while v4 capture
-    // and the complete design graph/presentation paths remain unavailable.
-    if (view->designStateStatus() != semantic::DesignStateReadStatus::kAbsent) {
-      result.status = DocumentSnapshotStatus::kNotReady; return result;
+    const auto status = view->designStateStatus();
+    if (status == semantic::DesignStateReadStatus::kUnavailable) {
+      result.status = DocumentSnapshotStatus::kStale; return result;
     }
     if (controlFacade_->readTextEditor().phase != TextPhase::kClosed) {
       result.status = DocumentSnapshotStatus::kBusy; return result;
     }
     semantic::SemanticSnapshot snapshot{};
-    snapshot.document_id = runtime_->documentId(); snapshot.schema_version = 3;
+    snapshot.document_id = runtime_->documentId();
+    snapshot.schema_version = status == semantic::DesignStateReadStatus::kPresent ? 4 : 3;
+    if (snapshot.schema_version == 4) {
+      const auto* root = view->designState();
+      if (!root) { result.status = DocumentSnapshotStatus::kStale; return result; }
+      snapshot.design_state = *root;
+    }
     snapshot.objects = runtime_->snapshotObjects(); snapshot.manifest = resources_.manifest;
     snapshot.background = runtime_->documentBackground();
     snapshot.manifest_present = true; snapshot.document_revision = request.documentRevision;
@@ -214,7 +219,7 @@ DocumentSnapshotResult RuntimeCompositionCore::captureDocumentSnapshot(const Doc
     }
     auto encoded = semantic::SnapshotCodec::encode(snapshot, capability);
     if (!encoded.ok()) { result.status = DocumentSnapshotStatus::kInvalidCheckpoint; return result; }
-    if (!runtime_->ownsSemanticReadView(*view) || view->designStateStatus() != semantic::DesignStateReadStatus::kAbsent ||
+    if (!runtime_->ownsSemanticReadView(*view) || view->designStateStatus() != status || !runtime_->snapshotCaptureReady() ||
         view->manifest() != &resources_.manifest) {
       result.status = DocumentSnapshotStatus::kStale; return result;
     }
