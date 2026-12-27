@@ -96,3 +96,16 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND A
   add_executable(axiom_nearhub_import_bench ${PROJECT_SOURCE_DIR}/verification/nearhub_import_bench.cpp)
   target_link_libraries(axiom_nearhub_import_bench PRIVATE axiom_sdk_session)
 endif()
+
+if(BUILD_TESTING AND CANVAS_SEMANTIC_ENABLE_PROTOBUF AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
+  add_executable(axiom_w17_session ${PROJECT_SOURCE_DIR}/verification/w17-frame/session.cpp)
+  target_compile_definitions(axiom_w17_session PRIVATE AXIOM_RUNTIME_QUALIFICATION=1)
+  target_include_directories(axiom_w17_session PRIVATE ${PROJECT_SOURCE_DIR}/runtime/interaction/src)
+  target_link_libraries(axiom_w17_session PRIVATE axiom_sdk_session)
+  if(EMSCRIPTEN)
+    target_compile_options(axiom_w17_session PRIVATE -fexceptions)
+    target_link_options(axiom_w17_session PRIVATE -fexceptions -sALLOW_MEMORY_GROWTH=1
+      -sSTACK_SIZE=4194304 -sENVIRONMENT=node -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2)
+  endif()
+  add_test(NAME W17Session COMMAND axiom_w17_session)
+endif()

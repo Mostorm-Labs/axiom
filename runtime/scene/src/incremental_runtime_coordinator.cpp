@@ -158,8 +158,10 @@ std::optional<EmptyFrameGeometry> emptyFrameGeometry(const semantic::ObjectRecor
         (frame->main_align != DesignAlign::kStart && frame->main_align != DesignAlign::kCenter && frame->main_align != DesignAlign::kEnd) ||
         (frame->cross_align != DesignAlign::kStart && frame->cross_align != DesignAlign::kCenter && frame->cross_align != DesignAlign::kEnd)) return std::nullopt;
     const auto dimension = [&](const DesignDimension& d, double padding) -> std::optional<double> {
+        // The solver bounds the sum even when fixed sizing ignores the inset.
+        if (!validNumber(padding)) return std::nullopt;
         if (d.sizing == DesignSizing::kFixed && d.fixed_value && validNumber(*d.fixed_value)) return *d.fixed_value;
-        if (d.sizing == DesignSizing::kHug && !d.fixed_value && validNumber(padding)) return padding;
+        if (d.sizing == DesignSizing::kHug && !d.fixed_value) return padding;
         return std::nullopt;
     };
     const auto width = dimension(frame->width, frame->padding_left + frame->padding_right);
