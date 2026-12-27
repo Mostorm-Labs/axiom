@@ -3,9 +3,12 @@ on:
   workflow_call:
     # The publication policy checks actual values only in publication modes.
     # The single-use handoff identity comes only from the two tag environments.
+    # The optional 2108 slot belongs only to Build 241 recovery.
     secrets:
       AXIOM_XFER_2109_55A4DBE07AD60EEBBEC506E11DCDC6E8:
         required: true
+      AXIOM_XFER_2108_11C916D41575D88A5BFD4B4314F82D72:
+        required: false
       AXIOM_STORE_TOKEN:
         required: false
       AXIOM_NPM_TOKEN:

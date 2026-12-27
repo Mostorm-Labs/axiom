@@ -65,6 +65,7 @@ test('only main workers own local jobs, outer workflows keep stable run identity
 // Replay the workflow expressions with synthetic names, never credential values.
 const store = 'AXIOM_STORE_TOKEN'
 const publication = [store, 'AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY']
+const recoveryHandoff = 'AXIOM_XFER_2108_11C916D41575D88A5BFD4B4314F82D72'
 const handoff = 'AXIOM_XFER_2109_55A4DBE07AD60EEBBEC506E11DCDC6E8'
 const markers = names => Object.fromEntries(names.map(name => [name, name]))
 function bindings(file, job, keys) {
@@ -93,13 +94,13 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
     assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.9' && github.ref_protected/)
   }
   const extra = [...repair.matchAll(/secrets\.(\w+)/g)].map(m=>m[1])
-  assert.deepEqual(extra,['AXIOM_XFER_2108_11C916D41575D88A5BFD4B4314F82D72','AXIOM_NPM_TOKEN'])
+  assert.deepEqual(extra,[recoveryHandoff,'AXIOM_NPM_TOKEN'])
   for (const [index,line] of repair.split('\n').filter(line=>line.includes('secrets.')).entries()) {
     assert.match(line,/github.event_name == 'workflow_dispatch' && github.ref == 'refs\/tags\/v2\.10\.8' && github.ref_protected && github.run_attempt == 1/)
     assert.ok(line.includes('steps.'+(index ? 'admit' : 'approval')+".outcome == 'success' && secrets."+extra[index]+" || ''"))
   }
   assert.ok(repair.indexOf('age_tool.py prepare') < repair.indexOf('AXIOM_SEALED_IDENTITY:'))
-  for (const [file,keys] of [['sdk-execute',[...publication,handoff]],['rn-execute',[store]]]) {
+  for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff]],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
     for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff].includes(key)))
   }
