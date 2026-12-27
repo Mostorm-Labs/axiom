@@ -23,6 +23,7 @@ else:
 # Each tuple lists the job that emits the receipt and its prerequisite lanes.
 TASKS = {
     "webgl": ("sdk", "web"),
+    "web-races": ("sdk", "web mcp"),
     "rnw-link": ("rnw", "rn rnw"),
     "jni": ("android_adapter", "android"),
     "rn-android": ("android_adapter", "rn android"),
@@ -34,6 +35,7 @@ TASKS = {
     "apple-build": ("mac", "apple macos"),
     "metal": ("mac", "apple macos"),
     "cli-mac": ("mac", "cli"),
+    "cli-posix": ("target_linux", ""),
     "rn-apple": ("mac", "rn apple macos"),
     "native-abi": ("mac", "macos headless"),
     "materials": ("mac", "macos headless"),
@@ -81,6 +83,7 @@ CONSUMERS = {
                                 "project-roundtrip project-cli managed-web managed-session control input selection protocol "
                                 "gestures transforms native-link embed-assets " + " ".join(render_routes.DRIVERS)),
     "webgl": Boundary(tasks="webgl"),
+    "web-races": Boundary(tasks="web-races"),
     "rnw-module": Boundary(tasks="rnw-link"),
     "graphics": Boundary("windows rn rnw", "rnw-link"),
     "metal": Boundary(tasks="metal"),
@@ -214,6 +217,8 @@ def configuration():
 
 
 def owner(path):
+    if path == "packages/axiom-mcp/test/managed-web-races.test.mjs":
+        return "web-races"
     if path in PRIVATE:
         return PRIVATE[path][0]
     if path in {"tools/ci/target_checks.py", "tools/ci/render_checks.cmake",
@@ -261,7 +266,7 @@ def owner(path):
                         "packages/axiom-mcp/headless/managed-web/")) or path in (
             "tools/axiom-cli/project.mjs", "packages/axiom-mcp/test/cli-project.test.mjs",
             "packages/axiom-mcp/headless/managed-web.mjs", "packages/axiom-mcp/test/managed-web.test.mjs",
-            "packages/axiom-mcp/test/managed-web-races.test.mjs", "verification/w9-agent-skills/project.test.mjs"):
+            "verification/w9-agent-skills/project.test.mjs"):
         return "project"
     if path.startswith("packages/axiom-mcp/headless/owner."):
         return "owner"
@@ -386,6 +391,8 @@ def combine(selected, tasks):
     # same desktop install, even alongside a single iOS or adapter lane.
     if "cli" in selected and selected & {"macos", "headless"}:
         tasks.add("cli-mac")
+    if {"cli-mac", "project-cli"} & tasks:
+        tasks.add("cli-posix")
     # A host, spec, public ABI or unclassified consumer in a mixed change
     # dominates the render-only link probe, regardless of path order.
     if "native-link" in tasks and "rn" in selected:
@@ -403,6 +410,8 @@ def validate(tasks, selected):
     for task in ordered:
         if not set(TASKS[task][1].split()) <= set(selected):
             raise ValueError("unscheduled prerequisite for " + task)
+    if bool({"cli-mac", "project-cli"} & set(tasks)) != ("cli-posix" in tasks):
+        raise ValueError("missing or unrequested Linux CLI check")
     if "cli-mac" in tasks and not ({"macos", "headless"} & set(selected)):
         raise ValueError("missing shared macOS install for CLI")
     if "native-link" in tasks and "rn" in selected and "rnw-link" not in tasks:

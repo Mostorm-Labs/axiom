@@ -128,8 +128,62 @@ def artifact(get, run, number, head, merge, tree):
     return item['id'], item['size_in_bytes'], item['digest'], digest
 
 
+FONT = Path('assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf')
+
+
+def compact_export(data, font):
+    # This is an opaque byte delta, never a project codec. An edited or
+    # subsetted font stays inline. No paths or commands are accepted as data.
+    offset = data.find(font) if font else -1
+    body = data if offset < 0 else data[:offset] + data[offset + len(font):]
+    return hashlib.sha256(data).digest() + offset.to_bytes(4, 'big', signed=True) + body
+
+
+def restore_export(packet, font):
+    offset = int.from_bytes(packet[32:36], 'big', signed=True)
+    body = packet[36:]
+    if len(packet) <= 36 or offset < -1 or offset > len(body):
+        raise ValueError('Invalid browser export offset')
+    data = body if offset < 0 else body[:offset] + font + body[offset:]
+    if hashlib.sha256(data).digest() != packet[:32] or data[4:8] != b'AXMB':
+        raise ValueError('Incorrect reconstructed project')
+    return data
+
+
+def browser_copy(get, run, number, head, merge, tree, sdk):
+    path = f'runs/{run}/artifacts?per_page=100'
+    prefix = f'browser-{run}-{number}-'
+
+    def current():
+        page = get(path)
+        if page['total_count'] != len(page['artifacts']):
+            raise ValueError('Incomplete Demo inventory')
+        item, = [x for x in page['artifacts'] if x['name'].startswith(prefix)]
+        digest = item['name'].removeprefix(f'{prefix}{merge}-{tree}-{sdk}-')
+        if (item['expired'] or item['id'] <= 0 or str(item['workflow_run']['id']) != run
+                or item['workflow_run']['head_sha'] != head or not re.fullmatch('[a-f0-9]{64}', digest)
+                or not 0 < item['size_in_bytes'] < LIMIT):
+            raise ValueError('Incorrect Demo provenance')
+        return item['id'], item['size_in_bytes'], item['digest'], digest
+
+    before = current()
+    ident, size, outer, inner = before
+    raw = get(f'artifacts/{ident}/zip')
+    if len(raw) != size or 'sha256:' + hashlib.sha256(raw).hexdigest() != outer:
+        raise ValueError('Damaged Demo archive')
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        entry, = archive.infolist()
+        if entry.filename != 'browser.packet' or not 20 < entry.file_size <= 64 * 1024 * 1024:
+            raise ValueError('Unexpected Demo packet')
+        data = archive.read(entry)
+    if current() != before or hashlib.sha256(data).hexdigest() != inner:
+        raise ValueError('Changed browser export')
+    print(f'Demo handoff {ident} outer={outer} inner={inner} bytes={len(data)}', flush=True)
+    return restore_export(data, FONT.read_bytes())
+
+
 def join(get, run, attempt, head, merge, tree, dest, *, runner, ref,
-         timeout=900, clock=time.monotonic, sleep=time.sleep):
+         timeout=900, clock=time.monotonic, sleep=time.sleep, portable=False, project=False):
     deadline = clock() + timeout
     if not re.fullmatch(r'refs/pull/[1-9][0-9]*/merge', ref):
         raise ValueError('Not a pull request merge ref')
@@ -183,6 +237,11 @@ def join(get, run, attempt, head, merge, tree, dest, *, runner, ref,
         data = z.read(asset)
     if hashlib.sha256(data).hexdigest() != digest:
         raise ValueError('Wrong Web SDK digest')
+    if portable:
+        step, = [s for s in source[2][-1] if s['name'] == 'Linux installed Web checks']
+        if step['conclusion'] != 'success':
+            raise ValueError('Missing Linux consumer')
+    copy = browser_copy(get, run, number, head, merge, tree, digest) if project else None
     if artifact(get, run, number, head, merge, tree) != item:
         raise ValueError('Web artifact changed during download')
     require_current_refs()
@@ -197,6 +256,8 @@ def join(get, run, attempt, head, merge, tree, dest, *, runner, ref,
         stage = Path(tmp) / "verified"
         stage.mkdir()
         (stage / asset.filename).write_bytes(data)
+        if copy:
+            (stage / 'browser.axiom').write_bytes(copy)
         if dest.exists() or dest.is_symlink():
             raise FileExistsError(dest)
         stage.rename(dest)
@@ -209,7 +270,9 @@ if __name__ == '__main__':
         raise SystemExit('Wrong Mac checkout')
     receipt, identity = join(fetch, os.environ['GITHUB_RUN_ID'], int(os.environ['GITHUB_RUN_ATTEMPT']),
                              os.environ['PR_HEAD'], sha, tree, Path('out/mcp-sdk'),
-                             runner=os.environ['RUNNER_NAME'], ref=os.environ['GITHUB_REF'])
+                             runner=os.environ['RUNNER_NAME'], ref=os.environ['GITHUB_REF'], portable=True,
+                             project='project-roundtrip' in json.loads(os.environ['PR_TARGETS']))
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+        print('portable=' + receipt, file=output)
         print('web=' + receipt, file=output)
         print('artifact=' + identity, file=output)

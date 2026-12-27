@@ -250,7 +250,7 @@ class Graph(unittest.TestCase):
                 ("packages/axiom-mcp/headless/owner.mjs", "headless web mcp", "project-roundtrip project-node"),
                 ("packages/axiom-mcp/headless/managed-web.mjs", "headless web", "project-roundtrip"),
                 ("packages/axiom-mcp/headless/managed-web/app.mjs", "headless web", "project-roundtrip"),
-                ("packages/axiom-mcp/test/managed-web-races.test.mjs", "headless web", "project-roundtrip"),
+                ("packages/axiom-mcp/test/managed-web-races.test.mjs", "mcp web", "web-races"),
                 ("runtime/interaction/include/canvas/interaction/selection_session.hpp", "core web", "selection"),
                 ("docs/api/canvas_runtime_api_v1.manifest.json", "ci docs", "")):
             with self.subTest(path=path):
@@ -384,7 +384,7 @@ not ok 2 - private title
                     self.assertRaises(subprocess.CalledProcessError) as raised:
                 checks.main("mac")
         self.assertIn("packages/axiom-mcp/test/managed-web.test.mjs", run.call_args.args)
-        self.assertIn("packages/axiom-mcp/test/managed-web-races.test.mjs", run.call_args.args)
+        self.assertNotIn("packages/axiom-mcp/test/managed-web-races.test.mjs", run.call_args.args)
         emit.assert_not_called()
         self.assertIs(raised.exception, failure)
         for field in ("HOST_FAILED", "ERR_TEST_FAILURE", "ENOENT", "managed-web.test.mjs:27:176",

@@ -8,13 +8,26 @@ import {closeBrowser} from '../web-test-cleanup.mjs';
 import {createHeadlessHost} from '../../sdk/native/node/controller.mjs';
 import {decodeProjectBundle,openProjectBundle} from '../../sdk/native/node/project-bundle.mjs';
 
+const outputPath=process.env.AXIOM_W6_EXPORT, inputPath=process.env.AXIOM_W6_IMPORT;
 const demo=process.env.AXIOM_W6_DEMO_URL,sdk=process.env.AXIOM_W6_NATIVE_SDK,sample=process.env.AXIOM_W6_PROJECT_SAMPLE;
 const chrome=process.env.AXIOM_W6_CHROME||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
-test('Web Demo opens an AXMB in a new board, edits and downloads a restorable copy', {skip:(!demo||!sdk||!sample)&&'set W6 demo URL, Native SDK and project sample',timeout:180000},async()=>{
+test('Web Demo opens an AXMB in a new board, edits and downloads a restorable copy', {skip:(!inputPath&&(!demo||(!sdk&&!outputPath)||!sample))&&'set W6 demo URL, Native SDK and project sample',timeout:180000},async()=>{
   const root=await mkdtemp(path.join(tmpdir(),'axiom-w6-demo-'));let browser,socket,host,controller;
   try {
+    if(inputPath) {
+      assert(!outputPath && sdk);
+      const data=await readFile(inputPath);
+      assert(data.length>24);
+      const count=data.readUInt32LE(0);
+      assert(count>2);
+      host=await createHeadlessHost({library:path.join(sdk,'lib/axiom.framework/axiom')});
+      controller=(await openProjectBundle(host,new Uint8Array(data.subarray(4)))).controller;
+      assert.equal((await controller.readState()).objects,count);
+      assert.equal((await controller.resources.list()).entries.length,3);
+      return;
+    }
     const downloads=path.join(root,'downloads');await mkdir(downloads);
     const started=await launchChrome(chrome,path.join(root,'profile'),['--ignore-certificate-errors']);browser=started.browser;
     const page=await fetch(`http://127.0.0.1:${started.port}/json/new?about:blank`,{method:'PUT'}).then(r=>r.json());
@@ -64,6 +77,13 @@ test('Web Demo opens an AXMB in a new board, edits and downloads a restorable co
     await evaluate(`document.querySelector('iframe.axiom-demo-board-frame').contentDocument.querySelector('#project-export').click()`);
     let output;for(let n=0;n<1600;n++){const names=await readdir(downloads);output=names.find(x=>x.endsWith('.axiom'));if(output)break;await delay(50);}assert(output,'project copy downloaded');
     const copy=new Uint8Array(await readFile(path.join(downloads,output)));
+    if(outputPath) {
+      assert(!sdk && Number.isSafeInteger(count));
+      const header=Buffer.alloc(4);
+      header.writeUInt32LE(count);
+      await writeFile(outputPath,Buffer.concat([header,copy]),{flag:'wx'});
+      return;
+    }
     host=await createHeadlessHost({library:path.join(sdk,'lib/axiom.framework/axiom')});controller=(await openProjectBundle(host,copy)).controller;
     assert.equal((await controller.readState()).objects,count);
     assert.equal((await controller.resources.list()).entries.length,3);

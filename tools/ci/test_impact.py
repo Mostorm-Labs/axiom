@@ -131,17 +131,17 @@ class ImpactTests(Repository):
         self.write("docs/api/canvas_runtime_api_v1.manifest.json", "{}")
         self.assertIn("ci", self.plan(tip, self.commit())["selected"])
 
-    def test_fc08_and_darwin(self):
+    def test_fc08_and_linux_server(self):
         self.write("tests/fc08/fixtures/input-overlay.json", "{}")
         self.assertIn("ci", self.plan(self.tip, self.commit())["selected"])
         self.write("demos/web/serve.py", "pass")
-        self.assertIn("headless", self.plan(self.tip, self.commit())["selected"])
+        self.assertIn("web_server", self.plan(self.tip, self.commit())["selected"])
 
     def test_rollback_keeps_mandatory_checks(self):
         self.write("demos/web/serve.py", "pass")
         changed = self.commit()
         old = self.plan(tip=changed, mode="legacy")
-        self.assertTrue({"headless", "windows", "web_server"} <= set(old["selected"]))
+        self.assertTrue({"web", "windows", "web_server"} <= set(old["selected"]))
         with self.assertRaises(ValueError):
             self.plan(mode="invalid")
 

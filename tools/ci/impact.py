@@ -173,9 +173,8 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False):
             checks |= {"ci", "release"}
             reason = "shared publication contract"
         if path in ("demos/web/serve.py", "verification/sdk_js/test_server.py"):
-            # pr-mac.yml runs the installed-server check inside headless.
-            checks.update({"web", "web_server", "headless"})
-            reason = "Darwin installed server startup and Web receipt"
+            checks.update({"web", "web_server"})
+            reason = "Linux installed server startup and Web receipt"
         if item["rule"] != "reproduced patch metadata" or path in versions:
             checks, additions, route = targets.resolve(
                 path, checks, (base, ancestor, head, merge), modes,
@@ -207,10 +206,6 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False):
         required.add("rn")
         tasks.add("rnw-link")
         fallback.append("independent RNW consumer requires the complete host")
-    if "web_server" in candidate and candidate & {"apple", "mac_host", "macos", "cli"} and "headless" not in candidate:
-        candidate.add("headless")
-        required.add("headless")
-        fallback.append("share the installed-server probe with the hosted Mac")
     if "cli" in candidate and "headless" not in candidate:
         candidate.add("macos")
         required.add("macos")
@@ -243,7 +238,7 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False):
                 execution={t: targets.TASKS[t] for t in tasks},
                 evidence={"ci": "workflow lint, routing, ABI and FC08 contracts",
                           "release": "release and desktop contract suites",
-                          "headless": "pr-mac installed server and Web receipt"},
+                          "headless": "Linux installed Web and Mac native consumer receipts"},
                 tree=git("rev-parse", merge + "^{tree}").decode().strip(),
                 base_ci_tree=git("rev-parse", base + ":tools/ci").decode().strip(),
                 planner=hashlib.sha256(b"".join(p.read_bytes() for p in (

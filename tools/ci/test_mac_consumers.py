@@ -57,8 +57,9 @@ class Consumers(Repository):
         self.assertFalse(set(p["targets"]) & suites.ALL)
         self.start = p["head"]
         p = self.edit("demos/web/serve.py")
-        self.assertTrue({"headless", "web_server", "web"} <= set(p["selected"]))
-        self.assertEqual(suites.ALL & set(p["targets"]), {"w5-controller", "w5-browser"})
+        self.assertTrue({"web_server", "web"} <= set(p["selected"]))
+        self.assertEqual(p["mac"], "none")
+        self.assertFalse(suites.ALL & set(p["targets"]))
         self.start = p["head"]
         p = self.edit(WEB)
         self.assertNotIn("headless", p["selected"])

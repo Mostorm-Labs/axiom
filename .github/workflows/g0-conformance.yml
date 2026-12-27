@@ -85,7 +85,7 @@ jobs:
           status=PASS
           if [ "${{ steps.schema.outcome }}" != "success" ]; then status=INVALID_EVIDENCE; fi
           python3 verification/tools/write_pr_layer_record.py --layer schema --subject schema --status "$status" --evidence out/g0-14/schema --output out/g0-14/records/schema.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: pr-layer-schema-${{ github.sha }}
@@ -129,7 +129,7 @@ jobs:
           status=PASS
           if [ "${{ steps.protocol.outcome }}" != "success" ]; then status=FAIL; fi
           python3 verification/tools/write_pr_layer_record.py --layer protocol --subject protocol-seed-v0.1 --status "$status" --evidence out/g0-14/protocol --output out/g0-14/records/protocol.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: pr-layer-protocol-${{ github.sha }}
@@ -174,7 +174,7 @@ jobs:
           status=PASS
           if [ "${{ steps.semantic.outcome }}" != "success" ] || [ "${{ steps.summary.outcome }}" != "success" ]; then status=FAIL; fi
           python3 verification/tools/write_pr_layer_record.py --layer semantic --subject g0-bootstrap --status "$status" --evidence out/g0-14/semantic --output out/g0-14/records/semantic.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: pr-layer-semantic-${{ github.sha }}
@@ -256,7 +256,7 @@ jobs:
           if [ "${{ matrix.platform }}" = windows ]; then outcome="${{ steps.native.outcome }}"; else outcome="${{ steps.logical.outcome }}"; fi
           if [ "${{ steps.comparator.outcome }}" != success ] || [ "$outcome" != success ]; then status=FAIL; fi
           python3 verification/tools/write_pr_layer_record.py --layer platform --subject "${{ matrix.platform }}" --status "$status" --evidence "out/g0-14/platform/${{ matrix.platform }}" --output "out/g0-14/records/platform-${{ matrix.platform }}.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: pr-layer-platform-${{ matrix.platform }}-${{ github.sha }}
@@ -285,7 +285,7 @@ jobs:
         working-directory: verification
       - run: npm run build
         working-directory: verification
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: pr-layer-*-${{ github.sha }}
           path: out/g0-14/downloaded
@@ -297,7 +297,7 @@ jobs:
       - name: Aggregate provider-neutral PR decision
         working-directory: verification
         run: node packages/platform-conformance-cli/dist/main.js aggregate --records ../out/g0-14/aggregate-records --output ../out/g0-14/pr-decision.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: pr-gate-decision-${{ github.sha }}
@@ -369,7 +369,7 @@ jobs:
           python3 verification/tools/write_full_evidence_record.py --subject protocol --category PREREQUISITE --reality NOT_APPLICABLE --source-commit "$SOURCE_COMMIT" --corpus-sha256 "$corpus_sha" --runner-version 0.1.0 --runtime-version 0.1.0 --evidence verification/platform/protocol --output out/g0-15/roots/records/protocol.json
           python3 verification/tools/write_full_evidence_record.py --subject semantic --category PREREQUISITE --reality NOT_APPLICABLE --source-commit "$SOURCE_COMMIT" --corpus-sha256 "$corpus_sha" --runner-version 0.1.0 --runtime-version 0.1.0 --evidence verification --output out/g0-15/roots/records/semantic.json
           echo "source_commit=$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: full-roots-${{ inputs.cadence || 'NIGHTLY' }}-${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}
@@ -404,7 +404,7 @@ jobs:
       - name: Install and build verification workspace
         working-directory: verification
         run: npm ci --ignore-scripts && npm run build
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: full-roots-${{ inputs.cadence || 'NIGHTLY' }}-${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}
           path: out/g0-15/roots
@@ -439,7 +439,7 @@ jobs:
             if [ "${{ steps.adapter.outcome }}" != success ]; then status=FAIL; fi
             python3 verification/tools/write_full_evidence_record.py --subject "${{ matrix.profile }}" --category PROFILE --reality HOSTED --platform-family "$platform_family" --profile-id "$profile_id" --status "$status" --source-commit "$source_commit" --corpus-sha256 "$corpus_sha" --runner-version 0.1.0 --runtime-version 0.1.0 --evidence "out/g0-15/platform/${{ matrix.profile }}/repeat-$repeat" --output "out/g0-15/platform/${{ matrix.profile }}/repeat-$repeat/record.json"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: full-profile-${{ matrix.profile }}-${{ inputs.cadence || 'NIGHTLY' }}-${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}
@@ -467,7 +467,7 @@ jobs:
       - name: Install and build verification workspace
         working-directory: verification
         run: npm ci --ignore-scripts && npm run build
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: full-*
           path: out/g0-15/downloaded
@@ -499,7 +499,7 @@ jobs:
       - name: Compare repeated runs when requested
         if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.cadence == 'NIGHTLY')) }}
         run: node verification/packages/platform-conformance-cli/dist/main.js compare-full --left out/g0-15/platform-release-decision-1.json --right out/g0-15/platform-release-decision-2.json --output out/g0-15/reproducibility-comparison.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: full-decision-${{ inputs.cadence || 'NIGHTLY' }}-${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}

@@ -123,8 +123,16 @@ def linux(tasks):
         node_tests("verification/w6-project/project-bundle.test.mjs",
                    "verification/w6-project/project-files.test.mjs")
         passed.add("project-node")
-    if {"commands", "command-contract"} & set(tasks):
+    if {"commands", "command-contract", "cli-posix"} & set(tasks):
         run(PYTHON, "tools/command-contract/generate.py", "--check")
+    if "cli-posix" in tasks:
+        require(sys.platform == "linux", "CLI selector requires Linux")
+        result = run(PYTHON, "verification/native-mcp-c3/test_selector.py", "-v",
+                     stderr=subprocess.PIPE, text=True)
+        require(re.search(r"^Ran [2-9]\d* tests? in ", result.stderr, re.M)
+                and result.stderr.rstrip().endswith("OK"), "Missing or skipped POSIX selector checks")
+        passed.add("cli-posix")
+    if {"commands", "command-contract"} & set(tasks):
         run("npx", "--yes", "--ignore-scripts", "--package", "typescript@5.9.3", "--",
             "tsc", "--noEmit", "--strict", "--target", "es2022", "--module", "nodenext",
             "--moduleResolution", "nodenext", "verification/command-contract/types.ts")
@@ -286,14 +294,23 @@ def mac_cli():
     run("cmake", "--build", "out/cli", "--config", "Release", "--parallel", "3")
     report = OUT / "cli/pr-tests.xml"
     report.unlink(missing_ok=True)
+    # Only the two Python-only POSIX checks move. Keep registration,
+    # native binaries, libc++, real subprocess clients and framework linkage.
+    delegated = {"mcp_backend_selector", "command_contract_generated"}
+    manifest = json.loads(run("ctest", "--test-dir", "out/cli", "-C", "Release", "--show-only=json-v1",
+                              stdout=subprocess.PIPE, text=True).stdout)
+    registered = [t for t in manifest["tests"] if t["name"] in delegated]
+    require(len(registered) == len(delegated) and {t["name"] for t in registered} == delegated
+            and all(not any(p["name"] == "DISABLED" and p["value"] for p in t["properties"]) for t in registered),
+            "Missing delegated CLI registrations")
     run("ctest", "--test-dir", "out/cli", "-C", "Release", "--output-on-failure", "--no-tests=error",
-        "--output-junit", report.resolve())
+        "-E", "^(mcp_backend_selector|command_contract_generated)$", "--output-junit", report.resolve())
     cases = list(ET.parse(report).iter("testcase"))
     expected = set("live_registry live_frames live_handshake shared shared_proxy supervisor shared_registry "
                    "shared_websocket shared_tools process core render_session stdio_protocol draft_files "
                    "mcp_backend_selector live_loopback shared_product command_contract_types "
                    "command_contract_generated command_contract_vectors mcp_clients mcp_file_connection cli".split())
-    require(expected <= {case.get("name") for case in cases} and all(
+    require(expected - delegated <= {case.get("name") for case in cases} and all(
         case.get("status") in ("run", "passed") and not list(case.iter("skipped")) for case in cases),
         "Missing or skipped Mac CLI consumer")
     # The tracked command-contract vectors run in CTest. A checkout providing
@@ -374,7 +391,6 @@ def mac(tasks):
             passed.add("cli-mac")
     managed = {"managed-session", "managed-web"} & set(tasks)
     if managed or {"project-roundtrip", "project-cli"} & set(tasks):
-        from verification.sdk_js.test_server import running_server
         sdk = Path("packages/axiom-mcp/node_modules/@mostorm/axiom").resolve(strict=True)
         native = (OUT / "headless-sdk").resolve(strict=True)
         sample = Path("verification/w6-project/fixtures/axis-web.axiom").resolve(strict=True)
@@ -391,12 +407,11 @@ def mac(tasks):
         if "project-roundtrip" in tasks:
             node_tests("verification/w6-project/browser-roundtrip.test.mjs", env=env)
         if "project-roundtrip" in tasks or managed:
-            node_tests("packages/axiom-mcp/test/managed-web.test.mjs",
-                       "packages/axiom-mcp/test/managed-web-races.test.mjs", env=env)
+            node_tests("packages/axiom-mcp/test/managed-web.test.mjs", env=env)
             passed.update(managed)
         if "project-roundtrip" in tasks:
-            with running_server(OUT / "ci-web-demo") as url:
-                node_tests("verification/w6-project/web-demo.test.mjs", env=dict(env, AXIOM_W6_DEMO_URL=url))
+            packet = (OUT / "mcp-sdk/browser.axiom").resolve(strict=True)
+            node_tests("verification/w6-project/web-demo.test.mjs", env=dict(env, AXIOM_W6_IMPORT=str(packet)))
             passed.add("project-roundtrip")
     hosts = {"rn-apple", "rn-ios", "rn-macos"} & set(tasks)
     for platform, names in (("ios", ("ios-arm64", "ios-simulator-arm64")),
@@ -520,8 +535,13 @@ def main(executor):
                 "missing current two-ABI build evidence")
         passed = {"jni", "rn-android"} if build["rn"] is True else {"jni"}
     elif executor == "sdk":
-        webgl()
-        passed = {"webgl"}
+        passed = set()
+        if "webgl" in selected:
+            webgl()
+            passed.add("webgl")
+        if "web-races" in selected:
+            require(os.environ.get("RACES") == "success", "Missing installed Linux Web race tests")
+            passed.add("web-races")
     elif executor == "protocol_package":
         protocol()
         passed = {"protocol"}

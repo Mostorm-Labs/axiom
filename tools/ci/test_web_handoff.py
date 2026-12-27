@@ -57,6 +57,19 @@ class Join(TestCase):
         return handoff.join(self.fetch, '7', self.run['run_attempt'], 'h', 'merge', 'tree', self.dest,
                             runner='hosted', ref='refs/pull/8/merge', timeout=31, clock=lambda: self.now, sleep=wait)
 
+    def test_linux_step_required_before_handoff(self):
+        for result in ('skipped', 'failure', 'cancelled', 'success'):
+            self.web['steps'] = [dict(name='Linux installed Web checks', conclusion=result)]
+            def run():
+                return handoff.join(self.fetch, '7', 1, 'h', 'merge', 'tree', self.dest,
+                                    runner='hosted', ref='refs/pull/8/merge', portable=True)
+            if result == 'success':
+                run()
+            else:
+                with self.assertRaises(ValueError):
+                    run()
+                self.assertFalse(self.dest.exists())
+
     def test_late_producer_and_exact_download(self):
         self.web.update(status='in_progress', conclusion=None)
         self.assertEqual(self.join(ready=True), ('7:merge:1:' + self.inner, '88:' + self.outer + ':tree'))
@@ -266,3 +279,97 @@ class Transport(TestCase):
                 with self.assertRaises(type(failure)):
                     handoff.fetch("fixture", sleep=lambda _: None)
                 self.assertEqual(get.call_count, 4 if isinstance(failure, ConnectionResetError) else 1)
+
+
+class PortableConsumer(TestCase):
+    def test_immutable_demo_exchange(self):
+        payload = (3).to_bytes(4, 'little') + b'AXMB' + b'X' * 64
+        stream = BytesIO()
+        with zipfile.ZipFile(stream, 'w') as archive:
+            packet = handoff.compact_export(payload, b'absent')
+            archive.writestr('browser.packet', packet)
+        raw = stream.getvalue()
+        item = dict(id=91, name='browser-7-1-merge-tree-sdk-' + sha256(packet).hexdigest(),
+                    expired=False, workflow_run=dict(id=7, head_sha='head'),
+                    digest='sha256:' + sha256(raw).hexdigest(), size_in_bytes=len(raw))
+
+        def exchange(items, data=raw):
+            def get(path):
+                if path == 'runs/7/artifacts?per_page=100':
+                    return dict(artifacts=items, total_count=len(items))
+                self.assertEqual(path, 'artifacts/91/zip')
+                return data
+            return handoff.browser_copy(get, '7', 1, 'head', 'merge', 'tree', 'sdk')
+
+        self.assertEqual(exchange([item]), payload)
+        for items in ([], [item,item], [dict(item, expired=True)], [dict(item, digest='wrong')],
+                      [dict(item, name=item['name'].replace('sdk', 'wrong'))],
+                      [dict(item, name=item['name'].replace('7-1', '7-2'))],
+                      [dict(item, workflow_run=dict(id=8,head_sha='head'))]):
+            with self.assertRaises(ValueError):
+                exchange(items)
+        with self.assertRaises(ValueError):
+            exchange([item], raw[:-1])
+
+    def test_reconstruction_rejects_wrong_font_and_offset(self):
+        data = b'1234AXMB' + b'font' * 500
+        packet = handoff.compact_export(data, b'font' * 490)
+        self.assertEqual(handoff.restore_export(packet, b'font' * 490), data)
+        for wrong in [packet, packet[:32] + b'XXXX' + packet[36:]]:
+            with self.assertRaises(ValueError):
+                handoff.restore_export(wrong, b'other')
+
+    def test_portable_only_on_linux(self):
+        from tools.ci import portable_web
+        from unittest.mock import patch
+        with patch.object(portable_web.sys, 'platform', 'darwin'), self.assertRaises(ValueError):
+            portable_web.main()
+
+
+class EvidenceUpload(TestCase):
+    def test_lost_ack_reconciles_exact_immutable_bytes(self):
+        from tools.ci import pr_evidence
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp:
+            source, output = Path(tmp)/"native.json", Path(tmp)/"output"
+            source.write_bytes(b"original")
+            env = dict(SOURCE=str(source), NAME='native', GITHUB_OUTPUT=str(output), GITHUB_RUN_ID='17',
+                       GITHUB_SHA='merge', GITHUB_RUN_ATTEMPT='1', PR_HEAD='head', RUNNER_NAME='mac',
+                       ACK='', DIGEST='', OUTCOME='failure')
+            stream = BytesIO()
+            with zipfile.ZipFile(stream, 'w') as archive:
+                archive.writestr(source.name, source.read_bytes())
+            raw = stream.getvalue()
+            run = dict(id=17, head_sha='head', status='in_progress', run_attempt=1,
+                       event='pull_request',path='.github/workflows/pr-gate.yml')
+            job = dict(id=11, runner_id=5, runner_name='mac', status='in_progress', run_attempt=1,
+                       run_id=17, head_sha='head', name=handoff.MAC, labels=['macos-15'])
+            items = []
+            def fetch(path):
+                return {'runs/17':run, 'runs/17/attempts/1/jobs?per_page=100':dict(jobs=[job],total_count=1),
+                        'runs/17/artifacts?per_page=100':dict(artifacts=items,total_count=len(items)),
+                        'artifacts/21/zip':raw}[path]
+            with patch.object(pr_evidence,'fetch',fetch), patch.object(
+                    pr_evidence.subprocess,'check_output',return_value='merge tree'):
+                pr_evidence.main('bind',env)
+                env['KEY'] = output.read_text().strip().split('=')[1]
+                item = dict(id=21, size_in_bytes=len(raw), digest='sha256:'+sha256(raw).hexdigest(),
+                            workflow_run=dict(id=17,head_sha='head'),name=env['KEY'],expired=False)
+                items.append(item)
+                pr_evidence.main('resolve',env)
+                self.assertTrue(output.read_text().endswith('id=21\n'))
+                output.write_text('')
+                for update in (dict(ACK='99'), dict(DIGEST='other'), dict(OUTCOME='cancelled'),
+                               dict(KEY='stale'), dict(GITHUB_SHA='other')):
+                    with self.assertRaises(ValueError):
+                        pr_evidence.main('resolve',env | update)
+                for wrong in ([],[item,item],[dict(item,expired=True)],[dict(item,digest='bad')],
+                              [dict(item,workflow_run=dict(id=12,head_sha='head'))]):
+                    items[:] = wrong
+                    with self.assertRaises(ValueError):
+                        pr_evidence.main('resolve',env)
+                items[:] = [item]
+                source.write_bytes(b'changed')
+                with self.assertRaises(ValueError):
+                    pr_evidence.main('resolve',env)
+                self.assertEqual(output.read_text(),'')

@@ -134,7 +134,7 @@ jobs:
         id: native
         if: "!cancelled() && steps.tools.outcome == 'success' && env.MACOS == 'true'"
         run: python tools/ci/verify_native_sdk.py macos-arm64
-      - uses: actions/upload-artifact@v4
+      - uses: ./.github/actions/pr-evidence
         id: native_upload
         if: "!cancelled() && steps.native.outcome == 'success'"
         with:
@@ -161,6 +161,7 @@ jobs:
         timeout-minutes: 16
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_TARGETS: ${{ inputs.pr_targets }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 -I tools/ci/web_handoff.py
       - name: Install the same verified Web SDK for the headless consumer
@@ -171,15 +172,13 @@ jobs:
         run: |
           python -m tools.ci.test_mcp_sdk --headless out/mcp-sdk/axiom-sdk-js.zip
           echo "web=$WEB_RECEIPT" >> "$GITHUB_OUTPUT"
-      - name: Check standalone Web server startup and serve the installed SDK
+      - name: Require the Linux installed Web checks on the matched producer
         id: server
         if: "!cancelled() && steps.install.outcome == 'success'"
         env:
-          PYTHONUTF8: '1'
-        run: |
-          python -m unittest verification.sdk_js.test_server -v
-          python tools/release/demo_package.py --web-sdk packages/axiom-mcp/node_modules/@mostorm/axiom --output out/ci-web-demo
-          python verification/sdk_js/test_server.py --demo out/ci-web-demo
+          LINUX_WEB: ${{ steps.download.outputs.portable }}
+          WEB_RECEIPT: ${{ steps.install.outputs.web }}
+        run: test -n "$LINUX_WEB" && test "$LINUX_WEB" = "$WEB_RECEIPT"
       - id: build
         if: "!cancelled() && steps.server.outcome == 'success'"
         working-directory: packages/axiom-mcp
@@ -208,7 +207,7 @@ jobs:
         if: "!cancelled() && steps.schedule.outcome == 'success' && contains(fromJSON(inputs.apple_targets), 'ios-arm64')"
         env: *schedule-inputs
         run: python -m tools.ci.mac_schedule device
-      - uses: actions/upload-artifact@v4
+      - uses: ./.github/actions/pr-evidence
         id: device_upload
         if: "!cancelled() && steps.device.outcome == 'success'"
         with:
@@ -221,7 +220,7 @@ jobs:
         if: "!cancelled() && steps.schedule.outcome == 'success' && contains(fromJSON(inputs.apple_targets), 'ios-simulator-arm64') && inputs.simulator == 'true'"
         env: *schedule-inputs
         run: python -m tools.ci.mac_schedule simulator
-      - uses: actions/upload-artifact@v4
+      - uses: ./.github/actions/pr-evidence
         id: simulator_upload
         if: "!cancelled() && steps.simulator.outcome == 'success'"
         with:
@@ -271,7 +270,7 @@ jobs:
           grep -E '^[0-9]+/[0-9]+ Test: axiom_verification_build_boundary$' "$log"
           grep '^boundary on: ' "$log"
           grep '^boundary off: ' "$log"
-      - uses: actions/upload-artifact@v4
+      - uses: ./.github/actions/pr-evidence
         id: adapter_upload
         if: "!cancelled() && steps.adapter.outcome == 'success'"
         with:

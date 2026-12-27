@@ -152,13 +152,29 @@ class ScopeTests(unittest.TestCase):
         workflow, validator = ".github/workflows/pr-mac.yml", "tools/ci/pr_mac.py"
         paths = {workflow, validator, "verification/sdk_js/test_server.py"}
         head = {p: (ROOT / p).read_text() for p in (workflow, validator)}
+        # Historical additive route only. Today's split must not match it.
+        actual = head[workflow]
+        begin = actual.index("      - name: Require the Linux installed Web checks")
+        end = actual.index("      - id: build", begin)
+        legacy = """      - name: Check standalone Web server startup and serve the installed SDK
+        id: server
+        if: \"!cancelled() && steps.install.outcome == 'success'\"
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          python -m unittest verification.sdk_js.test_server -v
+          python tools/release/demo_package.py --web-sdk packages/axiom-mcp/node_modules/@mostorm/axiom --output out/ci-web-demo
+          python verification/sdk_js/test_server.py --demo out/ci-web-demo
+"""
+        head[workflow] = actual[:begin] + legacy + actual[end:]
         old = head.copy()
-        begin = head[workflow].index("      - name: Check standalone Web server")
-        end = head[workflow].index("      - id: build", begin)
+        end = begin + len(legacy)
         old[workflow] = head[workflow][:begin] + head[workflow][end:].replace("steps.server.", "steps.install.", 1)
         old[validator] = head[validator].replace('"install", "server", "build"', '"install", "build"')
         with patch.object(version, "blob", side_effect=lambda ref,p: (old if ref == "a" else head)[p]):
             self.assertEqual(server_checks_only(paths, "a", "b"), {workflow, validator})
+            with patch.dict(head, {workflow: actual}):
+                self.assertFalse(server_checks_only(paths, "a", "b"))
             for name in head:
                 with patch.dict(head, {name: head[name] + "\nextra: true\n"}):
                     self.assertFalse(server_checks_only(paths, "a", "b"))

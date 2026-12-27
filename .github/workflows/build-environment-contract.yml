@@ -57,7 +57,7 @@ jobs:
             -DCMAKE_PREFIX_PATH="$AXIOM_SEMANTIC_RUNTIME_ROOT" -DAXIOM_PROTOC="$AXIOM_PROTOC"
           cmake --build out/build-environment-contract --parallel
           python3 tools/ci/checked_ctest.py out/build-environment-contract semantic
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: build-environment-${{ github.sha }}
           path: ${{ runner.temp }}/build-environment.json

@@ -71,7 +71,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain Windows SDK regression evidence
         if: always() && inputs.windows
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ci-sdk-evidence-windows
           path: |
@@ -124,7 +124,7 @@ jobs:
         run: echo "verified=$GITHUB_RUN_ID:$GITHUB_SHA:$GITHUB_RUN_ATTEMPT:${{ steps.scope.outputs.receipt }}" >> "$GITHUB_OUTPUT"
       - name: Retain RNW build log
         if: always() && steps.scope.outputs.consumer == 'host'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: p1-windows-native-log
           path: demos/react-native/hosts/windows/rnw-build.log
