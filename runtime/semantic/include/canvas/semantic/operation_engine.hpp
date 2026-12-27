@@ -161,10 +161,13 @@ class OperationEngine final {
     [[nodiscard]] std::unique_ptr<PreparedOperationIntent> prepareFirstFrameCompensationIntent(
         const Operation&, IndexedObjectStore&, ResourceManifest&, AppliedOperationLedger&,
         const SemanticGenerationState&, const CanonicalCommitClock&, std::span<const ObjectRecord>) const;
+    [[nodiscard]] std::unique_ptr<PreparedOperationIntent> prepareThemeIntent(
+        const Operation&, IndexedObjectStore&, ResourceManifest&, AppliedOperationLedger&,
+        const SemanticGenerationState&, const CanonicalCommitClock&) const;
     [[nodiscard]] std::unique_ptr<PreparedOperationIntent> prepareIntentInternal(
         std::span<const Operation>, ApplySource, IndexedObjectStore&, ResourceManifest&,
         AppliedOperationLedger&, const SemanticGenerationState&, const CanonicalCommitClock&,
-        bool firstFrame, const PreparedApplyPlan* verifiedCompensation = nullptr) const;
+        bool firstFrame, const PreparedApplyPlan* verifiedDesign = nullptr, bool theme = false) const;
 };
 
 } // namespace canvas::semantic

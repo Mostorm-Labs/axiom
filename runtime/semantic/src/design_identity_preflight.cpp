@@ -1,5 +1,6 @@
 #include "design_identity_preflight.hpp"
 #include "design_identity_inventory.hpp"
+#include "theme_profile.hpp"
 #include "design_value_validation.hpp"
 #include "canvas/semantic/codec.hpp"
 #include "canvas/semantic/normalizer.hpp"
@@ -297,6 +298,9 @@ struct InverseBudgetScan {
         return false;
     }
     bool state(const DesignStateV1& s) {
+        // Fixed palette: charge the complete bounded syntax and ledger scan.
+        // Admission still requires the owner's graph and identity checks.
+        if (boundedThemePalette(s)) return charge(1024);
         if (!s.variables.empty() || !s.modes.empty() || s.active_mode_id || !s.bindings.empty() ||
             !s.local_overrides.empty() || !s.ranges.empty() || !within(s.definitions.size(), 65535) ||
             !within(s.document_identities.size(), 65535) || !within(s.scoped_identities.size(), 65535) ||
