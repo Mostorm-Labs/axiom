@@ -1,6 +1,11 @@
 add_library(canvas_runtime_composition STATIC
     src/public_composition.cpp
     src/resource_binding.cpp
+    src/audited_design_text.cpp
+    ../interaction/src/frame_layout_scoped_text.cpp
+    ../interaction/src/frame_layout_audited_text.cpp
+    ../interaction/src/frame_layout_themed_text.cpp
+    ../interaction/src/frame_layout_mixed_text.cpp
     src/scene_adapter.cpp
     src/runtime_composition.cpp
     src/canvas_runtime_facade.cpp
@@ -18,6 +23,9 @@ target_link_libraries(canvas_runtime_composition PUBLIC
     canvas_runtime_control
     canvas_runtime_text canvas_runtime_foundation)
 target_compile_features(canvas_runtime_composition PUBLIC cxx_std_20)
+if(BUILD_TESTING)
+  include(${PROJECT_SOURCE_DIR}/verification/w17-w19-merge-tests.cmake)
+endif()
 # The composition library itself must emit the qualification-only execution
 # seam so white-box tests link against the same declaration shape. Ordinary
 # consumers compile without this definition and only see RuntimeFacade.
@@ -139,6 +147,19 @@ if(BUILD_TESTING)
   add_test(NAME FC00XFatalProviderFailure COMMAND axiom_brush_batch_frame_retry_tests fatal)
   add_executable(axiom_fc00x_runtime_composition_tests
       tests/runtime_composition_test.cpp)
+  add_executable(axiom_semantic_resource_view_tests tests/semantic_resource_view_test.cpp)
+  target_link_libraries(axiom_semantic_resource_view_tests PRIVATE canvas_runtime_composition)
+  target_compile_definitions(axiom_semantic_resource_view_tests PRIVATE AXIOM_RUNTIME_QUALIFICATION=1)
+  if(CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND CANVAS_SKIA_SDK_ROOT)
+    target_compile_definitions(axiom_semantic_resource_view_tests PRIVATE G47_LATIN_FONT="${CANVAS_SKIA_SDK_ROOT}/resources/fonts/Roboto-Regular.ttf")
+  endif()
+  target_compile_features(axiom_semantic_resource_view_tests PRIVATE cxx_std_20)
+  if(MSVC)
+    target_compile_options(axiom_semantic_resource_view_tests PRIVATE /W4 /permissive- /WX /EHsc /UNDEBUG)
+  else()
+    target_compile_options(axiom_semantic_resource_view_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+  endif()
+  add_test(NAME SemanticResourceView COMMAND axiom_semantic_resource_view_tests)
   add_executable(axiom_sdk_public_resources_tests tests/public_resources_test.cpp)
   target_link_libraries(axiom_sdk_public_resources_tests PRIVATE canvas_runtime_composition)
   target_compile_features(axiom_sdk_public_resources_tests PRIVATE cxx_std_20)

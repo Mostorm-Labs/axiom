@@ -247,7 +247,16 @@ InspectionRecord projectWorldRecord(const semantic::ObjectRecord& record,
 foundation::Result<RuntimeSceneProjection> projectSemanticScene(const semantic::SemanticReadView& view, text::RichTextLayoutService* textService, bool deferRoutes) {
     RuntimeSceneProjection out;
     out.generation = view.generation();
-    auto source = projectWorldObjects(view.allObjects());
+    std::vector<semantic::ObjectRecord> source;
+    {
+        const auto records = view.allObjects();
+        // Hierarchy projection checks for unverified Frame records while it
+        // builds its normal index, before any text cache mutation. Limit the
+        // source copy's lifetime to that projection.
+        source = projectWorldObjects(records);
+        if (source.size() != records.size()) return foundation::Result<RuntimeSceneProjection>::failure(
+            {foundation::ErrorCode::kParticipantRejected, "Frame layout projection is not verified"});
+    }
     ConnectorRouteBatch routes(source, deferRoutes);
     out.records.reserve(source.size());
     for (const auto& record : source) {

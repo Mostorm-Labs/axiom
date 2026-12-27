@@ -4,6 +4,7 @@
 #include "object_store_mutator.hpp"
 
 #include <cassert>
+#include <cstdlib>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -16,6 +17,10 @@ using canvas::semantic::SemanticReadView;
 using canvas::semantic::internal::ObjectStoreMutator;
 
 namespace {
+void requireMutation(bool succeeded) {
+    if (!succeeded) std::abort();
+}
+
 ObjectRecord record(ObjectKind kind, std::uint64_t id) {
     ObjectRecord value;
     value.id = ObjectId::fromUint64(id);
@@ -143,6 +148,22 @@ ObjectRecord record(ObjectKind kind, std::uint64_t id) {
     }
     case ObjectKind::kSection:
         value.content=canvas::semantic::SectionContent{};break;
+    case ObjectKind::kFrame: {
+        using namespace canvas::semantic;
+        FrameContentV1 frame;
+        frame.axis = DesignAxis::kHorizontal;
+        frame.width = {DesignSizing::kFixed, 100};
+        frame.height = {DesignSizing::kFixed, 50};
+        frame.main_align = frame.cross_align = DesignAlign::kStart;
+        value.content = frame;
+        break;
+    }
+    case ObjectKind::kComponentInstance: {
+        canvas::semantic::ComponentInstanceContentV1 instance;
+        instance.definition_id = ObjectId::fromUint64(777);
+        value.content = instance;
+        break;
+    }
     case ObjectKind::kGroup:
         value.content = canvas::semantic::GroupContent{};
         break;
@@ -208,7 +229,7 @@ int main() {
 
     canvas::semantic::ReferenceObjectStore store;
     for ([[maybe_unused]] const auto& value : source) {
-        assert(ObjectStoreMutator::insertFresh(store, value));
+        requireMutation(ObjectStoreMutator::insertFresh(store, value));
     }
     canvas::RuntimeScene scene;
     const auto applied = scene.replace(SemanticReadView(store, SemanticGeneration(7)));
@@ -242,7 +263,7 @@ int main() {
 
     ObjectRecord changed = source[0];
     changed.transform.tx = 123.0;
-    assert(ObjectStoreMutator::replaceExisting(store, changed));
+    requireMutation(ObjectStoreMutator::replaceExisting(store, changed));
     const auto updated = scene.apply(SemanticReadView(store, SemanticGeneration(8)));
     assert(updated.hasValue());
     assert(scene.generation() == SemanticGeneration(8));
@@ -252,9 +273,35 @@ int main() {
     assert(!stale.hasValue());
     assert(stale.error().code == canvas::foundation::ErrorCode::kInvalidRevision);
 
+    for (const auto kind : {ObjectKind::kSection, ObjectKind::kTable}) {
+        canvas::semantic::ReferenceObjectStore isolated;
+        auto object = record(kind, 42);
+        object.erase_masks.clear();
+        object.properties.entries.clear();
+        requireMutation(ObjectStoreMutator::insertFresh(isolated, object));
+        canvas::RuntimeScene supported;
+        const auto result = supported.replace(SemanticReadView(isolated, SemanticGeneration(1)));
+        assert(result.hasValue() && supported.records().size() == 1);
+        const auto* row = supported.find(object.id);
+        assert(row && row->kind == kind && row->content.get() == object.content);
+    }
+
+    // Generic projection cannot admit design objects without owner evidence.
+    for (const auto kind : {ObjectKind::kFrame, ObjectKind::kComponentInstance}) {
+        canvas::semantic::ReferenceObjectStore isolated;
+        auto object = record(kind, 42);
+        object.erase_masks.clear();
+        object.properties.entries.clear();
+        requireMutation(ObjectStoreMutator::insertFresh(isolated, object));
+        const auto invalid = scene.replace(SemanticReadView(isolated, SemanticGeneration(9)));
+        assert(!invalid.hasValue() && invalid.error().code == canvas::foundation::ErrorCode::kInvalidRecord);
+        assert(scene.generation() == SemanticGeneration(8) && scene.records().size() == 9);
+        assert(!scene.find(object.id) && scene.find(changed.id)->transform.tx == 123.0);
+    }
+
     ObjectRecord page = record(ObjectKind::kShape, 10);
     page.kind = static_cast<ObjectKind>(255); // Explicit unknown kind; 10 is now Section.
-    assert(ObjectStoreMutator::insertFresh(store, page));
+    requireMutation(ObjectStoreMutator::insertFresh(store, page));
     const auto rejected = scene.replace(SemanticReadView(store, SemanticGeneration(8)));
     assert(!rejected.hasValue());
     assert(rejected.error().code == canvas::foundation::ErrorCode::kInvalidRecord);

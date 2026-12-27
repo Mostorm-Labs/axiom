@@ -9,6 +9,9 @@ namespace canvas::semantic::internal {
 // the public semantic ABI.
 [[nodiscard]] bool normalizeObjectRecord(ObjectRecord& object);
 [[nodiscard]] bool validateObjectRecord(const ObjectRecord& object) noexcept;
+// Local record validation for the scoped design preflight only. It does not
+// admit Frame or ComponentInstance through existing Operation entry points.
+[[nodiscard]] bool validateDesignObjectRecord(const ObjectRecord& object);
 [[nodiscard]] bool normalizeTableContent(TableContent&);
 [[nodiscard]] bool validateTableContent(const TableContent&) noexcept;
 [[nodiscard]] bool normalizeSectionContent(SectionContent& content);

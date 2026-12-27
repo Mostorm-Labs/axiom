@@ -1,0 +1,67 @@
+edition = "2024";
+package auditoryworks.axiom.v1;
+import "auditoryworks/axiom/v1/common.proto";
+import "auditoryworks/axiom/v1/design_value.proto";
+import "auditoryworks/axiom/v1/object.proto";
+import "auditoryworks/axiom/v1/rich_text.proto";
+message ComponentDefinitionV1 {
+  Id128 definition_id = 1; uint64 revision = 2; Id128 root_source_id = 3;
+  repeated ObjectRecord source_objects = 4;
+}
+message VariableV1 { Id128 variable_id = 1; VariableType type = 2; DesignValue default_value = 3; }
+message ModeValueV1 { Id128 variable_id = 1; DesignValue value = 2; }
+message ThemeModeV1 { Id128 mode_id = 1; repeated ModeValueV1 values = 2; }
+message BindingV1 { Id128 binding_id = 1; DesignTarget target = 2; Id128 variable_id = 3; }
+message LocalOverrideV1 { Id128 override_id = 1; DesignTarget target = 2; DesignValue value = 3; }
+enum DesignIdentityScope {
+  DESIGN_IDENTITY_SCOPE_INVALID = 0; DESIGN_IDENTITY_DOCUMENT = 1; DESIGN_IDENTITY_TABLE_ROW = 2;
+  DESIGN_IDENTITY_TABLE_COLUMN = 3; DESIGN_IDENTITY_PARAGRAPH = 4;
+}
+enum DesignIdentityRole {
+  DESIGN_IDENTITY_ROLE_INVALID = 0; DESIGN_IDENTITY_OBJECT = 1; DESIGN_IDENTITY_DEFINITION = 2;
+  DESIGN_IDENTITY_SOURCE_OBJECT = 3; DESIGN_IDENTITY_INSTANCE = 4; DESIGN_IDENTITY_MATERIALIZED = 5;
+  DESIGN_IDENTITY_VARIABLE = 6; DESIGN_IDENTITY_MODE = 7; DESIGN_IDENTITY_BINDING = 8;
+  DESIGN_IDENTITY_LOCAL_OVERRIDE = 9; DESIGN_IDENTITY_INSTANCE_OVERRIDE = 10;
+  DESIGN_IDENTITY_RANGE = 11; DESIGN_IDENTITY_ENDPOINT = 12; DESIGN_IDENTITY_ROW_ROLE = 13;
+  DESIGN_IDENTITY_COLUMN_ROLE = 14; DESIGN_IDENTITY_PARAGRAPH_ROLE = 15;
+}
+enum DesignIdentityOriginKind { DESIGN_IDENTITY_ORIGIN_INVALID = 0; DESIGN_IDENTITY_CREATED = 1; DESIGN_IDENTITY_ADOPTED = 2; }
+message DesignIdentityKeyV1 { DesignIdentityScope scope = 1; Id128 id = 2; Id128 owner = 3; TextContainer text_container = 4; }
+message DesignIdentityCopySourceV1 { DesignIdentityKeyV1 source = 1; Id128 outer_instance = 2; SourcePath source_path = 3; bytes source_preimage_digest = 4; }
+message DesignIdentityOriginV1 {
+  DesignIdentityOriginKind kind = 1; Id128 creation_operation = 2; bytes adoption_basis = 3;
+  DesignIdentityRole initial_role = 4; Id128 initial_owner = 5; SourcePath initial_path = 6;
+  DesignIdentityCopySourceV1 copy_source = 7;
+}
+message DesignIdentityRecordV1 {
+  DesignIdentityKeyV1 key = 1; DesignIdentityOriginV1 origin = 2; DesignIdentityRole role = 3;
+  Id128 current_owner = 4; SourcePath current_path = 5; Id128 retired_by = 6;
+}
+message DesignStateV1 {
+  uint32 version = 1; repeated ComponentDefinitionV1 definitions = 2;
+  repeated VariableV1 variables = 3; repeated ThemeModeV1 modes = 4;
+  Id128 active_mode_id = 5; repeated BindingV1 bindings = 6;
+  repeated LocalOverrideV1 local_overrides = 7; repeated TextRange ranges = 8;
+  repeated DesignIdentityRecordV1 document_identities = 9;
+  repeated DesignIdentityRecordV1 scoped_identities = 10;
+}
+message ObjectTransitionV1 { Id128 object_id = 1; ObjectRecord before = 2; ObjectRecord after = 3; }
+// An absent definition_id denotes a live object; otherwise object_id is the
+// source object in that definition. Container identifies the actual text.
+message DesignTextOwnerV1 { Id128 object_id = 1; Id128 definition_id = 2; TextContainer container = 3; }
+enum DesignTextRepairAction {
+  DESIGN_TEXT_REPAIR_INVALID = 0; DESIGN_TEXT_REPAIR_AFFECTED = 1; DESIGN_TEXT_CLEAR_AFFECTED = 2;
+}
+message DesignTextRepairV1 {
+  uint32 step_index = 1; Id128 range_id = 2; DesignTextRepairAction action = 3;
+  TextRange before = 4; TextRange after = 5;
+}
+message DesignTextTransitionV1 {
+  DesignTextOwnerV1 owner = 1; RichTextDelta delta = 2; repeated DesignTextRepairV1 repairs = 3;
+}
+message EditDesignStateOpV1 {
+  DesignStateV1 before = 1; DesignStateV1 after = 2;
+  repeated ObjectTransitionV1 objects = 3;
+  repeated DesignTextTransitionV1 text_transitions = 4;
+  Id128 inverse_of_operation_id = 5;
+}

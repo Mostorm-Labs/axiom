@@ -1,4 +1,5 @@
 #include "canvas/scene/scene_binding.hpp"
+#include "design_projection_fence.hpp"
 
 #include <utility>
 
@@ -57,9 +58,17 @@ foundation::Result<SceneSyncReceipt> SceneBinding::rebuild(
             foundation::Error{foundation::ErrorCode::kInvalidRevision,
                               "Full semantic rebuild must not carry a ChangeSet"});
     }
+    if (scene::internal::unverifiedDesignProjection(input.post_state)) {
+        return foundation::Result<SceneSyncReceipt>::failure(
+            {foundation::ErrorCode::kParticipantRejected, "Design state projection is not verified"});
+    }
     auto snapshot = compiler.compileFull(input.post_state);
     if (!snapshot) {
         return foundation::Result<SceneSyncReceipt>::failure(snapshot.error());
+    }
+    if (scene::internal::unverifiedDesignProjection(input.post_state)) {
+        return foundation::Result<SceneSyncReceipt>::failure(
+            {foundation::ErrorCode::kParticipantRejected, "Design view changed during scene compilation"});
     }
     auto applied = _scene.replace(input, std::move(snapshot.value()));
     if (!applied) {
@@ -92,9 +101,17 @@ foundation::Result<SceneSyncReceipt> SceneBinding::synchronize(
             foundation::Error{foundation::ErrorCode::kInvalidRevision,
                               "Incremental semantic synchronization requires a ChangeSet"});
     }
+    if (input.changes->designStateChanged() || scene::internal::unverifiedDesignProjection(input.post_state)) {
+        return foundation::Result<SceneSyncReceipt>::failure(
+            {foundation::ErrorCode::kParticipantRejected, "Design state projection is not verified"});
+    }
     auto delta = compiler.compileDelta(input.post_state, *input.changes);
     if (!delta) {
         return foundation::Result<SceneSyncReceipt>::failure(delta.error());
+    }
+    if (scene::internal::unverifiedDesignProjection(input.post_state)) {
+        return foundation::Result<SceneSyncReceipt>::failure(
+            {foundation::ErrorCode::kParticipantRejected, "Design view changed during scene compilation"});
     }
     auto applied = _scene.applyPreparedDelta(std::move(delta.value()), checkpoint, checkpointContext,
                                               publish, publishContext);

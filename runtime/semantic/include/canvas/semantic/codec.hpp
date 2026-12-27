@@ -104,8 +104,9 @@ class SemanticCodec final {
     static CodecResult encodeProtobufOperation(const Operation& operation);
     static OperationMeasure measureProtobufOperation(const Operation& operation);
     // Decode a complete canonical protobuf Operation while keeping generated
-    // DTOs private to codec.cpp. Callers may normalize the returned operation
-    // before applying it through the existing semantic validation surfaces.
+    // DTOs private to codec.cpp. A successful decode is not graph validation,
+    // admission, commit or durability; design operations remain fail-closed
+    // until their staged document and history paths are complete.
     static DecodedOperation decodeProtobufOperation(const std::vector<std::uint8_t>& bytes);
     static DecodedOperation decodeOperation(const std::vector<std::uint8_t>& bytes);
     static CodecResult encodeCanonicalF64(double value);

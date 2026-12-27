@@ -26,6 +26,8 @@ struct PreparedApplyPlan final {
     std::optional<DeleteClosure> delete_closure;
     std::optional<ResourceManifest> manifest;
     std::optional<foundation::DocumentBackground> background;
+    // Outer presence denotes a change; inner absence removes design state.
+    std::optional<std::optional<DesignStateV1>> design_state;
     std::vector<ResourceManifestSemanticChange> resource_changes;
 };
 

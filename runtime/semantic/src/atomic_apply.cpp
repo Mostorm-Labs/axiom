@@ -72,10 +72,10 @@ AtomicApplyResult applyPreparedPlanInternal(Store& store, const PreparedApplyPla
         return {AtomicApplyStatus::kApplied};
     }
 
-    if (reserved || plan.operation.kind() == OperationKind::kSetSectionContent || plan.operation.kind() == OperationKind::kEditContainerTopology) {
+    if (reserved || plan.operation.kind() == OperationKind::kSetSectionContent || plan.operation.kind() == OperationKind::kEditContainerTopology || plan.operation.kind() == OperationKind::kEditDesignState) {
         try {
             if constexpr (std::is_same_v<Store, IndexedObjectStore>) {
-                auto storage = ObjectStoreMutator::prepareContainerPlan(store, plan, reserved);
+                auto storage = ObjectStoreMutator::prepareContainerPlan(store, plan, reserved || plan.operation.kind() == OperationKind::kEditDesignState);
                 if (!storage) return {};
 #if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
                 if (canvas::qualification::notify(fc08Context, canvas::qualification::Point::kSemPublish, plan.operation)) return {};
@@ -90,6 +90,8 @@ AtomicApplyResult applyPreparedPlanInternal(Store& store, const PreparedApplyPla
                     if (!ObjectStoreMutator::replaceExisting(next, record)) return {};
                 for (const auto& id : plan.deletes)
                     if (!ObjectStoreMutator::eraseExisting(next, id)) return {};
+                auto design = plan.design_state;
+                if (design) ObjectStoreMutator::swapDesignState(next, *design);
 #if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
                 if (canvas::qualification::notify(fc08Context, canvas::qualification::Point::kSemPublish, plan.operation)) return {};
 #endif

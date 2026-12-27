@@ -1,0 +1,3 @@
+WIP migration snapshot. Source commit: 1e034279e2932544623843a34fa14afb084224c7
+Public base: 5d67a32bc89fa71ee4ce5968dd56820b1f058e07
+The original unpublic history is not retained. Only machine-specific cache paths in isolated runners were replaced with AXIOM_SHARED_DEPS and this note was added. Runners pinned to original commits require an explicit safe commit mapping; use direct current-tree build targets instead. No acceptance or build results are implied.

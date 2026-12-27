@@ -5,6 +5,7 @@
 #include "canvas/semantic/semantic_geometry.hpp"
 #include "canvas/semantic/semantic_id.hpp"
 #include "canvas/semantic/section_content.hpp"
+#include "canvas/semantic/design_value.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -150,18 +151,6 @@ struct DabStrokeContent final {
     StrokeRecord stroke{};
 
     bool operator==(const DabStrokeContent&) const = default;
-};
-
-struct TextStyle final {
-    std::optional<ResourceId> font_resource_id;
-    double font_size = 0.0;
-    std::uint32_t weight = 0;
-    bool italic = false;
-    bool underline = false;
-    ColorValue color{};
-    bool strikethrough = false;
-
-    bool operator==(const TextStyle&) const = default;
 };
 
 enum class ParagraphAlignment : std::uint8_t {
@@ -436,6 +425,7 @@ using ObjectContent = std::variant<
     GroupContent,
     BrushStrokeContent,
     DabBrushStrokeContent,
-    SectionContent, TableContent, CompactStrokeContent>;
+    SectionContent, TableContent, CompactStrokeContent,
+    FrameContentV1, ComponentInstanceContentV1>;
 
 } // namespace canvas::semantic

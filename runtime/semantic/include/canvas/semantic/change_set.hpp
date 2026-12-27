@@ -62,7 +62,8 @@ class ChangeSet final {
         SemanticGeneration after_generation,
         std::vector<ObjectSemanticChange> objects,
         std::vector<ResourceManifestSemanticChange> resources,
-        bool document_background_changed = false);
+        bool document_background_changed = false,
+        bool design_state_changed = false);
 
     [[nodiscard]] constexpr const SemanticGeneration& beforeGeneration() const noexcept {
         return before_generation_;
@@ -75,6 +76,7 @@ class ChangeSet final {
     }
     [[nodiscard]] std::span<const ResourceManifestSemanticChange> resourceChanges() const noexcept { return resource_changes_; }
     [[nodiscard]] bool documentBackgroundChanged() const noexcept { return document_background_changed_; }
+    [[nodiscard]] bool designStateChanged() const noexcept { return design_state_changed_; }
 
   private:
     friend ChangeSet internal::finalizeChangeSet(
@@ -87,13 +89,15 @@ class ChangeSet final {
         SemanticGeneration after_generation,
         std::vector<ObjectSemanticChange> objects,
         std::vector<ResourceManifestSemanticChange> resources = {},
-        bool document_background_changed = false) noexcept;
+        bool document_background_changed = false,
+        bool design_state_changed = false) noexcept;
 
     SemanticGeneration before_generation_{};
     SemanticGeneration after_generation_{};
     std::vector<ObjectSemanticChange> objects_;
     std::vector<ResourceManifestSemanticChange> resource_changes_;
     bool document_background_changed_ = false;
+    bool design_state_changed_ = false;
 };
 
 } // namespace canvas::semantic

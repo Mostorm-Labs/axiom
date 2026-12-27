@@ -13,6 +13,7 @@ namespace canvas::interaction {
 using runtime::ImageExportStatus;
 
 bool CanvasEditingRuntime::readVisibleContentBounds(std::optional<foundation::WorldRect>& bounds) const {
+  if (!historySceneReady() && !restoredFrameReadable()) return false;
   const auto& scene = sceneCoordinator_->runtimeScene();
   std::optional<foundation::WorldRect> all;
   for (const auto& record : scene.records()) {
@@ -24,7 +25,8 @@ bool CanvasEditingRuntime::readVisibleContentBounds(std::optional<foundation::Wo
   if (!visible) return false;
   for (const auto id : visible.value().backToFront) {
     const auto* record = scene.find(id);
-    if (!record || record->kind == semantic::ObjectKind::kGroup) continue;
+    if (!record || record->kind == semantic::ObjectKind::kGroup ||
+        record->kind == semantic::ObjectKind::kFrame) continue;
     bounds = bounds ? foundation::unionRects(*bounds, record->worldBounds) : record->worldBounds;
   }
   return true;
@@ -61,7 +63,9 @@ runtime::ImageExportResult CanvasEditingRuntime::exportImage(
 #else
   struct Active { bool& value; explicit Active(bool& v):value(v){value=true;} ~Active(){value=false;} } active{imageExportActive_};
   try {
-    if (!recoverHistoryScene()) return error(ImageExportStatus::kNotReady);
+    // A verified checkpoint can present its projection without a local
+    // acceptance ledger. Use the same read gate as canonical presentation.
+    if (!restoredFrameReadable() && !recoverHistoryScene()) return error(ImageExportStatus::kNotReady);
     const auto& scene = sceneCoordinator_->runtimeScene();
     auto region = options.bounds;
     if (!region) {
