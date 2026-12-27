@@ -488,9 +488,11 @@ export async function createRuntime({mount, documentId, restore, initialResource
     try {
       continuations=4;
       remainingMs=2;
-      pumpPending();
+      // The frame owner already checks the erase queue. Only fetch its
+      // token and error details when work is ready or recovery needs them.
+      if(pendingReplacement||pendingWorker?.status().closed)pumpPending();
       const frame = call('frame');
-      pumpPending();
+      if(frame.workerPoll||(frame.workerFailures??'0')!==pendingFailed)pumpPending();
       if (retainedActive && !pendingResize && frame.surfaceReady) {
         retained.remove();retained.width=retained.height=0;retainedActive=false;
       }

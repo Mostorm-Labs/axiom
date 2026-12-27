@@ -152,7 +152,7 @@ WebFrameResult WebRuntimeAdapter::prepareFrame(bool force) noexcept {
   // the next camera pose behind disposable tile/refinement work. Canonical and
   // ARC preview submissions retain their qualified completion fences.
   if (!work.canonicalWork && !work.previewWork)
-    return impl_->core.brushPreviewHoldPending() || work.previewWarmupPending ||
+    return work.transientRetry || impl_->core.brushPreviewHoldPending() || work.previewWarmupPending ||
            work.restoredNavigationPending || impl_->core.canonicalPresentationDirty() ||
            (impl_->core.previewActive() && impl_->core.previewRenderState().dirty) ||
            impl_->core.resourceRetirementPending()
@@ -183,6 +183,11 @@ WebFrameResult WebRuntimeAdapter::pollFrame() noexcept {
       impl_->discard();
       return WebFrameResult::kRetry;
     }
+    // A fence can outlive a queued edit. Advance sealed work on its
+    // existing owner without submitting pixels or acknowledging the fence.
+    // A live contact by itself only reserves a slot.
+    if (impl_->core.cpuPendingStatus().pending && !impl_->core.headlessOwnerPump())
+      return rejected("poll pending edit");
     return WebFrameResult::kPending;
   }
   if (work.previewWork) {

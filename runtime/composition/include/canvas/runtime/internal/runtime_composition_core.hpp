@@ -70,6 +70,7 @@ struct CanonicalCompletion final {
 
 struct RuntimeFrameOpportunity final {
   bool needsPaint = false;
+  bool transientRetry = false;
   bool canonicalRequested = false;
   bool navigationPending = false;
   bool restoredNavigationPending = false;
