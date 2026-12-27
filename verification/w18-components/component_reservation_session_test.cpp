@@ -107,7 +107,7 @@ int main() try {
     sdk::Session session(std::make_unique<RasterHost>(), callbacks);
     const auto send = [&](const sdk::Json& request) { return sdk::Json::parse(session.call(request.dump())); };
     require(send({{"command", "open"}, {"documentId", std::string(32, '4')}, {"builtinFonts", false}}).value("ok", false), "open");
-    require(send({{"command", "data"}, {"action", "attach"}}).value("ok", false), "attach");
+
     require(send({{"command", "multi"}, {"action", "permission"}, {"mode", 1}}).value("ok", false), "permission");
     auto* const owner = session.composition();
     auto& runtime = runtime::RuntimePlatformAccess::core(*owner).qualificationRuntime();
@@ -153,9 +153,12 @@ int main() try {
         !port.acceptedOperations()->find(id) && unchanged(), "operation identity consumed or reservation leaked");
     retry.reset();
 
-    // The original attached Session callback and queue must still be live.
-    require(send({{"command", "createShape"}, {"kind", "rectangle"},
-        {"bounds", {{"x", 10}, {"y", 10}, {"width", 20}, {"height", 20}}}}).value("ok", false), "ordinary shape after release");
+    require(send({{"command", "data"}, {"action", "attach"}}).value("ok", false), "attach");
+    const auto receipt = FirstComponentSubmitter::submit(runtime, request, &buildFirstComponentOperation);
+    require(receipt && receipt->ids.operation == id && receipt->generation.value() == 1 &&
+        receipt->stamp.ordinal.value() == 1 && receipt->stamp.runtime_epoch.value() &&
+        port.acceptedOperations()->find(id) && runtime.canUndo() && !runtime.canRedo() &&
+        runtime.qualificationSceneGeneration() != scene && !before->isCurrent(), "real component commit");
     const auto data = send({{"command", "data"}, {"action", "status"}}).at("value");
     require(data.at("pending") == 1 && notifications == 1, "original callback or queue lost");
     const auto packet = send({{"command", "data"}, {"action", "next"}}).at("value");
