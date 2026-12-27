@@ -1,0 +1,40 @@
+name: Mirror SDK Build 241 to MosAPI
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Upload v2.10.8 to product 659 folder 562 without notification'
+        type: boolean
+        required: true
+        default: false
+permissions: {}
+concurrency:
+  group: sdk-mosapi-v2.10.8
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: >-
+      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.workflow_sha == github.sha && github.actor_id == '136231429' &&
+      github.triggering_actor == github.actor && github.run_attempt == 1 && inputs.confirm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MOSAPI_PRODUCT_ID: ${{ vars.MOSAPI_PRODUCT_ID }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Verify original GitHub publication and eight assets
+        run: python3 -m tools.release.mirror_241 verify
+      - name: Check existing CMS update and deliver missing files
+        env:
+          MOSAPI_TOKEN: ${{ secrets.MOSAPI_TOKEN }}
+        run: python3 -m tools.release.mirror_241 deliver
