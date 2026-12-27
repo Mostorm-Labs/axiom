@@ -1,5 +1,6 @@
 #include "../src/document_variable_theme_intent.hpp"
 #include "../src/document_variable_object_values.hpp"
+#include "../src/document_variable_resolution.hpp"
 #include "canvas/interaction/canvas_editing_runtime.hpp"
 #include "canvas/semantic/internal/managed_fonts.hpp"
 #include "canvas/semantic/snapshot.hpp"
@@ -53,10 +54,19 @@ void verify(Runtime& owner, ObjectId mode, const Values& expected) {
         assert(record && record->properties == result.object->properties);
         const auto selected = std::ranges::find(state.modes, mode, &ThemeModeV1::mode_id);
         assert(selected != state.modes.end() && selected->values.size() == 3);
-        for (const auto& value : selected->values) {
-            if (auto spacing = std::get_if<double>(&value.value)) assert(*spacing == expected.spacing);
-            if (auto style = std::get_if<TextStyle>(&value.value)) assert(*style == expected.style);
-        }
+        namespace vars = canvas::interaction::document_variables;
+        const auto check = [&]<typename T>(VariableType type, const T& wanted) {
+            const auto variable = std::ranges::find(state.variables, type, &VariableV1::type);
+            assert(variable != state.variables.end());
+            const auto value = std::ranges::find(selected->values, variable->variable_id, &ModeValueV1::variable_id);
+            assert(value != selected->values.end());
+            const auto base = std::get<T>(variable->default_value);
+            const auto resolved = vars::resolve({base, base, std::get<T>(value->value), {}});
+            assert(resolved.source == vars::Source::mode && resolved.value && std::get<T>(*resolved.value) == wanted);
+        };
+        check(VariableType::kColor, expected.fill);
+        check(VariableType::kSpacing, expected.spacing);
+        check(VariableType::kTextStyle, expected.style);
         return true;
     });
     assert(checked && *checked);
@@ -132,6 +142,12 @@ int main() {
     assert(Access::history(owner) == 1 && owner.operationOutcome().applied->operation_id == first->operation);
     verify(owner, first->initial, request.initial);
     sink.accept = true;
+    Fault::fail(Access::scene(owner));
+    assert(!Submit::select(owner, *current, first->alternate));
+    Fault::clear(Access::scene(owner));
+    assert(current->isCurrent() && owner.canonicalCommitOrdinal() == 1 && sink.published == 1);
+    assert(Access::history(owner) == 1 && owner.operationOutcome().applied->operation_id == first->operation);
+    verify(owner, first->initial, request.initial);
     const auto second = Submit::select(owner, *current, first->alternate);
     assert(second && second->generation.value() == 2 && second->stamp.ordinal.value() == 2 &&
            first->operation != second->operation && sink.published == 2 && !current->isCurrent());
@@ -189,6 +205,9 @@ int main() {
     assert(restored.bindSurface(256, 256) && !Access::history(reopened));
     verify(reopened, first->alternate, request.alternate);
     assert(*reopened.captureSemanticReadView()->designState() == *snapshot.design_state);
+    save.expectedSemanticGeneration = reopened.semanticGeneration().value();
+    const auto again = restored.captureDocumentSnapshot(save);
+    assert(again.status == canvas::runtime::DocumentSnapshotStatus::kCaptured && again.bytes == wire.bytes);
     assert(restored.controlFacade().setMultiSelectionPermission(Permission::kLocalSingleUser));
     const auto switched = Submit::select(reopened, *reopened.captureSemanticReadView(), first->initial);
     assert(switched && switched->operation != first->operation && switched->operation != second->operation);
