@@ -1,3 +1,4 @@
+#include "../../runtime/interaction/src/document_variable_instance_colors_owner.hpp"
 #include "session.hpp"
 #include "canvas/semantic/codec.hpp"
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
@@ -409,6 +410,12 @@ void componentOwnerPreparationSession() {
         !accepted->find(ids.materialized) && accepted->designState()->document_identities.size() == 4 &&
         accepted->designState()->definitions.front().source_objects.front().properties == request.properties,
         "component identity or appearance");
+    const semantic::SourcePath path{{ids.definition, ids.source}};
+    const auto color = interaction::document_variables::readInstanceFillColor(runtime, *accepted,
+        runtime.documentId(), receipt->generation, ids.instance, path, ids.materialized);
+    require(color.value && color.value->color.fill == semantic::FillStyleValue{semantic::SolidFill{{1, 0, 0, 1}}} &&
+        !interaction::document_variables::readInstanceFillColor(runtime, *accepted, runtime.documentId(),
+            receipt->generation, ids.instance, path, ids.source).value, "real instance fill provenance");
     const auto saved = send({{"command","snapshot"},{"generation","1"},{"documentRevision","7"},
                              {"recoveryFrontier",{8,1,16,1,24,7}}});
     require(saved.value("ok", false) && saved.at("throughCommit").at("ordinal") == "1", "component snapshot");

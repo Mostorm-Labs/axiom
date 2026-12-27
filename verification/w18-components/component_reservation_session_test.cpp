@@ -217,21 +217,37 @@ int main() try {
     inspect(.25F, false);
     require(edit(ComponentEdit::sourceOpacity, .75F), "linked update");
     inspect(.75F, false);
+    require(edit(ComponentEdit::setOpacity, .375F), "new override after clear");
+    inspect(.375F, true);
+    const auto linked = send({{"command","snapshot"},{"generation","6"},{"documentRevision","7"},
+                              {"recoveryFrontier",{8,1,16,1,24,7}}});
+    require(linked.value("ok", false), "save with override");
+    sdk::Session linkedOwner(std::make_unique<RasterHost>(), callbacks);
+    const sdk::Json reopenLinked{{"command", "open"}, {"documentId", std::string(32, '4')}, {"restore", {
+        {"documentRevision", "7"}, {"recoveryFrontier", {8,1,16,1,24,7}},
+        {"checkpointDigest", linked.at("checkpointDigest")}, {"resourceBinding", "1"}}}};
+    require(sdk::Json::parse(linkedOwner.call(reopenLinked.dump(), session.bytes())).value("ok", false), "reopen override");
+    auto& editor = canvas::runtime::RuntimePlatformAccess::core(*linkedOwner.composition()).qualificationRuntime();
+    const auto restoredView = editor.captureSemanticReadView();
+    require(restoredView && restoredView->designState() && editor.snapshotObjects() == runtime.snapshotObjects() &&
+        !editor.canUndo() && !FirstComponentSubmitter::edit(runtime, *restoredView, *receipt, ComponentEdit::detach) &&
+        !FirstComponentSubmitter::edit(editor, *restoredView, *receipt, ComponentEdit::detach), "foreign basis accepted");
+    require(sdk::Json::parse(linkedOwner.call(R"({"command":"close"})")).value("ok", false), "close restored override");
     require(edit(ComponentEdit::detach), "detach");
     const auto finalView = runtime.captureSemanticReadView();
     const auto* group = finalView ? finalView->find(receipt->ids.instance) : nullptr;
     const auto* child = finalView ? finalView->find(receipt->ids.materialized) : nullptr;
     require(group && group->kind == semantic::ObjectKind::kGroup && child &&
-        child->placement.parent_id == group->id && std::get<float>(child->properties.entries.at(0).value) == .75F &&
-        !edit(ComponentEdit::detach) && notifications == 6 && runtime.canonicalCommitOrdinal() == 6,
+        child->placement.parent_id == group->id && std::get<float>(child->properties.entries.at(0).value) == .375F &&
+        !edit(ComponentEdit::detach) && notifications == 7 && runtime.canonicalCommitOrdinal() == 7,
         "detach lost identity, appearance or notification");
-    for (unsigned n = 0; n < 5; ++n) {
+    for (unsigned n = 0; n < 6; ++n) {
         const auto next = send({{"command", "data"}, {"action", "next"}}).at("value");
         require(send({{"command", "data"}, {"action", "release"}, {"packet", next}}).value("ok", false), "release edit");
     }
     require(runtime.loseSurface() && runtime.rebindSurface() && runtime.presentCanonicalFrame(101, 0, false),
         "recover detached component");
-    const auto saved = send({{"command","snapshot"},{"generation","6"},{"documentRevision","7"},
+    const auto saved = send({{"command","snapshot"},{"generation","7"},{"documentRevision","7"},
                              {"recoveryFrontier",{8,1,16,1,24,7}}});
     require(saved.value("ok", false), "save detached");
     sdk::Session reopened(std::make_unique<RasterHost>(), callbacks);
@@ -242,7 +258,7 @@ int main() try {
     auto& fresh = canvas::runtime::RuntimePlatformAccess::core(*reopened.composition()).qualificationRuntime();
     const auto restored = fresh.captureSemanticReadView();
     require(restored && restored->designState() && *restored->designState() == *finalView->designState() &&
-        fresh.snapshotObjects() == runtime.snapshotObjects() && notifications == 6 && !fresh.canUndo() &&
+        fresh.snapshotObjects() == runtime.snapshotObjects() && notifications == 7 && !fresh.canUndo() &&
         !FirstComponentSubmitter::edit(fresh, *restored, *receipt, ComponentEdit::detach), "fresh detached authority");
     require(sdk::Json::parse(reopened.call(R"({"command":"close"})")).value("ok", false), "close detached");
     require(send({{"command", "close"}}).value("ok", false), "close after release");
