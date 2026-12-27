@@ -6,32 +6,33 @@ from pathlib import Path
 import re
 import subprocess
 
+from tools.ci import apple_build, apple_targets
+
 TARGETS = {"native": "macos-arm64", "device": "ios-arm64", "simulator": "ios-simulator-arm64"}
 UPLOADS = set(TARGETS) | {"adapter"}
 HEADLESS = {"consumer", "download", "install", "server", "build", "tests"}
-APPLE = {"device", "reference", "adapter_node", "workspace", "adapter"}
-ALL = {"darwin", "native", "simulator"} | HEADLESS | APPLE
+REFERENCE = {"reference", "adapter_node", "workspace", "adapter"}
+ALL = {"darwin", *TARGETS} | HEADLESS | REFERENCE
 
 
-def required(selection, simulator):
-    steps = set()
+def required(selection, simulator, roles):
+    if simulator not in ("true", "false"):
+        raise ValueError("Missing simulator selection")
+    apple_targets.validate(roles, selection, simulator == "true", [])
+    steps = {key for key, target in TARGETS.items() if target in roles}
+    if "adapter" in roles:
+        steps.update(REFERENCE)
     if "mac_host" in selection:
         steps.add("darwin")
-    if "macos" in selection or "headless" in selection:
-        steps.add("native")
     if "headless" in selection:
         steps.update(HEADLESS)
-    if "apple" in selection:
-        if simulator not in ("true", "false"):
-            raise ValueError("Missing simulator selection")
-        steps.update(APPLE)
-        if simulator == "true":
-            steps.add("simulator")
     return steps
 
 
-def validate(receipt, selected, simulator, web, env):
-    expected = required(selected, simulator)
+def validate(receipt, selected, simulator, web, env, roles, tree):
+    expected = required(selected, simulator, roles)
+    if not re.fullmatch("[0-9a-f]{40}", tree) or receipt["tree"] != tree or receipt["apple_targets"] != roles:
+        raise ValueError("Wrong Mac tree or platform receipt")
     if not expected or receipt["steps"] != sorted(expected):
         raise ValueError("Incorrect hosted Mac selection")
     run, sha, attempt = (env["GITHUB_" + k] for k in ("RUN_ID", "SHA", "RUN_ATTEMPT"))
@@ -60,7 +61,8 @@ def files(root, exclude=None):
             for p in root.rglob("*") if p.is_file() and p != exclude}
 
 
-def verify_files(out, adapter, selected, env):
+def verify_files(out, adapter, selected, env, tree):
+    seen = set()
     for step, target in TARGETS.items():
         if step not in selected:
             continue
@@ -68,6 +70,14 @@ def verify_files(out, adapter, selected, env):
         expected = dict(format="axiom-ci-native-verification-v1", target=target,
                         source_revision=env["GITHUB_SHA"], run_id=env["GITHUB_RUN_ID"],
                         run_attempt=env["GITHUB_RUN_ATTEMPT"], qualification="NOT_QUALIFIED")
+        proof = data["apple"]
+        if (data["tree"] != tree or proof["platform"] != apple_build.SDK[target][1]
+                or proof["arch"] != "arm64" or proof["configuration"] != "Release" or not proof["sdk_build"]
+                or proof["pch"] != apple_build.MODULES or proof["pch_users"] < len(apple_build.MODULES)
+                or proof["cache"] not in ("job-local", "cold")
+                or not re.fullmatch("[0-9a-f]{64}", proof["toolchain"]) or proof["toolchain"] in seen):
+            raise ValueError(f"Incorrect compiler or platform evidence for {target}")
+        seen.add(proof["toolchain"])
         if (any(data.get(k) != v for k, v in expected.items()) or not data["files"]
                 or data["files"] != files(out / f"ci-native-install-{target}")):
             raise ValueError(f"Wrong native evidence for {target}")
@@ -92,8 +102,8 @@ def verify_files(out, adapter, selected, env):
                 raise ValueError("Incomplete headless tests")
 
 
-def collect(steps, selection, simulator, web, env):
-    expected = required(selection, simulator)
+def collect(steps, selection, simulator, web, env, roles, tree):
+    expected = required(selection, simulator, roles)
     for name in ALL | {key + "_upload" for key in UPLOADS}:
         needed = name.removesuffix("_upload") in expected
         if steps[name]["outcome"] != ("success" if needed else "skipped"):
@@ -101,10 +111,10 @@ def collect(steps, selection, simulator, web, env):
     source = ":".join(env["GITHUB_" + k] for k in ("RUN_ID", "SHA", "RUN_ATTEMPT"))
     if "headless" in selection and steps["consumer"]["outputs"]["proof"] != source:
         raise ValueError("Wrong signed consumer source")
-    receipt = dict(source=source, steps=sorted(k for k in ALL if steps[k]["outcome"] == "success"),
+    receipt = dict(source=source, tree=tree, apple_targets=roles, steps=sorted(k for k in ALL if steps[k]["outcome"] == "success"),
                    uploads={k: steps[k + "_upload"]["outputs"]["artifact-id"] for k in expected & UPLOADS},
                    web=steps["install"]["outputs"]["web"] if "headless" in selection else "")
-    validate(receipt, selection, simulator, web, env)
+    validate(receipt, selection, simulator, web, env, roles, tree)
     return receipt
 
 
@@ -112,8 +122,10 @@ if __name__ == "__main__":
     if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != os.environ["GITHUB_SHA"]:
         raise SystemExit("Mac checkout mismatch")
     proof = collect(json.loads(os.environ["STEPS"]), json.loads(os.environ["SELECTION"]),
-                    os.environ["SIMULATOR"], os.environ["WEB_RECEIPT"], os.environ)
+                    os.environ["SIMULATOR"], os.environ["WEB_RECEIPT"], os.environ,
+                    json.loads(os.environ["APPLE_TARGETS"]),
+                    subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip())
     verify_files(Path("out"), Path(os.environ["RUNNER_TEMP"]) / "apple-reference/verification/evidence/g0/gt-g0-13",
-                 proof["steps"], os.environ)
+                 proof["steps"], os.environ, proof["tree"])
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         print("evidence=" + json.dumps(proof, separators=(",", ":")), file=output)

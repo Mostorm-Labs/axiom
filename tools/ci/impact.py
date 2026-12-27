@@ -8,8 +8,9 @@ import re
 import subprocess
 
 if __package__:
-    from . import classify, targets, version_scope
+    from . import apple_targets, classify, targets, version_scope
 else:
+    import apple_targets
     import classify
     import targets
     import version_scope
@@ -163,7 +164,7 @@ def compare(base, head, merge, count=None, mode="enabled"):
         if item["rule"] != "reproduced patch metadata" or path in versions:
             checks, additions, route = targets.resolve(
                 path, checks, (base, ancestor, head, merge), modes,
-                not policy and not unknown)
+                not policy and not unknown, apple_enabled=mode == "enabled")
             if route:
                 item["target_rule"] = route
                 tasks.update(additions)
@@ -187,6 +188,9 @@ def compare(base, head, merge, count=None, mode="enabled"):
         candidate.add("headless")
         required.add("headless")
         fallback.append("share the installed-server probe with the hosted Mac")
+    if "cli" in candidate and "headless" not in candidate:
+        candidate.add("macos")
+        required.add("macos")
     baseline = set(old["selected"])
     if not candidate or not candidate <= classify.LANES:
         raise ValueError("invalid candidate lanes")
@@ -199,6 +203,15 @@ def compare(base, head, merge, count=None, mode="enabled"):
         candidate = selected
     tasks = targets.combine(selected, tasks)
     status = git("diff", "--name-status", "-M", "-z", ancestor, head, "--").decode().split("\0")
+    simulator = old["simulator"] or bool({"apple-build", "rn-apple", "rn-ios"} & set(tasks))
+    if ("apple" in selected and not simulator and not apple_targets.ordinary_sources(
+            git, (base, ancestor, head, merge), old["reasons"])):
+        simulator = True
+        fallback.append("unproven ordinary Apple source edit: keep simulator")
+    roles = apple_targets.plan(selected, tasks, old["reasons"], simulator, active)
+    if active or "apple" in selected:
+        simulator = apple_targets.SIM in roles
+    apple_targets.validate(roles, selected, simulator, tasks)
     return dict(base=base, head=head, ancestor=ancestor, merge=merge,
                 changed_count=count, status=status[:-1],
                 replay_inputs=replay_inputs, targets=tasks, groups=targets.groups(tasks),
@@ -216,7 +229,7 @@ def compare(base, head, merge, count=None, mode="enabled"):
                 added=sorted(candidate - baseline), removed=sorted(baseline - candidate),
                 unknown=unknown, fallback=fallback, notice=proof, mode=mode,
                 selected=sorted(selected), reasons=old["reasons"],
-                simulator=old["simulator"] or bool({"apple-build", "rn-apple"} & set(tasks)),
+                simulator=simulator, apple_targets=roles,
                 mac=classify.mac_mode(selected))
 
 
@@ -246,7 +259,13 @@ def apply_floor(result, floor):
                                         set(result["targets"]) | set(floor.get("targets", [])))
     result["groups"] = targets.groups(result["targets"])
     result["execution"] = {t: targets.TASKS[t] for t in result["targets"]}
+    legacy = apple_targets.legacy(required, floor["simulator"])
+    protected = floor.get("apple_targets", sorted(legacy))
+    apple_targets.validate(protected, required, floor["simulator"], floor.get("targets", []))
+    result["trusted_apple_targets"] = protected
+    result["apple_targets"] = sorted(set(result["apple_targets"]) | set(protected))
     result["simulator"] |= floor["simulator"]
+    apple_targets.validate(result["apple_targets"], result["selected"], result["simulator"], result["targets"])
     result["mac"] = classify.mac_mode(set(result["selected"]))
     result["fallback"].append("bootstrap or policy change: union with trusted base")
     return result

@@ -50,6 +50,8 @@ Linux 的 classify 检查差异完整性、合并双亲、格式、规则版本�
 
 ### 如何读计划与回执
 
+- `apple_targets` 是分类和门禁共用的精确名单，取值为 `macos-arm64`、`ios-arm64`、`ios-simulator-arm64`、`adapter`。其中 `apple` 大类只表示有 iOS 构建或适配器验证。看每条原因的 `apple_targets`，再看汇总及 `trusted_apple_targets`。旧主线未提供细分时，`apple` 至少要求设备、适配器，按原 `simulator` 开关追加模拟器。合入新规则的 PR 仍须满足旧下限。
+
 - `selected` 保留原作业分类。`targets` 是必须实际执行的附加任务。`execution` 列出每项的执行组及所需作业，`groups` 只控制固定的执行入口。最终作业取决于两层选择。普通网页不申请 Mac，RNW 不带图形时不申请独立的 Windows SDK 和 WARP。Linux 目标作业只在有对应任务时启动。
 - `reasons[].target_rule` 的 owner、edges、evidence 和 decision 记录来源、提供者到消费者的路径、构建或导入声明和回退原因。代码中的 CONSUMERS 沿接口传播，按节点去重，循环到已访问节点即停止。PREREQUISITES 只排序必需的构建或验证前置，出现环或未知任务直接失败。Web ZIP、原生安装包等构建前置不会自动触发其全部消费者。
 - 门禁按运行、合并提交、树、策略摘要、分类轮次、精确任务集合核验。每个执行组只能回报自己的已通过项。相同运行内的上游成功项仅允许从分类轮次到当前轮次间复用。缺项、错误的合并树、未来轮次、分类后任务被改写、未运行的选中作业、上传失败都会阻断。原来的 Windows 组合标记、Apple 分项及上传 ID、Web ZIP 摘要和已安装服务证明仍是必要条件。
@@ -75,7 +77,7 @@ Linux 的 classify 检查差异完整性、合并双亲、格式、规则版本�
 - 受管 Web 适配器、页面及其测试会选中 `project-roundtrip`。Mac 在同轮安装的 Web SDK 上验证浏览器交接、断连保存和只读恢复。安装包的 `axiom.wasm` 与入口同级，加载器为 `internal/axiom.mjs`。恢复测试通过独立 Native 读取器的 `readBuildInfo()` 取得构建身份，有开发清单时还会核对清单。PR 安装包保持未发布状态。Node 失败时日志只摘录测试序号、文件行号、错误码和有限的断言字段，失败会阻止该组回执。
 - 普通 Web 与页面沿用 Linux SDK 及其已知使用方。#252 类服务启动保留已安装 Web 的 Darwin 检查。与 headless 同选时只由该组合跑启动回归。Web、MCP 和 Mac 共用同轮 Web 产物。RNW 与 Metal 一起修改只合并对应义务，不会单独触发 Android 或 Web。
 - RN 中央 `src/specs`、平台配置和暂存工具按 `tools/release/native_package.py` 的实际复制关系追加 Windows、Android、iOS、macOS。Windows 的 Demo 弹窗另由 AxiomDemo.targets 生成。Android 编译 Kotlin 和生成的 NativeAxiomSpec，Apple 分别构建两个未签名的 Demo 目标。只改平台桥接保留对应宿主。JNI、模拟器和 G0 适配器不证明真机交互。
-- `native.h` 与导出表追加 Mac 符号比对、C 消费及无窗口测试、JNI、RN 三组宿主、Windows、CLI 和原生 Headless。Windows DLL 头保留其 SDK、ABI 和 RNW 验证。CLI 独立修改仍走原矩阵。已选托管组合并且已有桌面安装时，由 Mac 组完成 CLI 编译和测试，矩阵保留 Windows。只需项目 CLI 使用方时，复用 Mac 已安装副本。
+- `native.h` 与导出表追加 Mac 符号比对、C 消费及无窗口测试、JNI、RN 三组宿主、Windows、CLI 和原生 Headless。Windows DLL 头保留其 SDK、ABI 和 RNW 验证。CLI 独立修改也将 macOS 编译和测试放入同一台托管 Mac，矩阵保留 Windows。只需项目 CLI 使用方时，复用 Mac 已安装副本。
 - 协议输入传播到私有 Session 和下游使用方。协议包由现有打包入口重建并比对生成物，运行原生与 Node 双向用例，再在 Chrome 中加载安装后的包，验证 20 种操作、64 位整数和未知字段保留。命令合同另跑 generate.py --check 和 TypeScript 类型用例，CLI CTest 保留 C++ 与协议向量验证。SkSL 变化保留 Web、Android、Windows 和 Apple，核对实际 Ninja 生成命令，再运行 Skia 材质与视网膜预览测试。新建但没登记的着色器会失败。
 - 未逐一证明的共享实现、公共接口、构建入口和动态关系继续使用旧范围并追加已知消费者。当前图是审核过的增量边界，不能推导全仓任意新符号的依赖。删除已登记测试仍会调用相应用例，缺失或空结果阻断。测试内部断言的充分性仍需审查。
 
@@ -110,7 +112,7 @@ history.tsv 保存 31 个合并提交及期望选择，含 #208 的真实改名�
 | 共享运行时、底层协议、根构建 | G0、G1、协议、Web、Windows、iOS、macOS、Android、适配器、RN、Live、MCP、Orca、技能 |
 | 工具链和工作流 | 共用覆盖加基础设施，涉及生产器时加对应合同。精确登记的路由、分类和门禁见下表 |
 
-上表为旧作业范围，精确规则及额外任务见 tools/ci/classify.py 和 tools/ci/targets.py。iOS 沿用既有设备和模拟器选择，Android 两个 ABI。RN 合同测试不代表真实设备交互或发布资格。main、正式 SDK、专用真机与 soak 继续按原工作流执行。PR 不产生发布身份。
+上表为旧作业范围，精确规则及额外任务见 tools/ci/classify.py 和 tools/ci/targets.py。Apple 按 [SDK 和适配器的消费关系](pr-speed.md#apple-组合验证) 选择。Android 保留两个 ABI。RN 合同测试不代表真实设备交互或发布资格。main、正式 SDK、专用真机与 soak 继续按原工作流执行。PR 不产生发布身份。
 
 ## 对照
 

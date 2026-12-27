@@ -31,7 +31,11 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       reviewed: >-
-        ${{ steps.select.outputs.mac == 'single' && !contains(fromJSON(steps.select.outputs.groups || '[]'), 'mac') && vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02') ||
+        ${{ steps.select.outputs.mac == 'single' &&
+        (!contains(fromJSON(steps.select.outputs.selected || '[]'), 'apple') ||
+        (contains(fromJSON(steps.select.outputs.apple_targets), 'ios-arm64') &&
+        contains(fromJSON(steps.select.outputs.apple_targets), 'adapter'))) &&
+        !contains(fromJSON(steps.select.outputs.groups || '[]'), 'mac') && vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02') ||
         ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03') ||
         (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'local-first' ||
         ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'auto' &&
@@ -47,6 +51,7 @@ jobs:
       groups: ${{ steps.select.outputs.groups }}
       plan: ${{ steps.select.outputs.plan }}
       mac: ${{ steps.select.outputs.mac }}
+      apple_targets: ${{ steps.select.outputs.apple_targets }}
       simulator: ${{ steps.select.outputs.simulator }}
     steps:
       - uses: actions/checkout@v4
@@ -135,6 +140,16 @@ jobs:
               floor = json.loads((trusted / "floor.json").read_text())
               if not set(floor["selected"]) <= selected or (floor["simulator"] and plan["simulator"] is not True):
                   raise SystemExit("selection below trusted base")
+              # Bases before per-SDK receipts required a device and the adapter
+              # for every Apple lane, plus the simulator when requested.
+              original = set(floor["selected"])
+              legacy = {"macos-arm64"} if original & {"macos", "headless"} else set()
+              if "apple" in original:
+                  legacy.update({"ios-arm64", "adapter"})
+                  if floor["simulator"]:
+                      legacy.add("ios-simulator-arm64")
+              if not set(floor.get("apple_targets", legacy)) <= set(plan["apple_targets"]):
+                  raise SystemExit("Apple targets below trusted base")
               if not set(floor.get("targets", [])) <= set(plan["targets"]):
                   raise SystemExit("target checks below trusted base")
               if any(plan["execution"].get(k) != value for k, value in floor.get("execution", {}).items()):
@@ -333,6 +348,7 @@ jobs:
     uses: ./.github/workflows/pr-mac.yml
     with:
       selected: ${{ needs.classify.outputs.selected }}
+      apple_targets: ${{ needs.classify.outputs.apple_targets }}
       simulator: ${{ needs.classify.outputs.simulator }}
       check_targets: ${{ contains(fromJSON(needs.classify.outputs.groups), 'mac') }}
       pr_targets: ${{ needs.classify.outputs.targets }}
@@ -349,6 +365,7 @@ jobs:
       check_targets: ${{ contains(fromJSON(needs.classify.outputs.groups), 'mac') }}
       pr_targets: ${{ needs.classify.outputs.targets }}
       selected: ${{ needs.classify.outputs.selected }}
+      apple_targets: ${{ needs.classify.outputs.apple_targets }}
       simulator: ${{ needs.classify.outputs.simulator }}
   protocol_package:
     needs: classify
@@ -473,14 +490,20 @@ jobs:
       platform: android
   apple:
     needs: [classify, mac_bundle, headless]
-    if: always() && !cancelled() && contains(fromJSON(needs.classify.outputs.selected), 'apple')
+    if: >-
+      always() && !cancelled() &&
+      (contains(fromJSON(needs.classify.outputs.apple_targets || '[]'), 'ios-arm64') ||
+      contains(fromJSON(needs.classify.outputs.apple_targets || '[]'), 'ios-simulator-arm64'))
     permissions: &apple-read
       actions: read
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        role: ${{ fromJSON(needs.classify.outputs.simulator == 'false' && '["ios-arm64"]' || '["ios-arm64","ios-simulator-arm64"]') }}
+        role: >-
+          ${{ fromJSON(!contains(fromJSON(needs.classify.outputs.apple_targets || '[]'), 'ios-arm64') &&
+              '["ios-simulator-arm64"]' || needs.classify.outputs.simulator == 'false' &&
+              '["ios-arm64"]' || '["ios-arm64","ios-simulator-arm64"]') }}
     uses: ./.github/workflows/pr-apple-check.yml
     with:
       role: ${{ matrix.role }}
@@ -491,7 +514,7 @@ jobs:
             needs.mac_bundle.outputs[matrix.role == 'ios-arm64' && 'device' || 'simulator'] }}
   apple_adapter:
     needs: [classify, mac_bundle, headless]
-    if: always() && !cancelled() && contains(fromJSON(needs.classify.outputs.selected), 'apple')
+    if: always() && !cancelled() && contains(fromJSON(needs.classify.outputs.apple_targets || '[]'), 'adapter')
     permissions: *apple-read
     uses: ./.github/workflows/pr-apple-check.yml
     with:
@@ -529,7 +552,7 @@ jobs:
       - if: "!contains(fromJSON(needs.classify.outputs.selected), 'docs')"
         run: python3 tools/check_docs.py
       - run: python3 -m unittest tools.ci.test_impact -v
-      - run: python3 -m unittest tools.ci.test_targets tools.ci.test_render_routes tools.ci.test_web_handoff -v
+      - run: python3 -m unittest tools.ci.test_targets tools.ci.test_apple_targets tools.ci.test_apple_build tools.ci.test_render_routes tools.ci.test_web_handoff -v
       - run: python3 tools/check_runtime_abi_manifest.py --root .
       - run: python3 tools/fc08/check_runtime_inputs.py
       - name: Lint all workflows
