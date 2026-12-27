@@ -1,3 +1,4 @@
+#include "object_scan.hpp"
 #include "canvas/semantic/indexed_object_store.hpp"
 
 #include "object_index.hpp"
@@ -80,6 +81,11 @@ std::vector<ObjectRecord> IndexedObjectStore::allObjects() const {
         result.push_back(record);
     }
     return result;
+}
+
+bool IndexedObjectStore::bindScan(internal::ObjectScan& scan) const {
+    scan.bind(storage_->records);
+    return true;
 }
 
 std::vector<ObjectId> IndexedObjectStore::referencedTextFonts() const {
@@ -176,6 +182,7 @@ class PreparedIndexedContainerApply::State final {
     ObjectIndex::ParentPatch parents;
     ObjectIndex::ConnectorPatch connectors;
     std::unique_ptr<ObjectIndex> stagedIndex;
+    std::optional<std::optional<DesignStateV1>> designState;
 };
 
 PreparedIndexedContainerApply::PreparedIndexedContainerApply(std::unique_ptr<State> state) : state_(std::move(state)) {}
@@ -184,13 +191,15 @@ PreparedIndexedContainerApply::~PreparedIndexedContainerApply() = default;
 void PreparedIndexedContainerApply::publish() noexcept {
     static_assert(std::is_nothrow_move_assignable_v<ObjectRecord>);
     auto& records = state_->store.storage_->records;
+    auto& inkCount = state_->store.storage_->inkCount;
     for (const auto& id : state_->replacements) {
         auto prepared = state_->reserved_records.find(id);
+        inkCount -= isInk(records.find(id)->second);
+        inkCount += isInk(prepared->second);
         records.find(id)->second = std::move(prepared->second);
         state_->reserved_records.erase(prepared);
     }
-    // Prepared replacements preserve kind. Only inserts and removals change the count.
-    auto& inkCount = state_->store.storage_->inkCount;
+    // Design detach can preserve identity while replacing the object kind.
     while (!state_->reserved_records.empty()) {
         auto inserted = records.insert(state_->reserved_records.extract(state_->reserved_records.begin()));
         if (inserted.inserted) inkCount += isInk(inserted.position->second);
@@ -207,6 +216,7 @@ void PreparedIndexedContainerApply::publish() noexcept {
         state_->store.object_index_->publishParentChanges(std::move(state_->parents));
         state_->store.object_index_->publishConnectorChanges(std::move(state_->connectors));
     }
+    if (state_->designState) ObjectStoreMutator::swapDesignState(state_->store, *state_->designState);
 }
 
 std::unique_ptr<PreparedIndexedContainerApply> ObjectStoreMutator::prepareContainerPlan(
@@ -216,9 +226,11 @@ std::unique_ptr<PreparedIndexedContainerApply> ObjectStoreMutator::prepareContai
     if (kind != OperationKind::kSetSectionContent && kind != OperationKind::kEditContainerTopology &&
         (!admitted || (kind != OperationKind::kInsertObjects && kind != OperationKind::kRestoreObjects &&
         kind != OperationKind::kDeleteObjects && kind != OperationKind::kSetTransforms &&
-        kind != OperationKind::kPatchProperties && kind != OperationKind::kEditTable && kind != OperationKind::kAddEraseMasks))) return {};
+        kind != OperationKind::kPatchProperties && kind != OperationKind::kEditTable && kind != OperationKind::kAddEraseMasks &&
+        kind != OperationKind::kEditDesignState))) return {};
     if (plan.manifest) return {};
     auto state = std::make_unique<PreparedIndexedContainerApply::State>(store);
+    state->designState = plan.design_state;
     std::vector<ObjectIndex::ParentEntry> before, after;
     std::vector<ObjectRecord> connectorBefore, connectorAfter;
     for (const auto& record : plan.creates) {
@@ -231,12 +243,17 @@ std::unique_ptr<PreparedIndexedContainerApply> ObjectStoreMutator::prepareContai
     }
     for (const auto& record : plan.replacements) {
         const auto* current = stagedBefore ? stagedBefore->find(record.id) : store.find(record.id);
-        if (!current || current->kind != record.kind ||
-            (record.kind == ObjectKind::kConnector && current->content != record.content)) return {};
+        if (!current || (kind != OperationKind::kEditDesignState &&
+            (current->kind != record.kind ||
+             (record.kind == ObjectKind::kConnector && current->content != record.content)))) return {};
         if (stagedBefore) observeIntentPrepare(120U, intentOperation);
         if (!state->reserved_records.emplace(record.id, record).second) return {};
         if (stagedBefore) observeIntentPrepare(121U, intentOperation);
         state->replacements.push_back(record.id);
+        if (kind == OperationKind::kEditDesignState) {
+            if (current->kind == ObjectKind::kConnector) connectorBefore.push_back(*current);
+            if (record.kind == ObjectKind::kConnector) connectorAfter.push_back(record);
+        }
         if (current->placement != record.placement) {
             before.push_back({current->id, current->placement});
             after.push_back({record.id, record.placement});

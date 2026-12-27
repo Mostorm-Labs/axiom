@@ -112,7 +112,7 @@ bool boundary(const std::u16string& text, std::size_t offset) {
     return offset <= text.size() && (offset == 0 || offset == text.size() ||
                                      !(text[offset] >= 0xDC00 && text[offset] <= 0xDFFF));
 }
-bool validRange(const std::u16string& text, TextRange range) {
+bool validRange(const std::u16string& text, runtime::TextRange range) {
     const auto end = static_cast<std::uint64_t>(range.start) + range.length;
     return end <= text.size() && boundary(text, range.start) &&
            boundary(text, static_cast<std::size_t>(end));
@@ -488,7 +488,7 @@ runtime::TextStatus TextEditSession::applyDelta(RichTextDelta delta) {
     ++state_.token.projection;
     return status;
 }
-runtime::TextStatus TextEditSession::replace(TextRange range, const std::u16string& text) {
+runtime::TextStatus TextEditSession::replace(runtime::TextRange range, const std::u16string& text) {
     if (state_.token.projection == std::numeric_limits<std::uint64_t>::max() ||
         !validRange(state_.projection, range) || !utf8(text))
         return TextStatus::kRejected;

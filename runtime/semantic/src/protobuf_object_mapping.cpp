@@ -265,6 +265,29 @@ bool toProtobufSectionContent(const SectionContent& source, p::SectionContent& d
     return true;
 }
 
+bool toProtobufPropertyValue(const PropertyValue& source, p::PropertyValue& destination) { return setProperty(source, &destination); }
+bool fromProtobufPropertyValue(const p::PropertyValue& source, PropertyValue& destination) { return getProperty(source, destination); }
+void toProtobufTextStyle(const TextStyle& source, p::TextStyle& destination) { setTextStyle(source, &destination); }
+bool fromProtobufTextStyle(const p::TextStyle& source, TextStyle& destination) { return getTextStyle(source, destination); }
+
+void toProtobufRichTextDelta(const RichTextDelta& source, p::RichTextDelta& destination) {
+    destination.set_delta_version(source.delta_version);
+    if (!source.expected_state_digest.empty()) destination.set_expected_state_digest(
+        std::string(source.expected_state_digest.begin(), source.expected_state_digest.end()));
+    for (const auto& step : source.steps) std::visit([&](const auto& v) {
+        using S = std::decay_t<decltype(v)>;
+        auto* x = appendOwned(destination.mutable_steps());
+        if constexpr(std::is_same_v<S,InsertTextStep>){auto* y=x->mutable_insert_text();setId(v.paragraph_id,y->mutable_paragraph_id());y->set_scalar_offset(v.scalar_offset);y->set_text(v.text);setTextStyle(v.style,y->mutable_style());}
+        else if constexpr(std::is_same_v<S,DeleteTextStep>){auto* y=x->mutable_delete_text();setId(v.paragraph_id,y->mutable_paragraph_id());y->set_start_scalar(v.start_scalar);y->set_scalar_count(v.scalar_count);}
+        else if constexpr(std::is_same_v<S,SplitParagraphStep>){auto* y=x->mutable_split_paragraph();setId(v.paragraph_id,y->mutable_paragraph_id());y->set_scalar_offset(v.scalar_offset);setId(v.new_paragraph_id,y->mutable_new_paragraph_id());}
+        else if constexpr(std::is_same_v<S,MergeParagraphStep>){auto* y=x->mutable_merge_paragraph();setId(v.first_paragraph_id,y->mutable_first_paragraph_id());setId(v.second_paragraph_id,y->mutable_second_paragraph_id());}
+        else if constexpr(std::is_same_v<S,SetInlineStyleStep>){auto* y=x->mutable_set_inline_style();setId(v.paragraph_id,y->mutable_paragraph_id());y->set_start_scalar(v.start_scalar);y->set_scalar_count(v.scalar_count);setTextStyle(v.style,y->mutable_style());}
+        else if constexpr(std::is_same_v<S,SetParagraphStyleStep>){auto* y=x->mutable_set_paragraph_style();setId(v.paragraph_id,y->mutable_paragraph_id());setParagraphStyle(v.style,y->mutable_style());}
+        else if constexpr(std::is_same_v<S,SetRichTextLayoutStep>){auto* y=x->mutable_set_layout();y->set_target_kind_version(v.target_kind_version);if(v.layout)y->mutable_layout()->set_wrap_width(v.layout->wrap_width);}
+        else {auto* y=x->mutable_restore_state()->mutable_state();y->set_kind_version(v.state.kind_version);setRichText(v.state.content,y);}
+    }, step);
+}
+
 bool fromProtobufSectionContent(const p::SectionContent& source, SectionContent& destination) {
     if (!source.has_boundary() || !source.has_title() || !source.has_padding() || !source.has_header_height()) return false;
     const auto& boundary = source.boundary();
@@ -311,6 +334,16 @@ bool toProtobufObjectRecord(const ObjectRecord& source, p::ObjectRecord& destina
     auto* t=destination.mutable_transform();t->set_a(source.transform.a);t->set_b(source.transform.b);t->set_c(source.transform.c);t->set_d(source.transform.d);t->set_tx(source.transform.tx);t->set_ty(source.transform.ty);
     auto* bag=destination.mutable_properties();for(const auto& entry:source.properties.entries){auto* item=appendOwned(bag->mutable_entries());item->set_field_id(entry.field_id);if(!setProperty(entry.value,item->mutable_value()))return false;}
     auto* content=destination.mutable_content();
+    if (const auto* frame = std::get_if<FrameContentV1>(&source.content)) {
+        if (!toProtobufFrame(*frame, *content->mutable_frame())) return false;
+        for (const auto& mask : source.erase_masks) putEraseMask(mask, *appendOwned(destination.mutable_erase_masks()));
+        return true;
+    }
+    if (const auto* instance = std::get_if<ComponentInstanceContentV1>(&source.content)) {
+        if (!toProtobufInstance(*instance, *content->mutable_component_instance())) return false;
+        for (const auto& mask : source.erase_masks) putEraseMask(mask, *appendOwned(destination.mutable_erase_masks()));
+        return true;
+    }
     if (!content->GetArena()) std::visit([content](const auto& value) {
         using T=std::decay_t<decltype(value)>;
         if constexpr (std::is_same_v<T,ShapeContent>) content->set_allocated_shape(std::make_unique<p::ShapeContent>().release());
@@ -368,6 +401,8 @@ bool fromProtobufObjectRecord(const p::ObjectRecord& source, ObjectRecord& desti
       case p::ObjectContent::kBrushStroke: { BrushStrokeContent value; if(!getBrushStroke(source.content(),value))return false; destination.content=std::move(value); break; }
       case p::ObjectContent::kDabBrushStroke: { DabBrushStrokeContent value; if(!getDabBrushStroke(source.content(),value))return false; destination.content=std::move(value); break; }
       case p::ObjectContent::kCompactStroke: {CompactStrokeContent value;if(!getCompactStroke(source.content().compact_stroke(),value))return false;destination.content=std::move(value);break;}
+      case p::ObjectContent::kFrame: {FrameContentV1 value;if(!fromProtobufFrame(source.content().frame(),value))return false;destination.content=std::move(value);break;}
+      case p::ObjectContent::kComponentInstance: {ComponentInstanceContentV1 value;if(!fromProtobufInstance(source.content().component_instance(),value))return false;destination.content=std::move(value);break;}
       default:return false;
     }
     destination.erase_masks.clear();
@@ -439,20 +474,13 @@ bool toProtobufOperation(const Operation& source, p::Operation& destination) {
         } else if constexpr (std::is_same_v<T, RemoveEraseMasksOp>) {
             for(const auto& item:value.items) {auto* out=appendOwned(payload->mutable_remove_erase_masks()->mutable_items());setId(item.object_id,out->mutable_object_id());for(const auto& id:item.mask_ids)setId(id,appendOwned(out->mutable_mask_ids()));}
         } else if constexpr (std::is_same_v<T, EditRichTextOp>) {
-            auto* out=payload->mutable_edit_rich_text();setId(value.object_id,out->mutable_object_id());auto* delta=out->mutable_delta();delta->set_delta_version(value.delta.delta_version);if(!value.delta.expected_state_digest.empty())delta->set_expected_state_digest(std::string(value.delta.expected_state_digest.begin(),value.delta.expected_state_digest.end()));
-            for(const auto& step:value.delta.steps) std::visit([&](const auto& v){using S=std::decay_t<decltype(v)>;auto* x=appendOwned(delta->mutable_steps());
-                if constexpr(std::is_same_v<S,InsertTextStep>){auto* y=x->mutable_insert_text();setId(v.paragraph_id,y->mutable_paragraph_id());y->set_scalar_offset(v.scalar_offset);y->set_text(v.text);setTextStyle(v.style,y->mutable_style());}
-                else if constexpr(std::is_same_v<S,DeleteTextStep>){auto* y=x->mutable_delete_text();setId(v.paragraph_id,y->mutable_paragraph_id());y->set_start_scalar(v.start_scalar);y->set_scalar_count(v.scalar_count);}
-                else if constexpr(std::is_same_v<S,SplitParagraphStep>){auto* y=x->mutable_split_paragraph();setId(v.paragraph_id,y->mutable_paragraph_id());y->set_scalar_offset(v.scalar_offset);setId(v.new_paragraph_id,y->mutable_new_paragraph_id());}
-                else if constexpr(std::is_same_v<S,MergeParagraphStep>){auto* y=x->mutable_merge_paragraph();setId(v.first_paragraph_id,y->mutable_first_paragraph_id());setId(v.second_paragraph_id,y->mutable_second_paragraph_id());}
-                else if constexpr(std::is_same_v<S,SetInlineStyleStep>){auto* y=x->mutable_set_inline_style();setId(v.paragraph_id,y->mutable_paragraph_id());y->set_start_scalar(v.start_scalar);y->set_scalar_count(v.scalar_count);setTextStyle(v.style,y->mutable_style());}
-                else if constexpr(std::is_same_v<S,SetParagraphStyleStep>){auto* y=x->mutable_set_paragraph_style();setId(v.paragraph_id,y->mutable_paragraph_id());setParagraphStyle(v.style,y->mutable_style());}
-                else if constexpr(std::is_same_v<S,SetRichTextLayoutStep>){auto* y=x->mutable_set_layout();y->set_target_kind_version(v.target_kind_version);if(v.layout)y->mutable_layout()->set_wrap_width(v.layout->wrap_width);}
-                else {auto* y=x->mutable_restore_state()->mutable_state();y->set_kind_version(v.state.kind_version);setRichText(v.state.content,y);}
-            },step);
+            auto* out=payload->mutable_edit_rich_text(); setId(value.object_id, out->mutable_object_id());
+            toProtobufRichTextDelta(value.delta, *out->mutable_delta());
         } else if constexpr (std::is_same_v<T, EditTableOp>) {
             auto* x=payload->mutable_edit_table();setId(value.object_id,x->mutable_object_id());x->set_action(static_cast<unsigned>(value.action));
             if (!toProtobufTableContent(value.expected,*x->mutable_expected()) || !toProtobufTableContent(value.replacement,*x->mutable_replacement())) return false;
+        } else if constexpr (std::is_same_v<T, EditDesignStateOpV1>) {
+            if (!toProtobufDesignOperation(value, *payload->mutable_edit_design_state())) return false;
         } else if constexpr (std::is_same_v<T, SetDocumentBackgroundOp>) {
             toProtobufBackground(value.value, *payload->mutable_set_document_background()->mutable_value());
         } else if constexpr (std::is_same_v<T, SetSectionContentOp> || std::is_same_v<T, EditContainerTopologyOp>) {

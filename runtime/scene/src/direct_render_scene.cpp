@@ -273,6 +273,19 @@ DirectRenderScene::preciseHitTest(const PreciseHitRequest& request) const {
         return WorldPoint{static_cast<float>(transform.a * point.x + transform.c * point.y + transform.tx),
                           static_cast<float>(transform.b * point.x + transform.d * point.y + transform.ty)};
     };
+    if (const auto* frame = std::get_if<scene::FrameBoundaryGeometry>(&record.derivedGeometry)) {
+        const auto& t = record.localTransform;
+        const double det = t.a * t.d - t.b * t.c;
+        if (!std::isfinite(frame->width) || !std::isfinite(frame->height) ||
+            frame->width <= 0 || frame->height <= 0 || !std::isfinite(det) || det == 0)
+            return foundation::Result<PreciseHit>::success(PreciseHit{false, INFINITY});
+        const double dx = request.worldPoint.x - t.tx, dy = request.worldPoint.y - t.ty;
+        const double x = (t.d * dx - t.c * dy) / det, y = (-t.b * dx + t.a * dy) / det;
+        if (!std::isfinite(x) || !std::isfinite(y))
+            return foundation::Result<PreciseHit>::success(PreciseHit{false, INFINITY});
+        const bool inside = x >= 0 && y >= 0 && x <= frame->width && y <= frame->height;
+        return foundation::Result<PreciseHit>::success(PreciseHit{inside, inside ? 0.0F : INFINITY});
+    }
     if(std::any_of(record.properties.entries.begin(),record.properties.entries.end(),[](const auto& p){return p.field_id==0x103U;}))
         return foundation::Result<PreciseHit>::success(PreciseHit{hit,distance});
     if (const auto* section=std::get_if<scene::SectionBoundaryGeometry>(&record.derivedGeometry)) {

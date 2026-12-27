@@ -1,10 +1,13 @@
 add_library(canvas_runtime_semantic STATIC
     src/applied_operation_ledger.cpp
     src/change_set.cpp
+    src/component_expansion_candidate.cpp
+    src/component_property_resolution.cpp
     src/resource_manifest.cpp
     src/managed_fonts.cpp
     src/sha256_internal.cpp
     src/indexed_object_store.cpp
+    src/semantic_read_view.cpp
     src/idempotency.cpp
     src/object_index.cpp
     src/reference_object_store.cpp
@@ -12,6 +15,26 @@ add_library(canvas_runtime_semantic STATIC
     src/table_content.cpp
     src/semantic_types.cpp
     src/container_operation_normalization.cpp
+    src/component_document_graph.cpp
+    src/component_identity_projection.cpp
+    src/design_value_validation.cpp
+    src/design_value_mapping.cpp
+    src/design_state_history.cpp
+    src/design_state_plan.cpp
+    src/design_target_preflight.cpp
+    src/design_reference_preflight.cpp
+    src/design_reference_index.cpp
+    src/design_document_audit.cpp
+    src/design_identity_preflight.cpp
+    src/design_identity_inventory.cpp
+    src/design_identity_digest.cpp
+    src/design_identity_copy_preflight.cpp
+    src/frame_document_preflight.cpp
+    src/design_state_resources.cpp
+    src/text_range_transform.cpp
+    src/design_text_range_transform.cpp
+    src/design_text_range_impact.cpp
+    src/design_text_transition_preflight.cpp
     src/container_operation_validation.cpp
     src/container_operation_mapping.cpp
     src/container_topology_plan.cpp
@@ -118,6 +141,11 @@ else()
 endif()
 
 if(BUILD_TESTING AND CANVAS_SEMANTIC_ENABLE_PROTOBUF)
+  add_executable(canvas_design_state_wire_mapping_test tests/design_state_wire_mapping_test.cpp)
+  target_include_directories(canvas_design_state_wire_mapping_test PRIVATE "${AXIOM_PROTO_GENERATED_ROOT}")
+  target_link_libraries(canvas_design_state_wire_mapping_test PRIVATE canvas_runtime_semantic protobuf::libprotobuf)
+  add_test(NAME DesignStateWireMapping COMMAND canvas_design_state_wire_mapping_test)
+
   add_executable(axiom_ink_v2_compact_tests tests/ink_v2_compact_test.cpp)
   target_link_libraries(axiom_ink_v2_compact_tests PRIVATE canvas_runtime_semantic)
   if(MSVC)
@@ -128,6 +156,50 @@ if(BUILD_TESTING AND CANVAS_SEMANTIC_ENABLE_PROTOBUF)
   add_test(NAME InkV2Compact COMMAND axiom_ink_v2_compact_tests)
 endif()
 if(CANVAS_BUILD_SEMANTIC AND BUILD_TESTING)
+  add_executable(canvas_semantic_owner_view_test tests/semantic_owner_view_test.cpp)
+  target_link_libraries(canvas_semantic_owner_view_test PRIVATE canvas_runtime_semantic)
+  add_test(NAME SemanticOwnerView COMMAND canvas_semantic_owner_view_test)
+
+  add_executable(canvas_text_range_transform_test tests/text_range_transform_test.cpp)
+  target_link_libraries(canvas_text_range_transform_test PRIVATE canvas_runtime_semantic)
+  add_test(NAME TextRangeTransform COMMAND canvas_text_range_transform_test)
+
+  add_executable(canvas_design_text_range_impact_test tests/design_text_range_impact_test.cpp)
+  target_link_libraries(canvas_design_text_range_impact_test PRIVATE canvas_runtime_semantic)
+  add_test(NAME DesignTextRangeImpact COMMAND canvas_design_text_range_impact_test)
+
+  add_executable(canvas_component_document_graph_test tests/component_document_graph_test.cpp)
+  target_link_libraries(canvas_component_document_graph_test PRIVATE canvas_runtime_semantic)
+  add_test(NAME ComponentDocumentGraph COMMAND canvas_component_document_graph_test)
+
+  add_executable(canvas_component_identity_projection_test tests/component_identity_projection_test.cpp)
+  target_link_libraries(canvas_component_identity_projection_test PRIVATE canvas_runtime_semantic)
+  add_test(NAME ComponentIdentityProjection COMMAND canvas_component_identity_projection_test)
+
+  add_executable(canvas_design_reference_index_test tests/design_reference_index_test.cpp)
+  target_link_libraries(canvas_design_reference_index_test PRIVATE canvas_runtime_semantic)
+  add_test(NAME DesignReferenceIndex COMMAND canvas_design_reference_index_test)
+
+  add_executable(canvas_design_identity_inventory_test tests/design_identity_inventory_test.cpp)
+  target_link_libraries(canvas_design_identity_inventory_test PRIVATE canvas_runtime_semantic)
+  add_test(NAME DesignIdentityInventory COMMAND canvas_design_identity_inventory_test)
+
+  add_executable(canvas_design_document_audit_test tests/design_document_audit_test.cpp)
+  target_link_libraries(canvas_design_document_audit_test PRIVATE canvas_runtime_semantic)
+  add_test(NAME DesignDocumentAudit COMMAND canvas_design_document_audit_test)
+
+  add_executable(canvas_design_snapshot_source_preflight_test tests/design_snapshot_source_preflight_test.cpp)
+  target_link_libraries(canvas_design_snapshot_source_preflight_test PRIVATE canvas_runtime_semantic)
+  add_test(NAME DesignSnapshotSourcePreflight COMMAND canvas_design_snapshot_source_preflight_test)
+
+  add_executable(canvas_design_operation_source_preflight_test tests/design_operation_source_preflight_test.cpp)
+  target_link_libraries(canvas_design_operation_source_preflight_test PRIVATE canvas_runtime_semantic)
+  add_test(NAME DesignOperationSourcePreflight COMMAND canvas_design_operation_source_preflight_test)
+
+  add_executable(canvas_design_state_value_test tests/design_state_value_test.cpp)
+  target_link_libraries(canvas_design_state_value_test PRIVATE canvas_runtime_semantic)
+  add_test(NAME DesignStateValue COMMAND canvas_design_state_value_test)
+
   if(NOT EXISTS ${PROJECT_SOURCE_DIR}/.deps/googletest/CMakeLists.txt)
     message(FATAL_ERROR "Missing GoogleTest. Run: python3 tools/bootstrap_deps.py --core")
   endif()

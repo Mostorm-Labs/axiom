@@ -1,4 +1,5 @@
 add_library(canvas_runtime_interaction STATIC
+    src/document_variable_resolution.cpp
     src/creation_session.cpp
     src/eraser_session.cpp
     src/editor_session.cpp
@@ -19,6 +20,18 @@ target_sources(canvas_runtime_interaction PRIVATE src/multi_contact_coordinator.
 target_sources(canvas_runtime_interaction PRIVATE src/canvas_interaction_coordinator.cpp)
 target_sources(canvas_runtime_interaction PRIVATE src/viewport_interaction_controller.cpp)
 target_sources(canvas_runtime_interaction PRIVATE src/viewport_constraints.cpp)
+target_sources(canvas_runtime_interaction PRIVATE src/frame_layout.cpp src/frame_component_constraints.cpp)
+if(MSVC)
+    set_property(SOURCE src/frame_layout.cpp APPEND PROPERTY COMPILE_OPTIONS /fp:strict)
+else()
+    set_property(SOURCE src/frame_layout.cpp APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
+endif()
+target_sources(canvas_runtime_interaction PRIVATE src/document_variable_instance_colors.cpp src/document_variable_object_values.cpp)
+target_include_directories(canvas_runtime_interaction PRIVATE ${PROJECT_SOURCE_DIR}/runtime/semantic/src)
+target_link_libraries(canvas_runtime_interaction PUBLIC canvas_runtime_text)
+target_sources(canvas_runtime_interaction PRIVATE src/document_variable_frame_values.cpp src/document_variable_frame_subtree.cpp)
+target_sources(canvas_runtime_interaction PRIVATE src/document_variable_frame_text_subtree.cpp)
+target_sources(canvas_runtime_interaction PRIVATE src/first_component_builder.cpp)
 
 target_include_directories(canvas_runtime_interaction PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -51,6 +64,15 @@ add_library(canvas_runtime_editor STATIC
     src/canvas_connector_edit.cpp
     src/canvas_connector_routing.cpp
     src/brush_commit_adapter.cpp)
+target_sources(canvas_runtime_editor PRIVATE
+    src/frame_layout_text.cpp src/frame_layout_document.cpp src/frame_layout_owner.cpp
+    src/frame_layout_audited_candidate.cpp
+    ../semantic/src/component_expansion_owner.cpp ../semantic/src/component_property_owner.cpp)
+target_include_directories(canvas_runtime_editor PRIVATE ${PROJECT_SOURCE_DIR}/runtime/semantic/src)
+target_link_libraries(canvas_runtime_editor PUBLIC canvas_runtime_text)
+target_sources(canvas_runtime_editor PRIVATE src/document_variable_instance_colors_owner.cpp
+    src/document_variable_theme_intent.cpp)
+target_sources(canvas_runtime_editor PRIVATE src/document_variable_frame_subtree_owner.cpp)
 if(MSVC)
     set_property(SOURCE src/canvas_section_commands.cpp APPEND PROPERTY COMPILE_OPTIONS /fp:strict)
 else()
@@ -73,7 +95,66 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(axiom_document_variable_frame_subtree_test tests/document_variable_frame_subtree_test.cpp)
+    target_link_libraries(axiom_document_variable_frame_subtree_test PRIVATE canvas_runtime_interaction)
+    target_compile_features(axiom_document_variable_frame_subtree_test PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(axiom_document_variable_frame_subtree_test PRIVATE /W4 /permissive- /WX /EHsc /UNDEBUG)
+    else()
+        target_compile_options(axiom_document_variable_frame_subtree_test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    endif()
+    add_test(NAME DocumentVariableFrameSubtree COMMAND axiom_document_variable_frame_subtree_test)
+    if(CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND NOT EMSCRIPTEN)
+        add_executable(axiom_document_variable_frame_subtree_runtime_test tests/document_variable_frame_subtree_runtime_test.cpp)
+        target_include_directories(axiom_document_variable_frame_subtree_runtime_test PRIVATE ${PROJECT_SOURCE_DIR}/runtime/semantic/src)
+        target_link_libraries(axiom_document_variable_frame_subtree_runtime_test PRIVATE canvas_runtime_editor)
+        target_compile_features(axiom_document_variable_frame_subtree_runtime_test PRIVATE cxx_std_20)
+        if(MSVC)
+            target_compile_options(axiom_document_variable_frame_subtree_runtime_test PRIVATE /W4 /permissive- /WX /EHsc /UNDEBUG)
+        else()
+            target_compile_options(axiom_document_variable_frame_subtree_runtime_test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+        endif()
+        add_test(NAME DocumentVariableFrameSubtreeRuntime COMMAND axiom_document_variable_frame_subtree_runtime_test)
+    endif()
+    if(CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND NOT EMSCRIPTEN)
+        add_executable(axiom_document_variable_instance_colors_runtime_test
+            tests/document_variable_instance_colors_runtime_test.cpp)
+        target_include_directories(axiom_document_variable_instance_colors_runtime_test PRIVATE
+            ${PROJECT_SOURCE_DIR}/runtime/semantic/src ${PROJECT_SOURCE_DIR}/verification/w18-components)
+        target_link_libraries(axiom_document_variable_instance_colors_runtime_test PRIVATE canvas_runtime_editor)
+        target_compile_features(axiom_document_variable_instance_colors_runtime_test PRIVATE cxx_std_20)
+        if(MSVC)
+            target_compile_options(axiom_document_variable_instance_colors_runtime_test PRIVATE /W4 /permissive- /WX /EHsc /UNDEBUG)
+        else()
+            target_compile_options(axiom_document_variable_instance_colors_runtime_test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+        endif()
+        add_test(NAME DocumentVariableInstanceColorsRuntime COMMAND axiom_document_variable_instance_colors_runtime_test)
+    endif()
+    add_executable(axiom_document_variable_resolution_test tests/document_variable_resolution_test.cpp)
+    target_link_libraries(axiom_document_variable_resolution_test PRIVATE canvas_runtime_interaction)
+    target_compile_features(axiom_document_variable_resolution_test PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(axiom_document_variable_resolution_test PRIVATE /W4 /permissive- /WX /EHsc /UNDEBUG)
+    else()
+        target_compile_options(axiom_document_variable_resolution_test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    endif()
+    add_test(NAME DocumentVariableResolution COMMAND axiom_document_variable_resolution_test)
+
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_executable(axiom_frame_layout_tests tests/frame_layout_test.cpp)
+    target_link_libraries(axiom_frame_layout_tests PRIVATE canvas_runtime_interaction)
+    target_compile_features(axiom_frame_layout_tests PRIVATE cxx_std_20)
+    add_test(NAME W17FrameLayoutSolver COMMAND axiom_frame_layout_tests)
+    add_executable(axiom_frame_font_metadata_tests tests/frame_font_metadata_test.cpp)
+    target_link_libraries(axiom_frame_font_metadata_tests PRIVATE canvas_runtime_interaction canvas_runtime_text)
+    target_compile_features(axiom_frame_font_metadata_tests PRIVATE cxx_std_20)
+    add_test(NAME W17FrameFontMetadata COMMAND axiom_frame_font_metadata_tests)
+    if(NOT CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND NOT CANVAS_RENDER_ENABLE_SKIA_PROGRAMMABLE_BRUSH)
+    add_executable(axiom_frame_layout_text_unavailable_tests tests/frame_layout_text_unavailable_test.cpp)
+    target_link_libraries(axiom_frame_layout_text_unavailable_tests PRIVATE canvas_runtime_editor)
+    target_compile_features(axiom_frame_layout_text_unavailable_tests PRIVATE cxx_std_20)
+    add_test(NAME W17FrameLayoutTextUnavailable COMMAND axiom_frame_layout_text_unavailable_tests)
+    endif()
     add_test(NAME F08FrameQualificationBoundary
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/f08_frame_qualification_boundary_test.py")
@@ -214,6 +295,16 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME G46BViewportConstraints COMMAND axiom_g46_viewport_constraints_tests)
 
+    add_executable(axiom_semantic_runtime_view_tests tests/semantic_runtime_view_test.cpp)
+    target_link_libraries(axiom_semantic_runtime_view_tests PRIVATE canvas_runtime_editor)
+    target_compile_features(axiom_semantic_runtime_view_tests PRIVATE cxx_std_20)
+    if(MSVC)
+      target_compile_options(axiom_semantic_runtime_view_tests PRIVATE /W4 /permissive- /WX /EHsc /UNDEBUG)
+    else()
+      target_compile_options(axiom_semantic_runtime_view_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    endif()
+    add_test(NAME SemanticRuntimeView COMMAND axiom_semantic_runtime_view_tests)
+
     add_executable(axiom_content_revision_style_tests
       tests/content_revision_style_test.cpp)
     target_link_libraries(axiom_content_revision_style_tests PRIVATE canvas_runtime_editor)
@@ -239,6 +330,28 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
+    find_package(CanvasSkia CONFIG REQUIRED
+        PATHS "${CANVAS_SKIA_SDK_ROOT}/lib/cmake/CanvasSkia"
+        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    add_executable(axiom_frame_layout_text_tests tests/frame_layout_text_test.cpp)
+    target_link_libraries(axiom_frame_layout_text_tests PRIVATE canvas_runtime_editor)
+    target_compile_features(axiom_frame_layout_text_tests PRIVATE cxx_std_20)
+    target_compile_definitions(axiom_frame_layout_text_tests PRIVATE G47_LATIN_FONT="${CanvasSkia_FONT_PATH}")
+    add_test(NAME W17FrameLayoutText COMMAND axiom_frame_layout_text_tests)
+    add_executable(axiom_frame_layout_cross_test tests/frame_layout_cross_test.cpp)
+    target_link_libraries(axiom_frame_layout_cross_test PRIVATE canvas_runtime_editor)
+    target_compile_features(axiom_frame_layout_cross_test PRIVATE cxx_std_20)
+    if(EMSCRIPTEN)
+        target_compile_definitions(axiom_frame_layout_cross_test PRIVATE W17_FONT_PATH="/fonts/Roboto-Regular.ttf")
+        target_link_options(axiom_frame_layout_cross_test PRIVATE
+            "SHELL:--preload-file ${CanvasSkia_FONT_PATH}@/fonts/Roboto-Regular.ttf"
+            "SHELL:--shell-file ${CMAKE_CURRENT_SOURCE_DIR}/tests/frame_layout_cross_shell.html"
+            "SHELL:-s ALLOW_MEMORY_GROWTH=1")
+        set_target_properties(axiom_frame_layout_cross_test PROPERTIES SUFFIX ".html")
+    else()
+        target_compile_definitions(axiom_frame_layout_cross_test PRIVATE W17_FONT_PATH="${CanvasSkia_FONT_PATH}")
+        add_test(NAME W17FrameLayoutCrossNative COMMAND axiom_frame_layout_cross_test)
+    endif()
     add_executable(axiom_selection_coverage_tests tests/selection_coverage_test.cpp)
     target_link_libraries(axiom_selection_coverage_tests PRIVATE canvas_runtime_editor GTest::gtest_main)
     target_compile_features(axiom_selection_coverage_tests PRIVATE cxx_std_20)

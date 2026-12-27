@@ -2,6 +2,7 @@
 
 #include "canvas/semantic/object_record.hpp"
 #include "canvas/semantic/container_operation.hpp"
+#include "canvas/semantic/design_state.hpp"
 #include "canvas/semantic/resource_manifest_operation.hpp"
 #include "canvas/foundation/document_background.hpp"
 
@@ -66,6 +67,7 @@ using OperationPayload = std::variant<
     SetTransformsOp, PatchPropertiesOp, SetObjectSizeOp,
     SetVectorPathGeometryOp, SetImageContentOp, AddStrokeOp, SplitStrokesOp,
     AddEraseMasksOp, RemoveEraseMasksOp, EditRichTextOp, SetConnectorContentOp, UpdateResourceManifestOp,
-    SetSectionContentOp, EditContainerTopologyOp, SetDocumentBackgroundOp, EditTableOp>;
+    SetSectionContentOp, EditContainerTopologyOp, SetDocumentBackgroundOp, EditTableOp,
+    EditDesignStateOpV1>;
 
 } // namespace canvas::semantic

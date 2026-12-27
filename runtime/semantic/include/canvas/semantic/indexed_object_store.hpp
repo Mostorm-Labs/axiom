@@ -42,6 +42,7 @@ class IndexedObjectStore final : public ObjectStore {
         const std::optional<ObjectId>& parent_id) const;
 
   private:
+    bool bindScan(internal::ObjectScan&) const override;
     friend class internal::ObjectStoreMutator;
     friend class internal::PreparedIndexedContainerApply;
 

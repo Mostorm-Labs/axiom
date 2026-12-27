@@ -169,7 +169,7 @@ add_executable(canvas_g2_a6_incremental_equivalence
 target_link_libraries(canvas_g2_a6_incremental_equivalence
     PRIVATE canvas_runtime_scene canvas_runtime_semantic canvas_runtime_scene_fakes)
 target_include_directories(canvas_g2_a6_incremental_equivalence
-    PRIVATE ${PROJECT_SOURCE_DIR}/runtime/semantic/src)
+    PRIVATE ${PROJECT_SOURCE_DIR}/runtime/semantic/src ${PROJECT_SOURCE_DIR}/runtime/interaction/include)
 target_compile_features(canvas_g2_a6_incremental_equivalence PRIVATE cxx_std_20)
 add_test(NAME canvas_g2_a6_incremental_equivalence
          COMMAND canvas_g2_a6_incremental_equivalence)
@@ -212,7 +212,7 @@ endif()
 add_test(NAME canvas_g2_a5_spatial_index_differential
          COMMAND canvas_g2_a5_spatial_index_differential_test)
 add_custom_command(TARGET canvas_g2_a5_spatial_index_differential_test POST_BUILD
-    COMMAND $<TARGET_FILE:canvas_g2_a5_spatial_index_differential_test>
+    COMMAND canvas_g2_a5_spatial_index_differential_test
     COMMENT "Run GT-G2-00-A5 P36 spatial differential oracle")
 add_dependencies(canvas_runtime_scene canvas_g2_a5_spatial_index_differential_test)
 

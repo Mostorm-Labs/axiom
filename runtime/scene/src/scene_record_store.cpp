@@ -1,6 +1,7 @@
 #include "canvas/scene/scene_record_store.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <new>
 #include <unordered_set>
 #include <utility>
@@ -33,6 +34,7 @@ bool isKnownKind(SceneObjectKind kind) {
     case SceneObjectKind::kConnector:
     case SceneObjectKind::kSticky:
     case SceneObjectKind::kSection:
+    case SceneObjectKind::kFrame:
         return true;
     }
     return false;
@@ -48,6 +50,13 @@ foundation::Result<SceneRecord> normalizeRecord(SceneRecord record) {
         return foundation::Result<SceneRecord>::failure(
             makeError(ErrorCode::kInvalidReference, "SceneRecord reference is invalid"));
     }
+    const auto* frame = std::get_if<scene::FrameBoundaryGeometry>(&record.derivedGeometry);
+    if ((record.kind == SceneObjectKind::kFrame) != (frame != nullptr) ||
+        (frame && (!std::isfinite(frame->width) || !std::isfinite(frame->height) ||
+                   frame->width < 0 || frame->height < 0))) {
+        return foundation::Result<SceneRecord>::failure(
+            makeError(ErrorCode::kInvalidRecord, "Invalid Frame selection geometry"));
+    }
     record.worldBounds = foundation::canonicalizeRect(record.worldBounds);
     return foundation::Result<SceneRecord>::success(std::move(record));
 }
@@ -61,14 +70,12 @@ findRecord(std::span<const SceneRecord> records,
 }
 
 WorldRect calculateContentBounds(std::span<const SceneRecord> records) {
-    if (records.empty()) {
-        return WorldRect{};
+    std::optional<WorldRect> bounds;
+    for (const SceneRecord& record : records) {
+        if (record.kind == SceneObjectKind::kFrame) continue;
+        bounds = bounds ? foundation::unionRects(*bounds, record.worldBounds) : record.worldBounds;
     }
-    WorldRect bounds = records.front().worldBounds;
-    for (const SceneRecord& record : records.subspan(1)) {
-        bounds = foundation::unionRects(bounds, record.worldBounds);
-    }
-    return bounds;
+    return bounds.value_or(WorldRect{});
 }
 
 } // namespace

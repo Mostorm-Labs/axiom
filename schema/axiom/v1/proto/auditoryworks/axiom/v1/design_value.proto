@@ -1,0 +1,55 @@
+edition = "2024";
+package auditoryworks.axiom.v1;
+import "auditoryworks/axiom/v1/common.proto";
+import "auditoryworks/axiom/v1/property.proto";
+import "auditoryworks/axiom/v1/rich_text.proto";
+import "auditoryworks/axiom/v1/paint.proto";
+
+enum DesignAxis { DESIGN_AXIS_INVALID = 0; DESIGN_HORIZONTAL = 1; DESIGN_VERTICAL = 2; }
+enum DesignAlign { DESIGN_ALIGN_INVALID = 0; DESIGN_START = 1; DESIGN_CENTER = 2; DESIGN_END = 3; }
+enum DesignSizing { DESIGN_SIZING_INVALID = 0; DESIGN_FIXED = 1; DESIGN_HUG = 2; DESIGN_FILL = 3; }
+message DesignDimension { DesignSizing sizing = 1; double fixed_value = 2; }
+message FrameChildConstraint { Id128 object_id = 1; DesignDimension width = 2; DesignDimension height = 3; }
+message FrameContentV1 {
+  uint32 version = 1; DesignAxis axis = 2;
+  DesignDimension width = 3; DesignDimension height = 4;
+  double padding_left = 5; double padding_top = 6;
+  double padding_right = 7; double padding_bottom = 8;
+  double gap = 9; DesignAlign main_align = 10; DesignAlign cross_align = 11;
+  repeated FrameChildConstraint children = 12;
+}
+message SourcePathElement { Id128 definition_id = 1; Id128 source_object_id = 2; }
+message SourcePath { repeated SourcePathElement elements = 1; }
+message InstanceMapping { SourcePath source = 1; Id128 materialized_id = 2; }
+enum InstanceOverrideAction { INSTANCE_OVERRIDE_INVALID = 0; INSTANCE_SET_VALUE = 1; INSTANCE_MASK_CHILD = 2; }
+message InstanceOverride {
+  Id128 override_id = 1; DesignTarget target = 2;
+  InstanceOverrideAction action = 3;
+  oneof value { PropertyValue property_value = 5; DesignValue design_value = 6; }
+  SourcePath masked_child = 7;
+}
+message ComponentInstanceContentV1 {
+  uint32 version = 1; Id128 definition_id = 2;
+  repeated InstanceMapping mappings = 3; repeated InstanceOverride overrides = 4;
+}
+enum VariableType { VARIABLE_INVALID = 0; VARIABLE_COLOR = 1; VARIABLE_SPACING = 2; VARIABLE_TEXT_STYLE = 3; }
+message DesignValue {
+  oneof value { ColorValue color = 1; double spacing = 2; TextStyle text_style = 3; }
+}
+enum EndpointAffinity { ENDPOINT_INVALID = 0; ENDPOINT_BEFORE = 1; ENDPOINT_AFTER = 2; }
+message TextEndpoint { Id128 endpoint_id = 1; Id128 paragraph_id = 2; uint32 scalar_offset = 3; EndpointAffinity affinity = 4; }
+message TextRange { Id128 range_id = 1; TextEndpoint start = 2; TextEndpoint end = 3; }
+enum DesignTargetKind {
+  DESIGN_TARGET_INVALID = 0; DESIGN_TARGET_PROPERTY = 1; DESIGN_TARGET_FRAME_GAP = 2;
+  DESIGN_TARGET_TEXT_STYLE = 3; DESIGN_TARGET_FRAME_PADDING_LEFT = 4;
+  DESIGN_TARGET_FRAME_PADDING_TOP = 5; DESIGN_TARGET_FRAME_PADDING_RIGHT = 6;
+  DESIGN_TARGET_FRAME_PADDING_BOTTOM = 7; DESIGN_TARGET_FILL_COLOR = 8;
+  DESIGN_TARGET_STROKE_COLOR = 9;
+}
+enum TextContainerKind { TEXT_CONTAINER_INVALID = 0; TEXT_OBJECT = 1; SHAPE_LABEL = 2; TABLE_CELL = 3; }
+message TextContainer { TextContainerKind kind = 1; Id128 row_id = 2; Id128 column_id = 3; }
+message DesignTarget {
+  Id128 object_id = 1; SourcePath instance_source = 2;
+  DesignTargetKind kind = 3; uint32 property_field_id = 4; Id128 text_range_id = 5;
+  TextContainer text_container = 6;
+}

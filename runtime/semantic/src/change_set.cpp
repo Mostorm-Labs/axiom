@@ -10,12 +10,14 @@ ChangeSet::ChangeSet(
     SemanticGeneration after_generation,
     std::vector<ObjectSemanticChange> objects,
     std::vector<ResourceManifestSemanticChange> resources,
-    bool document_background_changed) noexcept
+    bool document_background_changed,
+    bool design_state_changed) noexcept
     : before_generation_(before_generation),
       after_generation_(after_generation),
       objects_(std::move(objects)),
       resource_changes_(std::move(resources)),
-      document_background_changed_(document_background_changed) {}
+      document_background_changed_(document_background_changed),
+      design_state_changed_(design_state_changed) {}
 
 ChangeSet ChangeSet::fromChanges(
     SemanticGeneration before_generation,
@@ -55,11 +57,12 @@ ChangeSet ChangeSet::fromChanges(
     SemanticGeneration after_generation,
     std::vector<ObjectSemanticChange> objects,
     std::vector<ResourceManifestSemanticChange> resources,
-    bool document_background_changed) {
+    bool document_background_changed,
+    bool design_state_changed) {
     std::sort(resources.begin(), resources.end(), [](const auto& left, const auto& right) {
         return left.resource_id.value < right.resource_id.value;
     });
-    return ChangeSet(before_generation, after_generation, std::move(objects), std::move(resources), document_background_changed);
+    return ChangeSet(before_generation, after_generation, std::move(objects), std::move(resources), document_background_changed, design_state_changed);
 }
 
 } // namespace canvas::semantic

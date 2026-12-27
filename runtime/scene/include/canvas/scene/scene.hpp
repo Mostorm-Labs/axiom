@@ -151,7 +151,7 @@ class Scene final {
     };
     foundation::Result<std::unique_ptr<PreparedIntent>> prepareIntent(
         CompiledSceneSnapshot snapshot, semantic::SemanticGeneration generation,
-        TransactionCheckpointFn checkpoint, void* checkpointContext);
+        TransactionCheckpointFn checkpoint, void* checkpointContext, bool recovery = false);
     [[nodiscard]] bool intentBasisMatches(const PreparedIntent&) const noexcept;
     void commitIntent(std::unique_ptr<PreparedIntent>) noexcept;
 

@@ -72,6 +72,7 @@ enum class SceneObjectKind : std::uint8_t {
     kConnector = 7,
     kSticky = 8,
     kSection = 10,
+    kFrame = 12,
 };
 
 // Renderer-neutral projection consumed by Scene Core and inspection tooling.
@@ -231,6 +232,7 @@ class RuntimeScene final {
     bool deferConnectorRoutes_ = false;
 };
 
+// Unverified Frame input produces no records, including otherwise valid siblings.
 [[nodiscard]] RuntimeSceneProjection projectRuntimeScene(
     std::span<const semantic::ObjectRecord> source,
     semantic::SemanticGeneration generation = {}, text::RichTextLayoutService* textService = nullptr, bool deferRoutes = false);

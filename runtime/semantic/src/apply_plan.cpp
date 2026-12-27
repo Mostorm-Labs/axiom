@@ -5,6 +5,10 @@
 #include "canvas/semantic/staged_object_view.hpp"
 #include "sha256_internal.hpp"
 #include "container_operation_internal.hpp"
+#include "design_state_plan.hpp"
+#include "design_document_audit.hpp"
+#include "canvas/semantic/normalizer.hpp"
+#include "canvas/semantic/validator.hpp"
 #include "canvas/foundation/internal/g5_observation.hpp"
 
 #include <algorithm>
@@ -60,12 +64,40 @@ PrepareResult prepareApplyPlan(const Operation& operation, const StatefulValidat
     if (idempotency.disposition == IdempotencyDisposition::kCollision)
         return rejected({StatefulIssue::kOperationIdCollision});
 
+    if (const auto* design = std::get_if<EditDesignStateOpV1>(&operation.payload)) {
+        // The fixed-size preflight precedes every copy and allocating graph
+        // pass. This plan remains unadmitted and cannot be committed by the
+        // generic Engine paths without the owner-controlled publication lane.
+        if (!internal::boundedFirstEmptyFrameInput(operation) ||
+            !validateEnvelope(operation, OperationFieldPresence{true, true}).ok() ||
+            !validatePayloadStructure(operation).ok() ||
+            internal::rejectUnreadyOrdinaryFrameCreation(operation, *design, context) !=
+                internal::OrdinaryFrameBlockReason::kCommitPrerequisitesUnavailable)
+            return rejected({StatefulIssue::kInvalidApplicability});
+        const auto normalized = normalizeOperation(operation);
+        if (!normalized.ok() || normalized.value.payload != operation.payload)
+            return rejected({StatefulIssue::kInvalidApplicability});
+        const auto& frame = *design->objects.front().after;
+        if (internal::auditDesignDocument(*design->after, std::span<const ObjectRecord>(&frame, 1),
+                *context.manifest).issue != internal::DesignDocumentAuditIssue::kNeedsFinalValidation)
+            return rejected({StatefulIssue::kInvalidApplicability});
+        PreparedApplyPlan plan;
+        plan.operation = operation;
+        const auto status = internal::prepareDesignStateTransitions(*design, context.objects, plan);
+        if (!status.ok()) return rejected(status);
+        return {PrepareDisposition::kPrepared, {}, std::move(plan)};
+    }
+
     PreparedApplyPlan plan;
     plan.operation = operation;
     StatefulResult status{};
     std::visit([&](const auto& payload) {
         using T = std::decay_t<decltype(payload)>;
-        if constexpr (std::is_same_v<T, SetDocumentBackgroundOp>) {
+        if constexpr (std::is_same_v<T, EditDesignStateOpV1>) {
+            // No design-state commit until the complete resulting graph,
+            // history and snapshot paths are validated together.
+            status = {StatefulIssue::kInvalidApplicability};
+        } else if constexpr (std::is_same_v<T, SetDocumentBackgroundOp>) {
             plan.background = payload.value;
         } else if constexpr (std::is_same_v<T, DeleteObjectsOp>) {
             StagedObjectView staged(context.objects);

@@ -13,6 +13,15 @@ struct PreparedUndoableCommand final {
     std::vector<HistoryExpectation> before, after;
     std::size_t forwardBytes = 0, inverseBytes = 0;
 };
+// Data-only preparation. This is neither an admitted command nor an inverse;
+// identity, graph, resources and the actual commit remain with their owners.
+struct PreparedDesignHistory final {
+    std::vector<HistoryExpectation> before, after;
+    std::size_t inverseWireBytes = 0, boundedWorkUnits = 0;
+};
+[[nodiscard]] std::optional<PreparedDesignHistory> prepareDesignHistory(
+    const semantic::PreparedApplyPlan&, const semantic::StatefulValidationContext&,
+    const semantic::StagedObjectView&);
 [[nodiscard]] std::optional<PreparedUndoableCommand> prepareUndoableCommand(
     const semantic::PreparedApplyPlan&, const semantic::StatefulValidationContext&,
     const semantic::StagedObjectView&);

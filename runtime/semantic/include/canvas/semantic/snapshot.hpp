@@ -2,6 +2,7 @@
 
 #include "canvas/semantic/codec.hpp"
 #include "canvas/semantic/document_id.hpp"
+#include "canvas/semantic/design_state.hpp"
 #include "canvas/semantic/object_record.hpp"
 #include "canvas/semantic/resource_manifest.hpp"
 
@@ -34,7 +35,9 @@ enum class SnapshotCapability : std::uint16_t {
     kAllWithPaperBackgroundV1 = 8191,
     kFlowchartV1 = 8192,
     kAllWithFlowchartV1 = 16383,
-    kCurrent = kAllWithFlowchartV1,
+    // Only the bounded first Frame checkpoint profile is currently supported.
+    kDesignStateV1 = 16384,
+    kCurrent = 32767,
 };
 
 struct SemanticSnapshot final {
@@ -50,6 +53,7 @@ struct SemanticSnapshot final {
     std::vector<std::uint8_t> capability_requirements;
     std::vector<std::uint8_t> checkpoint_digest;
     foundation::DocumentBackground background{};
+    std::optional<DesignStateV1> design_state;
 
     bool operator==(const SemanticSnapshot&) const = default;
 };

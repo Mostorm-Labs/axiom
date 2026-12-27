@@ -6,30 +6,6 @@ export interface Id128 {
 export interface OrderKey {
   value?: Uint8Array;
 }
-export interface Vec2 {
-  x?: number;
-  y?: number;
-}
-export interface Rect2 {
-  x?: number;
-  y?: number;
-  width?: number;
-  height?: number;
-}
-export interface NormalizedRect {
-  x?: number;
-  y?: number;
-  width?: number;
-  height?: number;
-}
-export interface Transform2D {
-  a?: number;
-  b?: number;
-  c?: number;
-  d?: number;
-  tx?: number;
-  ty?: number;
-}
 export type PatternKind = 0 | 1 | 2;
 export type StrokeCap = 0 | 1 | 2 | 3;
 export type BlendModeValue = 0 | 1;
@@ -121,62 +97,6 @@ export interface PropertyEntry {
 }
 export interface PropertyBag {
   entries?: PropertyEntry[];
-}
-export type FillRule = 0 | 1 | 2;
-export interface MoveTo {
-  point?: Vec2;
-}
-export interface LineTo {
-  end?: Vec2;
-}
-export interface QuadTo {
-  control?: Vec2;
-  end?: Vec2;
-}
-export interface CubicTo {
-  control1?: Vec2;
-  control2?: Vec2;
-  end?: Vec2;
-}
-export interface ClosePath {
-}
-export interface PathCommand {
-  moveTo?: MoveTo;
-  lineTo?: LineTo;
-  quadTo?: QuadTo;
-  cubicTo?: CubicTo;
-  closePath?: ClosePath;
-}
-export interface VectorPathGeometry {
-  fillRule?: FillRule;
-  commands?: PathCommand[];
-}
-export interface VectorPathContent {
-  geometry?: VectorPathGeometry;
-}
-export interface EraseKnot {
-  position?: Vec2;
-  radius?: number;
-}
-export interface EraseCubicSegment {
-  p0?: EraseKnot;
-  p1?: EraseKnot;
-  control1?: Vec2;
-  control2?: Vec2;
-}
-export interface SweptCircleMask {
-  segments?: EraseCubicSegment[];
-}
-export interface FilledPathMask {
-  path?: VectorPathGeometry;
-}
-export interface EraseMaskGeometry {
-  sweptCircle?: SweptCircleMask;
-  filledPath?: FilledPathMask;
-}
-export interface EraseMaskRecord {
-  maskId?: Id128;
-  geometry?: EraseMaskGeometry;
 }
 export type ParagraphAlignment = 0 | 1 | 2 | 3 | 4;
 export interface TextStyle {
@@ -271,33 +191,146 @@ export interface RichTextDelta {
   steps?: RichTextStep[];
   expectedStateDigest?: Uint8Array;
 }
-export type ConnectorRouting = 0 | 1 | 2 | 3;
-export interface AutoPerimeterAnchor {
-  hint?: Vec2;
+export type DesignAxis = 0 | 1 | 2;
+export type DesignAlign = 0 | 1 | 2 | 3;
+export type DesignSizing = 0 | 1 | 2 | 3;
+export type InstanceOverrideAction = 0 | 1 | 2;
+export type VariableType = 0 | 1 | 2 | 3;
+export type EndpointAffinity = 0 | 1 | 2;
+export type DesignTargetKind = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+export type TextContainerKind = 0 | 1 | 2 | 3;
+export interface DesignDimension {
+  sizing?: DesignSizing;
+  fixedValue?: number;
 }
-export interface StablePortAnchor {
-  portId?: number;
+export interface FrameChildConstraint {
+  objectId?: Id128;
+  width?: DesignDimension;
+  height?: DesignDimension;
 }
-export interface AnchorRef {
-  autoPerimeter?: AutoPerimeterAnchor;
-  stablePort?: StablePortAnchor;
+export interface FrameContentV1 {
+  version?: number;
+  axis?: DesignAxis;
+  width?: DesignDimension;
+  height?: DesignDimension;
+  paddingLeft?: number;
+  paddingTop?: number;
+  paddingRight?: number;
+  paddingBottom?: number;
+  gap?: number;
+  mainAlign?: DesignAlign;
+  crossAlign?: DesignAlign;
+  children?: FrameChildConstraint[];
 }
-export interface FreePointEndpoint {
+export interface SourcePathElement {
+  definitionId?: Id128;
+  sourceObjectId?: Id128;
+}
+export interface SourcePath {
+  elements?: SourcePathElement[];
+}
+export interface InstanceMapping {
+  source?: SourcePath;
+  materializedId?: Id128;
+}
+export interface InstanceOverride {
+  overrideId?: Id128;
+  target?: DesignTarget;
+  action?: InstanceOverrideAction;
+  propertyValue?: PropertyValue;
+  designValue?: DesignValue;
+  maskedChild?: SourcePath;
+}
+export interface ComponentInstanceContentV1 {
+  version?: number;
+  definitionId?: Id128;
+  mappings?: InstanceMapping[];
+  overrides?: InstanceOverride[];
+}
+export interface DesignValue {
+  color?: ColorValue;
+  spacing?: number;
+  textStyle?: TextStyle;
+}
+export interface TextEndpoint {
+  endpointId?: Id128;
+  paragraphId?: Id128;
+  scalarOffset?: number;
+  affinity?: EndpointAffinity;
+}
+export interface TextRange {
+  rangeId?: Id128;
+  start?: TextEndpoint;
+  end?: TextEndpoint;
+}
+export interface TextContainer {
+  kind?: TextContainerKind;
+  rowId?: Id128;
+  columnId?: Id128;
+}
+export interface DesignTarget {
+  objectId?: Id128;
+  instanceSource?: SourcePath;
+  kind?: DesignTargetKind;
+  propertyFieldId?: number;
+  textRangeId?: Id128;
+  textContainer?: TextContainer;
+}
+export interface Vec2 {
+  x?: number;
+  y?: number;
+}
+export interface Rect2 {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
+export interface NormalizedRect {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
+export interface Transform2D {
+  a?: number;
+  b?: number;
+  c?: number;
+  d?: number;
+  tx?: number;
+  ty?: number;
+}
+export type FillRule = 0 | 1 | 2;
+export interface MoveTo {
   point?: Vec2;
 }
-export interface AttachedEndpoint {
-  targetObjectId?: Id128;
-  anchor?: AnchorRef;
+export interface LineTo {
+  end?: Vec2;
 }
-export interface ConnectorEndpoint {
-  freePoint?: FreePointEndpoint;
-  attached?: AttachedEndpoint;
+export interface QuadTo {
+  control?: Vec2;
+  end?: Vec2;
 }
-export interface ConnectorContent {
-  start?: ConnectorEndpoint;
-  end?: ConnectorEndpoint;
-  routing?: ConnectorRouting;
-  bend?: number;
+export interface CubicTo {
+  control1?: Vec2;
+  control2?: Vec2;
+  end?: Vec2;
+}
+export interface ClosePath {
+}
+export interface PathCommand {
+  moveTo?: MoveTo;
+  lineTo?: LineTo;
+  quadTo?: QuadTo;
+  cubicTo?: CubicTo;
+  closePath?: ClosePath;
+}
+export interface VectorPathGeometry {
+  fillRule?: FillRule;
+  commands?: PathCommand[];
+}
+export interface VectorPathContent {
+  geometry?: VectorPathGeometry;
 }
 export type BrushBlendMode = 0 | 1 | 2;
 export interface CurvePoint01 {
@@ -447,6 +480,58 @@ export interface DabBrushStrokeRecord {
 export interface DabBrushStrokeContent {
   stroke?: DabBrushStrokeRecord;
 }
+export interface EraseKnot {
+  position?: Vec2;
+  radius?: number;
+}
+export interface EraseCubicSegment {
+  p0?: EraseKnot;
+  p1?: EraseKnot;
+  control1?: Vec2;
+  control2?: Vec2;
+}
+export interface SweptCircleMask {
+  segments?: EraseCubicSegment[];
+}
+export interface FilledPathMask {
+  path?: VectorPathGeometry;
+}
+export interface EraseMaskGeometry {
+  sweptCircle?: SweptCircleMask;
+  filledPath?: FilledPathMask;
+}
+export interface EraseMaskRecord {
+  maskId?: Id128;
+  geometry?: EraseMaskGeometry;
+}
+export type ConnectorRouting = 0 | 1 | 2 | 3;
+export interface AutoPerimeterAnchor {
+  hint?: Vec2;
+}
+export interface StablePortAnchor {
+  portId?: number;
+}
+export interface AnchorRef {
+  autoPerimeter?: AutoPerimeterAnchor;
+  stablePort?: StablePortAnchor;
+}
+export interface FreePointEndpoint {
+  point?: Vec2;
+}
+export interface AttachedEndpoint {
+  targetObjectId?: Id128;
+  anchor?: AnchorRef;
+}
+export interface ConnectorEndpoint {
+  freePoint?: FreePointEndpoint;
+  attached?: AttachedEndpoint;
+}
+export interface ConnectorContent {
+  start?: ConnectorEndpoint;
+  end?: ConnectorEndpoint;
+  routing?: ConnectorRouting;
+  bend?: number;
+}
 export interface SectionContent {
   boundary?: Rect2;
   title?: string;
@@ -560,6 +645,8 @@ export interface ObjectContent {
   section?: SectionContent;
   table?: TableContent;
   compactStroke?: CompactStrokeContent;
+  frame?: FrameContentV1;
+  componentInstance?: ComponentInstanceContentV1;
 }
 export interface ObjectRecord {
   id?: Id128;
@@ -570,6 +657,109 @@ export interface ObjectRecord {
   properties?: PropertyBag;
   content?: ObjectContent;
   eraseMasks?: EraseMaskRecord[];
+}
+export type DesignIdentityScope = 0 | 1 | 2 | 3 | 4;
+export type DesignIdentityRole = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
+export type DesignIdentityOriginKind = 0 | 1 | 2;
+export type DesignTextRepairAction = 0 | 1 | 2;
+export interface ComponentDefinitionV1 {
+  definitionId?: Id128;
+  revision?: Long;
+  rootSourceId?: Id128;
+  sourceObjects?: ObjectRecord[];
+}
+export interface VariableV1 {
+  variableId?: Id128;
+  type?: VariableType;
+  defaultValue?: DesignValue;
+}
+export interface ModeValueV1 {
+  variableId?: Id128;
+  value?: DesignValue;
+}
+export interface ThemeModeV1 {
+  modeId?: Id128;
+  values?: ModeValueV1[];
+}
+export interface BindingV1 {
+  bindingId?: Id128;
+  target?: DesignTarget;
+  variableId?: Id128;
+}
+export interface LocalOverrideV1 {
+  overrideId?: Id128;
+  target?: DesignTarget;
+  value?: DesignValue;
+}
+export interface DesignIdentityKeyV1 {
+  scope?: DesignIdentityScope;
+  id?: Id128;
+  owner?: Id128;
+  textContainer?: TextContainer;
+}
+export interface DesignIdentityCopySourceV1 {
+  source?: DesignIdentityKeyV1;
+  outerInstance?: Id128;
+  sourcePath?: SourcePath;
+  sourcePreimageDigest?: Uint8Array;
+}
+export interface DesignIdentityOriginV1 {
+  kind?: DesignIdentityOriginKind;
+  creationOperation?: Id128;
+  adoptionBasis?: Uint8Array;
+  initialRole?: DesignIdentityRole;
+  initialOwner?: Id128;
+  initialPath?: SourcePath;
+  copySource?: DesignIdentityCopySourceV1;
+}
+export interface DesignIdentityRecordV1 {
+  key?: DesignIdentityKeyV1;
+  origin?: DesignIdentityOriginV1;
+  role?: DesignIdentityRole;
+  currentOwner?: Id128;
+  currentPath?: SourcePath;
+  retiredBy?: Id128;
+}
+export interface DesignStateV1 {
+  version?: number;
+  definitions?: ComponentDefinitionV1[];
+  variables?: VariableV1[];
+  modes?: ThemeModeV1[];
+  activeModeId?: Id128;
+  bindings?: BindingV1[];
+  localOverrides?: LocalOverrideV1[];
+  ranges?: TextRange[];
+  documentIdentities?: DesignIdentityRecordV1[];
+  scopedIdentities?: DesignIdentityRecordV1[];
+}
+export interface ObjectTransitionV1 {
+  objectId?: Id128;
+  before?: ObjectRecord;
+  after?: ObjectRecord;
+}
+export interface DesignTextOwnerV1 {
+  objectId?: Id128;
+  definitionId?: Id128;
+  container?: TextContainer;
+}
+export interface DesignTextRepairV1 {
+  stepIndex?: number;
+  rangeId?: Id128;
+  action?: DesignTextRepairAction;
+  before?: TextRange;
+  after?: TextRange;
+}
+export interface DesignTextTransitionV1 {
+  owner?: DesignTextOwnerV1;
+  delta?: RichTextDelta;
+  repairs?: DesignTextRepairV1[];
+}
+export interface EditDesignStateOpV1 {
+  before?: DesignStateV1;
+  after?: DesignStateV1;
+  objects?: ObjectTransitionV1[];
+  textTransitions?: DesignTextTransitionV1[];
+  inverseOfOperationId?: Id128;
 }
 export interface DocumentBackgroundV1 {
   version?: number;
@@ -616,6 +806,7 @@ export interface DocumentSnapshot {
   capabilityRequirements?: Uint8Array;
   checkpointDigest?: Uint8Array;
   background?: DocumentBackgroundV1;
+  designState?: DesignStateV1;
 }
 export interface ResourceManifestEntry {
   resourceId?: Id128;
@@ -823,6 +1014,7 @@ export interface OperationPayload {
   editContainerTopology?: EditContainerTopologyOp;
   setDocumentBackground?: SetDocumentBackgroundOp;
   editTable?: EditTableOp;
+  editDesignState?: EditDesignStateOpV1;
 }
 export interface Operation {
   operationId?: Id128;

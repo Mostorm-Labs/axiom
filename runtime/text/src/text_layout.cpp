@@ -548,6 +548,13 @@ std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveNatural(
     return result;
 }
 
+std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveFrameMeasurement(
+    foundation::ObjectId id, const semantic::RichTextContent& content, float width) {
+    auto measured = content;
+    measured.layout = semantic::RichTextLayout{width};
+    return impl_->layout(id, measured, {width, impl_->context.revision, 0, 0}, Impl::Pass::kMeasureShape);
+}
+
 namespace {
 float basisX(const semantic::Transform2D& transform) {
     return std::max(0.001F, std::hypot(static_cast<float>(transform.a), static_cast<float>(transform.b)));

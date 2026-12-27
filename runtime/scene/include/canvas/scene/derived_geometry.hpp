@@ -66,7 +66,9 @@ struct ArrowHeadGeometry final { foundation::WorldPoint tip{}, left{}, right{}; 
     return {b.x, b.y - height, b.width, height};
 }
 struct SectionBoundaryGeometry final { foundation::WorldRect boundary{}; float titleHeight{}; bool operator==(const SectionBoundaryGeometry&) const = default; };
-using DerivedGeometry = std::variant<std::monostate, TriangleGeometry, ConnectorGeometry, SectionBoundaryGeometry>;
+// Local solved Frame rectangle; width/height are derived, never canonical.
+struct FrameBoundaryGeometry final { double width = 0, height = 0; bool operator==(const FrameBoundaryGeometry&) const = default; };
+using DerivedGeometry = std::variant<std::monostate, TriangleGeometry, ConnectorGeometry, SectionBoundaryGeometry, FrameBoundaryGeometry>;
 [[nodiscard]] DerivedGeometry deriveGeometry(const semantic::ObjectRecord&) noexcept;
 [[nodiscard]] std::optional<TriangleGeometry> triangleGeometry(const semantic::ShapeContent&) noexcept;
 [[nodiscard]] std::optional<ConnectorGeometry> connectorGeometry(

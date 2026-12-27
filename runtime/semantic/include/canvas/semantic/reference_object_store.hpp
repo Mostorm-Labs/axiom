@@ -22,6 +22,7 @@ class ReferenceObjectStore final : public ObjectStore {
         const std::optional<ObjectId>& parent_id) const override;
 
   private:
+    bool bindScan(internal::ObjectScan&) const override;
     friend class internal::ObjectStoreMutator;
 
     [[nodiscard]] bool insertFreshInternal(ObjectRecord record);
