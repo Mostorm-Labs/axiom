@@ -95,7 +95,7 @@ approval or main protection change is required for this path.
 * `axiom-transfer-21012` is for hosted producers. Give them the public
   recipient only. No additional test recipient or environment is needed.
 * The Windows producer must finish both external consumer checks before sealing.
-  Only the protected `v2.10.11` push ships the Windows SDK and Demo binaries
+  Only the protected `v2.10.12` push ships the Windows SDK and Demo binaries
   without requiring Authenticode. Both Windows components preserve existing bytes and
   report `not-performed` for signing and signature verification. Payload checks,
   digests, Apple signing and the SSH registry receipt still apply.
