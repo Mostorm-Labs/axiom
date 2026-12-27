@@ -102,6 +102,26 @@ class Mirror(unittest.TestCase):
             job['name'] = 'sdk / recover-241'
             self.assertIsNone(m.publisher(7, TAG, SHA))
 
+    def test_protocol_recovery_binds_source_and_control(self):
+        repo = dict(full_name=m.wc.REPO)
+        actor = dict(login='luckievan')
+        control = 'b' * 40
+        run = dict(id=8, run_attempt=1, path='.github/workflows/sdk-preview-release.yml', repository=repo,
+                   head_repository=repo, head_sha=control, head_branch='main', event='workflow_dispatch',
+                   status='completed', conclusion='success', actor=actor, triggering_actor=actor,
+                   referenced_workflows=[dict(path=m.wc.REPO + '/.github/workflows/sdk-execute.yml@main', sha=control)])
+        job = dict(name='sdk / publish-protocol', conclusion='success', run_id=8, head_sha=control,
+                   steps=[dict(name=n, conclusion='success') for n in
+                          ('Publish exact verified protocol artifact', 'Verify Protocol source 7 at ' + SHA)])
+        with patch.dict(os.environ, PROTOCOL_RECEIPT='8', SOURCE_RUN='', GITHUB_SHA=control), \
+                patch.object(m, 'api', return_value=run), patch.object(m.wc, 'gh_json', return_value=[dict(jobs=[job])]):
+            m.protocol_receipt([], 7, SHA)
+            for source, revision in [(9, SHA), (7, control)]:
+                with self.assertRaises(ValueError):
+                    m.protocol_receipt([], source, revision)
+            with patch.dict(run, run_attempt=2), self.assertRaises(ValueError):
+                m.protocol_receipt([], 7, SHA)
+
     def test_resume_after_readback_failure_and_preserve_manual_changes(self):
         uploads = []
         updates = []
