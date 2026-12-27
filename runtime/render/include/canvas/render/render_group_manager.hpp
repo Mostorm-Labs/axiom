@@ -4,6 +4,7 @@
 #include "canvas/render/damage_tracker.hpp"
 #include <unordered_map>
 #include <optional>
+#include <vector>
 
 namespace canvas::render {
 class RenderGroupManager final {
@@ -18,7 +19,18 @@ class RenderGroupManager final {
         bool bounded=false;
         std::optional<foundation::WorldRect> bounds;
     };
-    struct Update final {std::vector<VisualContributionDelta> contributions;EraseDamage erase;LocalDamage local;};
+    struct Update final {
+        std::vector<VisualContributionDelta> contributions;
+        EraseDamage erase;
+        LocalDamage local;
+        // All prior groups retain their exact paint inputs and order. There
+        // may be one new trailing entry, never an insertion or a removal.
+        bool unchangedPrefix=false;
+        // Ordinals whose only paint change was permanent ink masks. The
+        // caller may reuse a prior plane only if these cover every delta.
+        static constexpr std::size_t maxMaskEdits=256;
+        std::vector<std::size_t> maskEdits;
+    };
     [[nodiscard]] Update update(std::span<const ReferenceTraversalEntry> entries,
         const foundation::WorldRect& clip, std::uint64_t resourceEpoch, bool trackLocalDamage = false);
     [[nodiscard]] const RenderGroup* find(foundation::ObjectId id) const noexcept;

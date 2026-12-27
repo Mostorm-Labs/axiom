@@ -197,8 +197,27 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
         std::vector<const CpuPendingEraseState::Intent*> ordered;
         for(const auto& p:cpuPending_->slots)if(p&&p->serial)ordered.push_back(p.get());
         std::sort(ordered.begin(),ordered.end(),[](const auto* a,const auto* b){return a->serial<b->serial;});
+        // Only a single frozen copy of the last live trace can inherit its
+        // candidate set. The intent remains the immutable mask owner, so
+        // navigation and concurrent edits still use ordered pose replay.
+        auto* preview=liveErasePreview_.get();
+        const auto* frozen=ordered.size()==1 ? ordered.front() : nullptr;
+        const bool retained=preview && frozen && frozen->kind==CpuPendingEraseState::Kind::Erase &&
+            eraserTraces_.empty() && runtimeSceneHost_ && transformOverrides_.empty() &&
+            !selectionTransformActive() && !appearanceSession_ && preview->session==frozen->session &&
+            preview->revision==sceneRevision() && preview->camera==cameraGeneration() &&
+            preview->radius==frozen->radius && preview->queried<=frozen->trace.size();
+        if(retained){
+            const auto scale=viewportController_ ? viewportController_->state().scale : 1.f;
+            preview->advance(*runtimeSceneHost_,frozen->trace,3.0/scale);
+        }
         for(auto& entry:entries){
             if(!entry.presentationEraseActive)continue;
+            if(retained && preview->filtered){
+                const auto hit=preview->candidates.find(entry.record.objectId);
+                if(hit==preview->candidates.end())continue;
+                entry.presentationEraseFirstSegment=hit->second;
+            }
             std::uint64_t born=0;
             if(!semanticObjects_.contains(entry.record.objectId))for(const auto* p:ordered)for(const auto& created:p->creates)if(created.id==entry.record.objectId)born=p->serial;
             auto pose=entry.record.transform;

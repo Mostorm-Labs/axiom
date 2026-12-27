@@ -7,16 +7,23 @@ import {openProjectBundle} from '../../sdk/native/node/project-bundle.mjs';
 import {skip,sample,hash,shape,setup} from './managed-fixture.mjs';
 
 test('explicit managed import saves, reopens and rejects stale or competing writers', {skip}, async()=>{
-  const x=await setup();let reviewHost,review;
+  let captures=0;
+  const x=await setup(host=>({...host,get available(){return host.available;},async open(...args){
+    const controller=await host.open(...args);
+    return {...controller,captureSnapshot(metadata){captures++;return controller.captureSnapshot(metadata);}};
+  }}));
+  let reviewHost,review;
   try {
     assert.throws(()=>x.owner.managedLease(),/MANAGED_NOT_IMPORTED/);
     await assert.rejects(createHeadlessHost({library:x.library,directory:x.directory}),/OWNER_BUSY/);
     const first=await x.owner.importManaged(), original=hash(x.source), before=await x.owner.readManaged(first);
     assert.notEqual(hash(before),original);assert.equal(hash(await readFile(sample)),original);
     await shape(x.owner);
+    const beforeSave=captures;
     const results=await Promise.allSettled([x.owner.saveManaged(first),x.owner.saveManaged(first)]);
     assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
     assert.match(results.find(r=>r.status==='rejected').reason.message,/MANAGED_VERSION_CONFLICT/);
+    assert.equal(captures-beforeSave,1,'the managed bundle and recovery record must share one snapshot');
     const saved=results.find(r=>r.status==='fulfilled').value;
     assert.notEqual(saved.sha256,first.sha256);
     await assert.rejects(x.owner.saveManaged({...saved,documentId:'11111111111111111111111111111111'}),/MANAGED_LEASE_STALE/);

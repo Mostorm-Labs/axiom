@@ -34,7 +34,8 @@ struct MaskPixelDifference final {
 // No geometry/raster algorithm is implemented here: bounds are conservative
 // affine images of mask control hulls. Any failed/bounded proof invalidates.
 MaskPixelDifference maskPixelDifference(std::span<const ReferenceTraversalEntry> before,
-                                       std::span<const ReferenceTraversalEntry> after) noexcept;
+                                       std::span<const ReferenceTraversalEntry> after,
+                                       bool canonicalPlane=false) noexcept;
 // Both lists describe the same queried world region. Reuse is bounded to
 // proven mask edits, a single inserted root contour stroke and localized
 // shape/connector edits with the prior sources in the same draw order.

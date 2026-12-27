@@ -6,6 +6,7 @@
 #include "canvas/render/editing_overlay.hpp"
 #include "canvas/render/tile/tile_grid.hpp"
 #include "include/core/SkImage.h"
+#include "include/core/SkRegion.h"
 #include "include/core/SkSurface.h"
 #include "include/core/SkPicture.h"
 #include "canvas/resources/resource_budget_manager.hpp"
@@ -68,9 +69,21 @@ class SkiaRenderCache final {
     // Called only after full plan validation. False executes permanent Direct.
     bool draw(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,bool isolated,bool composite=true,bool allowBuild=true);
     enum class Preparation { kReady, kPending, kFallback, kResourcePending, kRejected };
-    Preparation prepare(SkCanvas&,const FramePlan&,const RenderPreparationBudget&,ImageResourceResolver*,SkiaTextResources*,PreparationAllowance* shared=nullptr);
     Preparation prepareBodies(SkCanvas&,const FramePlan&,PreparationAllowance&);
-    Preparation prepareWorkingSet(SkCanvas&,const FramePlan&,PreparationAllowance&,ImageResourceResolver*,SkiaTextResources*,bool direct,const EditingOverlay* overlay=nullptr);
+    struct InkReplay {
+        SkImage* base;
+        SkIRect clip;
+        std::size_t first=0;
+        // A proven previous display supplies all pixels outside the clip.
+        // Never retain this result as a complete scene or navigation plane.
+        bool damageOnly=false;
+        bool sparse=false;
+    };
+    Preparation prepare(SkCanvas&,const FramePlan&,const RenderPreparationBudget&,ImageResourceResolver*,
+                        SkiaTextResources*,PreparationAllowance* shared=nullptr,const InkReplay* replay=nullptr,
+                        bool changedView=false);
+    Preparation prepareWorkingSet(SkCanvas&,const FramePlan&,PreparationAllowance&,ImageResourceResolver*,SkiaTextResources*,bool direct,
+                                  const EditingOverlay* overlay=nullptr,const InkReplay* replay=nullptr);
     bool stagedBodies()const noexcept{return stagedBodies_;}
     bool needsPreparedBody(const ReferenceTraversalEntry&)const noexcept;
     Preparation prepareBody(const ReferenceTraversalEntry&,PreparationAllowance&);
@@ -94,6 +107,15 @@ class SkiaRenderCache final {
     void acknowledgeTransient() noexcept {pendingErase_={};hasPendingErase_=false;}
     bool acquireTransientSurface(SkCanvas& canvas,sk_sp<SkSurface>& surface,resources::ResourceLease& lease){return acquireWorkSurface(canvas,surface,lease,true,resources::ResourceClass::kCanonicalFrame);}
     [[nodiscard]] std::uint64_t frameSequence()const noexcept{return tick_;}
+    [[nodiscard]] bool sameInkPlane(std::uint64_t frame)const noexcept{
+        return frame && frame==inkPlaneFrame_ && sourceAdmission_;
+    }
+    [[nodiscard]] const SkRegion* maskRepair(std::uint64_t frame)const noexcept {
+        return frame && frame==maskBaseFrame_ && sourceAdmission_ ? &maskRegion_ : nullptr;
+    }
+    [[nodiscard]] bool appendedTo(std::uint64_t frame) const noexcept {
+        return frame && appendBaseFrame_ && frame>=appendBaseFrame_ && frame<identicalSince_ && sourceAdmission_;
+    }
     [[nodiscard]] bool scenePixelsUnchanged() const noexcept { return scenePixelsUnchanged_; }
     [[nodiscard]] const RenderGroupManager::LocalDamage& localDamage() const noexcept { return localDamage_; }
     bool prepareEraseDamage(SkCanvas& canvas,bool mandatory=false){return (sourceAdmission_||mandatory)&&ensureScratch(canvas,mandatory);}
@@ -141,7 +163,9 @@ class SkiaRenderCache final {
         std::uint64_t used;
     };
     std::list<ObjectRun> objectRuns_;
+    static constexpr std::size_t kObjectRunLength = 32;
     bool canonicalObjects_ = false;
+    bool settlingRuns_ = false;
     foundation::BoardColorMode boardMode_ = foundation::BoardColorMode::kLight;
     const GrRecordingContext* objectContext_ = nullptr;
     SkImageInfo objectInfo_;
@@ -150,13 +174,30 @@ class SkiaRenderCache final {
     void pruneObjectRuns() noexcept;
     void discardObjectRun(std::list<ObjectRun>::iterator) noexcept;
     bool scenePixelsUnchanged_ = false;
+    std::uint64_t inkPlaneFrame_=0;
+    std::uint64_t maskBaseFrame_=0;
+    SkRegion maskRegion_;
+    resources::ResourceLease maskRegionLease_;
+    void resetMaskRegion() noexcept;
+    void updateMaskRegion(const FramePlan&,SkCanvas&,const RenderGroupManager::Update&);
+    std::uint64_t appendBaseFrame_=0,identicalSince_=0;
     RenderGroupManager::LocalDamage localDamage_;
+    // A range ending before the last entry leaves an ordered tail (usually ink)
+    // to draw live. With repair, one plane holds the unchanged opaque scene,
+    // including the foreground, without a second premultiplied color rounding.
+    struct StaticSceneRange final {
+        std::size_t first=0,end=0,limit=0;
+        bool repair=false;
+        bool operator==(const StaticSceneRange&) const = default;
+        bool moving(const ReferenceTraversalEntry&,std::size_t,foundation::ObjectId) const;
+    };
     struct StaticSceneStamp final {
         foundation::ObjectId id{};
         RenderGroupRevisions revisions{};
         float opacity=1.0F;
         bool contributes=false;
         foundation::WorldRect visualBounds{},worldBounds{};
+        bool moving=false;
         bool operator==(const StaticSceneStamp&) const = default;
     };
     struct StaticSceneCache final {
@@ -169,7 +210,7 @@ class SkiaRenderCache final {
         foundation::DocumentBackground background{};
         bool transparent=false,isolate=false,includeInk=true;
         foundation::ObjectId active{};
-        std::size_t activeIndex=0,activeEnd=0;
+        StaticSceneRange range;
         std::vector<StaticSceneStamp> stamps;
         sk_sp<SkImage> prefix,suffix;
         resources::ResourceLease pixelLease,metadataLease;
@@ -177,16 +218,17 @@ class SkiaRenderCache final {
         StaticSceneCache(const void* t,const void* c,std::uint64_t resource,
             std::uint64_t epoch, const FrameState& f,const WorldToViewAffine& x,
             const foundation::DocumentBackground& bg,bool clear,bool isolate,
-            bool ink,foundation::ObjectId id,std::size_t index)
+            bool ink,foundation::ObjectId id,StaticSceneRange parts)
             :target(t),context(c),resourceEpoch(resource),targetEpoch(epoch),frame(f),
              transform(x),background(bg),transparent(clear),isolate(isolate),includeInk(ink),
-             active(id),activeIndex(index) {}
+             active(id),range(parts) {}
         bool valid() const noexcept { return prefix != nullptr; }
     };
     std::shared_ptr<StaticSceneCache> staticScene_;
     void invalidateStaticScene(bool count=true) noexcept;
-    bool staticSceneBasisMatches(const FramePlan&,std::size_t,std::size_t) const noexcept;
-    bool buildStaticScene(SkCanvas&,const FramePlan&,std::size_t,std::size_t,ImageResourceResolver*,SkiaTextResources*,const CompactDeviceGrid*);
+    bool staticSceneBasisMatches(const FramePlan&,StaticSceneRange) const noexcept;
+    bool buildStaticScene(SkCanvas&,const FramePlan&,StaticSceneRange,ImageResourceResolver*,SkiaTextResources*,const CompactDeviceGrid*);
+    bool drawStaticPatch(SkCanvas&,const FramePlan&,const StaticSceneCache&,ImageResourceResolver*,SkiaTextResources*,bool,const CompactDeviceGrid*);
     struct BodyDependency {
         ImmutableSourceIdentity identity;
         std::shared_ptr<const PreparedNavigationGeometry> body;
@@ -194,6 +236,16 @@ class SkiaRenderCache final {
         std::uint64_t seen=0;
     };
     std::map<foundation::ObjectId,BodyDependency> bodyDependencies_;
+    // Local raster support survives eviction of both the prepared geometry and
+    // the pixels. Only whole strokes with a known coverage evaluator qualify.
+    struct InkSupport {
+        SkRect local;
+        std::uint64_t content;
+        resources::ResourceLease metadata;
+    };
+    std::map<foundation::ObjectId,InkSupport> inkSupport_;
+    void rememberSupport(const ReferenceTraversalEntry&,const SkRect&);
+    bool outsideInkClip(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,const SkIRect&,bool sparse=false)const;
     bool stagedBodies_=false,stagedMaterial_=false;
     // An active mask may reuse resident immutable bodies without inheriting
     // the previous whole-frame pixel working-set admission failure.
@@ -279,12 +331,17 @@ class SkiaRenderCache final {
         foundation::ObjectId materialSource{};
         SkIRect patch=SkIRect::MakeEmpty();
     };
-    std::size_t compactCount_=0;
+    std::size_t compactCount_=0,imageCount_=0;
+    static constexpr std::size_t kImageBatchThreshold=8;
     struct AdmissionSummary {
         bool isolatedInk=false,hasV3=false,needsScratch=false,needsCoverage=false,runsPlanned=false;
     } admissionSummary_;
     std::unordered_map<foundation::ObjectId,Admission,foundation::ObjectIdHash> admissions_;
-    bool admissionReady_=false,streamFrame_=false,compositeReady_=false;
+    bool admissionReady_=false,streamFrame_=false,compositeReady_=false,settlingObjects_=false;
+    std::uint32_t replayBase_=0;
+    SkIRect replayClip_=SkIRect::MakeEmpty();
+    std::size_t replayFirst_=0;
+    bool replayDamageOnly_=false,replaySparse_=false;
     sk_sp<SkSurface> composite_;
     resources::ResourceLease compositeLease_;
     std::shared_ptr<const PreparedFrameImage> preparedFrame_;
@@ -295,7 +352,8 @@ class SkiaRenderCache final {
     std::uint64_t snrResetSequence_=0;
     void diagnosticProgress(const char* phase,const char* reason,int outcome,const PreparationAllowance* allowance=nullptr)const noexcept;
 #endif
-    bool ensureComposite(SkCanvas&,const FramePlan&);
+    void bindReplay(const InkReplay*);
+    bool ensureComposite(SkCanvas&,const FramePlan&,const InkReplay*);
     bool finishComposite();
     bool acquireWorkSurface(SkCanvas&,sk_sp<SkSurface>&,resources::ResourceLease&,bool mandatory,
         resources::ResourceClass kind=resources::ResourceClass::kScratch);

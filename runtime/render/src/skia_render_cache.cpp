@@ -15,6 +15,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "include/gpu/ganesh/GrDirectContext.h"
 #include "include/gpu/ganesh/GrRecordingContext.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <chrono>
 #include <map>
@@ -49,9 +50,16 @@ void SkiaRenderCache::invalidateStaticScene([[maybe_unused]] bool count) noexcep
     staticScene_.reset();
     OI_NOTE(objectWork.leaseBytes=0);
 }
-bool SkiaRenderCache::staticSceneBasisMatches(const FramePlan& plan,
-    std::size_t activeIndex,std::size_t activeEnd) const noexcept {
-    if (!staticScene_ || !staticScene_->valid() || activeIndex>=plan.referenceDrawList.entries.size()) return false;
+bool SkiaRenderCache::StaticSceneRange::moving(const ReferenceTraversalEntry& entry,
+    std::size_t index,foundation::ObjectId selected) const {
+    if (index>=first && index<end) return true;
+    if (!repair || first==end || entry.record.kind!=semantic::ObjectKind::kConnector) return false;
+    const auto& deps=entry.record.directDependencies;
+    return std::find(deps.begin(),deps.end(),selected)!=deps.end();
+}
+
+bool SkiaRenderCache::staticSceneBasisMatches(const FramePlan& plan,StaticSceneRange range) const noexcept {
+    if (!staticScene_ || !staticScene_->valid() || staticScene_->range!=range) return false;
     if (staticScene_->target!=target_ || staticScene_->resourceEpoch!=resourceEpoch_ ||
         staticScene_->targetEpoch!=targetEpoch_ || staticScene_->surface!=surface_ ||
         staticScene_->context!=surface_->recordingContext() ||
@@ -63,12 +71,13 @@ bool SkiaRenderCache::staticSceneBasisMatches(const FramePlan& plan,
         staticScene_->frame.worldViewport!=plan.frame.worldViewport || staticScene_->transform!=plan.referenceDrawList.worldToView ||
         staticScene_->background!=plan.background || staticScene_->transparent!=plan.transparentBackground ||
         staticScene_->isolate!=plan.isolateEraseMasks || staticScene_->active!=activeSource_ ||
-        staticScene_->activeIndex!=activeIndex || staticScene_->activeEnd!=activeEnd ||
-        staticScene_->stamps.size()!=plan.referenceDrawList.entries.size()) return false;
+        staticScene_->stamps.size()!=range.limit) return false;
     for (std::size_t i=0;i<staticScene_->stamps.size();++i) {
         const auto& entry=plan.referenceDrawList.entries[i];
         if (staticScene_->stamps[i].id!=entry.record.objectId) return false;
-        if (i>=activeIndex && i<activeEnd) continue;
+        const bool moving=range.moving(entry,i,activeSource_);
+        if (moving!=staticScene_->stamps[i].moving) return false;
+        if (moving) continue;
         const auto* group=groups_.find(entry.record.objectId);
         if (!group || staticScene_->stamps[i]!=StaticSceneStamp{entry.record.objectId,group->revisions,
             entry.presentationOpacity,entry.contributesPixels,entry.record.visualBounds,entry.record.worldBounds}) return false;
@@ -76,12 +85,16 @@ bool SkiaRenderCache::staticSceneBasisMatches(const FramePlan& plan,
     return true;
 }
 bool SkiaRenderCache::buildStaticScene(SkCanvas& canvas,const FramePlan& plan,
-    std::size_t activeIndex,std::size_t activeEnd,ImageResourceResolver* images,SkiaTextResources* text,
-    const CompactDeviceGrid* grid) {
-    if(!budget || !sourceAdmission_ || plan.referenceDrawList.entries.size()>options.maxEntries) return false;
-    const auto info=surface_->imageInfo(); const auto bytes=std::size_t(info.width())*info.height()*4;
-    const bool needSuffix=activeEnd<plan.referenceDrawList.entries.size();
-    const auto metadataBytes=sizeof(StaticSceneCache)+plan.referenceDrawList.entries.size()*sizeof(StaticSceneStamp)+256U;
+    StaticSceneRange range,ImageResourceResolver* images,SkiaTextResources* text,const CompactDeviceGrid* grid) {
+    if(!budget || !sourceAdmission_ || !options.maxEntries) return false;
+    // Charge stamps and planes separately from the per-object LRU. A long list
+    // still holds only one scene, and never bypasses the shared byte budget.
+    const auto info=surface_->imageInfo();
+    const auto bytes=info.computeMinByteSize();
+    const bool needSuffix=!range.repair && range.end<range.limit;
+    const auto overhead=sizeof(StaticSceneCache)+256U;
+    if(options.maxBytes<overhead || range.limit>(options.maxBytes-overhead)/sizeof(StaticSceneStamp))return false;
+    const auto metadataBytes=overhead+range.limit*sizeof(StaticSceneStamp);
     const auto planes=std::size_t(1+needSuffix);
     if(metadataBytes>options.maxBytes || bytes>(options.maxBytes-metadataBytes)/planes) {
         OI_NOTE(++objectWork.denials); return false;
@@ -96,27 +109,34 @@ bool SkiaRenderCache::buildStaticScene(SkCanvas& canvas,const FramePlan& plan,
     const bool marked=lease.markGpuUse(); (void)marked; OI_NOTE(objectWork.gpuLeaseMarks+=marked);
     auto candidate=std::make_shared<StaticSceneCache>(target_,surface_->recordingContext(),resourceEpoch_,targetEpoch_,plan.frame,
         plan.referenceDrawList.worldToView,plan.background,plan.transparentBackground,plan.isolateEraseMasks,
-        true,activeSource_,activeIndex);
-    candidate->surface=surface_;candidate->activeEnd=activeEnd;
+        true,activeSource_,range);
+    candidate->surface=surface_;
     candidate->pixelLease=std::move(lease);candidate->metadataLease=std::move(metadataLease);
     candidate->leaseBytes=total+metadataBytes;
-    candidate->stamps.reserve(plan.referenceDrawList.entries.size());
-    for(const auto& entry:plan.referenceDrawList.entries){
+    candidate->stamps.reserve(range.limit);
+    for(std::size_t i=0;i<range.limit;++i){
+        const auto& entry=plan.referenceDrawList.entries[i];
         const auto* group=groups_.find(entry.record.objectId);if(!group)return false;
         candidate->stamps.push_back({entry.record.objectId,group->revisions,entry.presentationOpacity,
-            entry.contributesPixels,entry.record.visualBounds,entry.record.worldBounds});
+            entry.contributesPixels,entry.record.visualBounds,entry.record.worldBounds,range.moving(entry,i,activeSource_)});
     }
     // Both ranges retain the original full plan's isolation and device grid.
     auto prefix=canvas.makeSurface(info);if(!prefix)return false;
     drawReferenceBackgroundToSkCanvas(*prefix->getCanvas(),plan);
-    drawValidatedReferenceRangeToSkCanvas(*prefix->getCanvas(),plan,0,activeIndex,images,text,true,this,grid);
-    if(damageFailed_)return false;
+    const auto stop=range.repair?range.limit:range.first;
+    for(std::size_t i=0;i<stop;){
+        if(candidate->stamps[i].moving){++i;continue;}
+        const auto begin=i++;
+        while(i<stop && !candidate->stamps[i].moving)++i;
+        drawValidatedReferenceRangeToSkCanvas(*prefix->getCanvas(),plan,begin,i,images,text,true,this,grid);
+        if(damageFailed_)return false;
+    }
     candidate->prefix=prefix->makeImageSnapshot();if(!candidate->prefix)return false;
     if(needSuffix){
         auto suffix=canvas.makeSurface(info);if(!suffix)return false;
         suffix->getCanvas()->clear(SK_ColorTRANSPARENT);
-        drawValidatedReferenceRangeToSkCanvas(*suffix->getCanvas(),plan,activeEnd,
-            plan.referenceDrawList.entries.size(),images,text,true,this,grid);
+        drawValidatedReferenceRangeToSkCanvas(*suffix->getCanvas(),plan,range.end,
+            range.limit,images,text,true,this,grid);
         if(damageFailed_)return false;
         candidate->suffix=suffix->makeImageSnapshot();if(!candidate->suffix)return false;
     }
@@ -166,7 +186,7 @@ void SkiaRenderCache::releaseMaterialSources(bool releaseWorkSurfaces)noexcept{
     if(releaseWorkSurfaces){coverageTargets_.clear();scratch_.reset();scratchLease_.reset();}
     work.retainedBytes=0;work.entries=0;work.coverageBytes=0;work.retainedRunBytes=0;
 }
-void SkiaRenderCache::clear() noexcept {clearObjectRuns();bodyPixels_.reset();work.bodyPixelBytes=0;invalidateStaticScene(false);bodyDependencies_.clear();stagedBodies_=false;stagedMaterial_=false;stagedDemand_=0;stagedCreation_.reset();stagedCreationRoute_.reset();stagedCreationLease_.reset();inkLayers_->clear();maskHistory.reset();work.inkLayerBytes=0;entries_.clear();coverage_.clear();runs_.clear();work.retainedRunBytes=0;resetPreparation("cache-site-142");coverageTargets_.clear();scratch_.reset();scratchLease_.reset();tiles_.reset();tileEntries_.clear();groups_.clear();eraseDamage_={};pendingErase_={};hasPendingErase_=false;groupSourceLeases_.clear();groupMetadataLease_.reset();frame_.reset();work.retainedBytes=0;work.coverageBytes=0;work.entries=0;}
+void SkiaRenderCache::clear() noexcept {inkPlaneFrame_=0;resetMaskRegion();inkSupport_.clear();clearObjectRuns();bodyPixels_.reset();work.bodyPixelBytes=0;invalidateStaticScene(false);bodyDependencies_.clear();stagedBodies_=false;stagedMaterial_=false;stagedDemand_=0;stagedCreation_.reset();stagedCreationRoute_.reset();stagedCreationLease_.reset();inkLayers_->clear();maskHistory.reset();work.inkLayerBytes=0;entries_.clear();coverage_.clear();runs_.clear();work.retainedRunBytes=0;resetPreparation("cache-site-142");coverageTargets_.clear();scratch_.reset();scratchLease_.reset();tiles_.reset();tileEntries_.clear();groups_.clear();eraseDamage_={};pendingErase_={};hasPendingErase_=false;groupSourceLeases_.clear();groupMetadataLease_.reset();frame_.reset();work.retainedBytes=0;work.coverageBytes=0;work.entries=0;}
 bool SkiaRenderCache::releaseIdleWorkBuffers(const FrameState& current,const WorldToViewAffine& camera,
     const void* target,std::uint64_t resourceEpoch)noexcept{
     const bool matching=frame_&&target_==target&&resourceEpoch_==resourceEpoch&&
@@ -193,6 +213,7 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
     localDamage_ = {};
     movingEraseBodies_=false;
     compactCount_=0;
+    imageCount_=0;
     if (resourceEpoch_ != resourceEpoch || groupMetadataOwner_.lock() != budget)
         clearObjectRuns();
     if(resourceEpoch_!=resourceEpoch){bodyPixels_.reset();work.bodyPixelBytes=0;invalidateStaticScene();inkLayers_->clear();work.inkLayerBytes=0;}
@@ -282,6 +303,13 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
     // stamps here, including on frames presented via another fast path.
     pruneObjectRuns();
     localDamage_ = updates.local;
+    // Group revisions already cover the complete resident source list, even
+    // when an optional navigation snapshot could not admit that many entries.
+    // Preserve this witness only across identical cooperative retries.
+    if (!sameBasis || !updates.unchangedPrefix || !updates.contributions.empty()) {
+        appendBaseFrame_=sameBasis && updates.unchangedPrefix ? identicalSince_ : 0;
+        identicalSince_=tick_+1;
+    }
     scenePixelsUnchanged_ = sameBasis && updates.contributions.empty() && updates.erase.continuous &&
         !updates.erase.active && !updates.erase.bounds;
     if(stagedBodies_&&(!updates.erase.continuous||updates.erase.bounds))resetPreparation("cache-site-208");
@@ -300,17 +328,36 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
         hasPendingErase_=true;eraseDamage_=pendingErase_;
     }else acknowledgeTransient();
     AXIOM_FRAME_TIMING_END(groupTiming);
+    // Beyond the bounded navigation snapshot, the existing group ledger
+    // can still prove continuity from a canonical all-ink frame. A changed
+    // paint, order, transform or target ends that proof until a new frame.
+    const auto previousInkPlane=inkPlaneFrame_;
+    if(!transient)inkPlaneFrame_=tick_+1;
+    else if(!sameBasis||!updates.contributions.empty())inkPlaneFrame_=0;
     // Keep prior source leases until every retained group has rebound. Both
     // generations remain charged throughout this owner-thread transaction.
     for(const auto& entry:plan.referenceDrawList.entries){
+        if(inkPlaneFrame_&&(entry.colorMode!=boardMode_||entry.geometryChunked||
+           entry.presentationOpacity!=1||!std::holds_alternative<CompactStrokeReferenceCommand>(entry.command)||
+           (!transient&&(entry.presentationEraseActive||!entry.presentationEraseMasks.empty()))))
+            inkPlaneFrame_=0;
         if(const auto* compact=std::get_if<CompactStrokeReferenceCommand>(&entry.command)){
             ++compactCount_;
             if(transient&&entry.presentationEraseActive&&!entry.presentationEraseMasks.empty()&&
                compact->content.get().stroke.config.algorithmVersion==4) movingEraseBodies_=true;
         }
+        if(entry.contributesPixels && std::holds_alternative<ImageReferenceCommand>(entry.command))++imageCount_;
         const auto found=bodyDependencies_.find(entry.record.objectId);if(found==bodyDependencies_.end())continue;
         if(!sameBodyIdentity(found->second.identity,preparedBodyIdentity(entry.command)))bodyDependencies_.erase(found);
         else found->second.seen=tick_+1;
+    }
+    if(!trackLocal || !inkPlaneFrame_ || !updates.contributions.empty()){
+        resetMaskRegion();
+        if(trackLocal && inkPlaneFrame_ && previousInkPlane && !updates.maskEdits.empty() &&
+           updates.maskEdits.size()==updates.contributions.size()){
+            updateMaskRegion(plan,*surface.getCanvas(),updates);
+            if(!maskRegion_.isEmpty())maskBaseFrame_=previousInkPlane;
+        }
     }
     std::erase_if(bodyDependencies_,[&](const auto& item){return item.second.seen!=tick_+1;});
     if (!reuseMetadata) {
@@ -342,6 +389,10 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
     for(auto it=entries_.begin();it!=entries_.end();)if(!groups_.find(it->first)){
         auto removed=it++;eraseEntry(removed);
     }else ++it;
+    std::erase_if(inkSupport_,[&](const auto& item){
+        const auto* group=groups_.find(item.first);
+        return !group||group->revisions.content!=item.second.content;
+    });
     for(auto it=coverage_.begin();it!=coverage_.end();)if(!groups_.find(it->first)){
         work.coverageBytes-=it->second.bytes;it=coverage_.erase(it);
     }else ++it;
@@ -634,6 +685,69 @@ bool SkiaRenderCache::hasPixels(const ReferenceTraversalEntry& entry)const{
     const auto found=entries_.find(entry.record.objectId);
     return found!=entries_.end()&&RenderSourceResolver::resolve(found->second.validity,{group->revisions,targetEpoch_,false})==RenderSourceKind::kRasterCache;
 }
+void SkiaRenderCache::rememberSupport(const ReferenceTraversalEntry& entry,const SkRect& local){
+    const auto id=entry.record.objectId;
+    if(!sourceAdmission_||!budget||entry.geometryChunked||local.isEmpty()||!local.isFinite()||
+       compactCount_<=options.maxEntries||inkSupport_.contains(id))return;
+    const auto& config=std::get<CompactStrokeReferenceCommand>(entry.command).content.get().stroke.config;
+    if(config.algorithmVersion!=4 &&
+       !(config.algorithmVersion==1 && config.family==foundation::InkFamily::kRound))return;
+    const auto* group=groups_.find(id);
+    if(!group)return;
+    const auto token=budget->reserve(resources::ResourceClass::kRecorded,
+        sizeof(InkSupport)+sizeof(foundation::ObjectId)+64,false);
+    if(!token)return;
+    InkSupport support{local,group->revisions.content,resources::ResourceLease(budget,*token)};
+    try{inkSupport_.emplace(id,std::move(support));}
+    catch(const std::bad_alloc&){/* Optional proof. Unproven objects still draw. */}
+}
+void SkiaRenderCache::resetMaskRegion() noexcept {
+    maskBaseFrame_=0;
+    maskRegion_.setEmpty();
+    maskRegionLease_.reset();
+}
+// Repaint the complete raster supports of changed strokes. Keeping the
+// rectangles separate avoids rebuilding every stroke inside the bounding
+// box of a diagonal gesture. No presentation masks are copied to the scene.
+void SkiaRenderCache::updateMaskRegion(const FramePlan& plan, SkCanvas& canvas,
+                                       const RenderGroupManager::Update& updates) {
+    const auto& entries=plan.referenceDrawList.entries;
+    for(const auto& entry:entries){
+        const auto* ink=std::get_if<CompactStrokeReferenceCommand>(&entry.command);
+        if(!ink || ink->content.get().stroke.config.algorithmVersion!=4)return;
+    }
+    SkAutoCanvasRestore restore(&canvas,true);
+    canvas.resetMatrix();
+    const auto& metrics=plan.frame.metrics;
+    canvas.scale(metrics.physicalWidth/metrics.logicalWidth,metrics.physicalHeight/metrics.logicalHeight);
+    const auto viewport=SkRect::MakeIWH(metrics.physicalWidth,metrics.physicalHeight);
+    std::array<SkIRect,RenderGroupManager::Update::maxMaskEdits> rects;
+    int count=0;
+    for(auto index:updates.maskEdits){
+        const auto& entry=entries[index];
+        const auto found=inkSupport_.find(entry.record.objectId);
+        if(found==inkSupport_.end())return;
+        auto area=entryMatrix(canvas,plan,entry).mapRect(found->second.local).makeOutset(4,4);
+        if(!area.isFinite() || area.isEmpty())return;
+        if(area.intersect(viewport))rects[count++]=area.roundOut();
+    }
+    if(!count || !budget || !maskRegion_.setRects(rects.data(),count))return;
+    const auto token=budget->reserve(resources::ResourceClass::kRecorded,
+        maskRegion_.writeToMemory(nullptr)+64,false);
+    if(!token){maskRegion_.setEmpty();return;}
+    maskRegionLease_=resources::ResourceLease(budget,*token);
+}
+bool SkiaRenderCache::outsideInkClip(SkCanvas& canvas,const FramePlan& plan,
+    const ReferenceTraversalEntry& entry,const SkIRect& clip,bool sparse)const{
+    if(entry.geometryChunked||inkSupport_.empty())return false;
+    const auto found=inkSupport_.find(entry.record.objectId);
+    if(found==inkSupport_.end())return false;
+    // Use the current object and view transforms, including DPR, never a
+    // viewport-clipped rectangle from an older camera or a scene estimate.
+    const auto device=entryMatrix(canvas,plan,entry).mapRect(found->second.local).makeOutset(4,4);
+    return device.isFinite() && !device.isEmpty() &&
+        (!SkRect::Intersects(device,SkRect::Make(clip)) || (sparse && !maskRegion_.intersects(device.roundOut())));
+}
 bool SkiaRenderCache::needsPreparedBody(const ReferenceTraversalEntry& entry)const noexcept{
     const auto* compact=std::get_if<CompactStrokeReferenceCommand>(&entry.command);
     return options.enabled&&options.gpuCoverageCandidate&&surface_&&surface_->recordingContext()&&preparedGeometry&&
@@ -714,10 +828,13 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareBodies(SkCanvas& canvas,con
     return Preparation::kReady;
 }
 SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas,const FramePlan& plan,
-    PreparationAllowance& allowance,ImageResourceResolver* images,SkiaTextResources* text,bool direct,const EditingOverlay* overlay){
+    PreparationAllowance& allowance,ImageResourceResolver* images,SkiaTextResources* text,bool direct,
+    const EditingOverlay* overlay,const InkReplay* replay){
     if(!stagedBodies_)return Preparation::kReady;
+    if(!sourceAdmission_)return Preparation::kResourcePending;
     if(!allowance.limits.maxGroups||!allowance.limits.maxCoverageSteps||!allowance.limits.maxMicroseconds)return Preparation::kRejected;
     const auto* creation=overlay&&overlay->creationPreview()?&*overlay->creationPreview():nullptr;
+    if(creation)replay=nullptr;
     const auto* route=creation?overlay->creationRoute():nullptr;
     const bool creationChanged=bool(creation)!=bool(stagedCreation_)||
         (creation&&*creation!=*stagedCreation_)||bool(route)!=bool(stagedCreationRoute_)||
@@ -743,6 +860,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
             stagedCreationLease_=resources::ResourceLease(budget,*token);stagedCreation_=*creation;if(route)stagedCreationRoute_=*route;
         }
     }
+    bindReplay(replay);
     if(compositeReady_)return Preparation::kReady;
     SkAutoCanvasRestore restore(&canvas,true);
     canvas.scale(plan.frame.metrics.physicalWidth/plan.frame.metrics.logicalWidth,
@@ -752,7 +870,8 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
     const auto frameBytes=std::size_t(surface_->width())*surface_->height()*4;
     const auto tileBytes=std::size_t(std::min(256,surface_->width()))*std::min(256,surface_->height())*4;
     if(tileBytes>options.sharedMaxBytes||frameBytes>(options.sharedMaxBytes-tileBytes)/2)return Preparation::kRejected;
-    if(!ensureComposite(canvas,plan))return allocationFailure_;
+    if(!ensureComposite(canvas,plan,replay))return allocationFailure_;
+    auto* destination=composite_->getCanvas();
     const auto yield=[&]{flushPreparation();++work.preparationYields;return Preparation::kPending;};
     const bool budgetGpuHistory = !direct && canvas.recordingContext();
     std::size_t historicalPaths = 0;
@@ -760,6 +879,13 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
     const bool nonInk=requiresInkIsolation(plan);
     const auto entries=plan.referenceDrawList.entries.size(),total=creation?entries*2+1:entries;
     for(;preparationCursor_<total;++preparationCursor_){
+        // Cull before budget accounting. A long suffix of proven misses
+        // requires no geometry work and must not postpone publication.
+        if(replay&&!replayFirst_&&(replay->clip.isEmpty()||
+           outsideInkClip(canvas,plan,plan.referenceDrawList.entries[preparationCursor_],replay->clip,replay->sparse))){
+            if(direct)++work.eraseCulledSources;
+            continue;
+        }
         if(built>=allowance.limits.maxGroups||allowance.exhausted()||
            historicalPaths>=kHistoricalMaskPathsPerSlice)return yield();
         if(creation&&preparationCursor_==entries){
@@ -774,6 +900,8 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
         }
         const auto prepared=prepareBody(entry,allowance);
         if(prepared!=Preparation::kReady){if(prepared==Preparation::kResourcePending&&reclaimPreparation)reclaimPreparation(tileBytes);return prepared;}
+        const auto geometry=readyBody(entry,direct?PreparedConsumer::kDirect:PreparedConsumer::kCanonical);
+        if(geometry)rememberSupport(entry,geometry->support());
         if(allowance.exhausted())return yield();
         const bool isolated=requiresInkEntryIsolation(entry,nonInk)||canRetainCompact(canvas,entry)||entry.presentationEraseActive||
             !entry.presentationEraseMasks.empty()||entry.presentationOpacity!=1.0F||
@@ -788,7 +916,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
             configureScratch(*target,plan,entryMatrix(canvas,plan,entry));
             auto job=std::make_unique<CompactStrokeRasterJob>(*target,stroke.config,stroke.knots,nullptr,
                 options.gpuCoverageCandidate,budget,std::min(options.maxEntryBytes,options.maxBytes),reclaimRecorded,true,
-                readyBody(entry,direct?PreparedConsumer::kDirect:PreparedConsumer::kCanonical),direct);
+                geometry,direct);
             target->restore();pending_=std::make_unique<Pending>(Pending{entry.record.objectId,validity,{},std::move(job)});
         }
         bool complete=false;
@@ -810,17 +938,23 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
         // Clear operations cannot affect transparent pixels outside this
         // isolated body's support. Keep the full device clip for surviving
         // masks so Skia applies the same edge coverage.
-        const auto body=isolated&&budgetGpuHistory?readyBody(entry,PreparedConsumer::kCanonical):nullptr;
-        const auto support=body?target->getTotalMatrix().mapRect(body->support()).makeOutset(2,2):SkRect::MakeEmpty();
+        const auto support=isolated&&geometry?target->getTotalMatrix().mapRect(geometry->support()).makeOutset(2,2):SkRect::MakeEmpty();
         SkIRect inkPixels=SkIRect::MakeEmpty();
         if(support.isFinite())support.roundOut(&inkPixels);
         const bool canCull=!inkPixels.isEmpty()&&inkPixels.intersect(target->getDeviceClipBounds());
-        const auto drawnPaths = drawHistoricalMasks(*target,entry,canCull?&inkPixels:nullptr);
+        const auto drawnPaths = drawHistoricalMasks(*target,entry,canCull&&budgetGpuHistory?&inkPixels:nullptr);
         if (budgetGpuHistory) historicalPaths += drawnPaths;
-        drawPresentationEraseMasksToSkCanvas(*target,entry);target->restore();
+        if(direct&&replay)drawFeedbackDamageMasks(*target,entry.presentationEraseMasks,replay->clip);
+        else drawPresentationEraseMasksToSkCanvas(*target,entry);
+        target->restore();
         if(isolated){
             SkPaint paint;paint.setAlphaf(std::clamp(entry.presentationOpacity,0.0F,1.0F));
-            composite_->getCanvas()->drawImage(scratch_->makeImageSnapshot(),0,0,SkSamplingOptions{},&paint);
+            // Keep the raster job's original AA grid and mask clip. Its full
+            // scratch surface is transparent outside the exact device support.
+            // Avoid blending a viewport of transparent pixels for every mark.
+            SkAutoCanvasRestore crop(destination,canCull);
+            if(canCull)destination->clipIRect(inkPixels);
+            destination->drawImage(scratch_->makeImageSnapshot(),0,0,SkSamplingOptions{},&paint);
         }
         pending_.reset();bodyDependencies_.erase(entry.record.objectId);++built;++work.rasterizedGroups;
     }
@@ -829,7 +963,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
     flushPreparation();return Preparation::kReady;
 }
 SkiaRenderCache::Preparation SkiaRenderCache::prepare(
-    SkCanvas& canvas,const FramePlan& plan,const RenderPreparationBudget& slice,ImageResourceResolver* images,SkiaTextResources* text,PreparationAllowance* shared){
+    SkCanvas& canvas,const FramePlan& plan,const RenderPreparationBudget& slice,ImageResourceResolver* images,SkiaTextResources* text,PreparationAllowance* shared,const InkReplay* replay,bool changedView){
     G5_SCOPE(g5Prepare,g5::Tag::prepare,g5::Purpose::none);
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
     diagnosticProgress("prepare-before","entry",-1,shared);
@@ -837,6 +971,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
 #endif
     G5_ROUTE(g5PreparedRoute,g5::Route::canonical_prepared);
 
+    bindReplay(replay);
     if(!sourceAdmission_)return Preparation::kResourcePending;
     if(!options.enabled||options.tileCandidate||!slice.maxGroups||!slice.maxMicroseconds||!slice.maxCoverageSteps||
        !options.maxEntries)return Preparation::kFallback;
@@ -847,7 +982,69 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
     if(bodies!=Preparation::kReady)return bodies;
     if(stagedBodies_){
         SkAutoCanvasRestore restore(&canvas,true);canvas.resetMatrix();
-        return prepareWorkingSet(canvas,plan,allowance,images,text,false);
+        return prepareWorkingSet(canvas,plan,allowance,images,text,false,nullptr,replay);
+    }
+    // A large object-only view otherwise records and flushes every visible
+    // path in the final present. Keep the old display while a private,
+    // budgeted plane converges. A denied optional plane keeps Direct.
+    const auto& visible=plan.referenceDrawList.entries;
+    // Cold image decoding belongs to the same cooperative work surface.
+    // A single source may consume the entire remaining time allowance.
+    const bool manyImages=images && imageCount_>=kImageBatchThreshold;
+    if(!replay && !admissionReady_ && !settlingObjects_ && budget &&
+       (manyImages || (changedView && visible.size()>=1536)) &&
+       canvas.recordingContext() && !composite_ && !compositeReady_ &&
+       std::all_of(visible.begin(),visible.end(),[](const auto& entry){
+            return !isInkReference(entry) && !entry.presentationEraseActive &&
+                   entry.presentationEraseMasks.empty() && entry.presentationOpacity==1;
+       }) && acquireWorkSurface(canvas,composite_,compositeLease_,false,resources::ResourceClass::kCanonicalFrame)){
+        settlingObjects_=true;
+        // Keep the first slice's crop policy across retries. Panning reuses
+        // translated object runs, zooming preserves the Direct AA sequence.
+        settlingRuns_=canonicalObjects_;
+        preparationCursor_=0;
+        drawReferenceBackgroundToSkCanvas(*composite_->getCanvas(),plan);
+    }
+    if(settlingObjects_){
+        if(compositeReady_)return Preparation::kReady;
+        (void)compositeLease_.markGpuUse();
+        ++work.preparationSlices;
+        std::size_t batches=0;
+        // Use the same 32-object windows as the steady-state raster cache.
+        // Cap pending GPU work even when recording it is inexpensive.
+        constexpr std::size_t maxBatches=32;
+        while(preparationCursor_<visible.size()){
+            if(batches>=std::min(slice.maxGroups,maxBatches) || allowance.exhausted()){
+                flushPreparation();++work.preparationYields;
+                return Preparation::kPending;
+            }
+            const auto end=std::min(preparationCursor_+kObjectRunLength,visible.size());
+            ++allowance.steps;
+            ++batches;
+            do {
+                auto stop=end;
+                if(manyImages){
+                    // A cold image may consume the remaining time on its own.
+                    // Keep warm hits in the usual 32-object scheduling window.
+                    for(auto i=preparationCursor_;i<end;++i){
+                        if(std::holds_alternative<ImageReferenceCommand>(visible[i].command)){
+                            stop=i+1;
+                            break;
+                        }
+                    }
+                }
+                drawValidatedReferenceRangeToSkCanvas(*composite_->getCanvas(),plan,
+                    preparationCursor_,stop,images,text,true,settlingRuns_?this:nullptr);
+                if(auto* execution=RenderExecutionScope::current();execution && (execution->pending() || execution->rejected())){
+                    resetPreparation("object plane not ready");
+                    return execution->rejected()?Preparation::kRejected:Preparation::kResourcePending;
+                }
+                preparationCursor_=stop;
+            } while(preparationCursor_<end && !allowance.exhausted());
+        }
+        if(!finishComposite())return Preparation::kResourcePending;
+        flushPreparation();
+        return Preparation::kReady;
     }
     // Admission is reused only while begin() has verified all group revisions,
     // target/metrics/resource stamps and camera. Never retain a plan pointer.
@@ -896,6 +1093,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
                     support.join(SkRect::MakeLTRB(float(k.x-radius),float(k.y-radius),float(k.x+radius),float(k.y+radius)));
                 }
             }
+            if(!useBounds)rememberSupport(entry,support);
             auto device=useBounds?SkRect::Make(old->second.bounds):entryMatrix(canvas,plan,entry).mapRect(support);
             if(!useBounds)device.outset(2,2);
             if(!device.isFinite()){
@@ -993,6 +1191,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
         }
         admissionReady_=true;
     }
+    if(replay)streamFrame_=true;
     // A streamed frame needs both an ordered destination and an isolated ink
     // target. Optional cache capacity is not the admission cap for this work.
     // Reject structurally impossible requests instead of retrying forever or
@@ -1005,10 +1204,10 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
     if(coverageReserve>options.sharedMaxBytes||
         (buffers&&frameBytes>(options.sharedMaxBytes-coverageReserve)/buffers))return Preparation::kRejected;
     if(compositeReady_)return Preparation::kReady;
-    if(streamFrame_&&!ensureComposite(canvas,plan))return allocationFailure_;
+    if(streamFrame_&&!ensureComposite(canvas,plan,replay))return allocationFailure_;
     if(streamFrame_&&admissionSummary_.needsScratch&&!ensureScratch(canvas,true))return allocationFailure_;
     if(!admissionSummary_.runsPlanned){
-        planRuns(canvas,plan);
+        if(!replay)planRuns(canvas,plan);
         admissionSummary_.runsPlanned=true;
     }
     ++work.preparationSlices;
@@ -1026,6 +1225,9 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
         const auto& entry=plan.referenceDrawList.entries[preparationCursor_];
         const auto admission=admissions_.find(entry.record.objectId);
         if(admission==admissions_.end())return Preparation::kFallback;
+        if(replay&&!replay->first&&(replay->clip.isEmpty()||
+           (!admission->second.crop.isEmpty()&&!SkIRect::Intersects(admission->second.crop,replay->clip))))
+            continue;
         if(admission->second.kind==AdmissionKind::kEmpty){captureRunEntry(plan,preparationCursor_,nullptr);continue;}
         const bool raster=admission->second.kind==AdmissionKind::kRaster;
         const bool directComposite=admission->second.kind==AdmissionKind::kComposite;
@@ -1257,6 +1459,11 @@ SkiaRenderCache::InkDraw SkiaRenderCache::drawDamagedInk(SkCanvas& canvas,const 
     if(transientObjectRefused()){damageFailed_=true;return InkDraw::kRetry;}
     const auto* compact=std::get_if<CompactStrokeReferenceCommand>(&source.command);
     const bool cached=hasPixels(source);
+    if(damageOnly_&&!cached&&compact&&source.contributesPixels&&
+       outsideInkClip(canvas,plan,source,canvas.getDeviceClipBounds())){
+        ++work.eraseCulledSources;
+        return InkDraw::kDrawn;
+    }
     if(damageOnly_&&cached&&sourceAdmission_&&options.enabled&&!options.tileCandidate&&
        options.maxEntries&&compact&&source.contributesPixels){
         // Only a revision- and target-valid crop proves where this source can
@@ -1315,7 +1522,13 @@ SkiaRenderCache::InkDraw SkiaRenderCache::drawDamagedInk(SkCanvas& canvas,const 
             damageFailed_=true;return InkDraw::kRetry;
         }
     }
-    if((!damageOnly_&&!gpuLive)||!scratch_)return InkDraw::kSkipped;
+    // A nonresident V1 stroke uses the same device-sized mask target on
+    // Down and Move. A bounded saveLayer changes the AA phase of the caps.
+    const bool liveRound=!cached&&source.presentationEraseActive&&compact&&
+        compactCount_>options.maxEntries&&canvas.recordingContext()&&
+        compact->content.get().stroke.config.algorithmVersion==1&&
+        compact->content.get().stroke.config.family==foundation::InkFamily::kRound;
+    if((!damageOnly_&&!gpuLive&&!liveRound)||!scratch_)return InkDraw::kSkipped;
     auto* isolated=scratch_->getCanvas();isolated->resetMatrix();
     if(!damageOnly_)isolated->clear(SK_ColorTRANSPARENT);
     const auto transform=entryMatrix(canvas,plan,source);
@@ -1399,11 +1612,18 @@ void SkiaRenderCache::planRuns(SkCanvas& canvas,const FramePlan& plan){
     }
 }
 void SkiaRenderCache::captureRunEntry(const FramePlan& plan,std::size_t index,const sk_sp<SkImage>& image,int x,int y){
+    if(replayBase_)return;
     for(auto& run:runs_){
         if(run.image||!run.building||index<run.begin||index>=run.end||index!=run.next)continue;
         (void)plan;
         if(image){run.building->getCanvas()->drawImage(image,float(x),float(y));
             if(run.prefix)run.prefix->getCanvas()->drawImage(image,float(x),float(y));}
+        // Cache hits can record three alternating render targets without
+        // consuming a raster step. Bound the deferred Ganesh work before a
+        // single flush becomes a multi-second task. No CPU fence or present.
+        constexpr std::size_t submitStride=32;
+        if(image&&run.building->recordingContext()&&(index+1-run.begin)%submitStride==0)
+            flushPreparation();
         if(++run.next==run.end){
             run.image=run.building->makeImageSnapshot();run.building.reset();
             if(run.prefix){run.prefixImage=run.prefix->makeImageSnapshot();run.prefix.reset();}
@@ -1422,6 +1642,62 @@ bool SkiaRenderCache::compositeRetainedRun(SkCanvas& canvas,const FramePlan& pla
     }
     return false;
 }
+static void copyStaticPrefix(SkCanvas& canvas,const sk_sp<SkImage>& image) {
+    SkPaint paint;
+    paint.setBlendMode(SkBlendMode::kSrc);
+    canvas.drawImage(image,0,0,SkSamplingOptions{},&paint);
+}
+
+bool SkiaRenderCache::drawStaticPatch(SkCanvas& canvas,const FramePlan& plan,const StaticSceneCache& retained,
+    ImageResourceResolver* images,SkiaTextResources* text,bool includeInk,const CompactDeviceGrid* grid) {
+    const auto& entries=plan.referenceDrawList.entries;
+    const auto& range=retained.range;
+    const bool raster=!canvas.recordingContext();
+    if(!raster || range.first==range.end)copyStaticPrefix(canvas,retained.prefix);
+    if(range.first!=range.end){
+        const auto& v=plan.referenceDrawList.worldToView;
+        const auto& m=plan.frame.metrics;
+        SkMatrix world;
+        world.setAll(float(v.a),float(v.c),float(v.tx),float(v.b),float(v.d),float(v.ty),0,0,1);
+        const auto device=SkMatrix::Scale(m.physicalWidth/m.logicalWidth,m.physicalHeight/m.logicalHeight);
+        const auto viewport=canvas.getDeviceClipBounds();
+        const auto bounds=[&](std::size_t i){
+            const auto area=objectDeviceBounds(entries[i],world,device);
+            // Unknown extents are never grounds to drop a contribution.
+            return area.isEmpty() || !area.isFinite() ? viewport : area.roundOut();
+        };
+        // The cached plane excludes the moving object and its wires. Repair
+        // only the current footprint, replaying both sides in original order.
+        // Every frame starts from that clean plane, so there is no old trail.
+        auto clip=SkIRect::MakeEmpty();
+        for(std::size_t i=0;i<range.limit;++i)if(retained.stamps[i].moving)clip.join(bounds(i));
+        if(clip.intersect(viewport)){
+            SkAutoCanvasRestore restore(&canvas,true);
+            // A tight raster clip can change the analytic AA of a shape
+            // crossing that clip. Restore its outside from the saved plane
+            // after drawing with the same raster clip as a full frame.
+            if(!raster)canvas.clipIRect(clip);
+            drawReferenceBackgroundToSkCanvas(canvas,plan);
+            std::size_t begin=0;
+            for(std::size_t i=0;i<=range.limit;++i){
+                if(i<range.limit && (retained.stamps[i].moving || SkIRect::Intersects(bounds(i),clip)))continue;
+                if(i>begin){
+                    drawValidatedReferenceRangeToSkCanvas(canvas,plan,begin,i,images,text,true,this,grid);
+                    if(damageFailed_)return false;
+                }
+                begin=i+1;
+            }
+            if(raster){
+                canvas.clipRect(SkRect::Make(clip),SkClipOp::kDifference,false);
+                copyStaticPrefix(canvas,retained.prefix);
+            }
+        }else if(raster)copyStaticPrefix(canvas,retained.prefix);
+    }
+    if(range.limit<entries.size())
+        drawValidatedReferenceRangeToSkCanvas(canvas,plan,range.limit,entries.size(),images,text,includeInk,this,grid);
+    return !damageFailed_;
+}
+
 bool SkiaRenderCache::drawTransientScene(SkCanvas& canvas,const FramePlan& plan,ImageResourceResolver* images,SkiaTextResources* text,bool includeInk,bool damageOnly,const CompactDeviceGrid* grid,bool objectTransform){
     struct Restore {bool& value;bool old;~Restore(){value=old;}} restore{damageOnly_,damageOnly_};
     damageOnly_=damageOnly;damageFailed_=false;
@@ -1434,26 +1710,54 @@ bool SkiaRenderCache::drawTransientScene(SkCanvas& canvas,const FramePlan& plan,
     const bool supported=active!=entries.end() && active->contributesPixels &&
         (active->record.kind==semantic::ObjectKind::kShape || active->record.kind==semantic::ObjectKind::kSticky ||
          active->record.kind==semantic::ObjectKind::kTable || active->record.kind==semantic::ObjectKind::kImage);
-    bool eligible=objectTransform && options.enabled && sourceAdmission_ && !stagedBodies_ &&
-        includeInk && !damageOnly && supported && canvas.getTotalMatrix().isIdentity() && canvas.isClipRect() &&
+    const bool full=options.enabled && options.maxEntries && sourceAdmission_ && !stagedBodies_ &&
+        !damageOnly && canvas.getTotalMatrix().isIdentity() && canvas.isClipRect() &&
         canvas.getDeviceClipBounds()==SkIRect::MakeWH(surface_->width(),surface_->height());
-    std::size_t first=std::size_t(std::distance(entries.begin(),active)),end=first+1;
+    bool eligible=full && objectTransform && includeInk && supported;
+    const std::size_t first=std::size_t(std::distance(entries.begin(),active));
+    StaticSceneRange range{first,first+std::size_t(supported),entries.size(),false};
     const bool hasNonInk=requiresInkIsolation(plan);
+    std::size_t movingWires=0;
     if(eligible)for(std::size_t i=0;i<entries.size();++i){
         const auto& e=entries[i];
         if(e.presentationEraseActive || !e.presentationEraseMasks.empty())eligible=false;
         if(i!=first && !e.record.eraseMasks.empty() &&
            !requiresInkEntryIsolation(e,hasNonInk) && !plan.isolateEraseMasks)eligible=false;
-        if(i!=first && std::find(e.record.directDependencies.begin(),e.record.directDependencies.end(),activeSource_)!=e.record.directDependencies.end())eligible=false;
+        if(i!=first && std::find(e.record.directDependencies.begin(),e.record.directDependencies.end(),activeSource_)!=e.record.directDependencies.end()){
+            // A large fan covers most of the surface. Keep the original
+            // Ganesh batch boundaries there: splitting the coincident caps
+            // out of the full draw can change edge coverage by a color step.
+            if(e.record.kind==semantic::ObjectKind::kConnector && ++movingWires<=64)range.repair=true;
+            else eligible=false;
+        }
         if(e.record.placement.parent_id && *e.record.placement.parent_id==activeSource_){
-            if(i!=end)eligible=false;else ++end;
+            if(i!=range.end)eligible=false;else ++range.end;
         }
     }
+    if(eligible && (range.repair || entries.size()>options.maxEntries)){
+        range.repair=true;
+        // Never fold mutable ink into a backdrop. A dense fan of wires at the
+        // top of the z-order can be painted directly after the local repair.
+        const auto ink=std::find_if(entries.begin(),entries.end(),isInkReference);
+        range.limit=std::size_t(std::distance(entries.begin(),ink));
+        if(range.end>range.limit)eligible=false;
+        while(range.limit>range.end && range.moving(entries[range.limit-1],range.limit-1,activeSource_))--range.limit;
+    }else if(full && !objectTransform && (!includeInk ||
+        std::any_of(entries.begin(),entries.end(),[](const auto& e){return e.presentationOpacity<1 && isInkReference(e);}))){
+        // Creation goes underneath ink. The object eraser changes only ink
+        // opacity. Retain the common ordered prefix and leave all ink live.
+        const auto stop=std::find_if(entries.begin(),entries.end(),[](const auto& e){
+            return isInkReference(e) || e.presentationEraseActive || !e.presentationEraseMasks.empty() || e.presentationOpacity!=1;
+        });
+        const auto count=std::size_t(std::distance(entries.begin(),stop));
+        eligible=count>=64 || plan.background.mode!=foundation::BackgroundMode::kPlain;
+        range={count,count,count,true};
+    }
     if(eligible){
-        const bool hit=staticSceneBasisMatches(plan,first,end);
+        const bool hit=staticSceneBasisMatches(plan,range);
         if(!hit){
             invalidateStaticScene();
-            if(buildStaticScene(canvas,plan,first,end,images,text,grid)){
+            if(buildStaticScene(canvas,plan,range,images,text,grid)){
                 OI_NOTE(++objectWork.fullSceneDraws);
             }else if(damageFailed_ || (RenderExecutionScope::current() &&
                 (RenderExecutionScope::current()->pending() || RenderExecutionScope::current()->rejected())))return false;
@@ -1463,10 +1767,9 @@ bool SkiaRenderCache::drawTransientScene(SkCanvas& canvas,const FramePlan& plan,
             const bool marked=retained->pixelLease.markGpuUse();(void)marked;
             OI_NOTE(objectWork.gpuLeaseMarks+=marked;objectWork.hits+=hit;++objectWork.activeDraws);
             if(auto* execution=RenderExecutionScope::current())execution->reusePixels();
-            {SkAutoCanvasRestore restoreCanvas(&canvas,true);canvas.resetMatrix();
-             SkPaint paint;paint.setBlendMode(SkBlendMode::kSrc);
-             canvas.drawImage(retained->prefix,0,0,SkSamplingOptions{},&paint);}
-            drawValidatedReferenceRangeToSkCanvas(canvas,plan,first,end,images,text,true,this,grid);
+            if(range.repair)return drawStaticPatch(canvas,plan,*retained,images,text,includeInk,grid);
+            copyStaticPrefix(canvas,retained->prefix);
+            drawValidatedReferenceRangeToSkCanvas(canvas,plan,range.first,range.end,images,text,true,this,grid);
             if(damageFailed_)return false;
             if(retained->suffix){
                 (void)retained->pixelLease.markGpuUse();
@@ -1497,12 +1800,41 @@ void SkiaRenderCache::resetPreparation([[maybe_unused]] const char* reason){
     AXIOM_IF_EVENT("nc_reset semantic=%llu scene=%llu camera=%llu cursor=%llu pending=%u composite_ready=%u body_dependencies=%llu",(unsigned long long)(frame_?frame_->sceneGeneration.value():0),(unsigned long long)(frame_?frame_->sceneReadToken.value():0),(unsigned long long)(frame_?frame_->camera.generation.value():0),(unsigned long long)preparationCursor_,unsigned(bool(pending_)),unsigned(compositeReady_),(unsigned long long)bodyDependencies_.size());
     AXIOM_FRAME_TIMING_ADD(prepare_resets,1);
     pending_.reset();admissions_.clear();admissionReady_=false;preparationCursor_=0;
+    replayBase_=0;replayClip_=SkIRect::MakeEmpty();replayFirst_=0;replayDamageOnly_=replaySparse_=false;
     composite_.reset();compositeLease_.reset();preparedFrame_.reset();streamFrame_=false;compositeReady_=false;
+    settlingObjects_=false;settlingRuns_=false;
 }
-bool SkiaRenderCache::ensureComposite(SkCanvas& canvas,const FramePlan& plan){
+void SkiaRenderCache::bindReplay(const InkReplay* replay){
+    // A retry may lose the navigation proof under memory pressure. Never
+    // continue a clipped job as though it covered a different region or base.
+    if(replayBase_!=(replay?replay->base->uniqueID():0)||
+       (replay&&(replayClip_!=replay->clip||replayFirst_!=replay->first||
+                 replayDamageOnly_!=replay->damageOnly||replaySparse_!=replay->sparse))){
+        resetPreparation("ink replay basis");
+        if(replay){
+            replayBase_=replay->base->uniqueID();
+            replayClip_=replay->clip;replayFirst_=replay->first;
+            replayDamageOnly_=replay->damageOnly;replaySparse_=replay->sparse;
+            preparationCursor_=replayFirst_;
+        }
+    }
+}
+bool SkiaRenderCache::ensureComposite(SkCanvas& canvas,const FramePlan& plan,const InkReplay* replay){
     if(composite_){(void)compositeLease_.markGpuUse();return true;}
     if(!acquireWorkSurface(canvas,composite_,compositeLease_,true,resources::ResourceClass::kCanonicalFrame))return false;
-    drawReferenceBackgroundToSkCanvas(*composite_->getCanvas(),plan);return true;
+    auto* destination=composite_->getCanvas();
+    if(replay){
+        if(!replay->damageOnly){
+            SkPaint copy;copy.setBlendMode(SkBlendMode::kSrc);
+            destination->drawImage(replay->base,0,0,SkSamplingOptions{},&copy);
+        }
+        // The disposable composite owns this clip across cooperative yields.
+        // Abandoning it also discards the clip; provider state is untouched.
+        if(replay->sparse)destination->clipRegion(maskRegion_);
+        else destination->clipIRect(replay->clip);
+    }
+    if(!replayFirst_)drawReferenceBackgroundToSkCanvas(*destination,plan);
+    return true;
 }
 bool SkiaRenderCache::finishComposite(){
     const auto bytes=sizeof(PreparedFrameImage)+128;
@@ -1555,6 +1887,13 @@ bool SkiaRenderCache::acquireWorkSurface(SkCanvas& canvas,sk_sp<SkSurface>& targ
         // Reclaiming an in-flight optional image can itself create the pending
         // release. Keep the remaining dependency/job progress while it retires.
         if(retirementMaySatisfy())return false;
+        // These small local bounds are the only culling proof for strokes
+        // beyond the raster LRU. Keep them across temporary GPU pressure.
+        // Only sacrifice them after pixel reclamation cannot make progress.
+        if(!token&&!inkSupport_.empty()){
+            inkSupport_.clear();
+            token=budget->reserve(kind,bytes,true);
+        }
     }
     if(budget&&!token){
         if(!stagedBodies_&&bodyDependencies_.size()>1){stagedDemand_=bodyDependencies_.size();stagedBodies_=true;bodyDependencies_.clear();resetPreparation("cache-site-1252");}
@@ -1610,6 +1949,9 @@ bool SkiaRenderCache::draw(SkCanvas& canvas,const FramePlan& plan,const Referenc
 
     AXIOM_FRAME_TIMING_SCOPE(drawTiming,cache_draw);
     if(!sourceAdmission_)return false;
+    // A short object run may fall back to Direct while its settling plane
+    // is being recorded. The caller owns that canvas until the slice ends.
+    if(settlingObjects_ && composite_ && canvas.getSurface()==composite_.get())return false;
     // A synchronous draw may overwrite the scratch used by suspended work.
     // Its next cooperative demand must start from a fresh offscreen target.
     if(pending_||composite_)resetPreparation("cache-site-1307");

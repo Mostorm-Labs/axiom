@@ -119,10 +119,19 @@ std::optional<Rect> padTranslatedSweep(Rect worldHull, double translation) noexc
 std::optional<Rect> presentationMaskBounds(std::span<const ReferenceTraversalEntry> entries) noexcept {
     std::optional<Rect> area;
     std::size_t remaining = 8192;
-    for (const auto& entry : entries) for (const auto& mask : entry.presentationEraseMasks) {
-        const auto count = commands(mask);
-        if (!count || count > remaining || !addBounds(area, mask, entry.record.transform)) return {};
-        remaining -= count;
+    // One immutable sweep can be attached to many strokes in the same
+    // pose. Count its control hull once, including during frozen feedback.
+    const ReferenceTraversalEntry* previous = nullptr;
+    for (const auto& entry : entries) {
+        if (entry.presentationEraseMasks.empty()) continue;
+        if (previous && previous->presentationEraseMasks.identity() == entry.presentationEraseMasks.identity() &&
+            previous->record.transform == entry.record.transform) continue;
+        for (const auto& mask : entry.presentationEraseMasks) {
+            const auto count = commands(mask);
+            if (!count || count > remaining || !addBounds(area, mask, entry.record.transform)) return {};
+            remaining -= count;
+        }
+        previous = &entry;
     }
     return area;
 }
@@ -169,8 +178,9 @@ bool NavigationRegions::subtract(Rect damage){
     }
     *this=next;return true;
 }
-MaskPixelDifference maskPixelDifference(std::span<const ReferenceTraversalEntry> before,std::span<const ReferenceTraversalEntry> after) noexcept {
-    if(before.size()!=after.size()||before.size()>512)return {};
+MaskPixelDifference maskPixelDifference(std::span<const ReferenceTraversalEntry> before,
+        std::span<const ReferenceTraversalEntry> after,bool canonicalPlane) noexcept {
+    if(before.size()!=after.size()||before.size()>(canonicalPlane?kMaxAppendWitnessEntries:512))return {};
     MaskPixelDifference result{true,{}};std::size_t work=0;
     for(std::size_t i=0;i<before.size();++i){const auto& a=before[i];const auto& b=after[i];
         if(!bodyEqual(a,b))return {};

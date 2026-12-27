@@ -20,7 +20,7 @@ permissions:
   contents: read
 concurrency:
   group: >-
-    pr-checks-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.pull_request.base.sha }}-${{ github.sha }}-${{ github.event.pull_request.changed_files }}-${{ github.actor_id }}-${{ vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' }}-${{ github.run_attempt }}
+    pr-checks-${{ github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'verify' }}-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.pull_request.base.sha }}-${{ github.sha }}-${{ github.event.pull_request.changed_files }}-${{ github.actor_id }}-${{ vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' }}-${{ github.run_attempt }}
   cancel-in-progress: false
 jobs:
   classify:
@@ -77,6 +77,13 @@ jobs:
             .github/workflows
           fetch-depth: 0
           persist-credentials: false
+      - &current-merge
+        name: Require current PR merge
+        if: success() && !github.event.pull_request.draft
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            await require('./.github/routing/pr-equivalent.cjs').requireCurrent({github, context})
       - run: python3 -m unittest tools.ci.test_release_entry
       - id: prior
         if: >-
@@ -206,6 +213,8 @@ jobs:
           path: plan.json
           retention-days: 1
           if-no-files-found: error
+      # Recheck after planning, immediately before fan-out.
+      - *current-merge
   docs:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'docs')
@@ -531,7 +540,7 @@ jobs:
   apple:
     needs: [classify, mac_bundle, headless]
     if: >-
-      always() && !cancelled() &&
+      always() && !cancelled() && needs.classify.result == 'success' &&
       (contains(fromJSON(needs.classify.outputs.apple_targets || '[]'), 'ios-arm64') ||
       contains(fromJSON(needs.classify.outputs.apple_targets || '[]'), 'ios-simulator-arm64'))
     permissions: &apple-read
@@ -554,7 +563,7 @@ jobs:
             needs.mac_bundle.outputs[matrix.role == 'ios-arm64' && 'device' || 'simulator'] }}
   apple_adapter:
     needs: [classify, mac_bundle, headless]
-    if: always() && !cancelled() && contains(fromJSON(needs.classify.outputs.apple_targets || '[]'), 'adapter')
+    if: always() && !cancelled() && needs.classify.result == 'success' && contains(fromJSON(needs.classify.outputs.apple_targets || '[]'), 'adapter')
     permissions: *apple-read
     uses: ./.github/workflows/pr-apple-check.yml
     with:
@@ -564,7 +573,7 @@ jobs:
       outcome: ${{ needs.headless.outputs.adapter || needs.mac_bundle.outputs.adapter }}
   macos:
     needs: [classify, mac_bundle, headless]
-    if: always() && !cancelled() && contains(fromJSON(needs.classify.outputs.selected), 'macos')
+    if: always() && !cancelled() && needs.classify.result == 'success' && contains(fromJSON(needs.classify.outputs.selected), 'macos')
     permissions: *apple-read
     uses: ./.github/workflows/pr-apple-check.yml
     with:
@@ -574,7 +583,7 @@ jobs:
       reviewed: ${{ needs.classify.outputs.reviewed == 'true' }}
   mac_host:
     needs: [classify, mac_bundle, headless]
-    if: always() && !cancelled() && contains(fromJSON(needs.classify.outputs.selected), 'mac_host')
+    if: always() && !cancelled() && needs.classify.result == 'success' && contains(fromJSON(needs.classify.outputs.selected), 'mac_host')
     permissions: *apple-read
     uses: ./.github/workflows/pr-apple-check.yml
     with:
@@ -640,7 +649,7 @@ jobs:
         run: python3 -m unittest discover -s .github/desktop -v
   infrastructure:
     needs: [classify, semantic]
-    if: "!cancelled() && contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')"
+    if: "!cancelled() && needs.classify.result == 'success' && contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')"
     uses: ./.github/workflows/build-environment-contract.yml
     with:
       linux_proof: ${{ needs.semantic.result == 'success' && needs.semantic.outputs.linux || '' }}
@@ -662,6 +671,10 @@ jobs:
     uses: ./.github/workflows/r1-full-producer-contract.yml
   pr-gate:
     name: pr-gate
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
     if: ${{ always() }}
     needs: [classify, target_linux, web_server, windows_native, rnw, windows_remote, cli, identity, headless, skia_tests, win_sdk, mac_bundle, mac_host, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
     runs-on: ubuntu-24.04
@@ -676,7 +689,11 @@ jobs:
         run: exit 1
       - uses: actions/checkout@v4
         if: ${{ !cancelled() }}
-        with: {persist-credentials: false, sparse-checkout: tools/ci}
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/ci
+            .github/routing
       - name: Verify equivalent metadata event
         if: always() && needs.classify.outputs.prior != ''
         env:
@@ -692,3 +709,13 @@ jobs:
           SELECTION: ${{ needs.classify.outputs.selected }}
           NEEDS: ${{ toJSON(needs) }}
         run: python3 -m tools.ci.pr_gate
+      - name: Revalidate metadata proof
+        if: success() && needs.classify.outputs.prior != ''
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          PRIOR: ${{ needs.classify.outputs.prior }}
+        with:
+          script: |
+            const prior = await require('./.github/routing/pr-equivalent.cjs')({github, context})
+            if (!prior || prior !== process.env.PRIOR) throw Error('Metadata proof changed')
+      - *current-merge

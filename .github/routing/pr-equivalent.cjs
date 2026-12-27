@@ -62,3 +62,19 @@ module.exports = async function equivalent({github, context}) {
       live.merge_commit_sha !== context.sha || !success(fresh) || fresh.display_title !== last.display_title) return ''
   return String(last.id)
 }
+
+// A matching head alone does not identify the merge tested by this run.
+module.exports.requireCurrent = async function requireCurrent({github, context}) {
+  const pr = context.payload.pull_request
+  // The PR snapshot can lag a push to its base branch.
+  const [{data: live}, {data: base}] = await Promise.all([
+    github.rest.pulls.get({...context.repo, pull_number: pr.number}),
+    github.rest.git.getRef({...context.repo, ref: 'heads/' + pr.base.ref}),
+  ])
+  if (base.object.sha !== pr.base.sha || live.state !== 'open' || live.draft !== false || live.id !== pr.id ||
+      live.number !== pr.number || !live.head.repo || !live.base.repo ||
+      live.head.repo.id !== pr.head.repo.id || live.base.repo.id !== pr.base.repo.id ||
+      live.head.sha !== pr.head.sha || live.base.sha !== pr.base.sha ||
+      live.base.ref !== pr.base.ref || live.merge_commit_sha !== context.sha)
+    throw Error('PR no longer matches the tested merge')
+}

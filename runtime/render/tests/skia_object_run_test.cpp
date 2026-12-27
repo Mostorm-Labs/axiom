@@ -154,6 +154,44 @@ struct Fixture {
     }
 };
 
+void imageLifetimeAndPan() {
+    Fixture f;
+    semantic::ImageContent content;
+    content.resource_id = semantic::ResourceId{id(87001)};
+    content.width = 24; content.height = 24;
+    content.intrinsic_width = 1; content.intrinsic_height = 1;
+    auto decoded = f.images.resolve(content.resource_id);
+    auto image = f.images.resolveSkImage(content.resource_id);
+    SkPixmap pixels;
+    require(image && image->peekPixels(&pixels) && pixels.addr() == decoded->rgba.data(),
+            "raster should borrow immutable decoded pixels");
+    std::weak_ptr<const DecodedImage> held = decoded;
+    decoded.reset();
+    f.resources.markMissing(id(87001));
+    require(!f.images.resolveSkImage(content.resource_id) && !held.expired(),
+            "an in-flight raster must retain its previous generation");
+    image.reset();
+    require(held.expired(), "missing resource pinned the previous raster");
+    f.resources.publish(id(87001), load(G47_IMAGE_FIXTURE));
+    Objects entries;
+    for (unsigned i = 0; i < 10; ++i)
+        entries.push_back(object(150+i, Kind::kImage, content, 24+32*i, 32));
+    f.check(f.plan(entries), "image cold");
+    const auto cold = f.cache.objectPixels;
+    require(cold.builds == entries.size(), "expected independent image rasters");
+    entries.erase(entries.begin());
+    WorldToViewAffine camera{};
+    camera.tx = -12;
+    f.check(f.plan(entries, camera), "pan after culling one neighbouring image");
+    require(f.cache.objectPixels.hits == cold.hits + entries.size() &&
+            f.cache.objectPixels.builds == cold.builds, "pan discarded reusable image rasters");
+    camera.tx += .5;
+    f.check(f.plan(entries, camera), "fractional image pan");
+    require(f.cache.objectPixels.builds > cold.builds, "fractional translation reused stale sampling");
+    f.resources.markMissing(id(87001));
+    f.check(f.plan(entries, camera), "image generation change after pan");
+}
+
 void edits() {
     Fixture f;
     auto entries = shapes(64);
@@ -295,6 +333,7 @@ void deviceAndBudget() {
 }
 } // namespace
 int main() {
+    imageLifetimeAndPan();
     edits();
     content();
     deviceAndBudget();

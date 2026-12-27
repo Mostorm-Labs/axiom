@@ -4202,8 +4202,10 @@ bool CanvasEditingRuntime::eraserFinish(std::uint64_t pointerId) noexcept {
 
   if (std::this_thread::get_id() != ownerThread_ || publicationCallbackActive_) return false;
   std::lock_guard lock(previewStateMutex_);
-  liveErasePreview_.reset();
+  // The frozen trace still needs the last visible candidate set until
+  // the worker returns. A new contact or terminal intent releases it.
   if(freezeCpuPendingContact(pointerId))return true;
+  liveErasePreview_.reset();
   bool committed=false;
   try {
   const bool objectEraser=toolMode_==ToolMode::kObjectEraser;

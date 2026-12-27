@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: skia-sdk-r1-full-${{ github.ref }}
+  group: skia-sdk-r1-full-${{ github.event_name == 'pull_request' && format('{0}-{1}', github.run_id, github.run_attempt) || github.ref }}
   cancel-in-progress: true
 
 env:

@@ -22,7 +22,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: g0-adapter-${{ inputs.platform }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: g0-adapter-${{ inputs.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
   cancel-in-progress: true
 jobs:
   android-instrumentation:
