@@ -1,3 +1,5 @@
+#include "../../semantic/src/component_profile.hpp"
+#include "canvas/semantic/reference_object_store.hpp"
 #include "canvas/foundation/internal/g5_observation.hpp"
 namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/scene/incremental_runtime_coordinator.hpp"
@@ -276,6 +278,47 @@ void IncrementalRuntimeCoordinator::abortPublication() noexcept {
     publicationGate_.observation = nullptr;
     publicationGate_.observationContext = nullptr;
 }
+
+bool IncrementalRuntimeCoordinator::prepareComponentProjection(const ISemanticSceneCompiler& compiler,
+    const semantic::ObjectStore& post, const semantic::ResourceManifest& manifest,
+    semantic::SemanticGeneration generation) noexcept try {
+    if (intentScene_ || intentRuntime_ || publicationGate_.transactionActive || !post.designState() ||
+        post.size() != 1 || runtimeScene_.generation() != binding_._scene.semanticGeneration() ||
+        generation < runtimeScene_.generation() ||
+        binding_._scene.revision().value() == std::numeric_limits<std::uint64_t>::max()) return false;
+    auto live = post.allObjects();
+    if (live.size() != 1) return false;
+    auto child = semantic::internal::componentOccurrence(*post.designState(), live.front(), manifest);
+    if (!child) return false;
+    // Compile a transient Group and resolved Shape through the regular
+    // compiler. Neither derived record is inserted into the canonical store.
+    auto& group = live.front();
+    group.kind = semantic::ObjectKind::kGroup;
+    group.content = semantic::GroupContent{};
+    semantic::ReferenceObjectStore empty;
+    semantic::StagedObjectView projection(empty);
+    if (!projection.stageCreate(group) || !projection.stageCreate(std::move(*child))) return false;
+    const semantic::SemanticReadView view(projection, generation, &manifest);
+    if (checkpointFails(RuntimeCheckpoint::kBeforeRuntimePrepare)) return false;
+    auto runtime = runtimeScene_.prepare(view);
+    if (!runtime || checkpointFails(RuntimeCheckpoint::kAfterRuntimePrepare) ||
+        checkpointFails(RuntimeCheckpoint::kBeforeBoundsPrepare)) return false;
+    auto snapshot = compiler.compileFull(view);
+    if (!snapshot || checkpointFails(RuntimeCheckpoint::kAfterBoundsPrepare)) return false;
+    snapshot.value().sourceRevision = SceneRevision(std::max(binding_._scene.revision().value()+1U, generation.value()));
+    auto scene = binding_._scene.prepareIntent(std::move(snapshot.value()), generation,
+        &IncrementalRuntimeCoordinator::transactionCheckpoint, this, true);
+    if (!scene) return false;
+    runtimeScene_._stableProjection = runtimeScene_._projection;
+    runtimeScene_._stableLookup = runtimeScene_._lookup;
+    binding_._scene._stablePublishedRecords = binding_._scene._publishedRecords;
+    binding_._scene._stablePublishedBounds = binding_._scene._publishedBounds;
+    binding_._scene._stableInvalidationGeneration = binding_._scene._invalidationGeneration;
+    binding_._scene._stablePublishedInvalidation = binding_._scene._publishedInvalidation;
+    intentRuntime_ = std::move(runtime.value());
+    intentScene_ = std::move(scene.value());
+    return true;
+} catch (...) { abortIntent(); return false; }
 
 bool IncrementalRuntimeCoordinator::prepareFirstFrameIntent(const scene::internal::FirstFrameRead& read) {
     if (intentScene_ || intentRuntime_ || publicationGate_.transactionActive) return false;

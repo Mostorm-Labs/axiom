@@ -1,3 +1,4 @@
+#include "component_profile.hpp"
 #include "canvas/scene/paint_order.hpp"
 #include "canvas/semantic/internal/managed_fonts.hpp"
 #include "canvas/foundation/internal/g5_observation.hpp"
@@ -2155,7 +2156,7 @@ std::optional<internal::FirstComponentReceipt> internal::FirstComponentSubmitter
   canvas::qualification::FaultScope fault{owner.fc08Qualification_.get()};
 #endif
   if (builder != &buildFirstComponentOperation ||
-      owner.emptyFrameRequestActive_ || owner.frameRecoveryActive_ || owner.frameCompensationActive_ ||
+      owner.designIdReserved() || owner.emptyFrameRequestActive_ || owner.frameRecoveryActive_ || owner.frameCompensationActive_ ||
       !owner.operationNamespaceBound_ || !owner.multiSelectionPermissionAllowed_ || !owner.textReady() ||
       owner.explicitIntentActive_ || owner.appearanceSession_ || !owner.readOnlyObjects_.empty() ||
       owner.semanticObjects_.size() != 0 || owner.semanticObjects_.designState() ||
@@ -2271,14 +2272,15 @@ std::optional<internal::FirstComponentReceipt> internal::FirstComponentSubmitter
       owner.multiSelectionPermissionRevision_ != permissionRevision ||
       owner.canonicalCommitClock_.lastCommittedOrdinal() != basisOrdinal || owner.canonicalCommitClock_.runtimeEpoch() != basisEpoch ||
       semantic::internal::AcceptedOperationAccess::find(owner.appliedOperations_, operation)) return std::nullopt;
-  // Existing Engine rejects component design plans. The owner does not call
-  // History or publish a receipt until Engine, Scene and recovery are ready.
-  {
-    struct Lane final { bool& active; explicit Lane(bool& value) noexcept : active(value) { active = true; }
-      ~Lane() { active = false; } } lane(owner.publicationCallbackActive_);
-    (void)owner.operationEngine_.prepare(*candidate, {owner.semanticObjects_, owner.appliedOperations_, owner.resourceManifestPort_});
-  }
-  return std::nullopt;
+  CanvasEditingRuntime::FirstFrameReservation reservation{std::move(*candidate), owner.nextObjectIdentityOrdinal_,
+      owner.nextHistoryOperationOrdinal_, nextObject, nextOperation, permissionRevision};
+  struct Release final {
+    CanvasEditingRuntime& owner;
+    ~Release() { owner.reservedFirstFrame_ = nullptr; }
+  } release{owner};
+  owner.reservedFirstFrame_ = &reservation;
+  if (!owner.history_.executeUndoable(reservation.operation) || !reservation.committed) return std::nullopt;
+  return FirstComponentReceipt{ids, owner.semanticGeneration_.current(), owner.lastAppliedCommit_->commit_stamp};
 } catch (...) { return std::nullopt; }
 
 std::optional<foundation::ObjectId> CanvasEditingRuntime::createEmptyFrame(
@@ -2912,17 +2914,18 @@ std::optional<CanvasEditingRuntime::AdoptionEvidence> CanvasEditingRuntime::prep
       acceptedAdoptionEvidence_ || !readOnlyObjects_.empty() || view->size() > 1414) return std::nullopt;
   constexpr std::size_t limit = 16U * 1024U * 1024U, workLimit = 2000000U;
   std::size_t bytes = 0, nodes = 0, paragraphs = 0, runs = 0;
-  // Only a bounded Frame-only state is supported until the identity owner
-  // supplies the budgeted component/source-path review. Avoid an unbounded
-  // whole-state comparison before these shape and collection checks.
   const auto& state = *edit->after;
-  if (state.version != 1 || !state.definitions.empty() || !state.variables.empty() || !state.modes.empty() ||
+  const bool component = !state.definitions.empty();
+  if (component && (view->size() || post.size() != 1 || edit->objects.size() != 1 ||
+      !edit->objects.front().after || !semantic::internal::componentOccurrence(
+          state, *edit->objects.front().after, *resourceManifestPort_))) return std::nullopt;
+  if (state.version != 1 || !state.variables.empty() || !state.modes.empty() ||
       state.active_mode_id || !state.bindings.empty() || !state.local_overrides.empty() || !state.ranges.empty() ||
       state.document_identities.size() > 65535 || state.scoped_identities.size() > 65535) return std::nullopt;
   nodes = 3U * (state.document_identities.size() + state.scoped_identities.size());
   for (const auto* records : {&state.document_identities, &state.scoped_identities})
     for (const auto& identity : *records)
-      if (identity.origin.initial_path || identity.origin.copy_source || identity.current_path) return std::nullopt;
+      if (!component && (identity.origin.initial_path || identity.origin.copy_source || identity.current_path)) return std::nullopt;
   if (post.designState() != edit->after) return std::nullopt;
   const auto charge = [&](std::size_t n) { if (n > limit - bytes) return false; bytes += n; return true; };
   const auto node = [&] { if (nodes == workLimit) return false; ++nodes; return charge(1024); };
@@ -6084,7 +6087,10 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
   } rollback{*sceneCoordinator_};
   // FirstFrameRead::inspect has already returned. Scene performs its own
   // single inspection; nesting it inside the previous callback would reject.
-  if (!sceneCoordinator_->prepareFirstFrameIntent(staged)) return Disposition::kRejected;
+  if (plan.creates.front().kind == semantic::ObjectKind::kComponentInstance) {
+    if (!sceneCoordinator_->prepareComponentProjection(*sceneCompiler_, post, *resourceManifestPort_,
+            record.after_generation)) return Disposition::kRejected;
+  } else if (!sceneCoordinator_->prepareFirstFrameIntent(staged)) return Disposition::kRejected;
   publicationCallbackActive_ = true;
   semantic::internal::observeIntentPrepare(131U, 0U);
   publicationCallbackActive_ = false;
@@ -6691,8 +6697,15 @@ SnapshotRestoreOutcome CanvasEditingRuntime::restoreSnapshotBeforeSurface(const 
       pending.owner = sceneCoordinator_.get();
       const auto* frame = snapshot.objects.empty() ? nullptr : &snapshot.objects.front();
       const auto epoch = presentationResourceEpoch_;
-      if (!sceneCoordinator_->prepareFirstFrameRecovery(frame, *root, snapshot.manifest, documentId_,
-              semanticGeneration_.current(), epoch, snapshot.manifest.manifest_revision) ||
+      bool ready = false;
+      if (frame && frame->kind == semantic::ObjectKind::kComponentInstance) {
+        semantic::StagedObjectView staged(semanticObjects_);
+        staged.stageDesignState(root);
+        ready = staged.stageCreate(*frame) && sceneCoordinator_->prepareComponentProjection(
+            *sceneCompiler_, staged, snapshot.manifest, semanticGeneration_.current());
+      } else ready = sceneCoordinator_->prepareFirstFrameRecovery(frame, *root, snapshot.manifest, documentId_,
+              semanticGeneration_.current(), epoch, snapshot.manifest.manifest_revision);
+      if (!ready ||
           !sceneCoordinator_->intentBasisMatches() || epoch != presentationResourceEpoch_ ||
           resourceManifestPort_ != &manifest || surface_.available || closed_ || snapshot.document_id != documentId_)
         return SnapshotRestoreOutcome::kSceneFailed;

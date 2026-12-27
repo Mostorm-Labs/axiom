@@ -96,6 +96,8 @@ class IncrementalRuntimeCoordinator final {
   private:
     friend class interaction::CanvasEditingRuntime;
     [[nodiscard]] bool prepareFirstFrameCompensation(const scene::internal::FirstFrameRead&) noexcept;
+    [[nodiscard]] bool prepareComponentProjection(const ISemanticSceneCompiler&, const semantic::ObjectStore&,
+        const semantic::ResourceManifest&, semantic::SemanticGeneration) noexcept;
     [[nodiscard]] bool prepareFirstFrameIntent(const scene::internal::FirstFrameRead&);
     // Synchronous owner-only reservation for verified flat Frame graphs.
     [[nodiscard]] bool prepareFirstFrameRecovery(const semantic::ObjectRecord*,

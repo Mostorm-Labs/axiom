@@ -1,3 +1,4 @@
+#include "component_profile.hpp"
 #include "canvas/semantic/operation_engine.hpp"
 
 #include "canvas/semantic/applied_operation_ledger.hpp"
@@ -188,7 +189,27 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareFirstFrameInten
     const Operation& operation, IndexedObjectStore& objects, ResourceManifest& manifest,
     AppliedOperationLedger& applied, const SemanticGenerationState& generation,
     const CanonicalCommitClock& clock) const {
-    if (!internal::boundedFirstEmptyFrameInput(operation)) return {};
+    if (!internal::boundedFirstEmptyFrameInput(operation)) {
+        // Only the private owner lane can stage a component. Ordinary
+        // prepare/apply and external replay retain their existing fence.
+        const auto* edit = std::get_if<EditDesignStateOpV1>(&operation.payload);
+        if (!edit || edit->before || !edit->after || edit->inverse_of_operation_id ||
+            !edit->text_transitions.empty() || edit->objects.size() != 1 || !edit->objects.front().after ||
+            objects.size() || objects.designState() || generation.current().value() ||
+            clock.lastCommittedOrdinal().value() || !internal::componentOccurrence(
+                *edit->after, *edit->objects.front().after, manifest) ||
+            !validateEnvelope(operation, OperationFieldPresence{true,true}).ok() ||
+            !validatePayloadStructure(operation).ok() ||
+            internal::preflightIdentityTransition(operation.document_id, operation.id, {}, edit->after->document_identities, applied).issue !=
+                internal::IdentityPreflightIssue::kNeedsFinalValidation) return {};
+        const auto normalized = normalizeOperation(operation);
+        if (!normalized.ok() || normalized.value.payload != operation.payload) return {};
+        PreparedApplyPlan plan;
+        plan.operation = operation;
+        if (!internal::prepareDesignStateTransitions(*edit, objects, plan).ok()) return {};
+        return prepareIntentInternal(std::span<const Operation>(&operation, 1), ApplySource::kLocalInteraction,
+            objects, manifest, applied, generation, clock, false, &plan);
+    }
     return prepareIntentInternal(std::span<const Operation>(&operation, 1), ApplySource::kLocalInteraction,
         objects, manifest, applied, generation, clock, true);
 }
@@ -243,15 +264,15 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareIntentInternal(
     std::span<const Operation> operations, ApplySource source, IndexedObjectStore& objects,
     ResourceManifest& manifest, AppliedOperationLedger& applied,
     const SemanticGenerationState& generation, const CanonicalCommitClock& clock, bool firstFrame,
-    const PreparedApplyPlan* verifiedCompensation) const try {
+    const PreparedApplyPlan* verifiedDesignPlan) const try {
 #if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
     if (canvas::qualification::observing(fc08Qualification_)) return {};
     canvas::qualification::FaultScope fault{fc08Qualification_.get()};
     canvas::qualification::ApplyContext qualification{fc08Qualification_.get(), this,
         generation.current().value(), clock.lastCommittedOrdinal().value(), canvas::qualification::kApplyPlan};
 #endif
-    if (operations.empty() || (verifiedCompensation && (firstFrame || operations.size() != 1 || source != ApplySource::kUndoRedo ||
-        verifiedCompensation->operation.id != operations.front().id)) || (firstFrame && (operations.size() != 1 ||
+    if (operations.empty() || (verifiedDesignPlan && (firstFrame || operations.size() != 1 || (source != ApplySource::kUndoRedo && source != ApplySource::kLocalInteraction) ||
+        verifiedDesignPlan->operation.id != operations.front().id)) || (firstFrame && (operations.size() != 1 ||
         source != ApplySource::kLocalInteraction ||
         !internal::boundedFirstEmptyFrameInput(operations.front()))) || clock.runtimeEpoch().value() == 0 ||
         operations.size() > std::numeric_limits<std::uint64_t>::max() - generation.current().value() ||
@@ -290,9 +311,9 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareIntentInternal(
              kind != OperationKind::kInsertObjects && kind != OperationKind::kRestoreObjects &&
              kind != OperationKind::kDeleteObjects && kind != OperationKind::kSetSectionContent &&
              kind != OperationKind::kEditContainerTopology && kind != OperationKind::kEditTable &&
-             !((firstFrame || verifiedCompensation) && kind == OperationKind::kEditDesignState)) || !ids.insert(operation.id).second) return {};
+             !((firstFrame || verifiedDesignPlan) && kind == OperationKind::kEditDesignState)) || !ids.insert(operation.id).second) return {};
         const auto& beforeState = *state->stages.back();
-        auto prepared = verifiedCompensation ? PrepareResult{PrepareDisposition::kPrepared, {}, *verifiedCompensation}
+        auto prepared = verifiedDesignPlan ? PrepareResult{PrepareDisposition::kPrepared, {}, *verifiedDesignPlan}
                                              : prepare(operation, {beforeState, applied, &manifest});
         if (prepared.disposition != PrepareDisposition::kPrepared || !prepared.plan ||
             prepared.plan->manifest) return {};
