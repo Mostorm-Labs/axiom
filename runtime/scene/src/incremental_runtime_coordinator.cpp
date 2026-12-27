@@ -511,7 +511,7 @@ bool IncrementalRuntimeCoordinator::prepareThemeProjection(const ISemanticSceneC
     const bool recovery = !input.changes;
     if (intentScene_ || intentRuntime_ || publicationGate_.transactionActive ||
         input.before_generation != runtimeScene_.generation() || input.after_generation != input.post_state.generation() ||
-        (input.post_state.size() != 2 && (frame || input.post_state.size() != 1)) || !input.post_state.manifest()) return false;
+        (input.post_state.size() != 2 && input.post_state.size() != (frame ? 4 : 1)) || !input.post_state.manifest()) return false;
     if (recovery) {
         if (input.after_generation != input.before_generation || !runtimeScene_.records().empty() ||
             !binding_._scene.read().records().empty()) return false;
@@ -524,7 +524,14 @@ bool IncrementalRuntimeCoordinator::prepareThemeProjection(const ISemanticSceneC
     if (frame) {
         if (frame->kind != semantic::ObjectKind::kFrame || frame->placement.parent_id ||
             !std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0 ||
-            width > 1000000 || height > 1000000 || objects.size() != 2) return false;
+            width > 1000000 || height > 1000000 || (objects.size() != 2 && objects.size() != 4)) return false;
+        if (objects.size() == 4) {
+            const auto group = std::ranges::find(objects, semantic::ObjectKind::kGroup, &semantic::ObjectRecord::kind);
+            if (group == objects.end() || group->placement.parent_id ||
+                std::ranges::none_of(objects, [&](const auto& o) {
+                    return o.placement.parent_id == group->id && semantic::internal::componentShape(o);
+                })) return false;
+        }
         for (auto kind : {semantic::ObjectKind::kRichText, semantic::ObjectKind::kShape})
             if (std::ranges::none_of(objects, [&](const auto& o) { return o.kind == kind && !o.placement.parent_id; })) return false;
         if (!recovery && !input.changes->objects().empty()) {
@@ -569,7 +576,18 @@ bool IncrementalRuntimeCoordinator::prepareProjectedIntent(const ISemanticSceneC
         if (!snapshot) return false;
         if (frame) {
             auto projection = std::move(runtime.value().projection);
-            if (projection.records.size() != 2 || snapshot.value().records.size() != 2) return false;
+            const auto count = input.post_state.size();
+            if (projection.records.size() != count || snapshot.value().records.size() != count) return false;
+            // In canonical order the instance precedes the Frame. Keep the
+            // materialized child with its group, outside Frame geometry.
+            const std::uint64_t frameOrder = count == 4 ? 3 : 1;
+            const auto order = [&](semantic::ObjectId id) -> std::uint64_t {
+                const auto* o = input.post_state.find(id);
+                if (!o) return 0;
+                if (o->kind == semantic::ObjectKind::kGroup) return 1;
+                if (o->placement.parent_id) return 2;
+                return frameOrder + (o->kind == semantic::ObjectKind::kShape ? 1 : 2);
+            };
             const WorldRect bounds{0, 0, static_cast<float>(width), static_cast<float>(height)};
             RuntimeSceneRecord root;
             root.objectId = frame->id;
@@ -580,28 +598,34 @@ bool IncrementalRuntimeCoordinator::prepareProjectedIntent(const ISemanticSceneC
             root.content = frame->content;
             root.derivedGeometry = scene::FrameBoundaryGeometry{width, height};
             root.geometryBounds = root.visualBounds = root.worldBounds = bounds;
-            root.hierarchyOrder = 1;
+            root.hierarchyOrder = frameOrder;
             RuntimeSceneProjection complete;
             complete.generation = input.after_generation;
-            complete.records.push_back(std::move(root));
+            if (frameOrder == 1) complete.records.push_back(std::move(root));
             for (auto child : projection.records) {
-                child.placement.parent_id = frame->id;
-                child.hierarchyOrder = child.kind == semantic::ObjectKind::kShape ? 2 : 3;
+                child.hierarchyOrder = order(child.objectId);
+                if (!child.hierarchyOrder) return false;
+                if (child.hierarchyOrder > frameOrder) {
+                    child.placement.parent_id = frame->id;
+                    child.placement.order_key = semantic::OrderKey({static_cast<std::uint8_t>(child.hierarchyOrder - frameOrder)});
+                }
                 if (child.kind == semantic::ObjectKind::kRichText && (!child.textLayout ||
                     child.textLayout->usesSubstitutedFont || child.textLayout->runs.empty() ||
                     !child.textLayout->diagnostics.empty())) return false;
                 complete.records.push_back(std::move(child));
+                if (frameOrder == 3 && complete.records.size() == 2) complete.records.push_back(std::move(root));
             }
             runtime.value() = RuntimeScene::PreparedPublication(std::move(complete));
             runtime.value().fullProjectionAuthority = true;
             auto& records = snapshot.value().records;
             for (auto& child : records) {
-                child.hierarchyOrder = child.kind == SceneObjectKind::kShape ? 2 : 3;
+                child.hierarchyOrder = order(child.objectId);
+                if (!child.hierarchyOrder) return false;
                 child.orderKey = SceneOrderKey(child.hierarchyOrder);
             }
-            records.insert(records.begin(), SceneRecord{frame->id, SceneOrderKey(1), SceneObjectKind::kFrame,
+            records.insert(records.begin() + (frameOrder - 1), SceneRecord{frame->id, SceneOrderKey(frameOrder), SceneObjectKind::kFrame,
                 static_cast<SceneRecordFlags>(5), bounds, ContentRevision(input.after_generation.value()), {1,1}, {1,1},
-                frame->transform, scene::FrameBoundaryGeometry{width,height}, {}, 1});
+                frame->transform, scene::FrameBoundaryGeometry{width,height}, {}, frameOrder});
         }
         // Scene revisions also advance for derived resource publications, so
         // they must not be forced to equal the semantic generation.

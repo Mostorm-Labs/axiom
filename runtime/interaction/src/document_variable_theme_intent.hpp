@@ -28,6 +28,8 @@ struct ThemeReceipt final {
 struct FirstComponentReceipt;
 class ThemeSubmitter final {
  public:
+    [[nodiscard]] static std::optional<ThemeReceipt> bindLayout(CanvasEditingRuntime&,
+        const semantic::SemanticReadView&, const FirstComponentReceipt&, const ThemeRequest&);
     [[nodiscard]] static std::optional<ThemeReceipt> bindInstance(CanvasEditingRuntime&,
         const semantic::SemanticReadView&, const FirstComponentReceipt&,
         semantic::ColorValue initial, semantic::ColorValue alternate);
