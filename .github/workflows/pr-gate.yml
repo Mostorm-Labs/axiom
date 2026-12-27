@@ -30,10 +30,11 @@ jobs:
       pull-requests: read
     runs-on: ubuntu-24.04
     outputs:
+      bundle_roles: ${{ steps.select.outputs.bundle_roles }}
       local_bundle: >-
         ${{ steps.select.outputs.bundle_ready == 'true' && github.run_attempt == 1 &&
-        steps.select.outputs.mac == 'hosted' &&
-        !contains(fromJSON(steps.select.outputs.groups || '[]'), 'mac') &&
+        (steps.select.outputs.mac == 'hosted' || steps.select.outputs.mac == 'single') &&
+        steps.select.outputs.bundle_roles != '' && steps.select.outputs.bundle_roles != '[]' &&
         vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02') ||
         ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03') ||
         (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'local-first' ||
@@ -45,7 +46,7 @@ jobs:
         github.triggering_actor == github.actor && github.base_ref == 'main' &&
         vars.AXIOM_APPLE_REVIEW == format('{0}:{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) }}
       reviewed: >-
-        ${{ steps.select.outputs.mac == 'single' &&
+        ${{ steps.select.outputs.bundle_ready != 'true' && steps.select.outputs.mac == 'single' &&
         (!contains(fromJSON(steps.select.outputs.selected || '[]'), 'apple') ||
         (contains(fromJSON(steps.select.outputs.apple_targets), 'ios-arm64') &&
         contains(fromJSON(steps.select.outputs.apple_targets), 'adapter'))) &&
@@ -388,6 +389,7 @@ jobs:
       (needs.classify.outputs.mac == 'single' || needs.classify.outputs.mac == 'hosted')
     uses: ./.github/workflows/pr-mac.yml
     with:
+      bundle_roles: ${{ needs.classify.outputs.bundle_roles }}
       local_bundle: ${{ needs.classify.outputs.local_bundle == 'true' }}
       check_targets: ${{ contains(fromJSON(needs.classify.outputs.groups), 'mac') }}
       pr_targets: ${{ needs.classify.outputs.targets }}

@@ -50,7 +50,10 @@ def mac_proof(selection, needs, env):
             roles = json.loads(plan["apple_targets"])
             if "mac_host" in selection:
                 roles.append("mac_host")
-            if (plan.get("local_bundle") != "true" or mode != "hosted" or "mac" in json.loads(plan["groups"])
+            tasks = targets.subset("mac", json.loads(plan["targets"]))
+            roles.extend(tasks)
+            if (plan.get("local_bundle") != "true" or mode not in ("hosted", "single")
+                    or not set(tasks) <= targets.LOCAL_MAC
                     or proof["roles"] != sorted(roles) or not roles or len(roles) != len(set(roles))
                     or proof["runner"] not in (490, 666) or proof["attempt"] != 1
                     or env["GITHUB_RUN_ATTEMPT"] != "1" or dispatch["attempt"] != 1

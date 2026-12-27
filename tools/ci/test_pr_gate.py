@@ -81,6 +81,27 @@ def combined(selection, simulator="true", reviewed=False, roles=None):
 
 
 class GateTests(unittest.TestCase):
+    def test_local_bundle_keeps_distinct_attempt_and_exact_targets(self):
+        selection = ["macos", "mac_host"]
+        needs = combined(selection)
+        plan = needs["classify"]["outputs"]
+        plan.update(local_bundle="true", targets='["apple-host"]', groups='["mac"]')
+        outputs = needs["mac_bundle"]["outputs"]
+        proof = dict(parent=42, child=88, proxy=100, job=101, runner=490, attempt=1,
+                     base="base", head="head", tree=TREE, merge=ENV["GITHUB_SHA"],
+                     inner="a"*64, outer="sha256:"+"b"*64, artifact=17,
+                     roles=["apple-host","mac_host","macos-arm64"])
+        with tempfile.TemporaryDirectory() as root:
+            event = Path(root) / "event.json"
+            event.write_text(json.dumps(dict(pull_request=dict(base=dict(sha="base"),head=dict(sha="head")))))
+            env = ENV | dict(GITHUB_EVENT_PATH=str(event), GITHUB_RUN_ATTEMPT="1")
+            outputs["evidence"] = json.dumps(proof)
+            self.assertTrue(check(selection, needs, env))
+            for bad in [dict(child=42),dict(roles=["macos-arm64"]),dict(tree="wrong"),dict(head="stale"),
+                        dict(artifact=0),dict(runner=89),dict(attempt=2),dict(inner="")]:
+                outputs["evidence"] = json.dumps(proof | bad)
+                self.assertFalse(check(selection, needs, env))
+
     def test_windows_native_gate_requires_independent_adapter_and_consumers(self):
         needs = combined(["windows"])
         needs["classify"]["outputs"]["targets"] = '["windows-link"]'

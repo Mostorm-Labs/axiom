@@ -46,7 +46,7 @@ test('only a reviewed same-repository pair splits the bundle',()=>{
   const eligible=new Function('github','vars','steps','format','startsWith','contains','fromJSON','return !!('+bundleExpr+')')
   function bundle(g={},v={},overrides={}) {
     return eligible({...github,run_attempt:1,...g},{...vars,...v},
-      {select:{outputs:{mac:'hosted',groups:'[]',bundle_ready:'true',...overrides}}},
+      {select:{outputs:{mac:'hosted',groups:'[]',bundle_roles:'["macos-arm64"]',bundle_ready:'true',...overrides}}},
       (_,b,h)=>b+':'+h,(s,p)=>s.startsWith(p),(list,value)=>list.includes(value),JSON.parse)
   }
   assert.equal(bundle(),true)
@@ -55,7 +55,7 @@ test('only a reviewed same-repository pair splits the bundle',()=>{
   for (const g of [{run_attempt:2},{actor:'other'},{triggering_actor:'other'},
       {event:{action:'opened',pull_request:{...pr,head:{repo:{full_name:'fork'},sha:'h'}}}}])
     assert.equal(bundle(g),false)
-  for (const o of [{mac:'headless'},{groups:'["mac"]'},{bundle_ready:''}])
+  for (const o of [{mac:'headless'},{bundle_roles:'[]'},{bundle_ready:''}])
     assert.equal(bundle({},{},o),false)
   assert.equal(check(),true)
   assert.equal(check({}, {}, 'single', ['target_linux']),true)

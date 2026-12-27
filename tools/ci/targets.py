@@ -336,7 +336,7 @@ def eligibility(path, base, ancestor, head, merge):
     return ""
 
 
-def resolve(path, original, refs, modes, allow_reductions, *, apple_enabled=True):
+def resolve(path, original, refs, modes, allow_reductions, *, apple_enabled=True, frozen=False):
     if path.startswith(render_routes.ROOT):
         result = render_routes.route(git, path, original, refs, modes["render"], allow_reductions)
         if result:
@@ -349,6 +349,8 @@ def resolve(path, original, refs, modes, allow_reductions, *, apple_enabled=True
                 lanes.update(TASKS[task][1].split())
             return lanes, set(expand_tasks(tasks)), proof
     node = owner(path)
+    if frozen and node == "web-races":
+        node = "project"  # previously exercised in the Mac project suite
     if node is None or set(original) == {"docs"}:
         return set(original), set(), {}
     lanes, tasks, edges = propagate(node)
@@ -444,6 +446,20 @@ def emit(name, value, env):
         print(name + "=" + json.dumps(value, separators=(",", ":")), file=output)
 
 
+# Source-only build checks without live MCP, listening sockets or signing.
+LOCAL_MAC = {"apple-build", "apple-runtime", "apple-host", "metal", "ink-work", *render_routes.TESTS}
+
+
+def bundle_roles(plan):
+    tasks = subset("mac", plan["targets"])
+    if plan["mac"] == "headless" or not set(tasks) <= LOCAL_MAC:
+        return []
+    roles = list(plan["apple_targets"])
+    if "mac_host" in plan["selected"]:
+        roles.append("mac_host")
+    return sorted(roles + tasks) if roles else []
+
+
 def emit_plan(plan, env):
     source = identity(env)
     if source["tree"] != plan["tree"] or source["merge"] != plan["merge"]:
@@ -454,6 +470,7 @@ def emit_plan(plan, env):
             or plan["target_policy"] != digest()):
         raise ValueError("invalid task graph or unreviewed policy")
     roles = apple_targets.validate(plan["apple_targets"], plan["selected"], plan["simulator"], tasks)
+    emit("bundle_roles", bundle_roles(plan), env)
     emit("apple_targets", roles, env)
     emit("targets", tasks, env)
     emit("groups", groups(tasks), env)
@@ -484,6 +501,17 @@ def check_receipts(selection, needs, source):
         job = ("headless" if "headless" in selection else "mac_bundle") if group == "mac" else group
         result = needs[job]
         proof = json.loads(result["outputs"]["target_proof"])
+        if group == "mac" and "parent" in proof:
+            # Preserve the actual child identity. Never rewrite an attempt.
+            bundle = json.loads(result["outputs"]["evidence"])
+            if (outputs.get("local_bundle") != "true" or job != "mac_bundle"
+                    or bundle["roles"] != bundle_roles(dict(plan, targets=tasks))
+                    or proof != dict(run=str(bundle["child"]), parent=int(source["run"]),
+                                     merge=source["merge"], tree=source["tree"], attempt=1,
+                                     executor="mac", passed=subset("mac", tasks))
+                    or source["attempt"] != 1 or result["result"] != "success"):
+                raise ValueError("unrelated local target receipt")
+            continue
         if (result["result"] != "success" or proof["executor"] != group
                 or attempt(proof) < attempt(plan)
                 or proof["passed"] != subset(group, tasks)):

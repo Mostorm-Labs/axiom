@@ -83,7 +83,7 @@ def notice(old, new, paths):
     return dict(paths=pair + [TEST], direction="add" if present == new else "delete", proof=proof)
 
 
-def _historical(base, head, merge, count=None, mode="enabled", *, local=False):
+def _historical(base, head, merge, count=None, mode="enabled", *, local=False, frozen=False):
     if mode not in {"legacy", "compare", "enabled"}:
         raise ValueError("unknown rollout mode")
     base, head, merge = map(revision, (base, head, merge))
@@ -175,10 +175,12 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False):
         if path in ("demos/web/serve.py", "verification/sdk_js/test_server.py"):
             checks.update({"web", "web_server"})
             reason = "Linux installed server startup and Web receipt"
+            if frozen:
+                checks.add("headless")  # historical Darwin server consumer
         if item["rule"] != "reproduced patch metadata" or path in versions:
             checks, additions, route = targets.resolve(
                 path, checks, (base, ancestor, head, merge), modes,
-                not policy and not unknown, apple_enabled=mode == "enabled")
+                not policy and not unknown, apple_enabled=mode == "enabled", frozen=frozen)
             if route:
                 item["target_rule"] = route
                 # Keep additions local until their consumer edges are resolved.
@@ -206,6 +208,9 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False):
         required.add("rn")
         tasks.add("rnw-link")
         fallback.append("independent RNW consumer requires the complete host")
+    if frozen and "web_server" in candidate and candidate & {"apple", "mac_host", "macos", "cli"}:
+        candidate.add("headless")
+        required.add("headless")
     if "cli" in candidate and "headless" not in candidate:
         candidate.add("macos")
         required.add("macos")
@@ -222,6 +227,9 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False):
     if not reductions and "headless" in selected:
         tasks.update(targets.mac_consumers.ALL)
     tasks = targets.combine(selected, tasks)
+    if frozen:
+        # These Python checks used to run within the Mac CLI CTest target.
+        tasks = [task for task in tasks if task != "cli-posix"]
     simulator = old["simulator"] or bool({"apple-build", "rn-apple", "rn-ios"} & set(tasks))
     if ("apple" in selected and not simulator and not apple_targets.ordinary_sources(
             git, (base, ancestor, head, merge), old["reasons"])):
@@ -361,7 +369,7 @@ def replay(trusted_history=None):
                 raise ValueError("missing trusted replay coverage for " + merge)
     for merge, case in cases.items():
         count = None if case["event_count"] == "-" else int(case["event_count"])
-        report = _historical(merge + "^1", merge + "^2", merge, count)
+        report = _historical(merge + "^1", merge + "^2", merge, count, frozen=True)
         if case["tested_tree"] not in ("-", report["tree"]):
             raise ValueError("observed merge tree mismatch")
         observed = set(case["observed"].split(","))

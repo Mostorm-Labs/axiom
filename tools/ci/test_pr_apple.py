@@ -319,3 +319,14 @@ class BundleTests(TestCase):
                 api.return_value = dict(total_count=1, jobs=[job | change])
                 with self.assertRaises(ValueError):
                     self.bundle.request(1, "merge")
+
+    def test_sandbox_role_allowlist_matches_current_noninteractive_targets(self):
+        from tools.ci import targets
+        self.assertEqual(self.bundle.CHECKS, targets.LOCAL_MAC)
+        for task in targets.LOCAL_MAC:
+            roles = targets.bundle_roles(dict(mac="single", selected=["macos"],
+                                              apple_targets=["macos-arm64"], targets=[task]))
+            self.assertEqual(self.bundle.roles(",".join(roles)), sorted(["macos-arm64",task]))
+        for task in ["w5-browser","cli-mac","project-cli","managed-session","rn-apple"]:
+            self.assertFalse(targets.bundle_roles(dict(mac="hosted", targets=[task])))
+        self.assertFalse(targets.bundle_roles(dict(mac="headless",targets=[])))

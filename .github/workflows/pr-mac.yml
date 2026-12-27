@@ -2,6 +2,9 @@ name: PR hosted Mac
 on:
   workflow_call:
     inputs:
+      bundle_roles:
+        type: string
+        default: '[]'
       local_bundle:
         type: boolean
         default: false
@@ -24,7 +27,7 @@ on:
       web_identity:
         value: ${{ jobs.verify.outputs.web_identity }}
       target_proof:
-        value: ${{ jobs.verify.outputs.target_proof }}
+        value: ${{ jobs.proxy.outputs.target_proof || jobs.verify.outputs.target_proof }}
       evidence:
         value: ${{ jobs.proxy.outputs.evidence || jobs.verify.outputs.evidence }}
       darwin:
@@ -42,11 +45,12 @@ permissions:
   actions: read
 jobs:
   proxy:
-    name: Apple request bundle ${{ github.sha }} ${{ join(fromJSON(inputs.apple_targets), ',') }}${{ contains(fromJSON(inputs.selected), 'mac_host') && ',mac_host' || '' }}
-    if: inputs.local_bundle && !inputs.check_targets && !contains(fromJSON(inputs.selected), 'headless')
+    name: Apple request bundle ${{ github.sha }} ${{ join(fromJSON(inputs.bundle_roles || '[]'), ',') }}
+    if: inputs.local_bundle && !contains(fromJSON(inputs.selected), 'headless')
     runs-on: ubuntu-24.04
     timeout-minutes: 270
     outputs:
+      target_proof: ${{ steps.check.outputs.target_proof }}
       route: ${{ steps.check.outputs.route }}
       evidence: ${{ steps.check.outputs.evidence }}
       darwin: ${{ steps.check.outputs.darwin }}

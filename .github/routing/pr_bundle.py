@@ -16,9 +16,14 @@ KEYS = {'macos-arm64':'native', 'ios-arm64':'device', 'ios-simulator-arm64':'sim
         'adapter':'adapter', 'mac_host':'darwin'}
 
 
+CHECKS = set("""apple-build apple-runtime apple-host metal ink-work render-cpu render-geometry
+render-frame render-cache render-text render-headless render-gpu render-brush render-background
+render-bounds render-batch render-objects""".split())
+
+
 def roles(value):
     items = value.split(',')
-    if not items or len(set(items)) != len(items) or set(items) - KEYS.keys():
+    if not items or len(set(items)) != len(items) or not set(items).intersection(KEYS) or set(items) - KEYS.keys() - CHECKS:
         raise ValueError('Invalid role list')
     return sorted(items)
 
@@ -64,7 +69,12 @@ def packet(item, raw, expected):
     if set(data) != set(expected['roles']) or not all(data.values()):
         raise ValueError('Missing role evidence')
     for role, record in data.items():
-        if role == 'mac_host':
+        if role in CHECKS:
+            if record != dict(run=str(expected['child']), parent=expected['parent'], merge=expected['merge'],
+                              attempt=1, tree=expected['tree'], executor='mac',
+                              passed=sorted(CHECKS.intersection(expected['roles']))):
+                raise ValueError('Unrelated native checks')
+        elif role == 'mac_host':
             if record != 'passed':
                 raise ValueError('Missing Darwin checks')
         elif role == 'adapter':
@@ -80,7 +90,10 @@ def packet(item, raw, expected):
                     or any(not re.fullmatch('[0-9a-f]{64}', v) for v in record['files'].values())
                     or record['apple']['arch'] != 'arm64' or record['apple']['configuration'] != 'Release'):
                 raise ValueError('Wrong native evidence')
-    return dict(expected, artifact=item['id'], outer=item['digest'], inner=digest)
+    proof = dict(expected, artifact=item['id'], outer=item['digest'], inner=digest)
+    for role in CHECKS.intersection(data):
+        proof['target_proof'] = data[role]
+    return proof
 
 
 def collect(parent, merge, base, result):
@@ -150,6 +163,8 @@ def main(env):
     with open(env['GITHUB_OUTPUT'], 'a') as out:
         print('route='+env['RESULT'], file=out)
         if proof:
+            if 'target_proof' in proof:
+                print('target_proof='+json.dumps(proof['target_proof']), file=out)
             print('evidence='+json.dumps(proof), file=out)
             for role, key in KEYS.items():
                 print(key+'='+('success' if role in proof['roles'] else 'skipped'), file=out)

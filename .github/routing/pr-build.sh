@@ -6,6 +6,7 @@ if [[ "$ROLE" == bundle ]]; then
   for role in $selected; do
     case "$role" in
       mac_host|macos-arm64|ios-arm64|ios-simulator-arm64|adapter) ;;
+      apple-*|render-*|metal|ink-work) continue ;;
       *) exit 1 ;;
     esac
     mkdir "$HOME/$role"
@@ -17,6 +18,10 @@ if [[ "$ROLE" == bundle ]]; then
     fi
   done
   test "$failed" = 0
+  if [[ -d "$HOME/macos-arm64/venv" ]]; then
+    export PATH="$HOME/macos-arm64/venv/bin:$PATH"
+    export AXIOM_SDK_STORE="$HOME/macos-arm64/store"
+  fi
   python3.12 - <<'PYTHON'
 import json, os, subprocess
 from pathlib import Path
@@ -30,9 +35,17 @@ if "adapter" in selected:
     steps.add("adapter")
 adapter = Path.home() / "reference/verification/evidence/g0/gt-g0-13"
 verify_files(Path("out"), adapter, steps, os.environ, identity["tree"])
+from tools.ci import targets, target_checks
+checks = sorted(set(selected) & targets.LOCAL_MAC)
+if checks:
+    if sorted(target_checks.mac(checks)) != checks:
+        raise ValueError("Not all selected Mac checks ran")
+    receipt = dict(targets.identity(os.environ), parent=identity["parent"], executor="mac", passed=checks)
 proof = {"identity":identity}
 for role in selected:
-    if role == "mac_host":
+    if role in checks:
+        proof[role] = receipt
+    elif role == "mac_host":
         proof[role] = "passed"
     elif role == "adapter":
         proof[role] = json.loads((adapter / "manifest.json").read_text())

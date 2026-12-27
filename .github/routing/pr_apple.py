@@ -207,8 +207,19 @@ def dispatch(parent, role, merge):
     if role == 'bundle':
         unique_controller(parent)
         from pr_bundle import child
-        if child(parent, merge, os.environ['GITHUB_SHA'])['id'] != run:
-            raise ValueError('Unrelated dispatch')
+        for _ in range(18):
+            observed = child(parent, merge, os.environ['GITHUB_SHA'])
+            if observed['id'] != run:
+                raise ValueError('Unrelated dispatch')
+            if observed['status'] == 'completed':
+                if observed['conclusion'] != ('success' if local else 'cancelled'):
+                    raise ValueError('Wrong final worker status')
+                break
+            time.sleep(5)
+        else:
+            raise ValueError('Worker completion not confirmed')
+        if snapshot(parent) != merge:
+            raise ValueError('Parent changed before handoff')
     with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
         print('route=' + ('local' if local else 'hosted'), file=out)
         print('merge=' + merge, file=out)
@@ -251,7 +262,7 @@ def prepare(parent):
         time.sleep(10)
     merge = snapshot(parent)
     roles = classify_request(parent)
-    # A parent with a Mac target group needs the original hosted build tree.
+    # Only a live, approved request can dispatch a sandboxed worker.
     # Wait for the trusted routing decision before expanding the legacy matrix.
     for _ in range(120):
         jobs = api(f'runs/{parent}/attempts/1/jobs?per_page=100')['jobs']
@@ -259,7 +270,10 @@ def prepare(parent):
         if any(j['status'] == 'in_progress' for j in bundle):
             roles = ['bundle']
             break
-        if any(j['name'].endswith(' / Hosted Mac verification') and j['status'] != 'completed'
+        if any(j['status'] in ('queued','waiting','pending','requested') for j in bundle):
+            time.sleep(5)
+            continue
+        if any(j['name'].endswith(' / Hosted Mac verification') and j['status'] in ('queued','in_progress')
                for j in jobs):
             roles = []
             break
