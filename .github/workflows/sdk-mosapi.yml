@@ -1,0 +1,61 @@
+name: SDK MosAPI delivery
+on:
+  workflow_run:
+    workflows: [Axiom SDK and demo release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Previously routed formal SDK tag (vX.Y.Z)'
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  deliver:
+    if: >-
+      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
+      github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' &&
+      (inputs.tag || github.event.workflow_run.head_branch) != 'v2.10.8' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (vars.MOSAPI_ENABLED == 'true' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.path == '.github/workflows/sdk-preview-release.yml' &&
+        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+        startsWith(github.event.workflow_run.head_branch, 'v')))
+    concurrency:
+      group: sdk-mosapi-${{ inputs.tag || github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+      SOURCE_RUN: ${{ github.event.workflow_run.id }}
+      MOSAPI_PRODUCT_ID: ${{ vars.MOSAPI_PRODUCT_ID }}
+      MOSAPI_ENABLED: ${{ vars.MOSAPI_ENABLED }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify original publication and eight assets
+        id: verify
+        run: python3 -m tools.release.mosapi verify
+      - name: Deliver files and verify one update
+        if: steps.verify.outputs.ready == 'true'
+        id: update
+        env:
+          MOSAPI_TOKEN: ${{ secrets.MOSAPI_TOKEN }}
+        run: python3 -m tools.release.mosapi update
+      - name: Announce confirmed delivery
+        if: steps.update.outputs.notify == 'true'
+        env:
+          WECOM_ROBOTS_KEY: ${{ secrets.WECOM_ROBOTS_KEY }}
+        run: python3 -m tools.release.mosapi notify

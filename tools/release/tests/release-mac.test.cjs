@@ -242,10 +242,11 @@ test('the protected tag writes Web first and only advances from verified results
     const decisions = {identity:{result:'success',outputs:{include_rn,include_mcp}},
       'publish-rn-npm':{result:include_rn==='true'?'success':'skipped'},
       'publish-mcp':{result:include_mcp==='true'?'success':'skipped'}}
-    assert.ok(run('notify-wecom',decisions))
+    assert.ok(!run('notify-wecom',decisions))
+    assert.ok(run('notify-wecom',decisions,{ref:'refs/tags/v2.10.9'}))
     for (const key of ['publish-rn-npm','publish-mcp','publish-npm','publish-protocol','publish'])
       for (const result of ['failure','cancelled'])
-        assert.ok(!run('notify-wecom',{...decisions,[key]:{result}}))
+        assert.ok(!run('notify-wecom',{...decisions,[key]:{result}},{ref:'refs/tags/v2.10.9'}))
   }
   assert.match(job('react-native'),/include_rn: .*needs.identity.outputs.include_rn == 'true'/)
   assert.match(rn,/inputs.release_build_number.*\["apple"\]/)

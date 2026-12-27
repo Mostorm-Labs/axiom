@@ -289,6 +289,7 @@ class WeComWorkflowTest(unittest.TestCase):
             ("push", "refs/tags/v2.3.0", {}, full | {"publish-mcp":"skipped"}, False, False),
             ("push", "refs/tags/v2.3.0", {}, full | {"mcp":""}, False, False),
             ("push", "refs/tags/v2.3.0", {}, full, False, True),
+            ("push", "refs/tags/v2.3.0", {}, full | {"mosapi":"success"}, False, False),
             ("push", "refs/tags/v2.3.0", {}, full | {"publish-rn-npm":"skipped"}, False, False),
             ("push", "refs/tags/v2.3.0", {}, full | {"rn":"false", "publish-rn-npm":"skipped"}, False, True),
             ("push", "refs/tags/v2.3.0", {}, full | {"rn":"false"}, False, False),
@@ -322,6 +323,7 @@ for (const [event_name, ref, inputs, results, cancelled, expected] of contexts) 
     const github = {repository: 'Mostorm-Labs/axiom', event_name, ref};
     const needs = Object.fromEntries(['publish', 'publish-npm', 'publish-rn-npm', 'publish-mcp', 'publish-web-preview', 'publish-protocol']
         .map(job => [job, {result: results[job] || 'skipped'}]));
+    needs.publish.outputs = {mosapi: results.mosapi};
     needs.identity = {outputs: {include_rn: results.rn ?? 'true', include_mcp: results.mcp ?? 'true'}};
     if (run(github, inputs, needs, () => cancelled, (value, prefix) => value.startsWith(prefix)) !== expected) {
         throw new Error(JSON.stringify({github, inputs, results, cancelled, expected}));
