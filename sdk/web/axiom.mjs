@@ -614,11 +614,23 @@ export async function createRuntime({mount, documentId, restore, initialResource
     const inputSize=()=>{if(pendingResize)try{resize();text.sync();}catch(error){emitError(error);}};
     canonical.addEventListener('pointerdown',inputSize,true);
     events.push(['pointerdown',inputSize,true]);
-    disposeInput=installPointerInput({canvas:canonical,logicalSize:()=>[boundWidth,boundHeight],submit:fact=>{
-      try{call('pointer',fact);text.sync();
-        if (fact.phase === 2 && document.activeElement === canonical) checkPointerEditor = true;
-        if(pendingResize&&fact.phase>=2)resize();changed();schedule();return true;}catch(error){emitError(error);schedule();return false;}
-    }});
+    disposeInput=installPointerInput({canvas:canonical,logicalSize:()=>[boundWidth,boundHeight],
+      canBatchMoves:text.idle,
+      submitMoves:(header,bytes)=>{
+        try{call('pointer',header,bytes);changed();schedule();return true;}
+        catch(error){emitError(error);schedule();return false;}
+      },
+      submit:fact=>{
+        try{
+          const result=call('pointer',fact);
+          text.sync();
+          if (fact.phase === 2 && document.activeElement === canonical) checkPointerEditor = true;
+          if(pendingResize&&fact.phase>=2)resize();
+          changed();schedule();
+          return result;
+        }catch(error){emitError(error);schedule();return false;}
+      }
+    });
     const listen=(name,fn,options)=>{canonical.addEventListener(name,fn,options);events.push([name,fn,options]);};
     listen('dblclick',event=>{const s=call('state').value;if(s.tool!==4 && !(s.tool===1&&s.selectionMode===0))event.stopImmediatePropagation();},true);
     let lastCursor = 0;

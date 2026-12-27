@@ -54,7 +54,9 @@ export function installTextInput({module,handle,canvas,stage,schedule}) {
     else if(facts.length<257)facts.push(fact);else{if((fact.kind===2||fact.kind===3) && !pendingTerminal)pendingTerminal=fact;fault='Native input buffer full; input paused';stage.dataset.textError=fault;carrier.blur();return;}
     queueMicrotask(drain);
   }
+  let editing = false;
   function sync(state){if(disposed)return;const s=state??snapshot(),session=JSON.stringify(s.token);
+    editing = s.phase !== 0;
     if(s.phase===0){geometryFault='';if(!fault)delete stage.dataset.textError;carrier.value='';if(document.activeElement===carrier)carrier.blur();return;}
     if(!nativeComposing && !facts.length){carrier.value=decode(s.projection);carrier.setSelectionRange(s.selection[0],s.selection[0]+s.selection[1]);}
     geometryFault=(s.geometry.diagnostics||[]).join(', ');if(fault||geometryFault)stage.dataset.textError=fault||geometryFault;else delete stage.dataset.textError;
@@ -121,5 +123,5 @@ export function installTextInput({module,handle,canvas,stage,schedule}) {
     canvas.focus({preventScroll:true});
     return intent(13,{x:event.clientX-rect.left,y:event.clientY-rect.top});
   }).catch(error=>{stage.dataset.textError=String(error);});});
-  return {snapshot,sync,intent,finish,complete,composing:()=>nativeComposing,error:()=>fault||geometryFault,fontCatalog,fontStatus,receipt,dispose(){disposed=true;events.abort();facts.length=0;notify();carrier.remove();}};
+  return {snapshot,sync,intent,finish,complete,idle:()=>!editing && !nativeComposing && !facts.length && !draining,composing:()=>nativeComposing,error:()=>fault||geometryFault,fontCatalog,fontStatus,receipt,dispose(){disposed=true;events.abort();facts.length=0;notify();carrier.remove();}};
 }

@@ -559,8 +559,12 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
                     reinterpret_cast<std::uintptr_t>(changed.back().eraseMasks.storage().get()),object->erase_masks.size(),
                     std::get<semantic::CompactStrokeContent>(object->content).stroke.knots.size(),_work.maskOnlyHits,_work.bodyComparisonKnots);
             }
-            PreparedPublication publication{std::move(next)};publication.localized=true;publication.maskOnlyVerified=true;
-            publication.fullProjectionAuthority=_fullProjectionAuthority;publication.changedRecords=std::move(changed);
+            // The mask proof above guarantees unchanged IDs, row order and dependencies.
+            PreparedPublication publication{*this};
+            publication.projection = std::move(next);
+            publication.localized = true;
+            publication.maskOnlyVerified = true;
+            publication.changedRecords = std::move(changed);
             return foundation::Result<PreparedPublication>::success(std::move(publication));
         }
         ++_work.maskOnlyDeclines;
@@ -741,6 +745,7 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
 
 void RuntimeScene::publish(PreparedPublication publication) noexcept {
     const auto start=std::chrono::steady_clock::now();
+    if (publication.lookup.identity() == _lookup.identity()) ++_work.lookupReuses;
     _work.metadataRowsCopied+=publication.projection.records.copiedElements();
     _stableProjection = std::move(_projection);
     _stableLookup = std::move(_lookup);
@@ -1066,12 +1071,14 @@ foundation::Result<SceneApplyReceipt> Scene::applyPreparedDelta(
             stagedRecords = std::move(currentRecords.value());
         }
         bool requiresPublicationSort = false;
+        bool sameBounds = reusedPublishedSnapshot;
         // Inserts need no lookup: the record store already proved the ID is
         // fresh. Consecutive updates (including shifted ink) normally arrive in
         // publication order. Search once around the list for unordered deltas.
         std::size_t cursor = 0;
         for (const auto& mutation : delta.mutations) {
             if (mutation.kind == SceneMutationKind::kInsert && mutation.after) {
+                sameBounds = false;
                 stagedRecords.push_back(*mutation.after);
                 requiresPublicationSort = true;
                 continue;
@@ -1090,9 +1097,13 @@ foundation::Result<SceneApplyReceipt> Scene::applyPreparedDelta(
             if (mutation.kind == SceneMutationKind::kUpdate && mutation.after) {
                 requiresPublicationSort = requiresPublicationSort ||
                     mutation.before->orderKey != mutation.after->orderKey;
+                // Check the actual published row, not a semantic hint or a
+                // reconstructed before image (font/resource bounds may differ).
+                sameBounds = sameBounds && it->worldBounds == mutation.after->worldBounds;
                 *it = *mutation.after;
                 ++cursor;
             } else if (mutation.kind == SceneMutationKind::kRemove) {
+                sameBounds = false;
                 stagedRecords.erase(it);
                 requiresPublicationSort = true;
             }
@@ -1104,11 +1115,14 @@ foundation::Result<SceneApplyReceipt> Scene::applyPreparedDelta(
             return foundation::Result<SceneApplyReceipt>::failure(makeError(
                 foundation::ErrorCode::kOutOfMemory, "Unable to stage published Scene snapshot"));
         }
-        WorldRect newContentBounds{};
-        bool haveBounds = false;
-        for (const auto& record : stagedRecords) {
-            newContentBounds = haveBounds ? foundation::unionRects(newContentBounds, record.worldBounds) : record.worldBounds;
-            haveBounds = true;
+        WorldRect newContentBounds = _publishedBounds;
+        if (!sameBounds) {
+            newContentBounds = {};
+            bool haveBounds = false;
+            for (const auto& record : std::as_const(stagedRecords)) {
+                newContentBounds = haveBounds ? foundation::unionRects(newContentBounds, record.worldBounds) : record.worldBounds;
+                haveBounds = true;
+            }
         }
         const SceneDelta runtimeDelta = makeSceneDelta(delta);
         if (checkpoint != nullptr && checkpoint(checkpointContext, 4U)) {
@@ -1174,6 +1188,7 @@ foundation::Result<SceneApplyReceipt> Scene::applyPreparedDelta(
         _commitDiagnostics.transactionCount += 1;
         if (reusedPublishedSnapshot) ++_commitDiagnostics.publishedSnapshotReuseCount;
         if (requiresPublicationSort) ++_commitDiagnostics.publicationSortCount;
+        if (sameBounds) ++_commitDiagnostics.boundsReuseCount;
         std::uint8_t stage = 0;
         _records.commit(std::move(preparedRecords));
         _commitDiagnostics.recordStoreStage = ++stage;
