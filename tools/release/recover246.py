@@ -275,7 +275,8 @@ def previous_claims(rid):
     page = api(f'actions/workflows/sdk-preview-release.yml/runs?branch={TAG}&per_page=100')
     require(page['total_count'] == len(page['workflow_runs']))
     ids = {r['id'] for r in page['workflow_runs']}
-    require({RUN, rid} <= ids)
+    require(len(ids) == page['total_count'] and {RUN, rid} <= ids)
+    expected = {'Recover asset ' + name for name in FILES} | {'Recover GitHub 246', 'Recover Protocol 246'}
     claimed = set()
     for r in page['workflow_runs']:
         if r['id'] in (RUN, rid):
@@ -283,7 +284,15 @@ def previous_claims(rid):
         execution(r, os.environ['CONTROL'], 'workflow_dispatch')
         require(r['status'] == 'completed' and r['conclusion'] in ('failure', 'cancelled'))
         job, = [j for j in jobs(r['id']) if j['name'] == JOB]
-        claimed.update(s['name'] for s in job['steps'] if s['conclusion'] != 'skipped')
+        require(job.get('status') == 'completed' and job.get('conclusion') in
+                ('success', 'failure', 'cancelled', 'timed_out'))
+        history = [s for s in job.get('steps') or [] if s['name'] in expected]
+        require(len(history) == len(expected) and {s['name'] for s in history} == expected)
+        for step in history:
+            require(step.get('status') == 'completed' and step.get('conclusion') in
+                    ('skipped', 'success', 'failure', 'cancelled', 'timed_out'))
+            if step['conclusion'] != 'skipped':
+                claimed.add(step['name'])
     return claimed
 
 

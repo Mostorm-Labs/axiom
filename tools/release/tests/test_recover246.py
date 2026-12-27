@@ -152,10 +152,40 @@ class Recovery(unittest.TestCase):
             current = 44
             old = dict(id=43,status='completed',conclusion='failure')
             self.api.return_value = dict(total_count=3,workflow_runs=[dict(id=r.RUN),old,dict(id=current)])
-            listing.return_value = [dict(name=r.JOB, steps=[
-                dict(name='Recover GitHub 246',conclusion='failure'),
-                dict(name='Recover Protocol 246',conclusion='skipped')])]
-            self.assertEqual(r.previous_claims(current), {'Recover GitHub 246'})
+            workflow = Path(r.__file__).parents[2] / '.github/workflows/sdk-execute.yml'
+            names = [line.split('name: ')[1] for line in workflow.read_text().splitlines()
+                     if line.startswith('      - name: Recover ')]
+            self.assertEqual(len(names), 13)
+            history = [dict(name=n, status='completed', conclusion='skipped') for n in names]
+            job = dict(name=r.JOB, status='completed', conclusion='cancelled', steps=history)
+            listing.return_value = [dict(name='other', steps=[]), job]
+            old['conclusion'] = 'cancelled'
+            with patch.dict(self.api.return_value, total_count=2, workflow_runs=[dict(id=r.RUN),dict(id=current)]):
+                self.assertEqual(r.previous_claims(current), set())
+                listing.assert_not_called()
+            self.assertEqual(r.previous_claims(current), set())
+            for change in (dict(status='in_progress'), dict(conclusion=None), dict(conclusion='unknown')):
+                with self.subTest(change=change), patch.dict(history[0], change), self.assertRaises(ValueError):
+                    r.previous_claims(current)
+            for bad in ([], history[:-1], history + history[:1], history[:-1] + history[:1]):
+                with self.subTest(count=len(bad)), patch.dict(job, steps=bad), self.assertRaises(ValueError):
+                    r.previous_claims(current)
+            with patch.dict(job, status='queued'), self.assertRaises(ValueError):
+                r.previous_claims(current)
+            with patch.object(r, 'jobs', return_value=[job, job]), self.assertRaises(ValueError):
+                r.previous_claims(current)
+            asset = 'Recover asset ' + self.asset
+            mixed = {asset: 'success', 'Recover GitHub 246': 'failure', 'Recover Protocol 246': 'cancelled'}
+            for step in history:
+                step['conclusion'] = mixed.get(step['name'], 'skipped')
+            claims = r.previous_claims(current)
+            self.assertEqual(claims, set(mixed))
+            with patch.object(r, 'api', return_value=self.item):
+                with self.assertRaises(ValueError):
+                    r.reconcile(self.asset, claims)
+                self.item['assets'].append(self.asset_data(self.asset))
+                r.reconcile(self.asset, claims)
+            self.upload.assert_not_called()
             old['conclusion'] = 'success'
             with self.assertRaises(ValueError):
                 r.previous_claims(current)
