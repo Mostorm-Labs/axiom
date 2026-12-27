@@ -240,11 +240,10 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             ${{ runner.environment == 'self-hosted' && runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
-            !/.aegis/results/
+            !/verification/fixtures/g5/
             ${{ github.job == 'protocol-candidate' && '!/docs/' || '' }}
             ${{ github.job == 'protocol-candidate' && '!/verification/corpus/' || '' }}
             ${{ github.job == 'protocol-candidate' && '!/verification/evidence/' || '' }}
-            !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
             ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
             ${{ !github.event.repository.private && '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf' || '' }}
       - id: retry
@@ -692,11 +691,10 @@ jobs:
           sparse-checkout: |
             ${{ runner.environment == 'self-hosted' && runner.os == 'macOS' && !github.event.repository.private && '/.github/' || '/*' }}
             !/docs/
-            !/.aegis/results/
+            !/verification/fixtures/g5/
             !/verification/corpus/
             !/verification/evidence/
             !/verification/pocs/
-            !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
             ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
             ${{ !github.event.repository.private && '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf' || '' }}
       - id: retry

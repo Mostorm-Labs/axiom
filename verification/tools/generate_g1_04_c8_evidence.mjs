@@ -182,7 +182,7 @@ function assertFreshObservation(observation) {
   return value;
 }
 
-function compileFixturesTwice() {
+export function compileFixturesTwice() {
   const authoringRoot = resolve(repoRoot, "verification/corpus/semantic/v1/g1-04-c/authoring");
   const generatedRoot = resolve(repoRoot, PATHS.generated);
   const beforeAuthoring = treeDigest(authoringRoot);
@@ -191,18 +191,20 @@ function compileFixturesTwice() {
   try {
     const first = resolve(temporaryRoot, "first");
     const second = resolve(temporaryRoot, "second");
-    const compiler = resolve(repoRoot, "verification/fixture-author/compile_g1_04_c.py");
+    const compiler = resolve(repoRoot, "verification/tools/materialize_g1_04_c.py");
     for (const output of [first, second]) {
-      execFileSync("python3", [compiler, "--root", repoRoot, "--output", output], { cwd: repoRoot, stdio: "pipe" });
+      execFileSync("python3", [compiler, output], { cwd: repoRoot, stdio: "pipe" });
     }
     const firstFiles = listFiles(first);
     const secondFiles = listFiles(second);
-    const trackedFiles = listFiles(generatedRoot);
+    // Both compiler runs validate this build-only input against the pinned manifest.
+    const derived = relative(first, resolve(first, "inputs/C1-SIZE-HARD-LIMIT.json"));
+    const trackedFiles = [...listFiles(generatedRoot), derived].sort();
     if (JSON.stringify(firstFiles) !== JSON.stringify(secondFiles) || JSON.stringify(firstFiles) !== JSON.stringify(trackedFiles)) fail("fixture regeneration file inventory differs");
     for (const path of firstFiles) {
       const firstBytes = readFileSync(resolve(first, path));
       if (!firstBytes.equals(readFileSync(resolve(second, path)))) fail(`fixture double regeneration differs: ${path}`);
-      if (!firstBytes.equals(readFileSync(resolve(generatedRoot, path)))) fail(`fixture regeneration differs from accepted corpus: ${path}`);
+      if (path !== derived && !firstBytes.equals(readFileSync(resolve(generatedRoot, path)))) fail(`fixture regeneration differs from accepted corpus: ${path}`);
     }
     const manifest = JSON.parse(readFileSync(resolve(first, "manifest.json"), "utf8"));
     if (manifest.caseCount !== 90 || manifest.blockingCaseCount !== 90 || !Array.isArray(manifest.entries) || manifest.entries.length !== 90) fail("fixture regeneration is not the accepted 90-case corpus");

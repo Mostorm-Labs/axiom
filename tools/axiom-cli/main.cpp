@@ -8,6 +8,7 @@
 #include "live/shared_entry.hpp"
 #endif
 #endif
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstring>
@@ -18,12 +19,98 @@
 #include <set>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <filesystem>
+#include <io.h>
+#include <process.h>
+#include <windows.h>
+#else
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 using J = axiom::cli::core::Json;
 using namespace axiom::cli::core;
 [[noreturn]] static void fail(int status, const std::string& code, J details = J::object()) { throw Error(status,code,std::move(details)); }
 static constexpr size_t LIMIT = 64u*1024u*1024u;
+#ifdef _WIN32
+static std::wstring utf8_to_wide(const std::string& s) {
+  if (s.empty()) return {};
+  int needed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), nullptr, 0);
+  if (needed <= 0) fail(5, "IO_ERROR", {{"path", s}});
+  std::wstring out(static_cast<size_t>(needed), L'\0');
+  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), out.data(), needed) <= 0)
+    fail(5, "IO_ERROR", {{"path", s}});
+  return out;
+}
+static std::string read_input(const std::string& path) {
+  std::string out; char buf[16384];
+  if (path == "-") {
+    _setmode(_fileno(stdin), _O_BINARY);
+    for (;;) {
+      int n = _read(_fileno(stdin), buf, sizeof(buf));
+      if (n < 0) fail(5, "IO_ERROR", {{"path", path}, {"reason", std::strerror(errno)}});
+      if (!n) break;
+      if (out.size() + static_cast<size_t>(n) > LIMIT) fail(2, "INPUT_TOO_LARGE");
+      out.append(buf, static_cast<size_t>(n));
+    }
+    return out;
+  }
+  HANDLE h = CreateFileW(utf8_to_wide(path).c_str(), GENERIC_READ,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) fail(5, "IO_ERROR", {{"path", path}});
+  for (;;) {
+    DWORD n = 0;
+    if (!ReadFile(h, buf, sizeof(buf), &n, nullptr)) { CloseHandle(h); fail(5, "IO_ERROR", {{"path", path}}); }
+    if (!n) break;
+    if (out.size() + static_cast<size_t>(n) > LIMIT) { CloseHandle(h); fail(2, "INPUT_TOO_LARGE"); }
+    out.append(buf, static_cast<size_t>(n));
+  }
+  CloseHandle(h);
+  return out;
+}
+// A same-directory temporary file is fully written and flushed before a hard-link
+// publishes it with no replacement. Existing files and symlinks both conflict.
+static void publish(const std::string& path, const std::string& data) {
+  if (path == "-") {
+    _setmode(_fileno(stdout), _O_BINARY);
+    std::cout.write(data.data(), std::streamsize(data.size())); std::cout.flush();
+    if (!std::cout) fail(5, "IO_ERROR");
+    return;
+  }
+  std::filesystem::path target(utf8_to_wide(path));
+  auto base = target.filename();
+  if (base.empty() || base == L"." || base == L"..") fail(2, "INVALID_OUTPUT");
+  auto dir = target.parent_path();
+  if (dir.empty()) dir = L".";
+  std::filesystem::path temp;
+  HANDLE h = INVALID_HANDLE_VALUE;
+  const DWORD pid = GetCurrentProcessId();
+  for (unsigned i = 0; i < 100; ++i) {
+    temp = dir / (L".axiom-cli-" + std::to_wstring(pid) + L"-" + std::to_wstring(i));
+    h = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_EXISTS) break;
+  }
+  if (h == INVALID_HANDLE_VALUE) fail(5, "IO_ERROR", {{"path", path}});
+  bool ok = true; size_t pos = 0;
+  while (pos < data.size()) {
+    const DWORD chunk = static_cast<DWORD>(std::min<size_t>(data.size() - pos, 1u << 20));
+    DWORD written = 0;
+    if (!WriteFile(h, data.data() + pos, chunk, &written, nullptr) || written == 0) { ok = false; break; }
+    pos += static_cast<size_t>(written);
+  }
+  if (ok && !FlushFileBuffers(h)) ok = false;
+  if (!CloseHandle(h)) ok = false;
+  DWORD err = 0;
+  if (ok && !CreateHardLinkW(target.c_str(), temp.c_str(), nullptr)) { err = GetLastError(); ok = false; }
+  DeleteFileW(temp.c_str());
+  if (!ok) {
+    const bool exists = err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS;
+    fail(exists ? 4 : 5, exists ? "OUTPUT_EXISTS" : "IO_ERROR", {{"path", path}});
+  }
+}
+#else
 static std::string read_input(const std::string& path) {
   int fd = path == "-" ? STDIN_FILENO : open(path.c_str(),O_RDONLY | O_CLOEXEC);
   if(fd < 0) fail(5,"IO_ERROR",{{"path",path},{"reason",std::strerror(errno)}});
@@ -48,6 +135,7 @@ static void publish(const std::string& path,const std::string& data) {
   int error=0; if(ok && linkat(d,name.c_str(),d,base.c_str(),0)!=0) {error=errno; ok=false;} unlinkat(d,name.c_str(),0); close(d);
   if(!ok) fail(error==EEXIST?4:5,error==EEXIST?"OUTPUT_EXISTS":"IO_ERROR",{{"path",path}});
 }
+#endif
 
 static J parse_bounds(const std::string& input) {
   J a=J::array(); size_t start=0;
@@ -63,12 +151,22 @@ int main(int argc,char** argv) {
     // the caller; the ordinary standalone Scene CLI remains unchanged.
     if(argc>=2 && std::string(argv[1])=="project") {
       const char* helper=std::getenv("AXIOM_CLI_PROJECT_HELPER");
+#ifdef _WIN32
+      if(!helper || !std::filesystem::path(utf8_to_wide(helper)).is_absolute()) fail(2,"PROJECT_HELPER_NOT_CONFIGURED");
+      std::vector<const char*> arguments{"node",helper};
+      for(int i=2;i<argc;++i) arguments.push_back(argv[i]);
+      arguments.push_back(nullptr);
+      intptr_t status=_spawnvp(_P_WAIT,"node",arguments.data());
+      if(status<0) fail(5,"PROJECT_HELPER_UNAVAILABLE");
+      return static_cast<int>(status);
+#else
       if(!helper || helper[0]!='/') fail(2,"PROJECT_HELPER_NOT_CONFIGURED");
       std::vector<char*> arguments{const_cast<char*>("node"),const_cast<char*>(helper)};
       for(int i=2;i<argc;++i) arguments.push_back(argv[i]);
       arguments.push_back(nullptr);
       execvp("node",arguments.data());
       fail(5,"PROJECT_HELPER_UNAVAILABLE");
+#endif
     }
 #ifdef AXIOM_CLI_MCP
     if(argc>=2 && std::string(argv[1])=="mcp") {

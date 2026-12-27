@@ -8,6 +8,7 @@
 
 #include <emscripten/emscripten.h>
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -17,6 +18,15 @@
 EM_JS(void, axiom_web_preview_visibility, (int visible), {
   const canvas = document.getElementById("arcPreview");
   if (canvas) canvas.style.visibility = visible ? "visible" : "hidden";
+});
+
+// Qualification only. Block on real WebGL work so the deterministic harness
+// can inspect both layers before its next pointer sample.
+EM_JS(int, axiom_web_completed, (int preview), {
+  const gl = document.getElementById(preview ? "arcPreview" : "ink").getContext("webgl2");
+  if (!gl || gl.isContextLost()) return 0;
+  gl.finish();
+  return !gl.isContextLost() && gl.getError() === gl.NO_ERROR;
 });
 
 namespace {
@@ -92,10 +102,12 @@ WebRuntimeFacade* runtimeFacade(Handle value) {
 bool initBrushes(Handle handle) { (void)handle; return true; }
 
 bool submitCanonicalForWeb(Host& target) {
-  // WebGL submission is not a presentation proof. The browser must provide a
-  // later, generation-matched PresentedFeedback observation before Runtime can
-  // qualify or retire a preview.
-  return target.presentCanonicalFrame(target.canonicalFrameCount() + 1U, 0.0, false);
+  if (!target.presentCanonicalFrame(target.nextCanonicalFrameId(), 0.0, false)) return false;
+  const auto frame = target.lastSubmittedCanonicalFrame();
+  return frame && axiom_web_completed(0) && target.receivePlatformPresented({
+      frame->viewId, frame->frameId, frame->surfaceGeneration, frame->metricsGeneration,
+      canvas::render::PresentOutcome::kPresented,
+      canvas::render::PresentEvidenceKind::kPlatformQualified, std::nullopt});
 }
 
 int submitPlatformBatch(Handle value, std::uint32_t source, std::uint32_t pointer,
@@ -321,7 +333,18 @@ EMSCRIPTEN_KEEPALIVE int axiom_ink_brush_render(std::uint32_t value) {
 EMSCRIPTEN_KEEPALIVE int axiom_ink_preview_render(std::uint32_t value) {
   const auto found = brushes().find(value);
   if (found == brushes().end() || host(value) == nullptr) return 0;
-  return host(value)->presentBrushPreview() ? 1 : 0;
+  auto& target = *host(value);
+  if (target.laserActive()) {
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    target.advanceLaserPresentation(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());
+  }
+  canvas::ink_playground::PreviewPresentationCapture capture;
+  if (target.capturePreviewPresentation(capture) &&
+      (!target.renderPreviewPresentation(capture) || !axiom_web_completed(1) ||
+       !target.acknowledgePreviewPresentation(capture, target.previewPresentCount()))) return 0;
+  if (target.canonicalPresentationDirty() && !submitCanonicalForWeb(target)) return 0;
+  if (!target.presentBrushPreview()) return 0;
+  return target.laserActive() ? 2 : 1;
 }
 EMSCRIPTEN_KEEPALIVE std::uint64_t axiom_ink_render_submission_count(std::uint32_t value) {
   const auto found = brushes().find(value);
@@ -410,7 +433,7 @@ EMSCRIPTEN_KEEPALIVE int axiom_ink_commit(
 }
 EMSCRIPTEN_KEEPALIVE int axiom_ink_bind_surface(
     std::uint32_t value, std::uint32_t width, std::uint32_t height) {
-  if (host(value) == nullptr || !host(value)->bindSurface(width, height)) return 0;
+  if (host(value) == nullptr || !width || !height) return 0;
 #if defined(CANVAS_RENDER_HAS_SKIA)
   auto& state = brushes()[value];
   // The Web App owns the HTMLCanvasElement and WebGL2 context. The provider
@@ -425,7 +448,8 @@ EMSCRIPTEN_KEEPALIVE int axiom_ink_bind_surface(
   if (!provider || !provider->ready()) return 0;
   state.renderer = std::make_unique<canvas::render::SkiaRenderer>();
   if (!host(value)->registerSurfaceProvider("webgl-window", std::move(provider))) return 0;
-  host(value)->setPlatformPresentationDeferred(true);
+  // This standalone host drives both surfaces synchronously, without an SDK frame pump.
+  host(value)->setPlatformPresentationDeferred(false);
 #endif
   return 1;
 }
@@ -444,7 +468,8 @@ EMSCRIPTEN_KEEPALIVE int axiom_ink_bind_preview_surface(
   const bool registered = host(value)->registerPreviewSurfaceProvider(
       "arc-preview-surface", std::move(provider));
   if (!registered) EM_ASM({ console.error("ARC preview provider registration rejected"); });
-  return registered ? 1 : 0;
+  // Registration stages both providers. Commit the pair before accepting input.
+  return registered && host(value)->bindSurface(width, height) ? 1 : 0;
 #else
   return 0;
 #endif

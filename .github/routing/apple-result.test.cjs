@@ -63,11 +63,12 @@ test('actual hosted Mac conditions isolate each lane and stop dependent steps',(
     id:block.match(/\bid: (\w+)/)[1],
     condition:block.match(/^        if: "?([^"\n]+)"?$/m)?.[1] || 'true',
   }))
-  function execute(selected, simulator, failure) {
-    const inputs={selected:JSON.stringify(selected),simulator:String(simulator)}
+  function execute(selected, simulator, failure, check_targets=false) {
+    const inputs={selected:JSON.stringify(selected),simulator:String(simulator),check_targets}
     const env={}, results={}
-    const evaluate=expr=>new Function('env','steps','inputs','contains','fromJSON','cancelled','always',
-      'return ('+expr+')')(env,results,inputs,(list,value)=>list.includes(value),JSON.parse,()=>false,()=>true)
+    const success=()=>!Object.values(results).some(step=>step.outcome==='failure')
+    const evaluate=expr=>new Function('env','steps','inputs','contains','fromJSON','cancelled','always','success',
+      'return ('+expr+')')(env,results,inputs,(list,value)=>list.includes(value),JSON.parse,()=>false,()=>true,success)
     for (const [,key,expr] of flags) env[key]=String(evaluate(expr))
     for (const {id,condition} of steps) {
       const outcome=evaluate(condition) ? id===failure ? 'failure' : 'success' : 'skipped'
@@ -88,9 +89,11 @@ test('actual hosted Mac conditions isolate each lane and stop dependent steps',(
     }
     if (mask & 8) expected.push('consumer','download','install','server','build','tests')
     assert.deepEqual(execute(selected,sim).sort(),expected.sort(),selected.join(','))
+    if (mask & 10) assert.deepEqual(execute(selected,sim,null,true).sort(),[...expected,'targets'].sort())
   }
   for (const failure of ['native','native_upload','consumer','download','install','server','build']) {
-    const ran=execute(roles,true,failure)
+    const ran=execute(roles,true,failure,true)
+    assert.ok(!ran.includes('targets'))
     assert.ok(!ran.includes('tests') && ran.includes('adapter_upload') && ran.includes('requirements'))
   }
   const failedDevice=execute(roles,true,'device')

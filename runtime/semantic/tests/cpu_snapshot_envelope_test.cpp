@@ -44,7 +44,7 @@ TEST(CpuSnapshotEnvelope, OriginalLongEraseDocumentRoundTripsWithoutChangingWire
  const std::string root=AXIOM_SOURCE_ROOT;
  const auto recorded=root+"/.aegis/results/G5-CPUW2-history-custody-r1/local-web/G5CWH-PAIRS/candidate7200/operation-0.axsnap";
  if(!std::ifstream(recorded).good())GTEST_SKIP()<<"Historical 7200-segment recording was pruned; regenerate it for evidence reverification.";
- auto decoded=SnapshotCodec::decode(read(root+"/.aegis/results/G5-web-up-attribution-and-witness-r1/local-web/G5WA1-BASELINE-TAIL/growth6/initial.axsnap"),SnapshotCapability::kAllWithCompactStrokeV1);ASSERT_TRUE(decoded.ok());auto snapshot=*decoded.snapshot;
+ auto decoded=SnapshotCodec::decode(read(root+"/verification/fixtures/g5/baseline-tail/growth6/initial.axsnap"),SnapshotCapability::kAllWithCompactStrokeV1);ASSERT_TRUE(decoded.ok());auto snapshot=*decoded.snapshot;
  ReferenceObjectStore store;ResourceManifest manifest;SemanticGenerationState generation;auto state=DocumentRuntimeState::kLoading;
  SnapshotBootstrapper::CheckpointBinding binding{snapshot.document_id,snapshot.document_revision,snapshot.recovery_frontier,snapshot.checkpoint_digest};ASSERT_TRUE(SnapshotBootstrapper::restore(snapshot,SnapshotCapability::kAllWithCompactStrokeV1,state,store,manifest,generation,binding).restored);
  AppliedOperationLedger applied;CanonicalCommitClock clock{RuntimeEpoch{1}};OperationEngine engine;

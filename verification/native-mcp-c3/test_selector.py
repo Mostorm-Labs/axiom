@@ -21,9 +21,16 @@ class SelectorTest(unittest.TestCase):
     def test_exec_receives_only_selected_backend_and_never_falls_back(self):
         with tempfile.TemporaryDirectory() as temp:
             marker = Path(temp) / 'other-ran'
-            fake = Path(temp) / 'fake'
-            fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 23\n')
-            fake.chmod(0o700)
+            if os.name == 'nt':
+                fake = Path(temp) / 'fake.cmd'
+                fake.write_text(
+                    f'@"{sys.executable}" -c "import sys; [print(a) for a in sys.argv[1:]]; sys.exit(23)" %*\r\n',
+                    encoding='utf-8',
+                )
+            else:
+                fake = Path(temp) / 'fake'
+                fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 23\n')
+                fake.chmod(0o700)
             result = self.run_selector('--backend', 'native', '--native-bin', fake, '--', '--flag')
             self.assertEqual(result.returncode, 23)
             self.assertEqual(result.stdout.splitlines(), ['mcp', '--flag'])
