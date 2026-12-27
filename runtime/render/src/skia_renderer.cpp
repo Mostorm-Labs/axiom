@@ -41,6 +41,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "include/core/SkShader.h"
 #include "include/core/SkSurface.h"
 #include "include/core/SkImage.h"
+#include "include/core/SkPixmap.h"
 #include "include/core/SkVertices.h"
 #include "include/effects/SkDashPathEffect.h"
 #include <unordered_map>
@@ -57,6 +58,42 @@ namespace canvas::render {
 namespace {
 bool feedbackBare(const EditingOverlay*);
 bool feedbackBodyEqual(const ReferenceTraversalEntry&, const ReferenceTraversalEntry&);
+
+// The v3 dry/wet watercolor shader has zero alpha on black coverage. On CPU
+// its procedural noise still runs for every pixel in drawPaint. Restrict only
+// that final blend, using actual raster bytes (including the retained prefix),
+// never estimated knot bounds. No readback, GPU synchronization or extra plane.
+void compositePreview(SkCanvas& canvas, const SkImage& coverage,
+                      const foundation::InkBrushConfig& config, std::uint64_t seed) {
+    SkAutoCanvasRestore restore(&canvas, false);
+    SkPixmap pixels;
+    const auto matrix = canvas.getTotalMatrix();
+    if (config.algorithmVersion == 6 && config.materialVersion == 4 &&
+        config.family == foundation::InkFamily::kWatercolor &&
+        matrix.isScaleTranslate() && matrix.getTranslateY() == 0 &&
+        matrix.getScaleY() >= .125F && matrix.getScaleY() <= 8 &&
+        coverage.height() <= 16384 && coverage.dimensions() == canvas.getBaseLayerSize() &&
+        coverage.colorType() == kRGBA_8888_SkColorType && coverage.peekPixels(&pixels)) {
+        const auto black = SkPreMultiplyColor(SK_ColorBLACK);
+        const auto empty = [&](int y) {
+            const auto* row = pixels.addr32(0, y);
+            return std::all_of(row, row + pixels.width(),
+                               [black](auto pixel) { return pixel == black; });
+        };
+        int top = 0, bottom = pixels.height();
+        while (top < bottom && empty(top)) ++top;
+        while (top < bottom && empty(bottom - 1)) --bottom;
+        if (top == bottom) return;
+        // The inverse local matrix maps coverage to device pixels. Include
+        // the linear filter footprint and a row for floating point rounding.
+        const auto transform = canvas.getLocalToDevice();
+        canvas.save();
+        canvas.resetMatrix();
+        canvas.clipIRect(SkIRect::MakeLTRB(0, top - 2, pixels.width(), bottom + 2));
+        canvas.setMatrix(transform);
+    }
+    internal::compositeCompactCoverageToSkCanvas(canvas, coverage, config, seed);
+}
 
 SkColor backgroundColor(const foundation::DocumentBackground& background) noexcept {
     const auto& c = background.color;
@@ -3375,7 +3412,7 @@ bool SkiaRenderer::drawPreviewContours(SkiaSurfaceProvider& provider, SkSurface&
             temporary->translate(geometry.viewport.translationX,geometry.viewport.translationY);temporary->scale(geometry.viewport.scale,geometry.viewport.scale);
             compactWork_.generatedKnots+=contour.compactChunks->knots.size();
             internal::drawCompactCoverageToSkCanvas(*temporary,config,contour.compactChunks->knots,contour.compactChunks->startDistance,contour.compactChunks->totalDistance,contour.compactSeed);
-            internal::compositeCompactCoverageToSkCanvas(*canvas,*combined->makeImageSnapshot(),config,contour.compactSeed);
+            compositePreview(*canvas,*combined->makeImageSnapshot(),config,contour.compactSeed);
             return;
         }
         SkPaint contourPaint = paint;
