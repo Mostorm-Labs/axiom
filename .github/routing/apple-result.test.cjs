@@ -65,7 +65,8 @@ test('actual hosted Mac conditions isolate each lane and stop dependent steps',(
   const flags=[...header.matchAll(/^      (APPLE|HEADLESS|MACOS): \$\{\{ (.+) \}\}$/gm)]
   const steps=body.split(/^      - /m).slice(1).map(block=>({
     id:block.match(/\bid: (\w+)/)[1],
-    condition:block.match(/^        if: "?([^"\n]+)"?$/m)?.[1] || 'true',
+    condition:block.match(/^        if: >-\n((?:          [^\n]+\n)+)/m)?.[1].trim() ||
+      block.match(/^        if: "?([^"\n]+)"?$/m)?.[1] || 'true',
   }))
   function execute(selected, simulator, failure, check_targets=false, explicit) {
     const roles=explicit ?? (selected.includes('apple') ?
@@ -89,6 +90,8 @@ test('actual hosted Mac conditions isolate each lane and stop dependent steps',(
     if (mask & 1) expected.push('darwin')
     if (mask & 14) expected.push('python','node','tools')
     if (mask & 10) expected.push('native','native_upload')
+    if (mask & 12) expected.push('schedule')
+    if ((mask & 12) === 12 && sim) expected.push('early_device')
     if (mask & 4) {
       expected.push('device','device_upload','reference','adapter_node','workspace','adapter','adapter_upload')
       if (sim) expected.push('simulator','simulator_upload')
@@ -97,13 +100,14 @@ test('actual hosted Mac conditions isolate each lane and stop dependent steps',(
     assert.deepEqual(execute(selected,sim).sort(),expected.sort(),selected.join(','))
     if (mask & 10) assert.deepEqual(execute(selected,sim,null,true).sort(),[...expected,'targets'].sort())
   }
-  for (const failure of ['native','native_upload','consumer','download','install','server','build']) {
+  for (const failure of ['native','native_upload','consumer','early_device','download','install','server','build','schedule']) {
     const ran=execute(roles,true,failure,true)
-    assert.ok(!ran.includes('targets'))
+    if (failure === 'early_device') assert.ok(!ran.includes('download') && !ran.includes('schedule'))
+    assert.ok(!ran.includes('targets') && !ran.includes('device_upload') && !ran.includes('simulator_upload'))
     assert.ok(!ran.includes('tests') && ran.includes('adapter_upload') && ran.includes('requirements'))
   }
-  for (const [role,steps] of [['ios-arm64',['device','device_upload']],
-      ['ios-simulator-arm64',['simulator','simulator_upload']],
+  for (const [role,steps] of [['ios-arm64',['schedule','device','device_upload']],
+      ['ios-simulator-arm64',['schedule','simulator','simulator_upload']],
       ['adapter',['reference','adapter_node','workspace','adapter','adapter_upload']]]) {
     const ran=execute(['apple'],role==='ios-simulator-arm64',null,false,[role])
     assert.deepEqual(ran,['checkout','python','node','tools',...steps,'requirements'])

@@ -61,7 +61,10 @@ class Selection(Repository):
                 self.start = self.git("rev-parse", "HEAD")
                 plan = self.edit(path, count=1)
                 self.assertEqual(plan["selected"], lanes.split())
-                self.assertEqual(plan["targets"], tasks.split())
+                expected = tasks.split()
+                if path == PROJECT:
+                    expected = targets.expand_tasks(set(expected) | targets.mac_consumers.ALL)
+                self.assertEqual(plan["targets"], expected)
                 self.assertEqual(plan["reasons"][0]["target_rule"]["decision"],
                                  "verified private implementation")
 
@@ -78,6 +81,17 @@ class Selection(Repository):
         self.assertIn("web_server", plan["selected"])
         self.assertEqual(plan["groups"].count("mac"), 1)
         self.assertNotIn("android", plan["selected"])
+
+    def test_mac_scheduler_preserves_both_render_routes(self):
+        ink = "runtime/render/tests/ink_v2_work_test.cpp"
+        pair = self.edit(WEB, ink)
+        self.assertEqual(pair["selected"], ["macos", "web"])
+        self.assertEqual(pair["targets"], ["ink-work", "webgl"])
+        self.start = pair["head"]
+        policy = self.edit("tools/ci/mac_schedule.py", count=1)
+        self.assertTrue({"webgl", "ink-work", "materials"} | targets.mac_consumers.ALL
+                        <= set(policy["targets"]))
+        self.assertEqual(policy["mac"], "headless")
 
     def test_notification_and_rnw_and_graphics(self):
         for path in (self.workflow, self.script):
@@ -134,7 +148,7 @@ class Selection(Repository):
             with patch.object(targets, "configuration", return_value=dict(modes, webgl=mode)):
                 report = self.plan(self.start, plan["head"])
                 self.assertEqual(set(report["selected"]), classify.CORE)
-                self.assertEqual(report["targets"], ["rnw-link", "webgl"])
+                self.assertEqual(report["targets"], sorted({"rnw-link", "webgl"} | targets.mac_consumers.ALL))
                 self.assertEqual("android" in report["candidate"], mode == "legacy")
         report = self.plan(self.start, plan["head"], mode="compare")
         self.assertEqual(report["candidate"], plan["candidate"])
@@ -272,9 +286,14 @@ class Evidence(unittest.TestCase):
             proof = json.loads(needs[job]["outputs"].pop("target_proof"))
             with self.assertRaises(KeyError):
                 self.check(needs)
+            for missing in proof["passed"]:
+                with self.subTest(job=job, missing=missing), self.assertRaises(ValueError):
+                    partial = [t for t in proof["passed"] if t != missing]
+                    needs[job]["outputs"]["target_proof"] = json.dumps(dict(proof, passed=partial))
+                    self.check(needs)
             for wrong in (dict(merge="0"*40), dict(run="12"), dict(tree="3"*40), dict(attempt=1),
                           dict(attempt=4), dict(attempt=True), dict(executor="other"),
-                          dict(passed=proof["passed"][1:]), dict(passed=proof["passed"]*2)):
+                          dict(passed=proof["passed"] + ["unselected"]), dict(passed=proof["passed"]*2)):
                 with self.subTest(job=job, wrong=wrong), self.assertRaises(ValueError):
                     needs[job]["outputs"]["target_proof"] = json.dumps(dict(proof, **wrong))
                     self.check(needs)

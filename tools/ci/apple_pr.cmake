@@ -18,6 +18,16 @@ elseif(NOT AXIOM_PR_SDK STREQUAL "macosx")
     message(FATAL_ERROR "Missing Apple PR target")
 endif()
 
+# The hosted scheduler reserves CPU for the installed Headless tests.
+# The release toolchain never loads this file. Keep the two iOS builds serial.
+if(DEFINED ENV{AXIOM_PR_IOS_JOBS})
+    if(AXIOM_PR_SDK STREQUAL "macosx" OR NOT "$ENV{AXIOM_PR_IOS_JOBS}" MATCHES "^[1-6]$")
+        message(FATAL_ERROR "Invalid hosted iOS compile budget")
+    endif()
+    set(CMAKE_JOB_POOLS "pr_ios=$ENV{AXIOM_PR_IOS_JOBS}")
+    set(CMAKE_JOB_POOL_COMPILE pr_ios)
+endif()
+
 function(axiom_pr_apple_headers)
     if(NOT APPLE OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" OR
        NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR NOT CMAKE_BUILD_TYPE STREQUAL "Release")

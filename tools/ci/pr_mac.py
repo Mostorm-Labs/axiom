@@ -12,7 +12,7 @@ TARGETS = {"native": "macos-arm64", "device": "ios-arm64", "simulator": "ios-sim
 UPLOADS = set(TARGETS) | {"adapter"}
 HEADLESS = {"consumer", "download", "install", "server", "build", "tests"}
 REFERENCE = {"reference", "adapter_node", "workspace", "adapter"}
-ALL = {"darwin", *TARGETS} | HEADLESS | REFERENCE
+ALL = {"darwin", "schedule", "early_device", *TARGETS} | HEADLESS | REFERENCE
 
 
 def required(selection, simulator, roles):
@@ -26,6 +26,10 @@ def required(selection, simulator, roles):
         steps.add("darwin")
     if "headless" in selection:
         steps.update(HEADLESS)
+    if steps & {"device", "simulator", "tests"}:
+        steps.add("schedule")
+    if {"device", "simulator", "tests"} <= steps:
+        steps.add("early_device")
     return steps
 
 
@@ -59,6 +63,23 @@ def validate(receipt, selected, simulator, web, env, roles, tree):
 def files(root, exclude=None):
     return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in root.rglob("*") if p.is_file() and p != exclude}
+
+
+def recheck_schedule(steps, selected, env):
+    # Re-open the same installed inputs, per-file counts and iOS results
+    # after the CLI and browser consumers, immediately before publishing.
+    if "schedule" not in selected:
+        return
+    from tools.ci import mac_schedule
+    inputs = dict(env, EARLY_DEVICE=steps["early_device"]["outcome"])
+    expected = set(selected).intersection(mac_schedule.IOS)
+    if "tests" in selected:
+        copy = steps["consumer"]["outputs"]
+        inputs.update(NATIVE_PROOF=copy["proof"], NATIVE_SEAL=copy["seal"])
+        expected.update(("headless", "browser"))
+    _, completed = mac_schedule.verify_schedule(inputs)
+    if completed != expected:
+        raise ValueError("Unexpected scheduled Mac results")
 
 
 def verify_files(out, adapter, selected, env, tree):
@@ -95,11 +116,11 @@ def verify_files(out, adapter, selected, env, tree):
                     or summary["executionKind"] != "logical-reference" or summary["applicableCount"] <= 0):
                 raise ValueError("Wrong Apple reference summary")
     if "tests" in selected:
-        tap = (out / "headless.tap").read_text()
-        for key in ("pass", "fail", "skipped", "cancelled", "todo"):
-            value, = re.findall(rf"^# {key} ([0-9]+)$", tap, re.M)
-            if (int(value) < 21 if key == "pass" else int(value) != 0):
-                raise ValueError("Incomplete headless tests")
+        from tools.ci import mac_consumers, mac_schedule
+        tasks = json.loads(env["PR_TARGETS"]) if "PR_TARGETS" in env else sorted(mac_consumers.ALL)
+        chosen = mac_consumers.validate(tasks, ["headless"])
+        minimum = sum(mac_consumers.SUITES[t][1] for t in chosen if t in mac_consumers.SUITES)
+        mac_schedule.check_tap((out / "headless.tap").read_text(), minimum)
 
 
 def collect(steps, selection, simulator, web, env, roles, tree):
@@ -121,11 +142,13 @@ def collect(steps, selection, simulator, web, env, roles, tree):
 if __name__ == "__main__":
     if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != os.environ["GITHUB_SHA"]:
         raise SystemExit("Mac checkout mismatch")
-    proof = collect(json.loads(os.environ["STEPS"]), json.loads(os.environ["SELECTION"]),
+    steps = json.loads(os.environ["STEPS"])
+    proof = collect(steps, json.loads(os.environ["SELECTION"]),
                     os.environ["SIMULATOR"], os.environ["WEB_RECEIPT"], os.environ,
                     json.loads(os.environ["APPLE_TARGETS"]),
                     subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip())
     verify_files(Path("out"), Path(os.environ["RUNNER_TEMP"]) / "apple-reference/verification/evidence/g0/gt-g0-13",
                  proof["steps"], os.environ, proof["tree"])
+    recheck_schedule(steps, proof["steps"], os.environ)
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         print("evidence=" + json.dumps(proof, separators=(",", ":")), file=output)

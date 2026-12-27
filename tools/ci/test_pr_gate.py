@@ -143,15 +143,20 @@ class GateTests(unittest.TestCase):
         self.assertEqual(job.count("runs-on:"), 1)
         self.assertIn("runs-on: macos-15", job)
         self.assertNotIn("secrets.", job)
-        for target in ("macos-arm64", "ios-arm64", "ios-simulator-arm64"):
-            self.assertEqual(job.count("verify_native_sdk.py " + target), 1)
+        from tools.ci import mac_schedule
+        self.assertEqual(job.count("verify_native_sdk.py macos-arm64"), 1)
+        self.assertEqual(job.count("run: python -m tools.ci.mac_schedule\n"), 1)
+        self.assertEqual(mac_schedule.IOS, {"device": "ios-arm64", "simulator": "ios-simulator-arm64"})
+        for role in (*mac_schedule.IOS, "headless"):
+            self.assertEqual(job.count("run: python -m tools.ci.mac_schedule " + role), 1)
         self.assertEqual(job.count("if-no-files-found: error"), 4)
-        self.assertEqual(job.count("/out/headless-sdk"), 2)
+        self.assertEqual(job.count("tools.ci.headless_native"), 1)
         order = ["main-route.test.cjs", "verify_native_sdk.py", "ci-native-evidence-macos-arm64.json",
-                 "tools.ci.headless_native", "tools/ci/web_handoff.py", "test_mcp_sdk --headless",
+                 "tools.ci.headless_native", "mac_schedule prebuild", "tools/ci/web_handoff.py", "test_mcp_sdk --headless",
                  "unittest verification.sdk_js.test_server", "test_server.py --demo",
-                 "npm run build", "node --test --test-reporter=tap", "git worktree add", "apple-adapter.sh",
-                 "tools.ci.pr_mac"]
+                 "npm run build", "id: schedule", "mac_schedule headless", "tools.ci.target_checks mac",
+                 "git worktree add", "apple-adapter.sh", "Test: axiom_verification_build_boundary",
+                 "boundary on: ", "boundary off: ", "tools.ci.pr_mac"]
         self.assertEqual([job.index(x) for x in order], sorted(job.index(x) for x in order))
         self.assertIn("WEB_RECEIPT: ${{ steps.download.outputs.web }}", job)
         for role in ("apple", "apple_adapter", "mac_host", "macos"):

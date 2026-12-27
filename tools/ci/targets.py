@@ -11,10 +11,11 @@ import re
 import subprocess
 
 if __package__:
-    from . import apple_targets, classify, render_routes
+    from . import apple_targets, classify, mac_consumers, render_routes
 else:
     import apple_targets
     import classify
+    import mac_consumers
     import render_routes
 
 
@@ -36,6 +37,9 @@ TASKS = {
     "rn-apple": ("mac", "rn apple macos"),
     "native-abi": ("mac", "macos headless"),
     "materials": ("mac", "macos headless"),
+    **{name: ("mac", "headless") for name in mac_consumers.ALL},
+    "managed-web": ("mac", "headless web"),
+    "managed-session": ("mac", "headless web mcp"),
     "project-roundtrip": ("mac", "headless web"),
     "project-cli": ("mac", "headless web"),
     "project-node": ("target_linux", "mcp web"),
@@ -56,6 +60,7 @@ PREREQUISITES = {
     "metal": ("apple-build",),
     "rn-android": ("jni",),
     "project-roundtrip": ("project-node",),
+    "managed-web": ("project-node", "project-cli"),
 }
 
 
@@ -70,8 +75,8 @@ class Boundary:
 # Terminal lanes never recurse. Trace each edge once even for a shared cycle.
 CONSUMERS = {
     # Exercise every private reduction in a real protected executor change.
-    "executors": Boundary("ci cli", "webgl rnw-link jni apple-build native-abi materials "
-                                "project-roundtrip project-cli control input selection protocol "
+    "executors": Boundary("ci cli", "webgl rnw-link jni apple-build native-abi materials ink-work "
+                                "project-roundtrip project-cli managed-web managed-session control input selection protocol "
                                 "gestures transforms native-link embed-assets " + " ".join(render_routes.DRIVERS)),
     "webgl": Boundary(tasks="webgl"),
     "rnw-module": Boundary(tasks="rnw-link"),
@@ -88,9 +93,11 @@ CONSUMERS = {
     "rn-apple": Boundary(tasks="rn-apple"),
     "rn-spec": Boundary("rn", consumers=("rnw-module", "rn-apple", "android-host")),
     "native": Boundary("cli windows ci", "native-abi apple-build",
-                       ("rn-spec", "headless")),
+                       ("rn-spec", "headless", "project")),
     "windows-abi": Boundary("ci windows rn rnw", "rnw-link"),
-    "public-js": Boundary("rn web mcp plugin skill"),
+    # Both installed interfaces participate in opening and handing back
+    # managed projects. A private render edge does not traverse this owner.
+    "public-js": Boundary("rn web mcp plugin skill", consumers=("project",)),
     "project": Boundary(tasks="project-node", consumers=("owner",)),
     "owner": Boundary(tasks="project-roundtrip project-cli", consumers=("headless",)),
     "headless": Boundary("headless web"),
@@ -207,7 +214,9 @@ def configuration():
 def owner(path):
     if path in PRIVATE:
         return PRIVATE[path][0]
-    if path in {"tools/ci/target_checks.py", "tools/ci/render_checks.cmake"}:
+    if path in {"tools/ci/target_checks.py", "tools/ci/render_checks.cmake",
+                "tools/ci/mac_schedule.py", "tools/ci/mac_report.mjs", "tools/ci/mac_consumers.py",
+                "tools/ci/boundary_compile.py"}:
         return "executors"
     if path in {"docs/api/canvas_runtime_api_v1.h", "docs/api/canvas_runtime_api_v1.manifest.json"}:
         return "runtime-abi"
@@ -379,6 +388,7 @@ def combine(selected, tasks):
     # dominates the render-only link probe, regardless of path order.
     if "native-link" in tasks and "rn" in selected:
         tasks.add("rnw-link")
+    mac_consumers.complete(tasks, selected)
     return validate(sorted(tasks), selected)
 
 
@@ -395,12 +405,14 @@ def validate(tasks, selected):
         raise ValueError("missing shared macOS install for CLI")
     if "native-link" in tasks and "rn" in selected and "rnw-link" not in tasks:
         raise ValueError("missing RNW host for mixed change")
+    mac_consumers.validate(tasks, selected)
     return ordered
 
 
 def digest():
     return hashlib.sha256(Path(__file__).read_bytes() + Path(render_routes.__file__).read_bytes() +
-                          Path(apple_targets.__file__).read_bytes() + POLICY.read_bytes()).hexdigest()
+                          Path(apple_targets.__file__).read_bytes() + Path(mac_consumers.__file__).read_bytes() +
+                          POLICY.read_bytes()).hexdigest()
 
 
 def subset(executor, tasks):

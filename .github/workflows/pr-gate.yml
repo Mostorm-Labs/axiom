@@ -150,6 +150,12 @@ jobs:
                       legacy.add("ios-simulator-arm64")
               if not set(floor.get("apple_targets", legacy)) <= set(plan["apple_targets"]):
                   raise SystemExit("Apple targets below trusted base")
+              # A pre-split headless base implicitly required every original suite.
+              if "headless" in original and not any(t.startswith("w5-") for t in floor.get("targets", [])):
+                  prior = {"w5-controller", "w5-owner", "w5-gateway", "w5-grants", "w5-service",
+                           "w6-project", "w6-native", "w6-write", "w6-recovery"}
+                  if not prior <= set(plan["targets"]):
+                      raise SystemExit("Headless checks below trusted base")
               if not set(floor.get("targets", [])) <= set(plan["targets"]):
                   raise SystemExit("target checks below trusted base")
               if any(plan["execution"].get(k) != value for k, value in floor.get("execution", {}).items()):
@@ -552,7 +558,7 @@ jobs:
       - if: "!contains(fromJSON(needs.classify.outputs.selected), 'docs')"
         run: python3 tools/check_docs.py
       - run: python3 -m unittest tools.ci.test_impact -v
-      - run: python3 -m unittest tools.ci.test_targets tools.ci.test_apple_targets tools.ci.test_apple_build tools.ci.test_render_routes tools.ci.test_web_handoff -v
+      - run: python3 -m unittest tools.ci.test_targets tools.ci.test_apple_targets tools.ci.test_apple_build tools.ci.test_mac_consumers tools.ci.test_mac_schedule tools.ci.test_build_boundary tools.ci.test_render_routes tools.ci.test_web_handoff -v
       - run: python3 tools/check_runtime_abi_manifest.py --root .
       - run: python3 tools/fc08/check_runtime_inputs.py
       - name: Lint all workflows
