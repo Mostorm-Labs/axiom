@@ -1,13 +1,8 @@
 {
   "name": "@mostorm/axiom-react-native-macos",
-  "version": "2.10.10",
+  "version": "2.10.11",
   "description": "Axiom React Native macOS adapter and axiom.framework runtime package",
-  "private": false,
-  "publishConfig": {
-    "access": "restricted",
-    "registry": "https://npm.nearhub.cc/",
-    "tag": "latest"
-  },
+  "private": true,
   "type": "module",
   "codegenConfig": {
     "name": "AxiomNativeSpec",
@@ -37,7 +32,7 @@
     "package.json"
   ],
   "dependencies": {
-    "@mostorm/axiom-react-native": "2.10.10"
+    "@mostorm/axiom-react-native": "2.10.11"
   },
   "peerDependencies": {
     "react": "19.2.0 || 19.2.3",

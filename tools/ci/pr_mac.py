@@ -71,7 +71,8 @@ def recheck_schedule(steps, selected, env):
     if "schedule" not in selected:
         return
     from tools.ci import mac_schedule
-    inputs = dict(env, EARLY_DEVICE=steps["early_device"]["outcome"])
+    inputs = dict(env, EARLY_DEVICE=steps["early_device"]["outcome"],
+                  DESKTOP_PAIR=steps.get("native", {}).get("outputs", {}).get("pair", ""))
     expected = set(selected).intersection(mac_schedule.IOS)
     if "tests" in selected:
         copy = steps["consumer"]["outputs"]

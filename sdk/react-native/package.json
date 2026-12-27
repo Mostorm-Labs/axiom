@@ -1,12 +1,7 @@
 {
   "name": "@mostorm/axiom-react-native",
-  "version": "2.10.10",
-  "private": false,
-  "publishConfig": {
-    "access": "restricted",
-    "registry": "https://npm.nearhub.cc/",
-    "tag": "latest"
-  },
+  "version": "2.10.11",
+  "private": true,
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

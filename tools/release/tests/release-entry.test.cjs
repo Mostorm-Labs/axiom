@@ -6,13 +6,13 @@ const read = file => fs.readFileSync(path.resolve(__dirname, '../../../.github/w
 const source = read('release-source').split('          script: |\n')[1]
 const check = new (Object.getPrototypeOf(async function(){}).constructor)('github','context','process',source)
 const version = 'a'.repeat(40), other = 'b'.repeat(40)
-const tag = 'refs/tags/v2.10.10'
+const tag = 'refs/tags/v2.10.11'
 const repo = {owner:'Mostorm-Labs',repo:'axiom'}
 const sdk = '.github/workflows/sdk-preview-release.yml', rn = '.github/workflows/rn-sdk-release.yml'
 const repository = {id:1306396623}
 const trusted = {login:'luckievan'}
 const base = {repository,head_repository:repository,run_attempt:1,head_sha:version,actor:trusted,
-  triggering_actor:trusted,path:sdk,event:'push',run_number:37,status:'in_progress',head_branch:'v2.10.10'}
+  triggering_actor:trusted,path:sdk,event:'push',run_number:37,status:'in_progress',head_branch:'v2.10.11'}
 function simulate({entry='sdk',event='workflow_dispatch',ref=tag,actor='luckievan',revision=version,
   main=version,resolved=version,wrapper='trusted',run={},parent={},env={},payload={}}={}) {
   const file = entry==='sdk'?sdk:rn
@@ -37,7 +37,7 @@ test('reject wrong wrapper, changed tag, stale input, fork, spoof and duplicate 
     {event:'push',payload:{deleted:true}},{event:'push',payload:{forced:true}},{event:'pull_request'},
     {entry:'rn',payload:{inputs:{role:'owner'}}},{actor:'other'},{revision:other},{run:{head_repository:{id:99}}},{run:{path:rn}},
     {run:{head_sha:other}},{run:{run_attempt:2}},{env:{GITHUB_RUN_ATTEMPT:'2'}},
-    {env:{CONTROL_SHA:other}},{env:{CONTROL_REF:'refs/tags/v2.10.10'}},{env:{GITHUB_WORKFLOW_REF:'foreign'}},{ref:'refs/tags/not-a-version'}])
+    {env:{CONTROL_SHA:other}},{env:{CONTROL_REF:'refs/tags/v2.10.11'}},{env:{GITHUB_WORKFLOW_REF:'foreign'}},{ref:'refs/tags/not-a-version'}])
     await assert.rejects(simulate(input))
 })
 test('bot dispatch requires exact matching parent before runner selection',async()=>{
@@ -59,14 +59,14 @@ test('only main workers own local jobs, outer workflows keep stable run identity
   const sdkBody=read('sdk-execute')
   assert.match(sdkBody,/uses: .\/.github\/workflows\/rn-execute.yml/)
   assert.match(sdkBody,/cleanup-delivery:[\s\S]*always\(\)[\s\S]*runs-on: ubuntu-24.04[\s\S]*Missing local cleanup proof/)
-  assert.equal((sdkBody.match(/check_release_ref\n +gh release/g)||[]).length,3)
+  assert.equal(sdkBody.split('python3 -m tools.release.release_assets').length,2)
 })
 
 // Replay the workflow expressions with synthetic names, never credential values.
 const store = 'AXIOM_STORE_TOKEN'
 const publication = [store, 'AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY']
 const recoveryHandoff = 'AXIOM_XFER_2108_11C916D41575D88A5BFD4B4314F82D72'
-const handoff = 'AXIOM_XFER_21010_71B854EEC5181C0010827BB3C4818531'
+const handoff = 'AXIOM_XFER_21011_5BC043EB72EB7510999159D02A2E59C6'
 const markers = names => Object.fromEntries(names.map(name => [name, name]))
 function bindings(file, job, keys) {
   const body = read(file).split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
@@ -91,16 +91,10 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
   assert.deepEqual(refs.map(m=>m[1]),Array(6).fill(handoff))
   assert.doesNotMatch(sdkExecution,/secrets\s*\[|AXIOM_HANDOFF_KEY/)
   for (const line of normal.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
-    assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.10' && github.ref_protected/)
+    assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.11' && github.ref_protected/)
   }
-  const extra = [...repair.matchAll(/secrets\.(\w+)/g)].map(m=>m[1])
-  assert.deepEqual(extra,[recoveryHandoff,'AXIOM_NPM_TOKEN'])
-  for (const [index,line] of repair.split('\n').filter(line=>line.includes('secrets.')).entries()) {
-    assert.match(line,/github.event_name == 'workflow_dispatch' && github.ref == 'refs\/tags\/v2\.10\.8' && github.ref_protected && github.run_attempt == 1/)
-    assert.ok(line.includes('steps.'+(index ? 'admit' : 'approval')+".outcome == 'success' && secrets."+extra[index]+" || ''"))
-  }
-  assert.ok(repair.indexOf('age_tool.py prepare') < repair.indexOf('AXIOM_SEALED_IDENTITY:'))
-  for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff]],['rn-execute',[store]]]) {
+  assert.equal(repair,undefined)
+  for (const [file,keys] of [['sdk-execute',[...publication,handoff]],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
     for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff].includes(key)))
   }
@@ -122,8 +116,8 @@ test('age is staged before every sealed operation, outside identity and token st
   for (const [name, operation] of [
     ['protocol-candidate', 'tools.release.exchange seal'],
     ['build', 'tools.release.local_delivery windows'], ['verify-release', 'id: collect'],
-    ['publish', 'AXIOM_SEALED_IDENTITY:'], ['publish-rn-npm', '&npm-restore'],
-    ['publish-mcp', '*npm-restore'], ['publish-web-first', '*protocol-proof'],
+    ['publish', 'AXIOM_SEALED_IDENTITY:'],
+    ['publish-mcp', 'Restore exactly the approved bytes'], ['publish-web-first', '*protocol-proof'],
     ['publish-protocol', '*protocol-proof']
   ]) {
     const body = sdkJob(name)
@@ -133,7 +127,7 @@ test('age is staged before every sealed operation, outside identity and token st
   assert.match(sdkJob('build-windows'), /steps: \*producer-steps/)
   const native = job('rn-execute','native')
   isolated(native)
-  assert.ok(native.indexOf('age_tool.py prepare') < native.indexOf('tools.release.local_delivery winrn'))
+  assert.ok(native.indexOf('age_tool.py prepare') < native.indexOf('tools.release.local_delivery apple'))
   const pr = job('p1-windows-native','windows-native')
   assert.match(pr, /age_tool\.py prepare\n[\s\S]+age_tool\.py offline\n/)
   assert.doesNotMatch(pr, /secrets\.|AXIOM_SEALED_IDENTITY/)
@@ -196,7 +190,7 @@ test('publication references require protected publication, validation gets at m
     assert.deepEqual(forward(entry,{...main,ref:'refs/heads/topic'},inputs),{})
   for (const inputs of [{browser_probe_only:true},{web_preview:'validate'}])
     assert.deepEqual(forward(entry,main,inputs),{})
-  const rnCall = bindings('sdk-execute','react-native',[store])
+  const rnCall = bindings('sdk-execute','native-sdk',[store])
   assert.deepEqual(forward(rnCall,push,{},'hosted',markers([...publication,handoff])),{})
   for (const owner of ['490','666','','hosted'])
     {
@@ -205,30 +199,10 @@ test('publication references require protected publication, validation gets at m
     }
 })
 
-test('immutable delivery stops on draft, tag drift and failed upload without replay',()=>{
-  const {spawnSync}=require('node:child_process')
-  const write=read('sdk-execute').split('          check_release_ref() {')[1].split('\n      - name:')[0]
-  const fixture=`
-    set -euo pipefail
-    gh() {
-      if [[ "$1" == release ]]; then
-        echo "$2"
-        if [[ "$2" == upload && "$MODE" == fail ]]; then return 1; fi
-      elif [[ "$2" == --paginate ]]; then
-        if [[ "$MODE" == duplicate ]]; then echo v2.10.10; else echo v2.10.0; fi
-      elif [[ "$MODE" == drift ]]; then echo other
-      else echo commit
-      fi
-    }
-    python3() { [[ "$3" == verify-draft && "$MODE" != unexpected ]]; }
-    display_version=test
-    check_release_ref() {${write}`
-  for(const [mode,expected] of [['ok','create upload edit'],['fail','create upload'],['unexpected','create upload'],['duplicate',''],['drift','']]){
-    const result=spawnSync('/bin/bash',['-c',fixture],{encoding:'utf8',env:{
-      GITHUB_REPOSITORY:'example/test',GITHUB_REF:tag,GITHUB_SHA:'commit',GITHUB_REF_NAME:'v2.10.10',MODE:mode}})
-    assert.equal(result.status===0,mode==='ok',result.stderr)
-    assert.equal(result.stdout.trim().split('\n').join(' '),expected)
-  }
+test('immutable asset reconciliation is guarded by exact tag and version',()=>{
+  const body=read('sdk-execute').split('      - name: Publish immutable release')[1].split('      - name:')[0]
+  assert.match(body,/test "\$GITHUB_REF_NAME" = "v\$version"[\s\S]*python3 -m tools.release.release_assets/)
+  assert.doesNotMatch(body,/--clobber|gh release/)
 })
 
 test('registry input is isolated to protected main with the release operator',()=>{
@@ -249,7 +223,7 @@ test('registry input is isolated to protected main with the release operator',()
   assert.doesNotMatch(execution+read('sdk-preview-release'),/AXIOM_RELEASE_APPROVAL/)
   const publish=execution.split('\n  publish:\n')[1].split('\n  publish-npm:')[0]
   const proof=publish.indexOf('*protocol-proof'), lookup=publish.indexOf('registry_preflight.py')
-  assert.ok(proof>0 && lookup>proof && publish.indexOf('gh release create')>lookup)
+  assert.ok(proof>0 && lookup>proof && publish.indexOf('python3 -m tools.release.release_assets')>lookup)
   assert.match(publish,/needs.identity.outputs.first_publish/)
   assert.match(execution,/protocol_run\.py[\s\S]*--job "\$SOURCE_RUN" "\$SOURCE_SHA"/)
   assert.equal(execution.split('*protocol-proof').length-1,3)
@@ -308,8 +282,8 @@ test('one formal regression must bind the current tag, main tip, run and attempt
 
 test('signed registry reader accepts only exact missing versions over one authenticated TLS request',async()=>{
   const reader=fs.readFileSync(path.resolve(__dirname,'../registry_reader.cjs'),'utf8')
-  const endpoint='/@mostorm%2faxiom/2.10.10'
-  const absent="this version doesn't exist: 2.10.10"
+  const endpoint='/@mostorm%2faxiom/2.10.11'
+  const absent="this version doesn't exist: 2.10.11"
   async function simulate(statusCode,body,redirect=false){
     let output=''
     const process={argv:['node','reader','/fixture/npm-cli.js',endpoint],stdout:{write:s=>{output+=s}}}
@@ -339,7 +313,7 @@ test('signed registry reader accepts only exact missing versions over one authen
   assert.deepEqual(await simulate(404,{error:absent}),[404,{error:absent}])
   for(const code of [301,302,401,403,500]) assert.equal(await simulate(code,{error:absent}),null)
   for(const body of [{error:'version not found'},{error:'not found'},{error:absent+'0'},
-    {error:absent,name:'other'},{error:absent,version:'2.10.10'}]) assert.equal(await simulate(404,body),null)
+    {error:absent,name:'other'},{error:absent,version:'2.10.11'}]) assert.equal(await simulate(404,body),null)
   assert.equal(await simulate(404,{error:absent},true),null)
 })
 
@@ -348,7 +322,7 @@ test('Web upload allows exactly one TLS PUT of the verified archive through npm'
   const source=fs.readFileSync(path.resolve(__dirname,'../web_put.cjs'),'utf8')
   const body=Buffer.from('isolated Web fixture')
   const integrity='sha512-'+createHash('sha512').update(body).digest('base64')
-  const manifest={name:'@mostorm/axiom',version:'2.10.10',private:false,publishConfig:{access:'restricted',tag:'latest'}}
+  const manifest={name:'@mostorm/axiom',version:'2.10.11',private:false,publishConfig:{access:'restricted',tag:'latest'}}
   const sent=[]
   const server={host:'npm.nearhub.cc',port:443}
   const web={method:'PUT',path:'/@mostorm%2faxiom'}
@@ -382,7 +356,7 @@ test('Web upload allows exactly one TLS PUT of the verified archive through npm'
     'node:fs':{readFileSync:p=>p==='source/package.json'?JSON.stringify(manifest):body}
   })[name]
   const upload=new Function('require','process','module',source+'\nreturn upload')(fixture,process,{exports:{}})
-  const run=(sri=integrity)=>upload('cli','archive',sri,'2.10.10')
+  const run=(sri=integrity)=>upload('cli','archive',sri,'2.10.11')
   await assert.rejects(run('wrong'))
   await assert.rejects(upload('cli','archive',integrity,'2.10.2'))
   // libnpmpublish gives a manifest-level tag priority over defaultTag.
@@ -392,32 +366,4 @@ test('Web upload allows exactly one TLS PUT of the verified archive through npm'
   assert.equal(sent.length,0)
   await run()
   assert.equal(sent.length,1)
-})
-
-test('Build 241 allows a single exact private HTTPS request for a selected member', () => {
-  const {OnlyPut} = require('../recover_241.cjs')
-  const {Agent} = require('node:https')
-  const options = {host: 'npm.nearhub.cc', port: 443}
-  const original = Agent.prototype.addRequest
-  let sent = 0
-  Agent.prototype.addRequest = () => { sent++ } // offline, never opens a socket
-  try {
-    for (const name of ['@mostorm/axiom', '@mostorm/axiom-mcp', '@other/axiom-protocol'])
-      assert.throws(() => new OnlyPut(name))
-    for (const suffix of ['protocol','react-native','react-native-ios','react-native-macos',
-                          'react-native-android','react-native-windows']) {
-      const agent = new OnlyPut('@mostorm/axiom-' + suffix)
-      const req = {method:'PUT', path:'/@mostorm%2faxiom-' + suffix}
-      for (const bad of [{port:80},{host:'elsewhere'},{rejectUnauthorized:false}])
-        assert.throws(() => agent.addRequest(req,{...options,...bad}))
-      assert.throws(() => agent.addRequest({...req,path:'/@mostorm%2faxiom'},options))
-      assert.throws(() => agent.addRequest({...req,method:'POST'},options))
-      agent.addRequest(req,options)
-      assert.throws(() => agent.addRequest(req,options))
-      agent.destroy()
-    }
-    assert.equal(sent,6)
-  } finally {
-    Agent.prototype.addRequest = original
-  }
 })

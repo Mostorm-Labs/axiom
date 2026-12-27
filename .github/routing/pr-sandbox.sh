@@ -13,5 +13,8 @@ for key in GITHUB_ACTIONS GITHUB_EVENT_NAME GITHUB_WORKFLOW_REF GITHUB_RUN_ID GI
   RUNNER_NAME ROLE MERGE AXIOM_BUILD_NUMBER AXIOM_APPLE_PHYSICAL_EXECUTION AXIOM_EVIDENCE_SOURCE_COMMIT; do
   exec_env+=("$key=${!key}")
 done
+if [[ "$ROLE" == bundle ]]; then
+  exec_env+=("BUNDLE_IDENTITY=$BUNDLE_IDENTITY" AXIOM_PR_APPLE_BUILD=1)
+fi
 /usr/bin/env -i "${exec_env[@]}" /usr/bin/sandbox-exec -D ROOT="$root" -D TREE="$(pwd -P)" \
   -f "$guard/pr-build.sb" /bin/bash --noprofile --norc "$root/run"

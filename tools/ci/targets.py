@@ -23,6 +23,7 @@ else:
 # Each tuple lists the job that emits the receipt and its prerequisite lanes.
 TASKS = {
     "webgl": ("sdk", "web"),
+    "web-races": ("sdk", "web mcp"),
     "rnw-link": ("rnw", "rn rnw"),
     "jni": ("android_adapter", "android"),
     "rn-android": ("android_adapter", "rn android"),
@@ -34,6 +35,7 @@ TASKS = {
     "apple-build": ("mac", "apple macos"),
     "metal": ("mac", "apple macos"),
     "cli-mac": ("mac", "cli"),
+    "cli-posix": ("target_linux", ""),
     "rn-apple": ("mac", "rn apple macos"),
     "native-abi": ("mac", "macos headless"),
     "materials": ("mac", "macos headless"),
@@ -46,6 +48,8 @@ TASKS = {
     "gestures": ("target_linux", "ci"),
     "transforms": ("target_linux", "ci"),
     "embed-assets": ("target_linux", "web"),
+    "windows-link": ("windows_native", "windows"),
+    "command-contract": ("target_linux", "cli mcp web"),
     "native-link": ("rnw", "rnw windows"),
     **{task: ("mac", "macos") for task in render_routes.TESTS},
     "control": ("target_linux", "web"),
@@ -79,6 +83,7 @@ CONSUMERS = {
                                 "project-roundtrip project-cli managed-web managed-session control input selection protocol "
                                 "gestures transforms native-link embed-assets " + " ".join(render_routes.DRIVERS)),
     "webgl": Boundary(tasks="webgl"),
+    "web-races": Boundary(tasks="web-races"),
     "rnw-module": Boundary(tasks="rnw-link"),
     "graphics": Boundary("windows rn rnw", "rnw-link"),
     "metal": Boundary(tasks="metal"),
@@ -212,6 +217,8 @@ def configuration():
 
 
 def owner(path):
+    if path == "packages/axiom-mcp/test/managed-web-races.test.mjs":
+        return "web-races"
     if path in PRIVATE:
         return PRIVATE[path][0]
     if path in {"tools/ci/target_checks.py", "tools/ci/render_checks.cmake",
@@ -259,7 +266,7 @@ def owner(path):
                         "packages/axiom-mcp/headless/managed-web/")) or path in (
             "tools/axiom-cli/project.mjs", "packages/axiom-mcp/test/cli-project.test.mjs",
             "packages/axiom-mcp/headless/managed-web.mjs", "packages/axiom-mcp/test/managed-web.test.mjs",
-            "packages/axiom-mcp/test/managed-web-races.test.mjs", "verification/w9-agent-skills/project.test.mjs"):
+            "verification/w9-agent-skills/project.test.mjs"):
         return "project"
     if path.startswith("packages/axiom-mcp/headless/owner."):
         return "owner"
@@ -329,7 +336,7 @@ def eligibility(path, base, ancestor, head, merge):
     return ""
 
 
-def resolve(path, original, refs, modes, allow_reductions, *, apple_enabled=True):
+def resolve(path, original, refs, modes, allow_reductions, *, apple_enabled=True, frozen=False):
     if path.startswith(render_routes.ROOT):
         result = render_routes.route(git, path, original, refs, modes["render"], allow_reductions)
         if result:
@@ -342,6 +349,8 @@ def resolve(path, original, refs, modes, allow_reductions, *, apple_enabled=True
                 lanes.update(TASKS[task][1].split())
             return lanes, set(expand_tasks(tasks)), proof
     node = owner(path)
+    if frozen and node == "web-races":
+        node = "project"  # previously exercised in the Mac project suite
     if node is None or set(original) == {"docs"}:
         return set(original), set(), {}
     lanes, tasks, edges = propagate(node)
@@ -384,6 +393,8 @@ def combine(selected, tasks):
     # same desktop install, even alongside a single iOS or adapter lane.
     if "cli" in selected and selected & {"macos", "headless"}:
         tasks.add("cli-mac")
+    if {"cli-mac", "project-cli"} & tasks:
+        tasks.add("cli-posix")
     # A host, spec, public ABI or unclassified consumer in a mixed change
     # dominates the render-only link probe, regardless of path order.
     if "native-link" in tasks and "rn" in selected:
@@ -401,6 +412,8 @@ def validate(tasks, selected):
     for task in ordered:
         if not set(TASKS[task][1].split()) <= set(selected):
             raise ValueError("unscheduled prerequisite for " + task)
+    if bool({"cli-mac", "project-cli"} & set(tasks)) != ("cli-posix" in tasks):
+        raise ValueError("missing or unrequested Linux CLI check")
     if "cli-mac" in tasks and not ({"macos", "headless"} & set(selected)):
         raise ValueError("missing shared macOS install for CLI")
     if "native-link" in tasks and "rn" in selected and "rnw-link" not in tasks:
@@ -433,6 +446,21 @@ def emit(name, value, env):
         print(name + "=" + json.dumps(value, separators=(",", ":")), file=output)
 
 
+# Source-only build checks without live MCP, listening sockets or signing.
+LOCAL_MAC = {"apple-build", "apple-runtime", "apple-host", "metal", "ink-work", *render_routes.TESTS}
+
+
+def bundle_roles(plan):
+    tasks = subset("mac", plan["targets"])
+    if plan["mac"] == "headless" or not set(tasks) <= LOCAL_MAC:
+        return []
+    roles = list(plan["apple_targets"])
+    if "mac_host" in plan["selected"]:
+        roles.append("mac_host")
+    # Keep the entire identity visible in the Actions job name.
+    return sorted(roles + tasks) if roles and len(",".join(roles + tasks)) <= 175 else []
+
+
 def emit_plan(plan, env):
     source = identity(env)
     if source["tree"] != plan["tree"] or source["merge"] != plan["merge"]:
@@ -443,6 +471,7 @@ def emit_plan(plan, env):
             or plan["target_policy"] != digest()):
         raise ValueError("invalid task graph or unreviewed policy")
     roles = apple_targets.validate(plan["apple_targets"], plan["selected"], plan["simulator"], tasks)
+    emit("bundle_roles", bundle_roles(plan), env)
     emit("apple_targets", roles, env)
     emit("targets", tasks, env)
     emit("groups", groups(tasks), env)
@@ -473,6 +502,17 @@ def check_receipts(selection, needs, source):
         job = ("headless" if "headless" in selection else "mac_bundle") if group == "mac" else group
         result = needs[job]
         proof = json.loads(result["outputs"]["target_proof"])
+        if group == "mac" and "parent" in proof:
+            # Preserve the actual child identity. Never rewrite an attempt.
+            bundle = json.loads(result["outputs"]["evidence"])
+            if (outputs.get("local_bundle") != "true" or job != "mac_bundle"
+                    or bundle["roles"] != bundle_roles(dict(plan, targets=tasks))
+                    or proof != dict(run=str(bundle["child"]), parent=int(source["run"]),
+                                     merge=source["merge"], tree=source["tree"], attempt=1,
+                                     executor="mac", passed=subset("mac", tasks))
+                    or source["attempt"] != 1 or result["result"] != "success"):
+                raise ValueError("unrelated local target receipt")
+            continue
         if (result["result"] != "success" or proof["executor"] != group
                 or attempt(proof) < attempt(plan)
                 or proof["passed"] != subset(group, tasks)):

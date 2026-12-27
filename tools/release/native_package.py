@@ -224,8 +224,8 @@ def _stage_react_native_common(repo, output, revision):
     version = build['version']
     package = json.loads((repo / 'sdk/react-native/package.json').read_text())
     api_package = json.loads((repo / 'sdk/api/package.json').read_text())
-    if package.get('version') != version or package.get('private') is not False:
-        raise ValueError('shared React Native package metadata is not publishable')
+    if package.get('version') != version or package.get('private') is not True:
+        raise ValueError('shared React Native package metadata must be private and match the SDK')
     if api_package.get('version') != version:
         raise ValueError('shared API and React Native versions differ')
     output.mkdir(parents=True)
@@ -234,7 +234,7 @@ def _stage_react_native_common(repo, output, revision):
     package['buildNumber'] = build['buildNumber']
     render_sdk_files(repo, output, build['buildNumber'], api_only=True)
     package['files'] = ['src/**', 'api/**', 'README.md', 'example.tsx', 'manifest.json', 'package.json']
-    package['private'] = False
+    package['private'] = True
     (output / 'package.json').write_text(json.dumps(package, indent=2) + '\n')
     manifest = {'format': 'axiom-react-native-common-v1', 'source_revision': revision,
                 **manifest_identity(build), 'qualification': 'NOT_QUALIFIED',
@@ -271,7 +271,7 @@ def _platform_podspec(platform):
 
 
 def _stage_react_native_platform(repo, platform, installs, output, revision):
-    """Stage one publishable platform adapter plus its matching axiom runtime."""
+    """Stage one local Demo adapter plus its matching axiom runtime."""
     repo, output = Path(repo), Path(output)
     if platform not in {'windows', 'android', 'ios', 'macos'}:
         raise ValueError('unknown React Native platform: ' + platform)
@@ -293,11 +293,11 @@ def _stage_react_native_platform(repo, platform, installs, output, revision):
     nearhub_import = import_feature(validated)
     common_package = json.loads((repo / 'sdk/react-native/package.json').read_text())
     platform_package = json.loads((repo / f'sdk/react-native-{platform}/package.json').read_text())
-    if common_package.get('version') != version or common_package.get('private') is not False:
-        raise ValueError('shared React Native package metadata is not publishable')
+    if common_package.get('version') != version or common_package.get('private') is not True:
+        raise ValueError('shared React Native package metadata must be private and match the SDK')
     if (platform_package.get('version') != version or
             platform_package.get('dependencies', {}).get('@mostorm/axiom-react-native') != version or
-            platform_package.get('private') is not False):
+            platform_package.get('private') is not True):
         raise ValueError('platform and shared React Native versions differ')
     copy_platform_payload(repo, platform, validated, output)
     package = json.loads((repo / f'sdk/react-native-{platform}/package.json').read_text())
@@ -322,7 +322,7 @@ def _stage_react_native_platform(repo, platform, installs, output, revision):
     return manifest
 
 
-def copy_platform_payload(repo, platform, validated, output):
+def copy_platform_payload(repo, platform, validated, output, *, adapter=True):
     """Copy adapter and Runtime files after the caller validates its install set."""
     output.mkdir(parents=True)
     source_dir = repo / 'sdk/react-native'
@@ -338,20 +338,22 @@ def copy_platform_payload(repo, platform, validated, output):
         _copy_tree(validated['windows-x64'] / 'assets/icudtl.dat', runtime / 'assets/icudtl.dat')
         shutil.copytree(validated['windows-x64'] / 'licenses', output / 'native/licenses')
     elif platform == 'android':
-        _copy_tree(source_dir / 'android', output / 'android')
+        if adapter:
+            _copy_tree(source_dir / 'android', output / 'android')
+            _copy_tree(source_dir / 'src/specs', output / 'src/specs')
+            (output / 'react-native.config.cjs').write_text(_platform_config(platform))
         stage_android_host(repo, output / 'android/host')
-        _copy_tree(source_dir / 'src/specs', output / 'src/specs')
-        (output / 'react-native.config.cjs').write_text(_platform_config(platform))
         for target, root in validated.items():
             _, _, destination = PLATFORMS[target]
             _copy_tree(root / PLATFORMS[target][1], output / 'native/android' / destination)
             _copy_tree(root / 'include', output / 'native/android/include')
         shutil.copytree(next(iter(validated.values())) / 'licenses', output / 'native/licenses')
     else:
-        _copy_tree(source_dir / 'apple', output / 'apple')
-        _copy_tree(source_dir / 'src/specs', output / 'src/specs')
-        (output / 'react-native.config.cjs').write_text(_platform_config(platform))
-        (output / 'AxiomReactNative.podspec').write_text(_platform_podspec(platform))
+        if adapter:
+            _copy_tree(source_dir / 'apple', output / 'apple')
+            _copy_tree(source_dir / 'src/specs', output / 'src/specs')
+            (output / 'react-native.config.cjs').write_text(_platform_config(platform))
+            (output / 'AxiomReactNative.podspec').write_text(_platform_podspec(platform))
         if platform == 'ios':
             apple = output / 'native/apple'; apple.mkdir(parents=True)
             subprocess.run(['xcodebuild', '-create-xcframework',

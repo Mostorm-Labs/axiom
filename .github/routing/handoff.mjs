@@ -1,4 +1,4 @@
-// Three per-run leaf certificates, no CA, private key, or package bytes in job outputs.
+// Two per-run leaf certificates, no CA, private key, or package bytes in job outputs.
 import https from 'node:https'
 import net from 'node:net'
 import {X509Certificate, createHash} from 'node:crypto'
@@ -29,17 +29,16 @@ if (!Number.isInteger(mac.port) || mac.port < 49152 || mac.port > 65535 ||
 const limit = 512 * 1024 * 1024
 const names = {
   windows: /^axiom-(?:sdk|demo)-windows\.zip$/,
-  winrn: /^mostorm-axiom-react-native-windows-\d+\.\d+\.\d+\.tgz$/,
 }
 function files(client) {
   const entries = Object.entries(client.digests)
-  if (entries.length !== (client.role === 'windows' ? 2 : 1) ||
+  if (client.role !== 'windows' || entries.length !== 2 ||
       !entries.every(([name, hash]) => names[client.role].test(name) && /^[a-f0-9]{64}$/.test(hash))) throw Error('Unexpected Windows package')
   return entries
 }
 
 async function receive() {
-  const clients = [receipt('windows'), receipt('winrn')]
+  const clients = [receipt('windows')]
   const pending = new Map(clients.flatMap(client => files(client).map(([name, digest]) =>
     ['/' + name, {name, digest, pin: client.pin}])))
   async function put(req, res) {

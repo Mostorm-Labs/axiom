@@ -15,16 +15,16 @@ class NativePackageTest(unittest.TestCase):
     def test_public_package_matrix_and_platform_naming_are_frozen(self):
         common=json.loads((REPO/'sdk/react-native/package.json').read_text())
         self.assertEqual(common['name'],'@mostorm/axiom-react-native')
-        self.assertFalse(common.get('private',False))
-        self.assertEqual(common['publishConfig'], {'access':'restricted','registry':'https://npm.nearhub.cc/','tag':'latest'})
+        self.assertTrue(common.get('private',False))
+        self.assertNotIn('publishConfig', common)
         self.assertIn('api/**', common['files'])
         self.assertNotIn('native/**', common['files'])
         for platform in ('windows','android','ios','macos'):
             metadata=json.loads((REPO/f'sdk/react-native-{platform}/package.json').read_text())
             self.assertEqual(metadata['name'],f'@mostorm/axiom-react-native-{platform}')
-            self.assertFalse(metadata.get('private',False))
+            self.assertTrue(metadata.get('private',False))
             self.assertEqual(metadata['dependencies']['@mostorm/axiom-react-native'],common['version'])
-            self.assertEqual(metadata['publishConfig'], common['publishConfig'])
+            self.assertNotIn('publishConfig', metadata)
         self.assertNotIn('MostormAxiom.dll', (REPO/'sdk/react-native-windows/package.json').read_text())
 
     def test_stage_platform_package_uses_axiom_native_names_and_public_dependency(self):
@@ -79,7 +79,7 @@ class NativePackageTest(unittest.TestCase):
             self.assertEqual(result['runtime'],'axiom')
             self.assertEqual(result['adapter'],'consumer-built')
             self.assertTrue((package/'README.md').is_file())
-            self.assertTrue(json.loads((package/'package.json').read_text())['private'] is False)
+            self.assertTrue(json.loads((package/'package.json').read_text())['private'] is True)
 
     def test_rnw_demo_targets_resolve_popup_and_optional_wpf_project(self):
         host = REPO/'demos/react-native/hosts/windows'
@@ -105,7 +105,7 @@ class NativePackageTest(unittest.TestCase):
             package=root/'package'; metadata=json.loads((package/'package.json').read_text())
             self.assertEqual(result['format'],'axiom-react-native-common-v1')
             self.assertEqual(metadata['name'],'@mostorm/axiom-react-native')
-            self.assertFalse(metadata.get('private',False))
+            self.assertTrue(metadata.get('private',False))
             self.assertTrue((package/'api/axiom.mjs').is_file())
             self.assertTrue((package/'src/controller.ts').is_file())
             self.assertTrue((package/'src/AxiomSelectionPopupNativeComponent.ts').is_file())

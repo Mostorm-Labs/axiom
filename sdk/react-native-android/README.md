@@ -1,5 +1,7 @@
 # `@mostorm/axiom-react-native-android`
 
+Private local Demo input. Use [same-checkout preparation](../../demos/react-native/README.md). These packages are no longer published.
+
 Android Fabric/JNI adapter package. Install it together with
 `@mostorm/axiom-react-native`; `native/android` contains the matching
 arm64-v8a and x86_64 `libaxiom.so` files and deterministic assets. Release

@@ -46,6 +46,31 @@ def mac_proof(selection, needs, env):
             return False
         proof = json.loads(outputs["evidence"])
         dispatch = json.loads(plan["plan"])
+        if "child" in proof:
+            roles = json.loads(plan["apple_targets"])
+            if "mac_host" in selection:
+                roles.append("mac_host")
+            tasks = targets.subset("mac", json.loads(plan["targets"]))
+            roles.extend(tasks)
+            if (plan.get("local_bundle") != "true" or mode not in ("hosted", "single")
+                    or not set(tasks) <= targets.LOCAL_MAC
+                    or proof["roles"] != sorted(roles) or not roles or len(roles) != len(set(roles))
+                    or proof["runner"] not in (490, 666) or proof["attempt"] != 1
+                    or env["GITHUB_RUN_ATTEMPT"] != "1" or dispatch["attempt"] != 1
+                    or proof["parent"] != int(env["GITHUB_RUN_ID"]) or proof["parent"] == proof["child"]
+                    or proof["job"] == proof["proxy"] or proof["merge"] != env["GITHUB_SHA"]
+                    or any(type(proof[k]) is not int or proof[k] < 1 for k in ("child","job","proxy","artifact"))
+                    or proof["tree"] != dispatch["tree"]
+                    or not re.fullmatch("sha256:[a-f0-9]{64}", proof["outer"])
+                    or not re.fullmatch("[a-f0-9]{64}", proof["inner"])):
+                return False
+            with open(env["GITHUB_EVENT_PATH"]) as event:
+                pr = json.load(event)["pull_request"]
+            if any(proof[k] != pr[k]["sha"] for k in ("base", "head")):
+                return False
+            mapping = {"device":"ios-arm64", "simulator":"ios-simulator-arm64", "native":"macos-arm64",
+                       "adapter":"adapter", "darwin":"mac_host"}
+            return all(outputs.get(k) == ("success" if v in roles else "skipped") for k,v in mapping.items())
         validate(proof, selection, plan["simulator"], web, env,
                  json.loads(plan["apple_targets"]), dispatch["tree"])
         if int(proof["source"].rsplit(":", 1)[1]) < dispatch["attempt"]:
@@ -99,6 +124,11 @@ def check(selection, needs, env=os.environ):
                     or not re.fullmatch(r"[1-9]\d*:[0-9a-f]{64}:[0-9a-f]{40}", identity)
                     or identity.split(":")[0] != sdk["web_id"] or identity.split(":")[-1] != tree):
                 return False
+        if "windows-link" in json.loads(needs["classify"].get("outputs", {}).get("targets", "[]")):
+            if "windows" not in selection or "rnw" in selection or needs["win_sdk"]["result"] != "skipped":
+                return False
+            required.remove("win_sdk")
+            required.add("windows_native")
         if "rnw" in selection:
             both = "windows" in selection
             if both:

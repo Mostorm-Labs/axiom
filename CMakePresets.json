@@ -391,76 +391,91 @@
     {
       "name": "g3-host-debug",
       "configurePreset": "g3-host-debug",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "rf01-host-debug",
       "configurePreset": "rf01-host-debug",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "host-debug",
       "configurePreset": "host-debug",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "host-asan",
       "configurePreset": "host-asan",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "windows-release",
       "configurePreset": "windows-release",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "macos-release",
       "configurePreset": "macos-release",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "poc02-host-debug",
       "configurePreset": "poc02-host-debug",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "poc02-host-asan",
       "configurePreset": "poc02-host-asan",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "poc02-macos-release",
       "configurePreset": "poc02-macos-release",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "poc02-windows-release",
       "configurePreset": "poc02-windows-release",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "poc03-host-debug",
       "configurePreset": "poc03-host-debug",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "poc03-host-asan",
       "configurePreset": "poc03-host-asan",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "poc03-windows-release",
       "configurePreset": "poc03-windows-release",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "poc05-host-debug",
       "configurePreset": "poc05-host-debug",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "poc05-host-asan",
       "configurePreset": "poc05-host-asan",
+      "execution": { "noTestsAction": "error" },
       "output": { "outputOnFailure": true }
     }
   ]

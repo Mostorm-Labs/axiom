@@ -1,4 +1,4 @@
-"""Prepare private RN consumer inputs. Published package gates stay in native_package."""
+"""Prepare private RN consumer inputs. Historical local packages remain readable."""
 import hashlib
 import json
 from pathlib import Path

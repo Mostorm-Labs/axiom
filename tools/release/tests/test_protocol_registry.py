@@ -19,8 +19,8 @@ class RegistryTests(unittest.TestCase):
   npm.assert_not_called()
  @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
  def test_absent_publish_and_verify(self):
-  responses=iter([self.result('user'),self.result({'error':{'code':'E404'}},1),self.result({}),self.result(self.value),self.result({'latest':'2.3.0'})])
-  with patch.object(r,'npm',side_effect=lambda *args:next(responses)) as calls:self.assertEqual(r.publish_exact(self.p,'2.3.0','latest'),'published-and-verified');self.assertEqual(calls.call_count,5)
+  responses=iter([self.result('user'),self.result({'error':{'code':'E404'}},1),self.result({'name':r.NAME,'versions':['2.2.0'],'dist-tags':{'latest':'2.2.0'}}),self.result({}),self.result(self.value),self.result({'latest':'2.3.0'})])
+  with patch.object(r,'npm',side_effect=lambda *args:next(responses)) as calls:self.assertEqual(r.publish_exact(self.p,'2.3.0','latest'),'published-and-verified');self.assertEqual(calls.call_count,6)
  @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
  def test_identical_never_republishes(self):
   responses=iter([self.result('user'),self.result(self.value),self.result({'latest':'2.3.0'})])
@@ -36,5 +36,17 @@ class RegistryTests(unittest.TestCase):
   with patch.object(r,'npm',side_effect=[self.result('user'),self.result({'error':{'code':'E503'}},1)]),self.assertRaises(RuntimeError):r.publish_exact(self.p,'2.3.0','latest')
  @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
  def test_publish_race_verifies_exact_content(self):
-  responses=iter([self.result('user'),self.result({'error':{'code':'E404'}},1),self.result({'error':{'code':'E409'}},1),self.result(self.value),self.result({'latest':'2.3.0'})])
+  responses=iter([self.result('user'),self.result({'error':{'code':'E404'}},1),self.result({'name':r.NAME,'versions':['2.2.0'],'dist-tags':{'latest':'2.2.0'}}),self.result({'error':{'code':'E409'}},1),self.result(self.value),self.result({'latest':'2.3.0'})])
   with patch.object(r,'npm',side_effect=lambda *args:next(responses)):self.assertEqual(r.publish_exact(self.p,'2.3.0','latest'),'already-published-identical-after-race')
+ @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
+ def test_null_is_not_absence(self):
+  with patch.object(r,'npm',side_effect=[self.result('user'),self.result(None)]) as calls,self.assertRaises(RuntimeError):
+   r.publish_exact(self.p,'2.3.0','latest')
+  self.assertEqual(calls.call_count,2)
+ @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy','FIRST_PUBLISH':''})
+ def test_hidden_or_inconsistent_parent_never_authorizes_publish(self):
+  missing=self.result({'error':{'code':'E404'}},1)
+  for parent in [missing,self.result(None),self.result({'name':r.NAME,'versions':['2.3.0'],'dist-tags':{}})]:
+   with patch.object(r,'npm',side_effect=[self.result('user'),missing,parent]) as calls,self.assertRaises(RuntimeError):
+    r.publish_exact(self.p,'2.3.0','latest')
+   self.assertEqual(calls.call_count,3)

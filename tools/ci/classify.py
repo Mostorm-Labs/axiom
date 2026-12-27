@@ -8,6 +8,9 @@ import sys
 LANES = frozenset({"web_server", "rnw", "windows_remote", "cli", "headless", "skia_tests", "identity", "mac_host", "rn", "macos", "live", "docs", "skill", "plugin", "mcp", "protocol_package",
                    "core", "web", "windows", "android", "apple", "ci", "release",
                    "infrastructure", "semantic_producer", "skia_producer"})
+# Exercise the shipping consumers before signing, even for a reproduced version-only diff.
+VERSION_CHECKS = frozenset({"identity", "ci", "release", "web", "protocol_package",
+                            "windows", "apple", "macos", "android"})
 WEB = frozenset({"web", "plugin", "mcp"})
 NATIVE = frozenset({"windows", "android", "apple", "rn"})
 CORE = WEB | NATIVE | {"core", "protocol_package", "skill", "macos", "live", "rnw", "headless", "web_server"}
@@ -29,6 +32,8 @@ RN_RELEASE = ".github/workflows/rn-sdk-release.yml"
 SDK_RELEASE = ".github/workflows/sdk-preview-release.yml"
 MAIN_WIN = ".github/workflows/main-local-win.yml"
 RELEASE = frozenset({
+    ".github/workflows/sdk-mosapi.yml", "tools/release/mosapi.py", "tools/release/tests/test_mosapi.py",
+    "tools/release/version_pr.py", "tools/release/trusted_pin.py", "tools/release/tests/test_version_pr.py",
     RN_RELEASE, SDK_RELEASE, ".github/workflows/sdk-execute.yml",
     ".github/workflows/rn-execute.yml", ".github/workflows/release-source.yml",
     ".github/workflows/web-preview-registry-readback.yml",
@@ -325,6 +330,8 @@ def rnw_consumer(path):
 
 def classify(paths, *, routing_only=frozenset()):
     selected = _owners(paths, routing_only=routing_only)
+    if "sdk/version.json" in paths:
+        selected |= VERSION_CHECKS
     if any(rnw_consumer(p) and _owners([p]) != {"docs"} for p in paths):
         selected.add("rnw")
     return selected
@@ -432,6 +439,8 @@ def plan(base, head, count=None):
         for path in paths:
             if path in version:
                 lanes, rule = {"identity"}, "reproduced patch metadata"
+                if path == "sdk/version.json":
+                    lanes.update(VERSION_CHECKS)
             elif path in server:
                 lanes, rule = {"ci", "web", "web_server"}, "additive installed Web check"
             else:

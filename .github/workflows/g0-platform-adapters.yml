@@ -2,6 +2,8 @@ name: G0 platform adapters
 on:
   workflow_call:
     outputs:
+      boundary:
+        value: ${{ jobs.windows-native.outputs.boundary }}
       target_proof:
         value: ${{ jobs.android-instrumentation.outputs.target_proof }}
     inputs:
@@ -106,19 +108,19 @@ jobs:
             verification/native/platform/android/instrumentation/app/build/outputs/apk/debug/app-debug.apk \
             verification/native/platform/android/instrumentation/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
             > out/g0-12-android-alignment/SHA256SUMS
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: github.event_name == 'pull_request' && contains(fromJSON(env.PR_TARGETS), 'jni')
         with:
           pattern: pr-jni-android-*
           merge-multiple: true
-          path: out/pr-android
+          path: ${{ runner.temp }}/jni-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Build both product JNI libraries against verified native installs
         if: github.event_name == 'pull_request' && contains(fromJSON(env.PR_TARGETS), 'jni')
         run: |
           if [[ "${{ contains(fromJSON(env.PR_TARGETS), 'rn-android') }}" == true ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
           fi
-          python3 -m tools.ci.target_checks android-build
+          PR_JNI_STAGE="$RUNNER_TEMP/jni-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" python3 -m tools.ci.target_checks android-build
       - name: Run instrumentation and generate facts-only Evidence
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -142,7 +144,7 @@ jobs:
           node tools/validate_platform_scenarios.mjs
           node --test tests/android_16kb.test.mjs tests/android_evidence.test.mjs
           node --test packages/platform-harness-android/test/*.test.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: gt-g0-12-android-instrumentation-${{ github.sha }}
@@ -176,7 +178,7 @@ jobs:
           AXIOM_EVIDENCE_SOURCE_COMMIT: ${{ github.sha }}
           AXIOM_APPLE_PHYSICAL_EXECUTION: "false"
         run: bash .github/routing/apple-adapter.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: gt-g0-13-apple-xctest-${{ github.sha }}
@@ -185,6 +187,8 @@ jobs:
           retention-days: 1
 
   windows-native:
+    outputs:
+      boundary: ${{ steps.ctest.outputs.boundary }}
     if: inputs.platform == 'windows'
     name: GT-G0-11 Win32/D3D12 WARP
     runs-on: windows-2025
@@ -217,7 +221,8 @@ jobs:
       - name: Build native adapter
         run: cmake --build out/g0-11-windows --parallel
       - name: Run native CTest and require Win32/D3D12 surface
-        run: ctest --test-dir out/g0-11-windows --output-on-failure
+        id: ctest
+        run: python tools/ci/checked_ctest.py out/g0-11-windows producer
       - name: Capture native trace
         shell: pwsh
         run: |
@@ -237,7 +242,7 @@ jobs:
           python verification/tools/validate_workspace.py
       - name: Upload GT-G0-11 physical Evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: gt-g0-11-windows-native-${{ github.sha }}
           path: |

@@ -86,10 +86,9 @@ class Exchange(TestCase):
 
     @patch.object(delivery, 'release_plan', return_value={'unsignedWindows'})
     def test_native_without_optional_rn(self, _):
-        receipts, ids = {}, {'winrn': ''}
+        receipts, ids = {}, {}
         self.assertEqual(set(delivery.delivery_roles()), {'windows', 'web', 'apple'})
         for role, names in delivery.delivery_roles().items():
-            self.assertFalse(delivery.rn_names(role, delivery.read_identity(delivery.REPO)))
             files, ids[role] = self.packet(role, names)
             receipts[role] = dict(delivery.identity(), role=role, digests=files)
         receipts['windows']['authenticode'] = 'not-performed'
@@ -113,18 +112,18 @@ class Exchange(TestCase):
         self.assertEqual(len(output['files']), 11)
         self.assertFalse(any('react-native' in name for name in output['files']))
 
-    @patch.object(delivery, 'release_plan', return_value={'reactNative', 'unsignedWindows', 'mcp'})
-    def test_cross_machine_exchange_18_files(self, _):
-        self.check_rn_exchange(18)
+    @patch.object(delivery, 'release_plan', return_value={'unsignedWindows', 'mcp'})
+    def test_cross_machine_exchange_13_files(self, _):
+        self.check_native_exchange(13)
 
-    @patch.object(delivery, 'release_plan', return_value={'reactNative', 'unsignedWindows'})
-    def test_cross_machine_exchange_17_files_without_mcp(self, _):
-        self.check_rn_exchange(17)
+    @patch.object(delivery, 'release_plan', return_value={'unsignedWindows'})
+    def test_cross_machine_exchange_12_files_without_mcp(self, _):
+        self.check_native_exchange(12)
 
-    def check_rn_exchange(self, total):
+    def check_native_exchange(self, total):
         receipts, ids = {}, {}
         for role, names in delivery.delivery_roles().items():
-            files, ids[role] = self.packet(role, names | delivery.rn_names(role, delivery.read_identity(delivery.REPO)).keys())
+            files, ids[role] = self.packet(role, names)
             receipts[role] = dict(delivery.identity(), role=role, digests=files)
         from tools.release.web_first import restore, ARCHIVE
         browser = self.root / 'web-first'
@@ -132,7 +131,7 @@ class Exchange(TestCase):
         self.assertEqual(list(browser.iterdir()), [browser / ARCHIVE])
         self.assertEqual(x.digest(browser / ARCHIVE), receipts['web']['digests'][ARCHIVE])
         os.environ['ARTIFACTS'] = json.dumps(ids)
-        for role in ('windows', 'winrn'):
+        for role in ('windows',):
             for status in (None, 'verified'):
                 receipts[role]['authenticode'] = status
                 with self.assertRaisesRegex(ValueError, 'Authenticode receipt'):
@@ -141,7 +140,7 @@ class Exchange(TestCase):
 
         # Protocol is sealed separately. A receipt from the other MCP plan must fail.
         web = receipts['web']['digests'].copy()
-        self.assertEqual(delivery.MCP_ARCHIVE in web, total == 18)
+        self.assertEqual(delivery.MCP_ARCHIVE in web, total == 13)
         if delivery.MCP_ARCHIVE in web:
             del web[delivery.MCP_ARCHIVE]
         else:
@@ -154,7 +153,7 @@ class Exchange(TestCase):
             for n in ('SHA256SUMS', 'release.json'):
                 (folder / n).write_bytes(b'confidential fixture:' + n.encode())
 
-        with patch.object(delivery, 'verify_release', side_effect=manifests), patch.object(delivery, 'check_tarball'):
+        with patch.object(delivery, 'verify_release', side_effect=manifests):
             output = delivery.combine(receipts, self.root / 'assembled')
         os.environ['METADATA'] = self.upload('metadata')
         del os.environ['AXIOM_RECIPIENT']
@@ -216,13 +215,13 @@ class Exchange(TestCase):
         for n in names:
             (self.root / n).write_bytes(n.encode())
         assets = [dict(name=n, size=len(n), state='uploaded', digest='sha256:'+x.digest(self.root/n)) for n in names]
-        draft = dict(draft=True, assets=assets, tag_name='v2.10.10')
-        delivery.verify_draft(draft, self.root, 'v2.10.10')
+        draft = dict(draft=True, assets=assets, tag_name='v2.10.11')
+        delivery.verify_draft(draft, self.root, 'v2.10.11')
         for change in (dict(draft=False),dict(tag_name='other'),dict(assets=assets[:-1]),
                        dict(assets=assets+[dict(name='candidate.tgz')]),
                        dict(assets=[dict(assets[0], digest='changed')]+assets[1:])):
             with self.assertRaises(ValueError):
-                delivery.verify_draft(draft | change, self.root, 'v2.10.10')
+                delivery.verify_draft(draft | change, self.root, 'v2.10.11')
 
     def test_no_desktop_role_or_self_hosted_decryption(self):
         with self.assertRaises(ValueError):
@@ -255,7 +254,7 @@ class Exchange(TestCase):
                 delivery.record('windows')
             record = dict(revision=SHA, version=delivery.read_identity(delivery.REPO)['displayVersion'],
                           run=RUN, digests={a.name:x.digest(a) for a in folder.glob('*.zip')})
-            for change in [dict(revision='b'*40), dict(version='2.10.10.99'), dict(run='999'), dict(digests={})]:
+            for change in [dict(revision='b'*40), dict(version='2.10.11.99'), dict(run='999'), dict(digests={})]:
                 proof.write_text(json.dumps(record | change))
                 with self.assertRaisesRegex(ValueError, 'consumer proof'):
                     delivery.record('windows')
@@ -274,19 +273,6 @@ class Exchange(TestCase):
                     delivery.sign_windows('windows', payload)
             with patch.dict(os.environ, GITHUB_JOB='native'), self.assertRaises(ValueError):
                 delivery.sign_windows('winrn', payload)
-            with patch.dict(os.environ, GITHUB_JOB='build-windows'):
-                self.assertFalse(delivery.sign_windows('winrn', payload))
-                path = self.root / 'rn.tgz'
-                for content in (b'rn', b''):
-                    with tarfile.open(path, 'w:gz') as t:
-                        member = tarfile.TarInfo('package/native/windows/bin/axiom.dll')
-                        member.size = len(content)
-                        t.addfile(member, io.BytesIO(content))
-                    if content:
-                        self.assertEqual(delivery.verify_windows_payloads('winrn', {path.name:path}), 'not-performed')
-                    else:
-                        with self.assertRaises(ValueError):
-                            delivery.verify_windows_payloads('winrn', {path.name:path})
             cmd.assert_not_called()
 
     def test_only_dedicated_windows_signing_context(self):
@@ -358,14 +344,9 @@ class SignedReceipt(TestCase):
         execute = (delivery.REPO / '.github/workflows/sdk-execute.yml').read_text()
         wrapper = (delivery.REPO / '.github/workflows/sdk-preview-release.yml').read_text()
         slot, = re.findall(r'^      (AXIOM_XFER_' + suffix + r'_[0-9A-F]{32}):$', execute, re.M)
-        recovery, = re.findall(r'^      (AXIOM_XFER_2108_[0-9A-F]{32}):$', execute, re.M)
-        self.assertCountEqual(re.findall(r'^      (AXIOM_XFER_\w+):$', execute, re.M), [slot, recovery])
-        self.assertIn('      ' + recovery + ':\n        required: false\n', execute)
-        self.assertNotIn(recovery, wrapper)
-        normal, repair = execute.split('\n  recover-241:\n')
-        self.assertNotIn('secrets.' + recovery, normal)
-        self.assertNotIn(slot, repair)
-        self.assertEqual(repair.count('secrets.' + recovery), 1)
+        self.assertCountEqual(re.findall(r'^      (AXIOM_XFER_\w+):$', execute, re.M), [slot])
+        self.assertNotIn("recover-241:", execute)
+        self.assertNotIn("publish-rn-npm:", execute)
         public = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'fixture.pub'
         public.write_text('ssh-ed25519 public comment')
         def entries(field, rows):
@@ -405,9 +386,9 @@ class SignedReceipt(TestCase):
                                 ('actions/organization-secrets?per_page=100', entries('secrets', [dict(name=slot)])),
                                 (path + '/secrets?per_page=100', entries('secrets', [dict(name=slot)])),
                                 ('environments/axiom-verify-' + suffix + '/secrets?per_page=100',
-                                 entries('secrets', [dict(name=recovery)])),
+                                 entries('secrets', [dict(name="AXIOM_XFER_2108_" + "A"*32)])),
                                 ('environments/axiom-release-' + suffix + '/secrets?per_page=100',
-                                 entries('secrets', [dict(name=slot), dict(name=recovery)])),
+                                 entries('secrets', [dict(name=slot), dict(name="AXIOM_XFER_2108_" + "A"*32)])),
                                 (path, dict(can_admins_bypass=True)),
                                 (path + '/deployment-branch-policies?per_page=100',
                                  entries('branch_policies', [dict(name=target, type='branch')]))]:

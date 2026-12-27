@@ -123,12 +123,20 @@ def linux(tasks):
         node_tests("verification/w6-project/project-bundle.test.mjs",
                    "verification/w6-project/project-files.test.mjs")
         passed.add("project-node")
-    if "commands" in tasks:
+    if {"commands", "command-contract", "cli-posix"} & set(tasks):
         run(PYTHON, "tools/command-contract/generate.py", "--check")
+    if "cli-posix" in tasks:
+        require(sys.platform == "linux", "CLI selector requires Linux")
+        result = run(PYTHON, "verification/native-mcp-c3/test_selector.py", "-v",
+                     stderr=subprocess.PIPE, text=True)
+        require(re.search(r"^Ran [2-9]\d* tests? in ", result.stderr, re.M)
+                and result.stderr.rstrip().endswith("OK"), "Missing or skipped POSIX selector checks")
+        passed.add("cli-posix")
+    if {"commands", "command-contract"} & set(tasks):
         run("npx", "--yes", "--ignore-scripts", "--package", "typescript@5.9.3", "--",
             "tsc", "--noEmit", "--strict", "--target", "es2022", "--module", "nodenext",
             "--moduleResolution", "nodenext", "verification/command-contract/types.ts")
-        passed.add("commands")
+        passed.update({"commands", "command-contract"} & set(tasks))
     tests = {name: target for task in tasks for name, target in RUNTIME.get(task, {}).items()}
     if tests:
         from tools.semantic.cmake_consumer import consumer_cmake_arguments
@@ -198,20 +206,24 @@ def specs(adapter):
 
 
 def native_link(source):
-    """Use the installed RNW headers, import library, DLL and assets, not the parallel Windows facade."""
+    """Use the installed native headers, import library, DLL and assets, not the parallel Windows facade."""
     from tools.release.native_package import validate_install
     from tools.release.version_identity import read_identity
     install = (OUT / "p1-native-install").resolve(strict=True)
     validate_install(install, "windows-x64", read_identity(Path.cwd())["version"], source["merge"])
-    root = Path("sdk/react-native/windows")
-    calls = set()
-    for header in ("AxiomModule.h", "AxiomCanvasView.h"):
-        calls.update(re.findall(r"\b(axiom_native_\w+)\s*\(", (root / header).read_text(encoding="utf-8")))
-    require({"axiom_native_initialize", "axiom_native_attach", "axiom_native_frame",
-             "axiom_native_create", "axiom_native_call", "axiom_native_input"} <= calls,
-            "missing RNW import surface")
+    compiler = ("cl.exe", "/nologo", "/std:c++20", "/MT", "/Od", "/I" + str(install / "include"))
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
+        # Use the consumer's exact preprocessor environment. The installed
+        # header also declares Android-only ink entry points behind an #if.
+        (work / "surface.cpp").write_text('#include <axiom/native.h>\n', encoding="utf-8")
+        header = run(*compiler, "/EP", "surface.cpp", cwd=work,
+                     stdout=subprocess.PIPE, text=True, errors="replace").stdout
+        calls = set(re.findall(r"\b(axiom_native_\w+)\s*\(", header))
+        common = {line.removeprefix("_") for line in Path("sdk/native/exports.txt").read_text().splitlines()}
+        require({"axiom_native_initialize", "axiom_native_attach", "axiom_native_frame",
+                 "axiom_native_create", "axiom_native_call", "axiom_native_input"} <= common <= calls,
+                "missing native import surface")
         shutil.copyfile(install / "bin/axiom.dll", work / "axiom.dll")
         refs = "".join(f"auto volatile use_{name} = &{name};\n" for name in sorted(calls))
         (work / "probe.cpp").write_text('#include <axiom/native.h>\n#include <cstring>\n' + refs + """
@@ -221,13 +233,12 @@ int main(int argc, char** argv) {
     return axiom_native_initialize(argv[1], std::strlen(argv[1])) != AXIOM_NATIVE_OK;
 }
 """, encoding="utf-8")
-        run("cl.exe", "/nologo", "/std:c++20", "/MT", "/Od", "/I" + str(install / "include"),
-            "probe.cpp", install / "lib/axiom.lib", "/link", "/MACHINE:X64", "/OPT:NOREF", cwd=work)
+        run(*compiler, "probe.cpp", install / "lib/axiom.lib", "/link", "/MACHINE:X64", "/OPT:NOREF", cwd=work)
         imports = run("dumpbin.exe", "/imports", "probe.exe", cwd=work,
                       stdout=subprocess.PIPE, text=True, errors="replace").stdout
-        require(calls <= set(re.findall(r"\baxiom_native_\w+\b", imports)), "incomplete linked RNW API imports")
+        require(calls <= set(re.findall(r"\baxiom_native_\w+\b", imports)), "incomplete linked native API imports")
         run(work / "probe.exe", install / "assets", cwd=work)
-        print(f"Linked {len(calls)} RNW imports and initialized the installed native DLL")
+        print(f"Linked {len(calls)} native imports and initialized the installed native DLL")
 
 
 def rnw():
@@ -283,14 +294,23 @@ def mac_cli():
     run("cmake", "--build", "out/cli", "--config", "Release", "--parallel", "3")
     report = OUT / "cli/pr-tests.xml"
     report.unlink(missing_ok=True)
+    # Only the two Python-only POSIX checks move. Keep registration,
+    # native binaries, libc++, real subprocess clients and framework linkage.
+    delegated = {"mcp_backend_selector", "command_contract_generated"}
+    manifest = json.loads(run("ctest", "--test-dir", "out/cli", "-C", "Release", "--show-only=json-v1",
+                              stdout=subprocess.PIPE, text=True).stdout)
+    registered = [t for t in manifest["tests"] if t["name"] in delegated]
+    require(len(registered) == len(delegated) and {t["name"] for t in registered} == delegated
+            and all(not any(p["name"] == "DISABLED" and p["value"] for p in t["properties"]) for t in registered),
+            "Missing delegated CLI registrations")
     run("ctest", "--test-dir", "out/cli", "-C", "Release", "--output-on-failure", "--no-tests=error",
-        "--output-junit", report.resolve())
+        "-E", "^(mcp_backend_selector|command_contract_generated)$", "--output-junit", report.resolve())
     cases = list(ET.parse(report).iter("testcase"))
     expected = set("live_registry live_frames live_handshake shared shared_proxy supervisor shared_registry "
                    "shared_websocket shared_tools process core render_session stdio_protocol draft_files "
                    "mcp_backend_selector live_loopback shared_product command_contract_types "
                    "command_contract_generated command_contract_vectors mcp_clients mcp_file_connection cli".split())
-    require(expected <= {case.get("name") for case in cases} and all(
+    require(expected - delegated <= {case.get("name") for case in cases} and all(
         case.get("status") in ("run", "passed") and not list(case.iter("skipped")) for case in cases),
         "Missing or skipped Mac CLI consumer")
     # The tracked command-contract vectors run in CTest. A checkout providing
@@ -371,7 +391,6 @@ def mac(tasks):
             passed.add("cli-mac")
     managed = {"managed-session", "managed-web"} & set(tasks)
     if managed or {"project-roundtrip", "project-cli"} & set(tasks):
-        from verification.sdk_js.test_server import running_server
         sdk = Path("packages/axiom-mcp/node_modules/@mostorm/axiom").resolve(strict=True)
         native = (OUT / "headless-sdk").resolve(strict=True)
         sample = Path("verification/w6-project/fixtures/axis-web.axiom").resolve(strict=True)
@@ -388,12 +407,11 @@ def mac(tasks):
         if "project-roundtrip" in tasks:
             node_tests("verification/w6-project/browser-roundtrip.test.mjs", env=env)
         if "project-roundtrip" in tasks or managed:
-            node_tests("packages/axiom-mcp/test/managed-web.test.mjs",
-                       "packages/axiom-mcp/test/managed-web-races.test.mjs", env=env)
+            node_tests("packages/axiom-mcp/test/managed-web.test.mjs", env=env)
             passed.update(managed)
         if "project-roundtrip" in tasks:
-            with running_server(OUT / "ci-web-demo") as url:
-                node_tests("verification/w6-project/web-demo.test.mjs", env=dict(env, AXIOM_W6_DEMO_URL=url))
+            packet = (OUT / "mcp-sdk/browser.axiom").resolve(strict=True)
+            node_tests("verification/w6-project/web-demo.test.mjs", env=dict(env, AXIOM_W6_IMPORT=str(packet)))
             passed.add("project-roundtrip")
     hosts = {"rn-apple", "rn-ios", "rn-macos"} & set(tasks)
     for platform, names in (("ios", ("ios-arm64", "ios-simulator-arm64")),
@@ -421,7 +439,16 @@ def android_build(tasks, source):
     sdk = Path(os.environ["ANDROID_HOME"])
     ndk = sdk / "ndk/27.2.12479018"
     tools = sdk / "cmake/3.30.5/bin"
+    stage = Path(os.environ["PR_JNI_STAGE"])
     root = (OUT / "pr-android").resolve()
+    targets_expected = ("android-arm64-v8a", "android-x86_64")
+    expected = {name for target in targets_expected for name in (
+        f"ci-native-evidence-{target}.json", f"ci-native-install-{target}")}
+    require(not stage.is_symlink() and not any(p.is_symlink() for p in stage.rglob("*"))
+            and {p.name for p in stage.iterdir()} == expected, "Unexpected Android inputs")
+    for target in targets_expected:
+        android_install(target, stage, source)
+    shutil.copytree(stage, root)
     installs = {}
     for abi, machine in (("arm64-v8a", "AArch64"), ("x86_64", "X86-64")):
         target = "android-" + abi
@@ -517,11 +544,19 @@ def main(executor):
                 "missing current two-ABI build evidence")
         passed = {"jni", "rn-android"} if build["rn"] is True else {"jni"}
     elif executor == "sdk":
-        webgl()
-        passed = {"webgl"}
+        passed = set()
+        if "webgl" in selected:
+            webgl()
+            passed.add("webgl")
+        if "web-races" in selected:
+            require(os.environ.get("RACES") == "success", "Missing installed Linux Web race tests")
+            passed.add("web-races")
     elif executor == "protocol_package":
         protocol()
         passed = {"protocol"}
+    elif executor == "windows_native":
+        native_link(source)
+        passed = {"windows-link"}
     elif executor == "rnw":
         passed = set()
         if "native-link" in selected:
