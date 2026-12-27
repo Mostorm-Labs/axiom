@@ -6691,7 +6691,7 @@ SnapshotRestoreOutcome CanvasEditingRuntime::restoreSnapshotBeforeSurface(const 
   if (std::this_thread::get_id() != ownerThread_ || closed_ || surface_.available || semanticObjects_.size() != 0U ||
       snapshot.document_id != documentId_ || sceneCoordinator_ == nullptr || sceneCompiler_ == nullptr) return SnapshotRestoreOutcome::kInvalid;
   try {
-    if (snapshot.schema_version == 4 && snapshot.design_state)
+    if (snapshot.schema_version == 4 && snapshot.design_state && !snapshot.design_state->modes.empty())
       return restoreTheme(snapshot, binding, manifest);
     auto state = semantic::DocumentRuntimeState::kLoading;
     constexpr auto capability = semantic::SnapshotCapability::kCurrent;

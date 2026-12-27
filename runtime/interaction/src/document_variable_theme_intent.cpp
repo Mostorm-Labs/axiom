@@ -174,7 +174,7 @@ bool CanvasEditingRuntime::prepareThemeScene(const ObjectStore& post, const Reso
 SnapshotRestoreOutcome CanvasEditingRuntime::restoreTheme(const SemanticSnapshot& snapshot,
     const SnapshotBootstrapper::CheckpointBinding& binding, ResourceManifest& manifest) {
     using Outcome = SnapshotRestoreOutcome;
-    constexpr auto capability = SnapshotCapability::kAllWithDesignStateV1;
+    constexpr auto capability = SnapshotCapability::kCurrent;
     if (&manifest != resourceManifestPort_ || semanticObjects_.designState() || themeSceneBasis_ ||
         canonicalCommitOrdinal() || semanticGeneration_.current().value() || history_.canUndo() || history_.canRedo() ||
         binding.document != snapshot.document_id || binding.source_revision != snapshot.document_revision ||

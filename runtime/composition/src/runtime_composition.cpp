@@ -179,7 +179,8 @@ DocumentSnapshotResult RuntimeCompositionCore::captureDocumentSnapshot(const Doc
   DocumentSnapshotResult result{};
   if (std::this_thread::get_id() != ownerThread_) { result.status = DocumentSnapshotStatus::kWrongThread; return result; }
   if (!canMutate()) { result.status = DocumentSnapshotStatus::kNotReady; return result; }
-  if (!runtime_->snapshotCaptureReady()) {
+  const bool theme = runtime_->themeSceneReady();
+  if (!runtime_->snapshotCaptureReady() && !theme) {
     result.status = DocumentSnapshotStatus::kBusy; return result;
   }
   result.semanticGeneration = runtime_->semanticGeneration().value();
@@ -213,13 +214,13 @@ DocumentSnapshotResult RuntimeCompositionCore::captureDocumentSnapshot(const Doc
     if (snapshot.capability_requirements.empty() && !semantic::SnapshotCodec::populateRequirements(snapshot)) {
       result.status = DocumentSnapshotStatus::kInvalidCheckpoint; return result;
     }
-    constexpr auto capability = semantic::SnapshotCapability::kCurrent;
+    const auto capability = theme ? semantic::SnapshotCapability::kCurrent : semantic::SnapshotCapability::kCurrent;
     if (!semantic::SnapshotCodec::bindDigests(snapshot, capability)) {
       result.status = DocumentSnapshotStatus::kInvalidCheckpoint; return result;
     }
     auto encoded = semantic::SnapshotCodec::encode(snapshot, capability);
     if (!encoded.ok()) { result.status = DocumentSnapshotStatus::kInvalidCheckpoint; return result; }
-    if (!runtime_->ownsSemanticReadView(*view) || view->designStateStatus() != status || !runtime_->snapshotCaptureReady() ||
+    if (!runtime_->ownsSemanticReadView(*view) || view->designStateStatus() != status || (theme ? !runtime_->themeSceneReady() : !runtime_->snapshotCaptureReady()) ||
         view->manifest() != &resources_.manifest) {
       result.status = DocumentSnapshotStatus::kStale; return result;
     }
@@ -229,11 +230,24 @@ DocumentSnapshotResult RuntimeCompositionCore::captureDocumentSnapshot(const Doc
 }
 DocumentRestoreStatus RuntimeCompositionCore::restoreSnapshotBeforeSurface(const semantic::SemanticSnapshot& snapshot,
     const semantic::SnapshotBootstrapper::CheckpointBinding& binding, std::uint64_t resourceBinding) noexcept {
-  if (std::this_thread::get_id() != ownerThread_ || state_ != RuntimeCompositionState::kBound ||
-      !bindManifest(snapshot.manifest, resourceBinding)) return DocumentRestoreStatus::kInvalidSnapshot;
+  if (std::this_thread::get_id() != ownerThread_ || state_ != RuntimeCompositionState::kBound)
+    return DocumentRestoreStatus::kInvalidSnapshot;
+  // This profile has no external assets. Keep the previous binding intact
+  // through digest, bootstrap and Scene failures, including a retry.
+  const bool theme = snapshot.schema_version == 4 && snapshot.design_state && !snapshot.design_state->modes.empty();
+  ResourceBindingSnapshot pending;
+  if (theme) {
+    if (resources_.documentBinding || !resources_.manifest.entries.empty() || !resources_.manifest.retired_entries.empty() ||
+        !snapshot.manifest.entries.empty() || !snapshot.manifest.retired_entries.empty()) return DocumentRestoreStatus::kInvalidSnapshot;
+    pending.lifetimeGeneration = resources_.lifetimeGeneration;
+    if (!pending.bind(snapshot.manifest, resourceBinding)) return DocumentRestoreStatus::kInvalidSnapshot;
+  } else if (!bindManifest(snapshot.manifest, resourceBinding)) {
+    return DocumentRestoreStatus::kInvalidSnapshot;
+  }
   const auto outcome = runtime_->restoreSnapshotBeforeSurface(snapshot, binding, resources_.manifest);
   if (outcome == interaction::SnapshotRestoreOutcome::kInvalid) return DocumentRestoreStatus::kInvalidSnapshot;
   if (outcome == interaction::SnapshotRestoreOutcome::kSceneFailed) return DocumentRestoreStatus::kSceneFailed;
+  if (theme) resources_.documentBinding = pending.documentBinding;
   if (!snapshot.manifest.entries.empty()) restoredResourceGeneration_ = runtime_->semanticGeneration();
   return DocumentRestoreStatus::kRestored;
 }
