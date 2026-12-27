@@ -771,6 +771,25 @@ bool CanvasEditingRuntime::refreshResourceDerivedState(bool restoredResourcesRea
   // tiles cannot outlive a replaced image/font payload.
   skiaRenderer_.setImageResolver(imageResolver_);
   previewRenderer_.setImageResolver(imageResolver_);
+  // Startup fonts do not affect a verified single Shape or component fill.
+  // Never carry an anchored layout, changed manifest or prior generation
+  // through a resource epoch change without measuring the entire graph.
+  if (themeSceneBasis_ && semanticObjects_.designState() && semanticObjects_.size() == 1 &&
+      semanticObjects_.designState()->ranges.empty() && resourceManifestPort_ &&
+      resourceManifestPort_->entries.empty() && resourceManifestPort_->retired_entries.empty() &&
+      themeSceneBasis_->manifest == resourceManifestPort_ &&
+      themeSceneBasis_->manifestRevision == resourceManifestPort_->manifest_revision &&
+      themeSceneBasis_->document == documentId_ && themeSceneBasis_->generation == semanticGeneration_.current() &&
+      themeSceneBasis_->ordinal == canonicalCommitOrdinal() && runtimeSceneHost_ && sceneCoordinator_ &&
+      runtimeSceneHost_->semanticGeneration() == semanticGeneration_.current() &&
+      sceneCoordinator_->runtimeScene().generation() == semanticGeneration_.current() &&
+      !sceneCoordinator_->publicationGate_.transactionActive && !historyPublicationPending_ &&
+      !explicitIntentActive_ && !publicationCallbackActive_) {
+    retainThemeSceneBasis();
+    resourceSceneInvalid_ = false;
+    canonicalPresentationDirty_ = true;
+    return true;
+  }
   // The restored flat Frame graph has no font or image dependencies.
   if (restoredFrameCurrent()) {
     resourceSceneInvalid_ = false;

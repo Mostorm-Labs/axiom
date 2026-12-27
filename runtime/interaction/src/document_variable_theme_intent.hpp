@@ -25,15 +25,19 @@ struct ThemeReceipt final {
     semantic::SemanticGeneration generation;
     semantic::ObjectId initial, alternate;
 };
+struct FirstComponentReceipt;
 class ThemeSubmitter final {
  public:
+    [[nodiscard]] static std::optional<ThemeReceipt> bindInstance(CanvasEditingRuntime&,
+        const semantic::SemanticReadView&, const FirstComponentReceipt&,
+        semantic::ColorValue initial, semantic::ColorValue alternate);
     [[nodiscard]] static std::optional<ThemeReceipt> create(CanvasEditingRuntime&,
         const semantic::SemanticReadView&, const ThemeRequest&);
     [[nodiscard]] static std::optional<ThemeReceipt> select(CanvasEditingRuntime&,
         const semantic::SemanticReadView&, semantic::ObjectId mode);
  private:
     static std::optional<ThemeReceipt> submit(CanvasEditingRuntime&, const semantic::SemanticReadView&,
-        const ThemeRequest*, semantic::ObjectId);
+        const ThemeRequest*, semantic::ObjectId, const FirstComponentReceipt* = nullptr);
 };
 } // namespace internal
 } // namespace canvas::interaction

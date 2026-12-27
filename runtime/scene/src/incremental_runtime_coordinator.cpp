@@ -511,7 +511,7 @@ bool IncrementalRuntimeCoordinator::prepareThemeProjection(const ISemanticSceneC
     const bool recovery = !input.changes;
     if (intentScene_ || intentRuntime_ || publicationGate_.transactionActive ||
         input.before_generation != runtimeScene_.generation() || input.after_generation != input.post_state.generation() ||
-        input.post_state.size() != (frame ? 2 : 1) || !input.post_state.manifest()) return false;
+        (input.post_state.size() != 2 && (frame || input.post_state.size() != 1)) || !input.post_state.manifest()) return false;
     if (recovery) {
         if (input.after_generation != input.before_generation || !runtimeScene_.records().empty() ||
             !binding_._scene.read().records().empty()) return false;
@@ -534,6 +534,14 @@ bool IncrementalRuntimeCoordinator::prepareThemeProjection(const ISemanticSceneC
                     (change.object_id != frame->id && !input.post_state.find(change.object_id))) return false;
         }
         return prepareProjectedIntent(compiler, input, recovery, frame, width, height);
+    }
+    if (objects.size() == 2) {
+        if (!recovery && !input.changes->objects().empty()) return false;
+        const auto group = std::ranges::find(objects, semantic::ObjectKind::kGroup, &semantic::ObjectRecord::kind);
+        const auto child = std::ranges::find(objects, semantic::ObjectKind::kShape, &semantic::ObjectRecord::kind);
+        if (group == objects.end() || child == objects.end() || group->placement.parent_id ||
+            child->placement.parent_id != group->id || !semantic::internal::componentShape(*child)) return false;
+        return prepareProjectedIntent(compiler, input, recovery);
     }
     if (objects.size() != 1 || objects.front().kind != semantic::ObjectKind::kShape ||
         objects.front().kind_version != 1 || !std::holds_alternative<semantic::ShapeContent>(objects.front().content))

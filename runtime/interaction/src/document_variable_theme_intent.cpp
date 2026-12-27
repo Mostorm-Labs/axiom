@@ -7,6 +7,9 @@
 #include "theme_profile.hpp"
 #include "document_variable_frame_values.hpp"
 #include "frame_layout_candidate.hpp"
+#include "first_component_intent.hpp"
+#include "component_expansion_after_audit.hpp"
+#include "document_variable_instance_colors.hpp"
 #include "canvas/interaction/internal/frame_layout_text.hpp"
 #include <algorithm>
 #include <array>
@@ -109,8 +112,16 @@ std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::select(CanvasEdi
     return submit(owner, view, nullptr, mode);
 }
 
+std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::bindInstance(CanvasEditingRuntime& owner,
+    const SemanticReadView& view, const FirstComponentReceipt& receipt, ColorValue initial, ColorValue alternate) {
+    ThemeRequest colors{};
+    colors.initial.fill = initial;
+    colors.alternate.fill = alternate;
+    return submit(owner, view, &colors, {}, &receipt);
+}
+
 std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::submit(CanvasEditingRuntime& owner,
-    const SemanticReadView& view, const ThemeRequest* request, ObjectId mode) try {
+    const SemanticReadView& view, const ThemeRequest* request, ObjectId mode, const FirstComponentReceipt* receipt) try {
     if (std::this_thread::get_id() != owner.ownerThread_ || !owner.ownsSemanticReadView(view) ||
         !owner.operationNamespaceBound_ || !owner.multiSelectionPermissionAllowed_ ||
         !owner.readOnlyObjects_.empty() || owner.appearanceSession_ || owner.explicitIntentActive_ ||
@@ -129,7 +140,8 @@ std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::submit(CanvasEdi
         const auto candidate = owner.localOperationIdentity(nextOperation++);
         if (!candidate.isZero() && !semantic::internal::AcceptedOperationAccess::find(owner.appliedOperations_, candidate) &&
             (!view.designState() || view.designState()->document_identities.empty() ||
-             view.designState()->document_identities.front().origin.creation_operation != candidate)) {
+             std::ranges::none_of(view.designState()->document_identities,
+                 [&](const auto& entry) { return entry.origin.creation_operation == candidate; }))) {
             operation = candidate;
             break;
         }
@@ -138,11 +150,30 @@ std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::submit(CanvasEdi
     EditDesignStateOpV1 edit;
     ObjectId initial{}, alternate{};
     if (request) {
-        if (request->shape.label || view.designState() || view.size() || generation.value() || ordinal ||
+        if (!owner.textReady() || request->label.size() > 1024) return {};
+        if (receipt) {
+            const auto& ids = receipt->ids;
+            if (ordinal != 1 || generation.value() != 1 || receipt->generation != generation ||
+                receipt->stamp.runtime_epoch != epoch || receipt->stamp.ordinal.value() != ordinal ||
+                !owner.acceptedAdoptionEvidence_ || owner.acceptedAdoptionEvidence_->operation != ids.operation ||
+                !view.designState() || view.size() != 1 || !view.manifest() ||
+                view.designState()->document_identities.size() != 4) return {};
+            const auto* root = view.find(ids.instance);
+            if (!root) return {};
+            const auto child = semantic::internal::componentOccurrence(*view.designState(), *root, *view.manifest());
+            if (!child || child->id != ids.materialized || child->properties.entries.size() != 1 ||
+                child->properties.entries.front().field_id != 0x100U ||
+                std::get<ComponentInstanceContentV1>(root->content).mappings.front().source !=
+                    SourcePath{{ids.definition, ids.source}}) return {};
+            const auto& fill = std::get<FillStyleValue>(child->properties.entries.front().value);
+            if (!std::holds_alternative<SolidFill>(fill)) return {};
+            edit.before = *view.designState();
+            edit.after = edit.before;
+            edit.after->variables.push_back({{}, VariableType::kColor, std::get<SolidFill>(fill).color});
+        } else if (request->shape.label || view.designState() || view.size() || generation.value() || ordinal ||
             owner.submittedOperationCount_ || owner.history_.canUndo() || owner.history_.canRedo() ||
-            owner.acceptedAdoptionEvidence_ || !owner.textReady()) return {};
-        if (request->label.size() > 1024) return {};
-        Ids ids(request->label.empty() ? 7 : 15);
+            owner.acceptedAdoptionEvidence_) return {};
+        Ids ids(receipt ? 4 : request->label.empty() ? 7 : 15);
         // Reserve from the same origin and ordinal domain as allocateObjectIdentity.
         // Only the successful commit consumes the owner's ordinals.
         for (auto& id : ids) {
@@ -153,9 +184,30 @@ std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::submit(CanvasEdi
                 for (std::size_t i = 0; i < id.bytes.size(); ++i) id.bytes[i] ^= owner.operationNamespace_.bytes[i];
             } while (id.isZero());
         }
-        initial = ids[4];
-        alternate = ids[5];
-        edit = createPalette(*request, ids, operation);
+        if (receipt) {
+            auto& state = *edit.after;
+            state.variables.front().variable_id = ids[0];
+            initial = ids[1];
+            alternate = ids[2];
+            state.modes = {{initial, {{ids[0], request->initial.fill}}}, {alternate, {{ids[0], request->alternate.fill}}}};
+            state.active_mode_id = initial;
+            DesignTarget target;
+            target.kind = DesignTargetKind::kFillColor;
+            target.object_id = receipt->ids.instance;
+            target.instance_source = SourcePath{{receipt->ids.definition, receipt->ids.source}};
+            state.bindings = {{ids[3], target, ids[0]}};
+            constexpr std::array roles{Role::kVariable, Role::kMode, Role::kMode, Role::kBinding};
+            for (std::size_t i = 0; i < roles.size(); ++i) {
+                auto& entry = state.document_identities.emplace_back();
+                entry.key.id = ids[i];
+                entry.role = entry.origin.initial_role = roles[i];
+                entry.origin.creation_operation = operation;
+            }
+        } else {
+            initial = ids[4];
+            alternate = ids[5];
+            edit = createPalette(*request, ids, operation);
+        }
     } else {
         if (!owner.themeSceneReady() || !view.designState() || mode.isZero() ||
             mode == view.designState()->active_mode_id ||
@@ -212,6 +264,25 @@ bool CanvasEditingRuntime::prepareThemeScene(const ObjectStore& post, const Reso
     auto live = post.allObjects();
     if (!semantic::internal::validThemeGraph(*post.designState(), live, manifest)) return false;
     const auto& state = *post.designState();
+    if (!state.definitions.empty()) {
+        auto& root = live.front();
+        auto child = semantic::internal::componentThemeChild(state, root, manifest);
+        if (!child) return false;
+        const auto& mapping = std::get<ComponentInstanceContentV1>(root.content).mappings.front();
+        const auto expanded = semantic::internal::expandComponentAfterAudit(state, live, root.id);
+        const auto resolved = document_variables::calculateInstanceFillColor(state, live, expanded,
+            root.id, mapping.source, mapping.materialized_id);
+        if (!resolved.value || resolved.value->source != document_variables::Source::mode) return false;
+        child->properties.entries.front().value = resolved.value->fill;
+        root.kind = ObjectKind::kGroup;
+        root.content = GroupContent{};
+        StagedObjectView projection(post);
+        if (!projection.stageReplace(root) || !projection.stageCreate(std::move(*child))) return false;
+        const auto before = semanticGeneration_.current();
+        const auto after = changes ? changes->afterGeneration() : before;
+        const SceneCommitInput input(before, after, SemanticReadView(projection, after, &manifest), changes);
+        return sceneCoordinator_->prepareThemeProjection(*sceneCompiler_, input, nullptr, 0, 0);
+    }
     auto& shape = *std::ranges::find(live, ObjectKind::kShape, &ObjectRecord::kind);
     auto painted = document_variables::calculateObjectColors(state, shape);
     if (!painted.object) return false;
