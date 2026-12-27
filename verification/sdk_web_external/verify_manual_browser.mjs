@@ -83,17 +83,20 @@ try {
     throw new Error('new connector routing does not default to orthogonal');
   await clickButton('external-select');
   await until(`document.getElementById('external-select').getAttribute('aria-pressed')==='true'`,'Select selected');
-  const sourceCenter=await point(400,340);
-  await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',...sourceCenter,button:'left',buttons:1,clickCount:1});
-  await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',...sourceCenter,button:'left',buttons:0,clickCount:1});
   await until(`Module._sdk_selection_count()===1`,'connector source selected');
-  const rightPort=await point(479,340);
+  const rightPort=await point(478,340);
+  await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',...rightPort,buttons:0});
   await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',...rightPort,button:'left',buttons:1,clickCount:1});
   await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',...rightPort,button:'left',buttons:0,clickCount:1});
   await until(`Module._sdk_object_count()===3`,'attachment creates connector and target');
   if (await evaluate(`Module._sdk_connector_count_by_routing(2)`) !== 1 ||
       await evaluate(`Module._sdk_connector_count_by_routing(1)`) !== 0)
     throw new Error('attachment did not create an orthogonal connector');
+  // Creation selects the rectangle, then the port click selects the connector.
+  // Re-select the source now. Clicking it twice would open its text editor.
+  const sourceCenter=await point(400,340);
+  await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',...sourceCenter,button:'left',buttons:1,clickCount:1});
+  await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',...sourceCenter,button:'left',buttons:0,clickCount:1});
   const source=JSON.parse(await evaluate('Module.UTF8ToString(Module._sdk_selection_diagnostics())'));
   if(source.kind!==1)throw new Error('connector source was not selected');
   const sourceX=source.transform[4]+source.width/2, sourceY=source.transform[5]+source.height/2;
@@ -154,8 +157,14 @@ try {
   await until(`window.externalTextInput.snapshot().selection[1]===2`,'select text');
   await evaluate(`(()=>{const e=document.getElementById('external-font-size');e.value='24';e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   await until(`window.externalTextInput.snapshot().format.fontSize===24`,'text size formatting');
+  for (const type of ['keyDown','keyUp'])
+    await cdp.send('Input.dispatchKeyEvent',{type,key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
+  await until(`window.externalTextInput.snapshot().selection[1]===0`,'collapse selection');
   await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
   await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  await until(`window.externalTextInput.snapshot().phase===1 && window.externalTextInput.snapshot().projection.includes(10)`,'insert paragraph');
+  for (const type of ['keyDown','keyUp'])
+    await cdp.send('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:2});
   await until(`window.externalTextInput.snapshot().phase===0`,'finish editor');
   const beforeInk = await evaluate('Module._sdk_object_count()');
   await evaluate(`document.getElementById('external-ink-tool').click()`);
@@ -170,18 +179,22 @@ try {
   await evaluate(`document.getElementById('external-select').click()`); await delay(100);
   if (!await evaluate(`document.getElementById('external-select').getAttribute('aria-pressed')==='true' && document.getElementById('external-shape').getAttribute('aria-pressed')==='false'`))
     throw new Error('Select tool indication is incorrect');
-  const shapeCenter=await point(260,170);
-  await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',...shapeCenter,button:'left',buttons:1,clickCount:1});
-  await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',...shapeCenter,button:'left',buttons:0,clickCount:1});
-  await until(`Module._sdk_selection_count()===1`,'select rectangle');
+  await until(`Module._sdk_selection_count()===1 &&
+    JSON.parse(Module.UTF8ToString(Module._sdk_selection_diagnostics())).kind===1 &&
+    window.externalTextInput.snapshot().phase===0`,'rectangle selected without entering text');
   await delay(300);
-  const attachment=await evaluate(`(()=>{for(let y=50;y<300;y+=8)for(let x=150;x<520;x+=8){
-    Module._sdk_hover(0,0);if(Module._sdk_hover(x,y)){Module._sdk_hover(0,0);return {x,y};}}return null})()`);
-  if (!attachment) throw new Error('selected rectangle attachment point was not observable: '+await evaluate('Module.UTF8ToString(Module._sdk_selection_diagnostics())'));
-  const hover=await point(attachment.x,attachment.y);
-  await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',...hover,buttons:0}); await delay(100);
-  if (await evaluate(`Module._sdk_hover(${attachment.x},${attachment.y})`) !== 0 ||
-      await evaluate('Module._sdk_hover(0,0)') !== 1) throw new Error('DOM hover was not forwarded');
+  const hover=await point(310+28,170);
+  // Observe the real DOM handler before the next frame can rebuild the overlay.
+  // Leaving a hovered port must change state; leaving again must be a no-op.
+  await evaluate(`(()=>{
+    Module._sdk_hover(0,0);
+    if (Module._sdk_hover(0,0)) throw new Error('hover did not clear');
+    document.getElementById('surface').addEventListener('pointermove',()=>{
+      window.portHoverForwarded=Module._sdk_hover(0,0)===1 && Module._sdk_hover(0,0)===0;
+    },{once:true});
+  })()`);
+  await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',...hover,buttons:0});
+  await until(`window.portHoverForwarded===true`,'DOM hover forwarded to rectangle attachment point');
   await evaluate(`document.getElementById('external-undo').click()`);
   await until(`Module._sdk_object_count()===${beforeShape}`,'undo');
   await evaluate(`document.getElementById('external-redo').click()`);

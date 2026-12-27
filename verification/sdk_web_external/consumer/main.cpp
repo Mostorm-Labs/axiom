@@ -28,7 +28,7 @@ EMSCRIPTEN_WEBGL_CONTEXT_HANDLE canonical = 0, preview = 0;
 std::uint64_t sequence = 0;
 bool demand = true, force = true, pending = false, pendingPreview = false;
 bool previewCompleted = false, upSeen = false, recoveryStarted = false, restoring = false;
-std::uint64_t lostGeneration = 0;
+std::uint64_t lostGeneration = 0, presentedBeforeRestore = 0;
 bool previewVisibleObserved = false;
 bool interactive = false;
 bool interactiveReady = false;
@@ -43,13 +43,17 @@ void tick() {
   if (pending) {
     const auto result = adapter->pollFrame();
     if (result == WebFrameResult::kPending) return;
-    if (result != WebFrameResult::kIdle) { fail("FAIL: GPU completion"); return; }
-    pending = false;
-    if (pendingPreview) {
-      previewCompleted = true;
-      EM_ASM({ document.getElementById('result').dataset.preview = 'complete'; });
+    if (result == WebFrameResult::kRejected || adapter->frameStatus().pending) {
+      fail("FAIL: GPU completion"); return;
     }
-    pendingPreview = false;
+    // A retired fence may have completed or been superseded. Give the owner
+    // another opportunity before reporting a settled preview.
+    if (result == WebFrameResult::kRetry) {
+      // A post-restore presentation is sufficient for the lifecycle probe.
+      // Do not require unrelated background work to become idle.
+      demand = !recoveryStarted || adapter->presentedCount() == presentedBeforeRestore;
+    }
+    pending = false;
   }
   if (demand) {
     const auto result = adapter->prepareFrame(force);
@@ -60,11 +64,16 @@ void tick() {
     if (result == WebFrameResult::kPending) {
       const auto frame = adapter->frameStatus();
       if (!frame.pending) { fail("FAIL: missing work identity"); return; }
-      pendingPreview = frame.previewWorkId != 0;
+      pendingPreview |= frame.previewWorkId != 0;
       pending = true;
       return;
     }
   }
+  if (pendingPreview && adapter->previewActive()) {
+    previewCompleted = true;
+    EM_ASM({ document.getElementById('result').dataset.preview = 'complete'; });
+  }
+  pendingPreview = false;
   if (interactive) {
     if (!interactiveReady && EM_ASM_INT({ return window.__axiomHostReady ? 1 : 0; })) {
       status("READY"); interactiveReady = true;
@@ -85,6 +94,8 @@ void tick() {
     if (!EM_ASM_INT({ return document.getElementById('result').dataset.pixelChecked === 'yes' ? 1 : 0; })) return;
     if (restoring) {
       if (!EM_ASM_INT({ return document.getElementById('result').dataset.restored === '2' ? 1 : 0; })) return;
+      status("Rebinding");
+      presentedBeforeRestore = adapter->presentedCount();
       if (!adapter->bind(canonical, preview, 160, 120, 320, 240, 2.0F)) {
         fail("FAIL: restored WebGL binding"); return;
       }
@@ -92,6 +103,7 @@ void tick() {
       if (!rebound || !rebound->available || rebound->surfaceGeneration <= lostGeneration) {
         fail("FAIL: stale surface identity"); return;
       }
+      status("Awaiting restored presentation");
       restoring = false; recoveryStarted = true; demand = true; force = true; return;
     }
     if (emscripten_set_canvas_element_size("#surface", 320, 240) != EMSCRIPTEN_RESULT_SUCCESS ||
@@ -122,9 +134,13 @@ void tick() {
       extensions.forEach(x => x.loseContext()); return 1;
     });
     if (!supported) { fail("BLOCKED: WEBGL_lose_context unavailable"); return; }
-    restoring = true; return;
+    status("Restoring contexts"); restoring = true; return;
   }
   if (recoveryStarted) {
+    if (adapter->presentedCount() <= presentedBeforeRestore) {
+      fail("FAIL: missing restored presentation"); return;
+    }
+    status("Checking text");
     auto& facade = owner->controlFacade();
     const auto targets = facade.mountedCanvasTargets();
     if (targets.empty()) { fail("FAIL: text target"); return; }
@@ -286,7 +302,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int sdk_connector_count_by_routing(int routing) 
   const auto captured = owner->captureDocumentSnapshot(request);
   if (captured.status != canvas::runtime::DocumentSnapshotStatus::kCaptured) return -1;
   const auto snapshot = canvas::semantic::SnapshotCodec::decode(captured.bytes,
-      canvas::semantic::SnapshotCapability::kShape2TriangleRichTextFormattingConnectorAndSectionV1);
+      canvas::semantic::SnapshotCapability::kCurrent);
   if (!snapshot.ok()) return -1;
   return static_cast<int>(std::count_if(snapshot.snapshot->objects.begin(), snapshot.snapshot->objects.end(),
       [routing](const auto& object) {
@@ -481,7 +497,10 @@ int main() {
       owner->controlFacade().readConnectorRoutingPreset() != routing.routing) {
     status("FAIL: connector routing preset"); return 1;
   }
-  if (adapter->loadHostFonts("/missing-font.otf", "/fonts") ||
+  // CJK may be absent. A mismatched CJK file or missing required catalog
+  // must still fail without consuming the one successful startup binding.
+  if (adapter->loadHostFonts("/fonts/Excalifont/Excalifont-Regular.ttf", "/fonts") ||
+      adapter->loadHostFonts("/axiom-font.otf", "/missing-fonts") ||
       !adapter->loadHostFonts("/axiom-font.otf", "/fonts") ||
       owner->controlFacade().readFontCatalog().entries.empty() ||
       adapter->loadHostFonts("/axiom-font.otf", "/fonts")) {
@@ -496,14 +515,12 @@ int main() {
   if (targets.empty()) { status("FAIL: snapshot target"); return 1; }
   snapshot.expectedSemanticGeneration = owner->controlFacade().readCanvasControlSnapshot(targets.front()).semanticGeneration;
   snapshot.documentRevision = 1; snapshot.recoveryFrontier = {8,1,16,1,24,1};
-  const std::string capability = "resource-manifest-v1";
-  snapshot.capabilityRequirements = {10,static_cast<std::uint8_t>(capability.size())};
-  snapshot.capabilityRequirements.insert(snapshot.capabilityRequirements.end(),capability.begin(),capability.end());
+  // Let Runtime derive the required capabilities from the bound font manifest.
   const auto saved = owner->captureDocumentSnapshot(snapshot);
   if (saved.status != canvas::runtime::DocumentSnapshotStatus::kCaptured) {
     status("FAIL: public snapshot capture"); return 1;
   }
-  constexpr auto readerCapability = canvas::semantic::SnapshotCapability::kShape2TriangleRichTextFormattingConnectorAndSectionV1;
+  constexpr auto readerCapability = canvas::semantic::SnapshotCapability::kCurrent;
   const auto decoded = canvas::semantic::SnapshotCodec::decode(saved.bytes, readerCapability);
   if (!decoded.ok()) { status("FAIL: public snapshot decode"); return 1; }
   canvas::runtime::DocumentRestoreRequest restore{};
