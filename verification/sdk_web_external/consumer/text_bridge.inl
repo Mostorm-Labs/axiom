@@ -57,13 +57,14 @@ TextJson jsonReceipt(const runtime::TextReceipt& r) {
 }
 TextJson jsonFont(const runtime::FontCatalogEntry& f) {
     return {{"id", hexId(f.id)}, {"family", f.family}, {"revision", std::to_string(f.revision)},
-            {"contentHash", f.contentHash}, {"byteLength", f.byteLength}, {"status", f.status}, {"diagnostic", f.diagnostic}};
+            {"contentHash", f.contentHash}, {"byteLength", f.byteLength}, {"status", f.status}, {"diagnostic", f.diagnostic},
+            {"fallback", f.fallback ? TextJson(hexId(*f.fallback)) : TextJson(nullptr)}};
 }
 }
 extern "C" {
 EMSCRIPTEN_KEEPALIVE const char* axiom_web_text_snapshot(std::uintptr_t h){static thread_local std::string result;auto* v=instance(h);if(!v)return "{}";auto& f=v->lifecycle.composition().controlFacade();const auto s=f.readTextEditor();const auto g=f.readTextGeometry();
  TextJson j={{"phase",s.phase},{"token",jsonToken(s.token)},{"sequence",std::to_string(s.nextInputSequence)},{"composition",std::to_string(s.composition)},{"effect",std::to_string(s.finishEffect)},{"exit",s.exitStatus},{"selection",{s.selection.start,s.selection.length}},{"replacement",{s.replacement.start,s.replacement.length}},{"width",s.width},{"projection",std::vector<std::uint16_t>(s.projection.begin(),s.projection.end())},{"preedit",std::vector<std::uint16_t>(s.preedit.begin(),s.preedit.end())},{"geometry",{{"diagnostics",g.diagnostics},{"available",g.available},{"caret",g.caret},{"layout",g.token.layout},{"camera",std::to_string(g.token.camera)}}}};
- j["format"] = jsonFormat(s.format); j["formatObject"] = hexId(s.formatObject); j["mixedFormat"] = s.mixedFormat;
+ j["format"] = jsonFormat(s.format); j["formatObject"] = hexId(s.formatObject); j["mixedFormat"] = s.mixedFormat; j["hasText"] = s.hasText;
  j["projectionLimit"] = s.projectionLimit; j["fonts"] = TextJson::array();
  for (const auto& font : s.fonts) j["fonts"].push_back({{"id",hexId(font.id)},{"name",font.name}});
  j["preeditSelection"] = s.preeditSelection ? TextJson{ s.preeditSelection->start, s.preeditSelection->length } : TextJson(nullptr);
@@ -72,7 +73,7 @@ EMSCRIPTEN_KEEPALIVE const char* axiom_web_text_snapshot(std::uintptr_t h){stati
  result=j.dump();return result.c_str();}
 EMSCRIPTEN_KEEPALIVE int axiom_web_text_intent_json(std::uintptr_t h, const char* data) {
     auto* v = instance(h);
-    if (!v || !data || std::strlen(data) > 8192) return 4;
+    if (!v || v->importBlocked || !data || std::strlen(data) > 8192) return 4;
     try {
         const auto j = TextJson::parse(data);
         if(!j.at("kind").is_number_integer()||j.at("kind").get<std::uint64_t>()>static_cast<std::uint64_t>(runtime::TextIntentKind::kFormat))return 4;
@@ -116,12 +117,12 @@ EMSCRIPTEN_KEEPALIVE const char* axiom_web_font_status(std::uintptr_t h, const c
     try { const auto font = v->lifecycle.facade().readFontResourceStatus(rawId(id)); result = font ? jsonFont(*font).dump() : "null"; return result.c_str(); }
     catch (...) { return "null"; }
 }
-EMSCRIPTEN_KEEPALIVE int axiom_web_text_intent(std::uintptr_t h,int kind,const char* token,float x,float y,double width){auto* v=instance(h);if(!v || kind<0 || kind>static_cast<int>(runtime::TextIntentKind::kCompleteComposition))return 4;
+EMSCRIPTEN_KEEPALIVE int axiom_web_text_intent(std::uintptr_t h,int kind,const char* token,float x,float y,double width){auto* v=instance(h);if(!v || v->importBlocked || kind<0 || kind>static_cast<int>(runtime::TextIntentKind::kCompleteComposition))return 4;
  try{auto& f=v->lifecycle.composition().controlFacade();runtime::TextIntent request;request.clientId=0xFC0205;request.requestId=++v->request;request.target=f.mountedCanvasTargets().front();request.kind=static_cast<runtime::TextIntentKind>(kind);if(token)request.token=parseToken(token);request.viewX=x;request.viewY=y;request.width=width;v->lastTextIntent=request.requestId;return static_cast<int>(f.submitTextIntent(request).status);}catch(...){return 4;}}
 EMSCRIPTEN_KEEPALIVE int axiom_web_text_intent_status(std::uintptr_t h){auto* v=instance(h);if(!v)return 4;const auto receipt=v->lifecycle.composition().controlFacade().textIntentReceipt(0xFC0205,v->lastTextIntent);return receipt?static_cast<int>(receipt->status):4;}
 EMSCRIPTEN_KEEPALIVE int axiom_web_text_pump(std::uintptr_t h){auto* v=instance(h);return v && v->lifecycle.composition().ownerPump();}
-EMSCRIPTEN_KEEPALIVE int axiom_web_text_input(std::uintptr_t h,const char* token,const char* sequence,int kind,const char16_t* text,std::uint32_t size,std::uint32_t start,std::uint32_t length,const char* composition,const char* effect,const char* preeditSelection){auto* v=instance(h);if(!v || !sequence || !composition || !effect || size>65536 || kind<0 || kind>static_cast<int>(runtime::TextInputKind::kFinishFailed))return 4;
+EMSCRIPTEN_KEEPALIVE int axiom_web_text_input(std::uintptr_t h,const char* token,const char* sequence,int kind,const char16_t* text,std::uint32_t size,std::uint32_t start,std::uint32_t length,const char* composition,const char* effect,const char* preeditSelection){auto* v=instance(h);if(!v || v->importBlocked || !sequence || !composition || !effect || size>65536 || kind<0 || kind>static_cast<int>(runtime::TextInputKind::kFinishFailed))return 4;
  try{runtime::TextInputEvent event;event.token=parseToken(token);event.sequence=decimal(sequence);event.kind=static_cast<runtime::TextInputKind>(kind);if(size){if(!text)return 4;event.text.assign(text,text+size);}event.range={start,length};event.composition=decimal(composition);event.finishEffect=decimal(effect);if(preeditSelection){const auto range=TextJson::parse(preeditSelection);if(!range.is_null())event.preeditSelection=runtime::TextRange{range.at(0).get<std::uint32_t>(),range.at(1).get<std::uint32_t>()};}return static_cast<int>(v->lifecycle.facade().submitTextInput(event).status);}catch(...){return 4;}}
 EMSCRIPTEN_KEEPALIVE int axiom_web_text_status(std::uintptr_t h,const char* token,const char* sequence,int ack){auto* v=instance(h);if(!v)return 4;try{auto& f=v->lifecycle.composition().controlFacade();const auto t=parseToken(token);const auto seq=decimal(sequence);const auto receipt=f.textInputReceipt(t,seq);if(!receipt)return -1;if(ack)(void)f.acknowledgeTextInput(t,seq);return static_cast<int>(receipt->status);}catch(...){return 4;}}
-EMSCRIPTEN_KEEPALIVE int axiom_web_text_tool(std::uintptr_t h){auto* v=instance(h);if(!v)return 0;auto& f=v->lifecycle.composition().controlFacade();runtime::CanvasControlRequest request;request.target=f.mountedCanvasTargets().front();request.clientId=0xFC0206;request.requestId=++v->request;request.payload.kind=runtime::CanvasControlPayloadKind::kSelectTool;request.payload.tool=runtime::CanvasToolKind::kText;return f.submitCanvasControl(request).state==runtime::ProductControlState::kQueued;}
+EMSCRIPTEN_KEEPALIVE int axiom_web_text_tool(std::uintptr_t h){auto* v=instance(h);if(!v||v->importBlocked)return 0;auto& f=v->lifecycle.composition().controlFacade();runtime::CanvasControlRequest request;request.target=f.mountedCanvasTargets().front();request.clientId=0xFC0206;request.requestId=++v->request;request.payload.kind=runtime::CanvasControlPayloadKind::kSelectTool;request.payload.tool=runtime::CanvasToolKind::kText;return f.submitCanvasControl(request).state==runtime::ProductControlState::kQueued;}
 }
