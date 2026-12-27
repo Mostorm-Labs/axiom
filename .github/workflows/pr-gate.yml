@@ -220,7 +220,8 @@ jobs:
       - run: python3 -m unittest tools.ci.test_mcp_artifact tools.release.tests.test_mcp_package -v
       - uses: actions/download-artifact@v4
         with:
-          name: ci-sdk-web-mcp
+          artifact-ids: ${{ needs.sdk.outputs.web_id }}
+          merge-multiple: true
           path: out/mcp-sdk
       - name: Check same-run Web SDK archive before extraction
         env:
@@ -320,19 +321,25 @@ jobs:
           export DYLD_FRAMEWORK_PATH="$CLI_NATIVE/lib"
           python verification/w11-contracts/compare.py out/cli/axiom packages/axiom-mcp/dist/server.js
           python verification/w11-contracts/file_outcome_test.py
-  # Mutually exclusive callers. Only headless needs the Web producer.
+  # Headless always has independent native work. Join sdk at installation
+  # and verify both job outputs in pr-gate. Web-only consumers retain needs.
   headless:
-    needs: [classify, sdk]
+    needs: classify
+    permissions:
+      contents: read
+      actions: read
     if: needs.classify.outputs.mac == 'headless'
     uses: ./.github/workflows/pr-mac.yml
     with:
       selected: ${{ needs.classify.outputs.selected }}
       simulator: ${{ needs.classify.outputs.simulator }}
-      web_receipt: ${{ needs.sdk.outputs.web_receipt }}
       check_targets: ${{ contains(fromJSON(needs.classify.outputs.groups), 'mac') }}
       pr_targets: ${{ needs.classify.outputs.targets }}
   mac_bundle:
     needs: classify
+    permissions:
+      contents: read
+      actions: read
     if: >-
       needs.classify.outputs.reviewed != 'true' &&
       (needs.classify.outputs.mac == 'single' || needs.classify.outputs.mac == 'hosted')
@@ -417,7 +424,8 @@ jobs:
         with: {node-version: '22'}
       - uses: actions/download-artifact@v4
         with:
-          name: ci-sdk-web-mcp
+          artifact-ids: ${{ needs.sdk.outputs.web_id }}
+          merge-multiple: true
           path: out/web
       - run: python -m unittest verification.sdk_js.test_server -v
       - id: server
@@ -517,7 +525,7 @@ jobs:
       - if: "!contains(fromJSON(needs.classify.outputs.selected), 'docs')"
         run: python3 tools/check_docs.py
       - run: python3 -m unittest tools.ci.test_impact -v
-      - run: python3 -m unittest tools.ci.test_targets -v
+      - run: python3 -m unittest tools.ci.test_targets tools.ci.test_web_handoff tools.ci.test_windows_warm -v
       - run: python3 tools/check_runtime_abi_manifest.py --root .
       - run: python3 tools/fc08/check_runtime_inputs.py
       - name: Lint all workflows

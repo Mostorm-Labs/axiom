@@ -42,6 +42,15 @@ def mac_proof(selection, needs, env):
     try:
         outputs = needs[job]["outputs"]
         web = needs["sdk"]["outputs"]["web_receipt"] if job == "headless" else ""
+        if job == "headless":
+            # Independent producer and consumer must agree on both ZIPs.
+            sdk = needs["sdk"]["outputs"]
+            tree = json.loads(plan["plan"])["tree"]
+            identity = outputs["web_identity"]
+            if (not re.fullmatch(r"[1-9]\d*:[0-9a-f]{64}:[0-9a-f]{40}", identity)
+                    or identity != sdk["web_identity"] or identity.split(":")[0] != sdk["web_id"]
+                    or identity.split(":")[-1] != tree):
+                return False
         proof = json.loads(outputs["evidence"])
         validate(proof, selection, plan["simulator"], web, env)
         for step in ("darwin", "native", "device", "simulator", "adapter"):

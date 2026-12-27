@@ -4,6 +4,12 @@ on:
     outputs:
       target_proof:
         value: ${{ jobs.sdk.outputs.target_proof }}
+      web_id:
+        description: Immutable Web artifact id
+        value: ${{ jobs.sdk.outputs.web_id }}
+      web_identity:
+        description: Uploaded artifact id, digest and merge tree
+        value: ${{ jobs.sdk.outputs.web_identity }}
       web_receipt:
         description: Same-run Web SDK archive identity
         value: ${{ jobs.sdk.outputs.web_receipt }}
@@ -34,6 +40,8 @@ jobs:
     outputs:
       target_proof: ${{ steps.targets.outputs.target_proof }}
       web_receipt: ${{ steps.web.outputs.receipt }}
+      web_id: ${{ steps.archive.outputs.artifact-id }}
+      web_identity: ${{ steps.archive.outputs.artifact-id }}:${{ steps.archive.outputs.artifact-digest }}:${{ steps.web.outputs.tree }}
     strategy:
       fail-fast: false
       matrix:
@@ -122,10 +130,11 @@ jobs:
         if: matrix.platform == 'web' && inputs.mcp_artifact
         run: python -m tools.ci.web_receipt produce out/ci-assets/axiom-sdk-js.zip
       - name: Upload verified Web SDK for downstream consumers
+        id: archive
         if: matrix.platform == 'web' && inputs.mcp_artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ci-sdk-web-mcp
+          name: ci-sdk-web-mcp-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ steps.web.outputs.tree }}-${{ steps.web.outputs.digest }}
           path: out/ci-assets/axiom-sdk-js.zip
           if-no-files-found: error
           retention-days: 1

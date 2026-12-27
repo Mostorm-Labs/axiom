@@ -14,10 +14,9 @@ on:
       simulator:
         required: true
         type: string
-      web_receipt:
-        type: string
-        default: ''
     outputs:
+      web_identity:
+        value: ${{ jobs.verify.outputs.web_identity }}
       target_proof:
         value: ${{ jobs.verify.outputs.target_proof }}
       evidence:
@@ -34,6 +33,7 @@ on:
         value: ${{ jobs.verify.outputs.adapter }}
 permissions:
   contents: read
+  actions: read
 jobs:
   verify:
     name: Hosted Mac verification
@@ -41,6 +41,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 360
     outputs:
+      web_identity: ${{ steps.download.outputs.artifact }}
       target_proof: ${{ steps.targets.outputs.target_proof }}
       evidence: ${{ steps.requirements.outputs.evidence }}
       darwin: ${{ steps.darwin.outcome }}
@@ -118,17 +119,19 @@ jobs:
         id: consumer
         if: "!cancelled() && env.HEADLESS == 'true' && steps.native_upload.outcome == 'success'"
         run: python -m tools.ci.headless_native
-      - uses: actions/download-artifact@v4
+      - name: Join successful Linux Web job and verify the immutable artifact
         id: download
         if: "!cancelled() && steps.consumer.outcome == 'success'"
-        with:
-          name: ci-sdk-web-mcp
-          path: out/mcp-sdk
+        timeout-minutes: 16
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I tools/ci/web_handoff.py
       - name: Install the same verified Web SDK for the headless consumer
         id: install
         if: "!cancelled() && steps.download.outcome == 'success'"
         env:
-          WEB_RECEIPT: ${{ inputs.web_receipt }}
+          WEB_RECEIPT: ${{ steps.download.outputs.web }}
         run: |
           python -m tools.ci.test_mcp_sdk --headless out/mcp-sdk/axiom-sdk-js.zip
           echo "web=$WEB_RECEIPT" >> "$GITHUB_OUTPUT"
@@ -206,5 +209,5 @@ jobs:
           SELECTION: ${{ inputs.selected }}
           SIMULATOR: ${{ inputs.simulator }}
           STEPS: ${{ toJSON(steps) }}
-          WEB_RECEIPT: ${{ inputs.web_receipt }}
+          WEB_RECEIPT: ${{ steps.download.outputs.web }}
         run: python3 -m tools.ci.pr_mac
