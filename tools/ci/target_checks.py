@@ -203,13 +203,19 @@ def native_link(source):
     from tools.release.version_identity import read_identity
     install = (OUT / "p1-native-install").resolve(strict=True)
     validate_install(install, "windows-x64", read_identity(Path.cwd())["version"], source["merge"])
-    header = (install / "include/axiom/native.h").read_text(encoding="utf-8")
-    calls = set(re.findall(r"\b(axiom_native_\w+)\s*\(", header))
-    require({"axiom_native_initialize", "axiom_native_attach", "axiom_native_frame",
-             "axiom_native_create", "axiom_native_call", "axiom_native_input"} <= calls,
-            "missing native import surface")
+    compiler = ("cl.exe", "/nologo", "/std:c++20", "/MT", "/Od", "/I" + str(install / "include"))
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
+        # Use the consumer's exact preprocessor environment. The installed
+        # header also declares Android-only ink entry points behind an #if.
+        (work / "surface.cpp").write_text('#include <axiom/native.h>\n', encoding="utf-8")
+        header = run(*compiler, "/EP", "surface.cpp", cwd=work,
+                     stdout=subprocess.PIPE, text=True, errors="replace").stdout
+        calls = set(re.findall(r"\b(axiom_native_\w+)\s*\(", header))
+        common = {line.removeprefix("_") for line in Path("sdk/native/exports.txt").read_text().splitlines()}
+        require({"axiom_native_initialize", "axiom_native_attach", "axiom_native_frame",
+                 "axiom_native_create", "axiom_native_call", "axiom_native_input"} <= common <= calls,
+                "missing native import surface")
         shutil.copyfile(install / "bin/axiom.dll", work / "axiom.dll")
         refs = "".join(f"auto volatile use_{name} = &{name};\n" for name in sorted(calls))
         (work / "probe.cpp").write_text('#include <axiom/native.h>\n#include <cstring>\n' + refs + """
@@ -219,8 +225,7 @@ int main(int argc, char** argv) {
     return axiom_native_initialize(argv[1], std::strlen(argv[1])) != AXIOM_NATIVE_OK;
 }
 """, encoding="utf-8")
-        run("cl.exe", "/nologo", "/std:c++20", "/MT", "/Od", "/I" + str(install / "include"),
-            "probe.cpp", install / "lib/axiom.lib", "/link", "/MACHINE:X64", "/OPT:NOREF", cwd=work)
+        run(*compiler, "probe.cpp", install / "lib/axiom.lib", "/link", "/MACHINE:X64", "/OPT:NOREF", cwd=work)
         imports = run("dumpbin.exe", "/imports", "probe.exe", cwd=work,
                       stdout=subprocess.PIPE, text=True, errors="replace").stdout
         require(calls <= set(re.findall(r"\baxiom_native_\w+\b", imports)), "incomplete linked native API imports")

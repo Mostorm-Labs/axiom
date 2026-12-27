@@ -399,6 +399,70 @@ not ok 2 - private title
                     self.assertRaisesRegex(ValueError, "skipped or empty"):
                 checks.node_tests("managed-web.test.mjs")
 
+    def test_windows_step_uses_only_visible_imports_before_receipting(self):
+        # Run the workflow entry with both plans. Use the runner C++ compiler
+        # for preprocessing and syntax, substituting only Windows link/runtime.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp).resolve()
+            install = out / "p1-native-install"
+            (install / "bin").mkdir(parents=True)
+            (install / "bin/axiom.dll").touch()
+            include = install / "include"
+            (include / "axiom").mkdir(parents=True)
+            header = include / "axiom/native.h"
+            original = (ROOT / "sdk/native/include/axiom/native.h").read_text()
+            imports = (ROOT / "sdk/native/exports.txt").read_text().replace("_axiom_native_", "axiom_native_")
+            flags = ["c++", "-std=c++20", "-I" + str(include)]
+            output = out / "outputs"
+
+            def invoke(tool, *args, cwd, **kwargs):
+                if tool == "cl.exe":
+                    self.assertIn("/I" + str(include), args)
+                    if "/EP" in args:
+                        return subprocess.run([*flags, "-E", "-P", args[-1]], cwd=cwd, check=True, **kwargs)
+                    self.assertIn(install / "lib/axiom.lib", args)
+                    return subprocess.run([*flags, "-fsyntax-only", "probe.cpp"], cwd=cwd, check=True)
+                if tool == "dumpbin.exe":
+                    return SimpleNamespace(stdout=imports if fault != "dll" else imports.replace("axiom_native_close", ""))
+                self.assertEqual((tool, args), (cwd / "probe.exe", (install / "assets",)))
+                if fault == "init":
+                    raise subprocess.CalledProcessError(1, str(tool))
+
+            for executor, tasks in (("rnw", ["native-link", "rnw-link"]), ("windows_native", ["windows-link"])):
+                env = {"PR_TARGETS": json.dumps(tasks), "GITHUB_OUTPUT": str(output)}
+                for fault in ["header", "dll", "init", None] + (["host"] if executor == "rnw" else []):
+                    output.write_text("")
+                    header.write_text(original.replace("axiom_native_close", "removed") if fault == "header" else original)
+                    with self.subTest(executor=executor, fault=fault), patch.dict(checks.os.environ, env), \
+                            patch.object(checks, "OUT", out), patch.object(checks, "run", side_effect=invoke), \
+                            patch.object(targets, "identity", return_value=self.source), \
+                            patch("tools.release.native_package.validate_install"), patch.object(checks, "rnw") as host:
+                        if fault == "host":
+                            host.side_effect = ValueError("missing host")
+                        if fault:
+                            with self.assertRaises(subprocess.CalledProcessError if fault == "init" else ValueError):
+                                checks.main(executor)
+                            self.assertEqual(output.read_text(), "")
+                        else:
+                            checks.main(executor)
+                            self.assertEqual(host.call_count, int(executor == "rnw"))
+                            self.assertEqual(json.loads(output.read_text().split("=", 1)[1]),
+                                             dict(self.source, executor=executor, passed=tasks))
+
+    def test_legacy_apple_receipt_requires_both_hosts(self):
+        with patch.dict(checks.os.environ, PR_TARGETS='["rn-apple"]'), \
+                patch.object(targets, "identity", return_value=self.source), \
+                patch.object(targets, "emit") as emit, patch.object(checks, "rn_host") as host:
+            host.side_effect = [None, ValueError("missing macOS host")]
+            with self.assertRaisesRegex(ValueError, "missing macOS host"):
+                checks.main("mac")
+            emit.assert_not_called()
+            host.side_effect = None
+            host.reset_mock()
+            checks.main("mac")
+            self.assertEqual([call.args[0] for call in host.call_args_list], ["ios", "macos"])
+            self.assertEqual(emit.call_args.args[1]["passed"], ["rn-apple"])
+
     def test_android_emulator_needs_the_current_build_and_selected_bridge(self):
         env = {"PR_TARGETS": '["jni","rn-android"]'}
         build = dict(source=self.source, abis=["android-arm64-v8a", "android-x86_64"], rn=True)
