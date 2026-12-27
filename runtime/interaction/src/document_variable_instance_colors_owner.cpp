@@ -68,7 +68,7 @@ InstanceColorReadResult readDirectInstanceFillColor(const CanvasEditingRuntime& 
             return *found;
         });
     if (!mapping || !*mapping) return {Issue::rejected, InstanceColorError::invalid_input, {}};
-    return readInstanceFillColor(owner, view, view.documentId(), view.generation(), instance,
+    return readInstanceFillColor(owner, view, owner.documentId(), view.generation(), instance,
                                  (*mapping)->source, (*mapping)->materialized_id);
 } catch (...) { return {}; }
 
