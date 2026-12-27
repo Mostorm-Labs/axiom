@@ -52,6 +52,18 @@ class Workers(unittest.TestCase):
                 self.assertNotEqual(Path("one").read_text(), Path("test").read_text())
                 self.assertFalse(Path(Path("one").read_text()).exists())
 
+    def test_independent_chain_survives_failure(self):
+        for parallel in (True, False):
+            with workspace():
+                with self.assertRaises(subprocess.CalledProcessError) as failure:
+                    schedule.supervise([[child("device", "raise SystemExit(7)"),
+                                     child("late", "open('late','w').close()")],
+                                    [child("headless", "import time; time.sleep(.25); open('done','w').close()")]],
+                                   parallel)
+                self.assertEqual(failure.exception.returncode, 7)
+                self.assertTrue(Path("done").exists())
+                self.assertFalse(Path("late").exists())
+
     def test_nonzero_timeout_and_termination_reap_children_and_stop_successors(self):
         sleeper = "import time; time.sleep(60)"
         fork = ("import subprocess,sys,os,signal,time,pathlib; "
@@ -67,7 +79,7 @@ class Workers(unittest.TestCase):
                 with self.assertRaises(error):
                     schedule.supervise([[child("device", fork), child("late", "open('late','w').close()")],
                                         [child("headless", ready + action)]], True,
-                                       timeout=1 if error is TimeoutError else 8)
+                                       timeout=1 if error is TimeoutError else 2)
                 self.assertFalse(Path("late").exists())
                 pid = int(Path("pid").read_text())
                 # Container PID 1 can defer orphan reaping. A zombie owns no resources.

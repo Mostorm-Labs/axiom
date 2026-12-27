@@ -245,3 +245,24 @@ class Join(TestCase):
             self.assertIn('artifact-ids: ${{ needs.sdk.outputs.web_id }}', consumer)
             if role == 'web_server':
                 self.assertIn("needs.classify.outputs.mac != 'headless'", consumer)
+
+
+class Transport(TestCase):
+    def test_budget_and_hard_errors(self):
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+
+        def error(status, delay="0"):
+            return HTTPError("fixture", status, "", {"Retry-After": delay}, None)
+
+        waits = []
+        with patch.object(handoff, "read_once", side_effect=[
+                TimeoutError(), error(429, "40"), error(503), b"ok"]):
+            self.assertEqual(handoff.fetch("fixture", sleep=waits.append), b"ok")
+        self.assertEqual(waits, [10, 40, 90])
+        for failure in [error(401), error(403), error(404), error(409), error(429, "300"),
+                        ValueError("digest"), ConnectionResetError()]:
+            with patch.object(handoff, "read_once", side_effect=failure) as get:
+                with self.assertRaises(type(failure)):
+                    handoff.fetch("fixture", sleep=lambda _: None)
+                self.assertEqual(get.call_count, 4 if isinstance(failure, ConnectionResetError) else 1)

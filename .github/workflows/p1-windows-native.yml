@@ -129,4 +129,4 @@ jobs:
           name: p1-windows-native-log
           path: demos/react-native/hosts/windows/rnw-build.log
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 1

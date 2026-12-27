@@ -1,5 +1,9 @@
 """Join the parallel Web producer at the first Mac consumer, using read-only Actions APIs."""
 import hashlib
+import email.utils
+import http.client
+import urllib.error
+import tempfile
 import io
 import json
 import os
@@ -15,7 +19,31 @@ MAC = 'headless / Hosted Mac verification'
 LIMIT = 512 * 1024 * 1024
 
 
-def fetch(path):
+def fetch(path, *, sleep=time.sleep):
+    # Read-only requests, no nested action retries. Never retry validation.
+    for delay in (10, 30, 90, None):
+        try:
+            return read_once(path)
+        except urllib.error.HTTPError as error:
+            retry = error.headers.get("Retry-After")
+            if delay is None or error.code not in (408, 429, 500, 502, 503, 504):
+                raise
+            if retry:
+                wait = int(retry) if retry.isdecimal() else (
+                    email.utils.parsedate_to_datetime(retry).timestamp() - time.time())
+                if wait > 90:
+                    raise
+                delay = max(delay, wait)
+        except urllib.error.URLError as error:
+            if delay is None or not isinstance(error.reason, (TimeoutError, ConnectionError)):
+                raise
+        except (TimeoutError, ConnectionError, http.client.IncompleteRead):
+            if delay is None:
+                raise
+        sleep(delay)
+
+
+def read_once(path):
     # Don't forward the Actions token on the artifact redirect to storage.
     request = urllib.request.Request('https://api.github.com/repos/' + os.environ['GITHUB_REPOSITORY'] +
                                      ('/' if path.startswith('git/ref/') else '/actions/') + path)
@@ -164,8 +192,14 @@ def join(get, run, attempt, head, merge, tree, dest, *, runner, ref,
     if clock() >= deadline:
         raise TimeoutError('Web handoff deadline exceeded')
     print(f'Web join: workflow={final}, live Mac and Web artifact {ident} revalidated', flush=True)
-    dest.mkdir(parents=True, exist_ok=False)
-    (dest / asset.filename).write_bytes(data)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        stage = Path(tmp) / "verified"
+        stage.mkdir()
+        (stage / asset.filename).write_bytes(data)
+        if dest.exists() or dest.is_symlink():
+            raise FileExistsError(dest)
+        stage.rename(dest)
     return f'{run}:{merge}:{number}:{digest}', f'{ident}:{outer}:{tree}'
 
 

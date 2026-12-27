@@ -136,7 +136,9 @@ def stop(processes):
 
 def supervise(chains, parallel, timeout=5400):
     """Each entry is a fixed argv + environment overrides. No background Actions steps."""
-    queues = [deque(q) for q in chains if q] if parallel else [deque(x for q in chains for x in q)]
+    queues = [deque(q) for q in chains if q]
+    check(queues, "Empty Mac schedule")
+    failures = []
     active, elapsed, signals = {}, {}, []
     previous = {}
 
@@ -152,18 +154,22 @@ def supervise(chains, parallel, timeout=5400):
                     raise InterruptedError("Hosted Mac step cancelled")
                 for slot in list(active):
                     role, proc, start = active[slot]
-                    if time.monotonic() - start >= timeout:
-                        raise TimeoutError(role)
-                    if proc.poll() is None:
+                    expired = time.monotonic() - start >= timeout
+                    if proc.poll() is None and not expired:
                         continue
-                    if proc.returncode:
-                        raise subprocess.CalledProcessError(proc.returncode, proc.args)
                     stop([proc])
+                    if expired or proc.returncode:
+                        failures.append(TimeoutError(role) if expired else
+                                        subprocess.CalledProcessError(proc.returncode, proc.args))
+                        print("Mac failed", role, failures[-1], flush=True)
+                        queues[slot].clear()
+                        del active[slot]
+                        continue
                     elapsed[role] = round(time.monotonic() - start, 2)
                     print("Mac completed", role, elapsed[role], "seconds", flush=True)
                     del active[slot]
                 for slot, queue in enumerate(queues):
-                    if queue and slot not in active and not signals:
+                    if queue and slot not in active and not signals and (parallel or not active):
                         role, argv, overrides = queue.popleft()
                         local = Path(temp) / role
                         local.mkdir()
@@ -178,6 +184,8 @@ def supervise(chains, parallel, timeout=5400):
                     time.sleep(.1)
             if signals:
                 raise InterruptedError("Hosted Mac step cancelled")
+            if failures:
+                raise failures[0]
         finally:
             try:
                 stop([proc for _, proc, _ in active.values()])
