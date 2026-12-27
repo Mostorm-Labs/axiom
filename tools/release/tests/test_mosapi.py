@@ -86,7 +86,11 @@ class Mirror(unittest.TestCase):
                        dict(path=m.wc.REPO + '/.github/workflows/sdk-execute.yml@main')])
         job = dict(name='sdk / publish', conclusion='success', steps=[
             dict(name=n, conclusion='success') for n in (m.ROUTE, 'Publish immutable release')])
-        with patch.object(m, 'api', return_value=run), patch.object(m.wc, 'gh_json', return_value=[dict(jobs=[job])]):
+        protocol = dict(name='sdk / publish-protocol', conclusion='success', run_id=7, head_sha=SHA,
+                        steps=[dict(name='Publish exact verified protocol artifact', conclusion='success')])
+        with patch.object(m, 'api', return_value=run), patch.object(m.wc, 'gh_json', return_value=[dict(jobs=[job, protocol])]):
+            with patch.dict(protocol, conclusion='failure'), self.assertRaises(ValueError):
+                m.publisher(7, TAG, SHA)
             self.assertEqual(m.publisher(7, TAG, SHA), 250)
             with self.assertRaises(ValueError):
                 m.publisher(7, 'v2.10.7', SHA)
@@ -145,8 +149,19 @@ class Mirror(unittest.TestCase):
             self.journal().record(key, 'success', 29)
             self.assertEqual(self.journal().once(key, lambda: self.fail('duplicate')), 29)
 
+    def test_partial_delivery_duplicate_and_drift(self):
+        self.journal().once(m.FILES[0], lambda: 34)
+        self.assertEqual(self.journal().once(m.FILES[0], lambda: self.fail('duplicate')), 34)
+        self.journal().once(m.FILES[1], lambda: 35)
+        self.journal().record(m.FILES[0], 'pending')
+        with self.assertRaisesRegex(ValueError, 'Conflicting'):
+            self.journal()
+        (self.root / 'SHA256SUMS').write_text('changed')
+        with self.assertRaisesRegex(ValueError, 'Changed'):
+            self.journal()
+
     def test_wecom_rejection_then_unknown_result(self):
-        self.journal().record('update', 'success', 15)
+        self.journal().once('update', lambda: 15)
         with patch.object(m.wc, 'send_message', side_effect=[
                 ValueError('WeCom rejected the release notification with errcode 42'), TimeoutError]) as send:
             with self.assertRaises(m.DeliveryError):

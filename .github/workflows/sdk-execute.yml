@@ -430,6 +430,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
+      pull-requests: read
       actions: read
       contents: read
     outputs:
@@ -509,6 +510,7 @@ jobs:
             tools
             sdk
             packages/axiom-mcp
+            demos/react-native/hosts
       - id: retry_source
         if: steps.checkout_source.outcome == 'failure'
         continue-on-error: true
@@ -551,6 +553,11 @@ jobs:
           SIGNER: ${{ needs.credentials.outputs.signer }}
           TOOL_PIN: ${{ needs.credentials.outputs.pin }}
         run: python3 -I -B tools/release/registry_receipt.py --verify-push
+      - name: Require approved version PR and latest successful merge validation
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m tools.release.version_pr verify
       - name: Require the authorized pre-tag registry check for this SHA
         id: registry
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release
@@ -1801,7 +1808,7 @@ jobs:
           script: |
             const {data} = await github.rest.repos.compareCommits({ ...context.repo, base:process.env.REV, head:context.sha })
             if (data.merge_base_commit.sha !== process.env.REV) core.setFailed('Not a main ancestor')
-      - name: Verify source run for protocol-only retry
+      - name: Verify Protocol source ${{ inputs.protocol_source_run }} at ${{ inputs.protocol_source_revision }}
         if: inputs.protocol_publish
         id: source
         env:

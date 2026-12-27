@@ -39,6 +39,31 @@ def pages(path):
     return [item for page in wc.gh_json('api', '--paginate', '--slurp', ROOT + path) for item in page]
 
 
+def protocol_receipt(jobs, run_id, sha):
+    retry = os.getenv('PROTOCOL_RECEIPT')
+    if retry:
+        require(not os.getenv('SOURCE_RUN') and re.fullmatch('[1-9][0-9]*', retry), 'Unexpected retry')
+        path = 'actions/runs/' + retry
+        run = api(path)
+        require(run['id'] == int(retry) and run['run_attempt'] == 1
+                and run['path'] == '.github/workflows/sdk-preview-release.yml'
+                and run['repository']['full_name'] == run['head_repository']['full_name'] == wc.REPO
+                and run['head_branch'] == 'main' and run['event'] == 'workflow_dispatch'
+                and run['status'] == 'completed' and run['conclusion'] == 'success'
+                and run['actor']['login'] == run['triggering_actor']['login'] == 'luckievan'
+                and run['head_sha'] == os.environ['GITHUB_SHA']
+                and any(w['path'] == wc.REPO + '/.github/workflows/sdk-execute.yml@main'
+                        and w['sha'] == run['head_sha'] for w in run['referenced_workflows']),
+                'Unverified Protocol recovery')
+        jobs = wc.gh_json('api', '--paginate', '--slurp', ROOT + path + '/attempts/1/jobs?per_page=100')
+    job, = [j for page in jobs for j in page['jobs'] if j['name'] == 'sdk / publish-protocol']
+    require(job['conclusion'] == 'success' and job['run_id'] == int(retry or run_id)
+            and job['head_sha'] == (run['head_sha'] if retry else sha), 'Protocol delivery incomplete')
+    names = {s['name'] for s in job['steps'] if s['conclusion'] == 'success'}
+    require('Publish exact verified protocol artifact' in names and
+            (not retry or f'Verify Protocol source {run_id} at {sha}' in names), 'Missing Protocol evidence')
+
+
 def publisher(run_id, tag, sha):
     path = f'actions/runs/{run_id}'
     run = api(path)
@@ -59,6 +84,7 @@ def publisher(run_id, tag, sha):
         return None
     require(any(s['name'] == 'Publish immutable release' and s['conclusion'] == 'success'
                 for s in job['steps']), 'Missing formal publication')
+    protocol_receipt(jobs, run_id, sha)
     return run['run_number']
 
 
@@ -146,7 +172,14 @@ class Journal:
         self.records = {}
         for status in sorted(pages(self.path + '?per_page=100'), key=lambda s: s['id']):
             key, value = status['description'].split('=')
-            self.records[key] = status['state'], int(value)
+            state = status['state']
+            previous = self.records.get(key, (None,))[0]
+            require(previous != 'success' and
+                    ((state == 'pending' and previous in (None, 'failure') and value == '0')
+                     or (state == 'failure' and key == 'wecom' and previous == 'pending' and value == '0')
+                     or (state == 'success' and previous == 'pending' and re.fullmatch('[1-9][0-9]*', value))),
+                    'Conflicting deployment receipts')
+            self.records[key] = state, int(value)
 
     def record(self, key, state, value=0):
         label = f'{key}={value}'

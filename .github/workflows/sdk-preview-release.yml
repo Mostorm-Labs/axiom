@@ -51,6 +51,7 @@ jobs:
     name: sdk
     if: github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
     permissions:
+      pull-requests: read
       actions: write
       checks: read
       contents: write
