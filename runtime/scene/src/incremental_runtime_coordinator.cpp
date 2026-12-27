@@ -577,7 +577,8 @@ bool IncrementalRuntimeCoordinator::prepareProjectedIntent(const ISemanticSceneC
         if (frame) {
             auto projection = std::move(runtime.value().projection);
             const auto count = input.post_state.size();
-            if (projection.records.size() != count || snapshot.value().records.size() != count) return false;
+            // The group is retained in RuntimeScene but has no drawable Scene record.
+            if (projection.records.size() != count || snapshot.value().records.size() != (count == 4 ? 3 : 2)) return false;
             // In canonical order the instance precedes the Frame. Keep the
             // materialized child with its group, outside Frame geometry.
             const std::uint64_t frameOrder = count == 4 ? 3 : 1;
@@ -623,7 +624,7 @@ bool IncrementalRuntimeCoordinator::prepareProjectedIntent(const ISemanticSceneC
                 if (!child.hierarchyOrder) return false;
                 child.orderKey = SceneOrderKey(child.hierarchyOrder);
             }
-            records.insert(records.begin() + (frameOrder - 1), SceneRecord{frame->id, SceneOrderKey(frameOrder), SceneObjectKind::kFrame,
+            records.insert(records.begin() + (count == 4 ? 1 : 0), SceneRecord{frame->id, SceneOrderKey(frameOrder), SceneObjectKind::kFrame,
                 static_cast<SceneRecordFlags>(5), bounds, ContentRevision(input.after_generation.value()), {1,1}, {1,1},
                 frame->transform, scene::FrameBoundaryGeometry{width,height}, {}, frameOrder});
         }
