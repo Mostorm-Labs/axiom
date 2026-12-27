@@ -12,14 +12,15 @@ class CanvasEditingRuntime {
     explicit CanvasEditingRuntime(semantic::ObjectStore& objects) : objects_(objects) {}
     semantic::SemanticReadView capture() const {
         return semantic::SemanticReadView(objects_, document_, generation_, manifest_port_, closed_, callback_, available_,
-            owner_, surface_generation_, resource_epoch_);
+            std::this_thread::get_id() == owner_, surface_generation_, resource_epoch_);
     }
     semantic::ObjectStore& objects_;
     semantic::DocumentId document_{foundation::ObjectId::fromUint64(7)};
     semantic::SemanticGenerationState generation_;
     semantic::ResourceManifest manifest_;
     semantic::ResourceManifest* manifest_port_ = &manifest_;
-    bool closed_ = false, callback_ = false, available_ = true;
+    bool closed_ = false, available_ = true;
+    mutable bool callback_ = false;
     std::thread::id owner_ = std::this_thread::get_id();
     std::uint64_t surface_generation_ = 1, resource_epoch_ = 1;
 };

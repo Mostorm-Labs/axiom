@@ -1,3 +1,4 @@
+#include "../src/object_scan.hpp"
 #include "../src/design_reference_index.hpp"
 #include "../src/object_store_mutator.hpp"
 #include "canvas/semantic/indexed_object_store.hpp"
@@ -15,14 +16,15 @@ class CanvasEditingRuntime {
     explicit CanvasEditingRuntime(semantic::ObjectStore& objects) : objects_(objects) {}
     semantic::SemanticReadView capture() const {
         return semantic::SemanticReadView(objects_, document_, generation_, manifest_port_, closed_, callback_, available_,
-            owner_, surface_generation_, resource_epoch_);
+            std::this_thread::get_id() == owner_, surface_generation_, resource_epoch_);
     }
     semantic::ObjectStore& objects_;
     semantic::DocumentId document_{foundation::ObjectId::fromUint64(100)};
     semantic::SemanticGenerationState generation_;
     semantic::ResourceManifest manifest_;
     semantic::ResourceManifest* manifest_port_ = &manifest_;
-    bool closed_ = false, callback_ = false, available_ = true;
+    bool closed_ = false, available_ = true;
+    mutable bool callback_ = false;
     std::thread::id owner_ = std::this_thread::get_id();
     std::uint64_t surface_generation_ = 1, resource_epoch_ = 1;
 };
@@ -87,9 +89,19 @@ template<class Store> bool ownerCapture(const Fixture& fixture) {
         captured.index->resource_epoch != 1 || captured.index->index.references.size() != 5 ||
         captured.index->index.occurrences.size() != 2 || captured.index->index.ranges != fixture.state.ranges) return false;
     unsigned visited = 0;
-    if (!view.visitObjects([&](const ObjectRecord&) { ++visited; return true; }) || visited != 1) return false;
-    if (view.visitObjects([](const ObjectRecord&) { return false; })) return false;
-    ++owner.resource_epoch_;
+    if (!ObjectScan::visit(view, [&](const ObjectRecord&) { ++visited; return true; }) || visited != 1) return false;
+    try {
+        ObjectScan::visit(view, [&](const ObjectRecord&) -> bool {
+            if (view.isCurrent() || ObjectScan::visit(view, [](const ObjectRecord&) { return true; })) return false;
+            throw 1;
+        });
+        return false;
+    } catch (int) { if (!view.isCurrent()) return false; }
+    if (ObjectScan::visit(view, [](const ObjectRecord&) { return false; })) return false;
+    if (!view.isCurrent() || ObjectScan::visit(view, [&](const ObjectRecord&) {
+            ++owner.resource_epoch_;
+            return true;
+        }) || view.isCurrent()) return false;
     if (captureDesignReferenceIndex(view).issue != DesignReferenceIndexIssue::kUnavailable) return false;
     const SemanticReadView unbound(store, SemanticGeneration{});
     return captureDesignReferenceIndex(unbound).issue == DesignReferenceIndexIssue::kUnavailable;
@@ -113,8 +125,8 @@ class InvalidatingStore final : public ObjectStore {
     const ObjectRecord* find(const ObjectId& value) const noexcept override { return contains(value) ? &record : nullptr; }
     std::vector<ObjectRecord> allObjects() const override { return {record}; }
     std::vector<ObjectRecord> children(const std::optional<ObjectId>&) const override { return {}; }
-    bool visitObjects(const std::function<bool(const ObjectRecord&)>& visitor) const override {
-        if (!visitor(record)) return false;
+    bool bindScan(ObjectScan& scan) const override {
+        scan.bind(std::span{&record, 1});
         ++*epoch; return true;
     }
 };

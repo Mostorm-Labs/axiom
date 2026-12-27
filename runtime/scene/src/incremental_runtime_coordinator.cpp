@@ -10,7 +10,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/scene/hierarchy_geometry.hpp"
 #include "canvas/text/text_layout.hpp"
 #include "canvas/scene/geometry_chunk.hpp"
-#include "canvas/scene/internal/first_frame_read.hpp"
+#include "first_frame_read.hpp"
 
 #include <algorithm>
 #include <array>

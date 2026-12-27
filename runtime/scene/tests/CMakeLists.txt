@@ -158,6 +158,23 @@ target_compile_features(canvas_g2_a3_full_incremental_equivalence PRIVATE cxx_st
 add_test(NAME canvas_g2_a3_full_incremental_equivalence
          COMMAND canvas_g2_a3_full_incremental_equivalence)
 
+# These standalone tests use assert as their test oracle in every configuration.
+foreach(g2_test IN ITEMS
+        canvas_g2_a0_semantic_generation_binding
+        canvas_g2_a1_runtime_record_projection
+        canvas_g2_a2_bounds_system_test
+        canvas_g2_a2_reference_geometry_test
+        canvas_g2_a2_scene_impact_test
+        canvas_g2_a2_dependency_closure_test
+        canvas_g2_a3_full_incremental_equivalence)
+    if(MSVC)
+        target_compile_options(${g2_test} PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(${g2_test} PRIVATE -UNDEBUG)
+    endif()
+endforeach()
+
+
 add_executable(canvas_g2_a4_scene_delta_test scene_delta_test.cpp)
 target_link_libraries(canvas_g2_a4_scene_delta_test PRIVATE canvas_runtime_scene_fakes)
 target_compile_features(canvas_g2_a4_scene_delta_test PRIVATE cxx_std_20)

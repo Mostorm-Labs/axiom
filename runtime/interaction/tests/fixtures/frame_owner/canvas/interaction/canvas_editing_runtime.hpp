@@ -8,7 +8,7 @@ class CanvasEditingRuntime {
  public:
   explicit CanvasEditingRuntime(semantic::ObjectStore& store) : objects(store) {}
   semantic::SemanticReadView capture() const { return semantic::SemanticReadView(objects, document, generation, manifestPort,
-      closed, callback, available, owner, surface, epoch); }
+      closed, callback, available, std::this_thread::get_id() == owner, surface, epoch); }
   std::optional<semantic::SemanticReadView> captureSemanticReadView() const {
     if (closed || !available || !manifestPort || std::this_thread::get_id() != owner || callback) return {};
     return capture();
@@ -26,7 +26,8 @@ class CanvasEditingRuntime {
   semantic::SemanticGenerationState generation;
   semantic::ResourceManifest manifest;
   semantic::ResourceManifest* manifestPort = &manifest;
-  bool closed = false, callback = false, available = true;
+  bool closed = false, available = true;
+  mutable bool callback = false;
   std::thread::id owner = std::this_thread::get_id();
   std::uint64_t surface = 1, epoch = 1;
 };

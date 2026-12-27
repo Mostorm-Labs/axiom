@@ -1,3 +1,4 @@
+#include "object_scan.hpp"
 #include "design_reference_index.hpp"
 #include "design_value_validation.hpp"
 
@@ -219,7 +220,7 @@ CapturedDesignReferenceIndexResult captureDesignReferenceIndex(const SemanticRea
     CapturedDesignReferenceIndex result{*document, view.generation(), *epoch, *revision, status, {}};
     if (status == DesignStateReadStatus::kAbsent) {
         bool rejected = false;
-        const bool completed = view.visitObjects([&](const ObjectRecord& object) {
+        const bool completed = ObjectScan::visit(view, [&](const ObjectRecord& object) {
             rejected = object.kind == ObjectKind::kFrame || object.kind == ObjectKind::kComponentInstance;
             return !rejected;
         });
@@ -231,7 +232,7 @@ CapturedDesignReferenceIndexResult captureDesignReferenceIndex(const SemanticRea
         IndexBuilder builder(*state);
         if (!builder.begin()) return {builder.issue()};
         bool rejected = false;
-        const bool completed = view.visitObjects([&](const ObjectRecord& object) {
+        const bool completed = ObjectScan::visit(view, [&](const ObjectRecord& object) {
             rejected = !builder.addObject(std::nullopt, object); return !rejected;
         });
         if (!completed) return {!view.isCurrent() ? DesignReferenceIndexIssue::kStale :

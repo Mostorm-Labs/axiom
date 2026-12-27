@@ -1,3 +1,4 @@
+#include "object_scan.hpp"
 #include "canvas/semantic/indexed_object_store.hpp"
 
 #include "object_index.hpp"
@@ -82,11 +83,8 @@ std::vector<ObjectRecord> IndexedObjectStore::allObjects() const {
     return result;
 }
 
-bool IndexedObjectStore::visitObjects(const std::function<bool(const ObjectRecord&)>& visitor) const {
-    for (const auto& [id, record] : storage_->records) {
-        static_cast<void>(id);
-        if (!visitor(record)) return false;
-    }
+bool IndexedObjectStore::bindScan(internal::ObjectScan& scan) const {
+    scan.bind(storage_->records);
     return true;
 }
 

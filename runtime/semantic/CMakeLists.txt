@@ -7,6 +7,7 @@ add_library(canvas_runtime_semantic STATIC
     src/managed_fonts.cpp
     src/sha256_internal.cpp
     src/indexed_object_store.cpp
+    src/semantic_read_view.cpp
     src/idempotency.cpp
     src/object_index.cpp
     src/reference_object_store.cpp

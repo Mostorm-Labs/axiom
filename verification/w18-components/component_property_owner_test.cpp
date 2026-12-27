@@ -1,3 +1,4 @@
+#include "../../runtime/semantic/src/object_scan.hpp"
 // Friend fixture models owner invalidation only; it is not a Runtime integration test.
 #include "../../runtime/semantic/src/component_property_owner.hpp"
 #include "canvas/interaction/canvas_editing_runtime.hpp"
@@ -23,10 +24,10 @@ class Store final : public ObjectStore {
     return nullptr;
   }
   std::vector<ObjectRecord> allObjects() const override {++allCopies; if(invalidate) ++*invalidate; return objects;}
-  bool visitObjects(const std::function<bool(const ObjectRecord&)>& visitor) const override {
+  bool bindScan(ObjectScan& scan) const override {
     ++visits;
     if(invalidate) {++*invalidate; return false;}
-    for(const auto& object:objects) if(!visitor(object)) return false;
+    scan.bind(objects);
     return true;
   }
   std::vector<ObjectRecord> children(const std::optional<ObjectId>&) const override {return {};}
