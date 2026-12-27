@@ -75,7 +75,7 @@ class Boundary:
 # Terminal lanes never recurse. Trace each edge once even for a shared cycle.
 CONSUMERS = {
     # Exercise every private reduction in a real protected executor change.
-    "executors": Boundary("ci cli", "webgl rnw-link jni apple-build native-abi materials "
+    "executors": Boundary("ci cli", "webgl rnw-link jni apple-build native-abi materials ink-work "
                                 "project-roundtrip project-cli managed-web managed-session control input selection protocol "
                                 "gestures transforms native-link embed-assets " + " ".join(render_routes.DRIVERS)),
     "webgl": Boundary(tasks="webgl"),

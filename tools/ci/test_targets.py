@@ -82,6 +82,17 @@ class Selection(Repository):
         self.assertEqual(plan["groups"].count("mac"), 1)
         self.assertNotIn("android", plan["selected"])
 
+    def test_mac_scheduler_preserves_both_render_routes(self):
+        ink = "runtime/render/tests/ink_v2_work_test.cpp"
+        pair = self.edit(WEB, ink)
+        self.assertEqual(pair["selected"], ["macos", "web"])
+        self.assertEqual(pair["targets"], ["ink-work", "webgl"])
+        self.start = pair["head"]
+        policy = self.edit("tools/ci/mac_schedule.py", count=1)
+        self.assertTrue({"webgl", "ink-work", "materials"} | targets.mac_consumers.ALL
+                        <= set(policy["targets"]))
+        self.assertEqual(policy["mac"], "headless")
+
     def test_notification_and_rnw_and_graphics(self):
         for path in (self.workflow, self.script):
             Path(path).unlink()
@@ -275,9 +286,14 @@ class Evidence(unittest.TestCase):
             proof = json.loads(needs[job]["outputs"].pop("target_proof"))
             with self.assertRaises(KeyError):
                 self.check(needs)
+            for missing in proof["passed"]:
+                with self.subTest(job=job, missing=missing), self.assertRaises(ValueError):
+                    partial = [t for t in proof["passed"] if t != missing]
+                    needs[job]["outputs"]["target_proof"] = json.dumps(dict(proof, passed=partial))
+                    self.check(needs)
             for wrong in (dict(merge="0"*40), dict(run="12"), dict(tree="3"*40), dict(attempt=1),
                           dict(attempt=4), dict(attempt=True), dict(executor="other"),
-                          dict(passed=proof["passed"][1:]), dict(passed=proof["passed"]*2)):
+                          dict(passed=proof["passed"] + ["unselected"]), dict(passed=proof["passed"]*2)):
                 with self.subTest(job=job, wrong=wrong), self.assertRaises(ValueError):
                     needs[job]["outputs"]["target_proof"] = json.dumps(dict(proof, **wrong))
                     self.check(needs)

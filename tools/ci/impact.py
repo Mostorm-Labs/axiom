@@ -131,7 +131,6 @@ def compare(base, head, merge, count=None, mode="enabled"):
                   and not git("diff", "--summary", base, merge, "--"))
     for item in old["reasons"]:
         path = item["path"]
-        additions = set()
         checks = set(item["lanes"])
         reason = item["rule"]
         if path in versions:
@@ -178,7 +177,6 @@ def compare(base, head, merge, count=None, mode="enabled"):
                 if route["rollout"] == "compare":
                     held.update(item["lanes"])
                     fallback.append("comparison only: " + route["owner"])
-        if item["rule"] != "reproduced patch metadata" or path in versions:
             suites = targets.mac_consumers.route(
                 git, (base, ancestor, head, merge), item, checks, additions, reductions)
             additions.update(suites)
