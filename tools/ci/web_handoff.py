@@ -92,8 +92,8 @@ def producer(get, run, attempt, head, runner):
                                  or mac.get('runner_group_id') or mac.get('runner_group_name')):
             raise ValueError('Not an unassigned Mac capacity retry')
         web = unique(jobs, WEB)
-        if not web:
-            raise ValueError('Missing Web producer')
+        if not web or web['labels'] != ['ubuntu-24.04']:
+            raise ValueError('Missing or wrong-platform Web producer')
         job_ids.append(web['id'])
         if web['id'] <= 0 or web['id'] == mac['id']:
             raise ValueError('Invalid Web producer id')

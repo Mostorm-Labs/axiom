@@ -87,7 +87,7 @@ class Selection(Repository):
             METAL: ("apple macos", "apple-build metal"),
             ANDROID: ("android rn", "jni"),
             RNW: ("rn rnw", "rnw-link"),
-            PROJECT: ("headless mcp web", "project-cli project-node project-roundtrip"),
+            PROJECT: ("headless mcp web", "cli-posix project-cli project-node project-roundtrip"),
             "runtime/control/src/canvas_control_service.cpp": ("web", "control"),
             "runtime/interaction/src/selection_session.cpp": ("web", "selection"),
             "runtime/input/src/input_router.cpp": ("web", "input"),
@@ -202,6 +202,15 @@ class Selection(Repository):
         for mode in ("compare", "legacy"):
             report = self.plan(self.start, self.edit(SPEC, change=mode)["head"], mode=mode)
             self.assertTrue({"rnw-link", "rn-apple", "rn-android", "jni"} <= set(report["targets"]))
+
+    def test_portable_race_without_native_and_mixed_merge(self):
+        path = "packages/axiom-mcp/test/managed-web-races.test.mjs"
+        first = self.edit(path, current=True)
+        self.assertEqual(first["mac"], "none")
+        self.assertIn("web-races", first["targets"])
+        mixed = self.edit(METAL, current=True)
+        self.assertTrue({"web-races", "apple-build", "metal"} <= set(mixed["targets"]))
+        self.assertNotEqual(mixed["mac"], "none")
 
     def test_trusted_floor_restores_dropped_targets(self):
         expected = self.edit(SPEC, "tools/ci/targets.py")

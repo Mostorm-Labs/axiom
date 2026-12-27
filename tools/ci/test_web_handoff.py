@@ -22,7 +22,7 @@ class Join(TestCase):
                         started_at='02', completed_at=None)
         self.refs = {k: dict(ref=f'refs/pull/8/{k}', object=dict(type='commit', sha=v))
                      for k, v in (('head', 'h'), ('merge', 'merge'))}
-        self.web = dict(self.mac, name=handoff.WEB, id=5, status='completed', conclusion='success',
+        self.web = dict(self.mac, name=handoff.WEB, labels=["ubuntu-24.04"], id=5, status='completed', conclusion='success',
                         created_at='01', started_at='02', completed_at='03', steps=[{'name': 'build'}], runner_id=2)
         self.jobs = {1: [self.web, self.mac]}
         archive = BytesIO()
@@ -56,6 +56,11 @@ class Join(TestCase):
                 self.web.update(status='completed', conclusion='success')
         return handoff.join(self.fetch, '7', self.run['run_attempt'], 'h', 'merge', 'tree', self.dest,
                             runner='hosted', ref='refs/pull/8/merge', timeout=31, clock=lambda: self.now, sleep=wait)
+
+    def test_wrong_platform_is_not_a_linux_receipt(self):
+        self.web["labels"] = ["macos-15"]
+        with self.assertRaisesRegex(ValueError, "wrong-platform"):
+            self.join()
 
     def test_linux_step_required_before_handoff(self):
         for result in ('skipped', 'failure', 'cancelled', 'success'):

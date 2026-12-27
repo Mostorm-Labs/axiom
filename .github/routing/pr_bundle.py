@@ -5,7 +5,6 @@ import json
 import os
 import re
 import sys
-import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -119,15 +118,14 @@ def collect(parent, merge, base, result):
     expected = dict(parent=parent, proxy=proxy, child=rid, job=job['id'], runner=job['runner_id'],
                     base=base, head=head, merge=merge, tree=commit['tree']['sha'], roles=selected, attempt=1)
     path = f'runs/{rid}/artifacts?per_page=100'
-    page = route.api(path)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/ci'))
+    from web_handoff import fetch
+    page = fetch(path)
     item, = page['artifacts']
-    if page['total_count'] != 1:
-        raise ValueError('Ambiguous artifact')
-    req = urllib.request.Request(f"https://api.github.com/repos/{route.REPO}/actions/artifacts/{item['id']}/zip")
-    req.add_unredirected_header('Authorization', 'Bearer ' + os.environ['GH_TOKEN'])
-    with urllib.request.urlopen(req, timeout=45) as response:
-        proof = packet(item, response.read(8_000_001), expected)
-    if route.api(path)['artifacts'] != [item] or child(parent, merge, base)['id'] != rid:
+    if page['total_count'] != 1 or not 0 < item['size_in_bytes'] <= 8_000_000:
+        raise ValueError('Ambiguous or oversized artifact')
+    proof = packet(item, fetch(f"artifacts/{item['id']}/zip"), expected)
+    if fetch(path)['artifacts'] != [item] or child(parent, merge, base)['id'] != rid:
         raise ValueError('Replaced worker or evidence')
     return proof
 

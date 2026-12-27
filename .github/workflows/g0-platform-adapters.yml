@@ -113,14 +113,14 @@ jobs:
         with:
           pattern: pr-jni-android-*
           merge-multiple: true
-          path: out/pr-android
+          path: ${{ runner.temp }}/jni-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Build both product JNI libraries against verified native installs
         if: github.event_name == 'pull_request' && contains(fromJSON(env.PR_TARGETS), 'jni')
         run: |
           if [[ "${{ contains(fromJSON(env.PR_TARGETS), 'rn-android') }}" == true ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
           fi
-          python3 -m tools.ci.target_checks android-build
+          PR_JNI_STAGE="$RUNNER_TEMP/jni-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" python3 -m tools.ci.target_checks android-build
       - name: Run instrumentation and generate facts-only Evidence
         uses: reactivecircus/android-emulator-runner@v2
         with:

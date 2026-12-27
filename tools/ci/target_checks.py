@@ -439,7 +439,16 @@ def android_build(tasks, source):
     sdk = Path(os.environ["ANDROID_HOME"])
     ndk = sdk / "ndk/27.2.12479018"
     tools = sdk / "cmake/3.30.5/bin"
+    stage = Path(os.environ["PR_JNI_STAGE"])
     root = (OUT / "pr-android").resolve()
+    targets_expected = ("android-arm64-v8a", "android-x86_64")
+    expected = {name for target in targets_expected for name in (
+        f"ci-native-evidence-{target}.json", f"ci-native-install-{target}")}
+    require(not stage.is_symlink() and not any(p.is_symlink() for p in stage.rglob("*"))
+            and {p.name for p in stage.iterdir()} == expected, "Unexpected Android inputs")
+    for target in targets_expected:
+        android_install(target, stage, source)
+    shutil.copytree(stage, root)
     installs = {}
     for abi, machine in (("arm64-v8a", "AArch64"), ("x86_64", "X86-64")):
         target = "android-" + abi

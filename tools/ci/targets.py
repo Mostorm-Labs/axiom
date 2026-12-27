@@ -457,7 +457,8 @@ def bundle_roles(plan):
     roles = list(plan["apple_targets"])
     if "mac_host" in plan["selected"]:
         roles.append("mac_host")
-    return sorted(roles + tasks) if roles else []
+    # Keep the entire identity visible in the Actions job name.
+    return sorted(roles + tasks) if roles and len(",".join(roles + tasks)) <= 175 else []
 
 
 def emit_plan(plan, env):

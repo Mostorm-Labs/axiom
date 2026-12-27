@@ -63,7 +63,9 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
-          sparse-checkout: .github/routing
+          sparse-checkout: |
+            .github/routing
+            tools/ci
       - id: observe
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
@@ -148,7 +150,7 @@ jobs:
           retention-days: 1
       - name: Verify the native evidence and sign only the headless copy
         id: consumer
-        if: "!cancelled() && env.HEADLESS == 'true' && steps.native_upload.outcome == 'success'"
+        if: "!cancelled() && env.HEADLESS == 'true' && steps.native.outcome == 'success'"
         run: python -m tools.ci.headless_native
       # With both slices, cover late Web production with the device build.
       # The simulator is long enough to overlap the installed native tests.
@@ -161,7 +163,7 @@ jobs:
         run: python -m tools.ci.mac_schedule prebuild
       - name: Join successful Linux Web job and verify the immutable artifact
         id: download
-        if: "!cancelled() && steps.consumer.outcome == 'success' && steps.early_device.outcome != 'failure'"
+        if: "!cancelled() && steps.consumer.outcome == 'success'"
         timeout-minutes: 16
         env:
           GH_TOKEN: ${{ github.token }}
@@ -192,7 +194,7 @@ jobs:
         id: schedule
         if: >-
           !cancelled() && steps.tools.outcome == 'success' &&
-          ((env.HEADLESS == 'true' && steps.build.outcome == 'success') ||
+          ((env.HEADLESS == 'true' && steps.build.outcome == 'success' && steps.early_device.outcome != 'failure') ||
            (env.HEADLESS != 'true' && (contains(fromJSON(inputs.apple_targets), 'ios-arm64') ||
             contains(fromJSON(inputs.apple_targets), 'ios-simulator-arm64'))))
         env: &schedule-inputs
@@ -206,6 +208,22 @@ jobs:
           NATIVE_SEAL: ${{ steps.consumer.outputs.seal }}
           WEB_RECEIPT: ${{ steps.install.outputs.web }}
         run: python -m tools.ci.mac_schedule
+      # A broken upstream consumer cannot produce a schedule receipt. Collect
+      # independent diagnostics once, never rerun a failed or started slice.
+      - id: diagnostic_simulator
+        if: >-
+          !cancelled() && steps.tools.outcome == 'success' && env.HEADLESS == 'true' &&
+          steps.schedule.outcome == 'skipped' && inputs.simulator == 'true' &&
+          contains(fromJSON(inputs.apple_targets), 'ios-simulator-arm64')
+        run: python tools/ci/verify_native_sdk.py ios-simulator-arm64
+      # A broken upstream consumer cannot produce a schedule receipt. Collect
+      # independent diagnostics once, never rerun a failed or started slice.
+      - id: diagnostic_device
+        if: >-
+          !cancelled() && steps.tools.outcome == 'success' && env.HEADLESS == 'true' &&
+          steps.schedule.outcome == 'skipped' && steps.early_device.outcome == 'skipped' &&
+          contains(fromJSON(inputs.apple_targets), 'ios-arm64')
+        run: python tools/ci/verify_native_sdk.py ios-arm64
       - name: Check scheduled ios-arm64 evidence
         id: device
         if: "!cancelled() && steps.schedule.outcome == 'success' && contains(fromJSON(inputs.apple_targets), 'ios-arm64')"

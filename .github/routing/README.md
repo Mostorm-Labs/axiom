@@ -18,14 +18,11 @@ Run `python3 tools/ci/classify.py BASE_SHA HEAD_SHA CHANGED_FILE_COUNT` with bot
 
 The classifier compares both versions of known workflows to isolate pre-checkout checks and main routing jobs. Changes outside those blocks keep the owning workflow checks. Release changes run contract and packaging tests on hosted Linux. The trusted Apple controller uses paths alone and never reads PR workflow bodies. Mixed changes combine their scopes, including both sides of renames. Missing or inconsistent diffs select all lanes. Ordinary main pushes run none of the three regression workflows.
 
-The selection summary lists each path, rule and lane. Changes to the standalone
-Web server or its process tests require the Linux Web browser and package tests
-and a hosted Mac that installs the same verified Web archive offline. The Mac
-serves the installed Demo and checks the response bytes and MIME types within
-the existing readiness limit. When Native Headless is independently required,
-its hosted Mac already runs that installed-server test. The final gate then
-requires the server step in its receipt. See the [routing replay and release
-evidence](../../docs/ci-release-verification.md).
+Standalone server checks consume the verified Web archive on Ubuntu. For a
+Headless combination the Linux producer runs the same server check once and
+the hosted Mac verifies its receipt before running live native consumers.
+See [PR routing and transfer evidence](../../tools/ci/pr-routing.md) for the
+reviewed single-queue path and its exclusions.
 
 ## Scope and trust
 

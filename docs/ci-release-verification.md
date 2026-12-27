@@ -15,9 +15,9 @@ and missing, stale or mismatched receipts. PR outputs cannot enter a release.
 
 | Input | Required work |
 | --- | --- |
-| Web Demo server or process tests | Linux Web package, browser and external consumers, installed Web startup and HTTP responses on macOS |
+| Web Demo server or process tests | Linux Web package, browser and external consumers, installed Web startup and HTTP responses on hosted Ubuntu |
 | Web SDK | Web package, consumers, plugin and MCP integration |
-| Native Headless service or ownership tests | Same-run Web archive, macOS Native SDK and real Headless tests, including installed Demo startup |
+| Native Headless service or ownership tests | Same-run Web archive, macOS Native SDK and real Headless tests, with installed Demo startup verified on Ubuntu |
 | MCP implementation | MCP against the same-run Web SDK. Live transport and wire inputs additionally exercise RNW |
 | Platform code | Owning platform, relevant RN adapter and platform checks. Windows DLL plus RNW uses one graph with two components |
 | Documentation | Documentation and whitespace checks |

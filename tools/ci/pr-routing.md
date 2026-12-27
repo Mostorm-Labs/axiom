@@ -1,0 +1,34 @@
+# PR 验证分工与交接
+
+## 选择及信任边界
+
+入口见 pr-gate.yml、tools/ci/{classify,impact,targets}.py。合并结果与受信 base 计划取并集，混改取并集，未知输入保守执行。旧 c0b5d08e 没有 pr_bundle.py，#274 仍走托管 Mac 及原受信 RN 下限。新主线移除常规 RN，保留本地 Demo。不要用当前 PR 证明本地机已接单。
+
+|检查|执行地与依赖|
+|---|---|
+|纯 Web、WASM、WebGL、安装包、真实 Chrome、协议及普通 MCP 包会话|GitHub Ubuntu 24.04，sdk / SDK web 生产一次，独立 MCP 使用相同 ID 与摘要|
+|独立 Demo 服务启动、监听、响应和关闭|web_server 在 Ubuntu 消费同轮 ZIP。含 Headless 时由 Ubuntu 生产者直接安装并验证，Mac 核对该步骤和交接身份|
+|managed-web-races、W6 Web Demo|portable_web.py 在 Ubuntu 用真实服务、Node 和 Chrome，竞态测试不需要 Apple。项目往返只传浏览器导出的文件，Mac 恢复原字节后经原生入口验证对象与三个资源|
+|CLI POSIX 选择与生成检查|cli-posix 在 Linux 执行，保留 Windows 和 Darwin 二进制、安装及 CTest|
+|Apple ABI、模拟器、Metal、渲染、原生安装与 Darwin 主机|符合 targets.bundle_roles 白名单的组合可申请受信池，任务名过长或未覆盖的组合保留托管|
+|W5 实时浏览器、Headless 服务和网关、W6 managed 会话、原生读写、恢复及图像比较|保留一个托管 Mac。依赖真实 macOS framework、同机子进程、实时连接和一次性测试副本签名。Linux 单向文件无法替代这些断言|
+
+本地沙箱禁止监听、访问签名服务及使用主机 Chrome。现有 Headless 消费还依赖原始构建与安装证明，未建立能跨机交付的公开无签名安装白名单。因此含 Headless 的组合 **整体仍走托管 Mac**，没有向外传递原生目录，也没有放宽沙箱。纯 Linux 路径在新基线不等 Mac，混改按上述并集。普通 MCP 与涉及原生服务的 MCP 要分开判断。
+
+local-first 只表达偏好。合入后还须已有 AXIOM_APPLE_POOL=reviewed-existing-v1、许可策略、同仓受信操作者、AXIOM_APPLE_REVIEW 精确 base:head、当前 main 和首次尝试。外部或未授权走托管。受信主线控制器独立派发一次，默认池共享队列，检查 group 1 的 490/02 或 666/03-Gin。保留指定机器和托管策略。父代理不持写权限。运行、工作流来源、job、尝试、机器、双亲、树、所选角色、制品 ID、ZIP 和 bundle.json 摘要在父侧复核。300 秒仍未接单才请求取消子运行，必须确认取消、零步骤且无机器后才能回退。接单失败、重复、过期、父被替代及不明结果均不得换机放行。父子 ID 分列，正式 pr-gate 仍为唯一门禁。
+
+## 传输、失败与保留
+
+[清单](artifact-inventory.tsv)按 YAML 调用点列出 55 上传、18 下载及自定义路径，矩阵按声明计一次，保留期单位天。PR 高频传输固定 upload v7、download v8，使用库自带有限重试（Twirp 默认至多五次，等待上限 120 秒，下载内部重试间隔 5 秒），不套第二层 Action。自定义只读交接对超时、断连、408、429、500/502/503/504 等待 10/30/90 秒，遵守 Retry-After，超过单次预算即失败。授权、缺件、冲突和校验错误不重试。Web 和 JNI 先隔离下载，再检查源与摘要，JNI 两个 ABI 齐全才交付。
+
+Mac 上传凭据由 pr_evidence.py 绑定作业、轮次、提交、树、随机标识与文件摘要。仅上传步骤允许暂存失败，回执不明必须唯一定位并核实完整归档与内部文件，再次查询确认未替换。其余无法独立核实的上传失败关闭，禁止盲重传。正式交付、依赖供应及加密交换保持原重试和恢复机制，不重做外部副作用。
+
+独立矩阵不因兄弟失败取消。Mac 保留安装和实时消费依赖，调度器收齐独立链错误。前置失败导致无法汇合时，仅对未启动的 iOS 切片做诊断，不生成汇合成功回执。缺失、空集、失败或取消仍阻止通过。
+
+[旧轮样本](https://github.com/Mostorm-Labs/axiom/actions/runs/52096470228)已取消，仅按已产生的制品计。JNI 包保留 11,700,430 和 11,792,574 B，内含证据时少两次重复上传共 2,694 B。旧基线 RNW 日志 31,509 B 从 14 天改 1 天，每轮少 409,617 B·天，新基线已无此项。跨机、排错、交付和恢复仍保留，不删除存量。项目往返新增 1 天制品，实测 16,630,003 B 中 16,437,364 B 为仓库相同字体，按偏移和摘要恢复，剩余 192,675 B，zlib 6 约 80,921 B，实际 ZIP 另有开销。该组合净传输可能增加。
+
+## 样本、验证和回退
+
+[#268 Mac](https://github.com/Mostorm-Labs/axiom/actions/runs/52064756006/job/160986089906) 第 16–19 步安装 6、服务 2、npm 构建 2、原生联测 168 秒，随后联合检查 574 秒。[Web](https://github.com/Mostorm-Labs/axiom/actions/runs/52096470228/job/161087644014) Chrome 探测 9 秒、组合构建消费 442 秒，[MCP](https://github.com/Mostorm-Labs/axiom/actions/runs/52096470228/job/161090608551) 联测 18 秒。旧轮 Mac 曾等 15 分 14 秒零步骤取消。没有将并行机器时间当作关键路径节省。新调度、传输故障及竞态为离线模拟。复用历史匹配 Web 包在开发 Mac 实跑真实 Chrome 导出约 11.6 秒、竞态两例约 5.2 秒和服务检查，未在本地冒充 Ubuntu 或验证新线上调度。
+
+回放用 python -m unittest discover -s tools/ci、node --test .github/routing/*.test.cjs 和受信 history.tsv。回退按提交逆序还原工作流与配套选择器、证据和测试，保留原门禁并重新验证。无需调整线上变量、删除历史制品或重跑旧轮。Home 审核与切换顺序见 [Registry pin handoff](verification-guards.md#registry-pin-handoff)。

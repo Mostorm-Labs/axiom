@@ -1,0 +1,79 @@
+入口	行	任务或交接	方向	名称或选择器	保留天数	实现	保留理由
+build-environment-contract.yml	60	semantic-consumer	upload	build-environment-${{ github.sha }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+ci-native.yml	68	native	upload	pr-jni-${{ matrix.target }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	平台验收与 ABI 证据
+ci-native.yml	95	native	upload	ci-native-evidence-${{ matrix.target }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+ci-native.yml	102	native	upload	ci-native-evidence-${{ matrix.target }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+ci-sdk.yml	151	sdk	upload	browser-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ steps.web.outputs.tree }}-${{ steps.web.outputs.digest }}-${{ steps.portable.outputs.digest }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	SDK 验包及 Web 消费
+ci-sdk.yml	167	sdk	upload	ci-sdk-web-mcp-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ steps.web.outputs.tree }}-${{ steps.web.outputs.digest }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	SDK 验包及 Web 消费
+ci-sdk.yml	173	sdk	upload	ci-sdk-evidence-${{ matrix.platform }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	SDK 验包及 Web 消费
+g0-conformance.yml	88	schema-validate	upload	pr-layer-schema-${{ github.sha }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+g0-conformance.yml	132	protocol-seed	upload	pr-layer-protocol-${{ github.sha }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+g0-conformance.yml	177	semantic-seed	upload	pr-layer-semantic-${{ github.sha }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+g0-conformance.yml	259	platform-contract	upload	pr-layer-platform-${{ matrix.platform }}-${{ github.sha }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+g0-conformance.yml	288	platform-gate	download	pr-layer-*-${{ github.sha }}	-	actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333	诊断与作业审计
+g0-conformance.yml	300	platform-gate	upload	pr-gate-decision-${{ github.sha }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+g0-conformance.yml	372	trusted-roots	upload	full-roots-${{ inputs.cadence || 'NIGHTLY' }}-${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}	${{ inputs.cadence == 'RELEASE' && 14 || 1 }}	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+g0-conformance.yml	407	platform	download	full-roots-${{ inputs.cadence || 'NIGHTLY' }}-${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}	-	actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333	诊断与作业审计
+g0-conformance.yml	442	platform	upload	full-profile-${{ matrix.profile }}-${{ inputs.cadence || 'NIGHTLY' }}-${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}	${{ inputs.cadence == 'RELEASE' && 14 || 1 }}	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+g0-conformance.yml	470	aggregate	download	full-*	-	actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333	诊断与作业审计
+g0-conformance.yml	502	aggregate	upload	full-decision-${{ inputs.cadence || 'NIGHTLY' }}-${{ inputs.cadence == 'RELEASE' && inputs.source_commit || github.sha }}	${{ inputs.cadence == 'RELEASE' && 30 || 1 }}	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+g0-platform-adapters.yml	111	android-instrumentation	download	pr-jni-android-*	-	actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333	平台验收与 ABI 证据
+g0-platform-adapters.yml	147	android-instrumentation	upload	gt-g0-12-android-instrumentation-${{ github.sha }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	平台验收与 ABI 证据
+g0-platform-adapters.yml	181	apple-host	upload	gt-g0-13-apple-xctest-${{ github.sha }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	平台验收与 ABI 证据
+g0-platform-adapters.yml	245	windows-native	upload	gt-g0-11-windows-native-${{ github.sha }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	平台验收与 ABI 证据
+g1-semantic-codec.yml	87	semantic-codec	upload	g1-semantic-codec-${{ github.sha }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+g1-semantic-codec.yml	95	semantic-codec	upload	semantic-sdk-consumer-linux-x86_64-${{ github.run_attempt }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+p1-windows-native.yml	74	windows-native	upload	ci-sdk-evidence-windows	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+p1-windows-native.yml	127	windows-native	upload	p1-windows-native-log	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+pr-apple-local.yml	97	check	upload	apple-proof-${{ github.run_id }}-${{ steps.seal.outputs.digest }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	Apple 回执与门禁
+pr-gate.yml	203	classify	upload	pr-plan-${{ github.run_attempt }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
+pr-gate.yml	262	mcp	download	${{ needs.sdk.outputs.web_id }}	-	actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333	SDK 验包及 Web 消费
+pr-gate.yml	478	web_server	download	${{ needs.sdk.outputs.web_id }}	-	actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333	SDK 验包及 Web 消费
+pr-ios.yml	52	verify	upload	ci-native-evidence-ios-arm64	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	Apple 回执与门禁
+pr-ios.yml	64	verify	upload	ci-native-evidence-ios-simulator-arm64	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	Apple 回执与门禁
+pr-ios.yml	90	verify	upload	gt-g0-13-apple-xctest-${{ github.sha }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	Apple 回执与门禁
+pr-mac.yml	143	verify	upload	ci-native-evidence-macos-arm64	1	./.github/actions/pr-evidence	Apple 回执与门禁
+pr-mac.yml	232	verify	upload	ci-native-evidence-ios-arm64	1	./.github/actions/pr-evidence	Apple 回执与门禁
+pr-mac.yml	245	verify	upload	ci-native-evidence-ios-simulator-arm64	1	./.github/actions/pr-evidence	Apple 回执与门禁
+pr-mac.yml	295	verify	upload	gt-g0-13-apple-xctest-${{ github.sha }}	1	./.github/actions/pr-evidence	Apple 回执与门禁
+r1-full-release.yml	41	publish	download	r1-full-skia-release-set	-	actions/download-artifact@v4	跨机汇合或发布恢复
+rn-execute.yml	386	native	upload	axiom-${{ github.run_id }}-1-${{ matrix.platform }}	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
+rn-execute.yml	396	native	upload	ci-native-evidence-ios-arm64	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
+rn-execute.yml	404	native	upload	ci-native-evidence-ios-simulator-arm64	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
+rn-execute.yml	412	native	upload	ci-native-evidence-android-arm64-v8a	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
+rn-execute.yml	420	native	upload	ci-native-evidence-android-x86_64	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
+rn-execute.yml	475	native	upload	gt-g0-13-apple-xctest-${{ github.sha }}	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
+sdk-execute.yml	317	protocol-candidate	upload	axiom-${{ github.run_id }}-1-protocol	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
+sdk-execute.yml	893	build	upload	axiom-${{ github.run_id }}-1-${{ matrix.platform }}	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
+sdk-execute.yml	1080	verify-release	upload	axiom-${{ github.run_id }}-1-metadata	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
+semantic-release-set-contract.yml	36	source-snapshot	upload	semantic-release-contract-source	1	actions/upload-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-consumer-validation.yml	202	native	upload	semantic-sdk-consumer-${{ matrix.key }}	${{ inputs.artifact_retention_days }}	actions/upload-artifact@v4	诊断与作业审计
+semantic-sdk-consumer-validation.yml	310	cross	upload	semantic-sdk-consumer-${{ matrix.key }}	${{ inputs.artifact_retention_days }}	actions/upload-artifact@v4	诊断与作业审计
+semantic-sdk-producer-contract.yml	52	classify	upload	semantic-sdk-selection	1	actions/upload-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-producer.yml	51	prepare	upload	${{ inputs.artifact_prefix }}-producer-authority	${{ inputs.artifact_retention_days }}	actions/upload-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-producer.yml	75	host-tools	download	${{ inputs.artifact_prefix }}-producer-authority	-	actions/download-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-producer.yml	112	host-tools	upload	${{ inputs.artifact_prefix }}-host-${{ matrix.key }}	${{ inputs.artifact_retention_days }}	actions/upload-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-producer.yml	180	runtimes	download	${{ inputs.artifact_prefix }}-producer-authority	-	actions/download-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-producer.yml	205	runtimes	download	${{ inputs.artifact_prefix }}-host-${{ matrix.host }}	-	actions/download-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-producer.yml	239	runtimes	upload	${{ inputs.artifact_prefix }}-runtime-${{ matrix.key }}	${{ inputs.artifact_retention_days }}	actions/upload-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-producer.yml	265	release-set	download	${{ inputs.artifact_prefix }}-host-*	-	actions/download-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-producer.yml	270	release-set	download	${{ inputs.artifact_prefix }}-runtime-*	-	actions/download-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-producer.yml	288	release-set	upload	${{ inputs.artifact_prefix }}-release-set	${{ inputs.artifact_retention_days }}	actions/upload-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-producer.yml	294	release-set	upload	${{ inputs.artifact_prefix }}-candidate-lock	${{ inputs.artifact_retention_days }}	actions/upload-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-producer.yml	320	provider-consumer	download	${{ inputs.artifact_prefix }}-release-set	-	actions/download-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-producer.yml	329	provider-consumer	upload	${{ inputs.artifact_prefix }}-provider-${{ matrix.os }}	${{ inputs.artifact_retention_days }}	actions/upload-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-producer.yml	349	axiom-cmake-consumer	download	${{ inputs.artifact_prefix }}-release-set	-	actions/download-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-producer.yml	416	axiom-cmake-consumer	upload	${{ inputs.artifact_prefix }}-axiom-cmake-linux	${{ inputs.artifact_retention_days }}	actions/upload-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-release.yml	67	promote	download	${{ needs.producer.outputs.release_set_artifact }}	-	actions/download-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-release.yml	71	promote	download	${{ needs.producer.outputs.candidate_lock_artifact }}	-	actions/download-artifact@v4	跨机汇合或发布恢复
+semantic-sdk-release.yml	171	promote	upload	semantic-sdk-promotion-${{ github.run_id }}	30	actions/upload-artifact@v4	跨机汇合或发布恢复
+semantic-toolchain-producer.yml	120	build	upload	semantic-toolchain-linux-x86_64-${{ steps.package.outputs.sdk_id }}	${{ inputs.publish && 14 || 1 }}	actions/upload-artifact@v4	跨机汇合或发布恢复
+semantic-toolchain-producer.yml	136	publish	download	semantic-toolchain-linux-x86_64-${{ needs.build.outputs.sdk_id }}	-	actions/download-artifact@v4	跨机汇合或发布恢复
+skia-sdk-r1-full-producer.yml	192	build	upload	r1-full-skia-${{ matrix.target }}-${{ matrix.variant }}	${{ github.event_name != 'pull_request' && inputs.aggregate && 7 || 1 }}	actions/upload-artifact@v4	跨机汇合或发布恢复
+skia-sdk-r1-full-producer.yml	207	aggregate	download	r1-full-skia-*	-	actions/download-artifact@v4	跨机汇合或发布恢复
+skia-sdk-r1-full-producer.yml	221	aggregate	upload	r1-full-skia-release-set	${{ github.event_name != 'pull_request' && inputs.aggregate && 7 || 1 }}	actions/upload-artifact@v4	跨机汇合或发布恢复
+tools/ci/web_handoff.py	-	SDK Web → Headless	custom	Web ZIP + browser export	-	API	跨机或回读校验
+tools/ci/pr_evidence.py	-	Mac → Mac	custom	ambiguous upload readback	-	API	跨机或回读校验
+.github/routing/pr_bundle.py	-	Apple child → parent	custom	bundle.json	-	API	跨机或回读校验
+tools/skia/reuse_artifact.py	-	Skia producer → reuse	custom	locked asset	-	API	跨机或回读校验
+tools/release/exchange.py	-	native → delivery	custom	encrypted exchange	-	API	跨机或回读校验

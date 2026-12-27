@@ -264,13 +264,13 @@ jobs:
         with:
           artifact-ids: ${{ needs.sdk.outputs.web_id }}
           merge-multiple: true
-          path: out/mcp-sdk
+          path: ${{ runner.temp }}/web-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Check same-run Web SDK archive before extraction
         env:
           WEB_RECEIPT: ${{ needs.sdk.outputs.web_receipt }}
-        run: python3 -m tools.ci.web_receipt verify out/mcp-sdk/axiom-sdk-js.zip
+        run: python3 -m tools.ci.web_receipt verify "$RUNNER_TEMP/web-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/axiom-sdk-js.zip"
       - name: Verify SDK artifact and test isolated MCP consumer
-        run: python3 -m tools.ci.test_mcp_sdk out/mcp-sdk/axiom-sdk-js.zip "${{ github.sha }}" out/mcp-candidate
+        run: python3 -m tools.ci.test_mcp_sdk "$RUNNER_TEMP/web-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/axiom-sdk-js.zip" "${{ github.sha }}" out/mcp-candidate
   rn:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'rn')
@@ -480,13 +480,13 @@ jobs:
         with:
           artifact-ids: ${{ needs.sdk.outputs.web_id }}
           merge-multiple: true
-          path: out/web
+          path: ${{ runner.temp }}/web-${{ github.run_id }}-${{ github.run_attempt }}
       - run: python -m unittest verification.sdk_js.test_server -v
       - id: server
         env:
           WEB_RECEIPT: ${{ needs.sdk.outputs.web_receipt }}
           AXIOM_BUILD_NUMBER: '0'
-        run: python -m tools.ci.web_server out/web/axiom-sdk-js.zip
+        run: python -m tools.ci.web_server "$RUNNER_TEMP/web-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/axiom-sdk-js.zip"
   win_sdk:
     name: sdk
     needs: classify
