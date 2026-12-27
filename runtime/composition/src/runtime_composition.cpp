@@ -214,7 +214,7 @@ DocumentSnapshotResult RuntimeCompositionCore::captureDocumentSnapshot(const Doc
     if (snapshot.capability_requirements.empty() && !semantic::SnapshotCodec::populateRequirements(snapshot)) {
       result.status = DocumentSnapshotStatus::kInvalidCheckpoint; return result;
     }
-    const auto capability = theme ? semantic::SnapshotCapability::kCurrent : semantic::SnapshotCapability::kCurrent;
+    constexpr auto capability = semantic::SnapshotCapability::kCurrent;
     if (!semantic::SnapshotCodec::bindDigests(snapshot, capability)) {
       result.status = DocumentSnapshotStatus::kInvalidCheckpoint; return result;
     }

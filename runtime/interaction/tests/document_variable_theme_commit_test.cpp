@@ -37,7 +37,7 @@ using Runtime = canvas::interaction::CanvasEditingRuntime;
 using Submit = canvas::interaction::internal::ThemeSubmitter;
 using Values = canvas::interaction::internal::ThemeValues;
 using Request = canvas::interaction::internal::ThemeRequest;
-constexpr auto capability = SnapshotCapability::kAllWithDesignStateV1;
+constexpr auto capability = SnapshotCapability::kCurrent;
 ObjectId id(unsigned n) { return ObjectId::fromUint64(n); }
 
 void verify(Runtime& owner, ObjectId mode, const Values& expected) {
