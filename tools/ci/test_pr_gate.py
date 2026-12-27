@@ -155,8 +155,8 @@ class GateTests(unittest.TestCase):
                  "tools.ci.headless_native", "mac_schedule prebuild", "tools/ci/web_handoff.py", "test_mcp_sdk --headless",
                  "unittest verification.sdk_js.test_server", "test_server.py --demo",
                  "npm run build", "id: schedule", "mac_schedule headless", "tools.ci.target_checks mac",
-                 "git worktree add", "apple-adapter.sh",
-                 "tools.ci.pr_mac"]
+                 "git worktree add", "apple-adapter.sh", "Test: axiom_verification_build_boundary",
+                 "boundary on: ", "boundary off: ", "tools.ci.pr_mac"]
         self.assertEqual([job.index(x) for x in order], sorted(job.index(x) for x in order))
         self.assertIn("WEB_RECEIPT: ${{ steps.download.outputs.web }}", job)
         for role in ("apple", "apple_adapter", "mac_host", "macos"):

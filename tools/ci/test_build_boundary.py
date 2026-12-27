@@ -1,4 +1,5 @@
 """The cache may avoid code generation, never either product graph or query."""
+from contextlib import chdir
 import os
 from pathlib import Path
 import tempfile
@@ -56,3 +57,61 @@ class BoundaryTests(unittest.TestCase):
                     patch.object(apple_build, "fingerprint") as probe:
                 self.assertIsNone(boundary.local_store(Path.cwd(), Path.cwd()))
                 probe.assert_not_called()
+
+    def test_old_clang_scene_cache_key_and_cold_fallback(self):
+        from tools.ci import boundary_compile as launcher
+        from subprocess import CompletedProcess
+
+        # Portable compiler double. Keep the preprocessed output identical
+        # even on a header edit, so the raw project dependency must invalidate.
+        with tempfile.TemporaryDirectory() as temp, chdir(temp):
+            home = Path.cwd()
+            compiler = str(home / "tool/usr/bin/clang")
+            sdk = str(home / "sdk")
+            source = home / "runtime/scene/src/input.cpp"
+            source.parent.mkdir(parents=True)
+            header = source.with_suffix(".h")
+            header.write_text("one")
+            source.write_text("input")
+            obj = "runtime/scene/CMakeFiles/canvas_runtime_scene.dir/src/input.cpp.o"
+            path = Path(obj)
+            path.parent.mkdir(parents=True)
+            cache = Path("private")
+            cache.mkdir()
+            cmd = [compiler, "-arch", "arm64", "-isysroot", sdk, "-std=c++20",
+                   "-MD", "-MT", obj, "-MF", obj+".d", "-o", obj, "-c", str(source)]
+            depfile = Path(obj+".d")
+
+            def process(args, **kwargs):
+                if "-E" in args:
+                    depfile.write_text(f"{obj}: {source} {header}\n")
+                    return CompletedProcess(args, 0, b"identical", b"")
+                path.write_bytes(b"actual")
+                return CompletedProcess(args, 0, b"")
+
+            with patch.object(launcher.subprocess, "run", process), \
+                    patch.object(launcher.subprocess, "call", return_value=9) as cold:
+                def execute(mode="restore", command=cmd):
+                    path.unlink(missing_ok=True)
+                    depfile.unlink(missing_ok=True)
+                    return launcher.launch(cache, mode, compiler, sdk, command)
+
+                self.assertEqual(execute("save"), 0)
+                self.assertEqual(execute(), 0)
+                self.assertTrue(depfile.is_file())
+                self.assertEqual(path.read_bytes(), b"actual")
+                cold.assert_not_called()
+                for changed in (header, source):
+                    previous = changed.read_text()
+                    changed.write_text("two")
+                    self.assertEqual(execute(), 9)
+                    changed.write_text(previous)
+                for token, replacement in (("arm64", "x86_64"), (sdk, "/other"), (compiler, "/clang"),
+                                           ("-std=c++20", "-Wall"), ("-std=c++20", "@unverified.rsp")):
+                    self.assertEqual(execute(command=[replacement if x == token else x for x in cmd]), 9)
+                key, = cache.iterdir()
+                key.write_bytes(b"x"*60)
+                self.assertEqual(execute(), 9)
+                key.unlink()
+                self.assertEqual(execute(), 9)
+                self.assertFalse(path.exists())

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import NamedTuple
 
 
 VERIFICATION_TARGETS = (
@@ -45,6 +46,12 @@ def target_names(build_dir: Path, *, ninja: str) -> str:
     return run([ninja, "-C", str(build_dir), "-t", "targets", "all"], cwd=build_dir)
 
 
+class SceneCache(NamedTuple):
+    directory: Path
+    compiler: str
+    sysroot: str
+
+
 def configure(
     root: Path,
     build_dir: Path,
@@ -52,7 +59,7 @@ def configure(
     cmake: str,
     verification: bool,
     build_runtime: bool,
-    store: Path | None = None,
+    store: Path | SceneCache | None = None,
 ) -> None:
     options = [
         f"-DAXIOM_BUILD_VERIFICATION={'ON' if verification else 'OFF'}",
@@ -65,7 +72,11 @@ def configure(
         f"-DCANVAS_BUILD_RF01={'ON' if build_runtime else 'OFF'}",
         "-DCANVAS_RF01_BUILD_TESTS=OFF",
     ]
-    if store:
+    if isinstance(store, SceneCache):
+        launcher = [sys.executable, "-I", str(root / "tools/ci/boundary_compile.py"), str(store.directory),
+                    "save" if verification else "restore", store.compiler, store.sysroot]
+        options.append("-DCMAKE_CXX_COMPILER_LAUNCHER=" + ";".join(launcher))
+    elif store:
         options.append("-DCMAKE_CXX_FLAGS=-fdepscan=inline -Xclang=-fcache-compile-job "
                        f"-Xclang=-fcas-path -Xclang={store} -Rcompile-job-cache")
     run([cmake, "-S", str(root), "-B", str(build_dir), "-G", "Ninja", *options], cwd=root)
@@ -84,13 +95,12 @@ def assert_header_boundary(root: Path) -> None:
                     raise BoundaryError(f"product source references verification marker: {path}")
 
 
-def local_store(root: Path, temp: Path) -> Path | None:
-    # An opt-in, disposable compiler cache, only for the hosted PR adapter.
-    # A different CWD also changes the Apple Clang job key. Never move objects,
-    # CMake/Ninja state, generated files or dependency lists between graphs.
+def local_store(root: Path, temp: Path) -> Path | SceneCache | None:
+    # A different CWD changes the compiler key. Reuse only verified compiler
+    # outputs. Each CMake/Ninja graph, generated file and depfile is fresh.
     if (sys.platform != "darwin" or os.getenv("AXIOM_PR_BOUNDARY_CACHE") != "1"
             or os.getenv("GITHUB_EVENT_NAME") != "pull_request"
-            or any(os.getenv(var) for var in ("CXX", "CXXFLAGS", "CMAKE_TOOLCHAIN_FILE"))
+            or any(os.getenv(var) for var in ("CXX", "CXXFLAGS", "CMAKE_TOOLCHAIN_FILE", "CMAKE_CXX_COMPILER_LAUNCHER"))
             or any(char.isspace() for char in str(temp))):
         return None
     sys.path.insert(0, str(root))
@@ -100,6 +110,11 @@ def local_store(root: Path, temp: Path) -> Path | None:
         with tempfile.TemporaryDirectory(dir=temp) as probe:
             if apple_build.supported(info, Path(probe) / "cas", Path(probe)):
                 return temp / "clang-cas"
+        if (info["clang"].startswith("Apple clang version")
+                and (root / "tools/ci/boundary_compile.py").is_file()):
+            store = temp / apple_build.key(info)
+            store.mkdir()
+            return SceneCache(store, info["compiler"], info["sysroot"])
     except (OSError, subprocess.SubprocessError):
         pass  # Unavailable probe. Run both ordinary cold builds.
     finally:
@@ -128,7 +143,8 @@ def check(root: Path, *, cmake: str, ninja: str, keep: Path | None) -> dict[str,
                 raise BoundaryError("production target query contains a verification target")
             print(f"boundary {label}: configure={ready-start:.2f}s build={time.monotonic()-ready:.2f}s "
                   f"Clang hits={log.count('[-Rcompile-job-cache-hit]')} "
-                  f"misses={log.count('[-Rcompile-job-cache-miss]')}", flush=True)
+                  f"misses={log.count('[-Rcompile-job-cache-miss]')} "
+                  f"scene saved={log.count('boundary: saved')} reused={log.count('boundary: reused')}", flush=True)
             if store:
                 shutil.rmtree(build_dir)
 

@@ -216,7 +216,14 @@ jobs:
           AXIOM_EVIDENCE_SOURCE_COMMIT: ${{ github.sha }}
           AXIOM_PR_BOUNDARY_CACHE: '1'
           AXIOM_APPLE_PHYSICAL_EXECUTION: 'false'
-        run: bash .github/routing/apple-adapter.sh
+        run: |
+          bash .github/routing/apple-adapter.sh
+          # The adapter worktree is fresh. Require both independent CMake
+          # probes and surface their timings even on a successful CTest run.
+          log=out/g0-13-apple/Testing/Temporary/LastTest.log
+          grep -E '^[0-9]+/[0-9]+ Test: axiom_verification_build_boundary$' "$log"
+          grep '^boundary on: ' "$log"
+          grep '^boundary off: ' "$log"
       - uses: actions/upload-artifact@v4
         id: adapter_upload
         if: "!cancelled() && steps.adapter.outcome == 'success'"
