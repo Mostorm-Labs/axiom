@@ -33,14 +33,18 @@ const fs = require('node:fs')
 test('only a reviewed same-repository pair splits the bundle',()=>{
   const gate=fs.readFileSync(require.resolve('../workflows/pr-gate.yml'),'utf8')
   const expression=gate.split('      reviewed: >-')[1].split('      prior:')[0].trim().slice(3,-2)
-  const reviewed=new Function('github','vars','steps','format','startsWith','return !!('+expression+')')
+  const reviewed=new Function('github','vars','steps','format','startsWith','contains','fromJSON','return !!('+expression+')')
   const repository='Mostorm-Labs/axiom'
   const pr={head:{repo:{full_name:repository},sha:'h'},base:{sha:'b'},user:{login:'luckievan'}}
   const github={repository,sha:'abc',event:{action:'opened',pull_request:pr},actor:'luckievan',
     triggering_actor:'luckievan',base_ref:'main'}
   const vars={AXIOM_APPLE_POOL:'reviewed-existing-v1',AXIOM_APPLE_REVIEW:'b:h'}
-  const check=(g={},v={},mac='single')=>reviewed({...github,...g},{...vars,...v},{select:{outputs:{mac}}},(_,b,h)=>b+':'+h,(s,p)=>s.startsWith(p))
+  const check=(g={},v={},mac='single',groups=[])=>reviewed({...github,...g},{...vars,...v},
+    {select:{outputs:{mac,groups:JSON.stringify(groups)}}},(_,b,h)=>b+':'+h,(s,p)=>s.startsWith(p),
+    (list,value)=>list.includes(value),JSON.parse)
   assert.equal(check(),true)
+  assert.equal(check({}, {}, 'single', ['target_linux']),true)
+  assert.equal(check({}, {}, 'single', ['target_linux','mac']),false)
   for (const mac of ['none','hosted','headless','']) assert.equal(check({}, {}, mac), false)
   assert.equal(check({},{AXIOM_MAC_POLICY:'hosted'}),false)
   assert.equal(check({sha:'1abc'},{AXIOM_MAC_POLICY:'auto'}),false)

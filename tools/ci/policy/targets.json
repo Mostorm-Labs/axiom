@@ -8,7 +8,10 @@
     "selection": "enabled",
     "input": "enabled",
     "control": "enabled",
-    "project": "enabled"
+    "project": "enabled",
+    "render": "enabled",
+    "gestures": "enabled",
+    "transforms": "enabled"
   },
   "anchors": {
     "runtime/render/CMakeLists.txt": "0c9418ffb0a2cda89b8059660b0ed62e9fd9202f45c4188e9a73d8d6c8c4a3c6",

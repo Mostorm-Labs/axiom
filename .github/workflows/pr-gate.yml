@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       reviewed: >-
-        ${{ steps.select.outputs.mac == 'single' && vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02') ||
+        ${{ steps.select.outputs.mac == 'single' && !contains(fromJSON(steps.select.outputs.groups || '[]'), 'mac') && vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02') ||
         ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03') ||
         (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'local-first' ||
         ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'auto' &&
@@ -381,6 +381,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - if: >-
+          contains(fromJSON(needs.classify.outputs.targets), 'gestures') ||
+          contains(fromJSON(needs.classify.outputs.targets), 'transforms') ||
           contains(fromJSON(needs.classify.outputs.targets), 'selection') ||
           contains(fromJSON(needs.classify.outputs.targets), 'control') ||
           contains(fromJSON(needs.classify.outputs.targets), 'input')
@@ -525,7 +527,7 @@ jobs:
       - if: "!contains(fromJSON(needs.classify.outputs.selected), 'docs')"
         run: python3 tools/check_docs.py
       - run: python3 -m unittest tools.ci.test_impact -v
-      - run: python3 -m unittest tools.ci.test_targets tools.ci.test_web_handoff tools.ci.test_windows_warm -v
+      - run: python3 -m unittest tools.ci.test_targets tools.ci.test_render_routes tools.ci.test_web_handoff -v
       - run: python3 tools/check_runtime_abi_manifest.py --root .
       - run: python3 tools/fc08/check_runtime_inputs.py
       - name: Lint all workflows

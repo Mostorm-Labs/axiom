@@ -46,6 +46,10 @@ class Selection(Repository):
             "runtime/interaction/src/selection_session.cpp": ("web", "selection"),
             "runtime/input/src/input_router.cpp": ("web", "input"),
         }
+        for task, stems in targets.INTERACTION.items():
+            for stem in stems:
+                cases[f"runtime/interaction/src/{stem}.cpp"] = ("ci web", task)
+                cases[f"runtime/interaction/tests/{stem}_test.cpp"] = ("ci", task)
         self.assertEqual(set(cases), set(targets.PRIVATE))
         for path, (lanes, tasks) in cases.items():
             with self.subTest(path=path):

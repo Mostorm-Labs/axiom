@@ -36,8 +36,10 @@ def unique(items, name):
 
 def producer(get, run, attempt, head):
     # The existing capacity controller may retry *only* an unassigned Mac.
-    # Walk that exact chain to its successful Web producer. Never search for
-    # an older green job when a current producer exists, even if it failed.
+    # GitHub copies successful jobs into the retry with a NEW job id and
+    # run_attempt, but the original runner, timestamps and steps. Only follow
+    # a completed-before-created copy through a chain of unassigned Macs.
+    copied = None
     for number in range(attempt, max(0, attempt - 3), -1):
         page = get(f'runs/{run}/attempts/{number}/jobs?per_page=100')
         jobs = page['jobs']
@@ -51,23 +53,33 @@ def producer(get, run, attempt, head):
                                  or mac['labels'] != ['macos-15'] or mac.get('runner_name')):
             raise ValueError('Not an unassigned Mac capacity retry')
         web = unique(jobs, WEB)
-        if web:
-            if web['status'] != 'completed':
-                return None
-            if web['conclusion'] != 'success':
-                raise ValueError('Web producer did not succeed')
+        if not web:
+            raise ValueError('Missing Web producer')
+        if web['status'] != 'completed':
+            return None
+        if web['conclusion'] != 'success':
+            raise ValueError('Web producer did not succeed')
+        signature = (web['runner_id'], web['started_at'], web['completed_at'], web['steps'])
+        if not all(signature) or (copied and signature != copied):
+            raise ValueError('Unverified carried Web producer')
+        if web['created_at'] <= web['completed_at']:
             return number
+        copied = signature
     raise ValueError('Missing Web producer')
 
 
 def join(get, run, attempt, head, merge, tree, dest, *, timeout=900, clock=time.monotonic, sleep=time.sleep):
     deadline = clock() + timeout
-    while clock() < deadline:
+
+    def require_current_run():
         current = get(f'runs/{run}')
         if (str(current['id']) != run or current['run_attempt'] != attempt or current['head_sha'] != head
                 or current['status'] != 'in_progress' or current['event'] != 'pull_request'
                 or current['path'] != '.github/workflows/pr-gate.yml' or current['conclusion'] is not None):
             raise ValueError('Cancelled or superseded workflow')
+
+    while clock() < deadline:
+        require_current_run()
         number = producer(get, run, attempt, head)
         if number:
             page = get(f'runs/{run}/artifacts?per_page=100')
@@ -95,6 +107,7 @@ def join(get, run, attempt, head, merge, tree, dest, *, timeout=900, clock=time.
         if asset.filename != 'axiom-sdk-js.zip' or not 0 < asset.file_size <= LIMIT:
             raise ValueError('Unexpected Web artifact contents')
         data = z.read(asset)
+    require_current_run()
     if hashlib.sha256(data).hexdigest() != digest or clock() >= deadline:
         raise ValueError('Wrong Web SDK digest or deadline exceeded')
     dest.mkdir(parents=True, exist_ok=False)

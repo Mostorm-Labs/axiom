@@ -15,11 +15,18 @@ import tempfile
 import threading
 import xml.etree.ElementTree as ET
 
-from tools.ci import targets
+from tools.ci import render_routes, targets
 
 OUT = Path("out")
 PYTHON = sys.executable
 RUNTIME = {
+    "gestures": {"G4GestureArbiter": "axiom_gesture_arbiter_tests",
+                 "G4MultiContactCoordinator": "axiom_multi_contact_coordinator_tests",
+                 "G4ViewportGesture": "axiom_viewport_gesture_tests",
+                 "G46BViewportConstraints": "axiom_g46_viewport_constraints_tests"},
+    "transforms": {"G4TransformSession": "axiom_transform_session_tests",
+                   "G46TransformHandleDrag": "axiom_transform_handle_drag_tests",
+                   "G4EraserSession": "axiom_eraser_session_tests"},
     "selection": {"G4SelectionSession": "axiom_selection_session_tests",
                   "G4EditorHistory": "axiom_editor_history_tests"},
     "input": {"G4InputRouter": "axiom_input_router_tests"},
@@ -98,6 +105,20 @@ def node_tests(*paths, env=None):
 
 def linux(tasks):
     passed = set()
+    if "embed-assets" in tasks:
+        # The same resource generator also supplies the qualification fonts.
+        # Check its original binary API independently of the new shader mode.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "fixture.bin"
+            data.write_bytes(bytes(range(256)))
+            run(PYTHON, "runtime/render/tools/embed_binary.py", root / "font.hpp", "kG47LatinFont", data)
+            code = root / "font.cpp"
+            code.write_text('#include "font.hpp"\nstatic_assert(kG47LatinFontSize == 256);\n'
+                            'int main(){for(int i=0;i<256;++i) if(kG47LatinFont[i]!=i) return 1;}\n')
+            run(os.environ.get("CXX", "c++"), "-std=c++20", code, "-o", root / "font")
+            run(root / "font")
+        passed.add("embed-assets")
     if "project-node" in tasks:
         node_tests("verification/w6-project/project-bundle.test.mjs",
                    "verification/w6-project/project-files.test.mjs")
@@ -174,6 +195,39 @@ def specs(adapter):
             and names == {p.name for p in (adapter / "src/specs").glob("*.ts")}
             and all((inputs / name).read_bytes() == (adapter / "src/specs" / name).read_bytes()
                     for name in names), "missing or stale installed RN specification")
+
+
+def native_link(source):
+    """Use the installed RNW headers, import library, DLL and assets, not the parallel Windows facade."""
+    from tools.release.native_package import validate_install
+    from tools.release.version_identity import read_identity
+    install = (OUT / "p1-native-install").resolve(strict=True)
+    validate_install(install, "windows-x64", read_identity(Path.cwd())["version"], source["merge"])
+    root = Path("sdk/react-native/windows")
+    calls = set()
+    for header in ("AxiomModule.h", "AxiomCanvasView.h"):
+        calls.update(re.findall(r"\b(axiom_native_\w+)\s*\(", (root / header).read_text(encoding="utf-8")))
+    require({"axiom_native_initialize", "axiom_native_attach", "axiom_native_frame",
+             "axiom_native_create", "axiom_native_call", "axiom_native_input"} <= calls,
+            "missing RNW import surface")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        shutil.copyfile(install / "bin/axiom.dll", work / "axiom.dll")
+        refs = "".join(f"auto volatile use_{name} = &{name};\n" for name in sorted(calls))
+        (work / "probe.cpp").write_text('#include <axiom/native.h>\n#include <cstring>\n' + refs + """
+static_assert(sizeof(void*) == 8 && AXIOM_NATIVE_ABI_VERSION == 1);
+int main(int argc, char** argv) {
+    if (argc != 2 || axiom_native_initialize(nullptr, 1) != AXIOM_NATIVE_INVALID_ARGUMENT) return 1;
+    return axiom_native_initialize(argv[1], std::strlen(argv[1])) != AXIOM_NATIVE_OK;
+}
+""", encoding="utf-8")
+        run("cl.exe", "/nologo", "/std:c++20", "/MT", "/Od", "/I" + str(install / "include"),
+            "probe.cpp", install / "lib/axiom.lib", "/link", "/MACHINE:X64", "/OPT:NOREF", cwd=work)
+        imports = run("dumpbin.exe", "/imports", "probe.exe", cwd=work,
+                      stdout=subprocess.PIPE, text=True, errors="replace").stdout
+        require(calls <= set(re.findall(r"\baxiom_native_\w+\b", imports)), "incomplete linked RNW API imports")
+        run(work / "probe.exe", install / "assets", cwd=work)
+        print(f"Linked {len(calls)} RNW imports and initialized the installed native DLL")
 
 
 def rnw():
@@ -266,16 +320,22 @@ def mac(tasks):
         for material in ("marker", "chalk", "crayon", "drywet", "watercolor-wash", "pencil-grain"):
             tests["InkV2Material-" + material] = "axiom_ink_v2_material_tests"
         tests["InkV2RetinaPreview"] = "axiom_ink_v2_work_tests"
+    render = set(tasks) & render_routes.TESTS.keys()
+    for task in sorted(render):
+        tests.update(render_routes.TESTS[task])
     if tests or "apple-build" in tasks:
         # Keep the installed copy and evidence unchanged. Reuse the locked
         # SDK paths and toolchain in the current Mac Ninja configuration.
-        run("cmake", "-S", ".", "-B", build, "-DBUILD_TESTING=ON", "-DCANVAS_RENDER_BUILD_TESTS=ON")
+        include = Path("tools/ci/render_checks.cmake").resolve()
+        run("cmake", "-S", ".", "-B", build, "-DBUILD_TESTING=ON", "-DCANVAS_RENDER_BUILD_TESTS=ON",
+            *(["-DCMAKE_PROJECT_INCLUDE=" + str(include)] if render else []))
         if "materials" in tasks:
             materials(build)
         if "apple-build" in tasks and "metal" not in tasks:
             run("cmake", "--build", build, "--parallel", "3", "--target", "axiom_apple_host_tests")
         if tests:
             ctests(build, tests)
+        passed.update(render)
         passed.update(set(tasks) & {"apple-build", "metal", "native-abi", "materials"})
     if "cli-mac" in tasks or "project-cli" in tasks:
         mac_cli()
@@ -430,8 +490,13 @@ def main(executor):
         protocol()
         passed = {"protocol"}
     elif executor == "rnw":
-        rnw()
-        passed = {"rnw-link"}
+        passed = set()
+        if "native-link" in selected:
+            native_link(source)
+            passed.add("native-link")
+        if "rnw-link" in selected:
+            rnw()
+            passed.add("rnw-link")
     else:
         raise ValueError("unknown PR executor")
     require(sorted(passed) == selected, "executor did not run all selected checks")

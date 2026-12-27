@@ -85,6 +85,11 @@ def check(selection, needs, env=os.environ):
                 if needs.get("win_sdk", {}).get("result") != "skipped":
                     return False
             expected = r"windows\+rnw" if both else "rnw"
+            tasks = json.loads(needs["classify"]["outputs"].get("targets", "[]"))
+            if "native-link" in tasks and "rnw-link" not in tasks:
+                if not both or "rn" in selection:
+                    return False
+                expected = r"windows\+native-link"
             proof = re.fullmatch(prefix + "([1-9][0-9]*):" + expected, needs["rnw"]["outputs"]["verified"])
             if not proof or int(proof[1]) > current:
                 return False

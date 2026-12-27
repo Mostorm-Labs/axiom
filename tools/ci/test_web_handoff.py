@@ -18,7 +18,8 @@ class Join(TestCase):
         self.run = dict(id=7, run_attempt=1, head_sha='h', status='in_progress', conclusion=None,
                         event='pull_request', path='.github/workflows/pr-gate.yml')
         self.mac = dict(name=handoff.MAC, run_id=7, run_attempt=1, head_sha='h')
-        self.web = dict(self.mac, name=handoff.WEB, status='completed', conclusion='success')
+        self.web = dict(self.mac, name=handoff.WEB, status='completed', conclusion='success',
+                        created_at='01', started_at='02', completed_at='03', steps=[{'name': 'build'}], runner_id=2)
         self.jobs = {1: [self.web, self.mac]}
         archive = BytesIO()
         with zipfile.ZipFile(archive, 'w') as z:
@@ -56,17 +57,36 @@ class Join(TestCase):
         self.assertEqual(self.now, 15)
         self.assertEqual((self.dest/'axiom-sdk-js.zip').read_bytes(), b'installed')
 
+    def test_superseded_during_download(self):
+        original = self.fetch
+
+        def get(path):
+            if path.endswith('/zip'):
+                self.run.update(status='cancelled')
+            return original(path)
+        self.fetch = get
+        with self.assertRaisesRegex(ValueError, 'Cancelled'):
+            self.join()
+        self.assertFalse(self.dest.exists())
+
     def test_recovery_requires_unassigned_mac_and_no_new_producer(self):
         self.run.update(run_attempt=2)
-        self.jobs[2] = [dict(self.mac, run_attempt=2)]
+        copy = dict(self.web, run_attempt=2, created_at='04')
+        self.jobs[2] = [dict(self.mac, run_attempt=2), copy]
         self.mac.update(conclusion='cancelled', steps=[], runner_id=1, labels=['macos-15'])
         with self.assertRaises(ValueError):
             self.join()
         self.mac.update(runner_id=0)
-        self.jobs[2].append(dict(self.web, run_attempt=2, conclusion='failure'))
+        copy.update(conclusion='failure')
         with self.assertRaises(ValueError):
             self.join()
-        self.jobs[2].pop()
+        copy.update(conclusion='success', runner_id=3)
+        with self.assertRaises(ValueError):
+            self.join()
+        copy.update(runner_id=2, created_at='01')
+        with self.assertRaises(TimeoutError):
+            self.join()
+        copy.update(created_at='04')
         self.assertEqual(self.join()[0], '7:merge:1:' + self.inner)
 
     def test_missing_stale_expired_corrupt_ambiguous_failed_or_cancelled(self):

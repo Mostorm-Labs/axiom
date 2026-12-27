@@ -65,17 +65,17 @@ jobs:
           python-version: '3.12'
       - name: Probe registered MSVC 14.51 x64 installations
         id: msvc
-        if: matrix.platform == 'windows'
+        if: matrix.platform == 'windows' && github.event_name != 'pull_request'
         run: python -I tools/release/reuse_msvc.py
       - name: Warm Windows PR inputs while acquiring the registered toolset
         if: matrix.platform == 'windows' && github.event_name == 'pull_request'
-        run: python -m tools.ci.windows_warm ${{ steps.msvc.outputs.ready == 'true' && 'ready' || 'install' }}
+        run: python -m tools.ci.windows_warm prepare
       - name: Install locked MSVC toolset
         if: matrix.platform == 'windows' && github.event_name != 'pull_request' && steps.msvc.outputs.ready != 'true'
         shell: pwsh
         run: ./tools/release/install_msvc_14_51.ps1
       - uses: ilammy/msvc-dev-cmd@v1
-        if: matrix.platform == 'windows' && steps.msvc.outputs.ready != 'true'
+        if: matrix.platform == 'windows' && github.event_name != 'pull_request' && steps.msvc.outputs.ready != 'true'
         with:
           arch: x64
           toolset: '14.51'
@@ -89,6 +89,7 @@ jobs:
       - run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
         if: matrix.platform != 'windows' || github.event_name != 'pull_request'
       - name: Resolve locked Semantic SDK
+        if: matrix.platform != 'windows' || github.event_name != 'pull_request'
         shell: pwsh
         run: |
           python tools/setup_build_environment.py --core --semantic --target $env:SEMANTIC_TARGET --facts-output out/ci-facts.json --status
@@ -119,8 +120,14 @@ jobs:
         run: |
           $taskArgs = @('--platform', '${{ matrix.platform }}', '--facts', 'out/ci-facts.json', '--skia', ".deps/skia-sdk/$env:SKIA_TARGET/release", '--build', 'out/ci-build-${{ matrix.platform }}', '--output', 'out/ci-assets', '--revision', '${{ github.sha }}')
           if ('${{ matrix.platform }}' -eq 'web') { $taskArgs += @('--emsdk', '.deps/emsdk', '--chrome', "/usr/bin/google-chrome") }
+          if ('${{ matrix.platform }}' -eq 'windows' -and $env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            $env:CMAKE_TOOLCHAIN_FILE = (Resolve-Path tools/ci/windows_pch.cmake).Path
+          }
           python tools/release/build_preview.py @taskArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify Windows graph reuse
+        if: matrix.platform == 'windows' && github.event_name == 'pull_request'
+        run: python -m tools.ci.windows_warm graph out/ci-build-windows
       - id: targets
         if: github.event_name == 'pull_request' && matrix.platform == 'web' && contains(fromJSON(inputs.pr_targets), 'webgl')
         env:
