@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include "design_document_audit.hpp"
+#include "component_theme_profile.hpp"
 #include "design_value_validation.hpp"
 #include "object_record_semantics_internal.hpp"
 
@@ -8,6 +9,7 @@ namespace canvas::semantic::internal {
 // First-party creation only. No legacy adoption, copies, retirement,
 // or object updates. The layout profile binds one full paragraph.
 inline bool boundedThemePalette(const DesignStateV1& state) {
+    if (!state.definitions.empty()) return boundedComponentTheme(state);
     const bool layout = state.document_identities.size() == 14;
     if (state.version != 1 || !state.definitions.empty() || state.ranges.size() != (layout ? 1 : 0) ||
         !state.local_overrides.empty() || state.scoped_identities.size() != (layout ? 1 : 0) ||
@@ -43,6 +45,8 @@ inline bool boundedThemePalette(const DesignStateV1& state) {
 
 inline bool validThemeGraph(const DesignStateV1& state, std::span<const ObjectRecord> live,
                             const ResourceManifest& manifest) {
+    if (!state.definitions.empty())
+        return live.size() == 1 && componentThemeChild(state, live.front(), manifest).has_value();
     if (live.size() == 3) {
         if (!boundedThemePalette(state) || state.ranges.size() != 1 || manifest.entries.size() != 1 ||
             !manifest.retired_entries.empty() || manifest.entries.front().resource_kind != ResourceKind::kFont ||
@@ -62,14 +66,20 @@ inline bool validThemeGraph(const DesignStateV1& state, std::span<const ObjectRe
             box->properties.entries.front().field_id != 0x100U) return false;
         const auto* fill = std::get_if<FillStyleValue>(&box->properties.entries.front().value);
         const auto& f = std::get<FrameContentV1>(frame->content);
-        const auto& paragraphs = std::get<RichTextContent>(label->content).document.paragraphs;
+        const auto& content = std::get<RichTextContent>(label->content);
+        if (!content.layout || content.layout->wrap_width != 240 || f.width.fixed_value != 240 ||
+            f.padding_left || f.padding_right || f.padding_top || f.padding_bottom ||
+            f.main_align != DesignAlign::kStart || f.cross_align != DesignAlign::kStart) return false;
+        const auto& paragraphs = content.document.paragraphs;
         if (!fill || !std::holds_alternative<SolidFill>(*fill) || !f.children.empty() ||
             f.axis != DesignAxis::kVertical || f.width.sizing != DesignSizing::kFixed ||
             f.height.sizing != DesignSizing::kHug || paragraphs.size() != 1 || paragraphs.front().runs.size() != 1) return false;
         const auto& run = paragraphs.front().runs.front();
         const auto& range = state.ranges.front();
         const auto font = manifest.entries.front().resource_id;
-        if (run.style.font_resource_id != font || run.text.empty() || run.text.size() > 1024 ||
+        if (range.start.affinity != EndpointAffinity::kBefore || range.end.affinity != EndpointAffinity::kAfter ||
+            range.start.paragraph_id != paragraphs.front().id || range.end.paragraph_id != paragraphs.front().id ||
+            run.style.font_resource_id != font || run.text.empty() || run.text.size() > 1024 ||
             range.start.scalar_offset || range.end.scalar_offset != std::count_if(run.text.begin(), run.text.end(),
                 [](unsigned char c) { return (c & 0xc0) != 0x80; })) return false;
         for (const auto& mode : state.modes)
@@ -87,7 +97,7 @@ inline bool validThemeGraph(const DesignStateV1& state, std::span<const ObjectRe
         }
         return color && gap && text && auditDesignDocument(state, live, manifest).issue == DesignDocumentAuditIssue::kNeedsFinalValidation;
     }
-    if (live.size() != 1 || !boundedThemePalette(state) ||
+    if (live.size() != 1 || !state.ranges.empty() || !boundedThemePalette(state) ||
         !manifest.entries.empty() || !manifest.retired_entries.empty()) return false;
     const auto& object = live.front();
     const auto* shape = std::get_if<ShapeContent>(&object.content);

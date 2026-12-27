@@ -308,12 +308,19 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareThemeIntent(
     std::vector<ObjectRecord> live;
     const auto count = edit->after->ranges.empty() ? 1U : 3U;
     if (!edit->before) {
-        if (objects.size() || generation.current().value() || clock.lastCommittedOrdinal().value() ||
+        if (!edit->after->definitions.empty() || objects.size() || generation.current().value() || clock.lastCommittedOrdinal().value() ||
             edit->objects.size() != count) return {};
         for (const auto& o : edit->objects) {
             if (o.before || !o.after) return {};
             live.push_back(*o.after);
         }
+    } else if (!edit->after->definitions.empty() && edit->before->modes.empty()) {
+        if (!edit->objects.empty() || objects.size() != 1 || generation.current().value() != 1 ||
+            clock.lastCommittedOrdinal().value() != 1 || internal::componentThemeBase(*edit->after) != edit->before ||
+            edit->before->document_identities.size() != 4) return {};
+        const auto creation = edit->before->document_identities.front().origin.creation_operation;
+        if (!creation || !internal::AcceptedOperationAccess::find(applied, *creation)) return {};
+        live = objects.allObjects();
     } else {
         if (!edit->objects.empty() || objects.size() != count || !internal::boundedThemePalette(*edit->before) ||
             edit->before->active_mode_id == edit->after->active_mode_id) return {};
