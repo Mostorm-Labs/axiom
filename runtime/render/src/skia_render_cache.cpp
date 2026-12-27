@@ -203,9 +203,9 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
     const auto retain=[&]()->bool{
         SourceRetentions holds;std::size_t bytes=0;
         for(const auto& source:plan.referenceDrawList.entries){
-            auto retained=sourcePool->get(source,budget,true);if(!retained)return false;
+            auto retained=sourcePool->getFrame(source,budget,true);if(!retained)return false;
             holds.insert(holds.end(),retained->begin(),retained->end());
-            bytes+=sizeof(ReferenceTraversalEntry)+sourceMetadataBytes(source)+128;
+            bytes+=sizeof(ReferenceTraversalEntry)+frameSourceMetadataBytes(source)+128;
         }
         bytes+=holds.capacity()*sizeof(SourceRetentions::value_type);
         // A cooperative retry already owns this metadata. Reserving a second

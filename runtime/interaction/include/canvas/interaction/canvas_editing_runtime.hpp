@@ -941,6 +941,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   bool inkColorOverride_ = false;
   bool inkOpacityOverride_ = false;
   float eraserDiameterLogicalPx_ = 18.0F;
+  struct LiveErasePreview;
+  mutable std::shared_ptr<LiveErasePreview> liveErasePreview_;
   std::unordered_map<std::uint64_t, std::vector<foundation::WorldPoint>> eraserTraces_;
   std::unordered_map<std::uint64_t, std::uint64_t> eraserPreviewRevisions_;
   std::unordered_map<std::uint64_t, std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>> objectEraseCandidates_;

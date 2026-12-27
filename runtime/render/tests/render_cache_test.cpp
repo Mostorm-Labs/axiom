@@ -2904,11 +2904,49 @@ void checkRegionalWitnessAdmission() {
         require(bool(witness),"admitted navigation pixels lost proof metadata solely at soft pressure");
         require(budget->used()>1024&&budget->used()<=128*1024,"regional witness bypassed hard accounting");}
     require(budget->used()==1024,"regional witness leaked admitted metadata/payload");
+    {
+        auto a=entries.front();
+        semantic::SweptCircleMask sweep;
+        sweep.segments.resize(256);
+        a.presentationEraseMasks.push_back({{},std::move(sweep)});
+        auto b=a;
+        const auto first=pool->getFrame(a,budget,true);
+        const auto one=budget->used();
+        const auto second=pool->getFrame(b,budget,true);
+        require(first && second && one > 256*sizeof(semantic::EraseCubicSegment) &&
+                budget->used()==one, "shared preview mask was charged twice");
+        std::get<semantic::SweptCircleMask>(b.presentationEraseMasks.front().geometry).segments.pop_back();
+        const auto third=pool->getFrame(b,budget,true);
+        require(third && budget->used()>one, "changed preview reused a stale lease");
+    }
+    require(budget->used()==1024,"preview witness leaked its reservation");
     auto full=budget->reserve(resources::ResourceClass::kCanonicalFrame,127*1024,true);require(bool(full),"regional hard-pressure setup");
     resources::ResourceLease hard(budget,*full);
     require(!internal::NavigationSourceSnapshot::capture(entries,options,budget,pool),"regional witness bypassed hard denial");
 }
+void checkFirstEraseDamage() {
+    std::array entries{stroke(99410),stroke(99411)};
+    for (auto& entry : entries) {
+        entry.presentationEraseActive = true;
+        entry.record.transform = {};
+    }
+    RenderGroupManager groups;
+    const foundation::WorldRect clip{0,0,256,128};
+    (void)groups.update(entries,clip,1);
+    semantic::SweptCircleMask sweep;
+    for (const double x : {15.,120.,172.})
+        sweep.segments.push_back({{{x,60},5},{{x+4,60},5},{x+1,60},{x+3,60}});
+    entries[0].presentationEraseMasks.push_back({{},std::move(sweep)});
+    entries[1].presentationEraseMasks = entries[0].presentationEraseMasks;
+    entries[0].presentationEraseFirstSegment = 2;
+    entries[1].presentationEraseFirstSegment = 1;
+    const auto damage = groups.update(entries,clip,1).erase;
+    require(damage.continuous && damage.bounds && damage.bounds->left==115 &&
+            damage.bounds->right==181, "shared sweep lost individual first-touch bounds");
+    require(!groups.update(entries,clip,1).erase.bounds, "unchanged masks damaged an idle frame");
+}
 void checkRegionalMaskProof() {
+    checkFirstEraseDamage();
     auto e=stroke(99800);auto c=std::get<CompactStrokeReferenceCommand>(e.command).content.get();
     c.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;e.record.content=c;e.command=CompactStrokeReferenceCommand{c};
     const std::vector old{e};semantic::SweptCircleMask m;m.segments.push_back({{{80,50},4},{{100,50},8},{85,90},{95,10}});
@@ -3248,6 +3286,17 @@ void checkCapacityBoundedEraseDamage(bool onlyV3=false) {
     {const auto failed=demand(965);EditingOverlay overlay(failed.frame);require(renderer.renderTransientOverlay(target,failed,&overlay).code==BackendSubmissionCode::kRetry,"failed erase present was accepted");}
     append(7);mustReplace(966);
     for(std::size_t i=1;i<sources.size();++i){semantic::FilledPathMask filled;filled.path.commands={semantic::MoveTo{{65,30}},semantic::LineTo{{120,30}},semantic::LineTo{{120,70}},semantic::LineTo{{65,70}},semantic::ClosePath{}};sources[i].presentationEraseMasks[0].geometry=filled;}mustReplace(967);
+    const auto beforeFilled = renderer.renderCacheWork();
+    for (std::size_t i=1; i<sources.size(); ++i) {
+        auto& commands = std::get<semantic::FilledPathMask>(sources[i].presentationEraseMasks[0].geometry).path.commands;
+        commands = {semantic::MoveTo{{114,35}},semantic::CubicTo{{160,15},{168,85},{110,70}},semantic::ClosePath{}};
+    }
+    compare(9671);
+    const auto afterFilled = renderer.renderCacheWork();
+    require(afterFilled.eraseDamageFrames == beforeFilled.eraseDamageFrames+1 &&
+            afterFilled.eraseFullFrames == beforeFilled.eraseFullFrames &&
+            afterFilled.eraseDamagePixels < beforeFilled.eraseDamagePixels+256*128,
+            "bounded filled eraser should preserve pixels outside both affine hulls");
     if(profile=="round-handdrawn"&&revision==4&&!affine&&smallEntry){
         append(0);compare(968);append(1);compare(969);
         viewTransform.tx=9;mustReplace(970);append(2);compare(971);
