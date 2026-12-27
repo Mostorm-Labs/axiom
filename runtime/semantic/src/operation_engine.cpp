@@ -376,10 +376,23 @@ bool OperationEngine::commitIntent(PreparedOperationIntent& intent, SemanticGene
         }
     }
 #endif
+    // A private first Frame intent always has one reserved node. Check its
+    // exact envelope before publication, then insert it before the no-fail
+    // store swap. No observer can see the intermediate ledger state.
+    const bool frame = s.plans.size() == 1 && s.plans.front().operation.kind() == OperationKind::kEditDesignState;
+    if (frame) {
+        const auto& operation = s.plans.front().operation;
+        if (s.ledger.size() != 1 || !s.ledger.front() || s.ledger.front().key() != operation.id) return false;
+        const auto& reserved = s.ledger.front().mapped().canonical_operation;
+        if (reserved.id != operation.id || reserved.document_id != operation.document_id ||
+            reserved.schema_version != operation.schema_version || reserved.payload_version != operation.payload_version ||
+            reserved.payload != operation.payload ||
+            !s.applied.recordReservedOrApplied(operation, std::move(s.ledger.front()))) return false;
+    }
     s.consumed = true;
     for (std::size_t i = 0; i < s.plans.size(); ++i) {
         s.storage[i]->publish();
-        if (!s.applied.recordReservedOrApplied(s.plans[i].operation, std::move(s.ledger[i])))
+        if (!frame && !s.applied.recordReservedOrApplied(s.plans[i].operation, std::move(s.ledger[i])))
             std::terminate();
         generation.commitSuccessor(s.records[i].after_generation);
         clock.commitSuccessor(s.records[i].commit_stamp.ordinal);

@@ -810,6 +810,10 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     return submittedOperationCount_;
   }
   [[nodiscard]] bool canUndo() const noexcept {
+    // Only the original first Frame has an authorized inverse. An inverse
+    // of its redo needs a longer chain than the current identity contract.
+    if (acceptedAdoptionEvidence_ && history_.entries_.size() == 1 &&
+        !history_.entries_.front().latestCommitted.empty()) return false;
     return !cpuPendingBusy() && !closed_ && surface_.available && historySceneReady() && !transformDrag_.active() && !coordinator_->viewportClaimed() &&
            brushSessions_.empty() && eraserTraces_.empty() &&
            keyedStrokeIds_.empty() && history_.canUndo();

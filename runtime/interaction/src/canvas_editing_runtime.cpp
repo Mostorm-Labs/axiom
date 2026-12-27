@@ -5937,7 +5937,7 @@ std::optional<semantic::SemanticGeneration> CanvasEditingRuntime::historyAdmissi
 bool CanvasEditingRuntime::publishFrameIntent(semantic::PreparedOperationIntent& intent,
     interaction::HistorySubmitPort::DesignCommit commit, void* context,
     std::optional<AdoptionEvidence>* adoption) noexcept {
-  const auto* handoff = history_.designHandoff_;
+  auto* handoff = history_.designHandoff_;
   auto* const session = sessionFramePublication_;
   if (!handoff || handoff->commit != commit || handoff->context != context ||
       !session || !session->consume_ || !multiSelectionPermissionAllowed_ ||
@@ -5965,6 +5965,7 @@ bool CanvasEditingRuntime::publishFrameIntent(semantic::PreparedOperationIntent&
       history_.emittedOperationIds_.size() == history_.emittedOperationIds_.capacity() ||
       record.source != semantic::ApplySource::kUndoRedo) return false;
 
+  if (!handoff->check(context, record, operation)) return false;
   // All owners have reserved their storage. Engine is the last rejectable
   // step. Nothing below it encodes, allocates a node or polls an external sink.
   struct Lane { bool& active; ~Lane() { active = false; } } lane{publicationCallbackActive_};
@@ -5980,7 +5981,11 @@ bool CanvasEditingRuntime::publishFrameIntent(semantic::PreparedOperationIntent&
     nextHistoryOperationOrdinal_ = designIdReservation_->nextOrdinal;
     designIdReservation_->active.store(false, std::memory_order_release);
   }
+  handoff->sealedRecord = &record;
+  handoff->sealedOperation = &operation;
   commit(context, record, operation);
+  handoff->sealedRecord = nullptr;
+  handoff->sealedOperation = nullptr;
   sceneCoordinator_->commitIntent();
   firstFrameRecoveryProof_ = FirstFrameRecoveryProof{documentId_, record.after_generation,
       acceptedAdoptionEvidence_->operation, resourceManifestPort_, presentationResourceEpoch_,

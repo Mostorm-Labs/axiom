@@ -188,6 +188,8 @@ class EditorHistory final {
     [[nodiscard]] bool checkDesignHistoryReservation(PreparedDesignHistoryReservation&,
         const semantic::PreparedApplyPlan&, const semantic::StatefulValidationContext&,
         const semantic::StagedObjectView&, semantic::SemanticGeneration) const;
+    [[nodiscard]] bool designPublicationReady(const PreparedDesignHistoryReservation&,
+        const semantic::CanonicalCommitRecord&, const semantic::Operation&) const noexcept;
     void commitDesignHistoryReservation(PreparedDesignHistoryReservation&&,
         const semantic::CanonicalCommitRecord&, const semantic::Operation& published) noexcept;
     [[nodiscard]] std::optional<PreparedEntry> prepareValidatedRecord(
@@ -217,19 +219,28 @@ class EditorHistory final {
     struct DesignHandoff {
         EditorHistory& history;
         const semantic::Operation& operation;
+        using Check = bool (*)(void*, const semantic::CanonicalCommitRecord&, const semantic::Operation&) noexcept;
+        Check check;
         HistorySubmitPort::DesignCommit commit;
         void* context;
         const HistorySubmitPort::DesignOperationIdReservation* token;
-        DesignHandoff(EditorHistory& owner, const semantic::Operation& op, HistorySubmitPort::DesignCommit fn,
+        DesignHandoff(EditorHistory& owner, const semantic::Operation& op, Check validate, HistorySubmitPort::DesignCommit fn,
                       void* value, const HistorySubmitPort::DesignOperationIdReservation* reservation) noexcept
-            : history(owner), operation(op), commit(fn), context(value), token(reservation) {
+            : history(owner), operation(op), check(validate), commit(fn), context(value), token(reservation) {
             history.designHandoff_ = this;
+        }
+        // These addresses remain valid inside one synchronous Engine call.
+        // Only Runtime can seal a checked handoff after Engine publication.
+        const semantic::CanonicalCommitRecord* sealedRecord = nullptr;
+        const semantic::Operation* sealedOperation = nullptr;
+        bool sealed(const semantic::CanonicalCommitRecord& record, const semantic::Operation& op) const noexcept {
+            return sealedRecord == &record && sealedOperation == &op;
         }
         ~DesignHandoff() { history.designHandoff_ = nullptr; }
         DesignHandoff(const DesignHandoff&) = delete;
         DesignHandoff& operator=(const DesignHandoff&) = delete;
     };
-    const DesignHandoff* designHandoff_ = nullptr;
+    DesignHandoff* designHandoff_ = nullptr;
     bool designCompensationActive_ = false;
     std::vector<semantic::OperationId> emittedOperationIds_;
 };

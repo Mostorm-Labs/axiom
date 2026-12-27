@@ -253,10 +253,10 @@ bool EditorHistory::checkDesignHistoryReservation(PreparedDesignHistoryReservati
     return true;
 }
 
-void EditorHistory::commitDesignHistoryReservation(PreparedDesignHistoryReservation&& reservation,
-    const semantic::CanonicalCommitRecord& record, const semantic::Operation& published) noexcept {
+bool EditorHistory::designPublicationReady(const PreparedDesignHistoryReservation& reservation,
+    const semantic::CanonicalCommitRecord& record, const semantic::Operation& published) const noexcept {
     const auto& f = reservation.entry_.forward;
-    if (!reservation.checked_ || reservation.owner_ != this || reservation.revision_ != historyRevision_ ||
+    return !(!reservation.checked_ || reservation.owner_ != this || reservation.revision_ != historyRevision_ ||
         reservation.cursor_ != cursor_ || reservation.size_ != entries_.size() || cursor_ >= entries_.capacity() ||
         record.operation_id != f.id || record.before_generation != reservation.generation_ ||
         record.source != semantic::ApplySource::kLocalInteraction ||
@@ -264,7 +264,13 @@ void EditorHistory::commitDesignHistoryReservation(PreparedDesignHistoryReservat
         record.after_generation.value() != reservation.generation_.value() + 1U ||
         published.id != f.id || published.document_id != f.document_id ||
         published.schema_version != f.schema_version || published.payload_version != f.payload_version ||
-        published.payload != f.payload) std::terminate();
+        published.payload != f.payload);
+}
+
+void EditorHistory::commitDesignHistoryReservation(PreparedDesignHistoryReservation&& reservation,
+    const semantic::CanonicalCommitRecord& record, const semantic::Operation& published) noexcept {
+    if ((!designHandoff_ || !designHandoff_->sealed(record, published)) &&
+        !designPublicationReady(reservation, record, published)) std::terminate();
     reservation.checked_ = false;
     reservation.owner_ = nullptr;
     commitPrepared(std::move(reservation.entry_));
@@ -492,14 +498,24 @@ class HistoryCommandAdmission final : public semantic::OperationAdmission {
         return admitted_;
     }
     [[nodiscard]] bool admitted() const noexcept { return admitted_; }
+    static bool ready(void* context, const semantic::CanonicalCommitRecord& record,
+                      const semantic::Operation& operation) noexcept {
+        auto& self = *static_cast<HistoryCommandAdmission*>(context);
+        return self.history_ && self.admitted_ && self.designEntry && !self.designCommitted_ &&
+            self.history_->designPublicationReady(*self.designEntry, record, operation);
+    }
     static void commitDesign(void* context, const semantic::CanonicalCommitRecord& record,
                              const semantic::Operation& published) noexcept {
         auto& self = *static_cast<HistoryCommandAdmission*>(context);
-        if (!self.history_ || !self.admitted_ || !self.designEntry || self.designCommitted_) std::terminate();
+        self.ownerPublishes = self.history_ && self.history_->designHandoff_ &&
+            self.history_->designHandoff_->sealed(record, published);
+        if (!self.ownerPublishes && !ready(context, record, published))
+            std::terminate();
         self.history_->commitDesignHistoryReservation(std::move(*self.designEntry), record, published);
         self.designEntry.reset();
         self.designCommitted_ = true;
     }
+    bool ownerPublishes = false;
     [[nodiscard]] bool designCommitted() const noexcept { return designCommitted_; }
     std::optional<EditorHistory::PreparedEntry> entry;
   private:
@@ -519,10 +535,13 @@ bool EditorHistory::executeUndoable(const semantic::Operation& forward) try {
 #endif
     HistoryCommandAdmission admission(this, forward);
     if (forward.kind() == semantic::OperationKind::kEditDesignState) {
-        DesignHandoff handoff{*this, forward, &HistoryCommandAdmission::commitDesign, &admission, nullptr};
+        DesignHandoff handoff{*this, forward, &HistoryCommandAdmission::ready, &HistoryCommandAdmission::commitDesign, &admission, nullptr};
         const auto result = submit_.submitDesignAdmitted(forward, admission,
             &HistoryCommandAdmission::commitDesign, &admission);
         using Disposition = HistorySubmitPort::DesignSubmitDisposition;
+        // The sealed owner has already delivered Scene and Session synchronously.
+        // Only independent submit ports need the generic publication handshake.
+        if (admission.ownerPublishes) return true;
         if (result == Disposition::kApplied) {
             if (!admission.designCommitted()) std::terminate();
             submit_.publishAdmitted();
@@ -633,13 +652,13 @@ bool EditorHistory::submitDesignCompensation(bool redo) try {
         std::vector<semantic::OperationId>* latest;
         std::optional<std::vector<HistoryExpectation>>* redoExpectations;
         const HistorySubmitPort::DesignOperationIdReservation* reservation;
-        bool redo, committed = false;
-        static void apply(void* context, const semantic::CanonicalCommitRecord& record,
+        bool redo, committed = false, ownerPublishes = false;
+        static bool ready(void* context, const semantic::CanonicalCommitRecord& record,
                           const semantic::Operation& published) noexcept {
             auto& self = *static_cast<Commit*>(context);
             const auto& expected = *self.candidate;
             auto& history = *self.history;
-            if (self.committed || !history.designCompensationActive_ || self.reservation->id() != expected.id ||
+            return !(self.committed || !history.designCompensationActive_ || self.reservation->id() != expected.id ||
                 history.historyRevision_ != self.revision ||
                 history.cursor_ != self.cursor || history.entries_.size() != self.size ||
                 history.emittedOperationIds_.size() == history.emittedOperationIds_.capacity() ||
@@ -649,7 +668,15 @@ bool EditorHistory::submitDesignCompensation(bool redo) try {
                 record.commit_stamp.runtime_epoch.value() == 0U || record.commit_stamp.ordinal.value() == 0U ||
                 published.id != expected.id || published.document_id != expected.document_id ||
                 published.schema_version != expected.schema_version || published.payload_version != expected.payload_version ||
-                published.payload != expected.payload) std::terminate();
+                published.payload != expected.payload);
+        }
+        static void apply(void* context, const semantic::CanonicalCommitRecord& record,
+                          const semantic::Operation& published) noexcept {
+            auto& self = *static_cast<Commit*>(context);
+            const auto& expected = *self.candidate;
+            auto& history = *self.history;
+            self.ownerPublishes = history.designHandoff_ && history.designHandoff_->sealed(record, published);
+            if (!self.ownerPublishes && !ready(context, record, published)) std::terminate();
             auto& item = history.entries_[self.redo ? self.cursor : self.cursor - 1U];
             history.emittedOperationIds_.push_back(expected.id);
             if (*self.redoExpectations) item.before.swap(**self.redoExpectations);
@@ -666,10 +693,11 @@ bool EditorHistory::submitDesignCompensation(bool redo) try {
     } commit{this, &*candidate, *generation, revision, cursor, size, &latest,
              &redoExpectations, reservation.get(), redo};
     const auto& expectations = redo ? entry.before : entry.after;
-    DesignHandoff handoff{*this, *candidate, &Commit::apply, &commit, reservation.get()};
+    DesignHandoff handoff{*this, *candidate, &Commit::ready, &Commit::apply, &commit, reservation.get()};
     const auto result = submit_.submitReservedDesignCompensation(*candidate, expectations, *reservation,
                                                                   &Commit::apply, &commit);
     using Disposition = HistorySubmitPort::DesignSubmitDisposition;
+    if (commit.ownerPublishes) return true;
     if (result == Disposition::kApplied) {
         if (!commit.committed) std::terminate();
         submit_.publishAdmitted();
