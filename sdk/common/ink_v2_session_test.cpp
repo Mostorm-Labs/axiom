@@ -29,7 +29,7 @@ public:
     std::uint64_t nowNs()const noexcept override{return 1'000'000'000;}
 };
 void require(bool v,const char* m){if(!v)throw std::runtime_error(m);}
-void frameTransactionSession() {
+void frameTransactionSession(bool limited) {
     using namespace semantic;
     struct Trace {
         sdk::Session* session = nullptr;
@@ -37,6 +37,7 @@ void frameTransactionSession() {
         std::vector<Operation> events;
         std::vector<unsigned> stages;
         bool coherent = true;
+        std::uint64_t sceneBasis = 0;
         unsigned loseAt = 0;
         bool lost = false;
     } trace;
@@ -54,7 +55,8 @@ void frameTransactionSession() {
             const auto accepted = port.acceptedOperations()->find(decoded.operation.id);
             t.coherent = t.coherent && accepted && accepted->canonical_operation.payload == decoded.operation.payload &&
                 t.editor->canonicalCommitOrdinal() == n && t.editor->semanticGeneration().value() == n &&
-                t.editor->semanticObjectCount() == n % 2 &&
+                t.editor->semanticObjectCount() == n % 2 && t.editor->sceneRevision() > t.sceneBasis &&
+                sdk::Json::parse(t.session->call(R"({"command":"data","action":"next"})")).value("code", "") == "BUSY" &&
                 sdk::Json::parse(t.session->call(R"({"command":"close"})")).value("code", "") == "BUSY" &&
                 !t.editor->undo() && !t.editor->redo();
         } catch (...) { t.coherent = false; }
@@ -65,7 +67,7 @@ void frameTransactionSession() {
     const std::string document(32, '7');
     require(send({{"command","open"},{"documentId",document}}).at("ok"), "frame transaction open");
     require(send({{"command","multi"},{"action","permission"},{"mode",1}}).at("ok"), "frame permission");
-    require(send({{"command","data"},{"action","attach"}}).at("ok"), "frame data attach");
+    require(send({{"command","data"},{"action","attach"},{"capacity",limited ? 1 : 3}}).at("ok"), "frame data attach");
     auto& editor = runtime::RuntimePlatformAccess::core(*session.composition()).qualificationRuntime();
     trace.editor = &editor;
     FrameContentV1 frame;
@@ -75,6 +77,7 @@ void frameTransactionSession() {
     frame.main_align = frame.cross_align = DesignAlign::kStart;
     semantic::internal::setIntentPrepareTestObserver(+[](void* ctx, unsigned phase, std::size_t) noexcept {
         auto& t = *static_cast<Trace*>(ctx);
+        if (phase == 134 || phase == 137) t.sceneBasis = t.editor->sceneRevision();
         if (phase == t.loseAt) t.lost = t.editor->loseSurface();
         if (phase >= 130 && phase <= 144 && t.stages.size() < t.stages.capacity()) t.stages.push_back(phase);
     }, &trace);
@@ -111,19 +114,67 @@ void frameTransactionSession() {
             editor.canUndo() == (committed == 1) && editor.canRedo() == (committed == 2), "failed compensation consumed state");
         return id;
     };
+    const auto release = [&](unsigned n) {
+        const auto packet = send({{"command","data"},{"action","next"}}).at("value");
+        const auto encoded = SemanticCodec::encodeProtobufOperation(trace.events.at(n-1));
+        require(encoded.ok() && std::equal(encoded.bytes.begin(), encoded.bytes.end(),
+            session.bytes().begin(), session.bytes().end()), "Frame packet mismatch");
+        require(packet.at("commit").at("ordinal") == std::to_string(n) &&
+            packet.at("beforeGeneration") == std::to_string(n-1) && packet.at("afterGeneration") == std::to_string(n),
+            "Frame packet order");
+        require(send({{"command","data"},{"action","release"},{"packet",packet}}).at("ok"), "Frame packet release");
+    };
+    const auto backpressure = [&](unsigned n) {
+        if (!limited) return;
+        const auto before = send({{"command","data"},{"action","status"}}).at("value");
+        const auto revision = editor.sceneRevision();
+        const auto view = editor.captureSemanticReadView();
+        auto reserved = port.reserveDesignCompensationId();
+        require(reserved != nullptr, "backpressure reservation");
+        const auto id = reserved->id();
+        reserved.reset();
+        const bool applied = n == 1 ? editor.undo() : editor.redo();
+        require(!applied && view && view->isCurrent() && editor.sceneRevision() == revision &&
+            !port.acceptedOperations()->find(id) && editor.canonicalCommitOrdinal() == n &&
+            editor.canUndo() == (n == 1) && editor.canRedo() == (n == 2) &&
+            trace.events.size() == n && send({{"command","data"},{"action","status"}}).at("value") == before,
+            "queue rejection changed Frame state");
+        auto retry = port.reserveDesignCompensationId();
+        require(retry && retry->id() == id, "queue rejection consumed ID");
+        retry.reset();
+        release(n);
+    };
+    if (limited) {
+        for (unsigned phase : {130U,131U,136U,132U,133U,134U}) {
+            trace.loseAt = phase;
+            trace.lost = false;
+            const auto revision = editor.sceneRevision();
+            require(!editor.createEmptyFrame(frame, OrderKey({1}), {}) && trace.lost &&
+                editor.sceneRevision() == revision && !editor.canonicalCommitOrdinal() &&
+                !editor.semanticObjectCount() && !editor.canUndo() && !editor.canRedo() && trace.events.empty(),
+                "partial forward publication");
+            trace.loseAt = 0;
+            require(editor.rebindSurface() && editor.presentCanonicalFrame(++frameId, 0, false), "forward rebind");
+        }
+        trace.stages.clear();
+    }
     const auto created = editor.createEmptyFrame(frame, OrderKey({1}), {});
     require(created.has_value() && editor.canUndo() && !editor.canRedo(), "real Frame acceptance");
     require(trace.events.size() == 1 && trace.coherent, "forward notification");
-    require(editor.loseSurface() && editor.rebindSurface(), "Frame surface cycle");
-    const auto revision = editor.sceneRevision();
-    trace.loseAt = 135;
-    require(!editor.presentCanonicalFrame(++frameId, 0, false) && trace.lost &&
-        editor.sceneRevision() == revision && trace.events.size() == 1, "partial recovery");
-    trace.loseAt = 0;
-    recover();
-    const auto undoId = cancel(142, 1);
-    require(cancel(144, 1) == undoId && cancel(137, 1) == undoId, "undo ID consumed");
-    const auto undone = editor.undo();
+    OperationId undoId{}, redoId{};
+    if (limited) {
+        require(editor.loseSurface() && editor.rebindSurface(), "Frame surface cycle");
+        const auto revision = editor.sceneRevision();
+        trace.loseAt = 135;
+        require(!editor.presentCanonicalFrame(++frameId, 0, false) && trace.lost &&
+            editor.sceneRevision() == revision && trace.events.size() == 1, "partial recovery");
+        trace.loseAt = 0;
+        recover();
+        backpressure(1);
+        undoId = cancel(142, 1);
+        require(cancel(144, 1) == undoId && cancel(137, 1) == undoId, "undo ID consumed");
+    }
+    const auto undone = limited ? editor.undo() : send({{"command","control"},{"kind","undo"}}).value("ok", false);
     require(undone && !editor.canUndo() && editor.canRedo(), "real Frame undo");
     require(trace.events.size() == 2 && trace.coherent, "undo notification");
     const auto saved = send({{"command","snapshot"},{"generation","2"},{"documentRevision","7"},
@@ -137,19 +188,22 @@ void frameTransactionSession() {
     const auto& identity = checkpoint.snapshot->design_state->document_identities.front();
     require(identity.key.id == *created && identity.origin.creation_operation == trace.events[0].id &&
         identity.retired_by == trace.events[1].id, "wrong actual retirement");
-    const auto redoId = cancel(142, 2);
-    require(cancel(144, 2) == redoId && cancel(137, 2) == redoId, "redo ID consumed");
-    const auto redone = editor.redo();
-    require(redone && !editor.canRedo(), "real Frame redo");
+    if (limited) {
+        backpressure(2);
+        redoId = cancel(142, 2);
+        require(cancel(144, 2) == redoId && cancel(137, 2) == redoId, "redo ID consumed");
+    }
+    const auto redone = limited ? editor.redo() : send({{"command","control"},{"kind","redo"}}).value("ok", false);
+    require(redone && !editor.canRedo() && !editor.canUndo() && !editor.undo(), "real Frame redo");
     require(editor.loseSurface(), "lose redo surface");
     recover();
     semantic::internal::setIntentPrepareTestObserver(nullptr, nullptr);
-    require(trace.events.size() == 3 && trace.coherent && trace.events[1].id == undoId && trace.events[2].id == redoId,
+    require(trace.events.size() == 3 && trace.coherent && (!limited || (trace.events[1].id == undoId && trace.events[2].id == redoId)),
             "redo notification");
     require(std::count(trace.stages.begin(), trace.stages.end(), 134U) == 1 &&
-        std::count(trace.stages.begin(), trace.stages.end(), 142U) == 8 &&
-        std::count(trace.stages.begin(), trace.stages.end(), 144U) == 6 &&
-        std::count(trace.stages.begin(), trace.stages.end(), 137U) == 4, "missing compensation phase");
+        std::count(trace.stages.begin(), trace.stages.end(), 142U) == (limited ? 10 : 2) &&
+        std::count(trace.stages.begin(), trace.stages.end(), 144U) == (limited ? 8 : 2) &&
+        std::count(trace.stages.begin(), trace.stages.end(), 137U) == (limited ? 4 : 2), "missing compensation phase");
     const auto& forward = std::get<EditDesignStateOpV1>(trace.events[0].payload);
     const auto& undo = std::get<EditDesignStateOpV1>(trace.events[1].payload);
     const auto& redo = std::get<EditDesignStateOpV1>(trace.events[2].payload);
@@ -158,13 +212,7 @@ void frameTransactionSession() {
         redo.before == undo.after && redo.after == forward.after && redo.objects == forward.objects &&
         undo.objects.front().before == forward.objects.front().after && !undo.objects.front().after &&
         trace.events[2].id != trace.events[0].id && trace.events[2].id != trace.events[1].id, "Frame inverse chain");
-    for (unsigned n = 1; n <= 3; ++n) {
-        const auto packet = send({{"command","data"},{"action","next"}}).at("value");
-        require(packet.at("commit").at("ordinal") == std::to_string(n) &&
-            packet.at("beforeGeneration") == std::to_string(n-1) && packet.at("afterGeneration") == std::to_string(n),
-            "Frame packet order");
-        require(send({{"command","data"},{"action","release"},{"packet",packet}}).at("ok"), "Frame packet release");
-    }
+    for (unsigned n = limited ? 3 : 1; n <= 3; ++n) release(n);
     require(send({{"command","close"}}).at("ok"), "close Frame");
     const sdk::Json open{{"command","open"},{"documentId",document},{"restore",{
         {"documentRevision","7"},{"recoveryFrontier",{8,1,16,1,24,7}},
@@ -680,7 +728,8 @@ void atomicShapeSession() {
 }
 }
 int main(){
-    frameTransactionSession();
+    frameTransactionSession(false);
+    frameTransactionSession(true);
     frameCheckpointSession(false);
     frameCheckpointSession(true);
     componentOwnerPreparationSession();
