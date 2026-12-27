@@ -441,6 +441,19 @@ void componentOwnerPreparationSession() {
     require(sdk::Json::parse(reopened.call(R"({"command":"close"})")).value("ok", false), "close fresh component");
     const auto packet = send({{"command", "data"}, {"action", "next"}}).at("value");
     require(send({{"command", "data"}, {"action", "release"}, {"packet", packet}}).value("ok", false), "release component");
+    require(runtime.undo() && runtime.canRedo() && !runtime.canUndo() && runtime.snapshotObjects().empty() &&
+        notifications == 2, "component undo");
+    const auto retired = runtime.captureSemanticReadView();
+    require(retired && retired->designState() && retired->designState()->definitions.empty() &&
+        retired->designState()->document_identities.size() == 4 &&
+        std::all_of(retired->designState()->document_identities.begin(), retired->designState()->document_identities.end(),
+            [](const auto& value) { return value.retired_by.has_value(); }), "component retirement");
+    require(runtime.redo() && !runtime.canRedo() && runtime.canUndo() && notifications == 3 &&
+        runtime.snapshotObjects() == checkpoint.snapshot->objects, "component redo");
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto next = send({{"command", "data"}, {"action", "next"}}).at("value");
+        require(send({{"command", "data"}, {"action", "release"}, {"packet", next}}).value("ok", false), "release compensation");
+    }
     require(send({{"command", "close"}}).value("ok", false), "close component session");
 }
 void frameRequestReentrantCloseSession() {

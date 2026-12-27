@@ -155,6 +155,29 @@ int main() try {
     retry.reset();
 
     require(send({{"command", "data"}, {"action", "attach"}}).value("ok", false), "attach");
+    struct Fault {
+        interaction::CanvasEditingRuntime* owner;
+        unsigned phase;
+        bool lost;
+    } fault{&runtime, 0, false};
+    for (unsigned phase : {130U, 131U, 136U, 132U, 133U, 134U}) {
+        fault.phase = phase;
+        fault.lost = false;
+        const auto revision = runtime.sceneRevision();
+        semantic::internal::setIntentPrepareTestObserver(+[](void* value, unsigned current, std::size_t) noexcept {
+            auto& f = *static_cast<Fault*>(value);
+            if (current == f.phase) f.lost = f.owner->loseSurface();
+        }, &fault);
+        auto rejected = FirstComponentSubmitter::submit(runtime, request, &buildFirstComponentOperation);
+        semantic::internal::setIntentPrepareTestObserver(nullptr, nullptr);
+        require(!rejected && fault.lost && runtime.sceneRevision() == revision && !runtime.canUndo() &&
+            !runtime.canRedo() && runtime.canonicalCommitOrdinal() == 0 && runtime.semanticGeneration().value() == 0 &&
+            runtime.snapshotObjects().empty() && !port.acceptedOperations()->find(id) && notifications == 0 &&
+            send({{"command","data"},{"action","status"}}).at("value").at("pending") == 0, "partial component publication");
+        require(runtime.rebindSurface(), "rebind component surface");
+        auto retained = port.reserveDesignCompensationId();
+        require(retained && retained->id() == id, "cancel consumed operation identity");
+    }
     const auto receipt = FirstComponentSubmitter::submit(runtime, request, &buildFirstComponentOperation);
     require(receipt && receipt->ids.operation == id && receipt->generation.value() == 1 &&
         receipt->stamp.ordinal.value() == 1 && receipt->stamp.runtime_epoch.value() &&
@@ -164,6 +187,8 @@ int main() try {
     require(data.at("pending") == 1 && notifications == 1, "original callback or queue lost");
     const auto packet = send({{"command", "data"}, {"action", "next"}}).at("value");
     require(send({{"command", "data"}, {"action", "release"}, {"packet", packet}}).value("ok", false), "release packet");
+    require(runtime.loseSurface() && runtime.rebindSurface() && runtime.presentCanonicalFrame(100, 0, false),
+        "recover linked component");
     const auto edit = [&](ComponentEdit action, float opacity = 0.0F) {
         const auto basis = runtime.captureSemanticReadView();
         return basis && FirstComponentSubmitter::edit(runtime, *basis, *receipt, action, opacity).has_value();
@@ -204,6 +229,8 @@ int main() try {
         const auto next = send({{"command", "data"}, {"action", "next"}}).at("value");
         require(send({{"command", "data"}, {"action", "release"}, {"packet", next}}).value("ok", false), "release edit");
     }
+    require(runtime.loseSurface() && runtime.rebindSurface() && runtime.presentCanonicalFrame(101, 0, false),
+        "recover detached component");
     const auto saved = send({{"command","snapshot"},{"generation","6"},{"documentRevision","7"},
                              {"recoveryFrontier",{8,1,16,1,24,7}}});
     require(saved.value("ok", false), "save detached");
