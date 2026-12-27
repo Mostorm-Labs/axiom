@@ -5,6 +5,8 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "partial_erase_geometry.hpp"
 #include "cpu_pending_erase_state.hpp"
 #include <algorithm>
+#include <bit>
+#include <unordered_map>
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
 #include <cstdio>
 #endif
@@ -60,12 +62,126 @@ bool CanvasEditingRuntime::applyPartialErasePreview(render::ReferenceDrawList& l
     if (!appendPartialEraseMasks(list.entries)) return false;
     list.canonicalBytes.clear();list.digest.clear();return true;
 }
-bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTraversalEntry> entries) const {
+// Disposable preview state. Canonical hit testing still uses the full trace.
+struct CanvasEditingRuntime::LiveErasePreview {
+    using Masks = scene::SharedVector<semantic::EraseMaskRecord>;
+    struct Sweep {
+        semantic::Transform2D pose;
+        Masks masks;
+        std::size_t samples = 0;
+        std::size_t capacity = 0;
+        std::optional<resources::ResourceLease> lease;
+    };
+    static constexpr std::size_t maxCandidates = 4096;
+    static constexpr std::size_t maxPoses = 8;
+    std::uint64_t session, revision, camera;
+    double radius;
+    resources::ResourceLease metadata;
+    std::unordered_map<foundation::ObjectId, std::size_t, foundation::ObjectIdHash> candidates;
+    std::size_t queried = 0;
+    bool filtered = true;
+    std::vector<Sweep> sweeps;
+
+    LiveErasePreview(std::uint64_t id, std::uint64_t rev, std::uint64_t view,
+                     double r, resources::ResourceLease lease)
+        : session(id), revision(rev), camera(view), radius(r), metadata(std::move(lease)) {
+        sweeps.reserve(maxPoses);
+    }
+
+    void advance(const canvas::Scene& scene, std::span<const foundation::WorldPoint> trace, double pad) {
+        // Include the segment joining two frames. Keep prior candidates even
+        // after leaving the viewport. An unavailable index disables culling.
+        if (!filtered || queried >= trace.size()) return;
+        // Amortize a backlog or camera reset over at most eight Scene queries.
+        // Wider windows only add candidates. No sample is dropped.
+        const auto window = std::max<std::size_t>(16, (trace.size()-queried+7)/8);
+        while (filtered && queried < trace.size()) {
+            const auto begin = queried ? queried-1 : 0;
+            const auto end = std::min(trace.size(), begin + window + 1);
+            const auto hull = partialEraseWorldHull(trace.subspan(begin, end-begin), radius + pad);
+            if (!hull) { filtered = false; break; }
+            const auto result = scene.query(canvas::SceneQuery{*hull});
+            if (!result) { filtered = false; break; }
+            for (const auto id : result.value().backToFront) {
+                if (candidates.size() == maxCandidates) { filtered = false; break; }
+                candidates.try_emplace(id, begin);
+            }
+            queried = end;
+        }
+    }
+
+    const Masks* maskFor(render::SkiaRenderer& renderer, const semantic::Transform2D& pose,
+                         std::span<const foundation::WorldPoint> trace) {
+        auto it = std::find_if(sweeps.begin(), sweeps.end(), [&](const Sweep& s){return s.pose == pose;});
+        if (it == sweeps.end()) {
+            if (sweeps.size() == maxPoses || !partialEraseSimilarityScale(pose)) return nullptr;
+            sweeps.emplace_back().pose = pose;
+            it = std::prev(sweeps.end());
+        }
+        if (it->samples == trace.size()) return &it->masks;
+        const auto needed = std::bit_ceil(std::max<std::size_t>(16, trace.size()-1));
+        if (it->capacity < needed) {
+            // A retained frame may still own the old storage during growth.
+            auto grant = renderer.reserveCpuPendingMetadata(512 + 2 * needed * sizeof(semantic::EraseCubicSegment));
+            if (!grant) return nullptr;
+            it->lease = std::move(grant);
+            it->capacity = needed;
+        }
+        if (it->masks.empty()) it->masks.push_back({{},semantic::SweptCircleMask{}});
+        auto& sweep = std::get<semantic::SweptCircleMask>(it->masks.front().geometry);
+        sweep.segments.reserve(needed);
+        if (!extendPartialEraseSweep(sweep, trace, it->samples, pose, radius)) return nullptr;
+        it->samples = trace.size();
+        return &it->masks;
+    }
+};
+
+bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTraversalEntry> entries) const try {
     // Feedback may reuse transparent sources for translated ink too. Scope
     // this to the active gesture: exact canonical composition remains unchanged.
     for(auto& entry:entries)
         if((entry.record.kind==semantic::ObjectKind::kVectorStroke || entry.record.kind==semantic::ObjectKind::kDabStroke) && textWritable(entry.record.objectId))
             entry.presentationEraseActive=true;
+    // Overlapping sessions, uncommitted creates and transforms require the
+    // ordered replay below. Only a stable scene can supply the spatial proof.
+    if (eraserTraces_.size() == 1 && !cpuPendingBusy() && runtimeSceneHost_ && sceneCoordinator_ &&
+        transformOverrides_.empty() && !selectionTransformActive() && !appearanceSession_) {
+        const auto& [session, trace] = *eraserTraces_.begin();
+        if (trace.empty()) return true;
+        double radius = eraserDiameterLogicalPx_ * .5;
+        if (cpuPending_) for (const auto& slot : cpuPending_->slots)
+            if (slot && slot->session == session) radius = slot->radius;
+        auto& cache = liveErasePreview_;
+        auto& renderer = const_cast<render::SkiaRenderer&>(skiaRenderer_);
+        if (cache && (cache->session != session || cache->revision != sceneRevision() ||
+                      cache->camera != cameraGeneration() || cache->radius != radius ||
+                      cache->queried > trace.size())) cache.reset();
+        if (!cache && trace.size() <= 8193) {
+            const auto count = std::min(LiveErasePreview::maxCandidates, sceneCoordinator_->runtimeScene().records().size());
+            if (auto lease = renderer.reserveCpuPendingMetadata(4096 + count * 96))
+                cache = std::make_shared<LiveErasePreview>(session, sceneRevision(), cameraGeneration(), radius, std::move(*lease));
+        }
+        if (cache && trace.size() <= 8193) {
+            const auto scale = viewportController_ ? viewportController_->state().scale : 1.f;
+            cache->advance(*runtimeSceneHost_, trace, 3.0 / scale);
+            for (auto& entry : entries) {
+                if (!entry.presentationEraseActive) continue;
+                const auto hit = cache->candidates.find(entry.record.objectId);
+                if (cache->filtered && hit == cache->candidates.end()) continue;
+                if (const auto* shared = cache->maskFor(renderer, entry.record.transform, trace)) {
+                    entry.presentationEraseMasks = *shared;
+                    // Keep the complete mask for painting and canonical handoff.
+                    // A newly reached object cannot dirty the earlier sweep.
+                    if (cache->filtered) entry.presentationEraseFirstSegment = hit->second;
+                } else {
+                    auto mask = partialEraseGeometry(trace, entry.record.transform, radius);
+                    if (!mask) return false;
+                    entry.presentationEraseMasks.push_back({{},std::move(*mask)});
+                }
+            }
+            return true;
+        }
+    }
     const auto appendTrace=[&](std::span<const foundation::WorldPoint> trace,double radius){
         // Pure presentation mask generation uses the captured world trace;
         // no new PathOps or semantic target decision is made here.
@@ -77,7 +193,7 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
         }
         return true;
     };
-    if(cpuPending_){
+    if(cpuPendingBusy()){
         std::vector<const CpuPendingEraseState::Intent*> ordered;
         for(const auto& p:cpuPending_->slots)if(p&&p->serial)ordered.push_back(p.get());
         std::sort(ordered.begin(),ordered.end(),[](const auto* a,const auto* b){return a->serial<b->serial;});
@@ -93,16 +209,25 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
                 if(p->kind!=CpuPendingEraseState::Kind::Erase||p->trace.empty()||p->serial<born)continue;
                 const auto known=std::find_if(p->presentationMasks.begin(),p->presentationMasks.end(),[&](const auto& m){return m.pose==pose;});
                 if(known!=p->presentationMasks.end()){
-                    ++p->presentationHits;entry.presentationEraseMasks.push_back({{},known->geometry});continue;
+                    ++p->presentationHits;
+                    if (entry.presentationEraseMasks.empty()) entry.presentationEraseMasks = known->masks;
+                    else entry.presentationEraseMasks.push_back(std::as_const(known->masks).front());
+                    continue;
                 }
                 auto mask=partialEraseGeometry(p->trace,pose,p->radius);if(!mask)return false;
                 ++p->presentationBuilds;
-                const auto bytes=sizeof(CpuPendingEraseState::Intent::PresentationMask)+128+std::visit([](const auto& g)->std::size_t{if constexpr(requires{g.segments;})return g.segments.capacity()*sizeof(semantic::EraseCubicSegment);else return g.path.commands.capacity()*sizeof(semantic::PathCommand);},*mask);
+                const auto bytes=sizeof(CpuPendingEraseState::Intent::PresentationMask)+sizeof(semantic::EraseMaskRecord)+128+std::visit([](const auto& g)->std::size_t{if constexpr(requires{g.segments;})return g.segments.capacity()*sizeof(semantic::EraseCubicSegment);else return g.path.commands.capacity()*sizeof(semantic::PathCommand);},*mask);
                 // Optional immutable conversion reuse. Allocation stays in this
                 // intent and is returned only after its last owner is gone.
                 auto& renderer=const_cast<render::SkiaRenderer&>(skiaRenderer_);
                 if(p->presentationMasks.size()<64&&bytes<=8U*1048576U-p->presentationBytes)if(auto lease=renderer.reserveCpuPendingMetadata(bytes)){
-                    p->presentationMasks.push_back({pose,*mask,std::move(*lease)});p->presentationBytes+=bytes;
+                    LiveErasePreview::Masks immutable;
+                    immutable.push_back({{},std::move(*mask)});
+                    if (entry.presentationEraseMasks.empty()) entry.presentationEraseMasks = immutable;
+                    else entry.presentationEraseMasks.push_back(std::as_const(immutable).front());
+                    p->presentationMasks.push_back({pose,std::move(immutable),std::move(*lease)});
+                    p->presentationBytes+=bytes;
+                    continue;
                 }
                 entry.presentationEraseMasks.push_back({{},std::move(*mask)});
             }
@@ -123,5 +248,10 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
             entry.presentationEraseMasks.insert(entry.presentationEraseMasks.end(),item.masks.begin(),item.masks.end());
     }
     return true;
+} catch (const std::bad_alloc&) {
+    // Discard partial builder state. The caller rejects this disposable plan
+    // and a retry reconstructs the preview from the authoritative trace.
+    liveErasePreview_.reset();
+    return false;
 }
 }

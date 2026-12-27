@@ -71,7 +71,11 @@ struct CpuPendingEraseState final {
   input::PointerKey key{};double radius=0;
   std::vector<foundation::WorldPoint> trace;
   std::optional<foundation::WorldRect> frozenWorldHull;
-  struct PresentationMask {semantic::Transform2D pose;semantic::EraseMaskGeometry geometry;resources::ResourceLease lease;};
+  struct PresentationMask {
+   semantic::Transform2D pose;
+   scene::SharedVector<semantic::EraseMaskRecord> masks;
+   resources::ResourceLease lease;
+  };
   mutable std::vector<PresentationMask> presentationMasks;
   mutable std::uint64_t presentationBuilds=0,presentationHits=0;
   mutable std::size_t presentationBytes=0;
@@ -83,6 +87,9 @@ struct CpuPendingEraseState final {
   std::size_t next=0;
   std::vector<semantic::EraseMaskAddItem> hits;
   std::vector<std::size_t> processed,hitOrder;
+  std::vector<std::size_t> nextSamePose;
+  std::size_t resumeCandidate = 0;
+  semantic::Transform2D queryPose{};
   std::size_t reuseScan=0;bool retainingResult=false;
   std::vector<RuntimeSceneRecord> proofs;
   semantic::EraseMaskGeometry geometry,jobGeometry;

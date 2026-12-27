@@ -2,15 +2,37 @@
 #include "canvas/semantic/erase_mask.hpp"
 #include "canvas/semantic/object_record.hpp"
 #include "canvas/foundation/world_geometry.hpp"
+#include <algorithm>
 #include <span>
 #include <optional>
 #include <cmath>
+#include <limits>
 namespace canvas::interaction {
 inline semantic::EraseCubicSegment partialEraseWorldSegment(
     foundation::WorldPoint a, foundation::WorldPoint b, double radius) noexcept {
     return {{{a.x, a.y}, radius}, {{b.x, b.y}, radius},
             {a.x + (b.x - a.x) / 3.0F, a.y + (b.y - a.y) / 3.0F},
             {a.x + (b.x - a.x) * 2.0F / 3.0F, a.y + (b.y - a.y) * 2.0F / 3.0F}};
+}
+
+inline std::optional<foundation::WorldRect> partialEraseWorldHull(std::span<const foundation::WorldPoint> trace,
+                                                     double radius) noexcept {
+ if (trace.empty() || !std::isfinite(radius) || radius <= 0) return {};
+ double left=trace.front().x, top=trace.front().y, right=left, bottom=top;
+ for (std::size_t i=1; i<trace.size(); ++i) {
+  const auto segment = partialEraseWorldSegment(trace[i-1], trace[i], radius);
+  for (const auto point : {segment.p0.position, segment.p1.position, segment.control1, segment.control2}) {
+   if (!std::isfinite(point.x) || !std::isfinite(point.y)) return {};
+   left=std::min(left,point.x); top=std::min(top,point.y);
+   right=std::max(right,point.x); bottom=std::max(bottom,point.y);
+  }
+ }
+ const auto infinity=std::numeric_limits<float>::infinity();
+ const foundation::WorldRect bounds{std::nextafter(float(left-radius),-infinity),
+                                    std::nextafter(float(top-radius),-infinity),
+                                    std::nextafter(float(right+radius),infinity),
+                                    std::nextafter(float(bottom+radius),infinity)};
+ return bounds.isFiniteAndOrdered() ? std::optional{bounds} : std::nullopt;
 }
 
 inline std::optional<double> partialEraseSimilarityScale(const semantic::Transform2D& t) {
@@ -30,6 +52,29 @@ inline std::optional<semantic::EraseCubicSegment> partialEraseSimilaritySegment(
  return semantic::EraseCubicSegment{{local(world.p0.position),radius/scale},{local(world.p1.position),radius/scale},
                                     local(world.control1),local(world.control2)};
 }
+// A single-point tap is a placeholder, not a prefix of the first drag.
+// The caller owns an append-only world trace and an unchanged similarity pose.
+inline bool extendPartialEraseSweep(semantic::SweptCircleMask& sweep,
+                                   std::span<const foundation::WorldPoint> trace,
+                                   std::size_t previousSamples,
+                                   const semantic::Transform2D& pose, double radius) {
+    if (trace.empty() || trace.size() < previousSamples) return false;
+    if (previousSamples == trace.size()) return true;
+    if (trace.size() == 1) {
+        const auto tap = partialEraseSimilaritySegment(trace.front(), trace.front(), pose, radius);
+        if (!tap) return false;
+        sweep.segments.push_back(*tap);
+        return true;
+    }
+    if (previousSamples == 1) sweep.segments.clear();
+    for (auto i = std::max<std::size_t>(previousSamples, 1); i < trace.size(); ++i) {
+        const auto segment = partialEraseSimilaritySegment(trace[i-1], trace[i], pose, radius);
+        if (!segment) return false;
+        sweep.segments.push_back(*segment);
+    }
+    return true;
+}
+
 // Same local mask for live presentation and the canonical AddEraseMasks commit.
 inline std::optional<semantic::EraseMaskGeometry> partialEraseGeometry(
     std::span<const foundation::WorldPoint> trace, const semantic::Transform2D& transform, double radius) {
@@ -44,15 +89,16 @@ inline std::optional<semantic::EraseMaskGeometry> partialEraseGeometry(
       };
       // EraseMaskGeometry is object-local. The retained trace and preview
       // are world-space; convert at this operation construction boundary.
-      semantic::SweptCircleMask swept;
-      for (std::size_t i = 1; i < trace.size(); ++i) {
-        swept.segments.push_back(partialEraseWorldSegment(trace[i - 1U], trace[i], radius));
-      }
-      if (swept.segments.empty()) {
-        swept.segments.push_back(partialEraseWorldSegment(trace.front(), trace.front(), radius));
-      }
       semantic::EraseMaskGeometry geometry;
       if (const auto scale = partialEraseSimilarityScale(transform)) {
+        semantic::SweptCircleMask swept;
+        swept.segments.reserve(std::max<std::size_t>(1, trace.size() - 1));
+        for (std::size_t i = 1; i < trace.size(); ++i) {
+          swept.segments.push_back(partialEraseWorldSegment(trace[i - 1U], trace[i], radius));
+        }
+        if (swept.segments.empty()) {
+          swept.segments.push_back(partialEraseWorldSegment(trace.front(), trace.front(), radius));
+        }
         for (auto& segment : swept.segments) {
           segment.p0.position = localPoint(segment.p0.position);
           segment.p1.position = localPoint(segment.p1.position);
@@ -69,6 +115,7 @@ inline std::optional<semantic::EraseMaskGeometry> partialEraseGeometry(
         // Never approximate it with a single local radius.
         semantic::FilledPathMask filled;
         auto& commands = filled.path.commands;
+        commands.reserve(6 * trace.size() + 5 * (trace.size() - 1));
         constexpr double kCircleControl = 0.5522847498307936;
         for (const auto& point : trace) {
           const double x = point.x, y = point.y;

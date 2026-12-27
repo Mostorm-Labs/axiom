@@ -1864,6 +1864,7 @@ void CanvasEditingRuntime::cancelAllPointers() noexcept {
   brushPreviews_.clear();
   panPointers_.clear();
   pendingCanonicalIdentities_.clear();
+  liveErasePreview_.reset();
   eraserTraces_.clear();
   eraserPreviewRevisions_.clear();
 }
@@ -4091,6 +4092,7 @@ bool CanvasEditingRuntime::eraserBegin(std::uint64_t pointerId) noexcept {
   skiaRenderer_.discardEraseQueryPreparation();
   if(!reserveDisplay(pointerId,DisplayKind::kErase))return false;
   std::lock_guard lock(previewStateMutex_);
+  liveErasePreview_.reset();
   eraserTraces_[pointerId] = {};
   if(!reserveCpuPendingContact(pointerId)){eraserTraces_.erase(pointerId);cancelDisplay(pointerId,DisplayKind::kErase);return false;}
   eraserPreviewRevisions_[pointerId] = 0U;
@@ -4200,6 +4202,7 @@ bool CanvasEditingRuntime::eraserFinish(std::uint64_t pointerId) noexcept {
 
   if (std::this_thread::get_id() != ownerThread_ || publicationCallbackActive_) return false;
   std::lock_guard lock(previewStateMutex_);
+  liveErasePreview_.reset();
   if(freezeCpuPendingContact(pointerId))return true;
   bool committed=false;
   try {
@@ -4373,6 +4376,7 @@ bool CanvasEditingRuntime::eraserCancel(std::uint64_t pointerId) noexcept {
   canonicalPresentationDirty_=true;
   transientOverlayDirty_=false;
   cancelDisplay(pointerId,DisplayKind::kErase);
+  liveErasePreview_.reset();
   const bool erased = eraserTraces_.erase(pointerId) != 0U;
   if (erased) skiaRenderer_.discardEraseOverview();
   cancelCpuPendingContact(pointerId);
