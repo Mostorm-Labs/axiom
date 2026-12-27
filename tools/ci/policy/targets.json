@@ -23,7 +23,7 @@
     "runtime/render/CMakeLists.txt": "0d2366e7490077142839a7846246f8a2edbc025f92e4fdefda48b0bf7c51f148",
     "sdk/native/CMakeLists.txt": "c12d400cd2e33ba01e6761435847bc506e4f9756dc84cb0df5400bfc2856b7eb",
     "sdk/react-native/windows/AxiomPackageProvider.h": "eaa1dd357d8a0c6027a74b895a25d810aac1ea4defc82119e8b6027149b1f555",
-    "packages/axiom-mcp/headless/owner.mjs": "61343fabbb8db858fb7dbd239f49bcc2c508d8e536320e2744dd63d6b53d7aca",
+    "packages/axiom-mcp/headless/owner.mjs": "77b28a29f0a6dad146c640afad00b61f8ccc897f412ebe02b25884d7d0f1a278",
     "runtime/interaction/CMakeLists.txt": "1b5ca5242dc393f94f08f528bbeff23a02170149ac79ccd97944afba2b6440e6",
     "runtime/input/CMakeLists.txt": "885cc3aeadbd9cfb3d213256c7e9fa3a6efdba657efcc18708051f0caa1108dd",
     "runtime/control/CMakeLists.txt": "bb46b46eb5dc462314287e06ee69a6370db29949eda9caabffe39045c64aa2e2",
