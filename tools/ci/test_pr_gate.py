@@ -24,6 +24,7 @@ NATIVE = f"42:{ENV['GITHUB_SHA']}:2"
 WEB = f"42:{ENV['GITHUB_SHA']}:1:" + "b" * 64
 
 
+ARCHIVE = "111:" + "d" * 64 + ":" + "c" * 40
 MAC = ["mac_host", "macos", "apple", "headless"]
 
 
@@ -42,8 +43,10 @@ def combined(selection, simulator="true", reviewed=False):
     plan = dict(mac=mode, simulator=simulator, reviewed="true" if reviewed else "false")
     needs = {"classify": dict(result="success", outputs=plan)}
     needs.update({job: {"result": "success"} for lane in selection for job in JOBS[lane]})
+    if {"mcp", "headless", "web_server"}.intersection(selection):
+        needs["sdk"]["outputs"] = {"web_receipt": WEB, "web_identity": ARCHIVE, "web_id": "111"}
+        plan["plan"] = json.dumps({"tree": "c" * 40})
     if "web_server" in selection:
-        needs["sdk"]["outputs"] = {"web_receipt": WEB}
         if "headless" in selection:
             needs["web_server"] = dict(result="skipped")
         else:
@@ -58,7 +61,7 @@ def combined(selection, simulator="true", reviewed=False):
         outputs = {k: steps[k]["outcome"] for k in UPLOADS | {"darwin"}}
         web = WEB if "headless" in selection else ""
         if web:
-            needs["sdk"]["outputs"] = {"web_receipt": web}
+            outputs["web_identity"] = ARCHIVE
         outputs["evidence"] = json.dumps(collect(steps, selection, simulator, web, ENV))
         needs["headless" if web else "mac_bundle"] = dict(result="success", outputs=outputs)
     return needs
@@ -112,8 +115,9 @@ class GateTests(unittest.TestCase):
             self.assertIn("contains(fromJSON(needs.classify.outputs.selected), 'headless')",
                           producer.split(line, 1)[1].splitlines()[0])
         job = re.split(r"\n  [\w-]+:", workflow.split("\n  headless:\n", 1)[1])[0]
-        self.assertIn("needs: [classify, sdk]", job)
-        self.assertIn("web_receipt: ${{ needs.sdk.outputs.web_receipt }}", job)
+        self.assertIn("needs: classify", job)
+        self.assertNotIn("needs.sdk", job)
+        self.assertIn("actions: read", job)
         self.assertIn("needs.classify.outputs.mac == 'headless'", job)
         other = workflow.split("\n  mac_bundle:\n")[1].split("\n  protocol_package:")[0]
         self.assertIn("needs: classify", other)
@@ -131,12 +135,12 @@ class GateTests(unittest.TestCase):
         self.assertEqual(job.count("if-no-files-found: error"), 4)
         self.assertEqual(job.count("/out/headless-sdk"), 2)
         order = ["main-route.test.cjs", "verify_native_sdk.py", "ci-native-evidence-macos-arm64.json",
-                 "tools.ci.headless_native", "ci-sdk-web-mcp", "test_mcp_sdk --headless",
+                 "tools.ci.headless_native", "tools/ci/web_handoff.py", "test_mcp_sdk --headless",
                  "unittest verification.sdk_js.test_server", "test_server.py --demo",
                  "npm run build", "node --test --test-reporter=tap", "git worktree add", "apple-adapter.sh",
                  "tools.ci.pr_mac"]
         self.assertEqual([job.index(x) for x in order], sorted(job.index(x) for x in order))
-        self.assertIn("WEB_RECEIPT: ${{ inputs.web_receipt }}", job)
+        self.assertIn("WEB_RECEIPT: ${{ steps.download.outputs.web }}", job)
         for role in ("apple", "apple_adapter", "mac_host", "macos"):
             summary = re.split(r"\n  [\w-]+:", workflow.split(f"\n  {role}:\n", 1)[1])[0]
             self.assertIn("needs: [classify, mac_bundle, headless]", summary)
@@ -311,7 +315,7 @@ class GateTests(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/pr-gate.yml').read_text()
         mcp = workflow.split('  mcp:\n', 1)[1].split('  protocol_package:\n', 1)[0]
         self.assertIn('needs: [classify, sdk]', mcp)
-        self.assertIn('name: ci-sdk-web-mcp', mcp)
+        self.assertIn('artifact-ids: ${{ needs.sdk.outputs.web_id }}', mcp)
         self.assertIn('tools.ci.test_mcp_sdk', mcp)
         self.assertEqual(JOBS['mcp'], ('sdk', 'mcp'))
         sdk = (ROOT / '.github/workflows/ci-sdk.yml').read_text()

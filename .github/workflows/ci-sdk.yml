@@ -4,6 +4,12 @@ on:
     outputs:
       target_proof:
         value: ${{ jobs.sdk.outputs.target_proof }}
+      web_id:
+        description: Immutable Web artifact id
+        value: ${{ jobs.sdk.outputs.web_id }}
+      web_identity:
+        description: Uploaded artifact id, digest and merge tree
+        value: ${{ jobs.sdk.outputs.web_identity }}
       web_receipt:
         description: Same-run Web SDK archive identity
         value: ${{ jobs.sdk.outputs.web_receipt }}
@@ -34,6 +40,8 @@ jobs:
     outputs:
       target_proof: ${{ steps.targets.outputs.target_proof }}
       web_receipt: ${{ steps.web.outputs.receipt }}
+      web_id: ${{ steps.archive.outputs.artifact-id }}
+      web_identity: ${{ steps.archive.outputs.artifact-id }}:${{ steps.archive.outputs.artifact-digest }}:${{ steps.web.outputs.tree }}
     strategy:
       fail-fast: false
       matrix:
@@ -57,17 +65,17 @@ jobs:
           python-version: '3.12'
       - name: Probe registered MSVC 14.51 x64 installations
         id: msvc
-        if: matrix.platform == 'windows'
+        if: matrix.platform == 'windows' && github.event_name != 'pull_request'
         run: python -I tools/release/reuse_msvc.py
       - name: Warm Windows PR inputs while acquiring the registered toolset
         if: matrix.platform == 'windows' && github.event_name == 'pull_request'
-        run: python -m tools.ci.windows_warm ${{ steps.msvc.outputs.ready == 'true' && 'ready' || 'install' }}
+        run: python -m tools.ci.windows_warm prepare
       - name: Install locked MSVC toolset
         if: matrix.platform == 'windows' && github.event_name != 'pull_request' && steps.msvc.outputs.ready != 'true'
         shell: pwsh
         run: ./tools/release/install_msvc_14_51.ps1
       - uses: ilammy/msvc-dev-cmd@v1
-        if: matrix.platform == 'windows' && steps.msvc.outputs.ready != 'true'
+        if: matrix.platform == 'windows' && github.event_name != 'pull_request' && steps.msvc.outputs.ready != 'true'
         with:
           arch: x64
           toolset: '14.51'
@@ -81,6 +89,7 @@ jobs:
       - run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
         if: matrix.platform != 'windows' || github.event_name != 'pull_request'
       - name: Resolve locked Semantic SDK
+        if: matrix.platform != 'windows' || github.event_name != 'pull_request'
         shell: pwsh
         run: |
           python tools/setup_build_environment.py --core --semantic --target $env:SEMANTIC_TARGET --facts-output out/ci-facts.json --status
@@ -111,8 +120,14 @@ jobs:
         run: |
           $taskArgs = @('--platform', '${{ matrix.platform }}', '--facts', 'out/ci-facts.json', '--skia', ".deps/skia-sdk/$env:SKIA_TARGET/release", '--build', 'out/ci-build-${{ matrix.platform }}', '--output', 'out/ci-assets', '--revision', '${{ github.sha }}')
           if ('${{ matrix.platform }}' -eq 'web') { $taskArgs += @('--emsdk', '.deps/emsdk', '--chrome', "/usr/bin/google-chrome") }
+          if ('${{ matrix.platform }}' -eq 'windows' -and $env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            $env:CMAKE_TOOLCHAIN_FILE = (Resolve-Path tools/ci/windows_pch.cmake).Path
+          }
           python tools/release/build_preview.py @taskArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify Windows graph reuse
+        if: matrix.platform == 'windows' && github.event_name == 'pull_request'
+        run: python -m tools.ci.windows_warm graph out/ci-build-windows
       - id: targets
         if: github.event_name == 'pull_request' && matrix.platform == 'web' && contains(fromJSON(inputs.pr_targets), 'webgl')
         env:
@@ -122,10 +137,11 @@ jobs:
         if: matrix.platform == 'web' && inputs.mcp_artifact
         run: python -m tools.ci.web_receipt produce out/ci-assets/axiom-sdk-js.zip
       - name: Upload verified Web SDK for downstream consumers
+        id: archive
         if: matrix.platform == 'web' && inputs.mcp_artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ci-sdk-web-mcp
+          name: ci-sdk-web-mcp-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ steps.web.outputs.tree }}-${{ steps.web.outputs.digest }}
           path: out/ci-assets/axiom-sdk-js.zip
           if-no-files-found: error
           retention-days: 1

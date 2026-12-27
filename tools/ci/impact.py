@@ -174,6 +174,19 @@ def compare(base, head, merge, count=None, mode="enabled"):
         required.update(checks - set(item["lanes"]))
         item.update(candidate=sorted(checks), explanation=reason)
         candidate.update(checks)
+    if "native-link" in tasks and any(
+            "rnw" in item["candidate"] and "native-link" not in item.get("target_rule", {}).get("tasks", [])
+            for item in old["reasons"]):
+        # Standalone consumers (e.g. Live transport) may require the host
+        # without requesting the RN package tests. Never replace that host.
+        candidate.add("rn")
+        required.add("rn")
+        tasks.add("rnw-link")
+        fallback.append("independent RNW consumer requires the complete host")
+    if "web_server" in candidate and candidate & {"apple", "mac_host", "macos", "cli"} and "headless" not in candidate:
+        candidate.add("headless")
+        required.add("headless")
+        fallback.append("share the installed-server probe with the hosted Mac")
     baseline = set(old["selected"])
     if not candidate or not candidate <= classify.LANES:
         raise ValueError("invalid candidate lanes")

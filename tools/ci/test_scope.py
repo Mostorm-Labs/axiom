@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from tools.ci.classify import classify, CORE, LANES, routing_changes, VERIFY_NATIVE
 from tools.ci.pr_gate import check
+from tools.ci.test_pr_gate import ENV, combined
 from tools.ci import version_scope as version
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -183,11 +184,13 @@ class ScopeTests(unittest.TestCase):
         self.assertIn("needs: [classify, sdk]", gate)
         self.assertIn("platforms: '[\"web\"]'", gate)
         needs = {name: {"result": "success"} for name in ("classify", "sdk", "mcp", "windows_adapter")}
-        self.assertTrue(check(["mcp"], needs))
-        self.assertFalse(check([], needs))
+        self.assertFalse(check(["mcp"], needs, ENV))
+        needs = combined(["mcp", "windows"])
+        self.assertTrue(check(["mcp"], needs, ENV))
+        self.assertFalse(check([], needs, ENV))
         for result in ("skipped", "cancelled", "failure", "success"):
             needs["win_sdk"] = {"result": result}
-            self.assertEqual(check(["mcp", "windows"], needs), result == "success")
+            self.assertEqual(check(["mcp", "windows"], needs, ENV), result == "success")
 
     def test_hosted_apple_without_decision(self):
         script = (WORKFLOWS / "pr-apple-check.yml").read_text().rsplit("run: |", 1)[1]

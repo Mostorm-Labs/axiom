@@ -11,9 +11,10 @@ import re
 import subprocess
 
 if __package__:
-    from . import classify
+    from . import classify, render_routes
 else:
     import classify
+    import render_routes
 
 
 # The executor key is fixed here. No path, expression or command comes from a PR.
@@ -32,6 +33,11 @@ TASKS = {
     "project-roundtrip": ("mac", "headless web"),
     "project-cli": ("mac", "headless web"),
     "project-node": ("target_linux", "mcp web"),
+    "gestures": ("target_linux", "ci"),
+    "transforms": ("target_linux", "ci"),
+    "embed-assets": ("target_linux", "web"),
+    "native-link": ("rnw", "rnw windows"),
+    **{task: ("mac", "macos") for task in render_routes.TESTS},
     "control": ("target_linux", "web"),
     "input": ("target_linux", "web"),
     "selection": ("target_linux", "web"),
@@ -59,7 +65,8 @@ class Boundary:
 CONSUMERS = {
     # Exercise every private reduction in a real protected executor change.
     "executors": Boundary("ci cli", "webgl rnw-link jni apple-build native-abi materials "
-                                "project-roundtrip project-cli control input selection protocol"),
+                                "project-roundtrip project-cli control input selection protocol "
+                                "gestures transforms native-link embed-assets " + " ".join(render_routes.DRIVERS)),
     "webgl": Boundary(tasks="webgl"),
     "rnw-module": Boundary(tasks="rnw-link"),
     "graphics": Boundary("windows rn rnw", "rnw-link"),
@@ -76,6 +83,8 @@ CONSUMERS = {
     "owner": Boundary(tasks="project-roundtrip project-cli", consumers=("headless",)),
     "headless": Boundary("headless web"),
     "cli": Boundary("cli"),
+    "gestures": Boundary(tasks="gestures"),
+    "transforms": Boundary(tasks="transforms"),
     "selection": Boundary(tasks="selection"),
     "input": Boundary(tasks="input"),
     "control": Boundary(tasks="control"),
@@ -84,7 +93,7 @@ CONSUMERS = {
     "input-port": Boundary(tasks="input", consumers=("editor",)),
     "control-port": Boundary("core", "control"),
     "session": Boundary("core web", consumers=("public-js", "native")),
-    "shader": Boundary("web apple android windows", "materials"),
+    "shader": Boundary("web apple android windows", "webgl apple-build materials jni render-brush"),
     "command-contract": Boundary(tasks="commands"),
     "protocol-generated": Boundary(tasks="protocol"),
     "wire": Boundary("core", consumers=("protocol-generated", "session")),
@@ -111,6 +120,15 @@ PRIVATE = {
     "runtime/control/src/canvas_control_service.cpp":
         ("control", "runtime/control/CMakeLists.txt", "src/canvas_control_service.cpp"),
 }
+INTERACTION = {
+    "gestures": ("gesture_arbiter", "multi_contact_coordinator", "viewport_constraints"),
+    "transforms": ("transform_session", "transform_handle_drag", "eraser_session"),
+}
+for module, stems in INTERACTION.items():
+    for stem in stems:
+        for token in ("src/" + stem + ".cpp", "tests/" + stem + "_test.cpp"):
+            PRIVATE["runtime/interaction/" + token] = (module, "runtime/interaction/CMakeLists.txt", token)
+
 POLICY = Path(__file__).with_name("policy") / "targets.json"
 EXECUTORS = frozenset({
     ".github/workflows/" + name + ".yml" for name in (
@@ -160,7 +178,7 @@ def propagate(provider):
 def configuration():
     data = json.loads(POLICY.read_bytes())
     modes = data["modules"]
-    if (data["version"] != 1 or set(modes) != {x[0] for x in PRIVATE.values()}
+    if (data["version"] != 1 or set(modes) != {x[0] for x in PRIVATE.values()} | {"render"}
             or set(data["anchors"]) != {x[1] for x in PRIVATE.values()}
             or not all(re.fullmatch("[0-9a-f]{64}", a) for a in data["anchors"].values())
             or not set(modes.values()) <= MODES):
@@ -174,7 +192,7 @@ def configuration():
 def owner(path):
     if path in PRIVATE:
         return PRIVATE[path][0]
-    if path == "tools/ci/target_checks.py":
+    if path in {"tools/ci/target_checks.py", "tools/ci/render_checks.cmake"}:
         return "executors"
     if path in {"docs/api/canvas_runtime_api_v1.h", "docs/api/canvas_runtime_api_v1.manifest.json"}:
         return "runtime-abi"
@@ -284,13 +302,25 @@ def eligibility(path, base, ancestor, head, merge):
 
 
 def resolve(path, original, refs, modes, allow_reductions):
+    if path.startswith(render_routes.ROOT):
+        result = render_routes.route(git, path, original, refs, modes["render"], allow_reductions)
+        if result:
+            lanes, tasks, proof = result
+            for task in expand_tasks(tasks):
+                lanes.update(TASKS[task][1].split())
+            return lanes, set(expand_tasks(tasks)), proof
     node = owner(path)
     if node is None or set(original) == {"docs"}:
         return set(original), set(), {}
     lanes, tasks, edges = propagate(node)
+    if node == "executors":
+        for ref in set(refs):
+            tasks.update(render_routes.registered(render_routes.manifest(git, ref)))
     why = "additive interface, test or consumer rule"
     mode = modes.get(node, "additive")
     if path in PRIVATE:
+        if node in INTERACTION and "/src/" in path:
+            lanes.add("web")
         why = eligibility(path, *refs)
         if not why and (not allow_reductions or mode == "legacy"):
             why = "conservative rollout or protected edit"
@@ -314,6 +344,10 @@ def combine(selected, tasks):
     if ("cli" in selected and selected & {"macos", "headless"}
             and classify.mac_mode(selected) in {"hosted", "headless"}):
         tasks.add("cli-mac")
+    # A host, spec, public ABI or unclassified consumer in a mixed change
+    # dominates the render-only link probe, regardless of path order.
+    if "native-link" in tasks and "rn" in selected:
+        tasks.add("rnw-link")
     return validate(sorted(tasks), selected)
 
 
@@ -328,11 +362,13 @@ def validate(tasks, selected):
             raise ValueError("unscheduled prerequisite for " + task)
     if "cli-mac" in tasks and not ({"macos", "headless"} & set(selected)):
         raise ValueError("missing shared macOS install for CLI")
+    if "native-link" in tasks and "rn" in selected and "rnw-link" not in tasks:
+        raise ValueError("missing RNW host for mixed change")
     return ordered
 
 
 def digest():
-    return hashlib.sha256(Path(__file__).read_bytes() + POLICY.read_bytes()).hexdigest()
+    return hashlib.sha256(Path(__file__).read_bytes() + Path(render_routes.__file__).read_bytes() + POLICY.read_bytes()).hexdigest()
 
 
 def subset(executor, tasks):

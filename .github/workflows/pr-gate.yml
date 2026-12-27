@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       reviewed: >-
-        ${{ steps.select.outputs.mac == 'single' && vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02') ||
+        ${{ steps.select.outputs.mac == 'single' && !contains(fromJSON(steps.select.outputs.groups || '[]'), 'mac') && vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02') ||
         ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03') ||
         (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'local-first' ||
         ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'auto' &&
@@ -219,8 +219,10 @@ jobs:
         with: {node-version: '22'}
       - run: python3 -m unittest tools.ci.test_mcp_artifact tools.release.tests.test_mcp_package -v
       - uses: actions/download-artifact@v4
+        if: needs.sdk.outputs.web_id != ''
         with:
-          name: ci-sdk-web-mcp
+          artifact-ids: ${{ needs.sdk.outputs.web_id }}
+          merge-multiple: true
           path: out/mcp-sdk
       - name: Check same-run Web SDK archive before extraction
         env:
@@ -320,19 +322,25 @@ jobs:
           export DYLD_FRAMEWORK_PATH="$CLI_NATIVE/lib"
           python verification/w11-contracts/compare.py out/cli/axiom packages/axiom-mcp/dist/server.js
           python verification/w11-contracts/file_outcome_test.py
-  # Mutually exclusive callers. Only headless needs the Web producer.
+  # Headless always has independent native work. Join sdk at installation
+  # and verify both job outputs in pr-gate. Web-only consumers retain needs.
   headless:
-    needs: [classify, sdk]
+    needs: classify
+    permissions:
+      contents: read
+      actions: read
     if: needs.classify.outputs.mac == 'headless'
     uses: ./.github/workflows/pr-mac.yml
     with:
       selected: ${{ needs.classify.outputs.selected }}
       simulator: ${{ needs.classify.outputs.simulator }}
-      web_receipt: ${{ needs.sdk.outputs.web_receipt }}
       check_targets: ${{ contains(fromJSON(needs.classify.outputs.groups), 'mac') }}
       pr_targets: ${{ needs.classify.outputs.targets }}
   mac_bundle:
     needs: classify
+    permissions:
+      contents: read
+      actions: read
     if: >-
       needs.classify.outputs.reviewed != 'true' &&
       (needs.classify.outputs.mac == 'single' || needs.classify.outputs.mac == 'hosted')
@@ -374,6 +382,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - if: >-
+          contains(fromJSON(needs.classify.outputs.targets), 'gestures') ||
+          contains(fromJSON(needs.classify.outputs.targets), 'transforms') ||
           contains(fromJSON(needs.classify.outputs.targets), 'selection') ||
           contains(fromJSON(needs.classify.outputs.targets), 'control') ||
           contains(fromJSON(needs.classify.outputs.targets), 'input')
@@ -416,8 +426,10 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - uses: actions/download-artifact@v4
+        if: needs.sdk.outputs.web_id != ''
         with:
-          name: ci-sdk-web-mcp
+          artifact-ids: ${{ needs.sdk.outputs.web_id }}
+          merge-multiple: true
           path: out/web
       - run: python -m unittest verification.sdk_js.test_server -v
       - id: server
@@ -517,7 +529,7 @@ jobs:
       - if: "!contains(fromJSON(needs.classify.outputs.selected), 'docs')"
         run: python3 tools/check_docs.py
       - run: python3 -m unittest tools.ci.test_impact -v
-      - run: python3 -m unittest tools.ci.test_targets -v
+      - run: python3 -m unittest tools.ci.test_targets tools.ci.test_render_routes tools.ci.test_web_handoff -v
       - run: python3 tools/check_runtime_abi_manifest.py --root .
       - run: python3 tools/fc08/check_runtime_inputs.py
       - name: Lint all workflows
@@ -528,6 +540,13 @@ jobs:
           tar -xzf "$RUNNER_TEMP/lint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= .github/workflows/*.yml
       - run: node --test .github/routing/*.test.cjs tools/release/tests/*.test.cjs
+      - name: Ensure CMake and Ninja are available for the cold and warm build contract
+        run: |
+          if ! command -v cmake || ! command -v ninja; then
+            python3 -m venv "$RUNNER_TEMP/pr-ninja"
+            "$RUNNER_TEMP/pr-ninja/bin/python" -m pip install cmake==3.30.5 ninja==1.11.1.4
+            echo "$RUNNER_TEMP/pr-ninja/bin" >> "$GITHUB_PATH"
+          fi
       - run: python3 -m unittest tools.ci.test_scope tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_mac_policy tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
   release:
     needs: classify

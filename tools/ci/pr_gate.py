@@ -42,6 +42,8 @@ def mac_proof(selection, needs, env):
     try:
         outputs = needs[job]["outputs"]
         web = needs["sdk"]["outputs"]["web_receipt"] if job == "headless" else ""
+        if job == "headless" and outputs["web_identity"] != needs["sdk"]["outputs"]["web_identity"]:
+            return False
         proof = json.loads(outputs["evidence"])
         validate(proof, selection, plan["simulator"], web, env)
         for step in ("darwin", "native", "device", "simulator", "adapter"):
@@ -66,9 +68,20 @@ def check(selection, needs, env=os.environ):
         return False
     required = {job for lane in selection for job in JOBS[lane]}
     try:
-        if "rnw" in selection or "web_server" in selection:
+        consumers = {"web_server", "headless", "mcp"}.intersection(selection)
+        if "rnw" in selection or consumers:
             prefix = env["GITHUB_RUN_ID"] + ":" + env["GITHUB_SHA"] + ":"
             current = int(env["GITHUB_RUN_ATTEMPT"])
+        if consumers:
+            sdk = needs["sdk"]["outputs"]
+            web = sdk["web_receipt"]
+            proof = re.fullmatch(prefix + "([1-9][0-9]*):[0-9a-f]{64}", web)
+            tree = json.loads(needs["classify"]["outputs"]["plan"])["tree"]
+            identity = sdk["web_identity"]
+            if (not proof or int(proof[1]) > current
+                    or not re.fullmatch(r"[1-9]\d*:[0-9a-f]{64}:[0-9a-f]{40}", identity)
+                    or identity.split(":")[0] != sdk["web_id"] or identity.split(":")[-1] != tree):
+                return False
         if "rnw" in selection:
             both = "windows" in selection
             if both:
@@ -76,6 +89,11 @@ def check(selection, needs, env=os.environ):
                 if needs.get("win_sdk", {}).get("result") != "skipped":
                     return False
             expected = r"windows\+rnw" if both else "rnw"
+            tasks = json.loads(needs["classify"]["outputs"].get("targets", "[]"))
+            if "native-link" in tasks and "rnw-link" not in tasks:
+                if not both or "rn" in selection:
+                    return False
+                expected = r"windows\+native-link"
             proof = re.fullmatch(prefix + "([1-9][0-9]*):" + expected, needs["rnw"]["outputs"]["verified"])
             if not proof or int(proof[1]) > current:
                 return False
@@ -85,9 +103,7 @@ def check(selection, needs, env=os.environ):
             if needs.get("web_server", {}).get("result") != "skipped":
                 return False
         elif "web_server" in selection:
-            web = needs["sdk"]["outputs"]["web_receipt"]
-            proof = re.fullmatch(prefix + "([1-9][0-9]*):[0-9a-f]{64}", web)
-            if not proof or int(proof[1]) > current or needs["web_server"]["outputs"]["verified"] != web:
+            if needs["web_server"]["outputs"]["verified"] != web:
                 return False
     except (ValueError, TypeError, KeyError):
         return False

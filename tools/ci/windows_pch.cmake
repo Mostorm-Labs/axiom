@@ -1,0 +1,38 @@
+# Injected only into the fresh PR Windows Ninja graph, never a package,
+# try_compile, external consumer or release. No persisted compiler artifacts.
+include_guard(GLOBAL)
+get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+if(NOT CMAKE_SOURCE_DIR STREQUAL root)
+    return()
+endif()
+
+function(axiom_pr_pch)
+    if((WIN32 AND NOT MSVC) OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+        message(FATAL_ERROR "Expected the Windows x64 Release graph")
+    endif()
+    foreach(module IN ITEMS render interaction editor semantic ink scene composition)
+        set(lib canvas_runtime_${module})
+        if(NOT TARGET ${lib})
+            continue()
+        endif()
+        # Never share a PCH across targets, source-specific options (/GR-,
+        # /fp:strict), or generated sources. CMake owns /Yc, /Yu and /Fp,
+        # Ninja tracks the producing command and transitive header reads.
+        get_target_property(sources ${lib} SOURCES)
+        get_target_property(base ${lib} SOURCE_DIR)
+        foreach(src IN LISTS sources)
+            if(NOT src MATCHES "\\.(cpp|cc|cxx)$")
+                continue()
+            endif()
+            get_filename_component(file "${src}" ABSOLUTE BASE_DIR "${base}")
+            foreach(prop IN ITEMS COMPILE_FLAGS COMPILE_OPTIONS COMPILE_DEFINITIONS INCLUDE_DIRECTORIES GENERATED)
+                get_source_file_property(custom "${file}" TARGET_DIRECTORY ${lib} ${prop})
+                if(custom)
+                    set_source_files_properties("${file}" TARGET_DIRECTORY ${lib} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+                endif()
+            endforeach()
+        endforeach()
+        target_precompile_headers(${lib} PRIVATE <algorithm> <array> <cstdint> <memory> <optional> <span> <string> <utility> <vector>)
+    endforeach()
+endfunction()
+cmake_language(DEFER CALL axiom_pr_pch)
