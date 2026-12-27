@@ -5979,7 +5979,8 @@ std::optional<semantic::Operation> CanvasEditingRuntime::constructDesignHistoryI
         image->properties.entries.empty() && image->erase_masks.empty() &&
         image->placement.order_key.bytes().size() <= 64U;
   };
-  if (!tinyFrame(edit->objects.front().before) || !tinyFrame(edit->objects.front().after)) return std::nullopt;
+  const bool component = resourceManifestPort_ && semantic::internal::firstComponent(original, *resourceManifestPort_);
+  if (!component && (!tinyFrame(edit->objects.front().before) || !tinyFrame(edit->objects.front().after))) return std::nullopt;
   if (edit->before && (!tinyState(*edit->before) || !tinyState(*edit->after))) return std::nullopt;
   if (!edit->before) {
     const auto& state = *edit->after;
@@ -5992,14 +5993,14 @@ std::optional<semantic::Operation> CanvasEditingRuntime::constructDesignHistoryI
         acceptedAdoptionEvidence_->resourceEpoch != presentationResourceEpoch_ ||
         acceptedAdoptionEvidence_->manifest != resourceManifestPort_ || !resourceManifestPort_ ||
         acceptedAdoptionEvidence_->manifestRevision != resourceManifestPort_->manifest_revision ||
-        !state.definitions.empty() || !state.variables.empty() || !state.modes.empty() || state.active_mode_id ||
+        (!component && !state.definitions.empty()) || !state.variables.empty() || !state.modes.empty() || state.active_mode_id ||
         !state.bindings.empty() || !state.local_overrides.empty() || !state.ranges.empty() ||
         state.document_identities.size() > 8192 || state.scoped_identities.size() > 8192 ||
         edit->objects.front().before || !edit->objects.front().after ||
         semanticObjects_.size() != acceptedAdoptionEvidence_->before.size() + 1U) return std::nullopt;
     for (const auto* records : {&state.document_identities, &state.scoped_identities})
       for (const auto& identity : *records)
-        if (identity.origin.initial_path || identity.origin.copy_source || identity.current_path) return std::nullopt;
+        if (!component && (identity.origin.initial_path || identity.origin.copy_source || identity.current_path)) return std::nullopt;
     for (const auto& old : acceptedAdoptionEvidence_->before) {
       const auto* actual = semanticObjects_.find(old.id);
       if (!actual || *actual != old || !textWritable(old.id)) return std::nullopt;
@@ -6138,6 +6139,10 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
     return same && ownsSemanticReadView(*view) ? Disposition::kAlreadyApplied : Disposition::kRejected;
   }
   if (!sceneCoordinator_ || !sceneCompiler_ || !historySceneReady()) return Disposition::kRejected;
+  // Keep the original Frame preparation probe available. A component
+  // must originate from the synchronous private owner request even to stage.
+  if (!semantic::internal::boundedFirstEmptyFrameInput(operation) &&
+      (!reservedFirstFrame_ || &operation != &reservedFirstFrame_->operation)) return Disposition::kRejected;
   // Only this Runtime can request the Engine's first-Frame staging path.
   // Its non-reentrant lane reserves the real store/ledger changes, and the
   // borrowed post-state and ChangeSet are tied to that one prepared intent.
@@ -6160,9 +6165,7 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
   const auto& post = prepared->postState();
   const auto& edit = std::get<semantic::EditDesignStateOpV1>(operation.payload);
   const bool continuation = edit.before.has_value();
-  const auto* reservationOwner = reservedFirstFrame_;
-  if (!reservationOwner || &operation != &reservationOwner->operation ||
-      continuation != acceptedAdoptionEvidence_.has_value() || !edit.after ||
+  if (continuation != acceptedAdoptionEvidence_.has_value() || !edit.after ||
       plan.operation.payload != operation.payload || post.designState() != edit.after) return Disposition::kRejected;
   bool observed = false;
   const scene::internal::FirstFrameRead staged(*view, *prepared, canonicalCommitClock_, publicationCallbackActive_);
@@ -6360,9 +6363,16 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
         !object->placement.parent_id && object->placement.order_key.bytes().size() == 1 &&
         object->placement.order_key.bytes().front() == 1 && object->properties.entries.empty() && object->erase_masks.empty();
   };
-  if (!edit || !edit->inverse_of_operation_id || !tinyState(edit->before) || !tinyState(edit->after) ||
-      !edit->text_transitions.empty() || edit->objects.size() != 1 ||
-      !tinyObject(edit->objects.front().before) || !tinyObject(edit->objects.front().after)) return Disposition::kRejected;
+  if (!edit || !edit->inverse_of_operation_id || !edit->before || !edit->after ||
+      !edit->text_transitions.empty() || edit->objects.size() != 1 || !resourceManifestPort_) return Disposition::kRejected;
+  const auto validImage = [&](const auto& state, const auto& object) {
+    if (state->document_identities.size() == 4)
+      return object ? semantic::internal::componentOccurrence(*state, *object, *resourceManifestPort_).has_value()
+                    : semantic::internal::retiredComponent(*state, *resourceManifestPort_);
+    return tinyState(state) && tinyObject(object);
+  };
+  if (!validImage(edit->before, edit->objects.front().before) ||
+      !validImage(edit->after, edit->objects.front().after)) return Disposition::kRejected;
   if (const auto* published = semantic::internal::AcceptedOperationAccess::find(appliedOperations_, operation.id)) {
     if (!acceptedAdoptionEvidence_ || acceptedAdoptionEvidence_->document != documentId_ ||
         history_.entries_.size() != 1 || !history_.entries_.front().admissionRequired) return Disposition::kRejected;
@@ -6470,7 +6480,10 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
     ~Rollback() { owner.abortIntent(); }
   } rollback{*sceneCoordinator_};
   const scene::internal::FirstFrameRead read(*view, *staged, canonicalCommitClock_, publicationCallbackActive_);
-  if (!sceneCoordinator_->prepareFirstFrameCompensation(read) || !currentBasis()) return Disposition::kRejected;
+  const bool sceneReady = edit->after->document_identities.size() == 4
+      ? sceneCoordinator_->prepareComponentProjection(*sceneCompiler_, post, *resourceManifestPort_, stagedRecord.after_generation)
+      : sceneCoordinator_->prepareFirstFrameCompensation(read);
+  if (!sceneReady || !currentBasis()) return Disposition::kRejected;
   {
     Scope lane(publicationCallbackActive_);
     semantic::internal::observeIntentPrepare(144U, 0U);
@@ -6656,15 +6669,16 @@ bool CanvasEditingRuntime::withFirstFrameRecovery(FirstFrameRecoveryCallback cal
   const auto cursor = history_.cursor_;
   const auto& entry = history_.entries_.front();
   const auto* forward = semantic::internal::AcceptedOperationAccess::find(appliedOperations_, acceptedAdoptionEvidence_->operation);
-  if (!forward || forward->document_id != documentId_ || !semantic::internal::boundedFirstEmptyFrameInput(*forward) ||
+  const bool component = forward && semantic::internal::firstComponent(*forward, *resourceManifestPort_);
+  if (!forward || forward->document_id != documentId_ || (!component && !semantic::internal::boundedFirstEmptyFrameInput(*forward)) ||
       !entry.admissionRequired || entry.forward.id != forward->id || entry.forward.document_id != forward->document_id ||
       entry.forward.schema_version != forward->schema_version || entry.forward.payload_version != forward->payload_version ||
       entry.forward.payload != forward->payload) return false;
   const auto& edit = std::get<semantic::EditDesignStateOpV1>(forward->payload);
   const auto& state = *view->designState();
-  if (state.version != 1 || !state.definitions.empty() || !state.variables.empty() || !state.modes.empty() ||
+  if (!component && (state.version != 1 || !state.definitions.empty() || !state.variables.empty() || !state.modes.empty() ||
       state.active_mode_id || !state.bindings.empty() || !state.local_overrides.empty() || !state.ranges.empty() ||
-      !state.scoped_identities.empty() || state.document_identities.size() != 1) return false;
+      !state.scoped_identities.empty() || state.document_identities.size() != 1)) return false;
   const semantic::ObjectRecord* object = nullptr;
   const auto at = [&](std::uint64_t step) {
     return semanticGeneration_.current().value() == acceptedAdoptionEvidence_->generation.value() + step &&
@@ -6695,7 +6709,8 @@ bool CanvasEditingRuntime::withFirstFrameRecovery(FirstFrameRecoveryCallback cal
     const auto* inverse = semantic::internal::AcceptedOperationAccess::find(appliedOperations_, *inverseId);
     const auto* inverseEdit = inverse ? std::get_if<semantic::EditDesignStateOpV1>(&inverse->payload) : nullptr;
     auto retired = *edit.after;
-    retired.document_identities.front().retired_by = *inverseId;
+    retired.definitions.clear();
+    for (auto& identity : retired.document_identities) identity.retired_by = *inverseId;
     if (!inverse || inverse->document_id != documentId_ || inverse->id != *inverseId ||
         inverse->schema_version != 1 || inverse->payload_version != 1 ||
         !inverseEdit || inverseEdit->inverse_of_operation_id != forward->id || !inverseEdit->text_transitions.empty() ||
@@ -6759,19 +6774,42 @@ bool CanvasEditingRuntime::recoverHistoryScene() noexcept {
       explicit RecoveryGuard(CanvasEditingRuntime& value) noexcept : owner(value) { owner.frameRecoveryActive_ = true; }
       ~RecoveryGuard() { if (!committed) owner.sceneCoordinator_->abortIntent(); owner.frameRecoveryActive_ = false; }
     } guard(*this);
-    const bool prepared = withFirstFrameRecovery(+[](void* context, const semantic::ObjectRecord* object,
+    const auto size = history_.entries_.size();
+    if (!size || !view->designState()) return false;
+    bool prepared = false;
+    if (view->designState()->document_identities.size() >= 4 && size > 1) {
+      // Recovery requires accepted History for this exact live branch.
+      if (!acceptedAdoptionEvidence_ || historyCursor != size || !resourceManifestPort_ ||
+          acceptedAdoptionEvidence_->document != documentId_ || acceptedAdoptionEvidence_->manifest != resourceManifestPort_ ||
+          acceptedAdoptionEvidence_->manifestRevision != resourceManifestPort_->manifest_revision ||
+          acceptedAdoptionEvidence_->resourceEpoch != presentationResourceEpoch_ ||
+          history_.entries_.front().forward.id != acceptedAdoptionEvidence_->operation ||
+          ordinal.value() != size || semanticGeneration_.current().value() != size) return false;
+      const auto& entry = history_.entries_.back();
+      const auto* accepted = semantic::internal::AcceptedOperationAccess::find(appliedOperations_, entry.forward.id);
+      if (!entry.admissionRequired || !accepted || accepted->document_id != documentId_ ||
+          accepted->payload != entry.forward.payload || !interaction::historyExpectationsMatch(semanticObjects_, entry.after))
+        return false;
+      struct Lane { bool& active; ~Lane() { active = false; } } lane{publicationCallbackActive_};
+      publicationCallbackActive_ = true;
+      prepared = sceneCoordinator_->prepareComponentProjection(*sceneCompiler_, semanticObjects_,
+          *resourceManifestPort_, semanticGeneration_.current());
+      if (prepared) semantic::internal::observeIntentPrepare(135U, 0U);
+    } else prepared = withFirstFrameRecovery(+[](void* context, const semantic::ObjectRecord* object,
         const semantic::DesignStateV1& state, const semantic::ResourceManifest& manifest,
         semantic::DocumentId document, semantic::SemanticGeneration generation,
         std::uint64_t resourceEpoch, std::uint64_t manifestRevision) noexcept {
       auto& owner = *static_cast<CanvasEditingRuntime*>(context);
-      const bool ok = owner.sceneCoordinator_->prepareFirstFrameRecovery(object, state, manifest, document,
+      const bool ok = state.document_identities.size() == 4 ?
+          owner.sceneCoordinator_->prepareComponentProjection(*owner.sceneCompiler_, owner.semanticObjects_, manifest, generation) :
+          owner.sceneCoordinator_->prepareFirstFrameRecovery(object, state, manifest, document,
           generation, resourceEpoch, manifestRevision);
       if (ok) semantic::internal::observeIntentPrepare(135U, 0U);
       return ok;
     }, this);
     if (!prepared || !ownsSemanticReadView(*view) || !canonicalWriteAdmission() || historyPublicationPending_ ||
         resourceSceneInvalid_ || history_.historyRevision_ != historyRevision || history_.cursor_ != historyCursor ||
-        history_.entries_.size() != 1 || canonicalCommitClock_.lastCommittedOrdinal() != ordinal ||
+        history_.entries_.size() != size || canonicalCommitClock_.lastCommittedOrdinal() != ordinal ||
         canonicalCommitClock_.runtimeEpoch() != epoch || sceneCoordinator_->publicationGate_.transactionActive ||
         !sceneCoordinator_->intentBasisMatches()) return false;
     {
@@ -6781,7 +6819,7 @@ bool CanvasEditingRuntime::recoverHistoryScene() noexcept {
     }
     guard.committed = true;
     if (!ownsSemanticReadView(*view) || !canonicalWriteAdmission() || historyPublicationPending_ || resourceSceneInvalid_ ||
-        history_.historyRevision_ != historyRevision || history_.cursor_ != historyCursor || history_.entries_.size() != 1 ||
+        history_.historyRevision_ != historyRevision || history_.cursor_ != historyCursor || history_.entries_.size() != size ||
         canonicalCommitClock_.lastCommittedOrdinal() != ordinal || canonicalCommitClock_.runtimeEpoch() != epoch ||
         !acceptedAdoptionEvidence_ || !resourceManifestPort_ || sceneCoordinator_->publicationGate_.transactionActive ||
         runtimeSceneHost_->revision().value() <= sceneRevision ||
@@ -6830,7 +6868,7 @@ SnapshotRestoreOutcome CanvasEditingRuntime::restoreSnapshotBeforeSurface(const 
       const auto* frame = snapshot.objects.empty() ? nullptr : &snapshot.objects.front();
       const auto epoch = presentationResourceEpoch_;
       bool ready = false;
-      if (!root->definitions.empty()) {
+      if (root->document_identities.size() >= 4) {
         semantic::StagedObjectView staged(semanticObjects_);
         staged.stageDesignState(root);
         for (const auto& item : snapshot.objects)

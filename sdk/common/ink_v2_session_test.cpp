@@ -448,8 +448,13 @@ void componentOwnerPreparationSession() {
         retired->designState()->document_identities.size() == 4 &&
         std::all_of(retired->designState()->document_identities.begin(), retired->designState()->document_identities.end(),
             [](const auto& value) { return value.retired_by.has_value(); }), "component retirement");
-    require(runtime.redo() && !runtime.canRedo() && runtime.canUndo() && notifications == 3 &&
+    const auto undoSaved = send({{"command","snapshot"},{"generation","2"},{"documentRevision","7"},
+                                 {"recoveryFrontier",{8,1,16,1,24,7}}});
+    require(undoSaved.value("ok", false), "retired component snapshot");
+    require(runtime.redo() && !runtime.canRedo() && !runtime.canUndo() && !runtime.undo() && notifications == 3 &&
         runtime.snapshotObjects() == checkpoint.snapshot->objects, "component redo");
+    require(runtime.loseSurface() && runtime.rebindSurface() && runtime.presentCanonicalFrame(110, 0, false),
+        "recover redone component");
     for (unsigned i = 0; i < 2; ++i) {
         const auto next = send({{"command", "data"}, {"action", "next"}}).at("value");
         require(send({{"command", "data"}, {"action", "release"}, {"packet", next}}).value("ok", false), "release compensation");

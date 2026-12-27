@@ -274,7 +274,7 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareFirstFrameCompe
         forward = internal::AcceptedOperationAccess::find(applied, *originalEdit->inverse_of_operation_id);
         if (!forward || forward->document_id != operation.document_id) return {};
     }
-    if (!internal::boundedFirstEmptyFrameInput(*forward)) return {};
+    if (!internal::boundedFirstEmptyFrameInput(*forward) && !internal::firstComponent(*forward, manifest)) return {};
     const auto expected = internal::constructAcceptedIdentityInverse(*original, objects, operation.id, applied, legacy);
     if (!expected || expected->id != operation.id || expected->document_id != operation.document_id ||
         expected->schema_version != operation.schema_version || expected->payload_version != operation.payload_version ||

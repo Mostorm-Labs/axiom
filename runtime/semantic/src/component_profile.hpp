@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include "canvas/semantic/operation.hpp"
 #include "component_property_resolution.hpp"
 #include "design_document_audit.hpp"
 #include "object_record_semantics_internal.hpp"
@@ -125,5 +126,48 @@ inline bool detachedComponent(const DesignStateV1& state, std::span<const Object
     const auto expected = componentOccurrence(linked, root, manifest);
     return expected && *expected == child &&
         auditDesignDocument(state, live, manifest).issue == DesignDocumentAuditIssue::kNeedsFinalValidation;
+}
+
+inline bool firstComponent(const Operation& op, const ResourceManifest& manifest) {
+    const auto* edit = std::get_if<EditDesignStateOpV1>(&op.payload);
+    return edit && !edit->before && edit->after && !edit->inverse_of_operation_id &&
+        edit->text_transitions.empty() && edit->objects.size() == 1 && !edit->objects.front().before &&
+        edit->objects.front().after && edit->objects.front().object_id == edit->objects.front().after->id &&
+        edit->after->document_identities.size() == 4 &&
+        componentOccurrence(*edit->after, *edit->objects.front().after, manifest) &&
+        edit->after->definitions.front().revision == 1 &&
+        edit->after->document_identities.front().origin.creation_operation == op.id;
+}
+
+inline bool retiredComponent(const DesignStateV1& state, const ResourceManifest& manifest) {
+    if (state.document_identities.size() != 4 || manifest.schema_version != 1 ||
+        !manifest.entries.empty() || !manifest.retired_entries.empty()) return false;
+    DesignStateV1 expected;
+    const auto creation = state.document_identities.front().origin.creation_operation;
+    const auto retirement = state.document_identities.front().retired_by;
+    if (!creation || !retirement || creation == retirement || creation->isZero() || retirement->isZero()) return false;
+    ObjectId definition{}, source{}, instance{}, materialized{};
+    for (const auto& id : state.document_identities) {
+        if (id.role == IdentityRole::kDefinition) definition = id.key.id;
+        else if (id.role == IdentityRole::kSourceObject) source = id.key.id;
+        else if (id.role == IdentityRole::kInstance) instance = id.key.id;
+        else if (id.role == IdentityRole::kMaterialized) materialized = id.key.id;
+        else return false;
+    }
+    if (definition.isZero() || source.isZero() || instance.isZero() || materialized.isZero()) return false;
+    for (const auto& id : state.document_identities) {
+        IdentityRecord record;
+        record.key.id = id.key.id;
+        record.retired_by = retirement;
+        record.origin.creation_operation = creation;
+        record.role = record.origin.initial_role = id.role;
+        if (id.role == IdentityRole::kMaterialized) {
+            record.current_owner = record.origin.initial_owner = instance;
+            record.current_path = record.origin.initial_path = SourcePath{{definition, source}};
+        }
+        expected.document_identities.push_back(record);
+    }
+    return state == expected && auditDesignDocument(state, {}, manifest).issue ==
+        DesignDocumentAuditIssue::kNeedsFinalValidation;
 }
 } // namespace canvas::semantic::internal

@@ -287,7 +287,9 @@ bool IncrementalRuntimeCoordinator::prepareComponentProjection(const ISemanticSc
         generation < runtimeScene_.generation() ||
         binding_._scene.revision().value() == std::numeric_limits<std::uint64_t>::max()) return false;
     auto live = post.allObjects();
-    if (live.size() == 1) {
+    if (live.empty()) {
+        if (!semantic::internal::retiredComponent(*post.designState(), manifest)) return false;
+    } else if (live.size() == 1) {
         auto child = semantic::internal::componentOccurrence(*post.designState(), live.front(), manifest);
         if (!child) return false;
         // Only the projection uses ordinary Group and Shape records.

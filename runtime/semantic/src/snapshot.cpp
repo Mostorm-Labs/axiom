@@ -149,6 +149,8 @@ std::vector<std::string> requiredCapabilities(const SnapshotFeatures& features) 
 // supported graph, including every optional identity field. Never infer an
 // inverse or a right to reactivate a retired identity from these bytes.
 bool flatDesignCheckpoint(const SemanticSnapshot& snapshot) {
+    if (snapshot.design_state && snapshot.objects.empty() && snapshot.design_state->document_identities.size() == 4)
+        return internal::retiredComponent(*snapshot.design_state, snapshot.manifest);
     if (snapshot.design_state && snapshot.objects.size() == 2)
         return internal::detachedComponent(*snapshot.design_state, snapshot.objects, snapshot.manifest);
     if (snapshot.design_state && snapshot.objects.size() == 1 &&
