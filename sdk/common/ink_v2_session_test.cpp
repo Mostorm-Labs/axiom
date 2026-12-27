@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "canvas/render/image_resource.hpp"
 #include "canvas/semantic/codec.hpp"
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/runtime/internal/runtime_platform_access.hpp"
@@ -6,6 +7,7 @@
 #include "../../runtime/interaction/src/first_component_intent.hpp"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 #include <iostream>
@@ -29,6 +31,51 @@ public:
     std::uint64_t nowNs()const noexcept override{return 1'000'000'000;}
 };
 void require(bool v,const char* m){if(!v)throw std::runtime_error(m);}
+// An accepted empty Frame has a hit region, but no drawable bounds or ink.
+// Select it only in the authoring Session. A checkpoint has no History.
+void checkFrameProjection(sdk::Session& session, semantic::ObjectId id) {
+    auto& owner = runtime::RuntimePlatformAccess::core(*session.composition()).qualificationRuntime();
+    const auto generation = owner.semanticGeneration().value();
+    const auto ordinal = owner.canonicalCommitOrdinal();
+    const auto objects = owner.snapshotObjects();
+    const bool undo = owner.canUndo(), redo = owner.canRedo();
+    const auto camera = owner.viewportGesture();
+    if (!id.isZero()) require(owner.setSelectionMode(true) &&
+            owner.selectAtViewPoint(camera.translationX + 50 * camera.scale, camera.translationY + 15 * camera.scale) &&
+            owner.selectedPrimaryObject() == id, "live Frame scene hit");
+    const auto image = [&](sdk::Json options, int width, int height, std::array<std::uint8_t, 4> pixel) {
+        options["generation"] = std::to_string(generation);
+        const sdk::Json request{{"command","exportImage"},{"options",options}};
+        const auto result = sdk::Json::parse(session.call(request.dump()));
+        if (!result.at("ok").get<bool>()) throw std::runtime_error("Frame export failed " + result.dump());
+        require(result.at("value").at("width") == width &&
+                result.at("value").at("height") == height &&
+                result.at("value").at("generation") == std::to_string(generation), "Frame export region");
+        runtime::MemoryResourceProvider resources;
+        const semantic::ResourceId key{foundation::ObjectId::fromUint64(1)};
+        resources.publish(key.value, {session.bytes().begin(), session.bytes().end()});
+        render::ImageResourceResolver decoder(resources);
+        const auto decoded = decoder.resolve(key);
+        require(decoded && decoded->state == render::ImageResourceState::kReady &&
+                decoded->width == width && decoded->height == height &&
+                decoded->rgba.size() == std::size_t(width * height * 4), "Frame PNG decode");
+        for (std::size_t i = 0; i < decoded->rgba.size(); ++i)
+            require(decoded->rgba[i] == pixel[i % 4], "Frame or selection contributed export ink");
+    };
+    for (const auto& [width, code] : {std::pair{0, "INVALID_ARGUMENT"}, std::pair{8193, "EXPORT_TOO_LARGE"}}) {
+        const sdk::Json invalid{{"command","exportImage"},{"options",{{"bounds",{0,0,width,1}},{"padding",0}}}};
+        const auto result = sdk::Json::parse(session.call(invalid.dump()));
+        if (result.value("code", "") != code) throw std::runtime_error("unexpected export rejection " + result.dump());
+        require(session.bytes().empty(), "rejected export leaked bytes");
+    }
+    image({{"format","png"},{"background","transparent"},{"padding",0},{"scale",1}}, 256, 256, {0,0,0,0});
+    image({{"format","png"},{"background",{1,0,1,1}},{"bounds",{-4,-4,104,34}},{"padding",0},{"scale",2}},
+          216, 76, {255,0,255,255});
+    require(owner.selectedPrimaryObject() == id && (id.isZero() || owner.setSelectionMode(false)) &&
+            owner.semanticGeneration().value() == generation && owner.canonicalCommitOrdinal() == ordinal &&
+            owner.snapshotObjects() == objects && owner.canUndo() == undo && owner.canRedo() == redo,
+            "export changed Frame state");
+}
 void frameTransactionSession(bool limited) {
     using namespace semantic;
     struct Trace {
@@ -58,6 +105,7 @@ void frameTransactionSession(bool limited) {
                 t.editor->semanticObjectCount() == n % 2 && t.editor->sceneRevision() > t.sceneBasis &&
                 sdk::Json::parse(t.session->call(R"({"command":"data","action":"next"})")).value("code", "") == "BUSY" &&
                 sdk::Json::parse(t.session->call(R"({"command":"close"})")).value("code", "") == "BUSY" &&
+                t.editor->exportImage({}).status == runtime::ImageExportStatus::kBusy &&
                 !t.editor->undo() && !t.editor->redo();
         } catch (...) { t.coherent = false; }
     };
@@ -149,6 +197,18 @@ void frameTransactionSession(bool limited) {
         require(initial != nullptr, "initial Frame ID");
         const auto firstId = initial->id();
         initial.reset();
+        const auto queue = send({{"command","data"},{"action","status"}}).at("value");
+        const auto scene = editor.sceneRevision();
+        for (const auto width : {-1.0, 1000001.0, std::numeric_limits<double>::quiet_NaN()}) {
+            auto invalid = frame;
+            invalid.width = {DesignSizing::kFixed, width};
+            require(!editor.createEmptyFrame(invalid, OrderKey({1}), {}) &&
+                    !editor.semanticObjectCount() && !editor.semanticGeneration().value() &&
+                    !editor.canonicalCommitOrdinal() && !editor.canUndo() && !editor.canRedo() &&
+                    trace.events.empty() && editor.sceneRevision() == scene && !port.acceptedOperations()->find(firstId) &&
+                    send({{"command","data"},{"action","status"}}).at("value") == queue,
+                    "invalid Frame changed owner or publication queue");
+        }
         for (unsigned phase : {130U,131U,136U,132U,133U,134U}) {
             trace.loseAt = phase;
             trace.lost = false;
@@ -168,6 +228,7 @@ void frameTransactionSession(bool limited) {
     const auto created = editor.createEmptyFrame(frame, OrderKey({1}), {});
     require(created.has_value() && editor.canUndo() && !editor.canRedo(), "real Frame acceptance");
     require(trace.events.size() == 1 && trace.coherent, "forward notification");
+    checkFrameProjection(session, *created);
     OperationId undoId{}, redoId{};
     if (limited) {
         // Equal operation IDs alone cannot authorize construction of an inverse.
@@ -231,6 +292,23 @@ void frameTransactionSession(bool limited) {
         std::count(trace.stages.begin(), trace.stages.end(), 142U) == (limited ? 10 : 2) &&
         std::count(trace.stages.begin(), trace.stages.end(), 144U) == (limited ? 8 : 2) &&
         std::count(trace.stages.begin(), trace.stages.end(), 137U) == (limited ? 4 : 2), "missing compensation phase");
+    checkFrameProjection(session, *created);
+    const auto live = send({{"command","snapshot"},{"generation","3"},{"documentRevision","8"},
+                            {"recoveryFrontier",{8,1,16,1,24,8}}});
+    require(live.at("ok") && live.at("throughCommit").at("ordinal") == "3", "live Frame snapshot");
+    const std::vector<std::uint8_t> liveBytes(session.bytes().begin(), session.bytes().end());
+    sdk::Session fresh(std::make_unique<RasterHost>());
+    const sdk::Json restore{{"command","open"},{"documentId",document},{"restore",{
+        {"documentRevision","8"},{"recoveryFrontier",{8,1,16,1,24,8}},
+        {"checkpointDigest",live.at("checkpointDigest")},{"resourceBinding","1"}}}};
+    require(sdk::Json::parse(fresh.call(restore.dump(), liveBytes)).at("ok"), "live Frame fresh Session");
+    auto& restored = runtime::RuntimePlatformAccess::core(*fresh.composition()).qualificationRuntime();
+    require(restored.snapshotObjects() == editor.snapshotObjects() && restored.canonicalCommitOrdinal() == 0 &&
+            !restored.canUndo() && !restored.canRedo() && !restored.undo() && !restored.redo(),
+            "live checkpoint restored history or changed objects");
+    require(restored.presentCanonicalFrame(1, 0, false), "live checkpoint presentation");
+    checkFrameProjection(fresh, {});
+    require(sdk::Json::parse(fresh.call(R"({"command":"close"})")).at("ok"), "close fresh Session");
     const auto& forward = std::get<EditDesignStateOpV1>(trace.events[0].payload);
     const auto& undo = std::get<EditDesignStateOpV1>(trace.events[1].payload);
     const auto& redo = std::get<EditDesignStateOpV1>(trace.events[2].payload);
@@ -248,6 +326,12 @@ void frameTransactionSession(bool limited) {
     auto& reopened = runtime::RuntimePlatformAccess::core(*session.composition()).qualificationRuntime();
     require(!reopened.canUndo() && !reopened.canRedo() && !reopened.redo() && !reopened.undo() &&
         reopened.canonicalCommitOrdinal()==0 && trace.events.size()==3, "retired reopen invented history");
+    // Keep the previously attached Session's close fence intact. Check the
+    // retired projection independently with a new transport and owner.
+    sdk::Session retired(std::make_unique<RasterHost>());
+    require(sdk::Json::parse(retired.call(open.dump(), bytes)).at("ok"), "fresh retired checkpoint");
+    checkFrameProjection(retired, {});
+    require(sdk::Json::parse(retired.call(R"({"command":"close"})")).at("ok"), "close fresh retired Session");
     require(send({{"command","close"}}).at("ok"), "close reopened Frame");
     std::cout << "Frame transaction stages";
     for (auto phase : trace.stages) std::cout << ' ' << phase;
