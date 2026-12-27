@@ -248,24 +248,33 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareThemeIntent(
     if (!edit || !edit->after || edit->inverse_of_operation_id || !edit->text_transitions.empty() ||
         operation.document_id.isZero() || operation.id.isZero() || internal::AcceptedOperationAccess::find(applied, operation.id) ||
         !internal::boundedThemePalette(*edit->after) || edit->before != objects.designState()) return {};
-    const ObjectRecord* shape = nullptr;
+    std::vector<ObjectRecord> live;
+    const auto count = edit->after->ranges.empty() ? 1U : 3U;
     if (!edit->before) {
         if (objects.size() || generation.current().value() || clock.lastCommittedOrdinal().value() ||
-            edit->objects.size() != 1 || edit->objects.front().before || !edit->objects.front().after) return {};
-        shape = &*edit->objects.front().after;
+            edit->objects.size() != count) return {};
+        for (const auto& o : edit->objects) {
+            if (o.before || !o.after) return {};
+            live.push_back(*o.after);
+        }
     } else {
-        if (!edit->objects.empty() || objects.size() != 1 || !internal::boundedThemePalette(*edit->before) ||
+        if (!edit->objects.empty() || objects.size() != count || !internal::boundedThemePalette(*edit->before) ||
             edit->before->active_mode_id == edit->after->active_mode_id) return {};
         auto expected = *edit->before;
         expected.active_mode_id = edit->after->active_mode_id;
         if (expected != *edit->after) return {};
-        shape = objects.find(edit->after->bindings.front().target.object_id);
+        live = objects.allObjects();
     }
     using namespace internal;
-    if (!shape || !validThemeGraph(*edit->after, {shape, 1}, manifest) ||
+    const auto ledger = [](const DesignStateV1& state) {
+        auto ids = state.document_identities;
+        ids.insert(ids.end(), state.scoped_identities.begin(), state.scoped_identities.end());
+        return ids;
+    };
+    if (!validThemeGraph(*edit->after, live, manifest) ||
         preflightIdentityTransition(operation.document_id, operation.id,
-            edit->before ? std::span<const IdentityRecord>{edit->before->document_identities} : std::span<const IdentityRecord>{},
-            edit->after->document_identities, applied).issue != IdentityPreflightIssue::kNeedsFinalValidation ||
+            edit->before ? ledger(*edit->before) : std::vector<IdentityRecord>{},
+            ledger(*edit->after), applied).issue != IdentityPreflightIssue::kNeedsFinalValidation ||
         !validateEnvelope(operation, OperationFieldPresence{true, true}).ok() || !validatePayloadStructure(operation).ok() ||
         !SemanticCodec::measureProtobufOperation(operation).ok()) return {};
     PreparedApplyPlan plan;

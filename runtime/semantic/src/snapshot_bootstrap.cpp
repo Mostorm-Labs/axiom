@@ -36,7 +36,7 @@ bool snapshotObjectSupported(std::uint32_t schema_version, SnapshotCapability ca
     if (object.kind == ObjectKind::kRichText && object.kind_version == 3U)
         return schema_version==3U && (static_cast<unsigned>(capability)&6U)==6U;
     if (object.kind == ObjectKind::kRichText && object.kind_version == 2U)
-        return schema_version==3U && (static_cast<unsigned>(capability)&2U)!=0U;
+        return schema_version>=3U && (static_cast<unsigned>(capability)&2U)!=0U;
     if (object.kind != ObjectKind::kShape || (object.kind_version != 2U && object.kind_version != 3U)) return true;
     const auto* shape = std::get_if<ShapeContent>(&object.content);
     return shape == nullptr || shape->shape_kind != 3U ||
@@ -162,7 +162,7 @@ SnapshotBootstrapResult restoreImpl(const SemanticSnapshot& snapshot,
         if (ordered.size() > 1 || (!ordered.empty() &&
             (ordered.front().kind != ObjectKind::kFrame || ordered.front().placement.parent_id)))
             return rejectLoading(state, StatefulIssue::kInvalidApplicability);
-    } else {
+    } else if (!design || design->ranges.empty()) {
         const auto capabilities = validateStagedHierarchyCapabilities(staged, affected_ids);
         if (!capabilities.ok()) return rejectLoading(state, capabilities.issue);
     }
