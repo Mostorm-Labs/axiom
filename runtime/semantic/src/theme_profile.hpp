@@ -123,8 +123,8 @@ inline bool validThemeGraph(const DesignStateV1& state, std::span<const ObjectRe
         if (range.start.affinity != EndpointAffinity::kBefore || range.end.affinity != EndpointAffinity::kAfter ||
             range.start.paragraph_id != paragraphs.front().id || range.end.paragraph_id != paragraphs.front().id ||
             run.style.font_resource_id != font || run.text.empty() || run.text.size() > 1024 ||
-            range.start.scalar_offset || range.end.scalar_offset != std::count_if(run.text.begin(), run.text.end(),
-                [](unsigned char c) { return (c & 0xc0) != 0x80; })) return false;
+            range.start.scalar_offset || range.end.scalar_offset != static_cast<std::uint32_t>(std::count_if(run.text.begin(), run.text.end(),
+                [](unsigned char c) { return (c & 0xc0) != 0x80; }))) return false;
         for (const auto& mode : state.modes)
             for (const auto& v : mode.values)
                 if (auto* style = std::get_if<TextStyle>(&v.value); style && style->font_resource_id != font) return false;
