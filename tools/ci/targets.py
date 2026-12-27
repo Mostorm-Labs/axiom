@@ -213,9 +213,11 @@ def owner(path):
         return "android-surface"
     if path.startswith(("sdk/native/src/windows_surface.", "runtime/platform/windows/")):
         return "graphics"
-    if path.startswith(("sdk/native/node/", "verification/w6-project/")) or path in (
+    if path.startswith(("sdk/native/node/", "verification/w6-project/",
+                        "packages/axiom-mcp/headless/managed-web/")) or path in (
             "tools/axiom-cli/project.mjs", "packages/axiom-mcp/test/cli-project.test.mjs",
-            "packages/axiom-mcp/test/managed-web.test.mjs", "verification/w9-agent-skills/project.test.mjs"):
+            "packages/axiom-mcp/headless/managed-web.mjs", "packages/axiom-mcp/test/managed-web.test.mjs",
+            "packages/axiom-mcp/test/managed-web-races.test.mjs", "verification/w9-agent-skills/project.test.mjs"):
         return "project"
     if path.startswith("packages/axiom-mcp/headless/owner."):
         return "owner"

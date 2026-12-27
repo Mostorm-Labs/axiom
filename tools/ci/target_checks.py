@@ -64,13 +64,36 @@ def ctests(directory, tests):
             "missing or disabled CTest")
 
 
+def node_failure(report):
+    # Raw TAP can include pairing codes, project bytes and child stderr.
+    # Keep the failing test number, source locations and safe scalar diagnostics.
+    details = []
+    for line in report.splitlines():
+        field = re.fullmatch(
+            r"  ((?:code|error): '(?:ERR_[A-Z_]{1,40}|ENOENT|HOST_FAILED|INVALID_CONFIG|SDK_INCOMPATIBLE)'"
+            r"|(?:expected|actual): (?:true|false|null|undefined|-?[0-9]{1,5})"
+            r"|operator: '(?:ok|strictEqual|notStrictEqual|deepStrictEqual|match|rejects)')", line)
+        match = field or re.match(r"(not ok [0-9]{1,6})\b", line) or re.search(
+            r"/([a-zA-Z0-9_.-]{1,72}\.mjs:[0-9]{1,7}:[0-9]{1,7})\b", line)
+        if match and match[1] not in details:
+            details.append(match[1])
+            if len(details) == 24:
+                break
+    return ", ".join(details) or "no TAP failure details"
+
+
 def node_tests(*paths, env=None):
-    result = run("node", "--test", "--test-reporter=tap", *paths, env=env,
-                 stdout=subprocess.PIPE, text=True)
-    print(result.stdout)
+    try:
+        result = run("node", "--test", "--test-reporter=tap", *paths, env=env,
+                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+    except subprocess.CalledProcessError as error:
+        report = (error.stdout or "") + "\n" + (error.stderr or "")
+        print("Node test failure:", node_failure(report), file=sys.stderr, flush=True)
+        raise
     require(re.search(r"^# pass [1-9]\d*$", result.stdout, re.M)
             and all(re.findall(rf"^# {key} (\d+)$", result.stdout, re.M) == ["0"]
                     for key in ("skipped", "fail", "cancelled", "todo")), "skipped or empty Node test")
+    print(result.stdout)
 
 
 def linux(tasks):
@@ -275,7 +298,8 @@ def mac(tasks):
             passed.add("project-cli")
         if "project-roundtrip" in tasks:
             node_tests("verification/w6-project/browser-roundtrip.test.mjs", env=env)
-            node_tests("packages/axiom-mcp/test/managed-web.test.mjs", env=env)
+            node_tests("packages/axiom-mcp/test/managed-web.test.mjs",
+                       "packages/axiom-mcp/test/managed-web-races.test.mjs", env=env)
             with running_server(OUT / "ci-web-demo") as url:
                 node_tests("verification/w6-project/web-demo.test.mjs", env=dict(env, AXIOM_W6_DEMO_URL=url))
             passed.add("project-roundtrip")

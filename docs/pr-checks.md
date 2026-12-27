@@ -70,6 +70,7 @@ Linux 的 classify 检查差异完整性、合并双亲、格式、规则版本�
 
 ### 接口、生成物和混改
 
+- 受管 Web 适配器、页面及其测试会选中 `project-roundtrip`。Mac 在同轮安装的 Web SDK 上验证浏览器交接、断连保存和只读恢复。安装包的 `axiom.wasm` 与入口同级，加载器为 `internal/axiom.mjs`。恢复测试通过独立 Native 读取器的 `readBuildInfo()` 取得构建身份，有开发清单时还会核对清单。PR 安装包保持未发布状态。Node 失败时日志只摘录测试序号、文件行号、错误码和有限的断言字段，失败会阻止该组回执。
 - 普通 Web 与页面沿用 Linux SDK 及其已知使用方。#252 类服务启动保留已安装 Web 的 Darwin 检查。与 headless 同选时只由该组合跑启动回归。Web、MCP 和 Mac 共用同轮 Web 产物。RNW 与 Metal 一起修改只合并对应义务，不会单独触发 Android 或 Web。
 - RN 中央 `src/specs`、平台配置和暂存工具按 `tools/release/native_package.py` 的实际复制关系追加 Windows、Android、iOS、macOS。Windows 的 Demo 弹窗另由 AxiomDemo.targets 生成。Android 编译 Kotlin 和生成的 NativeAxiomSpec，Apple 分别构建两个未签名的 Demo 目标。只改平台桥接保留对应宿主。JNI、模拟器和 G0 适配器不证明真机交互。
 - `native.h` 与导出表追加 Mac 符号比对、C 消费及无窗口测试、JNI、RN 三组宿主、Windows、CLI 和原生 Headless。Windows DLL 头保留其 SDK、ABI 和 RNW 验证。CLI 独立修改仍走原矩阵。已选托管组合并且已有桌面安装时，由 Mac 组完成 CLI 编译和测试，矩阵保留 Windows。只需项目 CLI 使用方时，复用 Mac 已安装副本。

@@ -1,7 +1,9 @@
 """PR-only graph, dispatch and receipt contracts. Git fixtures are never executed."""
 import copy
+import io
 import json
 from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 import tempfile
 import unittest
@@ -174,6 +176,9 @@ class Graph(unittest.TestCase):
                 ("tools/command-contract/generate.py", "rn mcp web cli", "commands"),
                 ("runtime/ink/assets/new.sksl", "windows web android apple", "materials"),
                 ("packages/axiom-mcp/headless/owner.mjs", "headless web mcp", "project-roundtrip project-node"),
+                ("packages/axiom-mcp/headless/managed-web.mjs", "headless web", "project-roundtrip"),
+                ("packages/axiom-mcp/headless/managed-web/app.mjs", "headless web", "project-roundtrip"),
+                ("packages/axiom-mcp/test/managed-web-races.test.mjs", "headless web", "project-roundtrip"),
                 ("runtime/interaction/include/canvas/interaction/selection_session.hpp", "core web", "selection"),
                 ("docs/api/canvas_runtime_api_v1.manifest.json", "ci docs", "")):
             with self.subTest(path=path):
@@ -269,6 +274,50 @@ class Evidence(unittest.TestCase):
                 patch.object(targets, "emit") as emit, self.assertRaises(ValueError):
             checks.main("target_linux")
         emit.assert_not_called()
+
+    def test_node_failure_preserves_exit_and_reports_only_safe_tap_fields(self):
+        report = """not ok 1 - private test title
+  location: '/private/checkout/managed-web.test.mjs:44:1'
+  error: 'HOST_FAILED'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    Interface.<anonymous> (file:///private/checkout/managed-web.test.mjs:27:176)
+not ok 2 - private title
+  error: "ENOENT: no such file or directory, stat '/private/install/axiom.wasm'"
+  code: 'ENOENT'
+  expected: 200
+  actual: 404
+  operator: 'strictEqual'
+  actual: 'private project bytes'
+# Managed Web pairing: 0123456789abcdef
+::warning::private message"""
+        failure = subprocess.CalledProcessError(7, ["node"], output=report, stderr="private stderr")
+        env = {"PR_TARGETS": '["project-node","project-roundtrip"]'}
+        browser = SimpleNamespace(stdout="# pass 1\n# fail 0\n# skipped 0\n# cancelled 0\n# todo 0\n")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(checks.os.environ, env), \
+                patch.object(targets, "identity", return_value=self.source), patch.object(targets, "emit") as emit, \
+                patch.object(checks, "OUT", Path(tmp)), patch.object(checks, "Path", return_value=Path(tmp)), \
+                patch.object(checks, "run", side_effect=[browser, failure]) as run, \
+                patch.object(checks.sys, "stderr", new_callable=io.StringIO) as diagnostics:
+            (Path(tmp) / "headless-sdk").mkdir()
+            with patch.object(checks.sys, "stdout", diagnostics), \
+                    self.assertRaises(subprocess.CalledProcessError) as raised:
+                checks.main("mac")
+        self.assertIn("packages/axiom-mcp/test/managed-web.test.mjs", run.call_args.args)
+        self.assertIn("packages/axiom-mcp/test/managed-web-races.test.mjs", run.call_args.args)
+        emit.assert_not_called()
+        self.assertIs(raised.exception, failure)
+        for field in ("HOST_FAILED", "ERR_TEST_FAILURE", "ENOENT", "managed-web.test.mjs:27:176",
+                      "expected: 200", "actual: 404", "strictEqual"):
+            self.assertIn(field, diagnostics.getvalue())
+        self.assertNotRegex(diagnostics.getvalue(), "private|0123456789abcdef|::warning::")
+
+    def test_node_tests_require_a_nonempty_run_without_skips(self):
+        tap = "# pass 1\n# skipped 0\n# fail 0\n# cancelled 0\n# todo 0\n"
+        for invalid in ("", tap.replace("pass 1", "pass 0"), tap.replace("skipped 0", "skipped 1")):
+            with patch.object(checks, "run", return_value=SimpleNamespace(stdout=invalid)), \
+                    self.assertRaisesRegex(ValueError, "skipped or empty"):
+                checks.node_tests("managed-web.test.mjs")
 
     def test_android_emulator_needs_the_current_build_and_selected_bridge(self):
         env = {"PR_TARGETS": '["jni","rn-android"]'}
