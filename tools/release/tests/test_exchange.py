@@ -216,13 +216,13 @@ class Exchange(TestCase):
         for n in names:
             (self.root / n).write_bytes(n.encode())
         assets = [dict(name=n, size=len(n), state='uploaded', digest='sha256:'+x.digest(self.root/n)) for n in names]
-        draft = dict(draft=True, assets=assets, tag_name='v2.10.8')
-        delivery.verify_draft(draft, self.root, 'v2.10.8')
+        draft = dict(draft=True, assets=assets, tag_name='v2.10.9')
+        delivery.verify_draft(draft, self.root, 'v2.10.9')
         for change in (dict(draft=False),dict(tag_name='other'),dict(assets=assets[:-1]),
                        dict(assets=assets+[dict(name='candidate.tgz')]),
                        dict(assets=[dict(assets[0], digest='changed')]+assets[1:])):
             with self.assertRaises(ValueError):
-                delivery.verify_draft(draft | change, self.root, 'v2.10.8')
+                delivery.verify_draft(draft | change, self.root, 'v2.10.9')
 
     def test_no_desktop_role_or_self_hosted_decryption(self):
         with self.assertRaises(ValueError):
@@ -255,7 +255,7 @@ class Exchange(TestCase):
                 delivery.record('windows')
             record = dict(revision=SHA, version=delivery.read_identity(delivery.REPO)['displayVersion'],
                           run=RUN, digests={a.name:x.digest(a) for a in folder.glob('*.zip')})
-            for change in [dict(revision='b'*40), dict(version='2.10.8.99'), dict(run='999'), dict(digests={})]:
+            for change in [dict(revision='b'*40), dict(version='2.10.9.99'), dict(run='999'), dict(digests={})]:
                 proof.write_text(json.dumps(record | change))
                 with self.assertRaisesRegex(ValueError, 'consumer proof'):
                     delivery.record('windows')
@@ -356,7 +356,16 @@ class SignedReceipt(TestCase):
         target = 'v' + delivery.read_identity(delivery.REPO)['version']
         suffix = target[1:].replace('.', '')
         execute = (delivery.REPO / '.github/workflows/sdk-execute.yml').read_text()
-        slot, = re.findall(r'^      (AXIOM_XFER_\w+):$', execute, re.M)
+        wrapper = (delivery.REPO / '.github/workflows/sdk-preview-release.yml').read_text()
+        slot, = re.findall(r'^      (AXIOM_XFER_' + suffix + r'_[0-9A-F]{32}):$', execute, re.M)
+        recovery, = re.findall(r'^      (AXIOM_XFER_2108_[0-9A-F]{32}):$', execute, re.M)
+        self.assertCountEqual(re.findall(r'^      (AXIOM_XFER_\w+):$', execute, re.M), [slot, recovery])
+        self.assertIn('      ' + recovery + ':\n        required: false\n', execute)
+        self.assertNotIn(recovery, wrapper)
+        normal, repair = execute.split('\n  recover-241:\n')
+        self.assertNotIn('secrets.' + recovery, normal)
+        self.assertNotIn(slot, repair)
+        self.assertEqual(repair.count('secrets.' + recovery), 1)
         public = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'fixture.pub'
         public.write_text('ssh-ed25519 public comment')
         def entries(field, rows):
@@ -395,6 +404,10 @@ class SignedReceipt(TestCase):
                                 ('actions/runs?branch=' + target, dict(total_count=1)),
                                 ('actions/organization-secrets?per_page=100', entries('secrets', [dict(name=slot)])),
                                 (path + '/secrets?per_page=100', entries('secrets', [dict(name=slot)])),
+                                ('environments/axiom-verify-' + suffix + '/secrets?per_page=100',
+                                 entries('secrets', [dict(name=recovery)])),
+                                ('environments/axiom-release-' + suffix + '/secrets?per_page=100',
+                                 entries('secrets', [dict(name=slot), dict(name=recovery)])),
                                 (path, dict(can_admins_bypass=True)),
                                 (path + '/deployment-branch-policies?per_page=100',
                                  entries('branch_policies', [dict(name=target, type='branch')]))]:
