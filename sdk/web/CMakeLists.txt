@@ -48,6 +48,9 @@ set_property(TARGET axiom_js_runtime APPEND PROPERTY LINK_DEPENDS
   "${_axiom_observe_fetch}" "${_axiom_wasm_artifact_script}")
 target_link_options(axiom_js_runtime PRIVATE
   -fexceptions
+  # Managed text restore exceeds Emscripten's 64 KiB default before WebGL
+  # setup. Match the W17/W19 Session stack in the installed main engine.
+  -sSTACK_SIZE=4194304
   --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1 "-sENVIRONMENT=${_axiom_web_environment}"
   "--pre-js=${_axiom_observe_fetch}"
   -sALLOW_MEMORY_GROWTH=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2
