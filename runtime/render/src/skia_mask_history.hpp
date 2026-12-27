@@ -67,7 +67,7 @@ struct MaskHistoryPlan final {
     // Keep primitive indices, per-segment culling and work accounting
     // independent of submission size. Prefix reuse may start inside a run.
     std::size_t draw(SkCanvas& canvas, std::size_t first, const SkMatrix& matrix,
-                     const SkIRect* damage) const {
+                     const SkIRect* damage, bool countSubmissions = false) const {
         std::size_t drawn = 0;
         const auto start = std::upper_bound(primitiveEnds.begin(), primitiveEnds.end(), first);
         for (std::size_t i = start - primitiveEnds.begin(); i < primitiveEnds.size(); ++i) {
@@ -86,9 +86,10 @@ struct MaskHistoryPlan final {
                 }
                 if (sweep) batch.append(sweep->segments[j - begin], &primitive.path);
                 else primitive.draw(canvas);
-                ++drawn;
+                if (!sweep || !countSubmissions) ++drawn;
             }
             batch.flush();
+            if (countSubmissions) drawn += batch.submissions();
         }
         return drawn;
     }

@@ -3359,7 +3359,97 @@ bool aaEquivalent(const std::vector<std::uint8_t>& actual,const std::vector<std:
         if(report)std::cerr<<"non-AA mismatch pixel="<<i/4<<" channel="<<i%4<<" actual="<<int(actual[i])<<" expected="<<int(expected[i])<<'\n';return false;}
     return true;
 }
+void checkV1EraseCrops() {
+    TestSurface target,reference;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted&&
+            reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"V1 crop targets");
+    SkiaRenderer cached;
+    std::vector<ReferenceTraversalEntry> sources;
+    for(unsigned row=0;row<2;++row){
+        auto entry=stroke(99940+row);
+        auto content=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        const double y=12+36*row;
+        content.stroke.config.size=5;
+        content.stroke.knots={{10,y,32768},{115,y+2,32768}};
+        entry.command=CompactStrokeReferenceCommand{content};
+        entry.record.content=content;
+        entry.record.worldBounds={0,0,128,64};
+        sources.push_back(std::move(entry));
+    }
+    unsigned frame=99950;
+    auto compare=[&](SkiaRenderer& renderer,WorldToViewAffine view=WorldToViewAffine{}){
+        const auto demand=plan(++frame,sources,target.generation(),view,{0,0,128,64},{},false,2);
+        RenderPreparationBudget slice;
+        slice.maxCoverageSteps=1;
+        slice.maxMicroseconds=1000000;
+        auto render=[&](SkiaRenderer& engine,TestSurface& surface){
+            unsigned attempts=0;
+            BackendSubmissionResult result;
+            do{
+                result=engine.renderFrame(surface,demand,nullptr,&slice);
+                require(++attempts<64,"V1 crop preparation did not converge");
+            }while(result.code==BackendSubmissionCode::kRetry);
+            require(result.code==BackendSubmissionCode::kAccepted,"V1 crop preparation failed");
+            return pixels(surface);
+        };
+        // A cold frame takes the pre-existing Direct path for masked V1 and
+        // regular preparation for unmasked V1. This preserves both AA routes.
+        SkiaRenderer cold;
+        const auto actual=render(renderer,target);
+        const auto expected=render(cold,reference);
+        require(actual==expected,"V1 mask replay differs from a cold render");
+        return renderer.renderCacheWork();
+    };
+    const auto mask=[](unsigned id,double x){
+        semantic::SweptCircleMask sweep;
+        for(unsigned j=0;j<52;++j){
+            const double y=12+j;
+            sweep.segments.push_back({{{x,y},4},{{x,y+1},4},{x,y+.3},{x,y+.7}});
+        }
+        return semantic::EraseMaskRecord{ObjectId::fromUint64(id),std::move(sweep)};
+    };
+    const auto warm=compare(cached);
+    require(warm.entries==2&&warm.retainedBytes,"V1 sources not resident");
+    for(auto& entry:sources)entry.record.eraseMasks.push_back(mask(99970,32));
+    const auto erased=compare(cached);
+#if defined(G5_TEST_WEBGL)
+    require(erased.entries==2&&erased.retainedBytes==2*warm.retainedBytes&&
+            erased.cpuCoverageTiles==warm.cpuCoverageTiles,"V1 clean crops not reused or charged");
+#else
+    require(!erased.entries,"legacy raster fallback retained a stale V1 crop");
+#endif
+    for(auto& entry:sources)entry.record.eraseMasks.push_back(mask(99971,64));
+    compare(cached);
+    for(auto& entry:sources)entry.record.eraseMasks.pop_back();
+    compare(cached);
+    for(auto& entry:sources)entry.record.eraseMasks.push_back(mask(99972,90));
+    const auto branched=compare(cached);
+    require(branched.retainedBytes==erased.retainedBytes,"replacement history accumulated clean crops");
+#if defined(G5_TEST_WEBGL)
+    require(branched.cpuCoverageTiles==warm.cpuCoverageTiles,"replacement history rebuilt coverage");
+#endif
+    for(auto& entry:sources)entry.record.eraseMasks.clear();
+    require(compare(cached).retainedBytes==warm.retainedBytes,"undo retained redundant clean crops");
+    auto altered=std::get<CompactStrokeReferenceCommand>(sources[0].command).content.get();
+    altered.stroke.config.color={.75,.1,.4,1};
+    sources[0].command=CompactStrokeReferenceCommand{altered};
+    sources[0].record.content=altered;
+    sources[0].record.eraseMasks.push_back(mask(99973,45));
+    compare(cached);
+    compare(cached,{1.1,0,0,1.1,-2,0});
+
+    // There is room for the final images, but not for two clean copies too.
+    SkiaRenderer limited;
+    RenderCacheOptions small;small.maxBytes=warm.retainedBytes;
+    require(limited.setRenderCacheOptions(small),"V1 budget");
+    sources[0].record.eraseMasks.clear();
+    compare(limited);
+    for(auto& entry:sources)entry.record.eraseMasks.push_back(mask(99974,50));
+    require(compare(limited).retainedBytes<=small.maxBytes,"V1 base exceeded the raster cap");
+}
+
 void checkEraseScratchDamage() {
+    checkV1EraseCrops();
     PartialUpdateTestSurface target,reference;
     reference.partial=false;
     require(target.resize(256,128).code==BackendSubmissionCode::kAccepted&&

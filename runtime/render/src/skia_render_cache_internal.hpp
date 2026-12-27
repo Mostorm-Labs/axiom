@@ -100,7 +100,8 @@ class SkiaRenderCache final {
     enum class InkDraw {kSkipped,kDrawn,kRetry};
     InkDraw drawDamagedInk(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,ImageResourceResolver*,SkiaTextResources*,const CompactDeviceGrid*);
     bool compositeRetainedRun(SkCanvas&,const FramePlan&,std::size_t& index,bool inkPass=false);
-    std::size_t drawHistoricalMasks(SkCanvas&,const ReferenceTraversalEntry&,const SkIRect* inkPixels=nullptr);
+    std::size_t drawHistoricalMasks(SkCanvas&,const ReferenceTraversalEntry&,const SkIRect* inkPixels=nullptr,
+                                    bool countSubmissions=false);
     std::shared_ptr<SkiaInkLayers> navigationBodies()const{return inkLayers_;}
     void clear() noexcept;
     // Entering live erasure changes the useful representation. Retire old
@@ -229,12 +230,17 @@ class SkiaRenderCache final {
         scene::SharedVector<semantic::EraseMaskRecord> masks;
         semantic::Transform2D transform;
         semantic::PropertyBag properties;
+        foundation::BoardColorMode colorMode=foundation::BoardColorMode::kLight;
         SourceRetentions sources;
         resources::ResourceLease pixels,metadata;
         std::uint64_t targetEpoch=0,resourceEpoch=0;
     };
+    // The clean crop and its original raster lease belong to one V1 entry.
+    // They cannot outlive the material or be shared with a different object.
+    struct CleanCrop {sk_sp<SkImage> image;resources::ResourceLease pixels;};
     struct Entry {RenderCacheValidity validity;sk_sp<SkImage> image;SkIRect bounds;std::size_t bytes=0;std::uint64_t used=0;
-        std::shared_ptr<Material> material;resources::ResourceLease metadata;};
+        std::shared_ptr<Material> material;resources::ResourceLease metadata;CleanCrop clean{};};
+    bool canReuseCleanCrop(const ReferenceTraversalEntry&,const Entry&)const;
     bool equivalentMaterial(const ReferenceTraversalEntry&,const ReferenceTraversalEntry&);
     bool aliasMaterial(const ReferenceTraversalEntry&,const RenderCacheValidity&,const SkIRect&);
     void eraseEntry(std::unordered_map<foundation::ObjectId,Entry,foundation::ObjectIdHash>::iterator);
@@ -263,7 +269,7 @@ class SkiaRenderCache final {
     struct Pending {foundation::ObjectId id;RenderCacheValidity validity;SkIRect crop;std::unique_ptr<CompactStrokeRasterJob> raster;};
     std::unique_ptr<Pending> pending_;
     enum class AdmissionKind {kRaster,kEmpty,kDirect,kComposite};
-    struct Admission {SkIRect crop;AdmissionKind kind=AdmissionKind::kRaster;};
+    struct Admission {SkIRect crop;AdmissionKind kind=AdmissionKind::kRaster;bool reuseClean=false;};
     std::unordered_map<foundation::ObjectId,Admission,foundation::ObjectIdHash> admissions_;
     bool admissionReady_=false,streamFrame_=false,compositeReady_=false;
     sk_sp<SkSurface> composite_;
@@ -286,7 +292,8 @@ class SkiaRenderCache final {
     bool ensureScratch(SkCanvas&,bool mandatory=false);
     SkMatrix entryMatrix(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&)const;
     void configureScratch(SkCanvas&,const FramePlan&,const SkMatrix&);
-    bool store(SkCanvas&,const ReferenceTraversalEntry&,const RenderCacheValidity&,const SkIRect&,bool composite,bool preservePrepared=false);
+    bool store(SkCanvas&,const ReferenceTraversalEntry&,const RenderCacheValidity&,const SkIRect&,
+               bool composite,bool preservePrepared=false,bool retainClean=false);
     void noteCoverage(const CompactRasterWork&);
     resources::ResourceLease scratchLease_;
     sk_sp<SkSurface> scratch_;
