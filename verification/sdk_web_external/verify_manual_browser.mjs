@@ -78,7 +78,19 @@ try {
     throw new Error('selected Rectangle tool is not indicated');
   if (await evaluate(`document.getElementById('external-ink-tool').getAttribute('aria-pressed')`) !== 'false')
     throw new Error('previous tool remains indicated');
-  await until(`(()=>{const c=document.getElementById('surface'),g=c.getContext('webgl2'),p=new Uint8Array(4),f=g.getParameter(g.FRAMEBUFFER_BINDING);g.bindFramebuffer(g.FRAMEBUFFER,null);g.readPixels(800,c.height-680,1,1,g.RGBA,g.UNSIGNED_BYTE,p);g.bindFramebuffer(g.FRAMEBUFFER,f);return p[2]>p[0]+20 && p[3]>0;})()`,'rectangle visible on canvas');
+  // A thin selection or guide line may cross the center pixel. Require the
+  // blue fill across the interior of the rectangle at DPR 2.
+  await until(`(()=>{
+    const c=document.getElementById('surface'), g=c.getContext('webgl2');
+    const size=64, pixels=new Uint8Array(size*size*4), saved=g.getParameter(g.FRAMEBUFFER_BINDING);
+    g.bindFramebuffer(g.FRAMEBUFFER,null);
+    g.readPixels(800-size/2,c.height-680-size/2,size,size,g.RGBA,g.UNSIGNED_BYTE,pixels);
+    g.bindFramebuffer(g.FRAMEBUFFER,saved);
+    let blue=0;
+    for(let i=0;i<pixels.length;i+=4)
+      if(pixels[i+2]>pixels[i]+20 && pixels[i+3]>0) blue++;
+    return blue>=size*size*0.90;
+  })()`,'rectangle visible on canvas');
   if (!await evaluate(`!!Module._sdk_connector_preset && Module._sdk_connector_preset()===2 && !!Module._sdk_connector_count_by_routing`))
     throw new Error('new connector routing does not default to orthogonal');
   await clickButton('external-select');
