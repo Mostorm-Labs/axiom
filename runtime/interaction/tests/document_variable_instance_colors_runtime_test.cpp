@@ -110,6 +110,13 @@ int main() {
     require(foreignResult.issue == InstanceColorReadIssue::foreign_owner && !foreignResult.value, "foreign view rejected");
     const auto absent = read(foreign, *foreignView, f.instance, child, f.materialChild);
     require(absent.issue == InstanceColorReadIssue::unavailable && !absent.value, "absent design state rejected");
+    colorIs(readDirectInstanceFillColor(owner, *view, f.instance, f.sourceChild), blue,
+            Source::override_value, "current direct mapping");
+    colorIs(readDirectInstanceFillColor(owner, *view, f.sibling, f.sourceChild), blue,
+            Source::mode, "sibling direct mapping");
+    noValue(readDirectInstanceFillColor(owner, *view, f.instance, f.materialChild), "materialized is not source");
+    noValue(readDirectInstanceFillColor(owner, *foreignView, f.instance, f.sourceChild), "foreign mapping owner");
+    noValue(readDirectInstanceFillColor(owner, *beforeOperation, f.instance, f.sourceChild), "stale mapping owner");
     auto result = read(owner, *view, f.instance, child, f.materialChild);
     colorIs(result, blue, Source::override_value, "explicit equal override on actual owner");
     require(result.value->document == owner.documentId() && result.value->generation == owner.semanticGeneration() &&

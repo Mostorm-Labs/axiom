@@ -27,6 +27,12 @@ struct InstanceColorReadResult final {
     semantic::DocumentId, semantic::SemanticGeneration, semantic::ObjectId instance,
     const semantic::SourcePath&, semantic::ObjectId materialized) noexcept;
 
+// Resolve a direct source through the owner's live mapping. The caller
+// cannot supply a definition or materialized identity from another instance.
+[[nodiscard]] InstanceColorReadResult readDirectInstanceFillColor(
+    const CanvasEditingRuntime&, const semantic::SemanticReadView&,
+    semantic::ObjectId instance, semantic::ObjectId source) noexcept;
+
 // Diagnostic projection of one target per domain. These owned values do not
 // authorize layout, publication or a write. The instance path is borrowed only
 // for the synchronous call. Any failed projection discards the entire result.

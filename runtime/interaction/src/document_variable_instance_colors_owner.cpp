@@ -49,6 +49,29 @@ InstanceColorReadResult readInstanceFillColor(const CanvasEditingRuntime& owner,
             InstanceColorReadValue{document, generation, *epoch, *revision, *result->value}};
 }
 
+InstanceColorReadResult readDirectInstanceFillColor(const CanvasEditingRuntime& owner,
+    const semantic::SemanticReadView& view, semantic::ObjectId instance, semantic::ObjectId source) noexcept try {
+    using Issue = InstanceColorReadIssue;
+    if (!view.isOwnerBound()) return {};
+    if (!view.isCurrent()) return {Issue::stale, InstanceColorError::none, {}};
+    if (!owner.ownsSemanticReadView(view)) return {Issue::foreign_owner, InstanceColorError::none, {}};
+    const auto mapping = owner.withAuditedDesignDocument(view,
+        [&](const semantic::DesignStateV1&, std::span<const semantic::ObjectRecord> objects,
+            const semantic::ResourceManifest&) -> std::optional<semantic::InstanceMapping> {
+            const auto it = std::ranges::find(objects, instance, &semantic::ObjectRecord::id);
+            if (it == objects.end() || it->kind != semantic::ObjectKind::kComponentInstance) return {};
+            const auto* value = std::get_if<semantic::ComponentInstanceContentV1>(&it->content);
+            if (!value) return {};
+            const semantic::SourcePath path{{value->definition_id, source}};
+            const auto found = std::ranges::find(value->mappings, path, &semantic::InstanceMapping::source);
+            if (found == value->mappings.end()) return {};
+            return *found;
+        });
+    if (!mapping || !*mapping) return {Issue::rejected, InstanceColorError::invalid_input, {}};
+    return readInstanceFillColor(owner, view, view.documentId(), view.generation(), instance,
+                                 (*mapping)->source, (*mapping)->materialized_id);
+} catch (...) { return {}; }
+
 std::optional<ThemeProjection> readThemeProjection(const CanvasEditingRuntime& owner,
     const semantic::SemanticReadView& view, semantic::DocumentId document,
     semantic::SemanticGeneration generation, const ThemeTargets& targets) noexcept {
