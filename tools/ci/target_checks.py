@@ -304,10 +304,14 @@ def mac(tasks):
     build = OUT / "ci-native-build-macos-arm64"
     passed = set()
     tests = {}
-    if "apple-build" in tasks:
-        for target in ("macos-arm64", "ios-arm64", "ios-simulator-arm64"):
+    apple = {"apple-build", "apple-runtime"} & set(tasks)
+    if apple:
+        platforms = ["macos-arm64", "ios-arm64"]
+        if "apple-build" in apple:
+            platforms.append("ios-simulator-arm64")
+        for target in platforms:
             compiled(OUT / ("ci-native-build-" + target), "metal_surface.mm")
-    if "metal" in tasks:
+    if {"metal", "apple-host"} & set(tasks):
         tests["SDKAppleHost"] = "axiom_apple_host_tests"
     if "native-abi" in tasks:
         tests.update(SDKNativeCConsumer="axiom_native_c_tests", SDKNativeHeadless="axiom_native_headless_tests")
@@ -319,24 +323,28 @@ def mac(tasks):
     if "materials" in tasks:
         for material in ("marker", "chalk", "crayon", "drywet", "watercolor-wash", "pencil-grain"):
             tests["InkV2Material-" + material] = "axiom_ink_v2_material_tests"
+    if "ink-work" in tasks:
+        tests["InkV2Work"] = "axiom_ink_v2_work_tests"
+    if {"materials", "ink-work"} & set(tasks):
         tests["InkV2RetinaPreview"] = "axiom_ink_v2_work_tests"
     render = set(tasks) & render_routes.TESTS.keys()
     for task in sorted(render):
         tests.update(render_routes.TESTS[task])
-    if tests or "apple-build" in tasks:
+    if tests or apple:
         # Keep the installed copy and evidence unchanged. Reuse the locked
         # SDK paths and toolchain in the current Mac Ninja configuration.
         include = Path("tools/ci/render_checks.cmake").resolve()
         run("cmake", "-S", ".", "-B", build, "-DBUILD_TESTING=ON", "-DCANVAS_RENDER_BUILD_TESTS=ON",
-            *(["-DCMAKE_PROJECT_INCLUDE=" + str(include)] if render else []))
+            *(["-DCMAKE_PROJECT_INCLUDE=" + str(include)] if render or "ink-work" in tasks else []))
         if "materials" in tasks:
             materials(build)
-        if "apple-build" in tasks and "metal" not in tasks:
+        if apple and "SDKAppleHost" not in tests:
             run("cmake", "--build", build, "--parallel", "3", "--target", "axiom_apple_host_tests")
         if tests:
             ctests(build, tests)
         passed.update(render)
-        passed.update(set(tasks) & {"apple-build", "metal", "native-abi", "materials"})
+        passed.update(set(tasks) & {"apple-build", "apple-runtime", "apple-host", "metal",
+                                    "native-abi", "materials", "ink-work"})
     if "cli-mac" in tasks or "project-cli" in tasks:
         mac_cli()
         if "cli-mac" in tasks:
@@ -363,11 +371,12 @@ def mac(tasks):
             with running_server(OUT / "ci-web-demo") as url:
                 node_tests("verification/w6-project/web-demo.test.mjs", env=dict(env, AXIOM_W6_DEMO_URL=url))
             passed.add("project-roundtrip")
-    if "rn-apple" in tasks:
-        for platform, names in (("ios", ("ios-arm64", "ios-simulator-arm64")),
-                                ("macos", ("macos-arm64",))):
+    hosts = {"rn-apple", "rn-ios", "rn-macos"} & set(tasks)
+    for platform, names in (("ios", ("ios-arm64", "ios-simulator-arm64")),
+                            ("macos", ("macos-arm64",))):
+        if "rn-apple" in hosts or "rn-" + platform in hosts:
             rn_host(platform, {name: OUT / ("ci-native-install-" + name) for name in names})
-        passed.add("rn-apple")
+    passed.update(hosts)
     return passed
 
 

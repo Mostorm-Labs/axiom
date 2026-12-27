@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.ci import classify, impact, target_checks as checks, targets
+from tools.ci import apple_targets, classify, impact, target_checks as checks, targets
 from tools.ci.test_impact import Repository
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,20 +45,25 @@ class Selection(Repository):
             "runtime/control/src/canvas_control_service.cpp": ("web", "control"),
             "runtime/interaction/src/selection_session.cpp": ("web", "selection"),
             "runtime/input/src/input_router.cpp": ("web", "input"),
+            "runtime/render/tests/ink_v2_work_test.cpp": ("macos", "ink-work"),
         }
         for task, stems in targets.INTERACTION.items():
             for stem in stems:
                 cases[f"runtime/interaction/src/{stem}.cpp"] = ("ci web", task)
                 cases[f"runtime/interaction/tests/{stem}_test.cpp"] = ("ci", task)
-        self.assertEqual(set(cases), set(targets.PRIVATE))
+        # Apple paths require real host definitions and per-slice assertions.
+        from tools.ci.test_apple_targets import CASES
+        self.assertEqual(set(cases) | set(CASES), set(targets.PRIVATE))
         for path, (lanes, tasks) in cases.items():
             with self.subTest(path=path):
+                # Each fixture starts at its immediate parent, even if the
+                # previous assertion failed. Still require exactly one edit.
+                self.start = self.git("rev-parse", "HEAD")
                 plan = self.edit(path, count=1)
                 self.assertEqual(plan["selected"], lanes.split())
                 self.assertEqual(plan["targets"], tasks.split())
                 self.assertEqual(plan["reasons"][0]["target_rule"]["decision"],
                                  "verified private implementation")
-                self.start = plan["head"]
 
     def test_two_platforms_and_shared_producers(self):
         plan = self.edit(METAL, RNW)
@@ -108,9 +113,12 @@ class Selection(Repository):
     def test_build_drift_policy_and_unknown_never_grant_reductions(self):
         self.write("runtime/render/CMakeLists.txt", "# change\n" + Path("runtime/render/CMakeLists.txt").read_text())
         self.start = self.commit()
-        plan = self.edit(WEB)
-        self.assertTrue(classify.CORE <= set(plan["selected"]))
-        self.start = plan["head"]
+        for path in (WEB, "runtime/render/tests/ink_v2_work_test.cpp"):
+            plan = self.edit(path, count=1)
+            self.assertTrue(classify.CORE <= set(plan["selected"]))
+            self.assertEqual(plan["reasons"][0]["target_rule"]["decision"],
+                             "consumer or build declaration changed")
+            self.start = plan["head"]
         plan = self.edit(ANDROID, "tools/ci/policy/targets.json")
         self.assertIn("ci", plan["selected"])
         self.assertIn("windows", plan["selected"])
@@ -239,10 +247,10 @@ class Evidence(unittest.TestCase):
         ordered = targets.combine(self.selected, tasks)
         self.selected = sorted(self.selected)
         plan = dict(self.source, selected=self.selected, tasks=ordered, mac="headless",
-                    policy=targets.digest(), simulator=True)
+                    policy=targets.digest(), simulator=True, apple_targets=sorted(apple_targets.ALL))
         outputs = dict(plan=json.dumps(plan), selected=json.dumps(self.selected),
                        targets=json.dumps(ordered), groups=json.dumps(targets.groups(ordered)),
-                       mac="headless", simulator="true")
+                       mac="headless", simulator="true", apple_targets=json.dumps(plan["apple_targets"]))
         self.needs = {"classify": dict(result="success", outputs=outputs)}
         for executor in targets.groups(ordered):
             proof = dict(self.source, executor=executor, passed=targets.subset(executor, ordered))
@@ -340,7 +348,7 @@ not ok 2 - private title
 
     def test_invalid_plan_or_dispatch(self):
         outputs = self.needs["classify"]["outputs"]
-        for field in ("targets", "groups", "simulator", "selected", "mac"):
+        for field in ("targets", "groups", "simulator", "selected", "mac", "apple_targets"):
             with self.subTest(field=field), patch.dict(outputs, {field: "[]"}), self.assertRaises(ValueError):
                 self.check(self.needs)
         plan = json.loads(outputs["plan"])

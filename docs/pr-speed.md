@@ -5,7 +5,7 @@
 ## 如何选择
 
 - `tools/ci/render_routes.py` 按已核实源文件、私有头的直接引用、`canvas_runtime_render` 的库声明和实际 CTest 驱动分组。共同祖先、base、head、合并提交中的常规文件、构建声明和两份差异必须符合规则。新增、移除、移动、类型、构建图、平台宏、导出或未知包含关系变化均保留原范围。无法完整取差异时拒绝分类。混改按并集合并，策略修改仍受主线下限约束。
-- 普通私有渲染实现保留 android、apple、headless、macos、rnw、web、windows。Web 在 Chrome 中验证 WebGL 丢失与恢复，Windows 有独立 WARP 回归与真实链接，Apple 保留设备、模拟器和桌面构建，Android 两种 ABI 的 JNI 和模拟器加载均保留，安装后的 Headless 仍消费同一次 Web 构建。独立 WebGL、Metal 和 Android 表面继续按平台构建条件处理。公共头、ABI 和未知来源不能获得私有实现的缩减。
+- 普通私有渲染实现保留 android、apple、headless、macos、rnw、web、windows。Web 在 Chrome 中验证 WebGL 丢失与恢复，Windows 有独立 WARP 回归与真实链接，Apple 默认保留三套 SDK，已证明的 CPU、帧计划与宿主输入按下文拆分，Android 两种 ABI 的 JNI 和模拟器加载均保留，安装后的 Headless 仍消费同一次 Web 构建。独立 WebGL、Metal 和 Android 表面继续按平台构建条件处理。公共头、ABI 和未知来源不能获得私有实现的缩减。
 - 纯测试只要能确认是已注册的原地修改，就由一台托管 Mac 使用同一已安装 SDK 对应的本机构建目录编译驱动并执行 CTest。独立审查机分派不能替代 Mac 的目标回执。仅测试驱动追加 `-UNDEBUG`，生产库仍用 Release。按任务合并构建目标，校验 JUnit 精确集合，禁用、缺失、未执行或失败均不出具回执。
 - CPU 精确核与协议、几何与擦除、帧与可见性、缓存、文字、Headless、GPU 恢复和画笔共八组 18 项。额外四项从真实树中读取 CTest 名称和驱动配对。缓存、几何、文字、画笔和 Headless 的相关改动追加已登记的合批、边界与对象连续段用例。删除旧登记仍要求执行，防止静默缺测。SkSL 另核对实际生成命令及材质。资源脚本还被 `verification/runtime_qualification/CMakeLists.txt` 调用，Linux 用全字节范围样本生成头并编译执行，验证字体原有接口。
 - `runtime/interaction` 的 gesture_arbiter、multi_contact_coordinator、viewport_constraints 选 `gestures`，transform_session、transform_handle_drag、eraser_session 选 `transforms`。六个已登记驱动单改仅需 Linux，六个实现另加 Web。前两组共七项，与选区、历史、控制、路由的四项复用同一 Debug 图。未登记的普通 C++ 保留原消费者。
@@ -85,13 +85,75 @@ GitHub Jobs API 给出作业和步骤的整秒时间。取两个首轮成功的 
 
 Linux 分类后 Web SDK 与已有独立原生工作的托管 Mac 并行。Mac 依次完成原生安装、选中的设备和模拟器验证、原生消费者，在首次安装 Web 前汇合。纯 Web 不申请 Mac。纯安装启动验证和单独 MCP 等待 Web 成功后按输出 ID 下载。组合路径只执行一次安装启动回归。受信图同时要求 SDK、托管 Mac 及全部选择项成功。
 
-`web_handoff.py` 只在下载步骤使用只读令牌，重定向不转发令牌。每 15 秒核对一次，最长 900 秒，步骤另有限时。要求同一正式工作流、运行、PR head、生产轮次、受测合并和树、唯一成功生产作业、唯一未过期制品、ID、大小、外层 SHA-256 和唯一内层 SDK ZIP 摘要。下载后再次核对运行状态。上游失败、超时、截断、歧义、旧树、包损坏或已有目的目录均阻断。门禁独立比对两端制品身份、分类树及已有安装回执。
+`web_handoff.py` 只在下载步骤使用只读令牌，重定向不转发令牌。每 15 秒核对一次，最长 900 秒，步骤另有限时。要求同一正式工作流、运行、PR head、生产轮次、受测合并和树、唯一成功生产作业、唯一未过期制品、ID、大小、外层 SHA-256 和唯一内层 SDK ZIP 摘要。工作流总状态可能为 `queued` 或 `in_progress`，均要求结论为空，且同轮唯一的托管 Mac 已在当前运行器上执行，未结束也无结论。等待时固定 Mac、运行器和 Web 作业 ID。下载前后用只读权限复核 PR 的 head 和 merge 引用、同轮作业、制品清单及工作流状态。其他作业仍在运行不能替代本机证据。上游失败、超时、截断、歧义、旧树、包损坏或已有目的目录均阻断。门禁独立比对两端制品身份、分类树及已有安装回执。
 
 保持原容量控制器的作业名与两次恢复预算。正常只接受当前轮次。定向恢复会将成功的 Web 作业复制到新尝试，分配新 ID 和创建时间。只在原 Mac 未分配、零步且容量取消形态匹配，复制条目完成早于创建、执行器、起止及步骤完全相同，且没有新生产者时，才沿同一运行追溯原生产尝试。真实重新构建后必须用新件。是否允许发起恢复仍由既有控制器核对基线、注解和失败集合。
 
 - [#263 正式运行](https://github.com/Mostorm-Labs/axiom/actions/runs/52036602491) 总耗时 1773 秒。Web 排队 2 秒、执行 421 秒，Mac 排队 3 秒、执行 1226 秒。Windows 比 Mac 晚 40 秒结束，之后门禁排队 4 秒、执行 9 秒。原生三段共 643 秒，理论最多重叠约 421 秒，仅提前 Mac 不会缩短当时的 Windows 关键路径。
 - [#264 首轮](https://github.com/Mostorm-Labs/axiom/actions/runs/52044300427/attempts/1) Web 排队 3 秒、执行 468 秒。Mac 零步未接单，902 秒后取消。Android 模拟器作业持续 1167 秒，决定首轮门禁启动时间。[第二轮 Mac](https://github.com/Mostorm-Labs/axiom/actions/runs/52044300427/job/160929531950) 排队 605 秒、执行 897 秒，原生三段共 653 秒。只在有容量且耗时可比时，原生与 Web 才可能重叠约 468 秒。恢复轮复用首轮 Web，无第二次构建。
 - 以上是旧运行和重叠上限。新增加的真实渲染测试、资源探针、排队和机器差异均会改变最终耗时，须以新正式运行的门禁完成时间复核。
+
+## Apple 组合验证
+
+### 开发者如何查计划
+
+`tools/ci/apple_targets.py` 记录目标与消费关系。`targets.py` 检查共同祖先、原分支、基线和合并提交中的常规文件及构建声明。`impact.py` 按文件取并集，叠加受信计划后输出 `apple_targets`。单项变更的例子如下，表中仅列 Apple 部分，其他平台仍按原依赖选取。
+
+| 输入或消费者 | 桌面 | 设备 | 模拟器 | G0 适配器 | 依据和额外验证 |
+|---|---|---|---|---|---|
+| 仅 `verification/sdk_controller/apple_host_test.mm` | 是 | — | — | — | `sdk/native/CMakeLists.txt` 限定 AppKit 目标，运行 SDKAppleHost |
+| 仅 `demos/react-native/hosts/macos/macos/AxiomSdkConsumer/AppDelegate.swift` | 是 | — | — | — | 固定 Xcode 工程，RN macOS 宿主 |
+| Headless 或 CLI | 是 | — | — | — | Headless 还需同轮 Web 安装与回执。CLI 保留 Windows，桌面部分复用 SDK 的独立签名副本 |
+| iOS 宿主已登记的本地源或启动画面 | — | 是 | 是 | — | `AxiomDemoGlass.mm` 等在工程内。RN 通过 `native_package.py` 将两份安装组为 XCFramework，再编译模拟器宿主 |
+| `cmake/ios.toolchain.cmake` 的受限字面设置 | — | 是 | — | — | 检查 CMakePresets、工具链语句与最终 Mach-O |
+| `cmake/ios-simulator.toolchain.cmake` 的受限字面设置 | — | — | 是 | — | 限于固定平台、架构、最低系统版本的字面配置，新增指令走完整范围 |
+| `verification/native/platform/apple` 已登记的四份源或测试 | — | — | — | 是 | G0 独立工程生成 iPhone 与 iPadOS 逻辑证据。实查 Ninja 图含五个翻译单元，没有产品 Metal、CPU 内核和 RN UI |
+| 已登记的私有 CPU 内核和帧计划普通修改 | 是 | 是 | — | — | `apple-runtime` 核对两个 Metal 对象，仍编译 SDKAppleHost，并保留相应渲染测试 |
+| 共享 Metal、原生 ABI、共享构建图或未知输入 | 是 | 是 | 是 | 是 | 设备与模拟器分别编译。Metal 运行 SDKAppleHost，ABI 验证符号与消费者，其他任务按变更并入 |
+
+此处的 iOS 是交叉编译。未声明真机执行。未登记的共享普通 C++ 修改保留原检查，只有可核实的就地实现修改才可沿用旧的免模拟器范围。新增、删除、移动、权限、跨平台条件、公共接口和构建声明变化保留或扩大检查，差异不完整时拒绝生成计划。修改策略和执行器时在受信基线强制范围之上取并集。单独的 iOS 设备变更混入 macOS AppDelegate 时两者各构建一次，再混入 Metal 时还要加入模拟器与 G0。
+
+`pr-mac.yml` 只申请一次托管 Mac。安装 Web 的步骤仍验证同轮制品。每份原生 SDK 都必须有对应平台的安装、文件摘要、合并提交、树、运行、尝试和唯一上传编号。G0 的参考工作区与证据独立。`apple` 矩阵按实选 iOS 切片展开，`apple_adapter` 仅在需要时汇总。未选项必须跳过，选中项必须真实成功。门禁同时核对受测树、目标集合、上传编号、每一步的 outcome 与汇总结果，拒绝早于本次分类的组合回执。受审单项路径只接受原控制器能完整表达的组合，容量恢复和正式发布工作流不变。
+
+### 同机慢测对照
+
+[原托管 Mac 作业](https://github.com/Mostorm-Labs/axiom/actions/runs/52051017189/job/160942274316) 排队 5 分 04 秒，执行 29 分 35 秒。桌面、设备、模拟器依次执行 5 分 26 秒、4 分 50 秒、4 分 34 秒，均为 252 条 Ninja 操作。目标测试步骤 9 分 34 秒，其中 G5RenderCache 165.25 秒、InkV2RetinaPreview 66.22 秒。原日志无 PCH 或编译任务缓存记录。原作业为 Xcode 16.4。
+
+以下是另一台本地 arm64 Mac 的同机对照。使用 Xcode 26.3、同一锁定依赖、Release、CMake 3.30.5、Ninja 和 PR 的 `render_checks.cmake`，基线为 `90da6374`。连续运行原版三次，替换两个测试文件与对应 CPU 合成实现后再连续运行三次。两组均使用原始 SDK 配置，计时不含编译。对照仅说明本机差异。
+
+| CTest | 原三次，秒 | 改后三次，秒 | 中位数变化 |
+|---|---|---|---|
+| G5RenderCache | 90.55 / 97.20 / 88.11 | 30.25 / 30.17 / 30.37 | 90.55 → 30.25，降低 66.6% |
+| InkV2RetinaPreview | 40.04 / 36.59 / 34.86 | 5.47 / 5.13 / 5.19 | 36.59 → 5.19，降低 85.8% |
+
+- 临时分段计时定位到 `checkCapacityBoundedEraseDamage` 约 83.63 秒。Apple 原生按仿射开关和两种缓存预算分四组并发，每组各有渲染器、表面和完整重绘对照。九种笔刷与版本组合、16 个笔画、每笔 129 个点、连续 12 步擦除、取消、顺序变化、失败恢复和最终校验都保留。子任务异常通过 `future.get()` 回传。临时反例只改一个工作线程中第 950 帧的一个字节，原逐像素断言失败。
+- Retina 中水彩约 31.78 秒，采样集中在 CPU 对整幅画布执行水彩材质噪声。仅对可直接访问的 RGBA 8888、受限无纵向平移的缩放及 v3 水彩，将最终着色限制在真实非黑覆盖所在的行带，两侧各保留两行。其余格式、变换和 GPU 路径保持整幅合成。临时探针逐帧读回三种笔刷各 80 次追加与 3 次多触点合成，共 249 帧 2000×1300 RGBA 数据，前后逐字节一致。保留工作量、32 MiB、空提交等断言，并增加实际笔画、各触点与空白区域检查。将计数临时改为 1921 会触发原 1920 上限。两个临时反例和读回工具只在隔离副本运行。
+- 修改 `ink_v2_work_test.cpp` 还验证同一驱动的 InkV2Work。与材质测试重叠的 Retina 只执行一次。
+
+### 编译与复用边界
+
+原 Ninja 日志中 semantic、render、editor 分别累计约 91、77、71 个编译秒，含并行重叠。仅在 `pr-mac.yml` 的非发布 SDK 验证中，`apple_pr.cmake` 为这三个库及 scene、interaction、composition、ink 生成目标私有的标准库 PCH。跳过生成源和使用独立设置的文件，不跨语言或库共享。每个平台实查 7 份 PCH，176 条编译命令使用了 PCH。后续打开 BUILD_TESTING 继续复用同一 SDK 的构建目录，保持测试驱动的断言设置。
+
+每个 SDK 均从新目录启动。Xcode、Clang 可执行文件内容和版本、SDK 路径与构建号、arm64 目标三元组、最低系统和 Release 配置参与命名。Apple Clang 的依赖扫描还纳入实际源文件、间接包含、PCH 与编译参数。每套编译前用小程序验证首次未命中、删除输出后重新命中且字节相同，以及依赖、源码和选项变化后均不命中。探针不支持时执行无 CAS 的冷编译。真实构建或证据失败直接失败。不会从远端恢复或向后续任务上传编译缓存。PR、其他运行、主线和发布均不能导入本轮存储。脚本核对安装框架的 Mach-O 平台、架构和最低系统版本。设备和模拟器即使都是 arm64 也不能相互替代。
+
+本机使用锁定的离线依赖与六路 Ninja，以下时间包含本机其他工作带来的争用，尤其是模拟器。冷启动计到安装、平台证据校验完成。热重建只计临时目录中清除 `axiom_native` 产物后重建该目标，含所有未使用缓存的命令和链接，不含重新安装。二者口径不同。普通 PR 不主动清理或重复构建来制造命中。
+
+| SDK | 冷构建秒 | 清产物后重建秒 | 实际编译命中 / 未命中 | 摘要相同的运行时 C++ 对象 |
+|---|---:|---:|---:|---:|
+| macOS | 70.73 | 15.92 | 208 / 0 | 192 / 192 |
+| iPhoneOS | 77.37 | 16.34 | 208 / 0 | 192 / 192 |
+| iPhoneSimulator | 115.87 | 21.15 | 208 / 0 | 192 / 192 |
+
+- 每个 SDK 都先验证不改输入时 Ninja 没有工作，计为零命中。然后只在临时工程清理该目标，按 `-Rcompile-job-cache-hit` 统计真实编译器重用。首次全冷构建不预支热重建收益。本机最初的桌面 SDK 编译和链接约 68.49 秒，加 PCH 和空缓存后约 68.50 秒，未观察到可靠的首次构建提速。常规收益主要来自按需省去整套无关 SDK、测试提速及同机后续复用。
+- 实际 macOS 工程分别改变 `frame_plan.cpp`、`frame_plan.hpp` 和 Release 宏。每次分别产生 1、1、2 次未命中，恢复后分别有 1、1、2 次命中且对象摘要恢复。三份框架按三种平台互验，只有各自的预期平台通过。桌面安装之后复用构建图执行 32 个 CTest，含两项慢测、InkV2Work、原生 ABI 和渲染驱动，全部通过。SDKAppleHost 在这组中只编译。
+- 每套工程生成的 36 个 Protobuf 源和头及 15 个 SkSL 头摘要逐一相同。每套 16 条对应生成命令合计不足一秒，继续按各自 Ninja 依赖单独生成，避免平台间等待和额外传输。
+- [#265 的正式计划](https://github.com/Mostorm-Labs/axiom/actions/runs/52051017189) 包含 20 类、30 项、6 组。按合入提交 `90da6374` 的双亲及相同树回放，类别、目标、分组及 Apple 完整组合均一致。31 个冻结样本的原范围和原目标均通过回放。#263、#264 在当前策略回放时也仍需完整 Apple 组合。上面的单项和混合输入来自临时 Git 合并及工作流条件模拟，只有新规则成为受信基线后普通改动才适用。托管机的 Xcode、可用编译器功能、排队、实际 PR 关键路径以当轮日志为准。
+
+### Apple 复验与回退
+
+运行 `python3 -m unittest tools.ci.test_apple_targets tools.ci.test_apple_build tools.ci.test_pr_gate` 和 `node --test .github/routing/apple-result.test.cjs`。编译器实测需要 Mac 和三套 SDK。用 `python3 tools/ci/impact.py --replay` 复查冻结样本。对照原生构建的 `apple` 字段、实际 Ninja 命令及 Mach-O，区分 PCH 消费数与 CAS 命中数。检查 `pr-plan` 和门禁的已选目标，特别是 iOS 矩阵、适配器及同轮 Web 交接。
+
+分流问题可把 `tools/ci/policy/targets.json` 中对应的 `apple-host`、`ios-toolchain`、`apple-reference`、`rn-ios`、`rn-macos`、`ink-work` 或 `render` 调回 legacy。全局回退使用原有 mode。工具链问题可先关闭 `apple_build.graph` 的 CAS 选项，保留 PCH 和实际 SDK 构建。如需回退整个编译改动，应同步恢复验证入口、构建文件、证据校验和合同测试，保留各平台必测结果。渲染和慢测优化可独立回退。所有回退仍经 PR 和受信下限验证。
 
 ## 复验与回退
 

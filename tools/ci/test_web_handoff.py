@@ -17,8 +17,12 @@ class Join(TestCase):
         self.now = 0
         self.run = dict(id=7, run_attempt=1, head_sha='h', status='in_progress', conclusion=None,
                         event='pull_request', path='.github/workflows/pr-gate.yml')
-        self.mac = dict(name=handoff.MAC, run_id=7, run_attempt=1, head_sha='h')
-        self.web = dict(self.mac, name=handoff.WEB, status='completed', conclusion='success',
+        self.mac = dict(name=handoff.MAC, run_id=7, run_attempt=1, head_sha='h', id=4, runner_id=3,
+                        runner_name='hosted', labels=['macos-15'], status='in_progress', conclusion=None,
+                        started_at='02', completed_at=None)
+        self.refs = {k: dict(ref=f'refs/pull/8/{k}', object=dict(type='commit', sha=v))
+                     for k, v in (('head', 'h'), ('merge', 'merge'))}
+        self.web = dict(self.mac, name=handoff.WEB, id=5, status='completed', conclusion='success',
                         created_at='01', started_at='02', completed_at='03', steps=[{'name': 'build'}], runner_id=2)
         self.jobs = {1: [self.web, self.mac]}
         archive = BytesIO()
@@ -33,6 +37,8 @@ class Join(TestCase):
         self.items = [self.item]
 
     def fetch(self, path):
+        if path.startswith('git/ref/pull/8/'):
+            return self.refs[path.split('/')[-1]]
         if path == 'runs/7':
             return self.run
         if path.startswith('runs/7/attempts/'):
@@ -49,13 +55,109 @@ class Join(TestCase):
             if ready:
                 self.web.update(status='completed', conclusion='success')
         return handoff.join(self.fetch, '7', self.run['run_attempt'], 'h', 'merge', 'tree', self.dest,
-                            timeout=31, clock=lambda: self.now, sleep=wait)
+                            runner='hosted', ref='refs/pull/8/merge', timeout=31, clock=lambda: self.now, sleep=wait)
 
     def test_late_producer_and_exact_download(self):
         self.web.update(status='in_progress', conclusion=None)
         self.assertEqual(self.join(ready=True), ('7:merge:1:' + self.inner, '88:' + self.outer + ':tree'))
         self.assertEqual(self.now, 15)
         self.assertEqual((self.dest/'axiom-sdk-js.zip').read_bytes(), b'installed')
+
+    def test_queued_requires_this_assigned_consumer_even_when_other_jobs_are_running(self):
+        self.run.update(status='queued')
+        self.jobs[1].append(dict(self.mac, id=12, name='another active job'))
+        for change in (dict(status='queued'), dict(status='completed'), dict(conclusion='cancelled'),
+                       dict(runner_name='different'), dict(runner_id=0), dict(labels=['self-hosted']),
+                       dict(id=0), dict(started_at=None), dict(completed_at='09'),
+                       dict(run_attempt=2), dict(head_sha='other'), dict(run_id=8)):
+            old = self.mac.copy()
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.mac.update(change)
+                self.join()
+            self.mac.update(old)
+            self.assertFalse(self.dest.exists())
+        self.assertEqual(self.join()[1], '88:' + self.outer + ':tree')
+
+    def test_transient_queue_with_late_producer_and_running_then_queued(self):
+        original = self.fetch
+        states = iter(('queued', 'in_progress', 'queued'))
+        self.web.update(status='queued', conclusion=None)
+
+        def get(path):
+            if path == 'runs/7':
+                self.run.update(status=next(states))
+            return original(path)
+        self.fetch = get
+        self.assertEqual(self.join(ready=True)[0], '7:merge:1:' + self.inner)
+        self.assertEqual(self.now, 15)
+
+    def test_no_job_substitution_while_queued(self):
+        self.run.update(status='queued')
+        self.web.update(status='queued', conclusion=None)
+        original = self.fetch
+
+        def get(path):
+            if self.now and 'jobs?' in path:
+                self.web.update(id=91)
+            return original(path)
+        self.fetch = get
+        with self.assertRaisesRegex(ValueError, 'Jobs changed'):
+            self.join(ready=True)
+        self.assertFalse(self.dest.exists())
+
+    def test_identity_or_evidence_changed_mid_join(self):
+        original = self.fetch
+        for obj, changes in (
+                (self.run, dict(status='completed', conclusion='cancelled')),
+                (self.run, dict(status='queued', conclusion='failure')), (self.run, dict(status='waiting')),
+                (self.run, dict(run_attempt=2)), (self.run, dict(event='push')),
+                (self.run, dict(id=9)), (self.run, dict(head_sha='next')), (self.run, dict(path='other')),
+                (self.refs['head']['object'], dict(sha='new')), (self.refs['merge']['object'], dict(sha='new')),
+                (self.refs['head'], dict(ref='refs/pull/9/head')),
+                (self.refs['merge']['object'], dict(type='tree')),
+                (self.mac, dict(status='completed')), (self.mac, dict(id=41)), (self.mac, dict(runner_id=7)),
+                (self.web, dict(id=51)), (self.web, dict(conclusion='failure')),
+                (self.web, dict(status='queued', conclusion=None)),
+                (self.item, dict(expired=True)), (self.item, dict(id=42)),
+                (self.item, dict(digest='sha256:' + 'a'*64))):
+            def get(path):
+                if path.endswith('/zip'):
+                    obj.update(changes)
+                return original(path)
+            previous = obj.copy()
+            self.fetch = get
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.join()
+            obj.update(previous)
+            self.assertFalse(self.dest.exists())
+
+    def test_no_output_for_truncation_duplicates_and_deadline_even_with_queued_run(self):
+        self.run.update(status='queued')
+        original = self.fetch
+        for part in ('jobs', 'artifacts'):
+            def get(path):
+                result = original(path)
+                if part+'?' in path:
+                    result['total_count'] += 1
+                return result
+            self.fetch = get
+            with self.assertRaises(ValueError):
+                self.join()
+        self.fetch = original
+        for job in (self.mac, self.web):
+            self.jobs[1].append(job.copy())
+            with self.assertRaises(ValueError):
+                self.join()
+            self.jobs[1].pop()
+
+        def late(path):
+            if path.endswith('/zip'):
+                self.now += 32
+            return original(path)
+        self.fetch = late
+        with self.assertRaises(TimeoutError):
+            self.join()
+        self.assertFalse(self.dest.exists())
 
     def test_superseded_during_download(self):
         original = self.fetch
@@ -73,7 +175,7 @@ class Join(TestCase):
         self.run.update(run_attempt=2)
         copy = dict(self.web, run_attempt=2, created_at='04')
         self.jobs[2] = [dict(self.mac, run_attempt=2), copy]
-        self.mac.update(conclusion='cancelled', steps=[], runner_id=1, labels=['macos-15'])
+        self.mac.update(conclusion='cancelled', steps=[], runner_id=1, runner_name='', labels=['macos-15'])
         with self.assertRaises(ValueError):
             self.join()
         self.mac.update(runner_id=0)

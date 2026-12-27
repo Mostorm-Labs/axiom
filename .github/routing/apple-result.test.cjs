@@ -67,8 +67,10 @@ test('actual hosted Mac conditions isolate each lane and stop dependent steps',(
     id:block.match(/\bid: (\w+)/)[1],
     condition:block.match(/^        if: "?([^"\n]+)"?$/m)?.[1] || 'true',
   }))
-  function execute(selected, simulator, failure, check_targets=false) {
-    const inputs={selected:JSON.stringify(selected),simulator:String(simulator),check_targets}
+  function execute(selected, simulator, failure, check_targets=false, explicit) {
+    const roles=explicit ?? (selected.includes('apple') ?
+      ['ios-arm64','adapter',...(simulator?['ios-simulator-arm64']:[])] : [])
+    const inputs={selected:JSON.stringify(selected),simulator:String(simulator),check_targets,apple_targets:JSON.stringify(roles)}
     const env={}, results={}
     const success=()=>!Object.values(results).some(step=>step.outcome==='failure')
     const evaluate=expr=>new Function('env','steps','inputs','contains','fromJSON','cancelled','always','success',
@@ -100,7 +102,31 @@ test('actual hosted Mac conditions isolate each lane and stop dependent steps',(
     assert.ok(!ran.includes('targets'))
     assert.ok(!ran.includes('tests') && ran.includes('adapter_upload') && ran.includes('requirements'))
   }
+  for (const [role,steps] of [['ios-arm64',['device','device_upload']],
+      ['ios-simulator-arm64',['simulator','simulator_upload']],
+      ['adapter',['reference','adapter_node','workspace','adapter','adapter_upload']]]) {
+    const ran=execute(['apple'],role==='ios-simulator-arm64',null,false,[role])
+    assert.deepEqual(ran,['checkout','python','node','tools',...steps,'requirements'])
+  }
   const failedDevice=execute(roles,true,'device')
   assert.ok(!failedDevice.includes('device_upload') && failedDevice.includes('simulator_upload') &&
     failedDevice.includes('tests'))
+})
+
+test('summary jobs expand exactly the requested iOS slices and adapter',()=>{
+  const yaml=fs.readFileSync(require.resolve('../workflows/pr-gate.yml'),'utf8')
+  const apple=yaml.split('\n  apple:\n')[1].split('\n  apple_adapter:\n')[0]
+  const adapter=yaml.split('\n  apple_adapter:\n')[1].split('\n  macos:\n')[0]
+  const enabled=job=>job.split('    if: ')[1].split('\n    permissions:')[0].replace(/^>-/,'').trim()
+  const matrix=apple.split('        role: >-')[1].split('\n    uses:')[0].trim().slice(3,-2)
+  const roles=['ios-arm64','ios-simulator-arm64','adapter','macos-arm64']
+  for(let mask=0;mask<16;++mask){
+    const targets=roles.filter((_,i)=>mask & (1<<i))
+    const outputs={apple_targets:JSON.stringify(targets),simulator:String(!!(mask & 2))}
+    const evaluate=expr=>new Function('needs','always','cancelled','contains','fromJSON','return ('+expr+')')(
+      {classify:{outputs}},()=>true,()=>false,(list,value)=>list.includes(value),JSON.parse)
+    const scheduled=evaluate(enabled(apple)) ? evaluate(matrix) : []
+    assert.deepEqual(scheduled,targets.filter(target=>target.startsWith('ios-')))
+    assert.equal(evaluate(enabled(adapter)),targets.includes('adapter'))
+  }
 })
