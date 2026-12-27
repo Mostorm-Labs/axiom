@@ -196,6 +196,7 @@ jobs:
         working-directory: ${{ runner.temp }}/apple-reference
         env:
           AXIOM_EVIDENCE_SOURCE_COMMIT: ${{ github.sha }}
+          AXIOM_PR_BOUNDARY_CACHE: '1'
           AXIOM_APPLE_PHYSICAL_EXECUTION: 'false'
         run: bash .github/routing/apple-adapter.sh
       - uses: actions/upload-artifact@v4
