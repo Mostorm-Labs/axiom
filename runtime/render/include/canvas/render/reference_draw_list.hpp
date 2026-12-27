@@ -77,6 +77,9 @@ struct StickyReferenceCommand final {
 struct GroupReferenceCommand final {
     bool operator==(const GroupReferenceCommand&) const = default;
 };
+struct FrameReferenceCommand final {
+    bool operator==(const FrameReferenceCommand&) const = default;
+};
 struct SectionReferenceCommand final {
     scene::ImmutableValue<semantic::SectionContent> content;
     std::shared_ptr<const text::TextLayoutSnapshot> titleLayout = nullptr;
@@ -113,7 +116,7 @@ using ReferenceCommand = std::variant<
     GroupReferenceCommand,
     BrushStrokeReferenceCommand,
     DabBrushStrokeReferenceCommand,
-    SectionReferenceCommand, TableReferenceCommand, CompactStrokeReferenceCommand>;
+    SectionReferenceCommand, TableReferenceCommand, CompactStrokeReferenceCommand, FrameReferenceCommand>;
 
 struct ReferenceTraversalEntry final {
     RuntimeSceneRecord record;

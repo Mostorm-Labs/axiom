@@ -16,6 +16,8 @@
 
 namespace canvas::input { struct PlatformPointerBatch; }
 namespace canvas::semantic { struct Operation; }
+namespace canvas::sdk { class Session; }
+namespace canvas::interaction::internal { class SessionFramePublication; }
 namespace canvas::runtime {
 class RuntimeComposition;
 class RuntimeCompositionCore;
@@ -98,6 +100,7 @@ class RuntimePlatformAccess final {
   [[nodiscard]] static bool setInkPreviewColor(
       RuntimeComposition&, std::optional<RgbaColor>) noexcept;
   using PreparedEncodedPublication=bool(*)(void*,const semantic::Operation&,std::span<const std::uint8_t>)noexcept;
+  [[nodiscard]] static bool firstFrameRequestActive(const RuntimeComposition&) noexcept;
   static bool setPreparedEncodedPublication(RuntimeComposition&,PreparedEncodedPublication)noexcept;
   static void failCpuPendingExecutor(RuntimeComposition&)noexcept;
   static void suspendCpuPendingExecutor(RuntimeComposition&)noexcept;
@@ -112,5 +115,9 @@ class RuntimePlatformAccess final {
   static std::uint64_t reserveCpuWorkerGrant(RuntimeComposition&,std::uint64_t,std::size_t)noexcept;
   static bool releaseCpuWorkerGrant(RuntimeComposition&,std::uint64_t,std::uint64_t)noexcept;
   static std::size_t cpuWorkerGrantBytes(RuntimeComposition&)noexcept;
+ private:
+  friend class canvas::sdk::Session;
+  [[nodiscard]] static bool setSessionFramePublication(
+      RuntimeComposition&, interaction::internal::SessionFramePublication*) noexcept;
 };
 }  // namespace canvas::runtime

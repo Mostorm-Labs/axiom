@@ -1,4 +1,5 @@
 #include "canvas/scene/hierarchy_geometry.hpp"
+#include "design_projection_fence.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -22,7 +23,12 @@ std::vector<semantic::ObjectRecord> projectWorldObjects(std::span<const semantic
     using Id=semantic::ObjectId;
     std::unordered_map<Id,std::size_t,foundation::ObjectIdHash> index;
     index.reserve(source.size());
-    for(std::size_t i=0;i<source.size();++i)index.emplace(source[i].id,i);
+    for(std::size_t i=0;i<source.size();++i) {
+        // The legacy vector API has no failure value. Return no records rather
+        // than expose a partial or authored-transform projection for a Frame.
+        if (internal::unverifiedFrame(source[i].kind, source[i].content)) return {};
+        index.emplace(source[i].id,i);
+    }
     std::vector<std::vector<std::size_t>> children(source.size()+1);
     for(std::size_t i=0;i<source.size();++i) {
         auto parent=source[i].placement.parent_id;

@@ -1,5 +1,6 @@
 edition = "2024";
 package auditoryworks.axiom.v1;
+import "auditoryworks/axiom/v1/design_state.proto";
 
 import "auditoryworks/axiom/v1/common.proto";
 import "auditoryworks/axiom/v1/geometry.proto";
@@ -66,6 +67,7 @@ message OperationPayload {
     EditContainerTopologyOp edit_container_topology = 18;
     SetDocumentBackgroundOp set_document_background = 19;
     EditTableOp edit_table = 20;
+    EditDesignStateOpV1 edit_design_state = 21;
   }
 }
 message Operation {

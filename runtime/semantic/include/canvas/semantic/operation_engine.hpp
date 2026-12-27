@@ -13,6 +13,8 @@
 #include <span>
 #include <vector>
 
+namespace canvas::interaction { class CanvasEditingRuntime; }
+
 #if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
 #include <memory>
 namespace canvas::qualification { struct State; class Access; }
@@ -91,6 +93,7 @@ struct ApplyResult final {
 };
 
 class OperationEngine final {
+    friend class canvas::interaction::CanvasEditingRuntime;
 #if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
     friend class canvas::qualification::Access;
     std::shared_ptr<canvas::qualification::State> fc08Qualification_;
@@ -148,6 +151,23 @@ class OperationEngine final {
         SemanticGenerationState& generation,
         CanonicalCommitClock& canonical_commit_clock,
         OperationAdmission* admission = nullptr) const;
+  private:
+    // Only the Runtime owner may reserve a first-frame staged intent. It must
+    // retain the result privately and establish all cross-domain proofs
+    // before any commit; this is not a consumer admission capability.
+    [[nodiscard]] std::unique_ptr<PreparedOperationIntent> prepareFirstFrameIntent(
+        const Operation&, IndexedObjectStore&, ResourceManifest&, AppliedOperationLedger&,
+        const SemanticGenerationState&, const CanonicalCommitClock&) const;
+    [[nodiscard]] std::unique_ptr<PreparedOperationIntent> prepareFirstFrameCompensationIntent(
+        const Operation&, IndexedObjectStore&, ResourceManifest&, AppliedOperationLedger&,
+        const SemanticGenerationState&, const CanonicalCommitClock&, std::span<const ObjectRecord>) const;
+    [[nodiscard]] std::unique_ptr<PreparedOperationIntent> prepareThemeIntent(
+        const Operation&, IndexedObjectStore&, ResourceManifest&, AppliedOperationLedger&,
+        const SemanticGenerationState&, const CanonicalCommitClock&) const;
+    [[nodiscard]] std::unique_ptr<PreparedOperationIntent> prepareIntentInternal(
+        std::span<const Operation>, ApplySource, IndexedObjectStore&, ResourceManifest&,
+        AppliedOperationLedger&, const SemanticGenerationState&, const CanonicalCommitClock&,
+        bool firstFrame, const PreparedApplyPlan* verifiedDesignPlan = nullptr) const;
 };
 
 } // namespace canvas::semantic

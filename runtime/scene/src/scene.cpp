@@ -1,6 +1,7 @@
 #include "canvas/scene/paint_order.hpp"
 #include "canvas/scene/scene.hpp"
 #include "incremental_runtime_full_materialization_bridge.hpp"
+#include "design_projection_fence.hpp"
 #include "canvas/scene/scene_delta.hpp"
 #include "canvas/scene/spatial_delta.hpp"
 #include "canvas/scene/scene_impact.hpp"
@@ -36,6 +37,7 @@ RuntimeSceneProjection projectRuntimeScene(
     RuntimeSceneProjection projection;
     projection.generation = generation;
     const auto worldSource=scene::projectWorldObjects(source);
+    if (worldSource.size() != source.size()) return projection;
     projection.records.reserve(source.size());
     for (const semantic::ObjectRecord& record : worldSource) {
         auto projectedRecord = record;
@@ -177,6 +179,9 @@ bool isSupportedRuntimeKind(semantic::ObjectKind kind) noexcept {
     case semantic::ObjectKind::kTable:
     case semantic::ObjectKind::kSection:
         return true;
+    case semantic::ObjectKind::kFrame:
+    case semantic::ObjectKind::kComponentInstance:
+        return false;
     }
     return false;
 }
@@ -379,6 +384,8 @@ std::uint32_t kindBit(SceneObjectKind kind) {
         return static_cast<std::uint32_t>(HitTestKindMask::kSticky);
     case SceneObjectKind::kSection:
         return static_cast<std::uint32_t>(HitTestKindMask::kSection);
+    case SceneObjectKind::kFrame:
+        return static_cast<std::uint32_t>(HitTestKindMask::kFrame);
     }
     return 0U;
 }
@@ -425,7 +432,8 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepare(
         ++_work.materializationCalls;_work.materializationRecords+=post_state.size();
         const std::vector<semantic::ObjectRecord> source = post_state.allObjects();
         for (const semantic::ObjectRecord& record : source) {
-            if (record.id.isZero() || !isSupportedRuntimeKind(record.kind)) {
+            if (record.id.isZero() || !isSupportedRuntimeKind(record.kind) ||
+                scene::internal::unverifiedFrame(record.kind, record.content)) {
                 return foundation::Result<RuntimeScene::PreparedPublication>::failure(
                     makeError(foundation::ErrorCode::kInvalidRecord,
                               "RuntimeScene contains an unknown or invalid object kind"));
@@ -462,7 +470,8 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepare(
         std::unordered_set<semantic::ObjectId, foundation::ObjectIdHash> seen;
         seen.reserve(projection.records.size());
         for (const auto& record : std::as_const(projection.records)) {
-            if (record.objectId.isZero() || !isSupportedRuntimeKind(record.kind)) {
+            if (record.objectId.isZero() || !isSupportedRuntimeKind(record.kind) ||
+                scene::internal::unverifiedFrame(record.kind, record.content.get())) {
                 return foundation::Result<PreparedPublication>::failure(
                     makeError(foundation::ErrorCode::kInvalidRecord,
                               "RuntimeScene projection contains an invalid record"));
@@ -493,9 +502,23 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
                       "RuntimeScene incremental generation does not match published state"));
     }
     try {
+        // Check only reported changes, before any fast path or text work. The
+        // canonical ChangeSet remains responsible for reporting every edit.
+        for (const auto& change : changes.objects()) {
+            const auto* after = post_state.find(change.object_id);
+            const auto* before = find(change.object_id);
+            if ((after && scene::internal::unverifiedFrame(after->kind, after->content)) ||
+                (before && scene::internal::unverifiedFrame(before->kind, before->content.get()))) {
+                return foundation::Result<PreparedPublication>::failure(
+                    makeError(foundation::ErrorCode::kParticipantRejected, "Frame layout projection is not verified"));
+            }
+        }
         // The frame plan reads the document background separately. A change to
         // it alone advances the scene generation without changing any record.
         if (changes.objects().empty() && changes.resourceChanges().empty()) {
+            if (post_state.size() != _projection.records.size())
+                return foundation::Result<PreparedPublication>::failure(
+                    makeError(foundation::ErrorCode::kRequiresFullRebuild, "Scene object count changed without a ChangeSet"));
             RuntimeSceneProjection next = _projection;
             next.generation = post_state.generation();
             PreparedPublication publication{std::move(next)};
@@ -812,10 +835,10 @@ void Scene::publishStagedSnapshot() noexcept {
 
 foundation::Result<std::unique_ptr<Scene::PreparedIntent>> Scene::prepareIntent(
     CompiledSceneSnapshot snapshot, semantic::SemanticGeneration generation,
-    TransactionCheckpointFn checkpoint, void* checkpointContext) {
+    TransactionCheckpointFn checkpoint, void* checkpointContext, bool recovery) {
     using Result = foundation::Result<std::unique_ptr<PreparedIntent>>;
     if (snapshot.sourceRevision.isZero() || snapshot.sourceRevision <= _revision ||
-        generation <= _semanticGeneration) {
+        (recovery ? generation < _semanticGeneration : generation <= _semanticGeneration)) {
         return Result::failure(makeError(foundation::ErrorCode::kInvalidRevision,
                                          "Invalid prepared Scene generation"));
     }

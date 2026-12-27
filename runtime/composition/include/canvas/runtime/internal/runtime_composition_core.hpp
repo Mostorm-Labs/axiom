@@ -5,6 +5,7 @@
 #include "canvas/runtime/scene_adapter.hpp"
 #include "canvas/runtime/runtime_facade.hpp"
 #include "canvas/runtime/runtime_composition.hpp"
+#include "canvas/runtime/internal/audited_design_text.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -15,6 +16,8 @@
 #include <unordered_map>
 #include <vector>
 #include <thread>
+#include <type_traits>
+#include <utility>
 
 namespace canvas::render { class ImageResourceResolver; }
 namespace canvas::text { class RichTextLayoutService; }
@@ -127,6 +130,9 @@ struct RuntimeSurfaceSnapshot final {
 class RuntimeCompositionCore final {
   friend class CanvasRuntimeFacade;
   friend class MultiSelectionPort;
+  friend class RuntimePlatformAccess;
+  friend class RuntimeComposition;
+  [[nodiscard]] bool setSessionFramePublication(interaction::internal::SessionFramePublication*) noexcept;
 #if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
   friend class canvas::qualification::Access;
 #endif
@@ -149,9 +155,15 @@ class RuntimeCompositionCore final {
   [[nodiscard]] std::optional<RgbaColor> inkPreviewColor() const noexcept;
   [[nodiscard]] bool setInkPreviewColor(std::optional<RgbaColor>) noexcept;
   [[nodiscard]] semantic::DocumentId documentId() const noexcept;
+  // Private composition lifecycle guard; not a consumer admission capability.
+  [[nodiscard]] bool firstFrameRequestActive() const noexcept;
   [[nodiscard]] bool setLocalOperationSink(interaction::LocalOperationSink* sink) noexcept;
   [[nodiscard]] semantic::CanonicalCommitStamp canonicalCommitFence() const noexcept;
   [[nodiscard]] DocumentSnapshotResult captureDocumentSnapshot(const DocumentSnapshotRequest& request) noexcept;
+  // Synchronous internal restore only. The caller already bound the exact
+  // checkpoint manifest. This does not enable normal publication before Ready.
+  [[nodiscard]] bool supplyThemeFontBeforeSurface(const semantic::SemanticSnapshot&,
+      std::uint64_t resourceBinding, std::vector<std::uint8_t> bytes) noexcept;
   [[nodiscard]] DocumentRestoreStatus restoreSnapshotBeforeSurface(const semantic::SemanticSnapshot& snapshot,
       const semantic::SnapshotBootstrapper::CheckpointBinding& binding, std::uint64_t resourceBinding) noexcept;
   // Reference compatibility only: these overloads mean logical=physical,
@@ -196,6 +208,77 @@ class RuntimeCompositionCore final {
   [[nodiscard]] bool publishResource(const ResourceBindingToken& token,
                                      std::vector<std::uint8_t> bytes) noexcept;
   [[nodiscard]] bool ownerPump() noexcept;
+  // Private synchronous read scope. The callback must return an owned value,
+  // must not reconfigure or retain either borrowed service, and must validate
+  // font observations and all semantic targets itself. A stale or foreign view
+  // discards the entire result. This is not a consumer SDK surface.
+  template <typename Callback>
+  [[nodiscard]] auto withSemanticTextResources(
+      const semantic::SemanticReadView& view, Callback&& callback) noexcept
+      -> std::optional<std::invoke_result_t<Callback, text::RichTextLayoutService&, const ResourceProvider&>> {
+    using Result = std::invoke_result_t<Callback, text::RichTextLayoutService&, const ResourceProvider&>;
+    static_assert(!std::is_void_v<Result> && !std::is_reference_v<Result> && !std::is_pointer_v<Result>);
+    if (std::this_thread::get_id() != ownerThread_ || semanticTextResourcesActive_ || auditedDesignTextActive_ ||
+        !runtime_ || !provider_ || !textLayoutService_ || !runtime_->ownsSemanticReadView(view) ||
+        view.manifest() != &resources_.manifest) return std::nullopt;
+    struct Active final {
+      bool& active;
+      explicit Active(bool& value) : active(value) { active = true; }
+      ~Active() { active = false; }
+    } active(semanticTextResourcesActive_);
+    try {
+      Result result = std::forward<Callback>(callback)(*textLayoutService_, *provider_);
+      if (!runtime_->ownsSemanticReadView(view) || view.manifest() != &resources_.manifest) return std::nullopt;
+      return std::optional<Result>{std::move(result)};
+    } catch (...) {
+      return std::nullopt;
+    }
+  }
+  // Internal sequential scope: the Runtime's actual present state and live
+  // records pass the existing bounded same-graph audit before text resources
+  // are used. The callback returns an owned value, must not retain arguments,
+  // reenter the owner or publish side effects. Any failed measurement poisons
+  // the whole scope, even if the callback ignores it. This is not transaction
+  // admission or a consumer SDK entry point.
+  template <typename Callback>
+  [[nodiscard]] auto withAuditedDesignText(
+      const semantic::SemanticReadView& view, Callback&& callback) noexcept
+      -> std::optional<std::invoke_result_t<Callback, const semantic::DesignStateV1&,
+          std::span<const semantic::ObjectRecord>, AuditedDesignTextMeasurer&>> {
+    using Result = std::invoke_result_t<Callback, const semantic::DesignStateV1&,
+        std::span<const semantic::ObjectRecord>, AuditedDesignTextMeasurer&>;
+    static_assert(!std::is_void_v<Result> && !std::is_reference_v<Result> && !std::is_pointer_v<Result>);
+    if (std::this_thread::get_id() != ownerThread_ || auditedDesignTextActive_ || semanticTextResourcesActive_ ||
+        !runtime_ || !provider_ || !textLayoutService_ ||
+        !runtime_->ownsSemanticReadView(view) || view.manifest() != &resources_.manifest) return std::nullopt;
+    struct Active final {
+      bool& active;
+      explicit Active(bool& value) : active(value) { active = true; }
+      ~Active() { active = false; }
+    } active(auditedDesignTextActive_);
+    try {
+      const auto providerEpoch = providerEpoch_;
+      const auto resourceBinding = resources_.documentBinding;
+      const auto resourceLifetime = resources_.lifetimeGeneration;
+      const auto* provider = provider_.get();
+      const auto* service = textLayoutService_.get();
+      auto read = semantic::internal::readBoundedDesignDocument(view);
+      if (read.issue != semantic::internal::DesignDocumentReadIssue::kReady ||
+          !runtime_->ownsSemanticReadView(view) || view.manifest() != &resources_.manifest ||
+          providerEpoch_ != providerEpoch || resources_.documentBinding != resourceBinding ||
+          resources_.lifetimeGeneration != resourceLifetime || provider_.get() != provider ||
+          textLayoutService_.get() != service) return std::nullopt;
+      const auto* state = view.designState();
+      if (!state) return std::nullopt;
+      AuditedDesignTextMeasurer measure(view, read.live, resources_.manifest, *provider_, *textLayoutService_);
+      Result result = std::forward<Callback>(callback)(*state, std::span<const semantic::ObjectRecord>{read.live}, measure);
+      if (!measure.finish() || !runtime_->ownsSemanticReadView(view) || view.designState() != state ||
+          view.manifest() != &resources_.manifest || providerEpoch_ != providerEpoch ||
+          resources_.documentBinding != resourceBinding || resources_.lifetimeGeneration != resourceLifetime ||
+          provider_.get() != provider || textLayoutService_.get() != service) return std::nullopt;
+      return std::optional<Result>{std::move(result)};
+    } catch (...) { return std::nullopt; }
+  }
   // Offscreen owner opportunity: service queued canonical work without
   // manufacturing platform presentation evidence.
   [[nodiscard]] bool headlessOwnerPump() noexcept;
@@ -344,6 +427,8 @@ class RuntimeCompositionCore final {
       std::shared_ptr<const std::vector<std::uint8_t>>, bool inspectFont) noexcept;
   ResourcePortError lastResourceError_ = ResourcePortError::kNone;
   std::thread::id ownerThread_;
+  bool auditedDesignTextActive_ = false;
+  bool semanticTextResourcesActive_ = false;
   render::ViewId viewId_{render::ViewId{1}};
   std::unique_ptr<CanvasRuntimeFacade> controlFacade_;
   std::unique_ptr<MultiSelectionPort> multiSelectionPort_;

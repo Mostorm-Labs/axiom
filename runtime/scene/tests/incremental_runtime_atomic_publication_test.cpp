@@ -234,7 +234,18 @@ int main() {
         canvas::RuntimeCheckpoint::kBeforeInvalidationFinalization,
         canvas::RuntimeCheckpoint::kAfterInvalidationFinalization,
         canvas::RuntimeCheckpoint::kBeforePublication};
+    std::array<std::size_t, 18> checkpointCounts{};
+    canvas::IncrementalRuntimeTestAccess::observeCheckpoints(coordinator,
+        +[](void* context, canvas::RuntimeCheckpoint checkpoint) noexcept {
+            auto& counts = *static_cast<std::array<std::size_t, 18>*>(context);
+            const auto index = static_cast<std::size_t>(checkpoint);
+            if (index < counts.size()) ++counts[index];
+        }, &checkpointCounts);
+    const auto count = [&](canvas::RuntimeCheckpoint checkpoint) {
+        return checkpointCounts[static_cast<std::size_t>(checkpoint)];
+    };
     for (const auto checkpoint : checkpoints) {
+        checkpointCounts.fill(0);
         canvas::IncrementalRuntimeTestAccess::failAt(coordinator, checkpoint);
         const auto result = coordinator.apply(Compiler{}, input);
         const bool checkpointAtomic =
@@ -243,7 +254,20 @@ int main() {
                        spatialRaw->stateDigest() == beforeSpatialDigest &&
                        coordinator.runtimeScene().generation() == beforeRuntimeGeneration;
         canvas::IncrementalRuntimeTestAccess::clear(coordinator);
-        if (!checkpointAtomic) return EXIT_FAILURE;
+        if (!checkpointAtomic) {
+            std::fprintf(stderr, "atomic publication failed at checkpoint %u\n", static_cast<unsigned>(checkpoint));
+            return EXIT_FAILURE;
+        }
+        if (checkpoint == canvas::RuntimeCheckpoint::kAfterSpatialPrepare &&
+            (count(canvas::RuntimeCheckpoint::kBeforeSpatialPrepare) != 1 ||
+             count(canvas::RuntimeCheckpoint::kAfterSpatialPrepare) != 1 ||
+             count(canvas::RuntimeCheckpoint::kBeforeInvalidationFinalization) != 0)) {
+            std::fprintf(stderr, "spatial checkpoint sequence before/after/next: %zu/%zu/%zu\n",
+                count(canvas::RuntimeCheckpoint::kBeforeSpatialPrepare),
+                count(canvas::RuntimeCheckpoint::kAfterSpatialPrepare),
+                count(canvas::RuntimeCheckpoint::kBeforeInvalidationFinalization));
+            return EXIT_FAILURE;
+        }
     }
 
     // Exercise the legacy participant failure independently from the
@@ -382,10 +406,18 @@ int main() {
     // every observation must still resolve to the prior published snapshot
     // until the single publication callback closes the epoch.
     renderRaw->setRejectPrepare(false);
+    checkpointCounts.fill(0);
     const auto applied = coordinator.apply(Compiler{}, input);
     const auto target = canvas::semantic::SemanticGeneration(2);
     const auto& invalidation = scene.invalidationOutput();
-    return applied && goldObserver.called && goldObserver.passed && coordinator.publicationObservationCoherent() &&
+    if (!applied || count(canvas::RuntimeCheckpoint::kAfterSpatialPrepare) != 1 ||
+        count(canvas::RuntimeCheckpoint::kBeforeInvalidationFinalization) != 1) {
+        std::fprintf(stderr, "publication control applied/after/next: %d/%zu/%zu\n", static_cast<int>(static_cast<bool>(applied)),
+            count(canvas::RuntimeCheckpoint::kAfterSpatialPrepare),
+            count(canvas::RuntimeCheckpoint::kBeforeInvalidationFinalization));
+        return EXIT_FAILURE;
+    }
+    return goldObserver.called && goldObserver.passed && coordinator.publicationObservationCoherent() &&
                    scene.semanticGeneration() == target &&
                    scene.invalidationGeneration() == canvas::SceneRevision(2) &&
                    invalidation.generation == canvas::SceneRevision(2) &&

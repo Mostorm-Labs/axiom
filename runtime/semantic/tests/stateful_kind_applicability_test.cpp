@@ -65,6 +65,12 @@ ObjectRecord makeRecord(std::uint64_t id, ObjectKind kind, std::uint32_t kind_ve
         case ObjectKind::kTable:
             record.content = TableContent{};
             break;
+        case ObjectKind::kFrame:
+            record.content = FrameContentV1{};
+            break;
+        case ObjectKind::kComponentInstance:
+            record.content = ComponentInstanceContentV1{};
+            break;
     }
     return record;
 }
@@ -197,6 +203,9 @@ StatefulIssue expectedIssueForKindVersion(ObjectKind kind, std::uint32_t kind_ve
         case ObjectKind::kSection:
         case ObjectKind::kTable:
             return StatefulIssue::kNone;
+        case ObjectKind::kFrame:
+        case ObjectKind::kComponentInstance:
+            return StatefulIssue::kInvalidKindVersion;
     }
     return StatefulIssue::kInvalidKindVersion;
 }

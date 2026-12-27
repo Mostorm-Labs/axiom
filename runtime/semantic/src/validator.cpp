@@ -5,6 +5,7 @@
 
 #include "object_record_semantics_internal.hpp"
 #include "container_operation_internal.hpp"
+#include "design_value_validation.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -266,7 +267,7 @@ GeometryCount geometryUnits(const OperationPayload& payload) noexcept {
         using Payload = std::decay_t<decltype(value)>;
         GeometryCount total{};
         auto addObject = [&total](const ObjectRecord& object) {
-            total = addGeometryUnits(total, geometryUnits(object));
+            if (total.issue == ValidationIssue::kNone) total = addGeometryUnits(total, geometryUnits(object));
         };
         if constexpr (std::is_same_v<Payload, InsertObjectsOp> ||
                       std::is_same_v<Payload, RestoreObjectsOp>) {
@@ -285,6 +286,22 @@ GeometryCount geometryUnits(const OperationPayload& payload) noexcept {
             }
         } else if constexpr (std::is_same_v<Payload, SetVectorPathGeometryOp>) {
             total = geometryUnits(value.geometry);
+        } else if constexpr (std::is_same_v<Payload, EditDesignStateOpV1>) {
+            const auto addState = [&](const std::optional<DesignStateV1>& state) {
+                if (!state) return;
+                for (const auto& definition : state->definitions)
+                    for (const auto& object : definition.source_objects) {
+                        addObject(object);
+                        if (total.issue != ValidationIssue::kNone) return;
+                    }
+            };
+            addState(value.before);
+            addState(value.after);
+            for (const auto& item : value.objects) {
+                if (item.before) addObject(*item.before);
+                if (item.after) addObject(*item.after);
+                if (total.issue != ValidationIssue::kNone) break;
+            }
         }
         return total;
     }, payload);
@@ -636,12 +653,23 @@ bool validObjectKindTriple(const ObjectRecord& object) noexcept {
             return std::holds_alternative<TableContent>(object.content);
         case ObjectKind::kSection:
             return std::holds_alternative<SectionContent>(object.content);
+        case ObjectKind::kFrame:
+        case ObjectKind::kComponentInstance:
+            return false; // Closed until validation, codec and graph checks agree.
     }
     return false;
 }
 
-bool validObjectRecordStructure(const ObjectRecord& object) {
-    if (!validObjectKindTriple(object) || !validPropertyBag(object.kind, object.properties)) return false;
+bool validObjectRecordStructure(const ObjectRecord& object, bool allowDesign = false) {
+    bool kindValid = validObjectKindTriple(object);
+    if (allowDesign && object.kind == ObjectKind::kFrame) {
+        const auto* frame = std::get_if<FrameContentV1>(&object.content);
+        kindValid = object.kind_version == 1 && frame && internal::validFrameContentV1(*frame);
+    } else if (allowDesign && object.kind == ObjectKind::kComponentInstance) {
+        const auto* instance = std::get_if<ComponentInstanceContentV1>(&object.content);
+        kindValid = object.kind_version == 1 && instance && internal::validInstanceContentV1(*instance);
+    }
+    if ((allowDesign && !validId(object.id)) || !kindValid || !validPropertyBag(object.kind, object.properties)) return false;
     if (const auto* table = std::get_if<TableContent>(&object.content)) {
         if (!internal::validateTableContent(*table) || !object.erase_masks.empty()) return false;
     }
@@ -839,6 +867,10 @@ bool internal::validateObjectRecord(const ObjectRecord& object) noexcept {
     return validObjectRecordStructure(object);
 }
 
+bool internal::validateDesignObjectRecord(const ObjectRecord& object) {
+    return validObjectRecordStructure(object, true);
+}
+
 ValidationResult validateEnvelope(
     const Operation& operation,
     const OperationFieldPresence& presence) noexcept {
@@ -1016,6 +1048,51 @@ ValidationResult validatePayloadStructure(const Operation& operation) noexcept t
                     if (!validCanonicalSet(item.mask_ids, [](const ObjectId& value) { return value; })) {
                         return invalidCollection();
                     }
+                }
+            } else if constexpr (std::is_same_v<Payload, EditDesignStateOpV1>) {
+                const auto validState = [](const std::optional<DesignStateV1>& state) {
+                    if (!state) return true;
+                    if (!internal::validDesignStateSyntax(*state)) return false;
+                    for (const auto& definition : state->definitions)
+                        for (const auto& object : definition.source_objects)
+                            if (!internal::validateDesignObjectRecord(object)) return false;
+                    return true;
+                };
+                const bool changesState = payload.before != payload.after || std::any_of(payload.objects.begin(),
+                    payload.objects.end(), [](const auto& item) { return item.before != item.after; });
+                if (!validState(payload.before) || !validState(payload.after) || !changesState ||
+                    (payload.inverse_of_operation_id && payload.inverse_of_operation_id->isZero()) ||
+                    (!payload.text_transitions.empty() && !validCanonicalSet(payload.text_transitions,
+                        [](const auto& item) { return internal::designTextOwnerKey(item.owner); })) ||
+                    (!payload.objects.empty() && !validCanonicalSet(payload.objects, [](const auto& item) { return item.object_id; })))
+                    return {ValidationIssue::kInvalidCollection};
+                std::size_t repairCount = 0, stepCount = 0, insertedBytes = 0;
+                for (const auto& transition : payload.text_transitions) {
+                    if (transition.repairs.size() > 65535 - repairCount || transition.delta.steps.size() > 4096 - stepCount ||
+                        !internal::validDesignTextTransition(transition) || !validRichTextDelta(transition.delta))
+                        return {ValidationIssue::kInvalidLeaf};
+                    repairCount += transition.repairs.size();
+                    stepCount += transition.delta.steps.size();
+                    for (const auto& step : transition.delta.steps) {
+                        if (std::holds_alternative<RestoreRichTextStateStep>(step) && !payload.inverse_of_operation_id)
+                            return {ValidationIssue::kInvalidLeaf};
+                        if (const auto* insert = std::get_if<InsertTextStep>(&step)) {
+                            if (insert->text.size() > kMaxRichTextInsertBytes - insertedBytes) return {ValidationIssue::kInvalidLeaf};
+                            insertedBytes += insert->text.size();
+                        }
+                    }
+                }
+                std::vector<ObjectId> guardedObjects;
+                for (const auto& transition : payload.text_transitions)
+                    if (!transition.owner.definition_id) guardedObjects.push_back(transition.owner.object_id);
+                std::sort(guardedObjects.begin(), guardedObjects.end());
+                for (const auto& item : payload.objects) {
+                    const bool guardedText = payload.inverse_of_operation_id ||
+                        std::binary_search(guardedObjects.begin(), guardedObjects.end(), item.object_id);
+                    if ((!item.before && !item.after) ||
+                        (item.before && (item.before->id != item.object_id || !internal::validateDesignObjectRecord(*item.before))) ||
+                        (item.after && (item.after->id != item.object_id || !internal::validateDesignObjectRecord(*item.after))) ||
+                        (item.before && item.after && *item.before == *item.after && !guardedText)) return {ValidationIssue::kInvalidLeaf};
                 }
             }
             return {};

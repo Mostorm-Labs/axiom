@@ -830,6 +830,8 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
             canvas.restore();
         } else if constexpr (std::is_same_v<T, GroupReferenceCommand>) {
             // Group is an ordered traversal entry with no pixel contribution.
+        } else if constexpr (std::is_same_v<T, FrameReferenceCommand>) {
+            // An unstyled Frame contributes geometry for selection, not ink.
         }
     }, entry.command);
 }
