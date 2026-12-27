@@ -322,7 +322,7 @@ def _stage_react_native_platform(repo, platform, installs, output, revision):
     return manifest
 
 
-def copy_platform_payload(repo, platform, validated, output):
+def copy_platform_payload(repo, platform, validated, output, *, adapter=True):
     """Copy adapter and Runtime files after the caller validates its install set."""
     output.mkdir(parents=True)
     source_dir = repo / 'sdk/react-native'
@@ -338,20 +338,22 @@ def copy_platform_payload(repo, platform, validated, output):
         _copy_tree(validated['windows-x64'] / 'assets/icudtl.dat', runtime / 'assets/icudtl.dat')
         shutil.copytree(validated['windows-x64'] / 'licenses', output / 'native/licenses')
     elif platform == 'android':
-        _copy_tree(source_dir / 'android', output / 'android')
+        if adapter:
+            _copy_tree(source_dir / 'android', output / 'android')
+            _copy_tree(source_dir / 'src/specs', output / 'src/specs')
+            (output / 'react-native.config.cjs').write_text(_platform_config(platform))
         stage_android_host(repo, output / 'android/host')
-        _copy_tree(source_dir / 'src/specs', output / 'src/specs')
-        (output / 'react-native.config.cjs').write_text(_platform_config(platform))
         for target, root in validated.items():
             _, _, destination = PLATFORMS[target]
             _copy_tree(root / PLATFORMS[target][1], output / 'native/android' / destination)
             _copy_tree(root / 'include', output / 'native/android/include')
         shutil.copytree(next(iter(validated.values())) / 'licenses', output / 'native/licenses')
     else:
-        _copy_tree(source_dir / 'apple', output / 'apple')
-        _copy_tree(source_dir / 'src/specs', output / 'src/specs')
-        (output / 'react-native.config.cjs').write_text(_platform_config(platform))
-        (output / 'AxiomReactNative.podspec').write_text(_platform_podspec(platform))
+        if adapter:
+            _copy_tree(source_dir / 'apple', output / 'apple')
+            _copy_tree(source_dir / 'src/specs', output / 'src/specs')
+            (output / 'react-native.config.cjs').write_text(_platform_config(platform))
+            (output / 'AxiomReactNative.podspec').write_text(_platform_podspec(platform))
         if platform == 'ios':
             apple = output / 'native/apple'; apple.mkdir(parents=True)
             subprocess.run(['xcodebuild', '-create-xcframework',

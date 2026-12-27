@@ -85,15 +85,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python tools/release/native_package.py --platform macos --install macos-arm64=out/install-macos-arm64 --output out/rn-macos --revision "$GITHUB_SHA"
-          npm pack ./out/rn-macos --ignore-scripts --pack-destination out
-          mkdir -p out/rn-consumer
-          tar -xzf out/mostorm-axiom-react-native-macos-*.tgz -C out/rn-consumer
-          package="$PWD/out/rn-consumer/package"
+          python -m tools.release.parallel_native macos
+          mkdir out/native-consumer
+          package="$PWD/out/payload-macos"
           frameworks="$package/native/macos"
           codesign --verify --strict "$frameworks/axiom.framework"
-          clang verification/sdk_controller/native_c_test.c -I "$package/native/include" -F "$frameworks" -framework axiom "-Wl,-rpath,$frameworks" -o out/rn-consumer/test
-          out/rn-consumer/test "$package/native/assets"
+          clang verification/sdk_controller/native_c_test.c -I "$package/native/include" -F "$frameworks" -framework axiom "-Wl,-rpath,$frameworks" -o out/native-consumer/test
+          out/native-consumer/test "$package/native/assets"
       - uses: actions/upload-artifact@v4
         if: success() && (github.event_name == 'pull_request' || github.event_name == 'push' || inputs.regression_sha != '')
         with:

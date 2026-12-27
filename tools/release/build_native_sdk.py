@@ -90,7 +90,7 @@ def _compile_install(target, directory, output, ndk=None, offline=False, nearhub
     semantic, skia_target = TARGETS[target]
     directory.mkdir(parents=True, exist_ok=True)
     facts_path = directory / 'environment.json'
-    run([sys.executable, 'tools/setup_build_environment.py', *([] if offline else ['--core']), '--semantic',
+    run([sys.executable, 'tools/setup_build_environment.py', *([] if offline or os.getenv('AXIOM_NATIVE_PARALLEL') else ['--core']), '--semantic',
          '--target', semantic, '--facts-output', facts_path, '--status', *(['--offline'] if offline else [])])
     run([sys.executable, 'tools/setup_build_environment.py', '--semantic', '--target', semantic,
          '--offline', '--status'])
@@ -125,7 +125,7 @@ def _compile_install(target, directory, output, ndk=None, offline=False, nearhub
     else:
         configure += ['-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded']
     run(configure, env)
-    run(['cmake', '--build', directory, '--target', 'axiom_native', '--parallel', '6'], env)
+    run(['cmake', '--build', directory, '--target', 'axiom_native', '--parallel', os.getenv('AXIOM_NATIVE_PARALLEL', '6')], env)
     run(['cmake', '--install', directory, '--prefix', output, '--component', 'AxiomNative'], env)
     if target.startswith('android-'):
         strip_android_runtime(output, ndk)
