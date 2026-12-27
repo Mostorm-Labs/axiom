@@ -85,13 +85,19 @@ class FirstFrameRead final {
         } else if (old || owner_.size() || !next || *next != *item.after || post.size() != 1 ||
                    !plan.deletes.empty() || plan.creates.size() != 1 || plan.creates.front() != *next ||
                    change.flags != SemanticChangeFlags::kCreated) return false;
-        if (owner_.documentId() != plan.operation.document_id || !owner_.manifest() ||
-            !owner_.resourceEpoch() || !owner_.manifestRevision()) return false;
-        struct Reset { bool& active; ~Reset() { active = false; } } reset{publicationActive_};
-        publicationActive_ = true;
-        return callback(old, next, *post.designState(), record.before_generation, record.after_generation,
-                        *owner_.manifest(), plan.operation.document_id, *owner_.resourceEpoch(), *owner_.manifestRevision()) &&
-               current();
+        // The owner read view deliberately expires inside the callback lane.
+        const auto* manifest = owner_.manifest();
+        const auto epoch = owner_.resourceEpoch();
+        const auto revision = owner_.manifestRevision();
+        if (owner_.documentId() != plan.operation.document_id || !manifest || !epoch || !revision) return false;
+        bool accepted = false;
+        {
+            struct Reset { bool& active; ~Reset() { active = false; } } reset{publicationActive_};
+            publicationActive_ = true;
+            accepted = callback(old, next, *post.designState(), record.before_generation, record.after_generation,
+                                *manifest, plan.operation.document_id, *epoch, *revision);
+        }
+        return accepted && current();
     }
     const semantic::SemanticReadView& owner_;
     const semantic::PreparedOperationIntent& intent_;

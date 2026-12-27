@@ -6188,12 +6188,15 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
   const auto sceneRevision = runtimeSceneHost_->revision();
   struct Scope final { bool& active; explicit Scope(bool& flag) noexcept : active(flag) { active = true; }
     ~Scope() { active = false; } } scope(frameCompensationActive_);
-  bool expectsObject = undo;
-  if (!withFirstFrameRecovery(+[](void* value, const semantic::ObjectRecord* object,
-      const semantic::DesignStateV1&, const semantic::ResourceManifest&, semantic::DocumentId,
-      semantic::SemanticGeneration, std::uint64_t, std::uint64_t) noexcept {
-        return (object != nullptr) == *static_cast<bool*>(value);
-      }, &expectsObject) || !ownsSemanticReadView(*view)) return Disposition::kRejected;
+  const auto evidenceMatches = [&] {
+    bool expectsObject = undo;
+    return withFirstFrameRecovery(+[](void* value, const semantic::ObjectRecord* object,
+        const semantic::DesignStateV1&, const semantic::ResourceManifest&, semantic::DocumentId,
+        semantic::SemanticGeneration, std::uint64_t, std::uint64_t) noexcept {
+          return (object != nullptr) == *static_cast<bool*>(value);
+        }, &expectsObject) && ownsSemanticReadView(*view);
+  };
+  if (!evidenceMatches()) return Disposition::kRejected;
   const auto legacy = std::span<const semantic::ObjectRecord>{acceptedAdoptionEvidence_->before};
   const auto candidate = semantic::internal::constructAcceptedIdentityInverse(
       *original, semanticObjects_, operation.id, appliedOperations_, legacy);
@@ -6285,11 +6288,8 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
     semantic::internal::observeIntentPrepare(137U, 0U);
     current = session->current_(session->context_, operation, outgoing.bytes);
   }
-  if (!current || sessionFramePublication_ != session || !currentBasis() || !canonicalWriteAdmission() ||
-      !historySceneReady() || history_.historyRevision_ != historyRevision || history_.cursor_ != historyCursor ||
-      canonicalCommitClock_.lastCommittedOrdinal() != ordinal || canonicalCommitClock_.runtimeEpoch() != epoch ||
-      runtimeSceneHost_->revision() != sceneRevision || sceneCoordinator_->publicationGate_.transactionActive ||
-      semantic::internal::AcceptedOperationAccess::find(appliedOperations_, operation.id)) return Disposition::kRejected;
+  if (!current || sessionFramePublication_ != session || !canonicalWriteAdmission() ||
+      !currentBasis() || !evidenceMatches() || !currentBasis()) return Disposition::kRejected;
   // The Scene, History, retained evidence and Session publication are not
   // yet a single no-fail commit. Drop this staged plan without publication.
   return Disposition::kRejected;
