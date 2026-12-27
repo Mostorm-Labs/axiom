@@ -160,8 +160,12 @@ test('summary jobs expand exactly the requested iOS slices and adapter',()=>{
   for(let mask=0;mask<16;++mask){
     const targets=roles.filter((_,i)=>mask & (1<<i))
     const outputs={apple_targets:JSON.stringify(targets),simulator:String(!!(mask & 2))}
-    const evaluate=expr=>new Function('needs','always','cancelled','contains','fromJSON','return ('+expr+')')(
-      {classify:{outputs}},()=>true,()=>false,(list,value)=>list.includes(value),JSON.parse)
+    const evaluate=(expr,result='success')=>new Function('needs','always','cancelled','contains','fromJSON','return ('+expr+')')(
+      {classify:{outputs,result}},()=>true,()=>false,(list,value)=>list.includes(value),JSON.parse)
+    for (const result of ['failure','cancelled']) {
+      assert.equal(evaluate(enabled(apple),result),false)
+      assert.equal(evaluate(enabled(adapter),result),false)
+    }
     const scheduled=evaluate(enabled(apple)) ? evaluate(matrix) : []
     assert.deepEqual(scheduled,targets.filter(target=>target.startsWith('ios-')))
     assert.equal(evaluate(enabled(adapter)),targets.includes('adapter'))

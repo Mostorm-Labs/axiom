@@ -126,3 +126,47 @@ test('one unassigned hosted Mac can account for all dependent role failures only
   }
   assert.deepEqual(await simulate({job:{name:names[0]},extra:[{id:8,name:names[1]}]}),[])
 })
+
+test('reject stale merges on admission, after planning and at final proof', async () => {
+  const pr = {id:42, number:274, draft:false, state:'open', merge_commit_sha:'d263',
+    head:{sha:'68a3',repo:{id:1}}, base:{ref:'main',sha:'c0b5',repo:{id:1}}}
+  let live = pr
+  let base = 'c0b5'
+  const github = {rest:{pulls:{get:async()=>({data:live})},
+    git:{getRef:async({ref})=>{
+      assert.equal(ref,'heads/main')
+      return {data:{object:{sha:base}}}
+    }}}}
+  const context = {sha:'d263',payload:{pull_request:pr}}
+  const check = () => equivalent.requireCurrent({github,context})
+  for (const change of [{head:{...pr.head,sha:'4caf'}}, {base:{...pr.base,sha:'new'}},
+    {base:{...pr.base,ref:'release'}}, {merge_commit_sha:'e550'}, {merge_commit_sha:null},
+    {state:'closed'}, {draft:true}, {head:{...pr.head,repo:null}}]) {
+    live = pr
+    await check()
+    live = {...pr,...change}
+    await assert.rejects(check, /no longer matches/)
+  }
+  live = pr
+  base = '175f'
+  await assert.rejects(check, /no longer matches/)
+  const read = name => require('node:fs').readFileSync(require.resolve('../workflows/'+name+'.yml'),'utf8')
+  const gate = read('pr-gate')
+  assert.match(gate,/&current-merge[\s\S]*requireCurrent[\s\S]*- id: select[\s\S]*- \*current-merge\n  docs:/)
+  assert.match(gate,/Validate selected jobs[\s\S]*Metadata proof changed[\s\S]*- \*current-merge/)
+  assert.match(gate,/pr-checks-.*'metadata'.*'verify'/)
+})
+
+test('late metadata cannot cancel another run or attempt in PR producer groups', () => {
+  // #274: verify planned at 12:25:46, older metadata arrived at 12:26:18.
+  for (const name of ['g0-platform-adapters','semantic-sdk-producer-contract','skia-sdk-r1-full-producer']) {
+    const yaml = require('node:fs').readFileSync(require.resolve('../workflows/'+name+'.yml'),'utf8')
+    const [,group] = yaml.match(/concurrency:\n  group: (.+)\n  cancel-in-progress: true/)
+    const key = (run,attempt=1) => group.replaceAll('github.run_id',String(run))
+      .replaceAll('github.run_attempt',String(attempt))
+    assert.notEqual(key(52108112991), key(52108094629))
+    assert.notEqual(key(52108112991), key(52108112991,2))
+    assert.equal(key(52108112991),key(52108112991,1))
+    if (name === 'g0-platform-adapters') assert.match(group,/inputs.platform/)
+  }
+})
