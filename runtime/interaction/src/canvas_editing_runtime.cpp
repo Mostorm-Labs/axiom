@@ -2290,7 +2290,7 @@ std::optional<semantic::CanonicalCommitStamp> internal::FirstComponentSubmitter:
   using namespace semantic::internal;
   if (std::this_thread::get_id() != owner.ownerThread_ || owner.emptyFrameRequestActive_ ||
       owner.frameRecoveryActive_ || owner.frameCompensationActive_ || owner.designIdReserved() ||
-      !owner.competingCanonicalAdmission() || !owner.historySceneReady() || !owner.operationNamespaceBound_ ||
+      !owner.textReady() || !owner.competingCanonicalAdmission() || !owner.historySceneReady() || !owner.operationNamespaceBound_ ||
       !owner.multiSelectionPermissionAllowed_ || owner.explicitIntentActive_ || owner.appearanceSession_ ||
       !owner.readOnlyObjects_.empty() || !owner.ownsSemanticReadView(view) || !view.designState() ||
       view.size() != 1 || !view.manifest() || !owner.acceptedAdoptionEvidence_ ||
@@ -2328,7 +2328,7 @@ std::optional<semantic::CanonicalCommitStamp> internal::FirstComponentSubmitter:
     ++definition.revision;
   } else if (action == ComponentEdit::setOpacity) {
     if (instance.overrides.empty()) {
-      if (ledger.size() != 4 || !nextObject || nextObject == std::numeric_limits<std::uint64_t>::max()) return {};
+      if (ledger.size() >= 65535 || !nextObject || nextObject == std::numeric_limits<std::uint64_t>::max()) return {};
       auto id = ObjectId::fromUint64(nextObject++);
       id.bytes[15] = 0x4FU;
       for (std::size_t i = 0; i < id.bytes.size(); ++i) id.bytes[i] ^= owner.operationNamespace_.bytes[i];
@@ -2358,7 +2358,9 @@ std::optional<semantic::CanonicalCommitStamp> internal::FirstComponentSubmitter:
       if (identity.key.id == instance.overrides.front().override_id) identity.retired_by = operation;
     instance.overrides.clear();
   } else if (action == ComponentEdit::detach) {
-    if (!instance.overrides.empty()) return {};
+    for (const auto& item : instance.overrides)
+      for (auto& identity : ledger)
+        if (identity.key.id == item.override_id) identity.retired_by = operation;
     root.kind = ObjectKind::kGroup;
     root.content = GroupContent{};
     for (auto& identity : ledger) {

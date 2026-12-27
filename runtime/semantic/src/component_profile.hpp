@@ -29,7 +29,7 @@ inline std::optional<ObjectRecord> componentOccurrence(const DesignStateV1& stat
         state.version != 1 || state.definitions.size() != 1 || !state.variables.empty() ||
         !state.modes.empty() || state.active_mode_id || !state.bindings.empty() ||
         !state.local_overrides.empty() || !state.ranges.empty() || !state.scoped_identities.empty() ||
-        (state.document_identities.size() != 4 && state.document_identities.size() != 5) || root.kind != ObjectKind::kComponentInstance ||
+        state.document_identities.size() < 4 || state.document_identities.size() > 65535 || root.kind != ObjectKind::kComponentInstance ||
         root.kind_version != 1 || root.placement.parent_id || root.placement.order_key != OrderKey({1}) ||
         !root.properties.entries.empty() || !root.erase_masks.empty()) return {};
     const auto& definition = state.definitions.front();
@@ -77,7 +77,7 @@ inline std::optional<ObjectRecord> componentOccurrence(const DesignStateV1& stat
                 expected.origin.creation_operation->isZero()) return {};
             if (identity.retired_by) {
                 if (identity.retired_by == creation || identity.retired_by == identity.origin.creation_operation ||
-                    identity.retired_by->isZero() || !instance->overrides.empty()) return {};
+                    identity.retired_by->isZero() || (!instance->overrides.empty() && instance->overrides.front().override_id == identity.key.id)) return {};
                 expected.retired_by = identity.retired_by;
             } else if (instance->overrides.empty() || instance->overrides.front().override_id != identity.key.id) return {};
         } else return {};
@@ -94,7 +94,7 @@ inline std::optional<ObjectRecord> componentOccurrence(const DesignStateV1& stat
         node.parent_id != root.id) return {};
     node.source.id = mapping.materialized_id;
     node.source.placement.parent_id = root.id;
-    if (!componentShape(node.source)) return {};
+    if (!normalizeObjectRecord(node.source) || !componentShape(node.source)) return {};
     return std::move(node.source);
 }
 
@@ -103,7 +103,7 @@ inline std::optional<ObjectRecord> componentOccurrence(const DesignStateV1& stat
 inline bool detachedComponent(const DesignStateV1& state, std::span<const ObjectRecord> live,
     const ResourceManifest& manifest) {
     if (live.size() != 2 || state.definitions.size() != 1 || state.definitions.front().source_objects.size() != 1 ||
-        state.document_identities.size() < 4 || state.document_identities.size() > 5) return false;
+        state.document_identities.size() < 4 || state.document_identities.size() > 65535) return false;
     const auto& group = live[live.front().kind == ObjectKind::kGroup ? 0 : 1];
     const auto& child = live[live.front().kind == ObjectKind::kGroup ? 1 : 0];
     if (group.kind != ObjectKind::kGroup || !std::holds_alternative<GroupContent>(group.content) ||
@@ -123,7 +123,15 @@ inline bool detachedComponent(const DesignStateV1& state, std::span<const Object
     instance.definition_id = definition.definition_id;
     instance.mappings = {{SourcePath{{definition.definition_id, definition.root_source_id}}, child.id}};
     root.content = std::move(instance);
-    const auto expected = componentOccurrence(linked, root, manifest);
+    auto expected = componentOccurrence(linked, root, manifest);
+    // A retired explicit opacity may be baked into the independent child.
+    // The live detach additionally compares the complete pre-detach resolution.
+    if (expected && state.document_identities.size() > 4) {
+        auto& entries = expected->properties.entries;
+        std::erase_if(entries, [](const auto& value) { return value.field_id == 3; });
+        for (const auto& value : child.properties.entries)
+            if (value.field_id == 3) entries.insert(entries.begin(), value);
+    }
     return expected && *expected == child &&
         auditDesignDocument(state, live, manifest).issue == DesignDocumentAuditIssue::kNeedsFinalValidation;
 }
