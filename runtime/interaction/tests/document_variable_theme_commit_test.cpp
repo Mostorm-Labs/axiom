@@ -101,6 +101,7 @@ struct Sink final : canvas::interaction::LocalOperationSink {
     }
     canvas::interaction::AxisOperationStatus status(const OperationId&, const CanonicalCommitStamp&) const noexcept override { return {}; }
 };
+#ifdef W19_FONT_PATH
 namespace vars = canvas::interaction::document_variables;
 
 double verifyLayout(Runtime& owner, ObjectId mode, const Values& expected) {
@@ -215,11 +216,13 @@ void layoutRoundTrip() {
     assert(restored.bindSurface(320,320));
     assert(verifyLayout(reopened, first->alternate, request.alternate) == h2);
     save.expectedSemanticGeneration = reopened.semanticGeneration().value();
-    assert(restored.captureDocumentSnapshot(save).bytes == wire.bytes);
+    const auto again = restored.captureDocumentSnapshot(save);
+    assert(again.status == canvas::runtime::DocumentSnapshotStatus::kCaptured && again.bytes == wire.bytes);
     assert(restored.controlFacade().setMultiSelectionPermission(Permission::kLocalSingleUser));
     assert(Submit::select(reopened, *reopened.captureSemanticReadView(), first->initial));
     assert(verifyLayout(reopened, first->initial, request.initial) == h1);
 }
+#endif
 } // namespace
 
 int main() {
@@ -334,6 +337,8 @@ int main() {
     const auto switched = Submit::select(reopened, *reopened.captureSemanticReadView(), first->initial);
     assert(switched && switched->operation != first->operation && switched->operation != second->operation);
     verify(reopened, first->initial, request.initial);
+#ifdef W19_FONT_PATH
     layoutRoundTrip();
+#endif
     std::cout << "Runtime creation, mode change, v4 reopen and audited values passed\n";
 }

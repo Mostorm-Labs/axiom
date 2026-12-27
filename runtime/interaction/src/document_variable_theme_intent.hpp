@@ -16,6 +16,8 @@ struct ThemeValues final {
 struct ThemeRequest final {
     semantic::ShapeContent shape;
     ThemeValues initial, alternate;
+    // Nonempty UTF-8 creates a vertical Frame with a shape and one full-range label.
+    std::string label{};
 };
 struct ThemeReceipt final {
     semantic::OperationId operation;

@@ -5,6 +5,9 @@
 #include "canvas/semantic/staged_object_view.hpp"
 #include "accepted_operation_access.hpp"
 #include "theme_profile.hpp"
+#include "document_variable_frame_values.hpp"
+#include "frame_layout_candidate.hpp"
+#include "canvas/interaction/internal/frame_layout_text.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -13,10 +16,11 @@ namespace canvas::interaction {
 using namespace semantic;
 namespace {
 using Role = semantic::internal::IdentityRole;
-using Ids = std::array<ObjectId, 7>;
+using Ids = std::vector<ObjectId>;
 
 EditDesignStateOpV1 createPalette(const internal::ThemeRequest& request, const Ids& ids, OperationId operation) {
-    const auto& [object, color, spacing, style, initial, alternate, binding] = ids;
+    const auto object = ids[0], color = ids[1], spacing = ids[2], style = ids[3],
+               initial = ids[4], alternate = ids[5], binding = ids[6];
     EditDesignStateOpV1 edit;
     auto& state = edit.after.emplace();
     const auto& a = request.initial;
@@ -31,8 +35,9 @@ EditDesignStateOpV1 createPalette(const internal::ThemeRequest& request, const I
     target.kind = DesignTargetKind::kFillColor;
     state.bindings = {{binding, target, color}};
     constexpr std::array roles{Role::kObject, Role::kVariable, Role::kVariable, Role::kVariable,
-                               Role::kMode, Role::kMode, Role::kBinding};
-    for (std::size_t i = 0; i < ids.size(); ++i) {
+                               Role::kMode, Role::kMode, Role::kBinding, Role::kObject, Role::kObject,
+                               Role::kBinding, Role::kBinding, Role::kRange, Role::kEndpoint, Role::kEndpoint};
+    for (std::size_t i = 0; i < std::min(ids.size(), roles.size()); ++i) {
         auto& entry = state.document_identities.emplace_back();
         entry.key.id = ids[i];
         entry.role = entry.origin.initial_role = roles[i];
@@ -45,6 +50,50 @@ EditDesignStateOpV1 createPalette(const internal::ThemeRequest& request, const I
     shape.placement.order_key = OrderKey({1});
     shape.properties.entries = {{0x100U, FillStyleValue{SolidFill{a.fill}}}};
     shape.content = request.shape;
+    if (!request.label.empty()) {
+        const auto root = ids[7], text = ids[8], paragraph = ids[14];
+        ObjectRecord frame;
+        frame.id = root;
+        frame.kind = ObjectKind::kFrame;
+        frame.kind_version = 1;
+        frame.placement.order_key = OrderKey({1});
+        FrameContentV1 layout;
+        layout.axis = DesignAxis::kVertical;
+        layout.width = {DesignSizing::kFixed, 240};
+        layout.height = {DesignSizing::kHug, {}};
+        layout.main_align = layout.cross_align = DesignAlign::kStart;
+        layout.gap = a.spacing;
+        frame.content = layout;
+        shape.placement.parent_id = root;
+        ObjectRecord rich;
+        rich.id = text;
+        rich.kind = ObjectKind::kRichText;
+        rich.kind_version = 2;
+        rich.placement = {root, OrderKey({2})};
+        RichTextContent content;
+        content.layout = RichTextLayout{240};
+        content.document.paragraphs = {{paragraph, {ParagraphAlignment::kLeft, 1, 0, 0}, {{request.label, a.style}}}};
+        rich.content = std::move(content);
+        DesignTarget gap, label;
+        gap.kind = DesignTargetKind::kFrameGap;
+        gap.object_id = root;
+        label.kind = DesignTargetKind::kTextStyle;
+        label.object_id = text;
+        label.text_container = TextContainer{TextContainerKind::kTextObject, {}, {}};
+        label.text_range_id = ids[11];
+        state.bindings.push_back({ids[9], gap, spacing});
+        state.bindings.push_back({ids[10], label, style});
+        const auto length = static_cast<std::uint32_t>(std::count_if(request.label.begin(), request.label.end(),
+            [](unsigned char c) { return (c & 0xc0) != 0x80; }));
+        state.ranges.push_back({ids[11], {ids[12], paragraph, 0, EndpointAffinity::kBefore},
+                                         {ids[13], paragraph, length, EndpointAffinity::kAfter}});
+        auto& scoped = state.scoped_identities.emplace_back();
+        scoped.key = {semantic::internal::IdentityScope::kParagraph, paragraph, text, label.text_container};
+        scoped.role = scoped.origin.initial_role = Role::kParagraph;
+        scoped.origin.creation_operation = operation;
+        edit.objects.push_back({root, {}, std::move(frame)});
+        edit.objects.push_back({text, {}, std::move(rich)});
+    }
     edit.objects.push_back({object, {}, std::move(shape)});
     return edit;
 }
@@ -92,7 +141,8 @@ std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::submit(CanvasEdi
         if (request->shape.label || view.designState() || view.size() || generation.value() || ordinal ||
             owner.submittedOperationCount_ || owner.history_.canUndo() || owner.history_.canRedo() ||
             owner.acceptedAdoptionEvidence_ || !owner.textReady()) return {};
-        Ids ids{};
+        if (request->label.size() > 1024) return {};
+        Ids ids(request->label.empty() ? 7 : 15);
         // Reserve from the same origin and ordinal domain as allocateObjectIdentity.
         // Only the successful commit consumes the owner's ordinals.
         for (auto& id : ids) {
@@ -158,17 +208,60 @@ bool CanvasEditingRuntime::themeSceneReady() const noexcept {
 
 bool CanvasEditingRuntime::prepareThemeScene(const ObjectStore& post, const ResourceManifest& manifest,
                                             const ChangeSet* changes) {
-    if (post.size() != 1 || !post.designState()) return false;
-    const auto live = post.allObjects();
+    if ((post.size() != 1 && post.size() != 3) || !post.designState()) return false;
+    auto live = post.allObjects();
     if (!semantic::internal::validThemeGraph(*post.designState(), live, manifest)) return false;
-    auto painted = document_variables::calculateObjectColors(*post.designState(), live.front());
+    const auto& state = *post.designState();
+    auto& shape = *std::ranges::find(live, ObjectKind::kShape, &ObjectRecord::kind);
+    auto painted = document_variables::calculateObjectColors(state, shape);
     if (!painted.object) return false;
     StagedObjectView projection(post);
+    std::optional<ObjectRecord> boundary;
+    double width = 0, height = 0;
+    if (live.size() == 3) {
+        if (!textLayoutService_) return false;
+        auto& frame = *std::ranges::find(live, ObjectKind::kFrame, &ObjectRecord::kind);
+        auto& label = *std::ranges::find(live, ObjectKind::kRichText, &ObjectRecord::kind);
+        auto spacing = document_variables::calculateFrameValues(state, frame);
+        document_variables::TextStyleProjectionBudget budget;
+        auto style = document_variables::resolveTextStyleProjection(state, label, budget);
+        if (!spacing.values || !style.content) return false;
+        label.content = *style.content;
+        std::get<FrameContentV1>(frame.content).gap = spacing.values->gap;
+        // Only the audited solid fill is paint-only. Keep it on the Scene
+        // record and omit it from the geometry-only input to the solver.
+        shape.properties.entries.clear();
+        auto candidate = internal::stageFrameReadRecords(live, frame.id);
+        if (!candidate.root || candidate.preorder != std::vector<ObjectId>{frame.id, shape.id, label.id}) return false;
+        const auto& entry = manifest.entries.front();
+        const auto layout = textLayoutService_->resolveFrameMeasurement(label.id, *style.content,
+            static_cast<float>(style.content->layout->wrap_width));
+        if (!layout || layout->fonts.empty() || layout->runs.empty() || layout->usesSubstitutedFont ||
+            !layout->diagnostics.empty()) return false;
+        for (const auto& font : layout->fonts)
+            if (font.resourceId != entry.resource_id || !font.bytes || font.bytes->size() != entry.byte_length ||
+                entry.content_hash != "sha256:" + font.sha256) return false;
+        const auto solved = internal::solveFrameLayout(*candidate.root,
+            internal::makeFrameTextMeasurer(*textLayoutService_, {&label}, {}));
+        if (!solved.root || solved.root->children.size() != 2) return false;
+        width = solved.root->width;
+        height = solved.root->height;
+        boundary = frame;
+        // Compile the verified children in world space. Scene restores their
+        // parent and adds the solved Frame boundary before reserving publication.
+        painted.object->placement.parent_id.reset();
+        label.placement.parent_id.reset();
+        painted.object->transform.tx = solved.root->children[0].x;
+        painted.object->transform.ty = solved.root->children[0].y;
+        label.transform.tx = solved.root->children[1].x;
+        label.transform.ty = solved.root->children[1].y;
+        if (!projection.stageDelete(frame.id) || !projection.stageReplace(label)) return false;
+    }
     if (!projection.stageReplace(std::move(*painted.object))) return false;
     const auto before = semanticGeneration_.current();
     const auto after = changes ? changes->afterGeneration() : before;
     const SceneCommitInput input(before, after, SemanticReadView(projection, after, &manifest), changes);
-    return sceneCoordinator_->prepareThemeProjection(*sceneCompiler_, input);
+    return sceneCoordinator_->prepareThemeProjection(*sceneCompiler_, input, boundary ? &*boundary : nullptr, width, height);
 }
 
 SnapshotRestoreOutcome CanvasEditingRuntime::restoreTheme(const SemanticSnapshot& snapshot,
@@ -183,7 +276,8 @@ SnapshotRestoreOutcome CanvasEditingRuntime::restoreTheme(const SemanticSnapshot
     StagedObjectView staged(semanticObjects_);
     staged.stageDesignState(snapshot.design_state);
     staged.stageDocumentBackground(snapshot.background);
-    if (!staged.stageCreate(snapshot.objects.front()) || !prepareThemeScene(staged, snapshot.manifest, nullptr))
+    for (const auto& o : snapshot.objects) if (!staged.stageCreate(o)) return Outcome::kInvalid;
+    if (!prepareThemeScene(staged, snapshot.manifest, nullptr))
         return Outcome::kSceneFailed;
     struct Abort {
         IncrementalRuntimeCoordinator& coordinator;
@@ -195,6 +289,8 @@ SnapshotRestoreOutcome CanvasEditingRuntime::restoreTheme(const SemanticSnapshot
                                                        semanticGeneration_, binding);
     if (!restored.restored) return Outcome::kInvalid;
     sceneCoordinator_->commitIntent();
+    // This complete projection measured the prebound font at the current epoch.
+    resourceSceneInvalid_ = false;
     retainThemeSceneBasis();
     return Outcome::kRestored;
 }

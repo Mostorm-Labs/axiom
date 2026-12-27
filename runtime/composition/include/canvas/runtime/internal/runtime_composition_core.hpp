@@ -160,6 +160,10 @@ class RuntimeCompositionCore final {
   [[nodiscard]] bool setLocalOperationSink(interaction::LocalOperationSink* sink) noexcept;
   [[nodiscard]] semantic::CanonicalCommitStamp canonicalCommitFence() const noexcept;
   [[nodiscard]] DocumentSnapshotResult captureDocumentSnapshot(const DocumentSnapshotRequest& request) noexcept;
+  // Synchronous internal restore only. The caller already bound the exact
+  // checkpoint manifest. This does not enable normal publication before Ready.
+  [[nodiscard]] bool supplyThemeFontBeforeSurface(const semantic::SemanticSnapshot&,
+      std::uint64_t resourceBinding, std::vector<std::uint8_t> bytes) noexcept;
   [[nodiscard]] DocumentRestoreStatus restoreSnapshotBeforeSurface(const semantic::SemanticSnapshot& snapshot,
       const semantic::SnapshotBootstrapper::CheckpointBinding& binding, std::uint64_t resourceBinding) noexcept;
   // Reference compatibility only: these overloads mean logical=physical,
