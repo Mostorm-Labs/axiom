@@ -109,6 +109,11 @@ jobs:
       AXIOM_BUILD_NUMBER: '0'
       AXIOM_PR_APPLE_BUILD: '1'
       AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
+      MAC_EXECUTION: auto
+      PR_TARGETS: ${{ inputs.pr_targets }}
+      SELECTION: ${{ inputs.selected }}
+      APPLE_TARGETS: ${{ inputs.apple_targets }}
+      SIMULATOR: ${{ inputs.simulator }}
       APPLE: ${{ contains(fromJSON(inputs.selected), 'apple') }}
       HEADLESS: ${{ contains(fromJSON(inputs.selected), 'headless') }}
       MACOS: ${{ contains(fromJSON(inputs.selected), 'macos') || contains(fromJSON(inputs.selected), 'headless') }}
@@ -136,10 +141,10 @@ jobs:
       - id: tools
         if: "!cancelled() && steps.node.outcome == 'success'"
         run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
-      - name: Native macos-arm64
+      - name: Build macos-arm64 and join an eligible companion SDK
         id: native
         if: "!cancelled() && steps.tools.outcome == 'success' && env.MACOS == 'true'"
-        run: python tools/ci/verify_native_sdk.py macos-arm64
+        run: python -m tools.ci.mac_schedule desktop
       - uses: ./.github/actions/pr-evidence
         id: native_upload
         if: "!cancelled() && steps.native.outcome == 'success'"
@@ -154,12 +159,14 @@ jobs:
         run: python -m tools.ci.headless_native
       # With both slices, cover late Web production with the device build.
       # The simulator is long enough to overlap the installed native tests.
-      - name: Build ios-arm64 before waiting for Web when both slices are required
+      - name: Require ios-arm64 before waiting for Web when both slices are required
         id: early_device
         if: >-
           !cancelled() && steps.consumer.outcome == 'success' &&
           contains(fromJSON(inputs.apple_targets), 'ios-arm64') &&
           contains(fromJSON(inputs.apple_targets), 'ios-simulator-arm64')
+        env:
+          DESKTOP_PAIR: ${{ steps.native.outputs.pair }}
         run: python -m tools.ci.mac_schedule prebuild
       - name: Join successful Linux Web job and verify the immutable artifact
         id: download
@@ -194,16 +201,13 @@ jobs:
         id: schedule
         if: >-
           !cancelled() && steps.tools.outcome == 'success' &&
+          (env.MACOS != 'true' || steps.native.outcome == 'success') &&
           ((env.HEADLESS == 'true' && steps.build.outcome == 'success' && steps.early_device.outcome != 'failure') ||
            (env.HEADLESS != 'true' && (contains(fromJSON(inputs.apple_targets), 'ios-arm64') ||
             contains(fromJSON(inputs.apple_targets), 'ios-simulator-arm64'))))
         env: &schedule-inputs
-          MAC_EXECUTION: auto
+          DESKTOP_PAIR: ${{ steps.native.outputs.pair }}
           EARLY_DEVICE: ${{ steps.early_device.outcome }}
-          PR_TARGETS: ${{ inputs.pr_targets }}
-          SELECTION: ${{ inputs.selected }}
-          APPLE_TARGETS: ${{ inputs.apple_targets }}
-          SIMULATOR: ${{ inputs.simulator }}
           NATIVE_PROOF: ${{ steps.consumer.outputs.proof }}
           NATIVE_SEAL: ${{ steps.consumer.outputs.seal }}
           WEB_RECEIPT: ${{ steps.install.outputs.web }}
@@ -212,18 +216,16 @@ jobs:
       # independent diagnostics once, never rerun a failed or started slice.
       - id: diagnostic_simulator
         if: >-
-          !cancelled() && steps.tools.outcome == 'success' && env.HEADLESS == 'true' &&
+          !cancelled() && steps.tools.outcome == 'success' && env.MACOS == 'true' &&
           steps.schedule.outcome == 'skipped' && inputs.simulator == 'true' &&
           contains(fromJSON(inputs.apple_targets), 'ios-simulator-arm64')
-        run: python tools/ci/verify_native_sdk.py ios-simulator-arm64
-      # A broken upstream consumer cannot produce a schedule receipt. Collect
-      # independent diagnostics once, never rerun a failed or started slice.
+        run: python -m tools.ci.mac_schedule diagnostic simulator
       - id: diagnostic_device
         if: >-
-          !cancelled() && steps.tools.outcome == 'success' && env.HEADLESS == 'true' &&
+          !cancelled() && steps.tools.outcome == 'success' && env.MACOS == 'true' &&
           steps.schedule.outcome == 'skipped' && steps.early_device.outcome == 'skipped' &&
           contains(fromJSON(inputs.apple_targets), 'ios-arm64')
-        run: python tools/ci/verify_native_sdk.py ios-arm64
+        run: python -m tools.ci.mac_schedule diagnostic device
       - name: Check scheduled ios-arm64 evidence
         id: device
         if: "!cancelled() && steps.schedule.outcome == 'success' && contains(fromJSON(inputs.apple_targets), 'ios-arm64')"
@@ -304,10 +306,6 @@ jobs:
         id: requirements
         if: always() && !cancelled()
         env:
-          SELECTION: ${{ inputs.selected }}
-          APPLE_TARGETS: ${{ inputs.apple_targets }}
-          SIMULATOR: ${{ inputs.simulator }}
           STEPS: ${{ toJSON(steps) }}
-          PR_TARGETS: ${{ inputs.pr_targets }}
           WEB_RECEIPT: ${{ steps.download.outputs.web }}
         run: python3 -m tools.ci.pr_mac

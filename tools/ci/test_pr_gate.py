@@ -176,14 +176,20 @@ class GateTests(unittest.TestCase):
         self.assertIn("runs-on: macos-15", job)
         self.assertNotIn("secrets.", job)
         from tools.ci import mac_schedule
-        self.assertEqual(job.count("verify_native_sdk.py macos-arm64"), 1)
+        self.assertEqual(job.count("run: python -m tools.ci.mac_schedule desktop"), 1)
+        self.assertNotIn("verify_native_sdk.py", job)
+        self.assertEqual(job.count("uses: ./.github/actions/pr-evidence"), 4)
+        self.assertIn('test -n "$LINUX_WEB" && test "$LINUX_WEB" = "$WEB_RECEIPT"', job)
+        for role in ("device", "simulator"):
+            self.assertEqual(job.count("run: python -m tools.ci.mac_schedule diagnostic " + role), 1)
+        self.assertEqual(job.count("DESKTOP_PAIR: ${{ steps.native.outputs.pair }}"), 2)
         self.assertEqual(job.count("run: python -m tools.ci.mac_schedule\n"), 1)
         self.assertEqual(mac_schedule.IOS, {"device": "ios-arm64", "simulator": "ios-simulator-arm64"})
         for role in (*mac_schedule.IOS, "headless"):
             self.assertEqual(job.count("run: python -m tools.ci.mac_schedule " + role), 1)
         self.assertEqual(job.count("if-no-files-found: error"), 4)
         self.assertEqual(job.count("tools.ci.headless_native"), 1)
-        order = ["main-route.test.cjs", "verify_native_sdk.py", "ci-native-evidence-macos-arm64.json",
+        order = ["main-route.test.cjs", "mac_schedule desktop", "ci-native-evidence-macos-arm64.json",
                  "tools.ci.headless_native", "mac_schedule prebuild", "tools/ci/web_handoff.py", "test_mcp_sdk --headless",
                  "steps.download.outputs.portable", "test -n",
                  "npm run build", "id: schedule", "mac_schedule headless", "tools.ci.target_checks mac",

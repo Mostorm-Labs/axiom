@@ -127,6 +127,18 @@ test('actual hosted Mac conditions isolate each lane and stop dependent steps',(
     assert.ok(!ran.includes('targets') && !ran.includes('device_upload') && !ran.includes('simulator_upload'))
     assert.ok(!ran.includes('tests') && ran.includes('adapter_upload') && ran.includes('requirements'))
   }
+  // No late success receipt after a failed join. The diagnostic entry
+  // checks launch markers so that it only builds previously untouched slices.
+  const broken=execute(['macos','apple'],true,'native',true)
+  assert.ok(!broken.includes('schedule') && !broken.includes('targets') && broken.includes('requirements'))
+  assert.ok(broken.includes('diagnostic_device') && broken.includes('diagnostic_simulator'))
+  assert.ok(!broken.includes('device_upload') && !broken.includes('simulator_upload'))
+  const upload=execute(['macos','apple'],true,'native_upload',true)
+  assert.ok(upload.includes('schedule') && upload.includes('device_upload') && upload.includes('simulator_upload'))
+  assert.ok(!upload.includes('targets') && upload.includes('requirements'))
+  for (const role of ['device','simulator']) {
+    assert.ok(yaml.includes('run: python -m tools.ci.mac_schedule diagnostic '+role+'\n'))
+  }
   for (const [role,steps] of [['ios-arm64',['schedule','device','device_upload']],
       ['ios-simulator-arm64',['schedule','simulator','simulator_upload']],
       ['adapter',['reference','adapter_node','workspace','adapter','adapter_upload']]]) {
