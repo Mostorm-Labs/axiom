@@ -7,6 +7,7 @@
 
 #include <optional>
 
+namespace canvas::semantic { class SemanticReadView; }
 namespace canvas::interaction {
 class CanvasEditingRuntime;
 namespace internal {
@@ -41,8 +42,12 @@ using FirstComponentBuilder = std::optional<semantic::Operation> (*)(
 [[nodiscard]] std::optional<semantic::Operation> buildFirstComponentOperation(
     semantic::DocumentId, const FirstComponentRequest&, const FirstComponentIds&);
 
+enum class ComponentEdit { sourceOpacity, setOpacity, clearOpacity, detach };
 class FirstComponentSubmitter final {
  public:
+    [[nodiscard]] static std::optional<semantic::CanonicalCommitStamp> edit(
+        CanvasEditingRuntime&, const semantic::SemanticReadView&, const FirstComponentReceipt&,
+        ComponentEdit, float opacity = 0);
     [[nodiscard]] static std::optional<FirstComponentReceipt> submit(
         CanvasEditingRuntime&, const FirstComponentRequest&, FirstComponentBuilder);
 };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include "component_property_resolution.hpp"
 #include "design_document_audit.hpp"
 #include "object_record_semantics_internal.hpp"
@@ -27,21 +28,36 @@ inline std::optional<ObjectRecord> componentOccurrence(const DesignStateV1& stat
         state.version != 1 || state.definitions.size() != 1 || !state.variables.empty() ||
         !state.modes.empty() || state.active_mode_id || !state.bindings.empty() ||
         !state.local_overrides.empty() || !state.ranges.empty() || !state.scoped_identities.empty() ||
-        state.document_identities.size() != 4 || root.kind != ObjectKind::kComponentInstance ||
+        (state.document_identities.size() != 4 && state.document_identities.size() != 5) || root.kind != ObjectKind::kComponentInstance ||
         root.kind_version != 1 || root.placement.parent_id || root.placement.order_key != OrderKey({1}) ||
         !root.properties.entries.empty() || !root.erase_masks.empty()) return {};
     const auto& definition = state.definitions.front();
     const auto* instance = std::get_if<ComponentInstanceContentV1>(&root.content);
-    if (!instance || instance->version != 1 || instance->mappings.size() != 1 || !instance->overrides.empty() ||
-        instance->definition_id != definition.definition_id || definition.revision != 1 ||
+    if (!instance || instance->version != 1 || instance->mappings.size() != 1 || instance->overrides.size() > 1 ||
+        instance->definition_id != definition.definition_id || !definition.revision ||
         definition.source_objects.size() != 1 || !validateDesignObjectRecord(root)) return {};
     const auto& source = definition.source_objects.front();
     const SourcePath path{{definition.definition_id, source.id}};
     const auto& mapping = instance->mappings.front();
     if (source.placement.parent_id || !componentShape(source) || source.id != definition.root_source_id ||
         mapping.source != path) return {};
-    const auto creation = state.document_identities.front().origin.creation_operation;
+    const auto& identities = state.document_identities;
+    const auto origin = std::find_if(identities.begin(), identities.end(),
+        [&](const auto& value) { return value.key.id == root.id; });
+    if (origin == identities.end()) return {};
+    const auto creation = origin->origin.creation_operation;
     if (!creation || creation->isZero()) return {};
+    if (!instance->overrides.empty()) {
+        const auto& item = instance->overrides.front();
+        DesignTarget target;
+        target.kind = DesignTargetKind::kProperty;
+        target.object_id = root.id;
+        target.property_field_id = 3;
+        target.instance_source = path;
+        const auto* property = std::get_if<PropertyValue>(&item.value);
+        if (item.action != InstanceOverrideAction::kSetValue || item.target != target ||
+            item.masked_child || !property || !std::holds_alternative<float>(*property)) return {};
+    }
     for (const auto& identity : state.document_identities) {
         IdentityRecord expected;
         expected.key.id = identity.key.id;
@@ -53,6 +69,16 @@ inline std::optional<ObjectRecord> componentOccurrence(const DesignStateV1& stat
             expected.role = IdentityRole::kMaterialized;
             expected.origin.initial_path = expected.current_path = path;
             expected.origin.initial_owner = expected.current_owner = root.id;
+        } else if (identity.role == IdentityRole::kInstanceOverride) {
+            expected.role = identity.role;
+            expected.origin.creation_operation = identity.origin.creation_operation;
+            if (!expected.origin.creation_operation || *expected.origin.creation_operation == *creation ||
+                expected.origin.creation_operation->isZero()) return {};
+            if (identity.retired_by) {
+                if (identity.retired_by == creation || identity.retired_by == identity.origin.creation_operation ||
+                    identity.retired_by->isZero() || !instance->overrides.empty()) return {};
+                expected.retired_by = identity.retired_by;
+            } else if (instance->overrides.empty() || instance->overrides.front().override_id != identity.key.id) return {};
         } else return {};
         expected.origin.initial_role = expected.role;
         if (identity != expected) return {};
@@ -69,5 +95,35 @@ inline std::optional<ObjectRecord> componentOccurrence(const DesignStateV1& stat
     node.source.placement.parent_id = root.id;
     if (!componentShape(node.source)) return {};
     return std::move(node.source);
+}
+
+// A detached pair must be the exact projection of a valid single occurrence.
+// Reconstruct only a transient validation image from immutable origin fields.
+inline bool detachedComponent(const DesignStateV1& state, std::span<const ObjectRecord> live,
+    const ResourceManifest& manifest) {
+    if (live.size() != 2 || state.definitions.size() != 1 || state.definitions.front().source_objects.size() != 1 ||
+        state.document_identities.size() < 4 || state.document_identities.size() > 5) return false;
+    const auto& group = live[live.front().kind == ObjectKind::kGroup ? 0 : 1];
+    const auto& child = live[live.front().kind == ObjectKind::kGroup ? 1 : 0];
+    if (group.kind != ObjectKind::kGroup || !std::holds_alternative<GroupContent>(group.content) ||
+        !componentShape(child) || child.placement.parent_id != group.id || !validateDesignObjectRecord(group)) return false;
+    auto linked = state;
+    for (auto& identity : linked.document_identities) {
+        if (identity.key.id != group.id && identity.key.id != child.id) continue;
+        if (identity.role != IdentityRole::kObject || identity.current_owner || identity.current_path) return false;
+        identity.role = identity.origin.initial_role;
+        identity.current_owner = identity.origin.initial_owner;
+        identity.current_path = identity.origin.initial_path;
+    }
+    auto root = group;
+    root.kind = ObjectKind::kComponentInstance;
+    ComponentInstanceContentV1 instance;
+    const auto& definition = state.definitions.front();
+    instance.definition_id = definition.definition_id;
+    instance.mappings = {{SourcePath{{definition.definition_id, definition.root_source_id}}, child.id}};
+    root.content = std::move(instance);
+    const auto expected = componentOccurrence(linked, root, manifest);
+    return expected && *expected == child &&
+        auditDesignDocument(state, live, manifest).issue == DesignDocumentAuditIssue::kNeedsFinalValidation;
 }
 } // namespace canvas::semantic::internal

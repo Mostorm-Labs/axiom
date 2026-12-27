@@ -1,3 +1,4 @@
+#include "../../runtime/semantic/src/component_profile.hpp"
 #include "session.hpp"
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/runtime/internal/runtime_platform_access.hpp"
@@ -163,6 +164,60 @@ int main() try {
     require(data.at("pending") == 1 && notifications == 1, "original callback or queue lost");
     const auto packet = send({{"command", "data"}, {"action", "next"}}).at("value");
     require(send({{"command", "data"}, {"action", "release"}, {"packet", packet}}).value("ok", false), "release packet");
+    const auto edit = [&](ComponentEdit action, float opacity = 0.0F) {
+        const auto basis = runtime.captureSemanticReadView();
+        return basis && FirstComponentSubmitter::edit(runtime, *basis, *receipt, action, opacity).has_value();
+    };
+    const auto inspect = [&](float opacity, bool overridden) {
+        const auto view = runtime.captureSemanticReadView();
+        require(view && view->designState() && view->size() == 1, "linked view");
+        const auto* live = view->find(receipt->ids.instance);
+        require(live && std::get<semantic::ComponentInstanceContentV1>(live->content).overrides.size() ==
+            static_cast<std::size_t>(overridden), "override presence");
+        const auto child = semantic::internal::componentOccurrence(*view->designState(), *live, *view->manifest());
+        require(child && child->id == receipt->ids.materialized &&
+            std::get<float>(child->properties.entries.at(0).value) == opacity, "resolved opacity");
+    };
+    const auto stale = runtime.captureSemanticReadView();
+    auto wrong = *receipt;
+    wrong.ids.materialized = wrong.ids.source;
+    require(stale && !FirstComponentSubmitter::edit(runtime, *stale, wrong, ComponentEdit::detach) &&
+        !edit(ComponentEdit::sourceOpacity, 1.5F) && stale->isCurrent() && notifications == 1, "bad edit credentials");
+    inspect(.5F, false);
+    require(edit(ComponentEdit::setOpacity, .5F), "equal SET");
+    require(!FirstComponentSubmitter::edit(runtime, *stale, *receipt, ComponentEdit::detach), "stale detach");
+    require(edit(ComponentEdit::sourceOpacity, .25F), "source change behind override");
+    inspect(.5F, true);
+    require(edit(ComponentEdit::clearOpacity), "override clear");
+    inspect(.25F, false);
+    require(edit(ComponentEdit::sourceOpacity, .75F), "linked update");
+    inspect(.75F, false);
+    require(edit(ComponentEdit::detach), "detach");
+    const auto finalView = runtime.captureSemanticReadView();
+    const auto* group = finalView ? finalView->find(receipt->ids.instance) : nullptr;
+    const auto* child = finalView ? finalView->find(receipt->ids.materialized) : nullptr;
+    require(group && group->kind == semantic::ObjectKind::kGroup && child &&
+        child->placement.parent_id == group->id && std::get<float>(child->properties.entries.at(0).value) == .75F &&
+        !edit(ComponentEdit::detach) && notifications == 6 && runtime.canonicalCommitOrdinal() == 6,
+        "detach lost identity, appearance or notification");
+    for (unsigned n = 0; n < 5; ++n) {
+        const auto next = send({{"command", "data"}, {"action", "next"}}).at("value");
+        require(send({{"command", "data"}, {"action", "release"}, {"packet", next}}).value("ok", false), "release edit");
+    }
+    const auto saved = send({{"command","snapshot"},{"generation","6"},{"documentRevision","7"},
+                             {"recoveryFrontier",{8,1,16,1,24,7}}});
+    require(saved.value("ok", false), "save detached");
+    sdk::Session reopened(std::make_unique<RasterHost>(), callbacks);
+    const sdk::Json open{{"command", "open"}, {"documentId", std::string(32, '4')}, {"restore", {
+        {"documentRevision", "7"}, {"recoveryFrontier", {8,1,16,1,24,7}},
+        {"checkpointDigest", saved.at("checkpointDigest")}, {"resourceBinding", "1"}}}};
+    require(sdk::Json::parse(reopened.call(open.dump(), session.bytes())).value("ok", false), "reopen detached");
+    auto& fresh = canvas::runtime::RuntimePlatformAccess::core(*reopened.composition()).qualificationRuntime();
+    const auto restored = fresh.captureSemanticReadView();
+    require(restored && restored->designState() && *restored->designState() == *finalView->designState() &&
+        fresh.snapshotObjects() == runtime.snapshotObjects() && notifications == 6 && !fresh.canUndo() &&
+        !FirstComponentSubmitter::edit(fresh, *restored, *receipt, ComponentEdit::detach), "fresh detached authority");
+    require(sdk::Json::parse(reopened.call(R"({"command":"close"})")).value("ok", false), "close detached");
     require(send({{"command", "close"}}).value("ok", false), "close after release");
     return 0;
 } catch (const std::exception& error) {
