@@ -825,13 +825,11 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
             drawLabel();
         } else if constexpr (std::is_same_v<T, ImageReferenceCommand>) {
             if (images == nullptr) return;
-            const auto decoded = images->resolve(command.content.get().resource_id);
-            if (decoded->state != ImageResourceState::kReady) return;
             const auto image = images->resolveSkImage(command.content.get().resource_id);
             if (!image) return;
             if (command.showCropSource) {
-                const auto fullSource = SkRect::MakeWH(static_cast<float>(decoded->width),
-                                                       static_cast<float>(decoded->height));
+                const auto fullSource = SkRect::MakeWH(static_cast<float>(image->width()),
+                                                       static_cast<float>(image->height()));
                 const auto fullDestination = rect(imageCropSourceBounds(command.content));
                 const auto trim = SkRect::MakeWH(skScalar(command.content.get().width), skScalar(command.content.get().height));
                 // A single full-source draw keeps inside/outside pixels aligned.
@@ -845,12 +843,12 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
                 canvas.restore();
                 return;
             }
-            SkRect source = SkRect::MakeWH(static_cast<float>(decoded->width), static_cast<float>(decoded->height));
+            SkRect source = SkRect::MakeWH(static_cast<float>(image->width()), static_cast<float>(image->height()));
             if (command.content.get().source_rect) {
                 const auto& r = *command.content.get().source_rect;
-                source = SkRect::MakeXYWH(static_cast<float>(r.x * decoded->width),
-                    static_cast<float>(r.y * decoded->height), static_cast<float>(r.width * decoded->width),
-                    static_cast<float>(r.height * decoded->height));
+                source = SkRect::MakeXYWH(static_cast<float>(r.x * image->width()),
+                    static_cast<float>(r.y * image->height()), static_cast<float>(r.width * image->width()),
+                    static_cast<float>(r.height * image->height()));
             }
             SkRect destination = rect(record.visualBounds);
             if (source.isEmpty() || destination.isEmpty()) return;

@@ -119,10 +119,19 @@ std::optional<Rect> padTranslatedSweep(Rect worldHull, double translation) noexc
 std::optional<Rect> presentationMaskBounds(std::span<const ReferenceTraversalEntry> entries) noexcept {
     std::optional<Rect> area;
     std::size_t remaining = 8192;
-    for (const auto& entry : entries) for (const auto& mask : entry.presentationEraseMasks) {
-        const auto count = commands(mask);
-        if (!count || count > remaining || !addBounds(area, mask, entry.record.transform)) return {};
-        remaining -= count;
+    // One immutable sweep can be attached to many strokes in the same
+    // pose. Count its control hull once, including during frozen feedback.
+    const ReferenceTraversalEntry* previous = nullptr;
+    for (const auto& entry : entries) {
+        if (entry.presentationEraseMasks.empty()) continue;
+        if (previous && previous->presentationEraseMasks.identity() == entry.presentationEraseMasks.identity() &&
+            previous->record.transform == entry.record.transform) continue;
+        for (const auto& mask : entry.presentationEraseMasks) {
+            const auto count = commands(mask);
+            if (!count || count > remaining || !addBounds(area, mask, entry.record.transform)) return {};
+            remaining -= count;
+        }
+        previous = &entry;
     }
     return area;
 }

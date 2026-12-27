@@ -229,6 +229,14 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
                 }
                 result.erase.continuous=false;
                 result.contributions.push_back({id,VisualContribution{a.worldBounds,old.source.contributesPixels,false},VisualContribution{b.worldBounds,source.contributesPixels,false}});
+                if (trackLocalDamage && result.maskEdits.size() < Update::maxMaskEdits &&
+                    change.effect && !change.content && !change.transform && !change.clip &&
+                    !change.order && !change.resource && !change.geometry &&
+                    a.worldBounds == b.worldBounds && a.visualBounds == b.visualBounds &&
+                    a.geometryBounds == b.geometryBounds && a.properties == b.properties &&
+                    internal::samePaintGeometry(a.derivedGeometry,b.derivedGeometry) &&
+                    std::holds_alternative<CompactStrokeReferenceCommand>(source.command))
+                    result.maskEdits.push_back(ordinal);
                 old.group.apply(change);
             }
             if (result.erase.continuous) {

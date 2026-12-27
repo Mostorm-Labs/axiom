@@ -3028,6 +3028,21 @@ void checkRegionalMaskProof() {
     c.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;e.record.content=c;e.command=CompactStrokeReferenceCommand{c};
     const std::vector old{e};semantic::SweptCircleMask m;m.segments.push_back({{{80,50},4},{{100,50},8},{85,90},{95,10}});
     e.record.eraseMasks={{ObjectId::fromUint64(99801),m}};std::vector changed{e};
+    // Shared frozen sweeps must not exhaust the hull limit per object.
+    // A different pose or a detached mask still contributes independently.
+    auto shared=e;
+    shared.presentationEraseMasks.push_back({{},m});
+    auto& sweep=std::get<semantic::SweptCircleMask>(shared.presentationEraseMasks.front().geometry);
+    sweep.segments.resize(96,m.segments.front());
+    std::vector repeated(128,shared);
+    const auto first=internal::presentationMaskBounds(repeated);
+    require(first.has_value(),"shared frozen hull was counted per object");
+    repeated.back().record.transform.tx+=200;
+    const auto translated=internal::presentationMaskBounds(repeated);
+    require(translated && translated->right>first->right+190,"shared mask lost a second pose");
+    auto& detached=std::get<semantic::SweptCircleMask>(repeated.front().presentationEraseMasks.front().geometry);
+    detached.segments.resize(8193,m.segments.front());
+    require(!internal::presentationMaskBounds(repeated),"distinct hull exceeded the work limit");
     const auto delta=internal::maskPixelDifference(old,changed);require(delta.compatible&&delta.damage,"regional addition proof");
     require(delta.damage->left<72&&delta.damage->right>108&&delta.damage->top<2&&delta.damage->bottom>98,"regional control hull/radius not conservative");
     require(internal::maskPixelDifference(changed,old).damage==delta.damage,"regional removal differs from addition bounds");

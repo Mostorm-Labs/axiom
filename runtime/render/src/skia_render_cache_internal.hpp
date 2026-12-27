@@ -6,6 +6,7 @@
 #include "canvas/render/editing_overlay.hpp"
 #include "canvas/render/tile/tile_grid.hpp"
 #include "include/core/SkImage.h"
+#include "include/core/SkRegion.h"
 #include "include/core/SkSurface.h"
 #include "include/core/SkPicture.h"
 #include "canvas/resources/resource_budget_manager.hpp"
@@ -76,6 +77,7 @@ class SkiaRenderCache final {
         // A proven previous display supplies all pixels outside the clip.
         // Never retain this result as a complete scene or navigation plane.
         bool damageOnly=false;
+        bool sparse=false;
     };
     Preparation prepare(SkCanvas&,const FramePlan&,const RenderPreparationBudget&,ImageResourceResolver*,
                         SkiaTextResources*,PreparationAllowance* shared=nullptr,const InkReplay* replay=nullptr,
@@ -107,6 +109,9 @@ class SkiaRenderCache final {
     [[nodiscard]] std::uint64_t frameSequence()const noexcept{return tick_;}
     [[nodiscard]] bool sameInkPlane(std::uint64_t frame)const noexcept{
         return frame && frame==inkPlaneFrame_ && sourceAdmission_;
+    }
+    [[nodiscard]] const SkRegion* maskRepair(std::uint64_t frame)const noexcept {
+        return frame && frame==maskBaseFrame_ && sourceAdmission_ ? &maskRegion_ : nullptr;
     }
     [[nodiscard]] bool appendedTo(std::uint64_t frame) const noexcept {
         return frame && appendBaseFrame_ && frame>=appendBaseFrame_ && frame<identicalSince_ && sourceAdmission_;
@@ -170,6 +175,11 @@ class SkiaRenderCache final {
     void discardObjectRun(std::list<ObjectRun>::iterator) noexcept;
     bool scenePixelsUnchanged_ = false;
     std::uint64_t inkPlaneFrame_=0;
+    std::uint64_t maskBaseFrame_=0;
+    SkRegion maskRegion_;
+    resources::ResourceLease maskRegionLease_;
+    void resetMaskRegion() noexcept;
+    void updateMaskRegion(const FramePlan&,SkCanvas&,const RenderGroupManager::Update&);
     std::uint64_t appendBaseFrame_=0,identicalSince_=0;
     RenderGroupManager::LocalDamage localDamage_;
     // A range ending before the last entry leaves an ordered tail (usually ink)
@@ -235,7 +245,7 @@ class SkiaRenderCache final {
     };
     std::map<foundation::ObjectId,InkSupport> inkSupport_;
     void rememberSupport(const ReferenceTraversalEntry&,const SkRect&);
-    bool outsideInkClip(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,const SkIRect&)const;
+    bool outsideInkClip(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,const SkIRect&,bool sparse=false)const;
     bool stagedBodies_=false,stagedMaterial_=false;
     // An active mask may reuse resident immutable bodies without inheriting
     // the previous whole-frame pixel working-set admission failure.
@@ -321,7 +331,8 @@ class SkiaRenderCache final {
         foundation::ObjectId materialSource{};
         SkIRect patch=SkIRect::MakeEmpty();
     };
-    std::size_t compactCount_=0;
+    std::size_t compactCount_=0,imageCount_=0;
+    static constexpr std::size_t kImageBatchThreshold=8;
     struct AdmissionSummary {
         bool isolatedInk=false,hasV3=false,needsScratch=false,needsCoverage=false,runsPlanned=false;
     } admissionSummary_;
@@ -330,7 +341,7 @@ class SkiaRenderCache final {
     std::uint32_t replayBase_=0;
     SkIRect replayClip_=SkIRect::MakeEmpty();
     std::size_t replayFirst_=0;
-    bool replayDamageOnly_=false;
+    bool replayDamageOnly_=false,replaySparse_=false;
     sk_sp<SkSurface> composite_;
     resources::ResourceLease compositeLease_;
     std::shared_ptr<const PreparedFrameImage> preparedFrame_;

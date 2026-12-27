@@ -1,5 +1,6 @@
 #include "canvas/interaction/canvas_editing_runtime.hpp"
 #include "cpu_pending_erase_state.hpp"
+#include <array>
 #include "partial_erase_geometry.hpp"
 #include "pending_scene_preparation.hpp"
 #include "canvas/foundation/internal/frame_timing.hpp"
@@ -41,6 +42,33 @@ bool eligible(const RuntimeSceneRecord& record){
  if(!compact||record.kind!=semantic::ObjectKind::kVectorStroke||compact->stroke.config.algorithmVersion!=4||
     (compact->stroke.config.family!=foundation::InkFamily::kRound&&compact->stroke.config.family!=foundation::InkFamily::kMarker))return false;
  return partialEraseSimilarityScale(record.transform).has_value();
+}
+// The overall sweep box can contain most of a large board. Reject only
+// separated, axis-aligned V4 sources whose scene bounds enclose their entire
+// brush support. Keep the order, full trace and exact test for every survivor.
+void pruneDistantContours(const RuntimeScene& scene, std::span<const foundation::WorldPoint> trace,
+                          double radius, std::vector<foundation::ObjectId>& candidates) {
+ if(trace.size()<3 || candidates.size()<64 || candidates.size()>4096)return;
+ std::array<foundation::WorldRect,128> hulls;
+ const auto stride=(trace.size()-1+hulls.size()-1)/hulls.size();
+ std::size_t count=0;
+ for(std::size_t i=0;i+1<trace.size();i+=stride){
+  const auto hull=partialEraseWorldHull(trace.subspan(i,std::min(stride+1,trace.size()-i)),radius);
+  if(!hull)return;
+  hulls[count++]=*hull;
+ }
+ std::erase_if(candidates,[&](foundation::ObjectId id){
+  const auto* record=scene.find(id);
+  if(!record || record->kind!=semantic::ObjectKind::kVectorStroke ||
+     record->transform!=semantic::Transform2D{} || !eligible(*record))return false;
+  const auto& b=record->worldBounds;
+  if(!b.isFiniteAndOrdered())return false;
+  for(std::size_t i=0;i<count;++i){
+   const auto& a=hulls[i];
+   if(!(b.right<a.left || b.left>a.right || b.bottom<a.top || b.top>a.bottom))return false;
+  }
+  return true;
+ });
 }
 bool sameEraseBasis(const RuntimeSceneRecord& current, const RuntimeSceneRecord& basis) {
  return current.objectId == basis.objectId && current.kind == basis.kind &&
@@ -430,6 +458,7 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
   const auto traceToken=p->traceGrant,payloadToken=p->payloadGrant,transportToken=p->transportGrant;
   const auto traceExecutor=p->grantExecutor,payloadExecutor=p->payloadExecutor,transportExecutor=p->transportExecutor;
   // Destroy every task-local allocation/pin before returning its grant.
+  if(p->kind==CpuPendingEraseState::Kind::Erase)liveErasePreview_.reset();
   for(auto& slot:state.slots)if(slot.get()==p){slot.reset();break;}
   (void)releaseCpuWorkerGrant(traceExecutor,traceToken);
   if(payloadToken)(void)releaseCpuWorkerGrant(payloadExecutor,payloadToken);
@@ -466,6 +495,9 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
     const auto found=runtimeSceneHost_->query(canvas::SceneQuery{{float(l-p->radius),float(t-p->radius),float(r+p->radius),float(b+p->radius)}});
     if(!found){state.error="PENDING_SCENE_QUERY_FAILED";retire(true);return;}
     p->candidates=found.value().backToFront;
+    // Native navigation proves every original candidate as a hit or miss.
+    if(!state.native)
+     pruneDistantContours(sceneCoordinator_->runtimeScene(),p->trace,p->radius,p->candidates);
     p->candidateSceneRevision=sceneRevision();
    }
    if(p->candidates.size()>4096){if(fallbackForCapacity())return;state.error="PENDING_TARGET_CAPACITY";retire(true);return;}

@@ -467,6 +467,11 @@ struct SkiaRenderer::NavigationCache final {
                last.presentationOpacity==1 && !last.geometryChunked)
                 return inkRegion(full,after.size()-1);
         }
+        if(const auto* region=cache.maskRepair(sceneCacheFrame)){
+            auto replay=inkRegion(region->getBounds());
+            replay.sparse=true;
+            return replay;
+        }
         // Navigation may have invalidated regions since the last edit. The
         // original image and its immutable, ordered capture still describe
         // each other until a cross-scene navigation proof rebinds the sources.
@@ -2731,7 +2736,11 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     G5_OBSERVE(g5::Kind::Basis,g5::Tag::transient,true,plan.frame.viewId.value(),plan.frame.frameId.value(),plan.frame.sceneGeneration.value(),plan.frame.sceneReadToken.value(),plan.frame.camera.generation.value(),plan.frame.surfaceGeneration.value(),plan.frame.metricsGeneration.value(),resourceEpoch_);
 
     internal::PreparationAllowance allowance;
-    if(cpuPendingOpportunity_)allowance.start=cpuPendingOpportunity_->start;
+    // Match the canonical owner: an idle queue did not spend this slice.
+    // Charging list construction to an idle contact can starve every dirty
+    // retry before it has drawn even the first affected stroke.
+    if(cpuPendingOpportunity_ && cpuPendingOpportunity_->sharesCanonicalBudget)
+        allowance.start=cpuPendingOpportunity_->start;
     const auto previousErase=partialEraseFrame_;
     pollGpuRetirements();
     if (selectionOverlay == nullptr) {
@@ -2956,8 +2965,25 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         provider.describe().capabilities.supportsPartialUpdate;
     bool incremental=persistentErase&&!cache->stagedBodies()&&cache->eraseDamage().continuous&&previousErase&&
         previousErase->matches(provider,*acquired.frame.surface,plan,*cache,resourceEpoch_);
+    // A fresh eraser contact has no preceding feedback frame. A proven
+    // canonical plane can supply everything outside the complete live mask.
+    // Keep its owner alive through scratch admission and the final copy.
+    const auto seed=(!incremental && persistentErase && publish && !keepTransformScene &&
+        !cache->stagedBodies() && gpuContext && plan.referenceDrawList.entries.size()>renderCacheOptions_.maxEntries)
+        ?navigationCache_:nullptr;
+    std::optional<internal::SkiaRenderCache::InkReplay> initialErase;
+    if(seed && std::all_of(plan.referenceDrawList.entries.begin(),plan.referenceDrawList.entries.end(),[](const auto& entry){
+        const auto* stroke=std::get_if<CompactStrokeReferenceCommand>(&entry.command);
+        if(!stroke || entry.geometryChunked || entry.presentationOpacity!=1)return false;
+        const auto& config=stroke->content.get().stroke.config;
+        return config.algorithmVersion==1 && config.family==foundation::InkFamily::kRound;
+    })){
+        initialErase=seed->liveInkReplay(provider,plan,*canvas,resourceEpoch_,*cache);
+        incremental=initialErase.has_value();
+    }
     if(incremental&&!cache->prepareEraseDamage(*canvas,gpuLiveV4)){
         if(gpuLiveV4){provider.release();return BackendSubmissionResult::retry("live erase work surface unavailable");}
+        initialErase.reset();
         incremental=false;
     }
     // Preserve the full frame's coverage tile origin and dimensions. A narrow
@@ -3005,7 +3031,9 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         (void)transientDisplay_->pixels.markGpuUse();transientDisplay_->epoch=gpu.epoch();
         // The damage attempt must inherit a complete frame before clipping.
         // A retained image has a different charged surface, never hidden COW.
-        if(incremental&&pendingNavigation_&&pendingNavigation_->display!=transientDisplay_){
+        if(initialErase){
+            seed->drawScenePixels(*transientDisplay_->surface->getCanvas());
+        }else if(incremental&&pendingNavigation_&&pendingNavigation_->display!=transientDisplay_){
             AXIOM_FRAME_TIMING_SCOPE(feedbackInheritTiming,feedback_inherit);
             AXIOM_FRAME_TIMING_ADD(feedback_inherit_bytes,std::uint64_t(acquired.frame.surface->width())*acquired.frame.surface->height()*4);
             auto* into=transientDisplay_->surface->getCanvas();into->resetMatrix();
@@ -3023,7 +3051,8 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     if(incremental) {
         canvas->save();canvas->resetMatrix();
         SkIRect clip=SkIRect::MakeEmpty();
-        if(const auto& bounds=cache->eraseDamage().bounds) {
+        if(initialErase)clip=initialErase->clip;
+        else if(const auto& bounds=cache->eraseDamage().bounds) {
             const auto& v=plan.referenceDrawList.worldToView;const auto& m=plan.frame.metrics;
             const double sx=static_cast<float>(m.physicalWidth)/m.logicalWidth;
             const double sy=static_cast<float>(m.physicalHeight)/m.logicalHeight;
@@ -3117,7 +3146,8 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     {AXIOM_FRAME_TIMING_SCOPE(feedbackPublishTiming,feedback_publish);
         SkAutoCanvasRestore restoreVisibleCanvas(visibleCanvas,true);visibleCanvas->resetMatrix();
         if(stagedDelta)visibleCanvas->clipIRect(liveReplay->clip);
-        else if(incremental)visibleCanvas->clipIRect(publicationClip);
+        // A seeded frame replaces stale chrome and old feedback as well.
+        else if(incremental&&!initialErase)visibleCanvas->clipIRect(publicationClip);
         SkPaint paint;paint.setBlendMode(SkBlendMode::kSrc);
         visibleCanvas->drawImage(completed,0,0,SkSamplingOptions{},&paint);
         if (keepTransformScene) internal::drawTransientChrome(*visibleCanvas,plan,*selectionOverlay);
