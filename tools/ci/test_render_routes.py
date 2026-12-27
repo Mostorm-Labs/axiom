@@ -1,5 +1,6 @@
 """Use data-only merges. Never configure or execute code from a historical PR."""
 import json
+import re
 from pathlib import Path
 import subprocess
 import unittest
@@ -57,6 +58,17 @@ class Render(Repository):
         self.assertTrue({'metal','render-text','render-headless'} <= set(p['targets']))
         self.assertEqual(p['targets'].count('apple-build'), 1)
 
+    def test_batching_and_run_drivers_on_current_tree(self):
+        for stem, task in [('skia_batch', 'render-batch'), ('skia_object_run', 'render-objects')]:
+            path = 'runtime/render/tests/' + stem + '_test.cpp'
+            Path(path).write_bytes((ROOT / path).read_bytes())
+            self.start = self.commit()
+            p = self.edit(path)
+            self.assertEqual(p['selected'], ['macos'])
+            self.assertIn(task, p['targets'])
+        p = self.edit(CACHE)
+        self.assertTrue(set(rules.EXTENSIONS) <= set(p['targets']))
+
     def test_host_must_survive_mixed_abi_rn_and_independent_consumers(self):
         for path in ['sdk/native/include/axiom/native.h', 'sdk/react-native/src/specs/NativeAxiom.ts',
                      'sdk/react-native/windows/AxiomModule.h', 'packages/axiom-mcp/src/live-rpc.ts',
@@ -100,7 +112,13 @@ class Render(Repository):
         self.assertIn('render-geometry', p['targets'])
 
     def test_new_ctests_are_selected_from_the_actual_graph_and_not_dropped(self):
+        # Exercise both sides of a graph transition independently of current main.
         original = Path(rules.MANIFEST).read_text()
+        for name, _, _ in rules.EXTENSIONS.values():
+            original = re.sub(rf'(?m)^ *add_test\(NAME {name} .+$', '', original)
+        Path(rules.MANIFEST).write_text(original)
+        self.start = self.commit()
+        self.assertFalse(rules.registered(original))
         extra = ''.join(f'add_test(NAME {test} COMMAND {target})\n'
                         for test,target,_ in rules.EXTENSIONS.values())
         p = self.edit(rules.MANIFEST, text='\n'+extra)
@@ -141,6 +159,7 @@ class Evidence(unittest.TestCase):
 
     def test_real_registrations(self):
         manifest = (ROOT / rules.MANIFEST).read_text()
+        self.assertEqual(rules.registered(manifest), set(rules.EXTENSIONS))
         for task, rows in rules.DRIVERS.items():
             for name, target, stem in rows:
                 with self.subTest(test=name):

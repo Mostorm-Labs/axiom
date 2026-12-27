@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 
 from tools.release.reuse_msvc import usable
 
@@ -44,9 +45,14 @@ def activate(root):
     script = root / 'VC/Auxiliary/Build/vcvars64.bat'
     if not script.is_file() or not any((root/'VC/Tools/MSVC').glob('14.51.*/bin/Hostx64/x64/cl.exe')):
         return None
-    command = f'call "{script}" {SDK} -vcvars_ver=14.51 >nul && set'
-    result = subprocess.run([Path(os.environ['SystemRoot'])/'System32/cmd.exe', '/d', '/u', '/c', command],
-                            capture_output=True)
+    # Let cmd expand the registered path inside the batch file. Quoting a
+    # command string through list2cmdline breaks paths under Program Files.
+    with tempfile.TemporaryDirectory() as directory:
+        batch = Path(directory) / 'activate.cmd'
+        batch.write_text(f'@echo off\ncall "%AXIOM_VCVARS%" {SDK} -vcvars_ver=14.51 >nul || exit /b 1\nset\n',
+                         encoding='ascii')
+        result = subprocess.run([Path(os.environ['SystemRoot'])/'System32/cmd.exe', '/d', '/u', '/c', batch.name],
+                                cwd=directory, env={**os.environ, 'AXIOM_VCVARS': str(script)}, capture_output=True)
     if result.returncode:
         return None
     env = {}
@@ -59,7 +65,7 @@ def activate(root):
 
 def resolve():
     installer = Path(os.environ['ProgramFiles(x86)'])/'Microsoft Visual Studio/Installer'
-    roots = subprocess.check_output([installer/'vswhere.exe', '-products', '*', '-prerelease', '-sort', '-utf8',
+    roots = subprocess.check_output([installer/'vswhere.exe', '-products', '*', '-prerelease', '-utf8',
                                      '-property', 'installationPath']).decode('utf-8-sig').splitlines()
     roots = [Path(r) for r in roots if Path(r).is_absolute()]
     for root in roots:
@@ -69,9 +75,14 @@ def resolve():
             return env
     if not roots:
         raise RuntimeError('Missing registered Visual Studio')
+    # Use the same latest registered host as the existing installer on a miss.
+    latest = subprocess.check_output([installer/'vswhere.exe', '-latest', '-products', '*', '-prerelease',
+                                      '-utf8', '-property', 'installationPath']).decode('utf-8-sig').strip()
+    if Path(latest) not in roots:
+        raise RuntimeError('Visual Studio inventory changed during probing')
     print('Acquiring locked compiler and Windows SDK', flush=True)
-    run('pwsh', '-NoProfile', '-File', 'tools/ci/windows_install.ps1', str(roots[0]))
-    env = activate(roots[0])
+    run('pwsh', '-NoProfile', '-File', 'tools/ci/windows_install.ps1', latest)
+    env = activate(Path(latest))
     if not env:
         raise RuntimeError('Locked VS toolset or SDK unusable after installation')
     return env

@@ -38,12 +38,13 @@ class Warm(unittest.TestCase):
     @patch.object(warm, 'run')
     @patch.object(warm, 'activate')
     def test_side_by_side_and_cold_fallback_recheck(self, activate, run, finder):
-        finder.return_value = '\n'.join(str(Path.cwd() / name) for name in ('one', 'two')).encode()
+        roots = [str(Path.cwd() / name) for name in ('one', 'two')]
+        finder.side_effect = lambda args: ('\n'.join(roots) if '-latest' not in args else roots[1]).encode()
         activate.side_effect = [None, {'OK': 1}, None, None, {'OK': 2}, None, None, None]
         self.assertEqual(warm.resolve(), {'OK': 1})
         run.assert_not_called()
         self.assertEqual(warm.resolve(), {'OK': 2})
-        run.assert_called_once()
+        run.assert_called_once_with('pwsh', '-NoProfile', '-File', 'tools/ci/windows_install.ps1', roots[1])
         with self.assertRaises(RuntimeError):
             warm.resolve()
 
@@ -73,6 +74,23 @@ class Warm(unittest.TestCase):
             self.assertEqual(warm.consumer(tasks, True), ('host', 'windows+rnw'))
         with self.assertRaises(ValueError):
             warm.consumer(['native-link'], False)
+
+    @patch.object(warm, 'run')
+    @patch.object(warm.subprocess, 'check_output')
+    def test_render_graph_requires_real_pch_and_static_crt(self, commands, run):
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp)
+            edge = 'cl /MT /Yuheader /Fpcmake.pch /Focanvas_runtime_render.dir/'
+            commands.return_value = edge + 'one.obj\n' + edge + 'two.obj\n'
+            with self.assertRaises(RuntimeError):
+                warm.graph(build)
+            (build / 'cmake.pch').write_bytes(b'fixture')
+            warm.graph(build)
+            run.assert_called_once_with('ninja', '-C', build, 'canvas_runtime_render')
+            for invalid in ('/MD', '/MTd'):
+                commands.return_value = commands.return_value.splitlines()[0] + '\n' + edge.replace('/MT', invalid)
+                with self.assertRaises(RuntimeError):
+                    warm.graph(build)
 
     def test_ninja_reuses_only_matching_units_and_rebuilds_after_input_changes(self):
         # Exercise the same deferred CMake rule on the local compiler. The

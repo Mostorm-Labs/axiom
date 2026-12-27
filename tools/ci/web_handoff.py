@@ -50,7 +50,8 @@ def producer(get, run, attempt, head):
         if not mac:
             raise ValueError('Missing hosted Mac')
         if number < attempt and (mac['conclusion'] != 'cancelled' or mac['steps'] or mac['runner_id'] != 0
-                                 or mac['labels'] != ['macos-15'] or mac.get('runner_name')):
+                                 or mac['labels'] != ['macos-15'] or mac.get('runner_name')
+                                 or mac.get('runner_group_id') or mac.get('runner_group_name')):
             raise ValueError('Not an unassigned Mac capacity retry')
         web = unique(jobs, WEB)
         if not web:

@@ -313,6 +313,9 @@ def resolve(path, original, refs, modes, allow_reductions):
     if node is None or set(original) == {"docs"}:
         return set(original), set(), {}
     lanes, tasks, edges = propagate(node)
+    if node == "executors":
+        for ref in set(refs):
+            tasks.update(render_routes.registered(render_routes.manifest(git, ref)))
     why = "additive interface, test or consumer rule"
     mode = modes.get(node, "additive")
     if path in PRIVATE:

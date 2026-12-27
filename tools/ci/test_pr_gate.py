@@ -43,8 +43,10 @@ def combined(selection, simulator="true", reviewed=False):
     plan = dict(mac=mode, simulator=simulator, reviewed="true" if reviewed else "false")
     needs = {"classify": dict(result="success", outputs=plan)}
     needs.update({job: {"result": "success"} for lane in selection for job in JOBS[lane]})
+    if {"mcp", "headless", "web_server"}.intersection(selection):
+        needs["sdk"]["outputs"] = {"web_receipt": WEB, "web_identity": ARCHIVE, "web_id": "111"}
+        plan["plan"] = json.dumps({"tree": "c" * 40})
     if "web_server" in selection:
-        needs["sdk"]["outputs"] = {"web_receipt": WEB}
         if "headless" in selection:
             needs["web_server"] = dict(result="skipped")
         else:
@@ -59,8 +61,6 @@ def combined(selection, simulator="true", reviewed=False):
         outputs = {k: steps[k]["outcome"] for k in UPLOADS | {"darwin"}}
         web = WEB if "headless" in selection else ""
         if web:
-            needs["sdk"]["outputs"] = {"web_receipt": web, "web_identity": ARCHIVE, "web_id": "111"}
-            needs["classify"]["outputs"]["plan"] = json.dumps({"tree": "c" * 40})
             outputs["web_identity"] = ARCHIVE
         outputs["evidence"] = json.dumps(collect(steps, selection, simulator, web, ENV))
         needs["headless" if web else "mac_bundle"] = dict(result="success", outputs=outputs)

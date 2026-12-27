@@ -219,6 +219,7 @@ jobs:
         with: {node-version: '22'}
       - run: python3 -m unittest tools.ci.test_mcp_artifact tools.release.tests.test_mcp_package -v
       - uses: actions/download-artifact@v4
+        if: needs.sdk.outputs.web_id != ''
         with:
           artifact-ids: ${{ needs.sdk.outputs.web_id }}
           merge-multiple: true
@@ -425,6 +426,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - uses: actions/download-artifact@v4
+        if: needs.sdk.outputs.web_id != ''
         with:
           artifact-ids: ${{ needs.sdk.outputs.web_id }}
           merge-multiple: true
@@ -538,6 +540,13 @@ jobs:
           tar -xzf "$RUNNER_TEMP/lint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= .github/workflows/*.yml
       - run: node --test .github/routing/*.test.cjs tools/release/tests/*.test.cjs
+      - name: Ensure CMake and Ninja are available for the cold and warm build contract
+        run: |
+          if ! command -v cmake || ! command -v ninja; then
+            python3 -m venv "$RUNNER_TEMP/pr-ninja"
+            "$RUNNER_TEMP/pr-ninja/bin/python" -m pip install cmake==3.30.5 ninja==1.11.1.4
+            echo "$RUNNER_TEMP/pr-ninja/bin" >> "$GITHUB_PATH"
+          fi
       - run: python3 -m unittest tools.ci.test_scope tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_mac_policy tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
   release:
     needs: classify

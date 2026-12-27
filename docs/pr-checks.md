@@ -44,7 +44,9 @@ P0/P1 首次安装沿用 772a44ec 的分类规则，#261 清理后的基线为 d
 
 ## P2 按目标派发与 P3 消费者传播
 
-Linux 的 classify 检查差异完整性、合并双亲、格式、规则版本和任务引用。普通 PR 使用 base 的 `tools/ci/impact.py` 和 `targets.py`。变更策略或登记的执行工作流时，先用 base 的 legacy 模式算强制下限。独立检查还要求受信的任务、执行作业、前置条件和模拟器选择完整保留。首次引入时旧主线没有目标清单，原有任务全部保留。只改选择器或回放表仍走 Linux 契约和真实历史重放。改 `tools/ci/target_checks.py` 会实际调用跨平台执行器，并验证 CLI、Apple 编译、原生 ABI、材质、工程文件、JNI、协议、WebGL、RNW 和三组运行时检查。
+Linux 的 classify 检查差异完整性、合并双亲、格式、规则版本和任务引用。普通 PR 使用 base 的 `tools/ci/impact.py` 和 `targets.py`。变更策略或登记的执行工作流时，先用 base 的 legacy 模式算强制下限。独立检查还要求受信的任务、执行作业、前置条件和模拟器选择完整保留。首次引入时旧主线没有目标清单，原有任务全部保留。只改选择器或回放表仍走 Linux 契约和真实历史重放。改 `tools/ci/target_checks.py` 会实际调用跨平台执行器，并验证 CLI、Apple 编译、原生 ABI、材质、工程文件、JNI、协议、WebGL、RNW、渲染、资源、原生链接和五组运行时检查。
+
+渲染和交互的分流、Web 制品交接、Windows 链接范围、样本逐路径回放与回退步骤见[提速验证记录](pr-speed.md)。
 
 ### 如何读计划与回执
 
