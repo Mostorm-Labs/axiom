@@ -71,8 +71,9 @@ def publisher(run_id, tag, sha):
             and run['id'] == run_id and run['head_repository']['full_name'] == wc.REPO
             and run['repository']['full_name'] == wc.REPO and run['status'] == 'completed'
             and run['head_branch'] == tag and run['head_sha'] == sha
-            and run['event'] in ('push', 'workflow_dispatch')
-            and any(w['path'] == wc.REPO + '/.github/workflows/sdk-execute.yml@main'
+            and run['event'] == 'push' and run['run_attempt'] == 1
+            and run['actor']['login'] == run['triggering_actor']['login'] == 'luckievan'
+            and any(w['path'] == wc.REPO + '/.github/workflows/sdk-execute.yml@main' and w['sha'] == sha
                     for w in run.get('referenced_workflows', [])), 'Unexpected publisher')
     jobs = wc.gh_json('api', '--paginate', '--slurp', ROOT + path + '/attempts/1/jobs?per_page=100')
     published = [job for page in jobs for job in page['jobs']
@@ -162,15 +163,18 @@ class Journal:
         sha = (folder / 'sha').read_text()
         environment = 'sdk-mosapi-' + tag
         fingerprint = digest((folder / 'release.json').read_bytes() + (folder / 'SHA256SUMS').read_bytes())
-        entries = pages('deployments?environment=' + environment + '&per_page=100')
+        self.index = 'deployments?environment=' + environment + '&per_page=100'
+        entries = pages(self.index)
         if not entries:
             entries = [api('deployments', dict(ref=sha, environment=environment, description=fingerprint,
                                                auto_merge=False, required_contexts=[], production_environment=False))]
         entry, = entries
         require(entry['sha'] == sha and entry['description'] == fingerprint, 'Changed publication or deployment')
+        self.identity = entry['id'], sha, fingerprint
         self.path = f"deployments/{entry['id']}/statuses"
         self.records = {}
-        for status in sorted(pages(self.path + '?per_page=100'), key=lambda s: s['id']):
+        self.history = self.snapshot()
+        for status in self.history:
             key, value = status['description'].split('=')
             state = status['state']
             previous = self.records.get(key, (None,))[0]
@@ -181,10 +185,18 @@ class Journal:
                     'Conflicting deployment receipts')
             self.records[key] = state, int(value)
 
+    def snapshot(self):
+        entry, = pages(self.index)
+        require((entry['id'], entry['sha'], entry['description']) == self.identity, 'Deployment replaced')
+        return sorted(pages(self.path + '?per_page=100'), key=lambda s: s['id'])
+
     def record(self, key, state, value=0):
+        require(self.snapshot() == self.history, 'Stale delivery journal')
         label = f'{key}={value}'
         result = api(self.path, dict(state=state, description=label, auto_inactive=False))
         require(result['state'] == state and result['description'] == label, 'Receipt not confirmed')
+        self.history = self.history + [result]
+        require(self.snapshot() == self.history, 'Concurrent or unconfirmed delivery')
         self.records[key] = state, value
 
     def once(self, key, write):
@@ -268,13 +280,22 @@ def update(folder, tag, journal):
     record = journal.once('update', lambda: request('updates', json.dumps(dict(data=payload)).encode())['data']['id'])
     result = request(f'updates/{record}?populate[otaFiles][populate]=*&populate[products]=*')['data']
     attrs = result['attributes']
-    require(result['id'] == record and attrs['slug'] == slug and attrs['version'] == tag
+    require(result['id'] == record and attrs['slug'] == slug and attrs['version'] == tag and attrs['state'] == 'alpha' and attrs['type'] == 'optional'
             and [p['id'] for p in attrs['products']['data']] == [int(product)]
             and sorted((f['type'], f['file']['data']['id'], f['md5']) for f in attrs['otaFiles'])
             == sorted((f['type'], f['file']['id'], f['md5']) for f in files), 'Update readback mismatch')
     require(existing_update(tag) == record, 'CMS update is not unique')
     if journal.records.get('wecom', (None,))[0] != 'success':
+        # Pass only the verified readback to the notification step. A stale
+        # workspace or a changed deployment cannot authorize another send.
+        (folder / 'verified-update').write_text(notification_binding(folder, journal))
         output('notify')
+
+
+def notification_binding(folder, journal):
+    return digest(json.dumps([journal.path, journal.records['update'], journal.records.get('wecom'),
+                              digest((folder / 'message').read_bytes()),
+                              [journal.records[name] for name in FILES]], separators=(',', ':')).encode())
 
 
 def notify(folder, journal):
@@ -305,7 +326,10 @@ def main(command):
     elif command == 'update':
         update(folder, tag, Journal(folder, tag))
     elif command == 'notify':
-        notify(folder, Journal(folder, tag))
+        journal = Journal(folder, tag)
+        require((folder / 'verified-update').read_text() == notification_binding(folder, journal),
+                'Stale update confirmation')
+        notify(folder, journal)
 
 
 if __name__ == '__main__':

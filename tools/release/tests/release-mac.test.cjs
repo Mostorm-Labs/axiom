@@ -202,7 +202,7 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
   assert.match(sdk,/verify-release:\n    if: >-[\s\S]*?needs.handoff.outputs.proof[\s\S]*?    environment: .*'axiom-verify-21011'/)
   assert.match(sdk,/if: github.event_name == 'push'[\s\S]*registry_receipt.py --verify-push/)
   assert.match(sdk,/Verified protocol packet [\s\S]*exchange restore protocol-artifact/)
-  assert.match(sdk,/gh release upload .+\.zip release-assets\/SHA256SUMS release-assets\/release.json\n +python3 -m tools.release.local_delivery verify-draft/)
+  assert.match(sdk,/python3 -m tools.release.release_assets/)
   for(const text of [sdk,rn]) {
     for (const upload of text.split('uses: actions/upload-artifact@').slice(1)) {
       const step=upload.split('\n      - ')[0]
@@ -244,7 +244,7 @@ test('the protected tag writes Web first and only advances from verified results
       'publish-mcp':{result:include_mcp==='true'?'success':'skipped'}}
     assert.ok(!run('notify-wecom',decisions,{ref:'refs/tags/v2.10.8'}))
     assert.ok(!run('notify-wecom',{...decisions,publish:{result:'success',outputs:{mosapi:'success'}}}))
-    assert.ok(run('notify-wecom',decisions,{ref:'refs/tags/v2.10.11'}))
+    assert.ok(!run('notify-wecom',decisions,{ref:'refs/tags/v2.10.11'}))
     for (const key of ['publish-rn-npm','publish-mcp','publish-npm','publish-protocol','publish'])
       for (const result of ['failure','cancelled'])
         assert.ok(!run('notify-wecom',{...decisions,[key]:{result}},{ref:'refs/tags/v2.10.11'}))
@@ -294,7 +294,7 @@ test('the protected tag writes Web first and only advances from verified results
     for (const result of ['failure','cancelled','skipped'])
       assert.ok(!run('publish',{[stage]:{result}}))
   }
-  assert.match(job('publish'),/WEB_PROOF: .*needs\.publish-web-first\.outputs\.proof[\s\S]*web_first verify[\s\S]*gh release create/)
+  assert.match(job('publish'),/WEB_PROOF: .*needs\.publish-web-first\.outputs\.proof[\s\S]*web_first verify[\s\S]*python3 -m tools.release.release_assets/)
   assert.match(job('publish-npm'),/if: github\.event_name == 'workflow_dispatch'[\s\S]*npm publish/)
   assert.match(job('identity'),/refs\/tags\/v2\.10\.11.*test "\$GITHUB_EVENT_NAME" = push/)
 })

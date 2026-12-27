@@ -393,6 +393,11 @@ jobs:
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
           sparse-checkout: .github/routing
           persist-credentials: false
+      - name: Require the formal MosAPI route before production
+        if: github.event_name == 'push' || inputs.publish_release
+        env:
+          ROUTED: ${{ vars.MOSAPI_ENABLED == 'true' && vars.MOSAPI_PRODUCT_ID == '659' && github.ref_protected }}
+        run: test "$ROUTED" = true
       - id: policy
         name: Freeze the approved Mac candidates before any publication
         env:
@@ -1419,8 +1424,9 @@ jobs:
           rm "$HOME/.npmrc"
       - name: Route formal notification through MosAPI
         id: mosapi
-        if: vars.MOSAPI_ENABLED == 'true' && vars.MOSAPI_PRODUCT_ID == '659' && github.ref_protected
-        run: echo "MosAPI owns the formal notification for this build."
+        env:
+          ROUTED: ${{ vars.MOSAPI_ENABLED == 'true' && vars.MOSAPI_PRODUCT_ID == '659' && github.ref_protected }}
+        run: test "$ROUTED" = true
       - name: Publish immutable release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1444,23 +1450,7 @@ jobs:
           display_version=$(python3 -c 'import json; print(json.load(open("release-assets/release.json"))["sdk_version"])')
           version=$(python3 -c 'import json; print(json.load(open("release-assets/release.json"))["version"])')
           test "$GITHUB_REF_NAME" = "v$version"
-          check_release_ref() {
-            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/heads/main" --jq .sha)" = "$GITHUB_SHA"
-            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)" = "$GITHUB_SHA"
-          }
-          # Serialized publication must not reuse an earlier draft or a published version.
-          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
-          if grep -Fxq "$GITHUB_REF_NAME" <<< "$existing"; then
-            echo "Release already exists. Inspect the previous delivery before continuing." >&2
-            exit 1
-          fi
-          check_release_ref
-          gh release create "$GITHUB_REF_NAME" --verify-tag --target "$GITHUB_SHA" --draft --title "Axiom SDK $display_version" --notes-file release-notes.txt
-          check_release_ref
-          gh release upload "$GITHUB_REF_NAME" release-assets/*.zip release-assets/SHA256SUMS release-assets/release.json
-          python3 -m tools.release.local_delivery verify-draft release-assets
-          check_release_ref
-          gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest=true
+          DISPLAY_VERSION="$display_version" python3 -m tools.release.release_assets
       - name: Remove isolated Mac checkout
         if: always() && steps.mac_identity.outcome == 'success'
         shell: bash
@@ -1845,6 +1835,7 @@ jobs:
       - name: Publish exact verified protocol artifact
         working-directory: w${{ github.run_id }}
         env:
+          FIRST_PUBLISH: ${{ needs.identity.outputs.first_publish }}
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
           GH_TOKEN: ${{ github.token }}
           AXIOM_PROTOCOL_PUBLISH: '1'
@@ -1879,20 +1870,9 @@ jobs:
     name: Notify WeCom of the SDK publication
     if: >-
       !cancelled() && github.repository == 'Mostorm-Labs/axiom' &&
-      (((github.event_name == 'push' ||
-         (github.event_name == 'workflow_dispatch' && inputs.publish_release &&
-          !inputs.browser_probe_only && inputs.web_preview == 'off')) &&
-        startsWith(github.ref, 'refs/tags/v') &&
-        needs.publish.result == 'success' && needs.publish-npm.result == 'success' &&
-        github.ref != 'refs/tags/v2.10.8' && needs.publish.outputs.mosapi != 'success' &&
-        ((needs.publish-rn-npm.result == 'success' && needs.identity.outputs.include_rn == 'true') ||
-         (needs.identity.outputs.include_rn == 'false' && needs.publish-rn-npm.result == 'skipped')) &&
-        ((needs.identity.outputs.include_mcp == 'true' && needs.publish-mcp.result == 'success') ||
-         (needs.identity.outputs.include_mcp == 'false' && needs.publish-mcp.result == 'skipped')) &&
-        needs.publish-protocol.result == 'success') ||
        (github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish' &&
         !inputs.publish_release && !inputs.browser_probe_only && github.ref == 'refs/heads/main' &&
-        needs.publish-web-preview.result == 'success' && needs.publish-protocol.result == 'success'))
+        needs.publish-web-preview.result == 'success' && needs.publish-protocol.result == 'success')
     needs: [identity, mac-owner, publish, publish-npm, publish-rn-npm, publish-mcp, publish-web-preview, publish-protocol]
     runs-on: ${{ fromJSON(needs.mac-owner.outputs.selector) }}
     environment: ${{ github.event_name == 'push' && 'axiom-release-21011' || 'axiom-release' }}

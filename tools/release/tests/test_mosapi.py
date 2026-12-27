@@ -17,7 +17,9 @@ class Mirror(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name) / 'mosapi'
+        self.root.mkdir()
+        self.enterContext(patch.dict(os.environ, TAG=TAG, RUNNER_TEMP=tmp.name))
         self.enterContext(patch.dict(os.environ, MOSAPI_PRODUCT_ID='659', MOSAPI_TOKEN='fake',
                                     WECOM_ROBOTS_KEY='dummy', MOSAPI_ENABLED='true',
                                     GITHUB_OUTPUT=str(self.root / 'output')))
@@ -82,8 +84,9 @@ class Mirror(unittest.TestCase):
         repo = dict(full_name=m.wc.REPO)
         run = dict(id=7, path='.github/workflows/sdk-preview-release.yml', repository=repo,
                    head_repository=repo, status='completed', conclusion='failure', event='push',
-                   head_branch=TAG, head_sha=SHA, run_number=250, referenced_workflows=[
-                       dict(path=m.wc.REPO + '/.github/workflows/sdk-execute.yml@main')])
+                   head_branch=TAG, head_sha=SHA, run_number=250, run_attempt=1,
+                   actor=dict(login='luckievan'), triggering_actor=dict(login='luckievan'), referenced_workflows=[
+                       dict(path=m.wc.REPO + '/.github/workflows/sdk-execute.yml@main', sha=SHA)])
         job = dict(name='sdk / publish', conclusion='success', steps=[
             dict(name=n, conclusion='success') for n in (m.ROUTE, 'Publish immutable release')])
         protocol = dict(name='sdk / publish-protocol', conclusion='success', run_id=7, head_sha=SHA,
@@ -122,7 +125,7 @@ class Mirror(unittest.TestCase):
             with patch.dict(run, run_attempt=2), self.assertRaises(ValueError):
                 m.protocol_receipt([], 7, SHA)
 
-    def test_resume_after_readback_failure_and_preserve_manual_changes(self):
+    def test_resume_after_readback_failure_and_reject_route_drift(self):
         uploads = []
         updates = []
 
@@ -143,15 +146,26 @@ class Mirror(unittest.TestCase):
                 raise TimeoutError
             payload = updates[0]
             files = [dict(f, file=dict(data=f['file'])) for f in payload['otaFiles']]
-            attrs = dict(payload, products=dict(data=[dict(id=659)]), otaFiles=files, state='release', type='force')
+            attrs = dict(payload, products=dict(data=[dict(id=659)]), otaFiles=files)
             return dict(data=dict(id=42, attributes=attrs))
 
         with patch.object(m, 'request', side_effect=request), patch.object(m.wc, 'send_message') as send:
             with self.assertRaises(TimeoutError):
                 m.update(self.root, TAG, self.journal())
-            for _ in range(2):
+            updates[0]['type'] = 'force'
+            with self.assertRaises(m.DeliveryError):
                 m.update(self.root, TAG, self.journal())
-                m.notify(self.root, self.journal())
+            updates[0]['type'] = 'optional'
+            m.main('update')
+            (self.root / 'message').write_text('changed')
+            with self.assertRaises(m.DeliveryError):
+                m.main('notify')
+            send.assert_not_called()
+            (self.root / 'message').write_text('test')
+            m.main('notify')
+            m.main('update')
+            with self.assertRaises(m.DeliveryError):
+                m.main('notify')
             send.assert_called_once()
         payload, = updates
         self.assertEqual((payload['state'], payload['type'], payload['version']), ('alpha', 'optional', TAG))
@@ -214,6 +228,21 @@ class Mirror(unittest.TestCase):
         self.assertIn(TAG, cms.call_args.args[0])
         self.assertFalse(self.statuses)
 
+
+    def test_concurrent_deployment_or_lost_claim_stops_before_write(self):
+        journal = self.journal()
+        self.entries.append(dict(self.entries[0], id=4))
+        with self.assertRaises(ValueError):
+            journal.once('wecom', lambda: self.fail('concurrent'))
+        self.entries.pop()
+        with patch.object(m, 'api', side_effect=lambda path, body: dict(body, id=42)), self.assertRaises(ValueError):
+            journal.once('wecom', lambda: self.fail('unconfirmed'))
+
+    def test_stale_writer_cannot_repeat(self):
+        first, stale = self.journal(), self.journal()
+        first.once('wecom', lambda: 1)
+        with self.assertRaises(ValueError):
+            stale.once('wecom', lambda: self.fail('repeat'))
 
 class GitHubTransport(unittest.TestCase):
     def test_read_command(self):

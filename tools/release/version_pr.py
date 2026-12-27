@@ -50,6 +50,8 @@ def preflight():
     current = json.loads(Path("sdk/version.json").read_text())
     if previous["version"] != current["version"] or pr["head"]["ref"].startswith("release/v"):
         candidate(previous, current, pr)
+        from tools.release.continuation import check_workflows
+        check_workflows(base, parents[0], 'v' + current['version'])
 
 
 def approved(pr, head, reviews):
