@@ -176,3 +176,11 @@ class WebFirst(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'tarball changed'):
             verify()
         self.assertEqual(self.calls, 1)
+
+    def test_interrupted_after_write_only_reads_same_packet(self):
+        self.deliver(True)
+        self.output.unlink()
+        self.stream = io.BytesIO(self.raw)
+        self.deliver(True)
+        self.assertEqual(self.calls, 1)
+        self.assertTrue(self.output.exists())

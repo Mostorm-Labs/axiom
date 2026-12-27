@@ -283,14 +283,13 @@ class WeComWorkflowTest(unittest.TestCase):
         full = {"publish": "success", "publish-npm": "success", "publish-mcp": "success", "publish-protocol": "success"}
         web = {"publish-web-preview": "success", "publish-protocol": "success"}
         cases = [
-            ("push", "refs/tags/v2.3.0", {}, full | {"mcp":"false","publish-mcp":"skipped"}, False, True),
-            ("push", "refs/tags/v2.3.0", {}, full | {"mcp":"false","rn":"false","publish-mcp":"skipped","publish-rn-npm":"skipped"}, False, True),
+            ("push", "refs/tags/v2.3.0", {}, full | {"mcp":"false","publish-mcp":"skipped"}, False, False),
             ("push", "refs/tags/v2.3.0", {}, full | {"mcp":"false"}, False, False),
             ("push", "refs/tags/v2.3.0", {}, full | {"publish-mcp":"skipped"}, False, False),
             ("push", "refs/tags/v2.3.0", {}, full | {"mcp":""}, False, False),
-            ("push", "refs/tags/v2.3.0", {}, full, False, True),
+            ("push", "refs/tags/v2.3.0", {}, full, False, False),
             ("push", "refs/tags/v2.3.0", {}, full | {"mosapi":"success"}, False, False),
-            ("workflow_dispatch", "refs/tags/v2.3.0", {"publish_release": True, "web_preview": "off"}, full, False, True),
+            ("workflow_dispatch", "refs/tags/v2.3.0", {"publish_release": True, "web_preview": "off"}, full, False, False),
             ("workflow_dispatch", "refs/heads/main", {"web_preview": "publish"}, web, False, True),
             ("workflow_dispatch", "refs/tags/v2.3.0", {"publish_release": True, "web_preview": "validate"},
              full, False, False),

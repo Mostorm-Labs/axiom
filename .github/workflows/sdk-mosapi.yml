@@ -5,6 +5,10 @@ on:
     types: [completed]
   workflow_dispatch:
     inputs:
+      protocol_receipt:
+        description: 'Only after Protocol-only recovery, exact successful main run ID'
+        type: string
+        required: false
       tag:
         description: 'Previously routed formal SDK tag (vX.Y.Z)'
         required: true
@@ -36,6 +40,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+      PROTOCOL_RECEIPT: ${{ inputs.protocol_receipt }}
       SOURCE_RUN: ${{ github.event.workflow_run.id }}
       MOSAPI_PRODUCT_ID: ${{ vars.MOSAPI_PRODUCT_ID }}
       MOSAPI_ENABLED: ${{ vars.MOSAPI_ENABLED }}

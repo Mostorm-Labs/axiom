@@ -229,7 +229,11 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertIn("local_delivery collect", collector)
         self.assertIn("needs: [mac-owner, identity, build, publish-web-first, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]", github_job)
         self.assertIn("--verify-release release-assets", github_job)
-        self.assertIn("gh release create", github_job)
+        self.assertIn("python3 -m tools.release.release_assets", github_job)
+        assets = (ROOT / "tools/release/release_assets.py").read_text()
+        self.assertIn("verify_draft(item, root", assets)
+        self.assertIn("'--verify-tag'", assets)
+        self.assertNotIn("--clobber", assets)
         for forbidden in ("gh release", "npm publish", "contents: write", "secrets.AXIOM_NPM_TOKEN"):
             self.assertNotIn(forbidden, rn)
         # Transfer has separate credentials. The native job has no publication token.

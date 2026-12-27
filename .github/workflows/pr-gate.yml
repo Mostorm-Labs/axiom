@@ -629,7 +629,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with: {persist-credentials: false}
+        with: {persist-credentials: false, fetch-depth: 2}
+      - name: Validate version PR
+        run: python3 -m tools.release.version_pr preflight
       - uses: actions/setup-node@v4
         id: node
         with: {node-version: '22'}

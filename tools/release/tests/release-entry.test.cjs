@@ -59,7 +59,7 @@ test('only main workers own local jobs, outer workflows keep stable run identity
   const sdkBody=read('sdk-execute')
   assert.match(sdkBody,/uses: .\/.github\/workflows\/rn-execute.yml/)
   assert.match(sdkBody,/cleanup-delivery:[\s\S]*always\(\)[\s\S]*runs-on: ubuntu-24.04[\s\S]*Missing local cleanup proof/)
-  assert.equal((sdkBody.match(/check_release_ref\n +gh release/g)||[]).length,3)
+  assert.equal(sdkBody.split('python3 -m tools.release.release_assets').length,2)
 })
 
 // Replay the workflow expressions with synthetic names, never credential values.
@@ -199,30 +199,10 @@ test('publication references require protected publication, validation gets at m
     }
 })
 
-test('immutable delivery stops on draft, tag drift and failed upload without replay',()=>{
-  const {spawnSync}=require('node:child_process')
-  const write=read('sdk-execute').split('          check_release_ref() {')[1].split('\n      - name:')[0]
-  const fixture=`
-    set -euo pipefail
-    gh() {
-      if [[ "$1" == release ]]; then
-        echo "$2"
-        if [[ "$2" == upload && "$MODE" == fail ]]; then return 1; fi
-      elif [[ "$2" == --paginate ]]; then
-        if [[ "$MODE" == duplicate ]]; then echo v2.10.11; else echo v2.10.0; fi
-      elif [[ "$MODE" == drift ]]; then echo other
-      else echo commit
-      fi
-    }
-    python3() { [[ "$3" == verify-draft && "$MODE" != unexpected ]]; }
-    display_version=test
-    check_release_ref() {${write}`
-  for(const [mode,expected] of [['ok','create upload edit'],['fail','create upload'],['unexpected','create upload'],['duplicate',''],['drift','']]){
-    const result=spawnSync('/bin/bash',['-c',fixture],{encoding:'utf8',env:{
-      GITHUB_REPOSITORY:'example/test',GITHUB_REF:tag,GITHUB_SHA:'commit',GITHUB_REF_NAME:'v2.10.11',MODE:mode}})
-    assert.equal(result.status===0,mode==='ok',result.stderr)
-    assert.equal(result.stdout.trim().split('\n').join(' '),expected)
-  }
+test('immutable asset reconciliation is guarded by exact tag and version',()=>{
+  const body=read('sdk-execute').split('      - name: Publish immutable release')[1].split('      - name:')[0]
+  assert.match(body,/test "\$GITHUB_REF_NAME" = "v\$version"[\s\S]*python3 -m tools.release.release_assets/)
+  assert.doesNotMatch(body,/--clobber|gh release/)
 })
 
 test('registry input is isolated to protected main with the release operator',()=>{
@@ -243,7 +223,7 @@ test('registry input is isolated to protected main with the release operator',()
   assert.doesNotMatch(execution+read('sdk-preview-release'),/AXIOM_RELEASE_APPROVAL/)
   const publish=execution.split('\n  publish:\n')[1].split('\n  publish-npm:')[0]
   const proof=publish.indexOf('*protocol-proof'), lookup=publish.indexOf('registry_preflight.py')
-  assert.ok(proof>0 && lookup>proof && publish.indexOf('gh release create')>lookup)
+  assert.ok(proof>0 && lookup>proof && publish.indexOf('python3 -m tools.release.release_assets')>lookup)
   assert.match(publish,/needs.identity.outputs.first_publish/)
   assert.match(execution,/protocol_run\.py[\s\S]*--job "\$SOURCE_RUN" "\$SOURCE_SHA"/)
   assert.equal(execution.split('*protocol-proof').length-1,3)
