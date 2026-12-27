@@ -29,6 +29,98 @@ public:
     std::uint64_t nowNs()const noexcept override{return 1'000'000'000;}
 };
 void require(bool v,const char* m){if(!v)throw std::runtime_error(m);}
+void frameCheckpointSession(bool retired) {
+    using namespace semantic;
+    SemanticSnapshot checkpoint;
+    ObjectId document;
+    document.bytes.fill(0x66);
+    checkpoint.document_id = DocumentId{document};
+    checkpoint.schema_version = 4;
+    checkpoint.manifest_present = true;
+    checkpoint.document_revision = 7;
+    checkpoint.recovery_frontier = {8, 1, 16, 1, 24, 7};
+    checkpoint.digest_algorithm = 1;
+    semantic::internal::IdentityRecord identity;
+    identity.key.id = ObjectId::fromUint64(801);
+    identity.origin.creation_operation = OperationId{ObjectId::fromUint64(802)};
+    if (retired) {
+        identity.retired_by = OperationId{ObjectId::fromUint64(803)};
+    } else {
+        ObjectRecord object;
+        object.id = identity.key.id;
+        object.kind = ObjectKind::kFrame;
+        object.kind_version = 1;
+        object.placement.order_key = OrderKey({1});
+        FrameContentV1 frame;
+        frame.axis = DesignAxis::kHorizontal;
+        frame.width = {DesignSizing::kFixed, 100};
+        frame.height = {DesignSizing::kHug, {}};
+        frame.padding_top = 12;
+        frame.main_align = frame.cross_align = DesignAlign::kStart;
+        object.content = frame;
+        checkpoint.objects.push_back(object);
+    }
+    checkpoint.design_state.emplace().document_identities.push_back(identity);
+    constexpr auto reader = SnapshotCapability::kCurrent;
+    require(SnapshotCodec::populateRequirements(checkpoint) && SnapshotCodec::bindDigests(checkpoint, reader),
+            "bind Frame checkpoint");
+    const auto wire = SnapshotCodec::encode(checkpoint, reader);
+    require(wire.ok() && !SnapshotCodec::decode(wire.bytes, SnapshotCapability::kAllWithFlowchartV1).ok(),
+            "Frame capability required");
+    unsigned notifications = 0;
+    sdk::SessionCallbacks callbacks;
+    callbacks.context = &notifications;
+    callbacks.operation = +[](void* context, const std::uint8_t*, std::size_t) noexcept { ++*static_cast<unsigned*>(context); };
+    sdk::Session session(std::make_unique<RasterHost>(), callbacks);
+    const sdk::Json open{{"command", "open"}, {"documentId", std::string(32, '6')}, {"restore", {
+        {"documentRevision", "7"}, {"recoveryFrontier", checkpoint.recovery_frontier},
+        {"checkpointDigest", checkpoint.checkpoint_digest}, {"resourceBinding", "1"}}}};
+    auto wrong = open;
+    wrong["restore"]["documentRevision"] = "8";
+    require(!sdk::Json::parse(session.call(wrong.dump(), wire.bytes)).value("ok", false) && !session.composition(),
+            "foreign Frame checkpoint binding replaced owner");
+    auto corrupt = wire.bytes;
+    corrupt.back() ^= 1;
+    require(!sdk::Json::parse(session.call(open.dump(), corrupt)).value("ok", false) && !session.composition(),
+            "corrupt Frame checkpoint replaced owner");
+    require(sdk::Json::parse(session.call(open.dump(), wire.bytes)).value("ok", false), "restore Frame checkpoint");
+    auto& editor = runtime::RuntimePlatformAccess::core(*session.composition()).qualificationRuntime();
+    const auto view = editor.captureSemanticReadView();
+    auto& history = static_cast<interaction::HistorySubmitPort&>(editor);
+    const auto* ledger = history.acceptedOperations();
+    require(ledger && !ledger->find(*identity.origin.creation_operation) &&
+            (!identity.retired_by || !ledger->find(*identity.retired_by)), "snapshot invented accepted operations");
+    bool reached = false;
+    semantic::internal::setIntentPrepareTestObserver(+[](void* value, unsigned phase, std::size_t) noexcept {
+        if (phase == 135U || phase == 137U || phase == 142U || phase == 144U) *static_cast<bool*>(value) = true;
+    }, &reached);
+    const bool rejected = !editor.canUndo() && !editor.canRedo() && !editor.undo() && !editor.redo();
+    semantic::internal::setIntentPrepareTestObserver(nullptr, nullptr);
+    require(rejected && !reached && view && view->designState() && *view->designState() == *checkpoint.design_state &&
+        view->size() == checkpoint.objects.size(), "snapshot restored History or lost Frame lineage");
+    runtime::DocumentSnapshotRequest stale{};
+    stale.expectedSemanticGeneration = 1;
+    stale.documentRevision = 7;
+    stale.recoveryFrontier = checkpoint.recovery_frontier;
+    require(session.composition()->captureDocumentSnapshot(stale).status == runtime::DocumentSnapshotStatus::kStale,
+            "stale Frame generation captured");
+    stale.expectedSemanticGeneration = 0;
+    stale.capabilityRequirements = {10, 1, 'x'};
+    const auto unsupported = session.composition()->captureDocumentSnapshot(stale);
+    require(unsupported.status == runtime::DocumentSnapshotStatus::kInvalidCheckpoint && unsupported.bytes.empty(),
+            "Frame checkpoint omitted capability");
+    const auto send = [&](const sdk::Json& request) { return sdk::Json::parse(session.call(request.dump())); };
+    require(send({{"command", "data"}, {"action", "attach"}}).value("ok", false), "attach reopened Frame");
+    const auto saved = send({{"command", "snapshot"}, {"generation", "0"}, {"documentRevision", "7"},
+                             {"recoveryFrontier", checkpoint.recovery_frontier}});
+    require(saved.value("ok", false) && saved.at("checkpointDigest") == checkpoint.checkpoint_digest &&
+        saved.at("throughCommit").at("ordinal") == "0" &&
+        std::equal(wire.bytes.begin(), wire.bytes.end(), session.bytes().begin(), session.bytes().end()),
+        "reopened Frame did not round trip");
+    require(notifications == 0 && send({{"command", "data"}, {"action", "status"}}).at("value").at("pending") == 0,
+            "Frame checkpoint published an operation");
+    require(send({{"command", "close"}}).value("ok", false), "close reopened Frame");
+}
 void componentOwnerPreparationSession() {
     using namespace interaction::internal;
     unsigned notifications = 0;
@@ -438,6 +530,8 @@ void atomicShapeSession() {
 }
 }
 int main(){
+    frameCheckpointSession(false);
+    frameCheckpointSession(true);
     componentOwnerPreparationSession();
     frameRequestReentrantCloseSession();
     frameRequestReplacedSinkSession();
