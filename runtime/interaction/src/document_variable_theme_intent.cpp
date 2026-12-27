@@ -272,7 +272,8 @@ void CanvasEditingRuntime::retainThemeSceneBasis() noexcept {
 }
 
 bool CanvasEditingRuntime::themeSceneReady() const noexcept {
-    return !publicationCallbackActive_ && !explicitIntentActive_ && !historyPublicationPending_ &&
+    return std::this_thread::get_id() == ownerThread_ && !closed_ && surface_.available &&
+        !frameRecoveryActive_ && !frameCompensationActive_ && !publicationCallbackActive_ && !explicitIntentActive_ && !historyPublicationPending_ &&
         themeSceneBasis_ && themeSceneBasis_->document == documentId_ &&
         themeSceneBasis_->generation == semanticGeneration_.current() && themeSceneBasis_->ordinal == canonicalCommitOrdinal() &&
         themeSceneBasis_->resourceEpoch == presentationResourceEpoch_ && themeSceneBasis_->manifest == resourceManifestPort_ &&

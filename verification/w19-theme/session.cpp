@@ -4,6 +4,7 @@
 #include "canvas/runtime/internal/runtime_platform_access.hpp"
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/semantic/codec.hpp"
+#include "canvas/render/image_resource.hpp"
 #include "canvas/semantic/internal/managed_fonts.hpp"
 #include "document_variable_theme_intent.hpp"
 #include "document_variable_instance_colors.hpp"
@@ -156,6 +157,37 @@ Projection inspect(Owner& owner, const ThemeValues& expected, ObjectId mode) {
     return *result;
 }
 
+// Observe actual consumer pixels without trusting layout diagnostics or
+// reconstructing colors from the request. Glyph ink must occupy more rows.
+unsigned paint(sdk::Session& session, Owner& owner, unsigned frame, bool large) {
+    check(owner.presentCanonicalFrame(frame,0,false), "canonical presentation");
+    const Json options{{"format","png"},{"padding",0},{"scale",1},{"background","transparent"},
+                       {"bounds",{0,0,400,350}}};
+    const auto exportResult = call(session,{{"command","exportImage"},{"options",options}}).at("value");
+    check(exportResult.at("width") == 400 && exportResult.at("height") == 350, "PNG bounds");
+    runtime::MemoryResourceProvider provider;
+    const ResourceId id{ObjectId::fromUint64(1)};
+    provider.publish(id.value,Bytes(session.bytes().begin(),session.bytes().end()));
+    render::ImageResourceResolver decoder(provider);
+    const auto image = decoder.resolve(id);
+    check(image && image->state == render::ImageResourceState::kReady && image->rgba.size() == 400*350*4,
+          "PNG decode");
+    const auto& pixels = image->rgba;
+    for (unsigned x : {20U,320U}) {
+        const auto i = (400*12+x)*4;
+        check(pixels[i] == (large ? 0 : 255) && pixels[i+1] == 0 &&
+              pixels[i+2] == (large ? 255 : 0) && pixels[i+3] == 255, "shape and occurrence pixels");
+    }
+    unsigned bottom = 0;
+    for (unsigned y = 34; y < 350; ++y)
+        for (unsigned x = 0; x < 240; ++x) {
+            const auto i = (400*y+x)*4;
+            if (pixels[i+3] > 200 && (!large || pixels[i+1] > 80)) bottom = y;
+        }
+    check(bottom > 40, "no glyph pixels");
+    return bottom;
+}
+
 Json save(sdk::Session& session, unsigned generation) {
     const Json frontier = {8,1,16,1,24,3};
     const auto receipt = call(session, {{"command","snapshot"},{"generation",std::to_string(generation)},
@@ -173,7 +205,6 @@ void reopen(const Json& fixture) {
           !SnapshotCodec::decode(bytes,SnapshotCapability::kAllWithFlowchartV1).ok(), "v4 requires design");
     const auto& snapshot = *decoded.snapshot;
     auto bad = snapshot;
-    bad.design_state->scoped_identities.front().key.owner = snapshot.objects.front().id;
     bad.design_state->scoped_identities.front().key.owner.reset();
     check(!SnapshotCodec::bindDigests(bad,cap), "foreign paragraph");
     bad = snapshot;
@@ -186,6 +217,25 @@ void reopen(const Json& fixture) {
     bad = snapshot;
     bad.objects.pop_back();
     check(!SnapshotCodec::bindDigests(bad,cap), "incomplete layout");
+    bad = snapshot;
+    for (auto& binding : bad.design_state->bindings)
+        if (binding.target.instance_source) binding.target.instance_source.reset();
+    check(!SnapshotCodec::bindDigests(bad,cap), "lost occurrence scope");
+    bad = snapshot;
+    for (auto& object : bad.objects)
+        if (object.kind == ObjectKind::kFrame) object.placement.order_key = OrderKey({1});
+    check(!SnapshotCodec::bindDigests(bad,cap), "ambiguous sibling order");
+    // The bare composition has no Session installation supplying startup bytes.
+    runtime::RuntimeComposition noFonts;
+    runtime::DocumentRestoreRequest unbound;
+    unbound.bytes = bytes;
+    unbound.expectedDocumentId = snapshot.document_id.value();
+    unbound.documentRevision = snapshot.document_revision;
+    unbound.recoveryFrontier = snapshot.recovery_frontier;
+    unbound.checkpointDigest = snapshot.checkpoint_digest;
+    unbound.resourceBinding = 1;
+    check(noFonts.openDocumentFromSnapshot(unbound) == runtime::DocumentRestoreStatus::kInvalidSnapshot &&
+          !noFonts.documentId(), "missing font provider granted admission");
     sdk::Session fresh(std::make_unique<Raster>());
     call(fresh,{{"command","open"},{"documentId",document},{"restore",fixture.at("restore")}},bytes);
     auto& owner = attach(fresh);
@@ -195,10 +245,12 @@ void reopen(const Json& fixture) {
     const auto initial = state.modes.at(0).mode_id == alternate ? state.modes.at(1).mode_id : state.modes.at(0).mode_id;
     check(!owner.canonicalCommitOrdinal() && !owner.canUndo() && !owner.canRedo(), "restored history");
     const auto wide = inspect(owner,values.alternate,alternate);
+    const auto tall = paint(fresh,owner,100,true);
     check(save(fresh,0) == fixture && inspect(owner,values.alternate,alternate) == wide, "exact recapture");
     const auto reverse = ThemeSubmitter::select(owner,*owner.captureSemanticReadView(),initial);
     check(reverse && reverse->generation.value() == 1 && drain(fresh,1).id == reverse->operation, "reverse selection");
     const auto small = inspect(owner,values.initial,initial);
+    check(tall > paint(fresh,owner,101,false) + 22, "reverse glyph pixels");
     check(small.lines < wide.lines && small.height + 22 < wide.height, "reverse text reflow");
     call(fresh,{{"command","close"}});
 }
@@ -225,6 +277,7 @@ Json create() {
     const auto bound = ThemeSubmitter::bindLayout(owner,*before,*first,layout);
     check(bound && !before->isCurrent() && drain(session,2).id == bound->operation, "bind combined layout");
     const auto small = inspect(owner,layout.initial,bound->initial);
+    const auto shortInk = paint(session,owner,100,false);
     const auto current = owner.captureSemanticReadView();
     const auto revision = owner.sceneRevision();
     auto& scene = Access::scene(owner);
@@ -244,19 +297,24 @@ Json create() {
     const auto wide = inspect(owner,layout.alternate,bound->alternate);
     check(wide.lines > small.lines && wide.height > small.height + 22, "forward reflow");
     const auto fixture = save(session,3);
+    check(paint(session,owner,101,true) > shortInk + 22, "saved glyph reflow");
     const auto last = owner.captureSemanticReadView();
     const auto sceneRevision = owner.sceneRevision();
     const auto status = [&] { return call(session,{{"command","data"},{"action","status"}}).at("value"); };
     const auto queue = status();
     operation.id = OperationId{ObjectId::fromUint64(800)};
     std::get<EditDesignStateOpV1>(operation.payload).after->document_identities.clear();
+    const auto unchanged = [&] {
+        return last->isCurrent() && owner.canonicalCommitOrdinal() == 3 && Access::history(owner) == 3 &&
+            sceneRevision == owner.sceneRevision() && queue == status() && save(session,3) == fixture &&
+            inspect(owner,layout.alternate,bound->alternate) == wide;
+    };
     check(owner.applyExternalOperation(operation,ApplySource::kRemoteSync).disposition == ApplyDisposition::kRejected &&
-          !ThemeSubmitter::select(owner,*current,bound->initial) &&
-          !FirstComponentSubmitter::edit(owner,*last,*first,ComponentEdit::detach) &&
-          !owner.undo() && !owner.redo(), "unsupported operation admitted");
-    check(last->isCurrent() && owner.canonicalCommitOrdinal() == 3 && Access::history(owner) == 3 &&
-          sceneRevision == owner.sceneRevision() && queue == status() && save(session,3) == fixture &&
-          inspect(owner,layout.alternate,bound->alternate) == wide, "rejection changed document");
+          unchanged(), "malformed external edit");
+    check(!ThemeSubmitter::select(owner,*current,bound->initial) && unchanged(), "stale switch");
+    check(!FirstComponentSubmitter::edit(owner,*last,*first,ComponentEdit::detach) && unchanged(), "theme detach");
+    check(!owner.undo() && unchanged(), "unsupported theme undo");
+    check(!owner.redo() && unchanged(), "unsupported theme redo");
     call(session,{{"command","close"}});
     return fixture;
 }
