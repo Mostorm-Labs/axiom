@@ -74,12 +74,18 @@ Linux 的 classify 检查差异完整性、合并双亲、格式、规则版本�
 
 ### 接口、生成物和混改
 
-- 受管 Web 适配器、页面及其测试会选中 `project-roundtrip`。Mac 在同轮安装的 Web SDK 上验证浏览器交接、断连保存和只读恢复。安装包的 `axiom.wasm` 与入口同级，加载器为 `internal/axiom.mjs`。恢复测试通过独立 Native 读取器的 `readBuildInfo()` 取得构建身份，有开发清单时还会核对清单。PR 安装包保持未发布状态。Node 失败时日志只摘录测试序号、文件行号、错误码和有限的断言字段，失败会阻止该组回执。
+- 已登记的受管 Web 适配器或页面局部修改走 `managed-web` 和 `project-cli`。共用格式、公开接口和未确认的变更保留 `project-roundtrip`。Mac 在同轮安装的 Web SDK 上验证浏览器交接、断连保存和只读恢复。安装包的 `axiom.wasm` 与入口同级，加载器为 `internal/axiom.mjs`。恢复测试通过独立 Native 读取器的 `readBuildInfo()` 取得构建身份，有开发清单时还会核对清单。PR 安装包保持未发布状态。Node 失败时日志只摘录测试序号、文件行号、错误码和有限的断言字段，失败会阻止该组回执。
 - 普通 Web 与页面沿用 Linux SDK 及其已知使用方。#252 类服务启动保留已安装 Web 的 Darwin 检查。与 headless 同选时只由该组合跑启动回归。Web、MCP 和 Mac 共用同轮 Web 产物。RNW 与 Metal 一起修改只合并对应义务，不会单独触发 Android 或 Web。
 - RN 中央 `src/specs`、平台配置和暂存工具按 `tools/release/native_package.py` 的实际复制关系追加 Windows、Android、iOS、macOS。Windows 的 Demo 弹窗另由 AxiomDemo.targets 生成。Android 编译 Kotlin 和生成的 NativeAxiomSpec，Apple 分别构建两个未签名的 Demo 目标。只改平台桥接保留对应宿主。JNI、模拟器和 G0 适配器不证明真机交互。
 - `native.h` 与导出表追加 Mac 符号比对、C 消费及无窗口测试、JNI、RN 三组宿主、Windows、CLI 和原生 Headless。Windows DLL 头保留其 SDK、ABI 和 RNW 验证。CLI 独立修改也将 macOS 编译和测试放入同一台托管 Mac，矩阵保留 Windows。只需项目 CLI 使用方时，复用 Mac 已安装副本。
 - 协议输入传播到私有 Session 和下游使用方。协议包由现有打包入口重建并比对生成物，运行原生与 Node 双向用例，再在 Chrome 中加载安装后的包，验证 20 种操作、64 位整数和未知字段保留。命令合同另跑 generate.py --check 和 TypeScript 类型用例，CLI CTest 保留 C++ 与协议向量验证。SkSL 变化保留 Web、Android、Windows 和 Apple，核对实际 Ninja 生成命令，再运行 Skia 材质与视网膜预览测试。新建但没登记的着色器会失败。
 - 未逐一证明的共享实现、公共接口、构建入口和动态关系继续使用旧范围并追加已知消费者。当前图是审核过的增量边界，不能推导全仓任意新符号的依赖。删除已登记测试仍会调用相应用例，缺失或空结果阻断。测试内部断言的充分性仍需审查。
+
+### 单台托管 Mac
+
+`tools/ci/mac_consumers.py` 分别记录 W5 控制器、所有者、网关、多板权限、服务和浏览器交接，以及 W6 原生工程、服务导入、写入和恢复。选中 Headless 就要用已安装的 Mac 和 Web SDK 跑实际 Chrome 交接，逐文件验证无跳过，原生与浏览器都要给出回执。MCP 代理和网关还覆盖托管页面交还后的会话，普通 CLI 主程序只需原生 CLI 与 Windows。公共接口走完整工程消费链。混改取并集，早于分套的受信基线按原来全部 Headless 测试处理。
+
+设备、模拟器和桌面各有自己的图。两张 iOS 图都需要时先做设备，再把模拟器与完成安装的原生消费者并行。没有已选原生消费者时按顺序构建。工具链、并发上限、串行开关、测试对应关系与本地复验见[单机 Mac 的执行顺序和消费者选择](pr-speed.md#单机-mac-的执行顺序和消费者选择)。
 
 ### 维护和回退
 

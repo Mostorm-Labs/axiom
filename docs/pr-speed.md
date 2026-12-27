@@ -12,6 +12,8 @@
 
 ## 历史回放和边界
 
+本节记录当轮的目标数量，新增的分套回执、最新回放与资源对照见下文「单机 Mac 的执行顺序和消费者选择」。
+
 读回 [#264 首轮计划](https://github.com/Mostorm-Labs/axiom/actions/runs/52044300427/artifacts/17949991227) 的 base `6a552e31`、head `2c4a5a73`、合并 `e8c709fb`、树 `da4ef56e`。旧分类器对全差异重算的路径、原因、选择和目标与归档一致。之后 [#264](https://github.com/Mostorm-Labs/axiom/pull/264) 合入 `cd4aeb27`，树相同。核对过其 WebGL 条件不变，已同步 CMake 锚点。
 
 | 输入 | 原类别 / 目标 | 新类别 / 目标 | 解释 |
@@ -83,7 +85,7 @@ GitHub Jobs API 给出作业和步骤的整秒时间。取两个首轮成功的 
 
 ## Web 与 Mac 的汇合点
 
-Linux 分类后 Web SDK 与已有独立原生工作的托管 Mac 并行。Mac 依次完成原生安装、选中的设备和模拟器验证、原生消费者，在首次安装 Web 前汇合。纯 Web 不申请 Mac。纯安装启动验证和单独 MCP 等待 Web 成功后按输出 ID 下载。组合路径只执行一次安装启动回归。受信图同时要求 SDK、托管 Mac 及全部选择项成功。
+Linux 分类后 Web SDK 与已有独立原生工作的托管 Mac 并行。Mac 先完成所需的原生安装，两张 iOS 图和 Headless 同选时也先完成设备图。首次安装 Web 前汇合，之后已验证的消费者可与剩余 iOS 构建并行。纯 Web 不申请 Mac。纯安装启动验证和单独 MCP 等待 Web 成功后按输出 ID 下载。组合路径只执行一次安装启动回归。受信图同时要求 SDK、托管 Mac 及全部选择项成功。
 
 `web_handoff.py` 只在下载步骤使用只读令牌，重定向不转发令牌。每 15 秒核对一次，最长 900 秒，步骤另有限时。要求同一正式工作流、运行、PR head、生产轮次、受测合并和树、唯一成功生产作业、唯一未过期制品、ID、大小、外层 SHA-256 和唯一内层 SDK ZIP 摘要。工作流总状态可能为 `queued` 或 `in_progress`，均要求结论为空，且同轮唯一的托管 Mac 已在当前运行器上执行，未结束也无结论。等待时固定 Mac、运行器和 Web 作业 ID。下载前后用只读权限复核 PR 的 head 和 merge 引用、同轮作业、制品清单及工作流状态。其他作业仍在运行不能替代本机证据。上游失败、超时、截断、歧义、旧树、包损坏或已有目的目录均阻断。门禁独立比对两端制品身份、分类树及已有安装回执。
 
@@ -154,6 +156,64 @@ Linux 分类后 Web SDK 与已有独立原生工作的托管 Mac 并行。Mac �
 运行 `python3 -m unittest tools.ci.test_apple_targets tools.ci.test_apple_build tools.ci.test_pr_gate` 和 `node --test .github/routing/apple-result.test.cjs`。编译器实测需要 Mac 和三套 SDK。用 `python3 tools/ci/impact.py --replay` 复查冻结样本。对照原生构建的 `apple` 字段、实际 Ninja 命令及 Mach-O，区分 PCH 消费数与 CAS 命中数。检查 `pr-plan` 和门禁的已选目标，特别是 iOS 矩阵、适配器及同轮 Web 交接。
 
 分流问题可把 `tools/ci/policy/targets.json` 中对应的 `apple-host`、`ios-toolchain`、`apple-reference`、`rn-ios`、`rn-macos`、`ink-work` 或 `render` 调回 legacy。全局回退使用原有 mode。工具链问题可先关闭 `apple_build.graph` 的 CAS 选项，保留 PCH 和实际 SDK 构建。如需回退整个编译改动，应同步恢复验证入口、构建文件、证据校验和合同测试，保留各平台必测结果。渲染和慢测优化可独立回退。所有回退仍经 PR 和受信下限验证。
+
+## 单机 Mac 的执行顺序和消费者选择
+
+[托管作业](../.github/workflows/pr-mac.yml) 保持一台 `macos-15`。同轮 Web 交接、Mac 汇总、每个已选目标和唯一的 `pr-gate` 都要成功。发布工作流、签名权限、完整回归与容量恢复策略沿用原设置。
+
+1. 有桌面消费者时只构建一次 macOS。Headless 和 CLI 复用一份核验后临时签名的副本，原件和每个平台的安装目录保持独立。只有 CLI 时不安装 Web。
+2. 同时需要 Headless、设备和模拟器时，先单独构建设备，再获取 Web。#268 早期一轮的 Web 比桌面晚 173 秒，先做设备可利用这段时间。只有一个 iOS 目标时留给下一步。Web 就绪太迟仍可能等待。没有 Headless 时，设备和模拟器按需串行。
+3. 安装 Web 后先在 Darwin 检查启动，构建 MCP。调度器核验本轮签名副本、安装后每个 Web 文件与制品清单、工程样本，再并行执行一张 iOS Ninja 图和一组 Node 原生测试。每组有自己的临时目录、进程组和输出。测试使用独立目录和回环临时端口。Chrome、CLI、原生渲染测试和独立检出的 Apple 参考工程在汇合后执行。设备与模拟器不互相并发，浏览器不与编译抢资源。
+4. `tools/ci/mac_schedule.py` 根据逻辑核与物理内存限流。至少 8 核、14 GiB 时并发上限为 6 个编译和 3 个 Node 文件。其余至少 3 核、7 GiB 的机器用 min(4, 核数减 1) 和 2。更小的机器或 `MAC_EXECUTION: serial` 逐组执行。单个受管子任务限 90 分钟。非零退出、超时、取消或中断会终止其他进程组，必要时强制回收。没有汇合成功就不写组合结果，也不能据此上传成功证明。
+5. `mac-schedule.json` 绑定运行、尝试、受测合并、树、SDK 来源、每个 iOS 证据摘要、分文件通过数。TAP 必须无失败、跳过、取消和待办。Node 双报告器逐文件计数，别的文件多通过不能抵缺项。Mac 最终重新检查安装和结果。门禁还核对所选工作、平台上传 ID 和每个目标。Linux 不执行或替代 Apple 专属断言。
+
+### 按消费者回放
+
+旧版 `headless` 隐含 21 项原生测试。新版将 W5 控制器、所有者、网关、权限、服务和 W6 工程、原生往返、写入、恢复逐套记录，另跑 W5 真实 Chrome 交接。W6 原入口仍载入写入与恢复的六项原断言。PR 真实加载安装的框架，核对 `readBuildInfo()` 与打开及重开后的 Web 修订、版本、API 和工作树状态。没有发布清单的 PR 不产生替代的发布清单。
+
+下表是合入后基线的单文件内部编辑模拟。数字只计原生 Node 测试，不含浏览器、CLI、包级或平台测试。同一目标在混改时合并一次。
+
+| 输入 | 原生测试，旧 → 新 | 另需的验证 |
+| --- | --- | --- |
+| `runtime/render/src/frame_plan.cpp` | 21 → 15 | 保留截图、像素重开、两端交接、WebGL、Windows 原生链接、Android 和 Apple 图形路径 |
+| `packages/axiom-mcp/headless/agent.mjs` | 21 → 4 | 网关、多板、进程重启、导入工程，另跑 MCP、W5 浏览器与托管 Web 交还后重连，不编译 CLI |
+| 上述两文件混改 | 21 → 16 | 合并两边消费者和平台要求 |
+| `packages/axiom-mcp/headless/managed-web/app.mjs`、`tools/axiom-cli/project.mjs` 各自修改 | 21 → 16 | 写入、冲突与恢复、工程 Node、实际 CLI、托管 Chrome 和断连保护。没有通用 Demo 导入改动时不重复跑通用往返 |
+| `packages/axiom-mcp/headless/service.mjs` | 21 → 18 | 同时覆盖会话与托管工程路径 |
+| `demos/web/serve.py` | 21 → 3 | 已安装 Web 的 Darwin 启动、真实浏览器和控制器 |
+| `tools/axiom-cli/main.cpp` | 0 → 0 | Mac 的真实 CLI 编译和 23 项 CTest，含命令合同与向量，保留 Windows。当前树没有额外 W11 目录 |
+| `sdk/web/pointer_input.mjs` | 0 → 0 | 只走现有 Web 及包消费者 |
+| `sdk/web/axiom.mjs`、`sdk/native/include/axiom/native.h`、`sdk/native/node/controller.mjs` | 分别为 0、21、21 → 各 21 | 公共接口和共享控制器保留全部安装件、托管工程、CLI、浏览器与 Demo 往返 |
+
+`managed-session` 和 `managed-web` 都需要真实的管理页面。后者要求 `project-cli`，覆盖安装的 CLI 检查分支。`project-roundtrip` 还要验证浏览器导入和 Demo。三者同选时管理页面只跑一次。服务、工程、所有者和会话的入口分别见 `packages/axiom-mcp/headless/service.mjs`、`tools/axiom-cli/project.mjs`、`verification/w6-project`、`packages/axiom-mcp/test`。私有分流只对已登记的普通修改启用。增删、改名、权限变化、策略自改和未知输入保留原 Headless 下限，输入被截断则阻断。共用接口和导入、协议、清单等未能证明局部的变化维持宽范围。
+
+### 构建边界的重复工作
+
+`verification/native/platform/tests/check_build_boundary.py` 的 `axiom_verification_build_boundary` 先扫描禁止的头文件依赖，再分别配置验证开启与关闭的独立 Ninja 图。保留两次目标存在性检查、两次 `canvas_runtime_scene` 构建和两次产品依赖查询。一次冷测两图各 74 个动作，其中 71 个是编译，两次配置 0.76、0.56 秒，两图总计 23.63 秒。只改变编译目录就使编译器缓存零命中，耗时 26.80 秒。
+
+仅 PR 的 Mac 适配器设置 `AXIOM_PR_BOUNDARY_CACHE=1`。在同一次检查的私有临时目录内销毁首张图再按同一路径配置第二张图，保留的只有本次编译缓存。优先用已通过探针的 Apple Clang CAS。较老的 Apple Clang 在探针不可用时，`tools/ci/boundary_compile.py` 只接受指定 scene、text 和 semantic 普通 macOS arm64 编译。第二次仍运行 Clang 预处理并新建依赖文件，比较工具链、SDK、环境、工作目录、完整命令、预处理输出、依赖表和项目输入内容，复核对象摘要。未知参数、宏定义、诊断、缺件、损坏或输入漂移均走真实编译。不跨作业、平台或信任边界传递缓存。`--keep-build` 保留原有双目录冷构建。适配器日志必须同时出现边界用例与两段计时。
+
+### 样本、观测与限制
+
+- [#265 的 Mac](https://github.com/Mostorm-Labs/axiom/actions/runs/52051017189/job/160942274316) 排队 304 秒，执行 1775 秒，三平台分别 326、290、274 秒，Headless 138 秒，目标步骤 574 秒，适配器 111 秒，含边界 98.77 秒。
+- [#268 首次 Mac](https://github.com/Mostorm-Labs/axiom/actions/runs/52060219789/job/160971815744) 排队 16 秒，执行 1677 秒，三平台 263、238、248 秒，Headless 157 秒，目标步骤 594 秒，适配器 107 秒，含边界 94.22 秒。三平台原生 CAS 探针均未启用。该次基线已过期。以上排队按 job 创建至开始计算，执行按开始至完成计算。它们是历史实测，不能作为后续合并依据。
+- 按上述两轮 Git 双亲和树回放，均保留 20 类。#265 从 30 项到 42 项，#268 从 31 项到 43 项，新增分套证明及托管 Web 的显式义务，仍为 6 组。31 个历史样本沿用旧下限并只增补必要目标。另以本地计划模拟 6 组 42 项的回执校验，逐项删除及逐组替换运行、尝试、合并、树或加入未选项的 72 个反例都被拒绝。当前分支涉及选择和执行代码，本次自身不能减测。合入后的单改回放与这些整组结果分开解释。
+- 本地 arm64 Mac，10 逻辑核、16 GiB、Xcode 26.3、CMake 3.30.5、Node 22。固定一份安装的 macOS SDK、同一版本锁和 21 项原生测试，每次重建一张 259 动作的 iOS 图。下表只比较这两段的墙钟时间。RSS 是约每 0.4 秒采样并按两个进程组求和的峰值，可能重复计入共享页，不能当作整机峰值。
+
+| iOS 工作及编译 / Node 上限 | 串行秒 | 并行秒 | 串行 / 并行峰值 MiB |
+| --- | ---: | ---: | ---: |
+| 设备 6 / 3 | 131.66 | 95.36 | 3994.7 / 3533.1 |
+| 设备 4 / 2 | 154.43 | 102.48 | 3047.3 / 3274.7 |
+| 模拟器 2 / 2 | 200.45 | 168.17 | 3373.6 / 2910.4 |
+
+- 独立的本地组合复现使用 #268 早期的真实 Web 包和受测合并 `ec93e635` 的干净 macOS 构建，运行身份由本地夹具提供。先构建设备 96.51 秒，再并行模拟器 113.18 秒与 Headless 92.40 秒，汇合后 Chrome 6.91 秒。21 项、23 项 CLI、工程 CLI 4 项、工程 Node 6 项、浏览器导入 1 项、托管 Web 3 项、Demo 1 项均通过。另测无 Web 安装且无 MCP node_modules 的 CLI 23 项，选中原生 15、4、3 项与各自 Chrome 交接，托管会话无 CLI 路径 3 项。把本地有修改的框架配给干净 Web 时，真实管理页面报 `SDK_INCOMPATIBLE`，W5 浏览器也在原生 dirty 断言处拒绝。
+- 同机单独 CTest 开启原生 CAS 两次为 12.06、12.55 秒，关闭为 20.04 秒。每次首图 71 次未命中，次图 71 次命中。小图改头文件和编译定义后仅 1 个不变单元命中，2 个重编。在另一段有后台负载的试验中模拟原生探针不可用，实际 Apple Clang 备用路径两次为 25.50、23.34 秒，冷构建 29.79 秒。另测源码、头文件、选项变化、未知参数、缺失及损坏均重新编译。
+- 每个组合各测一次，均通过，另有本地回归任务共享机器。这些对照没有模拟托管机的实际 CPU 或磁盘带宽。并行会拉长单个子任务，CLI 和浏览器也可能决定关键路径。会话场景新增了真实的托管交还验证，不能假定每条路径都更快。频次、资源、Web 到达时间、排队和其他平台均影响总时长，不能相加估算整轮收益。托管机并发、备用编译器的实际命中率和真实 GitHub 取消仍需正式运行观测。
+
+### 维护和回退
+
+- 运行 `python3 -m unittest tools.ci.test_mac_schedule tools.ci.test_mac_consumers tools.ci.test_build_boundary tools.ci.test_web_handoff tools.ci.test_pr_gate`。进程测试用真实子进程覆盖串行、失败、超时、信号和后代回收。回执测试覆盖未选、重复、缺文件、文件被替换、错轮和错树。同步维护 `mac_consumers.py` 的入口和最小数量、历史下限、平台步骤与门禁证据。
+- 单独把 `pr-mac.yml` 的 `MAC_EXECUTION` 设为 `serial` 即可串行。删除适配器的 `AXIOM_PR_BOUNDARY_CACHE` 或设为 0 可恢复双冷构建。`tools/ci/policy/mode` 切到 `compare` 保留旧范围与已知新增义务。仍按受信基线合并两套计划。任何选中项缺证明都应阻断。
 
 ## 复验与回退
 
