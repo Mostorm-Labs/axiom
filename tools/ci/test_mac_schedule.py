@@ -135,12 +135,23 @@ class Proofs(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 schedule.counts("browser", {schedule.BROWSER: 1})
 
+    def test_only_prebuild_while_web_is_pending_with_two_slices(self):
+        for roles in ([], ["device"], ["simulator"], list(schedule.IOS)):
+            for paths in ([], list(suites.ALL)):
+                early = bool(paths) and len(roles) == 2
+                for outcome in ("skipped", "success", "cancelled", "failure", ""):
+                    if outcome == ("success" if early else "skipped"):
+                        self.assertEqual(schedule.pending(roles, paths, outcome), ["simulator"] if early else roles)
+                    else:
+                        with self.assertRaises(ValueError):
+                            schedule.pending(roles, paths, outcome)
+
     def test_exact_schedule_receipt_and_failure_before_publication(self):
         with workspace():
             plan = dict(source=dict(run="1", merge="a" * 40, tree="b" * 40, attempt=1),
                         devices=["device"], suites=[], inputs={})
             file = schedule.OUT / "ci-native-evidence-ios-arm64.json"
-            env = dict(MAC_EXECUTION="serial", GITHUB_STEP_SUMMARY="summary")
+            env = dict(EARLY_DEVICE="skipped", MAC_EXECUTION="serial", GITHUB_STEP_SUMMARY="summary")
             proof = dict(target="ios-arm64", source_revision="a" * 40, tree="b" * 40,
                          run_id="1", run_attempt="1")
             with patch.object(schedule, "plan", return_value=plan), \

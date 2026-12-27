@@ -12,7 +12,7 @@ TARGETS = {"native": "macos-arm64", "device": "ios-arm64", "simulator": "ios-sim
 UPLOADS = set(TARGETS) | {"adapter"}
 HEADLESS = {"consumer", "download", "install", "server", "build", "tests"}
 REFERENCE = {"reference", "adapter_node", "workspace", "adapter"}
-ALL = {"darwin", "schedule", *TARGETS} | HEADLESS | REFERENCE
+ALL = {"darwin", "schedule", "early_device", *TARGETS} | HEADLESS | REFERENCE
 
 
 def required(selection, simulator, roles):
@@ -28,6 +28,8 @@ def required(selection, simulator, roles):
         steps.update(HEADLESS)
     if steps & {"device", "simulator", "tests"}:
         steps.add("schedule")
+    if {"device", "simulator", "tests"} <= steps:
+        steps.add("early_device")
     return steps
 
 

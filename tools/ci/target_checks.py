@@ -293,6 +293,10 @@ def mac_cli():
     require(expected <= {case.get("name") for case in cases} and all(
         case.get("status") in ("run", "passed") and not list(case.iter("skipped")) for case in cases),
         "Missing or skipped Mac CLI consumer")
+    # The tracked command-contract vectors run in CTest. A checkout providing
+    # the additional W11 package must supply both of its comparisons.
+    if not Path("verification/w11-contracts").exists():
+        return
     if os.environ["HEADLESS"] != "true":
         run("npm", "ci", "--ignore-scripts", cwd="packages/axiom-mcp")
         run("npm", "run", "build", cwd="packages/axiom-mcp")

@@ -91,6 +91,7 @@ test('actual hosted Mac conditions isolate each lane and stop dependent steps',(
     if (mask & 14) expected.push('python','node','tools')
     if (mask & 10) expected.push('native','native_upload')
     if (mask & 12) expected.push('schedule')
+    if ((mask & 12) === 12 && sim) expected.push('early_device')
     if (mask & 4) {
       expected.push('device','device_upload','reference','adapter_node','workspace','adapter','adapter_upload')
       if (sim) expected.push('simulator','simulator_upload')
@@ -99,8 +100,9 @@ test('actual hosted Mac conditions isolate each lane and stop dependent steps',(
     assert.deepEqual(execute(selected,sim).sort(),expected.sort(),selected.join(','))
     if (mask & 10) assert.deepEqual(execute(selected,sim,null,true).sort(),[...expected,'targets'].sort())
   }
-  for (const failure of ['native','native_upload','consumer','download','install','server','build','schedule']) {
+  for (const failure of ['native','native_upload','consumer','early_device','download','install','server','build','schedule']) {
     const ran=execute(roles,true,failure,true)
+    if (failure === 'early_device') assert.ok(!ran.includes('download') && !ran.includes('schedule'))
     assert.ok(!ran.includes('targets') && !ran.includes('device_upload') && !ran.includes('simulator_upload'))
     assert.ok(!ran.includes('tests') && ran.includes('adapter_upload') && ran.includes('requirements'))
   }

@@ -198,6 +198,16 @@ def tests(role, paths, concurrency, source):
                   "--test-reporter-destination=" + str(OUT / (role + ".counts")), *sorted(paths)], env
 
 
+def pending(devices, chosen, early):
+    prebuilt = bool(chosen) and set(devices) == set(IOS)
+    check(early == ("success" if prebuilt else "skipped"), "Unexpected early device outcome")
+    return [d for d in devices if d != "device" or not prebuilt]
+
+
+def ios_command(role, cap):
+    return role, [sys.executable, "tools/ci/verify_native_sdk.py", IOS[role]], cap
+
+
 def plan(env):
     tasks = json.loads(env["PR_TARGETS"])
     selected = json.loads(env["SELECTION"])
@@ -208,6 +218,7 @@ def plan(env):
     chosen = mac_consumers.validate(tasks, selected)
     devices = [name for name, target in IOS.items() if target in roles]
     check(devices or chosen, "Empty Mac schedule")
+    pending(devices, chosen, env["EARLY_DEVICE"])
     inputs = installed(env, source) if chosen else {}
     return dict(source=source, devices=devices, suites=chosen, inputs=inputs)
 
@@ -236,10 +247,10 @@ def run(env):
     parallel, jobs, concurrency = budget(os.cpu_count() or 1,
         int(subprocess.check_output(["sysctl", "-n", "hw.memsize"])) // (1024 ** 3), env["MAC_EXECUTION"])
     paths = suites(schedule["suites"])
-    overlap = bool(parallel and paths and schedule["devices"])
+    todo = pending(schedule["devices"], paths, env["EARLY_DEVICE"])
+    overlap = bool(parallel and paths and todo)
     cap = {"AXIOM_PR_IOS_JOBS": str(jobs)} if overlap else {}
-    ios = [(name, [sys.executable, "tools/ci/verify_native_sdk.py", IOS[name]], cap)
-           for name in schedule["devices"]]
+    ios = [ios_command(name, cap) for name in todo]
     native = [tests("headless", paths, concurrency, schedule["source"])] if paths else []
     for role in ("headless", "browser"):
         for extension in (".tap", ".counts"):
@@ -257,7 +268,8 @@ def run(env):
                 print(name, node_failure(tap.read_text(errors="replace")), flush=True)
         raise
     observed = evidence(schedule)
-    check(set(seconds) == set(observed), "Missing scheduled task")
+    early = set(schedule["devices"]) - set(todo)
+    check(set(seconds) == set(observed) - early, "Missing scheduled task")
     with REPORT.open("x") as f:
         json.dump(dict(plan=schedule, results=observed), f)
     print("Mac completed", json.dumps(observed, sort_keys=True))
@@ -265,6 +277,8 @@ def run(env):
         print("### Hosted Mac\n", "Overlap" if overlap else "Serial", "· iOS jobs",
               jobs if overlap else 6, "· Node concurrency", concurrency,
               "\n\nStep | Seconds\n---|---", file=output)
+        if early:
+            print("device | separate pre-Web step", file=output)
         for role, elapsed in seconds.items():
             print(role, "|", elapsed, file=output)
 
@@ -280,5 +294,7 @@ def verify(role, env):
 if __name__ == "__main__":
     if len(sys.argv) == 1:
         run(os.environ)
+    elif sys.argv[1:] == ["prebuild"]:
+        supervise([[ios_command("device", {})]], False)
     else:
         verify(sys.argv[1], os.environ)

@@ -99,9 +99,18 @@ jobs:
         id: consumer
         if: "!cancelled() && env.HEADLESS == 'true' && steps.native_upload.outcome == 'success'"
         run: python -m tools.ci.headless_native
+      # With both slices, cover late Web production with the device build.
+      # The simulator is long enough to overlap the installed native tests.
+      - name: Build ios-arm64 before waiting for Web when both slices are required
+        id: early_device
+        if: >-
+          !cancelled() && steps.consumer.outcome == 'success' &&
+          contains(fromJSON(inputs.apple_targets), 'ios-arm64') &&
+          contains(fromJSON(inputs.apple_targets), 'ios-simulator-arm64')
+        run: python -m tools.ci.mac_schedule prebuild
       - name: Join successful Linux Web job and verify the immutable artifact
         id: download
-        if: "!cancelled() && steps.consumer.outcome == 'success'"
+        if: "!cancelled() && steps.consumer.outcome == 'success' && steps.early_device.outcome != 'failure'"
         timeout-minutes: 16
         env:
           GH_TOKEN: ${{ github.token }}
@@ -138,6 +147,7 @@ jobs:
             contains(fromJSON(inputs.apple_targets), 'ios-simulator-arm64'))))
         env: &schedule-inputs
           MAC_EXECUTION: auto
+          EARLY_DEVICE: ${{ steps.early_device.outcome }}
           PR_TARGETS: ${{ inputs.pr_targets }}
           SELECTION: ${{ inputs.selected }}
           APPLE_TARGETS: ${{ inputs.apple_targets }}

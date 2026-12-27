@@ -152,7 +152,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(job.count("if-no-files-found: error"), 4)
         self.assertEqual(job.count("tools.ci.headless_native"), 1)
         order = ["main-route.test.cjs", "verify_native_sdk.py", "ci-native-evidence-macos-arm64.json",
-                 "tools.ci.headless_native", "tools/ci/web_handoff.py", "test_mcp_sdk --headless",
+                 "tools.ci.headless_native", "mac_schedule prebuild", "tools/ci/web_handoff.py", "test_mcp_sdk --headless",
                  "unittest verification.sdk_js.test_server", "test_server.py --demo",
                  "npm run build", "id: schedule", "mac_schedule headless", "tools.ci.target_checks mac",
                  "git worktree add", "apple-adapter.sh",
