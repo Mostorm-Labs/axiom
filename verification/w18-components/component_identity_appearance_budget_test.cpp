@@ -64,6 +64,31 @@ int main() {
   require(after.stageCreate(root),"stage fixture only");
   const auto budget=prepareDesignHistoryInverseBudget(forward,before,after);
   require(budget.issue==DesignHistoryInverseBudgetIssue::kReady && budget.bounded_work_units>0,"default shape inverse budget");
+  auto group=root;
+  group.kind=ObjectKind::kGroup;
+  group.content=GroupContent{};
+  auto child=source;
+  child.id=mapping.key.id;
+  child.placement.parent_id=root.id;
+  auto detached=state;
+  for(auto& record:detached.document_identities) {
+    if(record.key.id!=root.id && record.key.id!=child.id) continue;
+    record.role=IdentityRole::kObject;
+    record.current_owner.reset();
+    record.current_path.reset();
+  }
+  auto detachBudget=[&](const DesignStateV1& next) {
+    EditDesignStateOpV1 change;
+    change.before=state;
+    change.after=next;
+    change.objects={{root.id,root,group},{child.id,std::nullopt,child}};
+    StagedObjectView staged(static_cast<const ObjectStore&>(after));
+    staged.stageDesignState(next);
+    require(staged.stageReplace(group) && staged.stageCreate(child),"stage detached objects");
+    return prepareDesignHistoryInverseBudget(Operation{OperationId{id(240)},doc,1,1,change},after,staged).issue;
+  };
+  require(detachBudget(detached)==DesignHistoryInverseBudgetIssue::kReady,"exact detach is measurable");
+  require(detachBudget(state)==DesignHistoryInverseBudgetIssue::kUnsupported,"detach retained linked roles");
   history.entries={{forward,std::nullopt}}; // Simulated, not an accepted Runtime ledger.
   const auto inverse=constructAcceptedIdentityInverse(forward,after,undoId,history);
   require(inverse.has_value(),"inverse candidate from simulated history");
