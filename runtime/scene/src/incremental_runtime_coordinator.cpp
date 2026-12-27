@@ -283,21 +283,21 @@ bool IncrementalRuntimeCoordinator::prepareComponentProjection(const ISemanticSc
     const semantic::ObjectStore& post, const semantic::ResourceManifest& manifest,
     semantic::SemanticGeneration generation) noexcept try {
     if (intentScene_ || intentRuntime_ || publicationGate_.transactionActive || !post.designState() ||
-        post.size() != 1 || runtimeScene_.generation() != binding_._scene.semanticGeneration() ||
+        post.size() > 2 || runtimeScene_.generation() != binding_._scene.semanticGeneration() ||
         generation < runtimeScene_.generation() ||
         binding_._scene.revision().value() == std::numeric_limits<std::uint64_t>::max()) return false;
     auto live = post.allObjects();
-    if (live.size() != 1) return false;
-    auto child = semantic::internal::componentOccurrence(*post.designState(), live.front(), manifest);
-    if (!child) return false;
-    // Compile a transient Group and resolved Shape through the regular
-    // compiler. Neither derived record is inserted into the canonical store.
-    auto& group = live.front();
-    group.kind = semantic::ObjectKind::kGroup;
-    group.content = semantic::GroupContent{};
+    if (live.size() == 1) {
+        auto child = semantic::internal::componentOccurrence(*post.designState(), live.front(), manifest);
+        if (!child) return false;
+        // Only the projection uses ordinary Group and Shape records.
+        live.front().kind = semantic::ObjectKind::kGroup;
+        live.front().content = semantic::GroupContent{};
+        live.push_back(std::move(*child));
+    } else if (!semantic::internal::detachedComponent(*post.designState(), live, manifest)) return false;
     semantic::ReferenceObjectStore empty;
     semantic::StagedObjectView projection(empty);
-    if (!projection.stageCreate(group) || !projection.stageCreate(std::move(*child))) return false;
+    for (auto& object : live) if (!projection.stageCreate(std::move(object))) return false;
     const semantic::SemanticReadView view(projection, generation, &manifest);
     if (checkpointFails(RuntimeCheckpoint::kBeforeRuntimePrepare)) return false;
     auto runtime = runtimeScene_.prepare(view);

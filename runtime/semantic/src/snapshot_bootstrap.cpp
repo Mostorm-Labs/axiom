@@ -159,7 +159,7 @@ SnapshotBootstrapResult restoreImpl(const SemanticSnapshot& snapshot,
     if (design) {
         // The v4 codec has checked the entire flat design graph and identity
         // inventory. Ordinary create rules intentionally exclude Frames.
-        if (ordered.size() > 1 || (!ordered.empty() &&
+        if (ordered.size() > 2 || (ordered.size() == 1 &&
             ((ordered.front().kind != ObjectKind::kFrame && ordered.front().kind != ObjectKind::kComponentInstance) || ordered.front().placement.parent_id)))
             return rejectLoading(state, StatefulIssue::kInvalidApplicability);
     } else {

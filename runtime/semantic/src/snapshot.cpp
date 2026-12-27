@@ -149,6 +149,8 @@ std::vector<std::string> requiredCapabilities(const SnapshotFeatures& features) 
 // supported graph, including every optional identity field. Never infer an
 // inverse or a right to reactivate a retired identity from these bytes.
 bool flatDesignCheckpoint(const SemanticSnapshot& snapshot) {
+    if (snapshot.design_state && snapshot.objects.size() == 2)
+        return internal::detachedComponent(*snapshot.design_state, snapshot.objects, snapshot.manifest);
     if (snapshot.design_state && snapshot.objects.size() == 1 &&
         snapshot.objects.front().kind == ObjectKind::kComponentInstance)
         return internal::componentOccurrence(*snapshot.design_state, snapshot.objects.front(), snapshot.manifest).has_value();
@@ -394,7 +396,7 @@ SnapshotDecodeResult SnapshotCodec::decode(const std::vector<std::uint8_t>& byte
     if (!parsed) return {SemanticError::kMalformedWire, std::nullopt};
     if ((wire.schema_version() == 4U) != wire.has_design_state() ||
         (wire.has_design_state() && (!(static_cast<unsigned>(capability) & static_cast<unsigned>(SnapshotCapability::kDesignStateV1)) ||
-         wire.objects_size() > 1 || (wire.design_state().document_identities_size() != 1 && wire.design_state().document_identities_size() != 4))))
+         wire.objects_size() > 2 || (wire.design_state().document_identities_size() != 1 && wire.design_state().document_identities_size() != 4 && wire.design_state().document_identities_size() != 5))))
         return {SemanticError::kUnsupportedVersion, std::nullopt};
     if (!wire.has_document_id() || !wire.document_id().has_value() || wire.document_id().value().size() != 16U) {
         return {SemanticError::kInvalidSemanticValue, std::nullopt};

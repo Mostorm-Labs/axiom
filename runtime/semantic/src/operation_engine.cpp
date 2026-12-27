@@ -1,3 +1,4 @@
+#include "component_identity_projection.hpp"
 #include "component_profile.hpp"
 #include "canvas/semantic/operation_engine.hpp"
 
@@ -193,20 +194,60 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareFirstFrameInten
         // Only the private owner lane can stage a component. Ordinary
         // prepare/apply and external replay retain their existing fence.
         const auto* edit = std::get_if<EditDesignStateOpV1>(&operation.payload);
-        if (!edit || edit->before || !edit->after || edit->inverse_of_operation_id ||
-            !edit->text_transitions.empty() || edit->objects.size() != 1 || !edit->objects.front().after ||
-            objects.size() || objects.designState() || generation.current().value() ||
-            clock.lastCommittedOrdinal().value() || !internal::componentOccurrence(
-                *edit->after, *edit->objects.front().after, manifest) ||
+        if (!edit || !edit->after || edit->inverse_of_operation_id || !edit->text_transitions.empty() ||
+            edit->objects.size() > 2 || edit->before != objects.designState() ||
             !validateEnvelope(operation, OperationFieldPresence{true,true}).ok() ||
-            !validatePayloadStructure(operation).ok() ||
-            internal::preflightIdentityTransition(operation.document_id, operation.id, {}, edit->after->document_identities, applied).issue !=
-                internal::IdentityPreflightIssue::kNeedsFinalValidation) return {};
+            !validatePayloadStructure(operation).ok()) return {};
+        if (!edit->before) {
+            if (edit->objects.size() != 1 || !edit->objects.front().after || objects.size() ||
+                generation.current().value() || clock.lastCommittedOrdinal().value() ||
+                edit->after->document_identities.size() != 4 ||
+                !internal::componentOccurrence(*edit->after, *edit->objects.front().after, manifest) ||
+                edit->after->definitions.front().revision != 1 ||
+                internal::preflightIdentityTransition(operation.document_id, operation.id, {},
+                    edit->after->document_identities, applied).issue !=
+                    internal::IdentityPreflightIssue::kNeedsFinalValidation) return {};
+        }
         const auto normalized = normalizeOperation(operation);
         if (!normalized.ok() || normalized.value.payload != operation.payload) return {};
         PreparedApplyPlan plan;
         plan.operation = operation;
         if (!internal::prepareDesignStateTransitions(*edit, objects, plan).ok()) return {};
+        if (edit->before) {
+            if (objects.size() != 1 || !plan.deletes.empty()) return {};
+            const auto prior = objects.allObjects();
+            auto child = internal::componentOccurrence(*edit->before, prior.front(), manifest);
+            if (!child) return {};
+            StagedObjectView next(objects);
+            for (const auto& item : plan.replacements) if (!next.stageReplace(item)) return {};
+            for (const auto& item : plan.creates) if (!next.stageCreate(item)) return {};
+            const auto live = next.allObjects();
+            std::vector<internal::IdentityMigration> migrations;
+            if (live.size() == 2) {
+                if (!internal::detachedComponent(*edit->after, live, manifest) ||
+                    edit->before->definitions != edit->after->definitions ||
+                    next.find(child->id) == nullptr || *next.find(child->id) != *child) return {};
+                for (const auto& identity : edit->before->document_identities) {
+                    if (identity.role != internal::IdentityRole::kInstance &&
+                        identity.role != internal::IdentityRole::kMaterialized) continue;
+                    internal::IdentityMigration migration;
+                    migration.key = identity.key;
+                    migration.before_role = identity.role;
+                    migration.before_owner = identity.current_owner;
+                    migration.before_path = identity.current_path;
+                    migration.after_role = internal::IdentityRole::kObject;
+                    migrations.push_back(migration);
+                }
+            } else if (live.size() != 1 || !internal::componentOccurrence(*edit->after, live.front(), manifest))
+                return {};
+            if (internal::preflightComponentIdentityProjection(*edit->before, prior, edit->before->document_identities,
+                    *edit->after, live, edit->after->document_identities, migrations).issue !=
+                    internal::ComponentIdentityIssue::kNeedsFinalValidation ||
+                internal::preflightIdentityTransition(operation, applied, migrations).issue !=
+                    internal::IdentityPreflightIssue::kNeedsFinalValidation) return {};
+            // Instance property changes may leave the design root identical.
+            plan.design_state.emplace(edit->after);
+        }
         return prepareIntentInternal(std::span<const Operation>(&operation, 1), ApplySource::kLocalInteraction,
             objects, manifest, applied, generation, clock, false, &plan);
     }
