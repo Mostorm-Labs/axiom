@@ -179,7 +179,8 @@ DocumentSnapshotResult RuntimeCompositionCore::captureDocumentSnapshot(const Doc
   DocumentSnapshotResult result{};
   if (std::this_thread::get_id() != ownerThread_) { result.status = DocumentSnapshotStatus::kWrongThread; return result; }
   if (!canMutate()) { result.status = DocumentSnapshotStatus::kNotReady; return result; }
-  if (!runtime_->snapshotCaptureReady()) {
+  const bool theme = runtime_->themeSceneReady();
+  if (!runtime_->snapshotCaptureReady() && !theme) {
     result.status = DocumentSnapshotStatus::kBusy; return result;
   }
   result.semanticGeneration = runtime_->semanticGeneration().value();
@@ -219,7 +220,7 @@ DocumentSnapshotResult RuntimeCompositionCore::captureDocumentSnapshot(const Doc
     }
     auto encoded = semantic::SnapshotCodec::encode(snapshot, capability);
     if (!encoded.ok()) { result.status = DocumentSnapshotStatus::kInvalidCheckpoint; return result; }
-    if (!runtime_->ownsSemanticReadView(*view) || view->designStateStatus() != status || !runtime_->snapshotCaptureReady() ||
+    if (!runtime_->ownsSemanticReadView(*view) || view->designStateStatus() != status || (theme ? !runtime_->themeSceneReady() : !runtime_->snapshotCaptureReady()) ||
         view->manifest() != &resources_.manifest) {
       result.status = DocumentSnapshotStatus::kStale; return result;
     }
@@ -227,13 +228,48 @@ DocumentSnapshotResult RuntimeCompositionCore::captureDocumentSnapshot(const Doc
     return result;
   } catch (...) { result.status = DocumentSnapshotStatus::kFailed; return result; }
 }
+bool RuntimeCompositionCore::supplyThemeFontBeforeSurface(const semantic::SemanticSnapshot& snapshot,
+    std::uint64_t binding, std::vector<std::uint8_t> bytes) noexcept try {
+  if (std::this_thread::get_id() != ownerThread_ || state_ != RuntimeCompositionState::kBound ||
+      !binding || resources_.documentBinding != binding || runtime_->documentId() != snapshot.document_id ||
+      runtime_->semanticObjectCount() || runtime_->canonicalCommitOrdinal() || snapshot.schema_version != 4 ||
+      !snapshot.design_state || snapshot.design_state->ranges.size() != 1 ||
+      resources_.manifest.entries.size() != 1 || resources_.manifest != snapshot.manifest ||
+      !semantic::SnapshotCodec::encode(snapshot, semantic::SnapshotCapability::kCurrent).ok()) return false;
+  const auto& entry = resources_.manifest.entries.front();
+  const auto id = entry.resource_id.value;
+  if (entry.resource_kind != semantic::ResourceKind::kFont || provider_->resolve(id).bytes) return false;
+  auto data = std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes));
+  if (!validateResourceBytes(entry, {0, data})) return false;
+  provider_->publishShared(id, std::move(data));
+  runtime_->invalidateResourceReadViews();
+  return true;
+} catch (...) { return false; }
+
 DocumentRestoreStatus RuntimeCompositionCore::restoreSnapshotBeforeSurface(const semantic::SemanticSnapshot& snapshot,
     const semantic::SnapshotBootstrapper::CheckpointBinding& binding, std::uint64_t resourceBinding) noexcept {
-  if (std::this_thread::get_id() != ownerThread_ || state_ != RuntimeCompositionState::kBound ||
-      !bindManifest(snapshot.manifest, resourceBinding)) return DocumentRestoreStatus::kInvalidSnapshot;
+  if (std::this_thread::get_id() != ownerThread_ || state_ != RuntimeCompositionState::kBound)
+    return DocumentRestoreStatus::kInvalidSnapshot;
+  // Layout recovery requires the exact prebound font manifest and provider.
+  const bool theme = snapshot.schema_version == 4 && snapshot.design_state && !snapshot.design_state->modes.empty();
+  ResourceBindingSnapshot pending;
+  const bool layout = theme && !snapshot.design_state->ranges.empty();
+  if (layout) {
+    if (!resourceBinding || resources_.documentBinding != resourceBinding || resources_.manifest != snapshot.manifest ||
+        snapshot.manifest.entries.size() != 1 || !fontReady(snapshot.manifest.entries.front().resource_id.value))
+      return DocumentRestoreStatus::kInvalidSnapshot;
+  } else if (theme) {
+    if (resources_.documentBinding || !resources_.manifest.entries.empty() || !resources_.manifest.retired_entries.empty() ||
+        !snapshot.manifest.entries.empty() || !snapshot.manifest.retired_entries.empty()) return DocumentRestoreStatus::kInvalidSnapshot;
+    pending.lifetimeGeneration = resources_.lifetimeGeneration;
+    if (!pending.bind(snapshot.manifest, resourceBinding)) return DocumentRestoreStatus::kInvalidSnapshot;
+  } else if (!bindManifest(snapshot.manifest, resourceBinding)) {
+    return DocumentRestoreStatus::kInvalidSnapshot;
+  }
   const auto outcome = runtime_->restoreSnapshotBeforeSurface(snapshot, binding, resources_.manifest);
   if (outcome == interaction::SnapshotRestoreOutcome::kInvalid) return DocumentRestoreStatus::kInvalidSnapshot;
   if (outcome == interaction::SnapshotRestoreOutcome::kSceneFailed) return DocumentRestoreStatus::kSceneFailed;
+  if (theme && !layout) resources_.documentBinding = pending.documentBinding;
   if (!snapshot.manifest.entries.empty()) restoredResourceGeneration_ = runtime_->semanticGeneration();
   return DocumentRestoreStatus::kRestored;
 }

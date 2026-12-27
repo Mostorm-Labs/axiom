@@ -36,7 +36,7 @@ bool snapshotObjectSupported(std::uint32_t schema_version, SnapshotCapability ca
     if (object.kind == ObjectKind::kRichText && object.kind_version == 3U)
         return schema_version==3U && (static_cast<unsigned>(capability)&6U)==6U;
     if (object.kind == ObjectKind::kRichText && object.kind_version == 2U)
-        return schema_version==3U && (static_cast<unsigned>(capability)&2U)!=0U;
+        return schema_version>=3U && (static_cast<unsigned>(capability)&2U)!=0U;
     if (object.kind != ObjectKind::kShape || (object.kind_version != 2U && object.kind_version != 3U)) return true;
     const auto* shape = std::get_if<ShapeContent>(&object.content);
     return shape == nullptr || shape->shape_kind != 3U ||
@@ -156,13 +156,13 @@ SnapshotBootstrapResult restoreImpl(const SemanticSnapshot& snapshot,
 
     const StatefulResult hierarchy = validateStagedHierarchy(staged, hierarchy_edits);
     if (!hierarchy.ok()) return rejectLoading(state, hierarchy.issue);
-    if (design) {
+    if (design && design->modes.empty()) {
         // The v4 codec has checked the entire flat design graph and identity
         // inventory. Ordinary create rules intentionally exclude Frames.
         if (ordered.size() > 2 || (ordered.size() == 1 &&
             ((ordered.front().kind != ObjectKind::kFrame && ordered.front().kind != ObjectKind::kComponentInstance) || ordered.front().placement.parent_id)))
             return rejectLoading(state, StatefulIssue::kInvalidApplicability);
-    } else {
+    } else if (!design || design->ranges.empty()) {
         const auto capabilities = validateStagedHierarchyCapabilities(staged, affected_ids);
         if (!capabilities.ok()) return rejectLoading(state, capabilities.issue);
     }

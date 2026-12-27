@@ -497,6 +497,54 @@ bool IncrementalRuntimeCoordinator::prepareIntent(const ISemanticSceneCompiler& 
         input.changes->beforeGeneration() != input.before_generation ||
         input.changes->afterGeneration() != input.after_generation ||
         input.after_generation <= input.before_generation) return false;
+    return prepareProjectedIntent(compiler, input, false);
+}
+
+// Runtime alone has verified the palette, original shape, manifest and binding
+// and resolved the fill into a transient staged view. Keep the design change
+// on the real receipt. Recovery reserves the same projection before restore.
+bool IncrementalRuntimeCoordinator::prepareThemeProjection(const ISemanticSceneCompiler& compiler,
+                                                            const SceneCommitInput& input,
+    const semantic::ObjectRecord* frame, double width, double height) {
+    const bool recovery = !input.changes;
+    if (intentScene_ || intentRuntime_ || publicationGate_.transactionActive ||
+        input.before_generation != runtimeScene_.generation() || input.after_generation != input.post_state.generation() ||
+        input.post_state.size() != (frame ? 2 : 1) || !input.post_state.manifest()) return false;
+    if (recovery) {
+        if (input.after_generation != input.before_generation || !runtimeScene_.records().empty() ||
+            !binding_._scene.read().records().empty()) return false;
+    } else if (!input.changes->designStateChanged() || input.changes->documentBackgroundChanged() ||
+               !input.changes->resourceChanges().empty() || input.changes->objects().size() > (frame ? 3 : 1) ||
+               input.changes->beforeGeneration() != input.before_generation ||
+               input.changes->afterGeneration() != input.after_generation ||
+               input.after_generation <= input.before_generation) return false;
+    const auto objects = input.post_state.allObjects();
+    if (frame) {
+        if (frame->kind != semantic::ObjectKind::kFrame || frame->placement.parent_id ||
+            !std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0 ||
+            width > 1000000 || height > 1000000 || objects.size() != 2) return false;
+        for (auto kind : {semantic::ObjectKind::kRichText, semantic::ObjectKind::kShape})
+            if (std::ranges::none_of(objects, [&](const auto& o) { return o.kind == kind && !o.placement.parent_id; })) return false;
+        if (!recovery && !input.changes->objects().empty()) {
+            if (input.changes->objects().size() != 3) return false;
+            for (const auto& change : input.changes->objects())
+                if (change.flags != semantic::SemanticChangeFlags::kCreated ||
+                    (change.object_id != frame->id && !input.post_state.find(change.object_id))) return false;
+        }
+        return prepareProjectedIntent(compiler, input, recovery, frame, width, height);
+    }
+    if (objects.size() != 1 || objects.front().kind != semantic::ObjectKind::kShape ||
+        objects.front().kind_version != 1 || !std::holds_alternative<semantic::ShapeContent>(objects.front().content))
+        return false;
+    if (!recovery && !input.changes->objects().empty() &&
+        (input.changes->objects().front().object_id != objects.front().id ||
+         input.changes->objects().front().flags != semantic::SemanticChangeFlags::kCreated)) return false;
+    return prepareProjectedIntent(compiler, input, recovery);
+}
+
+bool IncrementalRuntimeCoordinator::prepareProjectedIntent(const ISemanticSceneCompiler& compiler,
+                                                           const SceneCommitInput& input, bool recovery,
+    const semantic::ObjectRecord* frame, double width, double height) {
     try {
         if (binding_._scene.revision().value() == std::numeric_limits<std::uint64_t>::max()) return false;
         if (checkpointFails(RuntimeCheckpoint::kBeforeRuntimePrepare)) return false;
@@ -509,13 +557,49 @@ bool IncrementalRuntimeCoordinator::prepareIntent(const ISemanticSceneCompiler& 
         if (checkpointFails(RuntimeCheckpoint::kBeforeBoundsPrepare)) return false;
         auto snapshot = effective.compileFull(input.post_state);
         if (!snapshot) return false;
+        if (frame) {
+            auto projection = std::move(runtime.value().projection);
+            if (projection.records.size() != 2 || snapshot.value().records.size() != 2) return false;
+            const WorldRect bounds{0, 0, static_cast<float>(width), static_cast<float>(height)};
+            RuntimeSceneRecord root;
+            root.objectId = frame->id;
+            root.kind = frame->kind;
+            root.kindVersion = frame->kind_version;
+            root.placement = frame->placement;
+            root.transform = frame->transform;
+            root.content = frame->content;
+            root.derivedGeometry = scene::FrameBoundaryGeometry{width, height};
+            root.geometryBounds = root.visualBounds = root.worldBounds = bounds;
+            root.hierarchyOrder = 1;
+            RuntimeSceneProjection complete;
+            complete.generation = input.after_generation;
+            complete.records.push_back(std::move(root));
+            for (auto child : projection.records) {
+                child.placement.parent_id = frame->id;
+                child.hierarchyOrder = child.kind == semantic::ObjectKind::kShape ? 2 : 3;
+                if (child.kind == semantic::ObjectKind::kRichText && (!child.textLayout ||
+                    child.textLayout->usesSubstitutedFont || child.textLayout->runs.empty() ||
+                    !child.textLayout->diagnostics.empty())) return false;
+                complete.records.push_back(std::move(child));
+            }
+            runtime.value() = RuntimeScene::PreparedPublication(std::move(complete));
+            runtime.value().fullProjectionAuthority = true;
+            auto& records = snapshot.value().records;
+            for (auto& child : records) {
+                child.hierarchyOrder = child.kind == SceneObjectKind::kShape ? 2 : 3;
+                child.orderKey = SceneOrderKey(child.hierarchyOrder);
+            }
+            records.insert(records.begin(), SceneRecord{frame->id, SceneOrderKey(1), SceneObjectKind::kFrame,
+                static_cast<SceneRecordFlags>(5), bounds, ContentRevision(input.after_generation.value()), {1,1}, {1,1},
+                frame->transform, scene::FrameBoundaryGeometry{width,height}, {}, 1});
+        }
         // Scene revisions also advance for derived resource publications, so
         // they must not be forced to equal the semantic generation.
         snapshot.value().sourceRevision = SceneRevision(std::max(
             binding_._scene.revision().value() + 1U, input.after_generation.value()));
         if (checkpointFails(RuntimeCheckpoint::kAfterBoundsPrepare)) return false;
         auto scene = binding_._scene.prepareIntent(std::move(snapshot.value()), input.after_generation,
-                                                    &IncrementalRuntimeCoordinator::transactionCheckpoint, this);
+                                                    &IncrementalRuntimeCoordinator::transactionCheckpoint, this, recovery);
         if (!scene) return false;
         // All copies required by the publication gate must finish before the
         // owner starts its non-allocating canonical commit.

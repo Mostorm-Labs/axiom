@@ -1,4 +1,5 @@
 #include "component_profile.hpp"
+#include "theme_profile.hpp"
 #include "canvas/semantic/snapshot.hpp"
 #include "canvas/semantic/internal/managed_fonts.hpp"
 
@@ -183,12 +184,17 @@ bool flatDesignCheckpoint(const SemanticSnapshot& snapshot) {
             internal::DesignDocumentAuditIssue::kNeedsFinalValidation;
 }
 
+bool supportedDesignCheckpoint(const SemanticSnapshot& snapshot) {
+    return flatDesignCheckpoint(snapshot) || (snapshot.design_state &&
+        internal::validThemeGraph(*snapshot.design_state, snapshot.objects, snapshot.manifest));
+}
+
 bool capabilityProfile(const SemanticSnapshot& snapshot,SnapshotCapability reader) {
     const auto bits=static_cast<unsigned>(reader);
     if (bits > static_cast<unsigned>(SnapshotCapability::kCurrent) ||
         !foundation::validDocumentBackground(snapshot.background)) return false;
     if (snapshot.schema_version == 4U &&
-        (!(bits & static_cast<unsigned>(SnapshotCapability::kDesignStateV1)) || !flatDesignCheckpoint(snapshot))) return false;
+        (!(bits & static_cast<unsigned>(SnapshotCapability::kDesignStateV1)) || !supportedDesignCheckpoint(snapshot))) return false;
     const auto features=snapshotFeatures(snapshot);
     if (features.flowchart && (snapshot.schema_version != 3U || (bits & 8192U) == 0)) return false;
     if(features.compact&&((bits&2048U)==0||snapshot.schema_version!=3U))return false;
@@ -249,7 +255,7 @@ bool snapshotObjectSupported(std::uint32_t schema_version, SnapshotCapability ca
     if (object.kind == ObjectKind::kRichText && object.kind_version == 3U)
         return schema_version==3U && (static_cast<unsigned>(capability)&6U)==6U;
     if (object.kind == ObjectKind::kRichText && object.kind_version == 2U)
-        return schema_version==3U && (static_cast<unsigned>(capability)&2U)!=0U;
+        return schema_version>=3U && (static_cast<unsigned>(capability)&2U)!=0U;
     if (object.kind != ObjectKind::kShape || object.kind_version != 2U) return true;
     const auto* shape = std::get_if<ShapeContent>(&object.content);
     return shape == nullptr || shape->shape_kind != 3U ||
@@ -365,7 +371,7 @@ CodecResult SnapshotCodec::encode(const SemanticSnapshot& snapshot,SnapshotCapab
 bool SnapshotCodec::populateRequirements(SemanticSnapshot& snapshot) {
 #if defined(CANVAS_SEMANTIC_PROTOBUF)
     if (snapshot.schema_version == 4U) {
-        if (internal::preflightSnapshotSource(snapshot) != SemanticError::kNone || !flatDesignCheckpoint(snapshot)) return false;
+        if (internal::preflightSnapshotSource(snapshot) != SemanticError::kNone || !supportedDesignCheckpoint(snapshot)) return false;
     } else if (snapshot.schema_version != 3 || snapshot.design_state) return false;
     auditoryworks::axiom::v1::CapabilityRequirementsV1 requirements;
     for (const auto& name : requiredCapabilities(snapshotFeatures(snapshot))) requirements.add_required_ids(name);
@@ -398,7 +404,7 @@ SnapshotDecodeResult SnapshotCodec::decode(const std::vector<std::uint8_t>& byte
     if (!parsed) return {SemanticError::kMalformedWire, std::nullopt};
     if ((wire.schema_version() == 4U) != wire.has_design_state() ||
         (wire.has_design_state() && (!(static_cast<unsigned>(capability) & static_cast<unsigned>(SnapshotCapability::kDesignStateV1)) ||
-         wire.objects_size() > 2 || (wire.design_state().document_identities_size() != 1 &&
+         (wire.objects_size() > 2 && !(wire.objects_size() == 3 && wire.design_state().document_identities_size() == 14)) || (wire.design_state().document_identities_size() != 1 &&
              (wire.design_state().document_identities_size() < 4 || wire.design_state().document_identities_size() > 65535)))))
         return {SemanticError::kUnsupportedVersion, std::nullopt};
     if (!wire.has_document_id() || !wire.document_id().has_value() || wire.document_id().value().size() != 16U) {

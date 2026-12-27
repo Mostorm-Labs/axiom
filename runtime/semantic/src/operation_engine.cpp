@@ -16,6 +16,7 @@
 #include "design_state_plan.hpp"
 #include "design_identity_preflight.hpp"
 #include "design_document_audit.hpp"
+#include "theme_profile.hpp"
 #include "accepted_operation_access.hpp"
 
 #include <algorithm>
@@ -295,6 +296,50 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareFirstFrameCompe
     return prepareIntentInternal(std::span<const Operation>(&operation, 1), ApplySource::kUndoRedo,
         objects, manifest, applied, generation, clock, false, &plan);
 } catch (...) { return {}; }
+
+std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareThemeIntent(
+    const Operation& operation, IndexedObjectStore& objects, ResourceManifest& manifest,
+    AppliedOperationLedger& applied, const SemanticGenerationState& generation,
+    const CanonicalCommitClock& clock) const try {
+    const auto* edit = std::get_if<EditDesignStateOpV1>(&operation.payload);
+    if (!edit || !edit->after || edit->inverse_of_operation_id || !edit->text_transitions.empty() ||
+        operation.document_id.isZero() || operation.id.isZero() || internal::AcceptedOperationAccess::find(applied, operation.id) ||
+        !internal::boundedThemePalette(*edit->after) || edit->before != objects.designState()) return {};
+    std::vector<ObjectRecord> live;
+    const auto count = edit->after->ranges.empty() ? 1U : 3U;
+    if (!edit->before) {
+        if (objects.size() || generation.current().value() || clock.lastCommittedOrdinal().value() ||
+            edit->objects.size() != count) return {};
+        for (const auto& o : edit->objects) {
+            if (o.before || !o.after) return {};
+            live.push_back(*o.after);
+        }
+    } else {
+        if (!edit->objects.empty() || objects.size() != count || !internal::boundedThemePalette(*edit->before) ||
+            edit->before->active_mode_id == edit->after->active_mode_id) return {};
+        auto expected = *edit->before;
+        expected.active_mode_id = edit->after->active_mode_id;
+        if (expected != *edit->after) return {};
+        live = objects.allObjects();
+    }
+    using namespace internal;
+    const auto ledger = [](const DesignStateV1& state) {
+        auto ids = state.document_identities;
+        ids.insert(ids.end(), state.scoped_identities.begin(), state.scoped_identities.end());
+        return ids;
+    };
+    if (!validThemeGraph(*edit->after, live, manifest) ||
+        preflightIdentityTransition(operation.document_id, operation.id,
+            edit->before ? ledger(*edit->before) : std::vector<IdentityRecord>{},
+            ledger(*edit->after), applied).issue != IdentityPreflightIssue::kNeedsFinalValidation ||
+        !validateEnvelope(operation, OperationFieldPresence{true, true}).ok() || !validatePayloadStructure(operation).ok() ||
+        !SemanticCodec::measureProtobufOperation(operation).ok()) return {};
+    PreparedApplyPlan plan;
+    plan.operation = operation;
+    if (!prepareDesignStateTransitions(*edit, objects, plan).ok()) return {};
+    return prepareIntentInternal({&operation, 1}, ApplySource::kLocalInteraction, objects, manifest,
+                                 applied, generation, clock, false, &plan);
+} catch (const std::bad_alloc&) { return {}; }
 
 std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareIntentInternal(
     std::span<const Operation> operations, ApplySource source, IndexedObjectStore& objects,
