@@ -213,6 +213,8 @@ int main() try {
     require(!FirstComponentSubmitter::edit(runtime, *stale, *receipt, ComponentEdit::detach), "stale detach");
     require(edit(ComponentEdit::sourceOpacity, .25F), "source change behind override");
     inspect(.5F, true);
+    require(!runtime.canUndo() && !runtime.undo() && !runtime.canRedo() && notifications == 3,
+        "unsupported inverse accepted");
     require(edit(ComponentEdit::clearOpacity), "override clear");
     inspect(.25F, false);
     require(edit(ComponentEdit::sourceOpacity, .75F), "linked update");
@@ -233,7 +235,18 @@ int main() try {
         !editor.canUndo() && !FirstComponentSubmitter::edit(runtime, *restoredView, *receipt, ComponentEdit::detach) &&
         !FirstComponentSubmitter::edit(editor, *restoredView, *receipt, ComponentEdit::detach), "foreign basis accepted");
     require(sdk::Json::parse(linkedOwner.call(R"({"command":"close"})")).value("ok", false), "close restored override");
-    require(edit(ComponentEdit::detach), "detach");
+    const auto liveBasis = runtime.captureSemanticReadView();
+    const auto acceptedCount = runtime.canonicalCommitOrdinal();
+    const auto revision = runtime.sceneRevision();
+    const auto pending = send({{"command", "data"}, {"action", "status"}}).at("value");
+    auto reserved = port.reserveDesignCompensationId();
+    require(reserved && liveBasis && !edit(ComponentEdit::detach) && liveBasis->isCurrent() &&
+        !port.acceptedOperations()->find(reserved->id()) && notifications == acceptedCount &&
+        runtime.canonicalCommitOrdinal() == acceptedCount && runtime.sceneRevision() == revision &&
+        pending == send({{"command", "data"}, {"action", "status"}}).at("value"), "detach displaced reservation");
+    const auto detachId = reserved->id();
+    reserved.reset();
+    require(edit(ComponentEdit::detach) && port.acceptedOperations()->find(detachId), "detach");
     const auto finalView = runtime.captureSemanticReadView();
     const auto* group = finalView ? finalView->find(receipt->ids.instance) : nullptr;
     const auto* child = finalView ? finalView->find(receipt->ids.materialized) : nullptr;

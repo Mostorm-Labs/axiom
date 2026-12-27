@@ -2290,11 +2290,12 @@ std::optional<semantic::CanonicalCommitStamp> internal::FirstComponentSubmitter:
   using namespace semantic::internal;
   if (std::this_thread::get_id() != owner.ownerThread_ || owner.emptyFrameRequestActive_ ||
       owner.frameRecoveryActive_ || owner.frameCompensationActive_ || owner.designIdReserved() ||
-      !owner.textReady() || !owner.competingCanonicalAdmission() || !owner.historySceneReady() || !owner.operationNamespaceBound_ ||
+      !owner.textReady() || !owner.operationNamespaceBound_ ||
       !owner.multiSelectionPermissionAllowed_ || owner.explicitIntentActive_ || owner.appearanceSession_ ||
       !owner.readOnlyObjects_.empty() || !owner.ownsSemanticReadView(view) || !view.designState() ||
       view.size() != 1 || !view.manifest() || !owner.acceptedAdoptionEvidence_ ||
       owner.acceptedAdoptionEvidence_->operation != receipt.ids.operation ||
+      owner.canonicalCommitClock_.lastCommittedOrdinal().value() != owner.history_.size() ||
       receipt.stamp.runtime_epoch != owner.canonicalCommitClock_.runtimeEpoch() ||
       receipt.stamp.ordinal.value() != 1 || receipt.generation.value() != 1 ||
       !std::isfinite(opacity) || opacity < 0 || opacity > 1) return {};
@@ -6145,7 +6146,7 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
   // must originate from the synchronous private owner request even to stage.
   if (!semantic::internal::boundedFirstEmptyFrameInput(operation) &&
       (!reservedFirstFrame_ || &operation != &reservedFirstFrame_->operation)) return Disposition::kRejected;
-  // Only this Runtime can request the Engine's first-Frame staging path.
+  // Only this Runtime can request private design staging.
   // Its non-reentrant lane reserves the real store/ledger changes, and the
   // borrowed post-state and ChangeSet are tied to that one prepared intent.
   publicationCallbackActive_ = true;
@@ -6207,8 +6208,7 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
       canonicalCommitClock_.lastCommittedOrdinal() != basisOrdinal || canonicalCommitClock_.runtimeEpoch() != basisEpoch ||
       semantic::internal::AcceptedOperationAccess::find(appliedOperations_, operation.id)) return Disposition::kRejected;
   // Do not disturb an existing preparation owned by another lane. Once this
-  // call starts its own Scene preparation, every exit aborts it until the
-  // remaining authorization and atomic publication path is implemented.
+  // call starts Scene preparation, abort it on every uncommitted exit.
   if (sceneCoordinator_->intentScene_ || sceneCoordinator_->intentRuntime_ ||
       sceneCoordinator_->publicationGate_.transactionActive) return Disposition::kRejected;
   struct SceneRollback final {

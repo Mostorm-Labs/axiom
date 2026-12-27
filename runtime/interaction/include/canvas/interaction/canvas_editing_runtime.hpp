@@ -810,10 +810,10 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     return submittedOperationCount_;
   }
   [[nodiscard]] bool canUndo() const noexcept {
-    // Only the original first Frame has an authorized inverse. An inverse
-    // of its redo needs a longer chain than the current identity contract.
-    if (acceptedAdoptionEvidence_ && history_.entries_.size() == 1 &&
-        !history_.entries_.front().latestCommitted.empty()) return false;
+    // Only the first design entry has an authorized inverse. Later
+    // component edits and longer inverse chains need separate witnesses.
+    if (acceptedAdoptionEvidence_ && (history_.entries_.size() != 1 ||
+        !history_.entries_.front().latestCommitted.empty())) return false;
     return !cpuPendingBusy() && !closed_ && surface_.available && historySceneReady() && !transformDrag_.active() && !coordinator_->viewportClaimed() &&
            brushSessions_.empty() && eraserTraces_.empty() &&
            keyedStrokeIds_.empty() && history_.canUndo();
@@ -1079,7 +1079,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::uint64_t nextObjectIdentityOrdinal_ = 1;
  private:
   bool emptyFrameRequestActive_ = false;
-  // Borrowed only from createEmptyFrame's synchronous owner stack.
+  // Borrowed only from a synchronous Frame or component owner request.
   struct FirstFrameReservation {
     const semantic::Operation& operation;
     std::uint64_t objectBasis, operationBasis, nextObject, nextOperation, permission;
