@@ -32,10 +32,10 @@ pr-gate.yml	478	web_server	download	${{ needs.sdk.outputs.web_id }}	-	actions/do
 pr-ios.yml	52	verify	upload	ci-native-evidence-ios-arm64	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	Apple 回执与门禁
 pr-ios.yml	64	verify	upload	ci-native-evidence-ios-simulator-arm64	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	Apple 回执与门禁
 pr-ios.yml	90	verify	upload	gt-g0-13-apple-xctest-${{ github.sha }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	Apple 回执与门禁
-pr-mac.yml	143	verify	upload	ci-native-evidence-macos-arm64	1	./.github/actions/pr-evidence	Apple 回执与门禁
-pr-mac.yml	232	verify	upload	ci-native-evidence-ios-arm64	1	./.github/actions/pr-evidence	Apple 回执与门禁
-pr-mac.yml	245	verify	upload	ci-native-evidence-ios-simulator-arm64	1	./.github/actions/pr-evidence	Apple 回执与门禁
-pr-mac.yml	295	verify	upload	gt-g0-13-apple-xctest-${{ github.sha }}	1	./.github/actions/pr-evidence	Apple 回执与门禁
+pr-mac.yml	148	verify	upload	ci-native-evidence-macos-arm64	1	./.github/actions/pr-evidence	Apple 回执与门禁
+pr-mac.yml	234	verify	upload	ci-native-evidence-ios-arm64	1	./.github/actions/pr-evidence	Apple 回执与门禁
+pr-mac.yml	247	verify	upload	ci-native-evidence-ios-simulator-arm64	1	./.github/actions/pr-evidence	Apple 回执与门禁
+pr-mac.yml	297	verify	upload	gt-g0-13-apple-xctest-${{ github.sha }}	1	./.github/actions/pr-evidence	Apple 回执与门禁
 r1-full-release.yml	41	publish	download	r1-full-skia-release-set	-	actions/download-artifact@v4	跨机汇合或发布恢复
 rn-execute.yml	386	native	upload	axiom-${{ github.run_id }}-1-${{ matrix.platform }}	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
 rn-execute.yml	396	native	upload	ci-native-evidence-ios-arm64	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复

@@ -109,7 +109,7 @@ jobs:
       AXIOM_BUILD_NUMBER: '0'
       AXIOM_PR_APPLE_BUILD: '1'
       AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
-      MAC_EXECUTION: auto
+      MAC_EXECUTION: single-sdk
       PR_TARGETS: ${{ inputs.pr_targets }}
       SELECTION: ${{ inputs.selected }}
       APPLE_TARGETS: ${{ inputs.apple_targets }}
