@@ -18,8 +18,18 @@ elseif(NOT AXIOM_PR_SDK STREQUAL "macosx")
     message(FATAL_ERROR "Missing Apple PR target")
 endif()
 
+# Two independent SDK graphs share a host, not a Ninja jobserver.
+if(DEFINED ENV{AXIOM_PR_PAIR_JOBS})
+    if(DEFINED ENV{AXIOM_PR_IOS_JOBS} OR NOT "$ENV{AXIOM_PR_PAIR_JOBS}" STREQUAL "4")
+        message(FATAL_ERROR "Invalid Apple SDK pair budget")
+    endif()
+    set(CMAKE_JOB_POOLS "pr_sdk=$ENV{AXIOM_PR_PAIR_JOBS}")
+    set(CMAKE_JOB_POOL_COMPILE pr_sdk)
+    set(CMAKE_JOB_POOL_LINK pr_sdk)
+endif()
+
 # The hosted scheduler reserves CPU for the installed Headless tests.
-# The release toolchain never loads this file. Keep the two iOS builds serial.
+# This later wave permits only one iOS graph alongside Node.
 if(DEFINED ENV{AXIOM_PR_IOS_JOBS})
     if(AXIOM_PR_SDK STREQUAL "macosx" OR NOT "$ENV{AXIOM_PR_IOS_JOBS}" MATCHES "^[1-6]$")
         message(FATAL_ERROR "Invalid hosted iOS compile budget")

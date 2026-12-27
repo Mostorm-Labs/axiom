@@ -36,6 +36,13 @@ jobs:
             }
             for await (const {data} of github.paginate.iterator(github.rest.repos.listReleases, {...repo, per_page:100}))
               if (data.some(r => r.tag_name === ref.slice(10))) throw Error('Release already exists')
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows
+            tools/ci
+      - run: python3 -m unittest tools.ci.test_release_entry
   route_mac:
     needs: admit
     permissions:
@@ -99,9 +106,10 @@ jobs:
       regression_sha: ${{ github.sha }}
       targets: '["android-arm64-v8a","android-x86_64"]'
   infrastructure:
-    needs: admit
+    needs: [admit, semantic]
     uses: ./.github/workflows/build-environment-contract.yml
     with:
+      linux_proof: ${{ needs.semantic.result == 'success' && needs.semantic.outputs.linux || '' }}
       semantic_checked: true
   release_contract:
     needs: admit

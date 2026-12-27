@@ -39,7 +39,14 @@ cmp evidence-ci/g1-semantic-codec/generated-code-sha256-a.txt evidence-ci/g1-sem
 echo "::endgroup::"
 
 echo "::group::Build semantic runtime and generated C++ code"
+if [[ "${RUNNER_OS:-}" == Linux && "${TARGET_KEY:-}" == linux-x86_64 ]]; then
+python3 - <<'PYTHON'
+from tools.ci.linux_semantic import configure
+configure()
+PYTHON
+else
 cmake -S . -B out/g1-hosted -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCANVAS_BUILD_POC01=OFF -DCANVAS_BUILD_SEMANTIC=ON -DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON -DCMAKE_PREFIX_PATH="$AXIOM_SEMANTIC_RUNTIME_ROOT" -DAXIOM_PROTOC="$AXIOM_PROTOC"
+fi
 cmake --build out/g1-hosted --parallel
 python3 -m unittest tools.ci.test_g1_tests tools.fc08.test_runtime_inputs
 python3 -m tools.ci.g1_tests out/g1-hosted evidence-ci/g1-semantic-codec

@@ -10,7 +10,7 @@ from tools.release.version_identity import read_identity
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE = ("ios-arm64", "ios-simulator-arm64", "macos-arm64", "android-arm64-v8a", "android-x86_64")
 HOSTS = {"web": ("Linux", "X64", "build"), "windows": ("Windows", "X64", "build-windows"),
-         "winrn": ("Windows", "X64", "build-windows"), "apple": ("macOS", "ARM64", "native")}
+         "apple": ("macOS", "ARM64", "native")}
 LOCKS = ("deps.lock.json", "semantic-sdk.lock.json", "r1-full-skia-sdk.lock.json")
 SHA = r"[a-f0-9]{64}"
 
@@ -31,10 +31,10 @@ def contract(role, root=ROOT):
         return {}
     system, arch, job = HOSTS[role]
     targets = {"web": ["web-wasm32"], "windows": ["windows-x64-msvc-static"],
-               "winrn": ["windows-x64"], "apple": list(NATIVE)}
+               "apple": list(NATIVE)}
     deps = json.loads((root / "deps.lock.json").read_text())["dependencies"]
     compilers = {"web": {"emscripten": deps["emscripten"]["version"]},
-                 "windows": {"msvc": "14.51"}, "winrn": {"msvc": "14.51"},
+                 "windows": {"msvc": "14.51"},
                  "apple": {"apple": "AppleClang", "ndk": deps["android_ndk"]["version"]}}
     return dict(runner=system, arch=arch, producer=job, targets=targets[role], toolchain=compilers[role],
                 generator="Ninja", config="Release", nearhub=True,
@@ -58,7 +58,7 @@ def check_graph(folder, target, build):
                 "Unexpected Web compiler")
         version = json.loads((toolchain.parents[3] / "emscripten-version.txt").read_text())
         require(version == contract("web")["toolchain"]["emscripten"], "Wrong Emscripten revision")
-    elif target in ("windows", "winrn"):
+    elif target == "windows":
         expected.update(CMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded", AXIOM_BUILD_WINDOWS_SDK="ON")
         compiler = settings["CMAKE_CXX_COMPILER"]
         if os.name == "nt" and "~" in compiler:
@@ -66,8 +66,6 @@ def check_graph(folder, target, build):
         compiler = compiler.replace("\\", "/").lower()
         require(re.search(r"/msvc/14\.51\.[0-9]+/bin/hostx64/x64/cl\.exe$", compiler),
                 "Wrong MSVC compiler or architecture")
-        if target == "winrn":
-            expected["AXIOM_BUILD_NATIVE_SDK"] = "ON"
     else:
         expected["AXIOM_BUILD_NATIVE_SDK"] = "ON"
         if target.startswith("android-"):
@@ -132,18 +130,18 @@ def validate_receipts(needs, env):
             and env["GITHUB_RUN_NUMBER"] == str(build["buildNumber"]) and build["buildNumber"] > 0
             and re.fullmatch("[1-9][0-9]*", run) and re.fullmatch("[a-f0-9]{40}", sha), "Wrong candidate")
     proof = f"{run}:1:{sha}:{tag}"
-    for name in ("identity", "mac-owner", "build", "build-windows", "react-native",
+    for name in ("identity", "mac-owner", "build", "build-windows", "native-sdk",
                  "regression-proof", "release-conformance", "protocol-candidate"):
         require(needs[name]["result"] == "success", f"Missing check for {name}")
     require(needs["regression-proof"]["outputs"]["evidence"] == "common:" + proof, "Wrong common proof")
     scope = needs["identity"]["outputs"]
-    from tools.release.local_delivery import delivery_roles, rn_names, include_rn, include_mcp, unsigned_windows_tag
+    from tools.release.local_delivery import delivery_roles, include_mcp, unsigned_windows_tag
 
-    require(scope["include_rn"] == str(include_rn()).lower() and scope["include_mcp"] == str(include_mcp()).lower(),
+    require(not scope.get("include_rn") and scope["include_mcp"] == str(include_mcp()).lower(),
             "Wrong signed scope")
     ids, packets = set(), set()
     for role, fixed in delivery_roles().items():
-        job = {"web": "build", "apple": "react-native"}.get(role, "build-windows")
+        job = {"web": "build", "apple": "native-sdk"}.get(role, "build-windows")
         outputs = needs[job]["outputs"]
         item = json.loads(outputs[role])
         require(item["role"] == role and item["revision"] == sha and item["run"] == run
@@ -151,9 +149,9 @@ def validate_receipts(needs, env):
                 and item["buildNumber"] == build["buildNumber"] and item["contract"] == contract(role)
                 and set(item["graphs"]) == (set(NATIVE) if role == "apple" else {role})
                 and all(re.fullmatch(SHA, d) for d in item["graphs"].values())
-                and set(item["digests"]) == fixed | rn_names(role, build).keys()
+                and set(item["digests"]) == fixed
                 and all(re.fullmatch(SHA, d) for d in item["digests"].values()), "Wrong SDK receipt")
-        if role in ("windows", "winrn"):
+        if role == "windows":
             require(item["authenticode"] == ("not-performed" if tag == unsigned_windows_tag() else "verified"),
                     "Wrong signing policy")
         packet = outputs[role + "_packet"]
@@ -163,12 +161,8 @@ def validate_receipts(needs, env):
         ids.add(identifier)
         packets.add(digest)
     windows = needs["build-windows"]["outputs"]
-    if include_rn():
-        require(json.loads(windows["windows"])["graphs"]["windows"] == json.loads(windows["winrn"])["graphs"]["winrn"],
-                "Windows consumers used different builds")
-    else:
-        require(not windows.get("winrn") and not windows.get("winrn_packet"), "Unexpected RNW producer")
-    apple = needs["react-native"]["outputs"]
+    require(not windows.get("winrn") and not windows.get("winrn_packet"), "Unexpected RNW producer")
+    apple = needs["native-sdk"]["outputs"]
     require(apple["validation"] == proof and apple["semantic"] == "success", "Missing Apple or G1 checks")
     for key in ("ios_device", "ios_simulator", "adapter", "android_arm", "android_x64"):
         value = apple[key]

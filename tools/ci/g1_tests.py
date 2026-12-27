@@ -7,6 +7,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 from tools.ci.classify import changed_paths
+from tools.ci.checked_ctest import discover, verify, SEMANTIC
 
 OBSERVER = r'^G1CObserverCoverage\.'
 BUDGET = (r'^fc08\.section_c\.(SectionHistory\.CompanionRootMembershipBudgetWithValidKeys'
@@ -40,11 +41,25 @@ def run(build, evidence):
             case.get('status') != 'run' or case.get('result') != 'completed' for case in cases):
         raise RuntimeError('Incomplete G1 observer results')
     exclude = OBSERVER
-    if light(os.environ):
+    joint = os.getenv("RUNNER_OS") == "Linux" and os.getenv("TARGET_KEY") == "linux-x86_64"
+    if not joint and light(os.environ):
         print('Unrelated PR: defer the three largest root membership checks', flush=True)
         exclude += '|' + BUDGET
+    names = discover(['ctest', '--test-dir', str(build)], SEMANTIC, 856)
+    expected = {name for name in names if not re.search(exclude, name)}
+    if {name for name in names if re.search(OBSERVER, name)} != {
+            'G1CObserverCoverage.' + case.get('name') for case in cases}:
+        raise RuntimeError('Observer registration mismatch')
     subprocess.run(['ctest', '--test-dir', build, '--output-on-failure', '--no-tests=error',
                     '-E', exclude, '--output-junit', (evidence / 'ctest.xml').resolve()], check=True)
+    verify(expected, evidence / 'ctest.xml')
+    if os.getenv('GITHUB_ACTIONS'):
+        # The SDK consumer exercises each observer in its own process as well.
+        report = evidence / 'consumer-observers.xml'
+        report.unlink(missing_ok=True)
+        subprocess.run(['ctest', '--test-dir', build, '--output-on-failure', '--no-tests=error',
+                        '-R', OBSERVER, '--output-junit', report.resolve()], check=True)
+        verify(names - expected, report)
 
 
 if __name__ == '__main__':

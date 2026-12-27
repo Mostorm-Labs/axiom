@@ -30,8 +30,23 @@ jobs:
       pull-requests: read
     runs-on: ubuntu-24.04
     outputs:
+      bundle_roles: ${{ steps.select.outputs.bundle_roles }}
+      local_bundle: >-
+        ${{ steps.select.outputs.bundle_ready == 'true' && github.run_attempt == 1 &&
+        (steps.select.outputs.mac == 'hosted' || steps.select.outputs.mac == 'single') &&
+        steps.select.outputs.bundle_roles != '' && steps.select.outputs.bundle_roles != '[]' &&
+        vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02') ||
+        ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03') ||
+        (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'local-first' ||
+        ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'auto' &&
+        !startsWith(github.sha, '0') && !startsWith(github.sha, '1') && !startsWith(github.sha, '2') && !startsWith(github.sha, '3'))))) &&
+        (github.event.action != 'edited' || github.event.changes.base) &&
+        github.repository == 'Mostorm-Labs/axiom' && github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login == 'luckievan' && github.actor == 'luckievan' &&
+        github.triggering_actor == github.actor && github.base_ref == 'main' &&
+        vars.AXIOM_APPLE_REVIEW == format('{0}:{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) }}
       reviewed: >-
-        ${{ steps.select.outputs.mac == 'single' &&
+        ${{ steps.select.outputs.bundle_ready != 'true' && steps.select.outputs.mac == 'single' &&
         (!contains(fromJSON(steps.select.outputs.selected || '[]'), 'apple') ||
         (contains(fromJSON(steps.select.outputs.apple_targets), 'ios-arm64') &&
         contains(fromJSON(steps.select.outputs.apple_targets), 'adapter'))) &&
@@ -59,8 +74,10 @@ jobs:
           sparse-checkout: |
             tools/ci
             .github/routing
+            .github/workflows
           fetch-depth: 0
           persist-credentials: false
+      - run: python3 -m unittest tools.ci.test_release_entry
       - id: prior
         if: >-
           !github.event.pull_request.draft && github.event.action == 'edited' &&
@@ -166,6 +183,9 @@ jobs:
           cp selection.json plan.json
           python3 -c 'import json,os; x=json.load(open("selection.json"))["selected"]; f=open(os.environ["GITHUB_OUTPUT"],"a"); print("selected="+json.dumps(x,separators=(",",":")),file=f)'
           python3 -c 'import json;print("simulator="+json.dumps(json.load(open("selection.json"))["simulator"]))' >> "$GITHUB_OUTPUT"
+          if git cat-file -e "$BASE:.github/routing/pr_bundle.py" 2>/dev/null; then
+            echo "bundle_ready=true" >> "$GITHUB_OUTPUT"
+          fi
           python3 -c 'import json;print("mac="+json.load(open("selection.json"))["mac"])' >> "$GITHUB_OUTPUT"
           python3 - <<'PYTHON' >> "$GITHUB_STEP_SUMMARY"
           import html, json
@@ -180,7 +200,7 @@ jobs:
           PYTHON
       - name: Retain comparison for this attempt
         if: steps.select.outcome == 'success' && hashFiles('plan.json') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: pr-plan-${{ github.run_attempt }}
           path: plan.json
@@ -239,18 +259,18 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - run: python3 -m unittest tools.ci.test_mcp_artifact tools.release.tests.test_mcp_package -v
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: needs.sdk.outputs.web_id != ''
         with:
           artifact-ids: ${{ needs.sdk.outputs.web_id }}
           merge-multiple: true
-          path: out/mcp-sdk
+          path: ${{ runner.temp }}/web-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Check same-run Web SDK archive before extraction
         env:
           WEB_RECEIPT: ${{ needs.sdk.outputs.web_receipt }}
-        run: python3 -m tools.ci.web_receipt verify out/mcp-sdk/axiom-sdk-js.zip
+        run: python3 -m tools.ci.web_receipt verify "$RUNNER_TEMP/web-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/axiom-sdk-js.zip"
       - name: Verify SDK artifact and test isolated MCP consumer
-        run: python3 -m tools.ci.test_mcp_sdk out/mcp-sdk/axiom-sdk-js.zip "${{ github.sha }}" out/mcp-candidate
+        run: python3 -m tools.ci.test_mcp_sdk "$RUNNER_TEMP/web-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/axiom-sdk-js.zip" "${{ github.sha }}" out/mcp-candidate
   rn:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'rn')
@@ -261,7 +281,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - run: node --test verification/sdk_web_diagnostic/demo-project.test.mjs
-      - run: python3 -m unittest tools.release.tests.test_native_package tools.release.tests.test_demo_hosts -v
+      - run: python3 -m unittest tools.release.tests.local_native_package tools.release.tests.local_demo_hosts -v
   live:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'live')
@@ -281,7 +301,7 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
-      - run: python -m unittest tools.release.tests.test_windows_remote_package -v
+      - run: python -m unittest tools.release.tests.local_windows_remote_package -v
       - name: Parse the RNW deployment scripts without touching a desktop
         shell: pwsh
         run: |
@@ -300,7 +320,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - run: python3 -m tools.ci.version_scope
-      - run: python3 -m unittest tools.release.tests.test_version_identity tools.release.tests.test_npm_publish tools.release.tests.test_mcp_package tools.release.tests.test_registry_preflight tools.release.tests.test_release_plan
+      - if: "!contains(fromJSON(needs.classify.outputs.selected), 'release')"
+        run: python3 -m unittest tools.release.tests.test_version_identity tools.release.tests.test_npm_publish tools.release.tests.test_mcp_package tools.release.tests.test_registry_preflight tools.release.tests.test_release_plan
   skia_tests:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'skia_tests')
@@ -336,7 +357,7 @@ jobs:
         run: python tools/setup_build_environment.py --core --status
       - run: cmake -S tools/axiom-cli -B out/cli -DAXIOM_NATIVE_SDK="${{ env.CLI_NATIVE }}" -DAXIOM_JSON_INCLUDE_DIR="${{ github.workspace }}/.deps/nlohmann-json/single_include" -DBUILD_TESTING=ON
       - run: cmake --build out/cli --config Release --parallel 3
-      - run: ctest --test-dir out/cli -C Release --output-on-failure --no-tests=error
+      - run: python tools/ci/checked_ctest.py out/cli cli
       - if: runner.os == 'macOS' && hashFiles('verification/w11-contracts/compare.py') != ''
         run: |
           (cd packages/axiom-mcp && npm ci --ignore-scripts && npm run build)
@@ -368,6 +389,8 @@ jobs:
       (needs.classify.outputs.mac == 'single' || needs.classify.outputs.mac == 'hosted')
     uses: ./.github/workflows/pr-mac.yml
     with:
+      bundle_roles: ${{ needs.classify.outputs.bundle_roles }}
+      local_bundle: ${{ needs.classify.outputs.local_bundle == 'true' }}
       check_targets: ${{ contains(fromJSON(needs.classify.outputs.groups), 'mac') }}
       pr_targets: ${{ needs.classify.outputs.targets }}
       selected: ${{ needs.classify.outputs.selected }}
@@ -416,11 +439,14 @@ jobs:
           PR_TARGETS: ${{ needs.classify.outputs.targets }}
         run: python3 -m tools.ci.target_checks target_linux
   core:
-    needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'core')
+    needs: [classify, windows_adapter]
+    if: >-
+      !cancelled() && needs.classify.result == 'success' &&
+      contains(fromJSON(needs.classify.outputs.selected), 'core')
     uses: ./.github/workflows/g0-conformance.yml
     with:
       cadence: PR
+      boundary: ${{ needs.windows_adapter.result == 'success' && needs.windows_adapter.outputs.boundary || '' }}
   semantic:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'core')
@@ -432,12 +458,13 @@ jobs:
     with:
       pr_targets: ${{ needs.classify.outputs.targets }}
       platforms: '["web"]'
+      portable_web: ${{ needs.classify.outputs.mac == 'headless' }}
       mcp_artifact: ${{ contains(fromJSON(needs.classify.outputs.selected), 'web_server') || contains(fromJSON(needs.classify.outputs.selected), 'mcp') || contains(fromJSON(needs.classify.outputs.selected), 'headless') }}
   web_server:
     needs: [classify, sdk]
-    # The headless bundle already runs the same server probe after npm install.
+    # Headless uses the same installed probe in the Linux SDK job.
     if: contains(fromJSON(needs.classify.outputs.selected), 'web_server') && needs.classify.outputs.mac != 'headless'
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       verified: ${{ steps.server.outputs.verified }}
@@ -448,25 +475,32 @@ jobs:
         with: {python-version: '3.12'}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: needs.sdk.outputs.web_id != ''
         with:
           artifact-ids: ${{ needs.sdk.outputs.web_id }}
           merge-multiple: true
-          path: out/web
+          path: ${{ runner.temp }}/web-${{ github.run_id }}-${{ github.run_attempt }}
       - run: python -m unittest verification.sdk_js.test_server -v
       - id: server
         env:
           WEB_RECEIPT: ${{ needs.sdk.outputs.web_receipt }}
           AXIOM_BUILD_NUMBER: '0'
-        run: python -m tools.ci.web_server out/web/axiom-sdk-js.zip
+        run: python -m tools.ci.web_server "$RUNNER_TEMP/web-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/axiom-sdk-js.zip"
   win_sdk:
     name: sdk
     needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'windows') && !contains(fromJSON(needs.classify.outputs.selected), 'rnw')
+    if: contains(fromJSON(needs.classify.outputs.selected), 'windows') && !contains(fromJSON(needs.classify.outputs.selected), 'rnw') && !contains(fromJSON(needs.classify.outputs.targets), 'windows-link')
     uses: ./.github/workflows/ci-sdk.yml
     with:
       platforms: '["windows"]'
+  windows_native:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.targets), 'windows-link')
+    uses: ./.github/workflows/p1-windows-native.yml
+    with:
+      pr_targets: ${{ needs.classify.outputs.targets }}
+      windows: true
   rnw:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'rnw')
@@ -554,29 +588,41 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        id: checkout
         with: {persist-credentials: false}
-      - if: "!contains(fromJSON(needs.classify.outputs.selected), 'docs')"
+      - if: "!cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.classify.outputs.selected), 'docs')"
         run: python3 tools/check_docs.py
-      - run: python3 -m unittest tools.ci.test_impact -v
-      - run: python3 -m unittest tools.ci.test_targets tools.ci.test_apple_targets tools.ci.test_apple_build tools.ci.test_mac_consumers tools.ci.test_mac_schedule tools.ci.test_build_boundary tools.ci.test_render_routes tools.ci.test_web_handoff -v
-      - run: python3 tools/check_runtime_abi_manifest.py --root .
-      - run: python3 tools/fc08/check_runtime_inputs.py
+      - if: "!cancelled() && steps.checkout.outcome == 'success'"
+        run: python3 -m unittest tools.ci.test_impact tools.ci.test_checked_ctest -v
+      - if: "!cancelled() && steps.checkout.outcome == 'success'"
+        run: python3 -m unittest tools.ci.test_targets tools.ci.test_apple_targets tools.ci.test_apple_build tools.ci.test_mac_consumers tools.ci.test_mac_schedule tools.ci.test_build_boundary tools.ci.test_render_routes tools.ci.test_web_handoff -v
+      - if: "!cancelled() && steps.checkout.outcome == 'success'"
+        run: python3 tools/check_runtime_abi_manifest.py --root .
+      - if: "!cancelled() && steps.checkout.outcome == 'success'"
+        run: python3 tools/fc08/check_runtime_inputs.py
       - name: Lint all workflows
+        if: "!cancelled() && steps.checkout.outcome == 'success'"
         run: |
           set -euo pipefail
           curl -fsSL --retry 2 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$RUNNER_TEMP/lint.tar.gz"
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/lint.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/lint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= .github/workflows/*.yml
-      - run: node --test .github/routing/*.test.cjs tools/release/tests/*.test.cjs
+      - if: "!cancelled() && steps.checkout.outcome == 'success'"
+        run: node --test .github/routing/*.test.cjs tools/release/tests/*.test.cjs
       - name: Ensure CMake and Ninja are available for the cold and warm build contract
+        id: tools
+        if: "!cancelled() && steps.checkout.outcome == 'success'"
         run: |
           if ! command -v cmake || ! command -v ninja; then
             python3 -m venv "$RUNNER_TEMP/pr-ninja"
             "$RUNNER_TEMP/pr-ninja/bin/python" -m pip install cmake==3.30.5 ninja==1.11.1.4
             echo "$RUNNER_TEMP/pr-ninja/bin" >> "$GITHUB_PATH"
           fi
-      - run: python3 -m unittest tools.ci.test_scope tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_mac_policy tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
+      - if: "!cancelled() && steps.checkout.outcome == 'success' && steps.tools.outcome == 'success'"
+        run: python3 -m unittest tools.ci.test_scope tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs -v
+      - if: "!cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.classify.outputs.selected), 'release')"
+        run: python3 -m unittest tools.release.tests.test_mac_policy tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
   release:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'release')
@@ -585,14 +631,17 @@ jobs:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
+        id: node
         with: {node-version: '22'}
-      - run: python3 -m unittest discover -s tools/release/tests -v
-      - run: python3 -m unittest discover -s .github/desktop -v
+      - run: python3 -m tools.ci.release_suite
+      - if: "!cancelled() && steps.node.outcome == 'success'"
+        run: python3 -m unittest discover -s .github/desktop -v
   infrastructure:
-    needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')
+    needs: [classify, semantic]
+    if: "!cancelled() && contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')"
     uses: ./.github/workflows/build-environment-contract.yml
     with:
+      linux_proof: ${{ needs.semantic.result == 'success' && needs.semantic.outputs.linux || '' }}
       semantic_checked: ${{ contains(fromJSON(needs.classify.outputs.selected), 'core') }}
   release_contract:
     needs: classify
@@ -612,7 +661,7 @@ jobs:
   pr-gate:
     name: pr-gate
     if: ${{ always() }}
-    needs: [classify, target_linux, web_server, rnw, windows_remote, cli, identity, headless, skia_tests, win_sdk, mac_bundle, mac_host, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
+    needs: [classify, target_linux, web_server, windows_native, rnw, windows_remote, cli, identity, headless, skia_tests, win_sdk, mac_bundle, mac_host, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
     runs-on: ubuntu-24.04
     steps:
       - name: Draft checks cannot authorize a merge

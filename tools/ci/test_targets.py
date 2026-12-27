@@ -35,13 +35,59 @@ class Selection(Repository):
             self.write(path, change)
         return self.plan(self.start, self.commit(), **kwargs)
 
+    def test_only_a_trusted_legacy_floor_can_require_demo_hosts(self):
+        from tools.ci.test_scope import ScopeTests
+        from tools.ci import version_scope as version
+
+        old, sdk, mcp = ScopeTests().version_fixture()
+        paths = version.SDK | version.HOSTS.keys() | {version.PLAN}
+        mixed = [SPEC, "sdk/native/include/axiom/native.h", "tools/release/native_package.py",
+                 "sdk/react-native/apple/AxiomNative.mm", "unmapped-input"]
+        for p in paths | {version.MCP + "package.json"}:
+            self.write(p, old[p])
+        for p in mixed:
+            self.write(p, "original")
+        base = self.commit()
+        for p in paths:
+            self.write(p, version.render(p, old[p], sdk, (mcp[0], mcp[0])))
+        normal = self.plan(base, self.commit(), current=True)
+        self.assertEqual(normal["selected"], ["identity"])
+        self.write(version.PLAN, json.dumps({"unsignedWindows": sdk[1]}, indent=2) + "\n")
+        tip = self.commit()
+        removed = self.plan(base, tip, current=True)
+        self.assertNotIn("rn-apple", removed["targets"])
+        self.assertTrue({"release", "web", "windows"} <= set(removed["selected"]))
+        floor = self.plan(base, tip, mode="legacy")
+        self.assertIn("rn-apple", floor["targets"])
+        impact.apply_floor(removed, floor)
+        self.assertIn("rn-apple", removed["targets"])
+        for p in mixed:
+            with self.subTest(path=p):
+                self.write(p, "changed")
+                plan = self.plan(base, self.commit(), current=True)
+                self.assertFalse({"rn", "rnw"} & set(plan["selected"]))
+                self.assertFalse(any(t.startswith(("rn-", "rnw-")) for t in plan["targets"]))
+                self.assertIn("windows-link", plan["targets"])
+                self.write(p, "original")
+
+    def test_demo_only_and_mixed_dispatch(self):
+        for path in (RNW, SPEC, "demos/react-native/hosts/android/package-lock.json",
+                     "sdk/react-native/apple/Local.mm"):
+            self.start = self.git("rev-parse", "HEAD")
+            plan = self.edit(path, current=True, change=path)
+            self.assertEqual(plan["selected"], ["ci"])
+            self.assertEqual(plan["targets"], [])
+        self.start = self.git("rev-parse", "HEAD")
+        plan = self.edit(SPEC, "sdk/native/include/axiom/native.h", current=True)
+        self.assertTrue({"windows-link", "jni", "native-abi"} <= set(plan["targets"]))
+
     def test_individual_private_targets(self):
         cases = {
             WEB: ("web", "webgl"),
             METAL: ("apple macos", "apple-build metal"),
             ANDROID: ("android rn", "jni"),
             RNW: ("rn rnw", "rnw-link"),
-            PROJECT: ("headless mcp web", "project-cli project-node project-roundtrip"),
+            PROJECT: ("headless mcp web", "cli-posix project-cli project-node project-roundtrip"),
             "runtime/control/src/canvas_control_service.cpp": ("web", "control"),
             "runtime/interaction/src/selection_session.cpp": ("web", "selection"),
             "runtime/input/src/input_router.cpp": ("web", "input"),
@@ -157,6 +203,15 @@ class Selection(Repository):
             report = self.plan(self.start, self.edit(SPEC, change=mode)["head"], mode=mode)
             self.assertTrue({"rnw-link", "rn-apple", "rn-android", "jni"} <= set(report["targets"]))
 
+    def test_portable_race_without_native_and_mixed_merge(self):
+        path = "packages/axiom-mcp/test/managed-web-races.test.mjs"
+        first = self.edit(path, current=True)
+        self.assertEqual(first["mac"], "none")
+        self.assertIn("web-races", first["targets"])
+        mixed = self.edit(METAL, current=True)
+        self.assertTrue({"web-races", "apple-build", "metal"} <= set(mixed["targets"]))
+        self.assertNotEqual(mixed["mac"], "none")
+
     def test_trusted_floor_restores_dropped_targets(self):
         expected = self.edit(SPEC, "tools/ci/targets.py")
         bad = dict(expected, targets=[], groups=[], execution={}, selected=["ci"], simulator=False)
@@ -204,7 +259,7 @@ class Graph(unittest.TestCase):
                 ("packages/axiom-mcp/headless/owner.mjs", "headless web mcp", "project-roundtrip project-node"),
                 ("packages/axiom-mcp/headless/managed-web.mjs", "headless web", "project-roundtrip"),
                 ("packages/axiom-mcp/headless/managed-web/app.mjs", "headless web", "project-roundtrip"),
-                ("packages/axiom-mcp/test/managed-web-races.test.mjs", "headless web", "project-roundtrip"),
+                ("packages/axiom-mcp/test/managed-web-races.test.mjs", "mcp web", "web-races"),
                 ("runtime/interaction/include/canvas/interaction/selection_session.hpp", "core web", "selection"),
                 ("docs/api/canvas_runtime_api_v1.manifest.json", "ci docs", "")):
             with self.subTest(path=path):
@@ -241,7 +296,10 @@ class Graph(unittest.TestCase):
                           ("target_linux", "pr-gate"), ("protocol_package", "pr-gate"),
                           ("android_adapter", "g0-platform-adapters")):
             contents = (ROOT / (".github/workflows/" + file + ".yml")).read_text()
-            self.assertIn("tools.ci.target_checks " + job, contents)
+            if job == "rnw":
+                self.assertIn("contains(fromJSON(inputs.pr_targets), 'windows-link') && 'windows_native' || 'rnw'", contents)
+            else:
+                self.assertIn("tools.ci.target_checks " + job, contents)
             self.assertIn("target_proof", contents)
         self.assertNotIn("tools/ci/target_checks.py", classify.PR_PLAN_INPUTS)
         with tempfile.TemporaryDirectory() as d:
@@ -335,7 +393,7 @@ not ok 2 - private title
                     self.assertRaises(subprocess.CalledProcessError) as raised:
                 checks.main("mac")
         self.assertIn("packages/axiom-mcp/test/managed-web.test.mjs", run.call_args.args)
-        self.assertIn("packages/axiom-mcp/test/managed-web-races.test.mjs", run.call_args.args)
+        self.assertNotIn("packages/axiom-mcp/test/managed-web-races.test.mjs", run.call_args.args)
         emit.assert_not_called()
         self.assertIs(raised.exception, failure)
         for field in ("HOST_FAILED", "ERR_TEST_FAILURE", "ENOENT", "managed-web.test.mjs:27:176",
@@ -349,6 +407,70 @@ not ok 2 - private title
             with patch.object(checks, "run", return_value=SimpleNamespace(stdout=invalid)), \
                     self.assertRaisesRegex(ValueError, "skipped or empty"):
                 checks.node_tests("managed-web.test.mjs")
+
+    def test_windows_step_uses_only_visible_imports_before_receipting(self):
+        # Run the workflow entry with both plans. Use the runner C++ compiler
+        # for preprocessing and syntax, substituting only Windows link/runtime.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp).resolve()
+            install = out / "p1-native-install"
+            (install / "bin").mkdir(parents=True)
+            (install / "bin/axiom.dll").touch()
+            include = install / "include"
+            (include / "axiom").mkdir(parents=True)
+            header = include / "axiom/native.h"
+            original = (ROOT / "sdk/native/include/axiom/native.h").read_text()
+            imports = (ROOT / "sdk/native/exports.txt").read_text().replace("_axiom_native_", "axiom_native_")
+            flags = ["c++", "-std=c++20", "-I" + str(include)]
+            output = out / "outputs"
+
+            def invoke(tool, *args, cwd, **kwargs):
+                if tool == "cl.exe":
+                    self.assertIn("/I" + str(include), args)
+                    if "/EP" in args:
+                        return subprocess.run([*flags, "-E", "-P", args[-1]], cwd=cwd, check=True, **kwargs)
+                    self.assertIn(install / "lib/axiom.lib", args)
+                    return subprocess.run([*flags, "-fsyntax-only", "probe.cpp"], cwd=cwd, check=True)
+                if tool == "dumpbin.exe":
+                    return SimpleNamespace(stdout=imports if fault != "dll" else imports.replace("axiom_native_close", ""))
+                self.assertEqual((tool, args), (cwd / "probe.exe", (install / "assets",)))
+                if fault == "init":
+                    raise subprocess.CalledProcessError(1, str(tool))
+
+            for executor, tasks in (("rnw", ["native-link", "rnw-link"]), ("windows_native", ["windows-link"])):
+                env = {"PR_TARGETS": json.dumps(tasks), "GITHUB_OUTPUT": str(output)}
+                for fault in ["header", "dll", "init", None] + (["host"] if executor == "rnw" else []):
+                    output.write_text("")
+                    header.write_text(original.replace("axiom_native_close", "removed") if fault == "header" else original)
+                    with self.subTest(executor=executor, fault=fault), patch.dict(checks.os.environ, env), \
+                            patch.object(checks, "OUT", out), patch.object(checks, "run", side_effect=invoke), \
+                            patch.object(targets, "identity", return_value=self.source), \
+                            patch("tools.release.native_package.validate_install"), patch.object(checks, "rnw") as host:
+                        if fault == "host":
+                            host.side_effect = ValueError("missing host")
+                        if fault:
+                            with self.assertRaises(subprocess.CalledProcessError if fault == "init" else ValueError):
+                                checks.main(executor)
+                            self.assertEqual(output.read_text(), "")
+                        else:
+                            checks.main(executor)
+                            self.assertEqual(host.call_count, int(executor == "rnw"))
+                            self.assertEqual(json.loads(output.read_text().split("=", 1)[1]),
+                                             dict(self.source, executor=executor, passed=tasks))
+
+    def test_legacy_apple_receipt_requires_both_hosts(self):
+        with patch.dict(checks.os.environ, PR_TARGETS='["rn-apple"]'), \
+                patch.object(targets, "identity", return_value=self.source), \
+                patch.object(targets, "emit") as emit, patch.object(checks, "rn_host") as host:
+            host.side_effect = [None, ValueError("missing macOS host")]
+            with self.assertRaisesRegex(ValueError, "missing macOS host"):
+                checks.main("mac")
+            emit.assert_not_called()
+            host.side_effect = None
+            host.reset_mock()
+            checks.main("mac")
+            self.assertEqual([call.args[0] for call in host.call_args_list], ["ios", "macos"])
+            self.assertEqual(emit.call_args.args[1]["passed"], ["rn-apple"])
 
     def test_android_emulator_needs_the_current_build_and_selected_bridge(self):
         env = {"PR_TARGETS": '["jni","rn-android"]'}

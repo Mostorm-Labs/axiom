@@ -49,7 +49,7 @@ jobs:
       - name: Native ios-arm64
         id: device
         run: python tools/ci/verify_native_sdk.py ios-arm64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         id: device_upload
         if: "!cancelled() && steps.device.outcome == 'success'"
         with:
@@ -61,7 +61,7 @@ jobs:
         id: simulator
         if: "!cancelled() && steps.tools.outcome == 'success' && inputs.simulator != 'false'"
         run: python tools/ci/verify_native_sdk.py ios-simulator-arm64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         id: simulator_upload
         if: "!cancelled() && steps.simulator.outcome == 'success'"
         with:
@@ -87,7 +87,7 @@ jobs:
           AXIOM_EVIDENCE_SOURCE_COMMIT: ${{ github.sha }}
           AXIOM_APPLE_PHYSICAL_EXECUTION: 'false'
         run: bash .github/routing/apple-adapter.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         id: adapter_upload
         if: always()
         with:

@@ -1,0 +1,51 @@
+name: Immutable PR Mac evidence
+description: Reconcile ambiguous finalization without uploading twice
+inputs:
+  name:
+    required: true
+    description: Logical evidence name
+  path:
+    required: true
+    description: Single file or directory
+  retention-days:
+    required: true
+    description: One day
+  if-no-files-found:
+    required: true
+    description: Required evidence
+outputs:
+  artifact-id:
+    value: ${{ steps.resolve.outputs.id }}
+    description: Confirmed immutable artifact ID
+runs:
+  using: composite
+  steps:
+    - id: bind
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.path }}
+        NAME: ${{ inputs.name }}
+        PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        GH_TOKEN: ${{ github.token }}
+      run: python3 -m tools.ci.pr_evidence bind
+    - id: transfer
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      continue-on-error: true
+      with:
+        name: ${{ steps.bind.outputs.key }}
+        path: ${{ inputs.path }}
+        if-no-files-found: error
+        retention-days: 1
+    - id: resolve
+      if: "!cancelled() && steps.bind.outcome == 'success'"
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.path }}
+        NAME: ${{ inputs.name }}
+        PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        GH_TOKEN: ${{ github.token }}
+        KEY: ${{ steps.bind.outputs.key }}
+        ACK: ${{ steps.transfer.outputs.artifact-id }}
+        DIGEST: ${{ steps.transfer.outputs.artifact-digest }}
+        OUTCOME: ${{ steps.transfer.outcome }}
+      run: python3 -m tools.ci.pr_evidence resolve

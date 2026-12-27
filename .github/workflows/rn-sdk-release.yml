@@ -1,4 +1,4 @@
-name: Axiom React Native SDK release
+name: Native SDK verification queue
 
 on:
   workflow_dispatch:

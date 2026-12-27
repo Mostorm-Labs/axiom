@@ -60,6 +60,7 @@ if(CANVAS_RENDER_BUILD_TESTS AND BUILD_TESTING)
     target_include_directories(axiom_demo_windows_surface_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/platform/windows)
     target_compile_features(axiom_demo_windows_surface_tests PRIVATE cxx_std_20)
+    target_compile_options(axiom_demo_windows_surface_tests PRIVATE -UNDEBUG)
     add_test(NAME G3WindowsSurfaceAdapter COMMAND axiom_demo_windows_surface_tests)
 
     add_executable(axiom_demo_web_surface_tests

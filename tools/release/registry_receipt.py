@@ -228,7 +228,6 @@ def main():
             print('first=' + doc['first'], file=out)
             print('recipient=' + doc['recipient'], file=out)
             print('include_mcp=' + str(registry.MCP in doc['packages']).lower(), file=out)
-            print('include_rn=' + str(registry.RN in doc['packages']).lower(), file=out)
     else:
         def git(*args):
             return subprocess.check_output(['git', *args], cwd=HERE, text=True).strip()

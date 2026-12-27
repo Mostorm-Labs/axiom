@@ -54,6 +54,7 @@ jobs:
       - name: Check cold, warm and invalidated Ninja edges with the selected MSVC
         run: python -m unittest tools.ci.test_windows_warm.Warm.test_ninja_reuses_only_matching_units_and_rebuilds_after_input_changes
       - name: Compile and run isolated Windows native checks
+        if: "!contains(fromJSON(inputs.pr_targets), 'windows-link')"
         shell: pwsh
         run: |
           ./demos/react-native/live-windows/test/build-channel-state.ps1
@@ -70,7 +71,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain Windows SDK regression evidence
         if: always() && inputs.windows
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ci-sdk-evidence-windows
           path: |
@@ -94,13 +95,13 @@ jobs:
           WINDOWS: ${{ inputs.windows }}
         run: python -m tools.ci.windows_warm scope
       - name: Stage matching RNW consumer
-        if: steps.scope.outputs.consumer != 'native-link'
+        if: steps.scope.outputs.consumer == 'host'
         shell: pwsh
         run: |
           python demos/react-native/prepare.py windows --native-install out/p1-native-install
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile RNW host and verify compilation evidence
-        if: steps.scope.outputs.consumer != 'native-link'
+        if: steps.scope.outputs.consumer == 'host'
         shell: pwsh
         working-directory: demos/react-native/hosts/windows
         run: |
@@ -114,18 +115,18 @@ jobs:
           }
       - name: Require selected Native link and RNW host evidence
         id: targets
-        if: contains(fromJSON(inputs.pr_targets), 'rnw-link') || contains(fromJSON(inputs.pr_targets), 'native-link')
+        if: contains(fromJSON(inputs.pr_targets), 'windows-link') || contains(fromJSON(inputs.pr_targets), 'rnw-link') || contains(fromJSON(inputs.pr_targets), 'native-link')
         env:
           PR_TARGETS: ${{ inputs.pr_targets }}
-        run: python -m tools.ci.target_checks rnw
+        run: python -m tools.ci.target_checks ${{ contains(fromJSON(inputs.pr_targets), 'windows-link') && 'windows_native' || 'rnw' }}
       - id: proof
         shell: bash
         run: echo "verified=$GITHUB_RUN_ID:$GITHUB_SHA:$GITHUB_RUN_ATTEMPT:${{ steps.scope.outputs.receipt }}" >> "$GITHUB_OUTPUT"
       - name: Retain RNW build log
-        if: always()
-        uses: actions/upload-artifact@v4
+        if: always() && steps.scope.outputs.consumer == 'host'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: p1-windows-native-log
           path: demos/react-native/hosts/windows/rnw-build.log
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 1

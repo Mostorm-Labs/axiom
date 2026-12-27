@@ -1,3 +1,4 @@
+#undef NDEBUG
 #include "draft/tools.hpp"
 #include "core/scene.hpp"
 #include <cassert>

@@ -4,6 +4,7 @@ on:
   workflow_call:
     inputs:
       artifact_retention_days: {required: false, type: number, default: 1}
+      linux_proof: {type: string, default: ''}
       checkout_ref:
         required: false
         type: string
@@ -93,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.include_macos && '[{"key":"linux-x86_64","os":"ubuntu-24.04","arch":"x86_64","family":"linux"},{"key":"windows-x64-msvc-static","os":"windows-2025","arch":"x64","family":"windows"},{"key":"macos-arm64","os":"macos-15","arch":"arm64","family":"macos"},{"key":"macos-x64","os":"macos-15-intel","arch":"x86_64","family":"macos"}]' || '[{"key":"linux-x86_64","os":"ubuntu-24.04","arch":"x86_64","family":"linux"},{"key":"windows-x64-msvc-static","os":"windows-2025","arch":"x64","family":"windows"}]') }}
+        include: ${{ fromJSON((inputs.checkout_ref == github.sha && inputs.linux_proof == format('{0}:{1}:{2}', github.run_id, github.run_attempt, github.sha)) && (inputs.include_macos && '[{"key":"windows-x64-msvc-static","os":"windows-2025","arch":"x64","family":"windows"},{"key":"macos-arm64","os":"macos-15","arch":"arm64","family":"macos"},{"key":"macos-x64","os":"macos-15-intel","arch":"x86_64","family":"macos"}]' || '[{"key":"windows-x64-msvc-static","os":"windows-2025","arch":"x64","family":"windows"}]') || (inputs.include_macos && '[{"key":"linux-x86_64","os":"ubuntu-24.04","arch":"x86_64","family":"linux"},{"key":"windows-x64-msvc-static","os":"windows-2025","arch":"x64","family":"windows"},{"key":"macos-arm64","os":"macos-15","arch":"arm64","family":"macos"},{"key":"macos-x64","os":"macos-15-intel","arch":"x86_64","family":"macos"}]' || '[{"key":"linux-x86_64","os":"ubuntu-24.04","arch":"x86_64","family":"linux"},{"key":"windows-x64-msvc-static","os":"windows-2025","arch":"x64","family":"windows"}]')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     env:
@@ -185,7 +186,7 @@ jobs:
           ]
           subprocess.run(command, check=True)
           subprocess.run(["cmake", "--build", build, "--parallel", "2"], check=True)
-          subprocess.run(["ctest", "--test-dir", build, "--output-on-failure"], check=True)
+          subprocess.run(["python", "tools/ci/checked_ctest.py", build, "semantic"], check=True)
           PY
       - name: Report compiler cache hits
         if: always() && steps.objects.outputs.key != ''

@@ -18,10 +18,10 @@ class TestRouting(TestCase):
             self.assertNotIn('self-hosted', block)
         self.assertEqual(workflow.count('actions: write'), 1)
         self.assertIn('permissions: &queue-permissions\n      actions: write\n      contents: read\n    uses: ./.github/workflows/sdk-route.yml', workflow)
-        self.assertEqual(workflow.count('actions/upload-artifact'), 4)
+        self.assertEqual(workflow.count('actions/upload-artifact'), 3)
         self.assertEqual(workflow.count('actions/download-artifact'), 0)
         self.assertIn('Verified protocol SHA256', workflow)
-        for job in ['publish', 'publish-npm', 'publish-rn-npm', 'publish-mcp']:
+        for job in ['publish', 'publish-npm', 'publish-mcp']:
             condition = workflow.split('  '+job+':\n', 1)[1].split('    needs:', 1)[0]
             self.assertIn("startsWith(github.ref, 'refs/tags/v')", condition)
             self.assertIn("github.event_name == 'push' || inputs.publish_release", condition)

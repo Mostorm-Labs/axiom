@@ -37,13 +37,20 @@ def verify(target, env, repo=REPO):
         raise ValueError('CI verification checkout does not match the workflow revision')
     directory = repo / 'out' / ('ci-native-build-' + target)
     output = repo / 'out' / ('ci-native-install-' + target)
+    budget = {key: env[key] for key in ('AXIOM_PR_PAIR_JOBS', 'AXIOM_PR_SDK_PREPARED') if key in env}
+    if budget and (env.get('GITHUB_EVENT_NAME') != 'pull_request'
+                   or env.get('AXIOM_PR_APPLE_BUILD') != '1' or 'AXIOM_PR_IOS_JOBS' in env
+                   or 'AXIOM_NATIVE_PARALLEL' in env
+                   or budget not in ({'AXIOM_PR_PAIR_JOBS': '4'}, {'AXIOM_PR_SDK_PREPARED': '1'})):
+        raise ValueError('Invalid hosted SDK pair budget')
     apple = None
     if env.get('AXIOM_PR_APPLE_BUILD') == '1':
         from tools.ci import apple_build
-        if env.get('GITHUB_EVENT_NAME') != 'pull_request' or target not in apple_build.SDK:
+        if (env.get('GITHUB_EVENT_NAME') != 'pull_request' and not (
+                reviewed and env.get('BUNDLE_IDENTITY'))) or target not in apple_build.SDK:
             raise ValueError('Apple reuse is restricted to hosted PR SDK checks')
         with apple_build.graph(target, directory) as (info, store):
-            _compile_install(target, directory, output)
+            _compile_install(target, directory, output, offline=bool(budget))
             apple = apple_build.evidence(target, directory, output, info, store)
     else:
         _compile_install(target, directory, output, env.get('ANDROID_NDK_HOME'))

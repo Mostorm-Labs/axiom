@@ -1,5 +1,7 @@
 # `@mostorm/axiom-react-native-windows`
 
+Private local Demo input. Use [same-checkout preparation](../../demos/react-native/README.md). These packages are no longer published.
+
 Windows RNW adapter package. Install it together with
 `@mostorm/axiom-react-native`; this package contains the RNW/Fabric adapter and
 the pure Runtime pair `MostormAxiom.dll` and `axiom.dll` at application build
