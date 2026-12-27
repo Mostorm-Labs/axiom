@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from tools.ci import mac_consumers as suites, mac_schedule as schedule, web_receipt
+from tools.ci import mac_consumers as suites, mac_schedule as schedule, pr_mac, web_receipt
 
 
 def child(role, code):
@@ -163,6 +163,10 @@ class Proofs(unittest.TestCase):
                 with patch.object(schedule, "supervise", return_value={"device": .1}):
                     schedule.run(env)
                 self.assertEqual(schedule.verify("device", env), [])
+                steps = {"early_device": {"outcome": "skipped"}}
+                pr_mac.recheck_schedule(steps, {"schedule", "device"}, env)
+                with self.assertRaisesRegex(ValueError, "Unexpected scheduled Mac results"):
+                    pr_mac.recheck_schedule(steps, {"schedule", "simulator"}, env)
                 with self.assertRaises(ValueError):
                     schedule.verify("simulator", env)
                 with self.assertRaises(ValueError):
@@ -171,3 +175,6 @@ class Proofs(unittest.TestCase):
                     file.write_text(json.dumps({**proof, key: "old"}))
                     with self.assertRaises(ValueError):
                         schedule.verify("device", env)
+                file.write_text(json.dumps({**proof, "files": {"replacement": "changed"}}))
+                with self.assertRaisesRegex(ValueError, "Wrong Mac schedule receipt"):
+                    pr_mac.recheck_schedule(steps, {"schedule", "device"}, env)

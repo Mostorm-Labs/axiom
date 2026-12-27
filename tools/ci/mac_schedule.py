@@ -283,12 +283,17 @@ def run(env):
             print(role, "|", elapsed, file=output)
 
 
-def verify(role, env):
+def verify_schedule(env):
     expected = plan(env)
     results = evidence(expected)
     check(json.loads(REPORT.read_text()) == dict(plan=expected, results=results), "Wrong Mac schedule receipt")
-    check(role in results, "Unselected Mac step")
-    return expected["suites"]
+    return expected["suites"], set(results)
+
+
+def verify(role, env):
+    chosen, completed = verify_schedule(env)
+    check(role in completed, "Unselected Mac step")
+    return chosen
 
 
 if __name__ == "__main__":

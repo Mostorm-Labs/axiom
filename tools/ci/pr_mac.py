@@ -65,6 +65,23 @@ def files(root, exclude=None):
             for p in root.rglob("*") if p.is_file() and p != exclude}
 
 
+def recheck_schedule(steps, selected, env):
+    # Re-open the same installed inputs, per-file counts and iOS results
+    # after the CLI and browser consumers, immediately before publishing.
+    if "schedule" not in selected:
+        return
+    from tools.ci import mac_schedule
+    inputs = dict(env, EARLY_DEVICE=steps["early_device"]["outcome"])
+    expected = set(selected).intersection(mac_schedule.IOS)
+    if "tests" in selected:
+        copy = steps["consumer"]["outputs"]
+        inputs.update(NATIVE_PROOF=copy["proof"], NATIVE_SEAL=copy["seal"])
+        expected.update(("headless", "browser"))
+    _, completed = mac_schedule.verify_schedule(inputs)
+    if completed != expected:
+        raise ValueError("Unexpected scheduled Mac results")
+
+
 def verify_files(out, adapter, selected, env, tree):
     seen = set()
     for step, target in TARGETS.items():
@@ -125,11 +142,13 @@ def collect(steps, selection, simulator, web, env, roles, tree):
 if __name__ == "__main__":
     if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != os.environ["GITHUB_SHA"]:
         raise SystemExit("Mac checkout mismatch")
-    proof = collect(json.loads(os.environ["STEPS"]), json.loads(os.environ["SELECTION"]),
+    steps = json.loads(os.environ["STEPS"])
+    proof = collect(steps, json.loads(os.environ["SELECTION"]),
                     os.environ["SIMULATOR"], os.environ["WEB_RECEIPT"], os.environ,
                     json.loads(os.environ["APPLE_TARGETS"]),
                     subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip())
     verify_files(Path("out"), Path(os.environ["RUNNER_TEMP"]) / "apple-reference/verification/evidence/g0/gt-g0-13",
                  proof["steps"], os.environ, proof["tree"])
+    recheck_schedule(steps, proof["steps"], os.environ)
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         print("evidence=" + json.dumps(proof, separators=(",", ":")), file=output)
