@@ -136,6 +136,31 @@ inline bool detachedComponent(const DesignStateV1& state, std::span<const Object
         auditDesignDocument(state, live, manifest).issue == DesignDocumentAuditIssue::kNeedsFinalValidation;
 }
 
+// Measurement and commit must agree on the exact migration. In particular,
+// an unrelated but individually valid Group/Shape pair cannot witness detach.
+inline bool exactComponentDetach(const DesignStateV1& before, const ObjectRecord& instance,
+    const DesignStateV1& after, std::span<const ObjectRecord> live, OperationId operation,
+    const ResourceManifest& manifest) {
+    const auto child = componentOccurrence(before, instance, manifest);
+    if (!child || !detachedComponent(after, live, manifest) || operation.isZero()) return false;
+    auto group = instance;
+    group.kind = ObjectKind::kGroup;
+    group.content = GroupContent{};
+    if (std::find(live.begin(), live.end(), group) == live.end() ||
+        std::find(live.begin(), live.end(), *child) == live.end()) return false;
+    auto expected = before;
+    for (auto& id : expected.document_identities) {
+        if (id.key.id == instance.id || id.key.id == child->id) {
+            id.role = IdentityRole::kObject;
+            id.current_owner.reset();
+            id.current_path.reset();
+        } else if (id.role == IdentityRole::kInstanceOverride && !id.retired_by) {
+            id.retired_by = operation;
+        }
+    }
+    return expected == after;
+}
+
 inline bool firstComponent(const Operation& op, const ResourceManifest& manifest) {
     const auto* edit = std::get_if<EditDesignStateOpV1>(&op.payload);
     return edit && !edit->before && edit->after && !edit->inverse_of_operation_id &&

@@ -199,11 +199,8 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareFirstFrameInten
             !validateEnvelope(operation, OperationFieldPresence{true,true}).ok() ||
             !validatePayloadStructure(operation).ok()) return {};
         if (!edit->before) {
-            if (edit->objects.size() != 1 || !edit->objects.front().after || objects.size() ||
-                generation.current().value() || clock.lastCommittedOrdinal().value() ||
-                edit->after->document_identities.size() != 4 ||
-                !internal::componentOccurrence(*edit->after, *edit->objects.front().after, manifest) ||
-                edit->after->definitions.front().revision != 1 ||
+            if (objects.size() || generation.current().value() || clock.lastCommittedOrdinal().value() ||
+                !internal::firstComponent(operation, manifest) ||
                 internal::preflightIdentityTransition(operation.document_id, operation.id, {},
                     edit->after->document_identities, applied).issue !=
                     internal::IdentityPreflightIssue::kNeedsFinalValidation) return {};
@@ -216,17 +213,15 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareFirstFrameInten
         if (edit->before) {
             if (objects.size() != 1 || !plan.deletes.empty()) return {};
             const auto prior = objects.allObjects();
-            auto child = internal::componentOccurrence(*edit->before, prior.front(), manifest);
-            if (!child) return {};
+            if (prior.size() != 1) return {};
             StagedObjectView next(objects);
             for (const auto& item : plan.replacements) if (!next.stageReplace(item)) return {};
             for (const auto& item : plan.creates) if (!next.stageCreate(item)) return {};
             const auto live = next.allObjects();
             std::vector<internal::IdentityMigration> migrations;
             if (live.size() == 2) {
-                if (!internal::detachedComponent(*edit->after, live, manifest) ||
-                    edit->before->definitions != edit->after->definitions ||
-                    next.find(child->id) == nullptr || *next.find(child->id) != *child) return {};
+                if (!internal::exactComponentDetach(*edit->before, prior.front(), *edit->after,
+                        live, operation.id, manifest)) return {};
                 for (const auto& identity : edit->before->document_identities) {
                     if (identity.role != internal::IdentityRole::kInstance &&
                         identity.role != internal::IdentityRole::kMaterialized) continue;
@@ -238,8 +233,8 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareFirstFrameInten
                     migration.after_role = internal::IdentityRole::kObject;
                     migrations.push_back(migration);
                 }
-            } else if (live.size() != 1 || !internal::componentOccurrence(*edit->after, live.front(), manifest))
-                return {};
+            } else if (live.size() != 1 || !internal::componentOccurrence(*edit->before, prior.front(), manifest) ||
+                       !internal::componentOccurrence(*edit->after, live.front(), manifest)) return {};
             if (internal::preflightComponentIdentityProjection(*edit->before, prior, edit->before->document_identities,
                     *edit->after, live, edit->after->document_identities, migrations).issue !=
                     internal::ComponentIdentityIssue::kNeedsFinalValidation ||
