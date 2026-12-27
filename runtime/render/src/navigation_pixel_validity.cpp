@@ -169,8 +169,9 @@ bool NavigationRegions::subtract(Rect damage){
     }
     *this=next;return true;
 }
-MaskPixelDifference maskPixelDifference(std::span<const ReferenceTraversalEntry> before,std::span<const ReferenceTraversalEntry> after) noexcept {
-    if(before.size()!=after.size()||before.size()>512)return {};
+MaskPixelDifference maskPixelDifference(std::span<const ReferenceTraversalEntry> before,
+        std::span<const ReferenceTraversalEntry> after,bool canonicalPlane) noexcept {
+    if(before.size()!=after.size()||before.size()>(canonicalPlane?kMaxAppendWitnessEntries:512))return {};
     MaskPixelDifference result{true,{}};std::size_t work=0;
     for(std::size_t i=0;i<before.size();++i){const auto& a=before[i];const auto& b=after[i];
         if(!bodyEqual(a,b))return {};

@@ -6,6 +6,27 @@
 using namespace canvas::interaction;
 
 namespace {
+void fixedAnchorRoundTrip() {
+  ViewportInteractionController controller;
+  for (int i = 1; i <= 32; ++i)
+    assert(controller.zoomAt(static_cast<float>(std::exp(i * .02)), 960, 540));
+  for (int i = 31; i >= 0; --i)
+    assert(controller.zoomAt(static_cast<float>(std::exp(i * .02)), 960, 540));
+  assert(controller.state().translationX == 0 && controller.state().translationY == 0);
+  assert(controller.zoomAt(2, 960, 540));
+  assert(controller.applyNavigation({ViewportNavigationKind::kWheelPan, 10, -6}));
+  assert(controller.zoomAt(1, 960, 540));
+  assert(controller.state().translationX == -5 && controller.state().translationY == 3);
+  assert(controller.setCamera(2, 24, -20));
+  assert(controller.zoomAt(1, 960, 540));
+  assert(controller.state().translationX == 492 && controller.state().translationY == 260);
+  assert(controller.zoomAt(2, 80, 60));
+  assert(controller.state().translationX == 904 && controller.state().translationY == 460);
+  controller.reset();
+  assert(controller.zoomAt(2, 80, 60));
+  assert(controller.state().translationX == -80 && controller.state().translationY == -60);
+}
+
 void zoomStopsAtLimits() {
   ViewportInteractionController controller;
   assert(controller.setCamera(1.0F, 20.0F, -10.0F));
@@ -50,6 +71,7 @@ void pinchTracksCentroidAndReversesAtLimit(float initial, float firstDistance,
 }  // namespace
 
 int main() {
+  fixedAnchorRoundTrip();
   zoomStopsAtLimits();
   pinchTracksCentroidAndReversesAtLimit(2, 250, 400, 380, 3);
   pinchTracksCentroidAndReversesAtLimit(.2F, 25, 10, 11, .1F);

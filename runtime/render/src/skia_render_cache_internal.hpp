@@ -68,9 +68,19 @@ class SkiaRenderCache final {
     // Called only after full plan validation. False executes permanent Direct.
     bool draw(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,bool isolated,bool composite=true,bool allowBuild=true);
     enum class Preparation { kReady, kPending, kFallback, kResourcePending, kRejected };
-    Preparation prepare(SkCanvas&,const FramePlan&,const RenderPreparationBudget&,ImageResourceResolver*,SkiaTextResources*,PreparationAllowance* shared=nullptr);
     Preparation prepareBodies(SkCanvas&,const FramePlan&,PreparationAllowance&);
-    Preparation prepareWorkingSet(SkCanvas&,const FramePlan&,PreparationAllowance&,ImageResourceResolver*,SkiaTextResources*,bool direct,const EditingOverlay* overlay=nullptr);
+    struct InkReplay {
+        SkImage* base;
+        SkIRect clip;
+        std::size_t first=0;
+        // A proven previous display supplies all pixels outside the clip.
+        // Never retain this result as a complete scene or navigation plane.
+        bool damageOnly=false;
+    };
+    Preparation prepare(SkCanvas&,const FramePlan&,const RenderPreparationBudget&,ImageResourceResolver*,
+                        SkiaTextResources*,PreparationAllowance* shared=nullptr,const InkReplay* replay=nullptr);
+    Preparation prepareWorkingSet(SkCanvas&,const FramePlan&,PreparationAllowance&,ImageResourceResolver*,SkiaTextResources*,bool direct,
+                                  const EditingOverlay* overlay=nullptr,const InkReplay* replay=nullptr);
     bool stagedBodies()const noexcept{return stagedBodies_;}
     bool needsPreparedBody(const ReferenceTraversalEntry&)const noexcept;
     Preparation prepareBody(const ReferenceTraversalEntry&,PreparationAllowance&);
@@ -94,6 +104,9 @@ class SkiaRenderCache final {
     void acknowledgeTransient() noexcept {pendingErase_={};hasPendingErase_=false;}
     bool acquireTransientSurface(SkCanvas& canvas,sk_sp<SkSurface>& surface,resources::ResourceLease& lease){return acquireWorkSurface(canvas,surface,lease,true,resources::ResourceClass::kCanonicalFrame);}
     [[nodiscard]] std::uint64_t frameSequence()const noexcept{return tick_;}
+    [[nodiscard]] bool sameInkPlane(std::uint64_t frame)const noexcept{
+        return frame && frame==inkPlaneFrame_ && sourceAdmission_;
+    }
     [[nodiscard]] bool scenePixelsUnchanged() const noexcept { return scenePixelsUnchanged_; }
     [[nodiscard]] const RenderGroupManager::LocalDamage& localDamage() const noexcept { return localDamage_; }
     bool prepareEraseDamage(SkCanvas& canvas,bool mandatory=false){return (sourceAdmission_||mandatory)&&ensureScratch(canvas,mandatory);}
@@ -150,6 +163,7 @@ class SkiaRenderCache final {
     void pruneObjectRuns() noexcept;
     void discardObjectRun(std::list<ObjectRun>::iterator) noexcept;
     bool scenePixelsUnchanged_ = false;
+    std::uint64_t inkPlaneFrame_=0;
     RenderGroupManager::LocalDamage localDamage_;
     struct StaticSceneStamp final {
         foundation::ObjectId id{};
@@ -194,6 +208,16 @@ class SkiaRenderCache final {
         std::uint64_t seen=0;
     };
     std::map<foundation::ObjectId,BodyDependency> bodyDependencies_;
+    // Local raster support survives eviction of both the prepared geometry and
+    // the pixels. Only whole strokes with a known coverage evaluator qualify.
+    struct InkSupport {
+        SkRect local;
+        std::uint64_t content;
+        resources::ResourceLease metadata;
+    };
+    std::map<foundation::ObjectId,InkSupport> inkSupport_;
+    void rememberSupport(const ReferenceTraversalEntry&,const SkRect&);
+    bool outsideInkClip(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,const SkIRect&)const;
     bool stagedBodies_=false,stagedMaterial_=false;
     // An active mask may reuse resident immutable bodies without inheriting
     // the previous whole-frame pixel working-set admission failure.
@@ -285,6 +309,10 @@ class SkiaRenderCache final {
     } admissionSummary_;
     std::unordered_map<foundation::ObjectId,Admission,foundation::ObjectIdHash> admissions_;
     bool admissionReady_=false,streamFrame_=false,compositeReady_=false;
+    std::uint32_t replayBase_=0;
+    SkIRect replayClip_=SkIRect::MakeEmpty();
+    std::size_t replayFirst_=0;
+    bool replayDamageOnly_=false;
     sk_sp<SkSurface> composite_;
     resources::ResourceLease compositeLease_;
     std::shared_ptr<const PreparedFrameImage> preparedFrame_;
@@ -295,7 +323,8 @@ class SkiaRenderCache final {
     std::uint64_t snrResetSequence_=0;
     void diagnosticProgress(const char* phase,const char* reason,int outcome,const PreparationAllowance* allowance=nullptr)const noexcept;
 #endif
-    bool ensureComposite(SkCanvas&,const FramePlan&);
+    void bindReplay(const InkReplay*);
+    bool ensureComposite(SkCanvas&,const FramePlan&,const InkReplay*);
     bool finishComposite();
     bool acquireWorkSurface(SkCanvas&,sk_sp<SkSurface>&,resources::ResourceLease&,bool mandatory,
         resources::ResourceClass kind=resources::ResourceClass::kScratch);

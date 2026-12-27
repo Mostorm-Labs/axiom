@@ -371,6 +371,10 @@ void checkParentProbeDoesNotBlockNavigation() {
     shape.kind = semantic::ObjectKind::kShape;
     shape.kind_version = 1;
     shape.content = semantic::ShapeContent{1, 32, 32};
+    // The visibility assertion below samples the interior. The canonical
+    // default is NoFill, so make that witness explicit.
+    shape.properties.entries = {
+        {0x100U, semantic::FillStyleValue{semantic::SolidFill{{1, 0, 0, 1}}}}};
     shape.transform.tx = 272;
     shape.transform.ty = 36;
     const auto projected = projectRuntimeScene({&shape, 1}, semantic::SemanticGeneration{1});
@@ -3555,7 +3559,137 @@ void checkV4MaterialPatches() {
 }
 #endif
 
+void checkCrowdedInkDamage(bool contour) {
+    PartialUpdateTestSurface target, reference;
+    reference.partial=false;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted &&
+            reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"crowded ink targets");
+    SkiaRenderer renderer, oracle;
+    RenderCacheOptions limits;
+    limits.maxEntries=4;
+    require(renderer.setRenderCacheOptions(limits)&&oracle.setRenderCacheOptions(limits),"crowded ink limits");
+    std::vector<ReferenceTraversalEntry> sources;
+    for(unsigned row=0;row<8;++row){
+        auto entry=stroke(80200+row);
+        auto content=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        if(contour)content.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;
+        const double y=8+16*row;
+        content.stroke.config.size=4;
+        content.stroke.knots={{15,y,32768},{195,y,32768}};
+        entry.command=CompactStrokeReferenceCommand{content};
+        entry.record.content=content;
+        // A coarse scene bound does not prove a miss. Use the raster geometry.
+        entry.record.worldBounds={0,0,256,128};
+        sources.push_back(std::move(entry));
+    }
+    const auto demand=[&](unsigned id){
+        FrameState frame{ViewId{1},CameraState{{0,0},1,0,CameraGeneration{1}},{0,0,256,128},
+            {256,128,256,128,1,1},semantic::SemanticGeneration{1},SceneRevision{1},
+            SurfaceGeneration{target.generation()},MetricsGeneration{1},FrameId{id}};
+        ReferenceDrawList list{frame};list.viewportClip={0,0,256,128};list.entries=sources;
+        return FramePlan{frame,std::move(list)};
+    };
+    const auto warm=demand(80220);
+    RenderPreparationBudget slice;
+    slice.maxMicroseconds=1000000;
+    slice.maxGroups=1;
+    const auto complete=[&](SkiaRenderer& engine,SkiaSurfaceProvider& surface,const FramePlan& frame){
+        for(unsigned attempts=0;attempts<64;++attempts){
+            const auto result=engine.renderFrame(surface,frame,nullptr,&slice);
+            if(result.code==BackendSubmissionCode::kAccepted)return;
+            require(result.code==BackendSubmissionCode::kRetry,"crowded ink frame rejected");
+        }
+        throw std::runtime_error("crowded ink preparation stalled");
+    };
+    complete(renderer,target,warm);
+    complete(oracle,reference,warm);
+    require(pixels(target)==pixels(reference),"crowded ink initial reference");
+    auto prior=pixels(target);
+    for(unsigned step=0;step<3;++step){
+        const double x=35+step*10;
+        auto& active=sources.back();
+        active.presentationEraseActive=true;
+        if(!step)active.presentationEraseMasks={{{},semantic::SweptCircleMask{}}};
+        auto& sweep=std::get<semantic::SweptCircleMask>(active.presentationEraseMasks.front().geometry);
+        sweep.segments.push_back({{{x,120},4},{{x+10,120},4},{x+3,120},{x+7,120}});
+        const auto before=renderer.renderCacheWork();
+        const auto f=demand(80221+step);
+        EditingOverlay overlay(f.frame);
+        if(contour&&step==2){
+            target.failPresent=true;
+            require(renderer.renderTransientOverlay(target,f,&overlay).code==BackendSubmissionCode::kRetry,
+                    "crowded erase accepted failed publication");
+        }
+        require(renderer.renderTransientOverlay(target,f,&overlay).code==BackendSubmissionCode::kAccepted,
+                "crowded moving erase made no progress");
+        const auto current=pixels(target);
+        require(prior!=current,"crowded moving erase published unchanged pixels");
+        require(oracle.renderTransientOverlay(reference,f,&overlay).code==BackendSubmissionCode::kAccepted,
+                "crowded erase reference did not present");
+        const auto expected=pixels(reference);
+        if(current!=expected){
+            const auto offset=std::size_t(std::mismatch(current.begin(),current.end(),expected.begin()).first-current.begin());
+            throw std::runtime_error("crowded V"+std::to_string(contour?4:1)+" erase at step "+
+                std::to_string(step)+" differs from full replacement at "+std::to_string((offset/4)%256)+","+
+                std::to_string(offset/(4*256))+" actual "+std::to_string(current[offset])+" expected "+std::to_string(expected[offset]));
+        }
+        if(step)require(renderer.renderCacheWork().eraseCulledSources>=before.eraseCulledSources+7,
+                        "uncached off-clip ink reached the erase scratch surface");
+        if(contour&&step==1){
+            const auto after=renderer.renderCacheWork();
+            require(after.eraseDamageFrames==before.eraseDamageFrames+1&&
+                    after.eraseDamagePixels-before.eraseDamagePixels<256*128,
+                    "crowded erase replaced an entire valid display");
+        }
+        if(contour&&step==2)require(renderer.renderCacheWork().eraseFullFrames>before.eraseFullFrames,
+                                    "failed publication did not restore the complete display");
+        prior=current;
+    }
+    if(!contour)return;
+    // Compare a finished frame with a fresh renderer. The first mark goes
+    // below an existing stroke, the next above it. A one-group allowance
+    // exercises resumption without publishing half of a repaired region.
+    sources.back().presentationEraseActive=false;
+    sources.back().presentationEraseMasks.clear();
+    const auto compare=[&](unsigned id,std::size_t maximum){
+        const auto changed=plan(id,sources,target.generation());
+        const auto start=renderer.renderCacheWork().rasterizedGroups;
+        complete(renderer,target,changed);
+        SkiaRenderer cold;
+        require(cold.setRenderCacheOptions(limits),"crowded ink cold limits");
+        complete(cold,reference,changed);
+        require(pixels(target)==pixels(reference),"incremental ink differs from cold composition");
+        require(renderer.renderCacheWork().rasterizedGroups-start<=maximum,
+                "incremental ink replayed unrelated strokes");
+    };
+    for(unsigned i=0;i<2;++i){
+        auto mark=stroke(80300+i);
+        auto content=std::get<CompactStrokeReferenceCommand>(sources.front().command).content.get();
+        const double x=60+40*i;
+        content.stroke.knots={{x,32,32768},{x+10,48,32768}};
+        content.stroke.config.color={1,0,0,1};
+        mark.command=CompactStrokeReferenceCommand{content};
+        mark.record.content=content;
+        mark.record.worldBounds={float(x-4),28,float(x+14),52};
+        sources.insert(i?sources.end():sources.begin()+1,std::move(mark));
+        compare(80310+i,i?1:4);
+    }
+    const auto unmasked=pixels(target);
+    semantic::SweptCircleMask cut;
+    cut.segments.push_back({{{60,120},4},{{70,120},4},{63,120},{67,120}});
+    auto& history=sources[sources.size()-2].record.eraseMasks;
+    history.push_back({ObjectId::fromUint64(80312),std::move(cut)});
+    compare(80313,2);
+    require(pixels(target)!=unmasked,"crowded committed erase did not remove ink");
+    history.clear();
+    compare(80314,2);
+    require(pixels(target)==unmasked,"crowded erase undo did not restore ink");
+}
 void checkEraseScratchDamage() {
+    checkCrowdedInkDamage(false);
+#if defined(G5_TEST_WEBGL)
+    checkCrowdedInkDamage(true);
+#endif
     checkV1EraseCrops();
 #if defined(G5_TEST_WEBGL)
     checkV4MaterialPatches();
