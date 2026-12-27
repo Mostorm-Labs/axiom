@@ -86,12 +86,17 @@ struct Fixture {
 void reuse(bool mixed){
  Fixture f(mixed);const auto old=f.coordinator.runtimeScene().records();const auto* first=f.coordinator.runtimeScene().find(ObjectId::fromUint64(1));const auto content=first->content.shared();const auto chunks=first->geometryChunks.storage();const auto index=first->geometryIndex;
  const auto initial=f.coordinator.runtimeScene().publicationWork();
+ const auto previousBounds=f.scene.publishedBounds();
+ const auto reused=f.scene.commitDiagnostics().boundsReuseCount;
  for(unsigned i=0;i<24;++i){auto object=*f.store.find(ObjectId::fromUint64(1));if(i%3==2)object.erase_masks.pop_back();else object.erase_masks.push_back(mask(i+1));
   auto result=f.update(std::move(object));require(bool(result)&&result.value().disposition==SceneSyncDisposition::kAppliedIncremental,"mask-only edit used broad mixed recovery");f.parity();
   const auto* now=f.coordinator.runtimeScene().find(ObjectId::fromUint64(1));require(now->content.shared()==content&&now->geometryChunks.storage()==chunks&&now->geometryIndex==index,"body/chunks/index identity replaced on masks");require(old[0].eraseMasks.empty(),"published old mask snapshot mutated");
  }
  const auto work=f.coordinator.runtimeScene().publicationWork();require(work.materializationCalls==initial.materializationCalls&&work.bodyCloneBytes==initial.bodyCloneBytes&&work.maskOnlyHits-initial.maskOnlyHits==24,"mask-only rematerialized body");
  std::cout<<"{\"mixed\":"<<mixed<<",\"mask_only_prepares\":24,\"materialization_delta\":0,\"body_clone_bytes_delta\":0,\"full_projection_parity\":24,\"body_comparison_knots\":"<<work.bodyComparisonKnots-initial.bodyComparisonKnots<<"}\n";
+ require(work.lookupReuses-initial.lookupReuses==24,"mask-only rebuilt lookup");
+ require(f.scene.commitDiagnostics().boundsReuseCount-reused==24 && f.scene.publishedBounds()==previousBounds,
+         "mask-only did not retain the published union");
  // A false flags hint never proves changed config/geometry/placement/properties.
  for(unsigned kind=0;kind<5;++kind){auto object=*f.store.find(ObjectId::fromUint64(1));if(kind==0)std::get<semantic::CompactStrokeContent>(object.content).stroke.knots[12].y+=1;if(kind==1)std::get<semantic::CompactStrokeContent>(object.content).stroke.seed++;if(kind==2)object.transform.tx+=1;if(kind==3)object.properties.entries.push_back({3U,.6F});if(kind==4)object.placement.order_key=semantic::OrderKey({27});const auto before=f.coordinator.runtimeScene().publicationWork();require(bool(f.update(std::move(object))),"conservative changed-body fallback failed");f.parity();require(f.coordinator.runtimeScene().publicationWork().maskOnlyHits==before.maskOnlyHits,"forged mask-only flags trusted body");}
 }

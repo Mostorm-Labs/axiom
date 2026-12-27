@@ -56,6 +56,9 @@ class Selection(Repository):
         self.assertEqual(set(cases) | set(CASES), set(targets.PRIVATE))
         for path, (lanes, tasks) in cases.items():
             with self.subTest(path=path):
+                # Each fixture starts at its immediate parent, even if the
+                # previous assertion failed. Still require exactly one edit.
+                self.start = self.git("rev-parse", "HEAD")
                 plan = self.edit(path, count=1)
                 self.assertEqual(plan["selected"], lanes.split())
                 expected = tasks.split()
@@ -64,7 +67,6 @@ class Selection(Repository):
                 self.assertEqual(plan["targets"], expected)
                 self.assertEqual(plan["reasons"][0]["target_rule"]["decision"],
                                  "verified private implementation")
-                self.start = plan["head"]
 
     def test_two_platforms_and_shared_producers(self):
         plan = self.edit(METAL, RNW)
@@ -114,9 +116,12 @@ class Selection(Repository):
     def test_build_drift_policy_and_unknown_never_grant_reductions(self):
         self.write("runtime/render/CMakeLists.txt", "# change\n" + Path("runtime/render/CMakeLists.txt").read_text())
         self.start = self.commit()
-        plan = self.edit(WEB)
-        self.assertTrue(classify.CORE <= set(plan["selected"]))
-        self.start = plan["head"]
+        for path in (WEB, "runtime/render/tests/ink_v2_work_test.cpp"):
+            plan = self.edit(path, count=1)
+            self.assertTrue(classify.CORE <= set(plan["selected"]))
+            self.assertEqual(plan["reasons"][0]["target_rule"]["decision"],
+                             "consumer or build declaration changed")
+            self.start = plan["head"]
         plan = self.edit(ANDROID, "tools/ci/policy/targets.json")
         self.assertIn("ci", plan["selected"])
         self.assertIn("windows", plan["selected"])

@@ -22,6 +22,15 @@ class InkPlaygroundHistoryTestAccess {
   if(!full)return false;const auto visible=r.runtimeSceneHost_->read();
   for(const auto& record:full.value().records){const auto* actual=visible.find(record.objectId);if(!actual||actual->contentRevision!=record.contentRevision||actual->renderPayload!=record.renderPayload||actual->hitGeometry!=record.hitGeometry)return false;}return true;
  }
+ static auto preview(const interaction::CanvasEditingRuntime& r, foundation::ObjectId id, std::size_t first=0) {
+  std::array<render::ReferenceTraversalEntry, 2> entries{};
+  for (auto& entry : entries) entry.record=sceneRecord(r,id);
+  if (!r.appendPartialEraseMasks(entries)) throw std::runtime_error("preview conversion");
+  if (entries[0].presentationEraseMasks.identity()!=entries[1].presentationEraseMasks.identity())
+   throw std::runtime_error("identical transforms duplicated a preview");
+  if (entries[0].presentationEraseFirstSegment!=first) throw std::runtime_error("wrong first affected segment");
+  return entries[0].presentationEraseMasks;
+ }
  static auto history(const interaction::CanvasEditingRuntime& r){return r.history_.size();}
 };
 }
@@ -47,6 +56,38 @@ struct Host {
  void settle(){for(unsigned i=0;i<8192;++i){runtime::RuntimeFrameOpportunity f;require(core.serviceFrameOpportunity(false,f),"opportunity");if(f.previewWork)require(core.finishFrameOpportunity({f.previewWork,true}),"preview ack");if(f.canonicalWork)require(core.receivePlatformPresented({*f.canonicalWork,render::PresentOutcome::kPresented,render::PresentEvidenceKind::kPlatformQualified,{}}),"strict work ack");if(!core.canonicalPresentationDirty()&&!core.lastSubmittedCanonicalWork()&&!core.previewActive()&&core.qualificationRuntime().pendingCanonicalHandoffCount()==0)return;}require(false,"settle progress");}
  void erase(float x){require(pointer(input::PointerPhase::kDown,x,45)&&pointer(input::PointerPhase::kMove,x,83)&&pointer(input::PointerPhase::kUp,x,83),"actual partial erase");}
 };
+
+void incrementalPreview() {
+    Host host;
+    auto& editor = host.core.qualificationRuntime();
+    const auto id = editor.snapshotObjects().front().id;
+    const auto& pose = Access::sceneRecord(editor,id).transform;
+    require(host.pointer(input::PointerPhase::kDown,90,4), "outside down");
+    require(Access::preview(editor,id).empty(), "unvisited stroke received a mask");
+    require(host.pointer(input::PointerPhase::kMove,130,4), "outside move");
+    require(Access::preview(editor,id).empty(), "unrelated move touched a stroke");
+    require(host.pointer(input::PointerPhase::kMove,90,122), "sparse move");
+    const auto crossing = Access::preview(editor,id,1);
+    require(crossing.size()==1, "query omitted the bridge between samples");
+    require(Access::preview(editor,id,1).identity()==crossing.identity(), "idle frame rebuilt the mask");
+    require(host.pointer(input::PointerPhase::kMove,185,122), "move beyond stroke");
+    const auto later = Access::preview(editor,id,1);
+    const foundation::WorldPoint path[]{{90,4},{130,4},{90,122},{185,122}};
+    require(later.size()==1 && later[0].geometry==interaction::partialEraseGeometry(path,pose,10),
+            "old hit lost or converted differently");
+    require(crossing[0].geometry==interaction::partialEraseGeometry({path,3},pose,10),
+            "later frame mutated a retained preview");
+    require(host.pointer(input::PointerPhase::kCancel,185,122), "first cancel");
+    require(host.pointer(input::PointerPhase::kDown,150,64), "tap");
+    const auto tap = Access::preview(editor,id);
+    require(host.pointer(input::PointerPhase::kMove,155,60), "tap to drag");
+    const auto drag = Access::preview(editor,id);
+    const foundation::WorldPoint restarted[]{{150,64},{155,60}};
+    require(tap.size()==1 && tap[0].geometry==interaction::partialEraseGeometry({restarted,1},pose,10) &&
+            drag.size()==1 && drag[0].geometry==interaction::partialEraseGeometry(restarted,pose,10),
+            "tap was retained as an extra segment or an old gesture leaked");
+    require(host.pointer(input::PointerPhase::kCancel,155,60), "second cancel");
+}
 
 void preparedMaskReusesOnlyTheUnchangedPrefix() {
     Host host;
@@ -102,6 +143,7 @@ void preparedMaskReusesOnlyTheUnchangedPrefix() {
 }
 }
 int main(int argc,char** argv){try{
+ incrementalPreview();
  preparedMaskReusesOnlyTheUnchangedPrefix();
  const bool probe=argc>1&&std::string_view(argv[1])=="--probe";
  Host h;auto& runtime=h.core.qualificationRuntime();const auto initial=runtime.snapshotObjects();require(initial.size()==1,"real brush object");

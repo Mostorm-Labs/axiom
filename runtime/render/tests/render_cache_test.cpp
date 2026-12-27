@@ -2907,11 +2907,49 @@ void checkRegionalWitnessAdmission() {
         require(bool(witness),"admitted navigation pixels lost proof metadata solely at soft pressure");
         require(budget->used()>1024&&budget->used()<=128*1024,"regional witness bypassed hard accounting");}
     require(budget->used()==1024,"regional witness leaked admitted metadata/payload");
+    {
+        auto a=entries.front();
+        semantic::SweptCircleMask sweep;
+        sweep.segments.resize(256);
+        a.presentationEraseMasks.push_back({{},std::move(sweep)});
+        auto b=a;
+        const auto first=pool->getFrame(a,budget,true);
+        const auto one=budget->used();
+        const auto second=pool->getFrame(b,budget,true);
+        require(first && second && one > 256*sizeof(semantic::EraseCubicSegment) &&
+                budget->used()==one, "shared preview mask was charged twice");
+        std::get<semantic::SweptCircleMask>(b.presentationEraseMasks.front().geometry).segments.pop_back();
+        const auto third=pool->getFrame(b,budget,true);
+        require(third && budget->used()>one, "changed preview reused a stale lease");
+    }
+    require(budget->used()==1024,"preview witness leaked its reservation");
     auto full=budget->reserve(resources::ResourceClass::kCanonicalFrame,127*1024,true);require(bool(full),"regional hard-pressure setup");
     resources::ResourceLease hard(budget,*full);
     require(!internal::NavigationSourceSnapshot::capture(entries,options,budget,pool),"regional witness bypassed hard denial");
 }
+void checkFirstEraseDamage() {
+    std::array entries{stroke(99410),stroke(99411)};
+    for (auto& entry : entries) {
+        entry.presentationEraseActive = true;
+        entry.record.transform = {};
+    }
+    RenderGroupManager groups;
+    const foundation::WorldRect clip{0,0,256,128};
+    (void)groups.update(entries,clip,1);
+    semantic::SweptCircleMask sweep;
+    for (const double x : {15.,120.,172.})
+        sweep.segments.push_back({{{x,60},5},{{x+4,60},5},{x+1,60},{x+3,60}});
+    entries[0].presentationEraseMasks.push_back({{},std::move(sweep)});
+    entries[1].presentationEraseMasks = entries[0].presentationEraseMasks;
+    entries[0].presentationEraseFirstSegment = 2;
+    entries[1].presentationEraseFirstSegment = 1;
+    const auto damage = groups.update(entries,clip,1).erase;
+    require(damage.continuous && damage.bounds && damage.bounds->left==115 &&
+            damage.bounds->right==181, "shared sweep lost individual first-touch bounds");
+    require(!groups.update(entries,clip,1).erase.bounds, "unchanged masks damaged an idle frame");
+}
 void checkRegionalMaskProof() {
+    checkFirstEraseDamage();
     auto e=stroke(99800);auto c=std::get<CompactStrokeReferenceCommand>(e.command).content.get();
     c.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;e.record.content=c;e.command=CompactStrokeReferenceCommand{c};
     const std::vector old{e};semantic::SweptCircleMask m;m.segments.push_back({{{80,50},4},{{100,50},8},{85,90},{95,10}});
@@ -3251,6 +3289,17 @@ void checkEraseBudget(bool onlyV3, bool affine, bool smallEntry) {
     {const auto failed=demand(965);EditingOverlay overlay(failed.frame);require(renderer.renderTransientOverlay(target,failed,&overlay).code==BackendSubmissionCode::kRetry,"failed erase present was accepted");}
     append(7);mustReplace(966);
     for(std::size_t i=1;i<sources.size();++i){semantic::FilledPathMask filled;filled.path.commands={semantic::MoveTo{{65,30}},semantic::LineTo{{120,30}},semantic::LineTo{{120,70}},semantic::LineTo{{65,70}},semantic::ClosePath{}};sources[i].presentationEraseMasks[0].geometry=filled;}mustReplace(967);
+    const auto beforeFilled = renderer.renderCacheWork();
+    for (std::size_t i=1; i<sources.size(); ++i) {
+        auto& commands = std::get<semantic::FilledPathMask>(sources[i].presentationEraseMasks[0].geometry).path.commands;
+        commands = {semantic::MoveTo{{114,35}},semantic::CubicTo{{160,15},{168,85},{110,70}},semantic::ClosePath{}};
+    }
+    compare(9671);
+    const auto afterFilled = renderer.renderCacheWork();
+    require(afterFilled.eraseDamageFrames == beforeFilled.eraseDamageFrames+1 &&
+            afterFilled.eraseFullFrames == beforeFilled.eraseFullFrames &&
+            afterFilled.eraseDamagePixels < beforeFilled.eraseDamagePixels+256*128,
+            "bounded filled eraser should preserve pixels outside both affine hulls");
     if(profile=="round-handdrawn"&&revision==4&&!affine&&smallEntry){
         append(0);compare(968);append(1);compare(969);
         viewTransform.tx=9;mustReplace(970);append(2);compare(971);
@@ -3329,6 +3378,75 @@ bool aaEquivalent(const std::vector<std::uint8_t>& actual,const std::vector<std:
     for(std::size_t i=0;i<actual.size();++i)if(!edges[i/4]&&std::abs(int(actual[i])-int(expected[i]))>2){
         if(report)std::cerr<<"non-AA mismatch pixel="<<i/4<<" channel="<<i%4<<" actual="<<int(actual[i])<<" expected="<<int(expected[i])<<'\n';return false;}
     return true;
+}
+void checkEraseScratchDamage() {
+    PartialUpdateTestSurface target,reference;
+    reference.partial=false;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted&&
+            reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"erase scratch targets");
+    SkiaRenderer renderer,oracle;
+    std::vector<ReferenceTraversalEntry> sources;
+    for(unsigned row=0;row<2;++row){
+        auto entry=stroke(99930+row);
+        auto content=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        content.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",3).package.compactConfig;
+        content.stroke.config.size=6;
+        content.stroke.config.opacity=.55;
+        const double y=12+36*row;
+        content.stroke.knots={{10,y,32768},{115,y,32768}};
+        entry.command=CompactStrokeReferenceCommand{content};
+        entry.record.content=content;
+        sources.push_back(std::move(entry));
+    }
+    auto demand=[&](unsigned id){
+        FrameState frame{ViewId{1},CameraState{{0,0},1,0,CameraGeneration{1}},{0,0,128,64},
+            {128,64,256,128,2,2},semantic::SemanticGeneration{1},SceneRevision{1},
+            SurfaceGeneration{target.generation()},MetricsGeneration{1},FrameId{id}};
+        ReferenceDrawList list{frame};
+        list.viewportClip={0,0,128,64};
+        list.entries=sources;
+        return FramePlan{frame,std::move(list)};
+    };
+    const auto initial=demand(99931);
+    require(renderer.renderFrame(target,initial).code==BackendSubmissionCode::kAccepted&&
+            oracle.renderFrame(reference,initial).code==BackendSubmissionCode::kAccepted&&
+            renderer.renderCacheWork().entries==2,"warm both erase source crops");
+    const auto compare=[&](unsigned id){
+        const auto f=demand(id);
+        EditingOverlay overlay(f.frame);
+        require(renderer.renderTransientOverlay(target,f,&overlay).code==BackendSubmissionCode::kAccepted&&
+                oracle.renderTransientOverlay(reference,f,&overlay).code==BackendSubmissionCode::kAccepted,
+                "erase scratch frame");
+        require(pixels(target)==pixels(reference),"damage scratch differs from full repaint");
+    };
+    // Both sources remain masked. Move between disjoint rows and revisit the
+    // first row so stale scratch pixels would show through translucent ink.
+    for(unsigned row=0;row<2;++row){
+        auto& source=sources[row];
+        source.presentationEraseActive=true;
+        const double y=12+36*row;
+        source.presentationEraseMasks={{{},semantic::SweptCircleMask{{{{{32,y},4},{{35,y},4},{33,y},{34,y}}}}}};
+    }
+    compare(99932);
+    unsigned id=99933;
+    for(unsigned row:{0U,1U,0U}){
+        auto& sweep=std::get<semantic::SweptCircleMask>(sources[row].presentationEraseMasks.front().geometry);
+        const auto start=sweep.segments.back().p1;
+        const auto [x,y]=start.position;
+        sweep.segments.push_back({start,{{x+5,y},4},{x+1,y},{x+4,y}});
+        const auto before=renderer.renderCacheWork();
+        compare(id++);
+        const auto after=renderer.renderCacheWork();
+        const auto damage=after.eraseDamagePixels-before.eraseDamagePixels;
+        require(after.eraseDamageFrames==before.eraseDamageFrames+1&&damage>0&&damage<256*128/4,
+                "small erase lost its device clip");
+        require(after.eraseCulledSources==before.eraseCulledSources+1&&
+                after.eraseScratchClears==before.eraseScratchClears+1&&
+                after.eraseScratchClearPixels==before.eraseScratchClearPixels+damage,
+                "disjoint masked source or full-size scratch clear escaped damage clip");
+    }
+    for(auto& source:sources){source.presentationEraseMasks.clear();source.presentationEraseActive=false;}
+    compare(id);
 }
 void checkLiveEraseDpr() {
     for(float dpr:{2.F,1.F,4.F})for(float opacity:{.55F,1.F}) {
@@ -4137,6 +4255,7 @@ int main(int argc,char** argv) {
 #endif
             if(argc>1)return finishNative(0);}
         if(argc==1||(argc>1&&std::string_view(argv[1])=="--live-dpr-only")){checkLiveEraseDpr();if(argc>1)return finishNative(0);}
+        if(argc==1||(argc>1&&std::string_view(argv[1])=="--erase-scratch-only")){checkEraseScratchDamage();if(argc>1)return finishNative(0);}
         if(argc==1||(argc>1&&std::string_view(argv[1])=="--body-mask-only")){checkBodyMaskReuse();checkBodyMaskTileSeams();
 #if defined(G5_TEST_WEBGL)
             checkBodyMaskBudgetFailure();
