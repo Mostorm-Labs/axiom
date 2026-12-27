@@ -4,6 +4,8 @@
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/runtime/internal/runtime_platform_access.hpp"
 #include "canvas/interaction/internal/session_frame_publication.hpp"
+#include "canvas/semantic/internal/managed_fonts.hpp"
+#include "canvas/text/internal/font_import.hpp"
 #include <thread>
 
 namespace canvas::runtime {
@@ -256,8 +258,15 @@ DocumentSnapshotResult RuntimeComposition::captureDocumentSnapshot(const Documen
   return impl_->core.captureDocumentSnapshot(request);
 }
 DocumentRestoreStatus RuntimeComposition::openDocumentFromSnapshot(const DocumentRestoreRequest& request) noexcept {
-  if (std::this_thread::get_id() != impl_->ownerThread) return DocumentRestoreStatus::kWrongThread;
-  if (impl_->sink.active || impl_->facadeBorrowed || impl_->core.readback().state != RuntimeCompositionState::kCreated)
+  bool prepared = false;
+  return RuntimePlatformAccess::restoreSessionDocument(*this, request, nullptr, prepared);
+}
+
+DocumentRestoreStatus RuntimePlatformAccess::restoreSessionDocument(RuntimeComposition& owner,
+    const DocumentRestoreRequest& request, EmbeddedFace lookup, bool& fontsPrepared) noexcept {
+  fontsPrepared = false;
+  if (std::this_thread::get_id() != owner.impl_->ownerThread) return DocumentRestoreStatus::kWrongThread;
+  if (owner.impl_->sink.active || owner.impl_->facadeBorrowed || owner.impl_->core.readback().state != RuntimeCompositionState::kCreated)
     return DocumentRestoreStatus::kNotReady;
   if (request.expectedDocumentId.isZero() || request.resourceBinding == 0) return DocumentRestoreStatus::kInvalidSnapshot;
   try {
@@ -270,12 +279,36 @@ DocumentRestoreStatus RuntimeComposition::openDocumentFromSnapshot(const Documen
         decoded.snapshot->checkpoint_digest != request.checkpointDigest) return DocumentRestoreStatus::kInvalidSnapshot;
     semantic::SnapshotBootstrapper::CheckpointBinding binding{decoded.snapshot->document_id,
         request.documentRevision, request.recoveryFrontier, request.checkpointDigest};
-    auto candidate = std::make_unique<Impl>(impl_->viewId);
+    auto candidate = std::make_unique<RuntimeComposition::Impl>(owner.impl_->viewId);
     if (!candidate->core.openDocument(decoded.snapshot->document_id)) return DocumentRestoreStatus::kFailed;
+    // Resolve the installed implicit faces in the disposable candidate. No
+    // caller-supplied bytes or global font cache stand in for Session custody.
+    const auto& snapshot = *decoded.snapshot;
+    const bool managed = snapshot.design_state && !snapshot.design_state->ranges.empty() &&
+        !snapshot.design_state->definitions.empty();
+    if (managed) {
+      auto& core = candidate->core;
+      if (!lookup || !core.bindManifest(snapshot.manifest, request.resourceBinding))
+        return DocumentRestoreStatus::kInvalidSnapshot;
+      for (const auto& face : semantic::internal::managedFonts()) {
+        if (!face.asset.empty() || face.entry.layout_version != 1) continue;
+        const auto& entry = face.entry;
+        const auto id = entry.resource_id.value;
+        if (core.resources_.find(id) != &entry) return DocumentRestoreStatus::kInvalidSnapshot;
+        const auto bytes = lookup(entry.content_hash);
+        if (bytes.size() != entry.byte_length) return DocumentRestoreStatus::kInvalidSnapshot;
+        auto data = std::make_shared<const std::vector<std::uint8_t>>(bytes.begin(), bytes.end());
+        if (!validateResourceBytes(entry, {0, data}) || !text::internal::inspectImportFont(*data))
+          return DocumentRestoreStatus::kInvalidSnapshot;
+        core.provider_->publishShared(id, std::move(data));
+        if (face.defaultFace) core.runtime_->setManagedTextDefault(entry.resource_id);
+      }
+    }
     const auto outcome = candidate->core.restoreSnapshotBeforeSurface(*decoded.snapshot, binding, request.resourceBinding);
     if (outcome != DocumentRestoreStatus::kRestored) return outcome;
     candidate->initialResourcesBound = true;
-    impl_ = std::move(candidate);
+    owner.impl_ = std::move(candidate);
+    fontsPrepared = managed;
     return DocumentRestoreStatus::kRestored;
   } catch (...) { return DocumentRestoreStatus::kFailed; }
 }
