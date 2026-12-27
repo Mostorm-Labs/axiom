@@ -1,5 +1,7 @@
 #include "../../runtime/semantic/src/component_profile.hpp"
 #include "session.hpp"
+#include "../../runtime/interaction/src/document_variable_theme_intent.hpp"
+#include "../../runtime/interaction/src/document_variable_instance_colors_owner.hpp"
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/runtime/internal/runtime_platform_access.hpp"
 #include "../../runtime/semantic/src/object_store_mutator.hpp"
@@ -10,6 +12,12 @@
 #include <stdexcept>
 #include <string>
 
+namespace canvas::ink_playground {
+class InkPlaygroundHistoryTestAccess final {
+public:
+    static auto& scene(interaction::CanvasEditingRuntime& owner) { return *owner.sceneCoordinator_; }
+};
+}
 using namespace canvas;
 namespace {
 class RasterHost final : public sdk::SessionPlatform {
@@ -27,6 +35,122 @@ public:
 };
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+void instanceThemeSession(bool detach) {
+    using namespace interaction::internal;
+    namespace vars = interaction::document_variables;
+    unsigned notifications = 0;
+    sdk::SessionCallbacks callbacks;
+    callbacks.context = &notifications;
+    callbacks.operation = +[](void* context, const std::uint8_t*, std::size_t) noexcept {
+        ++*static_cast<unsigned*>(context);
+    };
+    sdk::Session session(std::make_unique<RasterHost>(), callbacks);
+    const auto send = [&](const sdk::Json& request) { return sdk::Json::parse(session.call(request.dump())); };
+    require(send({{"command","open"},{"documentId",std::string(32,'7')},{"builtinFonts",false}}).value("ok",false), "open theme");
+    require(send({{"command","multi"},{"action","permission"},{"mode",1}}).value("ok",false), "theme permission");
+    require(send({{"command","data"},{"action","attach"}}).value("ok",false), "theme attach");
+    auto& owner = runtime::RuntimePlatformAccess::core(*session.composition()).qualificationRuntime();
+    const semantic::ColorValue red{1,0,0,1}, blue{0,0,1,1}, green{0,1,0,1};
+    FirstComponentRequest request;
+    request.shape = semantic::ShapeContent{1,20,30,{}};
+    request.properties.entries = {{0x100U, semantic::FillStyleValue{semantic::SolidFill{red}}}};
+    const auto receipt = FirstComponentSubmitter::submit(owner, request, &buildFirstComponentOperation);
+    require(receipt && notifications == 1, "theme component receipt");
+    const auto& ids = receipt->ids;
+    const auto before = owner.captureSemanticReadView();
+    require(before && before->isCurrent(), "component read");
+    const auto read = [&](auto& runtime, const auto& view, auto expected, auto source) {
+        const auto result = vars::readDirectInstanceFillColor(runtime, view, ids.instance, ids.source);
+        const semantic::FillStyleValue fill = semantic::SolidFill{expected};
+        require(result.value && result.value->color.fill == fill && result.value->color.source == source &&
+            result.value->generation == view.generation(), "live direct color");
+        const auto audit = runtime.withAuditedDesignDocument(view, [&](const auto& state, auto live, const auto&) {
+            const auto& mapping = std::get<semantic::ComponentInstanceContentV1>(live.front().content).mappings.front();
+            require(mapping.materialized_id == ids.materialized &&
+                mapping.source == semantic::SourcePath{{ids.definition,ids.source}}, "receipt vs mapping");
+            const auto& scene = ink_playground::InkPlaygroundHistoryTestAccess::scene(runtime).runtimeScene();
+            const auto* child = scene.find(mapping.materialized_id);
+            require(child && child->placement.parent_id == ids.instance && scene.generation() == view.generation() &&
+                std::get<semantic::FillStyleValue>(child->properties.entries.front().value) == fill, "painted occurrence");
+            require(std::get<semantic::FillStyleValue>(state.definitions.front().source_objects.front().properties.entries.front().value)
+                == semantic::FillStyleValue{semantic::SolidFill{red}}, "authored definition changed");
+            if (source == vars::Source::mode) {
+                require(state.bindings.size() == 1 && state.bindings.front().target.instance_source == mapping.source &&
+                    state.bindings.front().target.object_id == ids.instance && state.active_mode_id, "occurrence binding");
+                const auto mode = std::ranges::find(state.modes, *state.active_mode_id, &semantic::ThemeModeV1::mode_id);
+                require(mode != state.modes.end() && std::get<semantic::ColorValue>(mode->values.front().value) == expected,
+                    "mode and projection disagree");
+            }
+            return true;
+        });
+        require(audit && *audit, "theme scope");
+    };
+    read(owner, *before, red, vars::Source::authored);
+    const auto expectedPackets = detach ? 2U : 3U;
+    if (detach) {
+        require(FirstComponentSubmitter::edit(owner, *before, *receipt, ComponentEdit::detach).has_value(), "theme detach");
+        const auto after = owner.captureSemanticReadView();
+        require(after && !before->isCurrent() && !vars::readDirectInstanceFillColor(owner, *after, ids.instance, ids.source).value &&
+            !ThemeSubmitter::bindInstance(owner, *after, *receipt, blue, green) && after->isCurrent() && notifications == 2,
+            "detached mapping reused");
+    } else {
+        auto forged = *receipt;
+        forged.ids.materialized = ids.source;
+        require(!ThemeSubmitter::bindInstance(owner, *before, forged, blue, green) && before->isCurrent() &&
+            notifications == 1 && owner.canonicalCommitOrdinal() == 1, "forged occurrence");
+        const auto bound = ThemeSubmitter::bindInstance(owner, *before, *receipt, blue, green);
+        require(bound && bound->generation.value() == 2 && !before->isCurrent() && notifications == 2, "theme binding");
+        const auto current = owner.captureSemanticReadView();
+        require(current && !vars::readDirectInstanceFillColor(owner, *before, ids.instance, ids.source).value &&
+            !ThemeSubmitter::bindInstance(owner, *current, *receipt, red, green) &&
+            !ThemeSubmitter::select(owner, *before, bound->alternate), "expired occurrence");
+        read(owner, *current, blue, vars::Source::mode);
+        const auto switched = ThemeSubmitter::select(owner, *current, bound->alternate);
+        require(switched && switched->stamp.ordinal.value() == 3 && notifications == 3, "theme selection");
+        read(owner, *owner.captureSemanticReadView(), green, vars::Source::mode);
+        const auto saved = send({{"command","snapshot"},{"generation","3"},{"documentRevision","3"},
+                                 {"recoveryFrontier",{8,1,16,1,24,3}}});
+        require(saved.value("ok",false) && saved.at("throughCommit").at("ordinal") == "3", "theme checkpoint");
+        const auto wire = std::vector<std::uint8_t>(session.bytes().begin(), session.bytes().end());
+        const auto decoded = semantic::SnapshotCodec::decode(wire, semantic::SnapshotCapability::kCurrent);
+        require(decoded.ok() && decoded.snapshot->schema_version == 4 &&
+            !semantic::SnapshotCodec::decode(wire, semantic::SnapshotCapability::kAllWithFlowchartV1).ok(), "component v4");
+        auto invalid = *decoded.snapshot;
+        invalid.design_state->bindings.front().target.instance_source->front().source_object_id = ids.materialized;
+        require(!semantic::SnapshotCodec::bindDigests(invalid, semantic::SnapshotCapability::kCurrent), "forged binding");
+        invalid = *decoded.snapshot;
+        invalid.design_state->document_identities.pop_back();
+        require(!semantic::SnapshotCodec::bindDigests(invalid, semantic::SnapshotCapability::kCurrent), "missing theme identity");
+        sdk::Session reopened(std::make_unique<RasterHost>(), callbacks);
+        const sdk::Json open{{"command","open"},{"documentId",std::string(32,'7')},{"builtinFonts",false},{"restore",{
+            {"documentRevision","3"},{"recoveryFrontier",{8,1,16,1,24,3}},
+            {"checkpointDigest",saved.at("checkpointDigest")},{"resourceBinding","1"}}}};
+        const auto reply = sdk::Json::parse(reopened.call(open.dump(),session.bytes()));
+        if (!reply.value("ok",false)) std::cerr << reply.dump() << std::endl;
+        require(reply.value("ok",false), "reopen occurrence");
+        auto& fresh = runtime::RuntimePlatformAccess::core(*reopened.composition()).qualificationRuntime();
+        const auto again = [&](const sdk::Json& request) { return sdk::Json::parse(reopened.call(request.dump())); };
+        require(again({{"command","multi"},{"action","permission"},{"mode",1}}).value("ok",false) &&
+            again({{"command","data"},{"action","attach"}}).value("ok",false), "fresh session permission");
+        const auto restored = fresh.captureSemanticReadView();
+        require(restored && !fresh.canUndo() && !ThemeSubmitter::bindInstance(fresh, *restored, *receipt, red, green) &&
+            !vars::readDirectInstanceFillColor(owner, *restored, ids.instance, ids.source).value, "foreign basis");
+        read(fresh, *restored, green, vars::Source::mode);
+        require(ThemeSubmitter::select(fresh, *restored, bound->initial).has_value() &&
+            !restored->isCurrent() && notifications == 4, "switch reopened occurrence");
+        read(fresh, *fresh.captureSemanticReadView(), blue, vars::Source::mode);
+        const auto packet = again({{"command","data"},{"action","next"}}).at("value");
+        require(again({{"command","data"},{"action","release"},{"packet",packet}}).value("ok",false), "release fresh theme");
+        require(sdk::Json::parse(reopened.call(R"({"command":"close"})")).value("ok", false), "close reopened theme");
+    }
+    require(send({{"command","data"},{"action","status"}}).at("value").at("pending") == expectedPackets,
+        "theme packets");
+    for (unsigned i = 0; i < expectedPackets; ++i) {
+        const auto packet = send({{"command","data"},{"action","next"}}).at("value");
+        require(send({{"command","data"},{"action","release"},{"packet",packet}}).value("ok",false), "release theme");
+    }
+    require(send({{"command","close"}}).value("ok",false), "close theme");
 }
 class InspectRuntime final : public interaction::CanvasEditingRuntime {
 public:
@@ -62,6 +186,8 @@ void observe(void* context, unsigned phase, std::size_t) noexcept {
 }
 
 int main() try {
+    instanceThemeSession(true);
+    instanceThemeSession(false);
     using namespace interaction::internal;
     {
         // Only permission is injected; counters and reservation belong to the
