@@ -5,7 +5,7 @@ import {installPointerInput} from '../../sdk/web/pointer_input.mjs';
 
 const DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3;
 
-function fixture(t) {
+function fixture(t, moves = {}) {
   t.mock.timers.enable({apis: ['setTimeout']});
   const lifecycle = new EventTarget(), page = new EventTarget(), canvas = new EventTarget();
   const rect = {left: 20, top: 40, width: 200, height: 100};
@@ -18,9 +18,9 @@ function fixture(t) {
   canvas.setPointerCapture = id => captures.add(id);
   canvas.hasPointerCapture = id => captures.has(id);
   canvas.releasePointerCapture = id => captures.delete(id);
-  const dispose = installPointerInput({canvas, logicalSize: () => [400, 300], submit: fact => {
+  const dispose = installPointerInput({canvas, ...moves, logicalSize: () => [400, 300], submit: fact => {
     facts.push(fact);
-    return true;
+    return moves.submitMoves ? {batchMoves:true} : true;
   }});
   t.after(dispose);
 
@@ -42,6 +42,57 @@ function fixture(t) {
   return {lifecycle, page, canvas, rect, captures, facts, emit, lose, dispose,
     tick: ms => t.mock.timers.tick(ms), phases: () => facts.map(fact => fact.phase)};
 }
+
+test('one synchronous 16-point pen Move preserves ties, flags and the last confirmed event', t => {
+  const batches = [];
+  const f = fixture(t, {submitMoves(header, bytes) {
+    batches.push([header, new DataView(bytes.slice().buffer)]);
+    return true;
+  }});
+  const pen = {pointerType:'pen', width:3, height:4, pressure:.75, shiftKey:true};
+  f.emit('pointerdown', 100, pen);
+  const history = Array.from({length:15}, (_,i) =>
+    ({...pen, timeStamp:102, clientX:30+i, clientY:60}));
+  f.emit('pointermove', 102, {...pen, clientX:45, clientY:60, getCoalescedEvents:()=>history});
+  assert.equal(batches.length, 1);
+  const [[header, view]] = batches;
+  assert.deepEqual(header, {source:2,pointer:1,phase:MOVE,moveCount:16});
+  assert.equal(view.byteLength, 16*32);
+  for (let i=0; i<16; ++i) {
+    const offset=i*32;
+    assert.equal(view.getFloat64(offset,true), 102000000+i);
+    assert.deepEqual([8,12,16,20,24].map(n=>view.getFloat32(offset+n,true)), [20+i*2,60,.75,3,4]);
+    assert.equal(view.getUint32(offset+28,true), i<15 ? 15 : 11);
+  }
+  f.emit('pointermove', 102, {...pen, clientX:45, clientY:60});
+  assert.equal(batches.length, 1);
+  f.emit('pointerup', 102, pen);
+  assert.deepEqual(f.phases(), [DOWN,UP]);
+  assert.equal(f.facts.at(-1).timestampNs,102000016);
+});
+
+test('rejected Move chunk cancels from the accepted prefix without replay', t => {
+  const chunks = [];
+  const f = fixture(t, {submitMoves({moveCount}) { chunks.push(moveCount); return chunks.length === 1; }});
+  f.emit('pointerdown', 100);
+  const history = Array.from({length:66}, (_,i) =>
+    ({timeStamp:101+i,clientX:20+i,clientY:50,pressure:.5,width:1,height:1}));
+  f.emit('pointermove', 167, {getCoalescedEvents:()=>history});
+  f.emit('pointerup', 168);
+  assert.deepEqual(chunks,[64,3]);
+  assert.deepEqual(f.phases(),[DOWN,CANCEL]);
+  assert.equal(f.facts.at(-1).x,126);
+  assert.equal(f.facts.at(-1).timestampNs,167000001);
+  assert.equal(f.captures.size, 0);
+});
+
+test('text editing retains the per-sample path even for a batch-capable contact', t => {
+  const f = fixture(t, {canBatchMoves:()=>false, submitMoves:()=>assert.fail('unexpected batch')});
+  f.emit('pointerdown',100);
+  f.emit('pointermove',103,{getCoalescedEvents:()=>[{clientX:70,clientY:80,timeStamp:102}]});
+  f.emit('pointerup',104);
+  assert.deepEqual(f.phases(),[DOWN,MOVE,MOVE,UP]);
+});
 
 test('ordinary pointerup commits once, including a captured release outside the canvas', t => {
   const f = fixture(t);

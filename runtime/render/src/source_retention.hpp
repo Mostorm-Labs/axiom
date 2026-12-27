@@ -64,21 +64,20 @@ inline std::size_t sourceMaskBytes(const std::vector<semantic::EraseMaskRecord>&
     },mask.geometry);
     return bytes;
 }
-// Per-tile unshared metadata is charged separately from shared payloads.
-inline std::size_t sourceMetadataBytes(const ReferenceTraversalEntry& entry){
+// Frame witnesses using getFrame() charge transient sweeps once per shared
+// allocation. Other consumers still include the complete private payload.
+inline std::size_t frameSourceMetadataBytes(const ReferenceTraversalEntry& entry){
     const auto& r=entry.record;std::size_t bytes=r.referenceGeometryDigest.capacity()+1+
-        r.properties.entries.capacity()*sizeof(semantic::PropertyEntry)+r.directDependencies.capacity()*sizeof(ObjectId)+
-        entry.presentationEraseMasks.capacity()*sizeof(semantic::EraseMaskRecord);
+        r.properties.entries.capacity()*sizeof(semantic::PropertyEntry)+r.directDependencies.capacity()*sizeof(ObjectId);
     for(const auto& p:r.properties.entries)if(const auto* style=std::get_if<semantic::StrokeStyleValue>(&p.value))
         if(const auto* stroke=std::get_if<semantic::SolidStroke>(style))if(const auto* dash=std::get_if<semantic::DashPattern>(&stroke->dash))bytes+=dash->segments.capacity()*sizeof(double);
-    for(const auto masks:{std::span(entry.presentationEraseMasks)})
-    for(const auto& mask:masks)std::visit([&](const auto& g){
-        if constexpr(requires{g.segments;})bytes+=g.segments.capacity()*sizeof(semantic::EraseCubicSegment);
-        if constexpr(requires{g.path.commands;})bytes+=g.path.commands.capacity()*sizeof(typename std::remove_cvref_t<decltype(g.path.commands)>::value_type);
-    },mask.geometry);
     if(const auto* route=std::get_if<scene::ConnectorGeometry>(&r.derivedGeometry))bytes+=
         route->route.capacity()*sizeof(foundation::WorldPoint)+route->sketchObstacles.capacity()*sizeof(WorldRect);
     return bytes;
+}
+inline std::size_t sourceMetadataBytes(const ReferenceTraversalEntry& entry) {
+    return frameSourceMetadataBytes(entry) +
+        (entry.presentationEraseMasks.empty() ? 0 : sourceMaskBytes(entry.presentationEraseMasks));
 }
 // A shared control block alone does not identify an aliased subobject/type.
 // Strong keys are used only by the bounded prepared alias index. The source
@@ -204,6 +203,15 @@ class SourceRetentionPool final {
             index_=std::make_shared<Index>();owner_=budget;auto next=std::make_shared<SourceRetentionUsage>(*usage_);
             next->bytes=next->indexBytes=0;usage_=std::move(next);
         }
+    }
+    std::optional<SourceRetentions> getFrame(const ReferenceTraversalEntry& entry,
+        const std::shared_ptr<resources::ResourceBudgetManager>& budget, bool critical) {
+        auto holds = get(entry, budget, critical);
+        if (!holds || entry.presentationEraseMasks.empty()) return holds;
+        auto masks = getMasks(entry.presentationEraseMasks, budget, critical);
+        if (!masks) return {};
+        holds->push_back(std::move(masks));
+        return holds;
     }
     std::optional<SourceRetentions> get(const ReferenceTraversalEntry& entry,
         const std::shared_ptr<resources::ResourceBudgetManager>& budget,bool critical){

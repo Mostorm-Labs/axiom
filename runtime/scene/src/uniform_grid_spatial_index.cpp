@@ -482,7 +482,9 @@ UniformGridSpatialIndex::query(const WorldRect& worldRect) const {
     try {
         SpatialQueryResult result;
         std::unordered_set<SpatialEntryId> visited;
-        visited.reserve(_records.size());
+        // A narrow eraser segment may visit one cell in a very large scene.
+        // Avoid initializing a document-sized bucket array for every sample.
+        visited.reserve(std::min(_records.size(), cellsResult.value().size() * 8U));
         _lastCellVisits = cellsResult.value().size();
         for (const std::int64_t key : cellsResult.value()) {
             const auto found = _cells.find(key);

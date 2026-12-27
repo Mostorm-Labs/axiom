@@ -713,7 +713,7 @@ BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvi
             // their retained references and the private mask copies here.
             std::size_t bytes = sizeof(OverviewPreparation) + sizeof(FramePlan) +
                 entries.size() * (sizeof(ReferenceTraversalEntry) + 8 * sizeof(internal::SourceRetentions::value_type));
-            for (const auto& e : entries) bytes += internal::sourceMetadataBytes(e);
+            for (const auto& e : entries) bytes += internal::frameSourceMetadataBytes(e);
             if (bytes > renderCacheOptions_.maxEntryBytes) return unavailable();
             auto token = resourceBudget_->reserve(resources::ResourceClass::kRecorded, bytes, true);
             if (!token && interrupted) {
@@ -724,7 +724,7 @@ BackendSubmissionResult SkiaRenderer::prepareNavigationOverview(SkiaSurfaceProvi
             resources::ResourceLease metadata(resourceBudget_, *token);
             internal::SourceRetentions sources;
             for (const auto& e : entries) {
-                auto pins = sourceRetention_->get(e, resourceBudget_, true);
+                auto pins = sourceRetention_->getFrame(e, resourceBudget_, true);
                 if (!pins) return unavailable();
                 sources.insert(sources.end(), pins->begin(), pins->end());
             }
@@ -2934,11 +2934,11 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         {AXIOM_FRAME_TIMING_SCOPE(feedbackFinishTiming,feedback_finish);if(!gpu.finish())return BackendSubmissionResult::rejected("pending feedback preparation GPU failure");}
         try{
             AXIOM_FRAME_TIMING_SCOPE(feedbackRetentionTiming,feedback_retention);
-            std::size_t bytes=sizeof(NavigationCache)+128;for(const auto& e:plan.referenceDrawList.entries)bytes+=sizeof(ReferenceTraversalEntry)+internal::sourceMetadataBytes(e)+8*sizeof(internal::SourceRetentions::value_type);
+            std::size_t bytes=sizeof(NavigationCache)+128;for(const auto& e:plan.referenceDrawList.entries)bytes+=sizeof(ReferenceTraversalEntry)+internal::frameSourceMetadataBytes(e)+8*sizeof(internal::SourceRetentions::value_type);
             if(!identity.owner||!transientDisplay_||bytes>std::min<std::size_t>(8U*1048576U,renderCacheOptions_.maxEntryBytes))return BackendSubmissionResult::retry("pending feedback witness capacity");
             const auto token=resourceBudget_->reserve(resources::ResourceClass::kRecorded,bytes,true);if(!token)return BackendSubmissionResult::retry("pending feedback witness quota");
             resources::ResourceLease metadata(resourceBudget_,*token);auto hold=std::make_shared<NavigationCache>();hold->feedbackMetadata=std::move(metadata);
-            for(const auto& e:plan.referenceDrawList.entries){auto pins=sourceRetention_->get(e,resourceBudget_,true);if(!pins)return BackendSubmissionResult::retry("pending feedback payload quota");hold->feedbackPayloads.insert(hold->feedbackPayloads.end(),pins->begin(),pins->end());}
+            for(const auto& e:plan.referenceDrawList.entries){auto pins=sourceRetention_->getFrame(e,resourceBudget_,true);if(!pins)return BackendSubmissionResult::retry("pending feedback payload quota");hold->feedbackPayloads.insert(hold->feedbackPayloads.end(),pins->begin(),pins->end());}
             hold->provider=&provider;hold->display=transientDisplay_;hold->image=completed;hold->context=acquired.frame.surface->recordingContext();hold->frame=std::make_unique<FrameState>(plan.frame);hold->transform=plan.referenceDrawList.worldToView;hold->presentation=identity;hold->resource=resourceEpoch_;hold->proofSemantic=plan.frame.sceneGeneration.value();hold->proofScene=plan.frame.sceneReadToken.value();hold->isolate=plan.isolateEraseMasks;hold->background=plan.background;hold->feedbackSources=plan.referenceDrawList.entries;pendingNavigation_=std::move(hold);
             if(cache)cache->acknowledgeTransient();
             return BackendSubmissionResult::accepted();
@@ -3017,11 +3017,11 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
            plan.referenceDrawList.viewportClip==foundation::WorldRect{0,0,plan.frame.metrics.logicalWidth,plan.frame.metrics.logicalHeight})try{
             AXIOM_FRAME_TIMING_SCOPE(feedbackRetentionTiming,feedback_retention);
             AXIOM_FRAME_TIMING_ADD(feedback_retained_bytes,std::uint64_t(acquired.frame.surface->width())*acquired.frame.surface->height()*4);
-            std::size_t bytes=sizeof(NavigationCache)+128;for(const auto& e:plan.referenceDrawList.entries)bytes+=sizeof(ReferenceTraversalEntry)+internal::sourceMetadataBytes(e)+8*sizeof(internal::SourceRetentions::value_type);
+            std::size_t bytes=sizeof(NavigationCache)+128;for(const auto& e:plan.referenceDrawList.entries)bytes+=sizeof(ReferenceTraversalEntry)+internal::frameSourceMetadataBytes(e)+8*sizeof(internal::SourceRetentions::value_type);
             if(bytes<=std::min<std::size_t>(8U*1048576U,renderCacheOptions_.maxEntryBytes))if(const auto token=resourceBudget_->reserve(resources::ResourceClass::kRecorded,bytes,true)){
                 resources::ResourceLease metadata(resourceBudget_,*token);
                 auto hold=std::make_shared<NavigationCache>();hold->feedbackMetadata=std::move(metadata);bool retained=true;
-                for(const auto& e:plan.referenceDrawList.entries){auto pins=sourceRetention_->get(e,resourceBudget_,true);if(!pins){retained=false;break;}hold->feedbackPayloads.insert(hold->feedbackPayloads.end(),pins->begin(),pins->end());}
+                for(const auto& e:plan.referenceDrawList.entries){auto pins=sourceRetention_->getFrame(e,resourceBudget_,true);if(!pins){retained=false;break;}hold->feedbackPayloads.insert(hold->feedbackPayloads.end(),pins->begin(),pins->end());}
                 if(retained){hold->provider=&provider;hold->display=transientDisplay_;hold->image=completed;hold->context=acquired.frame.surface->recordingContext();hold->frame=std::make_unique<FrameState>(plan.frame);hold->transform=plan.referenceDrawList.worldToView;hold->presentation=identity;hold->resource=resourceEpoch_;hold->proofSemantic=plan.frame.sceneGeneration.value();hold->proofScene=plan.frame.sceneReadToken.value();hold->isolate=plan.isolateEraseMasks;hold->background=plan.background;hold->feedbackSources=plan.referenceDrawList.entries;pendingNavigation_=std::move(hold);}
             }
         }catch(const std::bad_alloc&){} // Optional feedback; dirty exact retry remains.
