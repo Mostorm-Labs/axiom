@@ -14,6 +14,11 @@ class FC02HostBoundary(unittest.TestCase):
   self.assertIn("resourceUrl('./text_input.js')", (host/'platform/web/host.js').read_text(encoding="utf-8"))
   text=(ROOT/'sdk/web/text_input.mjs').read_text(encoding="utf-8")
   for fact in ['compositionstart','compositionend','beforeinput']: self.assertIn(fact,text)
+ def test_external_web_text_adapter_matches_sdk(self):
+  consumer = ROOT/'verification/sdk_web_external/consumer'
+  for source in (ROOT/'sdk/common/text_bridge.inl', ROOT/'sdk/web/text_input.mjs'):
+   with self.subTest(source=source.name):
+    self.assertEqual((consumer/source.name).read_bytes(), source.read_bytes())
  def test_text_is_a_runtime_tool(self):
   self.assertIn('kText', (ROOT/'runtime/foundation/include/canvas/runtime/canvas_control_types.hpp').read_text(encoding="utf-8").split('enum class CanvasToolKind')[1].split(';')[0])
 if __name__=='__main__':unittest.main()

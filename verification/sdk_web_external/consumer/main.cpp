@@ -425,7 +425,12 @@ struct ExternalLifecycle final {
   runtime::RuntimeComposition& composition() const { return *owner; }
   runtime::RuntimeFacade& facade() const { return owner->controlFacade(); }
 };
-struct WebInstance final { ExternalLifecycle lifecycle; std::uint64_t request = 0, lastTextIntent = 0; };
+struct WebInstance final {
+  ExternalLifecycle lifecycle;
+  std::uint64_t request = 0, lastTextIntent = 0;
+  // This standalone host has no asynchronous NearHub import session.
+  static constexpr bool importBlocked = false;
+};
 WebInstance externalInstance;
 WebInstance* instance(std::uintptr_t handle) { return handle == 1 && owner ? &externalInstance : nullptr; }
 }
