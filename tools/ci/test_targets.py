@@ -35,6 +35,38 @@ class Selection(Repository):
             self.write(path, change)
         return self.plan(self.start, self.commit(), **kwargs)
 
+    def test_publication_removal_only_trims_reconstructed_host_contributions(self):
+        from tools.ci.test_scope import ScopeTests
+        from tools.ci import version_scope as version
+
+        old, sdk, mcp = ScopeTests().version_fixture()
+        paths = version.SDK | version.HOSTS.keys() | {version.PLAN}
+        mixed = [SPEC, "sdk/native/include/axiom/native.h", "tools/release/native_package.py",
+                 "sdk/react-native/apple/AxiomNative.mm", "unmapped-input"]
+        for p in paths | {version.MCP + "package.json"}:
+            self.write(p, old[p])
+        for p in mixed:
+            self.write(p, "original")
+        base = self.commit()
+        for p in paths:
+            self.write(p, version.render(p, old[p], sdk, (mcp[0], mcp[0])))
+        normal = self.plan(base, self.commit())
+        self.assertEqual(normal["selected"], ["identity"])
+        self.write(version.PLAN, json.dumps({"unsignedWindows": sdk[1]}, indent=2) + "\n")
+        tip = self.commit()
+        removed = self.plan(base, tip)
+        self.assertNotIn("rn-apple", removed["targets"])
+        self.assertTrue({"release", "rn", "web", "windows"} <= set(removed["selected"]))
+        floor = self.plan(base, tip, mode="legacy")
+        self.assertIn("rn-apple", floor["targets"])
+        impact.apply_floor(removed, floor)
+        self.assertIn("rn-apple", removed["targets"])
+        for p in mixed:
+            with self.subTest(path=p):
+                self.write(p, "changed")
+                self.assertIn("rn-apple", self.plan(base, self.commit())["targets"])
+                self.write(p, "original")
+
     def test_individual_private_targets(self):
         cases = {
             WEB: ("web", "webgl"),

@@ -96,12 +96,13 @@ def render(path, source, sdk, mcp):
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
-def reconstructed(paths, old, new):
+def reconstructed(paths, old, new, *, allow_rn_removal=False):
     """Reject a partial or contaminated sync as a unit. Route unrelated paths separately."""
     files = set(paths) & CANDIDATES
     if not files.intersection({VERSION, MCP + "package.json"}):
         return set()
     try:
+        omitted = set()
         for ref in (old, new):
             entries = subprocess.check_output(["git", "ls-tree", "-z", ref, "--", *files]).split(b"\0")[:-1]
             if len(entries) != len(files) or any(not entry.startswith(b"100644 blob ") for entry in entries):
@@ -115,9 +116,19 @@ def reconstructed(paths, old, new):
         for path in files:
             source = blob(old, path)
             expected = render(path, source, sdk, mcp)
-            if expected == source or expected != blob(new, path):
+            actual = blob(new, path)
+            if allow_rn_removal and path == PLAN and sdk[0] != sdk[1] and actual != expected:
+                # Removing a publication does not alter a host build. Keep the
+                # plan itself on the normal release and RN contract routes.
+                plan = json.loads(expected)
+                if (json.loads(source).get("reactNative") != sdk[0] or plan.pop("reactNative", None) != sdk[1]
+                        or actual != json.dumps(plan, indent=2) + "\n"):
+                    return set()
+                omitted.add(path)
+                continue
+            if expected == source or expected != actual:
                 return set()
-        return files
+        return files - omitted
     except (ValueError, KeyError, TypeError, subprocess.SubprocessError):
         return set()
 

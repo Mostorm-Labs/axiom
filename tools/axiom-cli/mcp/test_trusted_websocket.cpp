@@ -1,3 +1,4 @@
+#undef NDEBUG
 #include "trusted_websocket.hpp"
 #include <openssl/ssl.h>
 #include <arpa/inet.h>

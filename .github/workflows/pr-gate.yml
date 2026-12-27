@@ -59,8 +59,10 @@ jobs:
           sparse-checkout: |
             tools/ci
             .github/routing
+            .github/workflows
           fetch-depth: 0
           persist-credentials: false
+      - run: python3 -m unittest tools.ci.test_release_entry
       - id: prior
         if: >-
           !github.event.pull_request.draft && github.event.action == 'edited' &&
@@ -336,7 +338,7 @@ jobs:
         run: python tools/setup_build_environment.py --core --status
       - run: cmake -S tools/axiom-cli -B out/cli -DAXIOM_NATIVE_SDK="${{ env.CLI_NATIVE }}" -DAXIOM_JSON_INCLUDE_DIR="${{ github.workspace }}/.deps/nlohmann-json/single_include" -DBUILD_TESTING=ON
       - run: cmake --build out/cli --config Release --parallel 3
-      - run: ctest --test-dir out/cli -C Release --output-on-failure --no-tests=error
+      - run: python tools/ci/checked_ctest.py out/cli cli
       - if: runner.os == 'macOS' && hashFiles('verification/w11-contracts/compare.py') != ''
         run: |
           (cd packages/axiom-mcp && npm ci --ignore-scripts && npm run build)
@@ -416,11 +418,14 @@ jobs:
           PR_TARGETS: ${{ needs.classify.outputs.targets }}
         run: python3 -m tools.ci.target_checks target_linux
   core:
-    needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'core')
+    needs: [classify, windows_adapter]
+    if: >-
+      !cancelled() && needs.classify.result == 'success' &&
+      contains(fromJSON(needs.classify.outputs.selected), 'core')
     uses: ./.github/workflows/g0-conformance.yml
     with:
       cadence: PR
+      boundary: ${{ needs.windows_adapter.result == 'success' && needs.windows_adapter.outputs.boundary || '' }}
   semantic:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'core')
@@ -557,7 +562,7 @@ jobs:
         with: {persist-credentials: false}
       - if: "!contains(fromJSON(needs.classify.outputs.selected), 'docs')"
         run: python3 tools/check_docs.py
-      - run: python3 -m unittest tools.ci.test_impact -v
+      - run: python3 -m unittest tools.ci.test_impact tools.ci.test_checked_ctest -v
       - run: python3 -m unittest tools.ci.test_targets tools.ci.test_apple_targets tools.ci.test_apple_build tools.ci.test_mac_consumers tools.ci.test_mac_schedule tools.ci.test_build_boundary tools.ci.test_render_routes tools.ci.test_web_handoff -v
       - run: python3 tools/check_runtime_abi_manifest.py --root .
       - run: python3 tools/fc08/check_runtime_inputs.py

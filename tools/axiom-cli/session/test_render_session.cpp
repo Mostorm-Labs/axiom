@@ -1,3 +1,4 @@
+#undef NDEBUG
 #include "core/scene.hpp"
 #include <axiom/native.h>
 #include <cassert>

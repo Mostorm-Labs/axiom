@@ -185,7 +185,7 @@ jobs:
           ]
           subprocess.run(command, check=True)
           subprocess.run(["cmake", "--build", build, "--parallel", "2"], check=True)
-          subprocess.run(["ctest", "--test-dir", build, "--output-on-failure"], check=True)
+          subprocess.run(["python", "tools/ci/checked_ctest.py", build, "semantic"], check=True)
           PY
       - name: Report compiler cache hits
         if: always() && steps.objects.outputs.key != ''

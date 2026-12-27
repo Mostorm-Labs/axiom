@@ -7,6 +7,9 @@ on:
       cadence:
         type: string
         required: true
+      boundary:
+        type: string
+        default: ''
       logical_apple_on_linux:
         type: boolean
         default: false
@@ -159,7 +162,7 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p out/g0-14
-          ctest --preset host-debug --output-on-failure --output-junit "$GITHUB_WORKSPACE/out/g0-14/semantic-ctest.xml"
+          python3 tools/ci/checked_ctest.py out/g0-14 bootstrap
           if [ "${{ inputs.failure_layer || 'none' }}" = semantic ]; then exit 42; fi
       - name: Generate semantic bootstrap summary
         id: summary
@@ -224,12 +227,23 @@ jobs:
       - name: Configure Windows native contract
         if: matrix.platform == 'windows'
         shell: pwsh
-        run: cmake -S . -B out/g0-14/windows -G Ninja -DAXIOM_BUILD_VERIFICATION=ON -DBUILD_TESTING=ON -DCANVAS_BUILD_POC01=OFF -DCANVAS_BUILD_RF01=OFF
+        run: >-
+          cmake -S . -B out/g0-14/windows -G Ninja
+          -DAXIOM_BUILD_VERIFICATION=ON
+          -DBUILD_TESTING=ON
+          -DCANVAS_BUILD_POC01=OFF
+          -DCANVAS_BUILD_POC02=OFF
+          -DCANVAS_BUILD_POC03=OFF
+          -DCANVAS_BUILD_POC05=OFF
+          -DCANVAS_BUILD_POC06=OFF
+          -DCANVAS_BUILD_RF01=OFF
       - name: Execute Windows native contract
         if: matrix.platform == 'windows'
         id: native
         continue-on-error: true
-        run: cmake --build out/g0-14/windows --parallel && ctest --test-dir out/g0-14/windows --output-on-failure
+        env:
+          BOUNDARY_PROOF: ${{ inputs.boundary }}
+        run: cmake --build out/g0-14/windows --parallel && python tools/ci/checked_ctest.py out/g0-14/windows consumer
       - name: Capture platform log
         shell: bash
         run: |

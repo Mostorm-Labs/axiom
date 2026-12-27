@@ -129,6 +129,15 @@ def compare(base, head, merge, count=None, mode="enabled"):
                   len(status) == 2 * len(paths) + 1 and all(s == "M" for s in status[:-1:2])
                   and not git("diff", "--summary", ancestor, head, "--")
                   and not git("diff", "--summary", base, merge, "--"))
+    # A removed publication is still a release-policy edit. Only elide the
+    # two RN host builds contributed by byte-for-byte version substitutions.
+    # Never subtract from the union: another input may need both hosts.
+    host_metadata = set()
+    if reductions and version_scope.PLAN in paths and version_scope.VERSION in paths:
+        before = version_scope.reconstructed(paths, ancestor, head, allow_rn_removal=True)
+        if (before and version_scope.PLAN not in before and
+                before == version_scope.reconstructed(paths, base, merge, allow_rn_removal=True)):
+            host_metadata = before
     for item in old["reasons"]:
         path = item["path"]
         checks = set(item["lanes"])
@@ -170,6 +179,9 @@ def compare(base, head, merge, count=None, mode="enabled"):
             checks, additions, route = targets.resolve(
                 path, checks, (base, ancestor, head, merge), modes,
                 not policy and not unknown, apple_enabled=mode == "enabled")
+            if path in host_metadata and "rn-apple" in additions:
+                additions.remove("rn-apple")
+                route["decision"] = "version-only host input with RN publication removed"
             if route:
                 item["target_rule"] = route
                 # Keep additions local until their consumer edges are resolved.

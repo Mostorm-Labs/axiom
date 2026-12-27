@@ -20,13 +20,13 @@
     "rn-macos": "enabled"
   },
   "anchors": {
-    "runtime/render/CMakeLists.txt": "8aac5c2fc60f2e5b173bc23b51f1929123dacd533893d254f44c356ba5f88967",
+    "runtime/render/CMakeLists.txt": "0d2366e7490077142839a7846246f8a2edbc025f92e4fdefda48b0bf7c51f148",
     "sdk/native/CMakeLists.txt": "c12d400cd2e33ba01e6761435847bc506e4f9756dc84cb0df5400bfc2856b7eb",
     "sdk/react-native/windows/AxiomPackageProvider.h": "eaa1dd357d8a0c6027a74b895a25d810aac1ea4defc82119e8b6027149b1f555",
     "packages/axiom-mcp/headless/owner.mjs": "61343fabbb8db858fb7dbd239f49bcc2c508d8e536320e2744dd63d6b53d7aca",
-    "runtime/interaction/CMakeLists.txt": "f987ee1092441919b0260a972b4a51698b68d5b5c9b3388b7c204dc97579585a",
-    "runtime/input/CMakeLists.txt": "07fde580e5e923c84938450186ecd4071df4c3e9b06e0bbdc569aadeb4d01a77",
-    "runtime/control/CMakeLists.txt": "09f3154a1480ec01cbbad9daada0c92d19983364c6e4f07b6f84a3373da5f4a6",
+    "runtime/interaction/CMakeLists.txt": "1b5ca5242dc393f94f08f528bbeff23a02170149ac79ccd97944afba2b6440e6",
+    "runtime/input/CMakeLists.txt": "885cc3aeadbd9cfb3d213256c7e9fa3a6efdba657efcc18708051f0caa1108dd",
+    "runtime/control/CMakeLists.txt": "bb46b46eb5dc462314287e06ee69a6370db29949eda9caabffe39045c64aa2e2",
     "CMakePresets.json": "0688c08155240a19d1805f2686006fb3d5a431b9214079132c1ee3fd31c24376",
     "verification/native/platform/apple/CMakeLists.txt": "98fbda84e6eccbfa1370585f12dfcd15536179c2833c9419372ed40668422a52",
     "demos/react-native/hosts/ios/ios/AxiomSdkConsumer.xcodeproj/project.pbxproj": "27fa178611888997664bcda2f060b3fdd9ad05884708f0585c96b24f6f3840a2",

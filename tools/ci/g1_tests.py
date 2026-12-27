@@ -7,6 +7,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 from tools.ci.classify import changed_paths
+from tools.ci.checked_ctest import discover, verify, SEMANTIC
 
 OBSERVER = r'^G1CObserverCoverage\.'
 BUDGET = (r'^fc08\.section_c\.(SectionHistory\.CompanionRootMembershipBudgetWithValidKeys'
@@ -43,8 +44,14 @@ def run(build, evidence):
     if light(os.environ):
         print('Unrelated PR: defer the three largest root membership checks', flush=True)
         exclude += '|' + BUDGET
+    names = discover(['ctest', '--test-dir', str(build)], SEMANTIC, 856)
+    expected = {name for name in names if not re.search(exclude, name)}
+    if {name for name in names if re.search(OBSERVER, name)} != {
+            'G1CObserverCoverage.' + case.get('name') for case in cases}:
+        raise RuntimeError('Observer registration mismatch')
     subprocess.run(['ctest', '--test-dir', build, '--output-on-failure', '--no-tests=error',
                     '-E', exclude, '--output-junit', (evidence / 'ctest.xml').resolve()], check=True)
+    verify(expected, evidence / 'ctest.xml')
 
 
 if __name__ == '__main__':

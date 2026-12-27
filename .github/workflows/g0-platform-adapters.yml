@@ -2,6 +2,8 @@ name: G0 platform adapters
 on:
   workflow_call:
     outputs:
+      boundary:
+        value: ${{ jobs.windows-native.outputs.boundary }}
       target_proof:
         value: ${{ jobs.android-instrumentation.outputs.target_proof }}
     inputs:
@@ -185,6 +187,8 @@ jobs:
           retention-days: 1
 
   windows-native:
+    outputs:
+      boundary: ${{ steps.ctest.outputs.boundary }}
     if: inputs.platform == 'windows'
     name: GT-G0-11 Win32/D3D12 WARP
     runs-on: windows-2025
@@ -217,7 +221,8 @@ jobs:
       - name: Build native adapter
         run: cmake --build out/g0-11-windows --parallel
       - name: Run native CTest and require Win32/D3D12 surface
-        run: ctest --test-dir out/g0-11-windows --output-on-failure
+        id: ctest
+        run: python tools/ci/checked_ctest.py out/g0-11-windows producer
       - name: Capture native trace
         shell: pwsh
         run: |
