@@ -7,6 +7,7 @@
 
 #include <optional>
 
+namespace canvas::semantic { class SemanticReadView; }
 namespace canvas::interaction {
 class CanvasEditingRuntime;
 namespace internal {
@@ -14,7 +15,7 @@ namespace internal {
 // reserve IDs, validate, commit and issue a receipt. For the initial empty
 // document subset, source and instance have no parent and OrderKey {1}; the
 // source is Shape/1 with kind 1 or 2, positive finite size and no label. The
-// The W18 component candidate accepts at most two distinct Shape properties:
+// W18 component candidate accepts at most two distinct Shape properties:
 // finite opacity in [0,1] and a whole NoFill or finite [0,1] RGBA SolidFill.
 // Normalization removes authored defaults; an explicit equal instance SET
 // remains an override and is not a clear. This candidate and its inverse
@@ -41,8 +42,12 @@ using FirstComponentBuilder = std::optional<semantic::Operation> (*)(
 [[nodiscard]] std::optional<semantic::Operation> buildFirstComponentOperation(
     semantic::DocumentId, const FirstComponentRequest&, const FirstComponentIds&);
 
+enum class ComponentEdit { sourceOpacity, setOpacity, clearOpacity, detach };
 class FirstComponentSubmitter final {
  public:
+    [[nodiscard]] static std::optional<semantic::CanonicalCommitStamp> edit(
+        CanvasEditingRuntime&, const semantic::SemanticReadView&, const FirstComponentReceipt&,
+        ComponentEdit, float opacity = 0);
     [[nodiscard]] static std::optional<FirstComponentReceipt> submit(
         CanvasEditingRuntime&, const FirstComponentRequest&, FirstComponentBuilder);
 };

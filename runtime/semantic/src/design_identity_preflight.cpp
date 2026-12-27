@@ -1,3 +1,4 @@
+#include "component_profile.hpp"
 #include "design_identity_preflight.hpp"
 #include "design_identity_inventory.hpp"
 #include "design_value_validation.hpp"
@@ -665,10 +666,18 @@ DesignHistoryInverseBudgetResult prepareDesignHistoryInverseBudget(
         inverse.after = std::move(root);
     } else {
         inverse.after = edit->before;
-        if (!inverseLedger(edit->before->document_identities, edit->after->document_identities,
+        // Only measure this bounded detach. An inverse still requires
+        // accepted operation evidence and is never admitted by this scan.
+        bool detach = false;
+        if (before.size() == 1 && after.size() == 2 && edit->objects.size() == 2) {
+            const auto prior = before.allObjects();
+            detach = prior.size() == 1 && exactComponentDetach(*edit->before, prior.front(),
+                *edit->after, after.allObjects(), forward.id, ResourceManifest{});
+        }
+        if (!detach && (!inverseLedger(edit->before->document_identities, edit->after->document_identities,
                            forward.id, sample, false, inverse.after->document_identities) ||
             !inverseLedger(edit->before->scoped_identities, edit->after->scoped_identities,
-                           forward.id, sample, false, inverse.after->scoped_identities)) return {I::kUnsupported};
+                           forward.id, sample, false, inverse.after->scoped_identities))) return {I::kUnsupported};
     }
     inverse.objects = edit->objects;
     for (auto& item : inverse.objects) std::swap(item.before, item.after);

@@ -1,3 +1,5 @@
+#include "component_identity_projection.hpp"
+#include "component_profile.hpp"
 #include "canvas/semantic/operation_engine.hpp"
 
 #include "canvas/semantic/applied_operation_ledger.hpp"
@@ -188,7 +190,62 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareFirstFrameInten
     const Operation& operation, IndexedObjectStore& objects, ResourceManifest& manifest,
     AppliedOperationLedger& applied, const SemanticGenerationState& generation,
     const CanonicalCommitClock& clock) const {
-    if (!internal::boundedFirstEmptyFrameInput(operation)) return {};
+    if (!internal::boundedFirstEmptyFrameInput(operation)) {
+        // Only the private owner lane can stage a component. Ordinary
+        // prepare/apply and external replay retain their existing fence.
+        const auto* edit = std::get_if<EditDesignStateOpV1>(&operation.payload);
+        if (!edit || !edit->after || edit->inverse_of_operation_id || !edit->text_transitions.empty() ||
+            edit->objects.size() > 2 || edit->before != objects.designState() ||
+            !validateEnvelope(operation, OperationFieldPresence{true,true}).ok() ||
+            !validatePayloadStructure(operation).ok()) return {};
+        if (!edit->before) {
+            if (objects.size() || generation.current().value() || clock.lastCommittedOrdinal().value() ||
+                !internal::firstComponent(operation, manifest) ||
+                internal::preflightIdentityTransition(operation.document_id, operation.id, {},
+                    edit->after->document_identities, applied).issue !=
+                    internal::IdentityPreflightIssue::kNeedsFinalValidation) return {};
+        }
+        const auto normalized = normalizeOperation(operation);
+        if (!normalized.ok() || normalized.value.payload != operation.payload) return {};
+        PreparedApplyPlan plan;
+        plan.operation = operation;
+        if (!internal::prepareDesignStateTransitions(*edit, objects, plan).ok()) return {};
+        if (edit->before) {
+            if (objects.size() != 1 || !plan.deletes.empty()) return {};
+            const auto prior = objects.allObjects();
+            if (prior.size() != 1) return {};
+            StagedObjectView next(objects);
+            for (const auto& item : plan.replacements) if (!next.stageReplace(item)) return {};
+            for (const auto& item : plan.creates) if (!next.stageCreate(item)) return {};
+            const auto live = next.allObjects();
+            std::vector<internal::IdentityMigration> migrations;
+            if (live.size() == 2) {
+                if (!internal::exactComponentDetach(*edit->before, prior.front(), *edit->after,
+                        live, operation.id, manifest)) return {};
+                for (const auto& identity : edit->before->document_identities) {
+                    if (identity.role != internal::IdentityRole::kInstance &&
+                        identity.role != internal::IdentityRole::kMaterialized) continue;
+                    internal::IdentityMigration migration;
+                    migration.key = identity.key;
+                    migration.before_role = identity.role;
+                    migration.before_owner = identity.current_owner;
+                    migration.before_path = identity.current_path;
+                    migration.after_role = internal::IdentityRole::kObject;
+                    migrations.push_back(migration);
+                }
+            } else if (live.size() != 1 || !internal::componentOccurrence(*edit->before, prior.front(), manifest) ||
+                       !internal::componentOccurrence(*edit->after, live.front(), manifest)) return {};
+            if (internal::preflightComponentIdentityProjection(*edit->before, prior, edit->before->document_identities,
+                    *edit->after, live, edit->after->document_identities, migrations).issue !=
+                    internal::ComponentIdentityIssue::kNeedsFinalValidation ||
+                internal::preflightIdentityTransition(operation, applied, migrations).issue !=
+                    internal::IdentityPreflightIssue::kNeedsFinalValidation) return {};
+            // Instance property changes may leave the design root identical.
+            plan.design_state.emplace(edit->after);
+        }
+        return prepareIntentInternal(std::span<const Operation>(&operation, 1), ApplySource::kLocalInteraction,
+            objects, manifest, applied, generation, clock, false, &plan);
+    }
     return prepareIntentInternal(std::span<const Operation>(&operation, 1), ApplySource::kLocalInteraction,
         objects, manifest, applied, generation, clock, true);
 }
@@ -212,7 +269,7 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareFirstFrameCompe
         forward = internal::AcceptedOperationAccess::find(applied, *originalEdit->inverse_of_operation_id);
         if (!forward || forward->document_id != operation.document_id) return {};
     }
-    if (!internal::boundedFirstEmptyFrameInput(*forward)) return {};
+    if (!internal::boundedFirstEmptyFrameInput(*forward) && !internal::firstComponent(*forward, manifest)) return {};
     const auto expected = internal::constructAcceptedIdentityInverse(*original, objects, operation.id, applied, legacy);
     if (!expected || expected->id != operation.id || expected->document_id != operation.document_id ||
         expected->schema_version != operation.schema_version || expected->payload_version != operation.payload_version ||
@@ -243,15 +300,15 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareIntentInternal(
     std::span<const Operation> operations, ApplySource source, IndexedObjectStore& objects,
     ResourceManifest& manifest, AppliedOperationLedger& applied,
     const SemanticGenerationState& generation, const CanonicalCommitClock& clock, bool firstFrame,
-    const PreparedApplyPlan* verifiedCompensation) const try {
+    const PreparedApplyPlan* verifiedDesignPlan) const try {
 #if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
     if (canvas::qualification::observing(fc08Qualification_)) return {};
     canvas::qualification::FaultScope fault{fc08Qualification_.get()};
     canvas::qualification::ApplyContext qualification{fc08Qualification_.get(), this,
         generation.current().value(), clock.lastCommittedOrdinal().value(), canvas::qualification::kApplyPlan};
 #endif
-    if (operations.empty() || (verifiedCompensation && (firstFrame || operations.size() != 1 || source != ApplySource::kUndoRedo ||
-        verifiedCompensation->operation.id != operations.front().id)) || (firstFrame && (operations.size() != 1 ||
+    if (operations.empty() || (verifiedDesignPlan && (firstFrame || operations.size() != 1 || (source != ApplySource::kUndoRedo && source != ApplySource::kLocalInteraction) ||
+        verifiedDesignPlan->operation.id != operations.front().id)) || (firstFrame && (operations.size() != 1 ||
         source != ApplySource::kLocalInteraction ||
         !internal::boundedFirstEmptyFrameInput(operations.front()))) || clock.runtimeEpoch().value() == 0 ||
         operations.size() > std::numeric_limits<std::uint64_t>::max() - generation.current().value() ||
@@ -290,9 +347,9 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareIntentInternal(
              kind != OperationKind::kInsertObjects && kind != OperationKind::kRestoreObjects &&
              kind != OperationKind::kDeleteObjects && kind != OperationKind::kSetSectionContent &&
              kind != OperationKind::kEditContainerTopology && kind != OperationKind::kEditTable &&
-             !((firstFrame || verifiedCompensation) && kind == OperationKind::kEditDesignState)) || !ids.insert(operation.id).second) return {};
+             !((firstFrame || verifiedDesignPlan) && kind == OperationKind::kEditDesignState)) || !ids.insert(operation.id).second) return {};
         const auto& beforeState = *state->stages.back();
-        auto prepared = verifiedCompensation ? PrepareResult{PrepareDisposition::kPrepared, {}, *verifiedCompensation}
+        auto prepared = verifiedDesignPlan ? PrepareResult{PrepareDisposition::kPrepared, {}, *verifiedDesignPlan}
                                              : prepare(operation, {beforeState, applied, &manifest});
         if (prepared.disposition != PrepareDisposition::kPrepared || !prepared.plan ||
             prepared.plan->manifest) return {};

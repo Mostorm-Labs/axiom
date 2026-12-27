@@ -157,10 +157,10 @@ SnapshotBootstrapResult restoreImpl(const SemanticSnapshot& snapshot,
     const StatefulResult hierarchy = validateStagedHierarchy(staged, hierarchy_edits);
     if (!hierarchy.ok()) return rejectLoading(state, hierarchy.issue);
     if (design) {
-        // The v4 codec has checked the entire flat Frame graph and identity
+        // The v4 codec has checked the entire flat design graph and identity
         // inventory. Ordinary create rules intentionally exclude Frames.
-        if (ordered.size() > 1 || (!ordered.empty() &&
-            (ordered.front().kind != ObjectKind::kFrame || ordered.front().placement.parent_id)))
+        if (ordered.size() > 2 || (ordered.size() == 1 &&
+            ((ordered.front().kind != ObjectKind::kFrame && ordered.front().kind != ObjectKind::kComponentInstance) || ordered.front().placement.parent_id)))
             return rejectLoading(state, StatefulIssue::kInvalidApplicability);
     } else {
         const auto capabilities = validateStagedHierarchyCapabilities(staged, affected_ids);

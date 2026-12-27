@@ -1,3 +1,4 @@
+#include "../../runtime/interaction/src/document_variable_instance_colors_owner.hpp"
 #include "session.hpp"
 #include "canvas/render/image_resource.hpp"
 #include "canvas/semantic/codec.hpp"
@@ -438,7 +439,7 @@ void componentOwnerPreparationSession() {
     sdk::Session session(std::make_unique<RasterHost>(), callbacks);
     const auto send = [&](const sdk::Json& value) { return sdk::Json::parse(session.call(value.dump())); };
     require(send({{"command", "open"}, {"documentId", std::string(32, '4')}, {"builtinFonts", false}}).value("ok", false), "open component session");
-    require(send({{"command", "data"}, {"action", "attach"}}).value("ok", false), "attach component session");
+
     auto& runtime = runtime::RuntimePlatformAccess::core(*session.composition()).qualificationRuntime();
     FirstComponentRequest request;
     request.shape = semantic::ShapeContent{1, 20, 30, {}};
@@ -482,6 +483,73 @@ void componentOwnerPreparationSession() {
         send({{"command", "data"}, {"action", "status"}}).at("value").at("pending") == 0,
         "stale component preparation published");
     require(runtime.refreshResourceDerivedState(), "restore ordinary resource state");
+    require(send({{"command", "data"}, {"action", "attach"}}).value("ok", false), "attach component session");
+    const auto receipt = FirstComponentSubmitter::submit(runtime, request, &buildFirstComponentOperation);
+    require(receipt && notifications == 1 && runtime.canUndo() && runtime.canonicalCommitOrdinal() == 1 &&
+        receipt->generation == runtime.semanticGeneration() && receipt->stamp.ordinal.value() == 1 &&
+        !FirstComponentSubmitter::submit(runtime, request, &buildFirstComponentOperation), "component retry");
+    const auto& ids = receipt->ids;
+    const auto accepted = runtime.captureSemanticReadView();
+    require(accepted && accepted->designState() && accepted->size() == 1 && accepted->find(ids.instance) &&
+        !accepted->find(ids.materialized) && accepted->designState()->document_identities.size() == 4 &&
+        accepted->designState()->definitions.front().source_objects.front().properties == request.properties,
+        "component identity or appearance");
+    const semantic::SourcePath path{{ids.definition, ids.source}};
+    const auto color = interaction::document_variables::readInstanceFillColor(runtime, *accepted,
+        runtime.documentId(), receipt->generation, ids.instance, path, ids.materialized);
+    require(color.value && color.value->color.fill == semantic::FillStyleValue{semantic::SolidFill{{1, 0, 0, 1}}} &&
+        !interaction::document_variables::readInstanceFillColor(runtime, *accepted, runtime.documentId(),
+            receipt->generation, ids.instance, path, ids.source).value, "real instance fill provenance");
+    const auto saved = send({{"command","snapshot"},{"generation","1"},{"documentRevision","7"},
+                             {"recoveryFrontier",{8,1,16,1,24,7}}});
+    require(saved.value("ok", false) && saved.at("throughCommit").at("ordinal") == "1", "component snapshot");
+    const std::vector<std::uint8_t> bytes(session.bytes().begin(), session.bytes().end());
+    const auto checkpoint = semantic::SnapshotCodec::decode(bytes, semantic::SnapshotCapability::kCurrent);
+    require(checkpoint.ok() && checkpoint.snapshot->schema_version == 4 &&
+        *checkpoint.snapshot->design_state == *accepted->designState() &&
+        !semantic::SnapshotCodec::decode(bytes, semantic::SnapshotCapability::kAllWithFlowchartV1).ok(),
+        "component checkpoint version and capability");
+    auto forged = *checkpoint.snapshot;
+    forged.design_state->document_identities.front().origin.creation_operation =
+        semantic::OperationId{semantic::ObjectId::fromUint64(41)};
+    require(!semantic::SnapshotCodec::populateRequirements(forged), "foreign component origin");
+    sdk::Session reopened(std::make_unique<RasterHost>(), callbacks);
+    sdk::Json open{{"command", "open"}, {"documentId", std::string(32, '4')}, {"restore", {
+        {"documentRevision", "7"}, {"recoveryFrontier", checkpoint.snapshot->recovery_frontier},
+        {"checkpointDigest", checkpoint.snapshot->checkpoint_digest}, {"resourceBinding", "1"}}}};
+    auto wrong = open;
+    wrong["restore"]["documentRevision"] = "9";
+    require(!sdk::Json::parse(reopened.call(wrong.dump(), bytes)).value("ok", false) && !reopened.composition(),
+        "wrong component checkpoint accepted");
+    require(sdk::Json::parse(reopened.call(open.dump(), bytes)).value("ok", false), "open component checkpoint");
+    auto& fresh = canvas::runtime::RuntimePlatformAccess::core(*reopened.composition()).qualificationRuntime();
+    const auto restored = fresh.captureSemanticReadView();
+    auto& port = static_cast<interaction::HistorySubmitPort&>(fresh);
+    require(restored && restored->designState() && *restored->designState() == *accepted->designState() &&
+        fresh.snapshotObjects() == runtime.snapshotObjects() && !fresh.canUndo() && !fresh.canRedo() &&
+        !port.acceptedOperations()->find(ids.operation) && notifications == 1 && !fresh.ownsSemanticReadView(*accepted),
+        "component reopen invented authority or lost state");
+    require(sdk::Json::parse(reopened.call(R"({"command":"close"})")).value("ok", false), "close fresh component");
+    const auto packet = send({{"command", "data"}, {"action", "next"}}).at("value");
+    require(send({{"command", "data"}, {"action", "release"}, {"packet", packet}}).value("ok", false), "release component");
+    require(runtime.undo() && runtime.canRedo() && !runtime.canUndo() && runtime.snapshotObjects().empty() &&
+        notifications == 2, "component undo");
+    const auto retired = runtime.captureSemanticReadView();
+    require(retired && retired->designState() && retired->designState()->definitions.empty() &&
+        retired->designState()->document_identities.size() == 4 &&
+        std::all_of(retired->designState()->document_identities.begin(), retired->designState()->document_identities.end(),
+            [](const auto& value) { return value.retired_by.has_value(); }), "component retirement");
+    const auto undoSaved = send({{"command","snapshot"},{"generation","2"},{"documentRevision","7"},
+                                 {"recoveryFrontier",{8,1,16,1,24,7}}});
+    require(undoSaved.value("ok", false), "retired component snapshot");
+    require(runtime.redo() && !runtime.canRedo() && !runtime.canUndo() && !runtime.undo() && notifications == 3 &&
+        runtime.snapshotObjects() == checkpoint.snapshot->objects, "component redo");
+    require(runtime.loseSurface() && runtime.rebindSurface() && runtime.presentCanonicalFrame(110, 0, false),
+        "recover redone component");
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto next = send({{"command", "data"}, {"action", "next"}}).at("value");
+        require(send({{"command", "data"}, {"action", "release"}, {"packet", next}}).value("ok", false), "release compensation");
+    }
     require(send({{"command", "close"}}).value("ok", false), "close component session");
 }
 void frameRequestReentrantCloseSession() {
