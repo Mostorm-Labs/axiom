@@ -548,6 +548,8 @@ Json writeContent(const ObjectContent& value) {
         },
         [](const TableContent&) -> Json { throw std::invalid_argument("Table is unsupported by the legacy G1 projection"); },
         [](const CompactStrokeContent&) -> Json { throw std::invalid_argument("CompactStroke is unsupported by the legacy G1 projection"); },
+        [](const FrameContentV1&) -> Json { throw std::invalid_argument("Frame is unsupported by the legacy G1 projection"); },
+        [](const ComponentInstanceContentV1&) -> Json { throw std::invalid_argument("ComponentInstance is unsupported by the legacy G1 projection"); },
         [](const SectionContent&) -> Json {
             // The historical G1 projection has no Section representation.
             throw std::invalid_argument("Section is unsupported by the legacy G1 projection");

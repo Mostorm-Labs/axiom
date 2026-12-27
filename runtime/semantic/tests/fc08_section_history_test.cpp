@@ -4,6 +4,28 @@
 #include "object_store_mutator.hpp"
 #include <limits>
 #include <cstdio>
+#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
+#include "../../interaction/src/qualification_checkpoint.hpp"
+namespace canvas::qualification {
+class DesignHistoryAccess final {
+  public:
+    static void bind(interaction::EditorHistory& history, const std::shared_ptr<State>& state) {
+        state->owner = &history;
+        history.fc08Qualification_ = state;
+    }
+    static auto prepare(interaction::EditorHistory& history, const semantic::PreparedApplyPlan& plan,
+                        const semantic::StatefulValidationContext& context,
+                        const semantic::StagedObjectView& after, semantic::SemanticGeneration generation, bool intent) {
+        return history.prepareDesignHistoryReservation(plan, context, after, generation, intent);
+    }
+    template<class Reservation> static bool check(interaction::EditorHistory& history, Reservation& reservation,
+        const semantic::PreparedApplyPlan& plan, const semantic::StatefulValidationContext& context,
+        const semantic::StagedObjectView& after, semantic::SemanticGeneration generation) {
+        return history.checkDesignHistoryReservation(reservation, plan, context, after, generation);
+    }
+};
+}
+#endif
 namespace {
 using namespace fc08_test;
 using namespace canvas::interaction;
@@ -128,6 +150,557 @@ Operation operation(OperationPayload payload, std::uint64_t value = 100) {
 Operation rename(const ObjectRecord& r, const std::string& title, std::uint64_t value = 101) {
     auto content = std::get<SectionContent>(r.content); auto next = content; next.title = title;
     return operation(SetSectionContentOp{{{r.id, 1, content, next}},{}}, value);
+}
+TEST(SectionHistory,InjectedDesignStatePlanDoesNotPassObjectOnlyHistoryGuards) {
+    HistoryRuntime<IndexedObjectStore> rt;
+    const auto f = operation(InsertObjectsOp{{section()}});
+    auto prepared = rt.engine.prepare(f, {rt.objects, rt.ledger});
+    ASSERT_EQ(prepared.disposition, PrepareDisposition::kPrepared);
+    ASSERT_TRUE(prepared.plan);
+    StagedObjectView after(rt.objects);
+    ASSERT_TRUE(after.stageCreate(section()));
+    const std::vector<HistoryExpectation> expected{{section().id, section(), HistoryAspect::kWholeRecord, {}}};
+    EXPECT_TRUE(historyFootprintMatches(*prepared.plan, expected));
+    prepared.plan->design_state.emplace(std::nullopt);
+    EXPECT_FALSE(historyFootprintMatches(*prepared.plan, expected));
+    EXPECT_FALSE(prepareUndoableCommand(*prepared.plan, {rt.objects, rt.ledger}, after));
+    prepared.plan->design_state.emplace(DesignStateV1{});
+    EXPECT_FALSE(historyFootprintMatches(*prepared.plan, expected));
+    EXPECT_FALSE(prepareUndoableCommand(*prepared.plan, {rt.objects, rt.ledger}, after));
+    EXPECT_FALSE(supportsUndoableCommand(OperationKind::kEditDesignState));
+}
+
+TEST(SectionHistory,DesignBudgetPreparationRetainsImagesWithoutAdmittingHistory) {
+    using namespace canvas::semantic::internal;
+    HistoryRuntime<ReferenceObjectStore> rt;
+    const auto forwardId = OperationId{ObjectId::fromUint64(600)};
+    FrameContentV1 frame;
+    frame.axis = DesignAxis::kHorizontal;
+    frame.width = {DesignSizing::kFixed, 20}; frame.height = {DesignSizing::kFixed, 20};
+    frame.main_align = DesignAlign::kStart; frame.cross_align = DesignAlign::kStart;
+    ObjectRecord object;
+    object.id = ObjectId::fromUint64(602); object.kind = ObjectKind::kFrame;
+    object.kind_version = 1; object.placement.order_key = OrderKey({1}); object.content = frame;
+    IdentityRecord identity;
+    identity.key = {IdentityScope::kDocument, object.id, {}, {}};
+    identity.role = IdentityRole::kObject; identity.origin.initial_role = identity.role;
+    identity.origin.creation_operation = forwardId;
+    DesignStateV1 state;
+    state.document_identities = {identity};
+    EditDesignStateOpV1 edit;
+    edit.after = state; edit.objects = {{object.id, std::nullopt, object}};
+    PreparedApplyPlan plan;
+    plan.operation = {forwardId, DocumentId{ObjectId::fromUint64(603)}, 1, 1, edit};
+    plan.creates.push_back(object); plan.design_state.emplace(state);
+    StagedObjectView after(rt.objects);
+    after.stageDesignState(state);
+    ASSERT_TRUE(after.stageCreate(object));
+    const auto prepared = prepareDesignHistory(plan, {rt.objects, rt.ledger}, after);
+    ASSERT_TRUE(prepared);
+    EXPECT_GT(prepared->inverseWireBytes, 0U);
+    EXPECT_GT(prepared->boundedWorkUnits, 0U);
+    ASSERT_EQ(prepared->before.size(), 2U);
+    ASSERT_EQ(prepared->after.size(), 2U);
+    EXPECT_FALSE(prepared->before[0].record);
+    EXPECT_EQ(prepared->after[0].record, object);
+    EXPECT_FALSE(prepared->before[1].designState);
+    ASSERT_TRUE(prepared->after[1].designState);
+    EXPECT_EQ(*prepared->after[1].designState, state);
+#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
+    auto reservation = canvas::qualification::DesignHistoryAccess::prepare(
+        rt.history, plan, {rt.objects, rt.ledger}, after, rt.generation.current(), false);
+    ASSERT_TRUE(reservation);
+    EXPECT_FALSE(canvas::qualification::DesignHistoryAccess::check(rt.history, *reservation, plan,
+        {rt.objects, rt.ledger}, after, SemanticGeneration(rt.generation.current().value() + 1U)));
+    EXPECT_TRUE(canvas::qualification::DesignHistoryAccess::check(rt.history, *reservation, plan,
+        {rt.objects, rt.ledger}, after, rt.generation.current()));
+    reservation.reset(); // Aborted preparation must leave existing history untouched.
+    EXPECT_EQ(rt.history.size(), 0U);
+#endif
+    EXPECT_FALSE(prepareUndoableCommand(plan, {rt.objects, rt.ledger}, after));
+    auto missingPlanWrite = plan;
+    missingPlanWrite.creates.clear();
+    EXPECT_FALSE(prepareDesignHistory(missingPlanWrite, {rt.objects, rt.ledger}, after));
+    EXPECT_FALSE(rt.ledger.find(forwardId));
+    EXPECT_EQ(rt.objects.size(), 0U);
+    EXPECT_FALSE(rt.objects.designState());
+    EXPECT_EQ(rt.history.size(), 0U);
+
+#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
+    ASSERT_TRUE(rt.history.executeUndoable(operation(InsertObjectsOp{{section()}})));
+    ASSERT_TRUE(rt.history.undo());
+    ASSERT_TRUE(rt.history.canRedo());
+    StagedObjectView guardedAfter(rt.objects);
+    guardedAfter.stageDesignState(state);
+    ASSERT_TRUE(guardedAfter.stageCreate(object));
+    struct Observer final : canvas::qualification::Observer {
+        std::array<canvas::qualification::Event, 4> events{};
+        std::size_t count = 0;
+        void observe(const canvas::qualification::Event& event) noexcept override {
+            if (count < events.size()) events[count++] = event;
+        }
+    };
+    auto observer = std::make_shared<Observer>();
+    auto qualification = std::make_shared<canvas::qualification::State>();
+    qualification->observer = observer;
+    canvas::qualification::DesignHistoryAccess::bind(rt.history, qualification);
+    const auto generation = rt.generation.current();
+    const auto ordinal = rt.clock.lastCommittedOrdinal();
+    for (const bool intent : {false, true}) {
+        for (const auto point : {canvas::qualification::Point::kHistBeforeReserve,
+                                 canvas::qualification::Point::kHistReady}) {
+            observer->count = 0;
+            qualification->armed = point;
+            auto blocked = canvas::qualification::DesignHistoryAccess::prepare(
+                rt.history, plan, {rt.objects, rt.ledger}, guardedAfter, generation, intent);
+            EXPECT_FALSE(blocked);
+            ASSERT_GT(observer->count, 0U);
+            EXPECT_EQ(observer->events[observer->count - 1U].point, point);
+            EXPECT_TRUE(observer->events[observer->count - 1U].rejectionSelected);
+            EXPECT_EQ(observer->events[observer->count - 1U].historySize, 1U);
+            EXPECT_EQ(observer->events[observer->count - 1U].historyCursor, 0U);
+            EXPECT_FALSE(qualification->armed);
+            EXPECT_EQ(rt.history.size(), 1U);
+            EXPECT_TRUE(rt.history.canRedo()); EXPECT_FALSE(rt.history.canUndo());
+            EXPECT_EQ(rt.generation.current(), generation);
+            EXPECT_EQ(rt.clock.lastCommittedOrdinal(), ordinal);
+            EXPECT_FALSE(rt.ledger.find(forwardId));
+        }
+        qualification->armed = canvas::qualification::Point::kSemPublish;
+        auto cancelled = canvas::qualification::DesignHistoryAccess::prepare(
+            rt.history, plan, {rt.objects, rt.ledger}, guardedAfter, generation, intent);
+        ASSERT_TRUE(cancelled);
+        EXPECT_FALSE(qualification->armed);
+        cancelled.reset();
+        EXPECT_TRUE(rt.history.canRedo());
+    }
+    ASSERT_TRUE(rt.history.redo()); // Existing ordinary History remains usable.
+    ASSERT_TRUE(rt.history.undo());
+#endif
+
+    StagedObjectView presentBefore(rt.objects);
+    presentBefore.stageDesignState(DesignStateV1{});
+    StagedObjectView presentAfter(static_cast<const ObjectStore&>(presentBefore));
+    presentAfter.stageDesignState(state);
+    ASSERT_TRUE(presentAfter.stageCreate(object));
+    std::get<EditDesignStateOpV1>(plan.operation.payload).before = DesignStateV1{};
+    const auto present = prepareDesignHistory(plan, {presentBefore, rt.ledger}, presentAfter);
+    ASSERT_TRUE(present);
+    ASSERT_TRUE(present->before.back().designState);
+    EXPECT_EQ(*present->before.back().designState, DesignStateV1{});
+    EXPECT_FALSE(rt.ledger.find(forwardId));
+}
+
+TEST(SectionHistory,InjectedSingleDesignAdmissionConsumesOnlyCommitCallback) {
+    using namespace canvas::semantic::internal;
+    struct Runtime final : HistoryRuntime<ReferenceObjectStore> {
+        const PreparedApplyPlan* plan = nullptr;
+        const StagedObjectView* after = nullptr;
+        bool already = false, failAfterAdmission = false, repeatAdmission = false, repeatedWasAdmitted = false;
+        std::optional<SemanticGeneration> historyAdmissionGeneration() const noexcept override {
+            return generation.current();
+        }
+        DesignSubmitDisposition submitDesignAdmitted(const Operation& requested, OperationAdmission& admission,
+            DesignCommit commit, void* context) noexcept override {
+            try {
+                if (already) return DesignSubmitDisposition::kAlreadyApplied;
+                if (repeatAdmission && plan && after) {
+                    auto wrong = *plan;
+                    wrong.operation.document_id = DocumentId{ObjectId::fromUint64(604)};
+                    const bool first = admission.admit(wrong, {objects, ledger}, *after);
+                    const bool second = admission.admit(*plan, {objects, ledger}, *after);
+                    repeatedWasAdmitted = first || second;
+                    return DesignSubmitDisposition::kRejected;
+                }
+                if (!plan || !after || !admission.admit(*plan, {objects, ledger}, *after) || failAfterAdmission)
+                    return DesignSubmitDisposition::kRejected;
+                // This is an injected owner response, not an engine apply or ledger publication.
+                const auto before = generation.current();
+                const CanonicalCommitRecord record{requested.id, ApplySource::kLocalInteraction,
+                    before, SemanticGeneration(before.value() + 1U), {RuntimeEpoch(37), CommitOrdinal(1)},
+                    ChangeSet::fromChanges(before, SemanticGeneration(before.value() + 1U), {}, {}, false, true)};
+                commit(context, record, plan->operation);
+                return DesignSubmitDisposition::kApplied;
+            } catch (const std::bad_alloc&) { return DesignSubmitDisposition::kRejected; }
+        }
+    } rt;
+    ASSERT_TRUE(rt.history.executeUndoable(operation(InsertObjectsOp{{section()}})));
+    ASSERT_TRUE(rt.history.undo());
+    ASSERT_TRUE(rt.history.canRedo());
+    const OperationId forwardId{ObjectId::fromUint64(600)};
+    FrameContentV1 frame;
+    frame.axis = DesignAxis::kHorizontal;
+    frame.width = {DesignSizing::kFixed, 20}; frame.height = {DesignSizing::kFixed, 20};
+    frame.main_align = DesignAlign::kStart; frame.cross_align = DesignAlign::kStart;
+    ObjectRecord object;
+    object.id = ObjectId::fromUint64(602); object.kind = ObjectKind::kFrame; object.kind_version = 1;
+    object.placement.order_key = OrderKey({1}); object.content = frame;
+    IdentityRecord identity;
+    identity.key = {IdentityScope::kDocument, object.id, {}, {}};
+    identity.role = IdentityRole::kObject; identity.origin.initial_role = identity.role;
+    identity.origin.creation_operation = forwardId;
+    DesignStateV1 state; state.document_identities = {identity};
+    EditDesignStateOpV1 edit; edit.after = state; edit.objects = {{object.id, std::nullopt, object}};
+    PreparedApplyPlan plan;
+    plan.operation = {forwardId, DocumentId{ObjectId::fromUint64(603)}, 1, 1, edit};
+    plan.creates.push_back(object); plan.design_state.emplace(state);
+    StagedObjectView after(rt.objects);
+    after.stageDesignState(state); ASSERT_TRUE(after.stageCreate(object));
+    rt.plan = &plan; rt.after = &after;
+    rt.failAfterAdmission = true;
+    EXPECT_FALSE(rt.history.executeUndoable(plan.operation));
+    EXPECT_TRUE(rt.history.canRedo()); EXPECT_EQ(rt.history.size(), 1U);
+    rt.failAfterAdmission = false; rt.already = true;
+    EXPECT_TRUE(rt.history.executeUndoable(plan.operation));
+    EXPECT_TRUE(rt.history.canRedo()); EXPECT_EQ(rt.history.size(), 1U);
+    rt.already = false;
+    auto mismatch = plan.operation;
+    mismatch.document_id = DocumentId{ObjectId::fromUint64(604)};
+    EXPECT_FALSE(rt.history.executeUndoable(mismatch));
+    EXPECT_TRUE(rt.history.canRedo());
+    rt.repeatAdmission = true;
+    EXPECT_FALSE(rt.history.executeUndoable(plan.operation));
+    EXPECT_FALSE(rt.repeatedWasAdmitted);
+    EXPECT_TRUE(rt.history.canRedo());
+    rt.repeatAdmission = false;
+    ASSERT_TRUE(rt.history.executeUndoable(plan.operation));
+    EXPECT_TRUE(rt.history.canUndo()); EXPECT_FALSE(rt.history.canRedo());
+    EXPECT_EQ(rt.history.size(), 1U);
+    EXPECT_FALSE(rt.ledger.find(forwardId)); // Injected callback did not publish an operation.
+}
+
+TEST(SectionHistory,DesignStateExpectationChecksAbsenceAndCompleteValue) {
+    IndexedObjectStore base;
+    StagedObjectView view(base);
+    HistoryExpectation expected;
+    expected.aspect = HistoryAspect::kDesignState;
+    EXPECT_TRUE(historyExpectationsMatch(view, std::span(&expected, 1)));
+    DesignStateV1 state;
+    state.active_mode_id = ObjectId::fromUint64(34);
+    view.stageDesignState(state);
+    EXPECT_FALSE(historyExpectationsMatch(view, std::span(&expected, 1)));
+    expected.designState = std::make_shared<const DesignStateV1>(state);
+    EXPECT_TRUE(historyExpectationsMatch(view, std::span(&expected, 1)));
+    state.active_mode_id = ObjectId::fromUint64(35);
+    view.stageDesignState(state);
+    EXPECT_FALSE(historyExpectationsMatch(view, std::span(&expected, 1)));
+    view.stageDesignState(std::nullopt);
+    EXPECT_FALSE(historyExpectationsMatch(view, std::span(&expected, 1)));
+}
+
+TEST(SectionHistory,SubstitutedAdmittedOperationCannotReplaceRequestedHistory) {
+    struct Runtime final : HistoryRuntime<IndexedObjectStore> {
+        bool substitute = false;
+        SubmitResult submitAdmitted(const Operation& requested, ApplySource source,
+                                   OperationAdmission& admission) override {
+            if (!substitute) return HistoryRuntime<IndexedObjectStore>::submitAdmitted(requested, source, admission);
+            auto other = requested;
+            other.payload = InsertObjectsOp{{section(4)}};
+            const auto result = engine.apply(other, source, objects, ledger, generation, clock, &admission);
+            return result.disposition == ApplyDisposition::kApplied ?
+                SubmitResult::acceptedResult() : SubmitResult::rejected();
+        }
+    } rt;
+    ASSERT_TRUE(rt.history.executeUndoable(operation(InsertObjectsOp{{section()}})));
+    ASSERT_TRUE(rt.history.undo());
+    const auto ordinal = rt.clock.lastCommittedOrdinal();
+    rt.substitute = true;
+    const auto requested = operation(InsertObjectsOp{{section(3)}}, 1003);
+    EXPECT_FALSE(rt.history.executeUndoable(requested));
+    EXPECT_FALSE(rt.objects.contains(section(3).id));
+    EXPECT_FALSE(rt.objects.contains(section(4).id));
+    EXPECT_FALSE(rt.ledger.find(requested.id));
+    EXPECT_EQ(rt.clock.lastCommittedOrdinal(), ordinal);
+    EXPECT_EQ(rt.history.size(), 1U);
+    EXPECT_TRUE(rt.history.canRedo());
+    EXPECT_FALSE(rt.history.canUndo());
+}
+TEST(SectionHistory,InjectedAcceptedWithoutAdmissionDoesNotAdvanceUndoCursor) {
+    struct Runtime final : HistoryRuntime<IndexedObjectStore> {
+        bool injectAccepted = false;
+        SubmitResult submitAdmitted(const Operation& requested, ApplySource source,
+                                   OperationAdmission& admission) override {
+            if (injectAccepted) return SubmitResult::acceptedResult();
+            return HistoryRuntime<IndexedObjectStore>::submitAdmitted(requested, source, admission);
+        }
+    } rt;
+    ASSERT_TRUE(rt.history.executeUndoable(operation(InsertObjectsOp{{section()}})));
+    const auto ordinal = rt.clock.lastCommittedOrdinal();
+    rt.injectAccepted = true;
+    EXPECT_FALSE(rt.history.undo());
+    EXPECT_TRUE(rt.objects.contains(section().id));
+    EXPECT_EQ(rt.clock.lastCommittedOrdinal(), ordinal);
+    EXPECT_EQ(rt.history.size(), 1U);
+    EXPECT_TRUE(rt.history.canUndo());
+    EXPECT_FALSE(rt.history.canRedo());
+    rt.injectAccepted = false;
+    ASSERT_TRUE(rt.history.undo());
+    ASSERT_TRUE(rt.history.redo());
+}
+TEST(SectionHistory,LedgerChecksForwardAndActualUndoBeforeRedo) {
+    struct FilteredLedger final : AppliedOperationView {
+        const AppliedOperationView* source = nullptr;
+        std::optional<OperationId> hidden;
+        std::optional<AppliedOperationEntry> find(const OperationId& id) const override {
+            if (hidden && *hidden == id) return std::nullopt;
+            return source->find(id);
+        }
+    };
+    struct Runtime final : HistoryRuntime<IndexedObjectStore> {
+        FilteredLedger view;
+        Runtime() { view.source = &ledger; }
+        const AppliedOperationView* acceptedOperations() const noexcept override { return &view; }
+    } rt;
+    const auto forward = operation(InsertObjectsOp{{section()}});
+    ASSERT_TRUE(rt.history.executeUndoable(forward));
+    rt.view.hidden = forward.id;
+    EXPECT_FALSE(rt.history.undo());
+    EXPECT_TRUE(rt.history.canUndo());
+    rt.view.hidden.reset();
+    ASSERT_TRUE(rt.history.undo());
+    ASSERT_EQ(rt.submitted.size(), 2U);
+    rt.view.hidden = rt.submitted.back();
+    EXPECT_FALSE(rt.history.redo());
+    EXPECT_TRUE(rt.history.canRedo());
+    EXPECT_FALSE(rt.objects.contains(section().id));
+    rt.view.hidden.reset();
+    ASSERT_TRUE(rt.history.redo());
+    EXPECT_TRUE(rt.objects.contains(section().id));
+    ASSERT_EQ(rt.submitted.size(), 3U);
+    rt.view.hidden = rt.submitted.back();
+    EXPECT_FALSE(rt.history.undo());
+    EXPECT_TRUE(rt.history.canUndo());
+    EXPECT_TRUE(rt.objects.contains(section().id));
+    rt.view.hidden.reset();
+    ASSERT_TRUE(rt.history.undo());
+    ASSERT_TRUE(rt.history.executeUndoable(operation(InsertObjectsOp{{section(3)}}, 1003)));
+    EXPECT_FALSE(rt.history.canRedo());
+}
+TEST(SectionHistory,InjectedSingleOperationIntentTracksCommittedLineage) {
+    struct Runtime final : HistoryRuntime<IndexedObjectStore> {
+        bool reject = false;
+        std::optional<OperationId> hidden;
+        struct View final : AppliedOperationView {
+            const Runtime* owner = nullptr;
+            std::optional<AppliedOperationEntry> find(const OperationId& id) const override {
+                if (owner->hidden == id) return std::nullopt;
+                return owner->ledger.find(id);
+            }
+        } view;
+        Runtime() { view.owner = this; history.setIntentSubmitter(this, &submitIntent); }
+        const AppliedOperationView* acceptedOperations() const noexcept override { return &view; }
+        static bool submitIntent(void* context, std::span<const Operation> operations,
+                                 std::span<const HistoryExpectation>, EditorHistory::IntentCommit commit,
+                                 void* commitContext) {
+            auto& rt = *static_cast<Runtime*>(context);
+            if (rt.reject || operations.size() != 1U) return false;
+            const auto result = rt.engine.apply(operations.front(), ApplySource::kUndoRedo,
+                rt.objects, rt.ledger, rt.generation, rt.clock);
+            if (result.disposition != ApplyDisposition::kApplied) return false;
+            rt.submitted.push_back(operations.front().id);
+            commit(commitContext);
+            return true;
+        }
+    } rt;
+    const auto forward = operation(InsertObjectsOp{{section()}});
+    const auto inverse = operation(DeleteObjectsOp{{section().id}}, 101);
+    ASSERT_EQ(rt.engine.apply(forward, ApplySource::kLocalInteraction, rt.objects, rt.ledger,
+                              rt.generation, rt.clock).disposition, ApplyDisposition::kApplied);
+    auto entry = rt.history.prepareIntentRecord({forward}, {inverse}, {}, {});
+    ASSERT_TRUE(entry);
+    rt.history.commitPrepared(std::move(*entry));
+    rt.reject = true;
+    EXPECT_FALSE(rt.history.undo());
+    EXPECT_TRUE(rt.history.canUndo());
+    rt.reject = false;
+    ASSERT_TRUE(rt.history.undo());
+    rt.hidden = rt.submitted.back();
+    EXPECT_FALSE(rt.history.redo());
+    EXPECT_TRUE(rt.history.canRedo());
+    rt.hidden.reset();
+    ASSERT_TRUE(rt.history.redo());
+    rt.hidden = rt.submitted.back();
+    EXPECT_FALSE(rt.history.undo());
+    EXPECT_TRUE(rt.history.canUndo());
+    rt.hidden.reset();
+    EXPECT_TRUE(rt.history.undo());
+}
+TEST(SectionHistory,InjectedDesignIntentRequestsOwnerCandidateAfterFreshId) {
+    struct Runtime final : HistorySubmitPort, AppliedOperationView {
+        EditorHistory history{*this};
+        std::vector<Operation> accepted;
+        std::uint64_t nonce = 2000;
+        unsigned constructs = 0, commits = 0;
+        bool rejectCandidate = true;
+        bool rejectSubmission = false;
+        bool alreadyCompensation = false;
+        bool corruptOrder = false;
+        bool sawRetainedRedoRoot = false;
+        bool throwCandidate = false, staleGeneration = false;
+        std::uint64_t fakeGeneration = 0;
+        bool reservationActive = false, tryReentry = false, reentryRejected = false;
+        unsigned reservations = 0, releases = 0;
+        struct Token final : DesignOperationIdReservation {
+            Runtime& owner;
+            OperationId value;
+            Token(Runtime& runtime, OperationId id) : owner(runtime), value(id) {}
+            ~Token() noexcept override { owner.reservationActive = false; ++owner.releases; }
+            OperationId id() const noexcept override { return value; }
+        };
+        Runtime() { history.setIntentSubmitter(this, &submitIntent); }
+        OperationId allocateOperationId() override { return OperationId{ObjectId::fromUint64(nonce++)}; }
+        SubmitResult submit(std::span<const Operation>, ApplySource) override { return SubmitResult::rejected(); }
+        std::optional<SemanticGeneration> historyAdmissionGeneration() const noexcept override {
+            return SemanticGeneration(fakeGeneration + (staleGeneration && reservationActive ? 1U : 0U));
+        }
+        const AppliedOperationView* acceptedOperations() const noexcept override { return this; }
+        std::optional<AppliedOperationEntry> find(const OperationId& id) const override {
+            for (const auto& op : accepted) if (op.id == id) return AppliedOperationEntry{op, std::nullopt};
+            return std::nullopt;
+        }
+        std::unique_ptr<DesignOperationIdReservation> reserveDesignCompensationId() noexcept override {
+            if (reservationActive) return {};
+            try {
+                auto token = std::make_unique<Token>(*this, OperationId{ObjectId::fromUint64(nonce)});
+                reservationActive = true;
+                ++reservations;
+                return token;
+            } catch (const std::bad_alloc&) { return {}; }
+        }
+        std::optional<Operation> constructReservedDesignHistoryInverse(const Operation& original,
+            const DesignOperationIdReservation& token) override {
+            ++constructs;
+            if (!reservationActive || token.id() != OperationId{ObjectId::fromUint64(nonce)}) return std::nullopt;
+            if (tryReentry) {
+                tryReentry = false;
+                const bool undoRejected = !history.undo();
+                const auto object = section(7);
+                const bool recordRejected = !history.record(operation(InsertObjectsOp{{object}}, 700),
+                    {operation(DeleteObjectsOp{{object.id}}, 701)});
+                reentryRejected = undoRejected && recordRejected;
+            }
+            if (throwCandidate) throw std::runtime_error("injected candidate failure");
+            if (rejectCandidate) return std::nullopt;
+            auto candidate = original;
+            candidate.id = token.id();
+            auto& edit = std::get<EditDesignStateOpV1>(candidate.payload);
+            std::swap(edit.before, edit.after);
+            for (auto& transition : edit.objects) std::swap(transition.before, transition.after);
+            if (corruptOrder) std::reverse(edit.objects.begin(), edit.objects.end());
+            if (!edit.after) edit.after = DesignStateV1{}; // Injected retained root.
+            edit.inverse_of_operation_id = original.id;
+            return candidate;
+        }
+        static bool submitIntent(void* context, std::span<const Operation> operations,
+                                 std::span<const HistoryExpectation> expectations, EditorHistory::IntentCommit commit,
+                                 void* commitContext) {
+            auto& rt = *static_cast<Runtime*>(context);
+            if (rt.rejectSubmission || operations.size() != 1U) return false;
+            if (rt.commits == 1U) {
+                rt.sawRetainedRedoRoot = std::any_of(expectations.begin(), expectations.end(), [](const auto& item) {
+                    return item.aspect == HistoryAspect::kDesignState && static_cast<bool>(item.designState);
+                });
+            }
+            rt.accepted.push_back(operations.front());
+            ++rt.commits;
+            commit(commitContext);
+            return true;
+        }
+        DesignSubmitDisposition submitReservedDesignCompensation(const Operation& candidate,
+            std::span<const HistoryExpectation> expectations, DesignOperationIdReservation& token,
+            DesignCommit commit, void* context) noexcept override {
+            try {
+                if (!reservationActive || token.id() != candidate.id ||
+                    token.id() != OperationId{ObjectId::fromUint64(nonce)}) return DesignSubmitDisposition::kRejected;
+                if (rejectSubmission) return DesignSubmitDisposition::kRejected;
+                if (alreadyCompensation) return DesignSubmitDisposition::kAlreadyApplied;
+                if (commits == 1U) {
+                    sawRetainedRedoRoot = std::any_of(expectations.begin(), expectations.end(), [](const auto& item) {
+                        return item.aspect == HistoryAspect::kDesignState && static_cast<bool>(item.designState);
+                    });
+                }
+                accepted.push_back(candidate); // Injected ledger, not an Engine publication.
+                const CanonicalCommitRecord record{candidate.id, ApplySource::kUndoRedo,
+                    SemanticGeneration(fakeGeneration), SemanticGeneration(fakeGeneration + 1U),
+                    {RuntimeEpoch(37), CommitOrdinal(fakeGeneration + 1U)},
+                    ChangeSet::fromChanges(SemanticGeneration(fakeGeneration), SemanticGeneration(fakeGeneration + 1U), {}, {}, false, true)};
+                ++fakeGeneration;
+                ++commits;
+                ++nonce; // Injected owner consumes once after its simulated commit.
+                commit(context, record, accepted.back());
+                return DesignSubmitDisposition::kApplied;
+            } catch (const std::bad_alloc&) { return DesignSubmitDisposition::kRejected; }
+        }
+    } rt;
+    EditDesignStateOpV1 edit;
+    edit.after = DesignStateV1{};
+    const auto first = section(2), second = section(3);
+    edit.objects = {{first.id, std::nullopt, first}, {second.id, std::nullopt, second}};
+    const auto forward = operation(edit);
+    rt.accepted.push_back(forward); // Injected ledger, not an engine commit.
+    EditorHistory::PreparedEntry entry;
+    entry.forward = forward;
+    entry.inverse.push_back(forward);
+    entry.intentForwards.push_back(forward);
+    entry.admissionRequired = true;
+    entry.before.push_back({first.id, std::nullopt, HistoryAspect::kWholeRecord, {}});
+    entry.before.push_back({second.id, std::nullopt, HistoryAspect::kWholeRecord, {}});
+    HistoryExpectation absent;
+    absent.aspect = HistoryAspect::kDesignState;
+    entry.before.push_back(absent);
+    rt.history.commitPrepared(std::move(entry)); // Injected history, not production admission.
+    EXPECT_FALSE(rt.history.undo());
+    EXPECT_EQ(rt.constructs, 1U);
+    EXPECT_EQ(rt.commits, 0U);
+    EXPECT_EQ(rt.nonce, 2000U);
+    EXPECT_FALSE(rt.reservationActive);
+    EXPECT_TRUE(rt.history.canUndo());
+    rt.rejectCandidate = false;
+    rt.throwCandidate = true;
+    EXPECT_FALSE(rt.history.undo());
+    EXPECT_EQ(rt.nonce, 2000U);
+    EXPECT_FALSE(rt.reservationActive);
+    EXPECT_TRUE(rt.history.canUndo());
+    rt.throwCandidate = false;
+    rt.staleGeneration = true;
+    EXPECT_FALSE(rt.history.undo());
+    EXPECT_EQ(rt.nonce, 2000U);
+    EXPECT_FALSE(rt.reservationActive);
+    EXPECT_TRUE(rt.history.canUndo());
+    rt.staleGeneration = false;
+    rt.rejectSubmission = true;
+    rt.tryReentry = true;
+    EXPECT_FALSE(rt.history.undo());
+    EXPECT_EQ(rt.commits, 0U);
+    EXPECT_TRUE(rt.reentryRejected);
+    EXPECT_EQ(rt.nonce, 2000U);
+    EXPECT_FALSE(rt.reservationActive);
+    EXPECT_TRUE(rt.history.canUndo());
+    rt.rejectSubmission = false;
+    rt.alreadyCompensation = true;
+    EXPECT_FALSE(rt.history.undo());
+    EXPECT_EQ(rt.commits, 0U);
+    EXPECT_EQ(rt.nonce, 2000U);
+    EXPECT_FALSE(rt.reservationActive);
+    EXPECT_TRUE(rt.history.canUndo());
+    rt.alreadyCompensation = false;
+    rt.corruptOrder = true;
+    EXPECT_FALSE(rt.history.undo());
+    EXPECT_EQ(rt.commits, 0U);
+    EXPECT_EQ(rt.nonce, 2000U);
+    EXPECT_FALSE(rt.reservationActive);
+    EXPECT_TRUE(rt.history.canUndo());
+    rt.corruptOrder = false;
+    ASSERT_TRUE(rt.history.undo());
+    EXPECT_EQ(rt.accepted.back().id, OperationId{ObjectId::fromUint64(2000)});
+    ASSERT_TRUE(rt.history.redo());
+    EXPECT_TRUE(rt.sawRetainedRedoRoot);
+    EXPECT_EQ(rt.accepted.back().id, OperationId{ObjectId::fromUint64(2001)});
+    EXPECT_FALSE(rt.history.undo()); // Longer chain is unsupported.
+    EXPECT_EQ(rt.commits, 2U);
+    EXPECT_EQ(rt.nonce, 2002U);
+    EXPECT_FALSE(rt.reservationActive);
+    EXPECT_EQ(rt.reservations, rt.releases);
 }
 TEST(SectionHistory,SetSectionContentUsesRealInverseAndPreservesRedoOnRejection) {
     HistoryRuntime<IndexedObjectStore> rt;

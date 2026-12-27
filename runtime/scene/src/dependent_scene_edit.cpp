@@ -3,6 +3,7 @@
 #include "canvas/scene/hierarchy_geometry.hpp"
 #include "canvas/semantic/change_set.hpp"
 #include "world_record_projection.hpp"
+#include "design_projection_fence.hpp"
 
 #include <unordered_set>
 
@@ -39,6 +40,8 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareDepen
         if (!direct.insert(change.object_id).second) return rebuild();
         const auto* before = find(change.object_id);
         const auto* after = post.find(change.object_id);
+        if ((before && scene::internal::unverifiedFrame(before->kind, before->content.get())) ||
+            (after && scene::internal::unverifiedFrame(after->kind, after->content))) return rebuild();
         if (change.flags == Flags::kCreated) {
             if (before || !after || !change.changed_fields.empty()) return rebuild();
             ++expected;
@@ -109,6 +112,7 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareDepen
     IdSet evaluate = direct;
     bool hasAttachedLinks = false, retainedContainer = false;
     for (const auto& r : _projection.records) {
+        if (scene::internal::unverifiedFrame(r.kind, r.content.get())) return rebuild();
         if (changesGroups && (r.kind == Kind::kGroup || r.kind == Kind::kSection) &&
             !direct.contains(r.objectId)) retainedContainer = true;
         if (r.kind != Kind::kConnector || direct.contains(r.objectId)) continue;
@@ -150,6 +154,7 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareDepen
         context = post.allObjects();
     }
     const auto world = scene::projectWorldObjects(context);
+    if (world.size() != context.size()) return rebuild();
     scene::ConnectorRouteBatch routes(world, deferConnectorRoutes_);
     RuntimeSceneProjection patch{post.generation(), {}};
     for (const auto& object : world) {

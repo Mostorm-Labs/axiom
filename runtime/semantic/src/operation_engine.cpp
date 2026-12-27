@@ -1,3 +1,5 @@
+#include "component_identity_projection.hpp"
+#include "component_profile.hpp"
 #include "canvas/semantic/operation_engine.hpp"
 
 #include "canvas/semantic/applied_operation_ledger.hpp"
@@ -11,6 +13,11 @@
 #include "canvas/semantic/staged_object_view.hpp"
 #include "change_set_builder.hpp"
 #include "protobuf_codec_internal.hpp"
+#include "design_state_plan.hpp"
+#include "design_identity_preflight.hpp"
+#include "design_document_audit.hpp"
+#include "theme_profile.hpp"
+#include "accepted_operation_access.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -72,9 +79,16 @@ class PreparedOperationIntent::State final {
         : objects(store), applied(ledger) {
         stages.push_back(std::make_unique<StagedObjectView>(store));
     }
+#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
+    ~State() { canvas::qualification::clearGroup(qualification.get()); }
+    std::shared_ptr<canvas::qualification::State> qualification;
+    bool qualified = false;
+#endif
     std::vector<std::unique_ptr<StagedObjectView>> stages;
     IndexedObjectStore& objects;
     AppliedOperationLedger& applied;
+    const SemanticGenerationState* generationOwner = nullptr;
+    const CanonicalCommitClock* clockOwner = nullptr;
     SemanticGeneration basis;
     CommitOrdinal ordinal;
     RuntimeEpoch epoch;
@@ -169,18 +183,200 @@ ApplyResult OperationEngine::commitErase(PreparedEraseOperation& prepared,ApplyS
 std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareIntent(
     std::span<const Operation> operations, ApplySource source, IndexedObjectStore& objects,
     ResourceManifest& manifest, AppliedOperationLedger& applied,
-    const SemanticGenerationState& generation, const CanonicalCommitClock& clock) const try {
+    const SemanticGenerationState& generation, const CanonicalCommitClock& clock) const {
+    return prepareIntentInternal(operations, source, objects, manifest, applied, generation, clock, false);
+}
+
+std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareFirstFrameIntent(
+    const Operation& operation, IndexedObjectStore& objects, ResourceManifest& manifest,
+    AppliedOperationLedger& applied, const SemanticGenerationState& generation,
+    const CanonicalCommitClock& clock) const {
+    if (!internal::boundedFirstEmptyFrameInput(operation)) {
+        // Only the private owner lane can stage a component. Ordinary
+        // prepare/apply and external replay retain their existing fence.
+        const auto* edit = std::get_if<EditDesignStateOpV1>(&operation.payload);
+        if (!edit || !edit->after || edit->inverse_of_operation_id || !edit->text_transitions.empty() ||
+            edit->objects.size() > 2 || edit->before != objects.designState() ||
+            !validateEnvelope(operation, OperationFieldPresence{true,true}).ok() ||
+            !validatePayloadStructure(operation).ok()) return {};
+        if (!edit->before) {
+            if (objects.size() || generation.current().value() || clock.lastCommittedOrdinal().value() ||
+                !internal::firstComponent(operation, manifest) ||
+                internal::preflightIdentityTransition(operation.document_id, operation.id, {},
+                    edit->after->document_identities, applied).issue !=
+                    internal::IdentityPreflightIssue::kNeedsFinalValidation) return {};
+        }
+        const auto normalized = normalizeOperation(operation);
+        if (!normalized.ok() || normalized.value.payload != operation.payload) return {};
+        PreparedApplyPlan plan;
+        plan.operation = operation;
+        if (!internal::prepareDesignStateTransitions(*edit, objects, plan).ok()) return {};
+        if (edit->before) {
+            if (objects.size() != 1 || !plan.deletes.empty()) return {};
+            const auto prior = objects.allObjects();
+            if (prior.size() != 1) return {};
+            StagedObjectView next(objects);
+            for (const auto& item : plan.replacements) if (!next.stageReplace(item)) return {};
+            for (const auto& item : plan.creates) if (!next.stageCreate(item)) return {};
+            const auto live = next.allObjects();
+            std::vector<internal::IdentityMigration> migrations;
+            if (live.size() == 2) {
+                if (!internal::exactComponentDetach(*edit->before, prior.front(), *edit->after,
+                        live, operation.id, manifest)) return {};
+                for (const auto& identity : edit->before->document_identities) {
+                    if (identity.role != internal::IdentityRole::kInstance &&
+                        identity.role != internal::IdentityRole::kMaterialized) continue;
+                    internal::IdentityMigration migration;
+                    migration.key = identity.key;
+                    migration.before_role = identity.role;
+                    migration.before_owner = identity.current_owner;
+                    migration.before_path = identity.current_path;
+                    migration.after_role = internal::IdentityRole::kObject;
+                    migrations.push_back(migration);
+                }
+            } else if (live.size() != 1 || !internal::componentOccurrence(*edit->before, prior.front(), manifest) ||
+                       !internal::componentOccurrence(*edit->after, live.front(), manifest)) return {};
+            if (internal::preflightComponentIdentityProjection(*edit->before, prior, edit->before->document_identities,
+                    *edit->after, live, edit->after->document_identities, migrations).issue !=
+                    internal::ComponentIdentityIssue::kNeedsFinalValidation ||
+                internal::preflightIdentityTransition(operation, applied, migrations).issue !=
+                    internal::IdentityPreflightIssue::kNeedsFinalValidation) return {};
+            // Instance property changes may leave the design root identical.
+            plan.design_state.emplace(edit->after);
+        }
+        return prepareIntentInternal(std::span<const Operation>(&operation, 1), ApplySource::kLocalInteraction,
+            objects, manifest, applied, generation, clock, false, &plan);
+    }
+    return prepareIntentInternal(std::span<const Operation>(&operation, 1), ApplySource::kLocalInteraction,
+        objects, manifest, applied, generation, clock, true);
+}
+
+std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareFirstFrameCompensationIntent(
+    const Operation& operation, IndexedObjectStore& objects, ResourceManifest& manifest,
+    AppliedOperationLedger& applied, const SemanticGenerationState& generation,
+    const CanonicalCommitClock& clock, std::span<const ObjectRecord> legacy) const try {
+    const auto* edit = std::get_if<EditDesignStateOpV1>(&operation.payload);
+    if (!legacy.empty() || !edit || !edit->inverse_of_operation_id || !edit->before || !edit->after ||
+        edit->objects.size() != 1 || !edit->text_transitions.empty() || operation.id.isZero() ||
+        operation.document_id.isZero() || manifest.schema_version != 1 || !manifest.entries.empty() ||
+        !manifest.retired_entries.empty() || objects.designState() != edit->before ||
+        internal::AcceptedOperationAccess::find(applied, operation.id)) return {};
+    const auto* original = internal::AcceptedOperationAccess::find(applied, *edit->inverse_of_operation_id);
+    if (!original || original->document_id != operation.document_id) return {};
+    const auto* originalEdit = std::get_if<EditDesignStateOpV1>(&original->payload);
+    if (!originalEdit) return {};
+    const auto* forward = original;
+    if (originalEdit->inverse_of_operation_id) {
+        forward = internal::AcceptedOperationAccess::find(applied, *originalEdit->inverse_of_operation_id);
+        if (!forward || forward->document_id != operation.document_id) return {};
+    }
+    if (!internal::boundedFirstEmptyFrameInput(*forward) && !internal::firstComponent(*forward, manifest)) return {};
+    const auto expected = internal::constructAcceptedIdentityInverse(*original, objects, operation.id, applied, legacy);
+    if (!expected || expected->id != operation.id || expected->document_id != operation.document_id ||
+        expected->schema_version != operation.schema_version || expected->payload_version != operation.payload_version ||
+        expected->payload != operation.payload ||
+        internal::preflightIdentityTransition(operation, applied, legacy).issue != internal::IdentityPreflightIssue::kNeedsFinalValidation ||
+        !validateEnvelope(operation, OperationFieldPresence{true, true}).ok() || !validatePayloadStructure(operation).ok()) return {};
+    const auto normalized = normalizeOperation(operation);
+    if (!normalized.ok() || normalized.value.payload != operation.payload) return {};
+    const auto& transition = edit->objects.front();
+    const auto* current = objects.find(transition.object_id);
+    if ((transition.before ? (!current || *current != *transition.before) : current != nullptr) ||
+        (transition.before && transition.after) || (!transition.before && !transition.after) ||
+        objects.size() != (transition.before ? 1U : 0U)) return {};
+    const auto currentObjects = current ? std::span<const ObjectRecord>{current, 1} : std::span<const ObjectRecord>{};
+    const auto nextObjects = transition.after ? std::span<const ObjectRecord>{&*transition.after, 1} : std::span<const ObjectRecord>{};
+    if (internal::auditDesignDocument(*edit->before, currentObjects, manifest).issue != internal::DesignDocumentAuditIssue::kNeedsFinalValidation ||
+        internal::auditDesignDocument(*edit->after, nextObjects, manifest).issue != internal::DesignDocumentAuditIssue::kNeedsFinalValidation) return {};
+    PreparedApplyPlan plan;
+    plan.operation = operation;
+    plan.design_state.emplace(edit->after);
+    if (transition.before) plan.deletes.push_back(transition.object_id);
+    else plan.creates.push_back(*transition.after);
+    return prepareIntentInternal(std::span<const Operation>(&operation, 1), ApplySource::kUndoRedo,
+        objects, manifest, applied, generation, clock, false, &plan);
+} catch (...) { return {}; }
+
+std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareThemeIntent(
+    const Operation& operation, IndexedObjectStore& objects, ResourceManifest& manifest,
+    AppliedOperationLedger& applied, const SemanticGenerationState& generation,
+    const CanonicalCommitClock& clock) const try {
+    const auto* edit = std::get_if<EditDesignStateOpV1>(&operation.payload);
+    if (!edit || !edit->after || edit->inverse_of_operation_id || !edit->text_transitions.empty() ||
+        operation.document_id.isZero() || operation.id.isZero() || internal::AcceptedOperationAccess::find(applied, operation.id) ||
+        !internal::boundedThemePalette(*edit->after) || edit->before != objects.designState()) return {};
+    std::vector<ObjectRecord> live;
+    const auto count = edit->after->ranges.empty() ? 1U : 3U;
+    if (!edit->before) {
+        if (!edit->after->definitions.empty() || objects.size() || generation.current().value() || clock.lastCommittedOrdinal().value() ||
+            edit->objects.size() != count) return {};
+        for (const auto& o : edit->objects) {
+            if (o.before || !o.after) return {};
+            live.push_back(*o.after);
+        }
+    } else if (!edit->after->definitions.empty() && edit->before->modes.empty()) {
+        if (!edit->objects.empty() || objects.size() != 1 || generation.current().value() != 1 ||
+            clock.lastCommittedOrdinal().value() != 1 || internal::componentThemeBase(*edit->after) != edit->before ||
+            edit->before->document_identities.size() != 4) return {};
+        const auto creation = edit->before->document_identities.front().origin.creation_operation;
+        if (!creation || !internal::AcceptedOperationAccess::find(applied, *creation)) return {};
+        live = objects.allObjects();
+    } else {
+        if (!edit->objects.empty() || objects.size() != count || !internal::boundedThemePalette(*edit->before) ||
+            edit->before->active_mode_id == edit->after->active_mode_id) return {};
+        auto expected = *edit->before;
+        expected.active_mode_id = edit->after->active_mode_id;
+        if (expected != *edit->after) return {};
+        live = objects.allObjects();
+    }
+    using namespace internal;
+    const auto ledger = [](const DesignStateV1& state) {
+        auto ids = state.document_identities;
+        ids.insert(ids.end(), state.scoped_identities.begin(), state.scoped_identities.end());
+        return ids;
+    };
+    if (!validThemeGraph(*edit->after, live, manifest) ||
+        preflightIdentityTransition(operation.document_id, operation.id,
+            edit->before ? ledger(*edit->before) : std::vector<IdentityRecord>{},
+            ledger(*edit->after), applied).issue != IdentityPreflightIssue::kNeedsFinalValidation ||
+        !validateEnvelope(operation, OperationFieldPresence{true, true}).ok() || !validatePayloadStructure(operation).ok() ||
+        !SemanticCodec::measureProtobufOperation(operation).ok()) return {};
+    PreparedApplyPlan plan;
+    plan.operation = operation;
+    if (!prepareDesignStateTransitions(*edit, objects, plan).ok()) return {};
+    return prepareIntentInternal({&operation, 1}, ApplySource::kLocalInteraction, objects, manifest,
+                                 applied, generation, clock, false, &plan);
+} catch (const std::bad_alloc&) { return {}; }
+
+std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareIntentInternal(
+    std::span<const Operation> operations, ApplySource source, IndexedObjectStore& objects,
+    ResourceManifest& manifest, AppliedOperationLedger& applied,
+    const SemanticGenerationState& generation, const CanonicalCommitClock& clock, bool firstFrame,
+    const PreparedApplyPlan* verifiedDesignPlan) const try {
 #if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
-    // The new path must never bypass the existing qualification checkpoints.
-    // Its hook-aware implementation is not yet available.
-    (void)operations; (void)source; (void)objects; (void)manifest; (void)applied;
-    (void)generation; (void)clock;
-    return {};
-#else
-    if (operations.empty() || clock.runtimeEpoch().value() == 0 ||
+    if (canvas::qualification::observing(fc08Qualification_)) return {};
+    canvas::qualification::FaultScope fault{fc08Qualification_.get()};
+    canvas::qualification::ApplyContext qualification{fc08Qualification_.get(), this,
+        generation.current().value(), clock.lastCommittedOrdinal().value(), canvas::qualification::kApplyPlan};
+#endif
+    if (operations.empty() || (verifiedDesignPlan && (firstFrame || operations.size() != 1 || (source != ApplySource::kUndoRedo && source != ApplySource::kLocalInteraction) ||
+        verifiedDesignPlan->operation.id != operations.front().id)) || (firstFrame && (operations.size() != 1 ||
+        source != ApplySource::kLocalInteraction ||
+        !internal::boundedFirstEmptyFrameInput(operations.front()))) || clock.runtimeEpoch().value() == 0 ||
         operations.size() > std::numeric_limits<std::uint64_t>::max() - generation.current().value() ||
         operations.size() > std::numeric_limits<std::uint64_t>::max() - clock.lastCommittedOrdinal().value()) return {};
+    // One intent belongs to one document. The Runtime also checks its own
+    // document before calling this API; keep this invariant in Semantic too.
+    const auto document = operations.front().document_id;
+    for (const auto& operation : operations)
+        if (operation.document_id != document) return {};
     auto state = std::make_unique<PreparedOperationIntent::State>(objects, applied);
+#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
+    state->qualification = fc08Qualification_;
+    state->qualified = true;
+#endif
+    state->generationOwner = &generation;
+    state->clockOwner = &clock;
     state->basis = generation.current();
     state->ordinal = clock.lastCommittedOrdinal();
     state->epoch = clock.runtimeEpoch();
@@ -202,11 +398,20 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareIntent(
         if ((kind != OperationKind::kSetTransforms && kind != OperationKind::kPatchProperties &&
              kind != OperationKind::kInsertObjects && kind != OperationKind::kRestoreObjects &&
              kind != OperationKind::kDeleteObjects && kind != OperationKind::kSetSectionContent &&
-             kind != OperationKind::kEditContainerTopology && kind != OperationKind::kEditTable) || !ids.insert(operation.id).second) return {};
+             kind != OperationKind::kEditContainerTopology && kind != OperationKind::kEditTable &&
+             !((firstFrame || verifiedDesignPlan) && kind == OperationKind::kEditDesignState)) || !ids.insert(operation.id).second) return {};
         const auto& beforeState = *state->stages.back();
-        auto prepared = prepare(operation, {beforeState, applied, &manifest});
+        auto prepared = verifiedDesignPlan ? PrepareResult{PrepareDisposition::kPrepared, {}, *verifiedDesignPlan}
+                                             : prepare(operation, {beforeState, applied, &manifest});
         if (prepared.disposition != PrepareDisposition::kPrepared || !prepared.plan ||
             prepared.plan->manifest) return {};
+#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
+        qualification.generation = state->basis.value() + state->plans.size();
+        qualification.ordinal = state->ordinal.value() + state->plans.size();
+        qualification.resources = canvas::qualification::kApplyPlan;
+        if (canvas::qualification::notify(&qualification, canvas::qualification::Point::kSemStaged,
+                                          prepared.plan->operation)) return {};
+#endif
         const auto i = state->plans.size();
         internal::observeIntentPrepare(100U, i);
         auto storage = internal::ObjectStoreMutator::prepareContainerPlan(objects, *prepared.plan, true, &beforeState, i);
@@ -218,6 +423,11 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareIntent(
         auto reservation = applied.reserveContainerEntry(prepared.plan->operation, true);
         internal::observeIntentPrepare(105U, i);
         if (!storage || !changes || !reservation) return {};
+#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
+        qualification.resources |= canvas::qualification::kChangeSet;
+        if (canvas::qualification::notify(&qualification, canvas::qualification::Point::kSemReserved,
+                                          prepared.plan->operation)) return {};
+#endif
         internal::observeIntentPrepare(106U, i);
         auto afterState = std::make_unique<StagedObjectView>(static_cast<const ObjectStore&>(beforeState));
         for (const auto& item : prepared.plan->creates)
@@ -226,6 +436,7 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareIntent(
             if (!afterState->stageReplace(item)) return {};
         for (const auto& id : prepared.plan->deletes)
             if (!afterState->stageDelete(id)) return {};
+        if (prepared.plan->design_state) afterState->stageDesignState(*prepared.plan->design_state);
         internal::observeIntentPrepare(107U, i);
         const auto before = SemanticGeneration(state->basis.value() + i);
         const auto after = SemanticGeneration(before.value() + 1U);
@@ -239,23 +450,74 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareIntent(
         state->storage.push_back(std::move(storage));
         state->ledger.push_back(std::move(*reservation));
     }
-    return std::unique_ptr<PreparedOperationIntent>(new PreparedOperationIntent(std::move(state)));
+    auto result = std::unique_ptr<PreparedOperationIntent>(new PreparedOperationIntent(std::move(state)));
+#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
+    fault.state = nullptr; // The prepared intent owns fault cleanup until cancellation or commit.
 #endif
+    return result;
 } catch (const std::bad_alloc&) { return {}; }
 
 bool OperationEngine::commitIntent(PreparedOperationIntent& intent, SemanticGenerationState& generation,
                                    CanonicalCommitClock& clock) const noexcept {
     auto& s = *intent.state_;
-    if (s.consumed || generation.current() != s.basis || clock.runtimeEpoch() != s.epoch ||
-        clock.lastCommittedOrdinal() != s.ordinal) return false;
+    if (s.consumed || &generation != s.generationOwner || &clock != s.clockOwner ||
+        generation.current() != s.basis || clock.runtimeEpoch() != s.epoch ||
+        clock.lastCommittedOrdinal() != s.ordinal) {
+#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
+        if (s.qualified) canvas::qualification::clearGroup(s.qualification.get());
+#endif
+        return false;
+    }
+#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
+    if (s.qualified && canvas::qualification::observing(s.qualification)) {
+        canvas::qualification::clearGroup(s.qualification.get());
+        return false;
+    }
+    canvas::qualification::ApplyContext qualification{s.qualification.get(), this, s.basis.value(),
+        s.ordinal.value(), canvas::qualification::kApplyPlan | canvas::qualification::kChangeSet};
+    if (s.qualified) for (std::size_t i = 0; i < s.plans.size(); ++i) {
+        qualification.generation = s.records[i].before_generation.value();
+        qualification.ordinal = s.records[i].commit_stamp.ordinal.value() - 1U;
+        if (canvas::qualification::notify(&qualification, canvas::qualification::Point::kSemPublish,
+                                          s.plans[i].operation)) {
+            canvas::qualification::clearGroup(s.qualification.get());
+            return false;
+        }
+    }
+#endif
+    // A private first Frame intent always has one reserved node. Check its
+    // exact envelope before publication, then insert it before the no-fail
+    // store swap. No observer can see the intermediate ledger state.
+    const bool frame = s.plans.size() == 1 && s.plans.front().operation.kind() == OperationKind::kEditDesignState;
+    if (frame) {
+        const auto& operation = s.plans.front().operation;
+        if (s.ledger.size() != 1 || !s.ledger.front() || s.ledger.front().key() != operation.id) return false;
+        const auto& reserved = s.ledger.front().mapped().canonical_operation;
+        if (reserved.id != operation.id || reserved.document_id != operation.document_id ||
+            reserved.schema_version != operation.schema_version || reserved.payload_version != operation.payload_version ||
+            reserved.payload != operation.payload ||
+            !s.applied.recordReservedOrApplied(operation, std::move(s.ledger.front()))) return false;
+    }
     s.consumed = true;
     for (std::size_t i = 0; i < s.plans.size(); ++i) {
         s.storage[i]->publish();
-        if (!s.applied.recordReservedOrApplied(s.plans[i].operation, std::move(s.ledger[i])))
+        if (!frame && !s.applied.recordReservedOrApplied(s.plans[i].operation, std::move(s.ledger[i])))
             std::terminate();
         generation.commitSuccessor(s.records[i].after_generation);
         clock.commitSuccessor(s.records[i].commit_stamp.ordinal);
     }
+#if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
+    if (s.qualified) {
+        qualification.resources |= canvas::qualification::kPublished;
+        for (std::size_t i = 0; i < s.plans.size(); ++i) {
+            qualification.generation = s.records[i].after_generation.value();
+            qualification.ordinal = s.records[i].commit_stamp.ordinal.value();
+            (void)canvas::qualification::notify(&qualification, canvas::qualification::Point::kSemDone,
+                                                 s.plans[i].operation);
+        }
+        canvas::qualification::clearGroup(s.qualification.get());
+    }
+#endif
     return true;
 }
 namespace {
@@ -276,11 +538,19 @@ bool admitPlan(OperationAdmission* admission, const PreparedApplyPlan& plan,
     for (const auto& r : plan.replacements) if (!after.stageReplace(r)) return false;
     for (const auto& id : plan.deletes) if (!after.stageDelete(id)) return false;
     if (plan.background) after.stageDocumentBackground(*plan.background);
+    if (plan.design_state) after.stageDesignState(*plan.design_state);
     return admission->admit(plan, context, after) &&
         generation.current() == basisGeneration && clock.lastCommittedOrdinal() == basisOrdinal;
 }
 }
 PrepareResult OperationEngine::prepare(const Operation& operation, const StatefulValidationContext& context) const {
+    // No ordinary mutation may bypass design reference validation. Until the
+    // complete cross-domain validator is wired into every operation, reject
+    // mutations of a design-bearing document rather than corrupt references.
+    if (context.objects.designState())
+        return {PrepareDisposition::kRejected, {StatefulIssue::kInvalidApplicability}, std::nullopt};
+    if (operation.kind() == OperationKind::kEditDesignState && !internal::boundedFirstEmptyFrameInput(operation))
+        return {PrepareDisposition::kRejected, {StatefulIssue::kInvalidApplicability}, std::nullopt};
     // Typed/direct/replay mutation uses the same envelope, normalization and
     // structural admission before the stateful planner. There is no V1 bypass.
     if (!validateEnvelope(operation, OperationFieldPresence{true, true}).ok()) {
@@ -315,6 +585,8 @@ ApplyResult OperationEngine::apply(
     if (!prepared.plan.has_value()) {
         std::terminate();
     }
+    if (operation.kind() == OperationKind::kEditDesignState)
+        return {ApplyDisposition::kRejected, {StatefulIssue::kInvalidApplicability}, CommitBlockReason::kNone, std::nullopt};
 
     if (!admitPlan(admission, *prepared.plan, {objects, applied_operations}, generation, canonical_commit_clock))
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
@@ -386,6 +658,8 @@ ApplyResult OperationEngine::apply(
     if (!prepared.plan.has_value()) {
         std::terminate();
     }
+    if (operation.kind() == OperationKind::kEditDesignState)
+        return {ApplyDisposition::kRejected, {StatefulIssue::kInvalidApplicability}, CommitBlockReason::kNone, std::nullopt};
     if (!admitPlan(admission, *prepared.plan, {objects, applied_operations}, generation, canonical_commit_clock))
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
     FC08_ENGINE_STAGED
@@ -449,6 +723,8 @@ ApplyResult OperationEngine::apply(
     if (prepared.disposition == PrepareDisposition::kRejected || !prepared.plan) {
         return {ApplyDisposition::kRejected, prepared.error, CommitBlockReason::kNone, std::nullopt};
     }
+    if (operation.kind() == OperationKind::kEditDesignState)
+        return {ApplyDisposition::kRejected, {StatefulIssue::kInvalidApplicability}, CommitBlockReason::kNone, std::nullopt};
     if (!admitPlan(admission, *prepared.plan, {objects, applied_operations, &manifest}, generation, canonical_commit_clock)) {
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
     }
@@ -514,6 +790,8 @@ ApplyResult OperationEngine::apply(
     if (prepared.disposition == PrepareDisposition::kRejected || !prepared.plan) {
         return {ApplyDisposition::kRejected, prepared.error, CommitBlockReason::kNone, std::nullopt};
     }
+    if (operation.kind() == OperationKind::kEditDesignState)
+        return {ApplyDisposition::kRejected, {StatefulIssue::kInvalidApplicability}, CommitBlockReason::kNone, std::nullopt};
     if (!admitPlan(admission, *prepared.plan, {objects, applied_operations, &manifest}, generation, canonical_commit_clock)) {
         return {ApplyDisposition::kRejected, {}, CommitBlockReason::kNone, std::nullopt};
     }

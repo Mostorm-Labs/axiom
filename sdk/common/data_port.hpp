@@ -4,6 +4,7 @@
 #include <canvas/semantic/codec.hpp>
 #include <iterator>
 #include <list>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <span>
 
@@ -25,11 +26,19 @@ class DataPort final {
     std::size_t maxPackets = 1024, maxBytes = 32 * 1024 * 1024, retainedBytes = 0;
     std::list<Packet> retained, prepared, receipts;
     Packet released;
+    // Saturate rather than wrap: a private reservation cannot survive an ABA
+    // replacement of the prepared list. Ordinary publication does not depend
+    // on this counter.
+    std::uint64_t preparedRevision = 0;
+    void invalidatePreparedRevision() noexcept {
+        if (preparedRevision != std::numeric_limits<std::uint64_t>::max()) ++preparedRevision;
+    }
+    void clearPrepared() noexcept { prepared.clear(); invalidatePreparedRevision(); }
 
     bool prepare(std::span<const semantic::Operation> operations) noexcept {
         if (!attached)
             return true;
-        prepared.clear();
+        clearPrepared();
         if (closing || fault || operations.size() > maxPackets - retained.size())
             return false;
         try {
@@ -37,7 +46,7 @@ class DataPort final {
             for (const auto& op : operations) {
                 auto encoded = semantic::SemanticCodec::encodeProtobufOperation(op);
                 if (!encoded.ok() || encoded.bytes.size() > maxBytes - reserved) {
-                    prepared.clear();
+                    clearPrepared();
                     return false;
                 }
                 reserved += encoded.bytes.size();
@@ -50,13 +59,13 @@ class DataPort final {
             }
             return true;
         } catch (...) {
-            prepared.clear();
+            clearPrepared();
             return false;
         }
     }
     bool prepareEncoded(const semantic::Operation& op,std::span<const std::uint8_t> bytes)noexcept{
-      prepared.clear();if(closing||fault||!bytes.size()||bytes.size()>maxBytes-retainedBytes||retained.size()>=maxPackets)return false;
-      try{Packet p;p.id=op.id;p.document=op.document_id;p.kind=op.kind();p.bytes.assign(bytes.begin(),bytes.end());prepared.push_back(std::move(p));return true;}catch(...){prepared.clear();return false;}
+      clearPrepared();if(closing||fault||!bytes.size()||bytes.size()>maxBytes-retainedBytes||retained.size()>=maxPackets)return false;
+      try{Packet p;p.id=op.id;p.document=op.document_id;p.kind=op.kind();p.bytes.assign(bytes.begin(),bytes.end());prepared.push_back(std::move(p));return true;}catch(...){clearPrepared();return false;}
     }
     const Packet* commit(const semantic::Operation& op,
                          const semantic::CanonicalCommitRecord& record) noexcept {
@@ -66,6 +75,11 @@ class DataPort final {
             fault = true;
             return nullptr;
         }
+        return &transferPrepared(record);
+    }
+    // Caller owns the validated front node. No user callback or allocation
+    // is permitted between its final validation and this list splice.
+    const Packet& transferPrepared(const semantic::CanonicalCommitRecord& record) noexcept {
         auto& p = prepared.front();
         p.stamp = record.commit_stamp;
         p.source = record.source;
@@ -73,7 +87,8 @@ class DataPort final {
         p.after = record.after_generation.value();
         retainedBytes += p.bytes.size();
         retained.splice(retained.end(), prepared, prepared.begin());
-        return &retained.back();
+        invalidatePreparedRevision();
+        return retained.back();
     }
     const Packet* latest() const noexcept {
         return retained.empty() ? (receipts.empty() ? nullptr : &receipts.back())

@@ -166,6 +166,15 @@ if(CANVAS_BUILD_RENDER OR CANVAS_BUILD_RF01)
   if(EMSCRIPTEN AND AXIOM_BUILD_JS_SDK)
     add_subdirectory(sdk/web)
   endif()
+  function(axiom_install_developer_headers)
+    # The expansion candidate and its owner-bound reader are Runtime implementation
+    # details. Neither is part of the source developer facade.
+    install(DIRECTORY runtime/foundation/include/ runtime/semantic/include/ runtime/input/include/
+      DESTINATION include
+      PATTERN "g5_observation.hpp" EXCLUDE
+      PATTERN "component_expansion_owner.hpp" EXCLUDE
+      PATTERN "component_expansion_candidate.hpp" EXCLUDE)
+  endfunction()
   # Initial C++ consumer profile: Windows x64 Release with the locked static
   # Semantic and Skia SDKs. Other platforms require their own package profile.
   if(AXIOM_INSTALL_DEVELOPER_COMPONENTS AND WIN32 AND MSVC AND NOT EMSCRIPTEN AND CANVAS_SEMANTIC_ENABLE_PROTOBUF AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS
@@ -174,7 +183,7 @@ if(CANVAS_BUILD_RENDER OR CANVAS_BUILD_RF01)
       canvas_runtime_render canvas_runtime_scene canvas_runtime_text canvas_runtime_ink
       canvas_runtime_input canvas_runtime_control canvas_runtime_semantic
       ARCHIVE DESTINATION lib)
-    install(DIRECTORY runtime/foundation/include/ runtime/semantic/include/ runtime/input/include/ DESTINATION include PATTERN "g5_observation.hpp" EXCLUDE)
+    axiom_install_developer_headers()
     install(FILES runtime/composition/include/canvas/runtime/runtime_composition.hpp
       runtime/composition/include/canvas/runtime/resource_binding.hpp DESTINATION include/canvas/runtime)
     install(FILES "${CANVAS_SKIA_SDK_ROOT}/runtime/windows/icudtl.dat" DESTINATION share/AxiomRuntime)
@@ -190,7 +199,7 @@ if(CANVAS_BUILD_RENDER OR CANVAS_BUILD_RF01)
     install(TARGETS canvas_runtime_composition canvas_runtime_editor canvas_runtime_interaction
       canvas_runtime_render canvas_runtime_scene canvas_runtime_text canvas_runtime_ink
       canvas_runtime_input canvas_runtime_control canvas_runtime_semantic ARCHIVE DESTINATION lib)
-    install(DIRECTORY runtime/foundation/include/ runtime/semantic/include/ runtime/input/include/ DESTINATION include PATTERN "g5_observation.hpp" EXCLUDE)
+    axiom_install_developer_headers()
     install(FILES runtime/composition/include/canvas/runtime/runtime_composition.hpp
       runtime/composition/include/canvas/runtime/resource_binding.hpp DESTINATION include/canvas/runtime)
     install(FILES runtime/composition/include/canvas/platform/web_runtime_adapter.hpp

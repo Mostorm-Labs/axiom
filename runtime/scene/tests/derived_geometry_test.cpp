@@ -61,8 +61,71 @@ bool frozen_triangle_geometry_and_transforms() {
     return true;
 }
 
+// Inject the derived geometry directly into the real precise-hit consumer.
+// This does not establish that a Frame was admitted or published by Runtime.
+bool frame_geometry_precise_hit() {
+    using namespace canvas;
+    DirectRenderScene render;
+    SceneRecord record{ObjectId::fromUint64(90), SceneOrderKey(1), SceneObjectKind::kShape,
+        static_cast<SceneRecordFlags>(5), {-20,0,100,100}, ContentRevision(1), {1,1}, {1,1},
+        {}, {}, {}, 0};
+    record.localTransform = {1, 1, -1, 1, 0, 0};
+    record.derivedGeometry = scene::FrameBoundaryGeometry{40, 20};
+    auto prepared = render.prepareReplace(std::span<const SceneRecord>(&record, 1), SceneRevision(1));
+    if (!prepared) return false;
+    render.commit(std::move(prepared.value()));
+    auto hit = render.preciseHitTest({record.objectId, {10,20}, 0});
+    auto aabbOnly = render.preciseHitTest({record.objectId, {35,5}, 0});
+    if (!hit || !hit.value().hit || !aabbOnly || aabbOnly.value().hit) return false;
+    record.derivedGeometry = scene::FrameBoundaryGeometry{0, 20};
+    prepared = render.prepareReplace(std::span<const SceneRecord>(&record, 1), SceneRevision(2));
+    if (!prepared) return false;
+    render.commit(std::move(prepared.value()));
+    hit = render.preciseHitTest({record.objectId, {0,0}, 10});
+    if (!hit || hit.value().hit) return false;
+    record.derivedGeometry = scene::FrameBoundaryGeometry{40, 20};
+    record.localTransform = {1, 0, 0, 0, 0, 0};
+    prepared = render.prepareReplace(std::span<const SceneRecord>(&record, 1), SceneRevision(3));
+    if (!prepared) return false;
+    render.commit(std::move(prepared.value()));
+    hit = render.preciseHitTest({record.objectId, {0,0}, 0});
+    return hit && !hit.value().hit;
+}
+
+// This tests the real Scene and spatial-index consumers with an injected
+// record. It does not authorize a semantic Frame or exercise Runtime commit.
+bool frame_scene_selection() {
+    using namespace canvas;
+    Scene scene(std::make_unique<DirectRenderScene>(), std::make_unique<UniformGridSpatialIndex>());
+    SceneRecord record{ObjectId::fromUint64(91), SceneOrderKey(1), SceneObjectKind::kFrame,
+        static_cast<SceneRecordFlags>(5), {-20,0,40,60}, ContentRevision(1), {1,1}, {1,1},
+        {1,1,-1,1,0,0}, scene::FrameBoundaryGeometry{40,20}, {}, 1};
+    if (!scene.replace({SceneRevision(1), {record}})) return false;
+    const auto inside = scene.hitTest({{10,20}, 0, {}, 1});
+    const auto outside = scene.hitTest({{35,5}, 0, {}, 1});
+    if (!inside || inside.value().frontToBack.size()!=1 || !outside || !outside.value().frontToBack.empty() ||
+        scene.publishedBounds()!=WorldRect{}) return false;
+    auto malformed = record;
+    malformed.derivedGeometry = std::monostate{};
+    if (scene.replace({SceneRevision(2), {malformed}}) || scene.revision()!=SceneRevision(1)) return false;
+    const auto unchanged = scene.hitTest({{10,20}, 0, {}, 1});
+    if (!unchanged || unchanged.value().frontToBack.size()!=1) return false;
+    record.derivedGeometry = scene::FrameBoundaryGeometry{0,20};
+    if (!scene.replace({SceneRevision(2), {record}})) return false;
+    const auto zero = scene.hitTest({{0,0}, 4, {}, 1});
+    if (!zero || !zero.value().frontToBack.empty()) return false;
+    record.derivedGeometry = scene::FrameBoundaryGeometry{40,20};
+    record.flags = SceneRecordFlags::kNone;
+    if (!scene.replace({SceneRevision(3), {record}})) return false;
+    const auto hidden = scene.hitTest({{10,20}, 0, {}, 1});
+    const auto region = scene.query({{-20,0,40,60}});
+    return hidden && hidden.value().frontToBack.empty() && region && region.value().backToFront.empty();
+}
+
 int main() {
     if (!frozen_triangle_geometry_and_transforms()) return EXIT_FAILURE;
+    if (!frame_geometry_precise_hit()) return EXIT_FAILURE;
+    if (!frame_scene_selection()) return EXIT_FAILURE;
     canvas::Scene scene(std::make_unique<canvas::DirectRenderScene>(), std::make_unique<canvas::UniformGridSpatialIndex>());
     canvas::SceneRecord record{canvas::ObjectId::fromUint64(1),canvas::SceneOrderKey(1),canvas::SceneObjectKind::kShape,
         static_cast<canvas::SceneRecordFlags>(5),{0,0,100,80},canvas::ContentRevision(1),{1,1},{1,1},canvas::semantic::Transform2D{},canvas::scene::DerivedGeometry{canvas::scene::TriangleGeometry{{50,0},{100,80},{0,80},{0,0,100,80}}}};

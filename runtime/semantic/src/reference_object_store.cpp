@@ -43,6 +43,11 @@ std::vector<ObjectRecord> ReferenceObjectStore::allObjects() const {
     return result;
 }
 
+bool ReferenceObjectStore::visitObjects(const std::function<bool(const ObjectRecord&)>& visitor) const {
+    for (const auto& record : records_) if (!visitor(record)) return false;
+    return true;
+}
+
 std::vector<ObjectRecord> ReferenceObjectStore::children(
     const std::optional<ObjectId>& parent_id) const {
     std::vector<ObjectRecord> result;
@@ -88,6 +93,7 @@ namespace canvas::semantic::internal {
 void ObjectStoreMutator::swapContents(ReferenceObjectStore& a, ReferenceObjectStore& b) noexcept {
     a.records_.swap(b.records_);
     swapDocumentBackground(a, b);
+    swapDesignState(a, b);
 }
 
 bool ObjectStoreMutator::insertFresh(ReferenceObjectStore& store, ObjectRecord record) {

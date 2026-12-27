@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <vector>
 
+namespace canvas::scene::internal { class FirstFrameRead; }
+namespace canvas::interaction { class CanvasEditingRuntime; }
 namespace canvas {
 
 enum class RuntimeUpdateDisposition : std::uint8_t {
@@ -92,6 +94,19 @@ class IncrementalRuntimeCoordinator final {
     }
 
   private:
+    friend class interaction::CanvasEditingRuntime;
+    [[nodiscard]] bool prepareFirstFrameCompensation(const scene::internal::FirstFrameRead&) noexcept;
+    [[nodiscard]] bool prepareComponentProjection(const ISemanticSceneCompiler&, const semantic::ObjectStore&,
+        const semantic::ResourceManifest&, semantic::SemanticGeneration) noexcept;
+    [[nodiscard]] bool prepareProjectedIntent(const ISemanticSceneCompiler&, const SceneCommitInput&, bool recovery,
+        const semantic::ObjectRecord* frame = nullptr, double width = 0, double height = 0);
+    [[nodiscard]] bool prepareThemeProjection(const ISemanticSceneCompiler&, const SceneCommitInput&,
+        const semantic::ObjectRecord* frame, double width, double height);
+    [[nodiscard]] bool prepareFirstFrameIntent(const scene::internal::FirstFrameRead&);
+    // Synchronous owner-only reservation for verified flat design graphs.
+    [[nodiscard]] bool prepareFirstFrameRecovery(const semantic::ObjectRecord*,
+        const semantic::DesignStateV1&, const semantic::ResourceManifest&, semantic::DocumentId,
+        semantic::SemanticGeneration, std::uint64_t resourceEpoch, std::uint64_t manifestRevision) noexcept;
     friend class IncrementalRuntimeTestAccess;
     using TestPublicationObserver = void (*)(void*) noexcept;
     void setTestPublicationObserver(TestPublicationObserver observer, void* context) noexcept {

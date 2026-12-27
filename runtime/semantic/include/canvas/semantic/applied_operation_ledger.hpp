@@ -8,6 +8,7 @@
 namespace canvas::semantic {
 
 class OperationEngine;
+namespace internal { class AcceptedOperationAccess; }
 
 class AppliedOperationLedger final : public AppliedOperationView {
   public:
@@ -17,6 +18,7 @@ class AppliedOperationLedger final : public AppliedOperationView {
   private:
     friend class OperationEngine;
     friend class PreparedEraseOperation;
+    friend class internal::AcceptedOperationAccess;
 
     [[nodiscard]] bool recordApplied(const Operation& canonical_operation);
     using ReservedEntry = std::map<OperationId, AppliedOperationEntry>::node_type;

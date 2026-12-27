@@ -2,6 +2,8 @@
 
 #include "object_record_semantics_internal.hpp"
 #include "container_operation_internal.hpp"
+#include "design_state_normalization.hpp"
+#include "design_value_validation.hpp"
 
 #include "canvas/semantic/canonical_numeric.hpp"
 
@@ -331,6 +333,60 @@ bool normalizeSection(SectionContent& value) {
            normalizeDouble(value.padding) && normalizeDouble(value.header_height);
 }
 
+bool normalizeDesignValue(DesignValue& value) {
+    return std::visit([](auto& item) -> bool {
+        using Item = std::decay_t<decltype(item)>;
+        if constexpr (std::is_same_v<Item, ColorValue>) return normalizeColor(item);
+        else if constexpr (std::is_same_v<Item, double>) return normalizeDouble(item);
+        else if constexpr (std::is_same_v<Item, TextStyle>) return normalizeTextStyle(item);
+        else return false;
+    }, value);
+}
+
+bool sourcePathLess(const SourcePath& a, const SourcePath& b) {
+    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](const auto& left, const auto& right) {
+        return left.definition_id == right.definition_id ? left.source_object_id < right.source_object_id
+                                                          : left.definition_id < right.definition_id;
+    });
+}
+
+bool normalizeFrame(FrameContentV1& frame) {
+    if (frame.children.size() > 4096) return false;
+    const auto dimension = [](DesignDimension& value) {
+        return !value.fixed_value || normalizeDouble(*value.fixed_value);
+    };
+    if (!dimension(frame.width) || !dimension(frame.height) || !normalizeDouble(frame.padding_left) ||
+        !normalizeDouble(frame.padding_top) || !normalizeDouble(frame.padding_right) ||
+        !normalizeDouble(frame.padding_bottom) || !normalizeDouble(frame.gap)) return false;
+    if (!frame.children.empty() && !sortUnique(frame.children, [](const auto& a, const auto& b) { return a.object_id < b.object_id; })) return false;
+    for (auto& child : frame.children)
+        if ((child.width && !dimension(*child.width)) || (child.height && !dimension(*child.height))) return false;
+    return internal::validFrameContentV1(frame);
+}
+
+bool normalizeInstance(ComponentInstanceContentV1& instance) {
+    if (instance.mappings.size() > 65535 || instance.overrides.size() > 65535) return false;
+    for (const auto& item : instance.mappings) if (!internal::validSourcePath(item.source)) return false;
+    for (const auto& item : instance.overrides) {
+        if (item.masked_child && !internal::validSourcePath(*item.masked_child)) return false;
+        if (item.target && item.target->instance_source && !internal::validSourcePath(*item.target->instance_source)) return false;
+    }
+    if (!instance.mappings.empty() && !sortUnique(instance.mappings, [](const auto& a, const auto& b) {
+            return sourcePathLess(a.source, b.source);
+        })) return false;
+    if (!instance.overrides.empty() && !sortUnique(instance.overrides, [](const auto& a, const auto& b) {
+            return a.override_id < b.override_id;
+        })) return false;
+    for (auto& item : instance.overrides) {
+        if (auto* value = std::get_if<PropertyValue>(&item.value)) {
+            if (!normalizePropertyValue(*value)) return false;
+        } else if (auto* value = std::get_if<DesignValue>(&item.value)) {
+            if (!normalizeDesignValue(*value)) return false;
+        }
+    }
+    return internal::validInstanceContentV1(instance);
+}
+
 bool normalizeContent(ObjectContent& content) {
     return std::visit(
         [](auto& value) -> bool {
@@ -396,6 +452,10 @@ bool normalizeContent(ObjectContent& content) {
                 return normalizeSection(value);
             } else if constexpr (std::is_same_v<Item, StickyContent>) {
                 return normalizeDouble(value.width) && normalizeDouble(value.height);
+            } else if constexpr (std::is_same_v<Item, FrameContentV1>) {
+                return normalizeFrame(value);
+            } else if constexpr (std::is_same_v<Item, ComponentInstanceContentV1>) {
+                return normalizeInstance(value);
             } else {
                 return true;
             }
@@ -540,6 +600,9 @@ bool normalizeOperationPayload(OperationPayload& payload) {
                 for (std::size_t i = 1; i < value.removes.size(); ++i) if (value.removes[i-1] == value.removes[i]) return false;
                 for (std::size_t i = 1; i < value.reactivations.size(); ++i) if (value.reactivations[i-1].entry.resource_id == value.reactivations[i].entry.resource_id) return false;
                 return true;
+            } else if constexpr (std::is_same_v<Item, EditDesignStateOpV1>) {
+                // Encoding normalization is independent of staged admission.
+                return internal::normalizeDesignOperation(value);
             } else {
                 if (!validObjectId(value.object_id)) return false;
                 return normalizeConnector(value.content);
@@ -561,6 +624,79 @@ bool internal::normalizeSectionContent(SectionContent& content) {
 
 bool internal::normalizeObjectRecord(ObjectRecord& object) {
     return normalizeObject(object);
+}
+
+bool internal::normalizeDesignState(DesignStateV1& state) {
+    if (state.definitions.size() > 65535 || state.variables.size() > 4096 || state.modes.size() > 256 ||
+        state.bindings.size() > 65535 || state.local_overrides.size() > 65535 || state.ranges.size() > 65535 ||
+        state.document_identities.size() > 65535 || state.scoped_identities.size() > 65535 ||
+        state.bindings.size() > 65536 - state.local_overrides.size()) return false;
+    for (const auto& definition : state.definitions) if (definition.source_objects.size() > 4096) return false;
+    for (const auto& mode : state.modes) if (mode.values.size() > 65535) return false;
+    for (const auto& binding : state.bindings)
+        if (binding.target.instance_source && !validSourcePath(*binding.target.instance_source)) return false;
+    for (const auto& item : state.local_overrides)
+        if (item.target.instance_source && !validSourcePath(*item.target.instance_source)) return false;
+    const auto sortBy = [](auto& values, auto key) {
+        return values.empty() || sortUnique(values, [&](const auto& a, const auto& b) { return key(a) < key(b); });
+    };
+    if (!sortBy(state.definitions, [](const auto& x) { return x.definition_id; }) ||
+        !sortBy(state.variables, [](const auto& x) { return x.variable_id; }) ||
+        !sortBy(state.modes, [](const auto& x) { return x.mode_id; }) ||
+        !sortBy(state.bindings, [](const auto& x) { return x.binding_id; }) ||
+        !sortBy(state.local_overrides, [](const auto& x) { return x.override_id; }) ||
+        !sortBy(state.ranges, [](const auto& x) { return x.range_id; }) ||
+        !sortBy(state.document_identities, [](const auto& x) { return internal::identityKeyOrder(x.key); }) ||
+        !sortBy(state.scoped_identities, [](const auto& x) { return internal::identityKeyOrder(x.key); })) return false;
+    for (auto& definition : state.definitions) {
+        if (!sortBy(definition.source_objects, [](const auto& x) { return x.id; })) return false;
+        for (auto& object : definition.source_objects) if (!normalizeObject(object)) return false;
+    }
+    for (auto& variable : state.variables) if (!normalizeDesignValue(variable.default_value)) return false;
+    for (auto& mode : state.modes) {
+        if (!sortBy(mode.values, [](const auto& x) { return x.variable_id; })) return false;
+        for (auto& value : mode.values) if (!normalizeDesignValue(value.value)) return false;
+    }
+    for (auto& value : state.local_overrides) if (!normalizeDesignValue(value.value)) return false;
+    return validDesignStateSyntax(state);
+}
+
+bool internal::normalizeDesignOperation(EditDesignStateOpV1& operation) {
+    if (operation.objects.size() > 65535 || operation.text_transitions.size() > 65535 ||
+        (operation.inverse_of_operation_id && operation.inverse_of_operation_id->isZero())) return false;
+    if ((operation.before && !normalizeDesignState(*operation.before)) ||
+        (operation.after && !normalizeDesignState(*operation.after))) return false;
+    if (!operation.objects.empty() && !sortUnique(operation.objects, [](const auto& a, const auto& b) {
+            return a.object_id < b.object_id;
+        })) return false;
+    if (!operation.text_transitions.empty() && !sortUnique(operation.text_transitions, [](const auto& a, const auto& b) {
+            return internal::designTextOwnerKey(a.owner) < internal::designTextOwnerKey(b.owner);
+        })) return false;
+    std::size_t repairCount = 0;
+    for (auto& transition : operation.text_transitions) {
+        if (transition.repairs.size() > 65535 - repairCount) return false;
+        repairCount += transition.repairs.size();
+        if (!transition.repairs.empty() && !sortUnique(transition.repairs, [](const auto& a, const auto& b) {
+                return std::pair{a.step_index, a.range_id} < std::pair{b.step_index, b.range_id};
+            })) return false;
+        if (!normalizeRichTextDelta(transition.delta) || !internal::validDesignTextTransition(transition)) return false;
+    }
+    const bool changesState = operation.before != operation.after || std::any_of(operation.objects.begin(),
+        operation.objects.end(), [](const auto& item) { return item.before != item.after; });
+    if (!changesState) return false;
+    std::vector<ObjectId> guardedObjects;
+    for (const auto& transition : operation.text_transitions)
+        if (!transition.owner.definition_id) guardedObjects.push_back(transition.owner.object_id);
+    std::sort(guardedObjects.begin(), guardedObjects.end());
+    for (auto& item : operation.objects) {
+        const bool guardedText = operation.inverse_of_operation_id ||
+            std::binary_search(guardedObjects.begin(), guardedObjects.end(), item.object_id);
+        if (item.object_id.isZero() || (!item.before && !item.after) ||
+            (item.before && (item.before->id != item.object_id || !normalizeObject(*item.before))) ||
+            (item.after && (item.after->id != item.object_id || !normalizeObject(*item.after))) ||
+            (item.before && item.after && *item.before == *item.after && !guardedText)) return false;
+    }
+    return true;
 }
 
 NormalizeResult normalizeOperation(const Operation& input) {

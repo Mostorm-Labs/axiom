@@ -1,4 +1,10 @@
 #include <canvas/runtime/runtime_composition.hpp>
+#if __has_include(<canvas/semantic/component_expansion_owner.hpp>) || \
+    __has_include(<canvas/semantic/component_expansion_candidate.hpp>) || \
+    __has_include(<canvas/interaction/canvas_editing_runtime.hpp>)
+#error "Developer SDK exposes private component expansion or editing headers"
+#endif
+
 
 #include <cstdio>
 #include <filesystem>
