@@ -35,7 +35,7 @@ class Selection(Repository):
             self.write(path, change)
         return self.plan(self.start, self.commit(), **kwargs)
 
-    def test_only_a_trusted_legacy_floor_can_require_demo_hosts(self):
+    def version_sync(self):
         from tools.ci.test_scope import ScopeTests
         from tools.ci import version_scope as version
 
@@ -50,17 +50,51 @@ class Selection(Repository):
         base = self.commit()
         for p in paths:
             self.write(p, version.render(p, old[p], sdk, (mcp[0], mcp[0])))
-        normal = self.plan(base, self.commit(), current=True)
-        self.assertEqual(normal["selected"], ["identity"])
-        self.write(version.PLAN, json.dumps({"unsignedWindows": sdk[1]}, indent=2) + "\n")
-        tip = self.commit()
+        return base, self.commit(), mixed, sdk[1]
+
+    def test_patch_sync_requires_shipping_consumers(self):
+        base, tip, _, _ = self.version_sync()
+        normal = self.plan(base, tip, current=True)
+        # docs/sdk-version-pr.md: reproduce the contract independently of VERSION_CHECKS.
+        self.assertEqual(normal["selected"], [
+            "android", "apple", "ci", "identity", "macos", "protocol_package",
+            "release", "web", "windows",
+        ])
+        self.assertEqual(normal["apple_targets"], [
+            "adapter", "ios-arm64", "ios-simulator-arm64", "macos-arm64",
+        ])
+        self.assertTrue(normal["simulator"])
+
+    def test_patch_sync_excludes_demo_hosts(self):
+        base, tip, _, _ = self.version_sync()
+        plan = self.plan(base, tip, current=True)
+        self.assertFalse({"rn", "rnw", "windows_remote"} & set(plan["selected"]))
+        self.assertFalse(any(t.startswith(("rn-", "rnw-")) for t in plan["targets"]))
+
+    def missing_plan_field(self):
+        from tools.ci import version_scope as version
+        base, _, mixed, patch_version = self.version_sync()
+        self.write(version.PLAN, json.dumps({"unsignedWindows": patch_version}, indent=2) + "\n")
+        return base, self.commit(), mixed
+
+    def test_missing_plan_field_rejects_exact_sync(self):
+        base, tip, _ = self.missing_plan_field()
         removed = self.plan(base, tip, current=True)
         self.assertNotIn("rn-apple", removed["targets"])
         self.assertTrue({"release", "web", "windows"} <= set(removed["selected"]))
+        self.assertFalse(any(r["rule"] == "reproduced patch metadata" for r in removed["reasons"]))
+
+    def test_only_a_trusted_legacy_floor_can_require_demo_hosts(self):
+        base, tip, _ = self.missing_plan_field()
+        removed = self.plan(base, tip, current=True)
+        self.assertNotIn("rn-apple", removed["targets"])
         floor = self.plan(base, tip, mode="legacy")
         self.assertIn("rn-apple", floor["targets"])
         impact.apply_floor(removed, floor)
         self.assertIn("rn-apple", removed["targets"])
+
+    def test_mixed_patch_sync_keeps_native_checks_without_demo_hosts(self):
+        base, _, mixed = self.missing_plan_field()
         for p in mixed:
             with self.subTest(path=p):
                 self.write(p, "changed")
