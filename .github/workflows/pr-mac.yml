@@ -2,6 +2,9 @@ name: PR hosted Mac
 on:
   workflow_call:
     inputs:
+      local_bundle:
+        type: boolean
+        default: false
       check_targets:
         type: boolean
         default: false
@@ -23,24 +26,68 @@ on:
       target_proof:
         value: ${{ jobs.verify.outputs.target_proof }}
       evidence:
-        value: ${{ jobs.verify.outputs.evidence }}
+        value: ${{ jobs.proxy.outputs.evidence || jobs.verify.outputs.evidence }}
       darwin:
-        value: ${{ jobs.verify.outputs.darwin }}
+        value: ${{ jobs.proxy.outputs.darwin || jobs.verify.outputs.darwin }}
       native:
-        value: ${{ jobs.verify.outputs.native }}
+        value: ${{ jobs.proxy.outputs.native || jobs.verify.outputs.native }}
       device:
-        value: ${{ jobs.verify.outputs.device }}
+        value: ${{ jobs.proxy.outputs.device || jobs.verify.outputs.device }}
       simulator:
-        value: ${{ jobs.verify.outputs.simulator }}
+        value: ${{ jobs.proxy.outputs.simulator || jobs.verify.outputs.simulator }}
       adapter:
-        value: ${{ jobs.verify.outputs.adapter }}
+        value: ${{ jobs.proxy.outputs.adapter || jobs.verify.outputs.adapter }}
 permissions:
   contents: read
   actions: read
 jobs:
+  proxy:
+    name: Apple request bundle ${{ github.sha }} ${{ join(fromJSON(inputs.apple_targets), ',') }}${{ contains(fromJSON(inputs.selected), 'mac_host') && ',mac_host' || '' }}
+    if: inputs.local_bundle && !inputs.check_targets && !contains(fromJSON(inputs.selected), 'headless')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 270
+    outputs:
+      route: ${{ steps.check.outputs.route }}
+      evidence: ${{ steps.check.outputs.evidence }}
+      darwin: ${{ steps.check.outputs.darwin }}
+      native: ${{ steps.check.outputs.native }}
+      device: ${{ steps.check.outputs.device }}
+      simulator: ${{ steps.check.outputs.simulator }}
+      adapter: ${{ steps.check.outputs.adapter }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/routing
+      - id: observe
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          retries: 3
+          result-encoding: string
+          script: |
+            return await require('./.github/routing/apple-result.cjs')({
+              github, context, core, role:'bundle', base:context.payload.pull_request.base.sha
+            })
+      - id: check
+        env:
+          MODE: proxy
+          PARENT: ${{ github.run_id }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          MERGE: ${{ github.sha }}
+          RESULT: ${{ steps.observe.outputs.result }}
+          PR_POLICY: ${{ vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first' }}
+          REVIEW: ${{ vars.AXIOM_APPLE_REVIEW }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/routing/pr_bundle.py
   verify:
+    needs: proxy
     name: Hosted Mac verification
-    if: github.event_name == 'pull_request'
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      ((!inputs.local_bundle && needs.proxy.result == 'skipped') ||
+       (inputs.local_bundle && needs.proxy.result == 'success' && needs.proxy.outputs.route == 'hosted'))
     runs-on: macos-15
     timeout-minutes: 360
     outputs:

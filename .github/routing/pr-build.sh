@@ -1,4 +1,48 @@
 set -euo pipefail
+if [[ "$ROLE" == bundle ]]; then
+  export GITHUB_SHA="$MERGE"
+  selected=$(python3.12 -c 'import json, os; print(" ".join(json.loads(os.environ["BUNDLE_IDENTITY"])["roles"]))')
+  failed=0
+  for role in $selected; do
+    case "$role" in
+      mac_host|macos-arm64|ios-arm64|ios-simulator-arm64|adapter) ;;
+      *) exit 1 ;;
+    esac
+    mkdir "$HOME/$role"
+    if [[ "$role" == adapter ]]; then
+      git worktree add --detach "$HOME/reference" "$MERGE"
+      (cd "$HOME/reference" && HOME="$HOME/$role" ROLE="$role" /bin/bash "$0") || failed=1
+    else
+      HOME="$HOME/$role" ROLE="$role" /bin/bash "$0" || failed=1
+    fi
+  done
+  test "$failed" = 0
+  python3.12 - <<'PYTHON'
+import json, os, subprocess
+from pathlib import Path
+from tools.ci.pr_mac import verify_files, TARGETS
+identity = json.loads(os.environ["BUNDLE_IDENTITY"])
+if identity["tree"] != subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip():
+    raise ValueError("Wrong checkout")
+selected = identity["roles"]
+steps = {key for key, role in TARGETS.items() if role in selected}
+if "adapter" in selected:
+    steps.add("adapter")
+adapter = Path.home() / "reference/verification/evidence/g0/gt-g0-13"
+verify_files(Path("out"), adapter, steps, os.environ, identity["tree"])
+proof = {"identity":identity}
+for role in selected:
+    if role == "mac_host":
+        proof[role] = "passed"
+    elif role == "adapter":
+        proof[role] = json.loads((adapter / "manifest.json").read_text())
+    else:
+        proof[role] = json.loads(Path(f"out/ci-native-evidence-{role}.json").read_text())
+with open("bundle.json","x") as out:
+    json.dump(proof, out)
+PYTHON
+  exit 0
+fi
 python3.12 -m venv "$HOME/venv"
 export PATH="$HOME/venv/bin:$PATH"
 export GITHUB_SHA="$MERGE"
@@ -18,6 +62,12 @@ elif [[ "$ROLE" == adapter ]]; then
   python -m pip install cmake==3.30.5 ninja==1.11.1.4
   (cd verification && npm ci --ignore-scripts && npm run build)
   bash .github/routing/apple-adapter.sh
+  if [[ -n "${BUNDLE_IDENTITY:-}" ]]; then
+    log=out/g0-13-apple/Testing/Temporary/LastTest.log
+    grep -E '^[0-9]+/[0-9]+ Test: axiom_verification_build_boundary$' "$log"
+    grep '^boundary on: ' "$log"
+    grep '^boundary off: ' "$log"
+  fi
   test -n "$(find verification/evidence/g0/gt-g0-13 -type f -print -quit)"
 else
   export PATH="/opt/axiom/node22/bin:$PATH"

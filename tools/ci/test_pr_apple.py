@@ -256,3 +256,66 @@ if cat ../mock-key >/dev/null 2>&1 || touch ../escape 2>/dev/null; then exit 1; 
             subprocess.run(['/bin/bash', root / 'pr-sandbox.sh'], cwd=tree, env=env, check=True)
             self.assertFalse(Path((tree / 'home').read_text().strip()).exists())
             self.assertFalse((root / 'escape').exists())
+
+
+class BundleTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with patch("sys.path", sys.path.copy()):
+            sys.path.insert(0, str(Path(route.__file__).parent))
+            import pr_bundle
+            cls.bundle = pr_bundle
+
+    def test_packet_is_bound_to_single_child_and_both_digests(self):
+        import hashlib
+        import io
+        import json
+        import zipfile
+        identity = dict(child=31, job=32, parent=1, proxy=2, attempt=1, runner=666,
+                        base="base", head="head", merge="merge", tree="tree", roles=["mac_host"])
+        body = json.dumps(dict(identity=identity, mac_host="passed")).encode()
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            archive.writestr("bundle.json", body)
+        raw = stream.getvalue()
+        item = dict(id=8, expired=False, size_in_bytes=len(raw), workflow_run=dict(id=31, head_sha="base"),
+                    name="apple-proof-31-" + hashlib.sha256(body).hexdigest(),
+                    digest="sha256:" + hashlib.sha256(raw).hexdigest())
+        self.assertEqual(self.bundle.packet(item, raw, identity)["artifact"], 8)
+        for k in identity:
+            with self.subTest(k=k), self.assertRaises(ValueError):
+                self.bundle.packet(item, raw, identity | {k: "wrong"})
+        for wrong in [dict(expired=True), dict(digest="other"), dict(id=0), dict(name="wrong"),
+                      dict(workflow_run=dict(id=32, head_sha="base"))]:
+            with self.assertRaises(ValueError):
+                self.bundle.packet(item | wrong, raw, identity)
+
+    def test_no_fallback_for_uncertain_or_started_worker(self):
+        job = dict(run_id=12, run_attempt=1, name="local bundle", head_sha="base", status="completed",
+                   runner_id=0, steps=[], conclusion="cancelled")
+        run = dict(id=12, status="completed", conclusion="cancelled")
+        with patch.object(self.bundle, "request", return_value=(9, ["mac_host"])), \
+                patch.object(self.bundle, "child", return_value=run), patch.object(self.bundle.route, "api") as api:
+            api.return_value = dict(jobs=[job])
+            self.assertIsNone(self.bundle.collect(1, "merge", "base", "hosted"))
+            for change in [dict(runner_id=666), dict(runner_name="Mac"), dict(steps=[{}]),
+                           dict(status="queued"), dict(run_attempt=2), dict(conclusion="failure")]:
+                api.return_value = dict(jobs=[job | change])
+                with self.assertRaises(ValueError):
+                    self.bundle.collect(1, "merge", "base", "hosted")
+
+    def test_reject_duplicate_child_and_partial_or_replaced_request(self):
+        with patch.object(self.bundle.route, "api") as api, patch.dict(route.os.environ, REVIEW="base:head"):
+            run = dict(display_title="Apple worker 1 bundle merge")
+            api.return_value = dict(total_count=2, workflow_runs=[run, run])
+            with self.assertRaises(ValueError):
+                self.bundle.child(1, "merge", "base")
+            job = dict(name="mac_bundle / Apple request bundle merge macos-arm64,mac_host",
+                       run_id=1, run_attempt=1, head_sha="head", status="in_progress", id=2)
+            api.return_value = dict(total_count=1, jobs=[job])
+            self.assertEqual(self.bundle.request(1, "merge"), (2, ["mac_host","macos-arm64"]))
+            for change in [dict(status="cancelled"),dict(head_sha="other"),dict(run_attempt=2),
+                           dict(name=job["name"]+",custom")]:
+                api.return_value = dict(total_count=1, jobs=[job | change])
+                with self.assertRaises(ValueError):
+                    self.bundle.request(1, "merge")

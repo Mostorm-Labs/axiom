@@ -150,7 +150,8 @@ class GateTests(unittest.TestCase):
             self.assertIn("uses: ./.github/workflows/pr-mac.yml", caller)
             self.assertNotIn("secrets", caller)
         job = (ROOT / ".github/workflows/pr-mac.yml").read_text()
-        self.assertEqual(job.count("runs-on:"), 1)
+        self.assertEqual(job.count("runs-on: macos-15"), 1)
+        self.assertEqual(job.count("runs-on: ubuntu-24.04"), 1)
         self.assertIn("runs-on: macos-15", job)
         self.assertNotIn("secrets.", job)
         from tools.ci import mac_schedule

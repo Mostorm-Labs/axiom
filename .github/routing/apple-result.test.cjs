@@ -42,6 +42,21 @@ test('only a reviewed same-repository pair splits the bundle',()=>{
   const check=(g={},v={},mac='single',groups=[])=>reviewed({...github,...g},{...vars,...v},
     {select:{outputs:{mac,groups:JSON.stringify(groups)}}},(_,b,h)=>b+':'+h,(s,p)=>s.startsWith(p),
     (list,value)=>list.includes(value),JSON.parse)
+  const bundleExpr=gate.split('      local_bundle: >-')[1].split('      reviewed:')[0].trim().slice(3,-2)
+  const eligible=new Function('github','vars','steps','format','startsWith','contains','fromJSON','return !!('+bundleExpr+')')
+  function bundle(g={},v={},overrides={}) {
+    return eligible({...github,run_attempt:1,...g},{...vars,...v},
+      {select:{outputs:{mac:'hosted',groups:'[]',bundle_ready:'true',...overrides}}},
+      (_,b,h)=>b+':'+h,(s,p)=>s.startsWith(p),(list,value)=>list.includes(value),JSON.parse)
+  }
+  assert.equal(bundle(),true)
+  for (const v of [{AXIOM_PR_MAC_POLICY:'hosted'},{AXIOM_APPLE_POOL:''},{AXIOM_APPLE_REVIEW:'stale:h'}])
+    assert.equal(bundle({},v),false)
+  for (const g of [{run_attempt:2},{actor:'other'},{triggering_actor:'other'},
+      {event:{action:'opened',pull_request:{...pr,head:{repo:{full_name:'fork'},sha:'h'}}}}])
+    assert.equal(bundle(g),false)
+  for (const o of [{mac:'headless'},{groups:'["mac"]'},{bundle_ready:''}])
+    assert.equal(bundle({},{},o),false)
   assert.equal(check(),true)
   assert.equal(check({}, {}, 'single', ['target_linux']),true)
   assert.equal(check({}, {}, 'single', ['target_linux','mac']),false)
@@ -61,7 +76,7 @@ test('only a reviewed same-repository pair splits the bundle',()=>{
 
 test('actual hosted Mac conditions isolate each lane and stop dependent steps',()=>{
   const yaml=fs.readFileSync(require.resolve('../workflows/pr-mac.yml'),'utf8')
-  const [header,body]=yaml.split('\n    steps:\n')
+  const [header,body]=yaml.split('\n  verify:\n')[1].split('\n    steps:\n')
   const flags=[...header.matchAll(/^      (APPLE|HEADLESS|MACOS): \$\{\{ (.+) \}\}$/gm)]
   const steps=body.split(/^      - /m).slice(1).map(block=>({
     id:block.match(/\bid: (\w+)/)[1],

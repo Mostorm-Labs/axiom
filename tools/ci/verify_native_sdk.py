@@ -40,7 +40,8 @@ def verify(target, env, repo=REPO):
     apple = None
     if env.get('AXIOM_PR_APPLE_BUILD') == '1':
         from tools.ci import apple_build
-        if env.get('GITHUB_EVENT_NAME') != 'pull_request' or target not in apple_build.SDK:
+        if (env.get('GITHUB_EVENT_NAME') != 'pull_request' and not (
+                reviewed and env.get('BUNDLE_IDENTITY'))) or target not in apple_build.SDK:
             raise ValueError('Apple reuse is restricted to hosted PR SDK checks')
         with apple_build.graph(target, directory) as (info, store):
             _compile_install(target, directory, output)
