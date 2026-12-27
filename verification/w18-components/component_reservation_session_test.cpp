@@ -380,12 +380,21 @@ int main() try {
         child->placement.parent_id == group->id && std::get<float>(child->properties.entries.at(0).value) == .375F &&
         !edit(ComponentEdit::detach) && notifications == 7 && runtime.canonicalCommitOrdinal() == 7,
         "detach lost identity, appearance or notification");
+    // The read view expires on surface loss. Keep an owned pre-recovery image.
+    require(finalView->designState(), "missing detached design");
+    const auto detachedDesign = *finalView->designState();
+    const auto detachedObjects = runtime.snapshotObjects();
     for (unsigned n = 0; n < 6; ++n) {
         const auto next = send({{"command", "data"}, {"action", "next"}}).at("value");
         require(send({{"command", "data"}, {"action", "release"}, {"packet", next}}).value("ok", false), "release edit");
     }
-    require(runtime.loseSurface() && runtime.rebindSurface() && runtime.presentCanonicalFrame(101, 0, false),
+    require(runtime.loseSurface() && !finalView->isCurrent() && !finalView->designState(),
+        "detached view survived surface loss");
+    require(runtime.rebindSurface() && runtime.presentCanonicalFrame(101, 0, false),
         "recover detached component");
+    const auto recovered = runtime.captureSemanticReadView();
+    require(recovered && recovered->designState() && *recovered->designState() == detachedDesign &&
+        runtime.snapshotObjects() == detachedObjects, "surface recovery changed detached component");
     const auto saved = send({{"command","snapshot"},{"generation","7"},{"documentRevision","7"},
                              {"recoveryFrontier",{8,1,16,1,24,7}}});
     require(saved.value("ok", false), "save detached");
@@ -396,8 +405,9 @@ int main() try {
     require(sdk::Json::parse(reopened.call(open.dump(), session.bytes())).value("ok", false), "reopen detached");
     auto& fresh = canvas::runtime::RuntimePlatformAccess::core(*reopened.composition()).qualificationRuntime();
     const auto restored = fresh.captureSemanticReadView();
-    require(restored && restored->designState() && *restored->designState() == *finalView->designState() &&
-        fresh.snapshotObjects() == runtime.snapshotObjects() && notifications == 7 && !fresh.canUndo() &&
+    require(restored && restored->designState() && *restored->designState() == detachedDesign &&
+        fresh.snapshotObjects() == detachedObjects && runtime.snapshotObjects() == detachedObjects &&
+        notifications == 7 && !fresh.canUndo() &&
         !FirstComponentSubmitter::edit(fresh, *restored, *receipt, ComponentEdit::detach), "fresh detached authority");
     require(sdk::Json::parse(reopened.call(R"({"command":"close"})")).value("ok", false), "close detached");
     require(send({{"command", "close"}}).value("ok", false), "close after release");
