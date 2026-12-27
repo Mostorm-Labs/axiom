@@ -93,7 +93,7 @@ class Proofs(unittest.TestCase):
             schedule.SAMPLE.write_text("sample")
             wasm = schedule.WEB / "axiom.wasm"
             wasm.write_bytes(b"installed")
-            source = dict(merge="1" * 40, attempt=2, run="17")
+            source = dict(merge="1" * 40, tree="2" * 40, attempt=2, run="17")
             manifest = json.dumps(dict(source_revision=source["merge"], kind="js-sdk",
                                        files={"axiom.wasm": schedule.digest(wasm)}))
             (schedule.WEB / "manifest.json").write_text(manifest)
@@ -115,6 +115,29 @@ class Proofs(unittest.TestCase):
                 with self.assertRaises((ValueError, FileNotFoundError)):
                     schedule.installed(env, source)
                 path.write_bytes(previous)
+            # Reconstruct the final workflow environment from the earlier
+            # consumer step. A changed input after a passing suite must fail.
+            steps = {"early_device": {"outcome": "skipped"},
+                     "consumer": {"outputs": {"proof": env["NATIVE_PROOF"], "seal": env["NATIVE_SEAL"]}}}
+            final = dict(WEB_RECEIPT=receipt, PR_TARGETS='["w5-browser","w5-controller"]',
+                         APPLE_TARGETS='["macos-arm64"]', SELECTION='["headless","web"]', SIMULATOR="false")
+            for role, file, n in (("headless", suites.SUITES["w5-controller"][0], 3),
+                                  ("browser", schedule.BROWSER, 1)):
+                (schedule.OUT / (role + ".counts")).write_text(json.dumps({file: n}))
+                (schedule.OUT / (role + ".tap")).write_text(
+                    f"# pass {n}\n# fail 0\n# skipped 0\n# cancelled 0\n# todo 0\n")
+            with patch.object(schedule.targets, "identity", return_value=source):
+                plan = schedule.plan(dict(env, **final, EARLY_DEVICE="skipped"))
+                schedule.REPORT.write_text(json.dumps(dict(plan=plan, results=schedule.evidence(plan))))
+                selected = {"schedule", "tests"}
+                pr_mac.recheck_schedule(steps, selected, final)
+                native.write_bytes(b"changed after the tests")
+                with self.assertRaisesRegex(ValueError, "Signed consumer"):
+                    pr_mac.recheck_schedule(steps, selected, final)
+                native.write_bytes(b"consumer")
+                (schedule.OUT / "browser.counts").unlink()
+                with self.assertRaises(FileNotFoundError):
+                    pr_mac.recheck_schedule(steps, selected, final)
 
     def test_suite_minimums_require_each_selected_file(self):
         with workspace():
