@@ -156,7 +156,7 @@ SnapshotBootstrapResult restoreImpl(const SemanticSnapshot& snapshot,
 
     const StatefulResult hierarchy = validateStagedHierarchy(staged, hierarchy_edits);
     if (!hierarchy.ok()) return rejectLoading(state, hierarchy.issue);
-    if (design) {
+    if (design && design->modes.empty()) {
         // The v4 codec has checked the entire flat Frame graph and identity
         // inventory. Ordinary create rules intentionally exclude Frames.
         if (ordered.size() > 1 || (!ordered.empty() &&
