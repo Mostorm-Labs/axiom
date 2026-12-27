@@ -68,7 +68,7 @@ try {
   timer = setTimeout(() => reject(Error('W17 browser timeout')), 120000);
   const report = await promise;
   console.log(JSON.stringify(report));
-  if (report.error || report.results?.length !== 4) process.exitCode = 1;
+  if (report.error || report.results?.length !== ('nested' in JSON.parse(checkpoints) ? 6 : 4)) process.exitCode = 1;
 } finally {
   clearTimeout(timer);
   browser?.kill();

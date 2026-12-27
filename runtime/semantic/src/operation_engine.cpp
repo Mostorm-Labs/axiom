@@ -16,6 +16,7 @@
 #include "design_state_plan.hpp"
 #include "design_identity_preflight.hpp"
 #include "design_document_audit.hpp"
+#include "nested_frame_profile.hpp"
 #include "theme_profile.hpp"
 #include "accepted_operation_access.hpp"
 
@@ -304,10 +305,12 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareThemeIntent(
     const auto* edit = std::get_if<EditDesignStateOpV1>(&operation.payload);
     if (!edit || !edit->after || edit->inverse_of_operation_id || !edit->text_transitions.empty() ||
         operation.document_id.isZero() || operation.id.isZero() || internal::AcceptedOperationAccess::find(applied, operation.id) ||
-        !internal::boundedThemePalette(*edit->after) || edit->before != objects.designState()) return {};
+        edit->before != objects.designState()) return {};
+    const bool nested = edit->after->document_identities.size() == 3;
+    if (!nested && !internal::boundedThemePalette(*edit->after)) return {};
     std::vector<ObjectRecord> live;
     const bool combined = !edit->after->definitions.empty() && !edit->after->ranges.empty();
-    const auto count = combined ? 4U : edit->after->ranges.empty() ? 1U : 3U;
+    const auto count = nested ? 3U : combined ? 4U : edit->after->ranges.empty() ? 1U : 3U;
     if (!edit->before) {
         if (!edit->after->definitions.empty() || objects.size() || generation.current().value() || clock.lastCommittedOrdinal().value() ||
             edit->objects.size() != count) return {};
@@ -315,6 +318,19 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareThemeIntent(
             if (o.before || !o.after) return {};
             live.push_back(*o.after);
         }
+    } else if (nested) {
+        if (objects.size() != 3 || edit->objects.size() != 1 || edit->before != edit->after) return {};
+        live = objects.allObjects();
+        if (!internal::validNestedFrames(*edit->before, live, manifest)) return {};
+        const auto& item = edit->objects.front();
+        const auto root = std::ranges::find_if(live, [](const auto& o){ return !o.placement.parent_id; });
+        if (root == live.end() || !item.before || *item.before != *root || !item.after ||
+            item.after->id != root->id || item.after->kind != ObjectKind::kFrame) return {};
+        auto& prior = std::get<FrameContentV1>(root->content).children.front().width;
+        const auto* updated = std::get_if<FrameContentV1>(&item.after->content);
+        if (!updated || updated->children.size() != 1 || updated->children.front().width == prior) return {};
+        prior = updated->children.front().width;
+        if (*root != *item.after) return {};
     } else if (!edit->after->definitions.empty() && edit->before->modes.empty()) {
         const auto base = combined ? internal::layoutComponentBase(*edit->after) : internal::componentThemeBase(*edit->after);
         if (edit->objects.size() != count - 1 || objects.size() != 1 || generation.current().value() != 1 ||
@@ -342,7 +358,7 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareThemeIntent(
         ids.insert(ids.end(), state.scoped_identities.begin(), state.scoped_identities.end());
         return ids;
     };
-    if (!validThemeGraph(*edit->after, live, manifest) ||
+    if (!(nested ? validNestedFrames(*edit->after, live, manifest) : validThemeGraph(*edit->after, live, manifest)) ||
         preflightIdentityTransition(operation.document_id, operation.id,
             edit->before ? ledger(*edit->before) : std::vector<IdentityRecord>{},
             ledger(*edit->after), applied).issue != IdentityPreflightIssue::kNeedsFinalValidation ||
@@ -351,6 +367,8 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareThemeIntent(
     PreparedApplyPlan plan;
     plan.operation = operation;
     if (!prepareDesignStateTransitions(*edit, objects, plan).ok()) return {};
+    // A constraint replacement retains the complete ledger as its History guard.
+    if (nested && edit->before) plan.design_state.emplace(edit->after);
     return prepareIntentInternal({&operation, 1}, ApplySource::kLocalInteraction, objects, manifest,
                                  applied, generation, clock, false, &plan);
 } catch (const std::bad_alloc&) { return {}; }

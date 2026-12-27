@@ -3,6 +3,7 @@
 #include "canvas/semantic/connector_validation.hpp"
 #include "canvas/semantic/hierarchy_capability_validation.hpp"
 #include "canvas/semantic/hierarchy_validation.hpp"
+#include "nested_frame_profile.hpp"
 #include "object_record_semantics_internal.hpp"
 #include "object_store_mutator.hpp"
 
@@ -156,7 +157,10 @@ SnapshotBootstrapResult restoreImpl(const SemanticSnapshot& snapshot,
 
     const StatefulResult hierarchy = validateStagedHierarchy(staged, hierarchy_edits);
     if (!hierarchy.ok()) return rejectLoading(state, hierarchy.issue);
-    if (design && (design->modes.empty() || (!design->definitions.empty() && design->ranges.empty()))) {
+    if (design && design->document_identities.size() == 3) {
+        if (!internal::validNestedFrames(*design, ordered, snapshot.manifest))
+            return rejectLoading(state, StatefulIssue::kInvalidApplicability);
+    } else if (design && (design->modes.empty() || (!design->definitions.empty() && design->ranges.empty()))) {
         // The v4 codec has checked the entire flat design graph and identity
         // inventory. Ordinary create rules intentionally exclude Frames.
         if (ordered.size() > 2 || (ordered.size() == 1 &&

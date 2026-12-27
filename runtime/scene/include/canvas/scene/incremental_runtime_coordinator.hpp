@@ -99,9 +99,11 @@ class IncrementalRuntimeCoordinator final {
     [[nodiscard]] bool prepareComponentProjection(const ISemanticSceneCompiler&, const semantic::ObjectStore&,
         const semantic::ResourceManifest&, semantic::SemanticGeneration) noexcept;
     [[nodiscard]] bool prepareProjectedIntent(const ISemanticSceneCompiler&, const SceneCommitInput&, bool recovery,
-        const semantic::ObjectRecord* frame = nullptr, double width = 0, double height = 0);
+        const semantic::ObjectRecord* frame = nullptr, double width = 0, double height = 0,
+        const semantic::ObjectRecord* child = nullptr, double childWidth = 0, double childHeight = 0);
     [[nodiscard]] bool prepareThemeProjection(const ISemanticSceneCompiler&, const SceneCommitInput&,
-        const semantic::ObjectRecord* frame, double width, double height);
+        const semantic::ObjectRecord* frame, double width, double height,
+        const semantic::ObjectRecord* child = nullptr, double childWidth = 0, double childHeight = 0);
     [[nodiscard]] bool prepareFirstFrameIntent(const scene::internal::FirstFrameRead&);
     // Synchronous owner-only reservation for verified flat design graphs.
     [[nodiscard]] bool prepareFirstFrameRecovery(const semantic::ObjectRecord*,
