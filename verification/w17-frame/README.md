@@ -66,6 +66,18 @@ For nested edits it checks History reservation and fresh-owner reset.
 
 Run `ctest --test-dir "$WEB" -R '^W17Session$' --output-on-failure` and the
 same command for `$NATIVE`. Both produce six cases when invoked directly.
-The browser driver still accepts historical four-case inputs. For nested
-qualification require six results with both `nested` entries and 2,400
-checked pixels per entry.
+
+## Strict browser acceptance
+
+The guest command above defaults to strict mode. Require exit zero,
+`mode: "strict-six"`, `nestedAccepted: true` and six ordered results.
+The guest checks the fixed and hug retired/live pairs and both nested
+revisions against the known document IDs and frontier sequences. Each result
+must carry the requested SDK revision, matching case identity, `pngVerified`,
+`snapshotVerified` and the matching `snapshotSha256`. Nested results require
+`left` 40 then 100 and `checked` 2400 each. Historical four-case diagnostics
+require an explicit trailing `--diagnostic-four` and emit `nestedAccepted: false`.
+
+Run the synthetic protocol and pixel checks from the repository root with
+`node verification/w17-frame/check-browser.mjs out/nest/wasm-cases.json`.
+This command does not exercise Chrome or the SDK.
