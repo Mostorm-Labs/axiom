@@ -3,6 +3,7 @@ name: Build Environment Contract
 on:
   workflow_call:
     inputs:
+      linux_proof: {type: string, default: ''}
       semantic_checked:
         type: boolean
         default: false
@@ -120,6 +121,7 @@ jobs:
   semantic-v2-validation:
     uses: ./.github/workflows/semantic-sdk-consumer-validation.yml
     with:
+      linux_proof: ${{ inputs.linux_proof }}
       checkout_ref: ${{ github.sha }}
       include_macos: ${{ inputs.include_macos }}
       # PR/main iOS SDK builds already resolve this locked target, prove an

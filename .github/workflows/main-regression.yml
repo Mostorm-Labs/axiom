@@ -106,9 +106,10 @@ jobs:
       regression_sha: ${{ github.sha }}
       targets: '["android-arm64-v8a","android-x86_64"]'
   infrastructure:
-    needs: admit
+    needs: [admit, semantic]
     uses: ./.github/workflows/build-environment-contract.yml
     with:
+      linux_proof: ${{ needs.semantic.result == 'success' && needs.semantic.outputs.linux || '' }}
       semantic_checked: true
   release_contract:
     needs: admit

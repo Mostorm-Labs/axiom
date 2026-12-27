@@ -41,7 +41,7 @@ def run(build, evidence):
             case.get('status') != 'run' or case.get('result') != 'completed' for case in cases):
         raise RuntimeError('Incomplete G1 observer results')
     exclude = OBSERVER
-    if light(os.environ):
+    if light(os.environ) and not os.getenv("GITHUB_ACTIONS"):
         print('Unrelated PR: defer the three largest root membership checks', flush=True)
         exclude += '|' + BUDGET
     names = discover(['ctest', '--test-dir', str(build)], SEMANTIC, 856)
@@ -52,6 +52,13 @@ def run(build, evidence):
     subprocess.run(['ctest', '--test-dir', build, '--output-on-failure', '--no-tests=error',
                     '-E', exclude, '--output-junit', (evidence / 'ctest.xml').resolve()], check=True)
     verify(expected, evidence / 'ctest.xml')
+    if os.getenv('GITHUB_ACTIONS'):
+        # The SDK consumer exercises each observer in its own process as well.
+        report = evidence / 'consumer-observers.xml'
+        report.unlink(missing_ok=True)
+        subprocess.run(['ctest', '--test-dir', build, '--output-on-failure', '--no-tests=error',
+                        '-R', OBSERVER, '--output-junit', report.resolve()], check=True)
+        verify(names - expected, report)
 
 
 if __name__ == '__main__':

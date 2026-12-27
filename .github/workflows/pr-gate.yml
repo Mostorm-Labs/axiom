@@ -594,10 +594,11 @@ jobs:
       - run: python3 -m unittest discover -s tools/release/tests -v
       - run: python3 -m unittest discover -s .github/desktop -v
   infrastructure:
-    needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')
+    needs: [classify, semantic]
+    if: "!cancelled() && contains(fromJSON(needs.classify.outputs.selected), 'infrastructure')"
     uses: ./.github/workflows/build-environment-contract.yml
     with:
+      linux_proof: ${{ needs.semantic.result == 'success' && needs.semantic.outputs.linux || '' }}
       semantic_checked: ${{ contains(fromJSON(needs.classify.outputs.selected), 'core') }}
   release_contract:
     needs: classify

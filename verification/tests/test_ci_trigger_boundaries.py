@@ -60,7 +60,27 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertIn("bash .github/routing/semantic-check.sh", workflow)
         workflow += (ROOT / ".github/routing/semantic-check.sh").read_text()
         self.assertIn("tools/setup_build_environment.py --core --semantic", workflow)
-        self.assertIn('-DCMAKE_PREFIX_PATH="$AXIOM_SEMANTIC_RUNTIME_ROOT"', workflow)
+        import tempfile
+        from unittest.mock import patch
+        from tools.ci import linux_semantic
+        self.assertIn("from tools.ci.linux_semantic import configure", workflow)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(linux_semantic.os.environ, {
+            "TARGET_KEY": "linux-x86_64", "AXIOM_SEMANTIC_RUNTIME_ROOT": tmp,
+            "AXIOM_PROTOC": tmp,
+        }), patch.object(linux_semantic.sys, "platform", "linux"), patch.object(
+            linux_semantic.subprocess, "run"
+        ) as run:
+            linux_semantic.configure()
+            run.assert_called_once()
+            command = run.call_args.args[0]
+            self.assertIn("-DCMAKE_PREFIX_PATH=" + Path(tmp).resolve().as_posix(), command)
+            self.assertIn("-DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY", command)
+            self.assertIn("-DCMAKE_BUILD_TYPE=Debug", command)
+            self.assertTrue(run.call_args.kwargs["check"])
+            linux_semantic.os.environ["TARGET_KEY"] = "macos-arm64"
+            with self.assertRaises(RuntimeError):
+                linux_semantic.configure()
+            run.assert_called_once()
         self.assertNotIn("bootstrap_deps.py --semantic-codec", workflow)
         self.assertNotIn("-DProtobuf_DIR=", workflow)
         self.assertNotIn("-Dabsl_DIR=", workflow)
