@@ -13,6 +13,7 @@ namespace canvas::interaction {
 using runtime::ImageExportStatus;
 
 bool CanvasEditingRuntime::readVisibleContentBounds(std::optional<foundation::WorldRect>& bounds) const {
+  if (!historySceneReady()) return false;
   const auto& scene = sceneCoordinator_->runtimeScene();
   std::optional<foundation::WorldRect> all;
   for (const auto& record : scene.records()) {
@@ -24,7 +25,8 @@ bool CanvasEditingRuntime::readVisibleContentBounds(std::optional<foundation::Wo
   if (!visible) return false;
   for (const auto id : visible.value().backToFront) {
     const auto* record = scene.find(id);
-    if (!record || record->kind == semantic::ObjectKind::kGroup) continue;
+    if (!record || record->kind == semantic::ObjectKind::kGroup ||
+        record->kind == semantic::ObjectKind::kFrame) continue;
     bounds = bounds ? foundation::unionRects(*bounds, record->worldBounds) : record->worldBounds;
   }
   return true;

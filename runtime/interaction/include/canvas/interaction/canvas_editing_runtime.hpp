@@ -8,7 +8,7 @@
 #include "canvas/runtime/table_input.hpp"
 #include "canvas/runtime/appearance.hpp"
 #include "canvas/runtime/image_export.hpp"
-namespace canvas::runtime { class CanvasRuntimeFacade; class MultiSelectionPort; }
+namespace canvas::runtime { class CanvasRuntimeFacade; class MultiSelectionPort; class RuntimeCompositionCore; }
 #include "canvas/interaction/text_edit_session.hpp"
 #include "canvas/semantic/snapshot_bootstrap.hpp"
 
@@ -43,6 +43,8 @@ namespace canvas::runtime { class CanvasRuntimeFacade; class MultiSelectionPort;
 #include "canvas/semantic/operation_engine.hpp"
 #include "canvas/semantic/canonical_commit_clock.hpp"
 #include "canvas/semantic/semantic_generation.hpp"
+#include "canvas/semantic/semantic_read_view.hpp"
+#include "canvas/semantic/internal/design_document_read.hpp"
 #include "canvas/ink/arc_runtime_sinks.hpp"
 #include "canvas/scene/scene.hpp"
 #include "canvas/scene/scene_binding.hpp"
@@ -68,11 +70,13 @@ namespace canvas::runtime { class CanvasRuntimeFacade; class MultiSelectionPort;
 #include <unordered_set>
 #include <utility>
 #include <functional>
+#include <type_traits>
 
 namespace canvas::ink_playground { class InkPlaygroundHistoryTestAccess; }
 namespace canvas::render { class ImageResourceResolver; }
 
 namespace canvas::interaction {
+namespace internal { class FirstComponentSubmitter; class SessionFramePublication; }
 
 enum class SnapshotRestoreOutcome : std::uint8_t { kRestored, kInvalid, kSceneFailed };
 
@@ -165,6 +169,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
                                 public render::SessionCancelSink,
                                 public interaction::InteractionDispatchPort {
   friend class canvas::ink_playground::InkPlaygroundHistoryTestAccess;
+  friend class internal::FirstComponentSubmitter;
  public:
   std::uint64_t reserveCpuWorkerGrant(std::uint64_t executor,std::size_t bytes)noexcept;
   bool releaseCpuWorkerGrant(std::uint64_t executor,std::uint64_t token)noexcept;
@@ -210,6 +215,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] bool invalidateViewportChange(std::uint64_t previousGeneration) noexcept;
   friend class canvas::runtime::CanvasRuntimeFacade;
   friend class canvas::runtime::MultiSelectionPort;
+  friend class canvas::runtime::RuntimeCompositionCore;
 #if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
   friend class canvas::qualification::Access;
   std::shared_ptr<canvas::qualification::State> fc08Qualification_;
@@ -282,6 +288,10 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] std::optional<foundation::ObjectId> createProgrammaticShape(
       std::uint32_t kind, double x, double y, double width, double height,
       const runtime::CanvasAppearance&, std::optional<foundation::ObjectId> = std::nullopt) noexcept;
+  // Private Runtime command, not a consumer SDK entry. The owner reserves
+  // all identities; a missing result means no Frame was committed.
+  [[nodiscard]] std::optional<foundation::ObjectId> createEmptyFrame(
+      const semantic::FrameContentV1&, const semantic::OrderKey&, const semantic::Transform2D&) noexcept;
   [[nodiscard]] bool insertProgrammaticShapesAtomic(
       std::span<const runtime::ProgrammaticShapeRequest>, std::uint64_t generation) noexcept;
   [[nodiscard]] bool insertProgrammaticShapesGrouped(
@@ -537,6 +547,50 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] semantic::SemanticGeneration semanticGeneration() const noexcept {
     return semanticGeneration_.current();
   }
+  // Owner-thread synchronous borrow; never retain it across mutation or owner
+  // destruction. Resource readiness still requires its own validation.
+  [[nodiscard]] std::optional<semantic::SemanticReadView> captureSemanticReadView() const noexcept {
+    if (closed_ || !surface_.available || !resourceManifestPort_ ||
+        std::this_thread::get_id() != ownerThread_ || publicationCallbackActive_) return std::nullopt;
+    return semantic::SemanticReadView(semanticObjects_, documentId_, semanticGeneration_, resourceManifestPort_,
+        closed_, publicationCallbackActive_, surface_.available, ownerThread_, surface_.generation, presentationResourceEpoch_);
+  }
+  [[nodiscard]] bool ownsSemanticReadView(const semantic::SemanticReadView& view) const noexcept {
+    return view.isCurrent() && &view.objects_ == &semanticObjects_ &&
+        view.owner_generation_ == &semanticGeneration_ && view.owner_document_ == &documentId_ &&
+        view.owner_resource_epoch_ == &presentationResourceEpoch_ &&
+        view.owner_manifest_slot_ == &resourceManifestPort_;
+  }
+  // Internal owner-thread scope. The callback must return an owned value and
+  // must not retain any input, reenter this owner, or publish side effects.
+  // Rejection and staleness discard the entire callback result. This audit is
+  // only a candidate check, not a transaction, provenance or authorization.
+  template <typename Callback>
+  [[nodiscard]] auto withAuditedDesignDocument(const semantic::SemanticReadView& view, Callback&& callback) const noexcept
+      -> std::optional<std::invoke_result_t<Callback, const semantic::DesignStateV1&,
+          std::span<const semantic::ObjectRecord>, const semantic::ResourceManifest&>> {
+    using Result = std::invoke_result_t<Callback, const semantic::DesignStateV1&,
+        std::span<const semantic::ObjectRecord>, const semantic::ResourceManifest&>;
+    static_assert(!std::is_void_v<Result> && !std::is_reference_v<Result> && !std::is_pointer_v<Result>);
+    if (!ownsSemanticReadView(view)) return std::nullopt;
+    try {
+      auto read = semantic::internal::readBoundedDesignDocument(view);
+      if (read.issue != semantic::internal::DesignDocumentReadIssue::kReady || !ownsSemanticReadView(view)) return std::nullopt;
+      const auto* state = view.designState();
+      const auto* manifest = view.manifest();
+      if (!state || !manifest) return std::nullopt;
+      Result result = std::forward<Callback>(callback)(*state, std::span<const semantic::ObjectRecord>{read.live}, *manifest);
+      if (!ownsSemanticReadView(view) || view.designState() != state || view.manifest() != manifest) return std::nullopt;
+      return std::optional<Result>{std::move(result)};
+    } catch (...) {
+      return std::nullopt;
+    }
+  }
+  // The resource owner calls this synchronously when bytes change, before any
+  // deferred notification is pumped. It does not refresh derived presentation.
+  void invalidateResourceReadViews() noexcept {
+    if (!closed_ && std::this_thread::get_id() == ownerThread_) { ++presentationResourceEpoch_; resourceSceneInvalid_ = true; }
+  }
   [[nodiscard]] std::uint64_t sceneRevision() const noexcept {
     return runtimeSceneHost_ == nullptr ? 0U : runtimeSceneHost_->revision().value();
   }
@@ -550,7 +604,12 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   void setCanonicalVisibilitySink(ink::CanonicalVisibilitySink* sink) noexcept {
     canonicalVisibilitySink_ = sink;
   }
-  void setLocalOperationSink(LocalOperationSink* sink) noexcept { localOperationSink_ = sink; }
+  void setLocalOperationSink(LocalOperationSink* sink) noexcept {
+    if (!emptyFrameRequestActive_ && !frameRecoveryActive_ && !frameCompensationActive_ && !designIdReserved()) {
+      localOperationSink_ = sink;
+      sessionFramePublication_ = nullptr;
+    }
+  }
   [[nodiscard]] semantic::CanonicalCommitStamp canonicalCommitFence() const noexcept {
     return {canonicalCommitClock_.runtimeEpoch(), canonicalCommitClock_.lastCommittedOrdinal()};
   }
@@ -718,6 +777,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   void bindResourceServices(render::ImageResourceResolver* images,
                             text::RichTextLayoutService* textService) noexcept;
   void bindResourceManifest(semantic::ResourceManifest* manifest) noexcept {
+    ++presentationResourceEpoch_;
     resourceManifestPort_ = manifest == nullptr ? &resourceManifest_ : manifest;
   }
   void refreshResourceManifestServices() noexcept;
@@ -907,6 +967,24 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
       std::span<const interaction::HistoryExpectation> expectations) override;
   [[nodiscard]] interaction::SubmitResult submitAdmitted(const semantic::Operation&,
       semantic::ApplySource, semantic::OperationAdmission&) override;
+  [[nodiscard]] std::optional<semantic::SemanticGeneration> historyAdmissionGeneration() const noexcept override;
+  [[nodiscard]] interaction::HistorySubmitPort::DesignSubmitDisposition submitDesignAdmitted(
+      const semantic::Operation&, semantic::OperationAdmission&,
+      interaction::HistorySubmitPort::DesignCommit, void*) noexcept override;
+  [[nodiscard]] interaction::HistorySubmitPort::DesignSubmitDisposition submitDesignCompensation(
+      const semantic::Operation&, std::span<const interaction::HistoryExpectation>,
+      interaction::HistorySubmitPort::DesignCommit, void*) noexcept override;
+  [[nodiscard]] std::unique_ptr<interaction::HistorySubmitPort::DesignOperationIdReservation>
+      reserveDesignCompensationId() noexcept override;
+  [[nodiscard]] std::optional<semantic::Operation> constructReservedDesignHistoryInverse(
+      const semantic::Operation&, const interaction::HistorySubmitPort::DesignOperationIdReservation&) override;
+  [[nodiscard]] interaction::HistorySubmitPort::DesignSubmitDisposition submitReservedDesignCompensation(
+      const semantic::Operation&, std::span<const interaction::HistoryExpectation>,
+      interaction::HistorySubmitPort::DesignOperationIdReservation&,
+      interaction::HistorySubmitPort::DesignCommit, void*) noexcept override;
+  [[nodiscard]] const semantic::AppliedOperationView* acceptedOperations() const noexcept override;
+  [[nodiscard]] std::optional<semantic::Operation> constructDesignHistoryInverse(
+      const semantic::Operation&, semantic::OperationId) override;
   void publishAdmitted() noexcept override;
   void cancel(std::uint64_t) noexcept override;
 
@@ -995,6 +1073,11 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   foundation::ObjectId operationNamespace_{};
   bool operationNamespaceBound_ = false;
   std::uint64_t nextObjectIdentityOrdinal_ = 1;
+ private:
+  bool emptyFrameRequestActive_ = false;
+  // Borrowed only from createEmptyFrame's synchronous owner stack.
+  const semantic::Operation* reservedFirstFrameOperation_ = nullptr;
+ protected:
     std::uint64_t nextTextIdentity_ = 1;
   bool textTool_=false;
   runtime::TextSessionToken caretToken_{};
@@ -1031,6 +1114,11 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   ink::ArcPreviewSink* arcPreviewSink_ = nullptr;
   ink::CanonicalVisibilitySink* canonicalVisibilitySink_ = nullptr;
   LocalOperationSink* localOperationSink_ = nullptr;
+ private:
+  // Borrowed only from the actual private Session adapter; never serialized or
+  // constructed by a caller-provided LocalOperationSink.
+  internal::SessionFramePublication* sessionFramePublication_ = nullptr;
+ protected:
   std::optional<semantic::CanonicalCommitRecord> lastAppliedCommit_;
   bool sectionDefersPublication_ = false;
   struct SectionBoundaryDrag final {
@@ -1072,8 +1160,60 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::optional<semantic::ObjectRecord> imageCropPresentation_;
   std::function<void(const input::PointerSample&)> imageCropPointer_;
   interaction::EditorHistory history_;
+  // Owner-only, same-session evidence. It is not a history receipt or an
+  // authorization, and is never serialized or exposed to a caller.
+  struct AdoptionEvidence final {
+    semantic::DocumentId document{};
+    semantic::OperationId operation{};
+    semantic::SemanticGeneration generation{};
+    std::uint64_t ordinal = 0, resourceEpoch = 0, manifestRevision = 0;
+    std::size_t inverseWireBytes = 0;
+    const semantic::ResourceManifest* manifest = nullptr;
+    std::vector<semantic::ObjectRecord> before;
+  };
+  [[nodiscard]] std::optional<AdoptionEvidence> prepareAdoptionEvidence(
+      const semantic::Operation&, const semantic::ObjectStore& post) const;
+  [[nodiscard]] bool adoptionPreimageCurrent(const AdoptionEvidence&) const;
+  void retainCommittedAdoptionEvidence(std::optional<AdoptionEvidence>&, const semantic::Operation&,
+      const semantic::CanonicalCommitRecord&) noexcept;
+  std::optional<AdoptionEvidence> pendingAdoptionEvidence_, acceptedAdoptionEvidence_;
+ private:
+  // Synchronous owner-only recovery borrow. Null object means the verified
+  // retired-only first-Frame root; neither callback nor arguments may escape.
+  using FirstFrameRecoveryCallback = bool (*)(void*, const semantic::ObjectRecord*,
+      const semantic::DesignStateV1&, const semantic::ResourceManifest&, semantic::DocumentId,
+      semantic::SemanticGeneration, std::uint64_t, std::uint64_t) noexcept;
+  [[nodiscard]] bool withFirstFrameRecovery(FirstFrameRecoveryCallback, void*) noexcept;
+  struct DesignIdReservationState;
+  class DesignIdReservation;
+  std::shared_ptr<DesignIdReservationState> designIdReservation_;
+  bool reservedCompensationSubmit_ = false;
+  [[nodiscard]] bool designIdReserved() const noexcept;
+  [[nodiscard]] bool validDesignIdReservation(
+      const interaction::HistorySubmitPort::DesignOperationIdReservation&) const noexcept;
+  struct FirstFrameRecoveryProof final {
+    semantic::DocumentId document{};
+    semantic::SemanticGeneration generation{};
+    semantic::OperationId origin{};
+    const semantic::ResourceManifest* manifest = nullptr;
+    std::uint64_t resourceEpoch = 0, manifestRevision = 0, ordinal = 0, epoch = 0;
+    std::uint64_t historyRevision = 0, sceneRevision = 0;
+    std::size_t historyCursor = 0;
+  };
+  std::optional<FirstFrameRecoveryProof> firstFrameRecoveryProof_;
+  bool frameRecoveryActive_ = false;
+  bool frameCompensationActive_ = false;
+ protected:
   std::unique_ptr<semantic::PreparedOperationIntent> explicitIntent_;
   std::optional<interaction::EditorHistory::PreparedEntry> explicitIntentHistory_;
+  std::optional<interaction::EditorHistory::PreparedDesignHistoryReservation> explicitDesignHistory_;
+  struct DesignIntentBasis final {
+    semantic::DocumentId document{};
+    semantic::SemanticGeneration generation{};
+    std::uint64_t ordinal = 0, resourceEpoch = 0, manifestRevision = 0, surfaceGeneration = 0;
+    const semantic::ResourceManifest* manifest = nullptr;
+  };
+  std::optional<DesignIntentBasis> explicitDesignBasis_;
   std::unordered_map<semantic::ObjectId, runtime::ProgrammaticIntentGroup, foundation::ObjectIdHash> intentGroups_;
   std::optional<semantic::ObjectId> pendingIntentGroup_;
   std::optional<runtime::ProgrammaticIntentBatch> pendingIntentBatch_;
@@ -1108,6 +1248,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   const render::SkiaSurfaceProvider* exactDemandProvider_=nullptr;
   semantic::DocumentId exactDemandDocument_{};
   std::uint64_t exactDemandResourceEpoch_=0,presentationResourceEpoch_=0;
+  bool resourceSceneInvalid_ = false;
   std::uint64_t exactDemandSelectionRevision_=0;
   // Bounded display metadata, not a second semantic/mask/geometry store.
   enum class DisplayKind : std::uint8_t { kBrush, kErase, kLocal };

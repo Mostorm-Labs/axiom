@@ -89,6 +89,12 @@ ObjectRecord record(ObjectKind kind, std::uint64_t identity) {
             value.content = std::move(table);
             break;
         }
+        case ObjectKind::kFrame:
+            value.content = FrameContentV1{};
+            break;
+        case ObjectKind::kComponentInstance:
+            value.content = ComponentInstanceContentV1{};
+            break;
     }
     return value;
 }

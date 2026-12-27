@@ -134,6 +134,10 @@ class RichTextLayoutService final {
     resolveSectionTitle(foundation::ObjectId, const semantic::SectionContent&, bool expanded = false);
     [[nodiscard]] std::shared_ptr<const TextLayoutSnapshot>
     resolveNatural(foundation::ObjectId, const semantic::RichTextContent&);
+    // Private Runtime measurement pass: does not replace painted editing
+    // geometry or mutate the supplied semantic content.
+    [[nodiscard]] std::shared_ptr<const TextLayoutSnapshot>
+    resolveFrameMeasurement(foundation::ObjectId, const semantic::RichTextContent&, float width);
     [[nodiscard]] std::shared_ptr<const TextLayoutSnapshot>
     resolveShapeNatural(foundation::ObjectId, const semantic::RichTextContent&,
                         const semantic::ShapeContent&, const semantic::Transform2D&);

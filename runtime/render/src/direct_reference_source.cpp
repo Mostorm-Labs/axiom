@@ -522,6 +522,16 @@ foundation::Result<ReferenceCommand> commandFor(const RuntimeSceneRecord& record
         if (std::holds_alternative<semantic::SectionContent>(record.content.get()))
             return foundation::Result<ReferenceCommand>::success(SectionReferenceCommand{scene::ImmutableValue<semantic::SectionContent>::alias(record.content),record.textLayout});
         break;
+    case semantic::ObjectKind::kFrame:
+        if (record.kindVersion == 1 && record.properties.entries.empty() && record.eraseMasks.empty() &&
+            std::holds_alternative<scene::FrameBoundaryGeometry>(record.derivedGeometry)) {
+            if (const auto* frame = std::get_if<semantic::FrameContentV1>(&record.content.get());
+                frame && frame->version == 1 && frame->children.empty())
+                return foundation::Result<ReferenceCommand>::success(FrameReferenceCommand{});
+        }
+        break;
+    case semantic::ObjectKind::kComponentInstance:
+        break;
     }
     return mismatch();
 }
@@ -596,7 +606,8 @@ static foundation::Result<ReferenceDrawList> buildSources(
         }
         ReferenceTraversalEntry entry{
             .record = *record,
-            .contributesPixels = record->kind != semantic::ObjectKind::kGroup,
+            .contributesPixels = record->kind != semantic::ObjectKind::kGroup &&
+                                 record->kind != semantic::ObjectKind::kFrame,
             .command = std::move(command.value()),
             .navigationChunkSpan = span,
         };

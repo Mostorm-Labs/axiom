@@ -95,7 +95,7 @@ SnapshotBootstrapResult restoreImpl(const SemanticSnapshot& snapshot,
     if (objects.size() != 0U) {
         return rejectLoading(state, StatefulIssue::kInvalidApplicability);
     }
-    if (!supportedSnapshotVersion(snapshot.schema_version) || snapshot.document_id.isZero()) {
+    if (snapshot.design_state || !supportedSnapshotVersion(snapshot.schema_version) || snapshot.document_id.isZero()) {
         return rejectLoading(state, StatefulIssue::kInvalidApplicability);
     }
     if (!foundation::validDocumentBackground(snapshot.background) ||

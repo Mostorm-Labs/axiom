@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <new>
 
 namespace canvas::interaction {
 namespace {
@@ -58,6 +59,31 @@ RegionIntersection intersectSelectionRegion(const semantic::ObjectRecord& object
     std::span<const RegionPoint> region,const RuntimeSceneRecord* published) noexcept {
     if (!validSelectionPolygon(region)) return RegionIntersection::kInvalid;
     if (object.kind==semantic::ObjectKind::kGroup) return RegionIntersection::kMiss;
+    if (object.kind == semantic::ObjectKind::kFrame) {
+        if (!published || published->objectId != object.id || published->kind != object.kind ||
+            !std::holds_alternative<semantic::FrameContentV1>(object.content)) return RegionIntersection::kInvalid;
+        const auto* frame = std::get_if<scene::FrameBoundaryGeometry>(&published->derivedGeometry);
+        if (!frame || !std::isfinite(frame->width) || !std::isfinite(frame->height) ||
+            frame->width < 0 || frame->height < 0) return RegionIntersection::kInvalid;
+        if (frame->width == 0 || frame->height == 0) return RegionIntersection::kMiss;
+        const auto& t = published->transform;
+        const double det = t.a*t.d-t.b*t.c;
+        if (!std::isfinite(det) || det == 0) return RegionIntersection::kMiss;
+        try {
+            std::vector<RegionPoint> local; local.reserve(region.size());
+            for (auto p : region) {
+                const double x = p.x-t.tx, y = p.y-t.ty;
+                const RegionPoint q{(t.d*x-t.c*y)/det, (-t.b*x+t.a*y)/det};
+                if (!std::isfinite(q.x) || !std::isfinite(q.y)) return RegionIntersection::kInvalid;
+                local.push_back(q);
+            }
+            const std::array<RegionPoint,4> rectangle{{{0,0},{frame->width,0},
+                {frame->width,frame->height},{0,frame->height}}};
+            return polygonsIntersect(local, rectangle) ? RegionIntersection::kHit : RegionIntersection::kMiss;
+        } catch (const std::bad_alloc&) {
+            return RegionIntersection::kInvalid;
+        }
+    }
     const auto* image=std::get_if<semantic::ImageContent>(&object.content);
     const bool styledShape=object.kind==semantic::ObjectKind::kShape&&std::any_of(object.properties.entries.begin(),object.properties.entries.end(),
         [](const auto& p){return p.field_id==0x100U||p.field_id==0x101U;});

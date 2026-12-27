@@ -114,6 +114,8 @@ bool isConnectableObjectKind(ObjectKind kind, std::uint32_t kind_version) noexce
         case ObjectKind::kGroup:
         case ObjectKind::kTable:
         case ObjectKind::kSection:
+        case ObjectKind::kFrame:
+        case ObjectKind::kComponentInstance:
             return false;
     }
     return false;

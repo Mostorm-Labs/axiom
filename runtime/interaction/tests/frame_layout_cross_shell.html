@@ -1,0 +1,6 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Frame layout cross-platform test</title></head>
+<body><pre id="result">PENDING</pre><script>
+var Module = {print: function(line) { document.getElementById('result').textContent = line; },
+  printErr: function(line) { document.getElementById('result').textContent = 'ERROR: ' + line; },
+  onAbort: function(reason) { document.getElementById('result').textContent = 'ERROR: ' + reason; }};
+</script>{{{ SCRIPT }}}</body></html>

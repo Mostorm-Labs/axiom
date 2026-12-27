@@ -15,6 +15,7 @@ struct PreparedChangeSet final {
     std::vector<ObjectSemanticChange> changes;
     std::vector<ResourceManifestSemanticChange> resource_changes;
     bool document_background_changed = false;
+    bool design_state_changed = false;
 };
 
 [[nodiscard]] std::optional<PreparedChangeSet> prepareChangeSet(

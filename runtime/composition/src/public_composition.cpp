@@ -3,6 +3,7 @@
 #include "canvas/runtime/canvas_runtime_facade.hpp"
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/runtime/internal/runtime_platform_access.hpp"
+#include "canvas/interaction/internal/session_frame_publication.hpp"
 #include <thread>
 
 namespace canvas::runtime {
@@ -121,7 +122,16 @@ bool RuntimePlatformAccess::submitCompletedInk(RuntimeComposition& owner,
   if (accepted) owner.impl_->interactionStarted = true;
   return accepted;
 }
-bool RuntimePlatformAccess::setPreparedEncodedPublication(RuntimeComposition& owner,PreparedEncodedPublication callback)noexcept{if(std::this_thread::get_id()!=owner.impl_->ownerThread||owner.impl_->sink.active)return false;owner.impl_->sink.prepareEncoded=callback;return true;}
+bool RuntimePlatformAccess::firstFrameRequestActive(const RuntimeComposition& owner) noexcept {
+  return std::this_thread::get_id() == owner.impl_->ownerThread && owner.impl_->core.firstFrameRequestActive();
+}
+bool RuntimePlatformAccess::setSessionFramePublication(RuntimeComposition& owner,
+    interaction::internal::SessionFramePublication* publication) noexcept {
+  if (std::this_thread::get_id() != owner.impl_->ownerThread || owner.impl_->sink.active ||
+      (publication && publication->owner_ != &owner)) return false;
+  return owner.impl_->core.setSessionFramePublication(publication);
+}
+bool RuntimePlatformAccess::setPreparedEncodedPublication(RuntimeComposition& owner,PreparedEncodedPublication callback)noexcept{if(std::this_thread::get_id()!=owner.impl_->ownerThread||owner.impl_->sink.active||owner.impl_->core.firstFrameRequestActive()||!owner.impl_->core.setSessionFramePublication(nullptr))return false;owner.impl_->sink.prepareEncoded=callback;return true;}
 void RuntimePlatformAccess::suspendCpuPendingExecutor(RuntimeComposition& o)noexcept{o.impl_->core.suspendCpuPendingExecutor();}
 void RuntimePlatformAccess::failCpuPendingExecutor(RuntimeComposition& o)noexcept{o.impl_->core.failCpuPendingExecutor();}
 bool RuntimePlatformAccess::bindCpuPendingExecutor(RuntimeComposition& o,std::uint64_t e)noexcept{return o.impl_->core.bindCpuPendingExecutor(e);}
@@ -222,6 +232,7 @@ bool RuntimeComposition::setLocalOperationCallbacks(LocalOperationCallback callb
         return false;
     if (!impl_->core.setLocalOperationSink(callback ? &impl_->sink : nullptr))
         return false;
+    if (!impl_->core.setSessionFramePublication(nullptr)) return false;
     impl_->sink.callback = callback;
     impl_->sink.context = callback ? context : nullptr;
     impl_->sink.prepare = callback ? prepare : nullptr;

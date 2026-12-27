@@ -32,6 +32,7 @@ class IndexedObjectStore final : public ObjectStore {
     // Synchronous identity check over the canonical RichText records.
     [[nodiscard]] bool containsRichTextParagraph(const ObjectId& id) const noexcept;
     [[nodiscard]] std::vector<ObjectRecord> allObjects() const override;
+    [[nodiscard]] bool visitObjects(const std::function<bool(const ObjectRecord&)>&) const override;
     [[nodiscard]] std::size_t inkStrokeCount() const noexcept;
     [[nodiscard]] std::vector<ObjectId> inkStrokeIds() const;
     [[nodiscard]] std::vector<ObjectId> referencedTextFonts() const;

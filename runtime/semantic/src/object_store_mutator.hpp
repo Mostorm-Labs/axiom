@@ -2,6 +2,7 @@
 
 #include "canvas/semantic/reference_object_store.hpp"
 #include <memory>
+#include <type_traits>
 
 namespace canvas::semantic {
 class IndexedObjectStore;
@@ -36,6 +37,13 @@ class ObjectStoreMutator final {
     }
     static void swapDocumentBackground(ObjectStore& left, ObjectStore& right) noexcept {
         std::swap(left.background_, right.background_);
+    }
+    static void swapDesignState(ObjectStore& store, std::optional<DesignStateV1>& prepared) noexcept {
+        static_assert(std::is_nothrow_swappable_v<std::optional<DesignStateV1>>);
+        store.design_state_.swap(prepared);
+    }
+    static void swapDesignState(ObjectStore& left, ObjectStore& right) noexcept {
+        left.design_state_.swap(right.design_state_);
     }
     [[nodiscard]] static bool insertFresh(ReferenceObjectStore& store, ObjectRecord record);
     [[nodiscard]] static bool replaceExisting(ReferenceObjectStore& store, ObjectRecord record);

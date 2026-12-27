@@ -157,8 +157,19 @@ bool RuntimeCompositionCore::setInkPreviewColor(std::optional<RgbaColor> color) 
 semantic::DocumentId RuntimeCompositionCore::documentId() const noexcept {
   return runtime_->documentId();
 }
+bool RuntimeCompositionCore::firstFrameRequestActive() const noexcept {
+  return runtime_ && (runtime_->emptyFrameRequestActive_ || runtime_->frameRecoveryActive_ ||
+      runtime_->frameCompensationActive_ || runtime_->designIdReserved());
+}
+bool RuntimeCompositionCore::setSessionFramePublication(
+    interaction::internal::SessionFramePublication* publication) noexcept {
+  if (std::this_thread::get_id() != ownerThread_ || !runtime_ || firstFrameRequestActive()) return false;
+  runtime_->sessionFramePublication_ = publication;
+  return true;
+}
 bool RuntimeCompositionCore::setLocalOperationSink(interaction::LocalOperationSink* sink) noexcept {
-  if (std::this_thread::get_id() != ownerThread_ || state_ == RuntimeCompositionState::kCreated) return false;
+  if (std::this_thread::get_id() != ownerThread_ || state_ == RuntimeCompositionState::kCreated ||
+      firstFrameRequestActive()) return false;
   runtime_->setLocalOperationSink(sink); return true;
 }
 semantic::CanonicalCommitStamp RuntimeCompositionCore::canonicalCommitFence() const noexcept {
@@ -174,6 +185,16 @@ DocumentSnapshotResult RuntimeCompositionCore::captureDocumentSnapshot(const Doc
   result.semanticGeneration = runtime_->semanticGeneration().value();
   if (request.expectedSemanticGeneration != result.semanticGeneration) { result.status = DocumentSnapshotStatus::kStale; return result; }
   try {
+    const auto view = runtime_->captureSemanticReadView();
+    if (!view || !runtime_->ownsSemanticReadView(*view) || view->documentId() != runtime_->documentId() ||
+        view->generation().value() != result.semanticGeneration || view->manifest() != &resources_.manifest) {
+      result.status = DocumentSnapshotStatus::kStale; return result;
+    }
+    // V3 cannot carry design state. Never silently omit it while v4 capture
+    // and the complete design graph/presentation paths remain unavailable.
+    if (view->designStateStatus() != semantic::DesignStateReadStatus::kAbsent) {
+      result.status = DocumentSnapshotStatus::kNotReady; return result;
+    }
     if (controlFacade_->readTextEditor().phase != TextPhase::kClosed) {
       result.status = DocumentSnapshotStatus::kBusy; return result;
     }
@@ -193,6 +214,10 @@ DocumentSnapshotResult RuntimeCompositionCore::captureDocumentSnapshot(const Doc
     }
     auto encoded = semantic::SnapshotCodec::encode(snapshot, capability);
     if (!encoded.ok()) { result.status = DocumentSnapshotStatus::kInvalidCheckpoint; return result; }
+    if (!runtime_->ownsSemanticReadView(*view) || view->designStateStatus() != semantic::DesignStateReadStatus::kAbsent ||
+        view->manifest() != &resources_.manifest) {
+      result.status = DocumentSnapshotStatus::kStale; return result;
+    }
     result.bytes = std::move(encoded.bytes); result.status = DocumentSnapshotStatus::kCaptured;
     return result;
   } catch (...) { result.status = DocumentSnapshotStatus::kFailed; return result; }
@@ -303,6 +328,7 @@ bool RuntimeCompositionCore::bindManifest(const semantic::ResourceManifest& mani
     if (manifest.entries.end() == std::find_if(manifest.entries.begin(), manifest.entries.end(),
         [&](const auto& entry) { return entry.resource_id == oldEntry.resource_id; })) {
       provider_->markMissing(oldEntry.resource_id.value);
+      runtime_->invalidateResourceReadViews();
     }
   }
   if (controlFacade_) controlFacade_->discardImageCrop();
@@ -471,6 +497,7 @@ bool RuntimeCompositionCore::publishResourceData(const ResourceBindingToken& tok
     return false;
   }
   provider_->publishShared(token.resourceId, std::move(bytes));
+  runtime_->invalidateResourceReadViews();
   auto completion = token;
   completion.providerEpoch = providerEpoch_;
   completion.requestId = nextRequestId_++;
@@ -563,6 +590,7 @@ ManagedFontBinding RuntimeCompositionCore::bindManagedFont(foundation::ObjectId 
     return lastResourceError_ == ResourcePortError::kValidationFailed ? Result::kBadBytes : Result::kRejected;
   if (!ownerPump() || !fontReady(id)) {
     provider_->markMissing(id);
+    runtime_->invalidateResourceReadViews();
     resourceReceipts_.erase(id);
     std::erase_if(notifications_, [&](const auto& notification) { return notification.resourceId == id; });
     (void)runtime_->refreshResourceDerivedState();
@@ -1028,6 +1056,7 @@ bool RuntimeCompositionCore::adoptPreparedSurface(
 }
 bool RuntimeCompositionCore::stop() noexcept {
   if (std::this_thread::get_id() != ownerThread_ ||
+      firstFrameRequestActive() ||
       (state_ != RuntimeCompositionState::kReady && state_ != RuntimeCompositionState::kLost)) return false;
   if (controlFacade_) {controlFacade_->discardImageCrop();controlFacade_->setTarget({});}
   resources_.invalidate();
@@ -1043,7 +1072,7 @@ bool RuntimeCompositionCore::detach() noexcept {
   notifications_.clear();
   return true;
 }
-bool RuntimeCompositionCore::close() noexcept { if (std::this_thread::get_id() != ownerThread_) return false; if(runtime_&&(runtime_->cpuPendingBusy()||runtime_->cpuWorkerGrantBytes()))return false; if (state_ == RuntimeCompositionState::kClosed) return true; if (controlFacade_ != nullptr) {controlFacade_->discardImageCrop();controlFacade_->setTarget({});} if (state_ == RuntimeCompositionState::kReady || state_ == RuntimeCompositionState::kLost) (void)stop(); else runtime_->close(); resources_.invalidate(); notifications_.clear(); state_ = RuntimeCompositionState::kClosed; return true; }
+bool RuntimeCompositionCore::close() noexcept { if (std::this_thread::get_id() != ownerThread_ || firstFrameRequestActive()) return false; if(runtime_&&(runtime_->cpuPendingBusy()||runtime_->cpuWorkerGrantBytes()))return false; if (state_ == RuntimeCompositionState::kClosed) return true; if (controlFacade_ != nullptr) {controlFacade_->discardImageCrop();controlFacade_->setTarget({});} if (state_ == RuntimeCompositionState::kReady || state_ == RuntimeCompositionState::kLost) (void)stop(); else runtime_->close(); resources_.invalidate(); notifications_.clear(); state_ = RuntimeCompositionState::kClosed; return true; }
 std::uint64_t RuntimeCompositionCore::canonicalPresentCount() const noexcept {
   const auto* provider = runtime_->activeSurfaceProvider();
   return provider == nullptr ? 0U : provider->presentCount();

@@ -1,5 +1,9 @@
 #include "session.hpp"
 #include "canvas/semantic/codec.hpp"
+#include "canvas/runtime/internal/runtime_composition_core.hpp"
+#include "canvas/runtime/internal/runtime_platform_access.hpp"
+#include "../../runtime/semantic/src/object_store_mutator.hpp"
+#include "../../runtime/interaction/src/first_component_intent.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -25,6 +29,165 @@ public:
     std::uint64_t nowNs()const noexcept override{return 1'000'000'000;}
 };
 void require(bool v,const char* m){if(!v)throw std::runtime_error(m);}
+void componentOwnerPreparationSession() {
+    using namespace interaction::internal;
+    unsigned notifications = 0;
+    sdk::SessionCallbacks callbacks;
+    callbacks.context = &notifications;
+    callbacks.operation = +[](void* context, const std::uint8_t*, std::size_t) noexcept { ++*static_cast<unsigned*>(context); };
+    sdk::Session session(std::make_unique<RasterHost>(), callbacks);
+    const auto send = [&](const sdk::Json& value) { return sdk::Json::parse(session.call(value.dump())); };
+    require(send({{"command", "open"}, {"documentId", std::string(32, '4')}, {"builtinFonts", false}}).value("ok", false), "open component session");
+    require(send({{"command", "data"}, {"action", "attach"}}).value("ok", false), "attach component session");
+    auto& runtime = runtime::RuntimePlatformAccess::core(*session.composition()).qualificationRuntime();
+    FirstComponentRequest request;
+    request.shape = semantic::ShapeContent{1, 20, 30, {}};
+    request.properties.entries = {{3, semantic::PropertyValue{0.5F}},
+        {0x100U, semantic::PropertyValue{semantic::FillStyleValue{semantic::SolidFill{{1, 0, 0, 1}}}}}};
+    require(!FirstComponentSubmitter::submit(runtime, request, &buildFirstComponentOperation), "unknown permission accepted");
+    require(send({{"command", "multi"}, {"action", "permission"}, {"mode", 1}}).value("ok", false), "component permission");
+    static unsigned untrustedCalls = 0;
+    const auto untrusted = +[](semantic::DocumentId, const FirstComponentRequest&, const FirstComponentIds&)
+        -> std::optional<semantic::Operation> { ++untrustedCalls; return std::nullopt; };
+    require(!FirstComponentSubmitter::submit(runtime, request, untrusted) && untrustedCalls == 0, "untrusted component builder ran");
+    const auto view = runtime.captureSemanticReadView();
+    const auto scene = runtime.qualificationSceneGeneration();
+    struct Probe { interaction::CanvasEditingRuntime* owner; FirstComponentRequest* request;
+        bool built = false, audited = false, reentryRejected = false, invalidate = false; } probe{&runtime, &request, false, false, false, false};
+    semantic::internal::setIntentPrepareTestObserver(+[](void* context, unsigned phase, std::size_t) noexcept {
+        auto& probe = *static_cast<Probe*>(context);
+        if (phase == 138U) {
+            probe.built = true;
+            probe.reentryRejected = !FirstComponentSubmitter::submit(*probe.owner, *probe.request, &buildFirstComponentOperation);
+        }
+        if (phase == 139U) { probe.audited = true; if (probe.invalidate) probe.owner->invalidateResourceReadViews(); }
+    }, &probe);
+    const auto first = FirstComponentSubmitter::submit(runtime, request, &buildFirstComponentOperation);
+    semantic::internal::setIntentPrepareTestObserver(nullptr, nullptr);
+    require(!first && probe.built && probe.audited && probe.reentryRejected && view && runtime.ownsSemanticReadView(*view) &&
+        runtime.semanticGeneration().value() == 0 && runtime.canonicalCommitOrdinal() == 0 &&
+        runtime.qualificationSceneGeneration() == scene && !runtime.canUndo() && notifications == 0 &&
+        send({{"command", "data"}, {"action", "status"}}).at("value").at("pending") == 0,
+        "component preparation must not publish");
+    probe.built = probe.audited = false; probe.invalidate = true;
+    semantic::internal::setIntentPrepareTestObserver(+[](void* context, unsigned phase, std::size_t) noexcept {
+        auto& probe = *static_cast<Probe*>(context);
+        if (phase == 138U) probe.built = true;
+        if (phase == 139U) { probe.audited = true; probe.owner->invalidateResourceReadViews(); }
+    }, &probe);
+    const auto stale = FirstComponentSubmitter::submit(runtime, request, &buildFirstComponentOperation);
+    semantic::internal::setIntentPrepareTestObserver(nullptr, nullptr);
+    require(!stale && probe.built && probe.audited && !runtime.ownsSemanticReadView(*view) &&
+        runtime.semanticGeneration().value() == 0 && runtime.canonicalCommitOrdinal() == 0 && notifications == 0 &&
+        send({{"command", "data"}, {"action", "status"}}).at("value").at("pending") == 0,
+        "stale component preparation published");
+    require(runtime.refreshResourceDerivedState(), "restore ordinary resource state");
+    require(send({{"command", "close"}}).value("ok", false), "close component session");
+}
+void frameRequestReentrantCloseSession() {
+    unsigned notifications = 0;
+    sdk::SessionCallbacks callbacks;
+    callbacks.context = &notifications;
+    callbacks.operation = +[](void* context, const std::uint8_t*, std::size_t) noexcept {
+        ++*static_cast<unsigned*>(context);
+    };
+    sdk::Session session(std::make_unique<RasterHost>(), callbacks);
+    const auto send = [&](const sdk::Json& request) { return sdk::Json::parse(session.call(request.dump())); };
+    require(send({{"command", "open"}, {"documentId", std::string(32, '6')}, {"builtinFonts", false}}).value("ok", false), "open frame session");
+    require(send({{"command", "multi"}, {"action", "permission"}, {"mode", 1}}).value("ok", false), "frame permission");
+    auto* const owner = session.composition();
+    auto& runtime = runtime::RuntimePlatformAccess::core(*owner).qualificationRuntime();
+    const auto beforeScene = runtime.qualificationSceneGeneration();
+    semantic::FrameContentV1 frame;
+    frame.axis = semantic::DesignAxis::kHorizontal;
+    frame.width = {semantic::DesignSizing::kFixed, 100};
+    frame.height = {semantic::DesignSizing::kHug, {}};
+    frame.main_align = semantic::DesignAlign::kStart;
+    frame.cross_align = semantic::DesignAlign::kStart;
+    struct DetachedProbe { bool encoded = false, reserved = false; } detached;
+    semantic::internal::setIntentPrepareTestObserver(+[](void* context, unsigned phase, std::size_t) noexcept {
+        auto& probe = *static_cast<DetachedProbe*>(context);
+        if (phase == 133U) probe.encoded = true;
+        if (phase == 134U) probe.reserved = true;
+    }, &detached);
+    const auto noPort = runtime.createEmptyFrame(frame, semantic::OrderKey({1}), semantic::Transform2D{});
+    semantic::internal::setIntentPrepareTestObserver(nullptr, nullptr);
+    require(!noPort && detached.encoded && !detached.reserved && notifications == 0, "detached Session reserved frame");
+    require(send({{"command", "data"}, {"action", "attach"}}).value("ok", false), "attach frame session");
+    struct Probe {
+        sdk::Session* session;
+        interaction::CanvasEditingRuntime* runtime;
+        bool reached = false, reserved = false, closeBlocked = false, replacementBlocked = false;
+        bool invalidate = false, invalidated = false;
+    } probe{&session, &runtime, false, false, false, false, false, false};
+    semantic::internal::setIntentPrepareTestObserver(+[](void* context, unsigned phase, std::size_t) noexcept {
+        auto& probe = *static_cast<Probe*>(context);
+        if (phase == 133U) {
+            probe.reached = true;
+            try {
+                const auto reply = sdk::Json::parse(probe.session->call(R"({"command":"close"})"));
+                probe.closeBlocked = reply.value("code", std::string{}) == "BUSY";
+                probe.replacementBlocked = !probe.session->composition()->setLocalOperationCallback(nullptr, nullptr);
+            } catch (...) {}
+        } else if (phase == 134U) {
+            probe.reserved = true;
+            if (probe.invalidate) { (void)probe.runtime->refreshResourceDerivedState(); probe.invalidated = true; }
+        }
+    }, &probe);
+    const auto created = runtime.createEmptyFrame(frame, semantic::OrderKey({1}), semantic::Transform2D{});
+    semantic::internal::setIntentPrepareTestObserver(nullptr, nullptr);
+    require(!created && probe.reached && probe.reserved && probe.closeBlocked && probe.replacementBlocked && session.composition() == owner, "frame preparation must protect Session owner, sink and reserved node");
+    const auto data = send({{"command", "data"}, {"action", "status"}}).at("value");
+    require(data.at("pending") == 0 && data.at("pendingBytes") == 0 && notifications == 0 &&
+            runtime.semanticGeneration().value() == 0 && runtime.canonicalCommitOrdinal() == 0 &&
+            runtime.qualificationSceneGeneration() == beforeScene && !runtime.canUndo(), "cancelled frame published");
+    probe.invalidate = true; probe.reserved = false;
+    semantic::internal::setIntentPrepareTestObserver(+[](void* context, unsigned phase, std::size_t) noexcept {
+        auto& probe = *static_cast<Probe*>(context);
+        if (phase == 134U) { probe.reserved = true; (void)probe.runtime->refreshResourceDerivedState(); probe.invalidated = true; }
+    }, &probe);
+    const auto stale = runtime.createEmptyFrame(frame, semantic::OrderKey({1}), semantic::Transform2D{});
+    semantic::internal::setIntentPrepareTestObserver(nullptr, nullptr);
+    require(!stale && probe.reserved && probe.invalidated && notifications == 0 &&
+            runtime.semanticGeneration().value() == 0 && runtime.canonicalCommitOrdinal() == 0 && !runtime.canUndo() &&
+            send({{"command", "data"}, {"action", "status"}}).at("value").at("pending") == 0,
+            "stale frame reservation published");
+    require(send({{"command", "createShape"}, {"kind", "rectangle"},
+                  {"bounds", {{"x", 10}, {"y", 10}, {"width", 20}, {"height", 20}}}}).value("ok", false), "ordinary shape after frame cancellation");
+    const auto after = send({{"command", "data"}, {"action", "status"}}).at("value");
+    require(after.at("pending") == 1 && notifications == 1, "ordinary sink changed after rejected replacement");
+    const auto packet = send({{"command", "data"}, {"action", "next"}}).at("value");
+    require(send({{"command", "data"}, {"action", "release"}, {"packet", packet}}).value("ok", false), "release ordinary packet");
+    require(send({{"command", "close"}}).value("ok", false), "close frame session");
+}
+void frameRequestReplacedSinkSession() {
+    sdk::Session session(std::make_unique<RasterHost>(), {});
+    const auto send = [&](const sdk::Json& request) { return sdk::Json::parse(session.call(request.dump())); };
+    require(send({{"command", "open"}, {"documentId", std::string(32, '5')}, {"builtinFonts", false}}).value("ok", false), "open replaced sink session");
+    require(send({{"command", "multi"}, {"action", "permission"}, {"mode", 1}}).value("ok", false), "replaced sink permission");
+    require(send({{"command", "data"}, {"action", "attach"}}).value("ok", false), "attach replaced sink session");
+    auto* const owner = session.composition();
+    auto& runtime = runtime::RuntimePlatformAccess::core(*owner).qualificationRuntime();
+    require(owner->setLocalOperationCallback(nullptr, nullptr), "replace Session sink");
+    semantic::FrameContentV1 frame;
+    frame.axis = semantic::DesignAxis::kHorizontal;
+    frame.width = {semantic::DesignSizing::kFixed, 100};
+    frame.height = {semantic::DesignSizing::kHug, {}};
+    frame.main_align = semantic::DesignAlign::kStart;
+    frame.cross_align = semantic::DesignAlign::kStart;
+    struct Probe { bool encoded = false, reserved = false; } probe;
+    semantic::internal::setIntentPrepareTestObserver(+[](void* context, unsigned phase, std::size_t) noexcept {
+        auto& probe = *static_cast<Probe*>(context);
+        if (phase == 133U) probe.encoded = true;
+        if (phase == 134U) probe.reserved = true;
+    }, &probe);
+    const auto result = runtime.createEmptyFrame(frame, semantic::OrderKey({1}), semantic::Transform2D{});
+    semantic::internal::setIntentPrepareTestObserver(nullptr, nullptr);
+    require(!result && probe.encoded && !probe.reserved && runtime.canonicalCommitOrdinal() == 0 &&
+            send({{"command", "data"}, {"action", "status"}}).at("value").at("pending") == 0,
+            "replaced Session sink retained frame authority");
+    require(send({{"command", "close"}}).value("ok", false), "close replaced sink session");
+}
 void programmaticImageSession() {
     std::ifstream stream(AXIOM_193_IMAGE_FIXTURE,std::ios::binary);
     const std::vector<std::uint8_t> png((std::istreambuf_iterator<char>(stream)),{});
@@ -275,6 +438,9 @@ void atomicShapeSession() {
 }
 }
 int main(){
+    componentOwnerPreparationSession();
+    frameRequestReentrantCloseSession();
+    frameRequestReplacedSinkSession();
     atomicShapeSession();
     programmaticSession();
     programmaticTextSession();

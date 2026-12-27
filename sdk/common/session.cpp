@@ -1,4 +1,5 @@
 #include "canvas/runtime/internal/runtime_platform_access.hpp"
+#include "canvas/interaction/internal/session_frame_publication.hpp"
 #include "canvas/foundation/internal/g5_observation.hpp"
 #include "canvas/foundation/internal/frame_timing.hpp"
 #include "canvas/foundation/internal/worker_status_metrics.hpp"
@@ -20,6 +21,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include <cmath>
 #include <chrono>
 #include <cstring>
+#include <exception>
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
 #include <cstdio>
 #endif
@@ -134,6 +136,8 @@ class Session::Impl {
     FontTransport fonts;
   public:
     using J = Json;
+    // This must outlive owner, which borrows the sealed Session capability.
+    std::unique_ptr<interaction::internal::SessionFramePublication> framePublication;
     std::unique_ptr<runtime::RuntimeComposition> owner;
     std::optional<CacheProfile> cacheProfile;
     std::unique_ptr<SessionPlatform> adapter;
@@ -149,6 +153,10 @@ class Session::Impl {
     TextInstance textInstance;
     SessionCallbacks callbacks;
     DataPort dataPort;
+    const DataPort::Packet* framePacket = nullptr;
+    std::uint64_t framePreparedRevision = 0;
+    std::optional<semantic::Operation> frameOperation;
+    semantic::ApplySource frameSource = semantic::ApplySource::kLocalInteraction;
     const std::uint64_t dataBinding = nextDataBinding++;
     const std::thread::id thread = std::this_thread::get_id();
     void notifyOperation(const std::uint8_t* data, std::size_t size) noexcept {
@@ -166,7 +174,7 @@ class Session::Impl {
 #if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
         // A staging document is not a stream of published edits. Its final
         // result is consumed through a validated snapshot after import.
-        if (self.nearHubImport) { self.dataPort.prepared.clear(); return; }
+        if (self.nearHubImport) { self.dataPort.clearPrepared(); return; }
 #endif
         if (self.dataPort.attached) {
             const auto* packet = self.dataPort.commit(op, record);
@@ -178,7 +186,7 @@ class Session::Impl {
             return;
         }
         if(!self.dataPort.prepared.empty()&&self.dataPort.prepared.front().id==op.id){
-            const auto& bytes=self.dataPort.prepared.front().bytes;self.notifyOperation(bytes.data(),bytes.size());self.dataPort.prepared.clear();return;
+            const auto& bytes=self.dataPort.prepared.front().bytes;self.notifyOperation(bytes.data(),bytes.size());self.dataPort.clearPrepared();return;
         }
         if (!self.callbacks.operation) return;
         try {
@@ -211,7 +219,74 @@ class Session::Impl {
         return self.dataPort.prepareEncoded(op, bytes);
     }
     static void abortPublication(void* context) noexcept {
-        static_cast<Impl*>(context)->dataPort.prepared.clear();
+        static_cast<Impl*>(context)->dataPort.clearPrepared();
+    }
+    static bool prepareFramePublication(void* context, const semantic::Operation& operation,
+                                        std::span<const std::uint8_t> bytes, semantic::ApplySource source) noexcept {
+        auto& self = *static_cast<Impl*>(context);
+        auto& port = self.dataPort;
+        if (std::this_thread::get_id() != self.thread || !self.owner || !port.attached || port.closing || port.fault ||
+            self.framePacket || self.frameOperation || !port.prepared.empty() || port.preparedRevision >= std::numeric_limits<std::uint64_t>::max() - 1U ||
+            port.retainedBytes > port.maxBytes || port.retained.size() >= port.maxPackets || bytes.empty() ||
+            bytes.size() > port.maxBytes - port.retainedBytes || operation.kind() != semantic::OperationKind::kEditDesignState ||
+            operation.id.isZero() || self.owner->documentId() != operation.document_id.value() ||
+            (source != semantic::ApplySource::kLocalInteraction && source != semantic::ApplySource::kUndoRedo)) return false;
+#if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
+        if (self.nearHubImport) return false;
+#endif
+        if (!port.prepareEncoded(operation, bytes) || port.prepared.size() != 1) return false;
+        try {
+            self.frameOperation.emplace(operation);
+        } catch (...) {
+            port.clearPrepared();
+            return false;
+        }
+        self.framePreparedRevision = port.preparedRevision;
+        self.frameSource = source;
+        self.framePacket = &port.prepared.front();
+        return true;
+    }
+    static bool framePublicationCurrent(void* context, const semantic::Operation& operation,
+                                        std::span<const std::uint8_t> bytes) noexcept {
+        const auto& self = *static_cast<Impl*>(context);
+        const auto& port = self.dataPort;
+        return std::this_thread::get_id() == self.thread && self.owner && port.attached && !port.closing && !port.fault &&
+            self.owner->documentId() == operation.document_id.value() && self.framePacket && self.frameOperation &&
+            self.frameOperation->id == operation.id && self.frameOperation->document_id == operation.document_id &&
+            self.frameOperation->schema_version == operation.schema_version &&
+            self.frameOperation->payload_version == operation.payload_version && self.frameOperation->payload == operation.payload &&
+            port.retainedBytes <= port.maxBytes && port.retained.size() < port.maxPackets &&
+            bytes.size() <= port.maxBytes - port.retainedBytes &&
+            port.preparedRevision == self.framePreparedRevision && port.prepared.size() == 1 &&
+            &port.prepared.front() == self.framePacket && self.framePacket->id == operation.id &&
+            self.framePacket->document == operation.document_id && self.framePacket->kind == operation.kind() &&
+            self.framePacket->bytes.size() == bytes.size() &&
+            std::equal(bytes.begin(), bytes.end(), self.framePacket->bytes.begin());
+    }
+    static void abortFramePublication(void* context) noexcept {
+        auto& self = *static_cast<Impl*>(context);
+        if (self.framePacket && self.dataPort.preparedRevision == self.framePreparedRevision &&
+            self.dataPort.prepared.size() == 1 && &self.dataPort.prepared.front() == self.framePacket)
+            self.dataPort.clearPrepared();
+        self.framePacket = nullptr;
+        self.frameOperation.reset();
+    }
+    static void consumeFramePublication(void* context, const semantic::Operation& operation,
+                                        const semantic::CanonicalCommitRecord& record) noexcept {
+        auto& self = *static_cast<Impl*>(context);
+        if (!self.framePacket || self.dataPort.preparedRevision != self.framePreparedRevision ||
+            self.dataPort.prepared.size() != 1 || &self.dataPort.prepared.front() != self.framePacket ||
+            record.operation_id != operation.id ||
+            record.source != self.frameSource ||
+            record.before_generation.value() == std::numeric_limits<std::uint64_t>::max() ||
+            record.after_generation.value() != record.before_generation.value() + 1U ||
+            record.commit_stamp.runtime_epoch.value() == 0 || record.commit_stamp.ordinal.value() == 0 ||
+            !framePublicationCurrent(context, operation, self.framePacket->bytes) ||
+            !self.dataPort.commit(operation, record)) std::terminate();
+        self.framePacket = nullptr;
+        self.frameOperation.reset();
+        // External callbacks are deliberately not invoked in this no-throw
+        // custody transfer. Queue custody is not remote acknowledgement.
     }
     static runtime::RuntimeComposition::OperationDataStatus
     operationStatus(void* context,
@@ -719,6 +794,16 @@ class Session::Impl {
                     localOperation, this, preparePublication, abortPublication, operationStatus))
                 return error("CALLBACK_FAILED");
             if(!runtime::RuntimePlatformAccess::setPreparedEncodedPublication(*owner,prepareEncodedPublication))return error("ENCODED_CALLBACK_FAILED");
+            try {
+                framePublication.reset(new interaction::internal::SessionFramePublication(owner.get(), this,
+                    prepareFramePublication, framePublicationCurrent, abortFramePublication, consumeFramePublication));
+                if (!runtime::RuntimePlatformAccess::setSessionFramePublication(*owner, framePublication.get()))
+                    framePublication.reset();
+            } catch (...) {
+                // Ordinary Session opening does not depend on this optional
+                // private capability; first Frame remains fail-closed.
+                framePublication.reset();
+            }
             return {{"ok", true}, {"apiVersion", 1}};
         }
         if (!owner)
@@ -854,6 +939,9 @@ class Session::Impl {
             return error("UNSUPPORTED");
         }
         if (command == "close") {
+            // Do not shut down the platform or destroy Composition while a
+            // first Frame owner request holds synchronous staged borrows.
+            if (runtime::RuntimePlatformAccess::firstFrameRequestActive(*owner)) return error("BUSY");
             if(runtime::RuntimePlatformAccess::cpuPendingStatus(*owner).pending)return error("BUSY");
 #if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
             if (nearHubImport && facade().readTextEditor().phase != runtime::TextPhase::kClosed) {
@@ -874,6 +962,7 @@ class Session::Impl {
                 return error("CLOSE_FAILED");
             adapter->release();
             owner.reset();
+            framePublication.reset();
             openedFromSnapshot = false;
 #if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
             nearHubImport.reset();

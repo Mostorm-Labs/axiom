@@ -7,13 +7,28 @@
 #include "document_background_mapping.hpp"
 #include "sha256_internal.hpp"
 #include "cpu_snapshot_source_preflight.hpp"
+#include "snapshot_digest_internal.hpp"
+#include "snapshot_encoding_test_hook.hpp"
 
 #include <algorithm>
+#include <utility>
 #if defined(CANVAS_SEMANTIC_PROTOBUF)
 #include "auditoryworks/axiom/v1/snapshot.pb.h"
 #endif
 
 namespace canvas::semantic {
+
+#if defined(AXIOM_SNAPSHOT_CAPTURE_TEST_HOOKS)
+namespace internal {
+namespace { thread_local std::function<void()> snapshotEncodingTestHook; }
+void setSnapshotEncodingTestHook(std::function<void()> hook) { snapshotEncodingTestHook = std::move(hook); }
+void runSnapshotEncodingTestHook() {
+    auto hook = std::move(snapshotEncodingTestHook);
+    snapshotEncodingTestHook = {};
+    if (hook) hook();
+}
+}
+#endif
 
 namespace {
 #if defined(CANVAS_SEMANTIC_PROTOBUF)
@@ -23,7 +38,8 @@ std::optional<std::vector<std::uint8_t>> canonicalSnapshotBytes(const auditorywo
     return encoded.bytes;
 }
 
-std::optional<std::array<std::uint8_t, 32>> snapshotDigest(const auditoryworks::axiom::v1::DocumentSnapshot& source, bool checkpoint) {
+std::optional<std::array<std::uint8_t, 32>> snapshotDigestImpl(const auditoryworks::axiom::v1::DocumentSnapshot& source, bool checkpoint) {
+    if (source.schema_version() == 4U && !source.has_design_state()) return std::nullopt;
     std::vector<std::uint8_t> framed;
     const auto number=[&](std::uint64_t n,unsigned width){for(unsigned i=0;i<width;++i)framed.push_back(static_cast<std::uint8_t>(n>>(8*i)));};
     bool valid=true;const auto blob=[&](const google::protobuf::Message& message){const auto e=internal::canonicalEncodeProto(message);if(!e.ok()){valid=false;return;}number(e.bytes.size(),4);framed.insert(framed.end(),e.bytes.begin(),e.bytes.end());};
@@ -50,6 +66,11 @@ std::optional<std::array<std::uint8_t, 32>> snapshotDigest(const auditoryworks::
             const std::string extension = "axiom.document-background.v1";
             number(extension.size(),4); framed.insert(framed.end(),extension.begin(),extension.end());
             blob(source.background());
+        }
+        if (source.schema_version() == 4U) {
+            const std::string extension = "axiom.design-state.v1";
+            number(extension.size(),4); framed.insert(framed.end(),extension.begin(),extension.end());
+            blob(source.design_state());
         }
     }
     if(!valid)return std::nullopt;
@@ -193,12 +214,22 @@ bool snapshotObjectSupported(std::uint32_t schema_version, SnapshotCapability ca
 #endif
 }
 
+#if defined(CANVAS_SEMANTIC_PROTOBUF)
+std::optional<std::array<std::uint8_t, 32>> internal::snapshotDigest(
+    const auditoryworks::axiom::v1::DocumentSnapshot& source, bool checkpoint) {
+    return snapshotDigestImpl(source, checkpoint);
+}
+#endif
+
 static CodecResult encodeSnapshot(const SemanticSnapshot& snapshot, SnapshotCapability capability, SemanticSnapshot* binding) {
 #if !defined(CANVAS_SEMANTIC_PROTOBUF)
     (void)snapshot;
     (void)capability;(void)binding;
     return {SemanticError::kRuntimeUnavailable, {}};
 #else
+    // Never permit an unsupported state to disappear during an older-version
+    // encode while the v4 graph, codec and restore path remain closed.
+    if (snapshot.design_state) return {SemanticError::kUnsupportedVersion, {}};
     const auto sourceError = internal::preflightSnapshotSource(snapshot);
     if (sourceError != SemanticError::kNone) return {sourceError, {}};
     if (!supportedSnapshotVersion(snapshot.schema_version)) return {SemanticError::kUnsupportedVersion, {}};
@@ -249,6 +280,9 @@ static CodecResult encodeSnapshot(const SemanticSnapshot& snapshot, SnapshotCapa
         if (size > internal::kSnapshotEnvelopeBytes - objectsBytes) return {SemanticError::kLimitExceeded, {}};
         objectsBytes += size;
     }
+#if defined(AXIOM_SNAPSHOT_CAPTURE_TEST_HOOKS)
+    internal::runSnapshotEncodingTestHook();
+#endif
     if (snapshot.schema_version >= 3U) {
         if (!internal::toProtobufResourceManifest(snapshot.manifest, *wire.mutable_manifest())) {
             return {SemanticError::kInvalidSemanticValue, {}};
@@ -262,14 +296,14 @@ static CodecResult encodeSnapshot(const SemanticSnapshot& snapshot, SnapshotCapa
         std::size_t size = 0;
         const auto error = internal::measureSnapshotMessage(wire, internal::kSnapshotEnvelopeBytes, size);
         if (error != SemanticError::kNone) return {error, {}};
-        const auto semantic = snapshotDigest(wire, false);
-        const auto checkpoint = snapshotDigest(wire, true);
+        const auto semantic = internal::snapshotDigest(wire, false);
+        const auto checkpoint = internal::snapshotDigest(wire, true);
         if (!semantic || !checkpoint) return {SemanticError::kLimitExceeded, {}};
         const std::vector<std::uint8_t> semantic_bytes(semantic->begin(), semantic->end());
         const std::vector<std::uint8_t> checkpoint_bytes(checkpoint->begin(), checkpoint->end());
         if(binding) {
             wire.set_document_digest(std::string(semantic->begin(),semantic->end()));
-            const auto bound_checkpoint=snapshotDigest(wire,true);
+            const auto bound_checkpoint=internal::snapshotDigest(wire,true);
             if (!bound_checkpoint) return {SemanticError::kLimitExceeded, {}};
             binding->document_digest=semantic_bytes;
             binding->checkpoint_digest.assign(bound_checkpoint->begin(),bound_checkpoint->end());
@@ -285,7 +319,7 @@ static CodecResult encodeSnapshot(const SemanticSnapshot& snapshot, SnapshotCapa
 CodecResult SnapshotCodec::encode(const SemanticSnapshot& snapshot,SnapshotCapability capability) { return encodeSnapshot(snapshot,capability,nullptr); }
 bool SnapshotCodec::populateRequirements(SemanticSnapshot& snapshot) {
 #if defined(CANVAS_SEMANTIC_PROTOBUF)
-    if (snapshot.schema_version != 3) return false;
+    if (snapshot.schema_version != 3 || snapshot.design_state) return false;
     auditoryworks::axiom::v1::CapabilityRequirementsV1 requirements;
     for (const auto& name : requiredCapabilities(snapshotFeatures(snapshot))) requirements.add_required_ids(name);
     const auto encoded = internal::canonicalEncodeProto(requirements);
@@ -315,6 +349,9 @@ SnapshotDecodeResult SnapshotCodec::decode(const std::vector<std::uint8_t>& byte
     auditoryworks::axiom::v1::DocumentSnapshot wire;
     const bool parsed = wire.ParseFromArray(bytes.data(), static_cast<int>(bytes.size()));
     if (!parsed) return {SemanticError::kMalformedWire, std::nullopt};
+    // The new protobuf descriptor recognizes this field, so explicitly reject
+    // it instead of allowing a v1–v3 reader to drop it on re-encode.
+    if (wire.has_design_state()) return {SemanticError::kUnsupportedVersion, std::nullopt};
     if (!wire.has_document_id() || !wire.document_id().has_value() || wire.document_id().value().size() != 16U) {
         return {SemanticError::kInvalidSemanticValue, std::nullopt};
     }
@@ -351,8 +388,8 @@ SnapshotDecodeResult SnapshotCodec::decode(const std::vector<std::uint8_t>& byte
         result.document_digest.assign(wire.document_digest().begin(), wire.document_digest().end());
         result.capability_requirements.assign(wire.capability_requirements().begin(), wire.capability_requirements().end());
         result.checkpoint_digest.assign(wire.checkpoint_digest().begin(), wire.checkpoint_digest().end());
-        const auto semantic = snapshotDigest(wire, false);
-        const auto checkpoint = snapshotDigest(wire, true);
+        const auto semantic = internal::snapshotDigest(wire, false);
+        const auto checkpoint = internal::snapshotDigest(wire, true);
         if (!semantic || !checkpoint || !std::equal(semantic->begin(), semantic->end(), result.document_digest.begin()) ||
             !std::equal(checkpoint->begin(), checkpoint->end(), result.checkpoint_digest.begin())) {
             return {SemanticError::kInvalidSemanticValue, std::nullopt};

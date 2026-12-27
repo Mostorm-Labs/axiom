@@ -27,6 +27,7 @@ class StagedObjectView final : public ObjectStore {
     [[nodiscard]] bool stageReplace(ObjectRecord record);
     [[nodiscard]] bool stageDelete(const ObjectId& id);
     void stageDocumentBackground(const foundation::DocumentBackground& value) noexcept;
+    void stageDesignState(std::optional<DesignStateV1> value) noexcept;
 
   private:
     static bool childBefore(const ObjectRecord& left, const ObjectRecord& right);

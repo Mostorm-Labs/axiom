@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <vector>
 
+namespace canvas::scene::internal { class FirstFrameRead; }
+namespace canvas::interaction { class CanvasEditingRuntime; }
 namespace canvas {
 
 enum class RuntimeUpdateDisposition : std::uint8_t {
@@ -92,6 +94,13 @@ class IncrementalRuntimeCoordinator final {
     }
 
   private:
+    friend class interaction::CanvasEditingRuntime;
+    [[nodiscard]] bool prepareFirstFrameIntent(const scene::internal::FirstFrameRead&);
+    // Callable only synchronously from Runtime's withFirstFrameRecovery
+    // callback. A true return is a reservation, never publication authority.
+    [[nodiscard]] bool prepareFirstFrameRecovery(const semantic::ObjectRecord*,
+        const semantic::DesignStateV1&, const semantic::ResourceManifest&, semantic::DocumentId,
+        semantic::SemanticGeneration, std::uint64_t resourceEpoch, std::uint64_t manifestRevision) noexcept;
     friend class IncrementalRuntimeTestAccess;
     using TestPublicationObserver = void (*)(void*) noexcept;
     void setTestPublicationObserver(TestPublicationObserver observer, void* context) noexcept {

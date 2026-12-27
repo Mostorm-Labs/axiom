@@ -1,5 +1,6 @@
 edition = "2024";
 package auditoryworks.axiom.v1;
+import "auditoryworks/axiom/v1/design_value.proto";
 
 import "auditoryworks/axiom/v1/common.proto";
 import "auditoryworks/axiom/v1/geometry.proto";
@@ -38,6 +39,8 @@ message ObjectContent {
     SectionContent section = 12;
     TableContent table = 13;
     CompactStrokeContent compact_stroke = 14;
+    FrameContentV1 frame = 15;
+    ComponentInstanceContentV1 component_instance = 16;
   }
 }
 message ObjectRecord {
