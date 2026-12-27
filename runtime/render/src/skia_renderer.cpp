@@ -448,15 +448,31 @@ struct SkiaRenderer::NavigationCache final {
     }
     std::optional<internal::SkiaRenderCache::InkReplay> canonicalInkReplay(
             const SkiaSurfaceProvider& target,const FramePlan& plan,const SkCanvas& canvas,
-            std::uint64_t epoch) const {
+            std::uint64_t epoch,const internal::SkiaRenderCache& cache) const {
+        if(!inkReplayBasis(target,plan,canvas,epoch))return {};
+        const auto& after=plan.referenceDrawList.entries;
+        const auto full=SkIRect::MakeWH(image->width(),image->height());
+        // Navigation dirties the new stroke's area on commit, but the
+        // captured image still contains every pixel of the PREVIOUS plane.
+        // A cross-scene rebind clears sceneCacheFrame and cannot qualify.
+        if(cache.appendedTo(sceneCacheFrame) && after.size()>1 &&
+           inkIsolation==internal::requiresInkIsolation(plan)){
+            const auto& last=after.back();
+            const auto* ink=std::get_if<CompactStrokeReferenceCommand>(&last.command);
+            const bool appendable=(ink && ink->content.get().stroke.config.algorithmVersion==4) ||
+                std::holds_alternative<ShapeReferenceCommand>(last.command);
+            if(appendable && last.contributesPixels && !last.record.placement.parent_id &&
+               last.record.directDependencies.empty() && last.record.eraseMasks.empty() &&
+               !last.presentationEraseActive && last.presentationEraseMasks.empty() &&
+               last.presentationOpacity==1 && !last.geometryChunked)
+                return inkRegion(full,after.size()-1);
+        }
         // Navigation may have invalidated regions since the last edit. The
         // original image and its immutable, ordered capture still describe
         // each other until a cross-scene navigation proof rebinds the sources.
-        if(!sources||!inkReplayBasis(target,plan,canvas,epoch))return {};
+        if(!sources)return {};
         const auto& before=sources->entries;
-        const auto& after=plan.referenceDrawList.entries;
         if(before.empty()||after.size()>internal::kMaxAppendWitnessEntries)return {};
-        const auto full=SkIRect::MakeWH(image->width(),image->height());
         if(after.size()==before.size()+1){
             // Recovered documents may order a new root between two existing
             // marks. Only a proven suffix can be drawn over the old plane.
@@ -1447,7 +1463,7 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
         renderCacheOptions_.gpuCoverageCandidate&&!renderCacheOptions_.tileCandidate&&!retainedAcquisition&&
         plan.referenceDrawList.entries.size()>renderCacheOptions_.maxEntries?navigationCache_:nullptr;
     const auto inkReplay=replaySource?replaySource->canonicalInkReplay(
-        provider,plan,*acquired.frame.surface->getCanvas(),resourceEpoch_):std::nullopt;
+        provider,plan,*acquired.frame.surface->getCanvas(),resourceEpoch_,*cache):std::nullopt;
     AXIOM_PREPARED_TRACE(preparedTrace,preparedGeometry_,"canonical");
     internal::PreparationAllowance allowance(preparation?*preparation:RenderPreparationBudget{});
     if (cpuPendingOpportunity_ && cpuPendingOpportunity_->sharesCanonicalBudget)
@@ -1501,7 +1517,8 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
             };
             AXIOM_FRAME_TIMING_SCOPE(prepareTiming,cache_prepare);
             prepared=cache->prepare(*target,plan,*preparation,images_,&textResources_,&allowance,
-                                    inkReplay?&*inkReplay:nullptr);
+                                    inkReplay?&*inkReplay:nullptr,
+                                    navigationCache_ && navigationCache_->transform!=plan.referenceDrawList.worldToView);
             AXIOM_IF_EVENT("nc_prepare role=canonical phase=material code=%u steps=%llu max_groups=%llu elapsed_us=%llu",unsigned(prepared),(unsigned long long)allowance.steps,(unsigned long long)allowance.limits.maxGroups,(unsigned long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-allowance.start).count());
         }
         catch(const std::bad_alloc&){cache->clear();prepared=internal::SkiaRenderCache::Preparation::kResourcePending;}

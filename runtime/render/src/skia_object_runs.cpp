@@ -10,7 +10,6 @@
 
 namespace canvas::render::internal {
 namespace {
-constexpr std::size_t kRunLength = 32;
 constexpr std::size_t kMinObjects = 4;
 
 // Never cross a stroke, a destination-dependent clear, or an editor
@@ -71,7 +70,11 @@ bool SkiaRenderCache::drawObjectRun(SkCanvas& canvas, const FramePlan& plan, std
                                     std::size_t end, const SkMatrix& world,
                                     ImageResourceResolver* images, SkiaTextResources* text) try {
     if (!canonicalObjects_ || !sourceAdmission_ || !options.enabled || !options.maxEntries || !budget ||
-        !surface_ || canvas.getSurface() != surface_ || index >= end) return false;
+        !surface_ || index >= end) return false;
+    // A settling plane has the same device mapping and surface format as
+    // the canonical target. A crop or an arbitrary layer does not.
+    if (canvas.getSurface() != surface_ &&
+        !(settlingObjects_ && settlingRuns_ && composite_ && canvas.getSurface() == composite_.get())) return false;
     const auto& entries = plan.referenceDrawList.entries;
     const auto& first = entries[index];
     if (!eligible(first, activeSource_)) return false;
@@ -90,8 +93,8 @@ bool SkiaRenderCache::drawObjectRun(SkCanvas& canvas, const FramePlan& plan, std
     if (bytesPerPixel <= 0 || info.alphaType() != kPremul_SkAlphaType) return false;
     // Fixed windows bound rebuilds after a one-object edit. An intervening
     // active object splits its window without shifting all later windows.
-    const auto stop = index + std::min(end - index, kRunLength - index % kRunLength);
-    std::array<ObjectStamp, kRunLength> stamps;
+    const auto stop = index + std::min(end - index, kObjectRunLength - index % kObjectRunLength);
+    std::array<ObjectStamp, kObjectRunLength> stamps;
     std::size_t count = 0;
     auto crop = SkIRect::MakeEmpty();
     const bool table = std::holds_alternative<TableReferenceCommand>(first.command);

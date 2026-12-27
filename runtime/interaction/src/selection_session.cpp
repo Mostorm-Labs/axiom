@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <unordered_set>
 
 namespace canvas::interaction {
 SelectionSummary SelectionSession::summary(const semantic::ObjectStore& store) const {
@@ -46,6 +47,13 @@ std::optional<std::vector<foundation::ObjectId>> SelectionSession::resolveRoots(
         if(!scope||scope->kind!=semantic::ObjectKind::kGroup)return std::nullopt;
     }
     std::vector<foundation::ObjectId> resolved;
+    resolved.reserve(ids.size());
+    std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash> seen;
+    const bool indexed=ids.size()>32;
+    if (indexed) seen.reserve(ids.size());
+    const auto contains=[&](const auto& id) {
+        return indexed ? seen.contains(id) : std::find(resolved.begin(),resolved.end(),id)!=resolved.end();
+    };
     for(auto id:ids) {
         const auto* record=store.find(id);if(!record)return std::nullopt;
         // Reject incomplete/cyclic ancestry rather than silently manufacturing roots.
@@ -56,14 +64,14 @@ std::optional<std::vector<foundation::ObjectId>> SelectionSession::resolveRoots(
         }
         if(groupScope_==id)continue;
         const auto root=resolveHit(id,store);
-        if(!root.isZero()&&std::find(resolved.begin(),resolved.end(),root)==resolved.end())resolved.push_back(root);
+        if (!root.isZero() && (indexed ? seen.insert(root).second : !contains(root))) resolved.push_back(root);
     }
     auto roots=resolved;
     roots.erase(std::remove_if(roots.begin(),roots.end(),[&](auto id) {
         const auto* record=store.find(id);
         while(record->placement.parent_id) {
             const auto parent=*record->placement.parent_id;
-            if(std::find(resolved.begin(),resolved.end(),parent)!=resolved.end())return true;
+            if (contains(parent)) return true;
             record=store.find(parent);
         }
         return false;
@@ -115,8 +123,13 @@ bool SelectionSession::applyAcquisition(std::span<const foundation::ObjectId> ro
         (mode != SelectionCombineMode::kReplace && mode != SelectionCombineMode::kAdd) ||
         std::any_of(roots.begin(), roots.end(), [](auto id) { return id.isZero(); })) return false;
     auto next = mode == SelectionCombineMode::kAdd ? state_.selected_ : std::vector<foundation::ObjectId>{};
-    for (auto id : roots) {
-        if (std::find(next.begin(), next.end(), id) == next.end()) next.push_back(id);
+    if (next.size()+roots.size()>32) {
+        std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash> seen(next.begin(),next.end());
+        seen.reserve(next.size()+roots.size());
+        next.reserve(next.size()+roots.size());
+        for (const auto id:roots) if (seen.insert(id).second) next.push_back(id);
+    } else {
+        for (const auto id:roots) if (std::find(next.begin(),next.end(),id)==next.end()) next.push_back(id);
     }
     if (next != state_.selected_) {
         state_.selected_ = std::move(next);

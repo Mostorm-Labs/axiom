@@ -78,7 +78,8 @@ class SkiaRenderCache final {
         bool damageOnly=false;
     };
     Preparation prepare(SkCanvas&,const FramePlan&,const RenderPreparationBudget&,ImageResourceResolver*,
-                        SkiaTextResources*,PreparationAllowance* shared=nullptr,const InkReplay* replay=nullptr);
+                        SkiaTextResources*,PreparationAllowance* shared=nullptr,const InkReplay* replay=nullptr,
+                        bool changedView=false);
     Preparation prepareWorkingSet(SkCanvas&,const FramePlan&,PreparationAllowance&,ImageResourceResolver*,SkiaTextResources*,bool direct,
                                   const EditingOverlay* overlay=nullptr,const InkReplay* replay=nullptr);
     bool stagedBodies()const noexcept{return stagedBodies_;}
@@ -106,6 +107,9 @@ class SkiaRenderCache final {
     [[nodiscard]] std::uint64_t frameSequence()const noexcept{return tick_;}
     [[nodiscard]] bool sameInkPlane(std::uint64_t frame)const noexcept{
         return frame && frame==inkPlaneFrame_ && sourceAdmission_;
+    }
+    [[nodiscard]] bool appendedTo(std::uint64_t frame) const noexcept {
+        return frame && appendBaseFrame_ && frame>=appendBaseFrame_ && frame<identicalSince_ && sourceAdmission_;
     }
     [[nodiscard]] bool scenePixelsUnchanged() const noexcept { return scenePixelsUnchanged_; }
     [[nodiscard]] const RenderGroupManager::LocalDamage& localDamage() const noexcept { return localDamage_; }
@@ -154,7 +158,9 @@ class SkiaRenderCache final {
         std::uint64_t used;
     };
     std::list<ObjectRun> objectRuns_;
+    static constexpr std::size_t kObjectRunLength = 32;
     bool canonicalObjects_ = false;
+    bool settlingRuns_ = false;
     foundation::BoardColorMode boardMode_ = foundation::BoardColorMode::kLight;
     const GrRecordingContext* objectContext_ = nullptr;
     SkImageInfo objectInfo_;
@@ -164,13 +170,24 @@ class SkiaRenderCache final {
     void discardObjectRun(std::list<ObjectRun>::iterator) noexcept;
     bool scenePixelsUnchanged_ = false;
     std::uint64_t inkPlaneFrame_=0;
+    std::uint64_t appendBaseFrame_=0,identicalSince_=0;
     RenderGroupManager::LocalDamage localDamage_;
+    // A range ending before the last entry leaves an ordered tail (usually ink)
+    // to draw live. With repair, one plane holds the unchanged opaque scene,
+    // including the foreground, without a second premultiplied color rounding.
+    struct StaticSceneRange final {
+        std::size_t first=0,end=0,limit=0;
+        bool repair=false;
+        bool operator==(const StaticSceneRange&) const = default;
+        bool moving(const ReferenceTraversalEntry&,std::size_t,foundation::ObjectId) const;
+    };
     struct StaticSceneStamp final {
         foundation::ObjectId id{};
         RenderGroupRevisions revisions{};
         float opacity=1.0F;
         bool contributes=false;
         foundation::WorldRect visualBounds{},worldBounds{};
+        bool moving=false;
         bool operator==(const StaticSceneStamp&) const = default;
     };
     struct StaticSceneCache final {
@@ -183,7 +200,7 @@ class SkiaRenderCache final {
         foundation::DocumentBackground background{};
         bool transparent=false,isolate=false,includeInk=true;
         foundation::ObjectId active{};
-        std::size_t activeIndex=0,activeEnd=0;
+        StaticSceneRange range;
         std::vector<StaticSceneStamp> stamps;
         sk_sp<SkImage> prefix,suffix;
         resources::ResourceLease pixelLease,metadataLease;
@@ -191,16 +208,17 @@ class SkiaRenderCache final {
         StaticSceneCache(const void* t,const void* c,std::uint64_t resource,
             std::uint64_t epoch, const FrameState& f,const WorldToViewAffine& x,
             const foundation::DocumentBackground& bg,bool clear,bool isolate,
-            bool ink,foundation::ObjectId id,std::size_t index)
+            bool ink,foundation::ObjectId id,StaticSceneRange parts)
             :target(t),context(c),resourceEpoch(resource),targetEpoch(epoch),frame(f),
              transform(x),background(bg),transparent(clear),isolate(isolate),includeInk(ink),
-             active(id),activeIndex(index) {}
+             active(id),range(parts) {}
         bool valid() const noexcept { return prefix != nullptr; }
     };
     std::shared_ptr<StaticSceneCache> staticScene_;
     void invalidateStaticScene(bool count=true) noexcept;
-    bool staticSceneBasisMatches(const FramePlan&,std::size_t,std::size_t) const noexcept;
-    bool buildStaticScene(SkCanvas&,const FramePlan&,std::size_t,std::size_t,ImageResourceResolver*,SkiaTextResources*,const CompactDeviceGrid*);
+    bool staticSceneBasisMatches(const FramePlan&,StaticSceneRange) const noexcept;
+    bool buildStaticScene(SkCanvas&,const FramePlan&,StaticSceneRange,ImageResourceResolver*,SkiaTextResources*,const CompactDeviceGrid*);
+    bool drawStaticPatch(SkCanvas&,const FramePlan&,const StaticSceneCache&,ImageResourceResolver*,SkiaTextResources*,bool,const CompactDeviceGrid*);
     struct BodyDependency {
         ImmutableSourceIdentity identity;
         std::shared_ptr<const PreparedNavigationGeometry> body;
@@ -308,7 +326,7 @@ class SkiaRenderCache final {
         bool isolatedInk=false,hasV3=false,needsScratch=false,needsCoverage=false,runsPlanned=false;
     } admissionSummary_;
     std::unordered_map<foundation::ObjectId,Admission,foundation::ObjectIdHash> admissions_;
-    bool admissionReady_=false,streamFrame_=false,compositeReady_=false;
+    bool admissionReady_=false,streamFrame_=false,compositeReady_=false,settlingObjects_=false;
     std::uint32_t replayBase_=0;
     SkIRect replayClip_=SkIRect::MakeEmpty();
     std::size_t replayFirst_=0;

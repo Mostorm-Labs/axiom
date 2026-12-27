@@ -49,9 +49,16 @@ void SkiaRenderCache::invalidateStaticScene([[maybe_unused]] bool count) noexcep
     staticScene_.reset();
     OI_NOTE(objectWork.leaseBytes=0);
 }
-bool SkiaRenderCache::staticSceneBasisMatches(const FramePlan& plan,
-    std::size_t activeIndex,std::size_t activeEnd) const noexcept {
-    if (!staticScene_ || !staticScene_->valid() || activeIndex>=plan.referenceDrawList.entries.size()) return false;
+bool SkiaRenderCache::StaticSceneRange::moving(const ReferenceTraversalEntry& entry,
+    std::size_t index,foundation::ObjectId selected) const {
+    if (index>=first && index<end) return true;
+    if (!repair || first==end || entry.record.kind!=semantic::ObjectKind::kConnector) return false;
+    const auto& deps=entry.record.directDependencies;
+    return std::find(deps.begin(),deps.end(),selected)!=deps.end();
+}
+
+bool SkiaRenderCache::staticSceneBasisMatches(const FramePlan& plan,StaticSceneRange range) const noexcept {
+    if (!staticScene_ || !staticScene_->valid() || staticScene_->range!=range) return false;
     if (staticScene_->target!=target_ || staticScene_->resourceEpoch!=resourceEpoch_ ||
         staticScene_->targetEpoch!=targetEpoch_ || staticScene_->surface!=surface_ ||
         staticScene_->context!=surface_->recordingContext() ||
@@ -63,12 +70,13 @@ bool SkiaRenderCache::staticSceneBasisMatches(const FramePlan& plan,
         staticScene_->frame.worldViewport!=plan.frame.worldViewport || staticScene_->transform!=plan.referenceDrawList.worldToView ||
         staticScene_->background!=plan.background || staticScene_->transparent!=plan.transparentBackground ||
         staticScene_->isolate!=plan.isolateEraseMasks || staticScene_->active!=activeSource_ ||
-        staticScene_->activeIndex!=activeIndex || staticScene_->activeEnd!=activeEnd ||
-        staticScene_->stamps.size()!=plan.referenceDrawList.entries.size()) return false;
+        staticScene_->stamps.size()!=range.limit) return false;
     for (std::size_t i=0;i<staticScene_->stamps.size();++i) {
         const auto& entry=plan.referenceDrawList.entries[i];
         if (staticScene_->stamps[i].id!=entry.record.objectId) return false;
-        if (i>=activeIndex && i<activeEnd) continue;
+        const bool moving=range.moving(entry,i,activeSource_);
+        if (moving!=staticScene_->stamps[i].moving) return false;
+        if (moving) continue;
         const auto* group=groups_.find(entry.record.objectId);
         if (!group || staticScene_->stamps[i]!=StaticSceneStamp{entry.record.objectId,group->revisions,
             entry.presentationOpacity,entry.contributesPixels,entry.record.visualBounds,entry.record.worldBounds}) return false;
@@ -76,12 +84,16 @@ bool SkiaRenderCache::staticSceneBasisMatches(const FramePlan& plan,
     return true;
 }
 bool SkiaRenderCache::buildStaticScene(SkCanvas& canvas,const FramePlan& plan,
-    std::size_t activeIndex,std::size_t activeEnd,ImageResourceResolver* images,SkiaTextResources* text,
-    const CompactDeviceGrid* grid) {
-    if(!budget || !sourceAdmission_ || plan.referenceDrawList.entries.size()>options.maxEntries) return false;
-    const auto info=surface_->imageInfo(); const auto bytes=std::size_t(info.width())*info.height()*4;
-    const bool needSuffix=activeEnd<plan.referenceDrawList.entries.size();
-    const auto metadataBytes=sizeof(StaticSceneCache)+plan.referenceDrawList.entries.size()*sizeof(StaticSceneStamp)+256U;
+    StaticSceneRange range,ImageResourceResolver* images,SkiaTextResources* text,const CompactDeviceGrid* grid) {
+    if(!budget || !sourceAdmission_ || !options.maxEntries) return false;
+    // Charge stamps and planes separately from the per-object LRU. A long list
+    // still holds only one scene, and never bypasses the shared byte budget.
+    const auto info=surface_->imageInfo();
+    const auto bytes=info.computeMinByteSize();
+    const bool needSuffix=!range.repair && range.end<range.limit;
+    const auto overhead=sizeof(StaticSceneCache)+256U;
+    if(options.maxBytes<overhead || range.limit>(options.maxBytes-overhead)/sizeof(StaticSceneStamp))return false;
+    const auto metadataBytes=overhead+range.limit*sizeof(StaticSceneStamp);
     const auto planes=std::size_t(1+needSuffix);
     if(metadataBytes>options.maxBytes || bytes>(options.maxBytes-metadataBytes)/planes) {
         OI_NOTE(++objectWork.denials); return false;
@@ -96,27 +108,34 @@ bool SkiaRenderCache::buildStaticScene(SkCanvas& canvas,const FramePlan& plan,
     const bool marked=lease.markGpuUse(); (void)marked; OI_NOTE(objectWork.gpuLeaseMarks+=marked);
     auto candidate=std::make_shared<StaticSceneCache>(target_,surface_->recordingContext(),resourceEpoch_,targetEpoch_,plan.frame,
         plan.referenceDrawList.worldToView,plan.background,plan.transparentBackground,plan.isolateEraseMasks,
-        true,activeSource_,activeIndex);
-    candidate->surface=surface_;candidate->activeEnd=activeEnd;
+        true,activeSource_,range);
+    candidate->surface=surface_;
     candidate->pixelLease=std::move(lease);candidate->metadataLease=std::move(metadataLease);
     candidate->leaseBytes=total+metadataBytes;
-    candidate->stamps.reserve(plan.referenceDrawList.entries.size());
-    for(const auto& entry:plan.referenceDrawList.entries){
+    candidate->stamps.reserve(range.limit);
+    for(std::size_t i=0;i<range.limit;++i){
+        const auto& entry=plan.referenceDrawList.entries[i];
         const auto* group=groups_.find(entry.record.objectId);if(!group)return false;
         candidate->stamps.push_back({entry.record.objectId,group->revisions,entry.presentationOpacity,
-            entry.contributesPixels,entry.record.visualBounds,entry.record.worldBounds});
+            entry.contributesPixels,entry.record.visualBounds,entry.record.worldBounds,range.moving(entry,i,activeSource_)});
     }
     // Both ranges retain the original full plan's isolation and device grid.
     auto prefix=canvas.makeSurface(info);if(!prefix)return false;
     drawReferenceBackgroundToSkCanvas(*prefix->getCanvas(),plan);
-    drawValidatedReferenceRangeToSkCanvas(*prefix->getCanvas(),plan,0,activeIndex,images,text,true,this,grid);
-    if(damageFailed_)return false;
+    const auto stop=range.repair?range.limit:range.first;
+    for(std::size_t i=0;i<stop;){
+        if(candidate->stamps[i].moving){++i;continue;}
+        const auto begin=i++;
+        while(i<stop && !candidate->stamps[i].moving)++i;
+        drawValidatedReferenceRangeToSkCanvas(*prefix->getCanvas(),plan,begin,i,images,text,true,this,grid);
+        if(damageFailed_)return false;
+    }
     candidate->prefix=prefix->makeImageSnapshot();if(!candidate->prefix)return false;
     if(needSuffix){
         auto suffix=canvas.makeSurface(info);if(!suffix)return false;
         suffix->getCanvas()->clear(SK_ColorTRANSPARENT);
-        drawValidatedReferenceRangeToSkCanvas(*suffix->getCanvas(),plan,activeEnd,
-            plan.referenceDrawList.entries.size(),images,text,true,this,grid);
+        drawValidatedReferenceRangeToSkCanvas(*suffix->getCanvas(),plan,range.end,
+            range.limit,images,text,true,this,grid);
         if(damageFailed_)return false;
         candidate->suffix=suffix->makeImageSnapshot();if(!candidate->suffix)return false;
     }
@@ -282,6 +301,13 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
     // stamps here, including on frames presented via another fast path.
     pruneObjectRuns();
     localDamage_ = updates.local;
+    // Group revisions already cover the complete resident source list, even
+    // when an optional navigation snapshot could not admit that many entries.
+    // Preserve this witness only across identical cooperative retries.
+    if (!sameBasis || !updates.unchangedPrefix || !updates.contributions.empty()) {
+        appendBaseFrame_=sameBasis && updates.unchangedPrefix ? identicalSince_ : 0;
+        identicalSince_=tick_+1;
+    }
     scenePixelsUnchanged_ = sameBasis && updates.contributions.empty() && updates.erase.continuous &&
         !updates.erase.active && !updates.erase.bounds;
     if(stagedBodies_&&(!updates.erase.continuous||updates.erase.bounds))resetPreparation("cache-site-208");
@@ -888,7 +914,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
     flushPreparation();return Preparation::kReady;
 }
 SkiaRenderCache::Preparation SkiaRenderCache::prepare(
-    SkCanvas& canvas,const FramePlan& plan,const RenderPreparationBudget& slice,ImageResourceResolver* images,SkiaTextResources* text,PreparationAllowance* shared,const InkReplay* replay){
+    SkCanvas& canvas,const FramePlan& plan,const RenderPreparationBudget& slice,ImageResourceResolver* images,SkiaTextResources* text,PreparationAllowance* shared,const InkReplay* replay,bool changedView){
     G5_SCOPE(g5Prepare,g5::Tag::prepare,g5::Purpose::none);
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
     diagnosticProgress("prepare-before","entry",-1,shared);
@@ -908,6 +934,50 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
     if(stagedBodies_){
         SkAutoCanvasRestore restore(&canvas,true);canvas.resetMatrix();
         return prepareWorkingSet(canvas,plan,allowance,images,text,false,nullptr,replay);
+    }
+    // A large object-only view otherwise records and flushes every visible
+    // path in the final present. Keep the old display while a private,
+    // budgeted plane converges. A denied optional plane keeps Direct.
+    const auto& visible=plan.referenceDrawList.entries;
+    if(!replay && !admissionReady_ && !settlingObjects_ && changedView && budget &&
+       canvas.recordingContext() && visible.size()>=1536 && !composite_ && !compositeReady_ &&
+       std::all_of(visible.begin(),visible.end(),[](const auto& entry){
+            return !isInkReference(entry) && !entry.presentationEraseActive &&
+                   entry.presentationEraseMasks.empty() && entry.presentationOpacity==1;
+       }) && acquireWorkSurface(canvas,composite_,compositeLease_,false,resources::ResourceClass::kCanonicalFrame)){
+        settlingObjects_=true;
+        // Keep the first slice's crop policy across retries. Panning reuses
+        // translated object runs, zooming preserves the Direct AA sequence.
+        settlingRuns_=canonicalObjects_;
+        preparationCursor_=0;
+        drawReferenceBackgroundToSkCanvas(*composite_->getCanvas(),plan);
+    }
+    if(settlingObjects_){
+        if(compositeReady_)return Preparation::kReady;
+        (void)compositeLease_.markGpuUse();
+        ++work.preparationSlices;
+        std::size_t batches=0;
+        // Use the same 32-object windows as the steady-state raster cache.
+        // Cap pending GPU work even when recording it is inexpensive.
+        constexpr std::size_t maxBatches=32;
+        while(preparationCursor_<visible.size()){
+            if(batches>=std::min(slice.maxGroups,maxBatches) || allowance.exhausted()){
+                flushPreparation();++work.preparationYields;
+                return Preparation::kPending;
+            }
+            const auto end=std::min(preparationCursor_+kObjectRunLength,visible.size());
+            drawValidatedReferenceRangeToSkCanvas(*composite_->getCanvas(),plan,
+                preparationCursor_,end,images,text,true,settlingRuns_?this:nullptr);
+            if(auto* execution=RenderExecutionScope::current();execution && (execution->pending() || execution->rejected())){
+                resetPreparation("object plane not ready");
+                return execution->rejected()?Preparation::kRejected:Preparation::kResourcePending;
+            }
+            preparationCursor_=end;
+            ++allowance.steps;++batches;
+        }
+        if(!finishComposite())return Preparation::kResourcePending;
+        flushPreparation();
+        return Preparation::kReady;
     }
     // Admission is reused only while begin() has verified all group revisions,
     // target/metrics/resource stamps and camera. Never retain a plan pointer.
@@ -1505,6 +1575,62 @@ bool SkiaRenderCache::compositeRetainedRun(SkCanvas& canvas,const FramePlan& pla
     }
     return false;
 }
+static void copyStaticPrefix(SkCanvas& canvas,const sk_sp<SkImage>& image) {
+    SkPaint paint;
+    paint.setBlendMode(SkBlendMode::kSrc);
+    canvas.drawImage(image,0,0,SkSamplingOptions{},&paint);
+}
+
+bool SkiaRenderCache::drawStaticPatch(SkCanvas& canvas,const FramePlan& plan,const StaticSceneCache& retained,
+    ImageResourceResolver* images,SkiaTextResources* text,bool includeInk,const CompactDeviceGrid* grid) {
+    const auto& entries=plan.referenceDrawList.entries;
+    const auto& range=retained.range;
+    const bool raster=!canvas.recordingContext();
+    if(!raster || range.first==range.end)copyStaticPrefix(canvas,retained.prefix);
+    if(range.first!=range.end){
+        const auto& v=plan.referenceDrawList.worldToView;
+        const auto& m=plan.frame.metrics;
+        SkMatrix world;
+        world.setAll(float(v.a),float(v.c),float(v.tx),float(v.b),float(v.d),float(v.ty),0,0,1);
+        const auto device=SkMatrix::Scale(m.physicalWidth/m.logicalWidth,m.physicalHeight/m.logicalHeight);
+        const auto viewport=canvas.getDeviceClipBounds();
+        const auto bounds=[&](std::size_t i){
+            const auto area=objectDeviceBounds(entries[i],world,device);
+            // Unknown extents are never grounds to drop a contribution.
+            return area.isEmpty() || !area.isFinite() ? viewport : area.roundOut();
+        };
+        // The cached plane excludes the moving object and its wires. Repair
+        // only the current footprint, replaying both sides in original order.
+        // Every frame starts from that clean plane, so there is no old trail.
+        auto clip=SkIRect::MakeEmpty();
+        for(std::size_t i=0;i<range.limit;++i)if(retained.stamps[i].moving)clip.join(bounds(i));
+        if(clip.intersect(viewport)){
+            SkAutoCanvasRestore restore(&canvas,true);
+            // A tight raster clip can change the analytic AA of a shape
+            // crossing that clip. Restore its outside from the saved plane
+            // after drawing with the same raster clip as a full frame.
+            if(!raster)canvas.clipIRect(clip);
+            drawReferenceBackgroundToSkCanvas(canvas,plan);
+            std::size_t begin=0;
+            for(std::size_t i=0;i<=range.limit;++i){
+                if(i<range.limit && (retained.stamps[i].moving || SkIRect::Intersects(bounds(i),clip)))continue;
+                if(i>begin){
+                    drawValidatedReferenceRangeToSkCanvas(canvas,plan,begin,i,images,text,true,this,grid);
+                    if(damageFailed_)return false;
+                }
+                begin=i+1;
+            }
+            if(raster){
+                canvas.clipRect(SkRect::Make(clip),SkClipOp::kDifference,false);
+                copyStaticPrefix(canvas,retained.prefix);
+            }
+        }else if(raster)copyStaticPrefix(canvas,retained.prefix);
+    }
+    if(range.limit<entries.size())
+        drawValidatedReferenceRangeToSkCanvas(canvas,plan,range.limit,entries.size(),images,text,includeInk,this,grid);
+    return !damageFailed_;
+}
+
 bool SkiaRenderCache::drawTransientScene(SkCanvas& canvas,const FramePlan& plan,ImageResourceResolver* images,SkiaTextResources* text,bool includeInk,bool damageOnly,const CompactDeviceGrid* grid,bool objectTransform){
     struct Restore {bool& value;bool old;~Restore(){value=old;}} restore{damageOnly_,damageOnly_};
     damageOnly_=damageOnly;damageFailed_=false;
@@ -1517,26 +1643,54 @@ bool SkiaRenderCache::drawTransientScene(SkCanvas& canvas,const FramePlan& plan,
     const bool supported=active!=entries.end() && active->contributesPixels &&
         (active->record.kind==semantic::ObjectKind::kShape || active->record.kind==semantic::ObjectKind::kSticky ||
          active->record.kind==semantic::ObjectKind::kTable || active->record.kind==semantic::ObjectKind::kImage);
-    bool eligible=objectTransform && options.enabled && sourceAdmission_ && !stagedBodies_ &&
-        includeInk && !damageOnly && supported && canvas.getTotalMatrix().isIdentity() && canvas.isClipRect() &&
+    const bool full=options.enabled && options.maxEntries && sourceAdmission_ && !stagedBodies_ &&
+        !damageOnly && canvas.getTotalMatrix().isIdentity() && canvas.isClipRect() &&
         canvas.getDeviceClipBounds()==SkIRect::MakeWH(surface_->width(),surface_->height());
-    std::size_t first=std::size_t(std::distance(entries.begin(),active)),end=first+1;
+    bool eligible=full && objectTransform && includeInk && supported;
+    const std::size_t first=std::size_t(std::distance(entries.begin(),active));
+    StaticSceneRange range{first,first+std::size_t(supported),entries.size(),false};
     const bool hasNonInk=requiresInkIsolation(plan);
+    std::size_t movingWires=0;
     if(eligible)for(std::size_t i=0;i<entries.size();++i){
         const auto& e=entries[i];
         if(e.presentationEraseActive || !e.presentationEraseMasks.empty())eligible=false;
         if(i!=first && !e.record.eraseMasks.empty() &&
            !requiresInkEntryIsolation(e,hasNonInk) && !plan.isolateEraseMasks)eligible=false;
-        if(i!=first && std::find(e.record.directDependencies.begin(),e.record.directDependencies.end(),activeSource_)!=e.record.directDependencies.end())eligible=false;
+        if(i!=first && std::find(e.record.directDependencies.begin(),e.record.directDependencies.end(),activeSource_)!=e.record.directDependencies.end()){
+            // A large fan covers most of the surface. Keep the original
+            // Ganesh batch boundaries there: splitting the coincident caps
+            // out of the full draw can change edge coverage by a color step.
+            if(e.record.kind==semantic::ObjectKind::kConnector && ++movingWires<=64)range.repair=true;
+            else eligible=false;
+        }
         if(e.record.placement.parent_id && *e.record.placement.parent_id==activeSource_){
-            if(i!=end)eligible=false;else ++end;
+            if(i!=range.end)eligible=false;else ++range.end;
         }
     }
+    if(eligible && (range.repair || entries.size()>options.maxEntries)){
+        range.repair=true;
+        // Never fold mutable ink into a backdrop. A dense fan of wires at the
+        // top of the z-order can be painted directly after the local repair.
+        const auto ink=std::find_if(entries.begin(),entries.end(),isInkReference);
+        range.limit=std::size_t(std::distance(entries.begin(),ink));
+        if(range.end>range.limit)eligible=false;
+        while(range.limit>range.end && range.moving(entries[range.limit-1],range.limit-1,activeSource_))--range.limit;
+    }else if(full && !objectTransform && (!includeInk ||
+        std::any_of(entries.begin(),entries.end(),[](const auto& e){return e.presentationOpacity<1 && isInkReference(e);}))){
+        // Creation goes underneath ink. The object eraser changes only ink
+        // opacity. Retain the common ordered prefix and leave all ink live.
+        const auto stop=std::find_if(entries.begin(),entries.end(),[](const auto& e){
+            return isInkReference(e) || e.presentationEraseActive || !e.presentationEraseMasks.empty() || e.presentationOpacity!=1;
+        });
+        const auto count=std::size_t(std::distance(entries.begin(),stop));
+        eligible=count>=64 || plan.background.mode!=foundation::BackgroundMode::kPlain;
+        range={count,count,count,true};
+    }
     if(eligible){
-        const bool hit=staticSceneBasisMatches(plan,first,end);
+        const bool hit=staticSceneBasisMatches(plan,range);
         if(!hit){
             invalidateStaticScene();
-            if(buildStaticScene(canvas,plan,first,end,images,text,grid)){
+            if(buildStaticScene(canvas,plan,range,images,text,grid)){
                 OI_NOTE(++objectWork.fullSceneDraws);
             }else if(damageFailed_ || (RenderExecutionScope::current() &&
                 (RenderExecutionScope::current()->pending() || RenderExecutionScope::current()->rejected())))return false;
@@ -1546,10 +1700,9 @@ bool SkiaRenderCache::drawTransientScene(SkCanvas& canvas,const FramePlan& plan,
             const bool marked=retained->pixelLease.markGpuUse();(void)marked;
             OI_NOTE(objectWork.gpuLeaseMarks+=marked;objectWork.hits+=hit;++objectWork.activeDraws);
             if(auto* execution=RenderExecutionScope::current())execution->reusePixels();
-            {SkAutoCanvasRestore restoreCanvas(&canvas,true);canvas.resetMatrix();
-             SkPaint paint;paint.setBlendMode(SkBlendMode::kSrc);
-             canvas.drawImage(retained->prefix,0,0,SkSamplingOptions{},&paint);}
-            drawValidatedReferenceRangeToSkCanvas(canvas,plan,first,end,images,text,true,this,grid);
+            if(range.repair)return drawStaticPatch(canvas,plan,*retained,images,text,includeInk,grid);
+            copyStaticPrefix(canvas,retained->prefix);
+            drawValidatedReferenceRangeToSkCanvas(canvas,plan,range.first,range.end,images,text,true,this,grid);
             if(damageFailed_)return false;
             if(retained->suffix){
                 (void)retained->pixelLease.markGpuUse();
@@ -1582,6 +1735,7 @@ void SkiaRenderCache::resetPreparation([[maybe_unused]] const char* reason){
     pending_.reset();admissions_.clear();admissionReady_=false;preparationCursor_=0;
     replayBase_=0;replayClip_=SkIRect::MakeEmpty();replayFirst_=0;replayDamageOnly_=false;
     composite_.reset();compositeLease_.reset();preparedFrame_.reset();streamFrame_=false;compositeReady_=false;
+    settlingObjects_=false;settlingRuns_=false;
 }
 void SkiaRenderCache::bindReplay(const InkReplay* replay){
     // A retry may lose the navigation proof under memory pressure. Never
@@ -1724,6 +1878,9 @@ bool SkiaRenderCache::draw(SkCanvas& canvas,const FramePlan& plan,const Referenc
 
     AXIOM_FRAME_TIMING_SCOPE(drawTiming,cache_draw);
     if(!sourceAdmission_)return false;
+    // A short object run may fall back to Direct while its settling plane
+    // is being recorded. The caller owns that canvas until the slice ends.
+    if(settlingObjects_ && composite_ && canvas.getSurface()==composite_.get())return false;
     // A synchronous draw may overwrite the scratch used by suspended work.
     // Its next cooperative demand must start from a fresh offscreen target.
     if(pending_||composite_)resetPreparation("cache-site-1307");

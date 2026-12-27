@@ -151,6 +151,9 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
     const foundation::WorldRect& clip,std::uint64_t resourceEpoch,bool trackLocalDamage){
     Update result;result.erase.continuous=true;std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash> live;
     live.reserve(sources.size());std::size_t ordinal=0;
+    const auto previousCount=entries_.size();
+    result.unchangedPrefix=previousCount && clip_==clip &&
+        (sources.size()==previousCount || sources.size()==previousCount+1);
     // Absolute ordinals can shift on insertion. Retain the plane only if
     // surviving sources still have their previous relative paint order.
     result.local.bounded = trackLocalDamage && !entries_.empty() && clip_ == clip;
@@ -193,6 +196,7 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
         result.erase.active|=source.presentationEraseActive;
         auto found=entries_.find(id);
         if(found==entries_.end()){
+            if(ordinal!=previousCount)result.unchangedPrefix=false;
             include(source);
             result.erase.continuous=false;
             entries_.emplace(id,Entry{RenderGroup{{id,1},{}},source,ordinal,resourceEpoch});
@@ -211,7 +215,12 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
                 old.resourceEpoch!=resourceEpoch||a.directDependencies!=b.directDependencies,
                 old.source.geometryChunked!=source.geometryChunked ||
                     old.source.geometryChunkIndices!=source.geometryChunkIndices};
+            if (result.unchangedPrefix && (transient(old.source) || transient(source) ||
+                old.source.colorMode!=source.colorMode || a.visualBounds!=b.visualBounds ||
+                a.geometryBounds!=b.geometryBounds || a.referenceGeometryDigest!=b.referenceGeometryDigest ||
+                a.hierarchyOrder!=b.hierarchyOrder)) result.unchangedPrefix=false;
             if(change.content||change.transform||change.clip||change.effect||change.order||change.resource||change.geometry||a.worldBounds!=b.worldBounds){
+                result.unchangedPrefix=false;
                 if (change.content || change.transform || change.effect || change.geometry ||
                     change.resource || a.worldBounds != b.worldBounds ||
                     old.source.contributesPixels != source.contributesPixels || a.placement != b.placement) {
@@ -248,6 +257,7 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
     for(auto it=entries_.begin();it!=entries_.end();)if(!live.contains(it->first)){
         if (result.local.bounded && transient(it->second.source)) result.local.bounded = false;
         include(it->second.source);
+        result.unchangedPrefix=false;
         result.erase.continuous=false;
         result.contributions.push_back({it->first,VisualContribution{it->second.source.record.worldBounds,it->second.source.contributesPixels,false},std::nullopt});
         it=entries_.erase(it);

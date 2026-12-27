@@ -449,6 +449,76 @@ std::vector<ReferenceTraversalEntry> zoomShapeAndConnector(double x,
         {*scene.find(connector.id), true, ConnectorReferenceCommand{route}}};
 }
 
+void checkDenseTransientOrder() {
+    RasterSkiaSurfaceProvider target,reference;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted &&
+            reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"transient repair targets");
+    SkiaRenderer renderer,oracle;
+    RenderCacheOptions limits;
+    limits.maxEntries=2;
+    require(renderer.setRenderCacheOptions(limits) && oracle.setRenderCacheOptions({.enabled=false}),
+            "transient repair limits");
+    const auto build=[](double x,bool recolor){
+        auto entries=zoomShapeAndConnector(x);
+        for(unsigned i=0;i<70;++i){
+            semantic::ObjectRecord shape;
+            shape.id=ObjectId::fromUint64(82000+i);
+            shape.kind=semantic::ObjectKind::kShape;
+            shape.kind_version=1;
+            shape.transform.tx=8+(i%12)*20;
+            shape.transform.ty=6+(i/12)*19;
+            shape.content=semantic::ShapeContent{1+i%3,19,17};
+            shape.properties.entries={{0x100U,semantic::FillStyleValue{
+                semantic::SolidFill{{.05F,recolor?.3F:.7F,.3F,.6F}}}}};
+            const auto projected=projectRuntimeScene({&shape,1});
+            entries.push_back({projected.records.front(),true,
+                ShapeReferenceCommand{std::get<semantic::ShapeContent>(shape.content)}});
+        }
+        return entries;
+    };
+    const auto compare=[&](const FramePlan& frame,const EditingOverlay& overlay){
+        require(renderer.renderTransientOverlay(target,frame,&overlay).code==BackendSubmissionCode::kAccepted &&
+                oracle.renderTransientOverlay(reference,frame,&overlay).code==BackendSubmissionCode::kAccepted,
+                "transient patch failed to present");
+        require(pixels(target)==pixels(reference),"static patch changed z-order, edges or old pose");
+    };
+    for(const auto x:{17.,55.,96.,38.}){
+        auto entries=build(x,x==38.);
+        const auto& active=entries.front().record;
+        const EditingOverlayInput selected{.selectedObject=active.objectId,.worldBounds=active.worldBounds,
+            .objectTransform=active.transform,.selected=true,.active=true};
+        const auto frame=plan(610,std::move(entries),target.generation());
+        EditingOverlay overlay(frame.frame);
+        require(overlay.update(selected),"active shape overlay");
+        compare(frame,overlay);
+    }
+    for(const auto opacity:{.2F,.4F,.8F}){
+        auto entries=build(24,false);
+        entries.push_back(stroke(82086));
+        entries.back().presentationOpacity=opacity;
+        foundation::DocumentBackground paper;
+        paper.mode=foundation::BackgroundMode::kNotebook;
+        paper.patternColor={.3F,.4F,.6F,.5F};
+        const auto frame=plan(611,std::move(entries),target.generation(),{},{0,0,256,128},paper);
+        compare(frame,EditingOverlay(frame.frame));
+    }
+    // A change in any old group must invalidate a trailing-append witness.
+    RenderGroupManager groups;
+    auto scene=build(17,false);
+    const foundation::WorldRect clip{0,0,256,128};
+    require(!groups.update(scene,clip,1).unchangedPrefix,"unseeded prefix");
+    scene.push_back(stroke(82088));
+    require(groups.update(scene,clip,1).unchangedPrefix,"unchanged base and one append");
+    require(groups.update(scene,clip,1).unchangedPrefix,"identical retry");
+    std::swap(scene[1],scene[2]);
+    require(!groups.update(scene,clip,1).unchangedPrefix,"reordered prefix");
+    scene.back().presentationOpacity=.2F;
+    require(!groups.update(scene,clip,1).unchangedPrefix,"preview opacity entered prefix");
+    scene.pop_back();
+    require(!groups.update(scene,clip,1).unchangedPrefix,"removed source entered prefix");
+    require(!groups.update(scene,clip,2).unchangedPrefix,"changed resource epoch entered prefix");
+}
+
 // A thin elbow can join a preceding rectangle's AA batch when distant
 // shapes are omitted. Check the displayed pixels, including the old endpoint,
 // against an uncached full draw at a fractional camera offset and 2x density.
@@ -4474,6 +4544,7 @@ int main(int argc,char** argv) {
             checkLocalEditPresentation();
             checkDenseLocalEditCoverage(0);
             checkDenseLocalEditCoverage(3);
+            checkDenseTransientOrder();
             return finishNative(0);
         }
         if (argc > 1 && std::string_view(argv[1]) == "--navigation-parent-probe") {

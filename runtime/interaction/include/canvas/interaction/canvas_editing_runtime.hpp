@@ -1222,6 +1222,13 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::unordered_map<std::uint64_t, ink::CanonicalHandoffIdentity>
       pendingCanonicalIdentities_;
   interaction::SelectionSession selection_;
+  // A pending finger has not yet won the single-pointer gesture.
+  struct PendingPointTouch {
+    input::PointerSample down;
+    RegionSelectionContext context;
+    std::uint64_t generation;
+  };
+  std::optional<PendingPointTouch> pendingPointTouch_;
   interaction::RegionSelectionSession regionSelection_;
   std::optional<RegionSelectionResult> pendingRegionSelection_;
   runtime::CanvasSelectionMode selectionAcquisitionMode_=runtime::CanvasSelectionMode::kPoint;
@@ -1248,6 +1255,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] bool publishSelectionAcquisition(std::span<const foundation::ObjectId>,
       SelectionCombineMode, std::uint64_t expectedRevision);
   [[nodiscard]] bool acquisitionPointer(const input::PointerSample&) noexcept;
+  [[nodiscard]] bool resolvedAcquisitionPointer(const input::PointerSample&) noexcept;
   [[nodiscard]] bool renderAcquisitionOverlay() noexcept;
   [[nodiscard]] std::optional<foundation::WorldRect> multiSelectionBounds() const noexcept;
   void previewMultiDescendant(RuntimeSceneRecord& record) const noexcept;

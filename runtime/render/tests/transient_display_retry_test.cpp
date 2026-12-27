@@ -160,6 +160,41 @@ void objectContinuityStaticReuse(const std::filesystem::path& out) {
  // The old renderer redraws all three non-ink entries on every move. The
  // production implementation must keep the unchanged prefix/suffix stable.
  require(directDelta<=5,"static scene redraw was not reduced to active object work");
+
+ // A partial final window must paint Direct into the same in-progress
+ // plane as the preceding runs. It must not invalidate its owning canvas.
+ const auto frame=objectContinuityPlan(110,before,active,after).frame;
+ ReferenceDrawList list{frame};
+ list.viewportClip=frame.viewportClip;
+ list.worldToView.tx=-2;
+ list.entries.reserve(1537);
+ for(unsigned i=0;i<1536;++i){
+   auto item=before;
+   item.record.objectId=ObjectId::fromUint64(42000+i);
+   list.entries.push_back(std::move(item));
+ }
+ list.entries.push_back(after);
+ const FramePlan dense{frame,std::move(list),{},false,false};
+ auto acquired=target.acquire();
+ require(acquired.frame.surface!=nullptr,"object settling target");
+ SkiaRenderCache plane;
+ plane.budget=std::make_shared<resources::ResourceBudgetManager>();
+ auto& canvas=*acquired.frame.surface->getCanvas();
+ RenderPreparationBudget slice;
+ unsigned attempts=0;
+ for(;;){
+   plane.begin(dense,&target,*acquired.frame.surface,0);
+   const auto result=plane.prepare(canvas,dense,slice,nullptr,nullptr,nullptr,nullptr,true);
+   ++attempts;
+   if(result==SkiaRenderCache::Preparation::kReady)break;
+   require(result==SkiaRenderCache::Preparation::kPending&&attempts<64,"object settling did not converge");
+   completion->context->flushAndSubmit(GrSyncCpu::kYes);
+ }
+ require(attempts>1&&plane.objectPixels.builds>0&&plane.compositePreparedFrame(canvas),"object settling slices");
+ target.release();
+ require(target.present().code==BackendSubmissionCode::kAccepted,"object settling presentation");
+ require(oracle.renderFrame(reference,dense).code==BackendSubmissionCode::kAccepted&&
+         pixels(target,dense)==pixels(reference,dense),"object settling lost the final short window");
 }
 
 semantic::RichTextContent denseLabel(std::uint64_t id,const char* value) {

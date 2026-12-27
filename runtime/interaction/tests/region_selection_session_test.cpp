@@ -68,6 +68,24 @@ semantic::ObjectRecord shape(unsigned kind,semantic::Transform2D t={}) {
     semantic::ObjectRecord r;r.kind=semantic::ObjectKind::kShape;r.kind_version=2;
     r.transform=t;r.content=semantic::ShapeContent{kind,100,100};return r;
 }
+void containment_requires_a_proven_interior() {
+    for (unsigned kind=1;kind<=5;++kind) {
+        auto object=shape(kind);
+        object.properties.entries={{0x100U,semantic::FillStyleValue{semantic::SolidFill{{.25F,.55F,.85F,1}}}}};
+        assert(hasSolidSelectionInterior(object,object.transform));
+        assert(!hasSolidSelectionInterior(object,{1,0,0,0,0,0}));
+        object.properties.entries.front().value=semantic::FillStyleValue{semantic::NoFill{}};
+        assert(!hasSolidSelectionInterior(object,object.transform));
+        object.properties.entries.front().value=semantic::FillStyleValue{semantic::SolidFill{{0,0,0,0}}};
+        assert(!hasSolidSelectionInterior(object,object.transform));
+        object.properties.entries.front().value=semantic::FillStyleValue{semantic::SolidFill{{0,0,0,1}}};
+        object.erase_masks.emplace_back();
+        assert(!hasSolidSelectionInterior(object,object.transform));
+        object.erase_masks.clear();
+        std::get<semantic::ShapeContent>(object.content).label.emplace();
+        assert(!hasSolidSelectionInterior(object,object.transform));
+    }
+}
 void exact_shape_intersections_reject_aabb_false_positives() {
     const std::vector<RegionPoint> corner{{0,0},{5,0},{5,5},{0,5}};
     assert(intersectSelectionRegion(shape(1),corner)==RegionIntersection::kHit);
@@ -123,6 +141,7 @@ int main() {
     freeform_closure_cancel_and_generation_fences();
     pending_click_microgesture_nonfinite_and_collinear_are_distinct();
     logical_pixel_threshold_and_confirmed_path_bound_are_enforced();
+    containment_requires_a_proven_interior();
     exact_shape_intersections_reject_aabb_false_positives();
     concave_and_even_odd_self_intersection_are_not_bounding_boxes();
     existing_image_and_sticky_frames_use_affine_rectangular_geometry();
