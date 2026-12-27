@@ -1,3 +1,4 @@
+import {compareLayouts} from './frame_layout_compare.mjs';
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -35,17 +36,8 @@ try {
     text = value.result.value; if (text === 'PENDING') await new Promise(resolve => setTimeout(resolve, 100));
   }
   if (exceptions.length || text === 'PENDING' || text.startsWith('ERROR:')) throw Error(`browser execution failed: ${text}, ${JSON.stringify(exceptions)}`);
-  const web = JSON.parse(text); const tolerance = 1 / 1024; let maxDifference = 0; const failures = [];
-  if (native.zeroWidthFailed !== true || web.zeroWidthFailed !== true || native.scenarios.length !== 3 || web.scenarios.length !== 3) failures.push('missing scenario or zero-width failure');
-  for (let i = 0; i < 3; ++i) {
-    const a = native.scenarios[i], b = web.scenarios[i];
-    if (a.lines !== b.lines || a.boxes.length !== b.boxes.length) failures.push(`scenario ${i}: lines or box count mismatch`);
-    for (let j = 0; j < a.boxes.length; ++j) for (let k = 0; k < 4; ++k) {
-      const delta = Math.abs(a.boxes[j][k] - b.boxes[j][k]);
-      if (!Number.isFinite(delta) || delta > tolerance) failures.push(`scenario ${i} box ${j} coordinate ${k}: ${a.boxes[j][k]} vs ${b.boxes[j][k]}`);
-      maxDifference = Math.max(maxDifference, delta);
-    }
-  }
+  const web = JSON.parse(text);
+  const {tolerance, maxDifference, failures} = compareLayouts(native, web);
   console.log(JSON.stringify({browser:version.product, tolerance, maxDifference, native, web, failures}));
   if (failures.length) throw Error('native/browser comparison failed');
 } finally {

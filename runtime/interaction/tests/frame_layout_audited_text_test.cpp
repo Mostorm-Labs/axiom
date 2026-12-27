@@ -91,6 +91,19 @@ int main() {
   auto foreignView = foreign.qualificationRuntime().captureSemanticReadView(); assert(foreignView);
   auto wrong = calculateAuditedFrameCandidate(composition, owner, *foreignView, root.id, basis(*foreignView));
   assert(wrong.status == FrameCandidateStatus::kRejected && wrong.boxes.empty());
+  // Keep the authored nested width and root extent fixed. Only change the
+  // parent constraint, then verify that the measurement propagates both ways.
+  auto& overrideWidth = std::get<FrameContentV1>(root.content).children.front().width;
+  overrideWidth = DesignDimension{DesignSizing::kFixed, 51}; // 55 minus both 2-unit insets
+  assert(Access::replace(owner, root)); owner.invalidateResourceReadViews();
+  auto constrainedView = owner.captureSemanticReadView(); assert(constrainedView);
+  const auto before = owner.snapshotObjects();
+  const auto constrained = calculateAuditedFrameCandidate(composition, owner, *constrainedView, root.id, basis(*constrainedView));
+  assert(constrained.status == FrameCandidateStatus::kNeedsFinalValidation && constrained.boxes.size() == 4 &&
+         constrained.boxes[0].width == 120 && constrained.boxes[1].width == 51 &&
+         constrained.boxes[2].height > wide.boxes[2].height && constrained.boxes[0].height > wide.boxes[0].height &&
+         owner.snapshotObjects() == before && !owner.canUndo());
+  overrideWidth = DesignDimension{DesignSizing::kFill, {}};
   std::get<FrameContentV1>(root.content).width = {DesignSizing::kFixed, 55};
   assert(Access::replace(owner, root)); owner.invalidateResourceReadViews();
   const auto stale = calculateAuditedFrameCandidate(composition, owner, *view, root.id, initialBasis);
@@ -98,7 +111,8 @@ int main() {
   auto narrowView = owner.captureSemanticReadView(); assert(narrowView);
   const auto narrow = calculateAuditedFrameCandidate(composition, owner, *narrowView, root.id, basis(*narrowView));
   assert(narrow.status == FrameCandidateStatus::kNeedsFinalValidation && narrow.boxes.size() == 4 &&
-         narrow.boxes[0].width == 55 && narrow.boxes[2].height > wide.boxes[2].height &&
+         narrow.boxes[0].width == 55 && narrow.boxes[1].width == constrained.boxes[1].width &&
+         narrow.boxes[2].height == constrained.boxes[2].height && narrow.boxes[2].height > wide.boxes[2].height &&
          narrow.boxes[0].height > wide.boxes[0].height);
   auto updated = std::get<RichTextContent>(rich.content);
   updated.document.paragraphs[0].runs[0].text = "short"; rich.content = updated;

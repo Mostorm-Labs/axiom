@@ -39,12 +39,13 @@ int main() {
   root.padding = {8, 6, 8, 6}; root.gap = 5; root.mainAlign = LayoutAlign::kCenter; root.crossAlign = LayoutAlign::kEnd;
   root.children = {nested, sibling};
   std::ostringstream out; out << std::setprecision(17) << "{\"scenarios\":[";
-  auto scenario = [&](double width, bool comma) {
+  auto scenario = [&](double width, double nestedWidth, bool comma) {
     root.width = fixed(width);
     auto r = solveFrameLayout(root, measure); require(r.root.has_value(), "layout failed");
     const auto& n = r.root->children[0]; const auto& t = n.children[0];
     const auto near = [](double a, double b) { return std::abs(a - b) <= 1.0 / 1024; };
-    require(near(n.x, 8) && near(n.width, width - 16) && near(t.x, 2) && near(t.width, width - 43), "padding or fill geometry");
+    require(near(n.x, width - 8 - nestedWidth) && near(n.width, nestedWidth) &&
+            near(t.x, 2) && near(t.width, nestedWidth - 27), "padding or fill geometry");
     require(near(n.children[1].x, t.x + t.width + 3) && near(n.children[1].y, 2 + t.height - 10), "nested gap or cross alignment");
     require(near(n.y, 6 + (108 - n.height - 5 - 8) / 2) &&
             near(r.root->children[1].x, width - 8 - 18) &&
@@ -57,10 +58,19 @@ int main() {
     box(out, t); out << ','; box(out, n.children[1]); out << ','; box(out, r.root->children[1]); out << "]}";
     return snapshot->lines.size();
   };
-  const auto wide = scenario(120, false);
-  const auto narrow = scenario(80, true); require(narrow > wide, "narrower text did not wrap");
+  const auto wide = scenario(120, 104, false);
+  // Change only the constraint. The nested Frame retains its authored width.
+  auto& child = root.children.front();
+  child.parentWidth = fixed(64);
+  const auto constrained = scenario(120, 64, true);
+  require(constrained > wide && child.width.value == 20, "fixed override did not reflow");
+  child.parentWidth = LayoutDimension{LayoutSizing::kHug, 0};
+  const auto cycle = solveFrameLayout(root, measure);
+  require(!cycle.root && cycle.error == LayoutError::kUnresolvedFill, "nested hug/fill cycle");
+  child.parentWidth = fill();
+  const auto narrow = scenario(80, 64, true); require(narrow == constrained && narrow > wide, "narrower text did not wrap");
   std::get<semantic::RichTextContent>(record.content).document.paragraphs[0].runs[0].text = "short";
-  const auto edited = scenario(80, true); require(edited < narrow, "edited text did not reflow");
+  const auto edited = scenario(80, 64, true); require(edited < narrow, "edited text did not reflow");
   root.width = fixed(0); const auto zero = solveFrameLayout(root, measure);
   require(zero.error == LayoutError::kMeasurementFailed && !zero.root, "zero-width text did not fail");
   out << "],\"zeroWidthFailed\":true}";

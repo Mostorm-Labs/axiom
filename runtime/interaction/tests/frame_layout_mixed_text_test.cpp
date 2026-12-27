@@ -171,15 +171,21 @@ int main() {
   assert(mixed.status == FrameCandidateStatus::kNeedsFinalValidation && mixed.boxes.size() == 4);
   // Repeated themed projections spend the scope's single non-resettable
   // budget. A callback cannot return a value after its measurement fails.
+  const auto beforeBudget = owner.snapshotObjects();
+  const auto revision = owner.sceneRevision();
   bool exhausted = false;
   const auto exhaustedScope = composition.withAuditedDesignText(*boundView, [&](const auto&, auto, auto& measure) {
     if (!measure.resolveFrameTextSubtree(fixture::id(1))) return false;
     for (std::size_t i = 0; i <= 4096; ++i) {
       if (!measure.measureThemed(fixture::id(3), 48.0)) { exhausted = true; break; }
     }
+    assert(!measure.measureThemed(fixture::id(3), 48.0));
     return true; // finish must reject the poisoned scope even if ignored.
   });
-  assert(exhausted && !exhaustedScope);
+  assert(exhausted && !exhaustedScope && boundView->isCurrent() &&
+         owner.snapshotObjects() == beforeBudget && owner.sceneRevision() == revision);
+  const auto retry = calculate(composition, owner, *boundView, 1);
+  assert(retry.status == FrameCandidateStatus::kNeedsFinalValidation && same(mixed.boxes, retry.boxes));
   // A missing font on the outside bound target must fail the entire result.
   auto missingOutside = outside;
   std::get<RichTextContent>(missingOutside.content).document.paragraphs[0].runs[0].style.font_resource_id = ResourceId{fixture::id(99)};
