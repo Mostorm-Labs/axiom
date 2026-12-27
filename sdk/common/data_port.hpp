@@ -75,6 +75,11 @@ class DataPort final {
             fault = true;
             return nullptr;
         }
+        return &transferPrepared(record);
+    }
+    // Caller owns the validated front node. No user callback or allocation
+    // is permitted between its final validation and this list splice.
+    const Packet& transferPrepared(const semantic::CanonicalCommitRecord& record) noexcept {
         auto& p = prepared.front();
         p.stamp = record.commit_stamp;
         p.source = record.source;
@@ -83,7 +88,7 @@ class DataPort final {
         retainedBytes += p.bytes.size();
         retained.splice(retained.end(), prepared, prepared.begin());
         invalidatePreparedRevision();
-        return &retained.back();
+        return retained.back();
     }
     const Packet* latest() const noexcept {
         return retained.empty() ? (receipts.empty() ? nullptr : &receipts.back())

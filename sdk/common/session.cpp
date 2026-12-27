@@ -153,6 +153,7 @@ class Session::Impl {
     TextInstance textInstance;
     SessionCallbacks callbacks;
     DataPort dataPort;
+    bool notifyingFrame = false;
     const DataPort::Packet* framePacket = nullptr;
     std::uint64_t framePreparedRevision = 0;
     std::optional<semantic::Operation> frameOperation;
@@ -247,8 +248,13 @@ class Session::Impl {
         return true;
     }
     static bool framePublicationCurrent(void* context, const semantic::Operation& operation,
-                                        std::span<const std::uint8_t> bytes) noexcept {
+                                        std::span<const std::uint8_t> bytes,
+                                        const semantic::CanonicalCommitRecord& record) noexcept {
         const auto& self = *static_cast<Impl*>(context);
+        if (record.operation_id != operation.id || record.source != self.frameSource ||
+            record.before_generation.value() == std::numeric_limits<std::uint64_t>::max() ||
+            record.after_generation.value() != record.before_generation.value() + 1U ||
+            !record.commit_stamp.runtime_epoch.value() || !record.commit_stamp.ordinal.value()) return false;
         const auto& port = self.dataPort;
         return std::this_thread::get_id() == self.thread && self.owner && port.attached && !port.closing && !port.fault &&
             self.owner->documentId() == operation.document_id.value() && self.framePacket && self.frameOperation &&
@@ -271,22 +277,16 @@ class Session::Impl {
         self.framePacket = nullptr;
         self.frameOperation.reset();
     }
-    static void consumeFramePublication(void* context, const semantic::Operation& operation,
-                                        const semantic::CanonicalCommitRecord& record) noexcept {
+    static void consumeFramePublication(void* context, const semantic::CanonicalCommitRecord& record) noexcept {
         auto& self = *static_cast<Impl*>(context);
-        if (!self.framePacket || self.dataPort.preparedRevision != self.framePreparedRevision ||
-            self.dataPort.prepared.size() != 1 || &self.dataPort.prepared.front() != self.framePacket ||
-            record.operation_id != operation.id ||
-            record.source != self.frameSource ||
-            record.before_generation.value() == std::numeric_limits<std::uint64_t>::max() ||
-            record.after_generation.value() != record.before_generation.value() + 1U ||
-            record.commit_stamp.runtime_epoch.value() == 0 || record.commit_stamp.ordinal.value() == 0 ||
-            !framePublicationCurrent(context, operation, self.framePacket->bytes) ||
-            !self.dataPort.commit(operation, record)) std::terminate();
+        const auto& packet = self.dataPort.transferPrepared(record);
         self.framePacket = nullptr;
         self.frameOperation.reset();
-        // External callbacks are deliberately not invoked in this no-throw
-        // custody transfer. Queue custody is not remote acknowledgement.
+        // The packet, Scene and History are all committed. Keep the borrowed
+        // bytes alive through delivery, including synchronous host reentry.
+        self.notifyingFrame = true;
+        self.notifyOperation(packet.bytes.data(), packet.bytes.size());
+        self.notifyingFrame = false;
     }
     static runtime::RuntimeComposition::OperationDataStatus
     operationStatus(void* context,
@@ -2808,6 +2808,7 @@ std::string Session::call(std::string_view input, std::span<const std::uint8_t> 
     try {
         if (std::this_thread::get_id() != impl_->thread)
             return Impl::error("WRONG_THREAD").dump();
+        if (impl_->notifyingFrame) return Impl::error("BUSY").dump();
         if (input.empty() || input.size() > 1048576 || data.size() > 134217728)
             throw std::invalid_argument("request length");
         auto j = Json::parse(input);

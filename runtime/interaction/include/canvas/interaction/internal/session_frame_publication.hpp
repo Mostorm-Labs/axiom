@@ -17,9 +17,10 @@ class SessionFramePublication final {
   friend class canvas::runtime::RuntimeCompositionCore;
   friend class canvas::interaction::CanvasEditingRuntime;
   using Prepare = bool (*)(void*, const semantic::Operation&, std::span<const std::uint8_t>, semantic::ApplySource) noexcept;
-  using Current = bool (*)(void*, const semantic::Operation&, std::span<const std::uint8_t>) noexcept;
+  using Current = bool (*)(void*, const semantic::Operation&, std::span<const std::uint8_t>,
+                           const semantic::CanonicalCommitRecord&) noexcept;
   using Abort = void (*)(void*) noexcept;
-  using Consume = void (*)(void*, const semantic::Operation&, const semantic::CanonicalCommitRecord&) noexcept;
+  using Consume = void (*)(void*, const semantic::CanonicalCommitRecord&) noexcept;
   SessionFramePublication(const void* owner, void* context, Prepare prepare, Current current,
       Abort abort, Consume consume) noexcept
       : owner_(owner), context_(context), prepare_(prepare), current_(current), abort_(abort), consume_(consume) {}

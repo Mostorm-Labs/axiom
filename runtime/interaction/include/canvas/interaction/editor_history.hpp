@@ -212,6 +212,24 @@ class EditorHistory final {
     std::vector<Entry> entries_;
     std::size_t cursor_ = 0;
     std::uint64_t historyRevision_ = 0;
+    // The stack identity couples the private submit callback to this exact
+    // History invocation, including its owner-created compensation token.
+    struct DesignHandoff {
+        EditorHistory& history;
+        const semantic::Operation& operation;
+        HistorySubmitPort::DesignCommit commit;
+        void* context;
+        const HistorySubmitPort::DesignOperationIdReservation* token;
+        DesignHandoff(EditorHistory& owner, const semantic::Operation& op, HistorySubmitPort::DesignCommit fn,
+                      void* value, const HistorySubmitPort::DesignOperationIdReservation* reservation) noexcept
+            : history(owner), operation(op), commit(fn), context(value), token(reservation) {
+            history.designHandoff_ = this;
+        }
+        ~DesignHandoff() { history.designHandoff_ = nullptr; }
+        DesignHandoff(const DesignHandoff&) = delete;
+        DesignHandoff& operator=(const DesignHandoff&) = delete;
+    };
+    const DesignHandoff* designHandoff_ = nullptr;
     bool designCompensationActive_ = false;
     std::vector<semantic::OperationId> emittedOperationIds_;
 };

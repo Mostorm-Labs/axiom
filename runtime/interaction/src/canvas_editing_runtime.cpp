@@ -2337,30 +2337,15 @@ std::optional<foundation::ObjectId> CanvasEditingRuntime::createEmptyFrame(
   const semantic::Operation candidate{operationId, documentId_, 1, 1, std::move(edit)};
   auto normalized = semantic::normalizeOperation(candidate);
   if (!normalized.ok() || !ownsSemanticReadView(*view)) return std::nullopt;
+  FirstFrameReservation request{normalized.value, nextObjectIdentityOrdinal_, nextHistoryOperationOrdinal_,
+      nextObject, nextOperation, multiSelectionPermissionRevision_};
   struct RequestGuard final {
-    bool& active;
-    const semantic::Operation*& reserved;
-    RequestGuard(bool& value, const semantic::Operation*& slot, const semantic::Operation& operation) noexcept
-        : active(value), reserved(slot) { active = true; reserved = &operation; }
-    ~RequestGuard() { reserved = nullptr; active = false; }
-  } guard(emptyFrameRequestActive_, reservedFirstFrameOperation_, normalized.value);
-  if (!history_.executeUndoable(normalized.value)) return std::nullopt;
-  // A duplicate is not a new Frame receipt and must not consume a reserved
-  // ordinal, even if a future History owner reports it as idempotent success.
-  if (semanticGeneration_.current().value() == 0 && canonicalCommitClock_.lastCommittedOrdinal().value() == 0)
-    return std::nullopt;
-  // History succeeds only after an actual commit or an exact duplicate. The
-  // locally reserved operation was absent and reentry was blocked, so a
-  // successful return must identify the real newly published ledger entry.
-  const auto* published = semantic::internal::AcceptedOperationAccess::find(appliedOperations_, operationId);
-  if (semanticGeneration_.current().value() != 1 || canonicalCommitClock_.lastCommittedOrdinal().value() != 1 ||
-      !lastAppliedCommit_ || lastAppliedCommit_->operation_id != operationId ||
-      !published || published->id != operationId || published->document_id != documentId_ ||
-      published->schema_version != normalized.value.schema_version ||
-      published->payload_version != normalized.value.payload_version || published->payload != normalized.value.payload)
-    std::terminate();
-  nextObjectIdentityOrdinal_ = nextObject;
-  nextHistoryOperationOrdinal_ = nextOperation;
+    CanvasEditingRuntime& owner;
+    ~RequestGuard() { owner.reservedFirstFrame_ = nullptr; owner.emptyFrameRequestActive_ = false; }
+  } guard{*this};
+  emptyFrameRequestActive_ = true;
+  reservedFirstFrame_ = &request;
+  if (!history_.executeUndoable(request.operation) || !request.committed) return std::nullopt;
   return objectId;
 } catch (...) { return std::nullopt; }
 
@@ -5742,7 +5727,7 @@ struct CanvasEditingRuntime::DesignIdReservationState final {
   semantic::SemanticGeneration generation{};
   semantic::OperationId operation{};
   const semantic::ResourceManifest* manifest = nullptr;
-  std::uint64_t initialOrdinal = 0, nextOrdinal = 0, ledgerOrdinal = 0, epoch = 0;
+  std::uint64_t initialOrdinal = 0, nextOrdinal = 0, ledgerOrdinal = 0, epoch = 0, permission = 0;
   std::uint64_t resourceEpoch = 0, manifestRevision = 0, surfaceGeneration = 0, historyRevision = 0, sceneRevision = 0;
   std::size_t historyCursor = 0, historySize = 0;
   std::atomic<bool> active{true};
@@ -5771,7 +5756,7 @@ bool CanvasEditingRuntime::validDesignIdReservation(
   return std::this_thread::get_id() == ownerThread_ && state && state->active.load(std::memory_order_acquire) && state->owner == this &&
       state->token == &token && token.id() == state->operation && !closed_ && surface_.available &&
       state->document == documentId_ && state->generation == semanticGeneration_.current() &&
-      state->initialOrdinal == nextHistoryOperationOrdinal_ && state->ledgerOrdinal == canonicalCommitClock_.lastCommittedOrdinal().value() &&
+      state->permission == multiSelectionPermissionRevision_ && state->initialOrdinal == nextHistoryOperationOrdinal_ && state->ledgerOrdinal == canonicalCommitClock_.lastCommittedOrdinal().value() &&
       state->epoch == canonicalCommitClock_.runtimeEpoch().value() && state->manifest == resourceManifestPort_ &&
       resourceManifestPort_ && state->manifestRevision == resourceManifestPort_->manifest_revision &&
       state->resourceEpoch == presentationResourceEpoch_ && state->surfaceGeneration == surface_.generation &&
@@ -5798,6 +5783,7 @@ CanvasEditingRuntime::reserveDesignCompensationId() noexcept try {
   if (id.isZero() || !ownsSemanticReadView(*view)) return {};
   auto state = std::make_shared<DesignIdReservationState>();
   state->owner = this; state->document = documentId_; state->generation = semanticGeneration_.current(); state->operation = id;
+  state->permission = multiSelectionPermissionRevision_;
   state->manifest = resourceManifestPort_; state->initialOrdinal = nextHistoryOperationOrdinal_; state->nextOrdinal = ordinal;
   state->ledgerOrdinal = canonicalCommitClock_.lastCommittedOrdinal().value(); state->epoch = canonicalCommitClock_.runtimeEpoch().value();
   state->resourceEpoch = presentationResourceEpoch_; state->manifestRevision = resourceManifestPort_->manifest_revision;
@@ -5848,12 +5834,9 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
   if (!validDesignIdReservation(token) || reservedCompensationSubmit_ || operation.id != token.id()) return Disposition::kRejected;
   struct Lane final { bool& active; explicit Lane(bool& value) noexcept : active(value) { active = true; }
     ~Lane() { active = false; } } lane(reservedCompensationSubmit_);
-  const auto result = submitDesignCompensation(operation, expectations, commit, context);
-  // This path remains closed before canonical apply. A future Applied path
-  // must consume the reserved ordinal after ledger publication and before
-  // the no-throw History callback, in the same non-reentrant lane.
-  if (result == Disposition::kApplied) std::terminate();
-  return result;
+  // The owner consumes this exact token inside publishFrameIntent, after
+  // the Engine commit and before the History cursor advances.
+  return submitDesignCompensation(operation, expectations, commit, context);
 }
 
 std::optional<semantic::Operation> CanvasEditingRuntime::constructDesignHistoryInverse(
@@ -5949,6 +5932,65 @@ std::optional<semantic::SemanticGeneration> CanvasEditingRuntime::historyAdmissi
   if (closed_ || surfaceTransitionActive_ || !surface_.available || !resourceManifestPort_ ||
       historyPublicationPending_) return std::nullopt;
   return semanticGeneration_.current();
+}
+
+bool CanvasEditingRuntime::publishFrameIntent(semantic::PreparedOperationIntent& intent,
+    interaction::HistorySubmitPort::DesignCommit commit, void* context,
+    std::optional<AdoptionEvidence>* adoption) noexcept {
+  const auto* handoff = history_.designHandoff_;
+  auto* const session = sessionFramePublication_;
+  if (!handoff || handoff->commit != commit || handoff->context != context ||
+      !session || !session->consume_ || !multiSelectionPermissionAllowed_ ||
+      !canonicalWriteAdmission() || !sceneCoordinator_->intentBasisMatches() ||
+      intent.plans().size() != 1 || intent.records().size() != 1) return false;
+  const auto& operation = intent.plans().front().operation;
+  const auto& expected = handoff->operation;
+  const auto& record = intent.records().front();
+  if (operation.id != expected.id || operation.document_id != expected.document_id ||
+      operation.schema_version != expected.schema_version || operation.payload_version != expected.payload_version ||
+      operation.payload != expected.payload || record.operation_id != operation.id ||
+      record.before_generation != semanticGeneration_.current() ||
+      record.commit_stamp.runtime_epoch != canonicalCommitClock_.runtimeEpoch() ||
+      record.commit_stamp.ordinal.value() != canonicalCommitClock_.lastCommittedOrdinal().value() + 1U ||
+      semantic::internal::AcceptedOperationAccess::find(appliedOperations_, operation.id)) return false;
+  auto* request = reservedFirstFrame_;
+  if (adoption) {
+    if (!*adoption || acceptedAdoptionEvidence_ || handoff->token || !request || request->committed ||
+        &expected != &request->operation || request->permission != multiSelectionPermissionRevision_ ||
+        request->objectBasis != nextObjectIdentityOrdinal_ || request->operationBasis != nextHistoryOperationOrdinal_ ||
+        history_.cursor_ != 0 || !history_.entries_.empty() || !history_.entries_.capacity() ||
+        record.source != semantic::ApplySource::kLocalInteraction) return false;
+  } else if (!history_.designCompensationActive_ || !acceptedAdoptionEvidence_ || !reservedCompensationSubmit_ ||
+      !handoff->token || !validDesignIdReservation(*handoff->token) || handoff->token->id() != operation.id ||
+      history_.emittedOperationIds_.size() == history_.emittedOperationIds_.capacity() ||
+      record.source != semantic::ApplySource::kUndoRedo) return false;
+
+  // All owners have reserved their storage. Engine is the last rejectable
+  // step. Nothing below it encodes, allocates a node or polls an external sink.
+  struct Lane { bool& active; ~Lane() { active = false; } } lane{publicationCallbackActive_};
+  publicationCallbackActive_ = true;
+  if (!operationEngine_.commitIntent(intent, semanticGeneration_, canonicalCommitClock_)) return false;
+  if (adoption) {
+    static_assert(std::is_nothrow_move_constructible_v<AdoptionEvidence>);
+    acceptedAdoptionEvidence_.emplace(std::move(**adoption));
+    nextObjectIdentityOrdinal_ = request->nextObject;
+    nextHistoryOperationOrdinal_ = request->nextOperation;
+    request->committed = true;
+  } else {
+    nextHistoryOperationOrdinal_ = designIdReservation_->nextOrdinal;
+    designIdReservation_->active.store(false, std::memory_order_release);
+  }
+  commit(context, record, operation);
+  sceneCoordinator_->commitIntent();
+  firstFrameRecoveryProof_ = FirstFrameRecoveryProof{documentId_, record.after_generation,
+      acceptedAdoptionEvidence_->operation, resourceManifestPort_, presentationResourceEpoch_,
+      resourceManifestPort_->manifest_revision, record.commit_stamp.ordinal.value(), record.commit_stamp.runtime_epoch.value(),
+      history_.historyRevision_, runtimeSceneHost_->revision().value(), history_.cursor_};
+  ++submittedOperationCount_;
+  canonicalPresentationDirty_ = true;
+  lastAppliedCommit_ = intent.takeLastRecord();
+  session->consume_(session->context_, *lastAppliedCommit_);
+  return true;
 }
 
 interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::submitDesignAdmitted(
@@ -6050,7 +6092,7 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
   // Only the owner-created value request can reach History admission. A
   // caller-supplied plan, ID, or admission object cannot establish that
   // authority, even if its contents happen to pass the graph audit.
-  const auto* reserved = reservedFirstFrameOperation_;
+  const auto* reserved = reservedFirstFrame_ ? &reservedFirstFrame_->operation : nullptr;
   if (!emptyFrameRequestActive_ || !reserved || reserved->id != plan.operation.id ||
       reserved->document_id != plan.operation.document_id || reserved->schema_version != plan.operation.schema_version ||
       reserved->payload_version != plan.operation.payload_version || reserved->payload != plan.operation.payload)
@@ -6122,13 +6164,13 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
     session->abort_(session->context_);
     publicationCallbackActive_ = false;
   };
-  const std::unique_ptr<void, decltype(abort)> reservation(session->context_, abort);
+  std::unique_ptr<void, decltype(abort)> reservation(session->context_, abort);
   bool current = false;
   {
     struct Lane final { bool& active; explicit Lane(bool& flag) noexcept : active(flag) { active = true; }
       ~Lane() { active = false; } } lane(publicationCallbackActive_);
     semantic::internal::observeIntentPrepare(134U, 0U);
-    current = session->current_(session->context_, plan.operation, outgoing.bytes);
+    current = session->current_(session->context_, plan.operation, outgoing.bytes, record);
   }
   if (!current || sessionFramePublication_ != session || !adoptionPreimageCurrent(*adoption) ||
       acceptedAdoptionEvidence_ || !ownsSemanticReadView(*view) ||
@@ -6137,10 +6179,9 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
       canonicalCommitClock_.lastCommittedOrdinal() != basisOrdinal || canonicalCommitClock_.runtimeEpoch() != basisEpoch ||
       semantic::internal::AcceptedOperationAccess::find(appliedOperations_, operation.id) ||
       !sceneCoordinator_->intentBasisMatches()) return Disposition::kRejected;
-  // History admission reserved a candidate only. Present-state Scene
-  // recovery, guarded undo/redo and v4 reopen are not yet connected, so the
-  // owner must discard both reservations rather than publish canonical state.
-  return Disposition::kRejected;
+  if (!publishFrameIntent(*prepared, commit, context, &adoption)) return Disposition::kRejected;
+  (void)reservation.release();
+  return Disposition::kApplied;
 } catch (...) {
   // No canonical mutation or callback has occurred on any path above.
   return interaction::HistorySubmitPort::DesignSubmitDisposition::kRejected;
@@ -6310,19 +6351,19 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
   auto abort = [this, session](void*) noexcept {
     publicationCallbackActive_ = true; session->abort_(session->context_); publicationCallbackActive_ = false;
   };
-  const std::unique_ptr<void, decltype(abort)> reservation(session->context_, abort);
+  std::unique_ptr<void, decltype(abort)> reservation(session->context_, abort);
   bool current = false;
   {
     struct Lane final { bool& active; explicit Lane(bool& flag) noexcept : active(flag) { active = true; }
       ~Lane() { active = false; } } lane(publicationCallbackActive_);
     semantic::internal::observeIntentPrepare(137U, 0U);
-    current = session->current_(session->context_, operation, outgoing.bytes);
+    current = session->current_(session->context_, operation, outgoing.bytes, stagedRecord);
   }
   if (!current || sessionFramePublication_ != session || !canonicalWriteAdmission() ||
       !currentBasis() || !evidenceMatches() || !currentBasis()) return Disposition::kRejected;
-  // The Scene, History, retained evidence and Session publication are not
-  // yet a single no-fail commit. Drop this staged plan without publication.
-  return Disposition::kRejected;
+  if (!publishFrameIntent(*staged, commit, context, nullptr)) return Disposition::kRejected;
+  (void)reservation.release();
+  return Disposition::kApplied;
 } catch (...) {
   return interaction::HistorySubmitPort::DesignSubmitDisposition::kRejected;
 }
@@ -6465,8 +6506,8 @@ bool CanvasEditingRuntime::withFirstFrameRecovery(FirstFrameRecoveryCallback cal
       !acceptedAdoptionEvidence_->inverseWireBytes || history_.entries_.size() != 1) return false;
   const auto view = captureSemanticReadView();
   if (!view || !ownsSemanticReadView(*view) || !view->designState() ||
-      acceptedAdoptionEvidence_->generation.value() > std::numeric_limits<std::uint64_t>::max() - 2U ||
-      acceptedAdoptionEvidence_->ordinal > std::numeric_limits<std::uint64_t>::max() - 2U) return false;
+      acceptedAdoptionEvidence_->generation.value() > std::numeric_limits<std::uint64_t>::max() - 3U ||
+      acceptedAdoptionEvidence_->ordinal > std::numeric_limits<std::uint64_t>::max() - 3U) return false;
   const auto ordinal = canonicalCommitClock_.lastCommittedOrdinal();
   const auto epoch = canonicalCommitClock_.runtimeEpoch();
   const auto revision = history_.historyRevision_;
@@ -6483,28 +6524,45 @@ bool CanvasEditingRuntime::withFirstFrameRecovery(FirstFrameRecoveryCallback cal
       state.active_mode_id || !state.bindings.empty() || !state.local_overrides.empty() || !state.ranges.empty() ||
       !state.scoped_identities.empty() || state.document_identities.size() != 1) return false;
   const semantic::ObjectRecord* object = nullptr;
-  if (cursor == 1 && !entry.acceptedUndoId && view->size() == 1 &&
-      semanticGeneration_.current().value() == acceptedAdoptionEvidence_->generation.value() + 1U &&
-      ordinal.value() == acceptedAdoptionEvidence_->ordinal + 1U) {
+  const auto at = [&](std::uint64_t step) {
+    return semanticGeneration_.current().value() == acceptedAdoptionEvidence_->generation.value() + step &&
+        ordinal.value() == acceptedAdoptionEvidence_->ordinal + step;
+  };
+  if (cursor == 1 && !entry.acceptedUndoId && view->size() == 1 && (at(1) || at(3))) {
     object = view->find(edit.objects.front().object_id);
     if (!object || *object != *edit.objects.front().after || state != *edit.after) return false;
-  } else if (cursor == 0 && entry.acceptedUndoId && entry.latestCommitted.size() == 1 &&
-      entry.latestCommitted.front() == *entry.acceptedUndoId && view->size() == 0 &&
-      semanticGeneration_.current().value() == acceptedAdoptionEvidence_->generation.value() + 2U &&
-      ordinal.value() == acceptedAdoptionEvidence_->ordinal + 2U) {
-    const auto* inverse = semantic::internal::AcceptedOperationAccess::find(appliedOperations_, *entry.acceptedUndoId);
+    if (at(1) && !entry.latestCommitted.empty()) return false;
+  } else if (cursor != 0 || !entry.acceptedUndoId || view->size() != 0 || !at(2)) return false;
+
+  // After a redo, the latest accepted operation points at the accepted
+  // inverse. Verify both links and all images before recovering the Scene.
+  if (!at(1)) {
+    if (entry.latestCommitted.size() != 1) return false;
+    const auto latest = entry.latestCommitted.front();
+    auto inverseId = entry.acceptedUndoId;
+    const semantic::EditDesignStateOpV1* redo = nullptr;
+    if (at(3)) {
+      const auto* operation = semantic::internal::AcceptedOperationAccess::find(appliedOperations_, latest);
+      if (!operation || operation->id != latest || operation->document_id != documentId_ ||
+          operation->schema_version != 1 || operation->payload_version != 1) return false;
+      redo = std::get_if<semantic::EditDesignStateOpV1>(&operation->payload);
+      if (!redo || !redo->inverse_of_operation_id || redo->objects != edit.objects ||
+          redo->after != edit.after || !redo->text_transitions.empty()) return false;
+      inverseId = redo->inverse_of_operation_id;
+    } else if (latest != *inverseId) return false;
+    const auto* inverse = semantic::internal::AcceptedOperationAccess::find(appliedOperations_, *inverseId);
     const auto* inverseEdit = inverse ? std::get_if<semantic::EditDesignStateOpV1>(&inverse->payload) : nullptr;
-    auto expectedIdentity = edit.after->document_identities.front();
-    expectedIdentity.retired_by = *entry.acceptedUndoId;
-    if (!inverse || inverse->document_id != documentId_ || inverse->id != *entry.acceptedUndoId ||
+    auto retired = *edit.after;
+    retired.document_identities.front().retired_by = *inverseId;
+    if (!inverse || inverse->document_id != documentId_ || inverse->id != *inverseId ||
+        inverse->schema_version != 1 || inverse->payload_version != 1 ||
         !inverseEdit || inverseEdit->inverse_of_operation_id != forward->id || !inverseEdit->text_transitions.empty() ||
-        inverseEdit->objects.size() != 1 || !inverseEdit->before || !inverseEdit->after ||
-        *inverseEdit->before != *edit.after || *inverseEdit->after != state ||
-        state.document_identities.front() != expectedIdentity ||
+        inverseEdit->objects.size() != 1 || inverseEdit->before != edit.after || inverseEdit->after != retired ||
+        (redo ? redo->before != inverseEdit->after : state != retired) ||
         inverseEdit->objects.front().object_id != edit.objects.front().object_id ||
         inverseEdit->objects.front().before != edit.objects.front().after || inverseEdit->objects.front().after)
       return false;
-  } else return false;
+  }
   bool accepted = false;
   {
     struct Lane final { bool& active; explicit Lane(bool& value) noexcept : active(value) { active = true; }
@@ -6536,6 +6594,7 @@ bool CanvasEditingRuntime::historySceneReady() const noexcept {
 }
 
 bool CanvasEditingRuntime::recoverHistoryScene() noexcept {
+  if (publicationCallbackActive_ || frameRecoveryActive_ || frameCompensationActive_ || emptyFrameRequestActive_) return false;
   if (historySceneReady()) return true;
   if (sceneCoordinator_ == nullptr || sceneCompiler_ == nullptr) return false;
   if (semanticObjects_.designState()) {
@@ -6919,6 +6978,7 @@ bool CanvasEditingRuntime::loseSurface() noexcept {
   frameCoordinator_.invalidate(render::FrameRole::kPreview);
   lastSubmittedCanonicalFrame_.reset();
   lastSubmittedCanonicalFrameState_.reset();
+  firstFrameRecoveryProof_.reset();
   ++surfaceLostEvents_;
   return true;
 }

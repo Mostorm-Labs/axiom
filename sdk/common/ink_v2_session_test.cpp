@@ -37,6 +37,8 @@ void frameTransactionSession() {
         std::vector<Operation> events;
         std::vector<unsigned> stages;
         bool coherent = true;
+        unsigned loseAt = 0;
+        bool lost = false;
     } trace;
     trace.stages.reserve(64);
     sdk::SessionCallbacks callbacks;
@@ -73,12 +75,56 @@ void frameTransactionSession() {
     frame.main_align = frame.cross_align = DesignAlign::kStart;
     semantic::internal::setIntentPrepareTestObserver(+[](void* ctx, unsigned phase, std::size_t) noexcept {
         auto& t = *static_cast<Trace*>(ctx);
+        if (phase == t.loseAt) t.lost = t.editor->loseSurface();
         if (phase >= 130 && phase <= 144 && t.stages.size() < t.stages.capacity()) t.stages.push_back(phase);
     }, &trace);
+    std::uint64_t frameId = 100;
+    auto& port = static_cast<interaction::HistorySubmitPort&>(editor);
+    const auto recover = [&] {
+        require(editor.rebindSurface() && editor.presentCanonicalFrame(++frameId, 0, false), "recover Frame projection");
+        require(!trace.stages.empty() && trace.stages.back() == 135, "missing owner recovery");
+    };
+    const auto cancel = [&](unsigned phase, unsigned committed) {
+        const auto before = send({{"command","data"},{"action","status"}}).at("value");
+        const auto revision = editor.sceneRevision();
+        const auto image = editor.snapshotObjects();
+        const auto view = editor.captureSemanticReadView();
+        require(view && view->designState(), "missing Frame basis");
+        const auto root = *view->designState();
+        auto token = port.reserveDesignCompensationId();
+        require(token != nullptr, "reserve compensation ID");
+        const auto id = token->id();
+        token.reset();
+        trace.loseAt = phase;
+        trace.lost = false;
+        const bool accepted = committed == 1 ? editor.undo() : editor.redo();
+        trace.loseAt = 0;
+        require(!accepted && trace.lost && trace.stages.back() == phase && !view->isCurrent() &&
+            editor.sceneRevision() == revision && editor.snapshotObjects() == image &&
+            editor.canonicalCommitOrdinal() == committed && editor.semanticGeneration().value() == committed &&
+            trace.events.size() == committed && !port.acceptedOperations()->find(id) &&
+            send({{"command","data"},{"action","status"}}).at("value") == before, "partial compensation");
+        recover();
+        const auto after = editor.captureSemanticReadView();
+        auto retry = port.reserveDesignCompensationId();
+        require(after && after->designState() && *after->designState() == root && retry && retry->id() == id &&
+            editor.canUndo() == (committed == 1) && editor.canRedo() == (committed == 2), "failed compensation consumed state");
+        return id;
+    };
     const auto created = editor.createEmptyFrame(frame, OrderKey({1}), {});
     require(created.has_value() && editor.canUndo() && !editor.canRedo(), "real Frame acceptance");
     require(trace.events.size() == 1 && trace.coherent, "forward notification");
-    require(editor.undo() && !editor.canUndo() && editor.canRedo(), "real Frame undo");
+    require(editor.loseSurface() && editor.rebindSurface(), "Frame surface cycle");
+    const auto revision = editor.sceneRevision();
+    trace.loseAt = 135;
+    require(!editor.presentCanonicalFrame(++frameId, 0, false) && trace.lost &&
+        editor.sceneRevision() == revision && trace.events.size() == 1, "partial recovery");
+    trace.loseAt = 0;
+    recover();
+    const auto undoId = cancel(142, 1);
+    require(cancel(144, 1) == undoId && cancel(137, 1) == undoId, "undo ID consumed");
+    const auto undone = editor.undo();
+    require(undone && !editor.canUndo() && editor.canRedo(), "real Frame undo");
     require(trace.events.size() == 2 && trace.coherent, "undo notification");
     const auto saved = send({{"command","snapshot"},{"generation","2"},{"documentRevision","7"},
                              {"recoveryFrontier",{8,1,16,1,24,7}}});
@@ -91,9 +137,19 @@ void frameTransactionSession() {
     const auto& identity = checkpoint.snapshot->design_state->document_identities.front();
     require(identity.key.id == *created && identity.origin.creation_operation == trace.events[0].id &&
         identity.retired_by == trace.events[1].id, "wrong actual retirement");
-    require(editor.redo() && !editor.canRedo(), "real Frame redo");
+    const auto redoId = cancel(142, 2);
+    require(cancel(144, 2) == redoId && cancel(137, 2) == redoId, "redo ID consumed");
+    const auto redone = editor.redo();
+    require(redone && !editor.canRedo(), "real Frame redo");
+    require(editor.loseSurface(), "lose redo surface");
+    recover();
     semantic::internal::setIntentPrepareTestObserver(nullptr, nullptr);
-    require(trace.events.size() == 3 && trace.coherent, "redo notification");
+    require(trace.events.size() == 3 && trace.coherent && trace.events[1].id == undoId && trace.events[2].id == redoId,
+            "redo notification");
+    require(std::count(trace.stages.begin(), trace.stages.end(), 134U) == 1 &&
+        std::count(trace.stages.begin(), trace.stages.end(), 142U) == 8 &&
+        std::count(trace.stages.begin(), trace.stages.end(), 144U) == 6 &&
+        std::count(trace.stages.begin(), trace.stages.end(), 137U) == 4, "missing compensation phase");
     const auto& forward = std::get<EditDesignStateOpV1>(trace.events[0].payload);
     const auto& undo = std::get<EditDesignStateOpV1>(trace.events[1].payload);
     const auto& redo = std::get<EditDesignStateOpV1>(trace.events[2].payload);
@@ -303,8 +359,8 @@ void frameRequestReentrantCloseSession() {
         sdk::Session* session;
         interaction::CanvasEditingRuntime* runtime;
         bool reached = false, reserved = false, closeBlocked = false, replacementBlocked = false;
-        bool invalidate = false, invalidated = false;
-    } probe{&session, &runtime, false, false, false, false, false, false};
+        bool invalidated = false;
+    } probe{&session, &runtime, false, false, false, false, false};
     semantic::internal::setIntentPrepareTestObserver(+[](void* context, unsigned phase, std::size_t) noexcept {
         auto& probe = *static_cast<Probe*>(context);
         if (phase == 133U) {
@@ -316,7 +372,7 @@ void frameRequestReentrantCloseSession() {
             } catch (...) {}
         } else if (phase == 134U) {
             probe.reserved = true;
-            if (probe.invalidate) { (void)probe.runtime->refreshResourceDerivedState(); probe.invalidated = true; }
+            probe.runtime->invalidateResourceReadViews();
         }
     }, &probe);
     const auto created = runtime.createEmptyFrame(frame, semantic::OrderKey({1}), semantic::Transform2D{});
@@ -326,7 +382,8 @@ void frameRequestReentrantCloseSession() {
     require(data.at("pending") == 0 && data.at("pendingBytes") == 0 && notifications == 0 &&
             runtime.semanticGeneration().value() == 0 && runtime.canonicalCommitOrdinal() == 0 &&
             runtime.qualificationSceneGeneration() == beforeScene && !runtime.canUndo(), "cancelled frame published");
-    probe.invalidate = true; probe.reserved = false;
+    require(runtime.refreshResourceDerivedState(), "recover first cancelled Frame");
+    probe.reserved = false;
     semantic::internal::setIntentPrepareTestObserver(+[](void* context, unsigned phase, std::size_t) noexcept {
         auto& probe = *static_cast<Probe*>(context);
         if (phase == 134U) { probe.reserved = true; (void)probe.runtime->refreshResourceDerivedState(); probe.invalidated = true; }

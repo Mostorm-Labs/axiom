@@ -278,7 +278,7 @@ bool EditorHistory::record(semantic::Operation forward,
 bool EditorHistory::recordConditional(semantic::Operation forward,
     std::vector<semantic::Operation> inverse, std::vector<HistoryExpectation> before,
     std::vector<HistoryExpectation> after) {
-    if (designCompensationActive_) return false;
+    if (designCompensationActive_ || designHandoff_) return false;
     auto prepared=prepareRecord(forward,inverse,std::move(before),std::move(after));
     if(!prepared) return false;
     commitPrepared(std::move(*prepared));return true;
@@ -512,13 +512,14 @@ class HistoryCommandAdmission final : public semantic::OperationAdmission {
     bool designCommitted_ = false;
 };
 bool EditorHistory::executeUndoable(const semantic::Operation& forward) try {
-    if (designCompensationActive_) return false;
+    if (designCompensationActive_ || designHandoff_) return false;
 #if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
     if (canvas::qualification::observing(fc08Qualification_)) return false;
     canvas::qualification::FaultScope fc08Scope{fc08Qualification_.get()};
 #endif
     HistoryCommandAdmission admission(this, forward);
     if (forward.kind() == semantic::OperationKind::kEditDesignState) {
+        DesignHandoff handoff{*this, forward, &HistoryCommandAdmission::commitDesign, &admission, nullptr};
         const auto result = submit_.submitDesignAdmitted(forward, admission,
             &HistoryCommandAdmission::commitDesign, &admission);
         using Disposition = HistorySubmitPort::DesignSubmitDisposition;
@@ -588,7 +589,7 @@ std::optional<semantic::Operation> EditorHistory::constructDesignCompensation(
 }
 
 bool EditorHistory::submitDesignCompensation(bool redo) try {
-    if (designCompensationActive_) return false;
+    if (designCompensationActive_ || designHandoff_) return false;
     struct ActiveGuard final {
         bool& active;
         explicit ActiveGuard(bool& value) noexcept : active(value) { active = true; }
@@ -665,6 +666,7 @@ bool EditorHistory::submitDesignCompensation(bool redo) try {
     } commit{this, &*candidate, *generation, revision, cursor, size, &latest,
              &redoExpectations, reservation.get(), redo};
     const auto& expectations = redo ? entry.before : entry.after;
+    DesignHandoff handoff{*this, *candidate, &Commit::apply, &commit, reservation.get()};
     const auto result = submit_.submitReservedDesignCompensation(*candidate, expectations, *reservation,
                                                                   &Commit::apply, &commit);
     using Disposition = HistorySubmitPort::DesignSubmitDisposition;
@@ -768,7 +770,7 @@ bool EditorHistory::submitFreshIntent(std::span<const semantic::Operation> opera
 } catch (const std::bad_alloc&) { return false; }
 
 bool EditorHistory::undo() {
-    if (designCompensationActive_) return false;
+    if (designCompensationActive_ || designHandoff_) return false;
 #if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
     if (canvas::qualification::observing(fc08Qualification_)) return false;
     canvas::qualification::FaultScope fc08Scope{fc08Qualification_.get()};
@@ -802,7 +804,7 @@ bool EditorHistory::undo() {
 }
 
 bool EditorHistory::redo() try {
-    if (designCompensationActive_) return false;
+    if (designCompensationActive_ || designHandoff_) return false;
 #if defined(AXIOM_FC08_QUALIFICATION_HOOKS)
     if (canvas::qualification::observing(fc08Qualification_)) return false;
     canvas::qualification::FaultScope fc08Scope{fc08Qualification_.get()};

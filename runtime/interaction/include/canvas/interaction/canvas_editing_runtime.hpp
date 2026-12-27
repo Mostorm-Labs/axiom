@@ -1076,7 +1076,12 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
  private:
   bool emptyFrameRequestActive_ = false;
   // Borrowed only from createEmptyFrame's synchronous owner stack.
-  const semantic::Operation* reservedFirstFrameOperation_ = nullptr;
+  struct FirstFrameReservation {
+    const semantic::Operation& operation;
+    std::uint64_t objectBasis, operationBasis, nextObject, nextOperation, permission;
+    bool committed = false;
+  };
+  FirstFrameReservation* reservedFirstFrame_ = nullptr;
  protected:
     std::uint64_t nextTextIdentity_ = 1;
   bool textTool_=false;
@@ -1177,6 +1182,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   void retainCommittedAdoptionEvidence(std::optional<AdoptionEvidence>&, const semantic::Operation&,
       const semantic::CanonicalCommitRecord&) noexcept;
   std::optional<AdoptionEvidence> pendingAdoptionEvidence_, acceptedAdoptionEvidence_;
+  [[nodiscard]] bool publishFrameIntent(semantic::PreparedOperationIntent&, interaction::HistorySubmitPort::DesignCommit,
+      void*, std::optional<AdoptionEvidence>*) noexcept;
  private:
   // Synchronous owner-only recovery borrow. Null object means the verified
   // retired-only first-Frame root; neither callback nor arguments may escape.
