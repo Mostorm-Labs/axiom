@@ -58,7 +58,10 @@ class Selection(Repository):
             with self.subTest(path=path):
                 plan = self.edit(path, count=1)
                 self.assertEqual(plan["selected"], lanes.split())
-                self.assertEqual(plan["targets"], tasks.split())
+                expected = tasks.split()
+                if path == PROJECT:
+                    expected = targets.expand_tasks(set(expected) | targets.mac_consumers.ALL)
+                self.assertEqual(plan["targets"], expected)
                 self.assertEqual(plan["reasons"][0]["target_rule"]["decision"],
                                  "verified private implementation")
                 self.start = plan["head"]
@@ -129,7 +132,7 @@ class Selection(Repository):
             with patch.object(targets, "configuration", return_value=dict(modes, webgl=mode)):
                 report = self.plan(self.start, plan["head"])
                 self.assertEqual(set(report["selected"]), classify.CORE)
-                self.assertEqual(report["targets"], ["rnw-link", "webgl"])
+                self.assertEqual(report["targets"], sorted({"rnw-link", "webgl"} | targets.mac_consumers.ALL))
                 self.assertEqual("android" in report["candidate"], mode == "legacy")
         report = self.plan(self.start, plan["head"], mode="compare")
         self.assertEqual(report["candidate"], plan["candidate"])

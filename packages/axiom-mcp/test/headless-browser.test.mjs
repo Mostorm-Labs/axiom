@@ -127,7 +127,16 @@ test('real Chrome hands off to MCP Headless and reopens full checkpoint', {skip:
     assert.deepEqual((await evaluate('window.w5.read()')).scene,read.scene);
     assert.deepEqual(await evaluate('window.w5.resources()'),originalResources);
     assert(await evaluate(`window.w5.staleRejected(${JSON.stringify(oldBasis)})`));
-    console.log(JSON.stringify({sdk:webBuild.sdkVersion,webRevision:webBuild.sourceRevision,webDirty:webBuild.dirty,wasmSha256:createHash('sha256').update(await readFile(path.join(web,'axiom.wasm'))).digest('hex'),native:JSON.parse(await readFile(path.join(native,'native-manifest.json'),'utf8')).source_revision,resource:originalResources[0].sha256}));
+    // A PR framework has no publishable native-manifest. Its caller validates
+    // the signed copy and both installs before handing us the native revision.
+    const nativeRevision=process.env.AXIOM_W5_PR_NATIVE_REVISION ??
+      JSON.parse(await readFile(path.join(native,'native-manifest.json'),'utf8')).source_revision;
+    if(process.env.AXIOM_W5_PR_NATIVE_REVISION!==undefined){
+      assert.match(nativeRevision,/^[0-9a-f]{40}$/);
+      assert.equal(nativeRevision,webBuild.sourceRevision);
+      assert.equal(nativeRevision,reopenedBuild.sourceRevision);
+    }
+    console.log(JSON.stringify({sdk:webBuild.sdkVersion,webRevision:webBuild.sourceRevision,webDirty:webBuild.dirty,wasmSha256:createHash('sha256').update(await readFile(path.join(web,'axiom.wasm'))).digest('hex'),native:nativeRevision,resource:originalResources[0].sha256}));
   } finally {
     await stopGateway();if(browser)await shutdownBrowser();
     if(server)await new Promise(resolve=>http.close(resolve));await rm(root,{recursive:true,force:true,maxRetries:30,retryDelay:250});

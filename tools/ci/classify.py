@@ -55,6 +55,7 @@ PR_PLAN_INPUTS = frozenset({
     "tools/ci/targets.py", "tools/ci/test_targets.py", "tools/ci/policy/targets.json",
     "tools/ci/render_routes.py", "tools/ci/test_render_routes.py",
     "tools/ci/apple_targets.py", "tools/ci/test_apple_targets.py",
+    "tools/ci/test_mac_consumers.py", "tools/ci/test_mac_schedule.py", "tools/ci/test_build_boundary.py",
     "tools/ci/policy/history.tsv", "tools/ci/policy/mode", "tools/ci/policy/notices.txt",
     ".github/workflows/pr-gate.yml",
 })

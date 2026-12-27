@@ -281,15 +281,25 @@ def mac_cli():
         "-DAXIOM_JSON_INCLUDE_DIR=" + str(Path(".deps/nlohmann-json/single_include").resolve()),
         "-DBUILD_TESTING=ON")
     run("cmake", "--build", "out/cli", "--config", "Release", "--parallel", "3")
-    run("ctest", "--test-dir", "out/cli", "-C", "Release", "--output-on-failure", "--no-tests=error")
-    if Path("verification/w11-contracts/compare.py").is_file():
-        if os.environ["HEADLESS"] != "true":
-            run("npm", "ci", "--ignore-scripts", cwd="packages/axiom-mcp")
-            run("npm", "run", "build", cwd="packages/axiom-mcp")
-        env = dict(os.environ, DYLD_FRAMEWORK_PATH=str(sdk / "lib"))
-        run(PYTHON, "verification/w11-contracts/compare.py", "out/cli/axiom",
-            "packages/axiom-mcp/dist/server.js", env=env)
-        run(PYTHON, "verification/w11-contracts/file_outcome_test.py", env=env)
+    report = OUT / "cli/pr-tests.xml"
+    report.unlink(missing_ok=True)
+    run("ctest", "--test-dir", "out/cli", "-C", "Release", "--output-on-failure", "--no-tests=error",
+        "--output-junit", report.resolve())
+    cases = list(ET.parse(report).iter("testcase"))
+    expected = set("live_registry live_frames live_handshake shared shared_proxy supervisor shared_registry "
+                   "shared_websocket shared_tools process core render_session stdio_protocol draft_files "
+                   "mcp_backend_selector live_loopback shared_product command_contract_types "
+                   "command_contract_generated command_contract_vectors mcp_clients mcp_file_connection cli".split())
+    require(expected <= {case.get("name") for case in cases} and all(
+        case.get("status") in ("run", "passed") and not list(case.iter("skipped")) for case in cases),
+        "Missing or skipped Mac CLI consumer")
+    if os.environ["HEADLESS"] != "true":
+        run("npm", "ci", "--ignore-scripts", cwd="packages/axiom-mcp")
+        run("npm", "run", "build", cwd="packages/axiom-mcp")
+    env = dict(os.environ, DYLD_FRAMEWORK_PATH=str(sdk / "lib"))
+    run(PYTHON, "verification/w11-contracts/compare.py", "out/cli/axiom",
+        "packages/axiom-mcp/dist/server.js", env=env)
+    run(PYTHON, "verification/w11-contracts/file_outcome_test.py", env=env)
 
 
 def materials(build):
@@ -345,11 +355,17 @@ def mac(tasks):
         passed.update(render)
         passed.update(set(tasks) & {"apple-build", "apple-runtime", "apple-host", "metal",
                                     "native-abi", "materials", "ink-work"})
+    consumers = set(tasks) & targets.mac_consumers.ALL
+    if consumers:
+        from tools.ci import mac_schedule
+        verified = mac_schedule.verify("headless", os.environ)
+        require(consumers == set(verified), "Wrong installed suite evidence")
+        passed.update(verified)
     if "cli-mac" in tasks or "project-cli" in tasks:
         mac_cli()
         if "cli-mac" in tasks:
             passed.add("cli-mac")
-    if "project-roundtrip" in tasks or "project-cli" in tasks:
+    if {"project-roundtrip", "managed-web", "project-cli"} & set(tasks):
         from verification.sdk_js.test_server import running_server
         sdk = Path("packages/axiom-mcp/node_modules/@mostorm/axiom").resolve(strict=True)
         native = (OUT / "headless-sdk").resolve(strict=True)
@@ -366,8 +382,12 @@ def mac(tasks):
             passed.add("project-cli")
         if "project-roundtrip" in tasks:
             node_tests("verification/w6-project/browser-roundtrip.test.mjs", env=env)
+        if "project-roundtrip" in tasks or "managed-web" in tasks:
             node_tests("packages/axiom-mcp/test/managed-web.test.mjs",
                        "packages/axiom-mcp/test/managed-web-races.test.mjs", env=env)
+            if "managed-web" in tasks:
+                passed.add("managed-web")
+        if "project-roundtrip" in tasks:
             with running_server(OUT / "ci-web-demo") as url:
                 node_tests("verification/w6-project/web-demo.test.mjs", env=dict(env, AXIOM_W6_DEMO_URL=url))
             passed.add("project-roundtrip")

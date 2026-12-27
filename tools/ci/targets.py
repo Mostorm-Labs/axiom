@@ -11,10 +11,11 @@ import re
 import subprocess
 
 if __package__:
-    from . import apple_targets, classify, render_routes
+    from . import apple_targets, classify, mac_consumers, render_routes
 else:
     import apple_targets
     import classify
+    import mac_consumers
     import render_routes
 
 
@@ -36,6 +37,8 @@ TASKS = {
     "rn-apple": ("mac", "rn apple macos"),
     "native-abi": ("mac", "macos headless"),
     "materials": ("mac", "macos headless"),
+    **{name: ("mac", "headless") for name in mac_consumers.ALL},
+    "managed-web": ("mac", "headless web"),
     "project-roundtrip": ("mac", "headless web"),
     "project-cli": ("mac", "headless web"),
     "project-node": ("target_linux", "mcp web"),
@@ -56,6 +59,7 @@ PREREQUISITES = {
     "metal": ("apple-build",),
     "rn-android": ("jni",),
     "project-roundtrip": ("project-node",),
+    "managed-web": ("project-node", "project-cli"),
 }
 
 
@@ -207,7 +211,8 @@ def configuration():
 def owner(path):
     if path in PRIVATE:
         return PRIVATE[path][0]
-    if path in {"tools/ci/target_checks.py", "tools/ci/render_checks.cmake"}:
+    if path in {"tools/ci/target_checks.py", "tools/ci/render_checks.cmake",
+                "tools/ci/mac_schedule.py", "tools/ci/mac_report.mjs", "tools/ci/mac_consumers.py"}:
         return "executors"
     if path in {"docs/api/canvas_runtime_api_v1.h", "docs/api/canvas_runtime_api_v1.manifest.json"}:
         return "runtime-abi"
@@ -379,6 +384,7 @@ def combine(selected, tasks):
     # dominates the render-only link probe, regardless of path order.
     if "native-link" in tasks and "rn" in selected:
         tasks.add("rnw-link")
+    mac_consumers.complete(tasks, selected)
     return validate(sorted(tasks), selected)
 
 
@@ -395,12 +401,14 @@ def validate(tasks, selected):
         raise ValueError("missing shared macOS install for CLI")
     if "native-link" in tasks and "rn" in selected and "rnw-link" not in tasks:
         raise ValueError("missing RNW host for mixed change")
+    mac_consumers.validate(tasks, selected)
     return ordered
 
 
 def digest():
     return hashlib.sha256(Path(__file__).read_bytes() + Path(render_routes.__file__).read_bytes() +
-                          Path(apple_targets.__file__).read_bytes() + POLICY.read_bytes()).hexdigest()
+                          Path(apple_targets.__file__).read_bytes() + Path(mac_consumers.__file__).read_bytes() +
+                          POLICY.read_bytes()).hexdigest()
 
 
 def subset(executor, tasks):

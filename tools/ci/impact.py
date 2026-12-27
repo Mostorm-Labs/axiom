@@ -124,8 +124,12 @@ def compare(base, head, merge, count=None, mode="enabled"):
     required = set()
     held = set()
     candidate = set()
+    status = git("diff", "--name-status", "-M", "-z", ancestor, head, "--").decode().split("\0")
+    reductions = (mode == "enabled" and not policy and not unknown and
+                  len(status) == 2 * len(paths) + 1 and all(s == "M" for s in status[:-1:2]))
     for item in old["reasons"]:
         path = item["path"]
+        additions = set()
         checks = set(item["lanes"])
         reason = item["rule"]
         if path in versions:
@@ -167,11 +171,20 @@ def compare(base, head, merge, count=None, mode="enabled"):
                 not policy and not unknown, apple_enabled=mode == "enabled")
             if route:
                 item["target_rule"] = route
-                tasks.update(additions)
+                # Keep additions local until their consumer edges are resolved.
                 reason = route["owner"] + ": " + route["decision"]
                 if route["rollout"] == "compare":
                     held.update(item["lanes"])
                     fallback.append("comparison only: " + route["owner"])
+        if item["rule"] != "reproduced patch metadata" or path in versions:
+            suites = targets.mac_consumers.route(
+                git, (base, ancestor, head, merge), item, checks, additions, reductions)
+            additions.update(suites)
+            for task in targets.expand_tasks(additions):
+                checks.update(targets.TASKS[task][1].split())
+            if "target_rule" in item:
+                item["target_rule"]["tasks"] = sorted(additions)
+            tasks.update(additions)
         required.update(checks - set(item["lanes"]))
         item.update(candidate=sorted(checks), explanation=reason)
         candidate.update(checks)
@@ -201,8 +214,9 @@ def compare(base, head, merge, count=None, mode="enabled"):
         fallback.append("baseline dispatch: " + mode)
     if mode == "legacy":
         candidate = selected
+    if not reductions and "headless" in selected:
+        tasks.update(targets.mac_consumers.ALL)
     tasks = targets.combine(selected, tasks)
-    status = git("diff", "--name-status", "-M", "-z", ancestor, head, "--").decode().split("\0")
     simulator = old["simulator"] or bool({"apple-build", "rn-apple", "rn-ios"} & set(tasks))
     if ("apple" in selected and not simulator and not apple_targets.ordinary_sources(
             git, (base, ancestor, head, merge), old["reasons"])):
@@ -255,8 +269,9 @@ def apply_floor(result, floor):
     result["removed"] = sorted(set(result["baseline"]) - set(result["candidate"]))
     result["floor_kept"] = sorted(required - set(result["candidate"]))
     result["selected"] = sorted(required.union(result["selected"]))
-    result["targets"] = targets.combine(set(result["selected"]),
-                                        set(result["targets"]) | set(floor.get("targets", [])))
+    protected_tasks = set(floor.get("targets", []))
+    targets.mac_consumers.complete(protected_tasks, required)
+    result["targets"] = targets.combine(set(result["selected"]), set(result["targets"]) | protected_tasks)
     result["groups"] = targets.groups(result["targets"])
     result["execution"] = {t: targets.TASKS[t] for t in result["targets"]}
     legacy = apple_targets.legacy(required, floor["simulator"])

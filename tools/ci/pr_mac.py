@@ -12,7 +12,7 @@ TARGETS = {"native": "macos-arm64", "device": "ios-arm64", "simulator": "ios-sim
 UPLOADS = set(TARGETS) | {"adapter"}
 HEADLESS = {"consumer", "download", "install", "server", "build", "tests"}
 REFERENCE = {"reference", "adapter_node", "workspace", "adapter"}
-ALL = {"darwin", *TARGETS} | HEADLESS | REFERENCE
+ALL = {"darwin", "schedule", *TARGETS} | HEADLESS | REFERENCE
 
 
 def required(selection, simulator, roles):
@@ -26,6 +26,8 @@ def required(selection, simulator, roles):
         steps.add("darwin")
     if "headless" in selection:
         steps.update(HEADLESS)
+    if steps & {"device", "simulator", "tests"}:
+        steps.add("schedule")
     return steps
 
 
@@ -95,11 +97,11 @@ def verify_files(out, adapter, selected, env, tree):
                     or summary["executionKind"] != "logical-reference" or summary["applicableCount"] <= 0):
                 raise ValueError("Wrong Apple reference summary")
     if "tests" in selected:
-        tap = (out / "headless.tap").read_text()
-        for key in ("pass", "fail", "skipped", "cancelled", "todo"):
-            value, = re.findall(rf"^# {key} ([0-9]+)$", tap, re.M)
-            if (int(value) < 21 if key == "pass" else int(value) != 0):
-                raise ValueError("Incomplete headless tests")
+        from tools.ci import mac_consumers, mac_schedule
+        tasks = json.loads(env["PR_TARGETS"]) if "PR_TARGETS" in env else sorted(mac_consumers.ALL)
+        chosen = mac_consumers.validate(tasks, ["headless"])
+        minimum = sum(mac_consumers.SUITES[t][1] for t in chosen if t in mac_consumers.SUITES)
+        mac_schedule.check_tap((out / "headless.tap").read_text(), minimum)
 
 
 def collect(steps, selection, simulator, web, env, roles, tree):
