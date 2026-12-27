@@ -452,6 +452,38 @@ bool IncrementalRuntimeCoordinator::prepareIntent(const ISemanticSceneCompiler& 
         input.changes->beforeGeneration() != input.before_generation ||
         input.changes->afterGeneration() != input.after_generation ||
         input.after_generation <= input.before_generation) return false;
+    return prepareProjectedIntent(compiler, input, false);
+}
+
+// Runtime alone has verified the palette, original shape, manifest and binding
+// and resolved the fill into a transient staged view. Keep the design change
+// on the real receipt. Recovery reserves the same projection before restore.
+bool IncrementalRuntimeCoordinator::prepareThemeProjection(const ISemanticSceneCompiler& compiler,
+                                                            const SceneCommitInput& input) {
+    const bool recovery = !input.changes;
+    if (intentScene_ || intentRuntime_ || publicationGate_.transactionActive ||
+        input.before_generation != runtimeScene_.generation() || input.after_generation != input.post_state.generation() ||
+        input.post_state.size() != 1 || !input.post_state.manifest()) return false;
+    if (recovery) {
+        if (input.after_generation != input.before_generation || !runtimeScene_.records().empty() ||
+            !binding_._scene.read().records().empty()) return false;
+    } else if (!input.changes->designStateChanged() || input.changes->documentBackgroundChanged() ||
+               !input.changes->resourceChanges().empty() || input.changes->objects().size() > 1 ||
+               input.changes->beforeGeneration() != input.before_generation ||
+               input.changes->afterGeneration() != input.after_generation ||
+               input.after_generation <= input.before_generation) return false;
+    const auto objects = input.post_state.allObjects();
+    if (objects.size() != 1 || objects.front().kind != semantic::ObjectKind::kShape ||
+        objects.front().kind_version != 1 || !std::holds_alternative<semantic::ShapeContent>(objects.front().content))
+        return false;
+    if (!recovery && !input.changes->objects().empty() &&
+        (input.changes->objects().front().object_id != objects.front().id ||
+         input.changes->objects().front().flags != semantic::SemanticChangeFlags::kCreated)) return false;
+    return prepareProjectedIntent(compiler, input, recovery);
+}
+
+bool IncrementalRuntimeCoordinator::prepareProjectedIntent(const ISemanticSceneCompiler& compiler,
+                                                           const SceneCommitInput& input, bool recovery) {
     try {
         if (binding_._scene.revision().value() == std::numeric_limits<std::uint64_t>::max()) return false;
         if (checkpointFails(RuntimeCheckpoint::kBeforeRuntimePrepare)) return false;
@@ -470,7 +502,7 @@ bool IncrementalRuntimeCoordinator::prepareIntent(const ISemanticSceneCompiler& 
             binding_._scene.revision().value() + 1U, input.after_generation.value()));
         if (checkpointFails(RuntimeCheckpoint::kAfterBoundsPrepare)) return false;
         auto scene = binding_._scene.prepareIntent(std::move(snapshot.value()), input.after_generation,
-                                                    &IncrementalRuntimeCoordinator::transactionCheckpoint, this);
+                                                    &IncrementalRuntimeCoordinator::transactionCheckpoint, this, recovery);
         if (!scene) return false;
         // All copies required by the publication gate must finish before the
         // owner starts its non-allocating canonical commit.

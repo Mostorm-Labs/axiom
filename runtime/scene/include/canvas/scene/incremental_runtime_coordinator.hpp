@@ -95,7 +95,12 @@ class IncrementalRuntimeCoordinator final {
 
   private:
     friend class interaction::CanvasEditingRuntime;
+<<<<<<< HEAD
     [[nodiscard]] bool prepareFirstFrameCompensation(const scene::internal::FirstFrameRead&) noexcept;
+=======
+    [[nodiscard]] bool prepareProjectedIntent(const ISemanticSceneCompiler&, const SceneCommitInput&, bool recovery);
+    [[nodiscard]] bool prepareThemeProjection(const ISemanticSceneCompiler&, const SceneCommitInput&);
+>>>>>>> 9a4ad2f72 (Reserve verified theme projections through Scene intent preparation)
     [[nodiscard]] bool prepareFirstFrameIntent(const scene::internal::FirstFrameRead&);
     // Synchronous owner-only reservation for verified flat Frame graphs.
     [[nodiscard]] bool prepareFirstFrameRecovery(const semantic::ObjectRecord*,
