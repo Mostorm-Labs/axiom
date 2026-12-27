@@ -352,6 +352,32 @@ bool IncrementalRuntimeCoordinator::prepareFirstFrameIntent(const scene::interna
     }
 }
 
+bool IncrementalRuntimeCoordinator::prepareFirstFrameCompensation(const scene::internal::FirstFrameRead& read) noexcept {
+    if (intentScene_ || intentRuntime_ || publicationGate_.transactionActive) return false;
+    try {
+        return read.inspectCompensation([&](const semantic::ObjectRecord* old, const semantic::ObjectRecord* next,
+            const semantic::DesignStateV1& state, semantic::SemanticGeneration before, semantic::SemanticGeneration after,
+            const semantic::ResourceManifest& manifest, semantic::DocumentId document, std::uint64_t epoch, std::uint64_t revision) {
+            if (before != runtimeScene_.generation() || before != binding_._scene.semanticGeneration()) return false;
+            const auto& records = runtimeScene_.records();
+            const auto published = binding_._scene.read();
+            if (records.size() != (old ? 1U : 0U) || published.records().size() != records.size()) return false;
+            if (old) {
+                const auto& record = records.front();
+                const auto* visible = published.find(old->id);
+                if (!visible || visible->kind != SceneObjectKind::kFrame || record.objectId != old->id ||
+                    record.kind != semantic::ObjectKind::kFrame || record.kind != old->kind ||
+                    record.kindVersion != old->kind_version || record.content.get() != old->content ||
+                    record.placement != old->placement || record.transform != old->transform ||
+                    record.properties != old->properties || !record.eraseMasks.empty() || !old->erase_masks.empty() ||
+                    visible->derivedGeometry != record.derivedGeometry || visible->worldBounds != record.worldBounds)
+                    return false;
+            }
+            return prepareFirstFrameRecovery(next, state, manifest, document, after, epoch, revision);
+        });
+    } catch (...) { return false; }
+}
+
 bool IncrementalRuntimeCoordinator::prepareFirstFrameRecovery(const semantic::ObjectRecord* object,
     const semantic::DesignStateV1& state, const semantic::ResourceManifest& manifest,
     semantic::DocumentId document, semantic::SemanticGeneration generation,

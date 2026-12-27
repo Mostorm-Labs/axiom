@@ -6240,6 +6240,26 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
       history_.historyRevision_ != historyRevision || history_.cursor_ != historyCursor ||
       canonicalCommitClock_.lastCommittedOrdinal() != ordinal || canonicalCommitClock_.runtimeEpoch() != epoch)
     return Disposition::kRejected;
+  if (sceneCoordinator_->intentScene_ || sceneCoordinator_->intentRuntime_ ||
+      sceneCoordinator_->publicationGate_.transactionActive || !historySceneReady()) return Disposition::kRejected;
+  const auto currentBasis = [&] {
+    return designIdReserved() && designIdReservation_->token && validDesignIdReservation(*designIdReservation_->token) &&
+        ownsSemanticReadView(*view) && history_.historyRevision_ == historyRevision && history_.cursor_ == historyCursor &&
+        canonicalCommitClock_.lastCommittedOrdinal() == ordinal && canonicalCommitClock_.runtimeEpoch() == epoch &&
+        runtimeSceneHost_->revision() == sceneRevision && historySceneReady() && sceneCoordinator_->intentBasisMatches() &&
+        interaction::historyExpectationsMatch(semanticObjects_, expectations);
+  };
+  struct Rollback {
+    IncrementalRuntimeCoordinator& owner;
+    ~Rollback() { owner.abortIntent(); }
+  } rollback{*sceneCoordinator_};
+  const scene::internal::FirstFrameRead read(*view, *staged, canonicalCommitClock_, publicationCallbackActive_);
+  if (!sceneCoordinator_->prepareFirstFrameCompensation(read) || !currentBasis()) return Disposition::kRejected;
+  {
+    Scope lane(publicationCallbackActive_);
+    semantic::internal::observeIntentPrepare(144U, 0U);
+  }
+  if (!currentBasis()) return Disposition::kRejected;
   const auto outgoing = semantic::SemanticCodec::encodeProtobufOperation(operation);
   constexpr std::size_t maxBridgeBytes = 32U * 1024U * 1024U;
   if (!outgoing.ok() || outgoing.bytes.empty() || outgoing.bytes.size() > maxBridgeBytes ||
@@ -6265,7 +6285,7 @@ interaction::HistorySubmitPort::DesignSubmitDisposition CanvasEditingRuntime::su
     semantic::internal::observeIntentPrepare(137U, 0U);
     current = session->current_(session->context_, operation, outgoing.bytes);
   }
-  if (!current || sessionFramePublication_ != session || !ownsSemanticReadView(*view) || !canonicalWriteAdmission() ||
+  if (!current || sessionFramePublication_ != session || !currentBasis() || !canonicalWriteAdmission() ||
       !historySceneReady() || history_.historyRevision_ != historyRevision || history_.cursor_ != historyCursor ||
       canonicalCommitClock_.lastCommittedOrdinal() != ordinal || canonicalCommitClock_.runtimeEpoch() != epoch ||
       runtimeSceneHost_->revision() != sceneRevision || sceneCoordinator_->publicationGate_.transactionActive ||

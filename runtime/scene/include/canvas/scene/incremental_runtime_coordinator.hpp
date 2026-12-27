@@ -95,6 +95,7 @@ class IncrementalRuntimeCoordinator final {
 
   private:
     friend class interaction::CanvasEditingRuntime;
+    [[nodiscard]] bool prepareFirstFrameCompensation(const scene::internal::FirstFrameRead&) noexcept;
     [[nodiscard]] bool prepareFirstFrameIntent(const scene::internal::FirstFrameRead&);
     // Callable only synchronously from Runtime's withFirstFrameRecovery
     // callback. A true return is a reservation, never publication authority.

@@ -805,10 +805,11 @@ int main() {
     const auto callback = +[](void* value, const semantic::CanonicalCommitRecord&, const semantic::Operation&) noexcept {
       *static_cast<bool*>(value) = true;
     };
-    struct CompensationProbe { bool staged = false, queued = false; } probe;
+    struct CompensationProbe { bool staged = false, scene = false, queued = false; } probe;
     semantic::internal::setIntentPrepareTestObserver(+[](void* value, unsigned phase, std::size_t) noexcept {
       auto& probe = *static_cast<CompensationProbe*>(value);
       if (phase == 142U) probe.staged = true;
+      if (phase == 144U) probe.scene = true;
       if (phase == 137U) probe.queued = true;
     }, &probe);
     auto missingWitness = firstFrame(runtime.documentId());
@@ -820,7 +821,7 @@ int main() {
         interaction::HistorySubmitPort::DesignSubmitDisposition::kRejected);
     assert(port.submitReservedDesignCompensation(firstFrame(runtime.documentId()), {}, *token, callback, &committed) ==
         interaction::HistorySubmitPort::DesignSubmitDisposition::kRejected && !committed &&
-        !probe.staged && !probe.queued && runtime.operationOrdinalForTest() == before);
+        !probe.staged && !probe.scene && !probe.queued && runtime.operationOrdinalForTest() == before);
     semantic::internal::setIntentPrepareTestObserver(nullptr, nullptr);
     runtime.close();
     assert(runtime.surface().available && runtime.operationOrdinalForTest() == before &&
