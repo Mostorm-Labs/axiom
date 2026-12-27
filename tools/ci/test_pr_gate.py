@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 from tools.ci.classify import LANES, mac_mode
-from tools.ci import targets
+from tools.ci import apple_build, apple_targets, targets
 from tools.ci.pr_mac import ALL, UPLOADS, collect, files, required, verify_files
 from tools.ci.pr_gate import JOBS, check
 from tools.ci.check_full_decisions import check as check_full
@@ -28,8 +28,14 @@ ARCHIVE = "111:" + "d" * 64 + ":" + "c" * 40
 MAC = ["mac_host", "macos", "apple", "headless"]
 
 
-def outcomes(selection, simulator="true"):
-    selected = required(selection, simulator)
+TREE = "c" * 40
+ALL_ROLES = sorted(apple_targets.ALL)
+
+
+def outcomes(selection, simulator="true", roles=None):
+    if roles is None:
+        roles = sorted(apple_targets.legacy(selection, simulator == "true"))
+    selected = required(selection, simulator, roles)
     steps = {k: {"outcome": "success" if k in selected else "skipped"} for k in ALL}
     for index, k in enumerate(sorted(UPLOADS), 1):
         steps[k + "_upload"] = dict(steps[k], outputs={"artifact-id": str(index)})
@@ -38,14 +44,21 @@ def outcomes(selection, simulator="true"):
     return steps
 
 
-def combined(selection, simulator="true", reviewed=False):
+def combined(selection, simulator="true", reviewed=False, roles=None):
     mode = mac_mode(selection)
-    plan = dict(mac=mode, simulator=simulator, reviewed="true" if reviewed else "false")
+    if roles is None:
+        roles = sorted(apple_targets.legacy(selection, simulator == "true"))
+    plan = dict(mac=mode, simulator=simulator, apple_targets=json.dumps(roles),
+                plan=json.dumps({"tree": TREE, "attempt": 1}), reviewed="true" if reviewed else "false")
     needs = {"classify": dict(result="success", outputs=plan)}
     needs.update({job: {"result": "success"} for lane in selection for job in JOBS[lane]})
+    if "apple" in selection:
+        if not set(roles) & apple_targets.IOS:
+            needs["apple"]["result"] = "skipped"
+        if "adapter" not in roles:
+            needs["apple_adapter"]["result"] = "skipped"
     if {"mcp", "headless", "web_server"}.intersection(selection):
         needs["sdk"]["outputs"] = {"web_receipt": WEB, "web_identity": ARCHIVE, "web_id": "111"}
-        plan["plan"] = json.dumps({"tree": "c" * 40})
     if "web_server" in selection:
         if "headless" in selection:
             needs["web_server"] = dict(result="skipped")
@@ -57,12 +70,12 @@ def combined(selection, simulator="true", reviewed=False):
         if "windows" in selection:
             needs["win_sdk"]["result"] = "skipped"
     if mode != "none" and not reviewed:
-        steps = outcomes(selection, simulator)
+        steps = outcomes(selection, simulator, roles)
         outputs = {k: steps[k]["outcome"] for k in UPLOADS | {"darwin"}}
         web = WEB if "headless" in selection else ""
         if web:
             outputs["web_identity"] = ARCHIVE
-        outputs["evidence"] = json.dumps(collect(steps, selection, simulator, web, ENV))
+        outputs["evidence"] = json.dumps(collect(steps, selection, simulator, web, ENV, roles, TREE))
         needs["headless" if web else "mac_bundle"] = dict(result="success", outputs=outputs)
     return needs
 
@@ -144,7 +157,7 @@ class GateTests(unittest.TestCase):
         for role in ("apple", "apple_adapter", "mac_host", "macos"):
             summary = re.split(r"\n  [\w-]+:", workflow.split(f"\n  {role}:\n", 1)[1])[0]
             self.assertIn("needs: [classify, mac_bundle, headless]", summary)
-            self.assertIn("if: always() && !cancelled()", summary)
+            self.assertRegex(summary, r"if: (?:>-\s+)?always\(\) && !cancelled\(\)")
             self.assertIn("bundled: ${{ needs.classify.outputs.reviewed != 'true' }}", summary)
             self.assertIn("needs.headless.outputs", summary)
             self.assertIn("needs.mac_bundle.outputs", summary)
@@ -185,10 +198,10 @@ class GateTests(unittest.TestCase):
         for key in steps:
             for result in ("failure", "cancelled", "skipped"):
                 with self.assertRaises(ValueError):
-                    collect(steps | {key: {"outcome": result}}, MAC, "true", WEB, ENV)
+                    collect(steps | {key: {"outcome": result}}, MAC, "true", WEB, ENV, ALL_ROLES, TREE)
         steps["consumer"]["outputs"]["proof"] = NATIVE[:-1] + "1"
         with self.assertRaises(ValueError):
-            collect(steps, MAC, "true", WEB, ENV)
+            collect(steps, MAC, "true", WEB, ENV, ALL_ROLES, TREE)
         needs = combined(MAC)
         self.assertTrue(check(MAC, needs, ENV | {"GITHUB_RUN_ATTEMPT": "3"}))
         for key in ENV:
@@ -228,33 +241,44 @@ class GateTests(unittest.TestCase):
             library.write_bytes(b"sample")
             evidence = dict(format="axiom-ci-native-verification-v1", target="ios-arm64",
                             source_revision=ENV["GITHUB_SHA"], run_id="42", run_attempt="2",
-                            qualification="NOT_QUALIFIED", files=files(install))
+                            qualification="NOT_QUALIFIED", files=files(install), tree=TREE,
+                            apple=dict(platform="IOS", arch="arm64", configuration="Release", sdk_build="build",
+                                       pch=apple_build.MODULES, pch_users=17, cache="job-local", toolchain="d" * 64))
             (out / "ci-native-evidence-ios-arm64.json").write_text(json.dumps(evidence))
-            verify_files(out, adapter, {"adapter", "device"}, ENV)
+            verify_files(out, adapter, {"adapter", "device"}, ENV, TREE)
+            with self.assertRaises(ValueError):
+                verify_files(out, adapter, {"device"}, ENV, "0" * 40)
+            for change in ({"platform": "IOSSIMULATOR"}, {"arch": "x86_64"}, {"pch_users": 0},
+                           {"pch": []}, {"cache": "remote"}):
+                wrong = evidence | {"apple": evidence["apple"] | change}
+                (out / "ci-native-evidence-ios-arm64.json").write_text(json.dumps(wrong))
+                with self.assertRaises(ValueError):
+                    verify_files(out, adapter, {"device"}, ENV, TREE)
+            (out / "ci-native-evidence-ios-arm64.json").write_text(json.dumps(evidence))
             for role in ("adapter", "device"):
                 with self.assertRaises(ValueError):
-                    verify_files(out, adapter, {role}, ENV | {"GITHUB_SHA": "b" * 40})
+                    verify_files(out, adapter, {role}, ENV | {"GITHUB_SHA": "b" * 40}, TREE)
             library.write_bytes(b"changed")
             (adapter / "ios/summary.json").unlink()
             for role in ("adapter", "device"):
                 with self.assertRaises(ValueError):
-                    verify_files(out, adapter, {role}, ENV)
+                    verify_files(out, adapter, {role}, ENV, TREE)
 
     def test_missing_or_incomplete_local_mac_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory)
             for key in UPLOADS | {"tests"}:
                 with self.assertRaises(FileNotFoundError):
-                    verify_files(out, out, {key}, ENV)
+                    verify_files(out, out, {key}, ENV, TREE)
             ok = "# pass 21\n# fail 0\n# skipped 0\n# cancelled 0\n# todo 0\n"
             tap = out / "headless.tap"
             tap.write_text(ok)
-            verify_files(out, out, {"tests"}, ENV)
+            verify_files(out, out, {"tests"}, ENV, TREE)
             for wrong in (ok.replace("21", "20"), ok.replace("skipped 0", "skipped 1"),
                           ok.replace("fail 0", "fail 1"), ok.replace("cancelled 0", "cancelled 1"), ok + ok):
                 tap.write_text(wrong)
                 with self.assertRaises(ValueError):
-                    verify_files(out, out, {"tests"}, ENV)
+                    verify_files(out, out, {"tests"}, ENV, TREE)
 
     def test_mixed_release_gate_rejects_dag_mismatch(self):
         needs = {job: {"result": "success"} for job in ("classify", "ci", "release")}
@@ -382,10 +406,10 @@ class GateTests(unittest.TestCase):
         env.update(GITHUB_SHA=targets.git("rev-parse", "HEAD").decode().strip(),
                    GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1")
         plan = dict(targets.identity(env), selected=["docs"], tasks=[], policy=targets.digest(),
-                    simulator=False, mac="none")
+                    simulator=False, mac="none", apple_targets=[])
         needs = json.loads(env["NEEDS"])
         needs["classify"]["outputs"] = dict(plan=json.dumps(plan), selected='["docs"]',
-                                            targets="[]", groups="[]", mac="none", simulator="false")
+                                            targets="[]", groups="[]", mac="none", simulator="false", apple_targets="[]")
         env["NEEDS"] = json.dumps(needs)
         self.assertEqual(subprocess.run([sys.executable, '-m', 'tools.ci.pr_gate'], cwd=ROOT, env=env, capture_output=True).returncode, 0)
 

@@ -11,8 +11,9 @@ import re
 import subprocess
 
 if __package__:
-    from . import classify, render_routes
+    from . import apple_targets, classify, render_routes
 else:
+    import apple_targets
     import classify
     import render_routes
 
@@ -24,6 +25,11 @@ TASKS = {
     "rnw-link": ("rnw", "rn rnw"),
     "jni": ("android_adapter", "android"),
     "rn-android": ("android_adapter", "rn android"),
+    "apple-runtime": ("mac", "apple macos"),
+    "apple-host": ("mac", "macos"),
+    "ink-work": ("mac", "macos"),
+    "rn-ios": ("mac", "rn apple"),
+    "rn-macos": ("mac", "rn macos"),
     "apple-build": ("mac", "apple macos"),
     "metal": ("mac", "apple macos"),
     "cli-mac": ("mac", "cli"),
@@ -73,6 +79,12 @@ CONSUMERS = {
     "metal": Boundary(tasks="metal"),
     "android-surface": Boundary("android rn", "jni"),
     "android-host": Boundary(tasks="rn-android"),
+    "ios-toolchain": Boundary("ci apple"),
+    "apple-reference": Boundary("ci apple"),
+    "apple-host": Boundary(tasks="apple-host"),
+    "ink-work": Boundary(tasks="ink-work"),
+    "rn-ios": Boundary(tasks="rn-ios"),
+    "rn-macos": Boundary(tasks="rn-macos"),
     "rn-apple": Boundary(tasks="rn-apple"),
     "rn-spec": Boundary("rn", consumers=("rnw-module", "rn-apple", "android-host")),
     "native": Boundary("cli windows ci", "native-abi apple-build",
@@ -103,6 +115,9 @@ CONSUMERS = {
 # Only these exact private files may replace their former owner. The last
 # two columns bind that exception to a build or import site in both trees.
 PRIVATE = {
+    **apple_targets.PRIVATE,
+    "runtime/render/tests/ink_v2_work_test.cpp":
+        ("ink-work", "runtime/render/CMakeLists.txt", "add_test(NAME InkV2RetinaPreview COMMAND axiom_ink_v2_work_tests retina)"),
     "runtime/render/src/webgl_surface_backend.cpp":
         ("webgl", "runtime/render/CMakeLists.txt", "target_sources(canvas_runtime_render PRIVATE src/webgl_surface_backend.cpp)"),
     "sdk/native/src/metal_surface.mm":
@@ -280,6 +295,10 @@ def eligibility(path, base, ancestor, head, merge):
     if (len(builds) != 1 or token.encode() not in next(iter(builds))
             or hashlib.sha256(next(iter(builds))).hexdigest() != anchor):
         return "consumer or build declaration changed"
+    if path in apple_targets.TOOLCHAINS:
+        if not all(apple_targets.simple_toolchain(path, git("show", ref + ":" + path)) for ref in set((base, ancestor, head, merge))):
+            return "unresolved change in Apple build graph"
+        return ""
     if module in ("metal", "android-surface", "webgl"):
         condition = {"metal": b"if(APPLE)", "android-surface": b"if(ANDROID)",
                      "webgl": b"if(EMSCRIPTEN AND ("}[module]
@@ -290,7 +309,7 @@ def eligibility(path, base, ancestor, head, merge):
         changed = b"\n".join(line[1:] for line in diff.split(b"\n@@", 1)[-1].splitlines()
                              if line.startswith((b"+", b"-")))
         if not changed or b"Binary files" in diff or re.search(
-                rb"(?im)^\s*(?:#|@import|import\b)|__APPLE__|EMSCRIPTEN|_WIN32|__ANDROID__|extern\s+\"C\"", changed):
+                rb"(?im)^\s*(?:#|@import|import\b)|TARGET_OS_|__IPHONE|__ENVIRONMENT_|__APPLE__|EMSCRIPTEN|_WIN32|__ANDROID__|extern\s+\"C\"", changed):
             return "new or unresolved compile, platform or export boundary"
         if module == "rnw-module" and re.search(
                 rb"(?i)surface|render|d3d|dcomp|dxgi|draw|hwnd|swapchain|graphics|present|windowhost|ink_", changed):
@@ -301,11 +320,15 @@ def eligibility(path, base, ancestor, head, merge):
     return ""
 
 
-def resolve(path, original, refs, modes, allow_reductions):
+def resolve(path, original, refs, modes, allow_reductions, *, apple_enabled=True):
     if path.startswith(render_routes.ROOT):
         result = render_routes.route(git, path, original, refs, modes["render"], allow_reductions)
         if result:
             lanes, tasks, proof = result
+            if "apple-runtime" in tasks and (not apple_enabled or not apple_targets.ordinary_sources(
+                    git, refs, [dict(path=path, candidate=["apple"])])):
+                tasks = tasks - {"apple-runtime"} | {"apple-build"}
+                proof.update(tasks=sorted(tasks), decision="protected or unproven Apple compile inputs")
             for task in expand_tasks(tasks):
                 lanes.update(TASKS[task][1].split())
             return lanes, set(expand_tasks(tasks)), proof
@@ -322,10 +345,19 @@ def resolve(path, original, refs, modes, allow_reductions):
         if node in INTERACTION and "/src/" in path:
             lanes.add("web")
         why = eligibility(path, *refs)
-        if not why and (not allow_reductions or mode == "legacy"):
+        if not why and (not allow_reductions or mode == "legacy" or
+                        (not apple_enabled and path in apple_targets.PRIVATE)):
             why = "conservative rollout or protected edit"
         if node == "project" and why:
             lanes.add("cli")
+    if path in apple_targets.PRIVATE and (why or mode != "enabled"):
+        # A protected edit must also keep the previous additive host obligations.
+        previous = {"apple-host": "metal", "rn-ios": "rn-apple", "rn-macos": "rn-apple"}.get(node)
+        if previous:
+            old_lanes, old_tasks, old_edges = propagate(previous)
+            lanes.update(old_lanes)
+            tasks.update(old_tasks)
+            edges.extend(old_edges)
     proof = dict(owner=node, edges=edges, tasks=sorted(tasks), rollout=mode,
                  evidence=PRIVATE[path][1:] if path in PRIVATE else (),
                  decision=why or "verified private implementation")
@@ -339,10 +371,9 @@ def groups(tasks):
 
 
 def combine(selected, tasks):
-    # A CLI-only matrix stays independent. Once the PR already needs an
-    # Apple SDK, build the Mac CLI in the bundle and keep the Windows leg.
-    if ("cli" in selected and selected & {"macos", "headless"}
-            and classify.mac_mode(selected) in {"hosted", "headless"}):
+    # The Windows matrix leg stays independent. Apple consumers all use the
+    # same desktop install, even alongside a single iOS or adapter lane.
+    if "cli" in selected and selected & {"macos", "headless"}:
         tasks.add("cli-mac")
     # A host, spec, public ABI or unclassified consumer in a mixed change
     # dominates the render-only link probe, regardless of path order.
@@ -368,7 +399,8 @@ def validate(tasks, selected):
 
 
 def digest():
-    return hashlib.sha256(Path(__file__).read_bytes() + Path(render_routes.__file__).read_bytes() + POLICY.read_bytes()).hexdigest()
+    return hashlib.sha256(Path(__file__).read_bytes() + Path(render_routes.__file__).read_bytes() +
+                          Path(apple_targets.__file__).read_bytes() + POLICY.read_bytes()).hexdigest()
 
 
 def subset(executor, tasks):
@@ -398,17 +430,21 @@ def emit_plan(plan, env):
             or plan["execution"] != {t: list(TASKS[t]) for t in tasks}
             or plan["target_policy"] != digest()):
         raise ValueError("invalid task graph or unreviewed policy")
+    roles = apple_targets.validate(plan["apple_targets"], plan["selected"], plan["simulator"], tasks)
+    emit("apple_targets", roles, env)
     emit("targets", tasks, env)
     emit("groups", groups(tasks), env)
     emit("plan", dict(source, selected=plan["selected"], tasks=tasks, policy=digest(),
-                      simulator=plan["simulator"], mac=plan["mac"]), env)
+                      simulator=plan["simulator"], mac=plan["mac"], apple_targets=roles), env)
 
 
 def check_receipts(selection, needs, source):
     outputs = needs["classify"]["outputs"]
     plan = json.loads(outputs["plan"])
     tasks = json.loads(outputs["targets"])
-    if not (plan["selected"] == selection == json.loads(outputs["selected"])
+    roles = apple_targets.validate(plan["apple_targets"], selection, plan["simulator"], tasks)
+    if not (roles == json.loads(outputs["apple_targets"])
+            and plan["selected"] == selection == json.loads(outputs["selected"])
             and plan["policy"] == digest() and plan["tasks"] == validate(tasks, selection) == tasks
             and groups(tasks) == json.loads(outputs["groups"])
             and classify.mac_mode(selection) == plan["mac"] == outputs["mac"]

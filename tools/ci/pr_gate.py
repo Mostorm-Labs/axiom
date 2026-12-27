@@ -4,7 +4,7 @@ import os
 import re
 import sys
 
-from tools.ci import targets
+from tools.ci import apple_targets, targets
 from tools.ci.classify import LANES, mac_mode
 from tools.ci.pr_mac import validate
 
@@ -45,7 +45,11 @@ def mac_proof(selection, needs, env):
         if job == "headless" and outputs["web_identity"] != needs["sdk"]["outputs"]["web_identity"]:
             return False
         proof = json.loads(outputs["evidence"])
-        validate(proof, selection, plan["simulator"], web, env)
+        dispatch = json.loads(plan["plan"])
+        validate(proof, selection, plan["simulator"], web, env,
+                 json.loads(plan["apple_targets"]), dispatch["tree"])
+        if int(proof["source"].rsplit(":", 1)[1]) < dispatch["attempt"]:
+            return False
         for step in ("darwin", "native", "device", "simulator", "adapter"):
             if outputs.get(step) != ("success" if step in proof["steps"] else "skipped"):
                 return False
@@ -68,6 +72,19 @@ def check(selection, needs, env=os.environ):
         return False
     required = {job for lane in selection for job in JOBS[lane]}
     try:
+        if "apple" in selection:
+            outputs = needs["classify"]["outputs"]
+            roles = apple_targets.validate(json.loads(outputs["apple_targets"]), selection,
+                                           json.loads(outputs["simulator"]), [])
+            if (outputs["reviewed"] == "true" and
+                    not {"ios-arm64", "adapter"} <= set(roles)):
+                return False
+            for job, needed in (("apple", apple_targets.IOS.intersection(roles)),
+                                ("apple_adapter", "adapter" in roles)):
+                if not needed:
+                    required.remove(job)
+                    if needs[job]["result"] != "skipped":
+                        return False
         consumers = {"web_server", "headless", "mcp"}.intersection(selection)
         if "rnw" in selection or consumers:
             prefix = env["GITHUB_RUN_ID"] + ":" + env["GITHUB_SHA"] + ":"

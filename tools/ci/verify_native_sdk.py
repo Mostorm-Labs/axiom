@@ -37,7 +37,16 @@ def verify(target, env, repo=REPO):
         raise ValueError('CI verification checkout does not match the workflow revision')
     directory = repo / 'out' / ('ci-native-build-' + target)
     output = repo / 'out' / ('ci-native-install-' + target)
-    _compile_install(target, directory, output, env.get('ANDROID_NDK_HOME'))
+    apple = None
+    if env.get('AXIOM_PR_APPLE_BUILD') == '1':
+        from tools.ci import apple_build
+        if env.get('GITHUB_EVENT_NAME') != 'pull_request' or target not in apple_build.SDK:
+            raise ValueError('Apple reuse is restricted to hosted PR SDK checks')
+        with apple_build.graph(target, directory) as (info, store):
+            _compile_install(target, directory, output)
+            apple = apple_build.evidence(target, directory, output, info, store)
+    else:
+        _compile_install(target, directory, output, env.get('ANDROID_NDK_HOME'))
     if (output / 'native-manifest.json').exists():
         raise ValueError('CI verification must not produce publishable provenance')
     evidence = {'format': 'axiom-ci-native-verification-v1', 'target': target,
@@ -45,6 +54,9 @@ def verify(target, env, repo=REPO):
                 'qualification': 'NOT_QUALIFIED',
                 'files': {p.relative_to(output).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                           for p in output.rglob('*') if p.is_file()}}
+    if apple:
+        evidence['apple'] = apple
+        evidence['tree'] = subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], cwd=repo, text=True).strip()
     path = repo / 'out' / ('ci-native-evidence-' + target + '.json')
     path.write_text(json.dumps(evidence, indent=2) + '\n')
     return evidence

@@ -138,7 +138,7 @@ def boundary(git, path, relative, refs, manifests):
         if not lines or b'Binary files' in diff:
             return 'no verifiable text modification'
         for line in lines:
-            if re.search(rb'__APPLE__|EMSCRIPTEN|_WIN32|__ANDROID__|extern\s+"C"|__declspec|\bimport\b', line):
+            if re.search(rb'__APPLE__|TARGET_OS_|__IPHONE|__ENVIRONMENT_|__builtin_available|@available|EMSCRIPTEN|_WIN32|__ANDROID__|extern\s+"C"|__declspec|\bimport\b', line):
                 return 'platform or export contract changed'
             if relative in DRIVER_TASKS and re.fullmatch(rb'#include "\.\./src/\w+\.hpp"', line):
                 continue
@@ -177,7 +177,10 @@ def route(git, path, original, refs, mode, enabled):
         for content in manifests:
             tasks.update(registered(content))
     if not driver:
-        tasks.update(('webgl', 'jni', 'apple-build', 'native-link'))
+        # Only audited, non-graphics, in-place translation units. Platform
+        # selectors, private headers and changed build graphs retain all SDKs.
+        sliced = not why and mode == 'enabled' and kind in ('cpu', 'frame')
+        tasks.update(('webgl', 'jni', 'apple-runtime' if sliced else 'apple-build', 'native-link'))
         if kind in ('resources', 'build', 'interface', 'brush', 'skia'):
             tasks.add('materials')
         if kind == 'interface':

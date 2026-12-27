@@ -11,6 +11,9 @@ on:
       selected:
         required: true
         type: string
+      apple_targets:
+        required: true
+        type: string
       simulator:
         required: true
         type: string
@@ -51,6 +54,7 @@ jobs:
       adapter: ${{ steps.adapter.outcome }}
     env:
       AXIOM_BUILD_NUMBER: '0'
+      AXIOM_PR_APPLE_BUILD: '1'
       AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
       APPLE: ${{ contains(fromJSON(inputs.selected), 'apple') }}
       HEADLESS: ${{ contains(fromJSON(inputs.selected), 'headless') }}
@@ -93,7 +97,7 @@ jobs:
           retention-days: 1
       - name: Native ios-arm64
         id: device
-        if: "!cancelled() && steps.tools.outcome == 'success' && env.APPLE == 'true'"
+        if: "!cancelled() && steps.tools.outcome == 'success' && contains(fromJSON(inputs.apple_targets), 'ios-arm64')"
         run: python tools/ci/verify_native_sdk.py ios-arm64
       - uses: actions/upload-artifact@v4
         id: device_upload
@@ -105,7 +109,7 @@ jobs:
           retention-days: 1
       - name: Native ios-simulator-arm64
         id: simulator
-        if: "!cancelled() && steps.tools.outcome == 'success' && env.APPLE == 'true' && inputs.simulator == 'true'"
+        if: "!cancelled() && steps.tools.outcome == 'success' && contains(fromJSON(inputs.apple_targets), 'ios-simulator-arm64') && inputs.simulator == 'true'"
         run: python tools/ci/verify_native_sdk.py ios-simulator-arm64
       - uses: actions/upload-artifact@v4
         id: simulator_upload
@@ -173,7 +177,7 @@ jobs:
       # The adapter generates tracked evidence and uses its own Node version.
       - name: Isolate Apple reference workspace at the same PR merge
         id: reference
-        if: "!cancelled() && env.APPLE == 'true' && steps.tools.outcome == 'success'"
+        if: "!cancelled() && contains(fromJSON(inputs.apple_targets), 'adapter') && steps.tools.outcome == 'success'"
         run: git worktree add --detach "$RUNNER_TEMP/apple-reference" "$GITHUB_SHA"
       - uses: actions/setup-node@v4
         id: adapter_node
@@ -207,6 +211,7 @@ jobs:
         if: always() && !cancelled()
         env:
           SELECTION: ${{ inputs.selected }}
+          APPLE_TARGETS: ${{ inputs.apple_targets }}
           SIMULATOR: ${{ inputs.simulator }}
           STEPS: ${{ toJSON(steps) }}
           WEB_RECEIPT: ${{ steps.download.outputs.web }}

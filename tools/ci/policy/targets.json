@@ -11,7 +11,13 @@
     "project": "enabled",
     "render": "enabled",
     "gestures": "enabled",
-    "transforms": "enabled"
+    "transforms": "enabled",
+    "apple-host": "enabled",
+    "ink-work": "enabled",
+    "ios-toolchain": "enabled",
+    "apple-reference": "enabled",
+    "rn-ios": "enabled",
+    "rn-macos": "enabled"
   },
   "anchors": {
     "runtime/render/CMakeLists.txt": "83c30cdb2e684e45390ea993b5a6c50e17a1e29e2f593d4e7f1727b81ace44a0",
@@ -20,6 +26,10 @@
     "packages/axiom-mcp/headless/owner.mjs": "61343fabbb8db858fb7dbd239f49bcc2c508d8e536320e2744dd63d6b53d7aca",
     "runtime/interaction/CMakeLists.txt": "f987ee1092441919b0260a972b4a51698b68d5b5c9b3388b7c204dc97579585a",
     "runtime/input/CMakeLists.txt": "07fde580e5e923c84938450186ecd4071df4c3e9b06e0bbdc569aadeb4d01a77",
-    "runtime/control/CMakeLists.txt": "09f3154a1480ec01cbbad9daada0c92d19983364c6e4f07b6f84a3373da5f4a6"
+    "runtime/control/CMakeLists.txt": "09f3154a1480ec01cbbad9daada0c92d19983364c6e4f07b6f84a3373da5f4a6",
+    "CMakePresets.json": "0688c08155240a19d1805f2686006fb3d5a431b9214079132c1ee3fd31c24376",
+    "verification/native/platform/apple/CMakeLists.txt": "98fbda84e6eccbfa1370585f12dfcd15536179c2833c9419372ed40668422a52",
+    "demos/react-native/hosts/ios/ios/AxiomSdkConsumer.xcodeproj/project.pbxproj": "27fa178611888997664bcda2f060b3fdd9ad05884708f0585c96b24f6f3840a2",
+    "demos/react-native/hosts/macos/macos/AxiomSdkConsumer.xcodeproj/project.pbxproj": "bfabbcfa633c2b61ea08e851a6d71afbb2904d63a2b3e4cdd02f90572237cb92"
   }
 }
