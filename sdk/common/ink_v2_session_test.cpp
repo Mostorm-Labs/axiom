@@ -145,6 +145,10 @@ void frameTransactionSession(bool limited) {
         release(n);
     };
     if (limited) {
+        auto initial = port.reserveDesignCompensationId();
+        require(initial != nullptr, "initial Frame ID");
+        const auto firstId = initial->id();
+        initial.reset();
         for (unsigned phase : {130U,131U,136U,132U,133U,134U}) {
             trace.loseAt = phase;
             trace.lost = false;
@@ -153,8 +157,11 @@ void frameTransactionSession(bool limited) {
                 editor.sceneRevision() == revision && !editor.canonicalCommitOrdinal() &&
                 !editor.semanticObjectCount() && !editor.canUndo() && !editor.canRedo() && trace.events.empty(),
                 "partial forward publication");
+            require(!port.acceptedOperations()->find(firstId), "failed forward reached ledger");
             trace.loseAt = 0;
             require(editor.rebindSurface() && editor.presentCanonicalFrame(++frameId, 0, false), "forward rebind");
+            auto retry = port.reserveDesignCompensationId();
+            require(retry && retry->id() == firstId, "failed forward consumed ID");
         }
         trace.stages.clear();
     }
@@ -163,6 +170,26 @@ void frameTransactionSession(bool limited) {
     require(trace.events.size() == 1 && trace.coherent, "forward notification");
     OperationId undoId{}, redoId{};
     if (limited) {
+        // Equal operation IDs alone cannot authorize construction of an inverse.
+        struct Copy final : interaction::HistorySubmitPort::DesignOperationIdReservation {
+            OperationId value{};
+            OperationId id() const noexcept override { return value; }
+        } copy;
+        auto local = port.reserveDesignCompensationId();
+        require(local != nullptr, "missing local token");
+        copy.value = local->id();
+        sdk::Session peer(std::make_unique<RasterHost>());
+        require(sdk::Json::parse(peer.call(sdk::Json{{"command","open"},{"documentId",document}}.dump())).at("ok"),
+                "open peer owner");
+        auto& other = runtime::RuntimePlatformAccess::core(*peer.composition()).qualificationRuntime();
+        auto foreign = static_cast<interaction::HistorySubmitPort&>(other).reserveDesignCompensationId();
+        require(foreign && !port.constructReservedDesignHistoryInverse(trace.events.front(), *foreign) &&
+            !port.constructReservedDesignHistoryInverse(trace.events.front(), copy) &&
+            port.constructReservedDesignHistoryInverse(trace.events.front(), *local).has_value(),
+            "inverse did not require the exact live token");
+        foreign.reset();
+        local.reset();
+        require(sdk::Json::parse(peer.call(R"({"command":"close"})")).at("ok"), "close peer");
         require(editor.loseSurface() && editor.rebindSurface(), "Frame surface cycle");
         const auto revision = editor.sceneRevision();
         trace.loseAt = 135;
