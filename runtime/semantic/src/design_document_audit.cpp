@@ -1,3 +1,4 @@
+#include "object_scan.hpp"
 #include "design_document_audit.hpp"
 #include "canvas/semantic/internal/design_document_read.hpp"
 
@@ -140,14 +141,14 @@ BoundedDesignDocumentRead readBoundedDesignDocument(const SemanticReadView& view
     if (!budget.design(*state) || !budget.manifest(*manifest))
         return {budget.supported ? DesignDocumentReadIssue::kLimit : DesignDocumentReadIssue::kUnsupported};
     bool rejected = false;
-    if (!view.visitObjects([&](const ObjectRecord& object) {
+    if (!ObjectScan::visit(view, [&](const ObjectRecord& object) {
             rejected = !budget.boundedObject(object); return !rejected;
         })) return {view.isCurrent() ? (rejected ? (budget.supported ? DesignDocumentReadIssue::kLimit : DesignDocumentReadIssue::kUnsupported)
                                                 : DesignDocumentReadIssue::kUnavailable)
                                     : DesignDocumentReadIssue::kStale};
     BoundedDesignDocumentRead result;
     result.live.reserve(view.size());
-    if (!view.visitObjects([&](const ObjectRecord& object) { result.live.push_back(object); return true; }))
+    if (!ObjectScan::visit(view, [&](const ObjectRecord& object) { result.live.push_back(object); return true; }))
         return {view.isCurrent() ? DesignDocumentReadIssue::kUnavailable : DesignDocumentReadIssue::kStale};
     if (!view.isCurrent() || view.designState() != state || view.manifest() != manifest) return {DesignDocumentReadIssue::kStale};
     if (auditDesignDocument(*state, result.live, *manifest).issue != DesignDocumentAuditIssue::kNeedsFinalValidation)

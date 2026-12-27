@@ -27,7 +27,7 @@ class FirstFrameRead final {
         return owner_.isCurrent() && clock_.lastCommittedOrdinal() == ordinal_ && clock_.runtimeEpoch() == epoch_;
     }
     template<class Callback> [[nodiscard]] bool inspect(Callback&& callback) const {
-        if (!current() || intent_.plans().size() != 1 || intent_.records().size() != 1) return false;
+        if (publicationActive_ || !current() || intent_.plans().size() != 1 || intent_.records().size() != 1) return false;
         const auto& plan = intent_.plans().front();
         const auto& record = intent_.records().front();
         const auto& post = intent_.postState();

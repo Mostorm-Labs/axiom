@@ -18,11 +18,11 @@ class ReferenceObjectStore final : public ObjectStore {
     [[nodiscard]] bool contains(const ObjectId& id) const noexcept override;
     [[nodiscard]] const ObjectRecord* find(const ObjectId& id) const noexcept override;
     [[nodiscard]] std::vector<ObjectRecord> allObjects() const override;
-    [[nodiscard]] bool visitObjects(const std::function<bool(const ObjectRecord&)>&) const override;
     [[nodiscard]] std::vector<ObjectRecord> children(
         const std::optional<ObjectId>& parent_id) const override;
 
   private:
+    bool bindScan(internal::ObjectScan&) const override;
     friend class internal::ObjectStoreMutator;
 
     [[nodiscard]] bool insertFreshInternal(ObjectRecord record);

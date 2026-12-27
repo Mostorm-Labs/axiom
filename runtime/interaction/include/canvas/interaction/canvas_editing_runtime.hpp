@@ -554,7 +554,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     if (closed_ || !surface_.available || !resourceManifestPort_ ||
         std::this_thread::get_id() != ownerThread_ || publicationCallbackActive_) return std::nullopt;
     return semantic::SemanticReadView(semanticObjects_, documentId_, semanticGeneration_, resourceManifestPort_,
-        closed_, publicationCallbackActive_, surface_.available, ownerThread_, surface_.generation, presentationResourceEpoch_);
+        closed_, publicationCallbackActive_, surface_.available, true, surface_.generation, presentationResourceEpoch_);
   }
   [[nodiscard]] bool ownsSemanticReadView(const semantic::SemanticReadView& view) const noexcept {
     return view.isCurrent() && &view.objects_ == &semanticObjects_ &&
@@ -1530,7 +1530,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::uint64_t creationSerial_ = 0;
   bool creationMode_ = false;
   std::thread::id ownerThread_{};
-  bool publicationCallbackActive_ = false;
+  mutable bool publicationCallbackActive_ = false;
 };
 
 }  // namespace canvas::interaction

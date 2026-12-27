@@ -1,3 +1,4 @@
+#include "object_scan.hpp"
 #include "component_profile.hpp"
 #include "design_identity_preflight.hpp"
 #include "design_identity_inventory.hpp"
@@ -626,7 +627,7 @@ DesignHistoryInverseBudgetResult prepareDesignHistoryInverseBudget(
     if (!edit->before && before.size() != 0) {
         if (before.size() > 1414) return {I::kSourceLimit};
         bool failed = false;
-        if (!before.visitObjects([&](const ObjectRecord& object) {
+        if (!ObjectScan::visit(before, [&](const ObjectRecord& object) {
                 if (!scan.object(object)) { failed = true; return false; }
                 return true;
             })) return failed ? failedScan() : DesignHistoryInverseBudgetResult{I::kUnsupported};

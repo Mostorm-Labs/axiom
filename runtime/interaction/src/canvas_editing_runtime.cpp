@@ -20,7 +20,8 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "design_state_plan.hpp"
 #include "accepted_operation_access.hpp"
 #include "object_store_mutator.hpp"
-#include "canvas/scene/internal/first_frame_read.hpp"
+#include "../../scene/src/first_frame_read.hpp"
+#include "../../semantic/src/object_scan.hpp"
 
 #include "canvas/semantic/brush_engine_codec.hpp"
 #include "canvas/semantic/codec.hpp"
@@ -3061,7 +3062,7 @@ std::optional<CanvasEditingRuntime::AdoptionEvidence> CanvasEditingRuntime::prep
   const auto charge = [&](std::size_t n) { if (n > limit - bytes) return false; bytes += n; return true; };
   const auto node = [&] { if (nodes == workLimit) return false; ++nodes; return charge(1024); };
   bool valid = true;
-  if (!view->visitObjects([&](const ObjectRecord& object) {
+  if (!semantic::internal::ObjectScan::visit(*view, [&](const ObjectRecord& object) {
     if (!node() || !charge(object.placement.order_key.bytes().size()) ||
         !object.properties.entries.empty() || !object.erase_masks.empty()) return valid = false;
     const auto* text = std::get_if<RichTextContent>(&object.content);
@@ -3101,7 +3102,7 @@ std::optional<CanvasEditingRuntime::AdoptionEvidence> CanvasEditingRuntime::prep
   evidence.resourceEpoch = presentationResourceEpoch_; evidence.manifest = resourceManifestPort_;
   evidence.manifestRevision = resourceManifestPort_->manifest_revision;
   evidence.before.reserve(objectCount);
-  if (!view->visitObjects([&](const ObjectRecord& object) {
+  if (!semantic::internal::ObjectScan::visit(*view, [&](const ObjectRecord& object) {
     const auto* after = post.find(object.id);
     if (!after || *after != object || !textWritable(object.id)) return valid = false;
     std::size_t matches = 0;
@@ -3136,7 +3137,7 @@ bool CanvasEditingRuntime::adoptionPreimageCurrent(const AdoptionEvidence& evide
       evidence.manifestRevision != resourceManifestPort_->manifest_revision || view->size() != evidence.before.size() ||
       view->designStateStatus() != semantic::DesignStateReadStatus::kAbsent) return false;
   std::size_t index = 0;
-  const bool visited = view->visitObjects([&](const semantic::ObjectRecord& object) {
+  const bool visited = semantic::internal::ObjectScan::visit(*view, [&](const semantic::ObjectRecord& object) {
     return index < evidence.before.size() && object == evidence.before[index++];
   });
   return visited && index == evidence.before.size() && ownsSemanticReadView(*view);

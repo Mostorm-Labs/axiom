@@ -1,3 +1,4 @@
+#include "object_scan.hpp"
 #include "canvas/semantic/reference_object_store.hpp"
 
 #include "object_store_mutator.hpp"
@@ -43,8 +44,8 @@ std::vector<ObjectRecord> ReferenceObjectStore::allObjects() const {
     return result;
 }
 
-bool ReferenceObjectStore::visitObjects(const std::function<bool(const ObjectRecord&)>& visitor) const {
-    for (const auto& record : records_) if (!visitor(record)) return false;
+bool ReferenceObjectStore::bindScan(internal::ObjectScan& scan) const {
+    scan.bind(records_);
     return true;
 }
 
