@@ -228,6 +228,23 @@ class GateTests(unittest.TestCase):
             outputs["evidence"] = json.dumps(proof | {"web": wrong})
             self.assertFalse(check(MAC, needs, ENV))
 
+    def test_release_adapter_calls_current_verifier_with_checkout_tree(self):
+        import ast
+        import inspect
+        import textwrap
+
+        workflow = (ROOT / ".github/workflows/rn-execute.yml").read_text()
+        step = workflow.split("bash .github/routing/apple-adapter.sh", 1)[1]
+        code = step.split("python - <<'PYTHON'", 1)[1].split("\n          PYTHON", 1)[0]
+        statements = ast.parse(textwrap.dedent(code)).body
+        tree, call = statements[-2:]
+        self.assertEqual(ast.unparse(tree.targets[0]), "tree")
+        self.assertEqual(ast.literal_eval(tree.value.func.value.args[0]), ["git", "rev-parse", "HEAD^{tree}"])
+        self.assertEqual(ast.unparse(call.value.func), "verify_files")
+        bound = inspect.signature(verify_files).bind(*call.value.args)
+        self.assertEqual(ast.unparse(bound.arguments["tree"]), "tree")
+        self.assertEqual(ast.literal_eval(bound.arguments["selected"]), {"adapter"})
+
     def test_digests_and_source_of_apple_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory)
