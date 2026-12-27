@@ -772,11 +772,13 @@ bool CanvasEditingRuntime::refreshResourceDerivedState(bool restoredResourcesRea
   // tiles cannot outlive a replaced image/font payload.
   skiaRenderer_.setImageResolver(imageResolver_);
   previewRenderer_.setImageResolver(imageResolver_);
-  // Startup fonts do not affect a verified single Shape or component fill.
+  // Startup fonts do not affect verified resource-free shapes or Frame boundaries.
   // Never carry an anchored layout, changed manifest or prior generation
   // through a resource epoch change without measuring the entire graph.
-  if (themeSceneBasis_ && semanticObjects_.designState() && semanticObjects_.size() == 1 &&
-      semanticObjects_.designState()->ranges.empty() && resourceManifestPort_ &&
+  if (themeSceneBasis_ && resourceManifestPort_ && semanticObjects_.designState() &&
+      (semanticObjects_.size() == 1 || (semanticObjects_.size() == 3 &&
+       semanticObjects_.designState()->document_identities.size() == 3)) &&
+      semanticObjects_.designState()->ranges.empty() &&
       resourceManifestPort_->entries.empty() && resourceManifestPort_->retired_entries.empty() &&
       themeSceneBasis_->manifest == resourceManifestPort_ &&
       themeSceneBasis_->manifestRevision == resourceManifestPort_->manifest_revision &&
@@ -3162,6 +3164,13 @@ void CanvasEditingRuntime::retainCommittedAdoptionEvidence(std::optional<Adoptio
   pending.reset();
 }
 
+// Only the closed nested profile has three document identities. The
+// semantic engine validates the complete profile before we route delivery.
+static bool nestedFrameDelivery(const semantic::Operation& operation) noexcept {
+  const auto* edit = std::get_if<semantic::EditDesignStateOpV1>(&operation.payload);
+  return edit && edit->after && edit->after->document_identities.size() == 3;
+}
+
 bool CanvasEditingRuntime::prepareExplicitIntentInternal(
     std::span<const semantic::Operation> operations, bool recordHistory,
     std::optional<semantic::ObjectId> groupId, bool theme) try {
@@ -3258,7 +3267,9 @@ bool CanvasEditingRuntime::prepareExplicitIntentInternal(
               std::move(beforeExpectations), std::move(afterExpectations));
     if (!entry) return false;
   }
-  if (localOperationSink_) {
+  if (design && nestedFrameDelivery(operations.front())) {
+    if (!theme || !sessionFramePublication_) return false;
+  } else if (localOperationSink_) {
     if (theme) publicationCallbackActive_ = true;
     const bool ready = localOperationSink_->preparePublication(operations);
     if (theme) publicationCallbackActive_ = false;
@@ -3338,7 +3349,34 @@ bool CanvasEditingRuntime::commitExplicitIntent() noexcept {
       return false;
     }
   }
+  // Reserve the actual Session queue node after all rollback-capable Scene
+  // and History checks. General operation callbacks cannot prove custody.
+  auto* const session = sessionFramePublication_;
+  const bool nested = design && nestedFrameDelivery(explicitIntent_->plans().front().operation);
+  if (nested) {
+    const auto& operation = explicitIntent_->plans().front().operation;
+    const auto& record = explicitIntent_->records().front();
+    bool reserved = false, current = false;
+    try {
+      const auto outgoing = semantic::SemanticCodec::encodeProtobufOperation(operation);
+      reserved = outgoing.ok() && session && session->context_ && session->prepare_ && session->current_ &&
+          session->consume_ && session->abort_ && multiSelectionPermissionAllowed_ && readOnlyObjects_.empty() &&
+          session->prepare_(session->context_, operation, outgoing.bytes, semantic::ApplySource::kLocalInteraction);
+      current = reserved && session->current_(session->context_, operation, outgoing.bytes, record) &&
+          sessionFramePublication_ == session && sceneCoordinator_->intentBasisMatches() &&
+          record.before_generation == semanticGeneration_.current() &&
+          record.commit_stamp.runtime_epoch == canonicalCommitClock_.runtimeEpoch() &&
+          record.commit_stamp.ordinal.value() == canonicalCommitOrdinal() + 1U;
+    } catch (...) { current = false; }
+    if (!current) {
+      if (reserved) session->abort_(session->context_);
+      publicationCallbackActive_ = false;
+      abortExplicitIntent();
+      return false;
+    }
+  }
   if (!operationEngine_.commitIntent(*explicitIntent_, semanticGeneration_, canonicalCommitClock_)) {
+    if (nested) session->abort_(session->context_);
     publicationCallbackActive_ = false;
     abortExplicitIntent();
     return false;
@@ -3369,7 +3407,9 @@ bool CanvasEditingRuntime::commitExplicitIntent() noexcept {
   const auto& plans = explicitIntent_->plans();
   for (std::size_t i = 0; i < records.size(); ++i) {
     selection_.onChangeSet(records[i].change_set);
-    if (localOperationSink_ && semantic::localBridgePublicationDisposition(records[i]) ==
+    if (nested)
+      session->consume_(session->context_, records[i]);
+    else if (localOperationSink_ && semantic::localBridgePublicationDisposition(records[i]) ==
         semantic::LocalBridgePublicationDisposition::kEligible)
       localOperationSink_->applied(plans[i].operation, records[i]);
     ++submittedOperationCount_;
@@ -6889,7 +6929,8 @@ SnapshotRestoreOutcome CanvasEditingRuntime::restoreSnapshotBeforeSurface(const 
   if (std::this_thread::get_id() != ownerThread_ || closed_ || surface_.available || semanticObjects_.size() != 0U ||
       snapshot.document_id != documentId_ || sceneCoordinator_ == nullptr || sceneCompiler_ == nullptr) return SnapshotRestoreOutcome::kInvalid;
   try {
-    if (snapshot.schema_version == 4 && snapshot.design_state && !snapshot.design_state->modes.empty())
+    if (snapshot.schema_version == 4 && snapshot.design_state &&
+        (!snapshot.design_state->modes.empty() || snapshot.design_state->document_identities.size() == 3))
       return restoreTheme(snapshot, binding, manifest);
     auto state = semantic::DocumentRuntimeState::kLoading;
     constexpr auto capability = semantic::SnapshotCapability::kCurrent;

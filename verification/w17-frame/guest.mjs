@@ -3,22 +3,26 @@ import {createServer} from 'node:http';
 import {mkdtemp, readFile, realpath} from 'node:fs/promises';
 import {networkInterfaces, tmpdir} from 'node:os';
 import path from 'node:path';
+import {inventory, validateReport} from './browser.mjs';
 import {launchChrome} from '../../tools/release/chrome_probe.mjs';
 
-const [web, input, revision, chrome] = process.argv.slice(2);
-if (!chrome || !/^[0-9a-f]{40}$/.test(revision))
-  throw Error('usage: guest.mjs SDK_JS CHECKPOINTS_JSON REVISION CHROME');
+const [web, input, revision, chrome, flag, ...extra] = process.argv.slice(2);
+const diagnostic = flag === '--diagnostic-four';
+if (extra.length || (flag !== undefined && !diagnostic) || !chrome || !/^[0-9a-f]{40}$/.test(revision))
+  throw Error('usage: guest.mjs SDK_JS CHECKPOINTS_JSON REVISION CHROME [--diagnostic-four]');
 if (process.platform !== 'linux' || process.arch !== 'arm64' || process.getuid() !== 1000 ||
     Object.values(networkInterfaces()).flat().some(address => !address.internal))
   throw Error('requires the offline W14 Linux arm64 guest');
 
 const sdk = await realpath(web);
 const checkpoints = await readFile(input);
+const inputs = JSON.parse(checkpoints);
+inventory(inputs, diagnostic);
 const script = await readFile(new URL('./browser.mjs', import.meta.url));
 const page = `<!doctype html><meta charset="utf-8"><body><script type="module">
 try {
   const {verify} = await import('/browser.mjs');
-  const results = await verify('${revision}');
+  const results = await verify('${revision}', ${diagnostic});
   await fetch('/result', {method:'POST',body:JSON.stringify({results})});
 } catch (error) {
   await fetch('/result', {method:'POST',body:JSON.stringify({error:String(error),stack:error.stack})});
@@ -67,8 +71,10 @@ try {
   if (!response.ok) throw Error('could not open test page');
   timer = setTimeout(() => reject(Error('W17 browser timeout')), 120000);
   const report = await promise;
-  console.log(JSON.stringify(report));
-  if (report.error || report.results?.length !== 4) process.exitCode = 1;
+  if ('error' in report) console.error(JSON.stringify(report));
+  await validateReport(inputs, report, revision, diagnostic);
+  console.log(JSON.stringify({mode:diagnostic ? 'diagnostic-four' : 'strict-six',
+                              nestedAccepted:!diagnostic, results:report.results}));
 } finally {
   clearTimeout(timer);
   browser?.kill();

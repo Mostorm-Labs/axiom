@@ -2,13 +2,13 @@
 
 The non-installed `axiom_w17_session` target links the private SDK Session,
 Composition, semantic codec, Scene and Skia. Its platform supplies a raster
-surface on both Native and WASM. It runs two independent attached Sessions.
+surface on both Native and WASM. It runs three attached Sessions.
 One uses a 100-unit fixed width and the other hugs 25 + 35 units of padding.
 Both hug 12 + 18 units vertically. The probe checks the audited calculation on
 the accepted read view and separately hit-tests the published Scene before and
 after a surface cycle. Diagnostic boxes never authorize Scene publication.
 
-Each case drains the actual forward, undo and redo packets. It captures the
+Each single-Frame case drains the actual forward, undo and redo packets. It captures the
 retired and live v4 checkpoints, opens each in a fresh Session, checks History,
 decodes transparent and solid PNGs, then compares the serialized snapshot
 byte-for-byte. Standard output contains only those checkpoints as JSON.
@@ -48,26 +48,36 @@ presentation or WebGL2 execution.
 
 ## Nested admission boundary
 
-The [scoped contract](../../docs/planning/sdk/design-state-v1-contract.md)
-defines derived constraint behavior. Changing parent sizing in the solver or
-creating two independent documents cannot demonstrate an accepted nested edit.
-The attached Session rejects child constraints on the first empty Frame and a
-second creation on the populated owner. In particular:
+The third Session uses the private design submitter with an attached data port.
+The first transaction creates a horizontal root, its child Frame and a solid
+rectangle. A second transaction replaces only the direct child's width
+constraint on the root. The [sizing contract](../../docs/planning/sdk/design-state-v1-contract.md)
+keeps the child's authored width at 40. FIXED 60 and FILL inside 120 place
+the end-aligned 20-unit rectangle at x=40 and x=100. The probe reads both
+published boundaries, checks the leaf placement and decodes all 2,400 PNG
+pixels at each step, after surface recovery and in a fresh owner.
 
-* `CanvasEditingRuntime::createEmptyFrame` requires an empty store and absent
-  root. `boundedFirstEmptyFrameInput` in `runtime/semantic/src/design_state_plan.cpp`
-  binds exactly one new object identity to the envelope's creation OperationId.
-  Each additional object needs a distinct Runtime allocation, live document
-  identity with verified provenance, Placement parent and sibling OrderKey.
-  Adoption of existing objects needs owner evidence. Text additionally needs
-  scoped paragraph identities, manifest entries and verified measurements.
-* An edit of that graph needs complete before/after transitions, validated
-  direct-child constraints, the attached publication reservation, ledger and
-  guarded inverse/retirement plan. A calculation marked `kNeedsFinalValidation`
-  supplies none of those rights.
-* `firstFrameCheckpoint` and wire preflight in `runtime/semantic/src/snapshot.cpp`,
-  `SnapshotBootstrapper::restore` and `prepareFirstFrameRecovery` in the Scene
-  coordinator accept at most one live root and exactly one identity. A nested
-  checkpoint requires coordinated whole-graph validation, bounded staging of
-  parent-local layout into world geometry and atomic publication of the same
-  generation. No extra public command or broader checkpoint reader is enabled.
+Only this resource-free three-object topology is admitted, with positive
+bounded dimensions, equal heights and a single horizontal FIXED or FILL
+constraint. The empty-Frame API still rejects child IDs. The private seed
+supplies dimensions and color only. The owner allocates all three identities.
+This probe exercises undo and redo for the original single-Frame cases.
+For nested edits it checks History reservation and fresh-owner reset.
+
+Run `ctest --test-dir "$WEB" -R '^W17Session$' --output-on-failure` and the
+same command for `$NATIVE`. Both produce six cases when invoked directly.
+
+## Strict browser acceptance
+
+The guest command above defaults to strict mode. Require exit zero,
+`mode: "strict-six"`, `nestedAccepted: true` and six ordered results.
+The guest checks the fixed and hug retired/live pairs and both nested
+revisions against the known document IDs and frontier sequences. Each result
+must carry the requested SDK revision, matching case identity, `pngVerified`,
+`snapshotVerified` and the matching `snapshotSha256`. Nested results require
+`left` 40 then 100 and `checked` 2400 each. Historical four-case diagnostics
+require an explicit trailing `--diagnostic-four` and emit `nestedAccepted: false`.
+
+Run the synthetic protocol and pixel checks from the repository root with
+`node verification/w17-frame/check-browser.mjs out/nest/wasm-cases.json`.
+This command does not exercise Chrome or the SDK.

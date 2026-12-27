@@ -507,11 +507,12 @@ bool IncrementalRuntimeCoordinator::prepareIntent(const ISemanticSceneCompiler& 
 // on the real receipt. Recovery reserves the same projection before restore.
 bool IncrementalRuntimeCoordinator::prepareThemeProjection(const ISemanticSceneCompiler& compiler,
                                                             const SceneCommitInput& input,
-    const semantic::ObjectRecord* frame, double width, double height) {
+    const semantic::ObjectRecord* frame, double width, double height,
+    const semantic::ObjectRecord* nested, double innerWidth, double innerHeight) {
     const bool recovery = !input.changes;
     if (intentScene_ || intentRuntime_ || publicationGate_.transactionActive ||
         input.before_generation != runtimeScene_.generation() || input.after_generation != input.post_state.generation() ||
-        (input.post_state.size() != 2 && input.post_state.size() != (frame ? 4 : 1)) || !input.post_state.manifest()) return false;
+        (input.post_state.size() != 2 && input.post_state.size() != (frame && !nested ? 4 : 1)) || !input.post_state.manifest()) return false;
     if (recovery) {
         if (input.after_generation != input.before_generation || !runtimeScene_.records().empty() ||
             !binding_._scene.read().records().empty()) return false;
@@ -524,7 +525,25 @@ bool IncrementalRuntimeCoordinator::prepareThemeProjection(const ISemanticSceneC
     if (frame) {
         if (frame->kind != semantic::ObjectKind::kFrame || frame->placement.parent_id ||
             !std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0 ||
-            width > 1000000 || height > 1000000 || (objects.size() != 2 && objects.size() != 4)) return false;
+            width > 1000000 || height > 1000000) return false;
+        if (nested) {
+            if (objects.size() != 1 || objects.front().kind != semantic::ObjectKind::kShape ||
+                objects.front().placement.parent_id || nested->kind != semantic::ObjectKind::kFrame ||
+                nested->placement.parent_id != frame->id || !std::isfinite(innerWidth) ||
+                innerWidth <= 0 || innerWidth > 1000000 || innerHeight != height) return false;
+            if (!recovery) {
+                const auto& changes = input.changes->objects();
+                if (changes.size() == 3) {
+                    for (const auto& change : changes)
+                        if (change.flags != semantic::SemanticChangeFlags::kCreated ||
+                            (change.object_id != frame->id && change.object_id != nested->id &&
+                             change.object_id != objects.front().id)) return false;
+                } else if (changes.size() != 1 || changes.front().object_id != frame->id) return false;
+            }
+            return prepareProjectedIntent(compiler, input, recovery, frame, width, height,
+                                          nested, innerWidth, innerHeight);
+        }
+        if (objects.size() != 2 && objects.size() != 4) return false;
         if (objects.size() == 4) {
             const auto group = std::ranges::find(objects, semantic::ObjectKind::kGroup, &semantic::ObjectRecord::kind);
             if (group == objects.end() || group->placement.parent_id ||
@@ -561,7 +580,8 @@ bool IncrementalRuntimeCoordinator::prepareThemeProjection(const ISemanticSceneC
 
 bool IncrementalRuntimeCoordinator::prepareProjectedIntent(const ISemanticSceneCompiler& compiler,
                                                            const SceneCommitInput& input, bool recovery,
-    const semantic::ObjectRecord* frame, double width, double height) {
+    const semantic::ObjectRecord* frame, double width, double height,
+    const semantic::ObjectRecord* nested, double innerWidth, double innerHeight) {
     try {
         if (binding_._scene.revision().value() == std::numeric_limits<std::uint64_t>::max()) return false;
         if (checkpointFails(RuntimeCheckpoint::kBeforeRuntimePrepare)) return false;
@@ -574,7 +594,36 @@ bool IncrementalRuntimeCoordinator::prepareProjectedIntent(const ISemanticSceneC
         if (checkpointFails(RuntimeCheckpoint::kBeforeBoundsPrepare)) return false;
         auto snapshot = effective.compileFull(input.post_state);
         if (!snapshot) return false;
-        if (frame) {
+        if (nested) {
+            auto& records = snapshot.value().records;
+            auto& projected = runtime.value().projection.records;
+            if (records.size() != 1 || projected.size() != 1 || projected.front().kind != semantic::ObjectKind::kShape ||
+                records.front().objectId != projected.front().objectId) return false;
+            projected.front().placement.parent_id = nested->id;
+            projected.front().hierarchyOrder = records.front().hierarchyOrder = 3;
+            records.front().orderKey = SceneOrderKey(3);
+            // Both Frame origins coincide for the unpadded start-aligned root.
+            const auto prepend = [&](const semantic::ObjectRecord& o, double w, double h, std::uint64_t order) {
+                const WorldRect bounds{0, 0, static_cast<float>(w), static_cast<float>(h)};
+                RuntimeSceneRecord r;
+                r.objectId = o.id; r.kind = o.kind; r.kindVersion = o.kind_version; r.placement = o.placement;
+                // The renderer consumes resolved boundaries, never constraints.
+                auto boundary = o.content;
+                std::get<semantic::FrameContentV1>(boundary).children.clear();
+                r.transform = o.transform; r.content = std::move(boundary); r.hierarchyOrder = order;
+                r.derivedGeometry = scene::FrameBoundaryGeometry{w, h};
+                r.geometryBounds = r.visualBounds = r.worldBounds = bounds;
+                projected.insert(projected.begin(), &r, &r + 1);
+                records.insert(records.begin(), SceneRecord{o.id, SceneOrderKey(order), SceneObjectKind::kFrame,
+                    static_cast<SceneRecordFlags>(5), bounds, ContentRevision(input.after_generation.value()),
+                    {1, 1}, {1, 1}, o.transform, scene::FrameBoundaryGeometry{w, h}, {}, order});
+            };
+            prepend(*nested, innerWidth, innerHeight, 2);
+            prepend(*frame, width, height, 1);
+            auto complete = std::move(runtime.value().projection);
+            runtime.value() = RuntimeScene::PreparedPublication(std::move(complete));
+            runtime.value().fullProjectionAuthority = true;
+        } else if (frame) {
             auto projection = std::move(runtime.value().projection);
             const auto count = input.post_state.size();
             // The group is retained in RuntimeScene but has no drawable Scene record.

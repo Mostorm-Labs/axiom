@@ -1,4 +1,5 @@
 #include "component_profile.hpp"
+#include "nested_frame_profile.hpp"
 #include "theme_profile.hpp"
 #include "canvas/semantic/snapshot.hpp"
 #include "canvas/semantic/internal/managed_fonts.hpp"
@@ -186,7 +187,8 @@ bool flatDesignCheckpoint(const SemanticSnapshot& snapshot) {
 
 bool supportedDesignCheckpoint(const SemanticSnapshot& snapshot) {
     return flatDesignCheckpoint(snapshot) || (snapshot.design_state &&
-        internal::validThemeGraph(*snapshot.design_state, snapshot.objects, snapshot.manifest));
+        (internal::validNestedFrames(*snapshot.design_state, snapshot.objects, snapshot.manifest) ||
+         internal::validThemeGraph(*snapshot.design_state, snapshot.objects, snapshot.manifest)));
 }
 
 bool capabilityProfile(const SemanticSnapshot& snapshot,SnapshotCapability reader) {
@@ -402,13 +404,16 @@ SnapshotDecodeResult SnapshotCodec::decode(const std::vector<std::uint8_t>& byte
     auditoryworks::axiom::v1::DocumentSnapshot wire;
     const bool parsed = wire.ParseFromArray(bytes.data(), static_cast<int>(bytes.size()));
     if (!parsed) return {SemanticError::kMalformedWire, std::nullopt};
-    if ((wire.schema_version() == 4U) != wire.has_design_state() ||
-        (wire.has_design_state() && (!(static_cast<unsigned>(capability) & static_cast<unsigned>(SnapshotCapability::kDesignStateV1)) ||
-         (wire.objects_size() > 2 &&
-             !(wire.objects_size() == 4 && wire.design_state().document_identities_size() == 19) &&
-             !(wire.objects_size() == 3 && wire.design_state().document_identities_size() == 14)) || (wire.design_state().document_identities_size() != 1 &&
-             (wire.design_state().document_identities_size() < 4 || wire.design_state().document_identities_size() > 65535)))))
+    if ((wire.schema_version() == 4U) != wire.has_design_state())
         return {SemanticError::kUnsupportedVersion, std::nullopt};
+    if (wire.has_design_state()) {
+        const auto ids = wire.design_state().document_identities_size();
+        const auto count = wire.objects_size();
+        const bool supportedSize = (count <= 2 && (ids == 1 || (ids >= 4 && ids <= 65535))) ||
+            (count == 3 && (ids == 3 || ids == 14)) || (count == 4 && ids == 19);
+        if (!supportedSize || !(static_cast<unsigned>(capability) & static_cast<unsigned>(SnapshotCapability::kDesignStateV1)))
+            return {SemanticError::kUnsupportedVersion, std::nullopt};
+    }
     if (!wire.has_document_id() || !wire.document_id().has_value() || wire.document_id().value().size() != 16U) {
         return {SemanticError::kInvalidSemanticValue, std::nullopt};
     }

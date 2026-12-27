@@ -4,6 +4,7 @@
 #include "canvas/semantic/normalizer.hpp"
 #include "canvas/semantic/staged_object_view.hpp"
 #include "accepted_operation_access.hpp"
+#include "nested_frame_profile.hpp"
 #include "theme_profile.hpp"
 #include "document_variable_frame_values.hpp"
 #include "frame_layout_candidate.hpp"
@@ -126,8 +127,14 @@ std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::bindInstance(Can
     return submit(owner, view, &colors, {}, &receipt);
 }
 
+std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::nestedFrames(CanvasEditingRuntime& owner,
+    const SemanticReadView& view, const DesignDimension& width, const NestedFrameSeed* create) {
+    return submit(owner, view, nullptr, {}, nullptr, &width, create);
+}
+
 std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::submit(CanvasEditingRuntime& owner,
-    const SemanticReadView& view, const ThemeRequest* request, ObjectId mode, const FirstComponentReceipt* receipt) try {
+    const SemanticReadView& view, const ThemeRequest* request, ObjectId mode, const FirstComponentReceipt* receipt,
+    const DesignDimension* width, const NestedFrameSeed* create) try {
     if (std::this_thread::get_id() != owner.ownerThread_ || !owner.ownsSemanticReadView(view) ||
         !owner.operationNamespaceBound_ || !owner.multiSelectionPermissionAllowed_ ||
         !owner.readOnlyObjects_.empty() || owner.appearanceSession_ || owner.explicitIntentActive_ ||
@@ -155,7 +162,72 @@ std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::submit(CanvasEdi
     if (operation.isZero()) return {};
     EditDesignStateOpV1 edit;
     ObjectId initial{}, alternate{};
-    if (request) {
+    const auto reserve = [&](auto& reserved) {
+        // Reserve from the same origin and ordinal domain as allocateObjectIdentity.
+        // Only the successful commit consumes the owner's ordinals.
+        for (auto& id : reserved) {
+            do {
+                if (!nextObject || nextObject == UINT64_MAX) return false;
+                id = ObjectId::fromUint64(nextObject++);
+                id.bytes[15] = 0x4FU;
+                for (std::size_t i = 0; i < id.bytes.size(); ++i) id.bytes[i] ^= owner.operationNamespace_.bytes[i];
+            } while (id.isZero());
+        }
+        return true;
+    };
+    if (width) {
+        if (!owner.sessionFramePublication_ || !sink) return {};
+        if (!view.designState()) {
+            if (!owner.textReady() || view.size() || generation.value() || ordinal || owner.submittedOperationCount_ ||
+                owner.history_.canUndo() || owner.history_.canRedo() || owner.acceptedAdoptionEvidence_) return {};
+            edit.after.emplace();
+            std::array<ObjectId, 3> ids;
+            if (!create || !reserve(ids)) return {};
+            for (const auto& id : ids) {
+                auto& identity = edit.after->document_identities.emplace_back();
+                identity.key.id = id;
+                identity.origin.creation_operation = operation;
+            }
+            for (std::size_t i = 0; i < ids.size(); ++i) {
+                ObjectRecord o;
+                o.id = ids[i];
+                o.kind_version = 1;
+                o.placement.order_key = OrderKey({1});
+                if (i) o.placement.parent_id = ids[i-1];
+                if (i == 2) {
+                    o.kind = ObjectKind::kShape;
+                    o.content = ShapeContent{1, create->leafWidth, create->height, {}};
+                    o.properties.entries = {{0x100U, FillStyleValue{SolidFill{create->fill}}}};
+                } else {
+                    o.kind = ObjectKind::kFrame;
+                    FrameContentV1 frame;
+                    frame.axis = DesignAxis::kHorizontal;
+                    frame.width = {DesignSizing::kFixed, i ? create->innerWidth : create->outerWidth};
+                    frame.height = {DesignSizing::kFixed, create->height};
+                    frame.main_align = i ? DesignAlign::kEnd : DesignAlign::kStart;
+                    frame.cross_align = DesignAlign::kStart;
+                    if (!i) frame.children = {{ids[1], *width, {}}};
+                    o.content = frame;
+                }
+                edit.objects.push_back({o.id, {}, o});
+            }
+            initial = ids[0];
+            alternate = ids[1];
+        } else {
+            if (create || !owner.themeSceneReady() || view.size() != 3 || !view.manifest()) return {};
+            const auto live = view.allObjects();
+            if (!semantic::internal::validNestedFrames(*view.designState(), live, *view.manifest())) return {};
+            const auto root = std::ranges::find_if(live, [](const auto& o){return !o.placement.parent_id;});
+            auto changed = *root;
+            auto& constraint = std::get<FrameContentV1>(changed.content).children.front();
+            if (constraint.width == *width) return {};
+            constraint.width = *width;
+            initial = root->id;
+            alternate = constraint.object_id;
+            edit.before = edit.after = *view.designState();
+            edit.objects.push_back({root->id, *root, changed});
+        }
+    } else if (request) {
         if (!owner.textReady() || request->label.size() > 1024) return {};
         if (receipt) {
             const auto& ids = receipt->ids;
@@ -181,16 +253,7 @@ std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::submit(CanvasEdi
             owner.acceptedAdoptionEvidence_) return {};
         const bool combined = receipt && !request->label.empty();
         Ids ids(combined ? 16 : receipt ? 4 : request->label.empty() ? 7 : 15);
-        // Reserve from the same origin and ordinal domain as allocateObjectIdentity.
-        // Only the successful commit consumes the owner's ordinals.
-        for (auto& id : ids) {
-            do {
-                if (!nextObject || nextObject == UINT64_MAX) return {};
-                id = ObjectId::fromUint64(nextObject++);
-                id.bytes[15] = 0x4FU;
-                for (std::size_t i = 0; i < id.bytes.size(); ++i) id.bytes[i] ^= owner.operationNamespace_.bytes[i];
-            } while (id.isZero());
-        }
+        if (!reserve(ids)) return {};
         if (combined) {
             edit = createPalette(*request, ids, operation);
             edit.before = *view.designState();
@@ -247,9 +310,10 @@ std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::submit(CanvasEdi
         edit.after = state;
         edit.after->active_mode_id = mode;
     }
+    const bool editBefore = edit.before.has_value();
     auto normalized = normalizeOperation(Operation{operation, owner.documentId_, 1, 1, std::move(edit)});
     if (!normalized.ok() || !owner.ownsSemanticReadView(view)) return {};
-    if (!owner.beginExplicitIntentInternal(!request)) return {};
+    if (!owner.beginExplicitIntentInternal(width ? editBefore : !request)) return {};
     struct Guard {
         CanvasEditingRuntime& owner;
         ~Guard() { if (owner.explicitIntentActive_) owner.abortExplicitIntent(); }
@@ -290,6 +354,31 @@ bool CanvasEditingRuntime::prepareThemeScene(const ObjectStore& post, const Reso
                                             const ChangeSet* changes) {
     if ((post.size() != 1 && post.size() != 3 && post.size() != 4) || !post.designState()) return false;
     auto live = post.allObjects();
+    if (post.designState()->document_identities.size() == 3) {
+        if (!semantic::internal::validNestedFrames(*post.designState(), live, manifest)) return false;
+        const auto root = std::ranges::find_if(live, [](const auto& o){return !o.placement.parent_id;});
+        auto leaf = std::ranges::find(live, ObjectKind::kShape, &ObjectRecord::kind);
+        const auto* child = post.find(*leaf->placement.parent_id);
+        auto painted = *leaf;
+        leaf->properties.entries.clear(); // validated solid fill is paint only
+        const auto candidate = internal::stageFrameReadRecords(live, root->id);
+        if (!candidate.root) return false;
+        const auto solved = internal::solveFrameLayout(*candidate.root, {});
+        if (!solved.root || solved.root->children.size() != 1 || solved.root->children.front().children.size() != 1) return false;
+        const auto& inner = solved.root->children.front();
+        const auto& box = inner.children.front();
+        painted.placement.parent_id.reset();
+        painted.transform.tx = inner.x + box.x;
+        painted.transform.ty = inner.y + box.y;
+        StagedObjectView projection(post);
+        if (!projection.stageDelete(root->id) || !projection.stageDelete(child->id) ||
+            !projection.stageReplace(std::move(painted))) return false;
+        const auto before = semanticGeneration_.current();
+        const auto after = changes ? changes->afterGeneration() : before;
+        const SceneCommitInput input(before, after, SemanticReadView(projection, after, &manifest), changes);
+        return sceneCoordinator_->prepareThemeProjection(*sceneCompiler_, input, &*root,
+            solved.root->width, solved.root->height, child, inner.width, inner.height);
+    }
     if (!semantic::internal::validThemeGraph(*post.designState(), live, manifest)) return false;
     const auto& state = *post.designState();
     StagedObjectView projection(post);
