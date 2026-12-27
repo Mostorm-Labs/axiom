@@ -206,7 +206,7 @@ class RuntimeCompositionCore final {
   void suspendCpuPendingExecutor()noexcept;
   bool bindCpuPendingExecutor(std::uint64_t)noexcept;
   std::vector<std::uint8_t> takeCpuPendingRequest()noexcept;
-  bool queueCpuPendingCompletion(std::array<std::uint64_t,8>,std::span<const std::uint8_t>,bool)noexcept;
+  bool queueCpuPendingCompletion(std::array<std::uint64_t,8>,std::span<const std::uint8_t>,bool,std::uint32_t continuationUs=0)noexcept;
   std::array<std::uint64_t,4> cpuWorkerBasis()const noexcept;
   interaction::PendingLocalValue pendingLocalValue()const;
   interaction::CpuPendingEraseFacts cpuPendingFacts()const noexcept;

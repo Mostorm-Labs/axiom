@@ -103,7 +103,7 @@ class RuntimePlatformAccess final {
   static void suspendCpuPendingExecutor(RuntimeComposition&)noexcept;
   static bool bindCpuPendingExecutor(RuntimeComposition&,std::uint64_t)noexcept;
   static std::vector<std::uint8_t> takeCpuPendingRequest(RuntimeComposition&)noexcept;
-  static bool queueCpuPendingCompletion(RuntimeComposition&,std::array<std::uint64_t,8>,std::span<const std::uint8_t>,bool)noexcept;
+  static bool queueCpuPendingCompletion(RuntimeComposition&,std::array<std::uint64_t,8>,std::span<const std::uint8_t>,bool,std::uint32_t continuationUs=0)noexcept;
   static std::array<std::uint64_t,4> cpuWorkerBasis(RuntimeComposition&)noexcept;
   static interaction::PendingLocalValue pendingLocalValue(RuntimeComposition&);
   static interaction::CpuPendingEraseFacts cpuPendingFacts(RuntimeComposition&)noexcept;

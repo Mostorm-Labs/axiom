@@ -356,6 +356,9 @@ export async function createRuntime({mount, documentId, restore, initialResource
   };
   let closeBarrier=false;
   let pendingWorker=null,pendingTask=null,pendingFailed='0',pendingRestart=null,pendingRestarts=0,pendingReplacement=null,pendingRoot=null,pendingFactory=null;
+  // A worker completion can prepare another piece before the next display
+  // opportunity. Keep a shared time and count limit across the whole chain.
+  let continuations=0, remainingMs=0;
   const pumpPending=()=>{
     if(!pendingWorker||pendingTask||pendingRestart||closed||closing||closeBarrier)return;
     let facts=call('cpuPending',{action:'status'});
@@ -381,9 +384,21 @@ export async function createRuntime({mount, documentId, restore, initialResource
     try{
       pendingTask=pendingWorker.submit(request.buffer);
       pendingTask.result.then(result=>{
-        try{call('cpuPending',{action:'complete',token,success:result.status==='Ready'},result.bytes?new Uint8Array(result.bytes):undefined);}
-        catch(error){emitError(error);}
+        const success=result.status==='Ready';
+        const continuationUs=success&&continuations>0&&!closed&&!closing&&!closeBarrier?
+          Math.max(0,Math.floor(remainingMs*1000)):0;
+        const started=performance.now();
+        let accepted=false;
+        try{
+          call('cpuPending',{action:'complete',token,success,continuationUs},result.bytes?new Uint8Array(result.bytes):undefined);
+          accepted=true;
+        }catch(error){emitError(error);}
         finally{result.release?.();pendingTask=null;schedule();}
+        if(accepted&&continuationUs){
+          --continuations;
+          try{pumpPending();}catch(error){emitError(error);}
+          remainingMs-=performance.now()-started;
+        }
       },error=>{try{call('cpuPending',{action:'complete',token,success:false});}finally{pendingTask=null;emitError(error);schedule();}});
     }catch(error){call('cpuPending',{action:'complete',token,success:false});pendingTask=null;emitError(error);schedule();}
   };
@@ -471,6 +486,8 @@ export async function createRuntime({mount, documentId, restore, initialResource
   const render = () => {
     scheduled = 0; clearTimeout(pendingReceiptTimer); pendingReceiptTimer=0; if (closed || closing) return;
     try {
+      continuations=4;
+      remainingMs=2;
       pumpPending();
       const frame = call('frame');
       pumpPending();

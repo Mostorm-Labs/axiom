@@ -662,8 +662,10 @@ std::array<std::uint64_t,4> RuntimeCompositionCore::cpuWorkerBasis()const noexce
 std::vector<std::uint8_t> RuntimeCompositionCore::takeCpuPendingRequest()noexcept{
  return std::this_thread::get_id()==ownerThread_&&runtime_?runtime_->takeCpuPendingRequest():std::vector<std::uint8_t>{};
 }
-bool RuntimeCompositionCore::queueCpuPendingCompletion(std::array<std::uint64_t,8> j,std::span<const std::uint8_t> b,bool ok)noexcept{
- return std::this_thread::get_id()==ownerThread_&&runtime_&&runtime_->queueCpuPendingCompletion(j,b,ok);
+bool RuntimeCompositionCore::queueCpuPendingCompletion(std::array<std::uint64_t,8> j,
+    std::span<const std::uint8_t> b,bool ok,std::uint32_t continuationUs)noexcept{
+ return std::this_thread::get_id()==ownerThread_&&runtime_&&
+     runtime_->queueCpuPendingCompletion(j,b,ok,canMutate()?continuationUs:0);
 }
 interaction::PendingLocalValue RuntimeCompositionCore::pendingLocalValue()const{return runtime_?runtime_->pendingLocalValue():interaction::PendingLocalValue{};}
 interaction::CpuPendingEraseFacts RuntimeCompositionCore::cpuPendingFacts()const noexcept{return runtime_?runtime_->cpuPendingFacts():interaction::CpuPendingEraseFacts{};}

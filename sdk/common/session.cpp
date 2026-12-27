@@ -2560,7 +2560,13 @@ class Session::Impl {
             if(action=="complete"){
                 if(!j.at("token").is_array()||j.at("token").size()!=8)return error("CPU_PENDING_TOKEN_INVALID");
                 std::array<std::uint64_t,8> token{};for(unsigned i=0;i<8;++i)token[i]=decimal(j.at("token")[i]);
-                return {{"ok",runtime::RuntimePlatformAccess::queueCpuPendingCompletion(*owner,token,bytes,j.value("success",false))},{"code","CPU_PENDING_STALE_COMPLETION"}};
+                std::uint32_t continuationUs=0;
+#if defined(__EMSCRIPTEN__)
+                if(j.contains("continuationUs")&&contacts.empty()&&adapter->activeContacts()==0)
+                    continuationUs=static_cast<std::uint32_t>(unsignedValue(j.at("continuationUs"),2000));
+#endif
+                return {{"ok",runtime::RuntimePlatformAccess::queueCpuPendingCompletion(
+                    *owner,token,bytes,j.value("success",false),continuationUs)},{"code","CPU_PENDING_STALE_COMPLETION"}};
             }
             if(action=="status"||action=="closePreflight"){
                 const auto value=runtime::RuntimePlatformAccess::cpuPendingStatus(*owner);
