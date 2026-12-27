@@ -67,12 +67,28 @@ struct MaskHistoryPlan final {
     // Keep primitive indices, per-segment culling and work accounting
     // independent of submission size. Prefix reuse may start inside a run.
     std::size_t draw(SkCanvas& canvas, std::size_t first, const SkMatrix& matrix,
-                     const SkIRect* damage) const {
+                     const SkIRect* damage, bool countSubmissions = false,
+                     const SkIRect* patch = nullptr) const {
         std::size_t drawn = 0;
         const auto start = std::upper_bound(primitiveEnds.begin(), primitiveEnds.end(), first);
         for (std::size_t i = start - primitiveEnds.begin(); i < primitiveEnds.size(); ++i) {
             const auto begin = i ? primitiveEnds[i - 1] : 0;
             const auto* sweep = std::get_if<semantic::SweptCircleMask>(&records[i].geometry);
+            // A partial material consumes only the patch. Skip a disjoint
+            // sweep as a unit. Splitting a touching sweep at the patch edge
+            // would change the original batch and its antialiased caps.
+            if (patch && sweep) {
+                bool touches = false;
+                for (auto j = std::max(first, begin); j < primitiveEnds[i]; ++j) {
+                    auto bounds = matrix.mapRect(primitives[j]->bounds);
+                    bounds.outset(3, 3);
+                    if (!bounds.isFinite() || SkRect::Intersects(bounds, SkRect::Make(*patch))) {
+                        touches = true;
+                        break;
+                    }
+                }
+                if (!touches) continue;
+            }
             EraseSweepBatch batch(canvas);
             for (auto j = std::max(first, begin); j < primitiveEnds[i]; ++j) {
                 const auto& primitive = *primitives[j];
@@ -86,9 +102,10 @@ struct MaskHistoryPlan final {
                 }
                 if (sweep) batch.append(sweep->segments[j - begin], &primitive.path);
                 else primitive.draw(canvas);
-                ++drawn;
+                if (!sweep || !countSubmissions) ++drawn;
             }
             batch.flush();
+            if (countSubmissions) drawn += batch.submissions();
         }
         return drawn;
     }

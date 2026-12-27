@@ -46,7 +46,7 @@ class InkPlaygroundHistoryTestAccess {public:
  static auto cameraChangedAt(const interaction::CanvasEditingRuntime& r){return r.navigationChangedAt_;}
  static auto* sink(interaction::CanvasEditingRuntime& r){return r.localOperationSink_;}
  static auto* head(interaction::CanvasEditingRuntime& r){return r.cpuPending_->head();}
- static void step(interaction::CanvasEditingRuntime& r,std::chrono::steady_clock::time_point began=std::chrono::steady_clock::now()){r.serviceCpuPendingEraseStep(began);}
+ static void step(interaction::CanvasEditingRuntime& r,std::chrono::steady_clock::time_point began=std::chrono::steady_clock::now()){r.serviceCpuPendingEraseStep(began,std::chrono::microseconds(8000),false);}
  static bool publishReady(interaction::CanvasEditingRuntime& r){const auto* p=r.cpuPending_->head();return p&&p->phase==interaction::CpuPendingEraseState::Phase::CommitPreparing&&p->publicationPrepared;}
  static auto& compiler(interaction::CanvasEditingRuntime& r){return *r.sceneCompiler_;}
  static auto full(interaction::CanvasEditingRuntime& r){return r.sceneCompiler_->compileFull(semantic::SemanticReadView(r.semanticObjects_,r.semanticGeneration_.current()));}
@@ -100,7 +100,7 @@ public:
 #endif
 int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
  require(argc>=3,"fixed40 output [mode]");const bool oversizedBrush = argc > 3 && std::string_view(argv[3]) == "mixedbrushlarge";
- const std::string mode=oversizedBrush?"mixedbrush":argc>3?argv[3]:"twocommit";const unsigned length=mode=="long"?7200:((mode.starts_with("postcommit")||mode.starts_with("progress")||mode.starts_with("mixedmaterial")||mode=="mixedcommit"||mode=="mixedframe"||mode=="activecancel"||mode=="mixedsticky"||mode=="mixedtable"||mode=="mixedbrush"||mode=="historybarrier"||mode=="mixedimage"||mode=="timeline"||mode=="failedcreate"||mode=="dependencychain"||mode=="failuremixed"||mode=="quota8"||mode=="metadatapressure"||mode=="postpublishfault"||mode=="activebasis")?24:1600);std::ifstream file(argv[1],std::ios::binary);std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file),{}};
+ const std::string mode=oversizedBrush?"mixedbrush":argc>3?argv[3]:"twocommit";const unsigned length=(mode=="long"||mode=="continuation")?7200:((mode.starts_with("postcommit")||mode.starts_with("progress")||mode.starts_with("mixedmaterial")||mode=="mixedcommit"||mode=="mixedframe"||mode=="activecancel"||mode=="mixedsticky"||mode=="mixedtable"||mode=="mixedbrush"||mode=="historybarrier"||mode=="mixedimage"||mode=="timeline"||mode=="failedcreate"||mode=="dependencychain"||mode=="failuremixed"||mode=="quota8"||mode=="metadatapressure"||mode=="postpublishfault"||mode=="activebasis")?24:1600);std::ifstream file(argv[1],std::ios::binary);std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file),{}};
  auto decoded=semantic::SnapshotCodec::decode(bytes,semantic::SnapshotCapability::kAllWithCompactStrokeV1);require(decoded.ok(),"fixture");auto s=*decoded.snapshot;
  if (mode.starts_with("mixedmaterial")) {
   const auto baseline = std::find_if(s.objects.begin(), s.objects.end(), [](const auto& object) {
@@ -475,6 +475,7 @@ int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
  }
  std::vector<std::uint64_t> pressure;
  if(mode=="metadatapressure"){const auto desired=511U*1024U*1024U;while(editor.cpuWorkerGrantBytes()<desired){const auto bytes=std::min<std::size_t>(80U*1024U*1024U,desired-editor.cpuWorkerGrantBytes());const auto grant=editor.reserveCpuWorkerGrant(9,bytes);require(grant,"native deterministic quota pressure");pressure.push_back(grant);}}
+ bool issuedBetweenFrames=false;
  json jobs=json::array();unsigned opportunities=0;bool postFault=false;bool faulted=false,contextTested=false,rebound=false;
  while(core.cpuPendingFacts().pending&&opportunities++<1024){
   if(mode=="postpublishfault")postFault=faultSink.armed;
@@ -490,11 +491,20 @@ int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
 render::internal::CpuExactPathJob job(value->geometry,value->prefixCount,value->prefixPath);while(!job.ready())require(job.advance(8,2000),"kernel bounded progress");
   const auto n=job.path().writeToMemory(nullptr);std::vector<std::uint8_t> result(128+n);std::copy_n(request.begin(),128,result.begin());
   const auto word=[&](unsigned p,std::uint32_t v){for(unsigned i=0;i<4;++i)result[p+i]=v>>(i*8);};word(0,0x31525043);word(4,1);word(96,n);word(100,value->piece?3:2);if(!value->piece)for(unsigned k=104;k<128;++k)result[k]=0;job.path().writeToMemory(result.data()+128);
-  auto wrong=value->identity.words;++wrong[1];require(!core.queueCpuPendingCompletion(wrong,result,true),"foreignbasis accepted");
+  const auto continuationUs=mode=="continuation"?2000U:0U;
+  const auto beforeCompletion=editor.semanticGeneration();
+  auto wrong=value->identity.words;++wrong[1];require(!core.queueCpuPendingCompletion(wrong,result,true,continuationUs),"foreignbasis accepted");
   if(mode=="context"&&!contextTested){contextTested=true;const auto gen=editor.semanticGeneration();require(core.loseSurface(),"contextlost");require(core.queueCpuPendingCompletion(value->identity.words,result,true),"holdresultwhilelost");editor.serviceCpuPendingErases();require(editor.semanticGeneration()==gen&&core.cpuPendingFacts().pending==2,"lost intent mutatedorvanished");require(core.rebindSurface({1431,1010,1431,1010,1,1}),"rebind");}
-  else require(core.queueCpuPendingCompletion(value->identity.words,result,true),"matchingcompletion");require(!core.queueCpuPendingCompletion(value->identity.words,result,true),"duplicatecompletion");jobs.push_back(value->identity.words);
+  else require(core.queueCpuPendingCompletion(value->identity.words,result,true,continuationUs),"matchingcompletion");
+  require(!core.queueCpuPendingCompletion(value->identity.words,result,true,continuationUs),"duplicatecompletion");
+  if(continuationUs){
+   require(editor.semanticGeneration()==beforeCompletion,"Worker callback published a canonical change");
+   issuedBetweenFrames|=core.cpuPendingStatus().requestReady;
+  }
+  jobs.push_back(value->identity.words);
  }
  if(mode=="frame"||mode=="edgeframe"||mode=="mixedframe"||mode=="mixedimage")for(unsigned n=0;n<4096&&core.canonicalPresentationDirty();++n)frame();
+ if(mode=="continuation")require(issuedBetweenFrames,"Worker completion never issued another piece before the frame pump");
  if(mode=="activebasis"){
   require(editor.selectionTransformActive(),"A mask commit cancelled active transform");pointer(input::PointerPhase::kMove,930,590);pointer(input::PointerPhase::kUp,930,590);editor.serviceCpuPendingErases();require(core.cpuPendingFacts().pending==0&&editor.pendingObject(mixedId)->transform.tx==880,"active transform did not rebase after generation");return 0;
  }

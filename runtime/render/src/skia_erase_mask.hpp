@@ -57,6 +57,7 @@ public:
         if (!bounds.isFinite() || matrix_.hasPerspective()) {
             flush();
             drawErasePrimitive(canvas_, s);
+            ++submissions_;
             return;
         }
         unsigned slot = 0;
@@ -76,7 +77,9 @@ public:
         end_ = s.p1.position;
         ++count_;
     }
+    std::size_t submissions() const noexcept { return submissions_; }
     void flush() {
+        submissions_ += used_;
         for (unsigned i = 0; i < used_; ++i) {
             auto& run = runs_[i];
             if (run.single.isEmpty()) drawEraseStroke(canvas_, run.path.detach(), width_, SkBlendMode::kClear);
@@ -100,6 +103,7 @@ private:
     semantic::Vec2 end_{};
     float width_ = 0;
     unsigned count_ = 0, used_ = 0;
+    std::size_t submissions_ = 0;
 };
 
 inline void drawEraseSweep(SkCanvas& canvas, std::span<const semantic::EraseCubicSegment> segments) {

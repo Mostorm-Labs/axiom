@@ -8,6 +8,13 @@ try{
  await fs.cp(sdkRoot,root,{recursive:true});await fs.writeFile(path.join(root,'index.html'),html);await fs.mkdir(path.dirname(output),{recursive:true});
  server=http.createServer(async(req,res)=>{try{const p=path.resolve(root,'.'+new URL(req.url,'http://local').pathname.replace(/\/$/,'/index.html'));if(!p.startsWith(root+path.sep))throw Error('path');res.setHeader('Content-Type',p.endsWith('.mjs')?'text/javascript':p.endsWith('.wasm')?'application/wasm':p.endsWith('.html')?'text/html':'application/octet-stream');res.end(await fs.readFile(p));}catch{res.statusCode=404;res.end();}});await new Promise(r=>server.listen(0,'127.0.0.1',r));
  browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});const page=await browser.newPage({viewport:{width:1000,height:700}});page.on('pageerror',e=>result.errors.push(String(e)));page.on('console',m=>{if(m.text().includes('Axiom Web frame rejected:'))result.errors.push(m.text());});
+ // This isolated test page has no other animation loop. Observe the browser
+ // boundary without exposing any SDK internals or polling state on each frame.
+ await page.addInitScript(()=>{
+  const raf=window.requestAnimationFrame.bind(window);
+  window.observedFrames=0;
+  window.requestAnimationFrame=callback=>raf(time=>{++window.observedFrames;callback(time);});
+ });
  const pause=()=>page.waitForTimeout(160),open=async()=>{await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.sdk);await pause();};
  const drag=async(a,b,steps=12)=>{await page.mouse.move(...a);await page.mouse.down();await page.mouse.move(...b,{steps});await page.mouse.up();await pause();};
  const state=()=>page.evaluate(()=>sdk.readState());
@@ -40,7 +47,22 @@ try{
    });
    await page.mouse.move(750,250);
   }else{
-   await page.mouse.move(250,350);await page.mouse.down();await page.mouse.move(750,350,{steps:kind==='sparse'?1:8});
+   await page.mouse.move(250,350);await page.mouse.down();
+   if(kind==='mixed'){
+    await page.mouse.move(320,350);
+    await pause();
+    let frames=await page.evaluate(()=>window.observedFrames);
+    for(let attempt=0;attempt<10;++attempt){
+     await page.waitForTimeout(100);
+     const next=await page.evaluate(()=>window.observedFrames);
+     if(next===frames){result.checks.stationaryEraseSleeps=true;break;}
+     frames=next;
+    }
+    result.checks.stationaryEraseSleeps??=false;
+    // The centre is still ink. The following Move must wake the renderer.
+    result.checks.heldContactBeforeResume=(await pixel()).slice(0,3).every(v=>v<30);
+   }
+   await page.mouse.move(750,350,{steps:kind==='sparse'?1:8});
   }
   await pause();const during=await state(),preview=await pixel();await page.screenshot({path:output.replace(/\.json$/,'-'+kind+'-preview.png')});
   const exportDuring=await page.evaluate(async()=>[...(await sdk.exportImage({bounds:[100,200,900,500],padding:0})).bytes]);result.checks[kind+'PreviewExcludedFromExport']=JSON.stringify(exportBefore)===JSON.stringify(exportDuring);

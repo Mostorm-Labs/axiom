@@ -289,12 +289,23 @@ std::vector<std::uint8_t> CanvasEditingRuntime::takeCpuPendingRequest()noexcept{
  auto* p=cpuPending_->requestOwner();if(!p||p->phase!=CpuPendingEraseState::Phase::Waiting||p->requestTaken)return {};
  p->requestTaken=true;p->requestedAt=std::chrono::steady_clock::now();return std::move(p->request);
 }
-bool CanvasEditingRuntime::queueCpuPendingCompletion(std::array<std::uint64_t,8> token,std::span<const std::uint8_t> bytes,bool success)noexcept{
+bool CanvasEditingRuntime::queueCpuPendingCompletion(std::array<std::uint64_t,8> token,
+    std::span<const std::uint8_t> bytes,bool success,std::uint32_t continuationUs)noexcept{
  if(!cpuPending_||closed_||std::this_thread::get_id()!=ownerThread_||publicationCallbackActive_)return false;
  auto* p=cpuPending_->requestOwner();if(!p||p->phase!=CpuPendingEraseState::Phase::Waiting||!p->requestTaken||p->completion||p->identity!=token||bytes.size()>1048576)return false;
  try{p->response.assign(bytes.begin(),bytes.end());p->success=success;p->completion=true;
   for(auto& j:cpuPending_->jobLedger)if(j.token==token){j.returnedNs=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();j.outputBytes=bytes.size();j.status=success?"Returned":"Failed";cpuPending_->workerWaitNs+=j.returnedNs-j.issuedNs;break;}
-  return true;}catch(...){p->success=false;p->completion=true;return false;}
+ }catch(...){p->success=false;p->completion=true;return false;}
+ // A Web completion can unlock the next piece of the same frozen erase.
+ // Defer publication, unrelated intents and all presentation to the owner pump.
+ if(continuationUs&&success&&p->serial&&!p->activeJob&&p==cpuPending_->head()&&
+    !cpuPending_->native&&!cpuPending_->executorSuspended&&cpuPending_->enabled){
+  const auto began=std::chrono::steady_clock::now();
+  advanceCpuPendingErases(began,std::chrono::microseconds(std::min(continuationUs,2000U)),p->serial);
+  const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-began);
+  cpuPending_->maxOwnerNs=std::max(cpuPending_->maxOwnerNs,std::uint64_t(ns.count()));
+ }
+ return true;
 }
 void CanvasEditingRuntime::serviceCpuActivePrefixes(std::chrono::steady_clock::time_point began)noexcept{
  // Active input is retained, never eagerly expanded to sixteen complete union
@@ -372,26 +383,32 @@ void CanvasEditingRuntime::serviceCpuPendingErases()noexcept{
  serviceCpuActivePrefixes(began);
  if(cpuPending_&&cpuPending_->requestOwner()&&cpuPending_->requestOwner()->activeJob)return;
  if(servicePendingLocalHead())return;
- // Cheap state transitions andready exactdecisions share ONE owner allowance.
- // A genuineWorker wait, suspendedexecutor or unchangedstate ends the turn.
+ advanceCpuPendingErases(began,std::chrono::microseconds(8000),0);
+}
+void CanvasEditingRuntime::advanceCpuPendingErases(std::chrono::steady_clock::time_point began,
+    std::chrono::microseconds allowance,std::uint64_t continuationSerial)noexcept{
+ using Phase=CpuPendingEraseState::Phase;
  for(unsigned step=0;step<4096&&cpuPendingBusy();++step){
-  if(std::chrono::steady_clock::now()-began>=std::chrono::microseconds(8000))break;
+  if(std::chrono::steady_clock::now()-began>=allowance)break;
   auto* before=cpuPending_->head();const auto serial=before->serial,job=before->identity[5];
+  if(continuationSerial&&(serial!=continuationSerial||before->kind!=CpuPendingEraseState::Kind::Erase||
+      before->fullFallback||(before->phase!=Phase::Waiting&&before->phase!=Phase::Confirming&&
+      before->phase!=Phase::ExactReady&&before->phase!=Phase::Preparing)))break;
   AXIOM_FRAME_TIMING_SET(pending_serial,serial);
   AXIOM_FRAME_TIMING_SET(pending_phase,static_cast<unsigned>(before->phase));
   const auto phase=before->phase;const auto next=before->next,reuse=before->reuseScan;
   const auto preparation=before->preparationProgress();
-  if(servicePendingLocalHead())return;
-  serviceCpuPendingEraseStep(began);
+  if(!continuationSerial&&servicePendingLocalHead())return;
+  serviceCpuPendingEraseStep(began,allowance,continuationSerial!=0);
   const auto* after=cpuPending_->head();
   if(after&&after->serial==serial&&after->identity[5]==job&&after->phase==phase&&after->next==next&&after->reuseScan==reuse&&after->preparationProgress()==preparation)break;
   if(after&&after->phase==CpuPendingEraseState::Phase::Waiting&&!after->completion)break;
  }
 }
-void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock::time_point began)noexcept{
+void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock::time_point began,
+    std::chrono::microseconds allowance,bool continuation)noexcept{
  if(!cpuPending_||!cpuPendingBusy()||!canonicalWriteAdmission()||!recoverHistoryScene())return;
  auto& state=*cpuPending_;auto* p=state.head();
- constexpr auto allowance=std::chrono::microseconds(8000);
  ++state.opportunities;
  struct Timed {CpuPendingEraseState& s;CpuPendingEraseState::Phase phase;std::chrono::steady_clock::time_point start;
  ~Timed(){const auto ns=std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count());if(phase==CpuPendingEraseState::Phase::Frozen||phase==CpuPendingEraseState::Phase::Preparing)s.prepareNs+=ns;else if(phase==CpuPendingEraseState::Phase::CommitPreparing)s.commitNs+=ns;}} timing{state,p->phase,std::chrono::steady_clock::now()};
@@ -580,7 +597,7 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
      state.jobLedger.push_back({p->identity,false,p->request.size(),0,std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()),0,0,"IssuedPiece"});++state.jobs;++p->jobCount;return;
     }
     if(status==S::kInvalid){state.error="CPU_PENDING_LOCAL_EXACT_INVALID";retire(true);return;}
-    if(status==S::kNeedFull){p->fullFallback=true;p->decision.reset();}
+    if(status==S::kNeedFull){p->fullFallback=true;p->decision.reset();if(continuation)return;}
     else{
      ++state.exactCalls;
      if(status==S::kHit){p->proofs.push_back(*current);p->hitOrder.push_back(p->next);p->hits.push_back({current->objectId,{{{},p->geometry}}});}
@@ -662,6 +679,7 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
     const auto* current=sceneCoordinator_->runtimeScene().find(p->candidates[p->next]);
     if(!current){state.error="PENDING_TARGET_REMOVED";retire(true);return;}
     if((current->kind!=semantic::ObjectKind::kVectorStroke&&current->kind!=semantic::ObjectKind::kDabStroke)||!textWritable(current->objectId)){++p->next;continue;}
+    if(continuation&&!eligible(*current))return; // Leave synchronous fallbacks to the normal slice.
     auto local=partialEraseGeometry(p->trace,current->transform,p->radius);
     if(!local){state.error="PENDING_LOCAL_GEOMETRY_INVALID";retire(true);return;}
     if (state.native || !eligible(*current)) {

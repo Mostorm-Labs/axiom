@@ -963,7 +963,17 @@ class Session::Impl {
             if (lost)
                 return {{"ok", true}, {"pending", false}, {"lost", true}};
             auto result=adapter->frame(j.value("force", false));
-            if(facade().transientInkActive()||runtime::RuntimePlatformAccess::cpuPendingStatus(*owner).reserved)result["retry"]=true;
+            const auto cpu=runtime::RuntimePlatformAccess::cpuPendingStatus(*owner);
+#if defined(__EMSCRIPTEN__)
+            // Down reserves space for a possible erase. Once its preview is
+            // current, only new input, a completion or real frame work can
+            // advance it. Preserve adapter retries, sealed intents and laser.
+            if(facade().transientInkActive()||cpu.pending||cpu.requestReady)result["retry"]=true;
+            if(cpu.requestReady||cpu.suspended)result["workerPoll"]=true;
+            if(cpu.failed)result["workerFailures"]=std::to_string(cpu.failed);
+#else
+            if(facade().transientInkActive()||cpu.reserved)result["retry"]=true;
+#endif
             return result;
         }
         if (command == "state")
@@ -2560,7 +2570,13 @@ class Session::Impl {
             if(action=="complete"){
                 if(!j.at("token").is_array()||j.at("token").size()!=8)return error("CPU_PENDING_TOKEN_INVALID");
                 std::array<std::uint64_t,8> token{};for(unsigned i=0;i<8;++i)token[i]=decimal(j.at("token")[i]);
-                return {{"ok",runtime::RuntimePlatformAccess::queueCpuPendingCompletion(*owner,token,bytes,j.value("success",false))},{"code","CPU_PENDING_STALE_COMPLETION"}};
+                std::uint32_t continuationUs=0;
+#if defined(__EMSCRIPTEN__)
+                if(j.contains("continuationUs")&&contacts.empty()&&adapter->activeContacts()==0)
+                    continuationUs=static_cast<std::uint32_t>(unsignedValue(j.at("continuationUs"),2000));
+#endif
+                return {{"ok",runtime::RuntimePlatformAccess::queueCpuPendingCompletion(
+                    *owner,token,bytes,j.value("success",false),continuationUs)},{"code","CPU_PENDING_STALE_COMPLETION"}};
             }
             if(action=="status"||action=="closePreflight"){
                 const auto value=runtime::RuntimePlatformAccess::cpuPendingStatus(*owner);
