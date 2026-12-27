@@ -369,7 +369,8 @@ def mac(tasks):
         mac_cli()
         if "cli-mac" in tasks:
             passed.add("cli-mac")
-    if {"project-roundtrip", "managed-web", "project-cli"} & set(tasks):
+    managed = {"managed-session", "managed-web"} & set(tasks)
+    if managed or {"project-roundtrip", "project-cli"} & set(tasks):
         from verification.sdk_js.test_server import running_server
         sdk = Path("packages/axiom-mcp/node_modules/@mostorm/axiom").resolve(strict=True)
         native = (OUT / "headless-sdk").resolve(strict=True)
@@ -386,11 +387,10 @@ def mac(tasks):
             passed.add("project-cli")
         if "project-roundtrip" in tasks:
             node_tests("verification/w6-project/browser-roundtrip.test.mjs", env=env)
-        if "project-roundtrip" in tasks or "managed-web" in tasks:
+        if "project-roundtrip" in tasks or managed:
             node_tests("packages/axiom-mcp/test/managed-web.test.mjs",
                        "packages/axiom-mcp/test/managed-web-races.test.mjs", env=env)
-            if "managed-web" in tasks:
-                passed.add("managed-web")
+            passed.update(managed)
         if "project-roundtrip" in tasks:
             with running_server(OUT / "ci-web-demo") as url:
                 node_tests("verification/w6-project/web-demo.test.mjs", env=dict(env, AXIOM_W6_DEMO_URL=url))

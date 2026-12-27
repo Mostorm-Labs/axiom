@@ -132,9 +132,20 @@ test('real Chrome hands off to MCP Headless and reopens full checkpoint', {skip:
     const nativeRevision=process.env.AXIOM_W5_PR_NATIVE_REVISION ??
       JSON.parse(await readFile(path.join(native,'native-manifest.json'),'utf8')).source_revision;
     if(process.env.AXIOM_W5_PR_NATIVE_REVISION!==undefined){
+      assert.equal(process.env.GITHUB_EVENT_NAME,'pull_request');
       assert.match(nativeRevision,/^[0-9a-f]{40}$/);
-      assert.equal(nativeRevision,webBuild.sourceRevision);
-      assert.equal(nativeRevision,reopenedBuild.sourceRevision);
+      assert.equal(nativeRevision,process.env.GITHUB_SHA);
+      const {createHeadlessController}=await import('../../../sdk/native/node/controller.mjs');
+      const probe=await createHeadlessController({library:config.library,options:{documentId,permission:'localSingleUser'}});
+      try {
+        const installed=await probe.readBuildInfo();
+        assert.equal(installed.sourceRevision,nativeRevision);
+        assert.equal(installed.dirty,false);
+        for(const key of ['sourceRevision','sdkVersion','apiVersion','dirty']){
+          assert.equal(installed[key],webBuild[key]);
+          assert.equal(installed[key],reopenedBuild[key]);
+        }
+      } finally {await probe.close();}
     }
     console.log(JSON.stringify({sdk:webBuild.sdkVersion,webRevision:webBuild.sourceRevision,webDirty:webBuild.dirty,wasmSha256:createHash('sha256').update(await readFile(path.join(web,'axiom.wasm'))).digest('hex'),native:nativeRevision,resource:originalResources[0].sha256}));
   } finally {

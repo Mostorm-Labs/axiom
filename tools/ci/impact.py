@@ -126,7 +126,9 @@ def compare(base, head, merge, count=None, mode="enabled"):
     candidate = set()
     status = git("diff", "--name-status", "-M", "-z", ancestor, head, "--").decode().split("\0")
     reductions = (mode == "enabled" and not policy and not unknown and
-                  len(status) == 2 * len(paths) + 1 and all(s == "M" for s in status[:-1:2]))
+                  len(status) == 2 * len(paths) + 1 and all(s == "M" for s in status[:-1:2])
+                  and not git("diff", "--summary", ancestor, head, "--")
+                  and not git("diff", "--summary", base, merge, "--"))
     for item in old["reasons"]:
         path = item["path"]
         additions = set()

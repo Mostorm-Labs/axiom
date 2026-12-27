@@ -39,6 +39,7 @@ TASKS = {
     "materials": ("mac", "macos headless"),
     **{name: ("mac", "headless") for name in mac_consumers.ALL},
     "managed-web": ("mac", "headless web"),
+    "managed-session": ("mac", "headless web mcp"),
     "project-roundtrip": ("mac", "headless web"),
     "project-cli": ("mac", "headless web"),
     "project-node": ("target_linux", "mcp web"),
@@ -75,7 +76,7 @@ class Boundary:
 CONSUMERS = {
     # Exercise every private reduction in a real protected executor change.
     "executors": Boundary("ci cli", "webgl rnw-link jni apple-build native-abi materials "
-                                "project-roundtrip project-cli control input selection protocol "
+                                "project-roundtrip project-cli managed-web managed-session control input selection protocol "
                                 "gestures transforms native-link embed-assets " + " ".join(render_routes.DRIVERS)),
     "webgl": Boundary(tasks="webgl"),
     "rnw-module": Boundary(tasks="rnw-link"),
@@ -92,9 +93,11 @@ CONSUMERS = {
     "rn-apple": Boundary(tasks="rn-apple"),
     "rn-spec": Boundary("rn", consumers=("rnw-module", "rn-apple", "android-host")),
     "native": Boundary("cli windows ci", "native-abi apple-build",
-                       ("rn-spec", "headless")),
+                       ("rn-spec", "headless", "project")),
     "windows-abi": Boundary("ci windows rn rnw", "rnw-link"),
-    "public-js": Boundary("rn web mcp plugin skill"),
+    # Both installed interfaces participate in opening and handing back
+    # managed projects. A private render edge does not traverse this owner.
+    "public-js": Boundary("rn web mcp plugin skill", consumers=("project",)),
     "project": Boundary(tasks="project-node", consumers=("owner",)),
     "owner": Boundary(tasks="project-roundtrip project-cli", consumers=("headless",)),
     "headless": Boundary("headless web"),
@@ -212,7 +215,8 @@ def owner(path):
     if path in PRIVATE:
         return PRIVATE[path][0]
     if path in {"tools/ci/target_checks.py", "tools/ci/render_checks.cmake",
-                "tools/ci/mac_schedule.py", "tools/ci/mac_report.mjs", "tools/ci/mac_consumers.py"}:
+                "tools/ci/mac_schedule.py", "tools/ci/mac_report.mjs", "tools/ci/mac_consumers.py",
+                "tools/ci/boundary_compile.py"}:
         return "executors"
     if path in {"docs/api/canvas_runtime_api_v1.h", "docs/api/canvas_runtime_api_v1.manifest.json"}:
         return "runtime-abi"

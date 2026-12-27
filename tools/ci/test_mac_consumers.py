@@ -38,6 +38,8 @@ class Consumers(Repository):
         for path in (suites.AGENT, GATEWAY):
             p = self.edit(path)
             self.assertEqual(suites.ALL & set(p["targets"]), suites.SESSION)
+            self.assertIn("managed-session", p["targets"])
+            self.assertNotIn("project-cli", p["targets"])
             self.assertTrue({"mcp", "web", "headless"} <= set(p["selected"]))
             self.assertNotIn("project-roundtrip", p["targets"])
             self.start = p["head"]
@@ -84,6 +86,20 @@ class Consumers(Repository):
         Path(MANAGED).rename(Path(MANAGED).with_name("moved.mjs"))
         p = self.plan(self.start, self.commit())
         self.assertTrue(suites.ALL | {"project-roundtrip"} <= set(p["targets"]))
+
+    def test_shared_interfaces_reach_both_installs_and_the_managed_handoff(self):
+        for name in ("sdk/web/axiom.mjs", "sdk/native/include/axiom/native.h", "tools/ci/mac_schedule.py"):
+            p = self.edit(name)
+            self.assertTrue(suites.ALL | {"project-cli", "project-node", "project-roundtrip"} <= set(p["targets"]))
+            self.start = p["head"]
+
+    def test_mode_changes_and_missing_recovery_dependencies(self):
+        path = Path(suites.AGENT)
+        path.chmod(0o755)
+        p = self.edit(RENDER, suites.AGENT)
+        self.assertTrue(suites.ALL <= set(p["targets"]))
+        with self.assertRaisesRegex(ValueError, "writer"):
+            suites.validate(["w6-recovery", "w5-browser"], ["headless"])
 
     def test_pre_split_floor_and_missing_data(self):
         p = self.edit(RENDER)

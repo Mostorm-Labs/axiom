@@ -56,6 +56,10 @@ def route(git, refs, item, checks, tasks, enabled):
     # the generic package classifier. The CLI inspector is used by managed-web.
     if path in GATEWAY | CONTRACT | {AGENT, SERVICE}:
         checks.update(("headless", "mcp", "web"))
+    if path in GATEWAY | {AGENT}:
+        # managed-web.test also reconnects the MCP agent and reads the
+        # managed board through the real gateway after the browser returns.
+        tasks.add("managed-session")
     if path in CONTRACT | {SERVICE}:
         tasks.update(("project-cli", "project-roundtrip", "project-node"))
     if path in CONTRACT:
@@ -95,6 +99,8 @@ def validate(tasks, selected):
     chosen = set(tasks) & ALL
     if bool(chosen & SUITES.keys()) != ("headless" in selected) or (chosen and BROWSER not in chosen):
         raise ValueError("missing installed browser or native suite")
+    if "w6-recovery" in tasks and "w6-write" not in tasks:
+        raise ValueError("Recovery requires the managed writer")
     if "managed-web" in tasks and "project-cli" not in tasks:
         raise ValueError("managed Web requires a real CLI")
     return sorted(chosen)
