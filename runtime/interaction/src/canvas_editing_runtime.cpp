@@ -2825,7 +2825,12 @@ bool CanvasEditingRuntime::canonicalWriteAdmission() const noexcept {
 }
 
 bool CanvasEditingRuntime::beginExplicitIntent() noexcept {
-  if (explicitIntentActive_ || !competingCanonicalAdmission() || !historySceneReady() ||
+  return beginExplicitIntentInternal(false);
+}
+
+bool CanvasEditingRuntime::beginExplicitIntentInternal(bool selectingTheme) noexcept {
+  if (explicitIntentActive_ || !competingCanonicalAdmission() ||
+      !(selectingTheme ? themeSceneReady() : historySceneReady()) ||
       historyPublicationPending_ || !resourceManifestPort_ || !sceneCoordinator_ || !sceneCompiler_)
     return false;
   explicitIntentActive_ = true;
@@ -3029,7 +3034,7 @@ void CanvasEditingRuntime::retainCommittedAdoptionEvidence(std::optional<Adoptio
 
 bool CanvasEditingRuntime::prepareExplicitIntentInternal(
     std::span<const semantic::Operation> operations, bool recordHistory,
-    std::optional<semantic::ObjectId> groupId) try {
+    std::optional<semantic::ObjectId> groupId, bool theme) try {
   if (!explicitIntentActive_ || explicitIntent_ || operations.empty() || !competingCanonicalAdmission())
     return false;
   for (const auto& op : operations) if (op.document_id != documentId_) return false;
@@ -3039,7 +3044,10 @@ bool CanvasEditingRuntime::prepareExplicitIntentInternal(
   if (design && (!recordHistory || groupId || operations.size() != 1 || !resourceManifestPort_)) return false;
   const auto designView = design ? captureSemanticReadView() : std::nullopt;
   if (design && (!designView || !ownsSemanticReadView(*designView))) return false;
-  auto prepared = operationEngine_.prepareIntent(operations,
+  if (theme && !design) return false;
+  auto prepared = theme ? operationEngine_.prepareThemeIntent(operations.front(), semanticObjects_,
+      *resourceManifestPort_, appliedOperations_, semanticGeneration_, canonicalCommitClock_)
+      : operationEngine_.prepareIntent(operations,
       recordHistory ? semantic::ApplySource::kLocalInteraction : semantic::ApplySource::kUndoRedo,
       semanticObjects_, *resourceManifestPort_, appliedOperations_, semanticGeneration_, canonicalCommitClock_);
   if (!prepared) return false;
@@ -3047,6 +3055,12 @@ bool CanvasEditingRuntime::prepareExplicitIntentInternal(
   for (const auto& plan : prepared->plans()) {
     if (const auto* edit = std::get_if<semantic::EditDesignStateOpV1>(&plan.operation.payload); edit && !edit->before) {
       if (!recordHistory || groupId || prepared->plans().size() != 1) return false;
+      if (theme) {
+        // The theme profile creates all identities in a pristine document.
+        // No legacy adoption evidence is needed or synthesized.
+        if (semanticObjects_.size() || semanticObjects_.designState() || acceptedAdoptionEvidence_) return false;
+        continue;
+      }
       adoption = prepareAdoptionEvidence(plan.operation, prepared->postState());
       if (!adoption) return false;
     }
@@ -3114,9 +3128,14 @@ bool CanvasEditingRuntime::prepareExplicitIntentInternal(
               std::move(beforeExpectations), std::move(afterExpectations));
     if (!entry) return false;
   }
-  if (localOperationSink_ && !localOperationSink_->preparePublication(operations))
-      return false;
-  if (!sceneCoordinator_->prepareIntent(*sceneCompiler_, input)) {
+  if (localOperationSink_) {
+    if (theme) publicationCallbackActive_ = true;
+    const bool ready = localOperationSink_->preparePublication(operations);
+    if (theme) publicationCallbackActive_ = false;
+    if (!ready || (theme && (!explicitIntentActive_ || !ownsSemanticReadView(*designView)))) return false;
+  }
+  if (theme && !prepareThemeScene(prepared->postState(), *resourceManifestPort_, &merged)) return false;
+  if (!theme && !sceneCoordinator_->prepareIntent(*sceneCompiler_, input)) {
       if (localOperationSink_)
           localOperationSink_->abortPreparedPublication();
       return false;
@@ -6672,6 +6691,8 @@ SnapshotRestoreOutcome CanvasEditingRuntime::restoreSnapshotBeforeSurface(const 
   if (std::this_thread::get_id() != ownerThread_ || closed_ || surface_.available || semanticObjects_.size() != 0U ||
       snapshot.document_id != documentId_ || sceneCoordinator_ == nullptr || sceneCompiler_ == nullptr) return SnapshotRestoreOutcome::kInvalid;
   try {
+    if (snapshot.schema_version == 4 && snapshot.design_state)
+      return restoreTheme(snapshot, binding, manifest);
     auto state = semantic::DocumentRuntimeState::kLoading;
     constexpr auto capability = semantic::SnapshotCapability::kCurrent;
     // Prepare Scene before bootstrapping the canonical store. On any failed

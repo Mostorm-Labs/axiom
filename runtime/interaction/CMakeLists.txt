@@ -70,7 +70,8 @@ target_sources(canvas_runtime_editor PRIVATE
     ../semantic/src/component_expansion_owner.cpp ../semantic/src/component_property_owner.cpp)
 target_include_directories(canvas_runtime_editor PRIVATE ${PROJECT_SOURCE_DIR}/runtime/semantic/src)
 target_link_libraries(canvas_runtime_editor PUBLIC canvas_runtime_text)
-target_sources(canvas_runtime_editor PRIVATE src/document_variable_instance_colors_owner.cpp)
+target_sources(canvas_runtime_editor PRIVATE src/document_variable_instance_colors_owner.cpp
+    src/document_variable_theme_intent.cpp)
 target_sources(canvas_runtime_editor PRIVATE src/document_variable_frame_subtree_owner.cpp)
 if(MSVC)
     set_property(SOURCE src/canvas_section_commands.cpp APPEND PROPERTY COMPILE_OPTIONS /fp:strict)

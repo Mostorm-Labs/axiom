@@ -76,7 +76,7 @@ namespace canvas::ink_playground { class InkPlaygroundHistoryTestAccess; }
 namespace canvas::render { class ImageResourceResolver; }
 
 namespace canvas::interaction {
-namespace internal { class FirstComponentSubmitter; class SessionFramePublication; }
+namespace internal { class FirstComponentSubmitter; class ThemeSubmitter; class SessionFramePublication; }
 
 enum class SnapshotRestoreOutcome : std::uint8_t { kRestored, kInvalid, kSceneFailed };
 
@@ -170,6 +170,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
                                 public interaction::InteractionDispatchPort {
   friend class canvas::ink_playground::InkPlaygroundHistoryTestAccess;
   friend class internal::FirstComponentSubmitter;
+  friend class internal::ThemeSubmitter;
  public:
   std::uint64_t reserveCpuWorkerGrant(std::uint64_t executor,std::size_t bytes)noexcept;
   bool releaseCpuWorkerGrant(std::uint64_t executor,std::uint64_t token)noexcept;
@@ -605,7 +606,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     canonicalVisibilitySink_ = sink;
   }
   void setLocalOperationSink(LocalOperationSink* sink) noexcept {
-    if (!emptyFrameRequestActive_ && !frameRecoveryActive_ && !frameCompensationActive_ && !designIdReserved()) {
+    if (!publicationCallbackActive_ && !emptyFrameRequestActive_ && !frameRecoveryActive_ && !frameCompensationActive_ && !designIdReserved()) {
       localOperationSink_ = sink;
       sessionFramePublication_ = nullptr;
     }
@@ -881,8 +882,11 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   bool commitPartialEraseItems(std::uint64_t,std::vector<semantic::EraseMaskAddItem>)noexcept;
   std::shared_ptr<CpuPendingEraseState> cpuPending_;
   std::optional<RuntimeSceneRecord> editingPendingBasis_;
+ private:
+  [[nodiscard]] bool beginExplicitIntentInternal(bool selectingTheme) noexcept;
   [[nodiscard]] bool prepareExplicitIntentInternal(std::span<const semantic::Operation>, bool,
-      std::optional<semantic::ObjectId> = std::nullopt);
+      std::optional<semantic::ObjectId> = std::nullopt, bool theme = false);
+ protected:
   [[nodiscard]] bool canAppendIntentGroup(semantic::ObjectId, semantic::ObjectId) const noexcept;
   [[nodiscard]] std::optional<std::vector<semantic::ObjectRecord>> prepareProgrammaticShapes(
       std::span<const runtime::ProgrammaticShapeRequest>) const;
@@ -1230,6 +1234,15 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     const semantic::ResourceManifest* manifest = nullptr;
   };
   std::optional<DesignIntentBasis> explicitDesignBasis_;
+ private:
+  std::optional<DesignIntentBasis> themeSceneBasis_;
+  [[nodiscard]] bool themeSceneReady() const noexcept;
+  void retainThemeSceneBasis() noexcept;
+  [[nodiscard]] bool prepareThemeScene(const semantic::ObjectStore&, const semantic::ResourceManifest&,
+      const semantic::ChangeSet*);
+  [[nodiscard]] SnapshotRestoreOutcome restoreTheme(const semantic::SemanticSnapshot&,
+      const semantic::SnapshotBootstrapper::CheckpointBinding&, semantic::ResourceManifest&);
+ protected:
   std::unordered_map<semantic::ObjectId, runtime::ProgrammaticIntentGroup, foundation::ObjectIdHash> intentGroups_;
   std::optional<semantic::ObjectId> pendingIntentGroup_;
   std::optional<runtime::ProgrammaticIntentBatch> pendingIntentBatch_;
