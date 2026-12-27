@@ -255,9 +255,17 @@ DocumentRestoreStatus RuntimeCompositionCore::restoreSnapshotBeforeSurface(const
   ResourceBindingSnapshot pending;
   const bool layout = theme && !snapshot.design_state->ranges.empty();
   if (layout) {
-    if (!resourceBinding || resources_.documentBinding != resourceBinding || resources_.manifest != snapshot.manifest ||
-        snapshot.manifest.entries.size() != 1 || !fontReady(snapshot.manifest.entries.front().resource_id.value))
+    if (!resourceBinding || resources_.documentBinding != resourceBinding || resources_.manifest != snapshot.manifest)
       return DocumentRestoreStatus::kInvalidSnapshot;
+    if (snapshot.design_state->definitions.empty()) {
+      if (snapshot.manifest.entries.size() != 1 || !fontReady(snapshot.manifest.entries.front().resource_id.value))
+        return DocumentRestoreStatus::kInvalidSnapshot;
+    } else {
+      const auto fonts = semantic::internal::managedFonts();
+      const auto face = std::find_if(fonts.begin(), fonts.end(), [](const auto& item) { return item.defaultFace; });
+      if (face == fonts.end() || resources_.find(face->entry.resource_id.value) != &face->entry ||
+          !fontReady(face->entry.resource_id.value)) return DocumentRestoreStatus::kInvalidSnapshot;
+    }
   } else if (theme) {
     if (resources_.documentBinding || !resources_.manifest.entries.empty() || !resources_.manifest.retired_entries.empty() ||
         !snapshot.manifest.entries.empty() || !snapshot.manifest.retired_entries.empty()) return DocumentRestoreStatus::kInvalidSnapshot;

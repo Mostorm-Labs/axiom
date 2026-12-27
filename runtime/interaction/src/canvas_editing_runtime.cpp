@@ -7596,7 +7596,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   frameIdHighWater_ = frameId;
   if (runtimeSceneHost_ == nullptr || sceneCoordinator_ == nullptr ||
       activeSurfaceProvider() == nullptr) { AXIOM_ANDROID_DIAG("present reject missing deps"); return false; }
-  if (!restoredFrameReadable() && !recoverHistoryScene()) { AXIOM_ANDROID_DIAG("present reject scene generation"); return false; }
+  if (!restoredFrameReadable() && !themeSceneReady() && !recoverHistoryScene()) { AXIOM_ANDROID_DIAG("present reject scene generation"); return false; }
   const auto semanticGeneration = semanticGeneration_.current();
   const auto viewport = viewportController_->state();
   const float zoom = viewport.scale > 0.0F && std::isfinite(viewport.scale)
@@ -8175,12 +8175,12 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
 
 std::optional<render::RuntimeFrameIdentity>
 CanvasEditingRuntime::lastSubmittedCanonicalFrame() const noexcept {
-  return (historySceneReady() || restoredFrameReadable()) ? lastSubmittedCanonicalFrame_ : std::nullopt;
+  return (historySceneReady() || restoredFrameReadable() || themeSceneReady()) ? lastSubmittedCanonicalFrame_ : std::nullopt;
 }
 
 bool CanvasEditingRuntime::receivePlatformPresented(
     const render::PresentedFeedback& feedback) noexcept {
-  if (std::this_thread::get_id() != ownerThread_ || (!historySceneReady() && !restoredFrameReadable()) || lifecycle_ == nullptr ||
+  if (std::this_thread::get_id() != ownerThread_ || (!historySceneReady() && !restoredFrameReadable() && !themeSceneReady()) || lifecycle_ == nullptr ||
       tracker_ == nullptr || frameCoordinator_.capture(render::FrameRole::kCanonical) == nullptr ||
       !lastSubmittedCanonicalFrame_.has_value()) {
     return false;

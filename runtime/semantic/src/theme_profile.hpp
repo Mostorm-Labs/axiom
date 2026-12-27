@@ -1,27 +1,62 @@
 #pragma once
 #include <algorithm>
+#include "canvas/semantic/internal/managed_fonts.hpp"
 #include "design_document_audit.hpp"
 #include "component_theme_profile.hpp"
 #include "design_value_validation.hpp"
 #include "object_record_semantics_internal.hpp"
 
 namespace canvas::semantic::internal {
-// First-party creation only. No legacy adoption, copies, retirement,
-// or object updates. The layout profile binds one full paragraph.
+// Recover only the pre-existing four identities. componentOccurrence checks
+// their exact fields against the live mapping before any use of this base.
+inline std::optional<DesignStateV1> layoutComponentBase(const DesignStateV1& state) {
+    if (state.definitions.size() != 1 || state.definitions.front().revision != 1 ||
+        state.definitions.front().source_objects.size() != 1 || state.document_identities.size() != 19) return {};
+    const auto& source = state.definitions.front().source_objects.front();
+    if (!componentShape(source) || source.properties.entries.size() != 1 ||
+        source.properties.entries.front().field_id != 0x100U ||
+        !std::holds_alternative<SolidFill>(std::get<FillStyleValue>(source.properties.entries.front().value))) return {};
+    DesignStateV1 base;
+    base.definitions = state.definitions;
+    for (const auto& id : state.document_identities) {
+        if (id.role == IdentityRole::kInstance || id.role == IdentityRole::kDefinition ||
+            id.role == IdentityRole::kSourceObject || id.role == IdentityRole::kMaterialized)
+            base.document_identities.push_back(id);
+    }
+    if (base.document_identities.size() != 4) return {};
+    return base;
+}
+
+inline const ResourceManifestEntry* layoutFont(const DesignStateV1& state, const ResourceManifest& manifest) {
+    if (!manifest.retired_entries.empty()) return nullptr;
+    if (state.definitions.empty())
+        return manifest.entries.size() == 1 ? &manifest.entries.front() : nullptr;
+    if (!manifest.entries.empty()) return nullptr;
+    for (const auto& face : managedFonts())
+        if (face.defaultFace && face.asset.empty()) return resolveFontResource(manifest, face.entry.resource_id);
+    return nullptr;
+}
+
 inline bool boundedThemePalette(const DesignStateV1& state) {
-    if (!state.definitions.empty()) return boundedComponentTheme(state);
-    const bool layout = state.document_identities.size() == 14;
-    if (state.version != 1 || !state.definitions.empty() || state.ranges.size() != (layout ? 1 : 0) ||
+    const bool combined = !state.definitions.empty() && !state.ranges.empty();
+    if (!state.definitions.empty() && !combined) return boundedComponentTheme(state);
+    const bool layout = combined || state.document_identities.size() == 14;
+    const auto base = combined ? layoutComponentBase(state) : std::optional<DesignStateV1>{};
+    if (combined && !base) return false;
+    if (state.version != 1 || state.ranges.size() != (layout ? 1 : 0) ||
         !state.local_overrides.empty() || state.scoped_identities.size() != (layout ? 1 : 0) ||
         state.variables.size() != 3 || state.modes.size() != 2 || !state.active_mode_id ||
-        state.bindings.size() != (layout ? 3 : 1) || (!layout && state.document_identities.size() != 7)) return false;
+        state.bindings.size() != (combined ? 4 : layout ? 3 : 1) || (!layout && state.document_identities.size() != 7)) return false;
     const auto& target = state.bindings.front().target;
     if (!layout && (target.kind != DesignTargetKind::kFillColor || target.instance_source ||
         target.text_container || target.text_range_id || target.property_field_id)) return false;
     for (const auto& mode : state.modes) if (mode.values.size() != state.variables.size()) return false;
-    const auto creation = state.document_identities.front().origin.creation_operation;
+    const auto creation = layout ? state.scoped_identities.front().origin.creation_operation :
+                                   state.document_identities.front().origin.creation_operation;
+    if (base && base->document_identities.front().origin.creation_operation == creation) return false;
     if (!creation || creation->isZero()) return false;
     for (const auto& record : state.document_identities) {
+        if (base && std::ranges::find(base->document_identities, record) != base->document_identities.end()) continue;
         if (record.key.scope != IdentityScope::kDocument || record.key.owner || record.key.text_container ||
             record.origin.creation_operation != creation || record.origin.kind != IdentityOriginKind::kCreated ||
             record.origin.initial_role != record.role || record.origin.initial_owner || record.origin.initial_path ||
@@ -45,21 +80,29 @@ inline bool boundedThemePalette(const DesignStateV1& state) {
 
 inline bool validThemeGraph(const DesignStateV1& state, std::span<const ObjectRecord> live,
                             const ResourceManifest& manifest) {
-    if (!state.definitions.empty())
+    const bool combined = !state.definitions.empty() && !state.ranges.empty();
+    if (!state.definitions.empty() && !combined)
         return live.size() == 1 && componentThemeChild(state, live.front(), manifest).has_value();
-    if (live.size() == 3) {
-        if (!boundedThemePalette(state) || state.ranges.size() != 1 || manifest.entries.size() != 1 ||
-            !manifest.retired_entries.empty() || manifest.entries.front().resource_kind != ResourceKind::kFont ||
-            manifest.entries.front().layout_version != 1) return false;
+    if (live.size() == (combined ? 4 : 3)) {
+        const auto* entry = layoutFont(state, manifest);
+        if (!boundedThemePalette(state) || state.ranges.size() != 1 || !entry ||
+            entry->resource_kind != ResourceKind::kFont || entry->layout_version != 1) return false;
+        const ObjectRecord* instance = nullptr;
         const ObjectRecord *frame = nullptr, *label = nullptr, *box = nullptr;
         for (const auto& o : live) {
+            if (combined && o.kind == ObjectKind::kComponentInstance) {
+                const auto base = layoutComponentBase(state);
+                if (!base || !componentOccurrence(*base, o, manifest)) return false;
+                instance = &o;
+                continue;
+            }
             if (!validateDesignObjectRecord(o) || o.transform != Transform2D{} || !o.erase_masks.empty()) return false;
             if (o.kind == ObjectKind::kFrame && o.kind_version == 1) frame = &o;
             if (o.kind == ObjectKind::kRichText && o.kind_version == 2) label = &o;
             if (o.kind == ObjectKind::kShape && o.kind_version == 1) box = &o;
         }
-        if (!frame || !label || !box || frame->placement.parent_id || box->placement.parent_id != frame->id ||
-            label->placement.parent_id != frame->id || frame->placement.order_key != OrderKey({1}) ||
+        if ((combined && !instance) || !frame || !label || !box || frame->placement.parent_id || box->placement.parent_id != frame->id ||
+            label->placement.parent_id != frame->id || frame->placement.order_key != (combined ? OrderKey({2}) : OrderKey({1})) ||
             box->placement.order_key != OrderKey({1}) || label->placement.order_key != OrderKey({2}) ||
             !label->properties.entries.empty() || !frame->properties.entries.empty() ||
             std::get<ShapeContent>(box->content).label || box->properties.entries.size() != 1 ||
@@ -76,26 +119,38 @@ inline bool validThemeGraph(const DesignStateV1& state, std::span<const ObjectRe
             f.height.sizing != DesignSizing::kHug || paragraphs.size() != 1 || paragraphs.front().runs.size() != 1) return false;
         const auto& run = paragraphs.front().runs.front();
         const auto& range = state.ranges.front();
-        const auto font = manifest.entries.front().resource_id;
+        const auto font = entry->resource_id;
         if (range.start.affinity != EndpointAffinity::kBefore || range.end.affinity != EndpointAffinity::kAfter ||
             range.start.paragraph_id != paragraphs.front().id || range.end.paragraph_id != paragraphs.front().id ||
             run.style.font_resource_id != font || run.text.empty() || run.text.size() > 1024 ||
-            range.start.scalar_offset || range.end.scalar_offset != std::count_if(run.text.begin(), run.text.end(),
-                [](unsigned char c) { return (c & 0xc0) != 0x80; })) return false;
+            range.start.scalar_offset || range.end.scalar_offset != static_cast<std::uint32_t>(std::count_if(run.text.begin(), run.text.end(),
+                [](unsigned char c) { return (c & 0xc0) != 0x80; }))) return false;
         for (const auto& mode : state.modes)
             for (const auto& v : mode.values)
                 if (auto* style = std::get_if<TextStyle>(&v.value); style && style->font_resource_id != font) return false;
         for (const auto& v : state.variables)
             if (auto* style = std::get_if<TextStyle>(&v.default_value); style && style->font_resource_id != font) return false;
         bool color = false, gap = false, text = false;
+        ObjectId shapeColor{}, instanceColor{};
         for (const auto& b : state.bindings) {
             const auto& t = b.target;
-            if (t.instance_source || t.property_field_id) return false;
-            color |= t.kind == DesignTargetKind::kFillColor && t.object_id == box->id;
+            if (t.instance_source) {
+                if (!instance || t.kind != DesignTargetKind::kFillColor || t.object_id != instance->id ||
+                    t.property_field_id || t.text_container || t.text_range_id ||
+                    *t.instance_source != std::get<ComponentInstanceContentV1>(instance->content).mappings.front().source) return false;
+                instanceColor = b.variable_id;
+                continue;
+            }
+            if (t.property_field_id) return false;
+            if (t.kind == DesignTargetKind::kFillColor && t.object_id == box->id) {
+                color = true;
+                shapeColor = b.variable_id;
+            }
             gap |= t.kind == DesignTargetKind::kFrameGap && t.object_id == frame->id;
             text |= t.kind == DesignTargetKind::kTextStyle && t.object_id == label->id;
         }
-        return color && gap && text && auditDesignDocument(state, live, manifest).issue == DesignDocumentAuditIssue::kNeedsFinalValidation;
+        return color && gap && text && (!combined || instanceColor == shapeColor) &&
+            auditDesignDocument(state, live, manifest).issue == DesignDocumentAuditIssue::kNeedsFinalValidation;
     }
     if (live.size() != 1 || !state.ranges.empty() || !boundedThemePalette(state) ||
         !manifest.entries.empty() || !manifest.retired_entries.empty()) return false;

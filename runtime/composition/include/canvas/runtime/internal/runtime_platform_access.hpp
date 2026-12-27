@@ -20,6 +20,8 @@ namespace canvas::sdk { class Session; }
 namespace canvas::interaction::internal { class SessionFramePublication; }
 namespace canvas::runtime {
 class RuntimeComposition;
+struct DocumentRestoreRequest;
+enum class DocumentRestoreStatus : std::uint8_t;
 class RuntimeCompositionCore;
 enum class DiagnosticCacheProfile { kLow, kMedium, kHigh, kHigher, kExtreme, kMaximum, kUltra, kUnlimited };
 struct DiagnosticCacheLimits final {
@@ -117,6 +119,10 @@ class RuntimePlatformAccess final {
   static std::size_t cpuWorkerGrantBytes(RuntimeComposition&)noexcept;
  private:
   friend class canvas::sdk::Session;
+  friend class RuntimeComposition;
+  using EmbeddedFace = std::span<const std::uint8_t> (*)(std::string_view);
+  [[nodiscard]] static DocumentRestoreStatus restoreSessionDocument(
+      RuntimeComposition&, const DocumentRestoreRequest&, EmbeddedFace, bool& fontsPrepared) noexcept;
   [[nodiscard]] static bool setSessionFramePublication(
       RuntimeComposition&, interaction::internal::SessionFramePublication*) noexcept;
 };

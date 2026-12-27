@@ -13,7 +13,7 @@ namespace canvas::interaction {
 using runtime::ImageExportStatus;
 
 bool CanvasEditingRuntime::readVisibleContentBounds(std::optional<foundation::WorldRect>& bounds) const {
-  if (!historySceneReady() && !restoredFrameReadable()) return false;
+  if (!historySceneReady() && !restoredFrameReadable() && !themeSceneReady()) return false;
   const auto& scene = sceneCoordinator_->runtimeScene();
   std::optional<foundation::WorldRect> all;
   for (const auto& record : scene.records()) {
@@ -65,7 +65,7 @@ runtime::ImageExportResult CanvasEditingRuntime::exportImage(
   try {
     // A verified checkpoint can present its projection without a local
     // acceptance ledger. Use the same read gate as canonical presentation.
-    if (!restoredFrameReadable() && !recoverHistoryScene()) return error(ImageExportStatus::kNotReady);
+    if (!restoredFrameReadable() && !themeSceneReady() && !recoverHistoryScene()) return error(ImageExportStatus::kNotReady);
     const auto& scene = sceneCoordinator_->runtimeScene();
     auto region = options.bounds;
     if (!region) {

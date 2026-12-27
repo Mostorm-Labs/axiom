@@ -306,7 +306,8 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareThemeIntent(
         operation.document_id.isZero() || operation.id.isZero() || internal::AcceptedOperationAccess::find(applied, operation.id) ||
         !internal::boundedThemePalette(*edit->after) || edit->before != objects.designState()) return {};
     std::vector<ObjectRecord> live;
-    const auto count = edit->after->ranges.empty() ? 1U : 3U;
+    const bool combined = !edit->after->definitions.empty() && !edit->after->ranges.empty();
+    const auto count = combined ? 4U : edit->after->ranges.empty() ? 1U : 3U;
     if (!edit->before) {
         if (!edit->after->definitions.empty() || objects.size() || generation.current().value() || clock.lastCommittedOrdinal().value() ||
             edit->objects.size() != count) return {};
@@ -315,12 +316,18 @@ std::unique_ptr<PreparedOperationIntent> OperationEngine::prepareThemeIntent(
             live.push_back(*o.after);
         }
     } else if (!edit->after->definitions.empty() && edit->before->modes.empty()) {
-        if (!edit->objects.empty() || objects.size() != 1 || generation.current().value() != 1 ||
-            clock.lastCommittedOrdinal().value() != 1 || internal::componentThemeBase(*edit->after) != edit->before ||
+        const auto base = combined ? internal::layoutComponentBase(*edit->after) : internal::componentThemeBase(*edit->after);
+        if (edit->objects.size() != count - 1 || objects.size() != 1 || generation.current().value() != 1 ||
+            clock.lastCommittedOrdinal().value() != 1 || base != edit->before ||
             edit->before->document_identities.size() != 4) return {};
         const auto creation = edit->before->document_identities.front().origin.creation_operation;
         if (!creation || !internal::AcceptedOperationAccess::find(applied, *creation)) return {};
         live = objects.allObjects();
+        for (const auto& item : edit->objects) {
+            if (item.before || !item.after) return {};
+            live.push_back(*item.after);
+        }
+        std::ranges::sort(live, {}, &ObjectRecord::id);
     } else {
         if (!edit->objects.empty() || objects.size() != count || !internal::boundedThemePalette(*edit->before) ||
             edit->before->active_mode_id == edit->after->active_mode_id) return {};

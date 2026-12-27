@@ -63,8 +63,12 @@ std::string_view reason(Binding result) {
 
 } // namespace
 
-bool bindStartupFonts(runtime::RuntimeComposition& owner) {
-    Access::configureManagedFonts(owner);
+std::span<const std::uint8_t> startupFontBytes(std::string_view hash) {
+    return embeddedBytes(hash);
+}
+
+bool bindStartupFonts(runtime::RuntimeComposition& owner, bool alreadyConfigured) {
+    if (!alreadyConfigured) Access::configureManagedFonts(owner);
     for (const auto& font : semantic::internal::managedFonts()) {
         if (!font.asset.empty() || font.entry.layout_version != 1) continue;
         const auto bytes = embeddedBytes(font.entry.content_hash);

@@ -112,6 +112,12 @@ std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::select(CanvasEdi
     return submit(owner, view, nullptr, mode);
 }
 
+std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::bindLayout(CanvasEditingRuntime& owner,
+    const SemanticReadView& view, const FirstComponentReceipt& receipt, const ThemeRequest& layout) {
+    if (layout.label.empty() || layout.shape.label) return {};
+    return submit(owner, view, &layout, {}, &receipt);
+}
+
 std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::bindInstance(CanvasEditingRuntime& owner,
     const SemanticReadView& view, const FirstComponentReceipt& receipt, ColorValue initial, ColorValue alternate) {
     ThemeRequest colors{};
@@ -173,7 +179,8 @@ std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::submit(CanvasEdi
         } else if (request->shape.label || view.designState() || view.size() || generation.value() || ordinal ||
             owner.submittedOperationCount_ || owner.history_.canUndo() || owner.history_.canRedo() ||
             owner.acceptedAdoptionEvidence_) return {};
-        Ids ids(receipt ? 4 : request->label.empty() ? 7 : 15);
+        const bool combined = receipt && !request->label.empty();
+        Ids ids(combined ? 16 : receipt ? 4 : request->label.empty() ? 7 : 15);
         // Reserve from the same origin and ordinal domain as allocateObjectIdentity.
         // Only the successful commit consumes the owner's ordinals.
         for (auto& id : ids) {
@@ -184,7 +191,27 @@ std::optional<internal::ThemeReceipt> internal::ThemeSubmitter::submit(CanvasEdi
                 for (std::size_t i = 0; i < id.bytes.size(); ++i) id.bytes[i] ^= owner.operationNamespace_.bytes[i];
             } while (id.isZero());
         }
-        if (receipt) {
+        if (combined) {
+            edit = createPalette(*request, ids, operation);
+            edit.before = *view.designState();
+            auto& state = *edit.after;
+            state.definitions = edit.before->definitions;
+            state.document_identities.insert(state.document_identities.end(),
+                edit.before->document_identities.begin(), edit.before->document_identities.end());
+            auto& binding = state.document_identities.emplace_back();
+            binding.key.id = ids[15];
+            binding.role = binding.origin.initial_role = Role::kBinding;
+            binding.origin.creation_operation = operation;
+            DesignTarget target;
+            target.kind = DesignTargetKind::kFillColor;
+            target.object_id = receipt->ids.instance;
+            target.instance_source = SourcePath{{receipt->ids.definition, receipt->ids.source}};
+            state.bindings.push_back({ids[15], target, ids[1]});
+            for (auto& item : edit.objects)
+                if (item.after->kind == ObjectKind::kFrame) item.after->placement.order_key = OrderKey({2});
+            initial = ids[4];
+            alternate = ids[5];
+        } else if (receipt) {
             auto& state = *edit.after;
             state.variables.front().variable_id = ids[0];
             initial = ids[1];
@@ -245,7 +272,8 @@ void CanvasEditingRuntime::retainThemeSceneBasis() noexcept {
 }
 
 bool CanvasEditingRuntime::themeSceneReady() const noexcept {
-    return !publicationCallbackActive_ && !explicitIntentActive_ && !historyPublicationPending_ &&
+    return std::this_thread::get_id() == ownerThread_ && !closed_ && surface_.available &&
+        !frameRecoveryActive_ && !frameCompensationActive_ && !publicationCallbackActive_ && !explicitIntentActive_ && !historyPublicationPending_ &&
         themeSceneBasis_ && themeSceneBasis_->document == documentId_ &&
         themeSceneBasis_->generation == semanticGeneration_.current() && themeSceneBasis_->ordinal == canonicalCommitOrdinal() &&
         themeSceneBasis_->resourceEpoch == presentationResourceEpoch_ && themeSceneBasis_->manifest == resourceManifestPort_ &&
@@ -260,13 +288,19 @@ bool CanvasEditingRuntime::themeSceneReady() const noexcept {
 
 bool CanvasEditingRuntime::prepareThemeScene(const ObjectStore& post, const ResourceManifest& manifest,
                                             const ChangeSet* changes) {
-    if ((post.size() != 1 && post.size() != 3) || !post.designState()) return false;
+    if ((post.size() != 1 && post.size() != 3 && post.size() != 4) || !post.designState()) return false;
     auto live = post.allObjects();
     if (!semantic::internal::validThemeGraph(*post.designState(), live, manifest)) return false;
     const auto& state = *post.designState();
+    StagedObjectView projection(post);
+    const bool combined = live.size() == 4;
     if (!state.definitions.empty()) {
-        auto& root = live.front();
-        auto child = semantic::internal::componentThemeChild(state, root, manifest);
+        const auto instance = std::ranges::find(live, ObjectKind::kComponentInstance, &ObjectRecord::kind);
+        if (instance == live.end()) return false;
+        auto root = *instance;
+        const auto base = combined ? semantic::internal::layoutComponentBase(state) : semantic::internal::componentThemeBase(state);
+        if (!base) return false;
+        auto child = semantic::internal::componentOccurrence(*base, root, manifest);
         if (!child) return false;
         const auto& mapping = std::get<ComponentInstanceContentV1>(root.content).mappings.front();
         const auto expanded = semantic::internal::expandComponentAfterAudit(state, live, root.id);
@@ -276,17 +310,20 @@ bool CanvasEditingRuntime::prepareThemeScene(const ObjectStore& post, const Reso
         child->properties.entries.front().value = resolved.value->fill;
         root.kind = ObjectKind::kGroup;
         root.content = GroupContent{};
-        StagedObjectView projection(post);
         if (!projection.stageReplace(root) || !projection.stageCreate(std::move(*child))) return false;
-        const auto before = semanticGeneration_.current();
-        const auto after = changes ? changes->afterGeneration() : before;
-        const SceneCommitInput input(before, after, SemanticReadView(projection, after, &manifest), changes);
-        return sceneCoordinator_->prepareThemeProjection(*sceneCompiler_, input, nullptr, 0, 0);
+        if (!combined) {
+            const auto before = semanticGeneration_.current();
+            const auto after = changes ? changes->afterGeneration() : before;
+            const SceneCommitInput input(before, after, SemanticReadView(projection, after, &manifest), changes);
+            return sceneCoordinator_->prepareThemeProjection(*sceneCompiler_, input, nullptr, 0, 0);
+        }
+        // Only the Frame subtree enters the layout solver. The instance was
+        // resolved above from the same audited post-state and mode.
+        live.erase(instance);
     }
     auto& shape = *std::ranges::find(live, ObjectKind::kShape, &ObjectRecord::kind);
     auto painted = document_variables::calculateObjectColors(state, shape);
     if (!painted.object) return false;
-    StagedObjectView projection(post);
     std::optional<ObjectRecord> boundary;
     double width = 0, height = 0;
     if (live.size() == 3) {
@@ -304,7 +341,7 @@ bool CanvasEditingRuntime::prepareThemeScene(const ObjectStore& post, const Reso
         shape.properties.entries.clear();
         auto candidate = internal::stageFrameReadRecords(live, frame.id);
         if (!candidate.root || candidate.preorder != std::vector<ObjectId>{frame.id, shape.id, label.id}) return false;
-        const auto& entry = manifest.entries.front();
+        const auto& entry = *semantic::internal::layoutFont(state, manifest);
         const auto layout = textLayoutService_->resolveFrameMeasurement(label.id, *style.content,
             static_cast<float>(style.content->layout->wrap_width));
         if (!layout || layout->fonts.empty() || layout->runs.empty() || layout->usesSubstitutedFont ||
@@ -322,6 +359,10 @@ bool CanvasEditingRuntime::prepareThemeScene(const ObjectStore& post, const Reso
         // parent and adds the solved Frame boundary before reserving publication.
         painted.object->placement.parent_id.reset();
         label.placement.parent_id.reset();
+        if (combined) {
+            painted.object->placement.order_key = OrderKey({2});
+            label.placement.order_key = OrderKey({3});
+        }
         painted.object->transform.tx = solved.root->children[0].x;
         painted.object->transform.ty = solved.root->children[0].y;
         label.transform.tx = solved.root->children[1].x;

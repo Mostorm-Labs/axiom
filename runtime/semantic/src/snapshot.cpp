@@ -404,7 +404,9 @@ SnapshotDecodeResult SnapshotCodec::decode(const std::vector<std::uint8_t>& byte
     if (!parsed) return {SemanticError::kMalformedWire, std::nullopt};
     if ((wire.schema_version() == 4U) != wire.has_design_state() ||
         (wire.has_design_state() && (!(static_cast<unsigned>(capability) & static_cast<unsigned>(SnapshotCapability::kDesignStateV1)) ||
-         (wire.objects_size() > 2 && !(wire.objects_size() == 3 && wire.design_state().document_identities_size() == 14)) || (wire.design_state().document_identities_size() != 1 &&
+         (wire.objects_size() > 2 &&
+             !(wire.objects_size() == 4 && wire.design_state().document_identities_size() == 19) &&
+             !(wire.objects_size() == 3 && wire.design_state().document_identities_size() == 14)) || (wire.design_state().document_identities_size() != 1 &&
              (wire.design_state().document_identities_size() < 4 || wire.design_state().document_identities_size() > 65535)))))
         return {SemanticError::kUnsupportedVersion, std::nullopt};
     if (!wire.has_document_id() || !wire.document_id().has_value() || wire.document_id().value().size() != 16U) {

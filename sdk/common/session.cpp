@@ -735,7 +735,7 @@ class Session::Impl {
                 return {{"ok", false}, {"code", "INVALID_ARGUMENT"}, {"message", e.what()}};
             }
             owner = std::make_unique<runtime::RuntimeComposition>();
-            bool opened = false;
+            bool opened = false, fontsPrepared = false;
             if (j.contains("restore")) {
                 const auto& v = j.at("restore");
                 runtime::DocumentRestoreRequest r;
@@ -746,7 +746,8 @@ class Session::Impl {
                 r.checkpointDigest = byteArray(v.at("checkpointDigest"));
                 r.resourceBinding = decimal(v.at("resourceBinding"));
                 opened =
-                    owner->openDocumentFromSnapshot(r) == runtime::DocumentRestoreStatus::kRestored;
+                    runtime::RuntimePlatformAccess::restoreSessionDocument(*owner, r, startupFontBytes, fontsPrepared) ==
+                    runtime::DocumentRestoreStatus::kRestored;
             } else
                 opened = owner->openDocument(rawId(j.at("documentId")));
             if (!opened) {
@@ -786,7 +787,7 @@ class Session::Impl {
                 if (!owner->bindInitialResourceManifest(manifest, decimal(spec.at("binding"))))
                     return error("RESOURCE_MANIFEST_REJECTED");
             }
-            if (!bindStartupFonts(*owner)) return error("FONT_STARTUP_FAILED");
+            if (!bindStartupFonts(*owner, fontsPrepared)) return error("FONT_STARTUP_FAILED");
             for (unsigned source = 1; source <= 3; ++source)
                 if (!owner->registerSource(source))
                     return error("INPUT_SOURCE_FAILED");

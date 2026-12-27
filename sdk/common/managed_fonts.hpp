@@ -4,7 +4,8 @@
 
 namespace canvas::sdk {
 
-bool bindStartupFonts(runtime::RuntimeComposition&);
+std::span<const std::uint8_t> startupFontBytes(std::string_view hash);
+bool bindStartupFonts(runtime::RuntimeComposition&, bool alreadyConfigured = false);
 
 class FontTransport final {
   public:
