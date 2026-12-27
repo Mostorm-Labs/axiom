@@ -137,21 +137,12 @@ std::size_t SkiaRenderCache::drawHistoricalMasks(SkCanvas& canvas,const Referenc
         if(plan){
             const auto matrix=canvas.getTotalMatrix();
             const bool cull=inkPixels&&matrix.isFinite()&&!matrix.hasPerspective();
-            std::size_t drawn=0;
-            for(const auto& primitive:plan->primitives){
-                if(cull&&primitive->swept){
-                    auto bounds=matrix.mapRect(primitive->bounds);
-                    bounds.outset(3,3);
-                    if(bounds.isFinite()&&!SkRect::Intersects(bounds,SkRect::Make(*inkPixels)))continue;
-                }
-                primitive->draw(canvas);++drawn;
-            }
-            return drawn;
+            return plan->draw(canvas, 0, matrix, cull ? inkPixels : nullptr);
         }
     }
     // Optional preparation denial preserves the original sequential Skia mask
     // evaluator and target. This is not a CPU coverage or whole-frame fallback.
-    if(inkPixels)return drawFeedbackDamageMasks(canvas,entry.record.eraseMasks,*inkPixels);
+    if(inkPixels)return drawFeedbackDamageMasks(canvas,entry.record.eraseMasks,*inkPixels,true);
     drawEraseMasksToSkCanvas(canvas,entry);
     return historicalMaskPathCount(entry);
 }
@@ -168,7 +159,7 @@ void SkiaRenderCache::releaseMaterialSources(bool releaseWorkSurfaces)noexcept{
     if(releaseWorkSurfaces){coverageTargets_.clear();scratch_.reset();scratchLease_.reset();}
     work.retainedBytes=0;work.entries=0;work.coverageBytes=0;work.retainedRunBytes=0;
 }
-void SkiaRenderCache::clear() noexcept {bodyPixels_.reset();work.bodyPixelBytes=0;invalidateStaticScene(false);bodyDependencies_.clear();stagedBodies_=false;stagedMaterial_=false;stagedDemand_=0;stagedCreation_.reset();stagedCreationRoute_.reset();stagedCreationLease_.reset();inkLayers_->clear();maskHistory.reset();work.inkLayerBytes=0;entries_.clear();coverage_.clear();runs_.clear();work.retainedRunBytes=0;resetPreparation("cache-site-142");coverageTargets_.clear();scratch_.reset();scratchLease_.reset();tiles_.reset();tileEntries_.clear();groups_.clear();eraseDamage_={};pendingErase_={};hasPendingErase_=false;groupSourceLeases_.clear();groupMetadataLease_.reset();frame_.reset();work.retainedBytes=0;work.coverageBytes=0;work.entries=0;}
+void SkiaRenderCache::clear() noexcept {clearObjectRuns();bodyPixels_.reset();work.bodyPixelBytes=0;invalidateStaticScene(false);bodyDependencies_.clear();stagedBodies_=false;stagedMaterial_=false;stagedDemand_=0;stagedCreation_.reset();stagedCreationRoute_.reset();stagedCreationLease_.reset();inkLayers_->clear();maskHistory.reset();work.inkLayerBytes=0;entries_.clear();coverage_.clear();runs_.clear();work.retainedRunBytes=0;resetPreparation("cache-site-142");coverageTargets_.clear();scratch_.reset();scratchLease_.reset();tiles_.reset();tileEntries_.clear();groups_.clear();eraseDamage_={};pendingErase_={};hasPendingErase_=false;groupSourceLeases_.clear();groupMetadataLease_.reset();frame_.reset();work.retainedBytes=0;work.coverageBytes=0;work.entries=0;}
 bool SkiaRenderCache::releaseIdleWorkBuffers(const FrameState& current,const WorldToViewAffine& camera,
     const void* target,std::uint64_t resourceEpoch)noexcept{
     const bool matching=frame_&&target_==target&&resourceEpoch_==resourceEpoch&&
@@ -182,6 +173,12 @@ bool SkiaRenderCache::releaseIdleWorkBuffers(const FrameState& current,const Wor
 }
 void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& surface,std::uint64_t resourceEpoch,foundation::ObjectId activeSource,bool transient){
     const auto& f=plan.frame;
+    // Transparent runs may cross a page color change, never a change
+    // in board paint conversion (including cached ink between runs).
+    if (boardMode_ != plan.colorMode) {
+        clear();
+        boardMode_ = plan.colorMode;
+    }
     const bool retryingFrame = !transient && sourceAdmission_ && frame_ && *frame_ == f &&
         target_ == target && surface_ == &surface && resourceEpoch_ == resourceEpoch &&
         groupMetadataOwner_.lock() == budget;
@@ -191,6 +188,8 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
         const auto* compact=std::get_if<CompactStrokeReferenceCommand>(&entry.command);
         return entry.presentationEraseActive&&!entry.presentationEraseMasks.empty()&&compact&&compact->content.get().stroke.config.algorithmVersion==4;
     });
+    if (resourceEpoch_ != resourceEpoch || groupMetadataOwner_.lock() != budget)
+        clearObjectRuns();
     if(resourceEpoch_!=resourceEpoch){bodyPixels_.reset();work.bodyPixelBytes=0;invalidateStaticScene();inkLayers_->clear();work.inkLayerBytes=0;}
     inkLayers_->bindSurfaceBasis(target,resourceEpoch,f.surfaceGeneration.value(),f.viewId.value(),f.metricsGeneration.value());
     resourceEpoch_=resourceEpoch;
@@ -233,9 +232,28 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
             transform_=plan.referenceDrawList.worldToView;++targetEpoch_;return;
         }
     }
-    const bool targetChanged=!frame_||target_!=target||surface_!=&surface||frame_->viewId!=f.viewId||
-        frame_->surfaceGeneration!=f.surfaceGeneration||frame_->metrics!=f.metrics||
-        frame_->metricsGeneration!=f.metricsGeneration;
+    const bool basisChanged = !frame_ || target_ != target || frame_->viewId != f.viewId ||
+        frame_->surfaceGeneration != f.surfaceGeneration || frame_->metrics != f.metrics ||
+        frame_->metricsGeneration != f.metricsGeneration;
+    const bool targetChanged = basisChanged || surface_ != &surface;
+    const auto& next = plan.referenceDrawList.worldToView;
+    // A moving zoom would throw away the raster on the very next frame.
+    // Draw at native resolution while the linear transform changes, then
+    // bake once it settles. Integer translations can already reuse crops.
+    canonicalObjects_ = !transient && (basisChanged ||
+        (transform_.a == next.a && transform_.b == next.b &&
+         transform_.c == next.c && transform_.d == next.d));
+    // DXGI rotates wrapped backbuffers. Object pixels never borrow a
+    // backbuffer and are portable only within one compatible Ganesh
+    // context, provider and surface generation. Do not dereference the
+    // previous frame's borrowed surface after resize or device loss.
+    const auto* context = surface.recordingContext();
+    if (!options.enabled || basisChanged || (!context && targetChanged) || context != objectContext_ ||
+        surface.imageInfo() != objectInfo_ || !(surface.props() == objectProps_))
+        clearObjectRuns();
+    objectContext_ = context;
+    objectInfo_ = surface.imageInfo();
+    objectProps_ = surface.props();
     const bool changed=targetChanged||transform_!=plan.referenceDrawList.worldToView;
     if(changed || !transient || activeSource_!=activeSource) invalidateStaticScene();
     if(changed){bodyPixels_.reset();work.bodyPixelBytes=0;inkLayers_->clearDeviceLayers();work.inkLayerBytes=0;}
@@ -255,6 +273,9 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
     const bool trackLocal = sameBasis && !transient && !options.tileCandidate && options.enabled &&
         plan.referenceDrawList.entries.size() > options.maxEntries;
     auto updates=groups_.update(plan.referenceDrawList.entries,plan.referenceDrawList.viewportClip,resourceEpoch,trackLocal);
+    // Recreated groups restart their revision counters. Drop stale
+    // stamps here, including on frames presented via another fast path.
+    pruneObjectRuns();
     localDamage_ = updates.local;
     scenePixelsUnchanged_ = sameBasis && updates.contributions.empty() && updates.erase.continuous &&
         !updates.erase.active && !updates.erase.bounds;
@@ -1334,6 +1355,10 @@ bool SkiaRenderCache::acquireWorkSurface(SkCanvas& canvas,sk_sp<SkSurface>& targ
         allocationFailure_=Preparation::kRejected;return false;
     }
     auto token=budget?budget->reserve(kind,bytes,true):std::optional<std::uint64_t>{};
+    if (budget && !token && mandatory && !objectRuns_.empty()) {
+        clearObjectRuns();
+        token = budget->reserve(kind, bytes, true);
+    }
     if(budget&&!token&&mandatory&&validationProofs){validationProofs->reclaimFor(budget);token=budget->reserve(kind,bytes,true);}
 #if defined(AXIOM_TRANSIENT_DISPLAY_TESTS)
     if(budget&&!token&&mandatory&&temporaryRetirementReserveDenied)temporaryRetirementReserveDenied();

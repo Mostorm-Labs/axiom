@@ -9,18 +9,24 @@
 #include "../src/navigation_pixel_validity.hpp"
 #include "../src/navigation_source_snapshot.hpp"
 #include "../src/skia_render_cache_internal.hpp"
+#include "../src/transient_display_state.hpp"
+#include "canvas/render/skia_text_resources.hpp"
 #include "../src/compact_raster_internal.hpp"
 #include "../src/compact_contour_skia_path.hpp"
 #include "../src/skia_geometry_internal.hpp"
 #include "../../interaction/src/partial_erase_geometry.hpp"
 #include "include/core/SkPathUtils.h"
 #include "include/utils/SkNoDrawCanvas.h"
+#include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkPicture.h"
+#include "include/core/SkPictureRecorder.h"
 #include "include/core/SkSurface.h"
 #include <type_traits>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #if defined(G5_TEST_WEBGL)
 #include "exact_contour_replay_oracle.hpp"
 #include "navigation_alpha_mask_oracle.hpp"
@@ -109,6 +115,93 @@ FramePlan plan(std::uint64_t frameId, std::vector<ReferenceTraversalEntry> entri
     list.worldToView=transform; list.entries=std::move(entries);
     return FramePlan{frame, std::move(list),background,transparent};
 }
+
+void checkBackgroundBatching() {
+    using foundation::BackgroundMode;
+    class PatternCounter final : public SkNoDrawCanvas {
+    public:
+        PatternCounter() : SkNoDrawCanvas(256, 128) {}
+        unsigned rects = 0, marks = 0;
+        void onDrawRect(const SkRect&, const SkPaint& paint) override {
+            require(paint.getShader(), "missing background shader");
+            ++rects;
+        }
+        void onDrawPoints(PointMode, size_t, const SkPoint[], const SkPaint&) override { ++marks; }
+        void onDrawOval(const SkRect&, const SkPaint&) override { ++marks; }
+    };
+    const auto draw = [](BackgroundMode mode, WorldToViewAffine camera, float dpr = 1,
+                         foundation::WorldRect clip = {0, 0, 256, 128}) {
+        const foundation::DocumentBackground paper{mode, {0, 0, 1, 1}, {1, 0, 0, .5F}};
+        const auto frame = plan(1, {}, 1, camera, clip, paper, false, dpr);
+        PatternCounter count;
+        internal::drawReferenceBackgroundToSkCanvas(count, frame);
+        require(count.rects == 1 && count.marks == 0, "background must use one shader rect");
+        SkBitmap pixels;
+        pixels.allocN32Pixels(256, 128);
+        SkCanvas canvas(pixels);
+        internal::drawReferenceBackgroundToSkCanvas(canvas, frame);
+        return pixels;
+    };
+    const auto red = [](const SkBitmap& bitmap, int x, int y) {
+        return int(SkColorGetR(bitmap.getColor(x, y)));
+    };
+    // Replay the recorded GPU shader on raster. The integrated weights are
+    // native Ganesh drawCircle references for this fractional camera phase.
+    for (const auto& [dpr, expected] : {std::pair{1.F, 5.70}, {1.5F, 10.74}, {2.F, 18.55}}) {
+        const foundation::DocumentBackground paper{BackgroundMode::kDots, {0, 0, 0, 1}, {1, 1, 1, 1}};
+        const auto frame = plan(1, {}, 1, {1.25, 0, 0, 1.25, -43.25, 72.75},
+                                {0, 0, 256, 128}, paper, false, dpr);
+        SkPictureRecorder recorder;
+        internal::drawReferenceBackgroundToSkCanvas(*recorder.beginRecording(256, 128), frame);
+        SkBitmap result;
+        result.allocN32Pixels(256, 128);
+        SkCanvas canvas(result);
+        canvas.clear(SK_ColorBLACK);
+        canvas.drawPicture(recorder.finishRecordingAsPicture());
+        double sum = 0, xMoment = 0, yMoment = 0;
+        const int size = static_cast<int>(30 * dpr);
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                const double coverage = red(result, x, y) / 255.;
+                sum += coverage;
+                xMoment += coverage * (x + .5);
+                yMoment += coverage * (y + .5);
+            }
+        }
+        require(std::abs(sum / expected - 1) < .04, "dot contrast changed at fractional phase");
+        require(std::hypot(xMoment / sum - 16.75 * dpr, yMoment / sum - 12.75 * dpr) < .08,
+                "dot AA shifted center");
+    }
+    // An integral number of both 24-unit cells and 512-unit paper repeats.
+    // Converting this translation to float first would lose the subpixel pan.
+    constexpr double shift = 1536.0 * 1'000'000;
+    for (auto mode : {BackgroundMode::kDots, BackgroundMode::kGrid, BackgroundMode::kNotebook}) {
+        const auto nearby = draw(mode, {1, 0, 0, 1, -3.25, 5.75}, 2);
+        const auto distant = draw(mode, {1, 0, 0, 1, shift - 3.25, 5.75 - shift}, 2);
+        for (int y = 0; y < 128; ++y) {
+            for (int x = 0; x < 256; ++x) {
+                require(nearby.getColor(x, y) == distant.getColor(x, y), "large pan changed pattern phase");
+            }
+        }
+        require(red(nearby, 41, 59) >= 125 && red(nearby, 35, 52) < 25, "HiDPI pattern phase");
+    }
+    const auto grid = draw(BackgroundMode::kGrid, {1, 0, 0, 1, .5, .5});
+    require(std::abs(red(grid, 24, 12) - 128) <= 1 && std::abs(red(grid, 24, 24) - 192) <= 1,
+            "translucent grid must composite both strokes at crossings");
+    const auto dense = draw(BackgroundMode::kDots, {.5, 0, 0, .5, 0, 0});
+    const auto sparse = draw(BackgroundMode::kDots, {.499, 0, 0, .499, 0, 0});
+    require(red(dense, 12, 12) > 100 && !red(sparse, 12, 12) && red(sparse, 24, 24) > 100,
+            "12 logical pixel density threshold");
+    const auto wide = draw(BackgroundMode::kGrid, {}, 1, {8, 0, 12300, 128});
+    require(!red(wide, 0, 12) && !red(wide, 24, 12) && red(wide, 48, 12) > 55,
+            "clip and 512-cell density cap");
+    const auto fractional = draw(BackgroundMode::kGrid, {.67, 0, 0, .67, -2.5, 0}, 1.25F);
+    require(red(fractional, 17, 9) > 70 && red(fractional, 238, 9) > 70 && !red(fractional, 230, 9),
+            "fractional tile pitch rounded during repetition");
+    const auto rotated = draw(BackgroundMode::kNotebook, {0, 1, -1, 0, 0, 0});
+    require(red(rotated, 24, 12) > 55 && red(rotated, 12, 24) < 25, "rotated notebook rules");
+}
+
 ReferenceTraversalEntry stroke(std::uint64_t id, double y=40) {
     semantic::ObjectRecord object; object.id=ObjectId::fromUint64(id);
     object.kind=semantic::ObjectKind::kVectorStroke; object.kind_version=3;
@@ -455,14 +548,17 @@ void checkLocalEditPresentation() {
     std::uint64_t serial=0;
     auto check=[&](bool local, WorldToViewAffine camera={}, foundation::DocumentBackground background={}) {
         const auto frame=plan(++serial,scene,target.generation(),camera,{0,0,256,128},background);
-        const auto before=renderer.renderCacheWork().directGroups;
+        // A full repaint may composite retained groups. Account for both
+        // fresh rasterization and cache hits to distinguish local repair.
+        const auto before=renderer.renderCacheWork();
         auto result=renderer.renderFrame(target,frame,nullptr,&slice);
         for (unsigned i=0;i<32 && result.code==BackendSubmissionCode::kRetry;++i)
             result=renderer.renderFrame(target,frame,nullptr,&slice);
         require(result.code==BackendSubmissionCode::kAccepted,"local edit submission");
         require(oracle.renderFrame(reference,frame).code==BackendSubmissionCode::kAccepted &&
                 pixels(target)==pixels(reference),"local edit differs from full paint");
-        const auto draws=renderer.renderCacheWork().directGroups-before;
+        const auto after=renderer.renderCacheWork();
+        const auto draws=(after.rasterizedGroups-before.rasterizedGroups)+(after.hits-before.hits);
         require(local ? draws<16 : draws>=1024, local ? "unchanged shapes repainted" : "unsafe scene reuse");
     };
     check(false);
@@ -3499,6 +3595,197 @@ void checkWhiteCoverageBlend() {
     std::cout<<"white v4 coverage uses fixed-function SrcOver PASS\n";
 }
 #endif
+void checkLayerBounds() {
+    using semantic::ObjectKind;
+    using semantic::ObjectRecord;
+    using semantic::SolidStroke;
+    class Counter final : public SkNoDrawCanvas {
+    public:
+        Counter() : SkNoDrawCanvas(256, 128) {}
+        std::vector<SkRect> layers;
+        SaveLayerStrategy getSaveLayerStrategy(const SaveLayerRec& rec) override {
+            require(rec.fBounds && rec.fBounds->isFinite() && !rec.fBounds->isEmpty(), "layer needs finite bounds");
+            layers.push_back(getTotalMatrix().mapRect(*rec.fBounds));
+            return SkNoDrawCanvas::getSaveLayerStrategy(rec);
+        }
+    };
+    SkiaTextResources text;
+    const auto draw = [&](SkCanvas& canvas, const FramePlan& frame) {
+        const int before = canvas.getSaveCount();
+        internal::drawValidatedReferenceRangeToSkCanvas(canvas, frame, 0, frame.referenceDrawList.entries.size(),
+                                                       nullptr, &text);
+        require(canvas.getSaveCount() == before, "unbalanced object isolation");
+    };
+    const auto render = [&](const FramePlan& frame, SkColor backdrop = SK_ColorTRANSPARENT) {
+        SkBitmap bitmap;
+        bitmap.allocN32Pixels(256, 128);
+        SkCanvas canvas(bitmap);
+        canvas.clear(backdrop);
+        draw(canvas, frame);
+        return bitmap;
+    };
+    const auto count = [&](const FramePlan& frame, unsigned expected) {
+        Counter counter;
+        draw(counter, frame);
+        require(counter.layers.size() == expected, "wrong number of isolated sources");
+        for (const auto& layer : counter.layers)
+            require(layer.width() < 224 && layer.height() < 128, "small object isolated the viewport");
+        return counter.layers;
+    };
+    const auto object = [](ObjectKind kind, float opacity, bool sketch) {
+        ObjectRecord source;
+        source.id = ObjectId::fromUint64(42);
+        source.kind = kind;
+        source.kind_version = 1;
+        source.transform.tx = 38;
+        source.transform.ty = 21;
+        source.properties.entries = {
+            {3U, opacity},
+            {0x100U, semantic::FillStyleValue{semantic::SolidFill{{1, 0, 0, 1}}}},
+            {0x101U, semantic::StrokeStyleValue{SolidStroke{{0, 0, 1, 1}, 8, semantic::StrokeCap::kRound,
+                                                           semantic::RoundJoin{}}}}
+        };
+        if (sketch) source.properties.entries.push_back({0x102U, semantic::SketchStyleV1{1, 789, 2, true}});
+        ReferenceTraversalEntry entry;
+        if (kind == ObjectKind::kSticky) {
+            semantic::StickyContent note{48, 30};
+            source.content = note;
+            entry.command = StickyReferenceCommand{note};
+        } else if (kind == ObjectKind::kSection) {
+            semantic::SectionContent section{{0, 0, 48, 30}, "Caption", 4, 14};
+            source.content = section;
+            auto title = std::make_shared<text::TextLayoutSnapshot>();
+            title->overflow = true;
+            title->localBounds = {0, 0, 30, 10};
+            entry.command = SectionReferenceCommand{section, title};
+        } else if (kind == ObjectKind::kConnector) {
+            semantic::ConnectorContent line{{semantic::FreePointEndpoint{{0, 4}}},
+                                             {semantic::FreePointEndpoint{{48, 26}}}};
+            source.content = line;
+            source.properties.entries.erase(source.properties.entries.begin() + 1);
+            source.properties.entries.push_back({0x201U, semantic::ConnectorDecorationValue::kArrow});
+            entry.command = ConnectorReferenceCommand{line};
+        } else {
+            semantic::ShapeContent shape{1, 48, 30};
+            source.content = shape;
+            entry.command = ShapeReferenceCommand{shape};
+        }
+        entry.record = projectRuntimeScene({&source, 1}, semantic::SemanticGeneration{1}).records.front();
+        return entry;
+    };
+    for (auto kind : {ObjectKind::kShape, ObjectKind::kSticky, ObjectKind::kSection, ObjectKind::kConnector}) {
+        for (bool sketch : {false, true}) {
+            count(plan(1, {object(kind, 1, sketch)}), kind == ObjectKind::kSticky ? 1 : 0);
+            auto entry = object(kind, .5F, sketch);
+            const auto frame = plan(2, {entry});
+            count(frame, 1);
+            const auto bitmap = render(frame);
+            int maximum = 0;
+            for (int y = 0; y < bitmap.height(); ++y)
+                for (int x = 0; x < bitmap.width(); ++x)
+                    maximum = std::max(maximum, int(SkColorGetA(bitmap.getColor(x, y))));
+            require(maximum == 128, "overlapping strokes or child elements applied group opacity twice");
+            if (kind == ObjectKind::kSection)
+                require(SkColorGetA(bitmap.getColor(55, 12)) == 128, "section caption escaped its opacity group");
+            if (kind != ObjectKind::kConnector)
+                require(SkColorGetA(bitmap.getColor(55, 35)) == 128, "missing translucent fill");
+
+            // The oversized reference forces the same painter to use the full
+            // viewport. Every one of its covered pixels must fit the real layer.
+            entry.record.transform = {.94, .28, -.24, .88, 40.25, 16.25};
+            const auto transformed = [&](const ReferenceTraversalEntry& value) {
+                return plan(3, {value}, 1, {1, 0, 0, 1, -2.25, 1.25}, {0, 0, 128, 64}, {}, true, 2);
+            };
+            const auto bounded = transformed(entry);
+            const auto bounds = count(bounded, 1).front();
+            const auto actual = render(bounded);
+            entry.record.visualBounds = {-512, -512, 512, 512};
+            const auto full = render(transformed(entry));
+            int solid = 0;
+            for (int y = 0; y < full.height(); ++y) for (int x = 0; x < full.width(); ++x) {
+                const auto alpha = SkColorGetA(full.getColor(x, y));
+                if (!alpha) continue;
+                require(bounds.contains(x + .5F, y + .5F), "layer bounds clipped a rotated antialiased edge");
+                if (alpha > 100) {
+                    ++solid;
+                    require(SkColorGetA(actual.getColor(x, y)) > 80, "rotated object lost a solid edge");
+                }
+            }
+            require(solid > 100, "missing transformed geometry");
+        }
+    }
+    // A standalone preview can replace the projected stroke. Its double
+    // coordinates and support radius must survive the conversion to SkRect.
+    auto replacement = stroke(73);
+    auto previewStroke = std::get<CompactStrokeReferenceCommand>(replacement.command).content.get();
+    previewStroke.stroke.config.size = 6.125;
+    previewStroke.stroke.knots = {{34.375, 85.625, 32768}, {112.875, 97.75, 48000}};
+    replacement.command = CompactStrokeReferenceCommand{previewStroke};
+    replacement.presentationOpacity = .5F;
+    const auto support = count(plan(4, {replacement}), 1).front();
+    require(support == SkRect::MakeLTRB(26.25F, 77.5F, 121.F, 105.875F),
+            "fractional replacement support or two-pixel AA margin lost");
+
+    auto note = object(ObjectKind::kSticky, 1, false);
+    note.record.properties.entries.pop_back(); // no border obscuring the cutout
+    const auto paper = render(plan(4, {note}), SK_ColorGREEN);
+    require(paper.getColor(85, 50) == SK_ColorGREEN && paper.getColor(70, 40) == SK_ColorRED,
+            "sticky Clear crossed the isolated paper");
+
+    const auto ink = [](int id, semantic::ColorValue color) {
+        semantic::StrokeRecord stroke;
+        stroke.brush.nominal_size = 10;
+        stroke.brush.color = color;
+        stroke.brush.opacity = 1;
+        stroke.data = semantic::VectorStrokeData{{{{12, 32}, .5, {}}, {{112, 32}, .5, {}}}};
+        semantic::VectorStrokeContent content{stroke};
+        ObjectRecord o;
+        o.id = ObjectId::fromUint64(id);
+        o.kind = ObjectKind::kVectorStroke;
+        o.kind_version = 1;
+        o.content = content;
+        return ReferenceTraversalEntry{projectRuntimeScene({&o, 1}, semantic::SemanticGeneration{1}).records.front(),
+                                       true, VectorStrokeReferenceCommand{content}};
+    };
+    const auto lower = ink(1, {1, 0, 0, 1});
+    auto upper = ink(2, {0, 0, 1, .5F});
+    const auto mask = [](double x) {
+        semantic::SweptCircleMask sweep{{{{{x, 8}, 5}, {{x, 56}, 5}, {x, 24}, {x, 40}}}};
+        return semantic::EraseMaskRecord{ObjectId::fromUint64(5), sweep};
+    };
+    count(plan(5, {lower, upper}, 1, {}, {0, 0, 256, 128}, {}, true), 0);
+    upper.record.eraseMasks.push_back(mask(42));
+    count(plan(6, {lower, upper}), 1);
+    const auto committed = render(plan(6, {lower, upper}), SK_ColorGREEN);
+    require(committed.getColor(42, 32) == SK_ColorRED && committed.getColor(42, 20) == SK_ColorGREEN,
+            "permanent erase punched through lower ink or backdrop");
+    upper.presentationEraseActive = true;
+    upper.presentationEraseMasks.push_back(mask(81));
+    upper.presentationOpacity = .5F;
+    const auto preview = plan(7, {lower, upper});
+    count(preview, 1);
+    const auto erased = render(preview, SK_ColorGREEN);
+    require(erased.getColor(42, 32) == SK_ColorRED && erased.getColor(81, 32) == SK_ColorRED &&
+            erased.getColor(81, 20) == SK_ColorGREEN && std::abs(int(SkColorGetB(erased.getColor(60, 32))) - 64) <= 1,
+            "combined feedback opacity and erase masks changed the backdrop");
+
+    auto ghost = object(ObjectKind::kShape, 1, true);
+    ObjectRecord a;
+    a.kind = ghost.record.kind;
+    a.properties = ghost.record.properties;
+    a.content = ghost.record.content.get();
+    a.transform = ghost.record.transform;
+    auto b = a;
+    b.transform.tx += 32;
+    EditingOverlay overlay(preview.frame);
+    overlay.setCreationHover({a, b, std::nullopt});
+    Counter hover;
+    internal::drawTransientChrome(hover, preview, overlay);
+    require(hover.layers.size() == 1 && hover.layers.front().width() < 120 &&
+            hover.layers.front().contains(40, 30) && hover.layers.front().contains(115, 30),
+            "creation hover must use a single bounded sibling group");
+}
+
 void checkOpaqueObjectLayers() {
     class LayerCounter final : public SkNoDrawCanvas {
     public:
@@ -3727,6 +4014,10 @@ void checkMaskedCanonicalPreparation(bool gpuV4=false) {
 int main(int argc,char** argv) {
     const bool gpuCandidate=argc>1&&std::string_view(argv[1])=="--gpu-candidate";
     try {
+        if (argc > 1 && std::string_view(argv[1]) == "--background-batching") {
+            checkBackgroundBatching();
+            return finishNative(0);
+        }
         if (argc>1 && std::string_view(argv[1])=="--local-edit-presentation") {
             checkLocalEditPresentation();
             checkDenseLocalEditCoverage(0);
@@ -3791,6 +4082,10 @@ int main(int argc,char** argv) {
         }
         if (argc > 1 && std::string_view(argv[1]) == "--retained-viewport-edge") {
             checkRetainedViewportEdge();
+            return finishNative(0);
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--layer-bounds") {
+            checkLayerBounds();
             return finishNative(0);
         }
         if (argc > 1 && std::string_view(argv[1]) == "--opaque-object-layers") {

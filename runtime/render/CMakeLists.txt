@@ -91,7 +91,7 @@ if(CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR CANVAS_RENDER_ENABLE_SKIA_PROGRAMMABLE_
       add_custom_command(OUTPUT "${CANVAS_CHALK_GENERATED_DIR}/crayon_${part}_v3_sksl.hpp"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
                 "${CANVAS_CHALK_GENERATED_DIR}/crayon_${part}_v3_sksl.hpp" "kCrayon_${part}_v3"
-                "${PROJECT_SOURCE_DIR}/runtime/ink/assets/crayon-material-v3/${part}.sksl"
+                "${PROJECT_SOURCE_DIR}/runtime/ink/assets/crayon-material-v3/${part}.sksl" --coverage-batch
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
                 "${PROJECT_SOURCE_DIR}/runtime/ink/assets/crayon-material-v3/${part}.sksl")
       list(APPEND CANVAS_COMPACT_MATERIAL_HEADERS "${CANVAS_CHALK_GENERATED_DIR}/crayon_${part}_v3_sksl.hpp")
@@ -99,19 +99,19 @@ if(CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR CANVAS_RENDER_ENABLE_SKIA_PROGRAMMABLE_
     set(directional_crayon "${PROJECT_SOURCE_DIR}/runtime/ink/assets/crayon-directional-v1/coverage.sksl")
     add_custom_command(OUTPUT "${CANVAS_CHALK_GENERATED_DIR}/crayon_directional_sksl.hpp"
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
-              "${CANVAS_CHALK_GENERATED_DIR}/crayon_directional_sksl.hpp" kDirectionalCrayon "${directional_crayon}"
+              "${CANVAS_CHALK_GENERATED_DIR}/crayon_directional_sksl.hpp" kDirectionalCrayon "${directional_crayon}" --coverage-batch
       DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py" "${directional_crayon}")
     list(APPEND CANVAS_COMPACT_MATERIAL_HEADERS "${CANVAS_CHALK_GENERATED_DIR}/crayon_directional_sksl.hpp")
     set(dry_edge_crayon "${PROJECT_SOURCE_DIR}/runtime/ink/assets/crayon-dry-edge-v1/coverage.sksl")
     add_custom_command(OUTPUT "${CANVAS_CHALK_GENERATED_DIR}/crayon_dry_edge_sksl.hpp"
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
-              "${CANVAS_CHALK_GENERATED_DIR}/crayon_dry_edge_sksl.hpp" kDryEdgeCrayon "${dry_edge_crayon}"
+              "${CANVAS_CHALK_GENERATED_DIR}/crayon_dry_edge_sksl.hpp" kDryEdgeCrayon "${dry_edge_crayon}" --coverage-batch
       DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py" "${dry_edge_crayon}")
     list(APPEND CANVAS_COMPACT_MATERIAL_HEADERS "${CANVAS_CHALK_GENERATED_DIR}/crayon_dry_edge_sksl.hpp")
     set(mottled_crayon "${PROJECT_SOURCE_DIR}/runtime/ink/assets/crayon-mottled-v1/coverage.sksl")
     add_custom_command(OUTPUT "${CANVAS_CHALK_GENERATED_DIR}/crayon_mottled_sksl.hpp"
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
-              "${CANVAS_CHALK_GENERATED_DIR}/crayon_mottled_sksl.hpp" kMottledCrayon "${mottled_crayon}"
+              "${CANVAS_CHALK_GENERATED_DIR}/crayon_mottled_sksl.hpp" kMottledCrayon "${mottled_crayon}" --coverage-batch
       DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py" "${mottled_crayon}")
     list(APPEND CANVAS_COMPACT_MATERIAL_HEADERS "${CANVAS_CHALK_GENERATED_DIR}/crayon_mottled_sksl.hpp")
     foreach(part coverage material)
@@ -128,20 +128,20 @@ if(CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR CANVAS_RENDER_ENABLE_SKIA_PROGRAMMABLE_
       add_custom_command(OUTPUT "${CANVAS_CHALK_GENERATED_DIR}/watercolor_wash_${part}_sksl.hpp"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
                 "${CANVAS_CHALK_GENERATED_DIR}/watercolor_wash_${part}_sksl.hpp" "kWatercolorWash_${part}"
-                "${watercolor_wash}"
+                "${watercolor_wash}" --coverage-batch
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py" "${watercolor_wash}")
       list(APPEND CANVAS_COMPACT_MATERIAL_HEADERS "${CANVAS_CHALK_GENERATED_DIR}/watercolor_wash_${part}_sksl.hpp")
     endforeach()
     set(chalk_grain_edge "${PROJECT_SOURCE_DIR}/runtime/ink/assets/chalk-grain-edge-v1/coverage.sksl")
     add_custom_command(OUTPUT "${CANVAS_CHALK_GENERATED_DIR}/chalk_grain_edge_sksl.hpp"
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
-              "${CANVAS_CHALK_GENERATED_DIR}/chalk_grain_edge_sksl.hpp" kChalkGrainEdge "${chalk_grain_edge}"
+              "${CANVAS_CHALK_GENERATED_DIR}/chalk_grain_edge_sksl.hpp" kChalkGrainEdge "${chalk_grain_edge}" --coverage-batch
       DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py" "${chalk_grain_edge}")
     list(APPEND CANVAS_COMPACT_MATERIAL_HEADERS "${CANVAS_CHALK_GENERATED_DIR}/chalk_grain_edge_sksl.hpp")
     set(pencil_graphite "${PROJECT_SOURCE_DIR}/runtime/ink/assets/pencil-graphite-v1/coverage.sksl")
     add_custom_command(OUTPUT "${CANVAS_CHALK_GENERATED_DIR}/pencil_graphite_sksl.hpp"
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
-              "${CANVAS_CHALK_GENERATED_DIR}/pencil_graphite_sksl.hpp" kPencilGraphite "${pencil_graphite}"
+              "${CANVAS_CHALK_GENERATED_DIR}/pencil_graphite_sksl.hpp" kPencilGraphite "${pencil_graphite}" --coverage-batch
       DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py" "${pencil_graphite}")
     list(APPEND CANVAS_COMPACT_MATERIAL_HEADERS "${CANVAS_CHALK_GENERATED_DIR}/pencil_graphite_sksl.hpp")
     add_custom_target(canvas_compact_material_assets DEPENDS ${CANVAS_COMPACT_MATERIAL_HEADERS})
@@ -157,7 +157,7 @@ if(CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR CANVAS_RENDER_ENABLE_SKIA_PROGRAMMABLE_
     add_custom_command(OUTPUT "${CANVAS_CHALK_GENERATED_DIR}/ink_coverage_v3_sksl.hpp"
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
               "${CANVAS_CHALK_GENERATED_DIR}/ink_coverage_v3_sksl.hpp" kInkCoverageV3Sksl
-              "${PROJECT_SOURCE_DIR}/runtime/ink/assets/compact-material-v3/coverage.sksl"
+              "${PROJECT_SOURCE_DIR}/runtime/ink/assets/compact-material-v3/coverage.sksl" --coverage-batch
       DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
               "${PROJECT_SOURCE_DIR}/runtime/ink/assets/compact-material-v3/coverage.sksl")
     add_custom_target(canvas_compact_coverage_v3_assets DEPENDS "${CANVAS_CHALK_GENERATED_DIR}/ink_coverage_v3_sksl.hpp")
@@ -228,7 +228,7 @@ if(CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR CANVAS_RENDER_ENABLE_SKIA_PROGRAMMABLE_
     endif()
     target_sources(canvas_runtime_render PRIVATE src/cpu_worker_protocol.cpp)
     target_sources(canvas_runtime_render PRIVATE src/skia_renderer.cpp src/navigation_overview.cpp src/compact_preview_coverage.cpp src/material_preview_cache.cpp)
-    target_sources(canvas_runtime_render PRIVATE src/skia_render_cache.cpp src/skia_ink_layers.cpp src/skia_mask_history.cpp src/skia_navigation_tiles.cpp src/skia_prepared_geometry.cpp
+    target_sources(canvas_runtime_render PRIVATE src/skia_render_cache.cpp src/skia_object_runs.cpp src/skia_ink_layers.cpp src/skia_mask_history.cpp src/skia_navigation_tiles.cpp src/skia_prepared_geometry.cpp
         src/prepared_body_job.cpp src/navigation_pixel_validity.cpp)
     target_sources(canvas_runtime_render PRIVATE src/skia_brush_renderer.cpp)
     target_link_libraries(canvas_runtime_render PRIVATE CanvasSkia::Skia CanvasSkia::Paragraph)
@@ -388,6 +388,21 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
     add_executable(axiom_erase_hit_tests tests/erase_hit_test.cpp)
     target_link_libraries(axiom_erase_hit_tests PRIVATE canvas_runtime_render)
     add_test(NAME G5EraseExactHit COMMAND axiom_erase_hit_tests)
+    add_executable(axiom_render_batch_tests tests/skia_batch_test.cpp)
+    target_link_libraries(axiom_render_batch_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
+    target_compile_definitions(axiom_render_batch_tests PRIVATE G47_LATIN_FONT="${CanvasSkia_FONT_PATH}")
+    if(MSVC)
+        target_compile_options(axiom_render_batch_tests PRIVATE /GR-)
+    else()
+        target_compile_options(axiom_render_batch_tests PRIVATE -fno-rtti)
+    endif()
+    add_test(NAME G5SkiaBatch COMMAND axiom_render_batch_tests)
+    add_executable(axiom_render_object_run_tests tests/skia_object_run_test.cpp)
+    target_link_libraries(axiom_render_object_run_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
+    target_compile_definitions(axiom_render_object_run_tests PRIVATE
+      G47_LATIN_FONT="${CanvasSkia_FONT_PATH}"
+      G47_IMAGE_FIXTURE="${PROJECT_SOURCE_DIR}/verification/fixtures/g47/image-stripes.png")
+    add_test(NAME G5SkiaObjectRuns COMMAND axiom_render_object_run_tests)
     add_executable(axiom_render_cache_tests tests/render_cache_test.cpp)
     target_link_libraries(axiom_render_cache_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
     target_include_directories(axiom_render_cache_tests PRIVATE "${CANVAS_SKIA_SDK_ROOT}")
@@ -397,8 +412,10 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
         target_compile_options(axiom_render_cache_tests PRIVATE -fno-rtti)
     endif()
     add_test(NAME G5RenderCache COMMAND axiom_render_cache_tests)
+    add_test(NAME G5BackgroundBatching COMMAND axiom_render_cache_tests --background-batching)
     add_test(NAME LocalEditPresentation COMMAND axiom_render_cache_tests --local-edit-presentation)
     add_test(NAME G5OpaqueObjectLayers COMMAND axiom_render_cache_tests --opaque-object-layers)
+    add_test(NAME G5LayerBounds COMMAND axiom_render_cache_tests --layer-bounds)
     add_test(NAME G5RetainedViewportEdge COMMAND axiom_render_cache_tests --retained-viewport-edge)
     add_test(NAME G5NavigationParentProbe COMMAND axiom_render_cache_tests --navigation-parent-probe)
     add_test(NAME G5ZoomInAfterInk COMMAND axiom_render_cache_tests --zoom-in-after-ink)
@@ -591,9 +608,7 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
     add_test(NAME G4SkiaBrushPrimitiveDab COMMAND axiom_render_skia_brush_primitive_tests)
     add_executable(axiom_render_chalk_texture_tests
         tests/chalk_texture_test.cpp)
-    target_link_libraries(axiom_render_chalk_texture_tests PRIVATE canvas_runtime_render)
-    target_include_directories(axiom_render_chalk_texture_tests PRIVATE
-      "${CANVAS_SKIA_SDK_ROOT}")
+    target_link_libraries(axiom_render_chalk_texture_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
     target_compile_features(axiom_render_chalk_texture_tests PRIVATE cxx_std_20)
     if(MSVC)
       target_compile_options(axiom_render_chalk_texture_tests
@@ -607,10 +622,7 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
     add_test(NAME G4SkiaChalkTexture COMMAND axiom_render_chalk_texture_tests)
     add_executable(axiom_render_chalk_continuous_texture_tests
         tests/chalk_continuous_texture_test.cpp)
-    target_link_libraries(axiom_render_chalk_continuous_texture_tests PRIVATE canvas_runtime_render)
-    target_include_directories(axiom_render_chalk_continuous_texture_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/runtime/render/include
-        "${CANVAS_SKIA_SDK_ROOT}")
+    target_link_libraries(axiom_render_chalk_continuous_texture_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
     target_compile_features(axiom_render_chalk_continuous_texture_tests PRIVATE cxx_std_20)
     if(MSVC)
       target_compile_options(axiom_render_chalk_continuous_texture_tests
@@ -884,10 +896,10 @@ if(CANVAS_RENDER_BUILD_TESTS AND BUILD_TESTING)
 
     if(MSVC)
         target_compile_options(axiom_render_frame_orchestration_tests
-            PRIVATE /W4 /permissive- /WX /EHsc)
+            PRIVATE /W4 /permissive- /WX /EHsc /UNDEBUG)
     else()
         target_compile_options(axiom_render_frame_orchestration_tests
-            PRIVATE -Wall -Wextra -Wpedantic -Werror)
+            PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
     endif()
 
     add_test(NAME G3FrameOrchestration COMMAND axiom_render_frame_orchestration_tests)

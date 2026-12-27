@@ -22,6 +22,29 @@ inline SkPath compactContourRibbon(std::span<const ink::ContourPatch> patches) {
         path.quadTo(scalar(p.rightControl.x),scalar(p.rightControl.y),scalar(p.rightStart.x),scalar(p.rightStart.y));}
     path.close();return path.detach();
 }
+// Reject offscreen pairs before allocating their paths. Use the same
+// control hull that SkPath::getBounds() would report for this ribbon.
+inline SkRect contourPairBounds(const ink::ContourPatch& a, const ink::ContourPatch& b) {
+    const auto point = [](const ink::ContourPoint& p) { return SkPoint{float(p.x), float(p.y)}; };
+    const SkPoint hull[]{point(a.leftStart), point(a.leftControl), point(a.leftEnd),
+                         point(b.leftControl), point(b.leftEnd), point(b.rightEnd),
+                         point(b.rightControl), point(b.rightStart), point(a.rightControl), point(a.rightStart)};
+    return SkRect::BoundsOrEmpty(hull);
+}
+inline void drawContourCap(SkCanvas& canvas, const foundation::InkBrushConfig& config,
+                           const ink::ContourCap& cap, const SkPaint& paint) {
+    if (canvas.recordingContext() && config.family != foundation::InkFamily::kMarker) {
+        canvas.drawCircle(float(cap.x), float(cap.y), float(cap.radius), paint);
+        return;
+    }
+    SkAutoCanvasRestore restore(&canvas, true);
+    canvas.translate(float(cap.x), float(cap.y));
+    if (config.family == foundation::InkFamily::kMarker) {
+        canvas.rotate(float(config.markerAngle * 57.29577951308232));
+        canvas.scale(1, float(config.markerFlatness));
+    }
+    canvas.drawCircle(0, 0, float(cap.radius), paint);
+}
 inline SkRect compactContourCapBounds(const ink::ContourCap& cap){
     const auto x=float(cap.x),y=float(cap.y),r=float(cap.radius);
     const auto inf=std::numeric_limits<float>::infinity();
@@ -34,7 +57,7 @@ inline SkRect compactContourBounds(const ink::CompactContour& contour){
     auto bounds=SkRect::MakeEmpty();bool unknown=false;
     const auto join=[&](SkRect b){if(b.isEmpty()||!b.isFinite())unknown=true;else bounds.join(b);};
     for(std::size_t i=0;i+1<contour.patches.size();++i)
-        join(compactContourRibbon(std::span(contour.patches).subspan(i,2)).getBounds());
+        join(contourPairBounds(contour.patches[i], contour.patches[i+1]));
     for(const auto& cap:contour.caps)join(compactContourCapBounds(cap));
     if(unknown){const auto max=std::numeric_limits<float>::max();return SkRect::MakeLTRB(-max,-max,max,max);}
     return bounds;

@@ -179,7 +179,7 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
             const RenderGroupChange change{
                 a.kind!=b.kind||a.kindVersion!=b.kindVersion||a.content!=b.content||
                     !internal::samePaintCommand(old.source.command,source.command)||!internal::samePaintLayout(a.textLayout,b.textLayout),
-                a.transform!=b.transform,clip_!=clip,a.properties!=b.properties||a.eraseMasks!=b.eraseMasks||a.derivedGeometry!=b.derivedGeometry,
+                a.transform!=b.transform,clip_!=clip,a.properties!=b.properties||a.eraseMasks!=b.eraseMasks||!internal::samePaintGeometry(a.derivedGeometry,b.derivedGeometry),
                 old.ordinal!=ordinal||a.placement!=b.placement||old.source.contributesPixels!=source.contributesPixels,
                 old.resourceEpoch!=resourceEpoch||a.directDependencies!=b.directDependencies,
                 old.source.geometryChunked!=source.geometryChunked ||

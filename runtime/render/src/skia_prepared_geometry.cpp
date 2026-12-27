@@ -21,11 +21,7 @@ namespace {
 bool visibleContour(const std::optional<SkRect>& clip,const SkRect& b){
     return !clip||b.isEmpty()||!b.isFinite()||SkRect::Intersects(*clip,b);
 }
-void drawCap(SkCanvas& canvas,const foundation::InkBrushConfig& config,const ink::ContourCap& cap,const SkPaint& paint){
-    canvas.save();canvas.translate(float(cap.x),float(cap.y));
-    if(config.family==foundation::InkFamily::kMarker){canvas.rotate(float(config.markerAngle*57.29577951308232));canvas.scale(1,float(config.markerFlatness));}
-    canvas.drawCircle(0,0,float(cap.radius),paint);canvas.restore();
-}
+
 
 }
 PreparedNavigationGeometry::~PreparedNavigationGeometry(){if(usage_)usage_->bytes-=bytes_;}
@@ -215,10 +211,13 @@ PreparedGeometryDraw PreparedNavigationGeometry::drawContour(SkCanvas& canvas,st
             for(auto i=std::max(first,begin);i<std::min(last,end);++i){
                 ++work.primitivesTested;const auto local=i-begin;
                 if(pass==0){
-                    auto path=compactContourRibbon(std::span(replayOutput_.patches).subspan(local,2));
-                    if(visible(path.getBounds())){canvas.drawPath(path,paint);++work.primitivesDrawn;}
+                    const auto pair = std::span(replayOutput_.patches).subspan(local, 2);
+                    if (visible(contourPairBounds(pair[0], pair[1]))) {
+                        canvas.drawPath(compactContourRibbon(pair), paint);
+                        ++work.primitivesDrawn;
+                    }
                 }else{const auto& cap=replayOutput_.caps[local];
-                    if(visible(compactContourCapBounds(cap))){drawCap(canvas,config,cap,paint);++work.primitivesDrawn;}}
+                    if(visible(compactContourCapBounds(cap))){drawContourCap(canvas,config,cap,paint);++work.primitivesDrawn;}}
             }
             }
         }
@@ -241,7 +240,7 @@ PreparedGeometryDraw PreparedNavigationGeometry::drawContour(SkCanvas& canvas,st
         ++work.chunksVisited;if(!visible(group.bounds))continue;
         for(auto i=std::max(group.begin,capFirst);i<std::min(group.end,capLast);++i){++work.primitivesTested;const auto& cap=caps_[i];
             if(!visible(compactContourCapBounds(cap)))continue;
-            drawCap(canvas,config,cap,paint);++work.primitivesDrawn;
+            drawContourCap(canvas,config,cap,paint);++work.primitivesDrawn;
         }
     }
     return work;

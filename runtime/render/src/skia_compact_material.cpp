@@ -16,6 +16,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "include/core/SkSurface.h"
 #include "include/effects/SkRuntimeEffect.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 #include "ink_coverage_sksl.hpp"
@@ -168,6 +169,94 @@ const sk_sp<SkRuntimeEffect>& watercolorWashEffect(bool material){
     static const auto paint=compile(kWatercolorWash_material,kWatercolorWash_materialSize);
     return material?paint:coverage;
 }
+// The coverage loop reads four float4 uniforms per capsule. Keep the
+// per-channel maximum even for multi-channel watercolor coverage.
+template<const auto& Source>
+const sk_sp<SkRuntimeEffect>& batchEffect() {
+    static const auto effect = SkRuntimeEffect::MakeForShader(SkString(Source)).effect;
+    return effect;
+}
+
+sk_sp<SkRuntimeEffect> coverageBatchEffect(SkCanvas& canvas, const foundation::InkBrushConfig& config) {
+    // RasterPipeline evaluates masked branches for whole SIMD groups. Its
+    // narrow per-segment spans avoid multiplying the paper-noise work.
+    if (!canvas.recordingContext() && canvas.imageInfo().colorType() != kUnknown_SkColorType) return {};
+    // The original dry/wet material has a very steep grain threshold.
+    // Keep its exact interpolation when the preview splits a stroke.
+    if (config.algorithmVersion == 6 && config.materialVersion == 4) return {};
+    if (config.algorithmVersion == 3) return batchEffect<kInkCoverageV3SkslBatch>();
+    switch (config.materialVersion) {
+        case 7: return batchEffect<kChalkGrainEdgeBatch>();
+        case 8: return batchEffect<kPencilGraphiteBatch>();
+        case 10: return batchEffect<kWatercolorWash_coverageBatch>();
+    }
+    switch (config.materialVersion) {
+        case 5: return batchEffect<kDirectionalCrayonBatch>();
+        case 6: return batchEffect<kDryEdgeCrayonBatch>();
+        case 9: return batchEffect<kMottledCrayonBatch>();
+        default: return batchEffect<kCrayon_coverage_v3Batch>();
+    }
+}
+
+class CoverageBatch {
+public:
+    CoverageBatch(SkCanvas& canvas, SkRuntimeShaderBuilder& builder, bool batch)
+        : canvas_(canvas), builder_(builder), batch_(batch) {
+        paint_.setBlendMode(SkBlendMode::kLighten);
+    }
+    void append(SkRect bounds, SkV4 ends, SkV4 nib, SkV2 caps, float distance = 0,
+                bool pressure = false) {
+        if (!batch_) {
+            builder_.uniform("a") = SkV2{ends.x, ends.y};
+            builder_.uniform("b") = SkV2{ends.z, ends.w};
+            builder_.uniform("radii") = SkV2{nib.x, nib.y};
+            if (pressure) {
+                builder_.uniform("pressures") = SkV2{nib.z, nib.w};
+                builder_.uniform("startDistance") = distance;
+            }
+            builder_.uniform("clipCaps") = caps;
+            draw(bounds);
+            return;
+        }
+        // Limit empty space for long diagonals and discontinuous tile hits.
+        auto combined = bounds_;
+        combined.join(bounds);
+        const float area = bounds.width() * bounds.height();
+        if (used_ && combined.width() * combined.height() > 2 * (area_ + area)) flush();
+        bounds_.join(bounds);
+        area_ += area;
+        data_[used_++] = ends;
+        data_[used_++] = nib;
+        data_[used_++] = {distance, caps.x, caps.y, 1};
+        data_[used_++] = {bounds.left(), bounds.top(), bounds.right(), bounds.bottom()};
+        if (used_ == data_.size()) flush();
+    }
+    void flush() {
+        if (!used_) return;
+        // The shader stops at the first unused slot, including after a full batch.
+        if (used_ < data_.size()) data_[used_ + 2].w = 0;
+        if (!builder_.uniform("segments").set(data_.data(), int(data_.size())))
+            throw std::runtime_error("Invalid coverage batch uniform size");
+        draw(bounds_);
+        bounds_ = SkRect::MakeEmpty();
+        used_ = 0;
+        area_ = 0;
+    }
+private:
+    void draw(const SkRect& bounds) {
+        paint_.setShader(builder_.makeShader());
+        canvas_.drawRect(bounds, paint_);
+    }
+    SkCanvas& canvas_;
+    SkRuntimeShaderBuilder& builder_;
+    SkPaint paint_;
+    const bool batch_;
+    std::array<SkV4, 16> data_{};
+    std::size_t used_ = 0;
+    SkRect bounds_ = SkRect::MakeEmpty();
+    float area_ = 0;
+};
+
 void drawPressureMaterialCoverage(SkCanvas& canvas,const foundation::InkBrushConfig& config,
     std::span<const foundation::InkKnot> knots,std::size_t begin,std::size_t end,double distance,double total,std::uint64_t seed){
     if(knots.empty()||begin>=knots.size())return;
@@ -175,7 +264,8 @@ void drawPressureMaterialCoverage(SkCanvas& canvas,const foundation::InkBrushCon
     const bool chalkGrainEdge=config.materialVersion==7;
     const bool graphite=config.materialVersion==8;
     const bool watercolorWash=config.materialVersion==10;
-    SkRuntimeShaderBuilder builder(watercolorWash?watercolorWashEffect(false):graphite?pencilGraphiteEffect():
+    const auto batch = coverageBatchEffect(canvas, config);
+    SkRuntimeShaderBuilder builder(batch ? batch : watercolorWash?watercolorWashEffect(false):graphite?pencilGraphiteEffect():
         chalkGrainEdge?chalkGrainEdgeEffect():config.algorithmVersion==6?dryWetEffect(false):crayonCoverageEffect(config.materialVersion));
     if(total<0)total=ink::compactLength(knots);
     builder.uniform("totalDistance")=float(total);builder.uniform("taper")=SkV2{float(config.startTaper),float(config.endTaper)};
@@ -187,7 +277,7 @@ void drawPressureMaterialCoverage(SkCanvas& canvas,const foundation::InkBrushCon
         }else builder.uniform("deposition")=float(config.deposition);
     }
     builder.uniform("seed")=SkV2{float(seed&65535U),float((seed>>16)&65535U)};
-    SkPaint paint;paint.setBlendMode(SkBlendMode::kLighten);
+    CoverageBatch coverage(canvas, builder, bool(batch));
     const auto clip=canvas.getLocalClipBounds();
     for(auto i=begin;i<std::min(end,knots.size());++i){
         if(i==0&&knots.size()>1)continue;
@@ -198,17 +288,16 @@ void drawPressureMaterialCoverage(SkCanvas& canvas,const foundation::InkBrushCon
         const auto radius=std::max(ra,rb);
         const auto bounds=SkRect::MakeLTRB(float(std::min(a.x,b.x)-radius),float(std::min(a.y,b.y)-radius),
                                          float(std::max(a.x,b.x)+radius),float(std::max(a.y,b.y)+radius));
-        builder.uniform("a")=SkV2{float(a.x),float(a.y)};builder.uniform("b")=SkV2{float(b.x),float(b.y)};
-        builder.uniform("radii")=SkV2{float(ra),float(rb)};
-        builder.uniform("pressures")=SkV2{float(a.pressure/65535.),float(b.pressure/65535.)};
-        builder.uniform("startDistance")=float(distance);
+        const float startDistance = float(distance);
         const bool startCap=(watercolorWash||i<=1)&&distance==0&&!config.startCap;
         const bool endCap=(watercolorWash||i+1==knots.size())&&distance+length>=total-1e-5&&!config.endCap;
-        builder.uniform("clipCaps")=SkV2{float(startCap),float(endCap)};
-        distance+=length;
-        if(!SkRect::Intersects(bounds,clip))continue;
-        paint.setShader(builder.makeShader());canvas.drawRect(bounds,paint);
+        distance += length;
+        if (!SkRect::Intersects(bounds, clip)) continue;
+        coverage.append(bounds, {float(a.x), float(a.y), float(b.x), float(b.y)},
+            {float(ra), float(rb), float(a.pressure/65535.), float(b.pressure/65535.)},
+            {float(startCap), float(endCap)}, startDistance, true);
     }
+    coverage.flush();
 }
 const sk_sp<SkRuntimeEffect>& materialV2Effect(){
     static const auto effect=[] {
@@ -227,12 +316,16 @@ void drawContourCoverage(SkCanvas& canvas,const foundation::InkBrushConfig& conf
     // preceding patch across chunk boundaries, so every pair is rasterized
     // exactly once regardless of input batching. A pending last patch must not
     // be drawn separately: AA edges accumulate when drawn again with its pair.
-    for(std::size_t first=0;first+1<contour.patches.size();++first){
-        canvas.drawPath(compactContourRibbon(std::span(contour.patches).subspan(first,2)),paint);
+    const auto clip = compactContourCullBounds(canvas);
+    const auto visible = [&](SkRect b) {
+        return !clip || b.isEmpty() || !b.isFinite() || SkRect::Intersects(*clip, b);
+    };
+    for (std::size_t first = 0; first + 1 < contour.patches.size(); ++first) {
+        const auto pair = std::span(contour.patches).subspan(first, 2);
+        if (visible(contourPairBounds(pair[0], pair[1]))) canvas.drawPath(compactContourRibbon(pair), paint);
     }
-    for(const auto& cap:contour.caps){canvas.save();canvas.translate(static_cast<SkScalar>(cap.x),static_cast<SkScalar>(cap.y));
-        if(config.family==foundation::InkFamily::kMarker){canvas.rotate(static_cast<SkScalar>(config.markerAngle*57.29577951308232));canvas.scale(1,static_cast<SkScalar>(config.markerFlatness));}
-        canvas.drawCircle(0,0,static_cast<SkScalar>(cap.radius),paint);canvas.restore();}
+    for (const auto& cap : contour.caps)
+        if (visible(compactContourCapBounds(cap))) drawContourCap(canvas, config, cap, paint);
 }
 }
 void drawCompactContourCoverageToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConfig& config,const ink::CompactContour& contour,bool gpuWhiteCoverage){
@@ -250,13 +343,14 @@ void drawCompactCoverageToSkCanvas(SkCanvas& canvas,const foundation::InkBrushCo
     if(totalDistance<0)totalDistance=startDistance+ink::compactLength(knots);
     SkMatrix inverse;if(!canvas.getTotalMatrix().invert(&inverse))return;
     const auto pixelWidth=std::max(std::hypot(inverse.getScaleX(),inverse.getSkewY()),std::hypot(inverse.getSkewX(),inverse.getScaleY()));
-    SkRuntimeShaderBuilder builder(coverageV3Effect());
+    const auto batch = coverageBatchEffect(canvas, config);
+    SkRuntimeShaderBuilder builder(batch ? batch : coverageV3Effect());
     builder.uniform("aaWidth")=pixelWidth;
     const bool marker=config.family==foundation::InkFamily::kMarker;
     const auto angle=marker?config.markerAngle:0.;
     builder.uniform("axis")=SkV2{float(std::cos(angle)),float(std::sin(angle))};
     builder.uniform("flatness")=float(marker?config.markerFlatness:1.);
-    SkPaint paint;paint.setBlendMode(SkBlendMode::kLighten);
+    CoverageBatch coverage(canvas, builder, bool(batch));
     const auto clip=canvas.getLocalClipBounds();
     const bool startCap=allowStartCap&&(startDistance>1e-6||config.startCap||config.startTaper>0);
     const bool endCap=allowEndCap&&(startDistance+ink::compactLength(knots)<totalDistance-1e-6||config.endCap||config.endTaper>0);
@@ -267,13 +361,12 @@ void drawCompactCoverageToSkCanvas(SkCanvas& canvas,const foundation::InkBrushCo
         auto bounds=SkRect::MakeLTRB(float(std::min(a.x,b.x))-support,float(std::min(a.y,b.y))-support,
                                    float(std::max(a.x,b.x))+support,float(std::max(a.y,b.y))+support);
         if(!SkRect::Intersects(bounds,clip))continue;
-        builder.uniform("a")=SkV2{float(a.x),float(a.y)};builder.uniform("b")=SkV2{float(b.x),float(b.y)};
-        builder.uniform("radii")=SkV2{float(a.radius),float(b.radius)};
-        // Omit the initial standalone disk for a butt cap.
-        if(i==0&&!startCap&&points.size()>1)continue;
-        builder.uniform("clipCaps")=SkV2{float(i==1&&!startCap),float(i+1==points.size()&&!endCap)};
-        paint.setShader(builder.makeShader());canvas.drawRect(bounds,paint);
+        if (i == 0 && !startCap && points.size() > 1) continue;
+        coverage.append(bounds, {float(a.x), float(a.y), float(b.x), float(b.y)},
+            {float(a.radius), float(b.radius), 0, 0},
+            {float(i == 1 && !startCap), float(i + 1 == points.size() && !endCap)});
     }
+    coverage.flush();
 }
 void drawCompactCoverageRangeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConfig& config,
     std::span<const foundation::InkKnot> knots,std::size_t begin,std::size_t end,double beginDistance,double totalDistance,std::uint64_t seed){

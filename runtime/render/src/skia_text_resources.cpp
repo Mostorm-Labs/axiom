@@ -6,13 +6,63 @@
 #include "include/core/SkFont.h"
 #include "include/core/SkPaint.h"
 #include <algorithm>
-#include <map>
+#include "skia_lru.hpp"
+#include "include/core/SkTextBlob.h"
+#include <bit>
+#include <limits>
 #include <tuple>
 
 namespace canvas::render {
 struct SkiaTextResources::Impl {
-    using Key=std::tuple<std::string,int,std::uint32_t,bool,bool>;
-    std::map<Key,sk_sp<SkTypeface>> faces;
+    using FaceKey = std::tuple<std::string, int, std::uint32_t, bool, bool, std::uint64_t>;
+    static constexpr std::size_t faceLimit = 64 * 1024 * 1024;
+    internal::SkiaLru<FaceKey, sk_sp<SkTypeface>, 32, faceLimit> faces;
+    struct Run {
+        std::vector<std::uint16_t> glyphs;
+        std::vector<text::GlyphPosition> positions;
+        sk_sp<SkTextBlob> blob;
+    };
+    using RunKey = std::tuple<std::uint32_t, std::uint32_t, bool, float, std::uint64_t, std::uint64_t>;
+    internal::SkiaLru<RunKey, Run, 512, 2 * 1024 * 1024> runs;
+
+    sk_sp<SkTypeface> typeface(const text::FontObservation& f) {
+        FaceKey key{f.sha256, f.collectionIndex, f.weight, f.italic, f.syntheticStyle, f.generation};
+        if (!f.sha256.empty()) {
+            if (auto* cached = faces.find(key)) return *cached;
+        }
+        auto face = text::internal::exactFace(f);
+        // Blobs also retain their font. Release them on face eviction so
+        // the face byte budget continues to cover every retained font.
+        if (face && !f.sha256.empty() && faces.insert(std::move(key), face, f.bytes->size()))
+            runs.clear();
+        return face;
+    }
+
+    sk_sp<SkTextBlob> blob(const text::ShapedRun& run, const SkFont& font,
+                             const text::FontObservation& face) {
+        // Snapshot addresses are reusable. Recheck every glyph and position
+        // after lookup, even when a host supplies an empty layout digest.
+        std::uint64_t hash = 14695981039346656037ULL;
+        for (auto glyph : run.glyphs) hash = (hash ^ glyph) * 1099511628211ULL;
+        for (auto p : run.positions) {
+            hash = (hash ^ std::bit_cast<std::uint32_t>(p.x)) * 1099511628211ULL;
+            hash = (hash ^ std::bit_cast<std::uint32_t>(p.y)) * 1099511628211ULL;
+        }
+        RunKey key{font.getTypeface()->uniqueID(), std::bit_cast<std::uint32_t>(run.fontSize),
+                   font.isEmbolden(), font.getSkewX(), face.generation, hash};
+        if (auto* hit = runs.find(key); hit && hit->glyphs == run.glyphs && hit->positions == run.positions)
+            return hit->blob;
+        SkTextBlobBuilder builder;
+        const auto& buffer = builder.allocRunPos(font, int(run.glyphs.size()));
+        std::copy(run.glyphs.begin(), run.glyphs.end(), buffer.glyphs);
+        std::transform(run.positions.begin(), run.positions.end(), buffer.points(),
+                       [](auto p) { return SkPoint{p.x, p.y}; });
+        auto result = builder.make();
+        const auto bytes = 256 + 2 * run.glyphs.size() * (sizeof(SkGlyphID) + sizeof(SkPoint));
+        if (!face.sha256.empty() && face.bytes->size() <= faceLimit && result && bytes <= 2 * 1024 * 1024)
+            runs.insert(key, {run.glyphs, run.positions, result}, bytes);
+        return result;
+    }
 };
 SkiaTextResources::SkiaTextResources() : impl_(std::make_unique<Impl>()) {}
 SkiaTextResources::~SkiaTextResources()=default;
@@ -56,11 +106,11 @@ void SkiaTextResources::draw(SkCanvas& canvas,const text::TextLayoutSnapshot& sn
         if(run.font>=snapshot.fonts.size() || run.glyphs.size()!=run.positions.size()) continue;
         const auto& f=snapshot.fonts[run.font];
         if(!f.bytes) continue;
-        auto& face=impl_->faces[{f.sha256,f.collectionIndex,f.weight,f.italic,f.syntheticStyle}];
-        if(!face) face=text::internal::exactFace(f);
+        if (run.glyphs.empty() || run.glyphs.size() > std::numeric_limits<int>::max()) continue;
+        auto face = impl_->typeface(f);
         if(!face) continue;
         SkFont font(face,run.fontSize); font.setHinting(SkFontHinting::kNone);
-        // drawGlyphs consumes a SkFont, so carry the admitted synthetic style
+        // The blob retains the SkFont. Carry the admitted synthetic style
         // into that font instead of relying on the cloned typeface metadata.
         if (f.syntheticStyle) {
             font.setEmbolden(f.weight >= 700 && face->fontStyle().weight() < 700);
@@ -68,11 +118,9 @@ void SkiaTextResources::draw(SkCanvas& canvas,const text::TextLayoutSnapshot& sn
                               ? -0.25F : 0.0F);
         }
         font.setSubpixel(true); font.setEdging(SkFont::Edging::kAntiAlias);
-        std::vector<SkPoint> positions; positions.reserve(run.positions.size());
-        for(const auto& p:run.positions) positions.push_back(SkPoint::Make(p.x,p.y));
         SkPaint paint; paint.setAntiAlias(true);
         paint.setColor4f(paintColor(run.color));
-        canvas.drawGlyphs(run.glyphs,positions,{0,0},font,paint);
+        if (auto blob = impl_->blob(run, font, f)) canvas.drawTextBlob(blob, 0, 0, paint);
     }
     for(const auto& p:snapshot.paragraphs) if(p.bulleted) {
         SkPaint bullet;bullet.setAntiAlias(true);bullet.setColor(mode == foundation::BoardColorMode::kDark ? SK_ColorWHITE : SK_ColorBLACK);bullet.setStyle(SkPaint::kFill_Style);

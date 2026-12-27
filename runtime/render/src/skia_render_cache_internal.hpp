@@ -12,6 +12,7 @@
 #include "source_retention.hpp"
 #include "skia_ink_layers.hpp"
 #include "canvas/scheduling/runtime_scheduler.hpp"
+#include <list>
 #include <unordered_map>
 
 namespace canvas::render::internal {
@@ -37,6 +38,10 @@ struct PreparedFrameImage final {
     resources::ResourceLease pixels,metadata;
     void markGpuUse()const noexcept{(void)pixels.markGpuUse();}
 };
+// Bounds in physical pixels, using the same object transform and paint
+// expansion as the reference renderer. Empty/unknown extents stay Direct.
+SkRect objectDeviceBounds(const ReferenceTraversalEntry&, const SkMatrix& world, const SkMatrix& device);
+
 class SkiaRenderCache final {
     friend struct TemporaryRetirementWaitProbe; // Private native qualification, no consumer API/state.
   public:
@@ -51,6 +56,12 @@ class SkiaRenderCache final {
     RenderCacheWork work{};
     RenderDamage damage{};
     ObjectInteractionWork objectWork{};
+    struct ObjectPixelWork {
+        std::uint64_t builds=0, hits=0, reusedObjects=0, evictions=0, denials=0;
+        std::size_t bytes=0;
+    } objectPixels;
+    bool drawObjectRun(SkCanvas&, const FramePlan&, std::size_t& index, std::size_t end,
+                       const SkMatrix& world, ImageResourceResolver*, SkiaTextResources*);
     void begin(const FramePlan&, const void* target, SkSurface&, std::uint64_t resourceEpoch, foundation::ObjectId activeSource = {},bool transient=false);
     CompactCoverageTargets& executionTargets() noexcept {coverageTargets_.budget=budget;return coverageTargets_;}
     bool canRetainCompact(const SkCanvas&,const ReferenceTraversalEntry&) const noexcept;
@@ -108,6 +119,35 @@ class SkiaRenderCache final {
     }
     void noteDirect() noexcept {++work.directGroups;++work.rasterizedGroups;}
   private:
+    // The existing group manager owns immutable source identity. Retain
+    // only revision stamps and final transparent pixels in this LRU.
+    struct ObjectStamp {
+        foundation::ObjectId id;
+        RenderGroupRevisions revisions;
+        foundation::WorldRect visual, geometry;
+        foundation::BoardColorMode mode;
+        std::uint32_t imageId;
+        bool operator==(const ObjectStamp&) const = default;
+    };
+    struct ObjectRun {
+        resources::ResourceLease metadata, pixels;
+        std::vector<ObjectStamp> stamps;
+        sk_sp<SkImage> image;
+        SkIRect crop;
+        SkMatrix matrix;
+        bool hasText;
+        std::size_t bytes;
+        std::uint64_t used;
+    };
+    std::list<ObjectRun> objectRuns_;
+    bool canonicalObjects_ = false;
+    foundation::BoardColorMode boardMode_ = foundation::BoardColorMode::kLight;
+    const GrRecordingContext* objectContext_ = nullptr;
+    SkImageInfo objectInfo_;
+    SkSurfaceProps objectProps_;
+    void clearObjectRuns() noexcept;
+    void pruneObjectRuns() noexcept;
+    void discardObjectRun(std::list<ObjectRun>::iterator) noexcept;
     bool scenePixelsUnchanged_ = false;
     RenderGroupManager::LocalDamage localDamage_;
     struct StaticSceneStamp final {
