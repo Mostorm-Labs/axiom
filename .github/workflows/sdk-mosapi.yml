@@ -6,9 +6,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Previously routed formal SDK tag (vX.Y.Z)'
+        description: 'Routed formal SDK tag or v2.10.8 with upload_241'
         required: true
         type: string
+      upload_241:
+        description: 'Only upload Build 241 to MosAPI without WeCom (v2.10.8 only)'
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -35,6 +40,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+      UPLOAD_241: ${{ inputs.upload_241 }}
       SOURCE_RUN: ${{ github.event.workflow_run.id }}
       MOSAPI_PRODUCT_ID: ${{ vars.MOSAPI_PRODUCT_ID }}
       MOSAPI_ENABLED: ${{ vars.MOSAPI_ENABLED }}
@@ -54,7 +60,7 @@ jobs:
           MOSAPI_TOKEN: ${{ secrets.MOSAPI_TOKEN }}
         run: python3 -m tools.release.mosapi update
       - name: Announce confirmed delivery
-        if: steps.update.outputs.notify == 'true'
+        if: steps.update.outputs.notify == 'true' && env.TAG != 'v2.10.8' && !inputs.upload_241
         env:
           WECOM_ROBOTS_KEY: ${{ secrets.WECOM_ROBOTS_KEY }}
         run: python3 -m tools.release.mosapi notify

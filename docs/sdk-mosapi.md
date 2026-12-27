@@ -9,9 +9,13 @@ The SDK release workflow continues to build, verify, sign and publish GitHub and
 3. Between releases set repository Actions variable `MOSAPI_ENABLED=true`. Leave it unset for staging. Only a protected tag publication with both variables correct records the successful routing step in `sdk / publish`. That step's result disables the old formal notification for that build. Missing or wrong ID keeps the old path and fails enabled downstream validation. Web preview routing stays unchanged. Never add a separate recovery announcement.
 4. Keep settings stable until delivery finishes. To pause future cutovers unset the flag. This does not transfer already routed builds back to the old notifier. Re-enable before retrying those builds.
 
-The workflow uses the upstream head tag, original release notes run link, original first-attempt publish steps and manifest build number. A manual retry selects **main** and the exact tag in **SDK MosAPI delivery**. It never builds. A different run on the same revision cannot substitute. Only routed builds qualify. v2.10.8 is explicitly excluded. Its run 241 published GitHub assets despite RN npm and Protocol failures, and run 242 recovered separately. The message describes GitHub and MosAPI delivery only. Check npm in the original workflow.
+The workflow uses the upstream head tag, original release notes run link, original first-attempt publish steps and manifest build number. A manual retry selects **main** and the exact tag in **SDK MosAPI delivery**. It never builds. A different run on the same revision cannot substitute. Only routed builds qualify for the normal path. v2.10.8 is excluded from that path. Its run 241 published GitHub assets despite RN npm and Protocol failures, and run 242 recovered separately. The message describes GitHub and MosAPI delivery only. Check npm in the original workflow.
 
 The eight uploads are the Android arm64-v8a and x86_64, iOS, macOS, Windows and JS SDK ZIPs plus release.json and SHA256SUMS. Every file must match GitHub's SHA-256 and size. The ZIPs must also match both manifests. No release code is executed.
+
+## Authorized upload-only exception for v2.10.8
+
+On main only, select **SDK MosAPI delivery**, enter exactly `v2.10.8` and check `upload_241`. This explicit manual exception works while normal cutover is disabled. Do not enable the global switch to test it. No other historical tag qualifies. The verifier requires the original run 51917728750 and commit, both pinned metadata digests, successful recovery 51931459527 and successful WeCom step in 51938727919. It does not render an announcement, emit the notify output or run the webhook step. It shares the same receipt journal and eight-file update validation. Check the successful update deployment status for the record ID, then verify that product 659 has one v2.10.8 record containing those eight files. Preserve subsequent operator edits. If a run stops, follow the reconciliation procedure below and use the same explicit inputs. The original Actions job evidence must still be available.
 
 ## API and retries
 
@@ -25,6 +29,6 @@ If a write times out, a job is cancelled or a receipt is lost, stop and reconcil
 * Confirmed absent — state `failure`, description `<key>=0`. Retry the original tag after fixing the cause.
 * Still unknown — leave pending. Never blindly repeat a POST.
 
-No distributed transaction spans GitHub, MosAPI and WeCom. This requires intact, visible deployment history, a single writer and no out-of-band creation for these tags. Do not delete or edit the receipt history, start an independent uploader, or attempt historical backfill. Loss of history requires external reconciliation before re-enabling. CMS readback shape and real credentials require operational confirmation. Offline tests use simulated responses.
+No distributed transaction spans GitHub, MosAPI and WeCom. This requires intact, visible deployment history, a single writer and no out-of-band creation for these tags. Do not delete or edit the receipt history, start an independent uploader, or attempt other historical backfills. Loss of history requires external reconciliation before re-enabling. CMS readback shape and real credentials require operational confirmation. Offline tests use simulated responses.
 
 Run `python3 -m unittest tools.release.tests.test_mosapi tools.release.tests.test_wecom_release tools.release.tests.test_recover_241` and `node --test tools/release/tests/release-entry.test.cjs tools/release/tests/release-mac.test.cjs`.
