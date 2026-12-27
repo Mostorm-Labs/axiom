@@ -2,10 +2,15 @@ name: SDK consumer checks
 on:
   workflow_call:
     outputs:
+      target_proof:
+        value: ${{ jobs.sdk.outputs.target_proof }}
       web_receipt:
         description: Same-run Web SDK archive identity
         value: ${{ jobs.sdk.outputs.web_receipt }}
     inputs:
+      pr_targets:
+        type: string
+        default: '[]'
       regression_sha:
         type: string
         required: false
@@ -27,6 +32,7 @@ jobs:
         shell: pwsh
     timeout-minutes: 120
     outputs:
+      target_proof: ${{ steps.targets.outputs.target_proof }}
       web_receipt: ${{ steps.web.outputs.receipt }}
     strategy:
       fail-fast: false
@@ -107,6 +113,11 @@ jobs:
           if ('${{ matrix.platform }}' -eq 'web') { $taskArgs += @('--emsdk', '.deps/emsdk', '--chrome', "/usr/bin/google-chrome") }
           python tools/release/build_preview.py @taskArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - id: targets
+        if: github.event_name == 'pull_request' && matrix.platform == 'web' && contains(fromJSON(inputs.pr_targets), 'webgl')
+        env:
+          PR_TARGETS: ${{ inputs.pr_targets }}
+        run: python -m tools.ci.target_checks sdk
       - id: web
         if: matrix.platform == 'web' && inputs.mcp_artifact
         run: python -m tools.ci.web_receipt produce out/ci-assets/axiom-sdk-js.zip

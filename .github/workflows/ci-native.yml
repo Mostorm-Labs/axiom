@@ -2,6 +2,9 @@ name: Native SDK checks
 on:
   workflow_call:
     inputs:
+      pr_targets:
+        type: string
+        default: '[]'
       regression_sha:
         type: string
         required: false
@@ -55,6 +58,21 @@ jobs:
         if: (github.event_name == 'pull_request' || github.event_name == 'push' || inputs.regression_sha != '')
         shell: bash
         run: python tools/ci/verify_native_sdk.py "$TARGET"
+      - name: Require the Android surface in each native build
+        if: github.event_name == 'pull_request' && startsWith(matrix.target, 'android-') && contains(fromJSON(inputs.pr_targets), 'jni')
+        env:
+          PR_TARGETS: ${{ inputs.pr_targets }}
+        run: python -m tools.ci.target_checks android-native
+      - name: Pass the exact unqualified Android install to the PR emulator
+        if: github.event_name == 'pull_request' && startsWith(matrix.target, 'android-') && contains(fromJSON(inputs.pr_targets), 'jni')
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-jni-${{ matrix.target }}
+          path: |
+            out/ci-native-install-${{ matrix.target }}
+            out/ci-native-evidence-${{ matrix.target }}.json
+          if-no-files-found: error
+          retention-days: 1
       - name: Build and verify locked native SDK
         if: github.event_name != 'pull_request' && github.event_name != 'push' && inputs.regression_sha == ''
         shell: bash

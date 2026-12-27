@@ -34,7 +34,8 @@ foundation::ObjectId SelectionSession::resolveHit(foundation::ObjectId id,const 
             if(p.field_id==1U)if(const auto* value=std::get_if<bool>(&p.value);value&&!*value)return {};
         }
         if(r->kind==semantic::ObjectKind::kGroup)result=current;
-        if(!r->placement.parent_id)break;current=*r->placement.parent_id;
+        if (!r->placement.parent_id) break;
+        current = *r->placement.parent_id;
     }
     return within?result:foundation::ObjectId{};
 }

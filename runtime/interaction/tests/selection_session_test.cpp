@@ -102,12 +102,18 @@ public:
     std::size_t size() const noexcept override {return records.size();}
     bool contains(const ObjectId& value) const noexcept override {return find(value)!=nullptr;}
     const canvas::semantic::ObjectRecord* find(const ObjectId& value) const noexcept override {
-        for(const auto& r:records)if(r.id==value)return &r;return nullptr;
+        for (const auto& r : records) {
+            if (r.id == value) return &r;
+        }
+        return nullptr;
     }
     std::vector<canvas::semantic::ObjectRecord> allObjects() const override {return records;}
     std::vector<canvas::semantic::ObjectRecord> children(const std::optional<ObjectId>& parent) const override {
         std::vector<canvas::semantic::ObjectRecord> result;
-        for(const auto& r:records)if(r.placement.parent_id==parent)result.push_back(r);return result;
+        for (const auto& r : records) {
+            if (r.placement.parent_id == parent) result.push_back(r);
+        }
+        return result;
     }
     void add(unsigned value,canvas::semantic::ObjectKind kind,std::optional<ObjectId> parent={}) {
         canvas::semantic::ObjectRecord r;r.id=id(value);r.kind=kind;r.kind_version=1;r.placement.parent_id=parent;records.push_back(r);

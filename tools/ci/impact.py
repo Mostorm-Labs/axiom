@@ -8,9 +8,10 @@ import re
 import subprocess
 
 if __package__:
-    from . import classify, version_scope
+    from . import classify, targets, version_scope
 else:
     import classify
+    import targets
     import version_scope
 
 POLICY = Path(__file__).with_name("policy")
@@ -92,8 +93,9 @@ def compare(base, head, merge, count=None, mode="enabled"):
     paths = [r["path"] for r in old["reasons"] if "path" in r]
     if not paths or any("path" not in r for r in old["reasons"]):
         raise ValueError("incomplete diff; refusing selection")
-    policy = sorted(p for p in paths if p.startswith("tools/ci/") or
-                    p == ".github/workflows/pr-gate.yml")
+    policy = sorted(p for p in paths if p.startswith("tools/ci/") or p in targets.EXECUTORS)
+    modes = targets.configuration()
+    tasks = set()
     replay_inputs = sorted(classify.PR_PLAN_INPUTS.intersection(paths))
     mode_changes = changed_planner_modes((ancestor, head, base, merge), replay_inputs)
     fallback = []
@@ -119,6 +121,7 @@ def compare(base, head, merge, count=None, mode="enabled"):
     else:
         versions.clear()
     required = set()
+    held = set()
     candidate = set()
     for item in old["reasons"]:
         path = item["path"]
@@ -157,6 +160,17 @@ def compare(base, head, merge, count=None, mode="enabled"):
             # pr-mac.yml runs the installed-server check inside headless.
             checks.update({"web", "web_server", "headless"})
             reason = "Darwin installed server startup and Web receipt"
+        if item["rule"] != "reproduced patch metadata" or path in versions:
+            checks, additions, route = targets.resolve(
+                path, checks, (base, ancestor, head, merge), modes,
+                not policy and not unknown)
+            if route:
+                item["target_rule"] = route
+                tasks.update(additions)
+                reason = route["owner"] + ": " + route["decision"]
+                if route["rollout"] == "compare":
+                    held.update(item["lanes"])
+                    fallback.append("comparison only: " + route["owner"])
         required.update(checks - set(item["lanes"]))
         item.update(candidate=sorted(checks), explanation=reason)
         candidate.update(checks)
@@ -164,17 +178,19 @@ def compare(base, head, merge, count=None, mode="enabled"):
     if not candidate or not candidate <= classify.LANES:
         raise ValueError("invalid candidate lanes")
     active = mode == "enabled" and not policy and not unknown
-    selected = candidate if active else baseline | required
-    if mode == "compare":
-        selected = baseline
+    selected = candidate | held if active else baseline | required
+    # Compare/rollback must retain newly discovered obligations, too.
     if mode != "enabled":
         fallback.append("baseline dispatch: " + mode)
     if mode == "legacy":
         candidate = selected
+    tasks = targets.combine(selected, tasks)
     status = git("diff", "--name-status", "-M", "-z", ancestor, head, "--").decode().split("\0")
     return dict(base=base, head=head, ancestor=ancestor, merge=merge,
                 changed_count=count, status=status[:-1],
-                replay_inputs=replay_inputs,
+                replay_inputs=replay_inputs, targets=tasks, groups=targets.groups(tasks),
+                target_policy=targets.digest(), module_modes=modes,
+                execution={t: targets.TASKS[t] for t in tasks},
                 evidence={"ci": "workflow lint, routing, ABI and FC08 contracts",
                           "release": "release and desktop contract suites",
                           "headless": "pr-mac installed server and Web receipt"},
@@ -187,7 +203,8 @@ def compare(base, head, merge, count=None, mode="enabled"):
                 added=sorted(candidate - baseline), removed=sorted(baseline - candidate),
                 unknown=unknown, fallback=fallback, notice=proof, mode=mode,
                 selected=sorted(selected), reasons=old["reasons"],
-                simulator=old["simulator"], mac=classify.mac_mode(selected))
+                simulator=old["simulator"] or bool({"apple-build", "rn-apple"} & set(tasks)),
+                mac=classify.mac_mode(selected))
 
 
 def apply_floor(result, floor):
@@ -212,6 +229,10 @@ def apply_floor(result, floor):
     result["removed"] = sorted(set(result["baseline"]) - set(result["candidate"]))
     result["floor_kept"] = sorted(required - set(result["candidate"]))
     result["selected"] = sorted(required.union(result["selected"]))
+    result["targets"] = targets.combine(set(result["selected"]),
+                                        set(result["targets"]) | set(floor.get("targets", [])))
+    result["groups"] = targets.groups(result["targets"])
+    result["execution"] = {t: targets.TASKS[t] for t in result["targets"]}
     result["simulator"] |= floor["simulator"]
     result["mac"] = classify.mac_mode(set(result["selected"]))
     result["fallback"].append("bootstrap or policy change: union with trusted base")
@@ -229,12 +250,19 @@ def history(path):
     return cases
 
 
+def frozen_targets(row):
+    value = row.get("minimum_targets", "-")
+    return [] if value == "-" else value.split(",")
+
+
 def replay(trusted_history=None):
     cases = history(POLICY / "history.tsv")
     if trusted_history:
         for merge, prior in history(trusted_history).items():
             current = cases.get(merge)
-            if (not current or any(current[k] != v for k, v in prior.items() if k != "minimum")
+            if (not current or any(current.get(k) != v for k, v in prior.items()
+                                   if k not in ("minimum", "minimum_targets"))
+                    or not set(frozen_targets(prior)) <= set(frozen_targets(current))
                     or not set(prior["minimum"].split(",")) <= set(current["minimum"].split(","))):
                 raise ValueError("missing trusted replay coverage for " + merge)
     for merge, case in cases.items():
@@ -245,7 +273,8 @@ def replay(trusted_history=None):
         observed = set(case["observed"].split(","))
         report["baseline_only"] = sorted(set(report["baseline"]) - observed) if case["run"] != "-" else None
         report["observed_only"] = sorted(observed - set(report["baseline"])) if case["run"] != "-" else None
-        if case["minimum"].split(",") != report["selected"]:
+        if (case["minimum"].split(",") != report["selected"]
+                or "minimum_targets" not in case or frozen_targets(case) != report["targets"]):
             raise ValueError("unexpected checks for " + case["pr"])
         print(json.dumps(dict(case=case, plan=report)))
 

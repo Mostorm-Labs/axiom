@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {realpath} from 'node:fs/promises';
+import {mkdir,mkdtemp,realpath,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
 import WebSocket from 'ws';
 import {startManagedWeb} from '../headless/managed-web.mjs';
 
@@ -12,6 +14,20 @@ async function connect(url) {
   ws.on('message',b=>queue.push(JSON.parse(b.toString())));await new Promise((r,j)=>{ws.once('open',r);ws.once('error',j);});
   return {ws,send:m=>ws.send(JSON.stringify(m)),async take(fn){for(let i=0;i<400;i++){const index=queue.findIndex(fn);if(index>=0)return queue.splice(index,1)[0];await delay(10);}throw Error('message timeout');}};
 }
+
+test('managed Web rejects a build-only engine layout before opening a session',async t=>{
+  const root=await realpath(await mkdtemp(path.join(tmpdir(),'axiom-web-layout-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await mkdir(path.join(root,'internal'));
+  for(const asset of ['axiom.mjs','internal/axiom.mjs','internal/axiom.wasm']) {
+    await writeFile(path.join(root,asset),'');
+  }
+  const owner={controller:{readBuildInfo:()=>assert.fail('incomplete SDK reached the owner')}};
+  const start=()=>startManagedWeb({owner,sdkDirectory:root,run:fn=>fn(),stopAgent:()=>{}});
+  await assert.rejects(start,{code:'ENOENT',path:path.join(root,'axiom.wasm')});
+  await mkdir(path.join(root,'axiom.wasm'));
+  await assert.rejects(start,/INVALID_CONFIG/);
+});
 
 test('a disconnected in-flight managed save is fenced and never replayed', {skip:!sdk&&'set AXIOM_W6_WEB_SDK',timeout:30000},async()=>{
   const blocked=gate(),entered=gate(),build={sdkVersion:'2.9.0.0',apiVersion:1,sourceRevision:'test-revision',dirty:false};
