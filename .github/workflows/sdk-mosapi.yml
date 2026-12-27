@@ -5,6 +5,10 @@ on:
     types: [completed]
   workflow_dispatch:
     inputs:
+      recovery_246:
+        description: 'Only v2.10.12: successful protected recovery execution ID'
+        type: string
+        required: false
       protocol_receipt:
         description: 'Only after Protocol-only recovery, exact successful main run ID'
         type: string
@@ -26,6 +30,7 @@ jobs:
        (vars.MOSAPI_ENABLED == 'true' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.path == '.github/workflows/sdk-preview-release.yml' &&
+        !(github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'v2.10.12') &&
         (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
         startsWith(github.event.workflow_run.head_branch, 'v')))
     concurrency:
@@ -40,6 +45,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+      RECOVERY_246: ${{ inputs.recovery_246 }}
       PROTOCOL_RECEIPT: ${{ inputs.protocol_receipt }}
       SOURCE_RUN: ${{ github.event.workflow_run.id }}
       MOSAPI_PRODUCT_ID: ${{ vars.MOSAPI_PRODUCT_ID }}

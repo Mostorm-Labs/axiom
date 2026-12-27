@@ -86,14 +86,21 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
     assert.equal((text.match(/^    secrets:/gm)||[]).length,count)
   }
   const sdkExecution = read('sdk-execute')
-  const [normal, repair] = sdkExecution.split('\n  recover-241:\n')
+  assert.doesNotMatch(sdkExecution,/\n  recover-241:/)
+  const [normal, recovery, extra] = sdkExecution.split('\n  recover-246:\n')
+  assert.equal(extra,undefined)
+  assert.match(recovery,/environment: axiom-release-21012/)
+  assert.match(recovery,/inputs.protocol_source_run == '52130757805'/)
+  assert.match(recovery,/github.sha == '80e2cae11d3a967fcc48691b3d01761962dff553'/)
+  assert.deepEqual([...recovery.matchAll(/secrets\.(AXIOM_XFER_\w+)/g)].map(m=>m[1]),[handoff])
+  assert.match(recovery,/AXIOM_SEALED_IDENTITY: .*github.event_name == 'workflow_dispatch' && github.ref == 'refs\/tags\/v2\.10\.12' && github.ref_protected && secrets\.AXIOM_XFER_21012_/)
+  assert.ok(recovery.indexOf('age_tool.py prepare') < recovery.indexOf('AXIOM_SEALED_IDENTITY:'))
   const refs = [...normal.matchAll(/secrets\.(AXIOM_XFER_\w+)/g)]
   assert.deepEqual(refs.map(m=>m[1]),Array(6).fill(handoff))
   assert.doesNotMatch(sdkExecution,/secrets\s*\[|AXIOM_HANDOFF_KEY/)
   for (const line of normal.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
     assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.12' && github.ref_protected/)
   }
-  assert.equal(repair,undefined)
   for (const [file,keys] of [['sdk-execute',[...publication,handoff]],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
     for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff].includes(key)))

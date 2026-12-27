@@ -232,7 +232,10 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertIn("python3 -m tools.release.release_assets", github_job)
         assets = (ROOT / "tools/release/release_assets.py").read_text()
         self.assertIn("verify_draft(item, root", assets)
-        self.assertIn("'--verify-tag'", assets)
+        create = assets.split("if action == 'create':")[1].split("return response['id']")[0]
+        for required in ("git/ref/tags/", "git/tags/", "obj['object']['sha'] == body['target_commitish']"):
+            self.assertLess(create.index(required), create.index("'--method', 'POST'"))
+        self.assertIn("item = read(release_id)", assets)
         self.assertNotIn("--clobber", assets)
         for forbidden in ("gh release", "npm publish", "contents: write", "secrets.AXIOM_NPM_TOKEN"):
             self.assertNotIn(forbidden, rn)

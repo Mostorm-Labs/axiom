@@ -47,6 +47,7 @@ concurrency:
 
 jobs:
   source:
+    if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/tags/v2.10.12'
     permissions:
       contents: read
       actions: read
@@ -1857,3 +1858,111 @@ jobs:
             sleep 1
           done
           exit 1
+
+  recover-246:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/tags/v2.10.12' &&
+      github.ref_protected && github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.sha == '80e2cae11d3a967fcc48691b3d01761962dff553' && github.run_attempt == 1 &&
+      github.actor == 'luckievan' && github.triggering_actor == 'luckievan' && github.actor_id == '136231429' &&
+      inputs.publish_release && !inputs.protocol_publish && !inputs.protocol_validate &&
+      inputs.web_preview == 'off' && !inputs.browser_probe_only &&
+      inputs.protocol_source_run == '52130757805' && inputs.protocol_source_revision == github.sha &&
+      inputs.reviewed_sha != ''
+    environment: axiom-release-21012
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      checks: read
+      pull-requests: read
+      contents: write
+    env:
+      CONTROL: ${{ inputs.reviewed_sha }}
+    steps:
+      - name: Require reviewed controller and MosAPI routing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXECUTOR: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          ROUTED: ${{ vars.MOSAPI_ENABLED == 'true' && vars.MOSAPI_PRODUCT_ID == '659' }}
+        run: |
+          test "$ROUTED" = true
+          [[ "$CONTROL" =~ ^[0-9a-f]{40}$ ]]
+          test "$CONTROL" = "$EXECUTOR"
+          test "$CONTROL" = "$(gh api repos/Mostorm-Labs/axiom/branches/main --jq .commit.sha)"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ inputs.reviewed_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Stage locked tools before handoff
+        timeout-minutes: 8
+        run: |
+          python3 -I -B tools/release/age_tool.py prepare
+          python3 tools/bootstrap_deps.py --node
+          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+          git worktree add --detach original "$GITHUB_SHA"
+      - name: Verify original 52130757805 and restore 246
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNER: ${{ vars.AXIOM_REGISTRY_SIGNER }}
+          TOOL_PIN: ${{ vars.AXIOM_REGISTRY_TOOL_SHA256 }}
+          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/tags/v2.10.12' && github.ref_protected && secrets.AXIOM_XFER_21012_B46104C949E7DE88E5553AC5222A11EF || '' }}
+        run: python3 -B -m tools.release.recover246 restore
+      - name: Verify Web 246
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+        run: |
+          umask 077
+          printf '%s\n' '@mostorm:registry=https://npm.nearhub.cc/' '//npm.nearhub.cc/:_authToken=${NODE_AUTH_TOKEN}' > "$RUNNER_TEMP/246.npmrc"
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/246.npmrc"
+          echo "NPM_CONFIG_USERCONFIG=$NPM_CONFIG_USERCONFIG" >> "$GITHUB_ENV"
+          python3 -B -m tools.release.recover246 ready
+      - name: Recover asset SHA256SUMS
+        env: &recover-api
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B -m tools.release.recover246 SHA256SUMS
+      - name: Recover asset axiom-demo-web.zip
+        env: *recover-api
+        run: python3 -B -m tools.release.recover246 axiom-demo-web.zip
+      - name: Recover asset axiom-demo-windows.zip
+        env: *recover-api
+        run: python3 -B -m tools.release.recover246 axiom-demo-windows.zip
+      - name: Recover asset axiom-font-assets.zip
+        env: *recover-api
+        run: python3 -B -m tools.release.recover246 axiom-font-assets.zip
+      - name: Recover asset axiom-sdk-android-arm64-v8a.zip
+        env: *recover-api
+        run: python3 -B -m tools.release.recover246 axiom-sdk-android-arm64-v8a.zip
+      - name: Recover asset axiom-sdk-android-x86_64.zip
+        env: *recover-api
+        run: python3 -B -m tools.release.recover246 axiom-sdk-android-x86_64.zip
+      - name: Recover asset axiom-sdk-ios.zip
+        env: *recover-api
+        run: python3 -B -m tools.release.recover246 axiom-sdk-ios.zip
+      - name: Recover asset axiom-sdk-js.zip
+        env: *recover-api
+        run: python3 -B -m tools.release.recover246 axiom-sdk-js.zip
+      - name: Recover asset axiom-sdk-macos.zip
+        env: *recover-api
+        run: python3 -B -m tools.release.recover246 axiom-sdk-macos.zip
+      - name: Recover asset axiom-sdk-windows.zip
+        env: *recover-api
+        run: python3 -B -m tools.release.recover246 axiom-sdk-windows.zip
+      - name: Recover asset release.json
+        env: *recover-api
+        run: python3 -B -m tools.release.recover246 release.json
+      - name: Recover GitHub 246
+        env: *recover-api
+        run: python3 -B -m tools.release.recover246 public
+      - name: Recover Protocol 246
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+        run: python3 -B -m tools.release.recover246 protocol
+      - name: Remove recovery workspace
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/recovery-246" "$RUNNER_TEMP/246.npmrc"
+          test ! -e "$RUNNER_TEMP/recovery-246"
