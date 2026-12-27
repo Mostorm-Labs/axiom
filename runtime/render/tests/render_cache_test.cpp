@@ -1,4 +1,7 @@
 #include "canvas/semantic/operation_payload.hpp"
+#if defined(__APPLE__) && !defined(G5_TEST_WEBGL)
+#include <future>
+#endif
 #include "canvas/render/skia_renderer.hpp"
 #include "canvas/render/skia_scene_renderer.hpp"
 #include "navigation_ink_scene.hpp"
@@ -3207,9 +3210,9 @@ class PartialUpdateTestSurface final : public SkiaSurfaceProvider {
     std::uint64_t cpuCopyCount()const noexcept override{return target_.cpuCopyCount();}
     std::uint64_t presentCount()const noexcept override{return target_.presentCount();}
 };
-void checkCapacityBoundedEraseDamage(bool onlyV3=false) {
+void checkEraseBudget(bool onlyV3, bool affine, bool smallEntry) {
   const std::pair<std::string_view,unsigned> brushes[]={{"round-handdrawn",2},{"round-handdrawn",3},{"round-handdrawn",4},{"marker-compact-v1",2},{"marker-compact-v1",3},{"marker-compact-v1",4},{"crayon-wax-v1",3},{"chalk-compact-v1",3},{"watercolor-lite-v1",3}};
-  for(const auto& [profile,revision]:brushes)for(bool affine:{false,true})for(bool smallEntry:{true,false}) {
+  for(const auto& [profile,revision]:brushes) {
     if(onlyV3&&(profile!="round-handdrawn"||revision!=3))continue;
     PartialUpdateTestSurface target,reference;reference.partial=false;
     require(target.resize(256,128).code==BackendSubmissionCode::kAccepted&&reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"erase damage targets");
@@ -3265,6 +3268,23 @@ void checkCapacityBoundedEraseDamage(bool onlyV3=false) {
     for(unsigned attempt=0;;++attempt){const auto result=renderer.renderFrame(target,canonical,nullptr,&slice);if(result.code==BackendSubmissionCode::kAccepted)break;require(result.code==BackendSubmissionCode::kRetry&&attempt<512,"canonical preparation after partial clip stalled");}
     require(oracle.renderFrame(reference,canonical).code==BackendSubmissionCode::kAccepted,"canonical full oracle");const auto actual=pixels(target),expected=pixels(reference);for(std::size_t k=0;k<actual.size();++k)require(std::abs(int(actual[k])-int(expected[k]))<=2,"canonical preparation reused incomplete clipped source");
   }
+}
+
+void checkCapacityBoundedEraseDamage(bool onlyV3=false) {
+    // Each transform/budget pair owns both raster surfaces, both renderers and
+    // its entire sequence of damage, invalidation, failure and recovery frames.
+    // Never split a sequence or share an oracle across workers.
+#if defined(__APPLE__) && !defined(G5_TEST_WEBGL)
+    std::vector<std::future<void>> runs;
+    for (bool affine : {false, true})
+        for (bool small : {true, false})
+            runs.push_back(std::async(std::launch::async, checkEraseBudget, onlyV3, affine, small));
+    for (auto& run : runs) run.get();  // propagate assertion failures
+#else
+    for (bool affine : {false, true})
+        for (bool small : {true, false})
+            checkEraseBudget(onlyV3, affine, small);
+#endif
 }
 }
 
