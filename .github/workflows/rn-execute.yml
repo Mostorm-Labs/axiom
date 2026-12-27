@@ -104,7 +104,7 @@ jobs:
       build: '0'
   native:
     needs: source
-    environment: ${{ inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2109' || 'axiom-transfer') || 'axiom-validation' }}
+    environment: ${{ inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-21010' || 'axiom-transfer') || 'axiom-validation' }}
     name: ${{ inputs.role && format('{0} {1}', inputs.lane, inputs.role) || format('native ({0})', matrix.platform) }}
     if: >-
       (!inputs.release_build_number && github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
@@ -394,7 +394,7 @@ jobs:
         working-directory: w${{ github.run_id }}
         shell: cmd
         env:
-          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.9') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
+          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.10') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
         run: |
           call .github\routing\native-windows.cmd || exit /b 1
           python -m tools.release.local_delivery winrn || exit /b 1
@@ -514,7 +514,13 @@ jobs:
           AXIOM_APPLE_PHYSICAL_EXECUTION: 'false'
         run: |
           bash .github/routing/apple-adapter.sh
-          python -c 'from pathlib import Path; import os; from tools.ci.pr_mac import verify_files; verify_files(Path("out"), Path("verification/evidence/g0/gt-g0-13"), {"adapter"}, os.environ)'
+          python - <<'PYTHON'
+          import os, subprocess
+          from pathlib import Path
+          from tools.ci.pr_mac import verify_files
+          tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+          verify_files(Path("out"), Path("verification/evidence/g0/gt-g0-13"), {"adapter"}, os.environ, tree)
+          PYTHON
       - id: adapter_upload
         if: always() && github.event_name == 'push' && steps.adapter.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
