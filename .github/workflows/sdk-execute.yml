@@ -1874,7 +1874,7 @@ jobs:
           !inputs.browser_probe_only && inputs.web_preview == 'off')) &&
         startsWith(github.ref, 'refs/tags/v') &&
         needs.publish.result == 'success' && needs.publish-npm.result == 'success' &&
-        needs.publish.outputs.mosapi != 'success' &&
+        github.ref != 'refs/tags/v2.10.8' && needs.publish.outputs.mosapi != 'success' &&
         ((needs.publish-rn-npm.result == 'success' && needs.identity.outputs.include_rn == 'true') ||
          (needs.identity.outputs.include_rn == 'false' && needs.publish-rn-npm.result == 'skipped')) &&
         ((needs.identity.outputs.include_mcp == 'true' && needs.publish-mcp.result == 'success') ||

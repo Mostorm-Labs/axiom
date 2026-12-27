@@ -15,8 +15,6 @@ from tools.release import wecom_release as wc
 FILES = tuple(f'axiom-sdk-{target}.zip' for target in (
     'android-arm64-v8a', 'android-x86_64', 'ios', 'macos', 'windows', 'js'
 )) + ('release.json', 'SHA256SUMS')
-HISTORIC = 'v2.10.8'
-REVISION_241 = 'fff43c1099517aac6f93016fc90abe20cea18f6c'
 ROUTE = 'Route formal notification through MosAPI'
 ROOT = f'repos/{wc.REPO}/'
 
@@ -41,20 +39,6 @@ def pages(path):
     return [item for page in wc.gh_json('api', '--paginate', '--slurp', ROOT + path) for item in page]
 
 
-def confirm_history(run_id, workflow, branch, sha, job, step):
-    path = f'actions/runs/{run_id}'
-    run = api(path)
-    require(run['id'] == run_id and run['path'] == f'.github/workflows/{workflow}.yml'
-            and run['repository']['full_name'] == run['head_repository']['full_name'] == wc.REPO
-            and run['event'] == 'workflow_dispatch' and run['head_branch'] == branch
-            and run['head_sha'] == sha and run['run_attempt'] == 1 and run['conclusion'] == 'success',
-            'Unexpected Build 241 recovery or notification')
-    jobs = api(path + '/attempts/1/jobs?per_page=100')['jobs']
-    require(any(j['name'] == job and j['conclusion'] == 'success'
-                and any(s['name'] == step and s['conclusion'] == 'success' for s in j['steps'])
-                for j in jobs), 'Missing Build 241 recovery or notification evidence')
-
-
 def publisher(run_id, tag, sha):
     path = f'actions/runs/{run_id}'
     run = api(path)
@@ -71,15 +55,7 @@ def publisher(run_id, tag, sha):
     if not published:
         return None
     job, = published
-    if tag == HISTORIC:
-        require(run_id == 51917728750 and sha == REVISION_241 and run['run_number'] == 241
-                and run['event'] == 'push' and run['run_attempt'] == 1 and run['conclusion'] == 'failure',
-                'Expected the original Build 241 run')
-        confirm_history(51931459527, 'sdk-preview-release', tag, sha, 'sdk / recover-241',
-                        'Verify Web and deliver only missing members with exact readback')
-        confirm_history(51938727919, 'sdk-notify-241', 'main', '2c39878186574621c1b9d541336f771f0ad2e81f',
-                        'notify', 'Send WeCom notification')
-    elif not any(s['name'] == ROUTE and s['conclusion'] == 'success' for s in job['steps']):
+    if not any(s['name'] == ROUTE and s['conclusion'] == 'success' for s in job['steps']):
         return None
     require(any(s['name'] == 'Publish immutable release' and s['conclusion'] == 'success'
                 for s in job['steps']), 'Missing formal publication')
@@ -91,12 +67,6 @@ def digest(data):
 
 
 def verify_files(folder, release, tag, sha, build):
-    if tag == HISTORIC:
-        require(digest((folder / 'release.json').read_bytes()) ==
-                '47c8b9344995bca4927f658c6c4b763d4fdf8ea496bc98eadab3f5ced0c449d4'
-                and digest((folder / 'SHA256SUMS').read_bytes()) ==
-                '61223c889645558483b3f10a330676700cd4cddaea3ce8465bb5bd6dbdc21b5a',
-                'Build 241 manifests changed')
     manifest = json.loads((folder / 'release.json').read_bytes())
     identity = wc.validate_manifest(manifest)
     require(manifest['format'] == 'axiom-consumer-release-v1' and manifest['source_revision'] == sha
@@ -118,14 +88,13 @@ def verify_files(folder, release, tag, sha, build):
                 and (not name.endswith('.zip') or sums[name] == digest(data)), 'Asset mismatch: ' + name)
 
 
+def require_new_tag(tag):
+    require(re.fullmatch('v' + wc.SEMVER, tag) and tag != 'v2.10.8', 'Expected a new formal SDK tag')
+
+
 def verify(folder, tag):
-    require(re.fullmatch('v' + wc.SEMVER, tag), 'Expected a formal SDK tag')
-    if tag == HISTORIC or os.getenv('UPLOAD_241') == 'true':
-        require(tag == HISTORIC and os.getenv('UPLOAD_241') == 'true' and not os.getenv('SOURCE_RUN')
-                and os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch'
-                and os.getenv('GITHUB_REF') == 'refs/heads/main', 'Build 241 requires explicit manual upload on main')
-    else:
-        require(os.getenv('MOSAPI_ENABLED', '').lower() == 'true', 'Set MOSAPI_ENABLED=true to enable delivery')
+    require_new_tag(tag)
+    require(os.getenv('MOSAPI_ENABLED', '').lower() == 'true', 'Set MOSAPI_ENABLED=true to enable delivery')
     require(os.getenv('MOSAPI_PRODUCT_ID') == '659', 'Set MOSAPI_PRODUCT_ID to the confirmed Axiom ID 659')
     sha = wc.tag_revision(tag)
     source = os.getenv('SOURCE_RUN')
@@ -147,10 +116,9 @@ def verify(folder, tag):
     subprocess.run(['gh', 'release', 'download', tag, '--repo', wc.REPO, '--dir', str(folder),
                     *(arg for name in FILES for arg in ('--pattern', name))], check=True)
     verify_files(folder, release, tag, sha, build)
-    if tag != HISTORIC:
-        message = wc.release_message(dict(CHANNEL='full', GITHUB_REF_NAME=tag, GITHUB_SHA=sha,
-                                          GITHUB_RUN_ID=run_id, GITHUB_RUN_NUMBER=str(build)))
-        (folder / 'message').write_text(message.replace('正式发布', '正式附件已同步至 MosAPI', 1))
+    message = wc.release_message(dict(CHANNEL='full', GITHUB_REF_NAME=tag, GITHUB_SHA=sha,
+                                      GITHUB_RUN_ID=run_id, GITHUB_RUN_NUMBER=str(build)))
+    (folder / 'message').write_text(message.replace('正式发布', '正式附件已同步至 MosAPI', 1))
     (folder / 'sha').write_text(sha)
     output('ready')
 
@@ -164,6 +132,7 @@ class Journal:
     """One GitHub deployment per tag. Serialize writers via workflow concurrency."""
 
     def __init__(self, folder, tag):
+        require_new_tag(tag)
         sha = (folder / 'sha').read_text()
         environment = 'sdk-mosapi-' + tag
         fingerprint = digest((folder / 'release.json').read_bytes() + (folder / 'SHA256SUMS').read_bytes())
@@ -231,10 +200,25 @@ def upload(name, data):
     return item['id']
 
 
+def existing_update(tag):
+    result = request('updates?publicationState=preview&filters[products][id][$eq]=659'
+                     f'&filters[version][$eq]={tag}&pagination[pageSize]=2')
+    require(result['meta']['pagination']['total'] == len(result['data']) <= 1, 'Ambiguous CMS updates')
+    return positive(result['data'][0]['id']) if result['data'] else None
+
+
 def update(folder, tag, journal):
+    require_new_tag(tag)
     bearer(os.getenv('MOSAPI_TOKEN', ''))
     product = os.getenv('MOSAPI_PRODUCT_ID')
     require(product == '659', 'Expected MOSAPI_PRODUCT_ID=659')
+    prior = existing_update(tag)
+    if prior:
+        require(journal.records.get('update') == ('success', prior)
+                and all(journal.records.get(name, ('',))[0] == 'success' for name in FILES),
+                'Existing CMS update requires receipt reconciliation')
+    else:
+        require(journal.records.get('update', ('failure',))[0] == 'failure', 'Missing or uncertain CMS update')
     files = []
     for name in FILES:
         data = (folder / name).read_bytes()
@@ -247,6 +231,7 @@ def update(folder, tag, journal):
                    products=dict(disconnect=[], connect=[dict(id=int(product), position=dict(end=True))]),
                    descriptions=[dict(locale=lang, content=wc.REPO_URL + '/releases/tag/' + tag)
                                  for lang in ('en-us', 'zh-cn')], imgFiles=[], extFiles=[])
+    require(existing_update(tag) == prior, 'CMS changed during delivery')
     record = journal.once('update', lambda: request('updates', json.dumps(dict(data=payload)).encode())['data']['id'])
     result = request(f'updates/{record}?populate[otaFiles][populate]=*&populate[products]=*')['data']
     attrs = result['attributes']
@@ -254,7 +239,8 @@ def update(folder, tag, journal):
             and [p['id'] for p in attrs['products']['data']] == [int(product)]
             and sorted((f['type'], f['file']['data']['id'], f['md5']) for f in attrs['otaFiles'])
             == sorted((f['type'], f['file']['id'], f['md5']) for f in files), 'Update readback mismatch')
-    if tag != HISTORIC and journal.records.get('wecom', (None,))[0] != 'success':
+    require(existing_update(tag) == record, 'CMS update is not unique')
+    if journal.records.get('wecom', (None,))[0] != 'success':
         output('notify')
 
 
@@ -280,12 +266,12 @@ def notify(folder, journal):
 def main(command):
     folder = Path(os.environ['RUNNER_TEMP']) / 'mosapi'
     tag = os.environ['TAG']
+    require_new_tag(tag)
     if command == 'verify':
         verify(folder, tag)
     elif command == 'update':
         update(folder, tag, Journal(folder, tag))
     elif command == 'notify':
-        require(tag != HISTORIC, 'Build 241 was already announced')
         notify(folder, Journal(folder, tag))
 
 

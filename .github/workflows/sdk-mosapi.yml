@@ -6,14 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Routed formal SDK tag or v2.10.8 with upload_241'
+        description: 'Previously routed formal SDK tag (vX.Y.Z)'
         required: true
         type: string
-      upload_241:
-        description: 'Only upload Build 241 to MosAPI without WeCom (v2.10.8 only)'
-        required: false
-        type: boolean
-        default: false
 
 permissions: {}
 
@@ -22,6 +17,7 @@ jobs:
     if: >-
       github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
       github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' &&
+      (inputs.tag || github.event.workflow_run.head_branch) != 'v2.10.8' &&
       (github.event_name == 'workflow_dispatch' ||
        (vars.MOSAPI_ENABLED == 'true' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -40,7 +36,6 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
-      UPLOAD_241: ${{ inputs.upload_241 }}
       SOURCE_RUN: ${{ github.event.workflow_run.id }}
       MOSAPI_PRODUCT_ID: ${{ vars.MOSAPI_PRODUCT_ID }}
       MOSAPI_ENABLED: ${{ vars.MOSAPI_ENABLED }}
@@ -60,7 +55,7 @@ jobs:
           MOSAPI_TOKEN: ${{ secrets.MOSAPI_TOKEN }}
         run: python3 -m tools.release.mosapi update
       - name: Announce confirmed delivery
-        if: steps.update.outputs.notify == 'true' && env.TAG != 'v2.10.8' && !inputs.upload_241
+        if: steps.update.outputs.notify == 'true'
         env:
           WECOM_ROBOTS_KEY: ${{ secrets.WECOM_ROBOTS_KEY }}
         run: python3 -m tools.release.mosapi notify

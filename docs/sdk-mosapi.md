@@ -13,9 +13,9 @@ The workflow uses the upstream head tag, original release notes run link, origin
 
 The eight uploads are the Android arm64-v8a and x86_64, iOS, macOS, Windows and JS SDK ZIPs plus release.json and SHA256SUMS. Every file must match GitHub's SHA-256 and size. The ZIPs must also match both manifests. No release code is executed.
 
-## Authorized upload-only exception for v2.10.8
+## Historical release protection
 
-On main only, select **SDK MosAPI delivery**, enter exactly `v2.10.8` and check `upload_241`. This explicit manual exception works while normal cutover is disabled. Do not enable the global switch to test it. No other historical tag qualifies. The verifier requires the original run 51917728750 and commit, both pinned metadata digests, successful recovery 51931459527 and successful WeCom step in 51938727919. It does not render an announcement, emit the notify output or run the webhook step. It shares the same receipt journal and eight-file update validation. Check the successful update deployment status for the record ID, then verify that product 659 has one v2.10.8 record containing those eight files. Preserve subsequent operator edits. If a run stops, follow the reconciliation procedure below and use the same explicit inputs. The original Actions job evidence must still be available.
+v2.10.8 has already been delivered and announced. Keep it read-only even if no GitHub deployment exists. The workflow excludes it for manual and automatic events. For other tags a CMS lookup including drafts must match the deployment receipt before reusing an update. An existing update without its receipt stops delivery before any media upload. Reconcile it manually without recreating it.
 
 ## API and retries
 

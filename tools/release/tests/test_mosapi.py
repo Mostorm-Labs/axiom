@@ -103,6 +103,8 @@ class Mirror(unittest.TestCase):
         updates = []
 
         def request(path, body=None, mime=None):
+            if path.startswith('updates?'):
+                return dict(meta=dict(pagination=dict(total=len(updates))), data=[dict(id=42) for _ in updates])
             if path == 'upload':
                 self.assertIn(b'"folder": "562"', body)
                 uploads.append(body)
@@ -155,60 +157,27 @@ class Mirror(unittest.TestCase):
                 m.notify(self.root, self.journal())
             self.assertEqual(send.call_count, 2)
 
-    def test_241_exclusive_manual_upload(self):
-        manual = dict(UPLOAD_241='true', GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/main',
-                      SOURCE_RUN='', MOSAPI_ENABLED='')
-        for tag, change in ((TAG, {}), (m.HISTORIC, {'SOURCE_RUN': '51917728750'}),
-                            (m.HISTORIC, {'GITHUB_REF': 'refs/heads/foo'}),
-                            (m.HISTORIC, {'GITHUB_EVENT_NAME': 'workflow_run'})):
-            with patch.dict(os.environ, manual | change), self.assertRaises(m.DeliveryError):
-                m.verify(self.root, tag)
-        with patch.dict(os.environ, manual), patch.object(m.wc, 'tag_revision', return_value=m.REVISION_241), \
-                patch.object(m, 'api', side_effect=[dict(body=m.wc.REPO_URL + '/actions/runs/51917728750'),
-                                                   dict(sha=m.REVISION_241)]), \
-                patch.object(m, 'publisher', return_value=241) as publish, patch.object(m.subprocess, 'run'), \
-                patch.object(m, 'verify_files'), patch.object(m.wc, 'release_message') as message:
-            m.verify(self.root / 'probe', m.HISTORIC)
-            publish.assert_called_once_with(51917728750, m.HISTORIC, m.REVISION_241)
-            message.assert_not_called()
-        with patch.dict(os.environ, TAG=m.HISTORIC, RUNNER_TEMP=str(self.root)), self.assertRaises(m.DeliveryError):
-            m.main('notify')
-        with self.assertRaisesRegex(m.DeliveryError, 'manifests changed'):
-            m.verify_files(self.root, self.release, m.HISTORIC, m.REVISION_241, 241)
+    def test_already_announced_tag_never_reaches_external_systems(self):
+        with patch.object(m, 'Journal') as ledger, patch.object(m, 'request') as cms, \
+                patch.object(m.wc, 'send_message') as send:
+            for source in ('', '51917728750', '51931459527'):
+                with patch.dict(os.environ, SOURCE_RUN=source, TAG='v2.10.8', RUNNER_TEMP=str(self.root)):
+                    for command in ('verify', 'update', 'notify'):
+                        with self.assertRaises(m.DeliveryError):
+                            m.main(command)
+            ledger.assert_not_called()
+            cms.assert_not_called()
+            send.assert_not_called()
 
-    def test_241_uploads_once_without_notification_output(self):
-        def readback(path, body=None, mime=None):
-            if path == 'updates':
-                self.payload = json.loads(body)['data']
-                return dict(data=dict(id=11))
-            attrs = dict(self.payload, products=dict(data=[dict(id=659)]),
-                         otaFiles=[dict(f, file=dict(data=f['file'])) for f in self.payload['otaFiles']])
-            return dict(data=dict(id=11, attributes=attrs))
-
-        with patch.object(m, 'upload', side_effect=range(1, 9)) as upload, \
-                patch.object(m, 'request', side_effect=readback) as request, patch.object(m, 'output') as output:
-            for _ in range(2):
-                m.update(self.root, m.HISTORIC, self.journal())
-            self.assertEqual(upload.call_count, 8)
-            self.assertEqual([c.args[0] for c in request.call_args_list].count('updates'), 1)
-            self.assertEqual(self.payload['version'], m.HISTORIC)
-            output.assert_not_called()
-
-    def test_241_requires_recovery_and_sent_notice(self):
-        repo = dict(full_name=m.wc.REPO)
-        run = dict(id=51917728750, path='.github/workflows/sdk-preview-release.yml', repository=repo,
-                   head_repository=repo, status='completed', conclusion='failure', event='push', run_attempt=1,
-                   head_branch=m.HISTORIC, head_sha=m.REVISION_241, run_number=241, referenced_workflows=[
-                       dict(path=m.wc.REPO + '/.github/workflows/sdk-execute.yml@main')])
-        job = dict(name='sdk / publish', conclusion='success',
-                   steps=[dict(name='Publish immutable release', conclusion='success')])
-        with patch.object(m, 'api', return_value=run), patch.object(m.wc, 'gh_json', return_value=[dict(jobs=[job])]), \
-                patch.object(m, 'confirm_history') as proof:
-            self.assertEqual(m.publisher(run['id'], m.HISTORIC, m.REVISION_241), 241)
-            self.assertEqual([call.args[0] for call in proof.call_args_list], [51931459527, 51938727919])
-            proof.side_effect = [None, m.DeliveryError('unverified')]
-            with self.assertRaises(m.DeliveryError):
-                m.publisher(run['id'], m.HISTORIC, m.REVISION_241)
+    def test_cms_record_without_deployment_blocks_upload(self):
+        result = dict(meta=dict(pagination=dict(total=1)), data=[dict(id=42)])
+        with patch.object(m, 'request', return_value=result) as cms, self.assertRaisesRegex(m.DeliveryError, 'receipt'):
+            m.update(self.root, TAG, self.journal())
+        cms.assert_called_once()
+        self.assertIn('publicationState=preview', cms.call_args.args[0])
+        self.assertIn('659', cms.call_args.args[0])
+        self.assertIn(TAG, cms.call_args.args[0])
+        self.assertFalse(self.statuses)
 
 
 class GitHubTransport(unittest.TestCase):
