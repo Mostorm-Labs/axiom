@@ -356,7 +356,16 @@ class SignedReceipt(TestCase):
         target = 'v' + delivery.read_identity(delivery.REPO)['version']
         suffix = target[1:].replace('.', '')
         execute = (delivery.REPO / '.github/workflows/sdk-execute.yml').read_text()
-        slot, = re.findall(r'^      (AXIOM_XFER_\w+):$', execute, re.M)
+        wrapper = (delivery.REPO / '.github/workflows/sdk-preview-release.yml').read_text()
+        slot, = re.findall(r'^      (AXIOM_XFER_' + suffix + r'_[0-9A-F]{32}):$', execute, re.M)
+        recovery, = re.findall(r'^      (AXIOM_XFER_2108_[0-9A-F]{32}):$', execute, re.M)
+        self.assertCountEqual(re.findall(r'^      (AXIOM_XFER_\w+):$', execute, re.M), [slot, recovery])
+        self.assertIn('      ' + recovery + ':\n        required: false\n', execute)
+        self.assertNotIn(recovery, wrapper)
+        normal, repair = execute.split('\n  recover-241:\n')
+        self.assertNotIn('secrets.' + recovery, normal)
+        self.assertNotIn(slot, repair)
+        self.assertEqual(repair.count('secrets.' + recovery), 1)
         public = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'fixture.pub'
         public.write_text('ssh-ed25519 public comment')
         def entries(field, rows):
@@ -395,6 +404,10 @@ class SignedReceipt(TestCase):
                                 ('actions/runs?branch=' + target, dict(total_count=1)),
                                 ('actions/organization-secrets?per_page=100', entries('secrets', [dict(name=slot)])),
                                 (path + '/secrets?per_page=100', entries('secrets', [dict(name=slot)])),
+                                ('environments/axiom-verify-' + suffix + '/secrets?per_page=100',
+                                 entries('secrets', [dict(name=recovery)])),
+                                ('environments/axiom-release-' + suffix + '/secrets?per_page=100',
+                                 entries('secrets', [dict(name=slot), dict(name=recovery)])),
                                 (path, dict(can_admins_bypass=True)),
                                 (path + '/deployment-branch-policies?per_page=100',
                                  entries('branch_policies', [dict(name=target, type='branch')]))]:
