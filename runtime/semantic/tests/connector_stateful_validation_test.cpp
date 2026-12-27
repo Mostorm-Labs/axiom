@@ -52,6 +52,8 @@ ObjectRecord record(std::uint64_t value, ObjectKind kind, std::uint32_t version 
             break;
         case ObjectKind::kSection: result.content = SectionContent{}; break;
         case ObjectKind::kTable: result.content = TableContent{}; break;
+        case ObjectKind::kFrame: result.content = FrameContentV1{}; break;
+        case ObjectKind::kComponentInstance: result.content = ComponentInstanceContentV1{}; break;
         case ObjectKind::kGroup:
             result.content = GroupContent{};
             break;
@@ -90,6 +92,9 @@ StatefulIssue independentKindOutcome(ObjectKind kind, std::uint32_t version) {
         case ObjectKind::kTable:
         case ObjectKind::kGroup:
             return StatefulIssue::kConnectorInvalid;
+        case ObjectKind::kFrame:
+        case ObjectKind::kComponentInstance:
+            return StatefulIssue::kInvalidKindVersion;
     }
     return StatefulIssue::kInvalidKindVersion;
 }

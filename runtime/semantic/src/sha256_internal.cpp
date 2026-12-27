@@ -21,7 +21,7 @@ constexpr std::uint32_t rotr(std::uint32_t x, unsigned n) noexcept { return (x >
 
 std::array<std::uint8_t, 32> sha256(std::span<const std::uint8_t> bytes) noexcept {
     std::array<std::uint32_t, 8> h = {0x6a09e667U,0xbb67ae85U,0x3c6ef372U,0xa54ff53aU,0x510e527fU,0x9b05688cU,0x1f83d9abU,0x5be0cd19U};
-    const std::size_t bit_len = bytes.size() * 8U;
+    const std::uint64_t bit_len = static_cast<std::uint64_t>(bytes.size()) * 8U;
     const std::size_t total = ((bytes.size() + 9U + 63U) / 64U) * 64U;
     std::vector<std::uint8_t> padded(total, 0U);
     std::copy(bytes.begin(), bytes.end(), padded.begin());

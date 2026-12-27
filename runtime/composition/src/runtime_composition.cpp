@@ -157,8 +157,19 @@ bool RuntimeCompositionCore::setInkPreviewColor(std::optional<RgbaColor> color) 
 semantic::DocumentId RuntimeCompositionCore::documentId() const noexcept {
   return runtime_->documentId();
 }
+bool RuntimeCompositionCore::firstFrameRequestActive() const noexcept {
+  return runtime_ && (runtime_->emptyFrameRequestActive_ || runtime_->frameRecoveryActive_ ||
+      runtime_->frameCompensationActive_ || runtime_->designIdReserved());
+}
+bool RuntimeCompositionCore::setSessionFramePublication(
+    interaction::internal::SessionFramePublication* publication) noexcept {
+  if (std::this_thread::get_id() != ownerThread_ || !runtime_ || firstFrameRequestActive()) return false;
+  runtime_->sessionFramePublication_ = publication;
+  return true;
+}
 bool RuntimeCompositionCore::setLocalOperationSink(interaction::LocalOperationSink* sink) noexcept {
-  if (std::this_thread::get_id() != ownerThread_ || state_ == RuntimeCompositionState::kCreated) return false;
+  if (std::this_thread::get_id() != ownerThread_ || state_ == RuntimeCompositionState::kCreated ||
+      firstFrameRequestActive()) return false;
   runtime_->setLocalOperationSink(sink); return true;
 }
 semantic::CanonicalCommitStamp RuntimeCompositionCore::canonicalCommitFence() const noexcept {
@@ -168,17 +179,33 @@ DocumentSnapshotResult RuntimeCompositionCore::captureDocumentSnapshot(const Doc
   DocumentSnapshotResult result{};
   if (std::this_thread::get_id() != ownerThread_) { result.status = DocumentSnapshotStatus::kWrongThread; return result; }
   if (!canMutate()) { result.status = DocumentSnapshotStatus::kNotReady; return result; }
-  if (!runtime_->snapshotCaptureReady()) {
+  const bool theme = runtime_->themeSceneReady();
+  if (!runtime_->snapshotCaptureReady() && !theme) {
     result.status = DocumentSnapshotStatus::kBusy; return result;
   }
   result.semanticGeneration = runtime_->semanticGeneration().value();
   if (request.expectedSemanticGeneration != result.semanticGeneration) { result.status = DocumentSnapshotStatus::kStale; return result; }
   try {
+    const auto view = runtime_->captureSemanticReadView();
+    if (!view || !runtime_->ownsSemanticReadView(*view) || view->documentId() != runtime_->documentId() ||
+        view->generation().value() != result.semanticGeneration || view->manifest() != &resources_.manifest) {
+      result.status = DocumentSnapshotStatus::kStale; return result;
+    }
+    const auto status = view->designStateStatus();
+    if (status == semantic::DesignStateReadStatus::kUnavailable) {
+      result.status = DocumentSnapshotStatus::kStale; return result;
+    }
     if (controlFacade_->readTextEditor().phase != TextPhase::kClosed) {
       result.status = DocumentSnapshotStatus::kBusy; return result;
     }
     semantic::SemanticSnapshot snapshot{};
-    snapshot.document_id = runtime_->documentId(); snapshot.schema_version = 3;
+    snapshot.document_id = runtime_->documentId();
+    snapshot.schema_version = status == semantic::DesignStateReadStatus::kPresent ? 4 : 3;
+    if (snapshot.schema_version == 4) {
+      const auto* root = view->designState();
+      if (!root) { result.status = DocumentSnapshotStatus::kStale; return result; }
+      snapshot.design_state = *root;
+    }
     snapshot.objects = runtime_->snapshotObjects(); snapshot.manifest = resources_.manifest;
     snapshot.background = runtime_->documentBackground();
     snapshot.manifest_present = true; snapshot.document_revision = request.documentRevision;
@@ -193,17 +220,64 @@ DocumentSnapshotResult RuntimeCompositionCore::captureDocumentSnapshot(const Doc
     }
     auto encoded = semantic::SnapshotCodec::encode(snapshot, capability);
     if (!encoded.ok()) { result.status = DocumentSnapshotStatus::kInvalidCheckpoint; return result; }
+    if (!runtime_->ownsSemanticReadView(*view) || view->designStateStatus() != status || (theme ? !runtime_->themeSceneReady() : !runtime_->snapshotCaptureReady()) ||
+        view->manifest() != &resources_.manifest) {
+      result.status = DocumentSnapshotStatus::kStale; return result;
+    }
     result.bytes = std::move(encoded.bytes); result.status = DocumentSnapshotStatus::kCaptured;
     return result;
   } catch (...) { result.status = DocumentSnapshotStatus::kFailed; return result; }
 }
+bool RuntimeCompositionCore::supplyThemeFontBeforeSurface(const semantic::SemanticSnapshot& snapshot,
+    std::uint64_t binding, std::vector<std::uint8_t> bytes) noexcept try {
+  if (std::this_thread::get_id() != ownerThread_ || state_ != RuntimeCompositionState::kBound ||
+      !binding || resources_.documentBinding != binding || runtime_->documentId() != snapshot.document_id ||
+      runtime_->semanticObjectCount() || runtime_->canonicalCommitOrdinal() || snapshot.schema_version != 4 ||
+      !snapshot.design_state || snapshot.design_state->ranges.size() != 1 ||
+      resources_.manifest.entries.size() != 1 || resources_.manifest != snapshot.manifest ||
+      !semantic::SnapshotCodec::encode(snapshot, semantic::SnapshotCapability::kCurrent).ok()) return false;
+  const auto& entry = resources_.manifest.entries.front();
+  const auto id = entry.resource_id.value;
+  if (entry.resource_kind != semantic::ResourceKind::kFont || provider_->resolve(id).bytes) return false;
+  auto data = std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes));
+  if (!validateResourceBytes(entry, {0, data})) return false;
+  provider_->publishShared(id, std::move(data));
+  runtime_->invalidateResourceReadViews();
+  return true;
+} catch (...) { return false; }
+
 DocumentRestoreStatus RuntimeCompositionCore::restoreSnapshotBeforeSurface(const semantic::SemanticSnapshot& snapshot,
     const semantic::SnapshotBootstrapper::CheckpointBinding& binding, std::uint64_t resourceBinding) noexcept {
-  if (std::this_thread::get_id() != ownerThread_ || state_ != RuntimeCompositionState::kBound ||
-      !bindManifest(snapshot.manifest, resourceBinding)) return DocumentRestoreStatus::kInvalidSnapshot;
+  if (std::this_thread::get_id() != ownerThread_ || state_ != RuntimeCompositionState::kBound)
+    return DocumentRestoreStatus::kInvalidSnapshot;
+  // Layout recovery requires the exact prebound font manifest and provider.
+  const bool theme = snapshot.schema_version == 4 && snapshot.design_state && !snapshot.design_state->modes.empty();
+  ResourceBindingSnapshot pending;
+  const bool layout = theme && !snapshot.design_state->ranges.empty();
+  if (layout) {
+    if (!resourceBinding || resources_.documentBinding != resourceBinding || resources_.manifest != snapshot.manifest)
+      return DocumentRestoreStatus::kInvalidSnapshot;
+    if (snapshot.design_state->definitions.empty()) {
+      if (snapshot.manifest.entries.size() != 1 || !fontReady(snapshot.manifest.entries.front().resource_id.value))
+        return DocumentRestoreStatus::kInvalidSnapshot;
+    } else {
+      const auto fonts = semantic::internal::managedFonts();
+      const auto face = std::find_if(fonts.begin(), fonts.end(), [](const auto& item) { return item.defaultFace; });
+      if (face == fonts.end() || resources_.find(face->entry.resource_id.value) != &face->entry ||
+          !fontReady(face->entry.resource_id.value)) return DocumentRestoreStatus::kInvalidSnapshot;
+    }
+  } else if (theme) {
+    if (resources_.documentBinding || !resources_.manifest.entries.empty() || !resources_.manifest.retired_entries.empty() ||
+        !snapshot.manifest.entries.empty() || !snapshot.manifest.retired_entries.empty()) return DocumentRestoreStatus::kInvalidSnapshot;
+    pending.lifetimeGeneration = resources_.lifetimeGeneration;
+    if (!pending.bind(snapshot.manifest, resourceBinding)) return DocumentRestoreStatus::kInvalidSnapshot;
+  } else if (!bindManifest(snapshot.manifest, resourceBinding)) {
+    return DocumentRestoreStatus::kInvalidSnapshot;
+  }
   const auto outcome = runtime_->restoreSnapshotBeforeSurface(snapshot, binding, resources_.manifest);
   if (outcome == interaction::SnapshotRestoreOutcome::kInvalid) return DocumentRestoreStatus::kInvalidSnapshot;
   if (outcome == interaction::SnapshotRestoreOutcome::kSceneFailed) return DocumentRestoreStatus::kSceneFailed;
+  if (theme && !layout) resources_.documentBinding = pending.documentBinding;
   if (!snapshot.manifest.entries.empty()) restoredResourceGeneration_ = runtime_->semanticGeneration();
   return DocumentRestoreStatus::kRestored;
 }
@@ -303,6 +377,7 @@ bool RuntimeCompositionCore::bindManifest(const semantic::ResourceManifest& mani
     if (manifest.entries.end() == std::find_if(manifest.entries.begin(), manifest.entries.end(),
         [&](const auto& entry) { return entry.resource_id == oldEntry.resource_id; })) {
       provider_->markMissing(oldEntry.resource_id.value);
+      runtime_->invalidateResourceReadViews();
     }
   }
   if (controlFacade_) controlFacade_->discardImageCrop();
@@ -471,6 +546,7 @@ bool RuntimeCompositionCore::publishResourceData(const ResourceBindingToken& tok
     return false;
   }
   provider_->publishShared(token.resourceId, std::move(bytes));
+  runtime_->invalidateResourceReadViews();
   auto completion = token;
   completion.providerEpoch = providerEpoch_;
   completion.requestId = nextRequestId_++;
@@ -563,6 +639,7 @@ ManagedFontBinding RuntimeCompositionCore::bindManagedFont(foundation::ObjectId 
     return lastResourceError_ == ResourcePortError::kValidationFailed ? Result::kBadBytes : Result::kRejected;
   if (!ownerPump() || !fontReady(id)) {
     provider_->markMissing(id);
+    runtime_->invalidateResourceReadViews();
     resourceReceipts_.erase(id);
     std::erase_if(notifications_, [&](const auto& notification) { return notification.resourceId == id; });
     (void)runtime_->refreshResourceDerivedState();
@@ -1028,6 +1105,7 @@ bool RuntimeCompositionCore::adoptPreparedSurface(
 }
 bool RuntimeCompositionCore::stop() noexcept {
   if (std::this_thread::get_id() != ownerThread_ ||
+      firstFrameRequestActive() ||
       (state_ != RuntimeCompositionState::kReady && state_ != RuntimeCompositionState::kLost)) return false;
   if (controlFacade_) {controlFacade_->discardImageCrop();controlFacade_->setTarget({});}
   resources_.invalidate();
@@ -1043,7 +1121,7 @@ bool RuntimeCompositionCore::detach() noexcept {
   notifications_.clear();
   return true;
 }
-bool RuntimeCompositionCore::close() noexcept { if (std::this_thread::get_id() != ownerThread_) return false; if(runtime_&&(runtime_->cpuPendingBusy()||runtime_->cpuWorkerGrantBytes()))return false; if (state_ == RuntimeCompositionState::kClosed) return true; if (controlFacade_ != nullptr) {controlFacade_->discardImageCrop();controlFacade_->setTarget({});} if (state_ == RuntimeCompositionState::kReady || state_ == RuntimeCompositionState::kLost) (void)stop(); else runtime_->close(); resources_.invalidate(); notifications_.clear(); state_ = RuntimeCompositionState::kClosed; return true; }
+bool RuntimeCompositionCore::close() noexcept { if (std::this_thread::get_id() != ownerThread_ || firstFrameRequestActive()) return false; if(runtime_&&(runtime_->cpuPendingBusy()||runtime_->cpuWorkerGrantBytes()))return false; if (state_ == RuntimeCompositionState::kClosed) return true; if (controlFacade_ != nullptr) {controlFacade_->discardImageCrop();controlFacade_->setTarget({});} if (state_ == RuntimeCompositionState::kReady || state_ == RuntimeCompositionState::kLost) (void)stop(); else runtime_->close(); resources_.invalidate(); notifications_.clear(); state_ = RuntimeCompositionState::kClosed; return true; }
 std::uint64_t RuntimeCompositionCore::canonicalPresentCount() const noexcept {
   const auto* provider = runtime_->activeSurfaceProvider();
   return provider == nullptr ? 0U : provider->presentCount();

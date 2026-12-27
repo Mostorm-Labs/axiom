@@ -41,6 +41,15 @@ int main() {
   const auto automaticSnapshot = owner.captureDocumentSnapshot(automatic);
   assert(automaticSnapshot.status == runtime::DocumentSnapshotStatus::kCaptured);
   assert(automaticSnapshot.bytes == saved.bytes);
+  runtime::RuntimeComposition unbound;
+  assert(unbound.openDocument(document));
+  auto emptyRequest = automatic; emptyRequest.expectedSemanticGeneration = 0;
+  const auto noSurface = unbound.captureDocumentSnapshot(emptyRequest);
+  assert(noSurface.status == runtime::DocumentSnapshotStatus::kNotReady && noSurface.bytes.empty());
+  assert(unbound.bindSurface(256, 256));
+  const auto emptySnapshot = unbound.captureDocumentSnapshot(emptyRequest);
+  assert(emptySnapshot.status == runtime::DocumentSnapshotStatus::kCaptured && !emptySnapshot.bytes.empty());
+  assert(unbound.close());
   assert(saved.semanticGeneration == generation);
   const auto decoded = semantic::SnapshotCodec::decode(saved.bytes,
       semantic::SnapshotCapability::kShape2TriangleRichTextFormattingConnectorAndSectionV1);
@@ -66,6 +75,20 @@ int main() {
   invalid = restore; invalid.checkpointDigest.front() ^= 1;
   assert(reopened.openDocumentFromSnapshot(invalid) == runtime::DocumentRestoreStatus::kInvalidSnapshot);
   assert(!reopened.documentId());
+  // A new-format wire stub must not replace the owner or poison a later
+  // supported restore. This is a rejection test, not a complete v4 fixture.
+  auto designStub = restore;
+  designStub.bytes = {0x0a, 0x12, 0x0a, 0x10};
+  designStub.bytes.insert(designStub.bytes.end(), document.bytes.begin(), document.bytes.end());
+  designStub.bytes.insert(designStub.bytes.end(), {0x10, 0x04, 0x62, 0x02, 0x08, 0x01});
+  assert(owner.openDocumentFromSnapshot(designStub) == runtime::DocumentRestoreStatus::kNotReady);
+  assert(owner.documentId() == document && owner.hostObservation()->objectCount == 2);
+  assert(facade.readCanvasControlSnapshot(targets.front()).semanticGeneration == generation);
+  runtime::RuntimeComposition versionProbe;
+  assert(versionProbe.openDocumentFromSnapshot(designStub) == runtime::DocumentRestoreStatus::kInvalidSnapshot);
+  assert(!versionProbe.documentId());
+  assert(versionProbe.openDocumentFromSnapshot(restore) == runtime::DocumentRestoreStatus::kRestored);
+  assert(versionProbe.documentId() == document && versionProbe.close());
   assert(reopened.openDocumentFromSnapshot(restore) == runtime::DocumentRestoreStatus::kRestored);
   assert(reopened.documentId() == document && reopened.bindSurface(256,256));
   assert(reopened.hostObservation()->objectCount == 2);

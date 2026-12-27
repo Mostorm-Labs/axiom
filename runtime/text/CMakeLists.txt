@@ -1,7 +1,12 @@
-add_library(canvas_runtime_text STATIC src/text_layout.cpp src/sha256.cpp)
+add_library(canvas_runtime_text STATIC src/text_layout.cpp src/sha256.cpp src/scoped_font_observation.cpp)
 target_include_directories(canvas_runtime_text PUBLIC include)
 target_link_libraries(canvas_runtime_text PUBLIC canvas_runtime_foundation canvas_runtime_semantic)
 target_compile_features(canvas_runtime_text PUBLIC cxx_std_20)
+if(BUILD_TESTING)
+  add_executable(axiom_scoped_font_observation_tests tests/scoped_font_observation_test.cpp)
+  target_link_libraries(axiom_scoped_font_observation_tests PRIVATE canvas_runtime_text)
+  add_test(NAME ScopedFontObservation COMMAND axiom_scoped_font_observation_tests)
+endif()
 if(CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR CANVAS_RENDER_ENABLE_SKIA_PROGRAMMABLE_BRUSH)
   find_package(CanvasSkia CONFIG REQUIRED
     PATHS "${CANVAS_SKIA_SDK_ROOT}/lib/cmake/CanvasSkia"

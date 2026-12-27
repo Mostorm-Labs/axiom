@@ -33,6 +33,10 @@ void StagedObjectView::stageDocumentBackground(const foundation::DocumentBackgro
     internal::ObjectStoreMutator::setDocumentBackground(*this, value);
 }
 
+void StagedObjectView::stageDesignState(std::optional<DesignStateV1> value) noexcept {
+    internal::ObjectStoreMutator::swapDesignState(*this, value);
+}
+
 std::size_t StagedObjectView::size() const noexcept {
     auto count = base_.size() + creates_.size();
     for (const auto& id : deletes_) if (base_.contains(id)) --count;

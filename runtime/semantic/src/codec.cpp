@@ -9,6 +9,7 @@
 #include "document_background_mapping.hpp"
 #include "container_operation_mapping.hpp"
 #include "container_operation_internal.hpp"
+#include "design_operation_source_preflight.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1191,8 +1192,21 @@ bool preflightSnapshotMessage(std::span<const std::uint8_t> bytes,
                               const google::protobuf::Descriptor& descriptor,
                               SnapshotPreflightFailure& failure,
                               bool root) {
+    const auto repeatedLimit = [&](const google::protobuf::FieldDescriptor& field) -> std::size_t {
+        const auto& name = descriptor.full_name();
+        if (name == "auditoryworks.axiom.v1.DesignStateV1") {
+            if (field.number() == 3) return 4096U;
+            if (field.number() == 4) return 256U;
+        }
+        if ((name == "auditoryworks.axiom.v1.FrameContentV1" && field.number() == 12) ||
+            (name == "auditoryworks.axiom.v1.ComponentDefinitionV1" && field.number() == 4) ||
+            (name == "auditoryworks.axiom.v1.ThemeModeV1" && field.number() == 2)) return 4096U;
+        if (name == "auditoryworks.axiom.v1.SourcePath" && field.number() == 1) return 33U;
+        return kMaxSnapshotRepeatedItems;
+    };
     std::vector<unsigned> occurrences(static_cast<std::size_t>(descriptor.field_count()), 0U);
     std::vector<unsigned> oneof_occurrences(static_cast<std::size_t>(descriptor.oneof_decl_count()), 0U);
+    std::size_t designSteps = 0, designRepairs = 0, designInsertedBytes = 0;
     bool valid = scanRawWire(bytes, [&](const RawWireField& raw) {
         if (failure != SnapshotPreflightFailure::kNone) return;
         const auto* field = descriptor.FindFieldByNumber(static_cast<int>(raw.number));
@@ -1202,10 +1216,22 @@ bool preflightSnapshotMessage(std::span<const std::uint8_t> bytes,
         }
         const auto index = static_cast<std::size_t>(field->index());
         ++occurrences[index];
+        const auto limit = field->is_repeated() ? repeatedLimit(*field) : 1U;
         if ((!field->is_repeated() && occurrences[index] > 1U) ||
-            (field->is_repeated() && occurrences[index] > kMaxSnapshotRepeatedItems)) {
-            failure = occurrences[index] > kMaxSnapshotRepeatedItems
+            (field->is_repeated() && occurrences[index] > limit)) {
+            failure = field->is_repeated() && occurrences[index] > limit
                 ? SnapshotPreflightFailure::kLimit : SnapshotPreflightFailure::kMalformed;
+            return;
+        }
+        if (descriptor.full_name() == "auditoryworks.axiom.v1.TextRun" && field->number() == 1 &&
+            raw.value.size() > 1024U * 1024U) {
+            failure = SnapshotPreflightFailure::kLimit;
+            return;
+        }
+        if (((descriptor.full_name() == "auditoryworks.axiom.v1.DesignIdentityOriginV1" && field->number() == 3) ||
+             (descriptor.full_name() == "auditoryworks.axiom.v1.DesignIdentityCopySourceV1" && field->number() == 4)) &&
+            raw.value.size() > 32U) {
+            failure = SnapshotPreflightFailure::kLimit;
             return;
         }
         if (const auto* oneof = field->containing_oneof(); oneof != nullptr) {
@@ -1218,6 +1244,28 @@ bool preflightSnapshotMessage(std::span<const std::uint8_t> bytes,
         if (field->is_repeated() && field->is_packable() && field->is_packed()) {
             if (!validatePackedValues(raw.value, *field)) failure = SnapshotPreflightFailure::kMalformed;
             return;
+        }
+        if (descriptor.full_name() == "auditoryworks.axiom.v1.EditDesignStateOpV1" && field->number() == 4) {
+            const bool transitionValid = scanRawWire(raw.value, [&](const RawWireField& part) {
+                if (part.number == 3U && ++designRepairs > 65535U) failure = SnapshotPreflightFailure::kLimit;
+                if (part.number != 2U || part.type != 2U) return;
+                if (!scanRawWire(part.value, [&](const RawWireField& deltaPart) {
+                    if (deltaPart.number != 2U || deltaPart.type != 2U) return;
+                    if (++designSteps > 4096U) failure = SnapshotPreflightFailure::kLimit;
+                    if (!scanRawWire(deltaPart.value, [&](const RawWireField& branch) {
+                        if (branch.number != 1U || branch.type != 2U) return;
+                        if (!scanRawWire(branch.value, [&](const RawWireField& insert) {
+                            if (insert.number != 3U || insert.type != 2U) return;
+                            if (insert.value.size() > kMaxFieldBytes ||
+                                insert.value.size() > kMaxRichTextInsertBytes - designInsertedBytes)
+                                failure = SnapshotPreflightFailure::kLimit;
+                            else designInsertedBytes += insert.value.size();
+                        })) failure = SnapshotPreflightFailure::kMalformed;
+                    })) failure = SnapshotPreflightFailure::kMalformed;
+                })) failure = SnapshotPreflightFailure::kMalformed;
+            });
+            if (!transitionValid) failure = SnapshotPreflightFailure::kMalformed;
+            if (failure != SnapshotPreflightFailure::kNone) return;
         }
         if (field->cpp_type() == google::protobuf::FieldDescriptor::CPPTYPE_MESSAGE) {
             if (field->message_type()->full_name() == "auditoryworks.axiom.v1.ObjectRecord" &&
@@ -1232,6 +1280,15 @@ bool preflightSnapshotMessage(std::span<const std::uint8_t> bytes,
         failure = SnapshotPreflightFailure::kMalformed;
     }
     if (failure != SnapshotPreflightFailure::kNone) return false;
+    if (descriptor.full_name() == "auditoryworks.axiom.v1.DesignStateV1") {
+        const auto* bindings = descriptor.FindFieldByNumber(6);
+        const auto* overrides = descriptor.FindFieldByNumber(7);
+        if (!bindings || !overrides || occurrences[static_cast<std::size_t>(bindings->index())] +
+            occurrences[static_cast<std::size_t>(overrides->index())] > 65536U) {
+            failure = SnapshotPreflightFailure::kLimit;
+            return false;
+        }
+    }
     if (root && (occurrences.size() < 2U || occurrences[0] != 1U || occurrences[1] != 1U)) {
         failure = SnapshotPreflightFailure::kMalformed;
         return false;
@@ -1348,6 +1405,12 @@ bool canonicalEncodeMessage(const google::protobuf::Message& source, std::vector
 }
 
 namespace canvas::semantic {
+
+#if defined(CANVAS_SEMANTIC_PROTOBUF)
+bool internal::fromProtobufRichTextDelta(const auditoryworks::axiom::v1::RichTextDelta& in, RichTextDelta& out) {
+    return mapRichTextDelta(in, out);
+}
+#endif
 
 SemanticError SemanticCodec::preflightOperationBytes(const std::vector<std::uint8_t>& bytes) noexcept {
     return bytes.size() <= kMaxOperationBytes ? SemanticError::kNone : SemanticError::kLimitExceeded;
@@ -1561,6 +1624,7 @@ CodecResult SemanticCodec::encodeProtobufOperation(OperationKind kind) {
         case OperationKind::kEditContainerTopology: operation.mutable_payload()->mutable_edit_container_topology(); break;
         case OperationKind::kSetDocumentBackground: operation.mutable_payload()->mutable_set_document_background(); break;
         case OperationKind::kEditTable: operation.mutable_payload()->mutable_edit_table(); break;
+        case OperationKind::kEditDesignState: operation.mutable_payload()->mutable_edit_design_state(); break;
     }
     std::string bytes;
     if (!operation.SerializeToString(&bytes)) return {SemanticError::kMalformedWire, {}};
@@ -1578,6 +1642,8 @@ CodecResult SemanticCodec::encodeProtobufOperation(const Operation& operation) {
     (void)operation;
     return {SemanticError::kRuntimeUnavailable, {}};
 #else
+    if (const auto* design = std::get_if<EditDesignStateOpV1>(&operation.payload);
+        design && !internal::preflightDesignOperationSource(*design)) return {SemanticError::kLimitExceeded, {}};
     const auto normalized = normalizeOperation(operation);
     if (!normalized.ok()) return {SemanticError::kInvalidSemanticValue, {}};
     if (!validateEnvelope(normalized.value, OperationFieldPresence{true, true}).ok()) return {SemanticError::kUnsupportedVersion, {}};
@@ -1587,7 +1653,8 @@ CodecResult SemanticCodec::encodeProtobufOperation(const Operation& operation) {
     google::protobuf::Arena arena;
     auto& wire = *google::protobuf::Arena::Create<auditoryworks::axiom::v1::Operation>(&arena);
     if (!internal::toProtobufOperation(normalized.value, wire)) return {SemanticError::kInvalidSemanticValue, {}};
-    if ((operation.kind() == OperationKind::kSetSectionContent || operation.kind() == OperationKind::kEditContainerTopology) &&
+    if ((operation.kind() == OperationKind::kSetSectionContent || operation.kind() == OperationKind::kEditContainerTopology ||
+         operation.kind() == OperationKind::kEditDesignState) &&
         wire.ByteSizeLong() > kMaxOperationBytes) return {SemanticError::kLimitExceeded, {}};
     std::vector<std::uint8_t> bytes;
     if (!canonicalEncodeMessage(wire, bytes)) return {SemanticError::kMalformedWire, {}};
@@ -1600,6 +1667,8 @@ OperationMeasure SemanticCodec::measureProtobufOperation(const Operation& operat
     (void)operation;
     return {SemanticError::kRuntimeUnavailable, 0};
 #else
+    if (const auto* design = std::get_if<EditDesignStateOpV1>(&operation.payload);
+        design && !internal::preflightDesignOperationSource(*design)) return {SemanticError::kLimitExceeded, 0};
     const auto normalized = normalizeOperation(operation);
     if (!normalized.ok() || !validatePayloadStructure(normalized.value).ok())
         return {SemanticError::kInvalidSemanticValue, 0};
@@ -1742,6 +1811,13 @@ DecodedOperation SemanticCodec::decodeProtobufOperation(const std::vector<std::u
             operation.payload = value;
             break;
         }
+        case auditoryworks::axiom::v1::OperationPayload::kEditDesignState: {
+            EditDesignStateOpV1 value;
+            payload_ok = internal::fromProtobufDesignOperation(decoded.payload().edit_design_state(), value);
+            operation.payload = std::move(value);
+            if (payload_ok) payload_ok = validatePayloadStructure(operation).ok();
+            break;
+        }
         case auditoryworks::axiom::v1::OperationPayload::PAYLOAD_NOT_SET:
             return DecodedOperation({}, presence, {}, SemanticError::kMalformedWire);
     }
@@ -1803,6 +1879,7 @@ DecodedOperation SemanticCodec::decodeOperation(const std::vector<std::uint8_t>&
         case OperationKind::kEditContainerTopology: operation.payload = EditContainerTopologyOp{}; break;
         case OperationKind::kSetDocumentBackground: operation.payload = SetDocumentBackgroundOp{}; break;
         case OperationKind::kEditTable: operation.payload = EditTableOp{}; break;
+        case OperationKind::kEditDesignState: return {{}, {}, SemanticError::kUnknownOperation};
     }
     return {std::move(operation), {}, std::move(fields), SemanticError::kNone};
 }

@@ -82,9 +82,12 @@ Connector, Section, Group, Undo/Redo, text-format and image/crop controls via
 the public Runtime Facade. It is a separate HTML toolbar, not the complete
 internal Debug UI. Its application-owned text bridge forwards native browser
 composition facts through the public Runtime Facade; it uses nlohmann/json as
-an application dependency. The checked-in carrier and bridge mirror the Demo's
-implementation, and the repository runner checks they remain identical.
-Chrome automation verifies synthetic preedit, one result and Enter. Real IME,
+an application dependency. Keep the sample copies byte-identical to
+`sdk/web/text_input.mjs` and `sdk/common/text_bridge.inl`. After changing either
+source, copy it into `verification/sdk_web_external/consumer/` and run
+`python3 verification/tests/test_fc02_host_contract.py` before the browser check.
+Chrome automation verifies synthetic preedit, one result, Enter to insert a
+paragraph and Ctrl+Enter to finish editing. Real IME,
 candidate windows, physical touch and page teardown during composition remain
 manual checks. The provided `loadHostFonts` entry is the
 existing fixed application catalog and must run once at startup, before other

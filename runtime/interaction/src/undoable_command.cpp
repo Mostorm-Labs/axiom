@@ -1,6 +1,7 @@
 #include "undoable_command.hpp"
 #include "canvas/semantic/codec.hpp"
 #include "canvas/semantic/normalizer.hpp"
+#include "design_identity_preflight.hpp"
 #include <algorithm>
 #include <limits>
 #include <map>
@@ -113,6 +114,9 @@ bool isContainerCommand(const Operation& op, const ObjectStore& store) noexcept 
     return false;
 }
 bool historyFootprintMatches(const PreparedApplyPlan& plan, std::span<const HistoryExpectation> expected) {
+    // Object expectations do not guard a design graph or resource manifest.
+    // Do not silently accept a mixed plan through the legacy footprint path.
+    if (plan.design_state || plan.manifest) return false;
     if (plan.background)
         return expected.size() == 1 && expected.front().aspect == HistoryAspect::kDocumentBackground;
     const auto actual = footprint(plan);
@@ -120,9 +124,56 @@ bool historyFootprintMatches(const PreparedApplyPlan& plan, std::span<const Hist
     for (const auto& item : expected) ids.insert(item.objectId);
     return actual == ids;
 }
+std::optional<PreparedDesignHistory> prepareDesignHistory(
+    const PreparedApplyPlan& plan, const StatefulValidationContext& context,
+    const StagedObjectView& after) try {
+    const auto* edit = std::get_if<EditDesignStateOpV1>(&plan.operation.payload);
+    if (!edit || !plan.design_state || plan.manifest || plan.background ||
+        !plan.resource_changes.empty() || *plan.design_state != after.designState() ||
+        context.objects.documentBackground() != after.documentBackground()) return std::nullopt;
+    const auto budget = semantic::internal::prepareDesignHistoryInverseBudget(
+        plan.operation, context.objects, after);
+    if (budget.issue != semantic::internal::DesignHistoryInverseBudgetIssue::kReady) return std::nullopt;
+    const auto ids = footprint(plan);
+    if (ids.size() != edit->objects.size() ||
+        ids.size() != plan.creates.size() + plan.replacements.size() + plan.deletes.size() ||
+        context.objects.size() < plan.deletes.size() ||
+        context.objects.size() - plan.deletes.size() > std::numeric_limits<std::size_t>::max() - plan.creates.size() ||
+        after.size() != context.objects.size() - plan.deletes.size() + plan.creates.size()) return std::nullopt;
+    for (const auto& item : edit->objects) if (!ids.contains(item.object_id)) return std::nullopt;
+    for (const auto& item : plan.creates) {
+        const auto* prior = context.objects.find(item.id);
+        const auto* post = after.find(item.id);
+        if (prior || !post || *post != item) return std::nullopt;
+    }
+    for (const auto& item : plan.replacements) {
+        const auto* prior = context.objects.find(item.id);
+        const auto* post = after.find(item.id);
+        if (!prior || !post || *post != item) return std::nullopt;
+    }
+    for (const auto& id : plan.deletes)
+        if (!context.objects.find(id) || after.find(id)) return std::nullopt;
+    PreparedDesignHistory prepared;
+    prepared.inverseWireBytes = budget.inverse_wire_bytes;
+    prepared.boundedWorkUnits = budget.bounded_work_units;
+    prepared.before.reserve(edit->objects.size() + 1U);
+    prepared.after.reserve(edit->objects.size() + 1U);
+    for (const auto& item : edit->objects) {
+        prepared.before.push_back({item.object_id, item.before, HistoryAspect::kWholeRecord, {}});
+        prepared.after.push_back({item.object_id, item.after, HistoryAspect::kWholeRecord, {}});
+    }
+    HistoryExpectation first, last;
+    first.aspect = last.aspect = HistoryAspect::kDesignState;
+    if (edit->before) first.designState = std::make_shared<const DesignStateV1>(*edit->before);
+    if (edit->after) last.designState = std::make_shared<const DesignStateV1>(*edit->after);
+    prepared.before.push_back(std::move(first));
+    prepared.after.push_back(std::move(last));
+    return prepared;
+} catch (const std::bad_alloc&) { return std::nullopt; }
+
 std::optional<PreparedUndoableCommand> prepareUndoableCommand(
     const PreparedApplyPlan& plan, const StatefulValidationContext& context, const StagedObjectView& after) {
-    if (!supportsUndoableCommand(plan.operation.kind()) || plan.manifest) return std::nullopt;
+    if (!supportsUndoableCommand(plan.operation.kind()) || plan.manifest || plan.design_state) return std::nullopt;
     const auto& before = context.objects;
     const auto& f = plan.operation;
     Operation u = f;

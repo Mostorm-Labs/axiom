@@ -51,6 +51,10 @@ ObjectContent makeContent(ObjectKind kind, std::uint8_t content_tag) {
             return SectionContent{{0.0, 0.0, value + 1.0, value + 2.0}, "Section", 0.0, 0.0};
         case ObjectKind::kTable:
             return TableContent{};
+        case ObjectKind::kFrame:
+            return FrameContentV1{};
+        case ObjectKind::kComponentInstance:
+            return ComponentInstanceContentV1{};
     }
     return ShapeContent{};
 }

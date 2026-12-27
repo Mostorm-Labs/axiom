@@ -1,0 +1,32 @@
+schema: auditoryworks.axiom.v1.design-state
+version: 1
+status: repository-scoped-in-progress-not-admitted
+contract: docs/planning/sdk/design-state-v1-contract.md
+object_kinds:
+  frame: {id: 12, version: 1, content_tag: 15}
+  component_instance: {id: 13, version: 1, content_tag: 16}
+operation: {id: 21, tag: 21, schema_version: 1, payload_version: 1}
+text_transition: {operation_tag: 4, inverse_operation_id_tag: 5, step_order: preserved}
+snapshot: {schema_version: 4, design_state_tag: 12, reader_bit: 16384, requirement: design-state-v1}
+identity_ledger: {document_records_tag: 9, scoped_records_tag: 10, admission: pending}
+unknown_policy: reject_before_mutation
+limits:
+  frame_expanded_nodes: 4096
+  frame_depth: 32
+  definition_source_objects: 4096
+  nested_definition_depth: 32
+  affected_instances_per_edit: 4096
+  mappings_per_document: 65535
+  instance_overrides_per_document: 65535
+  variables_per_document: 4096
+  modes_per_document: 256
+  bindings_and_local_overrides_per_document: 65536
+  generic_keyed_collection_items: 65535
+  ranges_per_document: 65535
+  document_identity_records: 65535
+  scoped_identity_records: 65535
+  text_transitions_per_operation: 65535
+  text_repairs_per_operation: 65535
+  text_steps_per_operation: 4096
+  text_inserted_utf8_bytes_per_operation: 8388608
+  layout_value_max: 1000000

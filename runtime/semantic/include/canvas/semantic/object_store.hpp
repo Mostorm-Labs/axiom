@@ -1,6 +1,7 @@
 #pragma once
 
 #include "canvas/semantic/object_record.hpp"
+#include "canvas/semantic/design_state.hpp"
 #include "canvas/foundation/document_background.hpp"
 
 #include <cstddef>
@@ -8,7 +9,7 @@
 #include <vector>
 
 namespace canvas::semantic {
-namespace internal { class ObjectStoreMutator; }
+namespace internal { class ObjectStoreMutator; class ObjectScan; }
 
 // Read-only semantic object storage boundary. Canonical writes remain private
 // to Semantic Core and will be driven by OperationEngine in a later gate.
@@ -18,6 +19,7 @@ class ObjectStore {
     // Document-level canonical metadata shares this store's lifetime; it is not
     // an ObjectRecord and never appears in size(), selection or object scans.
     [[nodiscard]] foundation::DocumentBackground documentBackground() const noexcept { return background_; }
+    [[nodiscard]] const std::optional<DesignStateV1>& designState() const noexcept { return design_state_; }
 
     [[nodiscard]] virtual std::size_t size() const noexcept = 0;
     [[nodiscard]] virtual bool contains(const ObjectId& id) const noexcept = 0;
@@ -32,8 +34,11 @@ class ObjectStore {
     [[nodiscard]] virtual std::vector<ObjectRecord> children(
         const std::optional<ObjectId>& parent_id) const = 0;
   private:
+    friend class internal::ObjectScan;
+    virtual bool bindScan(internal::ObjectScan&) const { return false; }
     friend class internal::ObjectStoreMutator;
     foundation::DocumentBackground background_{};
+    std::optional<DesignStateV1> design_state_;
 };
 
 } // namespace canvas::semantic

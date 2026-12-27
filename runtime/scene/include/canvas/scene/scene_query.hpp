@@ -35,7 +35,8 @@ enum class HitTestKindMask : std::uint32_t {
     kConnector = 1U << 6U,
     kSticky = 1U << 7U,
     kSection = 1U << 8U,
-    kAll = 0x1ff,
+    kFrame = 1U << 9U,
+    kAll = 0x3ff,
 };
 
 struct HitTestFilter final {

@@ -3,6 +3,9 @@
 #include "canvas/runtime/canvas_runtime_facade.hpp"
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/runtime/internal/runtime_platform_access.hpp"
+#include "canvas/interaction/internal/session_frame_publication.hpp"
+#include "canvas/semantic/internal/managed_fonts.hpp"
+#include "canvas/text/internal/font_import.hpp"
 #include <thread>
 
 namespace canvas::runtime {
@@ -121,7 +124,16 @@ bool RuntimePlatformAccess::submitCompletedInk(RuntimeComposition& owner,
   if (accepted) owner.impl_->interactionStarted = true;
   return accepted;
 }
-bool RuntimePlatformAccess::setPreparedEncodedPublication(RuntimeComposition& owner,PreparedEncodedPublication callback)noexcept{if(std::this_thread::get_id()!=owner.impl_->ownerThread||owner.impl_->sink.active)return false;owner.impl_->sink.prepareEncoded=callback;return true;}
+bool RuntimePlatformAccess::firstFrameRequestActive(const RuntimeComposition& owner) noexcept {
+  return std::this_thread::get_id() == owner.impl_->ownerThread && owner.impl_->core.firstFrameRequestActive();
+}
+bool RuntimePlatformAccess::setSessionFramePublication(RuntimeComposition& owner,
+    interaction::internal::SessionFramePublication* publication) noexcept {
+  if (std::this_thread::get_id() != owner.impl_->ownerThread || owner.impl_->sink.active ||
+      (publication && publication->owner_ != &owner)) return false;
+  return owner.impl_->core.setSessionFramePublication(publication);
+}
+bool RuntimePlatformAccess::setPreparedEncodedPublication(RuntimeComposition& owner,PreparedEncodedPublication callback)noexcept{if(std::this_thread::get_id()!=owner.impl_->ownerThread||owner.impl_->sink.active||owner.impl_->core.firstFrameRequestActive()||!owner.impl_->core.setSessionFramePublication(nullptr))return false;owner.impl_->sink.prepareEncoded=callback;return true;}
 void RuntimePlatformAccess::suspendCpuPendingExecutor(RuntimeComposition& o)noexcept{o.impl_->core.suspendCpuPendingExecutor();}
 void RuntimePlatformAccess::failCpuPendingExecutor(RuntimeComposition& o)noexcept{o.impl_->core.failCpuPendingExecutor();}
 bool RuntimePlatformAccess::bindCpuPendingExecutor(RuntimeComposition& o,std::uint64_t e)noexcept{return o.impl_->core.bindCpuPendingExecutor(e);}
@@ -222,6 +234,7 @@ bool RuntimeComposition::setLocalOperationCallbacks(LocalOperationCallback callb
         return false;
     if (!impl_->core.setLocalOperationSink(callback ? &impl_->sink : nullptr))
         return false;
+    if (!impl_->core.setSessionFramePublication(nullptr)) return false;
     impl_->sink.callback = callback;
     impl_->sink.context = callback ? context : nullptr;
     impl_->sink.prepare = callback ? prepare : nullptr;
@@ -245,26 +258,57 @@ DocumentSnapshotResult RuntimeComposition::captureDocumentSnapshot(const Documen
   return impl_->core.captureDocumentSnapshot(request);
 }
 DocumentRestoreStatus RuntimeComposition::openDocumentFromSnapshot(const DocumentRestoreRequest& request) noexcept {
-  if (std::this_thread::get_id() != impl_->ownerThread) return DocumentRestoreStatus::kWrongThread;
-  if (impl_->sink.active || impl_->facadeBorrowed || impl_->core.readback().state != RuntimeCompositionState::kCreated)
+  bool prepared = false;
+  return RuntimePlatformAccess::restoreSessionDocument(*this, request, nullptr, prepared);
+}
+
+DocumentRestoreStatus RuntimePlatformAccess::restoreSessionDocument(RuntimeComposition& owner,
+    const DocumentRestoreRequest& request, EmbeddedFace lookup, bool& fontsPrepared) noexcept {
+  fontsPrepared = false;
+  if (std::this_thread::get_id() != owner.impl_->ownerThread) return DocumentRestoreStatus::kWrongThread;
+  if (owner.impl_->sink.active || owner.impl_->facadeBorrowed || owner.impl_->core.readback().state != RuntimeCompositionState::kCreated)
     return DocumentRestoreStatus::kNotReady;
   if (request.expectedDocumentId.isZero() || request.resourceBinding == 0) return DocumentRestoreStatus::kInvalidSnapshot;
   try {
     constexpr auto capability = semantic::SnapshotCapability::kCurrent;
     auto decoded = semantic::SnapshotCodec::decode(request.bytes, capability);
-    if (!decoded.ok() || decoded.snapshot->schema_version != 3 || !decoded.snapshot->manifest_present ||
+    if (!decoded.ok() || (decoded.snapshot->schema_version != 3 && decoded.snapshot->schema_version != 4) || !decoded.snapshot->manifest_present ||
         decoded.snapshot->document_id.value() != request.expectedDocumentId ||
         decoded.snapshot->document_revision != request.documentRevision ||
         decoded.snapshot->recovery_frontier != request.recoveryFrontier ||
         decoded.snapshot->checkpoint_digest != request.checkpointDigest) return DocumentRestoreStatus::kInvalidSnapshot;
     semantic::SnapshotBootstrapper::CheckpointBinding binding{decoded.snapshot->document_id,
         request.documentRevision, request.recoveryFrontier, request.checkpointDigest};
-    auto candidate = std::make_unique<Impl>(impl_->viewId);
+    auto candidate = std::make_unique<RuntimeComposition::Impl>(owner.impl_->viewId);
     if (!candidate->core.openDocument(decoded.snapshot->document_id)) return DocumentRestoreStatus::kFailed;
+    // Resolve the installed implicit faces in the disposable candidate. No
+    // caller-supplied bytes or global font cache stand in for Session custody.
+    const auto& snapshot = *decoded.snapshot;
+    const bool managed = snapshot.design_state && !snapshot.design_state->ranges.empty() &&
+        !snapshot.design_state->definitions.empty();
+    if (managed) {
+      auto& core = candidate->core;
+      if (!lookup || !core.bindManifest(snapshot.manifest, request.resourceBinding))
+        return DocumentRestoreStatus::kInvalidSnapshot;
+      for (const auto& face : semantic::internal::managedFonts()) {
+        if (!face.asset.empty() || face.entry.layout_version != 1) continue;
+        const auto& entry = face.entry;
+        const auto id = entry.resource_id.value;
+        if (core.resources_.find(id) != &entry) return DocumentRestoreStatus::kInvalidSnapshot;
+        const auto bytes = lookup(entry.content_hash);
+        if (bytes.size() != entry.byte_length) return DocumentRestoreStatus::kInvalidSnapshot;
+        auto data = std::make_shared<const std::vector<std::uint8_t>>(bytes.begin(), bytes.end());
+        if (!validateResourceBytes(entry, {0, data}) || !text::internal::inspectImportFont(*data))
+          return DocumentRestoreStatus::kInvalidSnapshot;
+        core.provider_->publishShared(id, std::move(data));
+        if (face.defaultFace) core.runtime_->setManagedTextDefault(entry.resource_id);
+      }
+    }
     const auto outcome = candidate->core.restoreSnapshotBeforeSurface(*decoded.snapshot, binding, request.resourceBinding);
     if (outcome != DocumentRestoreStatus::kRestored) return outcome;
     candidate->initialResourcesBound = true;
-    impl_ = std::move(candidate);
+    owner.impl_ = std::move(candidate);
+    fontsPrepared = managed;
     return DocumentRestoreStatus::kRestored;
   } catch (...) { return DocumentRestoreStatus::kFailed; }
 }

@@ -29,6 +29,7 @@ enum class OperationKind : std::uint8_t {
     kEditContainerTopology = 18,
     kSetDocumentBackground = 19,
     kEditTable = 20,
+    kEditDesignState = 21,
 };
 
 struct Operation final {

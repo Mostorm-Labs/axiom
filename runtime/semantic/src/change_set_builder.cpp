@@ -45,6 +45,9 @@ SemanticChangeFlags replacementFlag(OperationKind kind) {
         return SemanticChangeFlags::kContent;
     case OperationKind::kEditContainerTopology:
         return SemanticChangeFlags::kPlacement | SemanticChangeFlags::kTransform;
+    case OperationKind::kEditDesignState:
+        return SemanticChangeFlags::kPlacement | SemanticChangeFlags::kTransform |
+            SemanticChangeFlags::kProperties | SemanticChangeFlags::kContent | SemanticChangeFlags::kEraseMasks;
     default:
         return SemanticChangeFlags::kNone;
     }
@@ -110,6 +113,7 @@ std::optional<PreparedChangeSet> prepareChangeSet(const PreparedApplyPlan& plan)
     normalize(prepared.changes);
     prepared.resource_changes = plan.resource_changes;
     prepared.document_background_changed = plan.background.has_value();
+    prepared.design_state_changed = plan.design_state.has_value();
     return prepared;
 }
 
@@ -117,7 +121,7 @@ ChangeSet finalizeChangeSet(
     PreparedChangeSet prepared,
     SemanticGeneration before,
     SemanticGeneration after) {
-    return ChangeSet::fromChanges(before, after, std::move(prepared.changes), std::move(prepared.resource_changes), prepared.document_background_changed);
+    return ChangeSet::fromChanges(before, after, std::move(prepared.changes), std::move(prepared.resource_changes), prepared.document_background_changed, prepared.design_state_changed);
 }
 
 } // namespace canvas::semantic::internal

@@ -1,3 +1,4 @@
+#include "object_scan.hpp"
 #include "canvas/semantic/reference_object_store.hpp"
 
 #include "object_store_mutator.hpp"
@@ -41,6 +42,11 @@ std::vector<ObjectRecord> ReferenceObjectStore::allObjects() const {
         return left.id < right.id;
     });
     return result;
+}
+
+bool ReferenceObjectStore::bindScan(internal::ObjectScan& scan) const {
+    scan.bind(records_);
+    return true;
 }
 
 std::vector<ObjectRecord> ReferenceObjectStore::children(
@@ -88,6 +94,7 @@ namespace canvas::semantic::internal {
 void ObjectStoreMutator::swapContents(ReferenceObjectStore& a, ReferenceObjectStore& b) noexcept {
     a.records_.swap(b.records_);
     swapDocumentBackground(a, b);
+    swapDesignState(a, b);
 }
 
 bool ObjectStoreMutator::insertFresh(ReferenceObjectStore& store, ObjectRecord record) {

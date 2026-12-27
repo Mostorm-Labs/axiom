@@ -46,7 +46,9 @@ send('pointermove', {...lastAtSameTime, getCoalescedEvents: () =>
   [firstAtSameTime, firstAtSameTime, secondAtSameTime]});
 send('pointermove', lastAtSameTime);
 send('pointermove', {...history, clientX: 148, timeStamp: 32});
-send('pointerup', lastAtSameTime);
+send('pointerup', {...lastAtSameTime, buttons: 1});
+assert.equal(target.hasPointerCapture(9), true, 'buttons still held must not terminate the contact');
+send('pointerup', {...lastAtSameTime, buttons: 0});
 const batch = facts.slice(beforeBatch);
 assert.deepEqual(batch.map(({x, phase, historical}) => [x, phase, historical]), [
   [67, 1, true], [71, 1, true], [75, 1, false], [75, 2, false],
@@ -70,8 +72,17 @@ const lateFacts=[];
 const lateTarget=new Target();
 const disposeLate=installPointerInput({canvas:lateTarget,logicalSize:()=>[200,100],lifecycle,
   submit:fact=>{lateFacts.push(fact);return true;}});
-function lateSend(type,timeStamp){const e=new Event(type,{cancelable:true});for(const [key,value]of Object.entries({...base,timeStamp}))Object.defineProperty(e,key,{value});lateTarget.dispatchEvent(e);}
-lateSend('pointerdown',100);lateSend('pointerup',110);lateSend('pointerdown',200);
+function lateSend(type, timeStamp) {
+  const event = new Event(type, {cancelable: true});
+  const values = {...base, timeStamp, buttons: type === 'pointerup' ? 0 : 1};
+  for (const [key, value] of Object.entries(values)) Object.defineProperty(event, key, {value});
+  lateTarget.dispatchEvent(event);
+}
+lateSend('pointerdown', 100);
+lateSend('pointerup', 110);
+assert.equal(lateFacts.at(-1).phase, 2);
+lateSend('pointerdown', 200);
+assert.equal(lateFacts.at(-1).phase, 0);
 const beforeLate=lateFacts.length;lateSend('pointerup',120);
 assert.equal(lateFacts.length,beforeLate,'a delayed terminal event must not close a reused pointer contact');
 lateSend('pointermove',210);assert.equal(lateFacts.at(-1).phase,1);

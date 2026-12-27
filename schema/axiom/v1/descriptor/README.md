@@ -39,3 +39,13 @@ additive delta to the explicitly accepted background/Table extensions.
 The current descriptor also records the existing curved connector route and
 endpoint decorations from `5d1802330`, plus the compact brush config v3 width
 ratios (tags 31 and 32). The historical descriptor and FC08 artifact are unchanged.
+
+The in-progress W17–W19 branch additionally materializes the reviewed
+`design_value.proto` and `design_state.proto` candidate and the additive object
+tags 15/16, operation tag 21 and snapshot tag 12. This is an engineering
+baseline for local integration, not an acceptance or release declaration:
+OperationEngine admission and Snapshot v4 remain closed until graph, history,
+codec and restore validation are complete. The historic artifacts remain intact.
+The in-progress EditDesignState carrier also assigns tags 4 and 5 to ordered
+text transitions and an accepted-original reference. A decoded carrier is not
+evidence of range ownership, a repair, historic provenance, or admission.

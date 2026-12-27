@@ -9,7 +9,24 @@ namespace auditoryworks::axiom::v1 { class SectionContent; }
 namespace auditoryworks::axiom::v1 { class ResourceManifest; class ResourceManifestEntry; class ResourceManifestTombstone; }
 
 namespace auditoryworks::axiom::v1 { class TableContent; }
+namespace auditoryworks::axiom::v1 { class FrameContentV1; class ComponentInstanceContentV1; class DesignStateV1; class EditDesignStateOpV1; class PropertyValue; class TextStyle; class RichTextDelta; class DesignIdentityKeyV1; class SourcePath; }
 namespace canvas::semantic::internal {
+[[nodiscard]] bool toProtobufDesignIdentityKey(const IdentityKey&, auditoryworks::axiom::v1::DesignIdentityKeyV1&);
+[[nodiscard]] bool toProtobufDesignSourcePath(const SourcePath&, auditoryworks::axiom::v1::SourcePath&);
+void toProtobufRichTextDelta(const RichTextDelta&, auditoryworks::axiom::v1::RichTextDelta&);
+[[nodiscard]] bool fromProtobufRichTextDelta(const auditoryworks::axiom::v1::RichTextDelta&, RichTextDelta&);
+[[nodiscard]] bool toProtobufPropertyValue(const PropertyValue&, auditoryworks::axiom::v1::PropertyValue&);
+[[nodiscard]] bool fromProtobufPropertyValue(const auditoryworks::axiom::v1::PropertyValue&, PropertyValue&);
+void toProtobufTextStyle(const TextStyle&, auditoryworks::axiom::v1::TextStyle&);
+[[nodiscard]] bool fromProtobufTextStyle(const auditoryworks::axiom::v1::TextStyle&, TextStyle&);
+[[nodiscard]] bool toProtobufFrame(const FrameContentV1&, auditoryworks::axiom::v1::FrameContentV1&);
+[[nodiscard]] bool fromProtobufFrame(const auditoryworks::axiom::v1::FrameContentV1&, FrameContentV1&);
+[[nodiscard]] bool toProtobufInstance(const ComponentInstanceContentV1&, auditoryworks::axiom::v1::ComponentInstanceContentV1&);
+[[nodiscard]] bool fromProtobufInstance(const auditoryworks::axiom::v1::ComponentInstanceContentV1&, ComponentInstanceContentV1&);
+[[nodiscard]] bool toProtobufDesignState(const DesignStateV1&, auditoryworks::axiom::v1::DesignStateV1&);
+[[nodiscard]] bool fromProtobufDesignState(const auditoryworks::axiom::v1::DesignStateV1&, DesignStateV1&);
+[[nodiscard]] bool toProtobufDesignOperation(const EditDesignStateOpV1&, auditoryworks::axiom::v1::EditDesignStateOpV1&);
+[[nodiscard]] bool fromProtobufDesignOperation(const auditoryworks::axiom::v1::EditDesignStateOpV1&, EditDesignStateOpV1&);
 [[nodiscard]] bool toProtobufTableContent(const TableContent&, auditoryworks::axiom::v1::TableContent&);
 [[nodiscard]] bool fromProtobufTableContent(const auditoryworks::axiom::v1::TableContent&, TableContent&);
 [[nodiscard]] bool toProtobufSectionContent(const SectionContent&, auditoryworks::axiom::v1::SectionContent&);

@@ -9,6 +9,10 @@
 #include <vector>
 
 namespace {
+void requireMutation(bool succeeded) {
+    if (!succeeded) std::abort();
+}
+
 struct ExpectedRow final {
     canvas::semantic::ObjectId id;
     canvas::semantic::ObjectKind kind;
@@ -40,7 +44,11 @@ canvas::semantic::ObjectRecord makeRecord(canvas::semantic::ObjectKind kind, std
     case canvas::semantic::ObjectKind::kConnector: object.content = canvas::semantic::ConnectorContent{.start = {.value = canvas::semantic::FreePointEndpoint{.point={1.0,2.0}}}, .end = {.value = canvas::semantic::AttachedEndpoint{.target_object_id = canvas::semantic::ObjectId::fromUint64(1)}}}; break;
     case canvas::semantic::ObjectKind::kSticky: object.content = canvas::semantic::StickyContent{13.0, 14.0}; break;
     case canvas::semantic::ObjectKind::kGroup: object.content = canvas::semantic::GroupContent{}; break;
-    default: std::abort(); // The nine-kind fixture has no other producers.
+    case canvas::semantic::ObjectKind::kSection:
+    case canvas::semantic::ObjectKind::kTable:
+    case canvas::semantic::ObjectKind::kFrame:
+    case canvas::semantic::ObjectKind::kComponentInstance:
+        std::abort(); // Outside the nine-kind full compiler fixture.
     }
     return object;
 }
@@ -66,10 +74,10 @@ int main() {
     std::vector<canvas::semantic::ObjectRecord> expected;
     for (std::uint8_t kind = 1; kind <= 9; ++kind) {
         expected.push_back(makeRecord(static_cast<canvas::semantic::ObjectKind>(kind), kind));
-        assert(canvas::semantic::internal::ObjectStoreMutator::insertFresh(store, expected.back()));
+        requireMutation(canvas::semantic::internal::ObjectStoreMutator::insertFresh(store, expected.back()));
     }
     expected[8].placement.parent_id = expected[0].id;
-    assert(canvas::semantic::internal::ObjectStoreMutator::replaceExisting(store, expected[8]));
+    requireMutation(canvas::semantic::internal::ObjectStoreMutator::replaceExisting(store, expected[8]));
     const std::vector<ExpectedRow> expectedRows = {
         {canvas::semantic::ObjectId::fromUint64(1), canvas::semantic::ObjectKind::kShape, 1, std::nullopt, {1}, 1.0, "1:1,0,0,1,1,0:shape:1:10:20", {0,0,10,20}, {0,0,10,20}, {1,0,11,20}, {}},
         {canvas::semantic::ObjectId::fromUint64(2), canvas::semantic::ObjectKind::kImage, 1, std::nullopt, {2}, 2.0, "2:1,0,0,1,2,0:image:90,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,:0:0:3:11:12:source:full", {0,0,11,12}, {0,0,11,12}, {2,0,13,12}, {canvas::semantic::ObjectId::fromUint64(90)}},
@@ -122,7 +130,7 @@ int main() {
     auto reversed = expected;
     std::reverse(reversed.begin(), reversed.end());
     canvas::semantic::ReferenceObjectStore reordered;
-    for (const auto& object : reversed) assert(canvas::semantic::internal::ObjectStoreMutator::insertFresh(reordered, object));
+    for (const auto& object : reversed) requireMutation(canvas::semantic::internal::ObjectStoreMutator::insertFresh(reordered, object));
     const auto permutation = canvas::FullSceneCompiler::compile(canvas::semantic::SemanticReadView(reordered, canvas::semantic::SemanticGeneration(4)));
     assert(permutation.hasValue());
     assert(permutation.value() == first.value());
@@ -133,8 +141,8 @@ int main() {
     std::get<canvas::semantic::LineTo>(path_geometry.commands[1]).end.x = 99.0;
     canvas::semantic::ReferenceObjectStore path_store_a;
     canvas::semantic::ReferenceObjectStore path_store_b;
-    assert(canvas::semantic::internal::ObjectStoreMutator::insertFresh(path_store_a, path_a));
-    assert(canvas::semantic::internal::ObjectStoreMutator::insertFresh(path_store_b, path_b));
+    requireMutation(canvas::semantic::internal::ObjectStoreMutator::insertFresh(path_store_a, path_a));
+    requireMutation(canvas::semantic::internal::ObjectStoreMutator::insertFresh(path_store_b, path_b));
     const auto path_projection_a = canvas::FullSceneCompiler::compile(canvas::semantic::SemanticReadView(path_store_a, canvas::semantic::SemanticGeneration(1)));
     const auto path_projection_b = canvas::FullSceneCompiler::compile(canvas::semantic::SemanticReadView(path_store_b, canvas::semantic::SemanticGeneration(1)));
     assert(path_projection_a.value().records[0].referenceGeometryDigest != path_projection_b.value().records[0].referenceGeometryDigest);
@@ -144,8 +152,8 @@ int main() {
     std::get<canvas::semantic::ImageContent>(image_b.content).resource_id.value = canvas::semantic::ObjectId::fromUint64(91);
     canvas::semantic::ReferenceObjectStore image_store_a;
     canvas::semantic::ReferenceObjectStore image_store_b;
-    assert(canvas::semantic::internal::ObjectStoreMutator::insertFresh(image_store_a, image_a));
-    assert(canvas::semantic::internal::ObjectStoreMutator::insertFresh(image_store_b, image_b));
+    requireMutation(canvas::semantic::internal::ObjectStoreMutator::insertFresh(image_store_a, image_a));
+    requireMutation(canvas::semantic::internal::ObjectStoreMutator::insertFresh(image_store_b, image_b));
     const auto image_projection_a = canvas::FullSceneCompiler::compile(canvas::semantic::SemanticReadView(image_store_a, canvas::semantic::SemanticGeneration(1)));
     const auto image_projection_b = canvas::FullSceneCompiler::compile(canvas::semantic::SemanticReadView(image_store_b, canvas::semantic::SemanticGeneration(1)));
     assert(image_projection_a.value().records[0].referenceGeometryDigest != image_projection_b.value().records[0].referenceGeometryDigest);
@@ -157,8 +165,8 @@ int main() {
     brush.pressure.size_curve = canvas::semantic::PiecewiseLinearCurve01{{{0.0F, 0.1F}, {1.0F, 0.9F}}};
     canvas::semantic::ReferenceObjectStore stroke_store_a;
     canvas::semantic::ReferenceObjectStore stroke_store_b;
-    assert(canvas::semantic::internal::ObjectStoreMutator::insertFresh(stroke_store_a, stroke_a));
-    assert(canvas::semantic::internal::ObjectStoreMutator::insertFresh(stroke_store_b, stroke_b));
+    requireMutation(canvas::semantic::internal::ObjectStoreMutator::insertFresh(stroke_store_a, stroke_a));
+    requireMutation(canvas::semantic::internal::ObjectStoreMutator::insertFresh(stroke_store_b, stroke_b));
     const auto stroke_projection_a = canvas::FullSceneCompiler::compile(canvas::semantic::SemanticReadView(stroke_store_a, canvas::semantic::SemanticGeneration(1)));
     const auto stroke_projection_b = canvas::FullSceneCompiler::compile(canvas::semantic::SemanticReadView(stroke_store_b, canvas::semantic::SemanticGeneration(1)));
     assert(stroke_projection_a.value().records[0].referenceGeometryDigest != stroke_projection_b.value().records[0].referenceGeometryDigest);
@@ -168,8 +176,8 @@ int main() {
         mutate(variant);
         canvas::semantic::ReferenceObjectStore control_store;
         canvas::semantic::ReferenceObjectStore variant_store;
-        assert(canvas::semantic::internal::ObjectStoreMutator::insertFresh(control_store, stroke_a));
-        assert(canvas::semantic::internal::ObjectStoreMutator::insertFresh(variant_store, variant));
+        requireMutation(canvas::semantic::internal::ObjectStoreMutator::insertFresh(control_store, stroke_a));
+        requireMutation(canvas::semantic::internal::ObjectStoreMutator::insertFresh(variant_store, variant));
         const auto control = canvas::FullSceneCompiler::compile(canvas::semantic::SemanticReadView(control_store, canvas::semantic::SemanticGeneration(1)));
         const auto changed = canvas::FullSceneCompiler::compile(canvas::semantic::SemanticReadView(variant_store, canvas::semantic::SemanticGeneration(1)));
         assert(control.value().records[0].referenceGeometryDigest != changed.value().records[0].referenceGeometryDigest);
@@ -185,8 +193,8 @@ int main() {
     attached.anchor = canvas::semantic::StablePortAnchor{.port_id = 9};
     canvas::semantic::ReferenceObjectStore connector_store_a;
     canvas::semantic::ReferenceObjectStore connector_store_b;
-    assert(canvas::semantic::internal::ObjectStoreMutator::insertFresh(connector_store_a, connector_a));
-    assert(canvas::semantic::internal::ObjectStoreMutator::insertFresh(connector_store_b, connector_b));
+    requireMutation(canvas::semantic::internal::ObjectStoreMutator::insertFresh(connector_store_a, connector_a));
+    requireMutation(canvas::semantic::internal::ObjectStoreMutator::insertFresh(connector_store_b, connector_b));
     const auto connector_projection_a = canvas::FullSceneCompiler::compile(canvas::semantic::SemanticReadView(connector_store_a, canvas::semantic::SemanticGeneration(1)));
     const auto connector_projection_b = canvas::FullSceneCompiler::compile(canvas::semantic::SemanticReadView(connector_store_b, canvas::semantic::SemanticGeneration(1)));
     assert(connector_projection_a.value().records[0].referenceGeometryDigest != connector_projection_b.value().records[0].referenceGeometryDigest);

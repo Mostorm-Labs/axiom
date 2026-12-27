@@ -46,9 +46,11 @@ try {
     if(r.exceptionDetails)throw new Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
   async function until(expression,label){for(let i=0;i<600;i++){
     const state=await evaluate(`(()=>{let e=document.getElementById('result');return e?{text:e.textContent,preview:e.dataset.preview,lost:e.dataset.lost,restored:e.dataset.restored}:null})()`);
+    const exception=events.find(e=>e.method==='Runtime.exceptionThrown');
+    if(exception)throw new Error(JSON.stringify(exception.params.exceptionDetails));
     if(state?.text?.startsWith('FAIL')||state?.text?.startsWith('BLOCKED'))throw new Error(JSON.stringify(state));
     if(await evaluate(expression))return state; await delay(50);
-  }throw new Error('timeout '+label);}
+  }throw new Error('timeout '+label+' '+await evaluate("document.getElementById('result')?.outerHTML"));}
   await until(`document.getElementById('result')?.textContent==='READY'`,'ready');
   if(sceneMode){
     const dispatch=async(type,x,y,buttons=0)=>cdp.send('Input.dispatchMouseEvent',{type,x,y,button:'left',buttons,clickCount:1});

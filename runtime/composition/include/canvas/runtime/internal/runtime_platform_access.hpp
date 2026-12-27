@@ -16,8 +16,12 @@
 
 namespace canvas::input { struct PlatformPointerBatch; }
 namespace canvas::semantic { struct Operation; }
+namespace canvas::sdk { class Session; }
+namespace canvas::interaction::internal { class SessionFramePublication; }
 namespace canvas::runtime {
 class RuntimeComposition;
+struct DocumentRestoreRequest;
+enum class DocumentRestoreStatus : std::uint8_t;
 class RuntimeCompositionCore;
 enum class DiagnosticCacheProfile { kLow, kMedium, kHigh, kHigher, kExtreme, kMaximum, kUltra, kUnlimited };
 struct DiagnosticCacheLimits final {
@@ -98,6 +102,7 @@ class RuntimePlatformAccess final {
   [[nodiscard]] static bool setInkPreviewColor(
       RuntimeComposition&, std::optional<RgbaColor>) noexcept;
   using PreparedEncodedPublication=bool(*)(void*,const semantic::Operation&,std::span<const std::uint8_t>)noexcept;
+  [[nodiscard]] static bool firstFrameRequestActive(const RuntimeComposition&) noexcept;
   static bool setPreparedEncodedPublication(RuntimeComposition&,PreparedEncodedPublication)noexcept;
   static void failCpuPendingExecutor(RuntimeComposition&)noexcept;
   static void suspendCpuPendingExecutor(RuntimeComposition&)noexcept;
@@ -112,5 +117,13 @@ class RuntimePlatformAccess final {
   static std::uint64_t reserveCpuWorkerGrant(RuntimeComposition&,std::uint64_t,std::size_t)noexcept;
   static bool releaseCpuWorkerGrant(RuntimeComposition&,std::uint64_t,std::uint64_t)noexcept;
   static std::size_t cpuWorkerGrantBytes(RuntimeComposition&)noexcept;
+ private:
+  friend class canvas::sdk::Session;
+  friend class RuntimeComposition;
+  using EmbeddedFace = std::span<const std::uint8_t> (*)(std::string_view);
+  [[nodiscard]] static DocumentRestoreStatus restoreSessionDocument(
+      RuntimeComposition&, const DocumentRestoreRequest&, EmbeddedFace, bool& fontsPrepared) noexcept;
+  [[nodiscard]] static bool setSessionFramePublication(
+      RuntimeComposition&, interaction::internal::SessionFramePublication*) noexcept;
 };
 }  // namespace canvas::runtime

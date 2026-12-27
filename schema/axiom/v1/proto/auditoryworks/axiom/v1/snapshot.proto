@@ -1,5 +1,6 @@
 edition = "2024";
 package auditoryworks.axiom.v1;
+import "auditoryworks/axiom/v1/design_state.proto";
 
 import "auditoryworks/axiom/v1/common.proto";
 import "auditoryworks/axiom/v1/object.proto";
@@ -22,6 +23,7 @@ message DocumentSnapshot {
   bytes capability_requirements = 9;
   bytes checkpoint_digest = 10;
   DocumentBackgroundV1 background = 11;
+  DesignStateV1 design_state = 12;
 }
 
 
