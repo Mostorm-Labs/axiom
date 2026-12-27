@@ -1,0 +1,509 @@
+{
+  "testedRevision": "5d67a32bc89fa71ee4ce5968dd56820b1f058e07",
+  "builds": [
+    {
+      "revision": "5d67a32bc89fa71ee4ce5968dd56820b1f058e07",
+      "tree": "e05c37ac877b0af02baba4d6631e6e4df30c0cc6",
+      "sdk": "2.11.0.0",
+      "dirty": false,
+      "mcp": "0.7.1",
+      "nativeManifestSHA256": "1780e060d0643629bfa675abf4c5b835cc1270305940917c64d9ad77d9b58598",
+      "frameworkSHA256": "ed83dce4efacbd7f5b1a718babafb7c28457a867fc411a5a7b4336de516892cd",
+      "hostManifestSHA256": "69e05015ff4430369d5d2e89c7964cc59c6ad215d35f79a341a8318a539bee1d",
+      "mcpTarSHA256": "262800a134a8aee81e47923941047126b34fdeb41469c5f6de6e5f4c4161b4fa",
+      "hostTarSHA256": "0f48adcf71421da7bbfce9d0da21561cdec3742180e51b6d0d0f7cc7c8708730",
+      "axmbWithOldHost": {
+        "producer": {
+          "phases": [
+            {
+              "label": "old",
+              "before": 2,
+              "after": 3,
+              "outputSha256": "93ff6c72a10fc9775c8047a1d0c84aa47e2d26fca40e5df02fa0afe29f477da1",
+              "managedSha256": "sha256:a666e3ba90d2b9ec3a3c6535494c218cb2763e81333cc761d8ea9779638dde9b",
+              "managedVersion": "7"
+            },
+            {
+              "label": "new",
+              "before": 3,
+              "after": 4,
+              "outputSha256": "5402118fe446a55a176fc34d13ae084d002560f40eb4fa760a6286dd74b5f389",
+              "managedSha256": "sha256:86899318102e6e25f3ba4d0e9a5ec7ecb3ccd5e38e69079f33cf1e474b117f0c",
+              "managedVersion": "10"
+            },
+            {
+              "label": "rollback",
+              "before": 4,
+              "after": 5,
+              "outputSha256": "f54893d4d42e9c9a95363a08ddaabc976fccba83f0013a9dcc659ba2add0b017",
+              "managedSha256": "sha256:8618adbcb2ba11f368b3d004a43e045e1cb7a83bc23f7b793fb58abad2cac7d3",
+              "managedVersion": "13"
+            }
+          ],
+          "sourceHash": "65e2261dd6565641eaca58964f98724641e6dc97697469e5e1b93ef9fab44a6b",
+          "sentinelPreserved": true,
+          "scope": "local old-source repack, new candidate, old-source repack; no published old host package"
+        },
+        "clientProjectSHA256": "f3a8b8c0457b32149941b4b134b277958f51562ab3f6f3893a8520b6761d9df8",
+        "reopenedPngSHA256": "cba274990c6cf778bcbcfa3c63f570d9da85f617ffb0c8dc165ce481881ad1b9",
+        "probeSHA256": {
+          "native-client.py": "450630fb575cfa865138928412ad7c9fcb46261a25ac5ff885fe0fb631ed35b8",
+          "verify-fresh-input.mjs": "7026091bc0d5e818d7922b41a6ccc1d2658b8131ba27d494aec29eb2fb3156c3"
+        }
+      }
+    },
+    {
+      "revision": "099372fee96a421a025acc50fbe95712770a3edb",
+      "tree": "f2c964a5f3d7301da60279b6e054da6c4a14332a",
+      "sdk": "2.11.0.0",
+      "dirty": false,
+      "mcp": "0.7.0",
+      "nativeManifestSHA256": "8fea9d9a48df18b706e9aa34c24f80933aeeb1810f677b08a9a68fa25821f459",
+      "frameworkSHA256": "3a208e5fa511ef4df1d4137f1865cf35852488399ba3da6c7c63deac06761a1d",
+      "hostManifestSHA256": "0c405f876c88eb5f90cecf94d0dbe30a669bc0ce4148c77a113214517012167a",
+      "mcpTarSHA256": "866785ac8e17737a8963b586ed0c437f8f6ee935bba0c13b9ad75a44d344bd61",
+      "hostTarSHA256": "ee29f0c010a468d3e2328290161dd15e1c09fcea62fb2b32e564b5a3ac0f812d",
+      "axmbWithOldHost": {
+        "producer": {
+          "phases": [
+            {
+              "label": "old",
+              "before": 2,
+              "after": 3,
+              "outputSha256": "696905d836815400d2d6a97528d43b4c04cffdbfaa4d9d70d47391139c3f00d7",
+              "managedSha256": "sha256:fbd182a65ab42fe2264d08e78e4931174a9d9d12d71f1e65f47d33c61c6efa3c",
+              "managedVersion": "7"
+            },
+            {
+              "label": "new",
+              "before": 3,
+              "after": 4,
+              "outputSha256": "414c6ad51246d87e6ac89ccdf1d9c00e5b93cccc5abb5155c4d209baeffa1ca9",
+              "managedSha256": "sha256:6bbe8bb091fb3402d574a1e351d2c4b373ced93262fd0960e31ec6db26e4099a",
+              "managedVersion": "10"
+            },
+            {
+              "label": "rollback",
+              "before": 4,
+              "after": 5,
+              "outputSha256": "8a1cbc549f33470bd2541303b5898f12b89386bee8fcc4eb5e03174613c99575",
+              "managedSha256": "sha256:bf8f7f9155d07f71239228ad8e3c855f5cdf90f55ebc508e76b694237fa0ec60",
+              "managedVersion": "13"
+            }
+          ],
+          "sourceHash": "65e2261dd6565641eaca58964f98724641e6dc97697469e5e1b93ef9fab44a6b",
+          "sentinelPreserved": true,
+          "scope": "local old-source repack, new candidate, old-source repack; no published old host package"
+        },
+        "clientProjectSHA256": "9c84afb62e49e9ca7fb8b7dc9d27b605bb2116d71346a2c9ef65701aee2d38ce",
+        "reopenedPngSHA256": "cba274990c6cf778bcbcfa3c63f570d9da85f617ffb0c8dc165ce481881ad1b9",
+        "probeSHA256": {
+          "native-client.py": "0e1b5a03e319404f6afa72f75f4d1ceaa911ea6f6204695f81f3792e10c314b2",
+          "verify-fresh-input.mjs": "bbf6a0cdba70874f5f6c93fa448fa26d5fd1b5eac299cb491c4729dc5ca44686"
+        }
+      },
+      "sceneWithOldMcp": {
+        "phases": [
+          {
+            "label": "old",
+            "sha256": "441576c4350e42fe639936c306d4e133c254fed25ee0f018cef527508f34ec98"
+          },
+          {
+            "label": "new",
+            "sha256": "e4e896c45daae8ad969f4d820e09c3c9cfd3f8751dcc22c481cb281a49d0a301"
+          },
+          {
+            "label": "rollback",
+            "sha256": "51dbee85c87a7b7600bc111c054226ccf5dafe2005382a48506ad096c140fe00"
+          }
+        ],
+        "sourceSha256": "e5c43f767d75cfdf2f984d55d75b26470aaadcb0b40915ba810e043bcba15ea6",
+        "sentinelPreserved": true,
+        "scope": "installed TS Scene drafts only; no Web WASM, real project or Live"
+      }
+    },
+    {
+      "revision": "1252603073b87d190f26389f62bd194393b8e598",
+      "tree": "88b8f4659d7b66b1d854be5b4b4e5cb3f875cce5",
+      "sdk": "2.11.0.0",
+      "dirty": false,
+      "mcp": "0.7.1",
+      "nativeManifestSHA256": "a84c73a7be4bd9df59fc2c84d95dcae45d69a10747d11da25895720e10e160df",
+      "frameworkSHA256": "58598e0f0b25e46038eb29faad4be25ae2a35e0dc1dc17d7ec9d5bf5b5714d41",
+      "hostManifestSHA256": "fd8ec43ce41170ebefee012376f80cc866b91649f182670212f2f8dd7470ae50",
+      "mcpTarSHA256": "e067ca5555926fc8d6ee4493a97228b9213a708bbdd4b5f6eab3368ba0660fe7",
+      "hostTarSHA256": "48b3bf7942402921e05a77c4e13d19cb96e38fab09a4c4f4199be764036bae4a",
+      "axmbWithOldHost": {
+        "producer": {
+          "phases": [
+            {
+              "label": "old",
+              "before": 2,
+              "after": 3,
+              "outputSha256": "c4cb8364bcc9aa951fccb278385060da5dfc09a0e1ecc869757fbcfceea35d76",
+              "managedSha256": "sha256:2569ba82837db5afc0bbca1145d3713ba58c40d9e8c681cd777d355619873b2f",
+              "managedVersion": "7"
+            },
+            {
+              "label": "new",
+              "before": 3,
+              "after": 4,
+              "outputSha256": "c38e5e6521bd626816cc7714cd3d3b7278d6ab74e021b56e394e7ed143b50430",
+              "managedSha256": "sha256:f7e233fdfc07306b64871141a46bba76b38a0e8e8c058f3a6fb65083e6626a50",
+              "managedVersion": "10"
+            },
+            {
+              "label": "rollback",
+              "before": 4,
+              "after": 5,
+              "outputSha256": "95b1bbabd0d0205c03e854657ea9bf4003710cee931a61ec1084f41bd7ac4a7d",
+              "managedSha256": "sha256:f021130367040a325a9ca823f500cfab395ea331644c3a893f38800897976947",
+              "managedVersion": "13"
+            }
+          ],
+          "sourceHash": "65e2261dd6565641eaca58964f98724641e6dc97697469e5e1b93ef9fab44a6b",
+          "sentinelPreserved": true,
+          "scope": "local old-source repack, new candidate, old-source repack; no published old host package"
+        },
+        "clientProjectSHA256": "f21c4016ee871bc927dfcb58f8081af676a0789464a210680e9fed669a856625",
+        "reopenedPngSHA256": "cba274990c6cf778bcbcfa3c63f570d9da85f617ffb0c8dc165ce481881ad1b9",
+        "probeSHA256": {
+          "native-client.py": "b7537a6f562d481a27b58f04619bbdacd52349355ec7d4cecf1b3b8c92038057",
+          "verify-fresh-input.mjs": "0350b29001ece369507f632ff76d6e6786e8621c4cfe8e7fcd789f8d17ae9a2d"
+        }
+      },
+      "sceneWithOldMcp": {
+        "phases": [
+          {
+            "label": "old",
+            "sha256": "441576c4350e42fe639936c306d4e133c254fed25ee0f018cef527508f34ec98"
+          },
+          {
+            "label": "new",
+            "sha256": "e4e896c45daae8ad969f4d820e09c3c9cfd3f8751dcc22c481cb281a49d0a301"
+          },
+          {
+            "label": "rollback",
+            "sha256": "51dbee85c87a7b7600bc111c054226ccf5dafe2005382a48506ad096c140fe00"
+          }
+        ],
+        "sourceSha256": "e5c43f767d75cfdf2f984d55d75b26470aaadcb0b40915ba810e043bcba15ea6",
+        "sentinelPreserved": true,
+        "scope": "installed TS Scene drafts only; no Web WASM, real project or Live"
+      }
+    },
+    {
+      "revision": "e9c8bfa4af681ff7f34978ee4f5573715bd18e85",
+      "tree": "32d2389838780443c256b6cee590de28a265bd75",
+      "sdk": "2.10.0.0",
+      "dirty": false,
+      "mcp": "0.6.0",
+      "nativeManifestSHA256": "4bdf45512f2e9638b94a3c348edaa319e3b56df49278825a668b682fc0d3aea1",
+      "frameworkSHA256": "bd69a6fbefaed61032a5e1cc6845248f8ba6962fae30f1b951495faf6a59db3e",
+      "hostManifestSHA256": "1dcb95a4ff6347090ccaad6bded9cf0601b2c8d9d17db2ec979be682107f1ef9",
+      "mcpTarSHA256": "e7c7dea18c91985ac4b0ab95b499584d02e495f60f4f0de92d372e5fc00de5bd",
+      "hostTarSHA256": "5b43e805ed607552dd51a0ea713875dc9817778da7c9f2d091cda290c9587b67"
+    }
+  ],
+  "web": {
+    "manifestSHA256": "8a5c24f8607b50d5c768298f3e7eeafa001ce1fc93411f9c30a83fe5f781a118",
+    "wasmSHA256": "14bbc720217257348c3d827f88bb8e0f4ed6ec2f2dd327f1dd95db91c25d32d6",
+    "tarSHA256": "d0b8f92ededb6c9395ab7c49c2c791cd2b4d7eaf53ddd28efad825a3268da6de",
+    "controllerChecks": [
+      "portable facade contains no raw engine/surface",
+      "matching common/Web/WASM version",
+      "async owned state event",
+      "native browser input reaches shared Runtime",
+      "Controller Undo",
+      "Controller Redo",
+      "round-handdrawn readback",
+      "marker-compact-v1 readback",
+      "chalk-compact-v1 readback",
+      "crayon-wax-v1 readback",
+      "watercolor-lite-v1 readback",
+      "partial eraser mode",
+      "text through real shared facade",
+      "owned snapshot buffer",
+      "shared image export",
+      "close disposes browser Host",
+      "no runtime errors"
+    ],
+    "tests": [
+      "ok 1 - real MCP and Web Runtime recover a committed lost response without replay",
+      "ok 2 - real Web Runtime retains the committed prefix after cooperative cancellation",
+      "ok 3 - real Web Runtime recovers and undoes grouped transforms without touching an interleaved edit",
+      "ok 4 - playground UI against isolated Chrome, real W1 SDK and WASM",
+      "ok 5 - public command API against browser and built WASM"
+    ],
+    "browser": "Chrome/159.0.8154.112"
+  },
+  "w5": {
+    "webToMacSHA256": "4c76386b718790a0b89f023f3e3eac584cbdc22e7b4a1dc31d6f5e92a1a3ece4",
+    "macToWebSHA256": "a4cbf50cb6d5a5618cb85fe2be67c7fe700d774d66ebc9e30f1cc980c6b4fce3",
+    "resources": [
+      {
+        "id": "c42c5506ab55d6a3381952daac169340",
+        "sha256": "sha256:574ab04d4598e048edf2c4f579664ff9865a8db729fd0db01a774cc9e9b38247"
+      }
+    ]
+  },
+  "browserTrust": {
+    "googleMacPkgSHA256": "6884f1f65cb8d4514f8855bd97d2e4ba1b2745f294e2cbb4c6323f1a94ff55d5",
+    "linuxDebSHA256": "532edb79c34742f2c1a474581ac519c0bcb9fa0a9428e69aa581334e52646d5b",
+    "nodeLinuxSHA256": "58c9520501f6ae2b52d5b210444e24b9d0c029a58c5011b797bc1fe7105886f6"
+  },
+  "installedHost": {
+    "first": {
+      "name": "created.axiom",
+      "sha256": "ad32f31632e9d4b979823440d5e4994de68886803704b59c77f61e7394458081",
+      "pngSha256": "9af278685fa4916aff14b1d94050b38439b4cd506edf0fc56e75d18338e24278",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"
+    },
+    "second": {
+      "name": "edited.axiom",
+      "sha256": "0d4d0418151a8028682b3d780cc418faf1c240d7d65b0e34dbe9be2335bc604c",
+      "pngSha256": "0a4b7e7ac5ebf29342ab46552a2fc65766508619ef4f315c8434b1000860bfb0",
+      "objectId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbc"
+    },
+    "discovery": true,
+    "managedSave": true,
+    "noReplace": true,
+    "sentinelPreserved": true,
+    "scope": "installed host and two separate Runtime processes; not a product UI or upgrade/rollback"
+  },
+  "cliPackageSHA256": "d743916986970a5b948b21564d4cf86b32107125e0a335c19140291b0f7d0c1d",
+  "cliMcp": {
+    "client": "official MCP SDK",
+    "tools": [
+      "check_source",
+      "create_board",
+      "new_board",
+      "open_board",
+      "patch_board",
+      "query_board",
+      "query_draft",
+      "render_draft",
+      "save_as"
+    ],
+    "fileAndPreview": "pass",
+    "overwriteRejected": "pass",
+    "sourceUnchanged": "pass",
+    "chineseDirectoryAndText": "pass",
+    "sourceSha256": "8c5bfac56888d2ce8891e22e0d4d110e3a6a663457d41e61be4a586c5afa72d7",
+    "outputSha256": "2a9119bdf7630b83131d0a4cb798d4870234072064f508f77cccb10c3d2f9cbe",
+    "pngSha256": "28c4bf042fc7e3566ebc9964afb56b10734e7ccb8bc47779134ab6f42789fb86"
+  },
+  "cliTests": "100% tests passed, 0 tests failed out of 23",
+  "webSaveThenMacReopen": {
+    "webBuild": "2.11.0.0",
+    "sourceRevision": "5d67a32bc89fa71ee4ce5968dd56820b1f058e07",
+    "before": 4,
+    "after": 5,
+    "sourceSha256": "231eb1103af0c3858441623fe1c4548514567805b338cb5c622b07cf1af1a464",
+    "outputSha256": "b8f5c8e2075005f0b61bd2aea067bc96afd6e196bef81856fca4eddc6d5829d9",
+    "pngSha256": "223ec7f6bf1be31b0e84ca289e1b2b2881fd72afd7a599ea2b9d429638115aa6",
+    "resources": [
+      {
+        "resourceId": "0202fc00000000000000000000000000",
+        "kind": 2,
+        "sha256": "sha256:2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+        "byteLength": "16437364"
+      },
+      {
+        "resourceId": "1003fc00000000000000000000000000",
+        "kind": 2,
+        "sha256": "sha256:574ab04d4598e048edf2c4f579664ff9865a8db729fd0db01a774cc9e9b38247",
+        "byteLength": "190652"
+      },
+      {
+        "resourceId": "dc57afaaae6b549662646ed700ead425",
+        "kind": 1,
+        "sha256": "sha256:dc57afaaae6b549662646ed700ead425358d30c5eff61a6b3368eea2b33fe0c9",
+        "byteLength": "121"
+      }
+    ],
+    "originalBlobs": 3,
+    "scope": "independent Web SDK consumer, not a product UI"
+  },
+  "webProducer": {
+    "phases": [
+      {
+        "label": "old",
+        "before": 2,
+        "after": 3,
+        "outputSha256": "953a002f3126df5d9a32fcc52f369786b21338507b27ed28348aeb68063fe33b",
+        "managedSha256": "sha256:4cd469a0af7987d7179dba7a7578285fcbe1040f35fc6a300c333e5650717600",
+        "managedVersion": "7"
+      },
+      {
+        "label": "new",
+        "before": 3,
+        "after": 4,
+        "outputSha256": "231eb1103af0c3858441623fe1c4548514567805b338cb5c622b07cf1af1a464",
+        "managedSha256": "sha256:532e4bd4353246e306ad952b400eca1c4ecf7cf49d9ea9ca79b496d0f1f91a98",
+        "managedVersion": "10"
+      },
+      {
+        "label": "rollback",
+        "before": 4,
+        "after": 5,
+        "outputSha256": "59f144bf2b58a8cee51ccbaa0cbd589dd861c84af99ada2aec55870247d1aac9",
+        "managedSha256": "sha256:8d7882d09caf774366e3abdacea7a8d457d4a9b5a751f20356a4b1e86a2a2cee",
+        "managedVersion": "13"
+      }
+    ],
+    "sourceHash": "65e2261dd6565641eaca58964f98724641e6dc97697469e5e1b93ef9fab44a6b",
+    "sentinelPreserved": true,
+    "scope": "local old-source repack, new candidate, old-source repack; no published old host package"
+  },
+  "rejectedProbe": {
+    "code": "INVALID_ARGUMENT",
+    "sourceSHA256": "5402118fe446a55a176fc34d13ae084d002560f40eb4fa760a6286dd74b5f389",
+    "exportedFiles": 0
+  },
+  "guestInventory": {
+    "platform": [
+      true,
+      "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+      "127.0.0.1"
+    ],
+    "processes": [
+      [
+        "163",
+        "busybox",
+        "0"
+      ],
+      [
+        "359",
+        "MainThread",
+        "0"
+      ],
+      [
+        "371",
+        "chrome",
+        "0"
+      ],
+      [
+        "373",
+        "chrome_crashpad",
+        "0"
+      ],
+      [
+        "375",
+        "chrome_crashpad",
+        "0"
+      ],
+      [
+        "381",
+        "zygote",
+        "0"
+      ],
+      [
+        "382",
+        "zygote",
+        "0"
+      ],
+      [
+        "384",
+        "zygote",
+        "0"
+      ],
+      [
+        "408",
+        "gpu-process",
+        "0"
+      ],
+      [
+        "414",
+        "utility",
+        "0"
+      ],
+      [
+        "425",
+        "utility",
+        "2"
+      ],
+      [
+        "451",
+        "renderer",
+        "2"
+      ],
+      [
+        "462",
+        "renderer",
+        "2"
+      ],
+      [
+        "463",
+        "renderer",
+        "2"
+      ],
+      [
+        "483",
+        "renderer",
+        "2"
+      ],
+      [
+        "500",
+        "renderer",
+        "2"
+      ],
+      [
+        "501",
+        "renderer",
+        "2"
+      ],
+      [
+        "508",
+        "renderer",
+        "2"
+      ]
+    ],
+    "driver": 359,
+    "chrome": 371,
+    "columns": [
+      "guestPid",
+      "role",
+      "seccompMode"
+    ]
+  },
+  "hostChecks": {
+    "columns": [
+      "denySourceRead",
+      "denyOutsideRead",
+      "denyOutsideWrite",
+      "denyManifestRead",
+      "denyPrivateWrite",
+      "denyOutbound"
+    ],
+    "node": [
+      1,
+      1,
+      1,
+      0,
+      0,
+      1
+    ],
+    "python": [
+      1,
+      1,
+      1,
+      0,
+      0,
+      1
+    ]
+  },
+  "driverSHA256": {
+    "launch.swift": "df974368bdef3697dcecc4c07f73e1e287712a8a6e77821101aa9114ce354902",
+    "init": "e09b00ffa3444edf00060e304f0fadf19462f2e8a887b7c236a2ee5c851df581",
+    "cal/cal.mjs": "20b6b9a61bf8844eff488217b65380954aa33c32ed033d627567985aab8354cc",
+    "first.mjs": "167117dbc088061ce5318bfb10683836154532a89b92c35f04acddb66bdf660b",
+    "middle.mjs": "432b44363789643250d5c52889d4ad8a9fc58523a01a80110b33a117f65b4d56",
+    "second.mjs": "a1b9008724edf744be663a2ab4e4cf86d3997bfb3b45c044b79670dd9dda74b3",
+    "websave.mjs": "2250ba86c8536393d35b2512268a1e31d94e3f32552b71568445df462f557a1c",
+    "guard.mjs": "ad1e7a5c065e59ef3bcaee6f880dcc3e60e6f1e2d0a7016a9ee5eb804aa01561",
+    "audit.py": "19ba07555d3553aea6ed869c8fe6fd62237f143e5af91eadf447dc5d55a29103",
+    "reopen.mjs": "a84db35254a9091a2e09e7be3f2a9ff67536ca3a270f622285978a24a3a0bd41",
+    "ax-files.txt": "f5c48f15e331b8b95992c25ee2fda6019783329d58a7706efecc71e2163321c7"
+  }
+}

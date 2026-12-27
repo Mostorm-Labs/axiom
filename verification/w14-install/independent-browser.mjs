@@ -32,7 +32,7 @@ window.run=async()=>{
     const info=await c.readBuildInfo(),before=await c.readState(),id='${objectId}';
     const beforeObjects=await objects(),beforeResources=await resources(),beforePng=await hash((await c.exportImage({format:'png'})).bytes);
     const existingShape=await c.readShape('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab');
-    const made=await c.createShape({objectId:id,kind:'rectangle',bounds:{x:160,y:60,width:35,height:30}});
+    const made=await c.createShape({objectId:id,generation:before.generation,kind:'rectangle',bounds:{x:160,y:60,width:35,height:30}});
     const after=await c.readState(),shape=await c.readShape(made.objectId),png=(await c.exportImage({format:'png'})).bytes,afterPng=await hash(png);
     const afterObjects=await objects(),afterResources=await resources();
     if(!(await fetch('/png',{method:'POST',body:png})).ok)throw Error('PNG_OUTPUT_FAILED');
