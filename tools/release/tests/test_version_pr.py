@@ -8,7 +8,7 @@ from tools.ci.classify import classify
 from tools.release import trusted_pin as pin, version_pr as gate
 
 
-class VersionPR(unittest.TestCase):
+class EvidenceFixture(unittest.TestCase):
     def setUp(self):
         self.version = json.loads(Path("sdk/version.json").read_text())["version"]
         self.head, self.base, self.merge, self.main = ("a"*40, "b"*40, "c"*40, "d"*40)
@@ -41,6 +41,8 @@ class VersionPR(unittest.TestCase):
     def check(self):
         gate.trusted(self.main, self.merge, 42)
 
+
+class VersionPR(EvidenceFixture):
     def test_repair_on_same_pr_and_repeated_read(self):
         with patch.dict(self.run, conclusion="failure"), self.assertRaises(ValueError):
             self.check()
@@ -66,6 +68,113 @@ class VersionPR(unittest.TestCase):
             self.assertNotIn(value, job)
         self.assertIn("release", classify(["sdk/version.json"]))
         self.assertNotIn("release", classify(["docs/pr-speed.md"]))
+
+
+class OwnerEvidence(EvidenceFixture):
+    def setUp(self):
+        from datetime import datetime, timezone, timedelta
+        super().setUp()
+        now = datetime.now(timezone.utc)
+
+        def ago(seconds):
+            return (now - timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        self.user = dict(login="luckievan", type="User", id=136231429)
+        self.pr.update(number=278, title="Axiom SDK v2.10.12", user=self.user,
+                       merged_by=self.user, merged_at=ago(10))
+        self.pr["head"]["ref"] = "release/v2.10.12"
+        self.run.update(display_title=f"verify #278 main {self.base} {self.merge} 30 hosted",
+                        updated_at=ago(60), workflow_id=464187055, event="pull_request",
+                        path=".github/workflows/pr-gate.yml")
+        for job in self.jobs:
+            job.update(status="completed", runner_id=1, run_attempt=1, completed_at=ago(61))
+            job["steps"][0].update(status="completed", completed_at=ago(62))
+        self.jobs[1]["steps"][0]["name"] = "Validate selected jobs"
+        self.permission = dict(permission="admin", user=self.user)
+        self.comments = []
+        self.reviews = []
+        self.responses.update({
+            "contents/sdk/version.json?ref=" + self.head: dict(
+                content=base64.b64encode(b'{"version":"2.10.12","buildNumber":0}')),
+            "pulls/278": self.pr, "pulls/278/reviews?per_page=100": self.reviews,
+            "issues/278/comments?per_page=100": self.comments,
+            "collaborators/luckievan/permission": self.permission,
+            f"compare/{self.base}...{self.head}?per_page=1": dict(status="ahead"),
+        })
+        for sha in (self.base, self.head):
+            self.responses["contents/tools/release/version_pr.py?ref=" + sha] = dict(
+                content=base64.b64encode(Path(gate.__file__).read_bytes()))
+        self.node = dict(databaseId=17, lastEditedAt=None, isMinimized=False)
+        self.enterContext(patch.object(gate.subprocess, "check_output", side_effect=lambda *a, **kw:
+                                       json.dumps(dict(data=dict(node=self.node)))))
+        self.comment = dict(user=self.user.copy(), id=17, node_id="node", performed_via_github_app=None,
+                            created_at=ago(30), updated_at=ago(30), body=self.open_check("owner-text"))
+        self.comments.append(self.comment)
+
+    def open_check(self, mode="owner-check"):
+        with patch.dict(self.pr, merged=False, state="open", mergeable=True, merge_commit_sha=self.merge), \
+             patch.dict(self.responses, {"branches/main": dict(commit=dict(sha=self.base))}):
+            return gate.before_merge(mode)
+
+    def check(self):
+        return gate.evidence(self.main, self.merge, 42, "2.10.12")
+
+    def test_confirm_once_and_reread_after_merge(self):
+        for value in (self.base, self.head, self.merge, "e"*40, "run=42", "attempt=1",
+                      self.run["updated_at"], "v2.10.12", "#278", "1306396623"):
+            self.assertIn(value, self.comment["body"])
+        self.open_check()
+        self.assertEqual(self.check(), self.check())
+        with patch.object(gate.registry, "coordinates", return_value={gate.registry.WEB: "2.10.12"}), \
+             patch.object(gate, "candidate") as candidate:
+            gate.trusted(self.main, self.merge, 42)
+            candidate.assert_called_once()
+
+    def test_invalid_confirmation(self):
+        early = self.run["updated_at"]
+        for obj, changes in [
+            (self.comment, dict(body="APPROVED")), (self.comment, dict(performed_via_github_app={"id": 1})),
+            (self.comment, dict(created_at=early, updated_at=early)),
+            (self.comment, dict(updated_at=self.pr["merged_at"])),
+            (self.comment["user"], dict(id=1)), (self.comment["user"], dict(type="Bot")),
+            (self.node, dict(isMinimized=True)), (self.node, dict(lastEditedAt=early)),
+            (self.responses["contents/sdk/version.json?ref=" + self.head],
+             dict(content=base64.b64encode(b'{"version":"2.10.13","buildNumber":0}'))),
+            (self.responses["contents/tools/release/version_pr.py?ref=" + self.base], dict(content="")),
+            (self.permission, dict(permission="write")), (self.user, dict(login="other")),
+            (self.pr, dict(merged_at=self.comment["created_at"])), (self.pr, dict(title="Axiom SDK v2.10.13")),
+            (self.run, dict(run_attempt=2)), (self.run, dict(status="in_progress")),
+            (self.run, dict(updated_at="2020-01-01T00:00:00Z")), (self.run, dict(workflow_id=1)),
+            (self.jobs[1], dict(runner_id=0)), (self.jobs[1]["steps"][0], dict(conclusion="skipped")),
+            (self.jobs[0]["steps"][0], dict(conclusion="skipped")),
+            (self.responses[f"compare/{self.base}...{self.head}?per_page=1"], dict(status="diverged")),
+        ]:
+            with self.subTest(changes=changes), patch.dict(obj, changes), self.assertRaises(ValueError):
+                self.check()
+        self.comments.append(self.comment)
+        with self.assertRaises(ValueError):
+            self.open_check()
+        self.comments.clear()
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_no_reuse_or_override(self):
+        self.reviews.append(dict(self.review, state="CHANGES_REQUESTED"))
+        with self.assertRaises(ValueError):
+            self.open_check()
+        self.reviews.clear()
+        page = self.responses["actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + self.head + "&per_page=100"]
+        page.update(total_count=2, workflow_runs=[self.run, dict(self.run, id=43, run_number=100,
+                                                               display_title="metadata #278")])
+        with self.assertRaises(ValueError):
+            self.check()
+        with self.assertRaises(ValueError):
+            self.open_check("owner-text")
+        page["workflow_runs"][1]["display_title"] = self.run["display_title"]
+        self.responses["actions/runs/43/attempts/1/jobs?per_page=100"] = dict(
+            total_count=2, jobs=[dict(job, run_id=43) for job in self.jobs])
+        with self.assertRaises(ValueError):
+            self.open_check()
 
 
 class TrustedPin(unittest.TestCase):

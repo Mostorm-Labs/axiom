@@ -15,10 +15,50 @@ PR 不申请发版。合入本身没有发布触发器。
   Protocol、Windows、Android 和 Apple 验证。临时产物不进入发布。普通 PR 按影响路由。
   失败在原 PR 修复并推新 head。基线变化也重新验证，记录最新完整 verify run、
   有序 base/head、合成 merge SHA 和 tree。元数据复用、草稿和旧 run 不能签发。
-* 独立协作者在最终 head 批准，处理所有阻塞审查，负责人按精确 head 合并。
+* 除下述 #278 专项确认外，独立协作者在最终 head 批准。处理所有阻塞审查，负责人按精确 head 合并。
   记录实际 main 双亲和 tree。任一身份变化停止。签发前与标签验签后均核实
   PR 来源、审批、运行、预检步骤和树。PR 不持有环境、签章、打标签、发布或通知权限。
   仓库侧须另行限制密钥和工作流修改权限，不能靠 PR 自证权限。
+
+### 仅 #278 的机主实名发布确认
+
+仓库 Mostorm-Labs/axiom（1306396623）的 #278 同步含本规则的 main 后，
+v2.10.12 可另用一次机主确认。原有非作者审批仍有效。两条路径均阻止
+未解决的 CHANGES_REQUESTED。机主确认单独记为 owner authorization，
+不生成 GitHub Review，不授予合并、签名、写环境或打标签权限。
+
+1. 受信操作员在干净、固定于最新 main 的控制检出运行以下只读命令。
+   仅在 #278 可合并且最新完整首轮验证成功后，才会生成一行供本人核对的文本。
+
+   ```sh
+   python3 -B -m tools.release.version_pr owner-text
+   ```
+
+2. 机主本人用 luckievan（136231429，实时仓库 admin）核对 #278 的版本、
+   有序 base/head、合成提交和树。在 GitHub Actions 打开文本中 run 对应的首轮，
+   核对成功时间（GitHub 的 UTC updated_at）、release 的 Validate version PR、
+   唯一实跑 pr-gate 的 Validate selected jobs。确认后本人在 #278 的 Conversation
+   **手动新发一条普通评论**，逐字粘贴该行，不加代码围栏、引号或其他文字。
+   不改标题或正文，metadata 也会占用最新运行序号。不要让代理或脚本代发。
+3. 操作员紧邻合入前运行以下只读核验，归档输出的评论 ID、账号 ID、时间和
+   run 以及上一步文本。锁定已核实的 head 普通合并。评论须严格晚于成功时间、
+   严格早于合入时间，GitHub 时间精度为秒。自该轮成功起 24 小时内须完成
+   合入、签前及标签工作流的复核。超时停止，不能靠重复评论续期。
+
+   ```sh
+   python3 -B -m tools.release.version_pr owner-check
+   ```
+
+删除原评论即撤回，编辑、折叠、重复相同确认或读取不完整也停止。不要仅以
+另一条自由文本表示撤回。变更受测身份或产生更新检查后旧确认失效。
+合入后由接续器、摘要配置和标签验签后的版本检查重新读同一评论，
+不缓存放行结果。已完成的外部操作不能由删除评论撤销。
+
+现有 identity 任务以 pull-requests、contents、actions 只读及默认 metadata
+读取 PR 评论、提交、工作流和协作者权限，并以 GraphQL IssueComment 检查编辑
+与折叠状态。实际令牌若不可读即停止。GitHub 可证明账号及已披露的应用来源，
+无法区分本人网页操作和使用其个人令牌的程序。本人手动确认仍是必要条件。
+本规则不替代独立工具审定、交接、签署、标签保护及正式回归。
 
 ## 受信交接
 
