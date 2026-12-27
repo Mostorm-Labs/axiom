@@ -63,3 +63,22 @@ prebound font manifest.
 
 Node covers the WASM Session and software renderer. Browser and WebGL2
 qualification are separate.
+
+## Installed Release restore boundary
+
+Run each original W19 Session JSON in a fresh Node process against the
+ordinary Release install with testing and qualification disabled.
+
+```sh
+for source in native web; do
+  node verification/w19-theme/installed-open.mjs "$SDK_JS" "$INPUTS/w19-$source.json" || exit 1
+done
+```
+
+The probe supplies an empty mount and deliberately unavailable WebGL2.
+Wrong identity and digest must fail before either canvas requests a context.
+The authentic checkpoint must reach both context requests and report
+`WEBGL_UNAVAILABLE`. This catches a trap during restore in the actual
+installed engine, whose stack is linked separately from the Session tests.
+Only the offline browser probe can establish successful public open, live
+presentation, PNG pixels and recapture through this facade.
