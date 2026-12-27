@@ -134,7 +134,17 @@ def verify(folder, tag):
     link = re.escape(wc.REPO_URL) + r'/actions/runs/([1-9][0-9]*)'
     run_id, = re.findall(link, release['body'])
     require(not source or source == run_id, 'Wrong release run')
-    if not source:
+    recovery = os.getenv('RECOVERY_246')
+    if recovery:
+        from tools.release import recover246
+        require(not source and not os.getenv('PROTOCOL_RECEIPT') and tag == recover246.TAG
+                and sha == recover246.SHA and run_id == str(recover246.RUN)
+                and re.fullmatch('[1-9][0-9]*', recovery)
+                and os.environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
+                and os.environ['GITHUB_ACTOR'] == os.environ['GITHUB_TRIGGERING_ACTOR'] == 'luckievan'
+                and os.environ['GITHUB_RUN_ATTEMPT'] == '1', 'Invalid Build 246 delivery request')
+        build = recover246.downstream(int(recovery), os.environ['GITHUB_SHA'])
+    elif not source:
         build = publisher(int(run_id), tag, sha)
     require(build, 'Original publication did not opt into MosAPI')
     subprocess.run(['git', 'merge-base', '--is-ancestor', sha, 'HEAD'], check=True)
