@@ -105,7 +105,7 @@ def rn_package_fixtures(root, version, build):
             'native/android/lib/x86_64/libaxiom.so': b'x86_64',
         }),
     ):
-        package = root / f'rn-{platform}'
+        package = root / f'payload-{platform}'
         if platform == 'android':
             from tools.release.android_host import ANDROID_HOST_FILES
             payload.update({f'android/host/{name}': (REPO / 'sdk/android' / name).read_bytes()
@@ -116,7 +116,7 @@ def rn_package_fixtures(root, version, build):
         payload.update({'src/specs/NativeAxiom.ts': b'adapter', 'package.json': b'{}'})
         for name, data in payload.items():
             write_file(package, name, data)
-        manifest = {'format': 'axiom-react-native-platform-v1', 'platform': platform,
+        manifest = {'format': 'axiom-native-payload-v1', 'platform': platform,
                     'version': version, 'buildNumber': build, 'sdk_version': f'{version}.{build}',
                     'source_revision': REVISION, 'targets': targets, 'nearhub_legacy_import': True,
                     'files': {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}}
@@ -239,7 +239,7 @@ class ConsumerPayloadTest(unittest.TestCase):
             root = Path(tmp)
             version = json.loads((REPO / 'sdk/version.json').read_text())['version']
             rn_package_fixtures(root / 'packages', version, 71)
-            write_file(root / 'packages/rn-android', 'native/android/lib/x86_64/libaxiom.so', b'wrong binary')
+            write_file(root / 'packages/payload-android', 'native/android/lib/x86_64/libaxiom.so', b'wrong binary')
             result = self.package_native(root)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('native package file hash mismatch', result.stderr)

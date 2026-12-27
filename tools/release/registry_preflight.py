@@ -9,7 +9,6 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 WEB = '@mostorm/axiom'
 PROTOCOL, MCP = WEB + '-protocol', WEB + '-mcp'
-RN = WEB + '-react-native'
 CONTROL = '2.3.0'
 
 
@@ -17,15 +16,11 @@ def release_plan(root=ROOT):
     """An opt-in and a signing exception expire independently at the next version."""
     version = json.loads((root / 'sdk/version.json').read_text())['version']
     plan = json.loads((root / 'sdk/release-plan.json').read_text())
-    if not isinstance(plan, dict) or set(plan) - {'reactNative', 'unsignedWindows', 'mcp'} or any(
+    if not isinstance(plan, dict) or set(plan) - {'unsignedWindows', 'mcp'} or any(
             not isinstance(v, str) or not re.fullmatch(r'(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}', v)
             for v in plan.values()):
         raise ValueError('Invalid SDK release scope')
-    # These two reviewed plans predate the explicit MCP switch. Never carry a
-    # grandfathered approval forward just because a signing exception is renewed.
     selected = {k for k, v in plan.items() if v == version}
-    if version in ('2.10.5', '2.10.6') and plan == dict(reactNative=version, unsignedWindows=version):
-        selected.add('mcp')
     return selected
 
 
@@ -40,14 +35,11 @@ def coordinates(root=ROOT):
     version = json.loads((root / 'sdk/version.json').read_text())['version']
     packages = {WEB: version, PROTOCOL: version}
     selected = release_plan(root)
-    if 'reactNative' in selected:
-        for suffix in ('', '-android', '-ios', '-macos', '-windows'):
-            packages[RN + suffix] = version
     if 'mcp' in selected:
         packages[MCP] = package('packages/axiom-mcp')['version']
     for name, expected in packages.items():
         folder = ('sdk/web' if name == WEB else 'sdk/protocol' if name == PROTOCOL
-                  else 'packages/axiom-mcp' if name == MCP else 'sdk/react-native' + name[len(RN):])
+                  else 'packages/axiom-mcp')
         manifest = package(folder)
         if name != MCP and manifest.get('publishConfig') != {
                 'registry': 'https://npm.nearhub.cc/', 'access': 'restricted', 'tag': 'latest'}:

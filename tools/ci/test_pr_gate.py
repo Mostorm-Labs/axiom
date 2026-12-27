@@ -81,6 +81,37 @@ def combined(selection, simulator="true", reviewed=False, roles=None):
 
 
 class GateTests(unittest.TestCase):
+    def test_local_bundle_keeps_distinct_attempt_and_exact_targets(self):
+        selection = ["macos", "mac_host"]
+        needs = combined(selection)
+        plan = needs["classify"]["outputs"]
+        plan.update(local_bundle="true", targets='["apple-host"]', groups='["mac"]')
+        outputs = needs["mac_bundle"]["outputs"]
+        proof = dict(parent=42, child=88, proxy=100, job=101, runner=490, attempt=1,
+                     base="base", head="head", tree=TREE, merge=ENV["GITHUB_SHA"],
+                     inner="a"*64, outer="sha256:"+"b"*64, artifact=17,
+                     roles=["apple-host","mac_host","macos-arm64"])
+        with tempfile.TemporaryDirectory() as root:
+            event = Path(root) / "event.json"
+            event.write_text(json.dumps(dict(pull_request=dict(base=dict(sha="base"),head=dict(sha="head")))))
+            env = ENV | dict(GITHUB_EVENT_PATH=str(event), GITHUB_RUN_ATTEMPT="1")
+            outputs["evidence"] = json.dumps(proof)
+            self.assertTrue(check(selection, needs, env))
+            for bad in [dict(child=42),dict(roles=["macos-arm64"]),dict(tree="wrong"),dict(head="stale"),
+                        dict(artifact=0),dict(runner=89),dict(attempt=2),dict(inner="")]:
+                outputs["evidence"] = json.dumps(proof | bad)
+                self.assertFalse(check(selection, needs, env))
+
+    def test_windows_native_gate_requires_independent_adapter_and_consumers(self):
+        needs = combined(["windows"])
+        needs["classify"]["outputs"]["targets"] = '["windows-link"]'
+        needs["win_sdk"]["result"] = "skipped"
+        needs["windows_native"] = {"result": "success"}
+        self.assertTrue(check(["windows"], needs, ENV))
+        for job in ("windows_adapter", "windows_native"):
+            for result in ("skipped", "failure", "cancelled"):
+                self.assertFalse(check(["windows"], {**needs, job: {"result": result}}, ENV))
+
     def test_selected_jobs_must_all_succeed(self):
         for lane in LANES:
             good = combined([lane])
@@ -140,20 +171,27 @@ class GateTests(unittest.TestCase):
             self.assertIn("uses: ./.github/workflows/pr-mac.yml", caller)
             self.assertNotIn("secrets", caller)
         job = (ROOT / ".github/workflows/pr-mac.yml").read_text()
-        self.assertEqual(job.count("runs-on:"), 1)
+        self.assertEqual(job.count("runs-on: macos-15"), 1)
+        self.assertEqual(job.count("runs-on: ubuntu-24.04"), 1)
         self.assertIn("runs-on: macos-15", job)
         self.assertNotIn("secrets.", job)
         from tools.ci import mac_schedule
-        self.assertEqual(job.count("verify_native_sdk.py macos-arm64"), 1)
+        self.assertEqual(job.count("run: python -m tools.ci.mac_schedule desktop"), 1)
+        self.assertNotIn("verify_native_sdk.py", job)
+        self.assertEqual(job.count("uses: ./.github/actions/pr-evidence"), 4)
+        self.assertIn('test -n "$LINUX_WEB" && test "$LINUX_WEB" = "$WEB_RECEIPT"', job)
+        for role in ("device", "simulator"):
+            self.assertEqual(job.count("run: python -m tools.ci.mac_schedule diagnostic " + role), 1)
+        self.assertEqual(job.count("DESKTOP_PAIR: ${{ steps.native.outputs.pair }}"), 2)
         self.assertEqual(job.count("run: python -m tools.ci.mac_schedule\n"), 1)
         self.assertEqual(mac_schedule.IOS, {"device": "ios-arm64", "simulator": "ios-simulator-arm64"})
         for role in (*mac_schedule.IOS, "headless"):
             self.assertEqual(job.count("run: python -m tools.ci.mac_schedule " + role), 1)
         self.assertEqual(job.count("if-no-files-found: error"), 4)
         self.assertEqual(job.count("tools.ci.headless_native"), 1)
-        order = ["main-route.test.cjs", "verify_native_sdk.py", "ci-native-evidence-macos-arm64.json",
+        order = ["main-route.test.cjs", "mac_schedule desktop", "ci-native-evidence-macos-arm64.json",
                  "tools.ci.headless_native", "mac_schedule prebuild", "tools/ci/web_handoff.py", "test_mcp_sdk --headless",
-                 "unittest verification.sdk_js.test_server", "test_server.py --demo",
+                 "steps.download.outputs.portable", "test -n",
                  "npm run build", "id: schedule", "mac_schedule headless", "tools.ci.target_checks mac",
                  "git worktree add", "apple-adapter.sh", "Test: axiom_verification_build_boundary",
                  "boundary on: ", "boundary off: ", "tools.ci.pr_mac"]
@@ -402,7 +440,7 @@ class GateTests(unittest.TestCase):
         semantic = (ROOT / '.github/workflows/semantic-sdk-consumer-validation.yml').read_text()
         skia = (ROOT / '.github/workflows/r1-full-consumer-validation.yml').read_text()
         def options(text, field):
-            match = re.search(r"fromJSON\(inputs\." + field + r" && '([^']+)' \|\| '([^']+)'\)", text)
+            match = re.search(r"\(inputs\." + field + r" && '([^']+)' \|\| '([^']+)'\)", text)
             self.assertIsNotNone(match, field)
             return tuple(json.loads(item) for item in match.groups())
         full, ordinary = options(semantic, 'include_macos')

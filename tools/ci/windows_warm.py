@@ -129,6 +129,10 @@ def graph(build):
 
 
 def consumer(tasks, windows):
+    if "windows-link" in tasks:
+        if not windows or {"rnw-link", "native-link"} & set(tasks):
+            raise ValueError("inconsistent Windows native selection")
+        return "windows-link", "windows+native-link"
     if 'native-link' in tasks and not windows:
         raise ValueError('Missing shared Windows SDK build')
     if 'native-link' in tasks and 'rnw-link' not in tasks:

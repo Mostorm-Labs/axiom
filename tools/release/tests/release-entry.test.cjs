@@ -93,14 +93,8 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
   for (const line of normal.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
     assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.11' && github.ref_protected/)
   }
-  const extra = [...repair.matchAll(/secrets\.(\w+)/g)].map(m=>m[1])
-  assert.deepEqual(extra,[recoveryHandoff,'AXIOM_NPM_TOKEN'])
-  for (const [index,line] of repair.split('\n').filter(line=>line.includes('secrets.')).entries()) {
-    assert.match(line,/github.event_name == 'workflow_dispatch' && github.ref == 'refs\/tags\/v2\.10\.8' && github.ref_protected && github.run_attempt == 1/)
-    assert.ok(line.includes('steps.'+(index ? 'admit' : 'approval')+".outcome == 'success' && secrets."+extra[index]+" || ''"))
-  }
-  assert.ok(repair.indexOf('age_tool.py prepare') < repair.indexOf('AXIOM_SEALED_IDENTITY:'))
-  for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff]],['rn-execute',[store]]]) {
+  assert.equal(repair,undefined)
+  for (const [file,keys] of [['sdk-execute',[...publication,handoff]],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
     for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff].includes(key)))
   }
@@ -122,8 +116,8 @@ test('age is staged before every sealed operation, outside identity and token st
   for (const [name, operation] of [
     ['protocol-candidate', 'tools.release.exchange seal'],
     ['build', 'tools.release.local_delivery windows'], ['verify-release', 'id: collect'],
-    ['publish', 'AXIOM_SEALED_IDENTITY:'], ['publish-rn-npm', '&npm-restore'],
-    ['publish-mcp', '*npm-restore'], ['publish-web-first', '*protocol-proof'],
+    ['publish', 'AXIOM_SEALED_IDENTITY:'],
+    ['publish-mcp', 'Restore exactly the approved bytes'], ['publish-web-first', '*protocol-proof'],
     ['publish-protocol', '*protocol-proof']
   ]) {
     const body = sdkJob(name)
@@ -133,7 +127,7 @@ test('age is staged before every sealed operation, outside identity and token st
   assert.match(sdkJob('build-windows'), /steps: \*producer-steps/)
   const native = job('rn-execute','native')
   isolated(native)
-  assert.ok(native.indexOf('age_tool.py prepare') < native.indexOf('tools.release.local_delivery winrn'))
+  assert.ok(native.indexOf('age_tool.py prepare') < native.indexOf('tools.release.local_delivery apple'))
   const pr = job('p1-windows-native','windows-native')
   assert.match(pr, /age_tool\.py prepare\n[\s\S]+age_tool\.py offline\n/)
   assert.doesNotMatch(pr, /secrets\.|AXIOM_SEALED_IDENTITY/)
@@ -196,7 +190,7 @@ test('publication references require protected publication, validation gets at m
     assert.deepEqual(forward(entry,{...main,ref:'refs/heads/topic'},inputs),{})
   for (const inputs of [{browser_probe_only:true},{web_preview:'validate'}])
     assert.deepEqual(forward(entry,main,inputs),{})
-  const rnCall = bindings('sdk-execute','react-native',[store])
+  const rnCall = bindings('sdk-execute','native-sdk',[store])
   assert.deepEqual(forward(rnCall,push,{},'hosted',markers([...publication,handoff])),{})
   for (const owner of ['490','666','','hosted'])
     {
@@ -372,32 +366,4 @@ test('Web upload allows exactly one TLS PUT of the verified archive through npm'
   assert.equal(sent.length,0)
   await run()
   assert.equal(sent.length,1)
-})
-
-test('Build 241 allows a single exact private HTTPS request for a selected member', () => {
-  const {OnlyPut} = require('../recover_241.cjs')
-  const {Agent} = require('node:https')
-  const options = {host: 'npm.nearhub.cc', port: 443}
-  const original = Agent.prototype.addRequest
-  let sent = 0
-  Agent.prototype.addRequest = () => { sent++ } // offline, never opens a socket
-  try {
-    for (const name of ['@mostorm/axiom', '@mostorm/axiom-mcp', '@other/axiom-protocol'])
-      assert.throws(() => new OnlyPut(name))
-    for (const suffix of ['protocol','react-native','react-native-ios','react-native-macos',
-                          'react-native-android','react-native-windows']) {
-      const agent = new OnlyPut('@mostorm/axiom-' + suffix)
-      const req = {method:'PUT', path:'/@mostorm%2faxiom-' + suffix}
-      for (const bad of [{port:80},{host:'elsewhere'},{rejectUnauthorized:false}])
-        assert.throws(() => agent.addRequest(req,{...options,...bad}))
-      assert.throws(() => agent.addRequest({...req,path:'/@mostorm%2faxiom'},options))
-      assert.throws(() => agent.addRequest({...req,method:'POST'},options))
-      agent.addRequest(req,options)
-      assert.throws(() => agent.addRequest(req,options))
-      agent.destroy()
-    }
-    assert.equal(sent,6)
-  } finally {
-    Agent.prototype.addRequest = original
-  }
 })

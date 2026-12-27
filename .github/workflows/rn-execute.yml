@@ -1,4 +1,4 @@
-name: rn execution
+name: Native SDK and validation
 on:
   workflow_call:
     secrets:
@@ -14,9 +14,6 @@ on:
       owner:
         required: false
         type: string
-      include_rn:
-        type: boolean
-        default: true
       release_build_number:
         required: false
         type: string
@@ -61,10 +58,6 @@ on:
         value: ${{ jobs.native.outputs.apple }}
       apple_packet:
         value: ${{ jobs.native.outputs.apple_packet }}
-      winrn:
-        value: ${{ jobs.native.outputs.winrn }}
-      winrn_packet:
-        value: ${{ jobs.native.outputs.winrn_packet }}
 
 permissions:
   contents: read
@@ -94,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        role: ${{ fromJSON(inputs.probe && '["local-test","queue-test"]' || '["apple","winrn"]') }}
+        role: ${{ fromJSON(inputs.probe && '["local-test","queue-test"]' || '["apple"]') }}
     permissions:
       actions: write
       contents: read
@@ -112,7 +105,7 @@ jobs:
       (github.actor == 'github-actions[bot]' || github.actor == (github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan')) &&
       inputs.tag == github.sha && inputs.parent && inputs.build &&
       (inputs.lane == 'hosted' || inputs.lane == 'local' || (inputs.lane == 'blocked' && inputs.role == 'queue-test')) &&
-       (inputs.role == 'apple' || inputs.role == 'winrn')) ||
+       inputs.role == 'apple') ||
       (github.repository == 'Mostorm-Labs/axiom' && github.triggering_actor == github.actor &&
       ((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
        (!github.event.repository.private && github.actor == 'luckievan')) &&
@@ -126,11 +119,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON((inputs.role == 'apple' || inputs.release_build_number) && '["apple"]' || inputs.role == 'winrn' && '["winrn"]' || '["apple","winrn"]') }}
+        platform: [apple]
     runs-on: >-
-      ${{ fromJSON((inputs.lane == 'hosted' || github.event_name == 'push' || inputs.owner == 'hosted') && (matrix.platform == 'winrn' && '"windows-2025"' || '"macos-15"') ||
-      matrix.platform == 'winrn' &&
-      '{"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}' ||
+      ${{ fromJSON((inputs.lane == 'hosted' || github.event_name == 'push' || inputs.owner == 'hosted') && '"macos-15"' ||
       (inputs.owner == '490' || inputs.target == '02') && '{"group":"Default","labels":["self-hosted","macOS","ARM64","axiom-delivery-490"]}' ||
         (inputs.owner == '666' || inputs.target == '03') && '{"group":"Default","labels":["self-hosted","macOS","ARM64","axiom-check-666"]}' ||
         '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
@@ -146,8 +137,6 @@ jobs:
       android_x64: ${{ steps.android_x64.outputs.artifact-id }}
       apple: ${{ steps.apple.outputs.apple }}
       apple_packet: ${{ steps.apple.outputs.apple && steps.sealed.outputs.artifact-id && format('{0}:{1}', steps.sealed.outputs.artifact-id, steps.sealed.outputs.artifact-digest) || '' }}
-      winrn: ${{ steps.winrn.outputs.winrn }}
-      winrn_packet: ${{ steps.winrn.outputs.winrn && steps.sealed.outputs.artifact-id && format('{0}:{1}', steps.sealed.outputs.artifact-id, steps.sealed.outputs.artifact-digest) || '' }}
     env:
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.longpaths
@@ -155,7 +144,6 @@ jobs:
       PYTHONUTF8: '1'
       AXIOM_BUILD_NUMBER: ${{ inputs.release_build_number || '0' }}
       SOURCE_REF: ${{ inputs.tag }}
-      INCLUDE_RN: ${{ inputs.include_rn }}
       AXIOM_RECIPIENT: ${{ inputs.recipient }}
       PORTABLE: ${{ inputs.owner == 'hosted' }}
       DELIVER: ${{ inputs.release_build_number != '' }}
@@ -211,7 +199,7 @@ jobs:
                 }
               }
             }
-            const rn = ['apple','winrn','local-test','queue-test'].includes(i.role)
+            const rn = ['apple','local-test','queue-test'].includes(i.role)
             // The run can still report queued while its controller is running.
             // Recheck the full binding on every GET. Never admit a queued run.
             for (let poll = 0; ; poll++) {
@@ -239,7 +227,7 @@ jobs:
               if (!poll) core.warning('Parent still queued, waiting for in_progress before checkout')
               await new Promise(resolve => setTimeout(resolve, 10000))
             }
-            const win = i.role === 'winrn'
+            const win = false
             if (i.lane === 'blocked' || (i.lane === 'hosted') !== (process.env.ENVIRONMENT === 'github-hosted') ||
                 process.env.RUNNER_OS !== (win ? 'Windows' : 'macOS') ||
                 process.env.RUNNER_ARCH !== (win ? 'X64' : 'ARM64') ||
@@ -253,7 +241,7 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         timeout-minutes: 2
         env:
-          MAC_JOB: ${{ inputs.role && 'local apple' || 'react-native / native (apple)' }}
+          MAC_JOB: ${{ inputs.role && 'local apple' || 'native-sdk / native (apple)' }}
           MAC_SCOPE: ${{ inputs.owner || inputs.target || 'pool' }}
         with: &mac-assignment
           retries: 2
@@ -309,18 +297,6 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - name: Require hosted Windows for the portable nested build
-        if: matrix.platform == 'winrn' && env.PORTABLE == 'true'
-        shell: powershell
-        run: |
-          if ("$env:RUNNER_ENVIRONMENT/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'github-hosted/Windows/X64') { throw 'Wrong hosted runner' }
-      - name: Check Windows identity and source
-        if: matrix.platform == 'winrn' && env.PORTABLE != 'true' && inputs.lane != 'hosted'
-        shell: powershell
-        run: |
-          if ($env:RUNNER_ENVIRONMENT -cne 'self-hosted') { throw 'Wrong runner type' }
-          if ("$env:RUNNER_NAME/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-01/Windows/X64') { throw 'Wrong runner' }
-          if ($env:SOURCE_REF -and $env:SOURCE_REF -cnotin $env:GITHUB_REF_NAME,$env:GITHUB_SHA,$env:GITHUB_REF) { throw 'Select the requested workflow ref' }
       - name: Check Mac identity and source
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
         shell: bash
@@ -366,38 +342,11 @@ jobs:
             const root = require('node:path').resolve('w' + context.runId)
             const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
             await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
-      - name: Ensure the registered MSVC 14.51 toolset on the hosted producer
-        if: env.PORTABLE == 'true' && matrix.platform == 'winrn'
-        working-directory: w${{ github.run_id }}
-        shell: pwsh
-        run: ./tools/release/install_msvc_14_51.ps1
-      - name: Prepare isolated Windows tools
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
       - name: Stage and verify pinned age without credentials
         if: github.event_name == 'push' && inputs.recipient != ''
         timeout-minutes: 5
         working-directory: w${{ github.run_id }}
         run: python -I -B tools/release/age_tool.py prepare
-      - name: Stage private Windows inputs
-        if: runner.os == 'Windows'
-        working-directory: w${{ github.run_id }}
-        shell: powershell
-        env:
-          READ_TOKEN: ${{ github.token }}
-        run: python tools/release/stage_locked_assets.py windows-x64
-      - name: Build and verify Windows native SDK and RN tarball
-        id: winrn
-        if: runner.os == 'Windows'
-        working-directory: w${{ github.run_id }}
-        shell: cmd
-        env:
-          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.11') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
-        run: |
-          call .github\routing\native-windows.cmd || exit /b 1
-          python -m tools.release.local_delivery winrn || exit /b 1
       - name: Stage locked Apple and Android inputs
         if: runner.os == 'macOS'
         working-directory: w${{ github.run_id }}
@@ -408,7 +357,7 @@ jobs:
         run: >-
           ${{ runner.environment == 'github-hosted' && 'python3' || '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3' }} tools/release/stage_locked_assets.py
           --native macos-arm64 ios-arm64 ios-simulator-arm64 android-arm64-v8a android-x86_64
-      - name: Build native SDKs and verify selected adapter packages
+      - name: Build native SDKs and verify native payloads
         id: apple
         if: runner.os == 'macOS'
         working-directory: w${{ github.run_id }}
@@ -429,7 +378,7 @@ jobs:
         env:
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
           AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
-          RECEIPT: ${{ steps.apple.outputs.apple || steps.winrn.outputs.winrn }}
+          RECEIPT: ${{ steps.apple.outputs.apple }}
         run: python -m tools.release.local_delivery upload
       - name: Retain only the sealed release packet
         if: env.AXIOM_RECIPIENT && env.PORTABLE == 'true' && env.DELIVER == 'true'
@@ -554,12 +503,6 @@ jobs:
               const path = require('node:path').join(process.env.RUNNER_TEMP, prefix + context.runId)
               require('node:fs').rmSync(path, {recursive:true,force:true,maxRetries:3})
             }
-      - name: Remove isolated Windows checkout
-        if: always() && github.event_name != 'push' && matrix.platform == 'winrn' && (runner.name == 'windows-ci-01' || runner.environment == 'github-hosted')
-        shell: powershell
-        run: |
-          $p = Join-Path $env:GITHUB_WORKSPACE "w$env:GITHUB_RUN_ID"
-          if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
       - name: Remove isolated Mac checkout
         if: always() && github.event_name != 'push' && steps.mac_identity.outcome == 'success'
         shell: bash

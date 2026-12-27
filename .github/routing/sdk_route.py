@@ -9,7 +9,6 @@ import urllib.request
 REPO = 'Mostorm-Labs/axiom'
 WORKFLOW = 'rn-sdk-release.yml'
 MACS = {490: 'mac-ci-arm64-02', 666: 'mac-ci-arm64-03-Gin'}
-WIN = (464, 'windows-ci-01', 'windows-build-signing')
 QUEUE_SECONDS = 300
 
 
@@ -57,12 +56,12 @@ PLACEHOLDERS = {
 
 
 def assigned_runner(job, lane, role, target):
+    if role == 'winrn':
+        raise RuntimeError('Unsupported role')
     actual = job['runner_id'], job['runner_name'], str(job.get('runner_group_name')).lower()
     if lane == 'hosted':
-        label = 'windows-2025' if role == 'winrn' else 'macos-15'
+        label = 'macos-15'
         valid = actual[2] == 'github actions' and job.get('labels') == [label]
-    elif role == 'winrn':
-        valid = actual == WIN
     else:
         valid = (actual[0] in MACS and MACS[actual[0]] == actual[1]
                  and job.get('runner_group_id') == 1 and actual[2] == 'default'
@@ -164,11 +163,13 @@ def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep, ta
 
 def route(env):
     role, sha = env['ROLE'], env['GITHUB_SHA']
+    if role not in {'apple', 'owner', 'local-test', 'queue-test', 'web', 'protocol', 'g0', 'g1'}:
+        raise ValueError('Unexpected validation role')
     if env['GITHUB_REPOSITORY'] != REPO or env['GITHUB_RUN_ATTEMPT'] != '1':
         raise ValueError('Unexpected controller')
     from mac_policy import choose, selector
     mode = env.get('POLICY') or 'local-first'
-    target = 'pool' if role in ('winrn', 'queue-test', 'owner') else choose(mode, {'02','03','hosted'}, int(env['GITHUB_RUN_ID']))
+    target = 'pool' if role in ('queue-test', 'owner') else choose(mode, {'02','03','hosted'}, int(env['GITHUB_RUN_ID']))
     if role == 'owner':
         if mode not in {'pool', '02', '03', 'hosted'}:
             raise ValueError('Invalid owner policy')

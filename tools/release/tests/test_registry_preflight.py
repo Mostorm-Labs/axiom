@@ -10,10 +10,10 @@ from tools.release import registry_preflight as registry
 
 class RegistryTests(unittest.TestCase):
     def setUp(self):
-        # Exercise the full eight-coordinate fixture even on native-only revisions.
-        with patch.object(registry, 'release_plan', return_value={'reactNative', 'mcp'}):
+        # Exercise the full three-coordinate fixture even on native-only revisions.
+        with patch.object(registry, 'release_plan', return_value={'mcp'}):
             self.packages = registry.coordinates()
-        self.assertEqual(len(self.packages), 8)
+        self.assertEqual(len(self.packages), 3)
         self.first = ','.join(name + '@' + self.packages[name] for name in (registry.PROTOCOL, registry.MCP))
         self.responses = {
             '/-/whoami': (200, {'username': 'reader'}),
@@ -38,9 +38,9 @@ class RegistryTests(unittest.TestCase):
             (root / 'sdk').mkdir()
             (root / 'sdk/version.json').write_text('{"version":"9.0.1"}')
             plan = root / 'sdk/release-plan.json'
-            plan.write_text('{"reactNative":"9.0.0","unsignedWindows":"9.0.0"}')
+            plan.write_text('{"unsignedWindows":"9.0.0"}')
             self.assertEqual(registry.release_plan(root), set())
-            for bad in ('{"reactNative":"*"}', '{"reactNative":true}', '{"unknown":"9.0.1"}'):
+            for bad in ('{"reactNative":"9.0.0"}', '{"reactNative":"*"}', '{"reactNative":true}', '{"unknown":"9.0.1"}'):
                 plan.write_text(bad)
                 with self.assertRaises(ValueError):
                     registry.release_plan(root)
@@ -51,7 +51,7 @@ class RegistryTests(unittest.TestCase):
 
     def test_first_creation_is_explicit_per_coordinate(self):
         result = self.check()
-        self.assertEqual(list(result.values()).count('available'), 6)
+        self.assertEqual(list(result.values()).count('available'), 1)
         for spec in self.first.split(','):
             self.assertEqual(result[spec], 'first creation')
             self.assertEqual(registry.check(self.packages, '', self.responses.__getitem__)[spec], 'unknown')
@@ -61,7 +61,7 @@ class RegistryTests(unittest.TestCase):
                 registry.check(self.packages, invalid, self.responses.__getitem__)
 
     def test_absence_requires_the_exact_authenticated_package_and_version(self):
-        name = registry.RN
+        name = registry.WEB
         version = self.packages[name]
         spec = name + '@' + version
         path = '/' + name.replace('/', '%2f')
@@ -73,15 +73,15 @@ class RegistryTests(unittest.TestCase):
                     (403, {'error': missing}), (302, {'error': missing}),
                     (404, {'error': missing, 'name': registry.WEB}),
                     (404, {'error': missing, 'version': version}),
-                    (200, {'name': registry.WEB, 'version': version})]:
+                    (200, {'name': registry.MCP, 'version': version})]:
             with self.subTest(response=response), patch.dict(self.responses, {endpoint: response}):
                 self.assertEqual(self.check()[spec], 'unknown')
-        for changes in (dict(name=registry.WEB), dict(versions={}), dict(versions=None)):
+        for changes in (dict(name=registry.MCP), dict(versions={}), dict(versions=None)):
             with patch.dict(self.responses[path][1], changes):
                 self.assertEqual(self.check()[spec], 'unknown')
         with patch.dict(self.responses[path][1], {'dist-tags': {'latest': version}}):
             self.assertEqual(self.check()[spec], 'occupied')
-        with patch.dict(self.responses['/@mostorm%2faxiom/2.3.0'][1], name=name), self.assertRaises(ValueError):
+        with patch.dict(self.responses['/@mostorm%2faxiom/2.3.0'][1], name=registry.MCP), self.assertRaises(ValueError):
             self.check()
         with patch.dict(self.responses['/-/whoami'][1], username=''), self.assertRaises(ValueError):
             self.check()
@@ -104,17 +104,17 @@ class RegistryTests(unittest.TestCase):
             for code in (200, 401, 403, 404):
                 with patch.dict(self.responses, {path: (code, {})}), self.assertRaises(ValueError):
                     self.check()
-        for name in (registry.PROTOCOL, registry.RN):
+        for name in (registry.PROTOCOL, registry.WEB):
             path = '/' + name.replace('/', '%2f')
             version = self.packages[name]
             for url in (path, path + '/' + version):
                 for code in (200, 401, 403, 404, 500):
                     with patch.dict(self.responses, {url: (code, {'error': 'unauthorized'})}):
                         self.assertEqual(self.check()[name + '@' + version], 'unknown')
-        key = '/@mostorm%2faxiom-react-native'
+        key = '/@mostorm%2faxiom'
         with patch.dict(self.responses, {key: (404, dict(error='no such package')),
-                                        key + '/' + self.packages[registry.RN]: (404, dict(error='no such package'))}):
-            self.assertEqual(self.check()[registry.RN + '@' + self.packages[registry.RN]], 'unknown')
+                                        key + '/' + self.packages[registry.WEB]: (404, dict(error='no such package'))}):
+            self.assertEqual(self.check()[registry.WEB + '@' + self.packages[registry.WEB]], 'unknown')
 
     def test_https_get_only_without_redirects_or_diagnostics_containing_credentials(self):
         with patch.dict(os.environ, {'NODE_AUTH_TOKEN': 'synthetic-only'}, clear=True), \

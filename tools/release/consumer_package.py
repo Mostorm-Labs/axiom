@@ -64,16 +64,16 @@ def validate_native_sdk_files(target, names):
 
 
 def package_native(packages, output, repo, revision):
-    """Package the verified, shared native payload staged by the RN package job."""
+    """Package the verified, native-only payload staged after both producers succeeded."""
     if output.exists() or output.is_symlink():
         raise ValueError('refusing to overwrite native SDK archives')
     build = read_identity(repo)
     manifests = {}
     import_features = set()
     for platform, targets in NATIVE_PLATFORM_TARGETS.items():
-        package_root = packages / f'rn-{platform}'
+        package_root = packages / f'payload-{platform}'
         manifest = json.loads((package_root / 'manifest.json').read_text(encoding='utf-8'))
-        if (manifest.get('format') != 'axiom-react-native-platform-v1' or
+        if (manifest.get('format') != 'axiom-native-payload-v1' or
                 manifest.get('platform') != platform or manifest.get('source_revision') != revision or
                 set(manifest.get('targets', [])) != targets or validate_manifest(manifest) != build):
             raise ValueError(f'native package identity mismatch: {platform}')
@@ -91,7 +91,7 @@ def package_native(packages, output, repo, revision):
         for target in NATIVE_SDK_PAYLOADS:
             platform = 'android' if target.startswith('android-') else target
             files = manifests[platform]
-            package_root = (packages / f'rn-{platform}').resolve()
+            package_root = (packages / f'payload-{platform}').resolve()
             stage = root / target
             framework_prefix = {'ios': 'native/apple/', 'macos': 'native/macos/'}.get(platform)
             sources = {name.removeprefix('native/'): name for name in files

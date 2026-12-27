@@ -50,7 +50,7 @@ class LockedTools(unittest.TestCase):
 
     def test_locked_hosted_windows_producer(self):
         text = (ROOT / '.github/workflows/sdk-execute.yml').read_text()
-        build = text.split('\n  build:\n', 1)[1].split('\n  react-native:', 1)[0]
+        build = text.split('\n  build:\n', 1)[1].split('\n  native-sdk:', 1)[0]
         for step in ('github-hosted/Windows/X64', 'windows-tools.ps1', '--semantic --target windows-x64-msvc-static',
                      'windows-x64-d3d12 --variant release', 'build_preview.py --platform windows',
                      'WINDOWS_PROOF=out/b/windows-consumers.json', 'tools.release.local_delivery windows'):

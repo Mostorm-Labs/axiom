@@ -48,7 +48,7 @@ class QueueTests(TestCase):
             self.watch([{} for _ in range(25)])
 
     def test_assigned_at_deadline(self):
-        for role, host in [('winrn', self.win), ('apple', self.mac)]:
+        for role, host in [('apple', self.mac)]:
             self.assertTrue(self.watch([{}, host, host | self.success], role=role))
             self.assertFalse(self.cancels)
 

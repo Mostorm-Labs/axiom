@@ -11,7 +11,7 @@ from tools.release.tests import test_registry_preflight
 
 
 class Scope(TestCase):
-    def test_only_reviewed_legacy_plans_inherit_mcp(self):
+    def test_retired_plans_are_rejected(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "sdk").mkdir()
@@ -21,16 +21,18 @@ class Scope(TestCase):
                              dict(mcp=version), dict(mcp="1.0.0")):
                     (root / "sdk/release-plan.json").write_text(json.dumps(plan))
                     expected = {k for k, v in plan.items() if v == version}
-                    if version != "2.10.7" and "unsignedWindows" in expected:
-                        expected.add("mcp")
-                    self.assertEqual(registry.release_plan(root), expected)
+                    if "reactNative" in plan:
+                        with self.assertRaises(ValueError):
+                            registry.release_plan(root)
+                    else:
+                        self.assertEqual(registry.release_plan(root), expected)
 
     def test_optional_coordinates_never_enter_reads_receipts_or_packets(self):
         fixture = test_registry_preflight.RegistryTests()
         fixture.setUp()
-        for rn, mcp, count in [(False, False, 2), (True, False, 7), (False, True, 3), (True, True, 8)]:
-            plan = ({"reactNative"} if rn else set()) | ({"mcp"} if mcp else set())
-            with self.subTest(rn=rn, mcp=mcp), patch.object(registry, "release_plan", return_value=plan), \
+        for mcp, count in [(False, 2), (True, 3)]:
+            plan = {"mcp"} if mcp else set()
+            with self.subTest(mcp=mcp), patch.object(registry, "release_plan", return_value=plan), \
                     patch.object(registry_receipt.registry, "release_plan", return_value=plan), \
                     patch.object(local_delivery, "release_plan", return_value=plan), \
                     patch.dict(os.environ, GITHUB_EVENT_NAME="push", clear=True):
@@ -43,11 +45,11 @@ class Scope(TestCase):
                     web_first.preflight(context, False)
                     reads = [c.args[0] for c in get.call_args_list]
                     self.assertEqual(any("axiom-mcp" in r for r in reads), mcp)
-                    self.assertEqual(any("react-native" in r for r in reads), rn)
+                    self.assertFalse(any("react-native" in r for r in reads))
                 doc = json.loads(registry_receipt.payload("a"*40, "t", "b"*40, 42, "user", "age1"+"a"*58, first, 1))
                 self.assertEqual(doc["packages"], packages)
                 roles = local_delivery.delivery_roles()
-                self.assertEqual("winrn" in roles, rn)
+                self.assertNotIn("winrn", roles)
                 self.assertEqual(local_delivery.MCP_ARCHIVE in roles["web"], mcp)
                 if not mcp:
                     with self.assertRaises(ValueError):

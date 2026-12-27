@@ -63,7 +63,21 @@ class Repository(unittest.TestCase):
         # Both planners see the same merge object even across a clock tick.
         if (base, tip) not in self.merges:
             self.merges[base, tip] = self.git("commit-tree", tip + "^{tree}", "-p", base, "-p", tip, "-m", "merge")
-        return api.compare(base, tip, self.merges[base, tip], **options)
+        # Freeze the historical obligations independently of the dispatch projection.
+        actual = options.pop("current", False)
+        current = api.compare(base, tip, self.merges[base, tip], **options)
+        self.assertFalse({"rn", "rnw", "windows_remote"} & set(current["selected"]))
+        self.assertFalse(any(t.startswith(("rn-", "rnw-")) for t in current["targets"]))
+        if actual:
+            return current
+        previous = api._historical(base, tip, self.merges[base, tip], **options)
+        if not any(api.local_demo(item["path"]) for item in previous["reasons"]):
+            self.assertTrue(set(previous["selected"]) - {"rn", "rnw", "windows_remote"} <= set(current["selected"]))
+            mapped = {"native-link": "windows-link", "commands": "command-contract"}
+            for task in previous["targets"]:
+                if not task.startswith(("rn-", "rnw-")):
+                    self.assertIn(mapped.get(task, task), current["targets"])
+        return previous
 
 
 class ImpactTests(Repository):
@@ -117,17 +131,17 @@ class ImpactTests(Repository):
         self.write("docs/api/canvas_runtime_api_v1.manifest.json", "{}")
         self.assertIn("ci", self.plan(tip, self.commit())["selected"])
 
-    def test_fc08_and_darwin(self):
+    def test_fc08_and_linux_server(self):
         self.write("tests/fc08/fixtures/input-overlay.json", "{}")
         self.assertIn("ci", self.plan(self.tip, self.commit())["selected"])
         self.write("demos/web/serve.py", "pass")
-        self.assertIn("headless", self.plan(self.tip, self.commit())["selected"])
+        self.assertIn("web_server", self.plan(self.tip, self.commit())["selected"])
 
     def test_rollback_keeps_mandatory_checks(self):
         self.write("demos/web/serve.py", "pass")
         changed = self.commit()
         old = self.plan(tip=changed, mode="legacy")
-        self.assertTrue({"headless", "windows", "web_server"} <= set(old["selected"]))
+        self.assertTrue({"web", "windows", "web_server"} <= set(old["selected"]))
         with self.assertRaises(ValueError):
             self.plan(mode="invalid")
 

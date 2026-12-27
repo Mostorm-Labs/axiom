@@ -1,5 +1,7 @@
 # @mostorm/axiom-react-native (2.10.11 package)
 
+Private local Demo input. Use [same-checkout preparation](../../demos/react-native/README.md). These packages are no longer published.
+
 ### NearHub legacy page import
 
 On a fresh, attached controller, `await controller.importLegacyJson(pageBytes,

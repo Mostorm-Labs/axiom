@@ -2,6 +2,9 @@ name: G1 Semantic Codec
 
 on:
   workflow_call:
+    outputs:
+      linux:
+        value: ${{ jobs.semantic-codec.outputs.linux }}
   workflow_dispatch:
 
 permissions:
@@ -10,9 +13,13 @@ permissions:
 jobs:
   semantic-codec:
     name: semantic-codec / hosted-linux
+    outputs:
+      linux: ${{ steps.completed.outputs.linux }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
+      AXIOM_SDK_STORE: out/semantic-consumer-sdk-store
+      TARGET_KEY: linux-x86_64
       G1_BASE: ${{ github.event.pull_request.base.sha }}
       G1_HEAD: ${{ github.event.pull_request.head.sha }}
       G1_COUNT: ${{ github.event.pull_request.changed_files }}
@@ -32,6 +39,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build
+          python -m pip install cmake==3.30.5 ninja==1.11.1.4
           cmake --version
           ninja --version
           g++ --version
@@ -39,6 +47,23 @@ jobs:
         run: |
           mkdir -p evidence-ci/g1-semantic-codec
           python3 tools/setup_build_environment.py --core --semantic --target linux-x86_64 --github-env "$GITHUB_ENV" --facts-output evidence-ci/g1-semantic-codec/build-environment.json
+      - name: Verify Linux consumer from the same locked Store
+        run: |
+          mkdir -p out/consumer-facts
+          python tools/setup_build_environment.py --semantic --target "$TARGET_KEY" \
+            --github-env "$GITHUB_ENV" --facts-output out/consumer-facts/first.json
+          python tools/setup_build_environment.py --semantic --target "$TARGET_KEY" --offline \
+            --facts-output out/consumer-facts/second.json
+          python - <<'PY'
+          import json
+          facts = json.load(open("out/consumer-facts/second.json", encoding="utf-8"))
+          resolution = facts["semantic"]["resolution"]
+          assert resolution["networkUsed"] is False, resolution
+          assert resolution["index"]["source"] == "store", resolution
+          assert all(item["source"] == "store" and item["networkUsed"] is False
+                     for item in resolution["artifacts"]), resolution
+          PY
+          test ! -e .deps/protobuf
       - uses: ./.github/actions/semantic-cache
         id: objects
         if: github.event_name == 'pull_request' && github.repository_id == '1306396623' && github.event.pull_request.head.repo.id == 1306396623 && !github.event.repository.private
@@ -59,7 +84,7 @@ jobs:
           key: ${{ steps.objects.outputs.key }}
       - name: Upload semantic codec evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: g1-semantic-codec-${{ github.sha }}
           path: evidence-ci/g1-semantic-codec
@@ -67,3 +92,14 @@ jobs:
           retention-days: 1
       - name: Check whitespace
         run: git diff --check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: semantic-sdk-consumer-linux-x86_64-${{ github.run_attempt }}
+          path: out/consumer-facts
+          retention-days: 1
+          if-no-files-found: error
+      - id: completed
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD --
+          echo "linux=$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA" >> "$GITHUB_OUTPUT"

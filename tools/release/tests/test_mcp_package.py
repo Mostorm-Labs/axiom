@@ -71,7 +71,7 @@ class McpReleaseTest(TestCase):
         workflow = (ROOT/'.github/workflows/sdk-execute.yml').read_text()
         job = workflow.split('  publish-mcp:\n')[1].split('  publish-protocol:')[0]
         self.assertIn('needs: [mac-owner, publish-npm, verify-release]', job)
-        self.assertIn('*npm-restore', job)
+        self.assertIn('Restore exactly the approved bytes', job)
         self.assertNotIn('npm pack', job)
         self.assertIn('release', classify(['.github/workflows/sdk-preview-release.yml']))
         self.assertIn('mcp', classify(['tools/release/mcp_package.py']))
