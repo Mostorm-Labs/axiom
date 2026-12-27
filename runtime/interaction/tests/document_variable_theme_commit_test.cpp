@@ -8,6 +8,9 @@
 #include <algorithm>
 #include <cassert>
 #include <iostream>
+#include <fstream>
+#include "../src/document_variable_frame_values.hpp"
+#include "../src/document_variable_instance_colors_owner.hpp"
 
 #ifdef NDEBUG
 #error Active assertions required
@@ -98,6 +101,125 @@ struct Sink final : canvas::interaction::LocalOperationSink {
     }
     canvas::interaction::AxisOperationStatus status(const OperationId&, const CanonicalCommitStamp&) const noexcept override { return {}; }
 };
+namespace vars = canvas::interaction::document_variables;
+
+double verifyLayout(Runtime& owner, ObjectId mode, const Values& expected) {
+    const auto view = owner.captureSemanticReadView();
+    assert(view);
+    const auto height = owner.withAuditedDesignDocument(*view, [&](const DesignStateV1& state,
+        std::span<const ObjectRecord> live, const ResourceManifest& manifest) {
+        assert(state.active_mode_id == mode && live.size() == 3 && manifest.entries.size() == 1);
+        auto find = [&](ObjectKind kind) -> const ObjectRecord& {
+            const auto it = std::ranges::find(live, kind, &ObjectRecord::kind);
+            assert(it != live.end());
+            return *it;
+        };
+        const auto& frame = find(ObjectKind::kFrame);
+        const auto& box = find(ObjectKind::kShape);
+        const auto& label = find(ObjectKind::kRichText);
+        const auto& scene = Access::scene(owner).runtimeScene();
+        const auto* root = scene.find(frame.id);
+        const auto* painted = scene.find(box.id);
+        const auto* text = scene.find(label.id);
+        assert(root && painted && text && painted->placement.parent_id == frame.id && text->placement.parent_id == frame.id);
+        const auto color = vars::calculateObjectColors(state, box);
+        assert(color.object && color.object->properties == painted->properties);
+        assert(std::get<SolidFill>(std::get<FillStyleValue>(painted->properties.entries.front().value)).color == expected.fill);
+        const auto gap = vars::calculateFrameValues(state, frame);
+        assert(gap.values && gap.values->gap == expected.spacing);
+        assert(text->transform.ty == std::get<ShapeContent>(box.content).height + expected.spacing);
+        assert(label.transform.ty == 0);
+        vars::TextStyleProjectionBudget budget;
+        const auto style = vars::resolveTextStyleProjection(state, label, budget);
+        assert(style.content && style.content->document.paragraphs.front().runs.front().style == expected.style);
+        assert(text->textLayout && !text->textLayout->usesSubstitutedFont && !text->textLayout->runs.empty());
+        for (const auto& run : text->textLayout->runs)
+            assert(!run.glyphs.empty() && run.fontSize == expected.style.font_size && run.color == expected.style.color);
+        assert(root->worldBounds.bottom > text->transform.ty);
+        return root->worldBounds.bottom;
+    });
+    assert(height);
+    return *height;
+}
+
+void layoutRoundTrip() {
+    Core core;
+    assert(core.open() && core.bindSurface(320, 320));
+    std::ifstream file(W19_FONT_PATH, std::ios::binary);
+    std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
+    assert(!bytes.empty());
+    ResourceManifest manifest;
+    auto& font = manifest.entries.emplace_back();
+    font.resource_id = ResourceId{id(500)};
+    font.resource_kind = ResourceKind::kFont;
+    font.resource_revision = font.decode_version = font.layout_version = 1;
+    font.content_hash = "sha256:" + std::string(canvas::text::kRobotoSha256);
+    font.metadata = {8,1,16,0,24,1};
+    font.byte_length = bytes.size();
+    const Request request{{1,40,30,{}},
+        {{1,0,0,1}, 3, {font.resource_id,16,400,false,false,{0,0,0,1}}},
+        {{0,0,1,1}, 27, {font.resource_id,26,400,false,false,{1,0,0,1}}}, "Theme layout"};
+    assert(core.bindManifest(manifest, 1));
+    auto& owner = core.qualificationRuntime();
+    assert(core.controlFacade().setMultiSelectionPermission(Permission::kLocalSingleUser));
+    assert(!Submit::create(owner, *owner.captureSemanticReadView(), request));
+    assert(!owner.semanticObjectCount() && !owner.canonicalCommitOrdinal());
+    assert(core.publishResource(font.resource_id.value, bytes) && core.ownerPump());
+    const auto initial = owner.captureSemanticReadView();
+    assert(initial);
+    const auto first = Submit::create(owner, *initial, request);
+    assert(first && first->generation.value() == 1 && Access::history(owner) == 1);
+    const auto h1 = verifyLayout(owner, first->initial, request.initial);
+    const auto current = owner.captureSemanticReadView();
+    assert(current);
+    const auto revision = owner.sceneRevision();
+    Fault::fail(Access::scene(owner));
+    assert(!Submit::select(owner, *current, first->alternate));
+    Fault::clear(Access::scene(owner));
+    assert(current->isCurrent() && owner.sceneRevision() == revision && Access::history(owner) == 1);
+    assert(verifyLayout(owner, first->initial, request.initial) == h1);
+    const auto second = Submit::select(owner, *current, first->alternate);
+    assert(second && second->generation.value() == 2 && Access::history(owner) == 2);
+    const auto h2 = verifyLayout(owner, first->alternate, request.alternate);
+    assert(h2 > h1 + 24);
+    canvas::runtime::DocumentSnapshotRequest save{2, 2, {8,1,16,1,24,2}, {}};
+    const auto wire = core.captureDocumentSnapshot(save);
+    assert(wire.status == canvas::runtime::DocumentSnapshotStatus::kCaptured);
+    const auto decoded = SnapshotCodec::decode(wire.bytes, capability);
+    assert(decoded.ok());
+    const auto& snapshot = *decoded.snapshot;
+    assert(snapshot.objects == owner.captureSemanticReadView()->allObjects());
+    auto bad = snapshot;
+    bad.design_state->scoped_identities.front().key.owner = id(999);
+    assert(!SnapshotCodec::bindDigests(bad, capability));
+    bad = snapshot;
+    bad.design_state->ranges.front().end.scalar_offset--;
+    assert(!SnapshotCodec::bindDigests(bad, capability));
+    bad = snapshot;
+    bad.manifest.entries.clear();
+    assert(!SnapshotCodec::bindDigests(bad, capability));
+    Core restored;
+    assert(restored.openDocument(snapshot.document_id));
+    SnapshotBootstrapper::CheckpointBinding checkpoint{snapshot.document_id, snapshot.document_revision,
+        snapshot.recovery_frontier, snapshot.checkpoint_digest};
+    using Outcome = canvas::runtime::DocumentRestoreStatus;
+    auto& reopened = restored.qualificationRuntime();
+    assert(restored.restoreSnapshotBeforeSurface(snapshot, checkpoint, 1) == Outcome::kInvalidSnapshot);
+    assert(restored.bindManifest(manifest, 1));
+    assert(restored.restoreSnapshotBeforeSurface(snapshot, checkpoint, 1) == Outcome::kInvalidSnapshot);
+    assert(!reopened.semanticObjectCount() && !reopened.canonicalCommitOrdinal());
+    assert(!restored.supplyThemeFontBeforeSurface(snapshot, 2, bytes));
+    assert(!restored.supplyThemeFontBeforeSurface(snapshot, 1, {1,2,3}));
+    assert(restored.supplyThemeFontBeforeSurface(snapshot, 1, bytes));
+    assert(restored.restoreSnapshotBeforeSurface(snapshot, checkpoint, 1) == Outcome::kRestored);
+    assert(restored.bindSurface(320,320));
+    assert(verifyLayout(reopened, first->alternate, request.alternate) == h2);
+    save.expectedSemanticGeneration = reopened.semanticGeneration().value();
+    assert(restored.captureDocumentSnapshot(save).bytes == wire.bytes);
+    assert(restored.controlFacade().setMultiSelectionPermission(Permission::kLocalSingleUser));
+    assert(Submit::select(reopened, *reopened.captureSemanticReadView(), first->initial));
+    assert(verifyLayout(reopened, first->initial, request.initial) == h1);
+}
 } // namespace
 
 int main() {
@@ -212,5 +334,6 @@ int main() {
     const auto switched = Submit::select(reopened, *reopened.captureSemanticReadView(), first->initial);
     assert(switched && switched->operation != first->operation && switched->operation != second->operation);
     verify(reopened, first->initial, request.initial);
+    layoutRoundTrip();
     std::cout << "Runtime creation, mode change, v4 reopen and audited values passed\n";
 }
