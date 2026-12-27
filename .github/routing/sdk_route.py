@@ -9,7 +9,6 @@ import urllib.request
 REPO = 'Mostorm-Labs/axiom'
 WORKFLOW = 'rn-sdk-release.yml'
 MACS = {490: 'mac-ci-arm64-02', 666: 'mac-ci-arm64-03-Gin'}
-WIN = (464, 'windows-ci-01', 'windows-build-signing')
 QUEUE_SECONDS = 300
 
 
@@ -164,6 +163,8 @@ def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep, ta
 
 def route(env):
     role, sha = env['ROLE'], env['GITHUB_SHA']
+    if role not in {'apple', 'owner', 'local-test', 'queue-test', 'web', 'protocol', 'g0', 'g1'}:
+        raise ValueError('Unexpected validation role')
     if env['GITHUB_REPOSITORY'] != REPO or env['GITHUB_RUN_ATTEMPT'] != '1':
         raise ValueError('Unexpected controller')
     from mac_policy import choose, selector

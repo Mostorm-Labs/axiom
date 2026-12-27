@@ -10,7 +10,6 @@ import subprocess
 import ipaddress
 import base64
 import secrets
-import tarfile
 import tempfile
 import zipfile
 
@@ -20,7 +19,7 @@ from tools.release.consumer_package import (
 from tools.release.preview_package import sha256
 from tools.release.registry_preflight import release_plan
 from tools.release.mcp_package import ARCHIVE as MCP_ARCHIVE
-from tools.release.version_identity import manifest_identity, read_identity, validate_manifest
+from tools.release.version_identity import manifest_identity, read_identity
 
 REPO = Path(__file__).resolve().parents[2]
 ROLES = {

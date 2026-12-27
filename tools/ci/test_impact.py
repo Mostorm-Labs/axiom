@@ -66,13 +66,13 @@ class Repository(unittest.TestCase):
         # Freeze the historical obligations independently of the dispatch projection.
         actual = options.pop("current", False)
         current = api.compare(base, tip, self.merges[base, tip], **options)
-        self.assertFalse({"rn", "rnw"} & set(current["selected"]))
+        self.assertFalse({"rn", "rnw", "windows_remote"} & set(current["selected"]))
         self.assertFalse(any(t.startswith(("rn-", "rnw-")) for t in current["targets"]))
         if actual:
             return current
         previous = api._historical(base, tip, self.merges[base, tip], **options)
         if not any(api.local_demo(item["path"]) for item in previous["reasons"]):
-            self.assertTrue(set(previous["selected"]) - {"rn", "rnw"} <= set(current["selected"]))
+            self.assertTrue(set(previous["selected"]) - {"rn", "rnw", "windows_remote"} <= set(current["selected"]))
             mapped = {"native-link": "windows-link", "commands": "command-contract"}
             for task in previous["targets"]:
                 if not task.startswith(("rn-", "rnw-")):

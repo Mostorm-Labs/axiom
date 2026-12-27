@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 from tools.release import native_package as native
+from tools.release.consumer_package import NATIVE_PLATFORM_TARGETS
 from tools.release.version_identity import read_identity, manifest_identity
 
 FAMILIES = {"apple": ("macos-arm64", "ios-arm64", "ios-simulator-arm64"),
@@ -32,7 +33,7 @@ def compile_family(family, targets):
 
 def stage(platform, repo, revision):
     build = read_identity(repo)
-    targets = native.RN_TARGETS[platform]
+    targets = NATIVE_PLATFORM_TARGETS[platform]
     validated = {key: native.validate_install(repo / "out" / ("install-" + key), key,
                                              build["version"], revision) for key in sorted(targets)}
     feature = native.import_feature(validated)

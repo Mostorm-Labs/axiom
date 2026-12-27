@@ -260,15 +260,16 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False):
 def local_demo(path):
     return path.startswith(("sdk/react-native/", "sdk/react-native-ios/", "sdk/react-native-macos/",
                             "sdk/react-native-android/", "sdk/react-native-windows/", "demos/react-native/",
-                            "verification/sdk_rn_", "verification/sdk_react_native_")) or path in {
+                            "verification/sdk_rn_", "verification/sdk_react_native_", "tools/windows-remote/")) or path in {
         "tools/release/rn_demo.py", "tools/release/tests/local_demo_hosts.py",
+        "tools/release/tests/test_windows_remote_package.py", "tools/release/tests/local_windows_remote_package.py",
         "tools/release/tests/local_native_package.py"}
 
 
 def compare(base, head, merge, count=None, mode="enabled"):
     """Project legacy ownership onto supported consumers before adding the trusted floor."""
     plan = _historical(base, head, merge, count, mode, local=True)
-    retired = {"rn", "rnw"}
+    retired = {"rn", "rnw", "windows_remote"}
     selected = set(plan["selected"])
     tasks = {t for t in plan["targets"] if not t.startswith(("rn-", "rnw-"))}
     if "native-link" in tasks or ("windows" in selected and "rnw" in selected):
@@ -375,7 +376,7 @@ def replay(trusted_history=None):
                 or "minimum_targets" not in case or frozen_targets(case) != report["targets"]):
             raise ValueError("unexpected checks for " + case["pr"])
         current = compare(merge + "^1", merge + "^2", merge, count)
-        if set(current["selected"]) & {"rn", "rnw"} or any(
+        if set(current["selected"]) & {"rn", "rnw", "windows_remote"} or any(
                 t.startswith(("rn-", "rnw-")) for t in current["targets"]):
             raise ValueError("local Demo escaped into CI")
         print(json.dumps(dict(case=case, plan=current, historical=report["selected"])))

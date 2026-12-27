@@ -38,8 +38,7 @@ class Candidate(TestCase):
         needs = {name: dict(result="success", outputs={}) for name in
                  ("identity", "mac-owner", "build", "build-windows", "native-sdk",
                   "regression-proof", "release-conformance", "protocol-candidate")}
-        needs["identity"]["outputs"] = dict(
-                                            include_mcp=str(delivery.include_mcp()).lower())
+        needs["identity"]["outputs"] = dict(include_mcp=str(delivery.include_mcp()).lower())
         needs["regression-proof"]["outputs"]["evidence"] = "common:" + PROOF
         needs["native-sdk"]["outputs"].update(validation=PROOF, semantic="success", ios_device="11",
                                                 ios_simulator="12", adapter="13", android_arm="14", android_x64="15")
@@ -49,7 +48,7 @@ class Candidate(TestCase):
             graphs = dict.fromkeys(candidate.NATIVE if role == "apple" else [role], "f"*64)
             item = dict(delivery.identity(), role=role, graphs=graphs, contract=candidate.contract(role),
                         digests=dict.fromkeys(files, "a"*64))
-            if role in ("windows", "winrn"):
+            if role == "windows":
                 item["authenticode"] = "not-performed" if delivery.unsigned_windows_tag() else "verified"
             needs[job]["outputs"].update({role: json.dumps(item), role + "_packet": str(i)+":"+str(i)*64})
         return needs

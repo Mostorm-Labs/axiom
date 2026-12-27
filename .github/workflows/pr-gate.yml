@@ -283,7 +283,7 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
-      - run: python -m unittest tools.release.tests.test_windows_remote_package -v
+      - run: python -m unittest tools.release.tests.local_windows_remote_package -v
       - name: Parse the RNW deployment scripts without touching a desktop
         shell: pwsh
         run: |
@@ -302,7 +302,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - run: python3 -m tools.ci.version_scope
-      - run: python3 -m unittest tools.release.tests.test_version_identity tools.release.tests.test_npm_publish tools.release.tests.test_mcp_package tools.release.tests.test_registry_preflight tools.release.tests.test_release_plan
+      - if: "!contains(fromJSON(needs.classify.outputs.selected), 'release')"
+        run: python3 -m unittest tools.release.tests.test_version_identity tools.release.tests.test_npm_publish tools.release.tests.test_mcp_package tools.release.tests.test_registry_preflight tools.release.tests.test_release_plan
   skia_tests:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'skia_tests')
@@ -588,7 +589,9 @@ jobs:
             "$RUNNER_TEMP/pr-ninja/bin/python" -m pip install cmake==3.30.5 ninja==1.11.1.4
             echo "$RUNNER_TEMP/pr-ninja/bin" >> "$GITHUB_PATH"
           fi
-      - run: python3 -m unittest tools.ci.test_scope tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs tools.release.tests.test_mac_policy tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
+      - run: python3 -m unittest tools.ci.test_scope tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs -v
+      - if: "!contains(fromJSON(needs.classify.outputs.selected), 'release')"
+        run: python3 -m unittest tools.release.tests.test_mac_policy tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
   release:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'release')
@@ -598,7 +601,7 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
-      - run: python3 -m unittest discover -s tools/release/tests -v
+      - run: python3 -m tools.ci.release_suite
       - run: python3 -m unittest discover -s .github/desktop -v
   infrastructure:
     needs: [classify, semantic]

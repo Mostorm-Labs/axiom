@@ -134,7 +134,7 @@ class ScopeTests(unittest.TestCase):
                     self.assertFalse(version.reconstructed(paths, "a", "b"))
                     new[path] = saved
 
-    def test_removed_rn_publication_keeps_plan_checks_but_not_host_builds(self):
+    def test_changed_plan_requires_release_contract(self):
         old, sdk, mcp = self.version_fixture()
         paths = version.SDK | version.HOSTS.keys() | {version.PLAN}
         new = old | {p: version.render(p, old[p], sdk, (mcp[0], mcp[0])) for p in paths}
@@ -143,11 +143,9 @@ class ScopeTests(unittest.TestCase):
         with patch.object(version, "blob", side_effect=lambda ref, p: (old if ref == "a" else new)[p]), \
                 patch("subprocess.check_output", return_value=tree):
             self.assertFalse(version.reconstructed(paths, "a", "b"))
-            self.assertEqual(version.reconstructed(paths, "a", "b", allow_rn_removal=True),
-                             paths - {version.PLAN})
             self.assertTrue({"release", "rn"} <= classify([version.PLAN]))
             new[version.PLAN] = "{}\n"
-            self.assertFalse(version.reconstructed(paths, "a", "b", allow_rn_removal=True))
+            self.assertFalse(version.reconstructed(paths, "a", "b"))
 
     def test_only_a_pure_added_server_check_can_narrow_the_hosted_workflow(self):
         from tools.ci.classify import server_checks_only
