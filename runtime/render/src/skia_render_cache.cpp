@@ -1107,11 +1107,24 @@ SkiaRenderCache::InkDraw SkiaRenderCache::drawDamagedInk(SkCanvas& canvas,const 
     const ReferenceTraversalEntry& source,ImageResourceResolver* images,SkiaTextResources* text,const CompactDeviceGrid* grid) {
     if(transientObjectRefused()){damageFailed_=true;return InkDraw::kRetry;}
     const auto* compact=std::get_if<CompactStrokeReferenceCommand>(&source.command);
-    if(needsPreparedBody(source)&&!hasPixels(source)&&!readyBody(source,PreparedConsumer::kDirect)){
+    const bool cached=hasPixels(source);
+    if(damageOnly_&&cached&&sourceAdmission_&&options.enabled&&!options.tileCandidate&&
+       options.maxEntries&&compact&&source.contributesPixels){
+        // Only a revision- and target-valid crop proves where this source can
+        // contribute. Erase masks remove coverage and cannot expand that crop.
+        // A forced Direct draw may use different bounds, so keep its normal path.
+        const auto admission=admissions_.find(source.record.objectId);
+        const bool direct=admissionReady_&&admission!=admissions_.end()&&admission->second.kind==AdmissionKind::kDirect;
+        if(!direct&&!SkIRect::Intersects(entries_.at(source.record.objectId).bounds,canvas.getDeviceClipBounds())){
+            ++work.eraseCulledSources;
+            return InkDraw::kDrawn;
+        }
+    }
+    if(needsPreparedBody(source)&&!cached&&!readyBody(source,PreparedConsumer::kDirect)){
         if(auto* execution=RenderExecutionScope::current())execution->unavailable({},ExecutionReason::kAllocationDenied);
         damageFailed_=true;return InkDraw::kRetry;
     }
-    if(hasPixels(source)&&source.presentationEraseMasks.empty()&&source.presentationOpacity==1.0F){
+    if(cached&&source.presentationEraseMasks.empty()&&source.presentationOpacity==1.0F){
         if(draw(canvas,plan,source,true,true,false))return InkDraw::kDrawn;
     }
     const bool gpuLive=options.enabled&&options.gpuCoverageCandidate&&canvas.recordingContext()&&
@@ -1154,11 +1167,20 @@ SkiaRenderCache::InkDraw SkiaRenderCache::drawDamagedInk(SkCanvas& canvas,const 
         }
     }
     if((!damageOnly_&&!gpuLive)||!scratch_)return InkDraw::kSkipped;
-    auto* isolated=scratch_->getCanvas();isolated->resetMatrix();isolated->clear(SK_ColorTRANSPARENT);
+    auto* isolated=scratch_->getCanvas();isolated->resetMatrix();
+    if(!damageOnly_)isolated->clear(SK_ColorTRANSPARENT);
     const auto transform=entryMatrix(canvas,plan,source);
     // Reuse a complete resident source when available. A miss never enters the
     // LRU: only the small damage coverage is evaluated on the existing scratch.
     isolated->save();isolated->clipIRect(canvas.getDeviceClipBounds());
+    if(damageOnly_){
+        // The final 1:1 composite can sample only this device clip. Leave the
+        // rest untouched, then restore the original grid for mask edge AA.
+        isolated->clear(SK_ColorTRANSPARENT);
+        const auto cleared=isolated->getDeviceClipBounds();
+        ++work.eraseScratchClears;
+        work.eraseScratchClearPixels+=std::uint64_t(cleared.width())*cleared.height();
+    }
     // This canvas is scratch_, in physical pixel coordinates. A miss must not
     // enter draw's builder: it would omit the destination DPR transform and
     // composite its result back into the same scratch surface a second time.
