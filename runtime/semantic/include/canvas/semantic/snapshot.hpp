@@ -35,9 +35,9 @@ enum class SnapshotCapability : std::uint16_t {
     kAllWithPaperBackgroundV1 = 8191,
     kFlowchartV1 = 8192,
     kAllWithFlowchartV1 = 16383,
-    // Reserved for the in-progress design-state implementation; not admitted.
+    // Only the bounded first Frame checkpoint profile is currently supported.
     kDesignStateV1 = 16384,
-    kCurrent = kAllWithFlowchartV1,
+    kCurrent = 32767,
 };
 
 struct SemanticSnapshot final {

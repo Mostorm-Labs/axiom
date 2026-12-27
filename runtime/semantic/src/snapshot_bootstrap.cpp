@@ -18,7 +18,7 @@ namespace canvas::semantic {
 namespace {
 
 bool supportedSnapshotVersion(std::uint32_t version) noexcept {
-    return version == 1U || version == 2U || version == 3U;
+    return version == 1U || version == 2U || version == 3U || version == 4U;
 }
 
 bool snapshotObjectSupported(std::uint32_t schema_version, SnapshotCapability capability, const ObjectRecord& object) noexcept {
@@ -92,10 +92,10 @@ SnapshotBootstrapResult restoreImpl(const SemanticSnapshot& snapshot,
         return rejectWithoutFailure(StatefulIssue::kInvalidApplicability);
     }
     const SemanticGeneration generation_before = generation.current();
-    if (objects.size() != 0U) {
+    if (objects.size() != 0U || objects.designState()) {
         return rejectLoading(state, StatefulIssue::kInvalidApplicability);
     }
-    if (snapshot.design_state || !supportedSnapshotVersion(snapshot.schema_version) || snapshot.document_id.isZero()) {
+    if ((snapshot.schema_version == 4U) != snapshot.design_state.has_value() || !supportedSnapshotVersion(snapshot.schema_version) || snapshot.document_id.isZero()) {
         return rejectLoading(state, StatefulIssue::kInvalidApplicability);
     }
     if (!foundation::validDocumentBackground(snapshot.background) ||
@@ -104,7 +104,7 @@ SnapshotBootstrapResult restoreImpl(const SemanticSnapshot& snapshot,
         return rejectLoading(state, StatefulIssue::kInvalidApplicability);
     if (!connectorShapeCapabilitySatisfied(snapshot))
         return rejectLoading(state, StatefulIssue::kInvalidKindVersion);
-    if(snapshot.schema_version==3U) {
+    if (snapshot.schema_version >= 3U) {
         if(!checkpoint || checkpoint->document!=snapshot.document_id ||
            checkpoint->source_revision!=snapshot.document_revision || checkpoint->frontier!=snapshot.recovery_frontier ||
            checkpoint->checkpoint_digest!=snapshot.checkpoint_digest || !SnapshotCodec::encode(snapshot,capability).ok())
@@ -121,6 +121,7 @@ SnapshotBootstrapResult restoreImpl(const SemanticSnapshot& snapshot,
         return rejectLoading(state, StatefulIssue::kInvalidApplicability);
     }
 
+    auto design = snapshot.design_state;
     std::vector<ObjectRecord> ordered = snapshot.objects;
     std::sort(ordered.begin(), ordered.end(), [](const ObjectRecord& left, const ObjectRecord& right) {
         return left.id < right.id;
@@ -129,7 +130,7 @@ SnapshotBootstrapResult restoreImpl(const SemanticSnapshot& snapshot,
         if (!snapshotObjectSupported(snapshot.schema_version, capability, ordered[index])) {
             return rejectLoading(state, StatefulIssue::kInvalidKindVersion);
         }
-        if (!internal::validateObjectRecord(ordered[index])) {
+        if (!(design ? internal::validateDesignObjectRecord(ordered[index]) : internal::validateObjectRecord(ordered[index]))) {
             return rejectLoading(state, StatefulIssue::kInvalidApplicability);
         }
         if (index > 0U && ordered[index - 1U].id == ordered[index].id) {
@@ -155,9 +156,16 @@ SnapshotBootstrapResult restoreImpl(const SemanticSnapshot& snapshot,
 
     const StatefulResult hierarchy = validateStagedHierarchy(staged, hierarchy_edits);
     if (!hierarchy.ok()) return rejectLoading(state, hierarchy.issue);
-    const StatefulResult capabilities =
-        validateStagedHierarchyCapabilities(staged, affected_ids);
-    if (!capabilities.ok()) return rejectLoading(state, capabilities.issue);
+    if (design) {
+        // The v4 codec has checked the entire flat Frame graph and identity
+        // inventory. Ordinary create rules intentionally exclude Frames.
+        if (ordered.size() > 1 || (!ordered.empty() &&
+            (ordered.front().kind != ObjectKind::kFrame || ordered.front().placement.parent_id)))
+            return rejectLoading(state, StatefulIssue::kInvalidApplicability);
+    } else {
+        const auto capabilities = validateStagedHierarchyCapabilities(staged, affected_ids);
+        if (!capabilities.ok()) return rejectLoading(state, capabilities.issue);
+    }
     for (const ObjectRecord& object : ordered) {
         if (const auto* connector = std::get_if<ConnectorContent>(&object.content)) {
             const StatefulResult references = validateConnectorReferences(staged, *connector);
@@ -189,6 +197,7 @@ SnapshotBootstrapResult restoreImpl(const SemanticSnapshot& snapshot,
     }
 
     SnapshotBootstrapResult result;
+    if (design) internal::ObjectStoreMutator::swapDesignState(objects, design);
     internal::ObjectStoreMutator::setDocumentBackground(objects, snapshot.background);
     result.restored = true;
     return result;

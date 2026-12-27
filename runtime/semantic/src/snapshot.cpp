@@ -2,6 +2,7 @@
 #include "canvas/semantic/internal/managed_fonts.hpp"
 
 #include "object_record_semantics_internal.hpp"
+#include "design_document_audit.hpp"
 #include "protobuf_codec_internal.hpp"
 #include "protobuf_object_mapping.hpp"
 #include "document_background_mapping.hpp"
@@ -77,9 +78,10 @@ std::optional<std::array<std::uint8_t, 32>> snapshotDigestImpl(const auditorywor
     return internal::sha256(framed);
 }
 
-struct SnapshotFeatures final { bool triangle=false,text=false,formatting=false,section=false,label=false,connector=false,background=false,table=false,sketch=false,pattern=false,extendedSketch=false,corners=false,fontFallback=false,compact=false,paperBackground=false,flowchart=false; };
+struct SnapshotFeatures final { bool triangle=false,text=false,formatting=false,section=false,label=false,connector=false,background=false,table=false,sketch=false,pattern=false,extendedSketch=false,corners=false,fontFallback=false,compact=false,paperBackground=false,flowchart=false,design=false; };
 SnapshotFeatures snapshotFeatures(const SemanticSnapshot& snapshot) {
     SnapshotFeatures result;
+    result.design = snapshot.design_state.has_value();
     for(const auto& entry:snapshot.manifest.entries)result.fontFallback=result.fontFallback||(entry.resource_kind==ResourceKind::kFont&&entry.layout_version==2);
     result.background = snapshot.background != foundation::DocumentBackground{};
     result.paperBackground = foundation::isPaperBackground(snapshot.background.mode);
@@ -139,12 +141,46 @@ std::vector<std::string> requiredCapabilities(const SnapshotFeatures& features) 
     if(features.extendedSketch)result.push_back("extended-sketch-v1");
     if (features.paperBackground) result.push_back("paper-background-v1");
     if (features.flowchart) result.push_back("flowchart-v1");
+    if (features.design) result.push_back("design-state-v1");
     return result;
 }
+// A checkpoint contains no accepted-operation ledger. Match the complete
+// supported graph, including every optional identity field. Never infer an
+// inverse or a right to reactivate a retired identity from these bytes.
+bool firstFrameCheckpoint(const SemanticSnapshot& snapshot) {
+    if (!snapshot.design_state || snapshot.design_state->document_identities.size() != 1 ||
+        !snapshot.manifest.entries.empty() || !snapshot.manifest.retired_entries.empty() ||
+        snapshot.objects.size() > 1) return false;
+    const auto& identity = snapshot.design_state->document_identities.front();
+    const auto& creation = identity.origin.creation_operation;
+    if (identity.key.id.isZero() || !creation || creation->isZero()) return false;
+    internal::IdentityRecord expected;
+    expected.key = {internal::IdentityScope::kDocument, identity.key.id, {}, {}};
+    expected.origin.creation_operation = creation;
+    if (snapshot.objects.empty()) {
+        if (!identity.retired_by || identity.retired_by->isZero() || identity.retired_by == creation) return false;
+        expected.retired_by = identity.retired_by;
+    } else {
+        const auto& object = snapshot.objects.front();
+        const auto* frame = std::get_if<FrameContentV1>(&object.content);
+        if (object.id != identity.key.id || object.kind != ObjectKind::kFrame || object.kind_version != 1 ||
+            !frame || !frame->children.empty() || object.placement.parent_id ||
+            object.placement.order_key != OrderKey({1}) || !object.properties.entries.empty() ||
+            !object.erase_masks.empty() || !internal::validateDesignObjectRecord(object)) return false;
+    }
+    DesignStateV1 root;
+    root.document_identities.push_back(expected);
+    return root == *snapshot.design_state &&
+        internal::auditDesignDocument(root, snapshot.objects, snapshot.manifest).issue ==
+            internal::DesignDocumentAuditIssue::kNeedsFinalValidation;
+}
+
 bool capabilityProfile(const SemanticSnapshot& snapshot,SnapshotCapability reader) {
     const auto bits=static_cast<unsigned>(reader);
     if (bits > static_cast<unsigned>(SnapshotCapability::kCurrent) ||
         !foundation::validDocumentBackground(snapshot.background)) return false;
+    if (snapshot.schema_version == 4U &&
+        (!(bits & static_cast<unsigned>(SnapshotCapability::kDesignStateV1)) || !firstFrameCheckpoint(snapshot))) return false;
     const auto features=snapshotFeatures(snapshot);
     if (features.flowchart && (snapshot.schema_version != 3U || (bits & 8192U) == 0)) return false;
     if(features.compact&&((bits&2048U)==0||snapshot.schema_version!=3U))return false;
@@ -185,7 +221,7 @@ bool capabilityProfile(const SemanticSnapshot& snapshot,SnapshotCapability reade
 }
 
 bool supportedSnapshotVersion(std::uint32_t version) noexcept {
-    return version == 1U || version == 2U || version == 3U;
+    return version == 1U || version == 2U || version == 3U || version == 4U;
 }
 
 bool snapshotObjectSupported(std::uint32_t schema_version, SnapshotCapability capability, const ObjectRecord& object) noexcept {
@@ -227,9 +263,8 @@ static CodecResult encodeSnapshot(const SemanticSnapshot& snapshot, SnapshotCapa
     (void)capability;(void)binding;
     return {SemanticError::kRuntimeUnavailable, {}};
 #else
-    // Never permit an unsupported state to disappear during an older-version
-    // encode while the v4 graph, codec and restore path remain closed.
-    if (snapshot.design_state) return {SemanticError::kUnsupportedVersion, {}};
+    if ((snapshot.schema_version == 4U) != snapshot.design_state.has_value())
+        return {SemanticError::kUnsupportedVersion, {}};
     const auto sourceError = internal::preflightSnapshotSource(snapshot);
     if (sourceError != SemanticError::kNone) return {sourceError, {}};
     if (!supportedSnapshotVersion(snapshot.schema_version)) return {SemanticError::kUnsupportedVersion, {}};
@@ -261,6 +296,8 @@ static CodecResult encodeSnapshot(const SemanticSnapshot& snapshot, SnapshotCapa
     wire.mutable_document_id()->set_value(std::string(
         reinterpret_cast<const char*>(snapshot.document_id.value().bytes.data()), snapshot.document_id.value().bytes.size()));
     wire.set_schema_version(snapshot.schema_version);
+    if (snapshot.design_state && !internal::toProtobufDesignState(*snapshot.design_state, *wire.mutable_design_state()))
+        return {SemanticError::kInvalidSemanticValue, {}};
     if (snapshot.background != foundation::DocumentBackground{})
         internal::toProtobufBackground(snapshot.background, *wire.mutable_background());
     std::size_t objectsBytes = 0;
@@ -269,7 +306,7 @@ static CodecResult encodeSnapshot(const SemanticSnapshot& snapshot, SnapshotCapa
         if (!snapshotObjectSupported(snapshot.schema_version, capability, object)) {
             return {SemanticError::kUnsupportedVersion, {}};
         }
-        if (!internal::normalizeObjectRecord(object) || !internal::validateObjectRecord(object)) {
+        if (!internal::normalizeObjectRecord(object) || !(snapshot.design_state ? internal::validateDesignObjectRecord(object) : internal::validateObjectRecord(object))) {
             return {SemanticError::kInvalidSemanticValue, {}};
         }
         auto* destination = wire.add_objects();
@@ -319,7 +356,9 @@ static CodecResult encodeSnapshot(const SemanticSnapshot& snapshot, SnapshotCapa
 CodecResult SnapshotCodec::encode(const SemanticSnapshot& snapshot,SnapshotCapability capability) { return encodeSnapshot(snapshot,capability,nullptr); }
 bool SnapshotCodec::populateRequirements(SemanticSnapshot& snapshot) {
 #if defined(CANVAS_SEMANTIC_PROTOBUF)
-    if (snapshot.schema_version != 3 || snapshot.design_state) return false;
+    if (snapshot.schema_version == 4U) {
+        if (internal::preflightSnapshotSource(snapshot) != SemanticError::kNone || !firstFrameCheckpoint(snapshot)) return false;
+    } else if (snapshot.schema_version != 3 || snapshot.design_state) return false;
     auditoryworks::axiom::v1::CapabilityRequirementsV1 requirements;
     for (const auto& name : requiredCapabilities(snapshotFeatures(snapshot))) requirements.add_required_ids(name);
     const auto encoded = internal::canonicalEncodeProto(requirements);
@@ -331,7 +370,7 @@ bool SnapshotCodec::populateRequirements(SemanticSnapshot& snapshot) {
 #endif
 }
 bool SnapshotCodec::bindDigests(SemanticSnapshot& snapshot,SnapshotCapability capability) {
-    if(snapshot.schema_version!=3)return false;
+    if (snapshot.schema_version != 3 && snapshot.schema_version != 4) return false;
     SemanticSnapshot binding;
     if(!encodeSnapshot(snapshot,capability,&binding).ok())return false;
     snapshot.document_digest=std::move(binding.document_digest);
@@ -349,9 +388,10 @@ SnapshotDecodeResult SnapshotCodec::decode(const std::vector<std::uint8_t>& byte
     auditoryworks::axiom::v1::DocumentSnapshot wire;
     const bool parsed = wire.ParseFromArray(bytes.data(), static_cast<int>(bytes.size()));
     if (!parsed) return {SemanticError::kMalformedWire, std::nullopt};
-    // The new protobuf descriptor recognizes this field, so explicitly reject
-    // it instead of allowing a v1–v3 reader to drop it on re-encode.
-    if (wire.has_design_state()) return {SemanticError::kUnsupportedVersion, std::nullopt};
+    if ((wire.schema_version() == 4U) != wire.has_design_state() ||
+        (wire.has_design_state() && (!(static_cast<unsigned>(capability) & static_cast<unsigned>(SnapshotCapability::kDesignStateV1)) ||
+         wire.objects_size() > 1 || wire.design_state().document_identities_size() != 1)))
+        return {SemanticError::kUnsupportedVersion, std::nullopt};
     if (!wire.has_document_id() || !wire.document_id().has_value() || wire.document_id().value().size() != 16U) {
         return {SemanticError::kInvalidSemanticValue, std::nullopt};
     }
@@ -373,6 +413,8 @@ SnapshotDecodeResult SnapshotCodec::decode(const std::vector<std::uint8_t>& byte
     SemanticSnapshot result;
     result.document_id = document_id;
     result.schema_version = wire.schema_version();
+    if (wire.has_design_state() && !internal::fromProtobufDesignState(wire.design_state(), result.design_state.emplace()))
+        return {SemanticError::kInvalidSemanticValue, std::nullopt};
     if (wire.has_background() &&
         (!internal::fromProtobufBackground(wire.background(), result.background) ||
          result.background == foundation::DocumentBackground{}))
@@ -402,7 +444,7 @@ SnapshotDecodeResult SnapshotCodec::decode(const std::vector<std::uint8_t>& byte
         if (!snapshotObjectSupported(result.schema_version, capability, mapped)) {
             return {SemanticError::kUnsupportedVersion, std::nullopt};
         }
-        if (!internal::normalizeObjectRecord(mapped) || !internal::validateObjectRecord(mapped)) {
+        if (!internal::normalizeObjectRecord(mapped) || !(result.design_state ? internal::validateDesignObjectRecord(mapped) : internal::validateObjectRecord(mapped))) {
             return {SemanticError::kInvalidSemanticValue, std::nullopt};
         }
         result.objects.push_back(std::move(mapped));
@@ -414,6 +456,10 @@ SnapshotDecodeResult SnapshotCodec::decode(const std::vector<std::uint8_t>& byte
         if (result.objects[i - 1U].id == result.objects[i].id) return {SemanticError::kDuplicateCanonicalKey, std::nullopt};
     }
     if(!capabilityProfile(result,capability))return {SemanticError::kUnsupportedVersion,std::nullopt};
+    if (result.design_state) {
+        const auto canonical = encode(result, capability);
+        if (!canonical.ok() || canonical.bytes != bytes) return {SemanticError::kInvalidSemanticValue, std::nullopt};
+    }
     return {SemanticError::kNone, std::move(result)};
 #endif
 }

@@ -52,7 +52,7 @@ int main() {
     occurrence.content = std::move(many);
     SnapshotSourceScan aggregate;
     if (!aggregate.boundedObject(occurrence) || aggregate.boundedObject(occurrence)) return 10;
-    // The v4 codec remains closed; this is only the allocation-free source scan.
+    // Neither this unsupported graph nor a root without lineage is a valid checkpoint.
     if (SnapshotCodec::encode(snapshot, SnapshotCapability::kCurrent).ok()) return 11;
     std::vector<std::uint8_t> v4{0x0a, 0x12, 0x0a, 0x10};
     v4.insert(v4.end(), 15, 0); v4.push_back(1);

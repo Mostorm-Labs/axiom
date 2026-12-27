@@ -333,6 +333,62 @@ bool firstEmptyFrameHistoryGuards() {
     if (!redo || preflightIdentityTransition(*redo, history, emptyLegacy).issue !=
         IdentityPreflightIssue::kNeedsFinalValidation ||
         std::get<EditDesignStateOpV1>(redo->payload).after != std::optional{state}) return false;
+    const auto& redoEdit = std::get<EditDesignStateOpV1>(redo->payload);
+    if (inverse->id != undoId || undoEdit.inverse_of_operation_id != first || undoEdit.before != edit.after ||
+        redo->id != redoId || redoEdit.inverse_of_operation_id != undoId || redoEdit.before != undoEdit.after ||
+        redoEdit.objects != edit.objects) return false;
+#if defined(CANVAS_SEMANTIC_PROTOBUF)
+    // Exercise real checkpoint and bootstrap using the inverse constructor's
+    // output. The History above is still a fixture, never a committed edit.
+    SemanticSnapshot checkpoint;
+    checkpoint.document_id = doc;
+    checkpoint.schema_version = 4;
+    checkpoint.manifest_present = true;
+    checkpoint.document_revision = 2;
+    checkpoint.recovery_frontier = {8, 1, 16, 1, 24, 2};
+    checkpoint.digest_algorithm = 1;
+    checkpoint.design_state = undoEdit.after;
+    constexpr auto reader = SnapshotCapability::kCurrent;
+    if (!SnapshotCodec::populateRequirements(checkpoint) || !SnapshotCodec::bindDigests(checkpoint, reader)) return false;
+    const auto encoded = SnapshotCodec::encode(checkpoint, reader);
+    if (!encoded.ok() || SnapshotCodec::decode(encoded.bytes, SnapshotCapability::kAllWithFlowchartV1).ok()) return false;
+    const auto decoded = SnapshotCodec::decode(encoded.bytes, reader);
+    if (!decoded.ok() || *decoded.snapshot != checkpoint) return false;
+    auto tampered = checkpoint;
+    tampered.design_state->document_identities.front().retired_by = redoId;
+    if (SnapshotCodec::encode(tampered, reader).ok() || !SnapshotCodec::bindDigests(tampered, reader) ||
+        tampered.document_digest == checkpoint.document_digest || tampered.checkpoint_digest == checkpoint.checkpoint_digest)
+        return false;
+    for (const auto bad : {OperationId{}, first}) {
+        tampered.design_state->document_identities.front().retired_by = bad;
+        if (SnapshotCodec::bindDigests(tampered, reader)) return false;
+    }
+    tampered = checkpoint;
+    tampered.schema_version = 3;
+    if (SnapshotCodec::bindDigests(tampered, reader)) return false;
+    tampered = checkpoint;
+    tampered.objects.push_back(object);
+    if (SnapshotCodec::bindDigests(tampered, reader)) return false;
+    tampered.design_state = redoEdit.after;
+    if (!SnapshotCodec::bindDigests(tampered, reader)) return false;
+    tampered.objects.front().id = id(2421);
+    if (SnapshotCodec::bindDigests(tampered, reader)) return false;
+    IndexedObjectStore reopened;
+    ResourceManifest resources;
+    SemanticGenerationState generation;
+    auto loading = DocumentRuntimeState::kLoading;
+    SnapshotBootstrapper::CheckpointBinding binding{doc, 2, checkpoint.recovery_frontier, checkpoint.checkpoint_digest};
+    binding.checkpoint_digest.front() ^= 1;
+    if (SnapshotBootstrapper::restore(checkpoint, reader, loading, reopened, resources, generation, binding).restored ||
+        reopened.designState() || reopened.size()) return false;
+    binding.checkpoint_digest.front() ^= 1;
+    loading = DocumentRuntimeState::kLoading;
+    if (!SnapshotBootstrapper::restore(*decoded.snapshot, reader, loading, reopened, resources, generation, binding).restored ||
+        reopened.designState() != undoEdit.after || reopened.size()) return false;
+    AppliedOperationLedger fresh;
+    if (constructAcceptedIdentityInverse(*inverse, reopened, redoId, fresh, emptyLegacy) ||
+        fresh.find(first) || fresh.find(undoId) || fresh.find(redoId)) return false;
+#endif
     auto wrongDocument = forward; wrongDocument.document_id = DocumentId{id(2420)};
     if (constructAcceptedIdentityInverse(wrongDocument, current, redoId, history, emptyLegacy) ||
         constructAcceptedIdentityInverse(*inverse, undone, undoId, history, emptyLegacy)) return false;
