@@ -40,12 +40,15 @@ class Rehearsal(unittest.TestCase):
         self.assertIn('Test-RxPath $item', helper)
         self.assertIn("Invoke-NearCastRxDesktopTests.ps1", checks)
         self.assertIn('Rehearsal identity changed', checks)
-        for forbidden in ('GITHUB_ENV', 'GITHUB_OUTPUT', 'AutoSign.bat', 'Export-Pfx', 'SetEnvironmentVariable'):
+        for forbidden in ('GITHUB_ENV', 'GITHUB_OUTPUT', 'call AutoSign.bat', 'autosign.py', 'Start-Process', 'Export-Pfx', 'SetEnvironmentVariable'):
             self.assertNotIn(forbidden, checks + helper)
         for line in (checks + helper).splitlines():
             if 'Write-' in line or 'Out-File' in line or 'throw ' in line:
                 self.assertNotIn('$env:AXIOM_UI_SID', line)
                 self.assertNotIn('$env:WINDOWS_SIGNER_SHA256', line)
+        self.assertIn("if ($env:GITHUB_JOB -eq 'preflight') { return }", checks)
+        self.assertIn('NOT RUN', checks)
+        self.assertNotIn('autosign.ps1', checks.lower())
         rounds = (root/'round.ps1').read_text()
         self.assertEqual(rounds.count('readiness.ps1'), 2)
         self.assertLess(rounds.index('dispatch.ps1'), rounds.rindex('readiness.ps1'))

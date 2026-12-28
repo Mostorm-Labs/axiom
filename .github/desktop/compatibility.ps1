@@ -20,11 +20,12 @@ function Test-OrdinaryDesktop($sid) {
     return !$group.IsMember("WinNT://$env:COMPUTERNAME/$($user.Name),user")
 }
 
-function Test-RxPath($item) {
+function Test-RxPath($item, $part = 'all') {
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
     $acl = Get-Acl -LiteralPath $item.FullName
     $trusted = @('S-1-5-18','S-1-5-32-544',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
-    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) { return $false }
+    if ($part -ne 'access' -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) { return $false }
+    if ($part -eq 'owner') { return $true }
     $writes = [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
     foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
         if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $writes) -and

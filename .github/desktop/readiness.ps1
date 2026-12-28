@@ -4,8 +4,14 @@ $ErrorActionPreference = 'Stop'
 if ($env:COMPUTERNAME -ine 'DESKTOP-K2JOAVI' -or $env:RUNNER_NAME -cne 'windows-ci-01') {
     throw 'Unexpected rehearsal host'
 }
-function Measure-Check($label, [scriptblock]$probe) {
+function Measure-Check($label, [scriptblock]$probe, [bool]$enabled = $true) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
+    if (!$enabled) {
+        $line = "- $label - NOT RUN (prerequisite failed)"
+        Write-Host $line
+        $line | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+        return $false
+    }
     try {
         $result = @(& $probe)
         $ok = $result.Count -eq 1 -and $result[0] -is [bool] -and $result[0]
@@ -67,37 +73,63 @@ $sid = Measure-Check $sidLabel {
     $env:AXIOM_UI_SID = Resolve-AxiomSetting $sidConfigured $sidMachine { Get-RxDesktopSid }
     $env:AXIOM_UI_SID -cmatch '^S-1-5-21-\d+-\d+-\d+-\d+$'
 }
-$desktop = Measure-Check 'Session 1 matches approved non-admin desktop distinct from service' {
-    if (!$sid) { return $false }
-    . "$PSScriptRoot/identity.ps1"
-    Test-OrdinaryDesktop $ui.Value
-}
-$pinConfigured = $env:WINDOWS_SIGNER_SHA256
-$pinMachine = [Environment]::GetEnvironmentVariable('AXIOM_WINDOWS_SIGNER_SHA256','Machine')
-$pinLabel = if ($pinConfigured -or $pinMachine) { 'Explicit signer pin valid and consistent' } else { 'Fixed RX public leaf readable with trusted owner and ACL' }
-$pin = Measure-Check $pinLabel {
-    $env:WINDOWS_SIGNER_SHA256 = Resolve-AxiomSetting $pinConfigured $pinMachine { Get-LeafDigest (Get-RxLeaf) }
-    $env:WINDOWS_SIGNER_SHA256 -match '^[0-9a-f]{64}$'
-}
-$store = @{}
-$match = Measure-Check 'Exactly one CurrentUser My leaf matches DER SHA256' {
-    if (!$pin) { return $false }
-    $found = @(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {
-        (Get-LeafDigest $_) -ieq $env:WINDOWS_SIGNER_SHA256
-    })
-    if ($found.Count -ne 1) { return $false }
-    $store.leaf = $found[0]
+$state = @{}
+$owner = Measure-Check 'Single Session 1 Explorer owner' {
+    $owners = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=1" |
+        ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid } | Sort-Object -Unique)
+    if ($owners.Count -ne 1 -or !$owners[0]) { return $false }
+    $state.owner = $owners[0]
     $true
 }
-$valid = Measure-Check 'Matching certificate in validity period with code signing EKU' {
-    $match -and (Test-AxiomLeaf $store.leaf $env:WINDOWS_SIGNER_SHA256)
+$distinct = Measure-Check 'Desktop distinct from service' {
+    $state.owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+} -enabled $owner
+$matchesUser = Measure-Check 'Desktop matches selected account' {
+    $state.owner -ceq $env:AXIOM_UI_SID
+} -enabled ($sid -and $owner)
+$ordinary = Measure-Check 'Selected account is non-admin' {
+    Test-OrdinaryDesktop $env:AXIOM_UI_SID
+} -enabled $sid
+$source = $true
+$parentsSafe = $true
+foreach ($entry in 'DevTools','DevTools\AutoSigning','DevTools\AutoSigning\cer.cer',
+                   'DevTools\AutoSigning\AutoSign.bat','DevTools\AutoSigning\signtool.exe') {
+    $directory = $entry -notmatch '\.'
+    $exists = Measure-Check "$entry present without redirection" {
+        $state.item = Get-Item -LiteralPath "C:\$entry" -Force
+        !($state.item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+            ($state.item.PSIsContainer -eq $directory)
+    } -enabled $parentsSafe
+    $trusted = Measure-Check "$entry trusted owner" { Test-RxPath $state.item owner } -enabled $exists
+    $protected = Measure-Check "$entry protected against replacement" { Test-RxPath $state.item access } -enabled $exists
+    $safe = $exists -and $trusted -and $protected
+    if ($directory) { $parentsSafe = $safe }
+    if ($entry -eq 'DevTools\AutoSigning\cer.cer') { $leafSafe = $safe }
+    $source = $source -and $safe
 }
-$available = Measure-Check 'Matching service certificate reports private key association' {
-    $match -and $store.leaf.HasPrivateKey
-}
-if (!$tools -or !$scheduler -or !$console -or !$idle -or !$tasksIdle -or !$workersIdle -or !$desktop -or !$valid -or !$available) {
+$parsed = Measure-Check 'Public certificate readable and parseable' {
+    $state.leaf = Get-RxLeaf
+    $null -ne $state.leaf
+} -enabled $leafSafe
+$pin = Measure-Check 'Public leaf DER SHA256 consistent with configured pins' {
+    $digest = Get-LeafDigest $state.leaf
+    $machine = [Environment]::GetEnvironmentVariable('AXIOM_WINDOWS_SIGNER_SHA256','Machine')
+    $env:WINDOWS_SIGNER_SHA256 = Resolve-AxiomSetting $env:WINDOWS_SIGNER_SHA256 $machine { $digest }
+    $env:WINDOWS_SIGNER_SHA256 -ieq $digest
+} -enabled $parsed
+$dates = Measure-Check 'Public leaf within validity period' {
+    $now = Get-Date
+    $state.leaf.NotBefore -le $now -and $now -lt $state.leaf.NotAfter
+} -enabled $parsed
+$valid = Measure-Check 'Public leaf explicitly permits code signing' {
+    Test-AxiomLeaf $state.leaf $env:WINDOWS_SIGNER_SHA256
+} -enabled ($dates -and $pin)
+Write-Host 'AutoSign DLL and EXE capability, timestamp and package verification NOT RUN during preflight.'
+if (!$tools -or !$scheduler -or !$console -or !$idle -or !$tasksIdle -or !$workersIdle -or
+    !$distinct -or !$matchesUser -or !$ordinary -or !$source -or !$valid) {
     throw 'Incomplete compatibility checks. No further desktop or signing operations.'
 }
+if ($env:GITHUB_JOB -eq 'preflight') { return }
 # Bind both rounds without exporting either identifier to GitHub or future jobs.
 $binding = "$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$env:AXIOM_UI_SID/$env:WINDOWS_SIGNER_SHA256"
 $hash = [Security.Cryptography.SHA256]::Create()

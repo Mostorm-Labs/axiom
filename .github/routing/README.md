@@ -371,37 +371,29 @@ set together, and retain verified artifacts and receipts.
 
 ### Windows CI-01 rehearsal only
 
-After review and merge, luckievan can dispatch `windows-ci01.yml` once from
-current main without inputs. Use a fresh run for each attempt. Build 0 stays on
-windows-ci-01 and no packages are uploaded. The production workflow is unchanged.
-Before use, the operator must confirm the windows-build-signing group restricts
-access to trusted workflows, including this exact main entry in this public repo.
+The maintainer can dispatch the full Build 0 rehearsal only from current main.
+The fixed review branch accepts only preflight mode with its exact dispatch
+SHA. It checks out three pinned scripts, reports compatibility, and cannot
+start a desktop task, build or sign. Neither mode publishes packages.
 
-The job checks MSVC 14.51, Task Scheduler, active unlocked console Session 1,
-the approved non-admin desktop SID (`AXIOM_UI_SID`) and the authorized
-CurrentUser code signing certificate (leaf DER `AXIOM_WINDOWS_SIGNER_SHA256`).
-Explicit Actions and machine values take precedence and must agree. Only a
-missing value can use its fixed RX default on CI-01. The enabled local
-NearCastRxUi account must match the unlocked desktop and be distinct from
-the service. The public leaf at `C:\DevTools\AutoSigning\cer.cer` must pass
-owner, write ACL and reparse checks. Its DER SHA-256 must match one valid
-code-signing certificate with a key association in the service profile.
-The job never runs AutoSign or imports a key.
+On windows-ci-01 the service requires an active, unlocked Session 1 console.
+It checks the approved RX local account by default, or an explicitly pinned
+AXIOM_UI_SID, and checks the console owner, service separation and non-admin
+membership individually. Scheduler and known worker checks are snapshots.
+Keep the console idle. Failed prerequisites skip dependent checks.
 
-The runner serializes jobs. Preflight checks for leftover desktop tasks and
-binds both identities to this run, repeating the checks before and after each
-desktop round. It checks root AxiomUI task states and instances, then looks
-for Session 1 workers in the launcher and consumer temporary directories.
-Unreadable task state or candidate paths stop the run. These snapshots do
-not reserve the desktop or identify processes outside the known paths.
-Keep the console idle. The job summary reports checks and
-durations without identity values. Only signing after UI acceptance proves
-actual key access and timestamping. No machine or Actions settings are saved.
+The [RX wrapper](https://github.com/Mostorm-Labs/NearCast/blob/6d554360fab46530e4948771e8863e92b53ce6fb/scripts/Invoke-NearCastAuthenticode.ps1#L29-L77)
+accepts EXE and MSI. Underlying DLL support is unproven. Axiom validates
+the fixed AutoSigning path, owner and ACL, public leaf validity, code signing
+EKU and any configured AXIOM_WINDOWS_SIGNER_SHA256 against the leaf DER.
+It does not require a CurrentUser private key association.
 
-The service runs 33 cases and FC08. The limited desktop runs the adapter,
-installed and ZIP consumers, and the packaged Demo's HWND object assertions.
-A separate visible Demo receives window and menu messages for drawing, undo
-and redo. The probe compares unobscured client pixels in memory, without
-physical pointer injection or screenshots. The service checks the tested
-digests, signs the DLL and EXE with a DigiCert timestamp, regenerates the
-manifests, verifies the archived signatures and repeats the desktop round.
+Only after the limited desktop passes the adapter, consumers, Demo HWND
+object checks and visible draw/undo/redo pixel checks does the main job
+stage the three AutoSign tools in a service-only directory. The private
+all_files queue receives only the tested axiom.dll and axiom_example.exe
+with their original extensions. A tool failure, skipped DLL, modified PE
+payload, invalid signature, wrong signer or absent timestamp stops the run.
+The service rebuilds manifests, verifies the same signed bytes in all three
+archive positions and repeats desktop and consumer tests before cleanup.
+No shared signing queue, RX checkout or shared Python cache is modified.

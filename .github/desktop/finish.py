@@ -2,14 +2,13 @@
 import hashlib
 import json
 import os
-import re
-import subprocess
 from pathlib import Path
 import shutil
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
 
+from autosign import sign_pair
 from gate import check_tests
 
 repo = Path.cwd()
@@ -20,34 +19,6 @@ from tools.release.consumer_package import package
 from tools.release.local_delivery import verify_windows_payloads
 from tools.release.preview_package import sha256
 from tools.release.version_identity import read_identity
-
-
-def sign_windows(role, path):
-    """Return whether this release applied Authenticode, preserving existing bytes otherwise."""
-    if not path.is_file() or path.is_symlink() or path.name not in ('axiom.dll', 'axiom_example.exe'):
-        raise ValueError('Unexpected Windows signing input')
-    if role != 'windows' or not qualified(os.environ):
-        return False
-    e = os.environ
-    pin = e.get('WINDOWS_SIGNER_SHA256', '')
-    if not re.fullmatch('[a-fA-F0-9]{64}', pin):
-        raise ValueError('Missing qualified Windows signer')
-    system = Path(e['SystemRoot'])
-    exe = system / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-    script = r"""
-$ErrorActionPreference = 'Stop'
-$hash = [Security.Cryptography.SHA256]::Create()
-$cert = @(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {
-    $_.HasPrivateKey -and [BitConverter]::ToString($hash.ComputeHash($_.RawData)).Replace('-', '') -ieq $env:PIN
-})
-if ($cert.Count -ne 1) { throw 'Expected one qualified signing certificate' }
-$result = Set-AuthenticodeSignature -FilePath $env:PAYLOAD -Certificate $cert[0] -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
-if ($result.Status -ne 'Valid' -or !$result.TimeStamperCertificate) { throw 'Signing failed' }
-"""
-    subprocess.run([str(exe), '-NoProfile', '-NonInteractive', '-Command', script], check=True,
-                   env={**{k:e[k] for k in ('SystemRoot','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA')},
-                        'PIN':pin, 'PAYLOAD':str(path.resolve())})
-    return True
 
 
 def finish(phase):
@@ -76,15 +47,14 @@ def finish(phase):
         for path in archives:
             with z.open('packages/' + path.name) as stream:
                 digests[path.name] = hashlib.file_digest(stream, 'sha256').hexdigest()
-    check_windows_consumers(evidence, archives, digests, sha256(dll), revision, version)
+    tested = {dll.name:request['dll'], exe.name:sha256(exe)}
+    check_windows_consumers(evidence, archives, digests, tested[dll.name], revision, version)
     with zipfile.ZipFile(archives[1]) as z:
-        if z.namelist().count(exe.name) != 1 or hashlib.sha256(z.read(exe.name)).hexdigest() != sha256(exe):
+        if z.namelist().count(exe.name) != 1 or hashlib.sha256(z.read(exe.name)).hexdigest() != tested[exe.name]:
             raise ValueError('Desktop executable changed')
     print(f'::notice::{phase} window draw/undo/redo passed, DLL {sha256(dll)}, EXE {sha256(exe)}')
     if phase == 'unsigned':
-        for path in (dll, exe):
-            if not sign_windows('windows', path):
-                raise ValueError('Signing required')
+        sign_pair(root, repo, tested)
         signed = {path.name:sha256(path) for path in (dll, exe)}
         shutil.copy2(dll, demo/'axiom.dll')
         shutil.rmtree(stage/'packages')
