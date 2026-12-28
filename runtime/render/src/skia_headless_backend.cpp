@@ -1615,7 +1615,7 @@ void drawReferenceBackgroundToSkCanvas(SkCanvas& canvas,const FramePlan& plan) {
 static void drawReferenceEntry(SkCanvas& canvas, const FramePlan& plan,
     const ReferenceTraversalEntry& entry, const SkMatrix& world, bool hasBackdrop,
     ImageResourceResolver* images, SkiaTextResources* text, SkiaRenderCache* cache,
-    const CompactDeviceGrid* grid, bool legacyHeadless = false) {
+    const CompactDeviceGrid* grid, bool legacyHeadless = false, bool coverageOnly = false) {
     const auto transform = SkMatrix::Concat(world, matrix(entry.record.transform));
     const bool isolate = shouldIsolateInkEntry(entry, hasBackdrop) || entry.presentationEraseActive ||
                          (plan.isolateEraseMasks && !entry.record.eraseMasks.empty());
@@ -1643,7 +1643,9 @@ static void drawReferenceEntry(SkCanvas& canvas, const FramePlan& plan,
     };
     if (feedback) saveInkLayer(entry.presentationOpacity);
     bool cached = false;
-    if (cache) {
+    // The ordered stream is owned by prepare(). Re-entering draw() would
+    // reset suspended work and release the very canvas we are drawing on.
+    if (cache && !coverageOnly) {
         try { cached = cache->draw(canvas, plan, entry, isolate || previewMask || cache->canRetainCompact(canvas, entry)); }
         catch (const std::bad_alloc&) { cache->clear(); }
     }
@@ -1698,6 +1700,25 @@ SkRect objectDeviceBounds(const ReferenceTraversalEntry& entry, const SkMatrix& 
     // large world offset can cancel the camera translation before DPR.
     const auto local = SkMatrix::Concat(world, matrix(entry.record.transform));
     return SkMatrix::Concat(device, local).mapRect(bounds).makeOutset(2, 2);
+}
+
+SkIRect SkiaRenderCache::roundLayerClip(const FramePlan& plan,const ReferenceTraversalEntry& entry){
+    const auto& metrics=plan.frame.metrics;
+    const auto device=SkMatrix::Scale(float(metrics.physicalWidth)/metrics.logicalWidth,
+                                      float(metrics.physicalHeight)/metrics.logicalHeight);
+    const auto local=SkMatrix::Concat(matrix(plan.referenceDrawList.worldToView),matrix(entry.record.transform));
+    const auto bounds=device.mapRect(local.mapRect(entryLayerBounds(entry)));
+    return bounds.isFinite()&&!bounds.isEmpty()?bounds.makeOutset(4,4).roundOut():SkIRect::MakeEmpty();
+}
+
+void SkiaRenderCache::drawStreamedRound(SkCanvas& canvas,const FramePlan& plan,
+    const ReferenceTraversalEntry& entry,ImageResourceResolver* images,SkiaTextResources* text) {
+    SkAutoCanvasRestore restore(&canvas,true);
+    scaleToDevice(canvas,plan.frame.metrics);
+    canvas.clipRect(rect(plan.referenceDrawList.viewportClip));
+    const CompactDeviceGrid grid{0,0,surface_->width(),surface_->height()};
+    drawReferenceEntry(canvas,plan,entry,matrix(plan.referenceDrawList.worldToView),
+        requiresInkIsolation(plan),images,text,this,&grid,false,true);
 }
 
 void drawValidatedReferenceRangeToSkCanvas(SkCanvas& canvas,const FramePlan& plan,
