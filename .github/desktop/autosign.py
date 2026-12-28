@@ -37,6 +37,11 @@ def check_image(original, signed, dll):
         raise ValueError('AutoSign did not preserve the tested executable')
 
 
+class ItemFailure(RuntimeError):
+    # A single output did not meet the signature or timestamp requirement.
+    pass
+
+
 def powershell(args, directory):
     e = os.environ
     system = Path(e['SystemRoot'])/'System32'
@@ -58,6 +63,8 @@ def powershell(args, directory):
               {51:'signature-query',52:'authenticode',53:'timestamp',54:'signer'})
     if result.returncode:
         print('AutoSign', label, stages.get(result.returncode, 'startup-or-unclassified'))
+        if label != 'batch' and result.returncode == 53:
+            raise ItemFailure('Signature or timestamp missing')
         raise RuntimeError('Signing subprocess failed')
     print('AutoSign', label, 'batch-ok' if label == 'batch' else 'signature-and-timestamp-ok')
 
@@ -90,14 +97,15 @@ def sign_pair(root, repo, expected):
 
 def _batch(root, paths, expected, *, product):
     stage = root/'autosign'
-    if tuple(p.name for p in paths) != ('axiom.dll','axiom_example.exe'):
+    names = tuple(p.name for p in paths)
+    if product and names != ('axiom.dll','axiom_example.exe'):
         raise ValueError('Unexpected pair')
-    if not product and any(p.parent != root for p in paths):
+    if not product and (names not in (('axiom.dll',), ('axiom_example.exe',)) or paths[0].parent != root):
         raise ValueError('Unexpected fixture root')
     stage.mkdir()
     # Only a newly created run-local directory is eligible for cleanup.
     try:
-        print('AutoSign staging pair', flush=True)
+        print('AutoSign staging inputs', flush=True)
         for path in paths:
             regular(path)
             payload = path.read_bytes()
@@ -106,6 +114,7 @@ def _batch(root, paths, expected, *, product):
             check_image(payload, None, path.suffix == '.dll')
             (stage/path.name).write_bytes(payload)
         print('AutoSign inputs staged', flush=True)
+        print('AutoSign invoking wrapper', flush=True)
         invoke(stage)
         queue = stage/'private/all_files'
         if queue.resolve() != queue or set(queue.iterdir()) != {queue/p.name for p in paths}:
@@ -120,7 +129,13 @@ def _batch(root, paths, expected, *, product):
                 if hashlib.sha256(payload).hexdigest() != expected[path.name]:
                     raise ValueError('Staged input changed')
                 signed = output.read_bytes()
+                if not product and signed == payload:
+                    print('AutoSign unchanged unsigned output')
+                    raise ItemFailure('Unsigned output')
                 check_image(payload, signed, path.suffix == '.dll')
+                print('AutoSign PE consistent', flush=True)
+                if not product:
+                    print('AutoSign checking signature and timestamp', flush=True)
                 verify(output)
                 if output.read_bytes() != signed:
                     raise ValueError('Signed file changed during verification')
@@ -128,7 +143,9 @@ def _batch(root, paths, expected, *, product):
                 print('AutoSign verified', 'DLL' if path.suffix == '.dll' else 'EXE')
             except (RuntimeError, ValueError, struct.error, OSError):
                 print('AutoSign invalid result', 'DLL' if path.suffix == '.dll' else 'EXE')
-        if len(verified) != 2:
+                if not product:
+                    raise
+        if len(verified) != len(paths):
             raise ValueError('Both tested binaries require valid signatures')
         if not product:
             return
@@ -142,5 +159,5 @@ def _batch(root, paths, expected, *, product):
             print('AutoSign cleanup ok')
         except Exception:
             print('AutoSign cleanup failed')
-            if not failed:
+            if not failed or not product:
                 raise RuntimeError('Signing cleanup failed') from None

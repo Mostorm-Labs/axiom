@@ -163,26 +163,72 @@ class Signing(unittest.TestCase):
                 for status, label in [(1,'startup-or-unclassified'), (51,'signature-query'),
                                       (52,'authenticode'), (53,'timestamp'), (54,'signer')]:
                     run.return_value.returncode = status
-                    with self.assertRaises(RuntimeError):
+                    with self.assertRaises(RuntimeError) as raised:
                         autosign.verify(path)
+                    self.assertEqual(isinstance(raised.exception, autosign.ItemFailure), status == 53)
                     log.assert_called_with('AutoSign',kind,label)
             run.side_effect = OSError('hidden')
             with self.assertRaisesRegex(RuntimeError, '^PowerShell start failed$'):
                 autosign.invoke(self.stage)
             self.assertNotIn('hidden', str(log.call_args_list))
 
-    def test_disposable_pair(self):
-        paths = tuple(self.root/p.name for p in self.inputs)
-        for path, src in zip(paths,self.inputs):
+    def test_one_file_per_private_queue(self):
+        for src in reversed(self.inputs):
+            root = self.root/src.suffix[1:].upper()
+            root.mkdir()
+            path = root/src.name
             path.write_bytes(src.read_bytes())
-        with patch.object(autosign,'invoke',self.fake), patch.object(autosign,'verify') as verify:
-            autosign._batch(self.root, paths, self.expected, product=False)
-            self.assertEqual(verify.call_count, 2)
-            self.assertFalse(self.stage.exists())
-            for path, src in zip(paths,self.inputs):
+            def tool(stage):
+                self.assertEqual(list(stage.iterdir()), [stage/src.name])
+                queue = stage/'private/all_files'
+                queue.mkdir(parents=True)
+                data = bytearray(path.read_bytes())
+                struct.pack_into('<II', data, 296, 512, 8)
+                (queue/path.name).write_bytes(data + b'fixture!')
+            with patch.object(autosign,'invoke',tool), patch.object(autosign,'verify') as verify:
+                autosign._batch(root, (path,), self.expected, product=False)
+                verify.assert_called_once_with(root/'autosign/private/all_files'/path.name)
+                self.assertFalse((root/'autosign').exists())
                 self.assertEqual(path.read_bytes(),src.read_bytes())
-            with self.assertRaises(ValueError):
-                autosign._batch(self.root, self.inputs, self.expected, product=False)
+        with self.assertRaises(ValueError):
+            autosign._batch(self.root, self.inputs, self.expected, product=False)
+
+    def test_isolated_failures_and_cleanup(self):
+        import diagnostic
+        from contextlib import redirect_stdout
+        from io import StringIO
+        base = self.root.parent/'sdk-8'
+        base.mkdir()
+        def compile_one(root, kind):
+            path = root/'axiom_example.exe'
+            path.write_bytes(image(False))
+            return path
+        with patch.dict(os.environ, GITHUB_RUN_ID='8', AXIOM_FIXTURE='EXE'), \
+                patch.object(diagnostic,'diagnostic',return_value=True), patch.object(diagnostic.sys,'argv',['fixed']), \
+                patch.object(diagnostic,'fixture',side_effect=compile_one), patch.object(autosign,'_batch') as batch:
+            with patch.object(diagnostic, 'diagnostic', return_value=False), redirect_stdout(StringIO()):
+                self.assertEqual(diagnostic.main(), 1)
+                batch.assert_not_called()
+            with patch.object(diagnostic, 'fixture', side_effect=OSError('hidden')), redirect_stdout(StringIO()) as log:
+                self.assertEqual(diagnostic.main(), 1)
+                self.assertIn('Fixture compile failed', log.getvalue())
+                self.assertIn('Fixture cleanup absent', log.getvalue())
+                self.assertNotIn('hidden', log.getvalue())
+                batch.assert_not_called()
+            for error, code in [(None,0),(autosign.ItemFailure('hidden'),12),(OSError('hidden'),1)]:
+                batch.side_effect = error
+                log = StringIO()
+                with redirect_stdout(log):
+                    self.assertEqual(diagnostic.main(),code)
+                self.assertNotIn('hidden',log.getvalue())
+                self.assertEqual(list(base.iterdir()),[])
+            batch.side_effect = autosign.ItemFailure('hidden')
+            with patch.object(diagnostic.shutil,'rmtree',side_effect=OSError('hidden')), redirect_stdout(StringIO()):
+                self.assertEqual(diagnostic.main(),1)
+            batch.reset_mock()
+            with redirect_stdout(StringIO()):
+                self.assertEqual(diagnostic.main(),1)
+            batch.assert_not_called()
 
     def test_diagnostic_workflow(self):
         workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
@@ -191,7 +237,12 @@ class Signing(unittest.TestCase):
                       'github.run_attempt == 1', "github.actor_id == '136231429'", 'windows-ci-01',
                       'ref: ${{ github.sha }}', '*check', 'readiness.ps1 -Recheck', '*cleanup'):
             self.assertIn(token, job)
-        self.assertEqual(job.count('*admit'), 2)
+        self.assertEqual(job.count('*admit'), 3)
+        self.assertEqual(job.count('readiness.ps1 -Recheck'), 2)
+        self.assertLess(job.index('-Kind EXE'),job.rindex('*admit'))
+        self.assertLess(job.rindex('*admit'),job.index('-Kind DLL'))
+        for item in ('exe','dll'):
+            self.assertIn(f"steps.sample_{item}.outputs.result != 'verified'",job)
         for token in ('main','round.ps1','deploy.ps1','upload-artifact','dispatch.ps1'):
             self.assertNotIn(token, job)
 
@@ -215,5 +266,6 @@ class Signing(unittest.TestCase):
         with patch.dict(os.environ, {'ProgramFiles(x86)':'x','SystemRoot':'x','CL':'hidden','LINK':'hidden'}), \
                 patch.object(subprocess,'check_output',return_value=tool.encode()), \
                 patch.object(subprocess,'run',side_effect=compiler) as run:
-            self.assertEqual(diagnostic.fixtures(self.root),tuple(self.root/p.name for p in self.inputs))
+            for kind, src in zip(('EXE','DLL'),reversed(self.inputs)):
+                self.assertEqual(diagnostic.fixture(self.root,kind),self.root/src.name)
             self.assertEqual(run.call_count,2)

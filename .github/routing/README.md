@@ -417,8 +417,11 @@ For signing diagnostics only, the authorized maintainer can manually select
 `mode=diagnostic` with the exact reviewed `expected_sha` on the same-repository
 open PR 288 branch. This signs real but disposable, inert x64 DLL/EXE
 fixtures compiled from fixed source in a fresh service-private directory.
-It repeats live admission and readiness, uses the same private batch and
-signature, signer and timestamp checks, and deletes the fixtures. No input
+It repeats live admission and readiness, runs EXE then DLL synchronously with one
+file per private queue, and deletes each fixture before the next admission.
+Only a verified result or an isolated output failure with confirmed cleanup
+can reach the second admission. Both signature and timestamp receipts are
+required. A shared failure stops the run and later steps show as skipped. No input
 file, archive, UI run, deployment, publication or upload is accepted.
 Success applies only to the fixtures. Product signing still requires its
 own deployment acceptance, desktop evidence and matching product hashes.

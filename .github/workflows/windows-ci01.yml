@@ -191,6 +191,7 @@ jobs:
           }
           foreach ($p in $paths) {
             if (Test-Path -LiteralPath $p) { Remove-AxiomRunPath (Get-Item -Force -LiteralPath $p) }
+            if ($env:GITHUB_JOB -eq 'diagnostic' -and (Test-Path -LiteralPath $p)) { throw 'Diagnostic cleanup incomplete' }
           }
 
   diagnostic:
@@ -230,7 +231,8 @@ jobs:
       - *admit
       - *check
       - *admit
-      - name: Sign and discard fixed diagnostic fixtures only
+      - name: Sign and discard fixed diagnostic EXE
+        id: sample_exe
         working-directory: w${{ github.run_id }}
         shell: powershell
         env:
@@ -238,7 +240,22 @@ jobs:
           WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
         run: |
           & ./.github/desktop/readiness.ps1 -Recheck
-          & ./.github/desktop/diagnostic.ps1
+          & ./.github/desktop/diagnostic.ps1 -Kind EXE
+      - *admit
+      - name: Sign and discard fixed diagnostic DLL
+        id: sample_dll
+        working-directory: w${{ github.run_id }}
+        shell: powershell
+        env:
+          AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
+        run: |
+          & ./.github/desktop/readiness.ps1 -Recheck
+          & ./.github/desktop/diagnostic.ps1 -Kind DLL
+      - name: Require both disposable signatures
+        if: steps.sample_exe.outputs.result != 'verified' || steps.sample_dll.outputs.result != 'verified'
+        shell: powershell
+        run: throw 'Both fixture receipts required'
       - *cleanup
 
   deploy:

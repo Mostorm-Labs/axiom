@@ -2,12 +2,18 @@ $ErrorActionPreference = 'Stop'
 $stageCode = 31
 try {
     . "$PSScriptRoot/compatibility.ps1"
+    $base = "$env:RUNNER_TEMP\sdk-$env:GITHUB_RUN_ID"
+    $names = @('axiom.dll','axiom_example.exe')
+    if ($env:GITHUB_JOB -eq 'diagnostic') {
+        if ($PWD.Path -ieq "$base\EXE\autosign") { $names = @('axiom_example.exe') }
+        elseif ($PWD.Path -ieq "$base\DLL\autosign") { $names = @('axiom.dll') }
+        else { throw 'Unexpected fixture scope' }
+    } elseif ($PWD.Path -ine "$base\autosign") { throw 'Unexpected product scope' }
     if ($env:GITHUB_JOB -cnotin 'rehearse','diagnostic' -or
         ($env:GITHUB_JOB -eq 'diagnostic' -and $env:GITHUB_REF -cne 'refs/heads/luckievan/ci01-preinstalled') -or
         $env:GITHUB_REF -cnotin 'refs/heads/main','refs/heads/luckievan/ci01-preinstalled' -or
         $env:RUNNER_NAME -cne 'windows-ci-01' -or $env:COMPUTERNAME -ine 'DESKTOP-K2JOAVI' -or
-        $env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$' -or
-        $PWD.Path -ine "$env:RUNNER_TEMP\sdk-$env:GITHUB_RUN_ID\autosign") { throw 'Unexpected signing scope' }
+        $env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$') { throw 'Unexpected signing scope' }
     $toolRoot = 'C:\DevTools\AutoSigning'
     $stageCode = 32
     $leaf = Get-RxLeaf
@@ -29,9 +35,10 @@ try {
     Copy-SessionTools $toolRoot $stage $lines[1]
     $stageCode = 36
     $queue = New-Item -ItemType Directory (Join-Path $stage 'all_files')
-    foreach ($name in 'axiom.dll','axiom_example.exe') {
+    foreach ($name in $names) {
         [IO.File]::Copy((Join-Path $PWD.Path $name),(Join-Path $queue.FullName $name))
     }
+    if (@(Get-ChildItem -Force -LiteralPath $queue.FullName).Count -ne $names.Count) { throw 'Queue mismatch' }
     $stageCode = 37
     Push-Location -LiteralPath $stage
     try {
