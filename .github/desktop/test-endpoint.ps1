@@ -74,3 +74,6 @@ Reject { Assert-TaskPolicy $definition 'fixture' }
 $definition.Principal.RunLevel=0
 $actions.Fixed.Arguments += ' extra'
 Reject { Assert-TaskPolicy $definition 'fixture' }
+$actions.Fixed.Arguments = $endpointArguments
+$actions | Add-Member -Force ScriptMethod Item { throw 'synthetic read failure' }
+Reject { Assert-TaskPolicy $definition 'fixture' }

@@ -86,3 +86,18 @@ foreach ($state in 'removed','task','files') {
     if ($detail -cne "task-register access-denied rollback=$expected") { throw 'Rollback masked failure' }
 }
 if ((Get-InstallReason ([Exception]::new('private sentinel'))) -cne 'unavailable') { throw 'Unredacted failure' }
+
+# Same construction path as the hosted COM check, using inert objects here.
+$actions = [pscustomobject]@{Count=1;Fixed=@{Type=0}}
+$actions | Add-Member ScriptMethod Create { $this.Fixed }
+$actions | Add-Member ScriptMethod Item { $this.Fixed }
+$factory = [pscustomobject]@{Collection=$actions}
+$factory | Add-Member ScriptMethod NewTask {
+    @{Actions=$this.Collection;RegistrationInfo=@{};Principal=@{};Settings=@{RestartCount=0};Triggers=@()}
+}
+$built = New-EndpointDefinition $factory 'fixture'
+Assert-TaskPolicy $built 'fixture'
+$built.Settings.MultipleInstances = 0
+Reject { Assert-TaskPolicy $built 'fixture' }
+if ((Get-EndpointSecurity 'fixture') -cne 'D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;fixture)') { throw 'Descriptor' }
+$null = [scriptblock]::Create([IO.File]::ReadAllText("$PSScriptRoot/test-task-definition.ps1"))

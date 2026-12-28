@@ -48,6 +48,28 @@ function New-EndpointAcl($service,$desktop,[bool]$inbox) {
     return $acl
 }
 
+function New-EndpointDefinition($scheduler,$desktop) {
+    $definition = $scheduler.NewTask(0)
+    $definition.RegistrationInfo.Description = $marker
+    $definition.Principal.UserId = $desktop
+    $definition.Principal.LogonType = 3
+    $definition.Principal.RunLevel = 0
+    $definition.Settings.MultipleInstances = 2
+    $definition.Settings.ExecutionTimeLimit = 'PT22M'
+    $definition.Settings.AllowDemandStart = $true
+    $definition.Settings.DisallowStartIfOnBatteries = $false
+    $definition.Settings.StopIfGoingOnBatteries = $false
+    $action = $definition.Actions.Create(0)
+    $action.Path = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $action.Arguments = $endpointArguments
+    $action.WorkingDirectory = $endpointRoot
+    return $definition
+}
+
+function Get-EndpointSecurity($service) {
+    return "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;$service)"
+}
+
 function Install-AxiomEndpoint($scheduler,$folder,$service,$desktop,[switch]$Remove,[switch]$VerifyOnly) {
     $script:installStep = 'directory-query'
     $inbox = Join-Path $endpointRoot 'inbox'
@@ -124,23 +146,11 @@ function Install-AxiomEndpoint($scheduler,$folder,$service,$desktop,[switch]$Rem
         [IO.Directory]::Move($stage,$endpointRoot)
         $created = $true
         $script:installStep = 'task-definition'
-        $definition = $scheduler.NewTask(0)
-        $definition.RegistrationInfo.Description = $marker
-        $definition.Principal.UserId = $desktop
-        $definition.Principal.LogonType = 3
-        $definition.Principal.RunLevel = 0
-        $definition.Settings.MultipleInstances = 2
-        $definition.Settings.ExecutionTimeLimit = 'PT22M'
-        $definition.Settings.AllowDemandStart = $true
-        $definition.Settings.DisallowStartIfOnBatteries = $false
-        $definition.Settings.StopIfGoingOnBatteries = $false
-        $action = $definition.Actions.Create(0)
-        $action.Path = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-        $action.Arguments = $endpointArguments
-        $action.WorkingDirectory = $endpointRoot
+        $definition = New-EndpointDefinition $scheduler $desktop
         $script:installStep = 'task-policy'
         Assert-TaskPolicy $definition $desktop
-        $security = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;$service)"
+        $script:installStep = 'task-descriptor'
+        $security = Get-EndpointSecurity $service
         # TASK_CREATE | TASK_DONT_ADD_PRINCIPAL_ACE. No update or elevated token.
         $script:installStep = 'task-register'
         $registered = $folder.RegisterTaskDefinition($endpointName,$definition,18,$desktop,$null,3,$security)
