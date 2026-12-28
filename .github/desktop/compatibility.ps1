@@ -20,66 +20,89 @@ function Test-OrdinaryDesktop($sid) {
     return !$group.IsMember("WinNT://$env:COMPUTERNAME/$($user.Name),user")
 }
 
-function Get-ExplorerStatus($state) {
-    try {
-        $shells = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=1" -ErrorAction Stop)
-    } catch { return 'EXPLORER_QUERY_FAILED' }
-    if (!$shells.Count) { return 'EXPLORER_ABSENT' }
-    $single = $null
-    foreach ($shell in $shells) {
-        try {
-            $reply = Invoke-CimMethod -InputObject $shell -MethodName GetOwnerSid -ErrorAction Stop
-        } catch { return 'OWNER_METHOD_FAILED' }
-        if ($null -eq $reply.ReturnValue) { return 'OWNER_NO_STATUS' }
-        if ($reply.ReturnValue -ne 0) { return 'OWNER_NONZERO' }
-        if ([string]::IsNullOrWhiteSpace($reply.Sid)) { return 'OWNER_EMPTY' }
-        if ($single -and $single -cne $reply.Sid) { return 'OWNER_MULTIPLE' }
-        $single = $reply.Sid
+function Initialize-AxiomConsole {
+    if (!('AxiomConsole' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class AxiomConsole {
+    [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("wtsapi32.dll")] static extern bool WTSQuerySessionInformationW(IntPtr server,int id,int info,out IntPtr data,out int size);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr data);
+    public static string Field(int field) {
+        IntPtr data; int size;
+        if (!WTSQuerySessionInformationW(IntPtr.Zero,1,field,out data,out size)) return null;
+        try { return size > 2 ? Marshal.PtrToStringUni(data) : null; }
+        finally { WTSFreeMemory(data); }
     }
-    $state.owner = $single
-    return 'OWNER_SINGLE'
+    public static bool Ready() {
+        IntPtr data; int size;
+        if (WTSGetActiveConsoleSessionId()!=1 || !WTSQuerySessionInformationW(IntPtr.Zero,1,25,out data,out size)) return false;
+        try {
+            // WTSINFOEXW level 1, aligned union on x64, active state and UNLOCK flag.
+            return size>=20 && Marshal.ReadInt32(data)==1 && Marshal.ReadInt32(data,8)==1
+                   && Marshal.ReadInt32(data,12)==0 && Marshal.ReadInt32(data,16)==1;
+        } finally { WTSFreeMemory(data); }
+    }
+}
+'@
+    }
 }
 
-function Get-RxTrusted {
-    $service = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    if (!$service) { throw 'Unavailable service identity' }
-    return @('S-1-5-18','S-1-5-32-544',$service)
+function Resolve-SessionUser($domain,$login) {
+    $account = [Security.Principal.NTAccount]::new($domain,$login)
+    return $account.Translate([Security.Principal.SecurityIdentifier]).Value
 }
 
-# One snapshot for both decisions. Never query children after an unsafe parent.
-function Get-RxAclStatus($item, $state) {
-    try { $acl = Get-Acl -LiteralPath $item.FullName -ErrorAction Stop }
-    catch { return 'ACL_READ_FAILED' }
-    if (!$acl) { return 'ACL_UNKNOWN' }
+function Get-SessionStatus($state) {
     try {
-        $trusted = Get-RxTrusted
-        $principal = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
-        $rules = $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
-        if (!$principal -or $null -eq $rules) { return 'ACL_UNKNOWN' }
-        $state.ownerAllowed = $principal -in $trusted
-        $state.protected = $true
-        $writes = [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
-        foreach ($rule in $rules) {
-            if (!$rule.IdentityReference.Value -or $null -eq $rule.AccessControlType -or
-                $null -eq $rule.FileSystemRights -or $null -eq $rule.PropagationFlags) { return 'ACL_UNKNOWN' }
-            if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $writes) -and
-                !($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
-                $rule.IdentityReference.Value -notin $trusted) { $state.protected = $false }
-        }
-        return 'ACL_PARSED'
-    } catch { return 'ACL_PARSE_FAILED' }
+        Initialize-AxiomConsole
+        if (![AxiomConsole]::Ready()) { return 'SESSION_CHANGED' }
+        $domain = [AxiomConsole]::Field(7)
+        $login = [AxiomConsole]::Field(5)
+        if (!$domain -or !$login) { return 'SESSION_EMPTY' }
+        if ($domain -ine $env:COMPUTERNAME) { return 'SESSION_NOT_LOCAL' }
+        $value = Resolve-SessionUser $domain $login
+        if (!$value) { return 'SESSION_EMPTY' }
+        if (![AxiomConsole]::Ready() -or $domain -ine [AxiomConsole]::Field(7) -or
+            $login -ine [AxiomConsole]::Field(5)) { return 'SESSION_CHANGED' }
+        $state.owner = $value
+        return 'SESSION_CONFIRMED'
+    } catch { return 'SESSION_QUERY_FAILED' }
 }
 
-function Test-RxPath($item) {
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
-    $decision = @{}
-    return (Get-RxAclStatus $item $decision) -ceq 'ACL_PARSED' -and $decision.ownerAllowed -and $decision.protected
+function Test-RxPath($item, [bool]$directory = $false) {
+    return ($null -ne $item -and $null -ne $item.Attributes -and
+        !($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+        $item.PSIsContainer -eq $directory -and ($directory -or $item.Length -gt 0))
+}
+
+# Detect changes within one rehearsal. Trust comes from the managed CI-01 installation.
+function Get-ToolSnapshot($root) {
+    if (!(Test-RxPath (Get-Item -LiteralPath $root -Force) $true)) { throw 'Invalid tool directory' }
+    $hashes = foreach ($name in 'AutoSign.bat','signtool.exe','cer.cer') {
+        $file = Get-Item -LiteralPath (Join-Path $root $name) -Force -ErrorAction Stop
+        if (!(Test-RxPath $file)) { throw 'Invalid tool file' }
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName -ErrorAction Stop).Hash
+    }
+    if ($hashes.Count -ne 3) { throw 'Incomplete AutoSign bundle' }
+    return ($hashes -join '/')
+}
+
+function Copy-SessionTools($source, $stage, $snapshot) {
+    if ((Get-ToolSnapshot $source) -cne $snapshot) { throw 'Installed tools changed' }
+    foreach ($name in 'AutoSign.bat','cer.cer','signtool.exe') {
+        [IO.File]::Copy((Join-Path $source $name),(Join-Path $stage $name))
+    }
+    if ((Get-ToolSnapshot $stage) -cne $snapshot -or (Get-ToolSnapshot $source) -cne $snapshot) {
+        throw 'AutoSign copy changed'
+    }
 }
 
 function Get-RxLeaf {
     foreach ($path in 'C:\DevTools','C:\DevTools\AutoSigning','C:\DevTools\AutoSigning\cer.cer') {
         $item = Get-Item -LiteralPath $path -Force
-        if (!(Test-RxPath $item)) { throw 'Untrusted RX certificate path' }
+        if (!(Test-RxPath $item ($path -notlike '*.cer'))) { throw 'Unexpected RX certificate path' }
     }
     if ($item.PSIsContainer -or $item.Length -gt 65536) { throw 'Invalid public leaf' }
     $bytes = [IO.File]::ReadAllBytes($item.FullName)

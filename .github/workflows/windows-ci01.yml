@@ -162,10 +162,10 @@ jobs:
     if: >-
       inputs.mode == 'preflight' && inputs.expected_sha == github.sha &&
       github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
-      github.ref == 'refs/heads/luckievan/ci01-rx-check' &&
+      github.ref == 'refs/heads/luckievan/ci01-session' &&
       github.actor == 'luckievan' && github.actor_id == '136231429' &&
       github.triggering_actor == github.actor && github.run_attempt == 1 &&
-      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@refs/heads/luckievan/ci01-rx-check' &&
+      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@refs/heads/luckievan/ci01-session' &&
       github.workflow_sha == github.sha
     runs-on: {"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}
     timeout-minutes: 10
@@ -174,7 +174,7 @@ jobs:
       # Never execute the dispatch branch's scripts. Only the three pinned checks.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: 5a56d6d6016dcab6276d6d0fe08a75c3abba7f2f
+          ref: 0028912748cadb945b8980d07d3d2eac6ce9039b
           persist-credentials: false
           path: w${{ github.run_id }}
           sparse-checkout-cone-mode: false
