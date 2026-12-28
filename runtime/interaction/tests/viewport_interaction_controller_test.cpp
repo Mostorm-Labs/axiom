@@ -119,5 +119,64 @@ int main() {
   assert(std::abs(before.first - after.first) < 1e-4F);
   controller.reset();
   assert(controller.state().scale == 1.0F);
+  for (bool horizontal : {false, true}) {
+    for (bool vertical : {false, true}) {
+      controller.reset();
+      assert(controller.setCamera(1, 11, 13));
+      controller.setPanConstraint(horizontal, vertical);
+      const auto generation = controller.cameraGeneration();
+      assert(controller.applyNavigation({ViewportNavigationKind::kWheelPan, 5, 7}));
+      assert(controller.state().translationX == (horizontal ? 6 : 11));
+      assert(controller.state().translationY == (vertical ? 6 : 13));
+      assert(controller.cameraGeneration() == generation + (horizontal || vertical));
+      assert(controller.zoomAt(2, 80, 50));
+      assert(controller.state().translationX == (horizontal ? -68 : 11));
+      assert(controller.state().translationY == (vertical ? -38 : 13));
+      assert(controller.setCamera(1, 0, 0));
+      assert(controller.updateGesture({1,1,0,0,0,false,a}, {1,1,10,0,0,false,b}));
+      assert(controller.updateGesture({2,2,30,40,0,false,a}, {2,2,50,40,0,false,b}));
+      assert(controller.state().scale == 2);
+      assert(controller.state().translationX == (horizontal ? 30 : 11));
+      assert(controller.state().translationY == (vertical ? 40 : 13));
+      controller.setPanConstraint(true, true);
+      assert(controller.applyNavigation({ViewportNavigationKind::kWheelPan, 1, 2}));
+      assert(controller.state().translationX == (horizontal ? 29 : 10));
+      assert(controller.state().translationY == (vertical ? 38 : 11));
+    }
+  }
+  controller.reset();
+  controller.resize(100, 80);
+  assert(controller.setCanvasBounds(0, 0, 200, 0));
+  assert(controller.updateGesture({1,1,0,0,0,false,a}, {1,1,10,0,0,false,b}));
+  assert(controller.updateGesture({2,2,40,5,0,false,a}, {2,2,50,5,0,false,b}));
+  assert(controller.state().translationX == 0 && controller.state().translationY == 5);
+  assert(controller.updateGesture({3,3,39,6,0,false,a}, {3,3,49,6,0,false,b}));
+  assert(controller.state().translationX == -1 && controller.state().translationY == 6);
+  controller.endGesture();
+  assert(controller.setCanvasBounds(10, -5, 200, 150));
+  assert(controller.setCamera(1, 500, 500));
+  assert(controller.state().translationX == -10 && controller.state().translationY == 5);
+  assert(controller.setCamera(1, -500, -500));
+  assert(controller.state().translationX == -110 && controller.state().translationY == -65);
+  assert(!controller.setCanvasBounds(0, 0, -1, 10));
+  controller.setPanConstraint(false, true);
+  for (int i = 0; i < 20; ++i) {
+    assert(controller.zoomAt(.5F, 5, 20));
+    assert(controller.state().translationX == -5 && controller.state().translationY == 5);
+    assert(controller.zoomAt(1, 5, 20));
+    assert(controller.state().translationX == -110);
+  }
+  controller.resize(400, 300);
+  assert(controller.state().translationX == 90 && controller.state().translationY == 80);
+  assert(controller.setCanvasBounds(0, 0, 100, 0));
+  assert(controller.setCamera(1, 900, 900));
+  assert(controller.state().translationX == 150 && controller.state().translationY == 900);
+  controller.setPanConstraint(true, true);
+  assert(controller.setCanvasBounds(0, 0, 0, 100));
+  assert(controller.setCamera(1, 900, 900));
+  assert(controller.state().translationX == 900 && controller.state().translationY == 100);
+  assert(controller.setCanvasBounds(0, 0, 0, 0));
+  assert(controller.setCamera(1, -900, -900));
+  assert(controller.state().translationX == -900 && controller.state().translationY == -900);
   return 0;
 }

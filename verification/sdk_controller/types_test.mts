@@ -2,6 +2,11 @@ import type {Color,Controller,InkBrushConfig} from '../../sdk/api/axiom.mjs';
 import {createController} from '../../sdk/web/axiom.mjs';
 async function controls(c:Controller) {
  const state=await c.readState();
+ await c.setPanConstraint({horizontal:false,vertical:true});
+ await c.setCanvasBounds({width:800});
+ await c.setCanvasBounds({});
+ // @ts-expect-error Both axes are required.
+ await c.setPanConstraint({vertical:false});
  const mode:'light'|'dark'=await c.readBoardColorMode();
  await c.setBoardColorMode(mode);
  // @ts-expect-error The application resolves system appearance.

@@ -1,6 +1,6 @@
 import {bindCpuWorkerOwner,unbindCpuWorkerOwner} from './internal/cpu-worker-owner.mjs';
 import {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError} from '../api/axiom.mjs';
-import {copyDiagnosticsOptions, copyValue, fontImportArgs} from '../api/internal/values.mjs';
+import {copyDiagnosticsOptions, copyValue, navigationControl, fontImportArgs} from '../api/internal/values.mjs';
 import {adaptController} from '../api/internal/controller.mjs';
 import {createManagedFonts, fontAssetSource} from '../api/internal/managed-fonts.mjs';
 import {attachAnchorLayer} from './internal/anchor-layer.mjs';
@@ -954,6 +954,8 @@ export async function createRuntime({mount, documentId, restore, initialResource
       brushPresets:()=>call('presets').value,selectBrush:(profileId,revision)=>control({kind:'preset',profileId,revision}),
       setBrushConfig:value=>control({kind:'inkBrush',value}),readBrushConfig:()=>call('readInkBrush').value,
       setAppearance:options=>control({kind:'appearance',...options}),orderSelection:front=>control({kind:'order',front}),
+      setPanConstraint:async value=>control(navigationControl('panConstraint',value)),
+      setCanvasBounds:async value=>control(navigationControl('canvasBounds',value)),
       undo:()=>control({kind:'undo'}),redo:()=>control({kind:'redo'}),panBy:(x,y)=>control({kind:'pan',x,y}),
       zoomAt:(x,y,scale)=>control({kind:'zoom',x,y,scale}),fitContent:()=>control({kind:'fit'}),
       fitSelection:()=>control({kind:'fit',target:1}),fitObject:objectId=>control({kind:'fit',target:2,objectId}),

@@ -310,3 +310,7 @@ controller composes the bounded import/export/patch behavior in
 `sdk/api/scene-json.md`. Native Session calls remain owner-thread, non-reentrant,
 and use the existing response-buffer ownership rules. Windows DLL packaging
 and HWND execution need independent platform verification.
+
+## Session navigation
+
+See [pan constraints and canvas bounds](viewport-navigation.md) for controls, compatibility and examples.

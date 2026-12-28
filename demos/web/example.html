@@ -1090,6 +1090,11 @@
   #properties details[open] summary::after { transform:rotate(90deg); }
   #properties details[open]>div { margin-top:8px; }
   #properties #diagnostic-content { border-top:1px solid var(--demo-rule); }
+  #properties #navigation-settings :is(input,select,button) { display:block; width:100%; min-height:44px; margin-top:4px; font-size:14px; }
+  #properties #navigation-settings :disabled { opacity:.45; }
+  #properties #navigation-settings button[type=submit] { color:var(--demo-tint-ink); background:var(--demo-tint); }
+  #properties #navigation-settings output { color:var(--demo-ink); overflow-wrap:anywhere; }
+  #properties #navigation-settings [role=alert]:empty { display:none; }
   #properties #drawing-page .debug-section { gap:12px; }
   body[data-landscape-chrome=true] #properties { bottom:auto; height:fit-content; max-height:calc(100dvh - var(--properties-top,62px) - var(--toolbar-space,0px) - var(--debug-bottom,100px)); }
   #narrow-sheet:has(#properties:not([hidden])) { overflow:hidden; }
@@ -1187,6 +1192,42 @@
     <div id="detail-tools"></div>
   </div>
   <div id="diagnostic-page" class="debug-page" hidden></div>
+  <div id="canvas-page" class="debug-page" hidden>
+    <form id="navigation-settings" class="debug-section">
+      <h3>画布边界</h3>
+      <p>只限制视口，不裁剪内容。画布小于窗口时自动居中。</p>
+      <label>范围<select name="extent">
+        <option value="none">无限</option><option value="width">只限宽</option>
+        <option value="height">只限高</option><option value="both">固定宽高</option>
+      </select></label>
+      <label>尺寸预设<select name="preset">
+        <option value="1920,1080">1080p · 1920 × 1080</option>
+        <option value="3840,2160">4K · 3840 × 2160</option>
+        <option value="1280,720">720p · 1280 × 720</option>
+        <option value="2560,1440">2K · 2560 × 1440</option>
+        <option value="794,1123">A4 纵向 · 794 × 1123</option>
+        <option value="custom">自定义</option>
+      </select></label>
+      <div class="debug-row">
+        <label>宽度<input name="width" type="number" required step="any" value="1920"></label>
+        <label>高度<input name="height" type="number" required step="any" value="1080"></label>
+      </div>
+      <div class="debug-row">
+        <label>原点 X<input name="x" type="number" step="any" placeholder="0"></label>
+        <label>原点 Y<input name="y" type="number" step="any" placeholder="0"></label>
+      </div>
+      <label>平移模式<select name="pan">
+        <option value="xy">自由</option><option value="y">仅纵向</option>
+        <option value="x">仅横向</option><option value="">禁止平移</option>
+      </select></label>
+      <div class="debug-row">
+        <button type="submit">应用设置</button>
+        <button type="button" name="restore">恢复无限自由</button>
+      </div>
+      <output aria-live="polite"></output>
+      <p role="alert"></p>
+    </form>
+  </div>
   <div id="drawing-page" class="debug-page" hidden></div>
 </aside>
 <dialog id="editor-settings" aria-labelledby="settings-heading">
@@ -1606,8 +1647,8 @@ try {
     open(event.key === 'ArrowUp');
   }, {signal:boardSignal});
   debugTabs.setAttribute('role','tablist');
-  const debugButtons = DEMO_DEBUG_TABS.map(({id,label}) => [id,button(debugTabs,label,() => selectDebugTab(id),`debug-tab-${id}`)]);
-  const debugPanels = {parameters:propertyScroll,diagnostics:diagnosticPage,drawing:drawingPage};
+  const debugButtons = [...DEMO_DEBUG_TABS,{id:"canvas",label:"画布设置"}].map(({id,label}) => [id,button(debugTabs,label,() => selectDebugTab(id),`debug-tab-${id}`)]);
+  const debugPanels = {parameters:propertyScroll,diagnostics:diagnosticPage,drawing:drawingPage,canvas:$('canvas-page')};
   for (const [id,control] of debugButtons) {
     control.setAttribute('role','tab');
     control.setAttribute('aria-controls',debugPanels[id].id);
@@ -1618,6 +1659,7 @@ try {
   function selectDebugTab(tab) {
     propertyScroll.hidden = tab !== 'parameters';
     diagnosticPage.hidden = tab !== 'diagnostics';
+    $('canvas-page').hidden = tab !== 'canvas';
     drawingPage.hidden = tab !== 'drawing';
     $('context-title').hidden = tab !== 'parameters';
     if (tab === 'drawing') resetDrawingDraft();
@@ -1626,6 +1668,64 @@ try {
     }
   }
   selectDebugTab('parameters');
+  // The draft stays local to this board. Only the SDK moves the camera.
+  {
+    const form = $('navigation-settings');
+    const fields = form.elements;
+    const {extent,preset,width,height,x,y,pan,restore} = fields;
+    const error = form.querySelector('[role=alert]');
+    const status = form.querySelector('output');
+    const syncFields = () => {
+      preset.disabled = extent.value === 'none';
+      x.disabled = width.disabled = !['width','both'].includes(extent.value);
+      y.disabled = height.disabled = !['height','both'].includes(extent.value);
+    };
+    extent.onchange = syncFields;
+    preset.onchange = () => {
+      if (preset.value !== 'custom') [width.value,height.value] = preset.value.split(',');
+    };
+    width.oninput = height.oninput = () => { preset.value = 'custom'; };
+    function resetDraft() {
+      form.reset();
+      syncFields();
+      error.textContent = '';
+      status.textContent = '已生效 · 无限 · 自由';
+    }
+    resetDraft();
+    async function applyNavigation() {
+      error.textContent = '';
+      const bounds = {};
+      for (const field of [width,height,x,y]) {
+        if (field.disabled || !field.value) continue;
+        const n = field.valueAsNumber;
+        if (!Number.isFinite(Math.fround(n)) || ([width,height].includes(field) && Math.fround(n) <= 0)) {
+          error.textContent = '宽高须大于零，请检查数值范围。';
+          field.focus();
+          return;
+        }
+        bounds[field.name] = n;
+      }
+      const mode = pan.value;
+      const label = pan.selectedOptions[0].text;
+      const size = preset.disabled ? '无限' :
+        (bounds.width ?? '∞')+' × '+(bounds.height ?? '∞')+' · 原点 ('+(bounds.x ?? 0)+', '+(bounds.y ?? 0)+')';
+      const runtime = sdk;
+      for (const field of fields) field.disabled = true;
+      try {
+        await runtime.setCanvasBounds(bounds);
+        await runtime.setPanConstraint({horizontal:mode.includes('x'),vertical:mode.includes('y')});
+        status.textContent = '已生效 · '+size+' · '+label;
+      } catch (reason) {
+        error.textContent = '设置未全部生效，请重新应用。'+(reason.code || reason.message);
+        status.textContent = '';
+      } finally {
+        for (const field of fields) field.disabled = false;
+        syncFields();
+      }
+    }
+    form.onsubmit = event => { event.preventDefault(); void applyNavigation(); };
+    restore.onclick = () => { form.reset(); syncFields(); void applyNavigation(); };
+  }
   function positionDockPanel() {
     if (!dockPanel || (!landscape.matches && dockPanel !== insertPanel)) return;
     const fromBottom = footer.contains(dockTrigger);

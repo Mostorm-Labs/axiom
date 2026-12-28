@@ -609,7 +609,7 @@ class Session::Impl {
             const auto b = runtime::readRuntimeBuildInfo();
             J result = {{"ok", true},
                     {"apiVersion", 1},
-                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"managedFonts",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"programmaticInk",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}, {"inkPreviewColor",1}, {"inkPreviewHold",1}, {"clearInk",1}, {"boardColorMode",1}}},
+                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"managedFonts",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"programmaticInk",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}, {"inkPreviewColor",1}, {"inkPreviewHold",1}, {"clearInk",1}, {"boardColorMode",1}, {"panConstraint",1}, {"canvasBounds",1}}},
                     {"sdkVersion", AXIOM_SDK_VERSION},
                     {"sdkSemver", AXIOM_SDK_SEMVER},
                     {"version", AXIOM_SDK_SEMVER},
@@ -2367,7 +2367,27 @@ class Session::Impl {
             }
             else if (kind == "clearCanvas" && adapter->annotationOverlay())
                 p.kind = K::kClearCanvas;
-            else if (kind == "pan") {
+            else if (kind == "panConstraint") {
+                p.kind = K::kPanConstraint;
+                if (!j.contains("horizontal") || !j.at("horizontal").is_boolean() ||
+                    !j.contains("vertical") || !j.at("vertical").is_boolean())
+                    return error("INVALID_ARGUMENT");
+                p.horizontal = j.at("horizontal");
+                p.vertical = j.at("vertical");
+            } else if (kind == "canvasBounds") {
+                p.kind = K::kCanvasBounds;
+                unsigned index = 0;
+                for (const auto* key : {"x", "y", "width", "height"}) {
+                    if (j.contains(key)) {
+                        if (!j.at(key).is_number()) return error("INVALID_ARGUMENT");
+                        const float value = j.at(key).get<float>();
+                        if (!std::isfinite(value) || (index >= 2 && value <= 0))
+                            return error("INVALID_ARGUMENT");
+                        p.worldRect[index] = value;
+                    }
+                    ++index;
+                }
+            } else if (kind == "pan") {
                 p.kind = K::kPanBy;
                 p.x = j.at("x");
                 p.y = j.at("y");
@@ -2430,7 +2450,8 @@ class Session::Impl {
             } else
                 return error("UNSUPPORTED");
             if (adapter->annotationOverlay() &&
-                (p.kind == K::kPanBy || p.kind == K::kZoomAt || p.kind == K::kFit ||
+                (p.kind == K::kPanConstraint || p.kind == K::kCanvasBounds ||
+                 p.kind == K::kPanBy || p.kind == K::kZoomAt || p.kind == K::kFit ||
                  (p.kind == K::kSelectTool && p.tool == runtime::CanvasToolKind::kPan)))
                 return error("UNSUPPORTED");
             return receipt(r);

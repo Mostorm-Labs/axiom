@@ -427,6 +427,16 @@ class Runtime final {
     void loseSurface() {
         (void)invoke("lose");
     }
+    Json setPanConstraint(bool horizontal, bool vertical) {
+        return control("panConstraint", {{"horizontal", horizontal}, {"vertical", vertical}});
+    }
+    Json setCanvasBounds(std::optional<float> width = {}, std::optional<float> height = {},
+                         float x = 0, float y = 0) {
+        Json args = {{"x", x}, {"y", y}};
+        if (width) args["width"] = *width;
+        if (height) args["height"] = *height;
+        return control("canvasBounds", args);
+    }
     Json control(std::string kind, Json args = Json::object()) {
         args["kind"] = kind;
         return invoke("control", args).value;

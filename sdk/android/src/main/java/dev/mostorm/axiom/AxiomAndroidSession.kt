@@ -110,6 +110,18 @@ class AxiomAndroidSession private constructor(
     return ink.read()
   }
 
+  fun setPanConstraint(horizontal: Boolean, vertical: Boolean): String =
+    request(JSONObject().put("command", "control").put("kind", "panConstraint")
+      .put("horizontal", horizontal).put("vertical", vertical).toString())
+
+  @JvmOverloads fun setCanvasBounds(width: Float? = null, height: Float? = null,
+                                   x: Float = 0f, y: Float = 0f): String {
+    require(x.isFinite() && y.isFinite() && (width == null || width.isFinite() && width > 0) &&
+      (height == null || height.isFinite() && height > 0))
+    return request(JSONObject().put("command", "control").put("kind", "canvasBounds")
+      .put("x", x).put("y", y).put("width", width).put("height", height).toString())
+  }
+
   /** SDK JSON request. Input bytes are copied and the returned JSON is caller-owned. */
   @JvmOverloads fun request(request: String, bytes: ByteArray = byteArrayOf()): String {
     ensureOpen()
