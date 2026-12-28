@@ -7,6 +7,10 @@ try {
     Write-Host "Fixture $Kind admission"
     if ($env:GITHUB_JOB -cne 'diagnostic' -or $env:CI01_ADMITTED -cne "$env:GITHUB_RUN_ID/$env:GITHUB_SHA" -or
         $env:EXPECTED_SHA -cne $env:GITHUB_SHA -or $env:GITHUB_REF -cne 'refs/heads/luckievan/ci01-preinstalled') { throw 'scope' }
+    # The admission token belongs only to the preceding step.
+    foreach ($key in 'ADMISSION_TOKEN','READ_TOKEN','GITHUB_TOKEN','GH_TOKEN','ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN_REQUEST_TOKEN') {
+        [Environment]::SetEnvironmentVariable($key,$null,'Process')
+    }
     $stage = 'checkout'
     $head = git rev-parse HEAD 2>$null
     if ($LASTEXITCODE -or $head -cne $env:GITHUB_SHA) { throw 'checkout' }
@@ -16,38 +20,32 @@ try {
     . "$PSScriptRoot/fixture-python.ps1"
     Assert-FixtureDirectory $root ($Kind -ceq 'EXE') ([ref]$stage)
     $exe = New-FixturePython "$env:RUNNER_TEMP/fixture-python-$env:GITHUB_RUN_ID" $Kind ([ref]$stage)
-    $stage = 'python-pipeline'
-    $filter = Get-Command ForEach-Object -CommandType Cmdlet
-    $stage = 'python-start'
-    Write-Host "Fixture $Kind private-directory ok python-start"
+    $stage = 'load'
+    . "$PSScriptRoot/fixture-sign.ps1"
     $env:AXIOM_FIXTURE = $Kind
-    $state = @{entry=$false; clean=$false; failed=$false; verified=$false}
-    & $exe -E -s -S -B -u "$PSScriptRoot/diagnostic.py" 2>$null | & $filter {
-        $stage = 'python-pipeline'
-        if ($_ -ceq 'Fixture python-entry') { $state.entry = $true }
-        if ($_ -ceq 'Fixture cleanup absent') { $state.clean = $true }
-        if ($_ -ceq 'Fixture single-output failed') { $state.failed = $true }
-        if ($_ -ceq "AutoSign verified $Kind") { $state.verified = $true }
-        if ($_ -cmatch '\AFixture (python-entry|compile start|compile ok|elapsed-ms [0-9]+|cleanup absent|(single-output|admission|compile|sign-verify|private-directory|cleanup) failed)\z' -or
-            $_ -cmatch '\AAutoSign (staging inputs|inputs staged|invoking wrapper|output set ok|unchanged unsigned output|PE consistent|checking signature and timestamp|cleanup (ok|failed)|(verified|invalid result) (EXE|DLL)|(batch|DLL|EXE) (process-start-failed|script-preflight|certificate|private-stage|snapshot|tool-copy|queue|working-directory|cmd-launch|batch-nonzero|location-cleanup|signature-query|authenticode|timestamp|signer|startup-or-unclassified|batch-ok|signature-and-timestamp-ok))\z') {
-            Write-Host "$Kind $_"
-        }
+    $item = Join-Path $root $Kind
+    $stage = 'compile'
+    $clean = $false
+    try {
+        $digest = Invoke-FixtureFile prepare
+        if ($digest -cnotmatch '^[a-f0-9]{64}$') { throw 'digest' }
+        Write-Host "Fixture $Kind compiled and staged"
+        $result = Invoke-FixtureSigning $item $Kind $digest ([ref]$stage)
+    } finally {
+        try {
+            if ((Invoke-FixtureFile cleanup) -cne 'absent') { throw 'cleanup' }
+            $cleanupStage = 'cleanup'
+            Assert-FixtureDirectory $root $false ([ref]$cleanupStage)
+            $clean = $true
+            Write-Host "Fixture $Kind cleanup confirmed"
+        } catch { Write-Host "Fixture $Kind cleanup failed" }
     }
-    $code = $LASTEXITCODE
-    $status = if ($code -eq 0) { 'zero' } elseif ($code -eq 12) { 'item-failure' } else { 'nonzero' }
-    Write-Host "Fixture $Kind python-return $status"
-    if (!$state.entry) { throw 'no-entry' }
-    $stage = 'cleanup-check'
-    if (!$state.clean) { throw 'incomplete' }
-    Assert-FixtureDirectory $root $false ([ref]$stage)
-    Write-Host "Fixture $Kind cleanup confirmed"
-    $stage = 'python-return'
-    if ($code -eq 12 -and $state.failed -and $Kind -ceq 'EXE') {
-        Write-Host 'EXE failed independently; DLL requires fresh admission'
+    if (!$clean) { $stage = 'cleanup'; throw 'cleanup' }
+    if ($result -ceq 'item-failed' -and $Kind -ceq 'EXE') {
         'result=failed' | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
         exit 0
     }
-    if ($code -ne 0 -or !$state.verified -or $state.failed) { throw 'failed' }
+    if ($result -cne 'verified') { throw 'failed' }
     'result=verified' | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
     Write-Host "Fixture $Kind verified and removed"
 } catch {

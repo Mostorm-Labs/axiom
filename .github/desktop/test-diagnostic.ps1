@@ -2,6 +2,7 @@
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $PSVersionTable.PSVersion.Major -ne 5 -or
     $PSVersionTable.PSVersion.Minor -ne 1) { throw 'Unexpected fixture test host' }
+& "$PSScriptRoot/test-fixture-sign.ps1"
 . "$PSScriptRoot/fixture-python.ps1"
 $phase = 'path'
 $root = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))

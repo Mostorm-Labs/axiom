@@ -419,6 +419,9 @@ open PR 288 branch. This signs real but disposable, inert x64 DLL/EXE
 fixtures compiled from fixed source in a fresh service-private directory.
 It repeats live admission and readiness, runs EXE then DLL synchronously with one
 file per private queue, and deletes each fixture before the next admission.
+The job PowerShell invokes the local wrapper directly and checks Authenticode,
+the signer pin and timestamp in the same shell. Job tokens are excluded.
+Python compiles, checks the original and signed PE bytes and removes samples.
 Only a verified result or an isolated output failure with confirmed cleanup
 can reach the second admission. Both signature and timestamp receipts are
 required. A shared failure stops the run and later steps show as skipped. No input

@@ -153,24 +153,10 @@ function Get-AuthenticodeSignature {
             self.assertEqual(result.returncode, code)
             env = dict.fromkeys(('SystemRoot','USERPROFILE','APPDATA','LOCALAPPDATA','GITHUB_JOB',
                                  'GITHUB_REF','RUNNER_NAME','COMPUTERNAME'), 'hidden')
-            base = self.root.parent/'sdk-8'
-            base.mkdir(exist_ok=True)
-            def compile_one(root, kind):
-                self.assertEqual(kind, 'EXE')
-                path = root/'axiom_example.exe'
-                path.write_bytes(image(False))
-                return path
-            def check(root, paths, expected, product):
-                autosign.verify(paths[0])
-            with patch.dict(os.environ, env, GITHUB_RUN_ID='8', AXIOM_FIXTURE='EXE'), \
-                    patch.object(diagnostic,'diagnostic',return_value=True), patch.object(diagnostic.sys,'argv',['fixed']), \
-                    patch.object(diagnostic,'fixture',side_effect=compile_one), patch.object(autosign,'_batch',side_effect=check), \
-                    patch.object(autosign.subprocess, 'run', return_value=result) as calls, patch('builtins.print') as log:
-                self.assertEqual(diagnostic.main(), 1 if code == 54 else 12)
-                calls.assert_called_once()
-                log.assert_any_call('AutoSign','EXE','signer' if code == 54 else 'timestamp')
-                self.assertNotIn('hidden', str(log.call_args_list))
-                self.assertEqual(list(base.iterdir()), [])
+            with patch.dict(os.environ, env), patch.object(autosign.subprocess, 'run', return_value=result):
+                with self.assertRaises(RuntimeError) as raised:
+                    autosign.verify(self.inputs[1])
+                self.assertEqual(isinstance(raised.exception, autosign.ItemFailure), code == 53)
 
     def test_private_stage_needs_no_external_tool_pin(self):
         env = dict.fromkeys(('SystemRoot','USERPROFILE','APPDATA','LOCALAPPDATA','RUNNER_TEMP',
@@ -242,40 +228,36 @@ function Get-AuthenticodeSignature {
 
     def test_isolated_failures_and_cleanup(self):
         import diagnostic
-        from contextlib import redirect_stdout
-        from io import StringIO
         base = self.root.parent/'sdk-8'
         base.mkdir()
-        def compile_one(root, kind):
-            path = root/'axiom_example.exe'
-            path.write_bytes(image(False))
-            return path
-        with patch.dict(os.environ, GITHUB_RUN_ID='8', AXIOM_FIXTURE='EXE'), \
-                patch.object(diagnostic,'diagnostic',return_value=True), patch.object(diagnostic.sys,'argv',['fixed']), \
-                patch.object(diagnostic,'fixture',side_effect=compile_one), patch.object(autosign,'_batch') as batch:
-            with patch.object(diagnostic, 'diagnostic', return_value=False), redirect_stdout(StringIO()):
-                self.assertEqual(diagnostic.main(), 1)
-                batch.assert_not_called()
-            with patch.object(diagnostic, 'fixture', side_effect=OSError('hidden')), redirect_stdout(StringIO()) as log:
-                self.assertEqual(diagnostic.main(), 1)
-                self.assertIn('Fixture compile failed', log.getvalue())
-                self.assertIn('Fixture cleanup absent', log.getvalue())
-                self.assertNotIn('hidden', log.getvalue())
-                batch.assert_not_called()
-            for error, code in [(None,0),(autosign.ItemFailure('hidden'),12),(OSError('hidden'),1)]:
-                batch.side_effect = error
-                log = StringIO()
-                with redirect_stdout(log):
-                    self.assertEqual(diagnostic.main(),code)
-                self.assertNotIn('hidden',log.getvalue())
-                self.assertEqual(list(base.iterdir()),[])
-            batch.side_effect = autosign.ItemFailure('hidden')
-            with patch.object(diagnostic.shutil,'rmtree',side_effect=OSError('hidden')), redirect_stdout(StringIO()):
-                self.assertEqual(diagnostic.main(),1)
-            batch.reset_mock()
-            with redirect_stdout(StringIO()):
-                self.assertEqual(diagnostic.main(),1)
-            batch.assert_not_called()
+        for kind, src in zip(('EXE','DLL'), reversed(self.inputs)):
+            def compile_one(root, requested):
+                path = root/src.name
+                path.write_bytes(src.read_bytes())
+                return path
+            with patch.object(diagnostic,'fixture',side_effect=compile_one):
+                digest = diagnostic.process(base,kind,'prepare',None)
+                with self.assertRaises(ValueError):
+                    diagnostic.process(base,kind,'prepare',None)
+            queue = base/kind/'autosign/private/all_files'
+            queue.mkdir(parents=True)
+            output = queue/src.name
+            data = bytearray(src.read_bytes())
+            output.write_bytes(data)
+            self.assertEqual(diagnostic.process(base,kind,'check',digest),'unchanged')
+            struct.pack_into('<II', data, 296, 512, 8)
+            output.write_bytes(data + b'fixture!')
+            self.assertEqual(diagnostic.process(base,kind,'check',digest),hashlib.sha256(output.read_bytes()).hexdigest())
+            with self.assertRaises(ValueError):
+                diagnostic.process(base,kind,'check','bad')
+            (queue/'extra').touch()
+            with self.assertRaises(ValueError):
+                diagnostic.process(base,kind,'check',digest)
+            with patch.object(diagnostic.shutil,'rmtree',side_effect=OSError()):
+                with self.assertRaises(OSError):
+                    diagnostic.process(base,kind,'cleanup',None)
+            self.assertEqual(diagnostic.process(base,kind,'cleanup',None),'absent')
+            self.assertEqual(list(base.iterdir()),[])
 
     def test_pinned_diagnostic_runtime(self):
         import re
@@ -290,7 +272,8 @@ function Get-AuthenticodeSignature {
         for name in ('diagnostic.ps1', 'test-diagnostic.ps1'):
             script = (folder/name).read_text()
             self.assertIn('New-FixturePython', script)
-            self.assertIn('& $exe -E -s -S -B -u "$PSScriptRoot/diagnostic.py"', script)
+            entry = (folder/'fixture-sign.ps1').read_text() if name == 'diagnostic.ps1' else script
+            self.assertIn('& $exe -E -s -S -B -u "$PSScriptRoot/diagnostic.py"', entry)
             self.assertNotRegex(script, r'(?m)^\s*(python|py) ')
 
     def test_diagnostic_workflow(self):
@@ -302,8 +285,10 @@ function Get-AuthenticodeSignature {
             self.assertIn(token, job)
         self.assertNotIn('continue-on-error', job)
         guard = (Path(__file__).parent/'diagnostic.ps1').read_text()
-        self.assertIn("if ($code -eq 12 -and $state.failed -and $Kind -ceq 'EXE')", guard)
-        self.assertIn('if ($code -ne 0 -or !$state.verified -or $state.failed)', guard)
+        self.assertIn("if ($result -ceq 'item-failed' -and $Kind -ceq 'EXE')", guard)
+        self.assertIn("if ($result -cne 'verified')", guard)
+        self.assertLess(guard.index('if (!$clean)'),guard.index("if ($result -ceq 'item-failed'"))
+        self.assertNotIn('autosign._batch', (Path(__file__).parent/'diagnostic.py').read_text())
         self.assertEqual(job.count('*admit'), 3)
         self.assertEqual(job.count('readiness.ps1 -Recheck'), 2)
         self.assertLess(job.index('-Kind EXE'),job.rindex('*admit'))

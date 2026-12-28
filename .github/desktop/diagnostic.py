@@ -6,7 +6,6 @@ import re
 import subprocess
 import sys
 import shutil
-import time
 
 import autosign
 from ci01 import diagnostic
@@ -42,51 +41,60 @@ def fixture(root, kind):
     return path
 
 
+def process(base, kind, action, digest):
+    root = base/kind
+    stage = root/'autosign'
+    name = 'axiom.dll' if kind == 'DLL' else 'axiom_example.exe'
+    if base.resolve() != base or root.resolve() != root or root.is_junction():
+        raise ValueError()
+    if action == 'prepare':
+        if any(base.iterdir()):
+            raise ValueError()
+        root.mkdir()
+        path = fixture(root, kind)
+        data = path.read_bytes()
+        autosign.check_image(data, None, kind == 'DLL')
+        stage.mkdir()
+        with (stage/name).open('xb') as out:
+            out.write(data)
+        return hashlib.sha256(data).hexdigest()
+    if action == 'cleanup':
+        if root.exists():
+            shutil.rmtree(root)
+        if any(base.iterdir()):
+            raise ValueError()
+        return 'absent'
+    if action != 'check':
+        raise ValueError()
+    queue = stage/'private/all_files'
+    if queue.resolve() != queue or set(queue.iterdir()) != {queue/name}:
+        raise ValueError()
+    for path in (root/name, stage/name, queue/name):
+        autosign.regular(path)
+    original = (stage/name).read_bytes()
+    if hashlib.sha256(original).hexdigest() != digest or (root/name).read_bytes() != original:
+        raise ValueError()
+    signed = (queue/name).read_bytes()
+    if signed == original:
+        return 'unchanged'
+    autosign.check_image(original, signed, kind == 'DLL')
+    return hashlib.sha256(signed).hexdigest()
+
+
 def main():
-    start = time.monotonic()
     print('Fixture python-entry', flush=True)
-    phase = 'admission'
     e = os.environ
     kind = e.get('AXIOM_FIXTURE')
     if (kind not in ('EXE','DLL') or len(sys.argv) != 1 or not diagnostic(e)
             or not re.fullmatch('[a-fA-F0-9]{64}', e.get('WINDOWS_SIGNER_SHA256',''))):
         print('Fixture admission failed')
         return 1
-    phase = 'private-directory'
-    owned = False
-    result = 1
     try:
-        base = Path(e['RUNNER_TEMP'])/('sdk-'+e['GITHUB_RUN_ID'])
-        if base.resolve() != base or any(base.iterdir()):
-            raise ValueError()
-        root = base/kind
-        root.mkdir()
-        owned = True
-        phase = 'compile'
-        print('Fixture compile start', flush=True)
-        path = fixture(root, kind)
-        print('Fixture compile ok', flush=True)
-        phase = 'sign-verify'
-        expected = {path.name:hashlib.sha256(path.read_bytes()).hexdigest()}
-        autosign._batch(root, (path,), expected, product=False)
-        result = 0
-    except autosign.ItemFailure:
-        print('Fixture single-output failed', flush=True)
-        result = 12
+        print(process(Path(e['RUNNER_TEMP'])/('sdk-'+e['GITHUB_RUN_ID']), kind,
+                      e['AXIOM_FIXTURE_ACTION'], e.get('AXIOM_FIXTURE_DIGEST')))
+        return 0
     except Exception:
-        print('Fixture', phase, 'failed', flush=True)
-    finally:
-        if owned:
-            try:
-                shutil.rmtree(root)
-                if any(base.iterdir()):
-                    raise ValueError()
-                print('Fixture cleanup absent', flush=True)
-            except Exception:
-                print('Fixture cleanup failed', flush=True)
-                result = 1
-    print('Fixture elapsed-ms', int((time.monotonic()-start)*1000), flush=True)
-    return result
+        return 1
 
 
 if __name__ == '__main__':
