@@ -64,3 +64,25 @@ try {
     [IO.File]::Delete($identityFile)
     [IO.Directory]::Delete($recordDir)
 }
+
+# A scheduler read failure and a denied registration used to look identical.
+$endpointRoot = Join-Path $env:ProgramData ([guid]::NewGuid().ToString('N'))
+$unavailable = [pscustomobject]@{}
+$unavailable | Add-Member ScriptMethod GetTask { throw [UnauthorizedAccessException]::new('private sentinel') }
+try {
+    Install-AxiomEndpoint $null $unavailable 'fixture' 'fixture'
+    throw 'Unexpected success'
+} catch {
+    if ((Get-InstallDiagnostic $_.Exception) -cne 'task-query access-denied rollback=not-entered') {
+        throw 'Query failure misclassified'
+    }
+}
+$script:installStep = 'task-register'
+$script:installFailure = "$script:installStep $(Get-InstallReason ([UnauthorizedAccessException]::new('private sentinel')))"
+foreach ($state in 'removed','task','files') {
+    $script:rollbackState = $state
+    $expected = if ($state -eq 'removed') { 'removed' } else { "$state-failed io-error" }
+    $detail = Get-InstallDiagnostic ([IO.IOException]::new('private sentinel'))
+    if ($detail -cne "task-register access-denied rollback=$expected") { throw 'Rollback masked failure' }
+}
+if ((Get-InstallReason ([Exception]::new('private sentinel'))) -cne 'unavailable') { throw 'Unredacted failure' }

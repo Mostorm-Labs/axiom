@@ -56,6 +56,7 @@ try {
     Write-Host 'Axiom endpoint accepted under the runner identity'
 } catch {
     $reason = if ($_.Exception.GetBaseException().HResult -eq -2147024891) { 'access-denied' } else { 'unavailable' }
+    if ($phase -eq 'provision') { $reason = Get-InstallDiagnostic $_.Exception }
     if ($installation -eq 'created') {
         try {
             Install-AxiomEndpoint $scheduler $folder $service $desktop -Remove
