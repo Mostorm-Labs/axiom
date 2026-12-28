@@ -45,14 +45,17 @@ try {
         throw 'busy'
     }
     $phase = 'provision'
-    $installation = Install-AxiomEndpoint $scheduler $folder $service $desktop -Remove:$Remove
+    $installation = Install-AxiomEndpoint $scheduler $folder $service $desktop -Remove:$Remove -VerifyOnly:(!$LocalSetup)
     if ($Remove) { Write-Host 'Removed Axiom endpoint'; return }
     if ($LocalSetup) { Write-Host 'Installed. Runner acceptance still required.'; return }
     foreach ($cancel in $false,$true) {
         $phase = if ($cancel) { 'stop-check' } else { 'session-challenge' }
+        $phase += "-recheck"
         $task = Get-DesktopEndpoint $folder $desktop
+        $phase = if ($cancel) { 'stop-check' } else { 'session-challenge' }
         Confirm-AxiomEndpoint $task $folder $cancel
     }
+    $phase = 'final-recheck'
     $null = Get-DesktopEndpoint $folder $desktop
     Write-Host 'Axiom endpoint accepted under the runner identity'
 } catch {

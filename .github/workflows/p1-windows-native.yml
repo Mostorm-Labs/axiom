@@ -34,6 +34,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Compare request streams on Windows PowerShell 5.1
+        shell: powershell
+        timeout-minutes: 2
+        run: |
+          & ./.github/desktop/test-stream.ps1
       - name: Check in-memory desktop task policy on Windows PowerShell 5.1
         shell: powershell
         timeout-minutes: 2

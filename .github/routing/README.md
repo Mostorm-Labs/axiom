@@ -423,7 +423,7 @@ $sha
 gh workflow run windows-ci01.yml -R Mostorm-Labs/axiom --ref main -f mode=deploy -f expected_sha=$sha
 ```
 
-Deployment uses existing rights only. Creating a protected directory and
+The deploy job verifies an existing installation only. Missing endpoints stop before creation. Creating a protected directory and
 registering an interactive task for a different user with an explicit
 security descriptor may require a local administrator. No password,
 system policy change or global permission grant is needed. The runner
@@ -434,7 +434,7 @@ again. Foreign, partial or busy installs stop deployment. Setup attempts
 rollback on failure only for a new installation. Inspect leftovers after
 interruption before proceeding.
 
-If creation is denied, use an existing local administrator on CI-01 in
+For first installation, use an existing local administrator on CI-01 in
 a fresh trusted Axiom checkout at the same reviewed commit. Confirm the
 checkout identity and clean status before running the installer. It
 requires exactly one matching runner service and resolves its identity

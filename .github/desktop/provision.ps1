@@ -132,7 +132,7 @@ function Install-AxiomEndpoint($scheduler,$folder,$service,$desktop,[switch]$Rem
         [IO.Directory]::Delete($endpointRoot)
         return
     }
-    if ($VerifyOnly) { throw 'Installation disappeared' }
+    if ($VerifyOnly) { $script:installStep = 'missing-endpoint'; throw 'Installation disappeared' }
     if ($Remove) { return }
     $script:installStep = 'stage-path'
     $stage = Join-Path $env:ProgramData ('AxiomSetup-' + [guid]::NewGuid().ToString('N'))
@@ -199,33 +199,80 @@ function Install-AxiomEndpoint($scheduler,$folder,$service,$desktop,[switch]$Rem
 }
 
 function Confirm-AxiomEndpoint($task,$folder,[bool]$cancel) {
-    $challenge = Get-Random -Minimum 100000 -Maximum 999999
-    $mode = if ($cancel) { 'stop' } else { 'check' }
-    $stream = [IO.FileStream]::new($ticketPath,'CreateNew','Write','Read',4096,[IO.FileOptions]::DeleteOnClose)
-    $instance = $null
+    $step = 'generate'
+    $stream = $instance = $null
+    $observed = 'not-checked'
+    $close = $stop = $ticket = 'not-run'
+    $failure = $null
     try {
+        $challenge = Get-Random -Minimum 100000 -Maximum 999999
+        $mode = if ($cancel) { 'stop' } else { 'check' }
+        $step = 'create'
+        $stream = [IO.FileStream]::new($ticketPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read,4096,[IO.FileOptions]::DeleteOnClose)
+        $step = 'write'
         $bytes = [Text.Encoding]::ASCII.GetBytes("$mode-$challenge")
         $stream.Write($bytes,0,$bytes.Length)
+        $step = 'flush'
         $stream.Flush()
+        $step = 'run-call'
         $instance = $task.RunEx($null,4,1,$null)
+        $step = 'run-return'
         if (!$instance) { throw 'Cannot start endpoint' }
         for ($i=0; $i -lt 30; $i++) {
+            $step = if ($i) { 'wait' } else { 'first-wait' }
             Start-Sleep -Seconds 1
+            $step = 'read-state'
             $current = $folder.GetTask($endpointName)
-            if ($cancel -and $current.State -eq 4) {
+            $state = $current.State
+            if ($cancel -and $state -eq 4) {
+                $step = 'stop-probe'
                 Stop-DesktopInstance $instance $folder
                 $instance = $null
-                return
+                break
             }
-            if (!$cancel -and $current.State -eq 3 -and $current.LastTaskResult -eq $challenge) {
+            $step = 'read-result'
+            if (!$cancel -and $state -eq 3 -and $current.LastTaskResult -eq $challenge) {
                 $instance = $null
-                return
+                break
             }
         }
-        throw 'Endpoint acceptance failed'
+        $step = 'timeout'
+        if ($i -ge 30) { throw "Endpoint acceptance failed" }
+    } catch {
+        $reason = if ($step -eq 'create' -and $_.FullyQualifiedErrorId -eq 'MethodCountCouldNotFindBest') {
+            'ambiguous-overload'
+        } else { Get-InstallReason $_.Exception }
+        $failure = "$step $reason"
+
     } finally {
-        $stream.Dispose()
-        if ($instance) { Stop-DesktopInstance $instance $folder }
-        if (Test-Path -LiteralPath $ticketPath) { throw 'Probe request remains' }
+        if ($null -ne $stream) {
+            try { $stream.Dispose(); $close = 'ok' }
+            catch { $close = Get-InstallReason $_.Exception }
+        }
+        if ($instance) {
+            try { Stop-DesktopInstance $instance $folder; $stop = 'ok' }
+            catch { $stop = Get-InstallReason $_.Exception }
+        }
+        if ($step -in 'run-call','run-return' -and $null -eq $instance) {
+            $observed = 'unknown'
+            try {
+                $current = $folder.GetTask($endpointName)
+                $running = $current.GetInstances(0)
+                if ($null -ne $running -and $null -ne $running.Count) {
+                    if ($running.Count -gt 0) { $observed = 'present' }
+                    elseif ($running.Count -eq 0 -and $current.State -eq 3) { $observed = 'none-seen' }
+                }
+            } catch { $observed = 'unknown' }
+        }
+        try {
+            $ticket = if (Test-Path -LiteralPath $ticketPath -ErrorAction Stop) { 'present' } else { 'absent' }
+        } catch { $ticket = 'unknown' }
+    }
+    if (!$failure -and ($close -ne 'ok' -or $stop -ne 'not-run' -or $ticket -ne 'absent')) {
+        $failure = 'cleanup incomplete'
+    }
+    if ($failure) {
+        Write-Host "Probe $failure close=$close stop=$stop ticket=$ticket instances=$observed"
+        throw 'Probe failed'
     }
 }

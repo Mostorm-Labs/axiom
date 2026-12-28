@@ -122,7 +122,8 @@ $null = [scriptblock]::Create([IO.File]::ReadAllText("$PSScriptRoot/test-task-de
         if ($case -eq 'marker-query') { throw 'query' }
         if ($case -eq 'marker-present') { return 1 }
     }
-    function Install-AxiomEndpoint {
+    function Install-AxiomEndpoint($scheduler,$folder,$service,$desktop,[switch]$Remove,[switch]$VerifyOnly) {
+        if ($VerifyOnly.IsPresent -ne ($mode -eq 'service')) { throw 'Verification scope' }
         $seen.install++
         if ($case -eq 'conflict') { throw 'version' }
         return 'created'
@@ -149,5 +150,45 @@ $null = [scriptblock]::Create([IO.File]::ReadAllText("$PSScriptRoot/test-task-de
     foreach ($case in 'clear','marker-query','marker-present') {
         $expected = @{clear=$true;'marker-query'='MARKER_QUERY_FAILED';'marker-present'='MARKER_PRESENT'}
         if ((& $probeBlock) -cne $expected[$case]) { throw "Readiness $case" }
+    }
+}
+
+# Service verification cannot fall back to creating a missing installation.
+& {
+    $endpointRoot = Join-Path $env:ProgramData ([guid]::NewGuid().ToString('N'))
+    $folder = [pscustomobject]@{}
+    $folder | Add-Member ScriptMethod GetTask { return $null }
+    Reject { Install-AxiomEndpoint $null $folder 'fixture' 'fixture' -VerifyOnly }
+    if ($script:installStep -ne 'missing-endpoint' -or (Test-Path $endpointRoot)) { throw 'Missing endpoint' }
+}
+
+# Without a handle only observe. A cleanup failure must not replace the first failure.
+& {
+    function Write-Host($Object) { $record.line = $Object }
+    $probe = [pscustomobject]@{State=3}
+    $probe | Add-Member ScriptMethod RunEx {
+        if ($fault -eq 'empty') { return $null }
+        if ($fault -eq 'denied') { throw [UnauthorizedAccessException]::new('private sentinel') }
+        return $this
+    }
+    $probe | Add-Member ScriptMethod GetTask {
+        if ($fault -eq 'read') { throw [IO.IOException]::new('private sentinel') }
+        return $this
+    }
+    $probe | Add-Member ScriptMethod GetInstances {
+        if ($fault -eq 'denied') { throw 'private sentinel' }
+        return @{Count=1}
+    }
+    $probe | Add-Member ScriptMethod Stop { $record.stops++; throw [IO.IOException]::new('private sentinel') }
+    foreach ($fault in 'empty','denied','read') {
+        $record = @{stops=0}
+        Reject { Confirm-AxiomEndpoint $probe $probe $false }
+        $expected = switch ($fault) {
+            empty { 'run-return unavailable close=ok stop=not-run ticket=absent instances=present' }
+            denied { 'run-call access-denied close=ok stop=not-run ticket=absent instances=unknown' }
+            read { 'read-state io-error close=ok stop=io-error ticket=absent instances=not-checked' }
+        }
+        if ($record.line -cne "Probe $expected" -or $record.stops -ne [int]($fault -eq 'read') -or
+            (Test-Path $ticketPath)) { throw "Probe reporting $fault" }
     }
 }
