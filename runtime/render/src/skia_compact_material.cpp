@@ -438,10 +438,29 @@ void drawCompactCoverageRangeToSkCanvas(SkCanvas& canvas,const foundation::InkBr
 }
 
 namespace {
+const sk_sp<SkRuntimeEffect>& packedMaterialEffect(){
+    static const auto effect=[]{
+        auto result=SkRuntimeEffect::MakeForShader(SkString(R"sksl(
+            uniform shader coverage;
+            uniform float4 paint;
+            uniform float edge;
+            uniform float4 lane;
+            half4 main(float2 p) {
+                float c=dot(coverage.eval(p),lane);
+                float alpha=smoothstep(0.,edge,c)*paint.a;
+                return half4(paint.rgb*alpha,alpha);
+            }
+        )sksl"));
+        if(!result.effect)throw std::runtime_error(result.errorText.c_str());
+        return result.effect;
+    }();
+    return effect;
+}
+
 void compositeCompactCoverage(SkCanvas& canvas,const SkImage& image,
                               const foundation::InkBrushConfig& config,
                               std::uint64_t seed,int deviceX,int deviceY,int coverageScale,
-                              foundation::BoardColorMode mode){
+                              foundation::BoardColorMode mode,int lane=-1){
     SkMatrix local;
     if(!canvas.getTotalMatrix().invert(&local))return;
     local.preTranslate(float(deviceX),float(deviceY));
@@ -451,12 +470,13 @@ void compositeCompactCoverage(SkCanvas& canvas,const SkImage& image,
     const bool watercolorWash=config.materialVersion==10;
     const bool solid = config.algorithmVersion <= 3 &&
         (config.family == foundation::InkFamily::kRound || config.family == foundation::InkFamily::kMarker);
-    SkRuntimeShaderBuilder builder(solid ? solidMaterialEffect() :
+    SkRuntimeShaderBuilder builder(lane>=0 ? packedMaterialEffect() : solid ? solidMaterialEffect() :
         watercolorWash?watercolorWashEffect(true):dryWet?dryWetEffect(true):
         crayon?crayonMaterialEffect():config.algorithmVersion==4?vectorMaterialEffect(image.colorType()==kAlpha_8_SkColorType):config.materialVersion==2?materialV2Effect():materialEffect());
-    builder.child("coverage")=image.makeShader(SkSamplingOptions(SkFilterMode::kLinear),local);
+    builder.child("coverage")=lane>=0?image.makeRawShader(SkSamplingOptions(SkFilterMode::kLinear),local):image.makeShader(SkSamplingOptions(SkFilterMode::kLinear),local);
     const auto rgba=foundation::boardColor(mode,config.color);
     builder.uniform("paint")=SkV4{float(rgba[0]),float(rgba[1]),float(rgba[2]),float(rgba[3]*config.opacity)};
+    if(lane>=0)builder.uniform("lane")=SkV4{float(lane==0),float(lane==1),float(lane==2),float(lane==3)};
     if (solid) {
         builder.uniform("edge") = config.materialVersion == 2 ? .045F : .035F;
     } else if(dryWet){
@@ -552,7 +572,10 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
     for(int y=clip.top();y<clip.bottom();y+=extent)for(int x=clip.left();x<clip.right();x+=extent){
         const auto w=std::min(extent,clip.right()-x),h=std::min(extent,clip.bottom()-y);
         if(canCull&&!SkRect::Intersects(support,SkRect::MakeXYWH(float(x),float(y),float(w),float(h))))continue;
-        if(!SkIRect::Intersects(SkIRect::MakeXYWH(x,y,w,h),deviceClip))continue;
+        const auto tileRect=SkIRect::MakeXYWH(x,y,w,h);
+        if(!SkIRect::Intersects(tileRect,deviceClip))continue;
+        if(grid && grid->bodyClip && !SkIRect::Intersects(tileRect,*grid->bodyClip))continue;
+        int lane=-1;
         const auto shade = [&](const SkImage& image) {
             canvas.save();canvas.resetMatrix();canvas.clipRect(SkRect::MakeXYWH(float(x),float(y),float(w),float(h)));
             // The tile remains unchanged for exact coverage/filter parity. Only
@@ -566,12 +589,14 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
             }
             if(work)work->compositedPixels+=std::uint64_t(shaded.width())*shaded.height();
             canvas.setMatrix(matrix);
-            compositeCompactCoverage(canvas,image,config,seed,x,y,coverageScale,mode);
+            compositeCompactCoverage(canvas,image,config,seed,x,y,coverageScale,mode,lane);
             canvas.restore();
         };
         if (round && !round->staging()) {
             if (auto image=round->lookup(x,y,w,h)) {
                 if (execution) execution->reusePixels();
+                if(image->width()==1 && image->height()==1 && w>1)continue;
+                if(auto packed=round->packed(canvas.recordingContext(),x,y,w,h,lane))image=std::move(packed);
                 shade(*image);
                 continue;
             }
@@ -630,6 +655,13 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
             try {image = round->remember(x,y,*tile);}
             catch (const std::bad_alloc&) {round = nullptr;}
         }
+#if defined(__ANDROID__)
+        if(round && round->staging() && std::uint64_t(clip.width())*clip.height()>=8000000){
+            bool empty=false;
+            image=round->previewSample(*tile,empty);
+            if(empty)continue;
+        }
+#endif
         if (!image) image=allocationOwner->sample(*tile);
         shade(*image);
     }
@@ -863,7 +895,9 @@ bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushCon
                 if(canCull_){SkIRect rounded;support_.roundOut(&rounded);if(!shaded.intersect(rounded))shaded=SkIRect::MakeEmpty();}
                 canvas.save(); canvas.resetMatrix(); canvas.clipIRect(shaded); canvas.setMatrix(matrix_);
                 if(work)work->compositedPixels+=std::uint64_t(shaded.width())*shaded.height();
-                compositeCompactCoverage(canvas,*image,config,seed,x_,y_,coverageScale_,mode);
+                int lane=-1;
+                if(auto packed=round->packed(canvas.recordingContext(),x_,y_,w,h,lane))image=std::move(packed);
+                compositeCompactCoverage(canvas,*image,config,seed,x_,y_,coverageScale_,mode,lane);
                 canvas.restore();
                 x_+=extent;if(x_>=clip_.right()){x_=clip_.left();y_+=extent;}
                 done_=y_>=clip_.bottom();return done_;

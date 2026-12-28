@@ -1062,6 +1062,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::unique_ptr<semantic::PreparedOperationIntent> explicitIntent_;
   std::optional<interaction::EditorHistory::PreparedEntry> explicitIntentHistory_;
   bool explicitIntentActive_ = false;
+  bool explicitCacheBudget_=false;
   render::SkiaRenderer skiaRenderer_;
   std::uint64_t erasePresentationInputRevision_=1;
   [[nodiscard]] render::TransientDisplayIdentity eraseDisplayIdentity()const noexcept;

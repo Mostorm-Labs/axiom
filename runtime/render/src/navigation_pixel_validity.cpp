@@ -179,7 +179,7 @@ bool NavigationRegions::subtract(Rect damage){
     *this=next;return true;
 }
 MaskPixelDifference maskPixelDifference(std::span<const ReferenceTraversalEntry> before,
-        std::span<const ReferenceTraversalEntry> after,bool canonicalPlane) noexcept {
+        std::span<const ReferenceTraversalEntry> after,bool canonicalPlane,bool isolatedRound) noexcept {
     if(before.size()!=after.size()||before.size()>(canonicalPlane?kMaxAppendWitnessEntries:512))return {};
     MaskPixelDifference result{true,{}};std::size_t work=0;
     for(std::size_t i=0;i<before.size();++i){const auto& a=before[i];const auto& b=after[i];
@@ -201,7 +201,12 @@ MaskPixelDifference maskPixelDifference(std::span<const ReferenceTraversalEntry>
             const auto n=commands(mask);if(n>16384-work)return {};work+=n;
         }
         if(x==y)continue;
-        if(!whole(a))return {};
+        if(!whole(a)){
+            const auto* ink=std::get_if<CompactStrokeReferenceCommand>(&a.command);
+            if(!isolatedRound || !ink || a.geometryChunked || b.geometryChunked ||
+               x.empty() || y.empty() || ink->content.get().stroke.config.algorithmVersion!=1 ||
+               ink->content.get().stroke.config.family!=foundation::InkFamily::kRound)return {};
+        }
         std::size_t last=0;bool common=false;
         for(const auto& old:x){const auto found=std::find_if(y.begin(),y.end(),[&](const auto& m){return m.id==old.id;});
             if(found!=y.end()){

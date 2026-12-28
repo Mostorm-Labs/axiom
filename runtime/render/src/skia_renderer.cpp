@@ -452,6 +452,12 @@ struct SkiaRenderer::NavigationCache final {
         if(!inkReplayBasis(target,plan,canvas,epoch))return {};
         const auto& after=plan.referenceDrawList.entries;
         const auto full=SkIRect::MakeWH(image->width(),image->height());
+        if(after.size()<=cache.options.maxEntries){
+            const auto* area=cache.firstRoundRepair(sceneCacheFrame);
+            if(!area || !prepared || !context || context!=canvas.recordingContext() ||
+               frame->camera!=plan.frame.camera || !valid.full(worldBounds()))return {};
+            return inkRegion(*area);
+        }
         // Navigation dirties the new stroke's area on commit, but the
         // captured image still contains every pixel of the PREVIOUS plane.
         // A cross-scene rebind clears sceneCacheFrame and cannot qualify.
@@ -535,6 +541,47 @@ struct SkiaRenderer::NavigationCache final {
                          std::uint64_t epoch, ImageResourceResolver* images, SkiaTextResources* text) const {
         const auto& list = plan.referenceDrawList;
         const auto& metrics = plan.frame.metrics;
+        // A first permanent mask changes the isolation and rounding of a
+        // previously clean stroke. Only reuse an already isolated plane.
+        if(cache.options.roundTextureBytes && context && context==canvas.recordingContext() &&
+           sources && !list.entries.empty() && list.entries.size()<=64 &&
+           sources->entries.size()==list.entries.size() && inkReplayBasis(target,plan,canvas,epoch) &&
+           std::equal(sources->entries.begin(),sources->entries.end(),list.entries.begin(),
+               [](const auto& a,const auto& b){return a.colorMode==b.colorMode;}) &&
+           frame->camera==plan.frame.camera && inkIsolation && internal::requiresInkIsolation(plan) &&
+           frame->sceneReadToken < plan.frame.sceneReadToken && valid.full(worldBounds()) &&
+           std::all_of(list.entries.begin(),list.entries.end(),[&](const auto& e){
+               const auto* c=std::get_if<CompactStrokeReferenceCommand>(&e.command);
+               return c && !e.geometryChunked && !e.record.eraseMasks.empty() && !cache.hasPixels(e) &&
+                   e.presentationOpacity==1 && c->content.get().stroke.config.algorithmVersion==1 &&
+                   c->content.get().stroke.config.family==foundation::InkFamily::kRound;
+           })){
+            const auto change=internal::maskPixelDifference(sources->entries,list.entries,true,true);
+            if(change.compatible && change.damage){
+                const auto area=inkClip(plan,*change.damage);
+                if(area && !area->isEmpty() && std::int64_t(area->width())*area->height()<
+                   std::int64_t(image->width())*image->height()/2){
+                    {
+                        SkAutoCanvasRestore restore(&canvas,true);
+                        canvas.clipIRect(*area);
+                        internal::drawReferenceBackgroundToSkCanvas(canvas,plan);
+                    }
+                    // Keep the clip and layer bounds of every submitted tile
+                    // intact. Restore the exterior last because intersecting
+                    // tiles may also have painted outside the repair.
+                    internal::CompactDeviceGrid grid{0,0,image->width(),image->height(),&*area};
+                    internal::drawValidatedReferenceRangeToSkCanvas(canvas,plan,0,list.entries.size(),images,text,true,&cache,&grid);
+                    SkAutoCanvasRestore restore(&canvas,true);
+                    canvas.clipIRect(*area,SkClipOp::kDifference);
+                    drawScenePixels(canvas);
+                    ++cache.work.roundRepairFrames;
+                    cache.work.roundRepairPixels+=std::uint64_t(area->width())*area->height();
+                    ++cache.work.eraseDamageFrames;
+                    cache.work.eraseDamagePixels+=std::uint64_t(area->width())*area->height();
+                    return true;
+                }
+            }
+        }
         const auto& damage = cache.localDamage();
         if (!damage.bounded || !sceneCacheFrame || cache.frameSequence() - 1 != sceneCacheFrame ||
             !sameTarget(&target, plan.frame) || !matches(&target, *frame) ||
@@ -1543,7 +1590,8 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
         ? navigationCache_ : nullptr;
     const auto replaySource=cache&&preparation&&gpuContext&&renderCacheOptions_.enabled&&
         renderCacheOptions_.gpuCoverageCandidate&&!renderCacheOptions_.tileCandidate&&!retainedAcquisition&&
-        plan.referenceDrawList.entries.size()>renderCacheOptions_.maxEntries?navigationCache_:nullptr;
+        (plan.referenceDrawList.entries.size()>renderCacheOptions_.maxEntries ||
+         (navigationCache_&&cache->firstRoundRepair(navigationCache_->sceneCacheFrame)))?navigationCache_:nullptr;
     const auto inkReplay=replaySource?replaySource->canonicalInkReplay(
         provider,plan,*acquired.frame.surface->getCanvas(),resourceEpoch_,*cache):std::nullopt;
     AXIOM_PREPARED_TRACE(preparedTrace,preparedGeometry_,"canonical");
@@ -1650,6 +1698,7 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
                 if(shared||reservation){
                     resources::ResourceLease lease(resourceBudget_,reservation.value_or(0));
                     auto candidate=std::make_shared<NavigationCache>();candidate->lease=std::move(lease);candidate->prepared=shared;
+                    candidate->context=acquired.frame.surface->recordingContext();
                     candidate->provider=&provider;candidate->image=shared?shared->image:acquired.frame.surface->makeImageSnapshot();
                     candidate->frame=std::make_unique<FrameState>(plan.frame);
                     candidate->transform=plan.referenceDrawList.worldToView;
@@ -3052,7 +3101,8 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
          std::uint64_t(acquired.frame.surface->width())*acquired.frame.surface->height()*16<=renderCacheOptions_.sharedMaxBytes))
         ?navigationCache_:nullptr;
     std::optional<internal::SkiaRenderCache::InkReplay> initialErase;
-    if(seed && std::all_of(plan.referenceDrawList.entries.begin(),plan.referenceDrawList.entries.end(),[](const auto& entry){
+    if(seed && (!renderCacheOptions_.roundTextureBytes || seed->context==canvas->recordingContext()) &&
+       std::all_of(plan.referenceDrawList.entries.begin(),plan.referenceDrawList.entries.end(),[](const auto& entry){
         const auto* stroke=std::get_if<CompactStrokeReferenceCommand>(&entry.command);
         if(!stroke || entry.geometryChunked || entry.presentationOpacity!=1)return false;
         const auto& config=stroke->content.get().stroke.config;
@@ -3546,6 +3596,7 @@ void SkiaRenderer::takePreviewCoverage(SkiaRenderer& preview) noexcept {
     if(!preview.recentCoverage_ || preview.recentCoverage_->empty())return;
     try {
         if(!renderCache_)renderCache_=std::make_shared<internal::SkiaRenderCache>();
+        if(renderCacheOptions_.roundTextureBytes && renderCache_->previewCoverage)preview.recentCoverage_->inherit(*renderCache_->previewCoverage);
         renderCache_->previewCoverage=std::move(preview.recentCoverage_);
     }catch(const std::bad_alloc&){}
 }

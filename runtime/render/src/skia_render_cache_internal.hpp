@@ -135,6 +135,9 @@ class SkiaRenderCache final {
     [[nodiscard]] bool sameInkPlane(std::uint64_t frame)const noexcept{
         return frame && frame==inkPlaneFrame_ && sourceAdmission_;
     }
+    [[nodiscard]] const SkIRect* firstRoundRepair(std::uint64_t frame) const noexcept {
+        return frame && frame==roundBase_ && sourceAdmission_ ? &roundClip_ : nullptr;
+    }
     [[nodiscard]] const SkRegion* maskRepair(std::uint64_t frame)const noexcept {
         return frame && frame==maskBaseFrame_ && sourceAdmission_ ? &maskRegion_ : nullptr;
     }
@@ -386,6 +389,16 @@ class SkiaRenderCache final {
         resources::ResourceClass kind=resources::ResourceClass::kScratch);
     Preparation allocationFailure_=Preparation::kResourcePending;
     void flushPreparation();
+    // A pending stream owns a private composite through [0, preparationCursor_).
+    // Repair that prefix under a clip, then resume the suffix without a clip.
+    std::size_t roundPrefix_=0;
+    std::uint64_t roundBase_=0;
+    SkIRect roundClip_=SkIRect::MakeEmpty();
+    bool cleanRoundStream_=false;
+    static SkIRect roundLayerClip(const FramePlan&,const ReferenceTraversalEntry&);
+    SkIRect firstRoundDamage(const FramePlan&,const RenderGroupManager::Update&) const;
+    void drawStreamedRound(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,
+                           ImageResourceResolver*,SkiaTextResources*);
     std::size_t preparationCursor_=0;
     bool ensureScratch(SkCanvas&,bool mandatory=false);
     SkMatrix entryMatrix(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&)const;
