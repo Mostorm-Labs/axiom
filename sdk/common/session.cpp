@@ -678,6 +678,96 @@ class Session::Impl {
 #if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
 #include "importers/nearhub/nearhub_import.inl"
 #endif
+    J templateCommand(const std::string& command, const J& j) {
+        using namespace interaction::internal;
+        TemplateRequest input{};
+        try {
+            const auto& basis = j.at("basis");
+            if (!basis.is_object() || basis.size() != 3 ||
+                rawId(basis.at("documentId")) != *owner->documentId() ||
+                basis.at("target") != jsonTarget(target())) return error("STALE");
+            input.generation = decimal(basis.at("generation"));
+            const auto unit = [](const J& value) {
+                if (!value.is_number()) throw std::invalid_argument("unit");
+                const double number = value.get<double>();
+                if (!std::isfinite(number) || number < 0 || number > 1)
+                    throw std::invalid_argument("unit");
+                return static_cast<float>(number);
+            };
+            if (command != "readTemplatePermission")
+                input.permissionRevision = decimal(j.at("permissionRevision"));
+            if (command == "readTemplatePermission") {
+                if (j.size() != 2) return error("INVALID_ARGUMENT");
+                input.action = TemplateAction::authorize;
+            } else if (command == "instantiateTemplate") {
+                const auto& shape = j.at("template");
+                const auto& color = j.at("theme");
+                if (j.size() != 5 || shape.size() != 3 || shape.at("kind") != "rectangle" ||
+                    !color.is_array() || color.size() != 4) return error("INVALID_ARGUMENT");
+                input.action = TemplateAction::create;
+                if (!shape.at("width").is_number() || !shape.at("height").is_number()) return error("INVALID_ARGUMENT");
+                input.width = shape.at("width").get<double>();
+                input.height = shape.at("height").get<double>();
+                if (!(input.width > 0 && input.width <= 100000 && input.height > 0 && input.height <= 100000))
+                    return error("INVALID_ARGUMENT");
+                std::transform(color.begin(), color.end(), input.fill.begin(), unit);
+            } else if (command == "readTemplateInstance") {
+                if (j.size() != 4) return error("INVALID_ARGUMENT");
+                input.action = TemplateAction::inspect;
+                input.ids.instance = rawId(j.at("instanceId"));
+            } else {
+                const auto& script = j.at("script");
+                const auto& budget = j.at("budget");
+                const auto& creation = j.at("creation");
+                const auto& commit = creation.at("commit");
+                if (j.size() != 6 || creation.size() != 6 || commit.size() != 3 ||
+                    !budget.is_number_unsigned() || !script.is_array() || script.empty())
+                    return error("INVALID_ARGUMENT");
+                if (budget != 1 || script.size() != 1) return error("BUDGET_EXCEEDED");
+                input.ids = {rawId(creation.at("definitionId")), rawId(creation.at("sourceId")),
+                             rawId(creation.at("instanceId")), rawId(creation.at("materializedId"))};
+                input.creation = {rawId(commit.at("operationId")), decimal(commit.at("runtimeEpoch")),
+                                  decimal(commit.at("ordinal")), decimal(creation.at("generation"))};
+                const auto& step = script.front();
+                if (rawId(step.at("target")) != input.ids.materialized) return error("PERMISSION_DENIED");
+                if (step.at("op") == "setOpacity" && step.size() == 3) {
+                    input.action = TemplateAction::setOpacity;
+                    input.opacity = unit(step.at("value"));
+                } else if (step.at("op") == "clearOpacity" && step.size() == 2) {
+                    input.action = TemplateAction::clearOpacity;
+                } else return error("PERMISSION_DENIED");
+            }
+        } catch (...) { return error("INVALID_ARGUMENT"); }
+
+        const auto result = runtime::RuntimePlatformAccess::runTemplate(*owner, input);
+        if (result.status == TemplateStatus::denied) return error("PERMISSION_DENIED");
+        if (result.status == TemplateStatus::stale) return error("STALE");
+        if (result.status != TemplateStatus::success) return error("REJECTED");
+        if (input.action == TemplateAction::authorize)
+            return {{"ok",true},{"value",std::to_string(result.permissionRevision)}};
+
+        J value = J::object();
+        if (input.action == TemplateAction::create || input.action == TemplateAction::inspect) {
+            const auto& ids = result.ids;
+            value = {{"definitionId",hexId(ids.definition)},{"sourceId",hexId(ids.source)},
+                     {"instanceId",hexId(ids.instance)},{"materializedId",hexId(ids.materialized)}};
+        }
+        if (input.action == TemplateAction::inspect) {
+            value["generation"] = std::to_string(input.generation);
+            value["template"] = {{"kind","rectangle"},{"width",result.width},{"height",result.height}};
+            value["theme"] = result.fill;
+            value["sourceOpacity"] = result.sourceOpacity;
+            value["opacity"] = result.opacity;
+            value["overridden"] = result.overridden;
+        } else {
+            const auto& commit = result.commit;
+            value["generation"] = std::to_string(commit.generation);
+            value["commit"] = {{"operationId",hexId(commit.operation)},{"runtimeEpoch",std::to_string(commit.epoch)},
+                               {"ordinal",std::to_string(commit.ordinal)}};
+        }
+        return {{"ok",true},{"value",std::move(value)}};
+    }
+
     J dispatch(const std::string& command, const J& j, std::vector<std::uint8_t> bytes) {
         using K = runtime::CanvasControlPayloadKind;
         if (command == "version") {
@@ -1659,6 +1749,11 @@ class Session::Impl {
                 return error(result.error==runtime::ProgrammaticInkError::kInvalid?"INVALID_ARGUMENT":result.error==runtime::ProgrammaticInkError::kPermission?"PERMISSION_DENIED":result.error==runtime::ProgrammaticInkError::kBusy?"BUSY":result.error==runtime::ProgrammaticInkError::kStale?"STALE":"REJECTED");
             return {{"ok",true},{"changed",result.changed},{"commit",{{"operationId",hexId(result.operationId)},
                 {"runtimeEpoch",std::to_string(result.runtimeEpoch)},{"ordinal",std::to_string(result.ordinal)}}}};
+        }
+        if (command == "readTemplatePermission" || command == "instantiateTemplate" ||
+            command == "readTemplateInstance" || command == "runTemplateScript") {
+            if (!bytes.empty()) return error("INVALID_ARGUMENT");
+            return templateCommand(command, j);
         }
         if (command == "beginIntentGroup" || command == "readIntentGroup" || command == "finishIntentGroup") {
             if (!bytes.empty() || j.size()!=3 || !j.contains("basis") || !j.contains("groupId")) return error("INVALID_ARGUMENT");

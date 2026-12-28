@@ -1,4 +1,5 @@
 #pragma once
+#include "canvas/interaction/internal/template_command.hpp"
 
 #include "canvas/semantic/object_record.hpp"
 #include "canvas/semantic/operation.hpp"
@@ -45,6 +46,7 @@ using FirstComponentBuilder = std::optional<semantic::Operation> (*)(
 enum class ComponentEdit { sourceOpacity, setOpacity, clearOpacity, detach };
 class FirstComponentSubmitter final {
  public:
+    [[nodiscard]] static TemplateResult runTemplate(CanvasEditingRuntime&, const TemplateRequest&);
     [[nodiscard]] static std::optional<semantic::CanonicalCommitStamp> edit(
         CanvasEditingRuntime&, const semantic::SemanticReadView&, const FirstComponentReceipt&,
         ComponentEdit, float opacity = 0);

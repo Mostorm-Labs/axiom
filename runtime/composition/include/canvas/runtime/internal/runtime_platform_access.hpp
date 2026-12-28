@@ -1,4 +1,5 @@
 #pragma once
+#include "canvas/interaction/internal/template_command.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -63,6 +64,8 @@ struct NearHubShapeBatchReceipt final {
 // Transitional internal bridge for platform migration. It never owns a core.
 class RuntimePlatformAccess final {
  public:
+  [[nodiscard]] static interaction::internal::TemplateResult runTemplate(
+      RuntimeComposition&, const interaction::internal::TemplateRequest&);
   [[nodiscard]] static RuntimeCompositionCore& core(RuntimeComposition&) noexcept;
   [[nodiscard]] static ShapeCommandReceipt createShape(RuntimeComposition&, const ShapeCreateRequest&);
   [[nodiscard]] static NearHubShapeBatchReceipt createNearHubShapeBatch(

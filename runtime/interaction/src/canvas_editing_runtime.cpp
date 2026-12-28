@@ -2168,6 +2168,82 @@ bool CanvasEditingRuntime::insertProgrammaticShapesGrouped(
   } catch (...) { if(explicitIntentActive_)abortExplicitIntent();return false; }
 }
 
+internal::TemplateResult internal::FirstComponentSubmitter::runTemplate(
+    CanvasEditingRuntime& owner, const TemplateRequest& input) try {
+  using namespace semantic;
+  TemplateResult out;
+  if (std::this_thread::get_id() != owner.ownerThread_ || owner.publicationCallbackActive_ ||
+      owner.emptyFrameRequestActive_ || owner.frameRecoveryActive_ || owner.frameCompensationActive_ ||
+      owner.designIdReserved() || owner.explicitIntentActive_) return {};
+  if (!owner.multiSelectionPermissionAllowed_) {
+    out.status = TemplateStatus::denied;
+    return out;
+  }
+  const auto view = owner.captureSemanticReadView();
+  if (!view || !owner.ownsSemanticReadView(*view)) return {};
+  out.permissionRevision = owner.multiSelectionPermissionRevision_;
+  if (view->generation().value() != input.generation ||
+      (input.action != TemplateAction::authorize && input.permissionRevision != out.permissionRevision)) {
+    out.status = TemplateStatus::stale;
+    return out;
+  }
+  out.status = TemplateStatus::success;
+  if (input.action == TemplateAction::authorize) return out;
+  if (input.action == TemplateAction::create) {
+    FirstComponentRequest request;
+    request.shape = ShapeContent{1, input.width, input.height, {}};
+    const auto& c = input.fill;
+    request.properties.entries = {{0x100U, FillStyleValue{SolidFill{{c[0], c[1], c[2], c[3]}}}}};
+    const auto result = submit(owner, request, &buildFirstComponentOperation);
+    if (!result) return {};
+    const auto& ids = result->ids;
+    out.ids = {ids.definition, ids.source, ids.instance, ids.materialized};
+    out.commit = {ids.operation.value(), result->stamp.runtime_epoch.value(),
+                  result->stamp.ordinal.value(), result->generation.value()};
+    return out;
+  }
+  const auto& ids = input.ids;
+  if (input.action == TemplateAction::inspect) {
+    const auto* state = view->designState();
+    const auto* live = view->find(ids.instance);
+    if (!state || !live || view->size() != 1 || !view->manifest()) return {};
+    const auto child = semantic::internal::componentOccurrence(*state, *live, *view->manifest());
+    if (!child || !owner.ownsSemanticReadView(*view)) return {};
+    const auto& definition = state->definitions.front();
+    const auto& source = definition.source_objects.front();
+    const auto& shape = std::get<ShapeContent>(source.content);
+    if (shape.shape_kind != 1) return {};
+    out.ids = {definition.definition_id, source.id, live->id, child->id};
+    out.width = shape.width;
+    out.height = shape.height;
+    out.overridden = !std::get<ComponentInstanceContentV1>(live->content).overrides.empty();
+    for (const auto& p : source.properties.entries)
+      if (p.field_id == 3) out.sourceOpacity = std::get<float>(p.value);
+    bool solid = false;
+    for (const auto& p : child->properties.entries) {
+      if (p.field_id == 3) out.opacity = std::get<float>(p.value);
+      if (p.field_id == 0x100U) {
+        const auto& color = std::get<SolidFill>(std::get<FillStyleValue>(p.value)).color;
+        out.fill = {color.r, color.g, color.b, color.a};
+        solid = true;
+      }
+    }
+    return solid ? out : TemplateResult{};
+  }
+  if (input.action != TemplateAction::setOpacity && input.action != TemplateAction::clearOpacity) return {};
+  const auto& c = input.creation;
+  const FirstComponentReceipt receipt{
+      {OperationId{c.operation}, ids.definition, ids.source, ids.instance, ids.materialized},
+      SemanticGeneration{c.generation}, {RuntimeEpoch{c.epoch}, CommitOrdinal{c.ordinal}}};
+  const auto action = input.action == TemplateAction::setOpacity ? ComponentEdit::setOpacity : ComponentEdit::clearOpacity;
+  const auto stamp = edit(owner, *view, receipt, action, input.opacity);
+  if (!stamp) return {};
+  const auto& applied = *owner.lastAppliedCommit_;
+  out.commit = {applied.operation_id.value(), stamp->runtime_epoch.value(), stamp->ordinal.value(),
+                applied.after_generation.value()};
+  return out;
+} catch (...) { return {}; }
+
 std::optional<internal::FirstComponentReceipt> internal::FirstComponentSubmitter::submit(
     CanvasEditingRuntime& owner, const FirstComponentRequest& request, FirstComponentBuilder builder) try {
   using namespace semantic;

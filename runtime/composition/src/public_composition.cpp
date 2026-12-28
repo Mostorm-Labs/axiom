@@ -1,4 +1,5 @@
 #include "canvas/runtime/runtime_composition.hpp"
+#include "../../interaction/src/first_component_intent.hpp"
 
 #include "canvas/runtime/canvas_runtime_facade.hpp"
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
@@ -70,6 +71,13 @@ class RuntimeComposition::Impl final {
 };
 RuntimeCompositionCore& RuntimePlatformAccess::core(RuntimeComposition& owner) noexcept {
   return owner.impl_->core;
+}
+interaction::internal::TemplateResult RuntimePlatformAccess::runTemplate(
+    RuntimeComposition& owner, const interaction::internal::TemplateRequest& request) {
+  if (std::this_thread::get_id() != owner.impl_->ownerThread || owner.impl_->sink.active) return {};
+  auto& core = owner.impl_->core;
+  if (core.state_ != RuntimeCompositionState::kReady || !core.runtime_) return {};
+  return interaction::internal::FirstComponentSubmitter::runTemplate(*core.runtime_, request);
 }
 ShapeCommandReceipt RuntimePlatformAccess::createShape(RuntimeComposition& owner, const ShapeCreateRequest& request) {
   return static_cast<CanvasRuntimeFacade&>(owner.impl_->core.controlFacade()).createShape(request);
