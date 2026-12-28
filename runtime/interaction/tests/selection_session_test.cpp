@@ -102,17 +102,44 @@ public:
     std::size_t size() const noexcept override {return records.size();}
     bool contains(const ObjectId& value) const noexcept override {return find(value)!=nullptr;}
     const canvas::semantic::ObjectRecord* find(const ObjectId& value) const noexcept override {
-        for(const auto& r:records)if(r.id==value)return &r;return nullptr;
+        for (const auto& r : records) {
+            if (r.id == value) return &r;
+        }
+        return nullptr;
     }
     std::vector<canvas::semantic::ObjectRecord> allObjects() const override {return records;}
     std::vector<canvas::semantic::ObjectRecord> children(const std::optional<ObjectId>& parent) const override {
         std::vector<canvas::semantic::ObjectRecord> result;
-        for(const auto& r:records)if(r.placement.parent_id==parent)result.push_back(r);return result;
+        for (const auto& r : records) {
+            if (r.placement.parent_id == parent) result.push_back(r);
+        }
+        return result;
     }
     void add(unsigned value,canvas::semantic::ObjectKind kind,std::optional<ObjectId> parent={}) {
         canvas::semantic::ObjectRecord r;r.id=id(value);r.kind=kind;r.kind_version=1;r.placement.parent_id=parent;records.push_back(r);
     }
 };
+void large_acquisitions_preserve_first_hit_order_and_remove_descendants() {
+    using K=canvas::semantic::ObjectKind;
+    HierarchyFixture store;
+    store.add(1,K::kSection);
+    std::vector<ObjectId> candidates,expected;
+    for (unsigned i=130;i>1;--i) {
+        store.add(i,K::kShape,i%2 ? std::optional{id(1)} : std::nullopt);
+        candidates.insert(candidates.end(),{id(i),id(i)});
+        if (i%2==0) expected.push_back(id(i));
+    }
+    candidates.push_back(id(1));
+    expected.push_back(id(1));
+    SelectionSession session;
+    const auto roots=session.resolveRoots(candidates,store);
+    assert(roots && *roots==expected);
+    assert(session.applyAcquisition(candidates,SelectionCombineMode::kReplace,session.revision()));
+    assert(session.selected().size()==130 && session.primary()==id(130));
+    assert(session.applyAcquisition(candidates,SelectionCombineMode::kAdd,session.revision()));
+    assert(session.selected().size()==130 && session.primary()==id(130));
+}
+
 void hierarchy_roots_are_stable_scoped_and_nonredundant() {
     using K=canvas::semantic::ObjectKind;HierarchyFixture store;
     store.add(1,K::kSection);store.add(2,K::kShape,id(1));store.add(3,K::kShape,id(1));store.add(4,K::kShape);
@@ -180,6 +207,7 @@ int main() {
     replace_empty_clears_add_empty_preserves();
     stale_acquisition_does_not_overwrite();
     duplicate_roots_are_unique();
+    large_acquisitions_preserve_first_hit_order_and_remove_descendants();
     hierarchy_roots_are_stable_scoped_and_nonredundant();
     missing_or_cyclic_ancestors_are_explicitly_incomplete();
     return 0;

@@ -84,9 +84,12 @@ struct RenderCacheWork final {
     std::uint64_t executionPending=0,executionRejected=0,executionAllocationDenials=0,executionTargetMismatches=0,executionPixelReuses=0;
     // Actual destination area admitted for continuous local-erase feedback.
     std::uint64_t eraseFullFrames=0,eraseDamageFrames=0,eraseDamagePixels=0;
+    // Per-source work inside damage frames, measured in device pixels.
+    std::uint64_t eraseCulledSources=0,eraseScratchClears=0,eraseScratchClearPixels=0;
     std::uint64_t bodyTileBuilds=0,bodyTileHits=0,maskTileUpdates=0,maskPrimitiveDraws=0,maskTileResets=0;
     std::size_t inkLayerBytes=0;
     std::uint64_t bodyPixelBuilds=0,bodyPixelHits=0;
+    std::uint64_t materialPatches=0,materialPatchPixels=0,materialCropPixels=0;
     std::size_t bodyPixelBytes=0;
     std::uint64_t hits=0,misses=0,rasterizedGroups=0,directGroups=0,evictions=0;
     std::size_t retainedBytes=0,entries=0;

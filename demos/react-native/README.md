@@ -38,7 +38,7 @@ python3.12 demos/react-native/prepare.py ios \
 ```
 
 Open the corresponding Xcode workspace below and build Release. The four hosts
-use local packages even when the SDK release omits RN publication. For packaged
+use private local packages. RN publication has retired. For packaged
 inputs use the same checkout and set AXIOM_BUILD_NUMBER to the matching Build.
 The host lock and installed adapter, runtime and Demo entry are checked on preparation.
 

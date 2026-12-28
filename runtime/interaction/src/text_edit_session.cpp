@@ -1106,8 +1106,11 @@ std::optional<semantic::ObjectRecord> TextEditSession::presentation() {
         for(auto offset=start;offset<stop;){auto next=offset+1;while(next<stop && styles[next]==styles[offset])++next;
             if(next<stop && visible[next]>=0xDC00 && visible[next]<=0xDFFF)++next;
             const auto value=utf8(visible.substr(offset,next-offset));if(!value)return std::nullopt;p.runs.push_back({*value,styles[offset]});offset=next;}
-        if(p.runs.empty())p.runs.push_back({"",style_});content.document.paragraphs.push_back(std::move(p));++index;
-        if(end==std::u16string::npos)break;start=end+1;
+        if (p.runs.empty()) p.runs.push_back({"", style_});
+        content.document.paragraphs.push_back(std::move(p));
+        ++index;
+        if (end == std::u16string::npos) break;
+        start = end + 1;
     }while(start<=visible.size());
     if(auto* table=std::get_if<TableContent>(&object.content)){
         const auto i=tableCellIndex(*table,targetRow_,targetColumn_);if(!i)return {};table->cells[*i].text=std::move(content);

@@ -71,11 +71,10 @@ jobs:
           sparse-checkout: |
             /*
             !/docs/
-            !/.aegis/results/
+            !/verification/fixtures/g5/
             !/verification/corpus/
             !/verification/evidence/
             !/verification/pocs/
-            !/verification/runtime_qualification/platform/web/axiom_ink_playground_web.wasm
             ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
             ${{ !github.event.repository.private && '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf' || '' }}
       - id: retry
@@ -111,7 +110,7 @@ jobs:
         run: |
           python tools/bootstrap_deps.py --node || exit /b 1
           set "PATH=%CD%\.deps\node;%PATH%"
-          python -m unittest tools.release.tests.test_preview_package tools.release.tests.test_consumer_package tools.release.tests.test_npm_publish tools.release.tests.test_native_package tools.release.tests.test_version_identity -v || exit /b 1
+          python -m unittest tools.release.tests.test_preview_package tools.release.tests.test_consumer_package tools.release.tests.test_npm_publish tools.release.tests.test_parallel_native tools.release.tests.test_version_identity -v || exit /b 1
       - name: Locked SDK and Windows tests
         timeout-minutes: 55
         shell: cmd

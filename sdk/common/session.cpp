@@ -1145,7 +1145,17 @@ class Session::Impl {
             if (lost)
                 return {{"ok", true}, {"pending", false}, {"lost", true}};
             auto result=adapter->frame(j.value("force", false));
-            if(facade().transientInkActive()||runtime::RuntimePlatformAccess::cpuPendingStatus(*owner).reserved)result["retry"]=true;
+            const auto cpu=runtime::RuntimePlatformAccess::cpuPendingStatus(*owner);
+#if defined(__EMSCRIPTEN__)
+            // Down reserves space for a possible erase. Once its preview is
+            // current, only new input, a completion or real frame work can
+            // advance it. Preserve adapter retries, sealed intents and laser.
+            if(facade().transientInkActive()||cpu.pending||cpu.requestReady)result["retry"]=true;
+            if(cpu.requestReady||cpu.suspended)result["workerPoll"]=true;
+            if(cpu.failed)result["workerFailures"]=std::to_string(cpu.failed);
+#else
+            if(facade().transientInkActive()||cpu.reserved)result["retry"]=true;
+#endif
             return result;
         }
         if (command == "state")
@@ -2355,6 +2365,61 @@ class Session::Impl {
             input::PlatformPointerSample p;
             p.source = j.at("source");
             p.pointer = j.at("pointer");
+#if defined(__EMSCRIPTEN__)
+            // Private Web transport. Each little-endian record contains a DOM
+            // nanosecond timestamp (f64), five f32 values and four flag bits.
+            // Validate the entire contiguous Move before touching ingress.
+            if (j.contains("moveCount")) {
+                constexpr std::size_t stride = 32;
+                const auto count = unsignedValue(j.at("moveCount"), 64);
+                if (count == 0 || bytes.size() != count * stride || j.at("phase") != 1 ||
+                    p.source < 1 || p.source > 3 || !p.pointer ||
+                    sequence > std::numeric_limits<std::uint64_t>::max() - count)
+                    return error("INVALID_INPUT");
+                const auto id = std::pair{p.source, p.pointer};
+                const auto contact = contacts.find(id);
+                if (contact == contacts.end()) return error("INPUT_REJECTED");
+                auto previous = contactTimes.at(id);
+                input::PlatformPointerBatch batch;
+                batch.samples.reserve(count);
+                p.capabilities.tool = p.source == 3 ? input::PointerTool::kFinger
+                                      : p.source == 2 ? input::PointerTool::kPen
+                                                      : input::PointerTool::kUnknown;
+                p.phase = input::PointerPhase::kMove;
+                for (std::size_t i = 0; i < count; ++i) {
+                    const auto* row = bytes.data() + i * stride;
+                    double timestamp;
+                    std::uint32_t flags;
+                    std::memcpy(&timestamp, row, 8);
+                    std::memcpy(&p.x, row + 8, 4);
+                    std::memcpy(&p.y, row + 12, 4);
+                    std::memcpy(&p.pressure, row + 16, 4);
+                    std::memcpy(&p.contact.width, row + 20, 4);
+                    std::memcpy(&p.contact.height, row + 24, 4);
+                    std::memcpy(&flags, row + 28, 4);
+                    if (!(timestamp > 0 && timestamp < 0x1p64) || std::trunc(timestamp) != timestamp ||
+                        !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.pressure) ||
+                        !std::isfinite(p.contact.width) || !std::isfinite(p.contact.height) || flags > 15)
+                        return error("INVALID_INPUT");
+                    p.timestampNs = static_cast<std::uint64_t>(timestamp);
+                    if (p.timestampNs <= previous) return error("INVALID_INPUT");
+                    previous = p.timestampNs;
+                    p.sequence = sequence + i + 1;
+                    p.capabilities.pressure = (flags & 1) != 0;
+                    p.contact.available = p.capabilities.contactGeometry = (flags & 2) != 0;
+                    p.capabilities.coalescedHistory = (flags & 4) != 0;
+                    p.provenance = p.capabilities.coalescedHistory ? input::SampleProvenance::kCoalescedHistory
+                                                                  : input::SampleProvenance::kConfirmedCurrent;
+                    p.modifiers = (flags & 8) ? input::PointerModifiers::kShift : input::PointerModifiers::kNone;
+                    batch.samples.push_back(p);
+                }
+                sequence += count;
+                const bool ok = owner->submitContact(contact->second, batch);
+                if (ok) contactTimes.at(id) = previous;
+                G5_OBSERVE(g5::Kind::Terminal,g5::Tag::input_result,true,ok,1,p.source,p.pointer,p.sequence);
+                return {{"ok", ok}, {"code", "INPUT_REJECTED"}};
+            }
+#endif
             p.sequence = ++sequence;
             p.timestampNs = j.at("timestampNs");
             p.x = j.at("x");
@@ -2420,6 +2485,13 @@ class Session::Impl {
                 static_cast<unsigned long long>(p.source),static_cast<unsigned long long>(p.pointer),static_cast<unsigned long long>(p.sequence));
 #endif
             G5_OBSERVE(g5::Kind::Terminal,g5::Tag::input_result,true,ok,phase,p.source,p.pointer,p.sequence);
+#if defined(__EMSCRIPTEN__)
+            if (ok && phase == 0) {
+                const auto tool = facade().readCanvasControlSnapshot(target()).tool;
+                return {{"ok", true}, {"batchMoves", tool == runtime::CanvasToolKind::kInk ||
+                                                     tool == runtime::CanvasToolKind::kEraser}};
+            }
+#endif
             return {{"ok", ok}, {"code", "INPUT_REJECTED"}};
         }
         if (command == "hover") {
@@ -2754,7 +2826,13 @@ class Session::Impl {
             if(action=="complete"){
                 if(!j.at("token").is_array()||j.at("token").size()!=8)return error("CPU_PENDING_TOKEN_INVALID");
                 std::array<std::uint64_t,8> token{};for(unsigned i=0;i<8;++i)token[i]=decimal(j.at("token")[i]);
-                return {{"ok",runtime::RuntimePlatformAccess::queueCpuPendingCompletion(*owner,token,bytes,j.value("success",false))},{"code","CPU_PENDING_STALE_COMPLETION"}};
+                std::uint32_t continuationUs=0;
+#if defined(__EMSCRIPTEN__)
+                if(j.contains("continuationUs")&&contacts.empty()&&adapter->activeContacts()==0)
+                    continuationUs=static_cast<std::uint32_t>(unsignedValue(j.at("continuationUs"),2000));
+#endif
+                return {{"ok",runtime::RuntimePlatformAccess::queueCpuPendingCompletion(
+                    *owner,token,bytes,j.value("success",false),continuationUs)},{"code","CPU_PENDING_STALE_COMPLETION"}};
             }
             if(action=="status"||action=="closePreflight"){
                 const auto value=runtime::RuntimePlatformAccess::cpuPendingStatus(*owner);

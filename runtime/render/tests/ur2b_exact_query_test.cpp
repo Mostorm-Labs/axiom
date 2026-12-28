@@ -122,7 +122,7 @@ void invalidationAndPressure(bool pressure){
 void finiteDerivedProof(){
  const auto root=std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
  for(unsigned n=0;n<6;++n){
-  const auto path=root/".aegis/results/G5-UR0b/control-review-ur2b-r1/finite-range-r1"/("finite-"+std::to_string(n)+".axsnap");
+  const auto path=root/"verification/fixtures/g5/ur2b/finite-range-r1"/("finite-"+std::to_string(n)+".axsnap");
   std::ifstream f(path,std::ios::binary);require(bool(f),"bound finite witness missing");std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(f),{}};
   const auto decoded=semantic::SnapshotCodec::decode(bytes,semantic::SnapshotCapability::kAllWithCompactStrokeV1);require(decoded.ok(),"finite double witness codec");
   const auto& object=decoded.snapshot->objects.front();RuntimeSceneRecord r;r.objectId=object.id;r.kind=object.kind;r.kindVersion=object.kind_version;r.content=object.content;r.transform=object.transform;

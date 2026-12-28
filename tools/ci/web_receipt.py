@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 
@@ -23,7 +24,13 @@ if __name__ == '__main__':
     context = (os.environ['GITHUB_RUN_ID'], os.environ['GITHUB_SHA'], int(os.environ['GITHUB_RUN_ATTEMPT']))
     if mode == 'produce':
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as outputs:
-            print('receipt=' + receipt(Path(path), *context), file=outputs)
+            sha, tree = subprocess.check_output(['git', 'rev-parse', 'HEAD', 'HEAD^{tree}'], text=True).split()
+            if sha != context[1]:
+                raise ValueError('Web producer checkout mismatch')
+            stamp = receipt(Path(path), *context)
+            print('receipt=' + stamp, file=outputs)
+            print('tree=' + tree, file=outputs)
+            print('digest=' + stamp.split(':')[-1], file=outputs)
     elif mode == 'verify':
         verify(Path(path), os.environ['WEB_RECEIPT'], *context)
     else:

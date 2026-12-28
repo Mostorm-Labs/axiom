@@ -782,6 +782,7 @@ gtest_discover_tests(canvas_semantic_operation_engine_publication_projection_tes
 if(CANVAS_BUILD_RENDER OR CANVAS_BUILD_RF01)
 add_executable(canvas_semantic_operation_engine_axis_publication_truth_test
   operation_engine_axis_publication_truth_test.cpp)
+target_compile_options(canvas_semantic_operation_engine_axis_publication_truth_test PRIVATE -UNDEBUG)
 target_link_libraries(canvas_semantic_operation_engine_axis_publication_truth_test
   PRIVATE canvas_runtime_semantic canvas_runtime_render GTest::gtest_main)
 target_include_directories(canvas_semantic_operation_engine_axis_publication_truth_test
@@ -1096,4 +1097,20 @@ if(CANVAS_SEMANTIC_ENABLE_PROTOBUF)
    target_compile_options(axiom_cpu_erase_allocation_tests PRIVATE /EHsc)
  endif()
  add_test(NAME CpuEraseAtomicAllocation COMMAND axiom_cpu_erase_allocation_tests)
+endif()
+
+if(TARGET canvas_semantic_g1_04_c_observation_export)
+  # The accepted C1 manifest names all 90 cases, including the build-only size boundary.
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  set(g1_c_generated "${CMAKE_CURRENT_BINARY_DIR}/g1-04-c/generated")
+  add_custom_target(canvas_semantic_g1_04_c_fixtures
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/verification/tools/materialize_g1_04_c.py" "${g1_c_generated}"
+    VERBATIM)
+  foreach(consumer IN ITEMS projection_test observer_contract_test observer_coverage_test observation_export)
+    set(target_name "canvas_semantic_g1_04_c_${consumer}")
+    add_dependencies(${target_name} canvas_semantic_g1_04_c_fixtures)
+    target_compile_definitions(${target_name} PRIVATE G1_C_MANIFEST="${g1_c_generated}/manifest.json")
+  endforeach()
+  target_compile_definitions(canvas_semantic_g1_04_c_observation_export PRIVATE
+    G1_C_ACCEPTED_MANIFEST="${PROJECT_SOURCE_DIR}/verification/corpus/semantic/v1/g1-04-c/generated/manifest.json")
 endif()

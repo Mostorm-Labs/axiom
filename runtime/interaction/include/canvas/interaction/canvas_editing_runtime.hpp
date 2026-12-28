@@ -178,7 +178,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   bool bindCpuPendingExecutor(std::array<std::uint64_t,4>,std::uint64_t) noexcept;
   void enableNativePendingErase(std::array<std::uint64_t,4>) noexcept;
   std::vector<std::uint8_t> takeCpuPendingRequest() noexcept;
-  bool queueCpuPendingCompletion(std::array<std::uint64_t,8>,std::span<const std::uint8_t>,bool success) noexcept;
+  bool queueCpuPendingCompletion(std::array<std::uint64_t,8>,std::span<const std::uint8_t>,bool success,
+                                 std::uint32_t continuationUs=0) noexcept;
   CpuPendingEraseFacts cpuPendingFacts()const noexcept;
   CpuPendingEraseStatus cpuPendingStatus()const noexcept;
   std::optional<CpuPendingEraseTerminal> cpuPendingTerminal(std::uint64_t serial)const noexcept;
@@ -872,7 +873,10 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] bool historySceneReady() const noexcept;
   [[nodiscard]] bool readVisibleContentBounds(std::optional<foundation::WorldRect>& bounds) const;
   [[nodiscard]] bool canonicalWriteAdmission() const noexcept;
-  void serviceCpuPendingEraseStep(std::chrono::steady_clock::time_point)noexcept;
+  void advanceCpuPendingErases(std::chrono::steady_clock::time_point,std::chrono::microseconds,
+                               std::uint64_t continuationSerial)noexcept;
+  void serviceCpuPendingEraseStep(std::chrono::steady_clock::time_point,std::chrono::microseconds,
+                                 bool continuation)noexcept;
   bool bindPendingErase(std::array<std::uint64_t,4>,std::uint64_t) noexcept;
   bool reserveCpuPendingContact(std::uint64_t)noexcept;
   bool freezeCpuPendingContact(std::uint64_t)noexcept;
@@ -1049,6 +1053,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   bool inkColorOverride_ = false;
   bool inkOpacityOverride_ = false;
   float eraserDiameterLogicalPx_ = 18.0F;
+  struct LiveErasePreview;
+  mutable std::shared_ptr<LiveErasePreview> liveErasePreview_;
   std::unordered_map<std::uint64_t, std::vector<foundation::WorldPoint>> eraserTraces_;
   std::unordered_map<std::uint64_t, std::uint64_t> eraserPreviewRevisions_;
   std::unordered_map<std::uint64_t, std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>> objectEraseCandidates_;
@@ -1411,6 +1417,13 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::unordered_map<std::uint64_t, ink::CanonicalHandoffIdentity>
       pendingCanonicalIdentities_;
   interaction::SelectionSession selection_;
+  // A pending finger has not yet won the single-pointer gesture.
+  struct PendingPointTouch {
+    input::PointerSample down;
+    RegionSelectionContext context;
+    std::uint64_t generation;
+  };
+  std::optional<PendingPointTouch> pendingPointTouch_;
   interaction::RegionSelectionSession regionSelection_;
   std::optional<RegionSelectionResult> pendingRegionSelection_;
   runtime::CanvasSelectionMode selectionAcquisitionMode_=runtime::CanvasSelectionMode::kPoint;
@@ -1437,6 +1450,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] bool publishSelectionAcquisition(std::span<const foundation::ObjectId>,
       SelectionCombineMode, std::uint64_t expectedRevision);
   [[nodiscard]] bool acquisitionPointer(const input::PointerSample&) noexcept;
+  [[nodiscard]] bool resolvedAcquisitionPointer(const input::PointerSample&) noexcept;
   [[nodiscard]] bool renderAcquisitionOverlay() noexcept;
   [[nodiscard]] std::optional<foundation::WorldRect> multiSelectionBounds() const noexcept;
   void previewMultiDescendant(RuntimeSceneRecord& record) const noexcept;

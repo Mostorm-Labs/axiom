@@ -739,8 +739,10 @@ std::array<std::uint64_t,4> RuntimeCompositionCore::cpuWorkerBasis()const noexce
 std::vector<std::uint8_t> RuntimeCompositionCore::takeCpuPendingRequest()noexcept{
  return std::this_thread::get_id()==ownerThread_&&runtime_?runtime_->takeCpuPendingRequest():std::vector<std::uint8_t>{};
 }
-bool RuntimeCompositionCore::queueCpuPendingCompletion(std::array<std::uint64_t,8> j,std::span<const std::uint8_t> b,bool ok)noexcept{
- return std::this_thread::get_id()==ownerThread_&&runtime_&&runtime_->queueCpuPendingCompletion(j,b,ok);
+bool RuntimeCompositionCore::queueCpuPendingCompletion(std::array<std::uint64_t,8> j,
+    std::span<const std::uint8_t> b,bool ok,std::uint32_t continuationUs)noexcept{
+ return std::this_thread::get_id()==ownerThread_&&runtime_&&
+     runtime_->queueCpuPendingCompletion(j,b,ok,canMutate()?continuationUs:0);
 }
 interaction::PendingLocalValue RuntimeCompositionCore::pendingLocalValue()const{return runtime_?runtime_->pendingLocalValue():interaction::PendingLocalValue{};}
 interaction::CpuPendingEraseFacts RuntimeCompositionCore::cpuPendingFacts()const noexcept{return runtime_?runtime_->cpuPendingFacts():interaction::CpuPendingEraseFacts{};}
@@ -936,8 +938,9 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   if (continuedStroke && !shouldCanonical && !editingTransient && !out.pendingCanonicalHandoff) {
     (void)runtime_->serviceNavigationPresentation(opportunityStart, prewarmPresented, true);
   }
+  out.transientRetry = editingTransient && runtime_->transientOverlayDirty();
   out.needsPaint = holdingPreview || out.previewWarmupPending || out.restoredNavigationPending || runtime_->cpuPendingStatus().reserved!=0 || out.canonicalRequested || out.navigationPresented || out.previewDirty || transientRendered ||
-      (editingTransient && runtime_->transientOverlayDirty()) ||
+      out.transientRetry ||
       out.pendingCanonicalHandoff != 0U || out.canonicalFrame.has_value() || runtime_->canonicalPresentationDirty();
   AXIOM_IF_EVENT("nc_route point=outcome semantic=%llu scene=%llu camera=%llu transient=%u transient_rendered=%u transient_dirty=%u nav_pending=%u nav_presented=%u canonical_requested=%u canonical_retry=%u canonical_work=%u needs_paint=%u",(unsigned long long)runtime_->semanticGeneration().value(),(unsigned long long)runtime_->sceneRevision(),(unsigned long long)runtime_->cameraGeneration(),unsigned(editingTransient),unsigned(transientRendered),unsigned(runtime_->transientOverlayDirty()),unsigned(out.navigationPending),unsigned(out.navigationPresented),unsigned(out.canonicalRequested),unsigned(runtime_->canonicalPresentationRetryable()),unsigned(out.canonicalWork.has_value()),unsigned(out.needsPaint));
   AXIOM_FRAME_TIMING_SET(commit_ordinal,runtime_->canonicalCommitFence().ordinal.value());

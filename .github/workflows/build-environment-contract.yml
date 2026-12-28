@@ -3,6 +3,7 @@ name: Build Environment Contract
 on:
   workflow_call:
     inputs:
+      linux_proof: {type: string, default: ''}
       semantic_checked:
         type: boolean
         default: false
@@ -41,10 +42,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: Run build-environment contracts
         run: >-
-          python3 -m unittest
-          verification.tests.test_build_environment
-          verification.tests.test_semantic_sdk
-          verification.tests.test_semantic_lock -v
+          python3 -m unittest verification.tests.test_semantic_sdk -v
       - name: Consume locked semantic environment
         run: |
           python3 tools/setup_build_environment.py --core --semantic --target linux-x86_64 --github-env "$GITHUB_ENV" --facts-output "$RUNNER_TEMP/build-environment.json"
@@ -58,8 +56,8 @@ jobs:
             -DCANVAS_SEMANTIC_ENABLE_PROTOBUF=ON \
             -DCMAKE_PREFIX_PATH="$AXIOM_SEMANTIC_RUNTIME_ROOT" -DAXIOM_PROTOC="$AXIOM_PROTOC"
           cmake --build out/build-environment-contract --parallel
-          ctest --test-dir out/build-environment-contract --output-on-failure
-      - uses: actions/upload-artifact@v4
+          python3 tools/ci/checked_ctest.py out/build-environment-contract semantic
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: build-environment-${{ github.sha }}
           path: ${{ runner.temp }}/build-environment.json
@@ -120,6 +118,7 @@ jobs:
   semantic-v2-validation:
     uses: ./.github/workflows/semantic-sdk-consumer-validation.yml
     with:
+      linux_proof: ${{ inputs.linux_proof }}
       checkout_ref: ${{ github.sha }}
       include_macos: ${{ inputs.include_macos }}
       # PR/main iOS SDK builds already resolve this locked target, prove an

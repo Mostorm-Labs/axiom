@@ -122,5 +122,8 @@ if(AXIOM_BUILD_G5_COVERAGE_PROBE)
   # must use the same policy. This target is never a consumer artifact.
   target_compile_options(g5_coverage_probe PRIVATE -fexceptions -fno-rtti)
   target_compile_features(g5_coverage_probe PRIVATE cxx_std_20)
-  target_link_options(g5_coverage_probe PRIVATE -fexceptions -sASYNCIFY=1 -sMODULARIZE=1 -sEXPORT_NAME=createCacheProbe -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sEXIT_RUNTIME=1)
+  # The browser oracle drives SkSL compilation below the native test stack.
+  # Reserve its own stack without changing the consumer module.
+  target_link_options(g5_coverage_probe PRIVATE -fexceptions -sSTACK_SIZE=2MB
+    -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=262144 -sMODULARIZE=1 -sEXPORT_NAME=createCacheProbe -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sEXIT_RUNTIME=1)
 endif()

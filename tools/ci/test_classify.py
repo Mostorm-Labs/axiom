@@ -46,6 +46,22 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify([".github/workflows/sdk-preview-release.yml"]),
                          {"ci", "release"})
 
+    def test_planning_inputs_do_not_absorb_executors_or_unknown_files(self):
+        planner = "tools/ci/impact.py"
+        for path, expected in (
+            ("tools/ci/pr_mac.py", {"ci", "mac_host", "macos", "apple", "headless", "mcp", "web"}),
+            ("tools/ci/web_server.py", {"ci", "web", "web_server"}),
+            ("tools/ci/headless_native.py", {"ci", "macos", "headless", "mcp", "web"}),
+            ("tools/ci/verify_native_sdk.py", CORE | {"ci", "infrastructure"}),
+            ("tools/ci/policy/new.py", CORE | {"ci", "infrastructure"}),
+            ("tools/ci/policy/mode.sh", CORE | {"ci", "infrastructure"}),
+            ("tools/ci/other.py", CORE | {"ci", "infrastructure"}),
+            ("CMakeLists.txt", CORE | {"ci"}),
+            ("unknown/tool", LANES),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(classify([planner, path]), expected)
+
     def test_release_scope_retains_native_consumers_and_union(self):
         for name in ("sdk/release-plan.json", "tools/release/rn_publish.py", "tools/release/rn_demo.py"):
             self.assertEqual(classify([name]), {"ci", "release", "rn"})

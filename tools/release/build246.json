@@ -1,0 +1,43 @@
+{
+  "files": {
+    "SHA256SUMS": "4a0c15b9114b8d27daeb1b075299ca4d9d974c823b8d54e8f90cec710c352b44",
+    "axiom-demo-web.zip": "36eb5a6af356746c50ddd71bc5936115400b0ef464f9c8fb89311eccfb4efd57",
+    "axiom-demo-windows.zip": "2f3ec0316c1cc6f96b706ee095107309a450fee51baa7e282c272c29d85584a1",
+    "axiom-font-assets.zip": "31e5b6bf4d6930ea993fea597d9dcc5bf148dad6bfb0994fcdb0bbdaef127e38",
+    "axiom-sdk-android-arm64-v8a.zip": "6f9b56be88c7abbf44cc21107a50e74349f27bf17d744633b9548d2ea2952a7c",
+    "axiom-sdk-android-x86_64.zip": "01366c675f46bd87fe7f8d5e4ae0b9a0c04a2613c84eba902faf12cfcea989b2",
+    "axiom-sdk-ios.zip": "95168d40dcd3b65741522c8eb66bc1268fa1ba9f71204bbdb3bac5612be8f141",
+    "axiom-sdk-js.zip": "962936af504b31c7e6112247e247af0a84e8ca780078e69c56121f73eb81166b",
+    "axiom-sdk-macos.zip": "932489c306fcc42812ba1486a6922ffeac57a3e89196d442f182ea8340998b1d",
+    "axiom-sdk-windows.zip": "1f086b23971099867f33145ceeaed5239d56e476cbb4091f7ddd292e75437440",
+    "release.json": "adfb60c5c96453b32e67f2d83fc4c4bff8a2b7b4c5b120bdb899414b3a1fc12d"
+  },
+  "notes": "2161b1770dd317c696dd1a650d2bc48d39c7d8a3b8bb6c4c59777ba20f939255",
+  "packets": {
+    "apple": {
+      "job": 161206523250,
+      "receipt": "17986837360:9d146769a5ae4af590cba557c7cc88d1cafccea4f3861caff12bfde7207c7936"
+    },
+    "metadata": {
+      "job": 161222067995,
+      "receipt": "17987995688:2a2f967cb4cc298d8ffa6d9edc791a1c7b4d57d2070c35aea91380b2b6853b74"
+    },
+    "protocol": {
+      "job": 161206474251,
+      "receipt": "17985788138:c7aaab0d3f5d296f35612673db1799706990c3288d6a5449854094be00ed04a6"
+    },
+    "web": {
+      "job": 161206474306,
+      "receipt": "17984859598:0a24ea0d87e00a44df4c726a0bee370f58635f7193394ddac8fb51b26e178d63"
+    },
+    "windows": {
+      "job": 161206474252,
+      "receipt": "17986955607:76779de318bcf1214d9c83232562c7e68f3ed1d85240d9477e2215ce5906d3d1"
+    }
+  },
+  "protocol": "43fb2f88e01f08f5fc46047246b1077faa6ff872e95a873baf76204fb56151d9",
+  "signed": "82ef0af7d56c60cdf097ec473273cb02f2d3d8beeee36ab6bd58329126bfb69e",
+  "web_bytes": 6340801,
+  "web_integrity": "sha512-J0YGtn04I8bEcxjDvtfhIHpMxGV8VplLjW+Q9cThUy7JSNSDU/BGZDtnRglXFIg/v0SgBxhZvHWHOn2vHXPulA==",
+  "web_proof": "b81b7b3770b65ec5aad870507e4bc90c7d71ab8cf5a1f145b5d641c22d293d63"
+}

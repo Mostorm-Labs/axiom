@@ -146,7 +146,10 @@ void RuntimePlatformAccess::suspendCpuPendingExecutor(RuntimeComposition& o)noex
 void RuntimePlatformAccess::failCpuPendingExecutor(RuntimeComposition& o)noexcept{o.impl_->core.failCpuPendingExecutor();}
 bool RuntimePlatformAccess::bindCpuPendingExecutor(RuntimeComposition& o,std::uint64_t e)noexcept{return o.impl_->core.bindCpuPendingExecutor(e);}
 std::vector<std::uint8_t> RuntimePlatformAccess::takeCpuPendingRequest(RuntimeComposition& o)noexcept{return o.impl_->core.takeCpuPendingRequest();}
-bool RuntimePlatformAccess::queueCpuPendingCompletion(RuntimeComposition& o,std::array<std::uint64_t,8> j,std::span<const std::uint8_t> b,bool ok)noexcept{return o.impl_->core.queueCpuPendingCompletion(j,b,ok);}
+bool RuntimePlatformAccess::queueCpuPendingCompletion(RuntimeComposition& o,std::array<std::uint64_t,8> j,
+    std::span<const std::uint8_t> b,bool ok,std::uint32_t continuationUs)noexcept{
+  return o.impl_->core.queueCpuPendingCompletion(j,b,ok,continuationUs);
+}
 std::array<std::uint64_t,4> RuntimePlatformAccess::cpuWorkerBasis(RuntimeComposition& o)noexcept{return o.impl_->core.cpuWorkerBasis();}
 interaction::PendingLocalValue RuntimePlatformAccess::pendingLocalValue(RuntimeComposition& o){return o.impl_->core.pendingLocalValue();}
 interaction::CpuPendingEraseFacts RuntimePlatformAccess::cpuPendingFacts(RuntimeComposition& o)noexcept{return o.impl_->core.cpuPendingFacts();}

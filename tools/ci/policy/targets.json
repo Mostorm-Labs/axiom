@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "modules": {
+    "webgl": "enabled",
+    "rnw-module": "enabled",
+    "metal": "enabled",
+    "android-surface": "enabled",
+    "selection": "enabled",
+    "input": "enabled",
+    "control": "enabled",
+    "project": "enabled",
+    "render": "enabled",
+    "gestures": "enabled",
+    "transforms": "enabled",
+    "apple-host": "enabled",
+    "ink-work": "enabled",
+    "ios-toolchain": "enabled",
+    "apple-reference": "enabled",
+    "rn-ios": "enabled",
+    "rn-macos": "enabled"
+  },
+  "anchors": {
+    "runtime/render/CMakeLists.txt": "0d2366e7490077142839a7846246f8a2edbc025f92e4fdefda48b0bf7c51f148",
+    "sdk/native/CMakeLists.txt": "c12d400cd2e33ba01e6761435847bc506e4f9756dc84cb0df5400bfc2856b7eb",
+    "sdk/react-native/windows/AxiomPackageProvider.h": "eaa1dd357d8a0c6027a74b895a25d810aac1ea4defc82119e8b6027149b1f555",
+    "packages/axiom-mcp/headless/owner.mjs": "77b28a29f0a6dad146c640afad00b61f8ccc897f412ebe02b25884d7d0f1a278",
+    "runtime/interaction/CMakeLists.txt": "1b5ca5242dc393f94f08f528bbeff23a02170149ac79ccd97944afba2b6440e6",
+    "runtime/input/CMakeLists.txt": "885cc3aeadbd9cfb3d213256c7e9fa3a6efdba657efcc18708051f0caa1108dd",
+    "runtime/control/CMakeLists.txt": "bb46b46eb5dc462314287e06ee69a6370db29949eda9caabffe39045c64aa2e2",
+    "CMakePresets.json": "bd2f30c645eb5da8b1a96ce89b525bc598c82d6cafcc7a2a73f0a0b136cd949a",
+    "verification/native/platform/apple/CMakeLists.txt": "98fbda84e6eccbfa1370585f12dfcd15536179c2833c9419372ed40668422a52",
+    "demos/react-native/hosts/ios/ios/AxiomSdkConsumer.xcodeproj/project.pbxproj": "27fa178611888997664bcda2f060b3fdd9ad05884708f0585c96b24f6f3840a2",
+    "demos/react-native/hosts/macos/macos/AxiomSdkConsumer.xcodeproj/project.pbxproj": "bfabbcfa633c2b61ea08e851a6d71afbb2904d63a2b3e4cdd02f90572237cb92"
+  }
+}

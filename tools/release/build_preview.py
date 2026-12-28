@@ -173,7 +173,7 @@ def main(*, desktop_gate=None):
     p.add_argument('--revision', required=True)
     p.add_argument('--emsdk', type=Path)
     p.add_argument('--chrome', type=Path)
-    p.add_argument('--native-install', type=Path, help='Also install the RN Windows binding from this graph')
+    p.add_argument('--native-install', type=Path, help='Also install the Windows native component from this graph')
     p.add_argument('--npm-preview-dir', type=Path)
 
     args = p.parse_args()

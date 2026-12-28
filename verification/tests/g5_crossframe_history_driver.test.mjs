@@ -10,7 +10,7 @@ import {probeUntilContent,compareExpectedROI} from '../runners/g5/table_continui
 import {sendBinaryChunks} from '../runners/g5/ur2d_selection_up_contract.mjs';
 import {typedWitness,qualifyWitness} from '../runners/g5/exact_query_working_set_contract.mjs';
 const root=new URL('../../',import.meta.url);
-const reference=JSON.parse(await fs.readFile(new URL('.aegis/results/G5-crossframe-history-pressure-r1/snap-aware-witness.json',root),'utf8'));
+const reference=JSON.parse(await fs.readFile(new URL('verification/fixtures/g5/crossframe-history-pressure/snap-aware-witness.json',root),'utf8'));
 
 async function branch({readMode='white',cancelError=false,closeError=false,deferEvidence=false}={}){
  let time=0,selected=null,shape=null,tool='select',generation=0,contacts=0,down=null,moved=false,objects=40;

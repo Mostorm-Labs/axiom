@@ -16,14 +16,7 @@ struct TransientDisplaySurface final {
     resources::ResourceLease pixels,metadata;
     std::uint64_t epoch=0;
 };
-inline void drawTransientChrome(SkCanvas& canvas,const FramePlan& plan,const EditingOverlay& overlay){
-    if(const auto& hover=overlay.creationHover()){
-        SkPaint ghost;ghost.setAlphaf(.25F);canvas.saveLayer(nullptr,&ghost);
-        if(hover->sibling)drawTransientObjectToSkCanvas(canvas,plan,*hover->sibling);
-        drawTransientObjectToSkCanvas(canvas,plan,hover->primary,hover->route?&*hover->route:nullptr);canvas.restore();
-    }
-    drawEditingOverlayToSkCanvas(canvas,plan.frame.metrics,overlay);
-}
+void drawTransientChrome(SkCanvas&, const FramePlan&, const EditingOverlay&);
 #if defined(AXIOM_TRANSIENT_DISPLAY_TESTS) || defined(AXIOM_G5_UR0_DIAGNOSTICS)
 // Private native/qualification diagnostics, absent from the normal consumer.
 // No SDK command exposes these faults or returns this budget owner.

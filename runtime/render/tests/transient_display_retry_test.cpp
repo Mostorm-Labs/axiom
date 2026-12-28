@@ -160,6 +160,41 @@ void objectContinuityStaticReuse(const std::filesystem::path& out) {
  // The old renderer redraws all three non-ink entries on every move. The
  // production implementation must keep the unchanged prefix/suffix stable.
  require(directDelta<=5,"static scene redraw was not reduced to active object work");
+
+ // A partial final window must paint Direct into the same in-progress
+ // plane as the preceding runs. It must not invalidate its owning canvas.
+ const auto frame=objectContinuityPlan(110,before,active,after).frame;
+ ReferenceDrawList list{frame};
+ list.viewportClip=frame.viewportClip;
+ list.worldToView.tx=-2;
+ list.entries.reserve(1537);
+ for(unsigned i=0;i<1536;++i){
+   auto item=before;
+   item.record.objectId=ObjectId::fromUint64(42000+i);
+   list.entries.push_back(std::move(item));
+ }
+ list.entries.push_back(after);
+ const FramePlan dense{frame,std::move(list),{},false,false};
+ auto acquired=target.acquire();
+ require(acquired.frame.surface!=nullptr,"object settling target");
+ SkiaRenderCache plane;
+ plane.budget=std::make_shared<resources::ResourceBudgetManager>();
+ auto& canvas=*acquired.frame.surface->getCanvas();
+ RenderPreparationBudget slice;
+ unsigned attempts=0;
+ for(;;){
+   plane.begin(dense,&target,*acquired.frame.surface,0);
+   const auto result=plane.prepare(canvas,dense,slice,nullptr,nullptr,nullptr,nullptr,true);
+   ++attempts;
+   if(result==SkiaRenderCache::Preparation::kReady)break;
+   require(result==SkiaRenderCache::Preparation::kPending&&attempts<64,"object settling did not converge");
+   completion->context->flushAndSubmit(GrSyncCpu::kYes);
+ }
+ require(attempts>1&&plane.objectPixels.builds>0&&plane.compositePreparedFrame(canvas),"object settling slices");
+ target.release();
+ require(target.present().code==BackendSubmissionCode::kAccepted,"object settling presentation");
+ require(oracle.renderFrame(reference,dense).code==BackendSubmissionCode::kAccepted&&
+         pixels(target,dense)==pixels(reference,dense),"object settling lost the final short window");
 }
 
 semantic::RichTextContent denseLabel(std::uint64_t id,const char* value) {
@@ -475,8 +510,102 @@ void settle(SkiaRenderer& r,DisplayTarget& t,const FramePlan& p,const std::share
  for(unsigned i=0;i<2048;++i){auto result=r.renderTransientOverlay(t,p,&overlay);c->context->flushAndSubmit(GrSyncCpu::kYes);r.serviceResourceRetirements();if(result.code==BackendSubmissionCode::kAccepted)return;if(result.code!=BackendSubmissionCode::kRetry)std::cerr<<result.message<<'\n';require(result.code==BackendSubmissionCode::kRetry,"newest request rejected");}
  require(false,"stable feasible transient demand did not progress");
 }
+// Force a staged plane with a small quota. Two separated mask edits must
+// preserve the middle rows, including when the preparation takes many frames.
+void sparseMaskRepair(const std::shared_ptr<NativeMetalCompletion>& completion) {
+ constexpr unsigned dpr=2;
+ DisplayTarget target(completion),oracle(completion);
+ require(target.resize(256*dpr,128*dpr).code==BackendSubmissionCode::kAccepted &&
+         oracle.resize(256*dpr,128*dpr).code==BackendSubmissionCode::kAccepted,"mask repair targets");
+ RenderCacheOptions options;
+ options.maxEntries=2;
+ SkiaRenderer renderer;
+ renderer.setRenderCacheOptions(options);
+ const auto draw=[&](SkiaRenderer& r,DisplayTarget& t,const FramePlan& plan){
+  RenderPreparationBudget slice;
+  slice.maxGroups=1;
+  for(unsigned attempt=0;attempt<256;++attempt){
+   const auto result=r.renderFrame(t,plan,nullptr,&slice);
+   completion->context->flushAndSubmit(GrSyncCpu::kYes);
+   r.serviceResourceRetirements();
+   if(result.code==BackendSubmissionCode::kAccepted)return;
+   require(result.code==BackendSubmissionCode::kRetry,"mask repair rejected");
+  }
+  require(false,"mask repair stalled");
+ };
+ const auto line=displaySource();
+ std::vector<std::uint8_t> original;
+ for(unsigned round=0;round<4;++round){
+  auto base=renderPlan(line,round+1,dpr);
+  auto list=base.referenceDrawList;
+  list.entries.clear();
+  for(unsigned i=0;i<5;++i){
+   auto entry=line;
+   entry.record.objectId=ObjectId::fromUint64(i+1);
+   entry.record.transform.ty=24.*i-48.;
+   entry.presentationEraseActive=false;
+   if(round==3 && i==2)entry.record.transform.tx+=10;
+   if((round!=1 && round!=3) || (i!=0 && i!=4))entry.record.eraseMasks={};
+   list.entries.push_back(std::move(entry));
+  }
+  FramePlan plan{base.frame,std::move(list),{},false,true};
+  const auto before=renderer.renderCacheWork().rasterizedGroups;
+  draw(renderer,target,plan);
+  const auto built=renderer.renderCacheWork().rasterizedGroups-before;
+  SkiaRenderer fresh;
+  fresh.setRenderCacheOptions(options);
+  draw(fresh,oracle,plan);
+  const auto actual=pixels(target,plan);
+  require(actual==pixels(oracle,plan),"sparse mask repair differed from full preparation");
+  if(round==0)original=actual;
+  if(round==1 || round==2){
+   require((original==actual)==(round==2),"mask edit or undo lost");
+   require(built>0 && built<5,"sparse replay rebuilt clean middle rows");
+  }
+  if(round==3)require(built==5,"concurrent pose change reused masked pixels");
+ }
+
+ // A V1 contact can seed its first dirty rectangle from the complete
+ // canonical plane, even when the visible surface contains obsolete chrome.
+ auto base=renderPlan(line,10,dpr);
+ auto list=base.referenceDrawList;
+ list.entries.clear();
+ for(unsigned i=0;i<5;++i){
+  semantic::ObjectRecord object;
+  object.id=ObjectId::fromUint64(800+i);
+  object.kind=semantic::ObjectKind::kVectorStroke;
+  object.kind_version=3;
+  foundation::InkBrushConfig config;
+  config.size=9;
+  config.opacity=.55;
+  const double y=16.+i*24;
+  object.content=semantic::CompactStrokeContent{{config,8+i,{{20,y,32768},{225,y+4,48000}}}};
+  const auto projected=projectRuntimeScene({&object,1},semantic::SemanticGeneration{1});
+  list.entries.push_back({projected.records.front(),true,CompactStrokeReferenceCommand{
+      std::get<semantic::CompactStrokeContent>(object.content)}});
+ }
+ FramePlan canonical{base.frame,list,{},false,true};
+ draw(renderer,target,canonical);
+ const auto clean=pixels(target,canonical);
+ auto visible=target.acquire();
+ require(visible.code==SkiaSurfaceAcquireCode::kAcquired,"first contact target");
+ visible.frame.surface->getCanvas()->clear(SK_ColorMAGENTA);
+ target.release();
+ for(auto& entry:list.entries)entry.presentationEraseActive=true;
+ list.entries[2].presentationEraseMasks=line.record.eraseMasks;
+ FramePlan contact{base.frame,std::move(list),{},false,true};
+ const auto before=renderer.renderCacheWork().eraseDamageFrames;
+ settle(renderer,target,contact,completion);
+ SkiaRenderer full;
+ full.setRenderCacheOptions(options);
+ settle(full,oracle,contact,completion);
+ const auto actual=pixels(target,contact);
+ require(actual!=clean && actual==pixels(oracle,contact),"first contact left stale pixels outside damage");
+ require(renderer.renderCacheWork().eraseDamageFrames>before,"first contact replayed every round stroke");
+}
 void continuity(const std::filesystem::path& out){
  std::filesystem::create_directories(out);auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto c=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};c->context=GrDirectContexts::MakeMetal(backend);
+ sparseMaskRepair(c);
  for(unsigned dpr:{1U,2U,4U})for(unsigned bg=0;bg<3;++bg){
   DisplayTarget target(c),reference(c);require(target.resize(256*dpr,128*dpr).code==BackendSubmissionCode::kAccepted&&reference.resize(256*dpr,128*dpr).code==BackendSubmissionCode::kAccepted,"continuity targets");
   SkiaRenderer r;auto a=displayPlan(1,1,dpr,bg);settle(r,target,a,c);const auto before=pixels(target,a);const auto presents=target.presentCount(),submits=r.submissionCount(),builds=r.renderCacheWork().preparedBodyBuilds;

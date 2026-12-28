@@ -47,6 +47,7 @@ add_test(NAME canvas_rf01_scene_binding COMMAND canvas_rf01_scene_binding_test)
 
 add_executable(canvas_g2_a0_semantic_generation_binding
     semantic_generation_binding_test.cpp)
+target_compile_options(canvas_g2_a0_semantic_generation_binding PRIVATE -UNDEBUG)
 target_link_libraries(canvas_g2_a0_semantic_generation_binding
     PRIVATE canvas_runtime_scene canvas_runtime_semantic canvas_runtime_scene_fakes)
 
@@ -63,6 +64,7 @@ add_test(NAME canvas_g2_a0_semantic_generation_binding
 
 add_executable(canvas_g2_a1_runtime_record_projection
     runtime_record_projection_test.cpp)
+target_compile_options(canvas_g2_a1_runtime_record_projection PRIVATE -UNDEBUG)
 target_link_libraries(canvas_g2_a1_runtime_record_projection
     PRIVATE canvas_runtime_scene canvas_runtime_semantic)
 target_include_directories(canvas_g2_a1_runtime_record_projection
@@ -77,11 +79,13 @@ add_test(NAME canvas_g2_a1_runtime_record_projection
 
 add_executable(canvas_g5_geometry_chunk_locality
     geometry_chunk_locality_test.cpp)
+target_compile_options(canvas_g5_geometry_chunk_locality PRIVATE -UNDEBUG)
 target_link_libraries(canvas_g5_geometry_chunk_locality PRIVATE canvas_runtime_scene canvas_runtime_semantic)
 target_compile_features(canvas_g5_geometry_chunk_locality PRIVATE cxx_std_20)
 add_test(NAME G5GeometryChunkLocality COMMAND canvas_g5_geometry_chunk_locality)
 
 add_executable(canvas_g2_a2_bounds_system_test bounds_system_test.cpp)
+target_compile_options(canvas_g2_a2_bounds_system_test PRIVATE -UNDEBUG)
 target_link_libraries(canvas_g2_a2_bounds_system_test PRIVATE canvas_runtime_scene)
 target_compile_features(canvas_g2_a2_bounds_system_test PRIVATE cxx_std_20)
 add_test(NAME canvas_g2_a2_bounds_system COMMAND canvas_g2_a2_bounds_system_test)
@@ -111,6 +115,7 @@ add_executable(axiom_rich_text_layout_red_test rich_text_layout_red_test.cpp)
 target_link_libraries(axiom_rich_text_layout_red_test PRIVATE canvas_runtime_scene)
 
 add_executable(canvas_fc02_shape_label_scene_test shape_label_scene_test.cpp)
+target_compile_options(canvas_fc02_shape_label_scene_test PRIVATE -UNDEBUG)
 target_link_libraries(canvas_fc02_shape_label_scene_test PRIVATE canvas_runtime_scene canvas_runtime_semantic)
 target_include_directories(canvas_fc02_shape_label_scene_test PRIVATE ${PROJECT_SOURCE_DIR}/runtime/semantic/src)
 if(TARGET axiom_text_layout_tests)
@@ -121,11 +126,13 @@ target_compile_features(canvas_fc02_shape_label_scene_test PRIVATE cxx_std_20)
 add_test(NAME canvas_fc02_shape_label_scene COMMAND canvas_fc02_shape_label_scene_test)
 
 add_executable(canvas_g2_a2_reference_geometry_test reference_geometry_test.cpp)
+target_compile_options(canvas_g2_a2_reference_geometry_test PRIVATE -UNDEBUG)
 target_link_libraries(canvas_g2_a2_reference_geometry_test PRIVATE canvas_runtime_scene)
 target_compile_features(canvas_g2_a2_reference_geometry_test PRIVATE cxx_std_20)
 add_test(NAME canvas_g2_a2_reference_geometry COMMAND canvas_g2_a2_reference_geometry_test)
 
 add_executable(canvas_g2_a2_scene_impact_test scene_impact_test.cpp)
+target_compile_options(canvas_g2_a2_scene_impact_test PRIVATE -UNDEBUG)
 target_link_libraries(canvas_g2_a2_scene_impact_test PRIVATE canvas_runtime_scene)
 target_compile_features(canvas_g2_a2_scene_impact_test PRIVATE cxx_std_20)
 add_test(NAME canvas_g2_a2_scene_impact COMMAND canvas_g2_a2_scene_impact_test)
@@ -144,12 +151,14 @@ endif()
 add_test(NAME FC03ImageScene COMMAND canvas_fc03_image_scene_test)
 
 add_executable(canvas_g2_a2_dependency_closure_test dependency_closure_test.cpp)
+target_compile_options(canvas_g2_a2_dependency_closure_test PRIVATE -UNDEBUG)
 target_link_libraries(canvas_g2_a2_dependency_closure_test PRIVATE canvas_runtime_scene)
 target_compile_features(canvas_g2_a2_dependency_closure_test PRIVATE cxx_std_20)
 add_test(NAME canvas_g2_a2_dependency_closure COMMAND canvas_g2_a2_dependency_closure_test)
 
 add_executable(canvas_g2_a3_full_incremental_equivalence
     full_incremental_equivalence_test.cpp)
+target_compile_options(canvas_g2_a3_full_incremental_equivalence PRIVATE -UNDEBUG)
 target_link_libraries(canvas_g2_a3_full_incremental_equivalence
     PRIVATE canvas_runtime_scene canvas_runtime_semantic)
 target_include_directories(canvas_g2_a3_full_incremental_equivalence

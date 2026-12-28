@@ -108,14 +108,15 @@ def reconstructed(paths, old, new):
                 return set()
         sdk, mcp = [patch_pair(*(json.loads(blob(ref, path))["version"] for ref in (old, new)))
                     for path in (VERSION, MCP + "package.json")]
-        if sdk[0] != sdk[1] and not (set(PACKAGES) | DECLARATIONS | {VERSION}) <= files:
+        if sdk[0] != sdk[1] and not ({"sdk/web/package.json", "sdk/api/package.json"} | DECLARATIONS | {VERSION}) <= files:
             return set()
         if mcp[0] != mcp[1] and not SERVER - {MCP + "test/headless-browser.test.mjs"} <= files:
             return set()
         for path in files:
             source = blob(old, path)
             expected = render(path, source, sdk, mcp)
-            if expected == source or expected != blob(new, path):
+            actual = blob(new, path)
+            if expected == source or expected != actual:
                 return set()
         return files
     except (ValueError, KeyError, TypeError, subprocess.SubprocessError):
@@ -127,7 +128,7 @@ def synchronized(paths, old, new):
 
 
 def validate_checkout():
-    """Check the merged checkout too, including every locked RN consumer."""
+    """Check the merged checkout too, excluding local Demo metadata."""
     from tools.release.version_identity import read_identity
     from tools.release.registry_preflight import coordinates, MCP as MCP_NAME
 
@@ -138,15 +139,10 @@ def validate_checkout():
     version = value["version"]
     if value["buildNumber"] != 0:
         raise ValueError("Source Build must be zero")
-    for path in PACKAGES:
+    for path in ("sdk/api/package.json", "sdk/web/package.json"):
         package = load(path)
         if package["version"] != version or package["buildNumber"] != value["buildNumber"]:
             raise ValueError(f"SDK identity mismatch in {path}")
-        if path.startswith("sdk/react-native-") and package["dependencies"][RN] != version:
-            raise ValueError(f"RN dependency mismatch in {path}")
-    for path, platform in HOSTS.items():
-        if any(obj[key] != version for obj, key in host_nodes(load(path), platform)):
-            raise ValueError(f"RN lock mismatch in {path}")
     for path in DECLARATIONS:
         source = Path(path).read_text()
         if f"'{version}.0'" not in source or (path.startswith("sdk/api/axiom.") and f"'{version}'" not in source):

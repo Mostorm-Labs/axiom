@@ -15,10 +15,14 @@ const validBase64 = value => {
   }
   return true;
 };
-const bytes = value => {
+export function decodeCheckpointBytes(value) {
   if (typeof value !== 'string' || value.length > LIMIT * 4 / 3 + 4 || !validBase64(value)) return fail('CHECKPOINT_INVALID');
-  return Uint8Array.from(atob(value), c=>c.charCodeAt(0));
-};
+  // Uint8Array.from(string, map) materializes the string iterator before
+  // mapping. Avoid a temporary element per byte for large fonts and images.
+  const raw=atob(value), data=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++) data[i]=raw.charCodeAt(i);
+  return data;
+}
 const digest = async value => 'sha256:' + [...new Uint8Array(await crypto.subtle.digest('SHA-256', value))].map(v=>v.toString(16).padStart(2,'0')).join('');
 const varint = value => {const out=[]; do {let v=Number(value & 127n); value >>= 7n; if(value) v|=128; out.push(v);} while(value); return out;};
 function frontier(revision) {
@@ -57,12 +61,12 @@ export async function validateCheckpoint(value, documentId) {
       !Array.isArray(value.restore.checkpointDigest) || value.restore.checkpointDigest.length!==32 ||
       !value.restore.checkpointDigest.every(n=>Number.isInteger(n)&&n>=0&&n<=255) ||
       JSON.stringify(value.restore.recoveryFrontier)!==JSON.stringify(frontier(value.restore.documentRevision))) return fail('CHECKPOINT_INVALID');
-  const snapshot=bytes(value.snapshot); let total=snapshot.length;
+  const snapshot=decodeCheckpointBytes(value.snapshot); let total=snapshot.length;
   if (!snapshot.length || total>LIMIT || await digest(snapshot)!==value.snapshotHash) return fail('CHECKPOINT_INVALID');
   const seen=new Set();
   for(const r of value.resources) {
     if (!r || !/^[0-9a-f]{32}$/.test(r.id) || seen.has(r.id) || !/^sha256:[0-9a-f]{64}$/.test(r.sha256)) return fail('CHECKPOINT_INVALID');
-    seen.add(r.id); const data=bytes(r.bytes); total+=data.length;
+    seen.add(r.id); const data=decodeCheckpointBytes(r.bytes); total+=data.length;
     if(total>LIMIT || await digest(data)!==r.sha256) return fail('CHECKPOINT_INVALID');
   }
   return value;
@@ -70,7 +74,7 @@ export async function validateCheckpoint(value, documentId) {
 
 export async function restoreCheckpoint(host, checkpoint, options) {
   await validateCheckpoint(checkpoint,options.documentId);
-  const controller=await host.open({...options,restore:checkpoint.restore},bytes(checkpoint.snapshot));
+  const controller=await host.open({...options,restore:checkpoint.restore},decodeCheckpointBytes(checkpoint.snapshot));
   try {
     const catalog=await controller.resources.list();
     if(catalog.entries.length!==checkpoint.resources.length) return fail('RESOURCE_MISMATCH');
@@ -78,7 +82,7 @@ export async function restoreCheckpoint(host, checkpoint, options) {
     for(const entry of catalog.entries) {
       const r=saved.get(entry.resourceId);
       if(!r || !entry.token || entry.sha256!==r.sha256) return fail('RESOURCE_MISMATCH');
-      const data=bytes(r.bytes);
+      const data=decodeCheckpointBytes(r.bytes);
       if(BigInt(entry.byteLength)!==BigInt(data.length)) return fail('RESOURCE_MISMATCH');
       let installed;
       const readToken=await controller.resources.token(entry.resourceId);

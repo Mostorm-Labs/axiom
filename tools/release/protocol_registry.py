@@ -17,8 +17,10 @@ def get_json(*args):
     if error.get('error',{}).get('code')=='E404':return None
    except (ValueError,AttributeError):pass
   raise RuntimeError('npm registry query failed; publication state is unknown')
- try:return json.loads(result.stdout)
+ try:value=json.loads(result.stdout)
  except ValueError as e:raise RuntimeError('invalid npm registry response') from e
+ if value is None:raise RuntimeError('empty registry evidence')
+ return value
 def publish_exact(archive,version,tag,*,name=NAME):
  if not os.environ.get('NODE_AUTH_TOKEN'):raise RuntimeError('npm credentials are unavailable')
  auth=npm('whoami')
@@ -32,6 +34,14 @@ def publish_exact(archive,version,tag,*,name=NAME):
   if not isinstance(tags,dict) or tags.get(tag)!=version:raise RuntimeError('published version matches but tag differs; refusing to change tag')
   return True
  if verify():return 'already-published-identical'
+ # An exact-version 404 can conceal a package. Confirm visible parent metadata too.
+ parent=get_json('view',name,'name','versions','dist-tags')
+ if parent is None:
+  if spec not in os.environ.get('FIRST_PUBLISH','').split(','):raise RuntimeError('unconfirmed first publication')
+ elif (not isinstance(parent,dict) or parent.get('name')!=name or not isinstance(parent.get('versions'),list)
+       or not parent['versions'] or not all(isinstance(v,str) and v for v in parent['versions'])
+       or version in parent['versions'] or not isinstance(parent.get('dist-tags'),dict)
+       or version in parent['dist-tags'].values()):raise RuntimeError('ambiguous registry absence')
  result=npm('publish',str(archive),'--ignore-scripts','--access=restricted','--tag='+tag)
  if result.returncode:
   if verify():return 'already-published-identical-after-race'

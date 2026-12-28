@@ -359,6 +359,9 @@ CanvasEditingRuntime::RegionQueryResult CanvasEditingRuntime::querySelectionRegi
             if(std::find(result.unsupportedKinds.begin(),result.unsupportedKinds.end(),kind)==result.unsupportedKinds.end())result.unsupportedKinds.push_back(kind);
         }
     }
+    const bool rectangle=selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kFreeform &&
+        world.size()==4 && world[0].x==world[3].x && world[1].x==world[2].x &&
+        world[0].y==world[1].y && world[2].y==world[3].y;
     for (auto it=queried.value().backToFront.rbegin();it!=queried.value().backToFront.rend();++it) {
         const auto* record=read.find(*it);
         if (!record) {result.status=Status::kStale;return result;}
@@ -378,7 +381,14 @@ CanvasEditingRuntime::RegionQueryResult CanvasEditingRuntime::querySelectionRegi
         const auto* projection=projected.find(id);
         if (!projection) {result.status=Status::kStale;return result;}
         RegionIntersection intersection=RegionIntersection::kInvalid;
-        if (isDabStroke(*canonical)) {
+        const auto& box=projection->worldBounds;
+        if (rectangle && canonical->kind==semantic::ObjectKind::kShape &&
+            (!projection->textLayout || projection->textLayout->diagnostics.empty()) &&
+            box.left>bounds.left && box.right<bounds.right && box.top>bounds.top && box.bottom<bounds.bottom &&
+            box.left<box.right && box.top<box.bottom &&
+            hasSolidSelectionInterior(*canonical,projection->transform)) {
+            intersection=RegionIntersection::kHit;
+        } else if (isDabStroke(*canonical)) {
             intersection=RegionIntersection::kUnsupported;
         } else if(canonical->kind==semantic::ObjectKind::kVectorStroke&&
            std::holds_alternative<semantic::CompactStrokeContent>(projection->content.get())){
@@ -416,13 +426,14 @@ CanvasEditingRuntime::RegionQueryResult CanvasEditingRuntime::querySelectionRegi
                 sectionBackground=selectionRegionInsideSection(section,world);
             }
             auto& targets=sectionBackground?sectionBackgrounds:result.roots;
-            if(std::find(targets.begin(),targets.end(),root)==targets.end())targets.push_back(root);
+            // resolveRoots already deduplicates while preserving front-to-back order.
+            targets.push_back(root);
         }
     }
     if(result.roots.empty())result.roots=std::move(sectionBackgrounds);
-    const auto roots=selection_.resolveRoots(result.roots,semanticObjects_);
+    auto roots=selection_.resolveRoots(result.roots,semanticObjects_);
     if(!roots){result.status=Status::kStale;return result;}
-    result.roots=*roots;
+    result.roots=std::move(*roots);
     if (read.revision()!=queried.value().revision||runtimeSceneHost_->revision()!=read.revision()||semanticGeneration_.current()!=generation)
         result.status=Status::kStale;
     return result;
@@ -481,6 +492,34 @@ void CanvasEditingRuntime::servicePendingRegionSelection()noexcept{
 }
 bool CanvasEditingRuntime::acquisitionPointer(const input::PointerSample& sample) noexcept {
     if (sample.predicted) return true;
+    const bool touch=sample.capabilities.tool==input::PointerTool::kFinger;
+    // Wait for the existing contact coordinator to resolve touch intent. Publishing
+    // a new root on the first Down would lose the prior selection on pinch/pan.
+    if (pendingPointTouch_ && pendingPointTouch_->down.key==sample.key &&
+        sample.phase!=input::PointerPhase::kDown) {
+        if (sample.phase==input::PointerPhase::kCancel) {
+            pendingPointTouch_.reset();
+            return true;
+        }
+        if (sample.phase==input::PointerPhase::kMove &&
+            coordinator_->disposition(sample.key)==ContactDisposition::kPending) return true;
+        const auto pending=*pendingPointTouch_;
+        pendingPointTouch_.reset();
+        if (pending.context!=regionContext() || pending.generation!=semanticGeneration_.current().value() ||
+            selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kPoint) return true;
+        // Dispatch already owns the session. Replay the original hit position
+        // before applying the first drag delta or finishing a single tap.
+        if (!resolvedAcquisitionPointer(pending.down)) return false;
+    } else if (touch && sample.phase==input::PointerPhase::kDown &&
+               selectionAcquisitionMode_==runtime::CanvasSelectionMode::kPoint &&
+               coordinator_->disposition(sample.key)==ContactDisposition::kPending) {
+        pendingPointTouch_=PendingPointTouch{sample,regionContext(),semanticGeneration_.current().value()};
+        return true;
+    }
+    return resolvedAcquisitionPointer(sample);
+}
+
+bool CanvasEditingRuntime::resolvedAcquisitionPointer(const input::PointerSample& sample) noexcept {
     const bool touch=sample.capabilities.tool==input::PointerTool::kFinger;
     if (acquisitionClickPointers_.contains(sample.key)) {
         if (sample.phase==input::PointerPhase::kUp||sample.phase==input::PointerPhase::kCancel) acquisitionClickPointers_.erase(sample.key);

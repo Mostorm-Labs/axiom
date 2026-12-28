@@ -60,7 +60,27 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertIn("bash .github/routing/semantic-check.sh", workflow)
         workflow += (ROOT / ".github/routing/semantic-check.sh").read_text()
         self.assertIn("tools/setup_build_environment.py --core --semantic", workflow)
-        self.assertIn('-DCMAKE_PREFIX_PATH="$AXIOM_SEMANTIC_RUNTIME_ROOT"', workflow)
+        import tempfile
+        from unittest.mock import patch
+        from tools.ci import linux_semantic
+        self.assertIn("from tools.ci.linux_semantic import configure", workflow)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(linux_semantic.os.environ, {
+            "TARGET_KEY": "linux-x86_64", "AXIOM_SEMANTIC_RUNTIME_ROOT": tmp,
+            "AXIOM_PROTOC": tmp,
+        }), patch.object(linux_semantic.sys, "platform", "linux"), patch.object(
+            linux_semantic.subprocess, "run"
+        ) as run:
+            linux_semantic.configure()
+            run.assert_called_once()
+            command = run.call_args.args[0]
+            self.assertIn("-DCMAKE_PREFIX_PATH=" + Path(tmp).resolve().as_posix(), command)
+            self.assertIn("-DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY", command)
+            self.assertIn("-DCMAKE_BUILD_TYPE=Debug", command)
+            self.assertTrue(run.call_args.kwargs["check"])
+            linux_semantic.os.environ["TARGET_KEY"] = "macos-arm64"
+            with self.assertRaises(RuntimeError):
+                linux_semantic.configure()
+            run.assert_called_once()
         self.assertNotIn("bootstrap_deps.py --semantic-codec", workflow)
         self.assertNotIn("-DProtobuf_DIR=", workflow)
         self.assertNotIn("-Dabsl_DIR=", workflow)
@@ -195,24 +215,31 @@ class CiTriggerBoundaryTest(unittest.TestCase):
                          'sdk-consumer-regressions.xml'):
             self.assertIn(required, builder)
 
-    def test_react_native_release_reuses_product_release_record(self):
+    def test_native_release_reuses_product_release_record(self):
         release = (WORKFLOWS / "sdk-execute.yml").read_text(encoding="utf-8")
         rn = (WORKFLOWS / "rn-execute.yml").read_text(encoding="utf-8")
         github_job = release.split("\n  publish:\n", 1)[1].split("\n  publish-npm:\n", 1)[0]
         collector = release.split("  verify-release:\n", 1)[1].split("  publish-web-preview:", 1)[0]
-        self.assertIn("needs: [identity, mac-owner, build, build-windows, react-native, handoff]", collector)
+        self.assertIn("needs: [identity, mac-owner, build, build-windows, native-sdk, handoff]", collector)
         handoff = release.split("\n  handoff:\n", 1)[1].split("\n  verify-release:", 1)[0]
-        for job in ("build", "build-windows", "react-native", "release-conformance", "release-semantic",
+        for job in ("build", "build-windows", "native-sdk", "release-conformance", "release-semantic",
                     "protocol-candidate", "protocol-check"):
             self.assertIn(job, handoff.split("    needs: ")[1].splitlines()[0])
             self.assertIn(f"needs.{job}.result == 'success'", handoff)
         self.assertIn("local_delivery collect", collector)
         self.assertIn("needs: [mac-owner, identity, build, publish-web-first, verify-release, cleanup-delivery, regression-proof, release-conformance, release-semantic, protocol-candidate]", github_job)
         self.assertIn("--verify-release release-assets", github_job)
-        self.assertIn("gh release create", github_job)
+        self.assertIn("python3 -m tools.release.release_assets", github_job)
+        assets = (ROOT / "tools/release/release_assets.py").read_text()
+        self.assertIn("verify_draft(item, root", assets)
+        create = assets.split("if action == 'create':")[1].split("return response['id']")[0]
+        for required in ("git/ref/tags/", "git/tags/", "obj['object']['sha'] == body['target_commitish']"):
+            self.assertLess(create.index(required), create.index("'--method', 'POST'"))
+        self.assertIn("item = read(release_id)", assets)
+        self.assertNotIn("--clobber", assets)
         for forbidden in ("gh release", "npm publish", "contents: write", "secrets.AXIOM_NPM_TOKEN"):
             self.assertNotIn(forbidden, rn)
-        # Transfer has separate credentials. The RN job has no publication token.
+        # Transfer has separate credentials. The native job has no publication token.
         self.assertEqual(rn.count('secrets.'), rn.count('secrets.AXIOM_STORE_TOKEN'))
         for workflow in (release, rn):
             self.assertNotIn("actions/cache", workflow)
@@ -225,22 +252,21 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertEqual(rn.count("/sealed.age"), 1)
         self.assertIn("/sealed.age", rn)
         self.assertNotIn("actions/download-artifact", rn)
-        self.assertEqual(release.count("actions/upload-artifact"), 4)
+        self.assertEqual(release.count("actions/upload-artifact"), 3)
         self.assertEqual(release.count("actions/download-artifact"), 0)
         self.assertIn("Verified protocol SHA256", release)
-        npm_job = release.split("\n  publish-rn-npm:\n", 1)[1]
-        self.assertIn("needs: [mac-owner, publish, verify-release]", npm_job)
-        self.assertIn("needs.verify-release.outputs.files", npm_job)
-        self.assertIn("npm publish", npm_job)
+        for retired in ("publish-rn-npm", "winrn", "include_rn", "recover-241", "rn_publish"):
+            self.assertNotIn(retired, release)
+        self.assertNotIn("winrn", rn)
 
-    def test_react_native_android_and_web_probe_use_local_toolchains(self):
+    def test_native_android_and_web_probe_use_local_toolchains(self):
         rn = (WORKFLOWS / "rn-execute.yml").read_text(encoding="utf-8")
         for text in (rn, (WORKFLOWS / "sdk-execute.yml").read_text()):
             self.assertIn("['mac-ci-arm64-02', 490], ['mac-ci-arm64-03-Gin', 666]", text)
             self.assertIn("job.runner_id !== ids.get(RUNNER_NAME)", text)
             self.assertIn("RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64'", text)
             self.assertIn("job.runner_id!==expected || !job.labels.includes(label)", text)
-        self.assertIn("windows-ci-01/Windows/X64", rn)
+        self.assertNotIn("windows-ci-01/Windows/X64", rn)
         self.assertIn("native-mac.sh", rn)
         ndk = (ROOT / ".github/routing/ndk.sh").read_text()
         self.assertIn("27.2.12479018", ndk)

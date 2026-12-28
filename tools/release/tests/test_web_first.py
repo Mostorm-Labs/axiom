@@ -17,7 +17,7 @@ class WebFirst(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         for owner in (web.registry, web.local_delivery):
-            stack.enter_context(patch.object(owner, 'release_plan', return_value={'reactNative', 'mcp'}))
+            stack.enter_context(patch.object(owner, 'release_plan', return_value={'mcp'}))
         self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         self.output = self.root / 'output'
         fixture = test_registry_preflight.RegistryTests()
@@ -117,7 +117,7 @@ class WebFirst(unittest.TestCase):
                               FIRST_PUBLISH=web.registry.PROTOCOL + '@' + self.version)
             self.context = web.binding()
             for path in list(self.data):
-                if 'axiom-mcp' in path or (not plan and 'react-native' in path):
+                if 'axiom-mcp' in path:
                     del self.data[path]
             self.deliver(True)
             proof = self.output.read_text().strip().removeprefix('proof=')
@@ -129,9 +129,6 @@ class WebFirst(unittest.TestCase):
 
     def test_two_packages_still_require_the_first_web_write_and_readback(self):
         self.without_mcp(set())
-
-    def test_seven_packages_still_require_the_first_web_write_and_readback(self):
-        self.without_mcp({'reactNative'})
 
     def test_no_waiver_for_other_packages_or_first_creation(self):
         for name, version in web.registry.coordinates().items():
@@ -179,3 +176,11 @@ class WebFirst(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'tarball changed'):
             verify()
         self.assertEqual(self.calls, 1)
+
+    def test_interrupted_after_write_only_reads_same_packet(self):
+        self.deliver(True)
+        self.output.unlink()
+        self.stream = io.BytesIO(self.raw)
+        self.deliver(True)
+        self.assertEqual(self.calls, 1)
+        self.assertTrue(self.output.exists())

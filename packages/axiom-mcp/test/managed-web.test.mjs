@@ -217,8 +217,18 @@ test('paired loopback Web session hands managed project to Chrome and safely sav
     cleanClient.send({id:1,action:'pair'});const cleanCode=(await cleanClient.next(x=>x.event==='pairing')).code;
     await cleanDaemon.send('webApprove',{code:cleanCode,managedId:lease.managedId,documentId:doc,permissions:['read'],ttlSeconds:600});
     const cleanManaged=(await cleanClient.next(x=>x.event==='approved')).managed;
-    const manifest=JSON.parse(await readFile(path.join(native,'native-manifest.json'),'utf8'));
-    cleanClient.send({id:2,action:'open',expected:cleanManaged,build:{sdkVersion:manifest.sdk_version,apiVersion:1,sourceRevision:manifest.source_revision,dirty:manifest.dirty}});
+    // PR installs deliberately have no development manifest. Ask the independent
+    // Native reader for the identity of the actual framework under test.
+    const {sdkVersion,apiVersion,sourceRevision,dirty}=await review.readBuildInfo();
+    assert.equal(apiVersion,1);
+    const build={sdkVersion,apiVersion,sourceRevision,dirty};
+    const manifest=await readFile(path.join(native,'native-manifest.json'),'utf8').then(JSON.parse,error=>{
+      if(error.code!=='ENOENT')throw error;
+    });
+    if(manifest!==undefined)assert.deepEqual(build,{
+      sdkVersion:manifest.sdk_version,apiVersion:1,sourceRevision:manifest.source_revision,dirty:manifest.dirty,
+    });
+    cleanClient.send({id:2,action:'open',expected:cleanManaged,build});
     const readback=await cleanClient.next(x=>x.id===2);assert.equal(readback.result.recovery,true);assert.deepEqual(Buffer.from(readback.result.project,'base64'),cleanBytes);
     assert.equal((await cleanDaemon.send('status')).authorized,false);
     // An out-of-band update during an actual browser edit must not be

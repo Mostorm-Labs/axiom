@@ -50,7 +50,7 @@ jobs:
               throw Error('Release caller mismatch')
             if (bot) {
               const i = context.payload.inputs
-              const rn = ['apple', 'winrn', 'local-test', 'queue-test'].includes(i.role)
+              const rn = ['apple', 'local-test', 'queue-test'].includes(i.role)
               if (!/^[1-9][0-9]*$/.test(i.parent) || i.tag !== sha)
                 throw Error('Missing parent or revision')
               const {data: p} = await github.rest.actions.getWorkflowRun({...repo,run_id:Number(i.parent)})

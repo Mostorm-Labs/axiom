@@ -1,3 +1,4 @@
+#undef NDEBUG
 #include "draft/tools.hpp"
 #include <cassert>
 #include <fstream>

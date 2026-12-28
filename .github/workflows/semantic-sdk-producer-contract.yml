@@ -6,7 +6,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: semantic-sdk-contract-${{ github.event.pull_request.number }}
+  group: semantic-sdk-contract-${{ github.run_id }}-${{ github.run_attempt }}
   cancel-in-progress: true
 
 env:

@@ -2,6 +2,7 @@
 
 #include "canvas/interaction/viewport_gesture.hpp"
 
+#include <optional>
 #include <utility>
 
 namespace canvas::interaction {
@@ -39,6 +40,11 @@ class ViewportInteractionController final {
   void reset() noexcept;
 
  private:
+  struct ZoomOrigin {
+    float anchorX, anchorY;
+    ViewportGesture camera;
+  };
+  std::optional<ZoomOrigin> zoomOrigin_;
   TwoFingerViewportGesture gesture_;
   ViewportGesture state_{};
   ViewportGesture committed_{};

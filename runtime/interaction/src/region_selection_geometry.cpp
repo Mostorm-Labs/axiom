@@ -55,6 +55,24 @@ bool ellipseIntersects(std::span<const RegionPoint> points,double w,double h) no
     return false;
 }
 }
+bool hasSolidSelectionInterior(const semantic::ObjectRecord& object,const semantic::Transform2D& transform) noexcept {
+    if (object.kind!=semantic::ObjectKind::kShape || object.placement.parent_id || !object.erase_masks.empty()) return false;
+    const auto* shape=std::get_if<semantic::ShapeContent>(&object.content);
+    const double det=transform.a*transform.d-transform.b*transform.c;
+    if (!shape || shape->label || shape->shape_kind<1 || shape->shape_kind>5 ||
+        !std::isfinite(shape->width) || !std::isfinite(shape->height) || shape->width<=0 || shape->height<=0 ||
+        !std::isfinite(det) || std::abs(det)<1e-12) return false;
+    bool solid=false;
+    for (const auto& property:object.properties.entries) {
+        if (property.field_id==0x103U) return false; // Custom corner geometry.
+        if (property.field_id!=0x100U) continue;
+        const auto* fill=std::get_if<semantic::FillStyleValue>(&property.value);
+        const auto* color=fill?std::get_if<semantic::SolidFill>(fill):nullptr;
+        solid=color && color->color.a>0;
+    }
+    return solid;
+}
+
 RegionIntersection intersectSelectionRegion(const semantic::ObjectRecord& object,
     std::span<const RegionPoint> region,const RuntimeSceneRecord* published) noexcept {
     if (!validSelectionPolygon(region)) return RegionIntersection::kInvalid;

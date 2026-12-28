@@ -1,4 +1,7 @@
 #include "canvas/semantic/operation_payload.hpp"
+#if defined(__APPLE__) && !defined(G5_TEST_WEBGL)
+#include <future>
+#endif
 #include "canvas/render/skia_renderer.hpp"
 #include "canvas/render/skia_scene_renderer.hpp"
 #include "navigation_ink_scene.hpp"
@@ -9,18 +12,24 @@
 #include "../src/navigation_pixel_validity.hpp"
 #include "../src/navigation_source_snapshot.hpp"
 #include "../src/skia_render_cache_internal.hpp"
+#include "../src/transient_display_state.hpp"
+#include "canvas/render/skia_text_resources.hpp"
 #include "../src/compact_raster_internal.hpp"
 #include "../src/compact_contour_skia_path.hpp"
 #include "../src/skia_geometry_internal.hpp"
 #include "../../interaction/src/partial_erase_geometry.hpp"
 #include "include/core/SkPathUtils.h"
 #include "include/utils/SkNoDrawCanvas.h"
+#include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkPicture.h"
+#include "include/core/SkPictureRecorder.h"
 #include "include/core/SkSurface.h"
 #include <type_traits>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #if defined(G5_TEST_WEBGL)
 #include "exact_contour_replay_oracle.hpp"
 #include "navigation_alpha_mask_oracle.hpp"
@@ -109,6 +118,93 @@ FramePlan plan(std::uint64_t frameId, std::vector<ReferenceTraversalEntry> entri
     list.worldToView=transform; list.entries=std::move(entries);
     return FramePlan{frame, std::move(list),background,transparent};
 }
+
+void checkBackgroundBatching() {
+    using foundation::BackgroundMode;
+    class PatternCounter final : public SkNoDrawCanvas {
+    public:
+        PatternCounter() : SkNoDrawCanvas(256, 128) {}
+        unsigned rects = 0, marks = 0;
+        void onDrawRect(const SkRect&, const SkPaint& paint) override {
+            require(paint.getShader(), "missing background shader");
+            ++rects;
+        }
+        void onDrawPoints(PointMode, size_t, const SkPoint[], const SkPaint&) override { ++marks; }
+        void onDrawOval(const SkRect&, const SkPaint&) override { ++marks; }
+    };
+    const auto draw = [](BackgroundMode mode, WorldToViewAffine camera, float dpr = 1,
+                         foundation::WorldRect clip = {0, 0, 256, 128}) {
+        const foundation::DocumentBackground paper{mode, {0, 0, 1, 1}, {1, 0, 0, .5F}};
+        const auto frame = plan(1, {}, 1, camera, clip, paper, false, dpr);
+        PatternCounter count;
+        internal::drawReferenceBackgroundToSkCanvas(count, frame);
+        require(count.rects == 1 && count.marks == 0, "background must use one shader rect");
+        SkBitmap pixels;
+        pixels.allocN32Pixels(256, 128);
+        SkCanvas canvas(pixels);
+        internal::drawReferenceBackgroundToSkCanvas(canvas, frame);
+        return pixels;
+    };
+    const auto red = [](const SkBitmap& bitmap, int x, int y) {
+        return int(SkColorGetR(bitmap.getColor(x, y)));
+    };
+    // Replay the recorded GPU shader on raster. The integrated weights are
+    // native Ganesh drawCircle references for this fractional camera phase.
+    for (const auto& [dpr, expected] : {std::pair{1.F, 5.70}, {1.5F, 10.74}, {2.F, 18.55}}) {
+        const foundation::DocumentBackground paper{BackgroundMode::kDots, {0, 0, 0, 1}, {1, 1, 1, 1}};
+        const auto frame = plan(1, {}, 1, {1.25, 0, 0, 1.25, -43.25, 72.75},
+                                {0, 0, 256, 128}, paper, false, dpr);
+        SkPictureRecorder recorder;
+        internal::drawReferenceBackgroundToSkCanvas(*recorder.beginRecording(256, 128), frame);
+        SkBitmap result;
+        result.allocN32Pixels(256, 128);
+        SkCanvas canvas(result);
+        canvas.clear(SK_ColorBLACK);
+        canvas.drawPicture(recorder.finishRecordingAsPicture());
+        double sum = 0, xMoment = 0, yMoment = 0;
+        const int size = static_cast<int>(30 * dpr);
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                const double coverage = red(result, x, y) / 255.;
+                sum += coverage;
+                xMoment += coverage * (x + .5);
+                yMoment += coverage * (y + .5);
+            }
+        }
+        require(std::abs(sum / expected - 1) < .04, "dot contrast changed at fractional phase");
+        require(std::hypot(xMoment / sum - 16.75 * dpr, yMoment / sum - 12.75 * dpr) < .08,
+                "dot AA shifted center");
+    }
+    // An integral number of both 24-unit cells and 512-unit paper repeats.
+    // Converting this translation to float first would lose the subpixel pan.
+    constexpr double shift = 1536.0 * 1'000'000;
+    for (auto mode : {BackgroundMode::kDots, BackgroundMode::kGrid, BackgroundMode::kNotebook}) {
+        const auto nearby = draw(mode, {1, 0, 0, 1, -3.25, 5.75}, 2);
+        const auto distant = draw(mode, {1, 0, 0, 1, shift - 3.25, 5.75 - shift}, 2);
+        for (int y = 0; y < 128; ++y) {
+            for (int x = 0; x < 256; ++x) {
+                require(nearby.getColor(x, y) == distant.getColor(x, y), "large pan changed pattern phase");
+            }
+        }
+        require(red(nearby, 41, 59) >= 125 && red(nearby, 35, 52) < 25, "HiDPI pattern phase");
+    }
+    const auto grid = draw(BackgroundMode::kGrid, {1, 0, 0, 1, .5, .5});
+    require(std::abs(red(grid, 24, 12) - 128) <= 1 && std::abs(red(grid, 24, 24) - 192) <= 1,
+            "translucent grid must composite both strokes at crossings");
+    const auto dense = draw(BackgroundMode::kDots, {.5, 0, 0, .5, 0, 0});
+    const auto sparse = draw(BackgroundMode::kDots, {.499, 0, 0, .499, 0, 0});
+    require(red(dense, 12, 12) > 100 && !red(sparse, 12, 12) && red(sparse, 24, 24) > 100,
+            "12 logical pixel density threshold");
+    const auto wide = draw(BackgroundMode::kGrid, {}, 1, {8, 0, 12300, 128});
+    require(!red(wide, 0, 12) && !red(wide, 24, 12) && red(wide, 48, 12) > 55,
+            "clip and 512-cell density cap");
+    const auto fractional = draw(BackgroundMode::kGrid, {.67, 0, 0, .67, -2.5, 0}, 1.25F);
+    require(red(fractional, 17, 9) > 70 && red(fractional, 238, 9) > 70 && !red(fractional, 230, 9),
+            "fractional tile pitch rounded during repetition");
+    const auto rotated = draw(BackgroundMode::kNotebook, {0, 1, -1, 0, 0, 0});
+    require(red(rotated, 24, 12) > 55 && red(rotated, 12, 24) < 25, "rotated notebook rules");
+}
+
 ReferenceTraversalEntry stroke(std::uint64_t id, double y=40) {
     semantic::ObjectRecord object; object.id=ObjectId::fromUint64(id);
     object.kind=semantic::ObjectKind::kVectorStroke; object.kind_version=3;
@@ -275,6 +371,10 @@ void checkParentProbeDoesNotBlockNavigation() {
     shape.kind = semantic::ObjectKind::kShape;
     shape.kind_version = 1;
     shape.content = semantic::ShapeContent{1, 32, 32};
+    // The visibility assertion below samples the interior. The canonical
+    // default is NoFill, so make that witness explicit.
+    shape.properties.entries = {
+        {0x100U, semantic::FillStyleValue{semantic::SolidFill{{1, 0, 0, 1}}}}};
     shape.transform.tx = 272;
     shape.transform.ty = 36;
     const auto projected = projectRuntimeScene({&shape, 1}, semantic::SemanticGeneration{1});
@@ -347,6 +447,76 @@ std::vector<ReferenceTraversalEntry> zoomShapeAndConnector(double x,
          true,
          ShapeReferenceCommand{std::get<semantic::ShapeContent>(shape.content)}},
         {*scene.find(connector.id), true, ConnectorReferenceCommand{route}}};
+}
+
+void checkDenseTransientOrder() {
+    RasterSkiaSurfaceProvider target,reference;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted &&
+            reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"transient repair targets");
+    SkiaRenderer renderer,oracle;
+    RenderCacheOptions limits;
+    limits.maxEntries=2;
+    require(renderer.setRenderCacheOptions(limits) && oracle.setRenderCacheOptions({.enabled=false}),
+            "transient repair limits");
+    const auto build=[](double x,bool recolor){
+        auto entries=zoomShapeAndConnector(x);
+        for(unsigned i=0;i<70;++i){
+            semantic::ObjectRecord shape;
+            shape.id=ObjectId::fromUint64(82000+i);
+            shape.kind=semantic::ObjectKind::kShape;
+            shape.kind_version=1;
+            shape.transform.tx=8+(i%12)*20;
+            shape.transform.ty=6+(i/12)*19;
+            shape.content=semantic::ShapeContent{1+i%3,19,17};
+            shape.properties.entries={{0x100U,semantic::FillStyleValue{
+                semantic::SolidFill{{.05F,recolor?.3F:.7F,.3F,.6F}}}}};
+            const auto projected=projectRuntimeScene({&shape,1});
+            entries.push_back({projected.records.front(),true,
+                ShapeReferenceCommand{std::get<semantic::ShapeContent>(shape.content)}});
+        }
+        return entries;
+    };
+    const auto compare=[&](const FramePlan& frame,const EditingOverlay& overlay){
+        require(renderer.renderTransientOverlay(target,frame,&overlay).code==BackendSubmissionCode::kAccepted &&
+                oracle.renderTransientOverlay(reference,frame,&overlay).code==BackendSubmissionCode::kAccepted,
+                "transient patch failed to present");
+        require(pixels(target)==pixels(reference),"static patch changed z-order, edges or old pose");
+    };
+    for(const auto x:{17.,55.,96.,38.}){
+        auto entries=build(x,x==38.);
+        const auto& active=entries.front().record;
+        const EditingOverlayInput selected{.selectedObject=active.objectId,.worldBounds=active.worldBounds,
+            .objectTransform=active.transform,.selected=true,.active=true};
+        const auto frame=plan(610,std::move(entries),target.generation());
+        EditingOverlay overlay(frame.frame);
+        require(overlay.update(selected),"active shape overlay");
+        compare(frame,overlay);
+    }
+    for(const auto opacity:{.2F,.4F,.8F}){
+        auto entries=build(24,false);
+        entries.push_back(stroke(82086));
+        entries.back().presentationOpacity=opacity;
+        foundation::DocumentBackground paper;
+        paper.mode=foundation::BackgroundMode::kNotebook;
+        paper.patternColor={.3F,.4F,.6F,.5F};
+        const auto frame=plan(611,std::move(entries),target.generation(),{},{0,0,256,128},paper);
+        compare(frame,EditingOverlay(frame.frame));
+    }
+    // A change in any old group must invalidate a trailing-append witness.
+    RenderGroupManager groups;
+    auto scene=build(17,false);
+    const foundation::WorldRect clip{0,0,256,128};
+    require(!groups.update(scene,clip,1).unchangedPrefix,"unseeded prefix");
+    scene.push_back(stroke(82088));
+    require(groups.update(scene,clip,1).unchangedPrefix,"unchanged base and one append");
+    require(groups.update(scene,clip,1).unchangedPrefix,"identical retry");
+    std::swap(scene[1],scene[2]);
+    require(!groups.update(scene,clip,1).unchangedPrefix,"reordered prefix");
+    scene.back().presentationOpacity=.2F;
+    require(!groups.update(scene,clip,1).unchangedPrefix,"preview opacity entered prefix");
+    scene.pop_back();
+    require(!groups.update(scene,clip,1).unchangedPrefix,"removed source entered prefix");
+    require(!groups.update(scene,clip,2).unchangedPrefix,"changed resource epoch entered prefix");
 }
 
 // A thin elbow can join a preceding rectangle's AA batch when distant
@@ -455,14 +625,17 @@ void checkLocalEditPresentation() {
     std::uint64_t serial=0;
     auto check=[&](bool local, WorldToViewAffine camera={}, foundation::DocumentBackground background={}) {
         const auto frame=plan(++serial,scene,target.generation(),camera,{0,0,256,128},background);
-        const auto before=renderer.renderCacheWork().directGroups;
+        // A full repaint may composite retained groups. Account for both
+        // fresh rasterization and cache hits to distinguish local repair.
+        const auto before=renderer.renderCacheWork();
         auto result=renderer.renderFrame(target,frame,nullptr,&slice);
         for (unsigned i=0;i<32 && result.code==BackendSubmissionCode::kRetry;++i)
             result=renderer.renderFrame(target,frame,nullptr,&slice);
         require(result.code==BackendSubmissionCode::kAccepted,"local edit submission");
         require(oracle.renderFrame(reference,frame).code==BackendSubmissionCode::kAccepted &&
                 pixels(target)==pixels(reference),"local edit differs from full paint");
-        const auto draws=renderer.renderCacheWork().directGroups-before;
+        const auto after=renderer.renderCacheWork();
+        const auto draws=(after.rasterizedGroups-before.rasterizedGroups)+(after.hits-before.hits);
         require(local ? draws<16 : draws>=1024, local ? "unchanged shapes repainted" : "unsafe scene reuse");
     };
     check(false);
@@ -2808,15 +2981,68 @@ void checkRegionalWitnessAdmission() {
         require(bool(witness),"admitted navigation pixels lost proof metadata solely at soft pressure");
         require(budget->used()>1024&&budget->used()<=128*1024,"regional witness bypassed hard accounting");}
     require(budget->used()==1024,"regional witness leaked admitted metadata/payload");
+    {
+        auto a=entries.front();
+        semantic::SweptCircleMask sweep;
+        sweep.segments.resize(256);
+        a.presentationEraseMasks.push_back({{},std::move(sweep)});
+        auto b=a;
+        const auto first=pool->getFrame(a,budget,true);
+        const auto one=budget->used();
+        const auto second=pool->getFrame(b,budget,true);
+        require(first && second && one > 256*sizeof(semantic::EraseCubicSegment) &&
+                budget->used()==one, "shared preview mask was charged twice");
+        std::get<semantic::SweptCircleMask>(b.presentationEraseMasks.front().geometry).segments.pop_back();
+        const auto third=pool->getFrame(b,budget,true);
+        require(third && budget->used()>one, "changed preview reused a stale lease");
+    }
+    require(budget->used()==1024,"preview witness leaked its reservation");
     auto full=budget->reserve(resources::ResourceClass::kCanonicalFrame,127*1024,true);require(bool(full),"regional hard-pressure setup");
     resources::ResourceLease hard(budget,*full);
     require(!internal::NavigationSourceSnapshot::capture(entries,options,budget,pool),"regional witness bypassed hard denial");
 }
+void checkFirstEraseDamage() {
+    std::array entries{stroke(99410),stroke(99411)};
+    for (auto& entry : entries) {
+        entry.presentationEraseActive = true;
+        entry.record.transform = {};
+    }
+    RenderGroupManager groups;
+    const foundation::WorldRect clip{0,0,256,128};
+    (void)groups.update(entries,clip,1);
+    semantic::SweptCircleMask sweep;
+    for (const double x : {15.,120.,172.})
+        sweep.segments.push_back({{{x,60},5},{{x+4,60},5},{x+1,60},{x+3,60}});
+    entries[0].presentationEraseMasks.push_back({{},std::move(sweep)});
+    entries[1].presentationEraseMasks = entries[0].presentationEraseMasks;
+    entries[0].presentationEraseFirstSegment = 2;
+    entries[1].presentationEraseFirstSegment = 1;
+    const auto damage = groups.update(entries,clip,1).erase;
+    require(damage.continuous && damage.bounds && damage.bounds->left==115 &&
+            damage.bounds->right==181, "shared sweep lost individual first-touch bounds");
+    require(!groups.update(entries,clip,1).erase.bounds, "unchanged masks damaged an idle frame");
+}
 void checkRegionalMaskProof() {
+    checkFirstEraseDamage();
     auto e=stroke(99800);auto c=std::get<CompactStrokeReferenceCommand>(e.command).content.get();
     c.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;e.record.content=c;e.command=CompactStrokeReferenceCommand{c};
     const std::vector old{e};semantic::SweptCircleMask m;m.segments.push_back({{{80,50},4},{{100,50},8},{85,90},{95,10}});
     e.record.eraseMasks={{ObjectId::fromUint64(99801),m}};std::vector changed{e};
+    // Shared frozen sweeps must not exhaust the hull limit per object.
+    // A different pose or a detached mask still contributes independently.
+    auto shared=e;
+    shared.presentationEraseMasks.push_back({{},m});
+    auto& sweep=std::get<semantic::SweptCircleMask>(shared.presentationEraseMasks.front().geometry);
+    sweep.segments.resize(96,m.segments.front());
+    std::vector repeated(128,shared);
+    const auto first=internal::presentationMaskBounds(repeated);
+    require(first.has_value(),"shared frozen hull was counted per object");
+    repeated.back().record.transform.tx+=200;
+    const auto translated=internal::presentationMaskBounds(repeated);
+    require(translated && translated->right>first->right+190,"shared mask lost a second pose");
+    auto& detached=std::get<semantic::SweptCircleMask>(repeated.front().presentationEraseMasks.front().geometry);
+    detached.segments.resize(8193,m.segments.front());
+    require(!internal::presentationMaskBounds(repeated),"distinct hull exceeded the work limit");
     const auto delta=internal::maskPixelDifference(old,changed);require(delta.compatible&&delta.damage,"regional addition proof");
     require(delta.damage->left<72&&delta.damage->right>108&&delta.damage->top<2&&delta.damage->bottom>98,"regional control hull/radius not conservative");
     require(internal::maskPixelDifference(changed,old).damage==delta.damage,"regional removal differs from addition bounds");
@@ -3111,9 +3337,9 @@ class PartialUpdateTestSurface final : public SkiaSurfaceProvider {
     std::uint64_t cpuCopyCount()const noexcept override{return target_.cpuCopyCount();}
     std::uint64_t presentCount()const noexcept override{return target_.presentCount();}
 };
-void checkCapacityBoundedEraseDamage(bool onlyV3=false) {
+void checkEraseBudget(bool onlyV3, bool affine, bool smallEntry) {
   const std::pair<std::string_view,unsigned> brushes[]={{"round-handdrawn",2},{"round-handdrawn",3},{"round-handdrawn",4},{"marker-compact-v1",2},{"marker-compact-v1",3},{"marker-compact-v1",4},{"crayon-wax-v1",3},{"chalk-compact-v1",3},{"watercolor-lite-v1",3}};
-  for(const auto& [profile,revision]:brushes)for(bool affine:{false,true})for(bool smallEntry:{true,false}) {
+  for(const auto& [profile,revision]:brushes) {
     if(onlyV3&&(profile!="round-handdrawn"||revision!=3))continue;
     PartialUpdateTestSurface target,reference;reference.partial=false;
     require(target.resize(256,128).code==BackendSubmissionCode::kAccepted&&reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"erase damage targets");
@@ -3152,6 +3378,17 @@ void checkCapacityBoundedEraseDamage(bool onlyV3=false) {
     {const auto failed=demand(965);EditingOverlay overlay(failed.frame);require(renderer.renderTransientOverlay(target,failed,&overlay).code==BackendSubmissionCode::kRetry,"failed erase present was accepted");}
     append(7);mustReplace(966);
     for(std::size_t i=1;i<sources.size();++i){semantic::FilledPathMask filled;filled.path.commands={semantic::MoveTo{{65,30}},semantic::LineTo{{120,30}},semantic::LineTo{{120,70}},semantic::LineTo{{65,70}},semantic::ClosePath{}};sources[i].presentationEraseMasks[0].geometry=filled;}mustReplace(967);
+    const auto beforeFilled = renderer.renderCacheWork();
+    for (std::size_t i=1; i<sources.size(); ++i) {
+        auto& commands = std::get<semantic::FilledPathMask>(sources[i].presentationEraseMasks[0].geometry).path.commands;
+        commands = {semantic::MoveTo{{114,35}},semantic::CubicTo{{160,15},{168,85},{110,70}},semantic::ClosePath{}};
+    }
+    compare(9671);
+    const auto afterFilled = renderer.renderCacheWork();
+    require(afterFilled.eraseDamageFrames == beforeFilled.eraseDamageFrames+1 &&
+            afterFilled.eraseFullFrames == beforeFilled.eraseFullFrames &&
+            afterFilled.eraseDamagePixels < beforeFilled.eraseDamagePixels+256*128,
+            "bounded filled eraser should preserve pixels outside both affine hulls");
     if(profile=="round-handdrawn"&&revision==4&&!affine&&smallEntry){
         append(0);compare(968);append(1);compare(969);
         viewTransform.tx=9;mustReplace(970);append(2);compare(971);
@@ -3169,6 +3406,23 @@ void checkCapacityBoundedEraseDamage(bool onlyV3=false) {
     for(unsigned attempt=0;;++attempt){const auto result=renderer.renderFrame(target,canonical,nullptr,&slice);if(result.code==BackendSubmissionCode::kAccepted)break;require(result.code==BackendSubmissionCode::kRetry&&attempt<512,"canonical preparation after partial clip stalled");}
     require(oracle.renderFrame(reference,canonical).code==BackendSubmissionCode::kAccepted,"canonical full oracle");const auto actual=pixels(target),expected=pixels(reference);for(std::size_t k=0;k<actual.size();++k)require(std::abs(int(actual[k])-int(expected[k]))<=2,"canonical preparation reused incomplete clipped source");
   }
+}
+
+void checkCapacityBoundedEraseDamage(bool onlyV3=false) {
+    // Each transform/budget pair owns both raster surfaces, both renderers and
+    // its entire sequence of damage, invalidation, failure and recovery frames.
+    // Never split a sequence or share an oracle across workers.
+#if defined(__APPLE__) && !defined(G5_TEST_WEBGL)
+    std::vector<std::future<void>> runs;
+    for (bool affine : {false, true})
+        for (bool small : {true, false})
+            runs.push_back(std::async(std::launch::async, checkEraseBudget, onlyV3, affine, small));
+    for (auto& run : runs) run.get();  // propagate assertion failures
+#else
+    for (bool affine : {false, true})
+        for (bool small : {true, false})
+            checkEraseBudget(onlyV3, affine, small);
+#endif
 }
 }
 
@@ -3213,6 +3467,385 @@ bool aaEquivalent(const std::vector<std::uint8_t>& actual,const std::vector<std:
     for(std::size_t i=0;i<actual.size();++i)if(!edges[i/4]&&std::abs(int(actual[i])-int(expected[i]))>2){
         if(report)std::cerr<<"non-AA mismatch pixel="<<i/4<<" channel="<<i%4<<" actual="<<int(actual[i])<<" expected="<<int(expected[i])<<'\n';return false;}
     return true;
+}
+void checkV1EraseCrops() {
+    TestSurface target,reference;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted&&
+            reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"V1 crop targets");
+    SkiaRenderer cached;
+    std::vector<ReferenceTraversalEntry> sources;
+    for(unsigned row=0;row<2;++row){
+        auto entry=stroke(99940+row);
+        auto content=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        const double y=12+36*row;
+        content.stroke.config.size=5;
+        content.stroke.knots={{10,y,32768},{115,y+2,32768}};
+        entry.command=CompactStrokeReferenceCommand{content};
+        entry.record.content=content;
+        entry.record.worldBounds={0,0,128,64};
+        sources.push_back(std::move(entry));
+    }
+    unsigned frame=99950;
+    auto compare=[&](SkiaRenderer& renderer,WorldToViewAffine view=WorldToViewAffine{}){
+        const auto demand=plan(++frame,sources,target.generation(),view,{0,0,128,64},{},false,2);
+        RenderPreparationBudget slice;
+        slice.maxCoverageSteps=1;
+        slice.maxMicroseconds=1000000;
+        auto render=[&](SkiaRenderer& engine,TestSurface& surface){
+            unsigned attempts=0;
+            BackendSubmissionResult result;
+            do{
+                result=engine.renderFrame(surface,demand,nullptr,&slice);
+                require(++attempts<64,"V1 crop preparation did not converge");
+            }while(result.code==BackendSubmissionCode::kRetry);
+            require(result.code==BackendSubmissionCode::kAccepted,"V1 crop preparation failed");
+            return pixels(surface);
+        };
+        // A cold frame takes the pre-existing Direct path for masked V1 and
+        // regular preparation for unmasked V1. This preserves both AA routes.
+        SkiaRenderer cold;
+        const auto actual=render(renderer,target);
+        const auto expected=render(cold,reference);
+        require(actual==expected,"V1 mask replay differs from a cold render");
+        return renderer.renderCacheWork();
+    };
+    const auto mask=[](unsigned id,double x){
+        semantic::SweptCircleMask sweep;
+        for(unsigned j=0;j<52;++j){
+            const double y=12+j;
+            sweep.segments.push_back({{{x,y},4},{{x,y+1},4},{x,y+.3},{x,y+.7}});
+        }
+        return semantic::EraseMaskRecord{ObjectId::fromUint64(id),std::move(sweep)};
+    };
+    const auto warm=compare(cached);
+    require(warm.entries==2&&warm.retainedBytes,"V1 sources not resident");
+    for(auto& entry:sources)entry.record.eraseMasks.push_back(mask(99970,32));
+    const auto erased=compare(cached);
+#if defined(G5_TEST_WEBGL)
+    require(erased.entries==2&&erased.retainedBytes==2*warm.retainedBytes&&
+            erased.cpuCoverageTiles==warm.cpuCoverageTiles,"V1 clean crops not reused or charged");
+#else
+    require(!erased.entries,"legacy raster fallback retained a stale V1 crop");
+#endif
+    for(auto& entry:sources)entry.record.eraseMasks.push_back(mask(99971,64));
+    compare(cached);
+    for(auto& entry:sources)entry.record.eraseMasks.pop_back();
+    compare(cached);
+    for(auto& entry:sources)entry.record.eraseMasks.push_back(mask(99972,90));
+    const auto branched=compare(cached);
+    require(branched.retainedBytes==erased.retainedBytes,"replacement history accumulated clean crops");
+#if defined(G5_TEST_WEBGL)
+    require(branched.cpuCoverageTiles==warm.cpuCoverageTiles,"replacement history rebuilt coverage");
+#endif
+    for(auto& entry:sources)entry.record.eraseMasks.clear();
+    require(compare(cached).retainedBytes==warm.retainedBytes,"undo retained redundant clean crops");
+    auto altered=std::get<CompactStrokeReferenceCommand>(sources[0].command).content.get();
+    altered.stroke.config.color={.75,.1,.4,1};
+    sources[0].command=CompactStrokeReferenceCommand{altered};
+    sources[0].record.content=altered;
+    sources[0].record.eraseMasks.push_back(mask(99973,45));
+    compare(cached);
+    compare(cached,{1.1,0,0,1.1,-2,0});
+
+    // There is room for the final images, but not for two clean copies too.
+    SkiaRenderer limited;
+    RenderCacheOptions small;small.maxBytes=warm.retainedBytes;
+    require(limited.setRenderCacheOptions(small),"V1 budget");
+    sources[0].record.eraseMasks.clear();
+    compare(limited);
+    for(auto& entry:sources)entry.record.eraseMasks.push_back(mask(99974,50));
+    require(compare(limited).retainedBytes<=small.maxBytes,"V1 base exceeded the raster cap");
+}
+
+#if defined(G5_TEST_WEBGL)
+void checkV4MaterialPatches() {
+    TestSurface target,reference;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted&&
+            reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"V4 patch targets");
+    // Retain coverage images but keep the larger guarded tile route out of budget.
+    RenderCacheOptions options;
+    options.maxEntries=8;
+    options.maxBytes=1024*1024;
+    SkiaRenderer cached;
+    require(cached.setRenderCacheOptions(options),"V4 patch options");
+    std::vector<ReferenceTraversalEntry> sources;
+    for(unsigned row=0;row<2;++row){
+        auto entry=stroke(99980+row);
+        auto content=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        content.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;
+        content.stroke.config.size=6;
+        content.stroke.config.opacity=.6;
+        const double y=26+3*row;
+        content.stroke.knots={{8,y,32768},{48,y+3,40000},{118,y-2,41000}};
+        entry.command=CompactStrokeReferenceCommand{content};
+        entry.record.content=content;
+        entry.record.worldBounds={0,0,128,64};
+        sources.push_back(std::move(entry));
+    }
+    const auto mask=[](unsigned id,double x){
+        semantic::SweptCircleMask m;
+        for(unsigned j=0;j<44;++j){
+            const double y=8+j;
+            m.segments.push_back({{{x,y},4},{{x,y+1},4},{x,y+.3},{x,y+.7}});
+        }
+        return semantic::EraseMaskRecord{ObjectId::fromUint64(id),std::move(m)};
+    };
+    unsigned frame=100010;
+    auto compare=[&](WorldToViewAffine view=WorldToViewAffine{}){
+        const auto demand=plan(++frame,sources,target.generation(),view,{0,0,128,64},{},false,2);
+        RenderPreparationBudget slice;
+        slice.maxCoverageSteps=1;
+        slice.maxMicroseconds=1000000;
+        const auto render=[&](SkiaRenderer& engine,TestSurface& surface){
+            for(unsigned attempt=0;attempt<256;++attempt){
+                const auto result=engine.renderFrame(surface,demand,nullptr,&slice);
+                if(result.code==BackendSubmissionCode::kRetry)continue;
+                require(result.code==BackendSubmissionCode::kAccepted,"V4 patch rejected");
+                return pixels(surface);
+            }
+            throw std::runtime_error("V4 patch failed to converge");
+        };
+        SkiaRenderer cold;
+        require(cold.setRenderCacheOptions(options),"V4 cold options");
+        const auto actual=render(cached,target);
+        require(actual==render(cold,reference),"V4 patch differs from cold coverage");
+        return cached.renderCacheWork();
+    };
+    const auto warm=compare();
+    for(auto& entry:sources)entry.record.eraseMasks.push_back(mask(99992,44));
+    const auto first=compare();
+    require(first.materialPatches-warm.materialPatches==2&&first.materialPatchPixels>0&&
+            first.materialPatchPixels<first.materialCropPixels/2,"small V4 edit rebuilt the full material");
+    // Insert a disjoint clear, then replace it with a touching one. A
+    // complete disjoint sweep can be skipped, a touching sweep must not split.
+    for(auto& entry:sources)entry.record.eraseMasks={mask(99991,86),mask(99992,44)};
+    compare();
+    for(auto& entry:sources)entry.record.eraseMasks={mask(99992,44)};
+    compare();
+    for(auto& entry:sources)entry.record.eraseMasks={mask(99991,40),mask(99992,44)};
+    compare();
+    for(auto& entry:sources)entry.record.eraseMasks={mask(99992,44)};
+    compare();
+    for(auto& entry:sources)entry.record.eraseMasks.clear();
+    const auto undo=compare();
+    require(undo.materialPatches-first.materialPatches==10,"V4 insert and undo failed to reuse coverage");
+    for(auto& entry:sources)entry.record.eraseMasks.push_back(mask(99993,70));
+    const auto zoom=compare({1.05,0,0,1.05,-1,-1});
+    require(zoom.materialPatches==undo.materialPatches,"view change reused unqualified material");
+    // A duplicate has the same body, crop and mask. A different clear with
+    // the same mask count must fail the exact material check.
+    auto alias=sources.front();
+    alias.record.objectId=ObjectId::fromUint64(99984);
+    sources.push_back(alias);
+    const auto shared=compare();
+    require(shared.entries==3&&shared.retainedBytes==warm.retainedBytes,"duplicate V4 crop did not share one material");
+    sources.back().record.eraseMasks={mask(99994,85)};
+    require(compare().retainedBytes>shared.retainedBytes,"different masks incorrectly shared a V4 crop");
+}
+#endif
+
+void checkCrowdedInkDamage(bool contour) {
+    PartialUpdateTestSurface target, reference;
+    reference.partial=false;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted &&
+            reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"crowded ink targets");
+    SkiaRenderer renderer, oracle;
+    RenderCacheOptions limits;
+    limits.maxEntries=4;
+    require(renderer.setRenderCacheOptions(limits)&&oracle.setRenderCacheOptions(limits),"crowded ink limits");
+    std::vector<ReferenceTraversalEntry> sources;
+    for(unsigned row=0;row<8;++row){
+        auto entry=stroke(80200+row);
+        auto content=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        if(contour)content.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",4).package.compactConfig;
+        const double y=8+16*row;
+        content.stroke.config.size=4;
+        content.stroke.knots={{15,y,32768},{195,y,32768}};
+        entry.command=CompactStrokeReferenceCommand{content};
+        entry.record.content=content;
+        // A coarse scene bound does not prove a miss. Use the raster geometry.
+        entry.record.worldBounds={0,0,256,128};
+        sources.push_back(std::move(entry));
+    }
+    const auto demand=[&](unsigned id){
+        FrameState frame{ViewId{1},CameraState{{0,0},1,0,CameraGeneration{1}},{0,0,256,128},
+            {256,128,256,128,1,1},semantic::SemanticGeneration{1},SceneRevision{1},
+            SurfaceGeneration{target.generation()},MetricsGeneration{1},FrameId{id}};
+        ReferenceDrawList list{frame};list.viewportClip={0,0,256,128};list.entries=sources;
+        return FramePlan{frame,std::move(list)};
+    };
+    const auto warm=demand(80220);
+    RenderPreparationBudget slice;
+    slice.maxMicroseconds=1000000;
+    slice.maxGroups=1;
+    const auto complete=[&](SkiaRenderer& engine,SkiaSurfaceProvider& surface,const FramePlan& frame){
+        for(unsigned attempts=0;attempts<64;++attempts){
+            const auto result=engine.renderFrame(surface,frame,nullptr,&slice);
+            if(result.code==BackendSubmissionCode::kAccepted)return;
+            require(result.code==BackendSubmissionCode::kRetry,"crowded ink frame rejected");
+        }
+        throw std::runtime_error("crowded ink preparation stalled");
+    };
+    complete(renderer,target,warm);
+    complete(oracle,reference,warm);
+    require(pixels(target)==pixels(reference),"crowded ink initial reference");
+    auto prior=pixels(target);
+    for(unsigned step=0;step<3;++step){
+        const double x=35+step*10;
+        auto& active=sources.back();
+        active.presentationEraseActive=true;
+        if(!step)active.presentationEraseMasks={{{},semantic::SweptCircleMask{}}};
+        auto& sweep=std::get<semantic::SweptCircleMask>(active.presentationEraseMasks.front().geometry);
+        sweep.segments.push_back({{{x,120},4},{{x+10,120},4},{x+3,120},{x+7,120}});
+        const auto before=renderer.renderCacheWork();
+        const auto f=demand(80221+step);
+        EditingOverlay overlay(f.frame);
+        if(contour&&step==2){
+            target.failPresent=true;
+            require(renderer.renderTransientOverlay(target,f,&overlay).code==BackendSubmissionCode::kRetry,
+                    "crowded erase accepted failed publication");
+        }
+        require(renderer.renderTransientOverlay(target,f,&overlay).code==BackendSubmissionCode::kAccepted,
+                "crowded moving erase made no progress");
+        const auto current=pixels(target);
+        require(prior!=current,"crowded moving erase published unchanged pixels");
+        require(oracle.renderTransientOverlay(reference,f,&overlay).code==BackendSubmissionCode::kAccepted,
+                "crowded erase reference did not present");
+        const auto expected=pixels(reference);
+        if(current!=expected){
+            const auto offset=std::size_t(std::mismatch(current.begin(),current.end(),expected.begin()).first-current.begin());
+            throw std::runtime_error("crowded V"+std::to_string(contour?4:1)+" erase at step "+
+                std::to_string(step)+" differs from full replacement at "+std::to_string((offset/4)%256)+","+
+                std::to_string(offset/(4*256))+" actual "+std::to_string(current[offset])+" expected "+std::to_string(expected[offset]));
+        }
+        if(step)require(renderer.renderCacheWork().eraseCulledSources>=before.eraseCulledSources+7,
+                        "uncached off-clip ink reached the erase scratch surface");
+        if(contour&&step==1){
+            const auto after=renderer.renderCacheWork();
+            require(after.eraseDamageFrames==before.eraseDamageFrames+1&&
+                    after.eraseDamagePixels-before.eraseDamagePixels<256*128,
+                    "crowded erase replaced an entire valid display");
+        }
+        if(contour&&step==2)require(renderer.renderCacheWork().eraseFullFrames>before.eraseFullFrames,
+                                    "failed publication did not restore the complete display");
+        prior=current;
+    }
+    if(!contour)return;
+    // Compare a finished frame with a fresh renderer. The first mark goes
+    // below an existing stroke, the next above it. A one-group allowance
+    // exercises resumption without publishing half of a repaired region.
+    sources.back().presentationEraseActive=false;
+    sources.back().presentationEraseMasks.clear();
+    const auto compare=[&](unsigned id,std::size_t maximum){
+        const auto changed=plan(id,sources,target.generation());
+        const auto start=renderer.renderCacheWork().rasterizedGroups;
+        complete(renderer,target,changed);
+        SkiaRenderer cold;
+        require(cold.setRenderCacheOptions(limits),"crowded ink cold limits");
+        complete(cold,reference,changed);
+        require(pixels(target)==pixels(reference),"incremental ink differs from cold composition");
+        require(renderer.renderCacheWork().rasterizedGroups-start<=maximum,
+                "incremental ink replayed unrelated strokes");
+    };
+    for(unsigned i=0;i<2;++i){
+        auto mark=stroke(80300+i);
+        auto content=std::get<CompactStrokeReferenceCommand>(sources.front().command).content.get();
+        const double x=60+40*i;
+        content.stroke.knots={{x,32,32768},{x+10,48,32768}};
+        content.stroke.config.color={1,0,0,1};
+        mark.command=CompactStrokeReferenceCommand{content};
+        mark.record.content=content;
+        mark.record.worldBounds={float(x-4),28,float(x+14),52};
+        sources.insert(i?sources.end():sources.begin()+1,std::move(mark));
+        compare(80310+i,i?1:4);
+    }
+    const auto unmasked=pixels(target);
+    semantic::SweptCircleMask cut;
+    cut.segments.push_back({{{60,120},4},{{70,120},4},{63,120},{67,120}});
+    auto& history=sources[sources.size()-2].record.eraseMasks;
+    history.push_back({ObjectId::fromUint64(80312),std::move(cut)});
+    compare(80313,2);
+    require(pixels(target)!=unmasked,"crowded committed erase did not remove ink");
+    history.clear();
+    compare(80314,2);
+    require(pixels(target)==unmasked,"crowded erase undo did not restore ink");
+}
+void checkEraseScratchDamage() {
+    checkCrowdedInkDamage(false);
+#if defined(G5_TEST_WEBGL)
+    checkCrowdedInkDamage(true);
+#endif
+    checkV1EraseCrops();
+#if defined(G5_TEST_WEBGL)
+    checkV4MaterialPatches();
+#endif
+    PartialUpdateTestSurface target,reference;
+    reference.partial=false;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted&&
+            reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"erase scratch targets");
+    SkiaRenderer renderer,oracle;
+    std::vector<ReferenceTraversalEntry> sources;
+    for(unsigned row=0;row<2;++row){
+        auto entry=stroke(99930+row);
+        auto content=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        content.stroke.config=*ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",3).package.compactConfig;
+        content.stroke.config.size=6;
+        content.stroke.config.opacity=.55;
+        const double y=12+36*row;
+        content.stroke.knots={{10,y,32768},{115,y,32768}};
+        entry.command=CompactStrokeReferenceCommand{content};
+        entry.record.content=content;
+        sources.push_back(std::move(entry));
+    }
+    auto demand=[&](unsigned id){
+        FrameState frame{ViewId{1},CameraState{{0,0},1,0,CameraGeneration{1}},{0,0,128,64},
+            {128,64,256,128,2,2},semantic::SemanticGeneration{1},SceneRevision{1},
+            SurfaceGeneration{target.generation()},MetricsGeneration{1},FrameId{id}};
+        ReferenceDrawList list{frame};
+        list.viewportClip={0,0,128,64};
+        list.entries=sources;
+        return FramePlan{frame,std::move(list)};
+    };
+    const auto initial=demand(99931);
+    require(renderer.renderFrame(target,initial).code==BackendSubmissionCode::kAccepted&&
+            oracle.renderFrame(reference,initial).code==BackendSubmissionCode::kAccepted&&
+            renderer.renderCacheWork().entries==2,"warm both erase source crops");
+    const auto compare=[&](unsigned id){
+        const auto f=demand(id);
+        EditingOverlay overlay(f.frame);
+        require(renderer.renderTransientOverlay(target,f,&overlay).code==BackendSubmissionCode::kAccepted&&
+                oracle.renderTransientOverlay(reference,f,&overlay).code==BackendSubmissionCode::kAccepted,
+                "erase scratch frame");
+        require(pixels(target)==pixels(reference),"damage scratch differs from full repaint");
+    };
+    // Both sources remain masked. Move between disjoint rows and revisit the
+    // first row so stale scratch pixels would show through translucent ink.
+    for(unsigned row=0;row<2;++row){
+        auto& source=sources[row];
+        source.presentationEraseActive=true;
+        const double y=12+36*row;
+        source.presentationEraseMasks={{{},semantic::SweptCircleMask{{{{{32,y},4},{{35,y},4},{33,y},{34,y}}}}}};
+    }
+    compare(99932);
+    unsigned id=99933;
+    for(unsigned row:{0U,1U,0U}){
+        auto& sweep=std::get<semantic::SweptCircleMask>(sources[row].presentationEraseMasks.front().geometry);
+        const auto start=sweep.segments.back().p1;
+        const auto [x,y]=start.position;
+        sweep.segments.push_back({start,{{x+5,y},4},{x+1,y},{x+4,y}});
+        const auto before=renderer.renderCacheWork();
+        compare(id++);
+        const auto after=renderer.renderCacheWork();
+        const auto damage=after.eraseDamagePixels-before.eraseDamagePixels;
+        require(after.eraseDamageFrames==before.eraseDamageFrames+1&&damage>0&&damage<256*128/4,
+                "small erase lost its device clip");
+        require(after.eraseCulledSources==before.eraseCulledSources+1&&
+                after.eraseScratchClears==before.eraseScratchClears+1&&
+                after.eraseScratchClearPixels==before.eraseScratchClearPixels+damage,
+                "disjoint masked source or full-size scratch clear escaped damage clip");
+    }
+    for(auto& source:sources){source.presentationEraseMasks.clear();source.presentationEraseActive=false;}
+    compare(id);
 }
 void checkLiveEraseDpr() {
     for(float dpr:{2.F,1.F,4.F})for(float opacity:{.55F,1.F}) {
@@ -3499,6 +4132,197 @@ void checkWhiteCoverageBlend() {
     std::cout<<"white v4 coverage uses fixed-function SrcOver PASS\n";
 }
 #endif
+void checkLayerBounds() {
+    using semantic::ObjectKind;
+    using semantic::ObjectRecord;
+    using semantic::SolidStroke;
+    class Counter final : public SkNoDrawCanvas {
+    public:
+        Counter() : SkNoDrawCanvas(256, 128) {}
+        std::vector<SkRect> layers;
+        SaveLayerStrategy getSaveLayerStrategy(const SaveLayerRec& rec) override {
+            require(rec.fBounds && rec.fBounds->isFinite() && !rec.fBounds->isEmpty(), "layer needs finite bounds");
+            layers.push_back(getTotalMatrix().mapRect(*rec.fBounds));
+            return SkNoDrawCanvas::getSaveLayerStrategy(rec);
+        }
+    };
+    SkiaTextResources text;
+    const auto draw = [&](SkCanvas& canvas, const FramePlan& frame) {
+        const int before = canvas.getSaveCount();
+        internal::drawValidatedReferenceRangeToSkCanvas(canvas, frame, 0, frame.referenceDrawList.entries.size(),
+                                                       nullptr, &text);
+        require(canvas.getSaveCount() == before, "unbalanced object isolation");
+    };
+    const auto render = [&](const FramePlan& frame, SkColor backdrop = SK_ColorTRANSPARENT) {
+        SkBitmap bitmap;
+        bitmap.allocN32Pixels(256, 128);
+        SkCanvas canvas(bitmap);
+        canvas.clear(backdrop);
+        draw(canvas, frame);
+        return bitmap;
+    };
+    const auto count = [&](const FramePlan& frame, unsigned expected) {
+        Counter counter;
+        draw(counter, frame);
+        require(counter.layers.size() == expected, "wrong number of isolated sources");
+        for (const auto& layer : counter.layers)
+            require(layer.width() < 224 && layer.height() < 128, "small object isolated the viewport");
+        return counter.layers;
+    };
+    const auto object = [](ObjectKind kind, float opacity, bool sketch) {
+        ObjectRecord source;
+        source.id = ObjectId::fromUint64(42);
+        source.kind = kind;
+        source.kind_version = 1;
+        source.transform.tx = 38;
+        source.transform.ty = 21;
+        source.properties.entries = {
+            {3U, opacity},
+            {0x100U, semantic::FillStyleValue{semantic::SolidFill{{1, 0, 0, 1}}}},
+            {0x101U, semantic::StrokeStyleValue{SolidStroke{{0, 0, 1, 1}, 8, semantic::StrokeCap::kRound,
+                                                           semantic::RoundJoin{}}}}
+        };
+        if (sketch) source.properties.entries.push_back({0x102U, semantic::SketchStyleV1{1, 789, 2, true}});
+        ReferenceTraversalEntry entry;
+        if (kind == ObjectKind::kSticky) {
+            semantic::StickyContent note{48, 30};
+            source.content = note;
+            entry.command = StickyReferenceCommand{note};
+        } else if (kind == ObjectKind::kSection) {
+            semantic::SectionContent section{{0, 0, 48, 30}, "Caption", 4, 14};
+            source.content = section;
+            auto title = std::make_shared<text::TextLayoutSnapshot>();
+            title->overflow = true;
+            title->localBounds = {0, 0, 30, 10};
+            entry.command = SectionReferenceCommand{section, title};
+        } else if (kind == ObjectKind::kConnector) {
+            semantic::ConnectorContent line{{semantic::FreePointEndpoint{{0, 4}}},
+                                             {semantic::FreePointEndpoint{{48, 26}}}};
+            source.content = line;
+            source.properties.entries.erase(source.properties.entries.begin() + 1);
+            source.properties.entries.push_back({0x201U, semantic::ConnectorDecorationValue::kArrow});
+            entry.command = ConnectorReferenceCommand{line};
+        } else {
+            semantic::ShapeContent shape{1, 48, 30};
+            source.content = shape;
+            entry.command = ShapeReferenceCommand{shape};
+        }
+        entry.record = projectRuntimeScene({&source, 1}, semantic::SemanticGeneration{1}).records.front();
+        return entry;
+    };
+    for (auto kind : {ObjectKind::kShape, ObjectKind::kSticky, ObjectKind::kSection, ObjectKind::kConnector}) {
+        for (bool sketch : {false, true}) {
+            count(plan(1, {object(kind, 1, sketch)}), kind == ObjectKind::kSticky ? 1 : 0);
+            auto entry = object(kind, .5F, sketch);
+            const auto frame = plan(2, {entry});
+            count(frame, 1);
+            const auto bitmap = render(frame);
+            int maximum = 0;
+            for (int y = 0; y < bitmap.height(); ++y)
+                for (int x = 0; x < bitmap.width(); ++x)
+                    maximum = std::max(maximum, int(SkColorGetA(bitmap.getColor(x, y))));
+            require(maximum == 128, "overlapping strokes or child elements applied group opacity twice");
+            if (kind == ObjectKind::kSection)
+                require(SkColorGetA(bitmap.getColor(55, 12)) == 128, "section caption escaped its opacity group");
+            if (kind != ObjectKind::kConnector)
+                require(SkColorGetA(bitmap.getColor(55, 35)) == 128, "missing translucent fill");
+
+            // The oversized reference forces the same painter to use the full
+            // viewport. Every one of its covered pixels must fit the real layer.
+            entry.record.transform = {.94, .28, -.24, .88, 40.25, 16.25};
+            const auto transformed = [&](const ReferenceTraversalEntry& value) {
+                return plan(3, {value}, 1, {1, 0, 0, 1, -2.25, 1.25}, {0, 0, 128, 64}, {}, true, 2);
+            };
+            const auto bounded = transformed(entry);
+            const auto bounds = count(bounded, 1).front();
+            const auto actual = render(bounded);
+            entry.record.visualBounds = {-512, -512, 512, 512};
+            const auto full = render(transformed(entry));
+            int solid = 0;
+            for (int y = 0; y < full.height(); ++y) for (int x = 0; x < full.width(); ++x) {
+                const auto alpha = SkColorGetA(full.getColor(x, y));
+                if (!alpha) continue;
+                require(bounds.contains(x + .5F, y + .5F), "layer bounds clipped a rotated antialiased edge");
+                if (alpha > 100) {
+                    ++solid;
+                    require(SkColorGetA(actual.getColor(x, y)) > 80, "rotated object lost a solid edge");
+                }
+            }
+            require(solid > 100, "missing transformed geometry");
+        }
+    }
+    // A standalone preview can replace the projected stroke. Its double
+    // coordinates and support radius must survive the conversion to SkRect.
+    auto replacement = stroke(73);
+    auto previewStroke = std::get<CompactStrokeReferenceCommand>(replacement.command).content.get();
+    previewStroke.stroke.config.size = 6.125;
+    previewStroke.stroke.knots = {{34.375, 85.625, 32768}, {112.875, 97.75, 48000}};
+    replacement.command = CompactStrokeReferenceCommand{previewStroke};
+    replacement.presentationOpacity = .5F;
+    const auto support = count(plan(4, {replacement}), 1).front();
+    require(support == SkRect::MakeLTRB(26.25F, 77.5F, 121.F, 105.875F),
+            "fractional replacement support or two-pixel AA margin lost");
+
+    auto note = object(ObjectKind::kSticky, 1, false);
+    note.record.properties.entries.pop_back(); // no border obscuring the cutout
+    const auto paper = render(plan(4, {note}), SK_ColorGREEN);
+    require(paper.getColor(85, 50) == SK_ColorGREEN && paper.getColor(70, 40) == SK_ColorRED,
+            "sticky Clear crossed the isolated paper");
+
+    const auto ink = [](int id, semantic::ColorValue color) {
+        semantic::StrokeRecord stroke;
+        stroke.brush.nominal_size = 10;
+        stroke.brush.color = color;
+        stroke.brush.opacity = 1;
+        stroke.data = semantic::VectorStrokeData{{{{12, 32}, .5, {}}, {{112, 32}, .5, {}}}};
+        semantic::VectorStrokeContent content{stroke};
+        ObjectRecord o;
+        o.id = ObjectId::fromUint64(id);
+        o.kind = ObjectKind::kVectorStroke;
+        o.kind_version = 1;
+        o.content = content;
+        return ReferenceTraversalEntry{projectRuntimeScene({&o, 1}, semantic::SemanticGeneration{1}).records.front(),
+                                       true, VectorStrokeReferenceCommand{content}};
+    };
+    const auto lower = ink(1, {1, 0, 0, 1});
+    auto upper = ink(2, {0, 0, 1, .5F});
+    const auto mask = [](double x) {
+        semantic::SweptCircleMask sweep{{{{{x, 8}, 5}, {{x, 56}, 5}, {x, 24}, {x, 40}}}};
+        return semantic::EraseMaskRecord{ObjectId::fromUint64(5), sweep};
+    };
+    count(plan(5, {lower, upper}, 1, {}, {0, 0, 256, 128}, {}, true), 0);
+    upper.record.eraseMasks.push_back(mask(42));
+    count(plan(6, {lower, upper}), 1);
+    const auto committed = render(plan(6, {lower, upper}), SK_ColorGREEN);
+    require(committed.getColor(42, 32) == SK_ColorRED && committed.getColor(42, 20) == SK_ColorGREEN,
+            "permanent erase punched through lower ink or backdrop");
+    upper.presentationEraseActive = true;
+    upper.presentationEraseMasks.push_back(mask(81));
+    upper.presentationOpacity = .5F;
+    const auto preview = plan(7, {lower, upper});
+    count(preview, 1);
+    const auto erased = render(preview, SK_ColorGREEN);
+    require(erased.getColor(42, 32) == SK_ColorRED && erased.getColor(81, 32) == SK_ColorRED &&
+            erased.getColor(81, 20) == SK_ColorGREEN && std::abs(int(SkColorGetB(erased.getColor(60, 32))) - 64) <= 1,
+            "combined feedback opacity and erase masks changed the backdrop");
+
+    auto ghost = object(ObjectKind::kShape, 1, true);
+    ObjectRecord a;
+    a.kind = ghost.record.kind;
+    a.properties = ghost.record.properties;
+    a.content = ghost.record.content.get();
+    a.transform = ghost.record.transform;
+    auto b = a;
+    b.transform.tx += 32;
+    EditingOverlay overlay(preview.frame);
+    overlay.setCreationHover({a, b, std::nullopt});
+    Counter hover;
+    internal::drawTransientChrome(hover, preview, overlay);
+    require(hover.layers.size() == 1 && hover.layers.front().width() < 120 &&
+            hover.layers.front().contains(40, 30) && hover.layers.front().contains(115, 30),
+            "creation hover must use a single bounded sibling group");
+}
+
 void checkOpaqueObjectLayers() {
     class LayerCounter final : public SkNoDrawCanvas {
     public:
@@ -3727,10 +4551,15 @@ void checkMaskedCanonicalPreparation(bool gpuV4=false) {
 int main(int argc,char** argv) {
     const bool gpuCandidate=argc>1&&std::string_view(argv[1])=="--gpu-candidate";
     try {
+        if (argc > 1 && std::string_view(argv[1]) == "--background-batching") {
+            checkBackgroundBatching();
+            return finishNative(0);
+        }
         if (argc>1 && std::string_view(argv[1])=="--local-edit-presentation") {
             checkLocalEditPresentation();
             checkDenseLocalEditCoverage(0);
             checkDenseLocalEditCoverage(3);
+            checkDenseTransientOrder();
             return finishNative(0);
         }
         if (argc > 1 && std::string_view(argv[1]) == "--navigation-parent-probe") {
@@ -3793,6 +4622,10 @@ int main(int argc,char** argv) {
             checkRetainedViewportEdge();
             return finishNative(0);
         }
+        if (argc > 1 && std::string_view(argv[1]) == "--layer-bounds") {
+            checkLayerBounds();
+            return finishNative(0);
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--opaque-object-layers") {
             checkOpaqueObjectLayers();
             return finishNative(0);
@@ -3822,6 +4655,7 @@ int main(int argc,char** argv) {
 #endif
             if(argc>1)return finishNative(0);}
         if(argc==1||(argc>1&&std::string_view(argv[1])=="--live-dpr-only")){checkLiveEraseDpr();if(argc>1)return finishNative(0);}
+        if(argc==1||(argc>1&&std::string_view(argv[1])=="--erase-scratch-only")){checkEraseScratchDamage();if(argc>1)return finishNative(0);}
         if(argc==1||(argc>1&&std::string_view(argv[1])=="--body-mask-only")){checkBodyMaskReuse();checkBodyMaskTileSeams();
 #if defined(G5_TEST_WEBGL)
             checkBodyMaskBudgetFailure();

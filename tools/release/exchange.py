@@ -109,7 +109,7 @@ def binding(role, files):
             and e['GITHUB_WORKFLOW_REF'] == REPO + '/.github/workflows/sdk-preview-release.yml@' + tag
             and re.fullmatch('[1-9][0-9]*', run) and re.fullmatch('[0-9a-f]{40}', sha)
             and re.fullmatch('[1-9][0-9]*', e['GITHUB_RUN_NUMBER'])
-            and role in ('protocol', 'web', 'windows', 'winrn', 'apple', 'metadata')
+            and role in ('protocol', 'web', 'windows', 'apple', 'metadata')
             and files and all(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_.-]*', n)
                               and re.fullmatch('[0-9a-f]{64}', d) for n, d in files.items()))
     from tools.release.candidate import contract
@@ -158,7 +158,7 @@ def restore(entries, directory):
     require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'Linux'
             and e.get('RUNNER_ARCH') == 'X64'
             and e.get('GITHUB_JOB') in ('verify-release', 'publish-web-first', 'publish',
-                                        'publish-rn-npm', 'publish-mcp', 'publish-protocol'))
+                                        'publish-mcp', 'publish-protocol'))
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         binary = install(tmp)

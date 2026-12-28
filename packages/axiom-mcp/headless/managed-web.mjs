@@ -28,8 +28,10 @@ export async function startManagedWeb({owner,sdkDirectory,run,stopAgent,onPair=(
   if(!owner || typeof run!=='function' || typeof stopAgent!=='function' || typeof sdkDirectory!=='string' || !path.isAbsolute(sdkDirectory)) fail('INVALID_CONFIG');
   const sdk=await realpath(sdkDirectory);
   if(sdk!==sdkDirectory || !(await stat(sdk)).isDirectory()) fail('INVALID_CONFIG');
-  // Fail before opening a listener if this is not an assembled public Web SDK.
-  await stat(path.join(sdk,'axiom.mjs'));await stat(path.join(sdk,'internal','axiom.wasm'));
+  // The installed SDK keeps the loader under internal/ and the engine beside the facade.
+  for(const asset of ['axiom.mjs','internal/axiom.mjs','axiom.wasm']) {
+    if(!(await stat(path.join(sdk,asset))).isFile())fail('INVALID_CONFIG');
+  }
   const nativeBuild=buildStamp(recoveryOnly?await owner.readBuildForRecovery():await owner.controller.readBuildInfo());
   const sessions=new Set(),connections=new Set(),usedCodes=new Set();let active,stopped=false,lostBrowser=recoveryOnly,hostHeader,origin,generation=0;
   const headers={
