@@ -1,7 +1,7 @@
 # Called only by finish.py for a verified pair inside an empty isolated staging directory.
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/compatibility.ps1"
-if ($env:GITHUB_JOB -cne 'rehearse' -or $env:GITHUB_REF -cne 'refs/heads/main' -or
+if ($env:GITHUB_JOB -cne 'rehearse' -or $env:GITHUB_REF -cnotin 'refs/heads/main','refs/heads/luckievan/ci01-preinstalled' -or
     $env:RUNNER_NAME -cne 'windows-ci-01' -or $env:COMPUTERNAME -ine 'DESKTOP-K2JOAVI' -or
     $env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$' -or
     $PWD.Path -ine "$env:RUNNER_TEMP\sdk-$env:GITHUB_RUN_ID\autosign") { throw 'Unexpected signing scope' }

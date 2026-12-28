@@ -371,10 +371,31 @@ set together, and retain verified artifacts and receipts.
 
 ### Windows CI-01 rehearsal only
 
-The maintainer can dispatch the full Build 0 rehearsal only from current main.
-The fixed review branch accepts only preflight mode with its exact dispatch
+The maintainer can manually rehearse Build 0 on current main or the reviewed
+head of open same-repository PR #288 targeting main. Automatic PR events
+never qualify. For #288, compare the full independently reviewed SHA with
+the live head before each command. Use that literal SHA for both jobs.
+After either head changes or the PR closes, the branch path stops.
+
+```powershell
+$sha = '<reviewed 40-character PR head>'
+gh workflow run windows-ci01.yml -R Mostorm-Labs/axiom --ref luckievan/ci01-preinstalled -f mode=deploy -f expected_sha=$sha
+# Only after successful runner acceptance at this SHA
+gh workflow run windows-ci01.yml -R Mostorm-Labs/axiom --ref luckievan/ci01-preinstalled -f mode=rehearse -f expected_sha=$sha
+```
+
+Admission checks the live run, Git checkout, workflow and branch SHA,
+including open PR identity and the latest same-head deployment job and
+acceptance step for branch rehearsal. It repeats before both desktop
+rounds and between unsigned UI acceptance and signing. Read access to
+Actions and pull requests is scoped to deploy and rehearse. Keep the
+reviewed branch under maintainer control throughout dispatch. In-workflow
+checks cannot protect against replacement of the workflow itself.
+
+On main, rehearse with an empty expected SHA. Neither path publishes.
+The separate ci01-session branch accepts only preflight mode with its exact dispatch
 SHA. It checks out three pinned scripts, reports compatibility, and cannot
-start a desktop task, build or sign. Neither mode publishes packages.
+start a desktop task, build or sign.
 
 On windows-ci-01 the service requires an active, unlocked Session 1 console.
 It checks the approved RX local account by default, or an explicitly pinned
@@ -441,7 +462,7 @@ the recorded instance after cancellation. Hard runner termination can
 prevent cleanup. The scheduler limit is 22 minutes. Check stale state
 manually if the runner cannot confirm exit.
 
-The main rehearsal checks the installation before building and before each
+Each rehearsal checks the installation before building and before each
 handoff. A missing deployment, busy endpoint or stale ticket stops the run.
 The runner exclusively creates a two-minute admission ticket for one
 random packet and starts the fixed task with no arguments. The task checks
@@ -465,7 +486,7 @@ No separate tool approval or source ACL is required.
 It does not require a CurrentUser private key association.
 
 Only after the limited desktop passes the adapter, consumers, Demo HWND
-object checks and visible draw/undo/redo pixel checks does the main job
+object checks and visible draw/undo/redo pixel checks does the rehearsal job
 stage the three AutoSign tools in a service-only directory. The private
 all_files queue receives only the tested axiom.dll and axiom_example.exe
 with their original extensions. A tool failure, skipped DLL, modified PE

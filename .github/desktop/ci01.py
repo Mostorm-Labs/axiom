@@ -1,16 +1,22 @@
-"""No release or pull request qualifies for the local rehearsal."""
+"""No release or automatic pull request qualifies for the local rehearsal."""
 import re
 
 
 def qualified(e):
     run = e.get('GITHUB_RUN_ID', '')
     sha = e.get('GITHUB_SHA', '')
+    ref = e.get('GITHUB_REF')
+    if ref == 'refs/heads/luckievan/ci01-preinstalled':
+        if e.get('EXPECTED_SHA') != sha or e.get('CI01_ADMITTED') != run + '/' + sha:
+            return False
+    elif ref != 'refs/heads/main' or e.get('EXPECTED_SHA'):
+        return False
     return bool(re.fullmatch('[0-9a-f]{40}', sha) and re.fullmatch('[1-9][0-9]*', run)
                 and not e.get('AXIOM_RECIPIENT') and all(e.get(k) == v for k, v in dict(
                     GITHUB_REPOSITORY_ID='1306396623', GITHUB_REPOSITORY='Mostorm-Labs/axiom',
                     GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_ACTOR='luckievan',
-                    GITHUB_TRIGGERING_ACTOR='luckievan', GITHUB_REF='refs/heads/main',
-                    GITHUB_WORKFLOW_REF='Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@refs/heads/main',
+                    GITHUB_TRIGGERING_ACTOR='luckievan', GITHUB_REF=ref,
+                    GITHUB_WORKFLOW_REF='Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@' + ref,
                     GITHUB_WORKFLOW_SHA=sha, GITHUB_JOB='rehearse', GITHUB_RUN_ATTEMPT='1',
                     PARENT_RUN=run, AXIOM_BUILD_NUMBER='0', DELIVER='false',
                     RUNNER_NAME='windows-ci-01', RUNNER_ENVIRONMENT='self-hosted',

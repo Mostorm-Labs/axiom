@@ -3,12 +3,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Run the main rehearsal or deploy on main or check reviewed branches
+        description: Rehearse or deploy on main or reviewed PR 288, or run read-only checks
         type: choice
         options: [rehearse, preflight, inspect, deploy]
         default: rehearse
       expected_sha:
-        description: Exact commit for deploy and read-only modes
+        description: Exact commit required except for main rehearsal
         type: string
         default: ''
 permissions:
@@ -19,15 +19,22 @@ concurrency:
 jobs:
   rehearse:
     if: >-
-      inputs.mode == 'rehearse' && inputs.expected_sha == '' &&
+      inputs.mode == 'rehearse' &&
+      ((github.ref == 'refs/heads/main' && inputs.expected_sha == '') ||
+       (github.ref == 'refs/heads/luckievan/ci01-preinstalled' && inputs.expected_sha == github.sha)) &&
       github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
-      github.ref == 'refs/heads/main' && github.actor == 'luckievan' && github.actor_id == '136231429' &&
+      github.actor == 'luckievan' && github.actor_id == '136231429' &&
       github.triggering_actor == github.actor && github.run_attempt == 1 &&
-      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@refs/heads/main' &&
+      github.workflow_ref == format('Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@{0}', github.ref) &&
       github.workflow_sha == github.sha
     runs-on: {"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}
     timeout-minutes: 165
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     env:
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
       DIRECT: 'true'
       PARENT_RUN: ${{ github.run_id }}
       GIT_CONFIG_COUNT: '1'
@@ -47,6 +54,7 @@ jobs:
             if (Test-Path -LiteralPath $p) { throw 'Stale run path' }
           }
       - name: Require current main before checkout
+        if: github.ref == 'refs/heads/main'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
@@ -78,6 +86,15 @@ jobs:
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *pr-source
+      - &admit
+        name: Verify live run, checkout and authorized source
+        working-directory: w${{ github.run_id }}
+        shell: powershell
+        env:
+          ADMISSION_TOKEN: ${{ github.token }}
+        run: |
+          & ./.github/desktop/admission.ps1
+          "CI01_ADMITTED=$env:GITHUB_RUN_ID/$env:GITHUB_SHA" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
       - &check
         name: Check tools, active console, dedicated UI identity and signing certificate
         shell: powershell
@@ -117,7 +134,8 @@ jobs:
         run: |
           call "w%GITHUB_RUN_ID%\.github\desktop\verify.cmd" || exit /b 1
 
-      - name: Verify unsigned desktop and sign tested binaries
+      - *admit
+      - name: Verify unsigned desktop
         id: unsigned
         shell: powershell
         timeout-minutes: 30
@@ -126,6 +144,16 @@ jobs:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
           WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
         run: ./.github/desktop/round.ps1 unsigned
+      - *admit
+      - name: Sign only the accepted desktop batch
+        shell: powershell
+        working-directory: w${{ github.run_id }}
+        timeout-minutes: 15
+        env:
+          AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
+        run: ./.github/desktop/round.ps1 unsigned -SignAfterAdmission
+      - *admit
       - name: Verify timestamped archives and signed desktop consumers
         shell: powershell
         timeout-minutes: 30
@@ -168,13 +196,20 @@ jobs:
   deploy:
     if: >-
       inputs.mode == 'deploy' && inputs.expected_sha == github.sha &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/luckievan/ci01-preinstalled') &&
       github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
-      github.ref == 'refs/heads/main' && github.actor == 'luckievan' && github.actor_id == '136231429' &&
+      github.actor == 'luckievan' && github.actor_id == '136231429' &&
       github.triggering_actor == github.actor && github.run_attempt == 1 &&
-      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@refs/heads/main' &&
+      github.workflow_ref == format('Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@{0}', github.ref) &&
       github.workflow_sha == github.sha
     runs-on: {"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}
     timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    env:
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
     steps:
       - *host
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -186,11 +221,13 @@ jobs:
           sparse-checkout: |
             /.github/desktop/
       - name: Require current main before deployment
+        if: github.ref == 'refs/heads/main'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
             const {data} = await github.rest.git.getRef({...context.repo, ref:'heads/main'})
             if (data.object.sha !== context.sha) core.setFailed('Stale main')
+      - *admit
       - name: Install or verify the fixed desktop endpoint
         working-directory: w${{ github.run_id }}
         shell: powershell

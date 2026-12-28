@@ -615,6 +615,7 @@ jobs:
         run: |
           & ./.github/desktop/test-endpoint.ps1
           & ./.github/desktop/test-provision.ps1
+          & ./.github/desktop/test-admission.ps1
       - name: Lint all workflows
         if: "!cancelled() && steps.checkout.outcome == 'success'"
         run: |

@@ -99,7 +99,7 @@ class Rehearsal(unittest.TestCase):
                           'github.triggering_actor == github.actor', 'github.run_attempt == 1',
                           'github.workflow_sha == github.sha', "github.repository_id == '1306396623'"):
                 self.assertIn(guard, job)
-        self.assertIn("inputs.mode == 'rehearse' && inputs.expected_sha == ''", main)
+        self.assertIn("github.ref == 'refs/heads/main' && inputs.expected_sha == ''", main)
         self.assertIn("github.ref == 'refs/heads/main'", main)
         self.assertIn("data.object.sha !== context.sha", main)
         self.assertIn("inputs.mode == 'preflight' && inputs.expected_sha == github.sha", probe)
@@ -120,3 +120,25 @@ class Rehearsal(unittest.TestCase):
         self.assertLess(workflow.index('readiness.ps1'), workflow.index('verify.cmd'))
         self.assertLess(workflow.index('verify.cmd'), workflow.index('round.ps1 unsigned'))
         self.assertLess(workflow.index('round.ps1 unsigned'), workflow.index('round.ps1 signed'))
+
+    def test_only_bound_manual_pr(self):
+        ref = 'refs/heads/luckievan/ci01-preinstalled'
+        valid = dict(GITHUB_REPOSITORY_ID='1306396623', GITHUB_REPOSITORY='Mostorm-Labs/axiom',
+                     GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_ACTOR='luckievan',
+                     GITHUB_TRIGGERING_ACTOR='luckievan', GITHUB_REF=ref,
+                     GITHUB_WORKFLOW_REF='Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@'+ref,
+                     GITHUB_WORKFLOW_SHA='a'*40, GITHUB_SHA='a'*40, GITHUB_JOB='rehearse',
+                     GITHUB_RUN_ATTEMPT='1', GITHUB_RUN_ID='12', PARENT_RUN='12',
+                     AXIOM_BUILD_NUMBER='0', DELIVER='false', RUNNER_NAME='windows-ci-01',
+                     RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows', RUNNER_ARCH='X64',
+                     EXPECTED_SHA='a'*40, CI01_ADMITTED='12/'+'a'*40)
+        self.assertTrue(qualified(valid))
+        for key in valid:
+            self.assertFalse(qualified(valid | {key:'wrong'}), key)
+        workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
+        main, deploy = workflow.split('\n  deploy:\n')
+        for job in (main, deploy.split('\n  preflight:')[0]):
+            self.assertIn(ref, job)
+            self.assertIn('inputs.expected_sha == github.sha', job)
+        self.assertIn('*admit', main.split('round.ps1 unsigned\n')[1].split('-SignAfterAdmission')[0])
+        self.assertLess(deploy.index('*admit'), deploy.index('deploy.ps1'))

@@ -17,7 +17,9 @@ try {
         else { $service = [Security.Principal.NTAccount]::new($account).Translate([Security.Principal.SecurityIdentifier]).Value }
     } else {
         if ($Remove -or $env:GITHUB_JOB -cne 'deploy' -or $env:RUNNER_NAME -cne 'windows-ci-01' -or
-            $env:GITHUB_REF -cne 'refs/heads/main' -or $env:GITHUB_ACTOR -cne 'luckievan' -or
+            $env:GITHUB_REF -cnotin 'refs/heads/main','refs/heads/luckievan/ci01-preinstalled' -or
+            $env:EXPECTED_SHA -cne $env:GITHUB_SHA -or
+            $env:CI01_ADMITTED -cne "$env:GITHUB_RUN_ID/$env:GITHUB_SHA"  -or $env:GITHUB_ACTOR -cne 'luckievan' -or
             $env:GITHUB_REPOSITORY_ID -cne '1306396623' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or
             $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:GITHUB_SHA -cnotmatch '^[a-f0-9]{40}$' -or
             (git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'scope' }
