@@ -37,12 +37,13 @@ try {
     $scheduler = New-Object -ComObject Schedule.Service
     $scheduler.Connect()
     $folder = $scheduler.GetFolder('\')
-    $names = 'python.exe','ctest.exe','axiom_windows_public_adapter_tests.exe','axiom_example.exe',
-             'axiom_c_loader.exe','axiom_bridge_tests.exe','axiom_nearhub_consumer.exe'
-    $filter = "SessionId = 1 AND (" + (($names | ForEach-Object { "Name = '$_'" }) -join ' OR ') + ')'
-    $workers = @(Get-CimInstance Win32_Process -Filter $filter -Property ExecutablePath -ErrorAction Stop)
-    if (!(Test-AxiomWorkersIdle $workers) -or !(Test-AxiomTasksIdle $folder) -or
-        @(Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%Invoke-NearCastRxDesktopTests.ps1%'" -Property ProcessId).Count) { throw 'busy' }
+    $status = Get-EndpointIdleStatus $folder $LocalSetup $Remove
+    if ($status -ceq 'local-marker' -and $LocalSetup -and !$Remove) {
+        Write-Host 'Local registration only. Desktop activity unknown.'
+    } elseif ($status -cne 'clear') {
+        if ($status -cin 'workers','tasks','marker-query','marker-present') { $phase = "idle-$status" }
+        throw 'busy'
+    }
     $phase = 'provision'
     $installation = Install-AxiomEndpoint $scheduler $folder $service $desktop -Remove:$Remove
     if ($Remove) { Write-Host 'Removed Axiom endpoint'; return }

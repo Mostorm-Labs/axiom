@@ -1,3 +1,21 @@
+# Local installation only registers a triggerless task. Keep the query
+# fail-closed, but reserve the text veto for removal and active probes.
+function Get-EndpointIdleStatus($folder, [bool]$localInstall, [bool]$removing) {
+    $names = 'python.exe','ctest.exe','axiom_windows_public_adapter_tests.exe','axiom_example.exe',
+             'axiom_c_loader.exe','axiom_bridge_tests.exe','axiom_nearhub_consumer.exe'
+    $filter = "SessionId = 1 AND (" + (($names | ForEach-Object { "Name = '$_'" }) -join ' OR ') + ')'
+    $workers = @(Get-CimInstance Win32_Process -Filter $filter -Property ExecutablePath -ErrorAction Stop)
+    if (!(Test-AxiomWorkersIdle $workers)) { return 'workers' }
+    if (!(Test-AxiomTasksIdle $folder)) { return 'tasks' }
+    $marker = "CommandLine LIKE '%Invoke-NearCastRxDesktopTests.ps1%'"
+    try {
+        $matchesFound = @(Get-CimInstance Win32_Process -Filter $marker -Property ProcessId -ErrorAction Stop)
+    } catch { return 'marker-query' }
+    if (!$matchesFound.Count) { return 'clear' }
+    if ($localInstall -and !$removing) { return 'local-marker' }
+    return 'marker-present'
+}
+
 # CI-01 only. No credential, command or payload parameters.
 $endpointFiles = 'endpoint.ps1','desktop-entry.ps1','Run-Axiom-SDK.cmd.in'
 $marker = 'Axiom CI-01 desktop endpoint v1'

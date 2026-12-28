@@ -101,3 +101,53 @@ $built.Settings.MultipleInstances = 0
 Reject { Assert-TaskPolicy $built 'S-1-5-21-1-2-3-1000' }
 if ((Get-EndpointSecurity 'fixture') -cne 'D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;fixture)') { throw 'Descriptor' }
 $null = [scriptblock]::Create([IO.File]::ReadAllText("$PSScriptRoot/test-task-definition.ps1"))
+
+# Run the production decision and early return with inert collaborators.
+& {
+    . "$PSScriptRoot/compatibility.ps1"
+    $source = [IO.File]::ReadAllText("$PSScriptRoot/deploy.ps1")
+    $decision = [scriptblock]::Create($source.Substring($source.IndexOf('    $status = Get-EndpointIdleStatus'),
+        $source.IndexOf('} catch {') - $source.IndexOf('    $status = Get-EndpointIdleStatus')))
+    $folder = [pscustomobject]@{}
+    $folder | Add-Member ScriptMethod GetTasks {
+        if ($case -eq 'tasks') { return @{Name=('AxiomUI-' + 'a'*32);State=4} }
+        return @{Name='other'}
+    }
+    function Get-CimInstance($ClassName,$Filter,$Property,$ErrorAction) {
+        if ($Property -eq 'ExecutablePath') {
+            if ($case -eq 'workers') { return @{ExecutablePath=$null} }
+            if ($case -eq 'worker-error') { throw 'query' }
+            return
+        }
+        if ($case -eq 'marker-query') { throw 'query' }
+        if ($case -eq 'marker-present') { return 1 }
+    }
+    function Install-AxiomEndpoint {
+        $seen.install++
+        if ($case -eq 'conflict') { throw 'version' }
+        return 'created'
+    }
+    function Get-DesktopEndpoint { $seen.lookup++ }
+    function Confirm-AxiomEndpoint { $seen.probe++ }
+    foreach ($mode in 'local','remove','service') {
+        $LocalSetup = $mode -ne 'service'
+        $Remove = $mode -eq 'remove'
+        foreach ($case in 'clear','workers','tasks','worker-error','marker-query','marker-present','conflict') {
+            $seen = @{install=0;lookup=0;probe=0}
+            $allowed = $case -eq 'clear' -or ($case -eq 'marker-present' -and $mode -eq 'local')
+            $failed = $false
+            try { & $decision 6>$null } catch { $failed = $true }
+            $active = $allowed -and $mode -eq 'service'
+            if ($failed -eq $allowed -or $seen.install -ne [int]($allowed -or $case -eq 'conflict') -or
+                $seen.lookup -ne 3*[int]$active -or $seen.probe -ne 2*[int]$active) { throw "Guard $mode $case" }
+        }
+    }
+    $source = [IO.File]::ReadAllText("$PSScriptRoot/readiness.ps1")
+    function Measure-Check($label,$probe) { & $probe }
+    $probeBlock = [scriptblock]::Create($source.Substring($source.IndexOf('$idle = Measure-Check'),
+        $source.IndexOf('$sidConfigured =') - $source.IndexOf('$idle = Measure-Check')) + 'return $idle')
+    foreach ($case in 'clear','marker-query','marker-present') {
+        $expected = @{clear=$true;'marker-query'='MARKER_QUERY_FAILED';'marker-present'='MARKER_PRESENT'}
+        if ((& $probeBlock) -cne $expected[$case]) { throw "Readiness $case" }
+    }
+}

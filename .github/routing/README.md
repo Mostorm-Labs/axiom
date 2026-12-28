@@ -447,6 +447,16 @@ git status --porcelain
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\.github\desktop\deploy.ps1 -LocalSetup
 ```
 
+Only local installation can proceed with a command marker present.
+It checks workers, tasks and endpoint inventory and stops on query errors.
+It registers or verifies a triggerless low-privilege task and returns
+without starting it or writing a request. A text match cannot establish
+desktop activity. Removal and service deployment still stop on
+`idle-marker-present` or `idle-marker-query` before provisioning or probes.
+Readiness, both UI rounds and pre-sign checks stop on `MARKER_PRESENT`
+or `MARKER_QUERY_FAILED`. Investigate before proceeding, even after a
+successful local installation.
+
 RemoteSigned is process scoped. Group policy still applies. If blocked,
 stop. Local installation alone does not establish service access. Run
 the authorized deploy job for acceptance after local setup. It checks
