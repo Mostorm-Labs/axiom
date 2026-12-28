@@ -9,6 +9,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/render/skia_scene_renderer.hpp"
 #include "canvas/ink/compact_geometry.hpp"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkColorSpace.h"
 #include "include/core/SkMatrix.h"
 #include "include/core/SkPictureRecorder.h"
 #include "include/core/SkPaint.h"
@@ -173,6 +174,31 @@ std::size_t SkiaRenderCache::drawHistoricalMasks(SkCanvas& canvas,const Referenc
     drawEraseMasksToSkCanvas(canvas,entry);
     return historicalMaskPathCount(entry);
 }
+void SkiaRenderCache::beginMaskLayer(SkCanvas& canvas, const foundation::InkBrushConfig& brush) {
+    if (!roundLayers_.enabled || brush.algorithmVersion != 1 ||
+        brush.family != foundation::InkFamily::kRound) return;
+    auto* context = GrAsDirectContext(canvas.recordingContext());
+    if (!context || context != surface_->recordingContext() ||
+        !roundLayers_.startLayer(canvas.getDeviceClipBounds())) return;
+    // GL records earlier layers into the driver in order and Ganesh can reuse
+    // their scratch textures. Leave submit, completion and presentation to
+    // the existing frame owner, including when an erase is still in flight.
+    AXIOM_FRAME_TIMING_SCOPE(flushTiming,coverage_flush);
+    context->flush();
+}
+V1Coverage* SkiaRenderCache::roundCoverage(SkCanvas& canvas,const ReferenceTraversalEntry& entry,bool admit){
+    if (!sourceAdmission_ || !canvas.recordingContext() ||
+        (canvas.imageInfo().colorSpace() && !canvas.imageInfo().colorSpace()->isSRGB()) ||
+        options.tileCandidate || !entry.contributesPixels) return nullptr;
+    try {
+        auto* round=roundCoverage_.get(entry,canvas.getTotalMatrix(),options,budget,work,admit);
+        if(round && previewCoverage && admit)
+            roundCoverage_.importPreview(*round,*previewCoverage,std::get<CompactStrokeReferenceCommand>(entry.command).content.get().stroke.seed);
+        return round;
+    } catch (const std::bad_alloc&) {
+        return nullptr;
+    }
+}
 bool SkiaRenderCache::canRetainCompact(const SkCanvas& canvas,const ReferenceTraversalEntry& entry) const noexcept {
     // GPU v4 SrcOver material can be retained after an object affine. Keep
     // CPU Direct's exact quantization and permanent destination-clear masks.
@@ -181,12 +207,14 @@ bool SkiaRenderCache::canRetainCompact(const SkCanvas& canvas,const ReferenceTra
         compact->content.get().stroke.config.algorithmVersion==4&&entry.record.eraseMasks.empty();
 }
 void SkiaRenderCache::releaseMaterialSources(bool releaseWorkSurfaces)noexcept{
+    previewCoverage.reset();
+    roundCoverage_.clear();
     bodyPixels_.reset();work.bodyPixelBytes=0;
     entries_.clear();coverage_.clear();runs_.clear();tileEntries_.clear();resetPreparation("cache-site-138");
     if(releaseWorkSurfaces){coverageTargets_.clear();scratch_.reset();scratchLease_.reset();}
     work.retainedBytes=0;work.entries=0;work.coverageBytes=0;work.retainedRunBytes=0;
 }
-void SkiaRenderCache::clear() noexcept {inkPlaneFrame_=0;resetMaskRegion();inkSupport_.clear();clearObjectRuns();bodyPixels_.reset();work.bodyPixelBytes=0;invalidateStaticScene(false);bodyDependencies_.clear();stagedBodies_=false;stagedMaterial_=false;stagedDemand_=0;stagedCreation_.reset();stagedCreationRoute_.reset();stagedCreationLease_.reset();inkLayers_->clear();maskHistory.reset();work.inkLayerBytes=0;entries_.clear();coverage_.clear();runs_.clear();work.retainedRunBytes=0;resetPreparation("cache-site-142");coverageTargets_.clear();scratch_.reset();scratchLease_.reset();tiles_.reset();tileEntries_.clear();groups_.clear();eraseDamage_={};pendingErase_={};hasPendingErase_=false;groupSourceLeases_.clear();groupMetadataLease_.reset();frame_.reset();work.retainedBytes=0;work.coverageBytes=0;work.entries=0;}
+void SkiaRenderCache::clear() noexcept {previewCoverage.reset();roundCoverage_.clear();inkPlaneFrame_=0;resetMaskRegion();inkSupport_.clear();clearObjectRuns();bodyPixels_.reset();work.bodyPixelBytes=0;invalidateStaticScene(false);bodyDependencies_.clear();stagedBodies_=false;stagedMaterial_=false;stagedDemand_=0;stagedCreation_.reset();stagedCreationRoute_.reset();stagedCreationLease_.reset();inkLayers_->clear();maskHistory.reset();work.inkLayerBytes=0;entries_.clear();coverage_.clear();runs_.clear();work.retainedRunBytes=0;resetPreparation("cache-site-142");coverageTargets_.clear();scratch_.reset();scratchLease_.reset();tiles_.reset();tileEntries_.clear();groups_.clear();eraseDamage_={};pendingErase_={};hasPendingErase_=false;groupSourceLeases_.clear();groupMetadataLease_.reset();frame_.reset();work.retainedBytes=0;work.coverageBytes=0;work.entries=0;}
 bool SkiaRenderCache::releaseIdleWorkBuffers(const FrameState& current,const WorldToViewAffine& camera,
     const void* target,std::uint64_t resourceEpoch)noexcept{
     const bool matching=frame_&&target_==target&&resourceEpoch_==resourceEpoch&&
@@ -198,7 +226,10 @@ bool SkiaRenderCache::releaseIdleWorkBuffers(const FrameState& current,const Wor
     if(!matching&&(pending_||composite_))resetPreparation("cache-site-151");
     scratch_.reset();scratchLease_.reset();coverageTargets_.clear();return true;
 }
-void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& surface,std::uint64_t resourceEpoch,foundation::ObjectId activeSource,bool transient){
+void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface& surface,
+                            std::uint64_t resourceEpoch, foundation::ObjectId activeSource,
+                            bool transient, RenderTargetBackend backend) {
+    roundLayers_ = V1LayerBatch{backend == RenderTargetBackend::kOpenGL};
     const auto& f=plan.frame;
     // Transparent runs may cross a page color change, never a change
     // in board paint conversion (including cached ink between runs).
@@ -282,6 +313,7 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
     objectContext_ = context;
     objectInfo_ = surface.imageInfo();
     objectProps_ = surface.props();
+    if (incompatible || ownerChanged || transform_ != next) roundCoverage_.clear();
     const bool changed=targetChanged||transform_!=plan.referenceDrawList.worldToView;
     if(changed || !transient || activeSource_!=activeSource) invalidateStaticScene();
     if(changed){bodyPixels_.reset();work.bodyPixelBytes=0;inkLayers_->clearDeviceLayers();work.inkLayerBytes=0;}
@@ -314,6 +346,7 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
     // Recreated groups restart their revision counters. Drop stale
     // stamps here, including on frames presented via another fast path.
     pruneObjectRuns();
+    if (!retryingFrame) roundCoverage_.prune(groups_);
     localDamage_ = updates.local;
     // Group revisions already cover the complete resident source list, even
     // when an optional navigation snapshot could not admit that many entries.
@@ -1086,7 +1119,11 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
             const bool reuseClean=compact&&compact->content.get().stroke.config.algorithmVersion==1&&
                 (masked||!current)&&old!=entries_.end()&&canvas.recordingContext()&&
                 (plan.isolateEraseMasks||requiresInkEntryIsolation(entry,admissionSummary_.isolatedInk))&&
-                canReuseCleanCrop(entry,old->second);
+                canReuseCleanCrop(entry,old->second) &&
+                // A direct erase used a bounded layer on this grid. On redo
+                // preserve its mask AA phase even if undo has since finished
+                // an unmasked crop on the full-frame scratch.
+                !(masked && roundCoverage_.get(entry, entryMatrix(canvas,plan,entry), options,budget,work,false));
             if(!compact||!entry.contributesPixels||(masked&&
                compact->content.get().stroke.config.algorithmVersion!=4&&!reuseClean)){
                 admissions_.insert_or_assign(entry.record.objectId,Admission{{},AdmissionKind::kDirect});
@@ -1377,8 +1414,9 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
             do{
                 configureScratch(*target,plan,entryMatrix(canvas,plan,entry));
                 CompactRasterWork rasterWork;
+                auto* round = stroke.config.algorithmVersion == 1 ? roundCoverage(*target,entry,false) : nullptr;
                 try{complete=pending_->raster->step(*target,stroke.config,stroke.knots,stroke.seed,
-                        coverageTargets_,options.gpuCoverageCandidate,&rasterWork,entry.colorMode);}
+                        coverageTargets_,options.gpuCoverageCandidate,&rasterWork,entry.colorMode,round);}
                 catch(...){target->restore();pending_.reset();throw;}
                 target->restore();noteCoverage(rasterWork);++allowance.steps;++work.preparationCoverageSteps;
                 if(pending_->raster->resourcePending()){
@@ -1569,7 +1607,7 @@ SkiaRenderCache::InkDraw SkiaRenderCache::drawDamagedInk(SkCanvas& canvas,const 
         // the CPU Direct oracle on every damage frame under cache pressure.
         const bool gpuV4=options.gpuCoverageCandidate&&compact&&compact->content.get().stroke.config.algorithmVersion==4&&isolated->recordingContext();
         CompactRasterWork rasterWork;
-        drawInkBodyToSkCanvas(*isolated,source,images,text,grid,&rasterWork,gpuV4,gpuV4?&coverageTargets_:nullptr,true,readyBody(source,PreparedConsumer::kDirect).get());
+        drawInkBodyToSkCanvas(*isolated,source,images,text,grid,&rasterWork,gpuV4,gpuV4?&coverageTargets_:nullptr,true,readyBody(source,PreparedConsumer::kDirect).get(),roundCoverage(*isolated,source,true));
         noteCoverage(rasterWork);isolated->restore();
         if(rasterWork.resourcePending){
             isolated->restore();if(reclaimPreparation)reclaimPreparation(256U*256U*4U);
@@ -1899,6 +1937,13 @@ bool SkiaRenderCache::acquireWorkSurface(SkCanvas& canvas,sk_sp<SkSurface>& targ
         // Reclaiming an in-flight optional image can itself create the pending
         // release. Keep the remaining dependency/job progress while it retires.
         if(retirementMaySatisfy())return false;
+        // A rotating frame can temporarily pin the previous composite.
+        // Do not discard reusable coverage while that frame retires.
+        if (!token && !roundCoverage_.empty()) {
+            roundCoverage_.clear();
+            token=budget->reserve(kind,bytes,true);
+            if(retirementMaySatisfy())return false;
+        }
         // These small local bounds are the only culling proof for strokes
         // beyond the raster LRU. Keep them across temporary GPU pressure.
         // Only sacrifice them after pixel reclamation cannot make progress.
@@ -2000,6 +2045,11 @@ bool SkiaRenderCache::draw(SkCanvas& canvas,const FramePlan& plan,const Referenc
     // painted directly under the small destination clip. Never cycle the LRU
     // or create clipped images that could later masquerade as full sources.
     if(damageOnly_||!allowBuild)return false;
+    // Building full per-object crops on Down would rerasterize every
+    // visible stroke, then discard them to admit the feedback surface.
+    const auto& brush=compact->content.get().stroke.config;
+    if(previewCoverage && source.presentationEraseActive && brush.algorithmVersion==1 &&
+       brush.family==foundation::InkFamily::kRound)return false;
     ++work.misses;
     if(found!=entries_.end()){eraseEntry(found);}
     const auto& r=source.record.transform;

@@ -1,6 +1,8 @@
 #pragma once
 #include "canvas/render/render_cache.hpp"
+#include "canvas/render/render_target.hpp"
 #include "compact_raster_internal.hpp"
+#include "v1_coverage.hpp"
 #include "canvas/render/render_group_manager.hpp"
 #include "canvas/render/frame_plan.hpp"
 #include "canvas/render/editing_overlay.hpp"
@@ -32,6 +34,24 @@ struct ObjectInteractionWork final {
     std::uint64_t retries=0,gpuLeaseMarks=0,denials=0;
     std::size_t leaseBytes=0;
 };
+// Ganesh may keep one scratch texture per isolated layer until a flush.
+// Bound queued V1 layer area on native GL. The limit is a scheduling hint,
+// not a byte estimate (drivers can round the texture extent up). Never split
+// a stroke or flush merely because the last layer reached the limit.
+struct V1LayerBatch final {
+    static constexpr std::uint64_t maxPixels = 2U * 1024U * 1024U;
+    bool enabled = false;
+    std::uint64_t pixels = 0;
+
+    bool startLayer(const SkIRect& clip) noexcept {
+        if (!enabled || clip.isEmpty()) return false;
+        const auto area = std::uint64_t(clip.width()) * std::uint64_t(clip.height());
+        const bool flush = pixels != 0 && pixels + area > maxPixels;
+        pixels = flush ? area : pixels + area;
+        return flush;
+    }
+};
+
 // Immutable completed pixels shared by exact presentation and navigation.
 // Both aliases retain this one charged allocation; no framebuffer recapture.
 struct PreparedFrameImage final {
@@ -63,8 +83,13 @@ class SkiaRenderCache final {
     } objectPixels;
     bool drawObjectRun(SkCanvas&, const FramePlan&, std::size_t& index, std::size_t end,
                        const SkMatrix& world, ImageResourceResolver*, SkiaTextResources*);
-    void begin(const FramePlan&, const void* target, SkSurface&, std::uint64_t resourceEpoch, foundation::ObjectId activeSource = {},bool transient=false);
+    void begin(const FramePlan&, const void* target, SkSurface&, std::uint64_t resourceEpoch,
+               foundation::ObjectId activeSource = {}, bool transient = false,
+               RenderTargetBackend backend = RenderTargetBackend::kPlatform);
     CompactCoverageTargets& executionTargets() noexcept {coverageTargets_.budget=budget;return coverageTargets_;}
+    void beginMaskLayer(SkCanvas&, const foundation::InkBrushConfig&);
+    std::shared_ptr<V1CoverageCache> previewCoverage;
+    V1Coverage* roundCoverage(SkCanvas&, const ReferenceTraversalEntry&, bool admit);
     bool canRetainCompact(const SkCanvas&,const ReferenceTraversalEntry&) const noexcept;
     // Called only after full plan validation. False executes permanent Direct.
     bool draw(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,bool isolated,bool composite=true,bool allowBuild=true);
@@ -320,6 +345,8 @@ class SkiaRenderCache final {
     struct Coverage {RenderGroupRevisions revisions;sk_sp<SkPicture> picture;std::size_t bytes=0;std::uint64_t used=0;resources::ResourceLease lease;};
     std::unordered_map<foundation::ObjectId,Coverage,foundation::ObjectIdHash> coverage_;
     CompactCoverageTargets coverageTargets_;
+    V1CoverageCache roundCoverage_;
+    V1LayerBatch roundLayers_;
     std::shared_ptr<SkiaInkLayers> inkLayers_=std::make_shared<SkiaInkLayers>();
     struct Pending {foundation::ObjectId id;RenderCacheValidity validity;SkIRect crop;std::unique_ptr<CompactStrokeRasterJob> raster;};
     std::unique_ptr<Pending> pending_;

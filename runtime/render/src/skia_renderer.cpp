@@ -1223,6 +1223,7 @@ void SkiaRenderer::serviceCompactRetirements() noexcept {
 }
 
 void SkiaRenderer::closeCompactResources(bool acquireProvider) noexcept {
+    recentCoverage_.reset();
     clearCompactCache();
     if (acquireProvider) serviceCompactRetirements();
     if (!materialCache_) {
@@ -1492,9 +1493,10 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
         if(!gpuRetirements_)gpuRetirements_=std::make_shared<internal::GpuResourceRetirement>();
     }catch(const std::bad_alloc&){provider.release();return BackendSubmissionResult::retry("derived completion metadata unavailable");}
     auto* gpuContext=GrAsDirectContext(acquired.frame.surface->recordingContext());
+    const auto targetInfo = provider.describe();
     internal::RenderExecutionScope execution(internal::ExecutionPurpose::kCanonical,plan,
         *acquired.frame.surface,&provider,resourceEpoch_,renderCacheOptions_.gpuCoverageCandidate,
-        renderCacheOptions_.sharedMaxBytes,executionWork_,provider.describe().kind);
+        renderCacheOptions_.sharedMaxBytes,executionWork_,targetInfo.kind);
 #if defined(AXIOM_TRANSIENT_DISPLAY_TESTS)
     if(internal::temporaryRetirementFault)internal::temporaryRetirementFault(*gpuRetirements_,resourceBudget_);
 #endif
@@ -1527,7 +1529,7 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
         renderCache_->options=renderCacheOptions_;
         AXIOM_FRAME_TIMING_SCOPE(beginTiming,cache_begin);
         renderCache_->begin(plan,&provider,*acquired.frame.surface,resourceEpoch_,
-            selectionOverlay?selectionOverlay->selectedObject():foundation::ObjectId{});
+            selectionOverlay?selectionOverlay->selectedObject():foundation::ObjectId{},false,targetInfo.backend);
         cache=renderCache_.get();execution.bindTargets(cache->executionTargets());
     } catch(const std::bad_alloc&) {clearRenderCache();}
     if(!cache&&renderCacheOptions_.enabled&&renderCacheOptions_.gpuCoverageCandidate&&gpuContext&&
@@ -2842,9 +2844,10 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     AXIOM_FRAME_TIMING_END(feedbackValidationTiming);
     if(validation.code!=BackendSubmissionCode::kAccepted){provider.release();return validation;}
     if(!identity.owner&&pendingNavigation_)pendingNavigation_.reset();
+    const auto targetInfo = provider.describe();
     internal::RenderExecutionScope execution(internal::ExecutionPurpose::kFullTransientEdit,plan,
         *acquired.frame.surface,&provider,resourceEpoch_,renderCacheOptions_.gpuCoverageCandidate,
-        renderCacheOptions_.sharedMaxBytes,executionWork_,provider.describe().kind);
+        renderCacheOptions_.sharedMaxBytes,executionWork_,targetInfo.kind);
     if(execution.rejected()){provider.release();return BackendSubmissionResult::rejected("provider target kind does not match actual surface");}
     if(publish&&identity.owner&&feedbackBare(selectionOverlay)&&pendingNavigation_&&pendingNavigation_->frame->camera.generation!=plan.frame.camera.generation){
         const auto& affine=plan.referenceDrawList.worldToView;
@@ -2920,7 +2923,8 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         renderCache_->sourcePool=sourceRetention_;renderCache_->preparedGeometry=preparedGeometry_;renderCache_->validationProofs=validationProofs_;
         renderCache_->budget=resourceBudget_;renderCache_->options=renderCacheOptions_;
         renderCache_->begin(plan,&provider,*acquired.frame.surface,resourceEpoch_,
-            selectionOverlay?selectionOverlay->selectedObject():foundation::ObjectId{},true);cache=renderCache_.get();execution.bindTargets(cache->executionTargets());
+            selectionOverlay?selectionOverlay->selectedObject():foundation::ObjectId{},true,targetInfo.backend);
+        cache=renderCache_.get();execution.bindTargets(cache->executionTargets());
         if(gpuLiveV4){
             const auto navigation=std::weak_ptr<internal::SkiaNavigationTiles>(navigationTiles_);
             cache->reclaimPreparation=[this,navigation,frame=plan.frame,providerIdentity=&provider](std::size_t bytes){
@@ -3044,7 +3048,8 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     // canonical plane can supply everything outside the complete live mask.
     // Keep its owner alive through scratch admission and the final copy.
     const auto seed=(!incremental && persistentErase && publish && !keepTransformScene &&
-        !cache->stagedBodies() && gpuContext && plan.referenceDrawList.entries.size()>renderCacheOptions_.maxEntries)
+        !cache->stagedBodies() && gpuContext && (plan.referenceDrawList.entries.size()>renderCacheOptions_.maxEntries ||
+         std::uint64_t(acquired.frame.surface->width())*acquired.frame.surface->height()*16<=renderCacheOptions_.sharedMaxBytes))
         ?navigationCache_:nullptr;
     std::optional<internal::SkiaRenderCache::InkReplay> initialErase;
     if(seed && std::all_of(plan.referenceDrawList.entries.begin(),plan.referenceDrawList.entries.end(),[](const auto& entry){
@@ -3535,6 +3540,16 @@ BackendSubmissionResult SkiaRenderer::renderPreview(
     return result;
 }
 
+void SkiaRenderer::takePreviewCoverage(SkiaRenderer& preview) noexcept {
+    // Caller holds the preview render lock. Move only unsubmitted CPU
+    // coverage. Neither context nor an in-flight display crosses owners.
+    if(!preview.recentCoverage_ || preview.recentCoverage_->empty())return;
+    try {
+        if(!renderCache_)renderCache_=std::make_shared<internal::SkiaRenderCache>();
+        renderCache_->previewCoverage=std::move(preview.recentCoverage_);
+    }catch(const std::bad_alloc&){}
+}
+
 bool SkiaRenderer::drawPreviewContours(SkiaSurfaceProvider& provider, SkSurface& surface,
                                        const PreviewGeometry& geometry, const PreviewStyleOverride& style,
                                        bool soleV4, const internal::MaterialPreviewFrame& materialFrame) {
@@ -3697,7 +3712,19 @@ bool SkiaRenderer::drawPreviewContours(SkiaSurfaceProvider& provider, SkSurface&
                 for(auto c=contour.compactChunks.get();c;c=c->previous.get())chunks.push_back(c);
                 std::vector<foundation::InkKnot> knots;
                 for(auto i=chunks.rbegin();i!=chunks.rend();++i)knots.insert(knots.end(),(*i)->knots.begin(),(*i)->knots.end());
-                compactWork_.generatedKnots+=knots.size();internal::drawCompactStrokeToSkCanvas(*canvas,config,knots,contour.compactSeed);return;
+                compactWork_.generatedKnots+=knots.size();
+                internal::V1Coverage* stage=nullptr;
+                if(config.algorithmVersion==1 && config.family==foundation::InkFamily::kRound &&
+                   canvas->recordingContext() && renderCacheOptions_.enabled && knots.size()<=4096){
+                    try {
+                        if(!recentCoverage_)recentCoverage_=std::make_shared<internal::V1CoverageCache>();
+                        stage=recentCoverage_->stage(contour.compactSeed,*contour.compactConfig,knots,
+                            canvas->getTotalMatrix(),renderCacheOptions_,resourceBudget_);
+                    }catch(const std::bad_alloc&){}
+                }
+                internal::drawCompactStrokeToSkCanvas(*canvas,config,knots,contour.compactSeed,nullptr,nullptr,
+                    nullptr,false,nullptr,nullptr,nullptr,false,foundation::BoardColorMode::kLight,stage);
+                return;
             }
             if (!cache.entries.contains(contour.session) && cache.entries.size() >= cache.legacySlots)
                 cache.entries.erase(cache.entries.begin());
