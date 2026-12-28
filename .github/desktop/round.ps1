@@ -1,0 +1,23 @@
+param([Parameter(Mandatory)][ValidateSet('unsigned','signed')][string]$Phase)
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\require-runner.ps1"
+. "$PSScriptRoot\identity.ps1"
+$env:EVIDENCE = (New-Item -ItemType Directory "out/b/$Phase").FullName
+$original = $env:GITHUB_OUTPUT
+$env:GITHUB_OUTPUT = "$env:EVIDENCE/packet.txt"
+try {
+    & "$PSScriptRoot\share.ps1"
+    $packet = Get-Content $env:GITHUB_OUTPUT -Raw | ConvertFrom-StringData
+    $env:PACKET_ID = $packet.id
+    $env:PACKET_SHA = $packet.sha
+    $env:LAUNCHER_SHA = $packet.launcher
+    $env:DISPLAY_VERSION = $packet.build
+    $env:DLL_SHA = $packet.dll
+    $env:ADAPTER_SHA = $packet.adapter
+    & "$PSScriptRoot\dispatch.ps1"
+} finally {
+    $env:GITHUB_OUTPUT = $original
+    if ($env:PACKET_ID) { & "$PSScriptRoot\dispatch.ps1" -CleanupOnly }
+}
+python .github/desktop/finish.py $Phase
+if ($LASTEXITCODE) { throw "Failed $Phase verification" }

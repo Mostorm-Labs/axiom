@@ -275,6 +275,20 @@ class Exchange(TestCase):
                 delivery.sign_windows('winrn', payload)
             cmd.assert_not_called()
 
+    def test_ci01_rehearsal_is_fixed_to_main_and_cannot_deliver(self):
+        with patch.dict(os.environ, RUNNER_NAME='windows-ci-01', RUNNER_ENVIRONMENT='self-hosted',
+                        RUNNER_OS='Windows', GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_ACTOR='luckievan',
+                        GITHUB_JOB='rehearse', GITHUB_REF='refs/heads/main', GITHUB_WORKFLOW_SHA=SHA,
+                        GITHUB_WORKFLOW_REF=x.REPO + '/.github/workflows/windows-ci01.yml@refs/heads/main',
+                        AXIOM_BUILD_NUMBER='0', DELIVER='false', AXIOM_RECIPIENT='', GITHUB_REF_PROTECTED='false'):
+            self.assertTrue(delivery.windows_signing_required('windows'))
+            for change in [dict(GITHUB_ACTOR='other'), dict(RUNNER_NAME='windows-ci-02'),
+                           dict(GITHUB_WORKFLOW_SHA='b'*40), dict(GITHUB_REF='refs/pull/1/merge'),
+                           dict(GITHUB_RUN_ATTEMPT='2'), dict(DELIVER='true'), dict(AXIOM_RECIPIENT='x'),
+                           dict(RUNNER_ENVIRONMENT='github-hosted'), dict(GITHUB_EVENT_NAME='pull_request')]:
+                with patch.dict(os.environ, change), self.assertRaises(ValueError):
+                    delivery.windows_signing_required('windows')
+
     def test_only_dedicated_windows_signing_context(self):
         payload = self.root / 'axiom.dll'
         payload.touch()
@@ -283,14 +297,14 @@ class Exchange(TestCase):
         with patch.dict(os.environ, env, GITHUB_REF=other,
                         GITHUB_WORKFLOW_REF=ENV['GITHUB_WORKFLOW_REF'].replace(TAG, other),
                         RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows',
-                        RUNNER_NAME='windows-ci-02', RUNNER_ARCH='X64', WINDOWS_SIGNER_SHA256='a'*64), \
+                        RUNNER_NAME='windows-ci-01', GITHUB_JOB='build-windows', RUNNER_ARCH='X64', WINDOWS_SIGNER_SHA256='a'*64), \
                 patch.object(subprocess, 'run') as sign:
             delivery.sign_windows('windows', payload)
             self.assertIn('Set-AuthenticodeSignature', sign.call_args.args[0][-1])
             self.assertNotIn('GH_TOKEN', sign.call_args.kwargs['env'])
             with self.assertRaises(ValueError):
                 delivery.sign_windows('winrn', payload)
-            for change in [dict(GITHUB_RUN_ATTEMPT='2'), dict(GITHUB_REF_PROTECTED='false'),
+            for change in [dict(RUNNER_NAME='windows-ci-02'), dict(GITHUB_RUN_ATTEMPT='2'), dict(GITHUB_REF_PROTECTED='false'),
                            dict(WINDOWS_SIGNER_SHA256=''), dict(GITHUB_EVENT_NAME='pull_request')]:
                 with patch.dict(os.environ, change), self.assertRaises(ValueError):
                     delivery.sign_windows('windows', payload)

@@ -165,8 +165,8 @@ test('hosted release routes never request a local regression child or remote cle
   const nested = rn.split('\n  native:\n')[1].split('\n    permissions:')[0]
   assert.match(nested, /!inputs.release_build_number && github.event_name == 'workflow_dispatch'/)
   assert.match(nested, /inputs.owner == 'hosted' &&\s+inputs.reviewed_sha == github.sha && inputs.release_build_number == format/)
-  assert.doesNotMatch(sdk, /windows-ci-0|desktop_packet|desktop-(ready|accept|preflight)|g0-physical|\.github\\desktop\\(dispatch|share|verify)|Session 1|AXIOM_DESKTOP|nearcast-tx-release-service/)
-  assert.match(sdk, /build-windows:\n[\s\S]*?runs-on: windows-2025\n[\s\S]*?steps: \*producer-steps/)
+  assert.doesNotMatch(sdk, /windows-ci-02|desktop_packet|desktop-(ready|accept|preflight)|g0-physical|\.github\\desktop\\(dispatch|share)|Session 1|AXIOM_DESKTOP|nearcast-tx-release-service/)
+  assert.match(sdk, /build-windows:\n[\s\S]*?runs-on:[\s\S]*?windows-build-signing.*windows-ci-01.*windows-2025.*\n[\s\S]*?steps: \*producer-steps/)
   assert.match(sdk, /build_preview\.py --platform windows .*--output "%ROOT%\\packages"[\s\S]*WINDOWS_PROOF=[\s\S]*local_delivery windows/)
   assert.match(yaml('g0-physical'), /workflow_dispatch:/)
   for(const name of ['share','dispatch','receive'])
@@ -228,8 +228,11 @@ test('the protected tag writes Web first and only advances from verified results
     if ('protocol-check' in needs) needs['protocol-check']={result:'skipped'}
     if ('release-semantic' in needs) needs['release-semantic']={result:'skipped'}
     Object.assign(needs, overrides)
-    return new Function('github','needs','inputs','cancelled','startsWith','return ('+source+')')(
-      {event_name:'push',repository:'Mostorm-Labs/axiom',ref:'refs/tags/v2.10.12',ref_protected:true,...event},needs,{},()=>false,(s,p)=>s.startsWith(p))
+    return new Function('github','needs','inputs','cancelled','startsWith','format','return ('+source+')')(
+      {event_name:'push',repository:'Mostorm-Labs/axiom',ref:'refs/tags/v2.10.12',ref_protected:true,
+        repository_id:'1306396623',run_attempt:1,
+        workflow_ref:'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@refs/tags/v2.10.12',...event},
+      needs,{},()=>false,(s,p)=>s.startsWith(p),(pattern,value)=>pattern.replace('{0}',value))
   }
   for (const scope of ['true','false','']) {
     assert.equal(run('publish-mcp',{'verify-release':{result:'success',outputs:{include_mcp:scope}}}),scope==='true')
@@ -257,6 +260,8 @@ test('the protected tag writes Web first and only advances from verified results
   for(const event of [{ref_protected:false},{ref:'refs/tags/v2.10.2'},{event_name:'workflow_dispatch'}])
     assert.ok(!run('publish-web-first',{},event))
   assert.ok(!run('publish-web-first',{identity:{result:'success',outputs:{recipient:''}}}))
+  for (const event of [{workflow_ref:'other'}, {run_attempt:2}, {repository_id:'1'}, {ref_protected:false}])
+    assert.ok(!run('build-windows',{},event))
   for(const name of ['build-windows','native-sdk']) {
     assert.ok(run(name))
     assert.doesNotMatch(job(name),/publish-web-first/)

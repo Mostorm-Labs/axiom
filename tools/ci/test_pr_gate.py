@@ -352,7 +352,10 @@ class GateTests(unittest.TestCase):
 
     def test_pre_checkout_windows_identity_and_pr_trust(self):
         hosted = (ROOT / ".github/workflows/sdk-execute.yml").read_text()
-        guard = hosted.split("    steps: &producer-steps\n", 1)[1].split("\n      - ", 1)[0]
+        guard = hosted.split("    steps: &producer-steps\n", 1)[1].split("\n      - ", 2)
+        self.assertIn("windows-ci-01/self-hosted/Windows/X64", guard[0])
+        self.assertIn("github.event_name == 'push' && github.ref != 'refs/tags/v2.10.12'", guard[0])
+        guard = guard[1]
         self.assertIn("github-hosted/Windows/X64", guard)
         self.assertIn("$env:GITHUB_JOB -cne 'build-windows'", guard)
         self.assertIn("$env:PARENT_RUN -cne $env:GITHUB_RUN_ID", guard)

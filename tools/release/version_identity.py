@@ -44,6 +44,9 @@ def regression_check(env):
     ref = env.get('GITHUB_REF', '')
     event = env.get('GITHUB_EVENT_NAME')
     if ref == 'refs/heads/main':
+        if workflow == prefix + 'windows-ci01.yml@' + ref:
+            from tools.release.ci01 import qualified
+            return qualified(env)
         return (event == 'workflow_dispatch' and env.get('GITHUB_ACTOR') == 'github-actions[bot]' and
                 workflow in {prefix + f'main-local-{os_name}.yml@' + ref for os_name in ('mac', 'win')})
     return (event in ('push', 'workflow_dispatch') and env.get('GITHUB_ACTOR') == 'luckievan' and

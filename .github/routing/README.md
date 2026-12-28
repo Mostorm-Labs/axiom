@@ -368,3 +368,28 @@ Older tags retain old workflows and may be blocked. Never retag a published
 version or rerun an old build. For rollback stop new dispatches, drain work,
 restore the previously reviewed access policy before reverting the workflow
 set together, and retain verified artifacts and receipts.
+
+### Windows CI-01 rehearsal and signed producer
+
+After review on main, the release maintainer (luckievan) can dispatch
+`windows-ci01.yml` on main with no inputs. This read-only job checks the current
+main SHA, uses Build 0, runs once and deletes its local products. It does not
+publish, transfer packages or consume a tag. Ordinary PRs keep hosted checks.
+Restrict the windows-build-signing group to approved trusted workflows before
+allowing this public repository to use it. Labels alone do not grant isolation.
+
+The machine owner must confirm windows-ci-01 has locked MSVC 14.51, permission
+for the existing limited interactive task, a dedicated non-admin Axiom account
+in active unlocked console Session 1 matching AXIOM_UI_SID, and the authorized
+CurrentUser signing certificate matching AXIOM_WINDOWS_SIGNER_SHA256 with
+timestamp access. Never borrow another product's login. Missing prerequisites
+fail the job. No installer or account provisioning runs on CI-01.
+
+The service builds once and checks 33 cases plus FC08. Each desktop round
+runs the remaining adapter case, installed and ZIP consumers and the packaged
+Demo's real HWND rectangle, undo and redo assertions. Only the service signs
+the tested DLL and Demo EXE. It regenerates manifests and checks pinned
+timestamped signatures in both archives before and after the second round.
+A failure requires a new run. The v2.10.12 hosted exception remains scoped
+to that version. Future protected releases still require their own approved
+release plan and transfer configuration.

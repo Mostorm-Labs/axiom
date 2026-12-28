@@ -120,7 +120,10 @@ def cache_root():
     temp = Path(os.environ['RUNNER_TEMP'])
     if not temp.is_absolute():
         raise ValueError('invalid runner temp')
-    if os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted':
+    if __name__ == '__main__':
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from tools.release.ci01 import qualified
+    if os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted' or qualified(os.environ):
         return temp / 'axiom-age'
     raise ValueError('unexpected age runner')
 

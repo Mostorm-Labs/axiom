@@ -12,3 +12,12 @@ def verify_receipt(request, receipt):
                     status='PASS', gui='SDKWindowsPublicAdapter')
     if receipt != expected or type(receipt['session']) is not int:
         raise ValueError('Desktop response is incomplete or belongs to another build')
+
+
+def check_demo(lines, request):
+    import json
+    builds = [json.loads(line[6:]) for line in lines if line.startswith('BUILD ')]
+    if (len(builds) != 1 or builds[0].get('sdkVersion') != request['build']
+            or builds[0].get('sourceRevision') != request['revision'] or builds[0].get('dirty') is not False
+            or lines.count('PASS DLL /MD external app, real HWND input, commands, isolated owners, lifecycle') != 1):
+        raise ValueError('Missing real window result or mismatched Demo build')
