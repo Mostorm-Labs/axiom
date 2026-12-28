@@ -3,6 +3,8 @@ import hashlib
 import os
 from pathlib import Path
 import struct
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -18,6 +20,10 @@ def image(dll):
     data[151] = 32 if dll else 0
     data[152:154] = b'\x0b\x02'
     return data
+
+
+SYSTEM_ROOT = os.environ.get('SystemRoot', '')
+POWERSHELL = shutil.which('pwsh') or shutil.which('powershell')
 
 
 class Signing(unittest.TestCase):
@@ -124,6 +130,47 @@ class Signing(unittest.TestCase):
         for token in ('Get-AuthenticodeSignature', 'TimeStamperCertificate', 'SignerCertificate.RawData',
                       'WINDOWS_SIGNER_SHA256', "Status -ne 'Valid'", "SignatureType -ne 'Authenticode'"):
             self.assertIn(token, script)
+
+        self.assertLess(script.index('exit 54'), script.index('exit 53'))
+
+    @unittest.skipUnless(POWERSHELL, 'requires PowerShell for synthetic signature checks')
+    def test_wrong_signer_without_timestamp_stops_before_dll(self):
+        with patch.object(autosign, 'powershell') as ps:
+            autosign.verify(self.inputs[1])
+        script = ps.call_args.args[0][1]
+        import diagnostic
+        fake = """
+function Get-AuthenticodeSignature {
+    param($LiteralPath)
+    [pscustomobject]@{Status='Valid'; SignatureType='Authenticode'; TimeStamperCertificate=$null
+        SignerCertificate=[pscustomobject]@{RawData=[byte[]](1,2,3)}}
+}
+"""
+        for pin, code in [('a'*64, 54), (hashlib.sha256(bytes([1,2,3])).hexdigest(), 53)]:
+            result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-Command',
+                                     f"$env:WINDOWS_SIGNER_SHA256='{pin}'\n"+fake+script],
+                                    env=dict(os.environ, SystemRoot=SYSTEM_ROOT), capture_output=True)
+            self.assertEqual(result.returncode, code)
+            env = dict.fromkeys(('SystemRoot','USERPROFILE','APPDATA','LOCALAPPDATA','GITHUB_JOB',
+                                 'GITHUB_REF','RUNNER_NAME','COMPUTERNAME'), 'hidden')
+            base = self.root.parent/'sdk-8'
+            base.mkdir(exist_ok=True)
+            def compile_one(root, kind):
+                self.assertEqual(kind, 'EXE')
+                path = root/'axiom_example.exe'
+                path.write_bytes(image(False))
+                return path
+            def check(root, paths, expected, product):
+                autosign.verify(paths[0])
+            with patch.dict(os.environ, env, GITHUB_RUN_ID='8', AXIOM_FIXTURE='EXE'), \
+                    patch.object(diagnostic,'diagnostic',return_value=True), patch.object(diagnostic.sys,'argv',['fixed']), \
+                    patch.object(diagnostic,'fixture',side_effect=compile_one), patch.object(autosign,'_batch',side_effect=check), \
+                    patch.object(autosign.subprocess, 'run', return_value=result) as calls, patch('builtins.print') as log:
+                self.assertEqual(diagnostic.main(), 1 if code == 54 else 12)
+                calls.assert_called_once()
+                log.assert_any_call('AutoSign','EXE','signer' if code == 54 else 'timestamp')
+                self.assertNotIn('hidden', str(log.call_args_list))
+                self.assertEqual(list(base.iterdir()), [])
 
     def test_private_stage_needs_no_external_tool_pin(self):
         env = dict.fromkeys(('SystemRoot','USERPROFILE','APPDATA','LOCALAPPDATA','RUNNER_TEMP',
@@ -237,6 +284,10 @@ class Signing(unittest.TestCase):
                       'github.run_attempt == 1', "github.actor_id == '136231429'", 'windows-ci-01',
                       'ref: ${{ github.sha }}', '*check', 'readiness.ps1 -Recheck', '*cleanup'):
             self.assertIn(token, job)
+        self.assertNotIn('continue-on-error', job)
+        guard = (Path(__file__).parent/'diagnostic.ps1').read_text()
+        self.assertIn("if ($code -eq 12 -and $state.failed -and $Kind -ceq 'EXE')", guard)
+        self.assertIn('if ($code -ne 0 -or !$state.verified -or $state.failed)', guard)
         self.assertEqual(job.count('*admit'), 3)
         self.assertEqual(job.count('readiness.ps1 -Recheck'), 2)
         self.assertLess(job.index('-Kind EXE'),job.rindex('*admit'))

@@ -78,9 +78,9 @@ def verify(path):
 $ErrorActionPreference = 'Stop'
 try { $s = Get-AuthenticodeSignature -LiteralPath (Join-Path $PWD.Path 'TARGET') } catch { exit 51 }
 if ($s.Status -ne 'Valid' -or $s.SignatureType -ne 'Authenticode') { exit 52 }
-if (!$s.TimeStamperCertificate) { exit 53 }
 $hash = [Security.Cryptography.SHA256]::Create().ComputeHash($s.SignerCertificate.RawData)
 if ([BitConverter]::ToString($hash).Replace('-', '') -ine $env:WINDOWS_SIGNER_SHA256) { exit 54 }
+if (!$s.TimeStamperCertificate) { exit 53 }
 """.replace('TARGET', path.name)], path.parent)
 
 
