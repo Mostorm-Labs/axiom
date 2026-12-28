@@ -70,41 +70,18 @@ Assert-Check (Test-AxiomWorkersIdle @())
 
 # Local fakes only. Never query a real desktop, ACL or service identity.
 & {
-    function Get-CimInstance($Filter,$ErrorAction) {
-        if ($scenario -eq 'query') { throw 'PRIVATE_DATA' }
-        if ($scenario -ne 'absent') { 1 }
-        if ($scenario -in 'same','multiple','partial') { 2 }
+    Add-Type -TypeDefinition @'
+public static class AxiomConsole {
+    public static string Scenario;
+    public static bool Ready() { return Scenario != "locked"; }
+    public static string Field(int kind) {
+        if (Scenario == "query") throw new System.Exception("PRIVATE_DATA");
+        if (kind == 7) return Scenario == "foreign" ? "other" : System.Environment.GetEnvironmentVariable("COMPUTERNAME");
+        return Scenario == "missing" ? null : "PRIVATE_DATA";
     }
-    function Invoke-CimMethod($InputObject,$MethodName,$ErrorAction) {
-        if ($scenario -eq 'throw') { throw 'PRIVATE_DATA' }
-        if ($scenario -eq 'missing') { return }
-        $reply = @{ ReturnValue = 0; Sid = 'PRIVATE_DATA' }
-        if ($scenario -eq 'error') { $reply.ReturnValue = 2 }
-        if ($scenario -eq 'empty' -or ($scenario -eq 'partial' -and $InputObject -eq 2)) { $reply.Sid = '' }
-        if ($scenario -eq 'multiple') { $reply.Sid += $InputObject }
-        return $reply
-    }
-    function Get-RxTrusted { 'trusted' }
-    function Get-Acl($LiteralPath,$ErrorAction) {
-        if ($scenario -eq 'read') { throw 'PRIVATE_DATA' }
-        if ($scenario -eq 'missing') { return }
-        $acl = [pscustomobject]@{}
-        $acl | Add-Member ScriptMethod GetOwner {
-            if ($scenario -eq 'parse') { throw 'PRIVATE_DATA' }
-            if ($scenario -eq 'owner') { return @{Value='PRIVATE_DATA'} }
-            return @{Value='trusted'}
-        }
-        $acl | Add-Member ScriptMethod GetAccessRules {
-            if ($scenario -eq 'unknown') { return }
-            return [pscustomobject]@{
-                IdentityReference=@{Value='PRIVATE_DATA'}
-                FileSystemRights=[Security.AccessControl.FileSystemRights]::Write
-                AccessControlType='Allow'
-                PropagationFlags=if ($scenario -eq 'write') { 0 } else { 2 }
-            }
-        }
-        return $acl
-    }
+}
+'@
+    function Resolve-SessionUser { 'PRIVATE_DATA' }
     $scriptText = Get-Content "$PSScriptRoot/readiness.ps1" -Raw
     $definition = $scriptText.Substring($scriptText.IndexOf('function Measure-Check'))
     . ([scriptblock]::Create($definition.Substring(0,$definition.IndexOf('$tools = Measure'))))
@@ -112,47 +89,61 @@ Assert-Check (Test-AxiomWorkersIdle @())
     function Out-File { process { [void]$lines.Add($_) } }
     $lines = [Collections.ArrayList]::new()
     $cases = @{
-        query='EXPLORER_QUERY_FAILED'; absent='EXPLORER_ABSENT'; throw='OWNER_METHOD_FAILED'
-        missing='OWNER_NO_STATUS'; error='OWNER_NONZERO'; empty='OWNER_EMPTY'; partial='OWNER_EMPTY'
-        multiple='OWNER_MULTIPLE'; single='OWNER_SINGLE'; same='OWNER_SINGLE'
+        query='SESSION_QUERY_FAILED'; locked='SESSION_CHANGED'; foreign='SESSION_NOT_LOCAL'
+        missing='SESSION_EMPTY'; valid='SESSION_CONFIRMED'
     }
-    foreach ($scenario in $cases.Keys) {
-        $state = @{}
-        $ok = Measure-Check 'shell' { Get-ExplorerStatus $state } -successCode 'OWNER_SINGLE'
-        Assert-Check ($ok -eq ($cases[$scenario] -eq 'OWNER_SINGLE'))
-        Assert-Check ($lines[-1].Contains("[$($cases[$scenario])]"))
-    }
-    $item = [pscustomobject]@{FullName='PRIVATE_DATA';Attributes=[IO.FileAttributes]::Directory}
-    $cases = @{read='ACL_READ_FAILED';missing='ACL_UNKNOWN';parse='ACL_PARSE_FAILED';unknown='ACL_UNKNOWN';
-               owner='ACL_PARSED';write='ACL_PARSED';safe='ACL_PARSED'}
-    foreach ($scenario in $cases.Keys) {
-        $decision = @{}
-        $ok = Measure-Check 'snapshot' { Get-RxAclStatus $item $decision } -successCode 'ACL_PARSED'
-        Assert-Check ($lines[-1].Contains("[$($cases[$scenario])]"))
-        Assert-Check ($ok -eq ($cases[$scenario] -eq 'ACL_PARSED'))
-        Assert-Check ((Test-RxPath $item) -eq ($scenario -eq 'safe'))
-        if ($ok) {
-            Assert-Check ($decision.ownerAllowed -eq ($scenario -ne 'owner'))
-            Assert-Check ($decision.protected -eq ($scenario -ne 'write'))
-        } else {
-            $null = Measure-Check 'dependent' { throw 'PRIVATE_DATA' } -enabled $ok 6>$null
-            Assert-Check ($lines[-1].Contains('NOT RUN'))
+    $previous = $env:COMPUTERNAME
+    try {
+        $env:COMPUTERNAME = 'synthetic'
+        foreach ($scenario in $cases.Keys) {
+            [AxiomConsole]::Scenario = $scenario
+            $state = @{}
+            $ok = Measure-Check 'session' { Get-SessionStatus $state } -successCode 'SESSION_CONFIRMED'
+            Assert-Check ($ok -eq ($scenario -eq 'valid'))
+            Assert-Check ($lines[-1].Contains("[$($cases[$scenario])]"))
         }
-    }
-    $policy = $scriptText.Substring($scriptText.IndexOf('    $decision = @{}'))
-    $policy = [scriptblock]::Create($policy.Substring(0,$policy.IndexOf('    $safe =')))
-    $state = @{item=$item}
-    $exists = $true
-    $name = 'test'
-    foreach ($scenario in 'read','owner','write','safe') {
-        . $policy 6>$null
-        Assert-Check (($trusted -and $protected) -eq ($scenario -eq 'safe'))
-        if ($scenario -eq 'read') {
-            Assert-Check ($lines[-2].Contains('NOT RUN') -and $lines[-1].Contains('NOT RUN'))
+    } finally { $env:COMPUTERNAME = $previous }
+    $item = [pscustomobject]@{Attributes=0;PSIsContainer=$false;Length=1;FullName='synthetic'}
+    Assert-Check (Test-RxPath $item)
+    Assert-Check (!(Test-RxPath $item $true))
+    $item.Length = 0
+    Assert-Check (!(Test-RxPath $item))
+    $item.PSIsContainer = $true
+    Assert-Check (Test-RxPath $item $true)
+    $item.Attributes = [IO.FileAttributes]::ReparsePoint
+    Assert-Check (!(Test-RxPath $item $true))
+    $item.Attributes = 0
+    $item.PSIsContainer = $false
+    $item.Length = 1
+    # Real hashes over inert synthetic files, never execute the fixtures.
+    $sandbox = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')))
+    try {
+        $names = 'AutoSign.bat','signtool.exe','cer.cer'
+        foreach ($name in $names) {
+            [IO.File]::WriteAllText((Join-Path $sandbox.FullName $name),$name)
         }
-        if ($scenario -eq 'owner') { Assert-Check ($lines[-2].Contains('[OWNER_UNTRUSTED]')) }
-        if ($scenario -eq 'write') { Assert-Check ($lines[-1].Contains('[WRITE_UNPROTECTED]')) }
+        $snapshot = Get-ToolSnapshot $sandbox.FullName
+        $stage = $sandbox.CreateSubdirectory('private')
+        Copy-SessionTools $sandbox.FullName $stage.FullName $snapshot
+        Assert-Check ((Get-ToolSnapshot $stage.FullName) -ceq $snapshot)
+        foreach ($name in $names) {
+            $path = Join-Path $sandbox.FullName $name
+            [IO.File]::AppendAllText($path,'changed')
+            $failed = $false
+            try { Copy-SessionTools $sandbox.FullName $stage.FullName $snapshot }
+            catch { $failed = $_.Exception.Message -eq 'Installed tools changed' }
+            Assert-Check $failed
+            [IO.File]::WriteAllText($path,$name)
+            $copy = Join-Path $stage.FullName $name
+            [IO.File]::AppendAllText($copy,'changed')
+            Assert-Check ((Get-ToolSnapshot $stage.FullName) -cne $snapshot)
+            [IO.File]::WriteAllText($copy,$name)
+        }
+    } finally {
+        $sandbox.Delete($true)
     }
+    $null = Measure-Check 'dependent' { throw 'PRIVATE_DATA' } -enabled $false 6>$null
+    Assert-Check ($lines[-1].Contains('NOT RUN'))
     Assert-Check (!(Measure-Check 'unexpected' { 'PRIVATE_DATA' }))
     Assert-Check (!(Measure-Check 'exception' { throw 'PRIVATE_DATA' }))
     Assert-Check (!(($lines -join ' ') -match 'PRIVATE_DATA'))

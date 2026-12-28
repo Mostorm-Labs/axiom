@@ -54,6 +54,25 @@ class Rehearsal(unittest.TestCase):
         self.assertLess(rounds.index('dispatch.ps1'), rounds.rindex('readiness.ps1'))
         self.assertLess(rounds.rindex('readiness.ps1'), rounds.index('finish.py'))
 
+    def test_session_and_inspection_boundaries(self):
+        root = Path(__file__).parent
+        checks = (root/'readiness.ps1').read_text()
+        helper = (root/'compatibility.ps1').read_text()
+        identity = (root/'identity.ps1').read_text().split('} else {')[0]
+        for source in (checks, helper, identity):
+            self.assertNotIn('GetOwnerSid', source)
+            self.assertIn('Get-SessionStatus', source)
+        self.assertIn('$parentsSafe = $exists', checks)
+        self.assertIn('$source = $source -and $safe', checks)
+        self.assertNotIn('Get-Acl', checks + helper)
+        self.assertNotIn('OWNER_UNTRUSTED', checks + helper)
+        self.assertLess(checks.index("if ($env:GITHUB_JOB -eq 'preflight') { return }"),
+                        checks.index('Get-ToolSnapshot'))
+        sign = (root/'autosign.ps1').read_text()
+        self.assertLess(sign.index('Copy-SessionTools $toolRoot $stage'), sign.index('call AutoSign.bat'))
+        self.assertIn('-enabled ($directorySafe -and $leafSafe)', checks)
+        self.assertNotIn('InspectParentOnly', (root/'autosign.ps1').read_text())
+
     def test_branch_can_only_probe_pinned_scripts(self):
         workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
         main, probe = workflow.split('\n  preflight:\n')
@@ -66,8 +85,8 @@ class Rehearsal(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/main'", main)
         self.assertIn("data.object.sha !== context.sha", main)
         self.assertIn("inputs.mode == 'preflight' && inputs.expected_sha == github.sha", probe)
-        self.assertIn("github.ref == 'refs/heads/luckievan/ci01-rx-check'", probe)
-        self.assertIn("ref: 5a56d6d6016dcab6276d6d0fe08a75c3abba7f2f", probe)
+        self.assertIn("github.ref == 'refs/heads/luckievan/ci01-session'", probe)
+        self.assertIn("ref: 0028912748cadb945b8980d07d3d2eac6ce9039b", probe)
         self.assertIn("persist-credentials: false", probe)
         self.assertIn("if: always() && runner.name == 'windows-ci-01'", main)
         self.assertEqual([line.strip().split('@')[0] for line in probe.splitlines()

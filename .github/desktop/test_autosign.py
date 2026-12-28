@@ -125,6 +125,18 @@ class Signing(unittest.TestCase):
                       'WINDOWS_SIGNER_SHA256', "Status -ne 'Valid'", "SignatureType -ne 'Authenticode'"):
             self.assertIn(token, script)
 
+    def test_private_stage_needs_no_external_tool_pin(self):
+        env = dict.fromkeys(('SystemRoot','USERPROFILE','APPDATA','LOCALAPPDATA','RUNNER_TEMP',
+                             'GITHUB_RUN_ID','GITHUB_JOB','GITHUB_REF','RUNNER_NAME','COMPUTERNAME',
+                             'WINDOWS_SIGNER_SHA256'), 'fixture')
+        env.update(UNRELATED='unused')
+        with patch.dict(os.environ, env, clear=True), patch.object(autosign.subprocess, 'run') as run:
+            run.return_value.returncode = 0
+            autosign.invoke(self.stage)
+            child = run.call_args.kwargs['env']
+            self.assertEqual(child['WINDOWS_SIGNER_SHA256'], 'fixture')
+            self.assertNotIn('UNRELATED', child)
+
     def test_no_fallback_or_output(self):
         folder = Path(__file__).parent
         script = (folder/'autosign.ps1').read_text()
