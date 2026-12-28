@@ -368,3 +368,28 @@ Older tags retain old workflows and may be blocked. Never retag a published
 version or rerun an old build. For rollback stop new dispatches, drain work,
 restore the previously reviewed access policy before reverting the workflow
 set together, and retain verified artifacts and receipts.
+
+### Windows CI-01 rehearsal only
+
+After review and merge, luckievan can dispatch `windows-ci01.yml` once from
+current main without inputs. Use a fresh run for each attempt. Build 0 stays on
+windows-ci-01 and no packages are uploaded. The production workflow is unchanged.
+Before use, the operator must confirm the windows-build-signing group restricts
+access to trusted workflows, including this exact main entry in this public repo.
+
+The job checks MSVC 14.51, Task Scheduler, active unlocked console Session 1,
+the dedicated non-admin Axiom desktop SID (`AXIOM_UI_SID`) and the authorized
+CurrentUser code signing certificate (leaf DER `AXIOM_WINDOWS_SIGNER_SHA256`).
+Both values come from approved Actions variables or pre-existing machine-level
+Axiom environment values. Missing or conflicting values stop the run. The job
+never chooses an account or certificate from discovery. Check the redacted
+preflight summary before diagnosing skipped steps. Actual private-key access
+and timestamping are only proved after successful UI tests.
+
+The service runs 33 cases and FC08. The limited desktop runs the adapter,
+installed and ZIP consumers, and the packaged Demo's HWND object assertions.
+A separate visible Demo receives window and menu messages for drawing, undo
+and redo. The probe compares unobscured client pixels in memory, without
+physical pointer injection or screenshots. The service checks the tested
+digests, signs the DLL and EXE with a DigiCert timestamp, regenerates the
+manifests, verifies the archived signatures and repeats the desktop round.
