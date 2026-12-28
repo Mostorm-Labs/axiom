@@ -174,7 +174,7 @@ jobs:
       # Never execute the dispatch branch's scripts. Only the three pinned checks.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: 16bac2a00e033e6476c2a8fb688553d8653289c8
+          ref: 272bb4bb5f30c207c580e40dd41ca7bba6c1aeba
           persist-credentials: false
           path: w${{ github.run_id }}
           sparse-checkout-cone-mode: false
