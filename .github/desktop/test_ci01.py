@@ -31,9 +31,54 @@ class Rehearsal(unittest.TestCase):
         self.assertFalse(matches(white, black[:1]+white[1:], white))
         self.assertFalse(matches([], [], []))
 
+    def test_compatibility_is_local_and_redacted(self):
+        root = Path(__file__).parent
+        checks = (root/'readiness.ps1').read_text()
+        helper = (root/'compatibility.ps1').read_text()
+        self.assertIn("Get-LocalUser -Name 'NearCastRxUi'", helper)
+        self.assertIn(r'C:\DevTools\AutoSigning\cer.cer', helper)
+        self.assertIn('Test-RxPath $item', helper)
+        self.assertIn("Invoke-NearCastRxDesktopTests.ps1", checks)
+        self.assertIn('Rehearsal identity changed', checks)
+        for forbidden in ('GITHUB_ENV', 'GITHUB_OUTPUT', 'call AutoSign.bat', 'autosign.py', 'Start-Process', 'Export-Pfx', 'SetEnvironmentVariable'):
+            self.assertNotIn(forbidden, checks + helper)
+        for line in (checks + helper).splitlines():
+            if 'Write-' in line or 'Out-File' in line or 'throw ' in line:
+                self.assertNotIn('$env:AXIOM_UI_SID', line)
+                self.assertNotIn('$env:WINDOWS_SIGNER_SHA256', line)
+        self.assertIn("if ($env:GITHUB_JOB -eq 'preflight') { return }", checks)
+        self.assertIn('NOT RUN', checks)
+        self.assertNotIn('autosign.ps1', checks.lower())
+        rounds = (root/'round.ps1').read_text()
+        self.assertEqual(rounds.count('readiness.ps1'), 2)
+        self.assertLess(rounds.index('dispatch.ps1'), rounds.rindex('readiness.ps1'))
+        self.assertLess(rounds.rindex('readiness.ps1'), rounds.index('finish.py'))
+
+    def test_branch_can_only_probe_pinned_scripts(self):
+        workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
+        main, probe = workflow.split('\n  preflight:\n')
+        for job in (main, probe):
+            for guard in ("github.actor == 'luckievan'", "github.actor_id == '136231429'",
+                          'github.triggering_actor == github.actor', 'github.run_attempt == 1',
+                          'github.workflow_sha == github.sha', "github.repository_id == '1306396623'"):
+                self.assertIn(guard, job)
+        self.assertIn("inputs.mode == 'rehearse' && inputs.expected_sha == ''", main)
+        self.assertIn("github.ref == 'refs/heads/main'", main)
+        self.assertIn("data.object.sha !== context.sha", main)
+        self.assertIn("inputs.mode == 'preflight' && inputs.expected_sha == github.sha", probe)
+        self.assertIn("github.ref == 'refs/heads/luckievan/ci01-rx-check'", probe)
+        self.assertIn("ref: 5a56d6d6016dcab6276d6d0fe08a75c3abba7f2f", probe)
+        self.assertIn("persist-credentials: false", probe)
+        self.assertIn("if: always() && runner.name == 'windows-ci-01'", main)
+        self.assertEqual([line.strip().split('@')[0] for line in probe.splitlines()
+                          if line.startswith('      - ')],
+                         ['- *host', '- uses: actions/checkout', '- *check', '- *cleanup'])
+        for forbidden in ('run:', 'inputs.', 'round.ps1', 'verify.cmd', 'dispatch.ps1'):
+            self.assertNotIn(forbidden, probe.split('    steps:')[1])
+
     def test_no_publication(self):
         workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
-        for forbidden in ('pull_request', 'inputs:', 'secrets.', 'upload-artifact', 'write', 'windows-ci-02'):
+        for forbidden in ('pull_request', 'secrets.', 'upload-artifact', 'write', 'windows-ci-02'):
             self.assertNotIn(forbidden, workflow)
         self.assertLess(workflow.index('readiness.ps1'), workflow.index('verify.cmd'))
         self.assertLess(workflow.index('verify.cmd'), workflow.index('round.ps1 unsigned'))

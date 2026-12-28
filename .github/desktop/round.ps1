@@ -1,7 +1,9 @@
 param([Parameter(Mandatory)][ValidateSet('unsigned','signed')][string]$Phase)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\require-runner.ps1"
-. "$PSScriptRoot/readiness.ps1"
+$configuredSid = $env:AXIOM_UI_SID
+$configuredPin = $env:WINDOWS_SIGNER_SHA256
+& "$PSScriptRoot/readiness.ps1" -Recheck
 . "$PSScriptRoot/identity.ps1"
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $env:EVIDENCE = (New-Item -ItemType Directory "out/b/$Phase").FullName
@@ -23,6 +25,9 @@ try {
 }
 "- $Phase desktop adapter, Demo pixel checks, installed and ZIP consumers passed ($($timer.ElapsedMilliseconds) ms)" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 $timer.Restart()
+$env:AXIOM_UI_SID = $configuredSid
+$env:WINDOWS_SIGNER_SHA256 = $configuredPin
+& "$PSScriptRoot/readiness.ps1" -Recheck
 python .github/desktop/finish.py $Phase
 if ($LASTEXITCODE) { throw "Failed $Phase verification" }
 "- $Phase package and signing checks passed ($($timer.ElapsedMilliseconds) ms)" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append

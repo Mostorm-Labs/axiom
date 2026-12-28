@@ -371,25 +371,29 @@ set together, and retain verified artifacts and receipts.
 
 ### Windows CI-01 rehearsal only
 
-After review and merge, luckievan can dispatch `windows-ci01.yml` once from
-current main without inputs. Use a fresh run for each attempt. Build 0 stays on
-windows-ci-01 and no packages are uploaded. The production workflow is unchanged.
-Before use, the operator must confirm the windows-build-signing group restricts
-access to trusted workflows, including this exact main entry in this public repo.
+The maintainer can dispatch the full Build 0 rehearsal only from current main.
+The fixed review branch accepts only preflight mode with its exact dispatch
+SHA. It checks out three pinned scripts, reports compatibility, and cannot
+start a desktop task, build or sign. Neither mode publishes packages.
 
-The job checks MSVC 14.51, Task Scheduler, active unlocked console Session 1,
-the dedicated non-admin Axiom desktop SID (`AXIOM_UI_SID`) and the authorized
-CurrentUser code signing certificate (leaf DER `AXIOM_WINDOWS_SIGNER_SHA256`).
-Both values come from approved Actions variables or pre-existing machine-level
-Axiom environment values. Missing or conflicting values stop the run. The job
-never chooses an account or certificate from discovery. Check the redacted
-preflight summary before diagnosing skipped steps. Actual private-key access
-and timestamping are only proved after successful UI tests.
+On windows-ci-01 the service requires an active, unlocked Session 1 console.
+It checks the approved RX local account by default, or an explicitly pinned
+AXIOM_UI_SID, and checks the console owner, service separation and non-admin
+membership individually. Scheduler and known worker checks are snapshots.
+Keep the console idle. Failed prerequisites skip dependent checks.
 
-The service runs 33 cases and FC08. The limited desktop runs the adapter,
-installed and ZIP consumers, and the packaged Demo's HWND object assertions.
-A separate visible Demo receives window and menu messages for drawing, undo
-and redo. The probe compares unobscured client pixels in memory, without
-physical pointer injection or screenshots. The service checks the tested
-digests, signs the DLL and EXE with a DigiCert timestamp, regenerates the
-manifests, verifies the archived signatures and repeats the desktop round.
+The [RX wrapper](https://github.com/Mostorm-Labs/NearCast/blob/6d554360fab46530e4948771e8863e92b53ce6fb/scripts/Invoke-NearCastAuthenticode.ps1#L29-L77)
+accepts EXE and MSI. Underlying DLL support is unproven. Axiom validates
+the fixed AutoSigning path, owner and ACL, public leaf validity, code signing
+EKU and any configured AXIOM_WINDOWS_SIGNER_SHA256 against the leaf DER.
+It does not require a CurrentUser private key association.
+
+Only after the limited desktop passes the adapter, consumers, Demo HWND
+object checks and visible draw/undo/redo pixel checks does the main job
+stage the three AutoSign tools in a service-only directory. The private
+all_files queue receives only the tested axiom.dll and axiom_example.exe
+with their original extensions. A tool failure, skipped DLL, modified PE
+payload, invalid signature, wrong signer or absent timestamp stops the run.
+The service rebuilds manifests, verifies the same signed bytes in all three
+archive positions and repeats desktop and consumer tests before cleanup.
+No shared signing queue, RX checkout or shared Python cache is modified.
