@@ -2,6 +2,8 @@
 import hashlib
 import json
 import os
+import re
+import subprocess
 from pathlib import Path
 import shutil
 import sys
@@ -13,11 +15,39 @@ from gate import check_tests
 repo = Path.cwd()
 sys.path.insert(0, str(repo))
 from tools.release.build_preview import check_windows_consumers
-from tools.release.ci01 import qualified
+from ci01 import qualified
 from tools.release.consumer_package import package
-from tools.release.local_delivery import sign_windows, verify_windows_payloads
+from tools.release.local_delivery import verify_windows_payloads
 from tools.release.preview_package import sha256
 from tools.release.version_identity import read_identity
+
+
+def sign_windows(role, path):
+    """Return whether this release applied Authenticode, preserving existing bytes otherwise."""
+    if not path.is_file() or path.is_symlink() or path.name not in ('axiom.dll', 'axiom_example.exe'):
+        raise ValueError('Unexpected Windows signing input')
+    if role != 'windows' or not qualified(os.environ):
+        return False
+    e = os.environ
+    pin = e.get('WINDOWS_SIGNER_SHA256', '')
+    if not re.fullmatch('[a-fA-F0-9]{64}', pin):
+        raise ValueError('Missing qualified Windows signer')
+    system = Path(e['SystemRoot'])
+    exe = system / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$hash = [Security.Cryptography.SHA256]::Create()
+$cert = @(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {
+    $_.HasPrivateKey -and [BitConverter]::ToString($hash.ComputeHash($_.RawData)).Replace('-', '') -ieq $env:PIN
+})
+if ($cert.Count -ne 1) { throw 'Expected one qualified signing certificate' }
+$result = Set-AuthenticodeSignature -FilePath $env:PAYLOAD -Certificate $cert[0] -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
+if ($result.Status -ne 'Valid' -or !$result.TimeStamperCertificate) { throw 'Signing failed' }
+"""
+    subprocess.run([str(exe), '-NoProfile', '-NonInteractive', '-Command', script], check=True,
+                   env={**{k:e[k] for k in ('SystemRoot','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA')},
+                        'PIN':pin, 'PAYLOAD':str(path.resolve())})
+    return True
 
 
 def finish(phase):
@@ -38,6 +68,10 @@ def finish(phase):
     if sha256(packet) != os.environ['PACKET_SHA'].lower():
         raise ValueError('Desktop packet changed')
     with zipfile.ZipFile(packet) as z:
+        request = json.loads(z.read('request.json'))
+        if (request.get('visual') is not True or request['revision'] != revision or request['build'] != version
+                or request['run'] != os.environ['GITHUB_RUN_ID'] or request['dll'] != sha256(dll)):
+            raise ValueError('Wrong visual test request')
         digests = {}
         for path in archives:
             with z.open('packages/' + path.name) as stream:
@@ -51,10 +85,17 @@ def finish(phase):
         for path in (dll, exe):
             if not sign_windows('windows', path):
                 raise ValueError('Signing required')
+        signed = {path.name:sha256(path) for path in (dll, exe)}
         shutil.copy2(dll, demo/'axiom.dll')
         shutil.rmtree(stage/'packages')
         package('windows', stage/'install', demo, repo, stage/'packages', revision)
         verify_windows_payloads('windows', {a.name:a for a in archives})
+        for archive, members in zip(archives, [('bin/axiom.dll',), ('axiom.dll', exe.name)], strict=True):
+            with zipfile.ZipFile(archive) as z:
+                for name in members:
+                    if hashlib.sha256(z.read(name)).hexdigest() != signed[Path(name).name]:
+                        raise ValueError('Wrong timestamped payload')
+        (build/'signed-digests.json').write_text(json.dumps({a.name:sha256(a) for a in archives}))
         request = stage/'request.json'
         data = json.loads(request.read_text())
         data['dll'] = sha256(dll)
@@ -68,6 +109,8 @@ def finish(phase):
                     z.write(path, path.relative_to(stage).as_posix())
     else:
         verify_windows_payloads('windows', {a.name:a for a in archives})
+        if digests != json.loads((build/'signed-digests.json').read_text()):
+            raise ValueError('Signed archives changed after timestamp verification')
         shutil.copytree(stage/'packages', root/'packages')
         shutil.copy2(evidence/'windows-consumers.json', build/'windows-consumers.json')
         print('::notice::Signed install and both ZIP consumers verified with pinned signer and timestamp')

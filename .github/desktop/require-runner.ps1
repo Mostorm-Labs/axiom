@@ -4,7 +4,7 @@ if ($env:GITHUB_RUN_ATTEMPT -cne '1' -or "$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 
     throw 'Unexpected desktop runner or attempt'
 }
 if ($env:RUNNER_NAME -ceq 'windows-ci-01' -and $env:RUNNER_ENVIRONMENT -ceq 'self-hosted') {
-    python -c "from tools.release.ci01 import qualified; import os,sys; sys.exit(0 if qualified(os.environ) else 1)"
+    python -I "$PSScriptRoot/ci01.py"
     if ($LASTEXITCODE) { throw 'Unexpected CI-01 source' }
     return
 }

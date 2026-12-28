@@ -369,27 +369,27 @@ version or rerun an old build. For rollback stop new dispatches, drain work,
 restore the previously reviewed access policy before reverting the workflow
 set together, and retain verified artifacts and receipts.
 
-### Windows CI-01 rehearsal and signed producer
+### Windows CI-01 rehearsal only
 
-After review on main, the release maintainer (luckievan) can dispatch
-`windows-ci01.yml` on main with no inputs. This read-only job checks the current
-main SHA, uses Build 0, runs once and deletes its local products. It does not
-publish, transfer packages or consume a tag. Ordinary PRs keep hosted checks.
-Restrict the windows-build-signing group to approved trusted workflows before
-allowing this public repository to use it. Labels alone do not grant isolation.
+After review and merge, luckievan can dispatch `windows-ci01.yml` once from
+current main without inputs. Use a fresh run for each attempt. Build 0 stays on
+windows-ci-01 and no packages are uploaded. The production workflow is unchanged.
+Before use, the operator must confirm the windows-build-signing group restricts
+access to trusted workflows, including this exact main entry in this public repo.
 
-The machine owner must confirm windows-ci-01 has locked MSVC 14.51, permission
-for the existing limited interactive task, a dedicated non-admin Axiom account
-in active unlocked console Session 1 matching AXIOM_UI_SID, and the authorized
-CurrentUser signing certificate matching AXIOM_WINDOWS_SIGNER_SHA256 with
-timestamp access. Never borrow another product's login. Missing prerequisites
-fail the job. No installer or account provisioning runs on CI-01.
+The job checks MSVC 14.51, Task Scheduler, active unlocked console Session 1,
+the dedicated non-admin Axiom desktop SID (`AXIOM_UI_SID`) and the authorized
+CurrentUser code signing certificate (leaf DER `AXIOM_WINDOWS_SIGNER_SHA256`).
+Both values come from approved Actions variables or pre-existing machine-level
+Axiom environment values. Missing or conflicting values stop the run. The job
+never chooses an account or certificate from discovery. Check the redacted
+preflight summary before diagnosing skipped steps. Actual private-key access
+and timestamping are only proved after successful UI tests.
 
-The service builds once and checks 33 cases plus FC08. Each desktop round
-runs the remaining adapter case, installed and ZIP consumers and the packaged
-Demo's real HWND rectangle, undo and redo assertions. Only the service signs
-the tested DLL and Demo EXE. It regenerates manifests and checks pinned
-timestamped signatures in both archives before and after the second round.
-A failure requires a new run. The v2.10.12 hosted exception remains scoped
-to that version. Future protected releases still require their own approved
-release plan and transfer configuration.
+The service runs 33 cases and FC08. The limited desktop runs the adapter,
+installed and ZIP consumers, and the packaged Demo's HWND object assertions.
+A separate visible Demo receives window and menu messages for drawing, undo
+and redo. The probe compares unobscured client pixels in memory, without
+physical pointer injection or screenshots. The service checks the tested
+digests, signs the DLL and EXE with a DigiCert timestamp, regenerates the
+manifests, verifies the archived signatures and repeats the desktop round.

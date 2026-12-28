@@ -99,12 +99,8 @@ def trusted(env):
 
 def inspect(role, env=os.environ, root=ROOT):
     build = read_identity(root, env)
-    from tools.release.ci01 import qualified
-    producer = trusted(env)
-    if role == 'windows' and env['GITHUB_REF'] != 'refs/tags/v2.10.12':
-        producer = qualified(env)
     require(tuple(env[k] for k in ("RUNNER_OS", "RUNNER_ARCH", "GITHUB_JOB")) == HOSTS[role]
-            and producer and env["GITHUB_REF"] == "refs/tags/v" + build["version"]
+            and trusted(env) and env["GITHUB_REF"] == "refs/tags/v" + build["version"]
             and env["GITHUB_RUN_NUMBER"] == str(build["buildNumber"]) and build["buildNumber"] > 0,
             "Wrong protected producer or Build")
     out = root / "out"

@@ -44,6 +44,10 @@ def prepare(tests, build, output, revision, env):
     print('::notice::FC08 codec passed')
     prefix = stage / 'install'
     run(['cmake','--install',build,'--component','AxiomSDK','--prefix',prefix],env)
+    signed = False
+    if os.getenv('AXIOM_RECIPIENT'):
+        from tools.release.local_delivery import sign_windows
+        signed = sign_windows('windows', prefix/'bin/axiom.dll')
     stage_external_fonts(repo,stage/'assets')
     ad = stage / 'adapter'
     ad.mkdir()
@@ -68,12 +72,16 @@ def prepare(tests, build, output, revision, env):
         shutil.copy2(deploy/name,demo/name)
     shutil.copytree(deploy/'share',demo/'share')
     shutil.copytree(stage/'assets',demo/'share/axiom',dirs_exist_ok=True)
+    if signed:
+        # Use the identical signed DLL for both consumer runs and the Demo.
+        shutil.copy2(prefix/'bin/axiom.dll', demo/'axiom.dll')
+        sign_windows('windows', demo/'axiom_example.exe')
     package('windows',prefix,demo,repo,stage/'packages',revision)
     if output.resolve() != (stage/'packages').resolve():
         raise ValueError('Unexpected distribution path')
 
 
-from tools.release.ci01 import qualified
+from ci01 import qualified
 if qualified(os.environ):
     pass
 elif os.getenv('PORTABLE') == 'true':
@@ -100,6 +108,8 @@ def copy(rel):
 
 for name in ('demo_package','web_package','preview_package','version_identity'):
     copy('tools/release/'+name+'.py')
+if qualified(os.environ):
+    shutil.copy2(Path(__file__).with_name('visual.py'), stage/'visual.py')
 for name in ('worker.py','gate.py'):
     shutil.copy2(Path(__file__).with_name(name),stage/name)
 for name in ('sdk/version.json','sdk/windows/README.md','verification/sdk_windows_dll/run_external.py'):
@@ -114,6 +124,8 @@ shutil.copy2(root/'v/Scripts/ninja.exe',stage/'cmake/bin/ninja.exe')
 request=dict(run=os.environ['GITHUB_RUN_ID'],attempt='1',workflow=os.environ['GITHUB_SHA'],revision=revision,
              build=identity['displayVersion'],parent=os.environ['PARENT_RUN'],
              dll=sha256(stage/'install/bin/axiom.dll'),adapter=sha256(stage/'adapter/axiom_windows_public_adapter_tests.exe'))
+if qualified(os.environ):
+    request['visual'] = True
 (stage/'request.json').write_text(json.dumps(request),encoding='ascii')
 with zipfile.ZipFile(root/'request.zip','x',compression=zipfile.ZIP_DEFLATED,compresslevel=1) as z:
     for f in sorted(stage.rglob('*')):

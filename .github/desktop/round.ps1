@@ -1,7 +1,9 @@
 param([Parameter(Mandatory)][ValidateSet('unsigned','signed')][string]$Phase)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\require-runner.ps1"
-. "$PSScriptRoot\identity.ps1"
+. "$PSScriptRoot/readiness.ps1"
+. "$PSScriptRoot/identity.ps1"
+$timer = [Diagnostics.Stopwatch]::StartNew()
 $env:EVIDENCE = (New-Item -ItemType Directory "out/b/$Phase").FullName
 $original = $env:GITHUB_OUTPUT
 $env:GITHUB_OUTPUT = "$env:EVIDENCE/packet.txt"
@@ -19,5 +21,8 @@ try {
     $env:GITHUB_OUTPUT = $original
     if ($env:PACKET_ID) { & "$PSScriptRoot\dispatch.ps1" -CleanupOnly }
 }
+"- $Phase desktop adapter, Demo pixel checks, installed and ZIP consumers passed ($($timer.ElapsedMilliseconds) ms)" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+$timer.Restart()
 python .github/desktop/finish.py $Phase
 if ($LASTEXITCODE) { throw "Failed $Phase verification" }
+"- $Phase package and signing checks passed ($($timer.ElapsedMilliseconds) ms)" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append

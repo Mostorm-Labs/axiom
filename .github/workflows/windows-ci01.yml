@@ -23,7 +23,6 @@ jobs:
       GIT_CONFIG_VALUE_0: 'true'
       PYTHONUTF8: '1'
       AXIOM_BUILD_NUMBER: '0'
-      AXIOM_REGRESSION_SHA: ${{ github.sha }}
       DELIVER: 'false'
     steps:
       - id: host
@@ -63,6 +62,13 @@ jobs:
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *pr-source
+      - name: Check tools, active console, dedicated UI identity and signing certificate
+        shell: powershell
+        working-directory: w${{ github.run_id }}
+        env:
+          AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
+        run: ./.github/desktop/readiness.ps1
       - name: Verify and restore the reviewed public font blobs
         if: env.DIRECT == 'true' && !github.event.repository.private
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -115,6 +121,6 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($p in "$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sealed-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/axiom-delivery-$env:GITHUB_RUN_ID") {
+          foreach ($p in "$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID") {
             if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
           }

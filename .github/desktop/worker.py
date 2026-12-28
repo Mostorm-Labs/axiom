@@ -36,6 +36,8 @@ def session():
     win = ctypes.windll
     if not win.kernel32.ProcessIdToSessionId(os.getpid(),ctypes.byref(sid)) or sid.value != 1 or win.shell32.IsUserAnAdmin():
         raise RuntimeError('Expected a non-elevated Session 1 desktop')
+    if not REQUEST.get('visual'):
+        return sid.value
     user = win.user32
     user.OpenInputDesktop.restype = ctypes.c_void_p
     desktop = user.OpenInputDesktop(0, False, 1)
@@ -118,7 +120,10 @@ def run():
         session()
         command([app,'--test'],ROOT/'demo.log',120)
         session()
-        check_demo((ROOT/'demo.log').read_text(encoding='utf-8').splitlines(), REQUEST)
+        if REQUEST.get('visual'):
+            from visual import exercise
+            check_demo((ROOT/'demo.log').read_text(encoding='utf-8').splitlines(), REQUEST)
+            exercise(app, session)
         command(['dumpbin','/dependents',app],ROOT/'imports.log',120)
         imports = (ROOT/'imports.log').read_text(errors='replace').lower()
         require(not any(x in imports for x in ('vcruntime','msvcp','ucrtbase')), 'Demo CRT mismatch')

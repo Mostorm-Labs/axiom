@@ -1,0 +1,22 @@
+"""No release or pull request qualifies for the local rehearsal."""
+import re
+
+
+def qualified(e):
+    run = e.get('GITHUB_RUN_ID', '')
+    sha = e.get('GITHUB_SHA', '')
+    return bool(re.fullmatch('[0-9a-f]{40}', sha) and re.fullmatch('[1-9][0-9]*', run)
+                and not e.get('AXIOM_RECIPIENT') and all(e.get(k) == v for k, v in dict(
+                    GITHUB_REPOSITORY_ID='1306396623', GITHUB_REPOSITORY='Mostorm-Labs/axiom',
+                    GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_ACTOR='luckievan',
+                    GITHUB_TRIGGERING_ACTOR='luckievan', GITHUB_REF='refs/heads/main',
+                    GITHUB_WORKFLOW_REF='Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@refs/heads/main',
+                    GITHUB_WORKFLOW_SHA=sha, GITHUB_JOB='rehearse', GITHUB_RUN_ATTEMPT='1',
+                    PARENT_RUN=run, AXIOM_BUILD_NUMBER='0', DELIVER='false',
+                    RUNNER_NAME='windows-ci-01', RUNNER_ENVIRONMENT='self-hosted',
+                    RUNNER_OS='Windows', RUNNER_ARCH='X64').items()))
+
+
+if __name__ == '__main__':
+    import os
+    raise SystemExit(0 if qualified(os.environ) else 1)
