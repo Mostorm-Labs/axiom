@@ -214,7 +214,8 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
     movingEraseBodies_=false;
     compactCount_=0;
     imageCount_=0;
-    if (resourceEpoch_ != resourceEpoch || groupMetadataOwner_.lock() != budget)
+    const bool ownerChanged = resourceEpoch_ != resourceEpoch || groupMetadataOwner_.lock() != budget;
+    if (ownerChanged)
         clearObjectRuns();
     if(resourceEpoch_!=resourceEpoch){bodyPixels_.reset();work.bodyPixelBytes=0;invalidateStaticScene();inkLayers_->clear();work.inkLayerBytes=0;}
     inkLayers_->bindSurfaceBasis(target,resourceEpoch,f.surfaceGeneration.value(),f.viewId.value(),f.metricsGeneration.value());
@@ -274,8 +275,9 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
     // context, provider and surface generation. Do not dereference the
     // previous frame's borrowed surface after resize or device loss.
     const auto* context = surface.recordingContext();
-    if (!options.enabled || basisChanged || (!context && targetChanged) || context != objectContext_ ||
-        surface.imageInfo() != objectInfo_ || !(surface.props() == objectProps_))
+    const bool incompatible = !options.enabled || basisChanged || (!context && targetChanged) ||
+        context != objectContext_ || surface.imageInfo() != objectInfo_ || !(surface.props() == objectProps_);
+    if (incompatible)
         clearObjectRuns();
     objectContext_ = context;
     objectInfo_ = surface.imageInfo();
@@ -290,7 +292,17 @@ void SkiaRenderCache::begin(const FramePlan& plan,const void* target,SkSurface& 
     if(targetChanged){coverageTargets_.clear();coverage_.clear();scratch_.reset();scratchLease_.reset();work.coverageBytes=0;}
     const auto previous=frame_?frame_->sceneReadToken:foundation::SceneRevision{};
     tiledFrame_=false;
-    if(changed){tileEntries_.clear();if(tiles_)tiles_->invalidate();entries_.clear();work.retainedBytes=0;++targetEpoch_;}
+    if (changed) {
+        tileEntries_.clear();
+        if (tiles_) tiles_->invalidate();
+        // A rotated drawable still needs a complete redraw. Only independently
+        // owned canonical crops can cross it, with normal group validation.
+        if (transient || ownerChanged || incompatible || transform_ != next) {
+            entries_.clear();
+            work.retainedBytes = 0;
+            ++targetEpoch_;
+        }
+    }
     AXIOM_FRAME_TIMING_SCOPE(groupTiming,group_update);
     const bool sameBasis = !changed && preparationBackground_ == plan.background &&
         preparationTransparent_ == plan.transparentBackground && preparationIsolate_ == plan.isolateEraseMasks;
