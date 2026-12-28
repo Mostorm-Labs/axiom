@@ -65,7 +65,7 @@ class CompactStrokeRasterJob final {
         std::function<void(std::size_t)> reclaim={},bool canonicalReplay=false,std::shared_ptr<const PreparedNavigationGeometry> prepared=nullptr,bool directConsumer=false,bool whiteOnly=false);
     bool step(SkCanvas&,const foundation::InkBrushConfig&,std::span<const foundation::InkKnot>,
         std::uint64_t seed,CompactCoverageTargets&,bool compatible,CompactRasterWork*,
-        foundation::BoardColorMode mode=foundation::BoardColorMode::kLight);
+        foundation::BoardColorMode mode=foundation::BoardColorMode::kLight,V1Coverage* round=nullptr);
     [[nodiscard]] bool resourcePending()const noexcept{return resourcePending_;}
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
     void diagnosticCursor(std::uint64_t& primitive,std::uint64_t& knot,int& x,int& y,bool& done)const noexcept {

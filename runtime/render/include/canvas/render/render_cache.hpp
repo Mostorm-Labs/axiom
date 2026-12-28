@@ -65,6 +65,7 @@ struct MaskHistoryWork final {
 };
 struct RenderCacheWork final {
     MaskHistoryWork maskHistory;
+    std::uint64_t roundCoverageHits=0,roundCoverageBuilds=0;
     std::uint64_t historyFlattenedPrimitives=0,historyCopiedBytes=0,historyComparedPrimitives=0;
     // Private exact-query cost counters; no new options or consumer surface.
     std::uint64_t exactFullValidations=0,exactValidationKnots=0,exactCompileCalls=0,exactCompileInputs=0,exactConstructedComponents=0,exactBodyUses=0;

@@ -17,6 +17,7 @@ namespace canvas::render { class EditingOverlay; }
 
 namespace canvas::render::internal {
 class SkiaRenderCache;
+class V1Coverage;
 void drawEditingOverlayToSkCanvas(SkCanvas&, const SurfaceMetrics&, const EditingOverlay&);
 struct CompactRasterWork;
 class CompactCoverageTargets;
@@ -52,7 +53,7 @@ void drawCompactStrokeToSkCanvas(SkCanvas&,const foundation::InkBrushConfig&,
                                 std::span<const foundation::InkKnot>,std::uint64_t seed=0,
                                 CompactRasterWork* work=nullptr, const SkPicture* coverage=nullptr, const CompactDeviceGrid* grid=nullptr,bool compatibleCoverage=false, CompactCoverageTargets* targets=nullptr,
                                 const CompactStrokeRange* range=nullptr,const PreparedNavigationGeometry* prepared=nullptr,bool yieldOnAllocation=false,
-                                foundation::BoardColorMode mode=foundation::BoardColorMode::kLight);
+                                foundation::BoardColorMode mode=foundation::BoardColorMode::kLight,V1Coverage* round=nullptr);
 // Disposable scalar distance coverage. The material is evaluated once after
 // stable prefix and replaceable tail have been combined with max coverage.
 void drawCompactContourCoverageToSkCanvas(SkCanvas&,const foundation::InkBrushConfig&,const ink::CompactContour&,bool gpuWhiteCoverage=false);
@@ -87,7 +88,7 @@ void drawEraseMasksToSkCanvas(SkCanvas&, const ReferenceTraversalEntry&);
 // Shared command mapping for isolated damage work; masks are applied with the
 // original full-device clip so their AA evaluator is identical to full painting.
 void drawInkBodyToSkCanvas(SkCanvas&,const ReferenceTraversalEntry&,ImageResourceResolver*,SkiaTextResources*,const CompactDeviceGrid*,
-    CompactRasterWork* work=nullptr,bool compatibleCoverage=false,CompactCoverageTargets* targets=nullptr,bool yieldOnAllocation=false,const PreparedNavigationGeometry* preparedBody=nullptr);
+    CompactRasterWork* work=nullptr,bool compatibleCoverage=false,CompactCoverageTargets* targets=nullptr,bool yieldOnAllocation=false,const PreparedNavigationGeometry* preparedBody=nullptr,V1Coverage* round=nullptr);
 void drawPresentationEraseMasksToSkCanvas(SkCanvas&,const ReferenceTraversalEntry&);
 [[nodiscard]] BackendSubmissionResult drawReferencePlanToSkCanvas(
     SkCanvas& canvas, const FramePlan& plan, ImageResourceResolver* images = nullptr,

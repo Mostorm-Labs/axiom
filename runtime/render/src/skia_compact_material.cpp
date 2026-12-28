@@ -4,6 +4,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/render/skia_scene_renderer.hpp"
 #include "canvas/ink/compact_geometry.hpp"
 #include "compact_raster_internal.hpp"
+#include "v1_coverage.hpp"
 #include "compact_contour_skia_path.hpp"
 #include "skia_prepared_geometry.hpp"
 #include "include/core/SkCanvas.h"
@@ -410,7 +411,29 @@ void drawCompactCoverageRangeToSkCanvas(SkCanvas& canvas,const foundation::InkBr
         builder.uniform("a")=SkV2{float(a.x),float(a.y)};
         builder.uniform("b")=SkV2{float(b.x),float(b.y)};
         builder.uniform("radii")=SkV2{float(ra),float(rb)};
-        paint.setShader(builder.makeShader());canvas.drawRect(bounds,paint);
+        paint.setShader(builder.makeShader());
+        // V1 round segments have finite support: their swept disks are
+        // contained in the convex hull of the endpoint squares. Avoid
+        // evaluating the two empty corners of long diagonal CPU draws.
+        const auto& m=canvas.getTotalMatrix();
+        if (config.algorithmVersion == 1 && config.family == foundation::InkFamily::kRound &&
+            m.isScaleTranslate() && !canvas.recordingContext()) {
+            const auto px=std::abs(m.getScaleX()), py=std::abs(m.getScaleY());
+            const float ax=float(a.x),ay=float(a.y),bx=float(b.x),by=float(b.y);
+            if (px>=.125F && py>=.125F && px<=16 && py<=16 &&
+                std::min(std::abs(bx-ax)*px,std::abs(by-ay)*py)>8 &&
+                std::max({std::abs(ax),std::abs(ay),std::abs(bx),std::abs(by),r})<32768) {
+                const float dx=std::copysign(r+1.5F/px,bx-ax),dy=std::copysign(r+1.5F/py,by-ay);
+                const SkPoint hull[]={{ax-dx,ay-dy},{ax+dx,ay-dy},{bx+dx,by-dy},
+                                      {bx+dx,by+dy},{bx-dx,by+dy},{ax-dx,ay+dy}};
+                SkAutoCanvasRestore restore(&canvas,true);
+                canvas.clipPath(SkPath::Polygon(hull,true),false);
+                canvas.drawRect(bounds,paint);
+                continue;
+            }
+        }
+        canvas.drawRect(bounds,paint);
+
     }
 }
 
@@ -459,7 +482,7 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
                                 std::span<const foundation::InkKnot> knots,std::uint64_t seed,
                                 CompactRasterWork* work,const SkPicture* coverage,const CompactDeviceGrid* grid,bool compatibleCoverage,CompactCoverageTargets* targets,
                                 const CompactStrokeRange* range,const PreparedNavigationGeometry* prepared,bool yieldOnAllocation,
-                                foundation::BoardColorMode mode){
+                                foundation::BoardColorMode mode,V1Coverage* round){
     G5_SCOPE(g5Coverage,g5::Tag::coverage,g5::Purpose::none);
 
     if(knots.empty())return;
@@ -530,6 +553,29 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
         const auto w=std::min(extent,clip.right()-x),h=std::min(extent,clip.bottom()-y);
         if(canCull&&!SkRect::Intersects(support,SkRect::MakeXYWH(float(x),float(y),float(w),float(h))))continue;
         if(!SkIRect::Intersects(SkIRect::MakeXYWH(x,y,w,h),deviceClip))continue;
+        const auto shade = [&](const SkImage& image) {
+            canvas.save();canvas.resetMatrix();canvas.clipRect(SkRect::MakeXYWH(float(x),float(y),float(w),float(h)));
+            // The tile remains unchanged for exact coverage/filter parity. Only
+            // shade its finite support instead of running the material shader
+            // over the transparent remainder of this tile.
+            SkIRect shaded=SkIRect::MakeXYWH(x,y,w,h);
+            if(canCull){
+                SkIRect rounded;support.roundOut(&rounded);
+                if(!shaded.intersect(rounded)){canvas.restore();return;}
+                canvas.clipIRect(shaded);
+            }
+            if(work)work->compositedPixels+=std::uint64_t(shaded.width())*shaded.height();
+            canvas.setMatrix(matrix);
+            compositeCompactCoverage(canvas,image,config,seed,x,y,coverageScale,mode);
+            canvas.restore();
+        };
+        if (round && !round->staging()) {
+            if (auto image=round->lookup(x,y,w,h)) {
+                if (execution) execution->reusePixels();
+                shade(*image);
+                continue;
+            }
+        }
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
         foundation::internal::frame_timing::Scope cpuTiming{compatibleCoverage&&canvas.recordingContext()
             ?foundation::internal::frame_timing::Stage::gpu_coverage_submit
@@ -561,6 +607,14 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
         if(prepared&&config.algorithmVersion==4){prepared->drawContour(*target);
             if(execution)execution->preparedUse(true);}
 
+        else if(round && round->staging()) {
+            // Chunk joins repeat a point. Preserve those extra disks in the
+            // displayed preview, but capture only the canonical segments.
+            drawCompactCoverageToSkCanvas(*target,config,round->knots());
+            try {round->remember(x,y,*tile);} catch(const std::bad_alloc&) {}
+            for(std::size_t i=1;i<knots.size();++i)
+                if(knots[i]==knots[i-1])drawCompactCoverageRangeToSkCanvas(*target,config,knots,i,i+1);
+        }
         else if(coverage)target->drawPicture(coverage);
         else {
             if(execution&&config.algorithmVersion==4)execution->sourceWork(0,knots.size()>1?knots.size()-1:0,knots.size());
@@ -571,20 +625,13 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
         }
         AXIOM_FRAME_TIMING_END(cpuTiming);
         AXIOM_FRAME_TIMING_SCOPE(materialTiming,material_submit);
-        canvas.save();canvas.resetMatrix();canvas.clipRect(SkRect::MakeXYWH(float(x),float(y),float(w),float(h)));
-        // The tile remains unchanged for exact coverage/filter parity. Only
-        // shade its finite support instead of running the material shader
-        // over the transparent remainder of this tile.
-        SkIRect shaded=SkIRect::MakeXYWH(x,y,w,h);
-        if(canCull){
-            SkIRect rounded;support.roundOut(&rounded);
-            if(!shaded.intersect(rounded)){canvas.restore();continue;}
-            canvas.clipIRect(shaded);
+        sk_sp<SkImage> image;
+        if (round && !round->staging()) {
+            try {image = round->remember(x,y,*tile);}
+            catch (const std::bad_alloc&) {round = nullptr;}
         }
-        if(work)work->compositedPixels+=std::uint64_t(shaded.width())*shaded.height();
-        canvas.setMatrix(matrix);
-        compositeCompactCoverage(canvas,*allocationOwner->sample(*tile),config,seed,x,y,coverageScale,mode);
-        canvas.restore();
+        if (!image) image=allocationOwner->sample(*tile);
+        shade(*image);
     }
 }
 
@@ -793,7 +840,7 @@ void CompactStrokeRasterJob::recordContour(const foundation::InkBrushConfig& con
 }
 bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushConfig& config,
     std::span<const foundation::InkKnot> knots,std::uint64_t seed,CompactCoverageTargets& targets,
-    bool compatible,CompactRasterWork* work,foundation::BoardColorMode mode){
+    bool compatible,CompactRasterWork* work,foundation::BoardColorMode mode,V1Coverage* round){
     G5_SCOPE(g5Coverage,g5::Tag::coverage,g5::Purpose::none);
 
     resourcePending_=false;
@@ -809,6 +856,19 @@ bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushCon
         if(y_>=clip_.bottom()){done_=true;return true;}
         const auto w=std::min(extent,clip_.right()-x_),h=std::min(extent,clip_.bottom()-y_);
         const auto rasterWidth=w*coverageScale_,rasterHeight=h*coverageScale_;
+        if (round) {
+            if (auto image = round->lookup(x_,y_,w,h)) {
+                if (auto* execution=RenderExecutionScope::current()) execution->reusePixels();
+                auto shaded=SkIRect::MakeXYWH(x_,y_,w,h);
+                if(canCull_){SkIRect rounded;support_.roundOut(&rounded);if(!shaded.intersect(rounded))shaded=SkIRect::MakeEmpty();}
+                canvas.save(); canvas.resetMatrix(); canvas.clipIRect(shaded); canvas.setMatrix(matrix_);
+                if(work)work->compositedPixels+=std::uint64_t(shaded.width())*shaded.height();
+                compositeCompactCoverage(canvas,*image,config,seed,x_,y_,coverageScale_,mode);
+                canvas.restore();
+                x_+=extent;if(x_>=clip_.right()){x_=clip_.left();y_+=extent;}
+                done_=y_>=clip_.bottom();return done_;
+            }
+        }
         tileInterior_=interior_;tileInterior_.op(SkIRect::MakeXYWH(x_,y_,w,h),SkRegion::kIntersect_Op);
         hybrid_=compatible&&canvas.recordingContext()&&config.algorithmVersion==3&&!tileInterior_.isEmpty();
         tileInterior_.translate(-x_,-y_);
