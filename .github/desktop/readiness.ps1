@@ -121,7 +121,7 @@ if (!$tools -or !$scheduler -or !$console -or !$idle -or !$tasksIdle -or !$worke
 if ($env:GITHUB_JOB -eq 'preflight') { return }
 Assert-ReviewedTools 'C:\DevTools\AutoSigning'
 # Bind both rounds without exporting either identifier to GitHub or future jobs.
-$binding = "$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$env:AXIOM_UI_SID/$env:WINDOWS_SIGNER_SHA256"
+$binding = "$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$env:AXIOM_UI_SID/$env:WINDOWS_SIGNER_SHA256/$env:AXIOM_AUTOSIGN_SHA256"
 $hash = [Security.Cryptography.SHA256]::Create()
 $seal = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($binding)))
 $receipt = Join-Path $env:RUNNER_TEMP "axiom-check-$env:GITHUB_RUN_ID"

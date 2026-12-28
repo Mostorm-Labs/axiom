@@ -79,14 +79,19 @@ function Test-RxPath($item, [bool]$directory = $false) {
 
 # Execution only. A certificate beside the wrapper cannot authenticate the wrapper.
 function Assert-ReviewedTools($root) {
-    # Populate only from an independently verified distribution via code review.
-    $approved = @()
+    $approved = $env:AXIOM_AUTOSIGN_SHA256
+    if ($approved -notmatch '\A[0-9a-fA-F]{64}\z') { throw 'Independent AutoSign source approval required' }
     $hashes = foreach ($name in 'AutoSign.bat','signtool.exe','cer.cer') {
         $file = Get-Item -LiteralPath (Join-Path $root $name) -Force -ErrorAction Stop
         if (!(Test-RxPath $file)) { throw 'Invalid tool file' }
         (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName -ErrorAction Stop).Hash
     }
-    if (($hashes -join '/') -notin $approved) { throw 'Independent AutoSign source approval required' }
+    if ($hashes.Count -ne 3) { throw 'Incomplete AutoSign bundle' }
+    $bytes = [Text.Encoding]::ASCII.GetBytes(($hashes -join '/').ToUpperInvariant())
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $digest = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '') }
+    finally { $sha.Dispose() }
+    if ($digest -ine $approved) { throw 'AutoSign bundle mismatch' }
 }
 
 function Get-RxLeaf {

@@ -115,11 +115,35 @@ public static class AxiomConsole {
     $item.Attributes = 0
     $item.PSIsContainer = $false
     $item.Length = 1
-    function Get-Item($LiteralPath,[switch]$Force,$ErrorAction) { $item }
-    function Get-FileHash($Algorithm,$LiteralPath,$ErrorAction) { @{Hash=('A' * 64)} }
-    $failed = $false
-    try { Assert-ReviewedTools $PSScriptRoot } catch { $failed = $_.Exception.Message -eq 'Independent AutoSign source approval required' }
-    Assert-Check $failed
+    # Real hashes over inert synthetic files, never execute the fixtures.
+    $sandbox = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')))
+    $previousBundle = $env:AXIOM_AUTOSIGN_SHA256
+    try {
+        $names = 'AutoSign.bat','signtool.exe','cer.cer'
+        foreach ($name in $names) {
+            [IO.File]::WriteAllText((Join-Path $sandbox.FullName $name),$name)
+        }
+        foreach ($bad in '', 'bad', ('0' * 64)) {
+            $env:AXIOM_AUTOSIGN_SHA256 = $bad
+            $failed = $false
+            try { Assert-ReviewedTools $sandbox.FullName } catch { $failed = $true }
+            Assert-Check $failed
+        }
+        # Independently computed fixture digest.
+        $env:AXIOM_AUTOSIGN_SHA256 = 'D314D97C533AF5CBB9012897E0903591C3F0F557F770094AC2711DA391AD4039'
+        Assert-ReviewedTools $sandbox.FullName
+        foreach ($name in $names) {
+            $path = Join-Path $sandbox.FullName $name
+            [IO.File]::AppendAllText($path,'changed')
+            $failed = $false
+            try { Assert-ReviewedTools $sandbox.FullName } catch { $failed = $true }
+            Assert-Check $failed
+            [IO.File]::WriteAllText($path,$name)
+        }
+    } finally {
+        $env:AXIOM_AUTOSIGN_SHA256 = $previousBundle
+        $sandbox.Delete($true)
+    }
     $null = Measure-Check 'dependent' { throw 'PRIVATE_DATA' } -enabled $false 6>$null
     Assert-Check ($lines[-1].Contains('NOT RUN'))
     Assert-Check (!(Measure-Check 'unexpected' { 'PRIVATE_DATA' }))
