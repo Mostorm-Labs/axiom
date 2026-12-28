@@ -20,6 +20,19 @@ try {
     $scheduler = New-Object -ComObject Schedule.Service
     $scheduler.Connect()
     $stage = 'definition'
+    # Observe the original setter sequence independently of the production assertion.
+    $probe = $scheduler.NewTask(0)
+    $probe.Principal.UserId = $sid
+    Write-Host "after-user $(Get-PrincipalStatus $probe $sid)"
+    $probe.Principal.LogonType = 3
+    Write-Host "after-logon $(Get-PrincipalStatus $probe $sid)"
+    $probe.Principal.RunLevel = 0
+    Write-Host "after-level $(Get-PrincipalStatus $probe $sid)"
+    # Diagnostic comparison only. Never substitute it for the tested definition.
+    try {
+        $named = New-EndpointDefinition $scheduler $identity.Name
+        Write-Host "name-input $(Get-PrincipalStatus $named $sid)"
+    } catch { Write-Host 'name-input construction-error' }
     $definition = New-EndpointDefinition $scheduler $sid
     Write-Host 'definition pass'
 
@@ -34,7 +47,6 @@ try {
         'triggers' = { $definition.Triggers.Count -eq 0 }
         'logon-type' = { $definition.Principal.LogonType -eq 3 }
         'run-level' = { $definition.Principal.RunLevel -eq 0 }
-        'principal' = { $definition.Principal.UserId -ieq $sid }
         'demand' = { $definition.Settings.AllowDemandStart -eq $true }
         'instances' = { $definition.Settings.MultipleInstances -eq 2 }
         'duration' = { $definition.Settings.ExecutionTimeLimit -eq 'PT22M' }
@@ -45,9 +57,6 @@ try {
         try {
             if (& $checks[$field]) { continue }
             $reason = 'mismatch'
-            if ($field -eq 'principal' -and $definition.Principal.UserId -ieq $identity.Name) {
-                $reason = 'normalized-name'
-            }
             if ($field -eq 'duration') {
                 try {
                     if ([Xml.XmlConvert]::ToTimeSpan($definition.Settings.ExecutionTimeLimit) -eq [TimeSpan]::FromMinutes(22)) {

@@ -95,9 +95,9 @@ $factory = [pscustomobject]@{Collection=$actions}
 $factory | Add-Member ScriptMethod NewTask {
     @{Actions=$this.Collection;RegistrationInfo=@{};Principal=@{};Settings=@{RestartCount=0};Triggers=@()}
 }
-$built = New-EndpointDefinition $factory 'fixture'
-Assert-TaskPolicy $built 'fixture'
+$built = New-EndpointDefinition $factory 'S-1-5-21-1-2-3-1000'
+Assert-TaskPolicy $built 'S-1-5-21-1-2-3-1000'
 $built.Settings.MultipleInstances = 0
-Reject { Assert-TaskPolicy $built 'fixture' }
+Reject { Assert-TaskPolicy $built 'S-1-5-21-1-2-3-1000' }
 if ((Get-EndpointSecurity 'fixture') -cne 'D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;fixture)') { throw 'Descriptor' }
 $null = [scriptblock]::Create([IO.File]::ReadAllText("$PSScriptRoot/test-task-definition.ps1"))

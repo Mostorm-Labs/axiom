@@ -28,7 +28,40 @@ function Assert-DesktopRequest($ticket,$request) {
     }
 }
 
+# The caller supplies the session-approved SID, never the service identity.
+function Resolve-EndpointAccount([string]$name) {
+    return [Security.Principal.NTAccount]::new($name).Translate([Security.Principal.SecurityIdentifier]).Value
+}
+
+function Get-PrincipalStatus($definition,$expectedUser) {
+    try { $value = $definition.Principal.UserId } catch { return 'read-error' }
+    if ($null -eq $value) { return 'null' }
+    if ($value -isnot [string]) { return 'non-string' }
+    if ([string]::IsNullOrWhiteSpace($value)) { return 'empty' }
+    if ($expectedUser -isnot [string] -or $expectedUser -cnotmatch '\AS-1-5-21-\d+-\d+-\d+-\d+\z') { return 'bad-target' }
+    if ($value -ceq $expectedUser) { return 'sid' }
+    if ($value -match '^S-1-') { return 'different-sid' }
+    if ($value.Trim() -cne $value -or $value -match '[\x00-\x1f/@]') { return 'invalid-name' }
+    try {
+        if ($value -match '\A[^\\]+\\[^\\]+\z') {
+            $kind = 'qualified'
+        } elseif ($value -notmatch '\\' -and $env:COMPUTERNAME) {
+            # A short name must resolve identically both locally and via Windows lookup.
+            $local = Resolve-EndpointAccount "$env:COMPUTERNAME\$value"
+            if ($local -isnot [string] -or $local -cne $expectedUser) { return 'ambiguous' }
+            $kind = 'local'
+        } else { return 'invalid-name' }
+        $resolved = Resolve-EndpointAccount $value
+        if ($resolved -isnot [string]) { return 'ambiguous' }
+        if ($resolved -cne $expectedUser) { return 'different-account' }
+        return $kind
+    } catch { return 'unresolved' }
+}
+
 function Assert-TaskPolicy($definition,$expectedUser) {
+    $status = Get-PrincipalStatus $definition $expectedUser
+    Write-Host "policy principal $status"
+    if ($status -cnotin 'sid','qualified','local') { throw 'Unexpected desktop identity' }
     $action = $definition.Actions.Item(1)
     $settings = $definition.Settings
     $argsExpected = $endpointArguments
@@ -36,7 +69,7 @@ function Assert-TaskPolicy($definition,$expectedUser) {
         $action.Path -ine "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -or
         $action.Arguments -cne $argsExpected -or $action.WorkingDirectory -ine $endpointRoot -or
         $definition.Triggers.Count -ne 0 -or $definition.Principal.LogonType -ne 3 -or
-        $definition.Principal.RunLevel -ne 0 -or $definition.Principal.UserId -ine $expectedUser -or
+        $definition.Principal.RunLevel -ne 0 -or
         !$settings.AllowDemandStart -or $settings.MultipleInstances -ne 2 -or
         $settings.ExecutionTimeLimit -ne 'PT22M' -or $settings.RestartCount -ne 0) {
         throw 'Unexpected desktop task policy'
@@ -57,12 +90,7 @@ function Get-DesktopEndpoint($folder,$sid) {
         }
         $task = $folder.GetTask($endpointName)
         $definition = $task.Definition
-        $user = $definition.Principal.UserId
-        if ($user -ine $sid) {
-            $resolved = [Security.Principal.NTAccount]::new($user).Translate([Security.Principal.SecurityIdentifier])
-            if ($resolved.Value -ine $sid) { throw 'Identity mismatch' }
-        }
-        Assert-TaskPolicy $definition $user
+        Assert-TaskPolicy $definition $sid
     } catch { throw 'Axiom desktop endpoint missing, inaccessible or incompatible' }
     $instances = $task.GetInstances(0)
     if ($task.State -ne 3 -or $null -eq $instances -or $instances.Count -ne 0 -or (Test-Path -LiteralPath $ticketPath)) {

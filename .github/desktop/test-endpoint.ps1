@@ -65,15 +65,41 @@ $actions = [pscustomobject]@{Count=1;Fixed=@{
     WorkingDirectory=$endpointRoot
 }}
 $actions | Add-Member ScriptMethod Item { $this.Fixed }
-$definition = @{Actions=$actions;Triggers=@();Principal=@{UserId='fixture';LogonType=3;RunLevel=0}
+$definition = @{Actions=$actions;Triggers=@();Principal=@{UserId='S-1-5-21-1-2-3-1000';LogonType=3;RunLevel=0}
     Settings=@{AllowDemandStart=$true;MultipleInstances=2;ExecutionTimeLimit='PT22M';RestartCount=0}}
-Assert-TaskPolicy $definition 'fixture'
-Reject { Assert-TaskPolicy $definition 'other' }
+Assert-TaskPolicy $definition 'S-1-5-21-1-2-3-1000'
+Reject { Assert-TaskPolicy $definition 'S-1-5-21-1-2-3-1001' }
 $definition.Principal.RunLevel=1
-Reject { Assert-TaskPolicy $definition 'fixture' }
+Reject { Assert-TaskPolicy $definition 'S-1-5-21-1-2-3-1000' }
 $definition.Principal.RunLevel=0
 $actions.Fixed.Arguments += ' extra'
-Reject { Assert-TaskPolicy $definition 'fixture' }
+Reject { Assert-TaskPolicy $definition 'S-1-5-21-1-2-3-1000' }
 $actions.Fixed.Arguments = $endpointArguments
 $actions | Add-Member -Force ScriptMethod Item { throw 'synthetic read failure' }
-Reject { Assert-TaskPolicy $definition 'fixture' }
+Reject { Assert-TaskPolicy $definition 'S-1-5-21-1-2-3-1000' }
+
+$env:COMPUTERNAME = 'fixture'
+$target = 'S-1-5-21-1-2-3-1000'
+function Resolve-EndpointAccount($name) {
+    switch ($name) {
+        'fixture\limited' { return $target }
+        'limited' { return $target }
+        'fixture\collision' { return $target }
+        'collision' { return 'S-1-5-21-1-2-3-1001' }
+        'fixture\multiple' { return $target,$target }
+        default { throw 'private sentinel' }
+    }
+}
+$actions | Add-Member -Force ScriptMethod Item { $this.Fixed }
+foreach ($name in 'limited','fixture\limited') {
+    $definition.Principal.UserId = $name
+    Assert-TaskPolicy $definition $target
+}
+foreach ($name in $null,'',' ','collision','fixture\multiple','unknown','S-1-5-21-1-2-3-1001',42,@($target,$target)) {
+    $definition.Principal.UserId = $name
+    Reject { Assert-TaskPolicy $definition $target }
+}
+$broken = [pscustomobject]@{}
+$broken | Add-Member ScriptProperty UserId { throw 'private sentinel' }
+$definition.Principal = $broken
+Reject { Assert-TaskPolicy $definition $target }
