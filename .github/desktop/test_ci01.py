@@ -51,9 +51,31 @@ class Rehearsal(unittest.TestCase):
         self.assertLess(rounds.index('dispatch.ps1'), rounds.rindex('readiness.ps1'))
         self.assertLess(rounds.rindex('readiness.ps1'), rounds.index('finish.py'))
 
+    def test_branch_can_only_probe_pinned_scripts(self):
+        workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
+        main, probe = workflow.split('\n  preflight:\n')
+        for job in (main, probe):
+            for guard in ("github.actor == 'luckievan'", "github.actor_id == '136231429'",
+                          'github.triggering_actor == github.actor', 'github.run_attempt == 1',
+                          'github.workflow_sha == github.sha', "github.repository_id == '1306396623'"):
+                self.assertIn(guard, job)
+        self.assertIn("inputs.mode == 'rehearse' && inputs.expected_sha == ''", main)
+        self.assertIn("github.ref == 'refs/heads/main'", main)
+        self.assertIn("data.object.sha !== context.sha", main)
+        self.assertIn("inputs.mode == 'preflight' && inputs.expected_sha == github.sha", probe)
+        self.assertIn("github.ref == 'refs/heads/luckievan/ci01-rx-check'", probe)
+        self.assertIn("ref: 750cddc7bef5a7448a29bf426e2f957158e13fbe", probe)
+        self.assertIn("persist-credentials: false", probe)
+        self.assertIn("if: always() && runner.name == 'windows-ci-01'", main)
+        self.assertEqual([line.strip().split('@')[0] for line in probe.splitlines()
+                          if line.startswith('      - ')],
+                         ['- *host', '- uses: actions/checkout', '- *check', '- *cleanup'])
+        for forbidden in ('run:', 'inputs.', 'round.ps1', 'verify.cmd', 'dispatch.ps1'):
+            self.assertNotIn(forbidden, probe.split('    steps:')[1])
+
     def test_no_publication(self):
         workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
-        for forbidden in ('pull_request', 'inputs:', 'secrets.', 'upload-artifact', 'write', 'windows-ci-02'):
+        for forbidden in ('pull_request', 'secrets.', 'upload-artifact', 'write', 'windows-ci-02'):
             self.assertNotIn(forbidden, workflow)
         self.assertLess(workflow.index('readiness.ps1'), workflow.index('verify.cmd'))
         self.assertLess(workflow.index('verify.cmd'), workflow.index('round.ps1 unsigned'))

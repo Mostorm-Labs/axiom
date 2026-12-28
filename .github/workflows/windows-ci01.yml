@@ -1,5 +1,16 @@
 name: Windows CI-01 signed rehearsal
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Run the main rehearsal or only the reviewed branch checks
+        type: choice
+        options: [rehearse, preflight]
+        default: rehearse
+      expected_sha:
+        description: Exact dispatch branch commit for preflight only
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -8,6 +19,7 @@ concurrency:
 jobs:
   rehearse:
     if: >-
+      inputs.mode == 'rehearse' && inputs.expected_sha == '' &&
       github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
       github.ref == 'refs/heads/main' && github.actor == 'luckievan' && github.actor_id == '136231429' &&
       github.triggering_actor == github.actor && github.run_attempt == 1 &&
@@ -25,7 +37,8 @@ jobs:
       AXIOM_BUILD_NUMBER: '0'
       DELIVER: 'false'
     steps:
-      - id: host
+      - &host
+        id: host
         shell: powershell
         run: |
           if ("$env:RUNNER_NAME/$env:RUNNER_ENVIRONMENT/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-01/self-hosted/Windows/X64') { throw 'Wrong runner' }
@@ -62,7 +75,8 @@ jobs:
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *pr-source
-      - name: Check tools, active console, dedicated UI identity and signing certificate
+      - &check
+        name: Check tools, active console, dedicated UI identity and signing certificate
         shell: powershell
         working-directory: w${{ github.run_id }}
         env:
@@ -116,7 +130,8 @@ jobs:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
           WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
         run: ./.github/desktop/round.ps1 signed
-      - name: Remove CI-01 working files
+      - &cleanup
+        name: Remove CI-01 working files
         if: always() && runner.name == 'windows-ci-01' && steps.host.outcome == 'success'
         shell: powershell
         run: |
@@ -124,3 +139,30 @@ jobs:
           foreach ($p in "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID") {
             if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
           }
+
+  preflight:
+    if: >-
+      inputs.mode == 'preflight' && inputs.expected_sha == github.sha &&
+      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.ref == 'refs/heads/luckievan/ci01-rx-check' &&
+      github.actor == 'luckievan' && github.actor_id == '136231429' &&
+      github.triggering_actor == github.actor && github.run_attempt == 1 &&
+      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@refs/heads/luckievan/ci01-rx-check' &&
+      github.workflow_sha == github.sha
+    runs-on: {"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}
+    timeout-minutes: 10
+    steps:
+      - *host
+      # Never execute the dispatch branch's scripts. Only the three reviewed files.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 750cddc7bef5a7448a29bf426e2f957158e13fbe
+          persist-credentials: false
+          path: w${{ github.run_id }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/desktop/readiness.ps1
+            /.github/desktop/compatibility.ps1
+            /.github/desktop/identity.ps1
+      - *check
+      - *cleanup
