@@ -123,3 +123,14 @@ if(BUILD_TESTING AND CANVAS_SEMANTIC_ENABLE_PROTOBUF AND CANVAS_RENDER_ENABLE_SK
   endif()
   add_test(NAME W19UnifiedThemeSession COMMAND axiom_w19_session)
 endif()
+
+if(BUILD_TESTING AND CANVAS_SEMANTIC_ENABLE_PROTOBUF AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
+  add_executable(axiom_w20_session ${PROJECT_SOURCE_DIR}/verification/w20/session.cpp)
+  target_link_libraries(axiom_w20_session PRIVATE axiom_sdk_session)
+  if(EMSCRIPTEN)
+    target_compile_options(axiom_w20_session PRIVATE -fexceptions)
+    target_link_options(axiom_w20_session PRIVATE -fexceptions -sALLOW_MEMORY_GROWTH=1
+      -sSTACK_SIZE=4194304 -sENVIRONMENT=node -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2)
+  endif()
+  add_test(NAME W20TemplateSession COMMAND axiom_w20_session)
+endif()
