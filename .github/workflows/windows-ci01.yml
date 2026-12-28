@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Rehearse, deploy, run read-only checks, or sign disposable fixtures on reviewed PR 288
+        description: Rehearse, deploy, run read-only checks, sign disposable fixtures or compare unsigned shell startup on PR 288
         type: choice
-        options: [rehearse, preflight, inspect, deploy, diagnostic]
+        options: [rehearse, preflight, inspect, deploy, diagnostic, startup]
         default: rehearse
       expected_sha:
         description: Exact commit required except for main rehearsal
@@ -187,14 +187,58 @@ jobs:
             }
           }
           $paths = @("$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID")
+          if ($env:GITHUB_JOB -eq 'startup') {
+            $paths += "$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID"
+          }
           if ($env:GITHUB_JOB -in 'rehearse','diagnostic') {
             $paths += "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID"
           }
           if ($env:GITHUB_JOB -eq 'diagnostic') { $paths += "$env:RUNNER_TEMP/fixture-python-$env:GITHUB_RUN_ID" }
           foreach ($p in $paths) {
             if (Test-Path -LiteralPath $p) { Remove-AxiomRunPath (Get-Item -Force -LiteralPath $p) }
-            if ($env:GITHUB_JOB -eq 'diagnostic' -and (Test-Path -LiteralPath $p)) { throw 'Diagnostic cleanup incomplete' }
+            if ($env:GITHUB_JOB -in 'diagnostic','startup' -and (Test-Path -LiteralPath $p)) { throw 'Diagnostic cleanup incomplete' }
           }
+
+  startup:
+    if: >-
+      inputs.mode == 'startup' &&
+      github.ref == 'refs/heads/luckievan/ci01-preinstalled' && inputs.expected_sha == github.sha &&
+      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.actor == 'luckievan' && github.actor_id == '136231429' &&
+      github.triggering_actor == github.actor && github.run_attempt == 1 &&
+      github.workflow_ref == format('Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@{0}', github.ref) &&
+      github.workflow_sha == github.sha
+    runs-on: {"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    env:
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      DIRECT: 'true'
+      PARENT_RUN: ${{ github.run_id }}
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
+      PYTHONUTF8: '1'
+      AXIOM_BUILD_NUMBER: '0'
+      DELIVER: 'false'
+    steps:
+      - *host
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/desktop/
+      - *admit
+      - name: Compare fixed inert PowerShell entry only
+        working-directory: w${{ github.run_id }}
+        shell: powershell
+        run: ./.github/desktop/startup.ps1
+      - *cleanup
 
   diagnostic:
     if: >-

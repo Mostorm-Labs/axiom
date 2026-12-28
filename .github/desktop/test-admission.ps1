@@ -40,10 +40,10 @@ function Invoke-RestMethod($url,$Headers,$TimeoutSec,$MaximumRedirection) {
         default { throw 'Unexpected API' }
     }
 }
-foreach ($case in 'diagnostic','main-diagnostic','main','main-deploy','deploy','rehearse','actor','automatic','fork','closed','stale','pin','checkout','other-build','unverified','moved','other') {
+foreach ($case in 'startup','main-startup','diagnostic','main-diagnostic','main','main-deploy','deploy','rehearse','actor','automatic','fork','closed','stale','pin','checkout','other-build','unverified','moved','other') {
     $ref = if ($case -like 'main*') { 'main' } elseif ($case -eq 'other') { 'other' } else { $review }
     $env:GITHUB_REF = "refs/heads/$ref"
-    $env:GITHUB_JOB = if ($case -like '*diagnostic') { 'diagnostic' } elseif ($case -like '*deploy') { 'deploy' } else { 'rehearse' }
+    $env:GITHUB_JOB = if ($case -like '*startup') { 'startup' } elseif ($case -like '*diagnostic') { 'diagnostic' } elseif ($case -like '*deploy') { 'deploy' } else { 'rehearse' }
     $env:EXPECTED_SHA = if ($case -in 'main','pin') { '' } else { $expected }
     $env:ADMISSION_TOKEN = 'mock'
     $ok = $true
@@ -51,5 +51,5 @@ foreach ($case in 'diagnostic','main-diagnostic','main','main-deploy','deploy','
         if ($_.Exception.Message -notlike 'CI-01 run,*') { throw }
         $ok = $false
     }
-    if ($ok -ne ($case -in 'diagnostic','main','main-deploy','deploy','rehearse')) { throw "Admission $case" }
+    if ($ok -ne ($case -in 'startup','diagnostic','main','main-deploy','deploy','rehearse')) { throw "Admission $case" }
 }
