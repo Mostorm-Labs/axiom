@@ -1,31 +1,44 @@
-# Called only by finish.py for a verified pair inside an empty isolated staging directory.
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot/compatibility.ps1"
-if ($env:GITHUB_JOB -cne 'rehearse' -or $env:GITHUB_REF -cnotin 'refs/heads/main','refs/heads/luckievan/ci01-preinstalled' -or
-    $env:RUNNER_NAME -cne 'windows-ci-01' -or $env:COMPUTERNAME -ine 'DESKTOP-K2JOAVI' -or
-    $env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$' -or
-    $PWD.Path -ine "$env:RUNNER_TEMP\sdk-$env:GITHUB_RUN_ID\autosign") { throw 'Unexpected signing scope' }
-$toolRoot = 'C:\DevTools\AutoSigning'
-$leaf = Get-RxLeaf
-if (!(Test-AxiomLeaf $leaf $env:WINDOWS_SIGNER_SHA256)) { throw 'Unexpected AutoSign certificate' }
-$acl = [Security.AccessControl.DirectorySecurity]::new()
-$acl.SetAccessRuleProtection($true,$false)
-$service = [Security.Principal.WindowsIdentity]::GetCurrent().User
-$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-    $service,'FullControl','ContainerInherit, ObjectInherit','None','Allow'))
-$stage = Join-Path $PWD.Path 'private'
-if (Test-Path -LiteralPath $stage) { throw 'Stale signing directory' }
-[IO.Directory]::CreateDirectory($stage,$acl) | Out-Null
-$receipt = Join-Path $env:RUNNER_TEMP "axiom-check-$env:GITHUB_RUN_ID"
-$lines = [IO.File]::ReadAllLines($receipt)
-if ($lines.Count -ne 2) { throw 'Missing rehearsal snapshot' }
-Copy-SessionTools $toolRoot $stage $lines[1]
-$queue = New-Item -ItemType Directory (Join-Path $stage 'all_files')
-foreach ($name in 'axiom.dll','axiom_example.exe') {
-    [IO.File]::Copy((Join-Path $PWD.Path $name),(Join-Path $queue.FullName $name))
-}
-Push-Location -LiteralPath $stage
+$stageCode = 31
 try {
-    & "$env:SystemRoot\System32\cmd.exe" /d /c 'call AutoSign.bat <NUL >NUL 2>&1'
-    if ($LASTEXITCODE -ne 0) { throw 'AutoSign returned failure' }
-} finally { Pop-Location }
+    . "$PSScriptRoot/compatibility.ps1"
+    if ($env:GITHUB_JOB -cnotin 'rehearse','diagnostic' -or
+        ($env:GITHUB_JOB -eq 'diagnostic' -and $env:GITHUB_REF -cne 'refs/heads/luckievan/ci01-preinstalled') -or
+        $env:GITHUB_REF -cnotin 'refs/heads/main','refs/heads/luckievan/ci01-preinstalled' -or
+        $env:RUNNER_NAME -cne 'windows-ci-01' -or $env:COMPUTERNAME -ine 'DESKTOP-K2JOAVI' -or
+        $env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$' -or
+        $PWD.Path -ine "$env:RUNNER_TEMP\sdk-$env:GITHUB_RUN_ID\autosign") { throw 'Unexpected signing scope' }
+    $toolRoot = 'C:\DevTools\AutoSigning'
+    $stageCode = 32
+    $leaf = Get-RxLeaf
+    if (!(Test-AxiomLeaf $leaf $env:WINDOWS_SIGNER_SHA256)) { throw 'Unexpected AutoSign certificate' }
+    $stageCode = 33
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $service = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+        $service,'FullControl','ContainerInherit, ObjectInherit','None','Allow'))
+    $stage = Join-Path $PWD.Path 'private'
+    if (Test-Path -LiteralPath $stage) { throw 'Stale signing directory' }
+    [IO.Directory]::CreateDirectory($stage,$acl) | Out-Null
+    $stageCode = 34
+    $receipt = Join-Path $env:RUNNER_TEMP "axiom-check-$env:GITHUB_RUN_ID"
+    $lines = [IO.File]::ReadAllLines($receipt)
+    if ($lines.Count -ne 2) { throw 'Missing rehearsal snapshot' }
+    $stageCode = 35
+    Copy-SessionTools $toolRoot $stage $lines[1]
+    $stageCode = 36
+    $queue = New-Item -ItemType Directory (Join-Path $stage 'all_files')
+    foreach ($name in 'axiom.dll','axiom_example.exe') {
+        [IO.File]::Copy((Join-Path $PWD.Path $name),(Join-Path $queue.FullName $name))
+    }
+    $stageCode = 37
+    Push-Location -LiteralPath $stage
+    try {
+        $stageCode = 38
+        & "$env:SystemRoot\System32\cmd.exe" /d /c 'call AutoSign.bat <NUL >NUL 2>&1'
+        if ($LASTEXITCODE -ne 0) { $stageCode = 39; throw 'AutoSign returned failure' }
+        $stageCode = 40
+    } finally { Pop-Location }
+} catch { exit $stageCode }
+exit 0

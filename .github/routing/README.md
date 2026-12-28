@@ -413,6 +413,17 @@ on-demand endpoint. Deployment and rehearsal are exclusive manual jobs.
 Keep the console idle and unlocked with the selected ordinary user in
 session 1. Restrict this runner to trusted jobs.
 
+For signing diagnostics only, the authorized maintainer can manually select
+`mode=diagnostic` with the exact reviewed `expected_sha` on the same-repository
+open PR 288 branch. This signs real but disposable, inert x64 DLL/EXE
+fixtures compiled from fixed source in a fresh service-private directory.
+It repeats live admission and readiness, uses the same private batch and
+signature, signer and timestamp checks, and deletes the fixtures. No input
+file, archive, UI run, deployment, publication or upload is accepted.
+Success applies only to the fixtures. Product signing still requires its
+own deployment acceptance, desktop evidence and matching product hashes.
+A startup or unclassified failure does not establish that the batch ran.
+
 After review and merge, compare the main tip to the approved merge SHA.
 From the authorized maintainer CLI, run once for that SHA (PowerShell):
 

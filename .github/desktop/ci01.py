@@ -3,6 +3,14 @@ import re
 
 
 def qualified(e):
+    return _qualified(e, 'rehearse')
+
+
+def diagnostic(e):
+    return e.get('GITHUB_REF') == 'refs/heads/luckievan/ci01-preinstalled' and _qualified(e, 'diagnostic')
+
+
+def _qualified(e, job):
     run = e.get('GITHUB_RUN_ID', '')
     sha = e.get('GITHUB_SHA', '')
     ref = e.get('GITHUB_REF')
@@ -17,7 +25,7 @@ def qualified(e):
                     GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_ACTOR='luckievan',
                     GITHUB_TRIGGERING_ACTOR='luckievan', GITHUB_REF=ref,
                     GITHUB_WORKFLOW_REF='Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@' + ref,
-                    GITHUB_WORKFLOW_SHA=sha, GITHUB_JOB='rehearse', GITHUB_RUN_ATTEMPT='1',
+                    GITHUB_WORKFLOW_SHA=sha, GITHUB_JOB=job, GITHUB_RUN_ATTEMPT='1',
                     PARENT_RUN=run, AXIOM_BUILD_NUMBER='0', DELIVER='false',
                     RUNNER_NAME='windows-ci-01', RUNNER_ENVIRONMENT='self-hosted',
                     RUNNER_OS='Windows', RUNNER_ARCH='X64').items()))

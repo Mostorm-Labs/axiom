@@ -39,5 +39,8 @@ if (!$SignAfterAdmission) {
 $timer = [Diagnostics.Stopwatch]::StartNew()
 & "$PSScriptRoot/readiness.ps1" -Recheck
 python .github/desktop/finish.py $Phase
-if ($LASTEXITCODE) { throw "Failed $Phase verification" }
+if ($LASTEXITCODE) {
+    if ($SignAfterAdmission) { throw 'Accepted batch signing or packaging failed' }
+    throw 'Signed desktop verification failed'
+}
 "- $Phase package and signing checks passed ($($timer.ElapsedMilliseconds) ms)" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append

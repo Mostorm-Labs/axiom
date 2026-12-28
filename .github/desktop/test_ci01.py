@@ -16,6 +16,9 @@ class Rehearsal(unittest.TestCase):
                      AXIOM_BUILD_NUMBER='0', DELIVER='false', RUNNER_NAME='windows-ci-01',
                      RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows', RUNNER_ARCH='X64')
         self.assertTrue(qualified(valid))
+        from ci01 import diagnostic
+        sample = valid | {'GITHUB_JOB':'diagnostic'}
+        self.assertFalse(diagnostic(sample))
         for key in valid:
             with self.subTest(key=key):
                 self.assertFalse(qualified(valid | {key:'wrong'}))
@@ -133,6 +136,13 @@ class Rehearsal(unittest.TestCase):
                      RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows', RUNNER_ARCH='X64',
                      EXPECTED_SHA='a'*40, CI01_ADMITTED='12/'+'a'*40)
         self.assertTrue(qualified(valid))
+        from ci01 import diagnostic
+        sample = valid | {'GITHUB_JOB':'diagnostic'}
+        self.assertTrue(diagnostic(sample))
+        self.assertFalse(qualified(sample))
+        self.assertFalse(diagnostic(valid))
+        for key in sample:
+            self.assertFalse(diagnostic(sample | {key:'wrong'}), key)
         for key in valid:
             self.assertFalse(qualified(valid | {key:'wrong'}), key)
         workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()

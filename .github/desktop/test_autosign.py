@@ -145,3 +145,75 @@ class Signing(unittest.TestCase):
             code = (folder/name).read_text()
             for pattern in ('CurrentUser\\My','Set-AuthenticodeSignature','HasPrivateKey'):
                 self.assertNotIn(pattern, code)
+
+    def test_fixed_exits_only(self):
+        env = dict.fromkeys(('SystemRoot','USERPROFILE','APPDATA','LOCALAPPDATA','GITHUB_JOB',
+                             'GITHUB_REF','RUNNER_NAME','COMPUTERNAME'), 'hidden')
+        with patch.dict(os.environ, env), patch.object(autosign.subprocess, 'run') as run, patch('builtins.print') as log:
+            for status, label in enumerate(('script-preflight','certificate','private-stage','snapshot',
+                                             'tool-copy','queue','working-directory','cmd-launch',
+                                             'batch-nonzero','location-cleanup'), 31):
+                run.return_value.returncode = status
+                with self.assertRaises(RuntimeError):
+                    autosign.invoke(self.stage)
+                log.assert_called_with('AutoSign','batch',label)
+                self.assertEqual(run.call_args.kwargs['stderr'], autosign.subprocess.DEVNULL)
+                self.assertEqual(run.call_args.kwargs['stdout'], autosign.subprocess.DEVNULL)
+            for path, kind in zip(self.inputs, ('DLL','EXE')):
+                for status, label in [(1,'startup-or-unclassified'), (51,'signature-query'),
+                                      (52,'authenticode'), (53,'timestamp'), (54,'signer')]:
+                    run.return_value.returncode = status
+                    with self.assertRaises(RuntimeError):
+                        autosign.verify(path)
+                    log.assert_called_with('AutoSign',kind,label)
+            run.side_effect = OSError('hidden')
+            with self.assertRaisesRegex(RuntimeError, '^PowerShell start failed$'):
+                autosign.invoke(self.stage)
+            self.assertNotIn('hidden', str(log.call_args_list))
+
+    def test_disposable_pair(self):
+        paths = tuple(self.root/p.name for p in self.inputs)
+        for path, src in zip(paths,self.inputs):
+            path.write_bytes(src.read_bytes())
+        with patch.object(autosign,'invoke',self.fake), patch.object(autosign,'verify') as verify:
+            autosign._batch(self.root, paths, self.expected, product=False)
+            self.assertEqual(verify.call_count, 2)
+            self.assertFalse(self.stage.exists())
+            for path, src in zip(paths,self.inputs):
+                self.assertEqual(path.read_bytes(),src.read_bytes())
+            with self.assertRaises(ValueError):
+                autosign._batch(self.root, self.inputs, self.expected, product=False)
+
+    def test_diagnostic_workflow(self):
+        workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
+        job = workflow.split('\n  diagnostic:\n')[1].split('\n  deploy:\n')[0]
+        for token in ("inputs.mode == 'diagnostic'", 'inputs.expected_sha == github.sha',
+                      'github.run_attempt == 1', "github.actor_id == '136231429'", 'windows-ci-01',
+                      'ref: ${{ github.sha }}', '*check', 'readiness.ps1 -Recheck', '*cleanup'):
+            self.assertIn(token, job)
+        self.assertEqual(job.count('*admit'), 2)
+        for token in ('main','round.ps1','deploy.ps1','upload-artifact','dispatch.ps1'):
+            self.assertNotIn(token, job)
+
+    def test_cleanup_preserves_primary_error(self):
+        with patch.object(autosign.shutil, 'rmtree', side_effect=OSError('hidden')):
+            with self.assertRaisesRegex(RuntimeError, '^primary$'):
+                self.run_pair(lambda _: (_ for _ in ()).throw(RuntimeError('primary')))
+
+    def test_fixture_compiler_is_fixed_and_isolated(self):
+        import diagnostic
+        import subprocess
+        def compiler(args, **kwargs):
+            self.assertEqual(kwargs['cwd'], self.root)
+            self.assertNotIn('CL', kwargs['env'])
+            self.assertNotIn('LINK', kwargs['env'])
+            self.assertIn('/nodefaultlib', args)
+            output = args[args.index('/incremental:no')+1].split(':')[1]
+            self.assertIn(output, ('axiom.dll','axiom_example.exe'))
+            (self.root/output).write_bytes(image(output.endswith('.dll')))
+        tool = str(self.root/'MSVC/14.51.111/bin/Hostx64/x64/cl.exe')
+        with patch.dict(os.environ, {'ProgramFiles(x86)':'x','SystemRoot':'x','CL':'hidden','LINK':'hidden'}), \
+                patch.object(subprocess,'check_output',return_value=tool.encode()), \
+                patch.object(subprocess,'run',side_effect=compiler) as run:
+            self.assertEqual(diagnostic.fixtures(self.root),tuple(self.root/p.name for p in self.inputs))
+            self.assertEqual(run.call_count,2)

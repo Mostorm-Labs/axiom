@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Rehearse or deploy on main or reviewed PR 288, or run read-only checks
+        description: Rehearse, deploy, run read-only checks, or sign disposable fixtures on reviewed PR 288
         type: choice
-        options: [rehearse, preflight, inspect, deploy]
+        options: [rehearse, preflight, inspect, deploy, diagnostic]
         default: rehearse
       expected_sha:
         description: Exact commit required except for main rehearsal
@@ -186,12 +186,60 @@ jobs:
             }
           }
           $paths = @("$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID")
-          if ($env:GITHUB_JOB -eq 'rehearse') {
+          if ($env:GITHUB_JOB -in 'rehearse','diagnostic') {
             $paths += "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID"
           }
           foreach ($p in $paths) {
             if (Test-Path -LiteralPath $p) { Remove-AxiomRunPath (Get-Item -Force -LiteralPath $p) }
           }
+
+  diagnostic:
+    if: >-
+      inputs.mode == 'diagnostic' &&
+      github.ref == 'refs/heads/luckievan/ci01-preinstalled' && inputs.expected_sha == github.sha &&
+      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.actor == 'luckievan' && github.actor_id == '136231429' &&
+      github.triggering_actor == github.actor && github.run_attempt == 1 &&
+      github.workflow_ref == format('Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@{0}', github.ref) &&
+      github.workflow_sha == github.sha
+    runs-on: {"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    env:
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      DIRECT: 'true'
+      PARENT_RUN: ${{ github.run_id }}
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
+      PYTHONUTF8: '1'
+      AXIOM_BUILD_NUMBER: '0'
+      DELIVER: 'false'
+    steps:
+      - *host
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/desktop/
+      - *admit
+      - *check
+      - *admit
+      - name: Sign and discard fixed diagnostic fixtures only
+        working-directory: w${{ github.run_id }}
+        shell: powershell
+        env:
+          AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
+        run: |
+          & ./.github/desktop/readiness.ps1 -Recheck
+          & ./.github/desktop/diagnostic.ps1
+      - *cleanup
 
   deploy:
     if: >-

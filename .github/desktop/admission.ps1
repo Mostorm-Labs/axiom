@@ -34,7 +34,7 @@ function Assert-Admission {
     $job = $env:GITHUB_JOB
     if ($sha -cnotmatch '^[0-9a-f]{40}$' -or $env:GITHUB_WORKFLOW_SHA -cne $sha -or
         $env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or
-        $job -cnotin 'deploy','rehearse' -or (git rev-parse HEAD) -cne $sha) { throw 'Checkout' }
+        $job -cnotin 'deploy','rehearse','diagnostic' -or (git rev-parse HEAD) -cne $sha) { throw 'Checkout' }
     $run = Read-Api "actions/runs/$env:GITHUB_RUN_ID"
     if (!(Test-TrustedRun $run) -or "$($run.id)" -cne $env:GITHUB_RUN_ID -or
         $run.status -cne 'in_progress' -or $env:GITHUB_REF -cne "refs/heads/$($run.head_branch)") { throw 'Run' }
@@ -45,7 +45,7 @@ function Assert-Admission {
         if ($pr.state -cne 'open' -or $pr.draft -ne $false -or $pr.base.ref -cne 'main' -or
             $pr.base.repo.id -ne 1306396623 -or $pr.head.repo.id -ne 1306396623 -or
             $pr.head.ref -cne $branch -or $pr.head.sha -cne $sha) { throw 'PR' }
-    } elseif ($run.head_branch -cne 'main' -or ($job -eq 'deploy' -and $env:EXPECTED_SHA -cne $sha) -or
+    } elseif ($job -eq 'diagnostic' -or $run.head_branch -cne 'main' -or ($job -eq 'deploy' -and $env:EXPECTED_SHA -cne $sha) -or
               ($job -eq 'rehearse' -and $env:EXPECTED_SHA)) { throw 'Scope' }
     if ((Read-Api "git/ref/heads/$($run.head_branch)").object.sha -cne $sha) { throw 'Stale' }
 }

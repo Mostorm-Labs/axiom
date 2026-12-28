@@ -87,4 +87,7 @@ def finish(phase):
 
 
 if __name__ == '__main__':
-    finish(sys.argv[1])
+    try:
+        finish(sys.argv[1])
+    except Exception:
+        raise SystemExit('Desktop batch processing failed') from None
