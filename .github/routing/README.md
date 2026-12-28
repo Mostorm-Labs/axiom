@@ -390,7 +390,11 @@ The job never runs AutoSign or imports a key.
 
 The runner serializes jobs. Preflight checks for leftover desktop tasks and
 binds both identities to this run, repeating the checks before and after each
-desktop round. Keep the console idle. The job summary reports checks and
+desktop round. It checks root AxiomUI task states and instances, then looks
+for Session 1 workers in the launcher and consumer temporary directories.
+Unreadable task state or candidate paths stop the run. These snapshots do
+not reserve the desktop or identify processes outside the known paths.
+Keep the console idle. The job summary reports checks and
 durations without identity values. Only signing after UI acceptance proves
 actual key access and timestamping. No machine or Actions settings are saved.
 

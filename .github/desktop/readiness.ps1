@@ -44,9 +44,20 @@ public static class AxiomConsole {
     }
     [AxiomConsole]::Ready()
 }
-# One GitHub runner serializes RX and Axiom. Also refuse an orphaned desktop worker.
-$idle = Measure-Check 'No active RX or Axiom desktop task' {
-    $filter = "CommandLine LIKE '%Invoke-NearCastRxDesktopTests.ps1%' OR CommandLine LIKE '%AxiomUI-%Run.cmd%'"
+$tasksIdle = Measure-Check 'Axiom scheduled tasks idle and readable' {
+    $schedulerApi = New-Object -ComObject 'Schedule.Service'
+    $schedulerApi.Connect()
+    Test-AxiomTasksIdle ($schedulerApi.GetFolder('\'))
+}
+$workersIdle = Measure-Check 'No residual Session 1 Axiom workers and paths readable' {
+    $names = 'python.exe','ctest.exe','axiom_windows_public_adapter_tests.exe','axiom_example.exe',
+             'axiom_c_loader.exe','axiom_bridge_tests.exe','axiom_nearhub_consumer.exe'
+    $filter = "SessionId = 1 AND (" + (($names | ForEach-Object { "Name = '$_'" }) -join ' OR ') + ')'
+    $workers = @(Get-CimInstance Win32_Process -Filter $filter -Property ExecutablePath -ErrorAction Stop)
+    Test-AxiomWorkersIdle $workers
+}
+$idle = Measure-Check 'No active RX desktop task' {
+    $filter = "CommandLine LIKE '%Invoke-NearCastRxDesktopTests.ps1%'"
     @(Get-CimInstance Win32_Process -Filter $filter -Property ProcessId).Count -eq 0
 }
 $sidConfigured = $env:AXIOM_UI_SID
@@ -84,7 +95,7 @@ $valid = Measure-Check 'Matching certificate in validity period with code signin
 $available = Measure-Check 'Matching service certificate reports private key association' {
     $match -and $store.leaf.HasPrivateKey
 }
-if (!$tools -or !$scheduler -or !$console -or !$idle -or !$desktop -or !$valid -or !$available) {
+if (!$tools -or !$scheduler -or !$console -or !$idle -or !$tasksIdle -or !$workersIdle -or !$desktop -or !$valid -or !$available) {
     throw 'Incomplete compatibility checks. No further desktop or signing operations.'
 }
 # Bind both rounds without exporting either identifier to GitHub or future jobs.

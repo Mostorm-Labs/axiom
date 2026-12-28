@@ -59,3 +59,29 @@ function Test-AxiomLeaf($leaf, $pin) {
         @($leaf.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } |
             ForEach-Object { $_.EnhancedKeyUsages } | Where-Object { $_.Value -eq '1.3.6.1.5.5.7.3.3' }).Count -eq 1)
 }
+
+# Called only before registration and after dispatch cleanup. Never stop another task.
+function Test-AxiomTasksIdle($folder) {
+    $tasks = $folder.GetTasks(1) # Include hidden tasks in the scheduler root.
+    if ($null -eq $tasks) { return $false }
+    foreach ($task in $tasks) {
+        if (!$task.Name) { return $false }
+        if ($task.Name -notmatch '^AxiomUI-[0-9a-f]{32}$') { continue }
+        # Only disabled or ready, with no outstanding instances. Unknown is unsafe.
+        if ($task.State -notin 1,3) { return $false }
+        $instances = $task.GetInstances(0)
+        if ($null -eq $instances -or $instances.Count -ne 0) { return $false }
+    }
+    return $true
+}
+
+function Test-AxiomWorkersIdle([array]$workers) {
+    # Run-Axiom-SDK.cmd.in puts both payload and consumer TEMP under axui-R-R-R.
+    foreach ($worker in $workers) {
+        $path = $worker.ExecutablePath
+        if (!$path -or $path -match '\\axui-\d+-\d+-\d+\\(payload|axiom-dll-consumer-[^\\]+)\\') {
+            return $false
+        }
+    }
+    return $true
+}
