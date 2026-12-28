@@ -54,6 +54,20 @@ class Rehearsal(unittest.TestCase):
         self.assertLess(rounds.index('dispatch.ps1'), rounds.rindex('readiness.ps1'))
         self.assertLess(rounds.rindex('readiness.ps1'), rounds.index('finish.py'))
 
+    def test_session_and_inspection_boundaries(self):
+        root = Path(__file__).parent
+        checks = (root/'readiness.ps1').read_text()
+        helper = (root/'compatibility.ps1').read_text()
+        identity = (root/'identity.ps1').read_text().split('} else {')[0]
+        for source in (checks, helper, identity):
+            self.assertNotIn('GetOwnerSid', source)
+            self.assertIn('Get-SessionStatus', source)
+        self.assertIn('$parentsSafe = $exists', checks)
+        self.assertIn('$source = $source -and $safe', checks)
+        self.assertIn("-InspectParentOnly:($env:GITHUB_JOB -ceq 'preflight')", checks)
+        self.assertIn('-enabled ($directorySafe -and $leafSafe)', checks)
+        self.assertNotIn('InspectParentOnly', (root/'autosign.ps1').read_text())
+
     def test_branch_can_only_probe_pinned_scripts(self):
         workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
         main, probe = workflow.split('\n  preflight:\n')

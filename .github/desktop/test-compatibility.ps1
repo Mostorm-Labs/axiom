@@ -70,21 +70,19 @@ Assert-Check (Test-AxiomWorkersIdle @())
 
 # Local fakes only. Never query a real desktop, ACL or service identity.
 & {
-    function Get-CimInstance($Filter,$ErrorAction) {
-        if ($scenario -eq 'query') { throw 'PRIVATE_DATA' }
-        if ($scenario -ne 'absent') { 1 }
-        if ($scenario -in 'same','multiple','partial') { 2 }
+    Add-Type -TypeDefinition @'
+public static class AxiomConsole {
+    public static string Scenario;
+    public static bool Ready() { return Scenario != "locked"; }
+    public static string Field(int kind) {
+        if (Scenario == "query") throw new System.Exception("PRIVATE_DATA");
+        if (kind == 7) return Scenario == "foreign" ? "other" : System.Environment.GetEnvironmentVariable("COMPUTERNAME");
+        return Scenario == "missing" ? null : "PRIVATE_DATA";
     }
-    function Invoke-CimMethod($InputObject,$MethodName,$ErrorAction) {
-        if ($scenario -eq 'throw') { throw 'PRIVATE_DATA' }
-        if ($scenario -eq 'missing') { return }
-        $reply = @{ ReturnValue = 0; Sid = 'PRIVATE_DATA' }
-        if ($scenario -eq 'error') { $reply.ReturnValue = 2 }
-        if ($scenario -eq 'empty' -or ($scenario -eq 'partial' -and $InputObject -eq 2)) { $reply.Sid = '' }
-        if ($scenario -eq 'multiple') { $reply.Sid += $InputObject }
-        return $reply
-    }
-    function Get-RxTrusted { 'trusted' }
+}
+'@
+    function Resolve-SessionUser { 'PRIVATE_DATA' }
+    function Get-RxTrusted { "trusted" }
     function Get-Acl($LiteralPath,$ErrorAction) {
         if ($scenario -eq 'read') { throw 'PRIVATE_DATA' }
         if ($scenario -eq 'missing') { return }
@@ -98,9 +96,9 @@ Assert-Check (Test-AxiomWorkersIdle @())
             if ($scenario -eq 'unknown') { return }
             return [pscustomobject]@{
                 IdentityReference=@{Value='PRIVATE_DATA'}
-                FileSystemRights=[Security.AccessControl.FileSystemRights]::Write
+                FileSystemRights=if ($scenario -eq 'sibling') { 2 } else { [Security.AccessControl.FileSystemRights]::Write }
                 AccessControlType='Allow'
-                PropagationFlags=if ($scenario -eq 'write') { 0 } else { 2 }
+                PropagationFlags=if ($scenario -in 'write','sibling') { 0 } else { 2 }
             }
         }
         return $acl
@@ -112,16 +110,20 @@ Assert-Check (Test-AxiomWorkersIdle @())
     function Out-File { process { [void]$lines.Add($_) } }
     $lines = [Collections.ArrayList]::new()
     $cases = @{
-        query='EXPLORER_QUERY_FAILED'; absent='EXPLORER_ABSENT'; throw='OWNER_METHOD_FAILED'
-        missing='OWNER_NO_STATUS'; error='OWNER_NONZERO'; empty='OWNER_EMPTY'; partial='OWNER_EMPTY'
-        multiple='OWNER_MULTIPLE'; single='OWNER_SINGLE'; same='OWNER_SINGLE'
+        query='SESSION_QUERY_FAILED'; locked='SESSION_CHANGED'; foreign='SESSION_NOT_LOCAL'
+        missing='SESSION_EMPTY'; valid='SESSION_CONFIRMED'
     }
-    foreach ($scenario in $cases.Keys) {
-        $state = @{}
-        $ok = Measure-Check 'shell' { Get-ExplorerStatus $state } -successCode 'OWNER_SINGLE'
-        Assert-Check ($ok -eq ($cases[$scenario] -eq 'OWNER_SINGLE'))
-        Assert-Check ($lines[-1].Contains("[$($cases[$scenario])]"))
-    }
+    $previous = $env:COMPUTERNAME
+    try {
+        $env:COMPUTERNAME = 'synthetic'
+        foreach ($scenario in $cases.Keys) {
+            [AxiomConsole]::Scenario = $scenario
+            $state = @{}
+            $ok = Measure-Check 'session' { Get-SessionStatus $state } -successCode 'SESSION_CONFIRMED'
+            Assert-Check ($ok -eq ($scenario -eq 'valid'))
+            Assert-Check ($lines[-1].Contains("[$($cases[$scenario])]"))
+        }
+    } finally { $env:COMPUTERNAME = $previous }
     $item = [pscustomobject]@{FullName='PRIVATE_DATA';Attributes=[IO.FileAttributes]::Directory}
     $cases = @{read='ACL_READ_FAILED';missing='ACL_UNKNOWN';parse='ACL_PARSE_FAILED';unknown='ACL_UNKNOWN';
                owner='ACL_PARSED';write='ACL_PARSED';safe='ACL_PARSED'}
@@ -139,6 +141,11 @@ Assert-Check (Test-AxiomWorkersIdle @())
             Assert-Check ($lines[-1].Contains('NOT RUN'))
         }
     }
+    $parent = [pscustomobject]@{FullName='C:\DevTools';Attributes=[IO.FileAttributes]::Directory}
+    $scenario = 'sibling'
+    Assert-Check (Test-RxPath $parent)
+    Assert-Check (!(Test-RxPath $item))
+    foreach ($scenario in 'write','owner','read') { Assert-Check (!(Test-RxPath $parent)) }
     $policy = $scriptText.Substring($scriptText.IndexOf('    $decision = @{}'))
     $policy = [scriptblock]::Create($policy.Substring(0,$policy.IndexOf('    $safe =')))
     $state = @{item=$item}

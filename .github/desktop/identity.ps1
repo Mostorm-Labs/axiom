@@ -1,6 +1,13 @@
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
-$desktop = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=1" |
-    ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid } | Sort-Object -Unique)
+if ($env:RUNNER_NAME -ceq 'windows-ci-01') {
+    . "$PSScriptRoot/compatibility.ps1"
+    $sessionState = @{}
+    if ((Get-SessionStatus $sessionState) -cne 'SESSION_CONFIRMED') { throw 'Session unavailable' }
+    $desktop = @($sessionState.owner)
+} else {
+    $desktop = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=1" |
+        ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid } | Sort-Object -Unique)
+}
 if ($desktop.Count -ne 1 -or $desktop[0] -notmatch '^S-1-5-21-' -or $desktop[0] -eq $identity.Value) {
     throw 'No distinct confirmed ordinary desktop in session 1'
 }

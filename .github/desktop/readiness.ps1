@@ -17,8 +17,8 @@ function Measure-Check($label, [scriptblock]$probe, [bool]$enabled = $true, [str
         $result = @(& $probe)
         $ok = $result.Count -eq 1 -and $result[0] -is [bool] -and $result[0]
         if ($result.Count -eq 1 -and $result[0] -is [string] -and $result[0] -cin @(
-            'EXPLORER_QUERY_FAILED','EXPLORER_ABSENT','OWNER_METHOD_FAILED','OWNER_NO_STATUS',
-            'OWNER_NONZERO','OWNER_EMPTY','OWNER_MULTIPLE','OWNER_SINGLE','ACL_READ_FAILED',
+            'SESSION_QUERY_FAILED','SESSION_EMPTY','SESSION_NOT_LOCAL','SESSION_CHANGED',
+            'SESSION_CONFIRMED','ACL_READ_FAILED',
             'ACL_UNKNOWN','ACL_PARSE_FAILED','ACL_PARSED','OWNER_UNTRUSTED','WRITE_UNPROTECTED'
         )) {
             $reason = $result[0]
@@ -37,26 +37,7 @@ $tools = Measure-Check 'MSVC 14.51 x64' {
 }
 $scheduler = Measure-Check 'Task Scheduler service' { (Get-Service Schedule).Status -eq 'Running' }
 $console = Measure-Check 'Session 1 active and unlocked' {
-    if (!('AxiomConsole' -as [type])) {
-    Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class AxiomConsole {
-    [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
-    [DllImport("wtsapi32.dll")] static extern bool WTSQuerySessionInformationW(IntPtr server,int id,int info,out IntPtr data,out int size);
-    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr data);
-    public static bool Ready() {
-        IntPtr data; int size;
-        if (WTSGetActiveConsoleSessionId()!=1 || !WTSQuerySessionInformationW(IntPtr.Zero,1,25,out data,out size)) return false;
-        try {
-            // WTSINFOEXW level 1, aligned union on x64, active state and UNLOCK flag.
-            return size>=20 && Marshal.ReadInt32(data)==1 && Marshal.ReadInt32(data,8)==1
-                   && Marshal.ReadInt32(data,12)==0 && Marshal.ReadInt32(data,16)==1;
-        } finally { WTSFreeMemory(data); }
-    }
-}
-'@
-    }
+    Initialize-AxiomConsole
     [AxiomConsole]::Ready()
 }
 $tasksIdle = Measure-Check 'Axiom scheduled tasks idle and readable' {
@@ -83,9 +64,9 @@ $sid = Measure-Check $sidLabel {
     $env:AXIOM_UI_SID -cmatch '^S-1-5-21-\d+-\d+-\d+-\d+$'
 }
 $state = @{}
-$owner = Measure-Check 'Single Session 1 Explorer owner' {
-    Get-ExplorerStatus $state
-} -successCode 'OWNER_SINGLE'
+$owner = Measure-Check 'Active local Session 1 identity' {
+    Get-SessionStatus $state
+} -successCode 'SESSION_CONFIRMED'
 $distinct = Measure-Check 'Desktop distinct from service' {
     $state.owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 } -enabled $owner
@@ -119,14 +100,16 @@ foreach ($entry in 'DevTools','DevTools\AutoSigning','DevTools\AutoSigning\cer.c
         $true
     } -enabled $readable
     $safe = $exists -and $trusted -and $protected
-    if ($directory) { $parentsSafe = $safe }
+    # Structural safety gates inspection. ACL decisions still gate all use.
+    if ($directory) { $parentsSafe = $exists }
     if ($entry -eq 'DevTools\AutoSigning\cer.cer') { $leafSafe = $safe }
+    if ($entry -eq 'DevTools\AutoSigning') { $directorySafe = $safe }
     $source = $source -and $safe
 }
 $parsed = Measure-Check 'Public certificate readable and parseable' {
-    $state.leaf = Get-RxLeaf
+    $state.leaf = Get-RxLeaf -InspectParentOnly:($env:GITHUB_JOB -ceq 'preflight')
     $null -ne $state.leaf
-} -enabled $leafSafe
+} -enabled ($directorySafe -and $leafSafe)
 $pin = Measure-Check 'Public leaf DER SHA256 consistent with configured pins' {
     $digest = Get-LeafDigest $state.leaf
     $machine = [Environment]::GetEnvironmentVariable('AXIOM_WINDOWS_SIGNER_SHA256','Machine')
