@@ -1,4 +1,6 @@
 #include "compact_preview_coverage.hpp"
+#include "canvas/ink/compact_geometry.hpp"
+#include "compact_raster_internal.hpp"
 #include "compact_contour_skia_path.hpp"
 #include "canvas/render/skia_scene_renderer.hpp"
 #include "include/core/SkImage.h"
@@ -120,6 +122,39 @@ CompactPreviewCoverage::TileMap::iterator CompactPreviewCoverage::promote(
     node.mapped().lastTailUse = drawSerial_;
     ++historyWork_.promotedTiles;
     return stable_.insert(std::move(node)).position;
+}
+
+// Bound every write of the last contour. V4 clips to visibleBounds. Direct
+// V1 submits entire device tiles intersecting its expanded knot support.
+SkIRect CompactPreviewCoverage::tailDamage(const PreviewGeometry::Contour& c,
+                                           const SkMatrix& matrix, const SkIRect& viewport) {
+    SkIRect damage = SkIRect::MakeEmpty();
+    SkRect support = SkRect::MakeEmpty();
+    const auto& config = *c.compactConfig;
+    for (auto* chunk = c.compactChunks.get(); chunk; chunk = chunk->previous.get()) {
+        if (config.algorithmVersion == 4) {
+            damage.join(visibleBounds(chunk->contour, matrix, viewport));
+        } else {
+            for (const auto& k : chunk->knots) {
+                const auto r = ink::compactRadius(config, k.pressure);
+                support.join(SkRect::MakeLTRB(float(k.x-r), float(k.y-r), float(k.x+r), float(k.y+r)));
+            }
+        }
+    }
+    if (config.algorithmVersion == 4) return damage;
+    auto device = matrix.mapRect(support);
+    if (!device.isFinite() || matrix.hasPerspective()) return viewport;
+    device.outset(2, 2);
+    if (!device.intersect(SkRect::Make(viewport))) return damage;
+    const auto tile = kCompactCoverageTileExtent / compactCoverageScale(config, true);
+    for (int y = 0; y < viewport.height(); y += tile)
+        for (int x = 0; x < viewport.width(); x += tile)
+            if (SkRect::Intersects(device, SkRect::MakeXYWH(
+                    static_cast<SkScalar>(x), static_cast<SkScalar>(y),
+                    static_cast<SkScalar>(tile), static_cast<SkScalar>(tile))))
+                damage.join(SkIRect::MakeXYWH(x, y, tile, tile));
+    damage.intersect(viewport);
+    return damage;
 }
 
 SkISize CompactPreviewCoverage::scratchSize(const PreviewGeometry& geometry, const SkMatrix& matrix,

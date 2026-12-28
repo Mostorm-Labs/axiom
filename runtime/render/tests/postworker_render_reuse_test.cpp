@@ -88,20 +88,28 @@ void mechanism(const std::string& mode,const std::filesystem::path& output){
     nlohmann::json result;bool pass=true;
     {
         const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);require(bool(completion->context),"Metal");
-        if(mode=="preview-prefix"){
-            // Exercise Windows preview policy with the real Metal test context.
+        if(mode=="preview-prefix" || mode=="preview-gles"){
+            // Exercise both preview policies with the real Metal test context.
             struct PreviewTarget final : NativeMetalTarget {
                 using NativeMetalTarget::NativeMetalTarget;
+                bool android=false, preserving=true;
                 RenderTargetInfo describe() const noexcept override {
                     auto info=NativeMetalTarget::describe();
-                    info.backend=RenderTargetBackend::kD3D12;
+                    info.backend=android?RenderTargetBackend::kOpenGL:RenderTargetBackend::kD3D12;
+                    if(android){
+                        info.profileId="native-gles-preview";
+                        info.capabilities.supportsPartialUpdate=preserving;
+                    }
                     return info;
                 }
             } target(completion);
             NativeMetalTarget reference(completion);
-            require(target.resize(256,128).code==BackendSubmissionCode::kAccepted &&
-                    reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"preview targets");
+            target.android=mode=="preview-gles";
+            const int width=target.android?3840:256, height=target.android?2160:128;
+            require(target.resize(width,height).code==BackendSubmissionCode::kAccepted &&
+                    reference.resize(width,height).code==BackendSubmissionCode::kAccepted,"preview targets");
             SkiaRenderer candidate,oracle;
+            if(target.android) require(candidate.setRenderCacheOptions(RenderCacheOptions{}),"mobile budget");
             PreviewSurfaceController controller(candidate,target);
             PreviewGeometry g;
             PreviewStyleOverride style;
@@ -118,11 +126,39 @@ void mechanism(const std::string& mode,const std::filesystem::path& output){
                 ink::BrushPreviewDelta c;
                 c.revision=i+1;c.compactConfig.emplace();
                 auto tail=std::make_shared<ink::BrushPreviewDelta::Chunk>();
-                tail->knots={{12,12.+i*7,30000},{210,110.-i*7,35000}};
+                const double offset=target.android?(i/3)*243.:0.;
+                tail->knots={{12,offset+12.+i*7,30000},{210,offset+110.-i*7,35000}};
                 c.compactChunks=tail;
                 require(controller.update(c),"preview update");
                 g=controller.geometry();
                 require(compare()<=4,"unchanged preview prefix replayed");
+            }
+            if(target.android){
+                // The changing tail crosses tile boundaries and old ink.
+                auto replacement=std::make_shared<ink::BrushPreviewDelta::Chunk>();
+                replacement->knots={{10,50,30000},{700,500,35000}};
+                g.contours.back().compactChunks=replacement;
+                require(compare()==2,"tail replacement replayed stable ink");
+                auto frame=target.acquire();
+                frame.frame.surface->getCanvas()->clear(SK_ColorRED);
+                target.release();
+                require(compare()==24,"changed destination reused");
+                style.overrideOpacity=true;
+                style.opacityMultiplier=.37F;
+                require(compare()==24,"opacity change reused");
+                require(compare()==0,"translucent preview replayed");
+                ++g.documentEpoch;
+                require(compare()==24,"document boundary reused");
+                auto other=std::make_shared<NativeMetalCompletion>();
+                GrMtlBackendContext otherBackend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};
+                other->context=GrDirectContexts::MakeMetal(otherBackend);
+                require(bool(other->context),"alternate Metal context");
+                PreviewTarget alternate(other);
+                alternate.android=true;
+                require(alternate.resize(width,height).code==BackendSubmissionCode::kAccepted,"alternate target");
+                require(candidate.renderPreview(alternate,g,style).code==BackendSubmissionCode::kAccepted &&
+                        reusePixels(alternate)==reusePixels(reference),"context switch pixels");
+                require(compare()==24,"returned context reused stale ink");
             }
             std::swap(g.contours[1],g.contours[3]);
             require(compare()==24,"reordered prefix reused");
@@ -134,6 +170,31 @@ void mechanism(const std::string& mode,const std::filesystem::path& output){
             require(compare()==22,"retired stroke survived");
             candidate.clearCompactCache();
             require(compare()==22,"evicted preview reused");
+            if(target.android){
+                target.preserving=false;
+                require(compare()==22,"nonpreserving target reused");
+                target.preserving=true;
+                auto& last=g.contours.back();
+                last.compactConfig->algorithmVersion=4;
+                auto vectorTail=[&](double y){
+                    auto chunk=std::make_shared<ink::BrushPreviewDelta::Chunk>();
+                    chunk->knots={{11,y,30000},{402,y+60,35000},{810,y,31000}};
+                    chunk->contour=ink::compileCompactContour(*last.compactConfig,chunk->knots);
+                    last.compactChunks=chunk;
+                    ++last.revision;
+                };
+                vectorTail(75);
+                compare();
+                vectorTail(600);
+                require(compare()<=3,"mixed V4 tail replayed V1 strokes");
+                require(candidate.compactWork().retainedBytes<=32U*1024*1024,"preview budget");
+                // Oversize damage must fall back without dropping ink.
+                auto diagonal=std::make_shared<ink::BrushPreviewDelta::Chunk>();
+                diagonal->knots={{0,0,30000},{3800,2100,35000}};
+                last.compactConfig->algorithmVersion=1;
+                last.compactChunks=diagonal;
+                require(compare()==22,"oversize tail retained");
+            }
             result["failure"]="preview prefix";
         }else if(mode=="rotation"){
             NativeMetalTarget target(completion),alternate(completion);
