@@ -88,7 +88,93 @@ void mechanism(const std::string& mode,const std::filesystem::path& output){
     nlohmann::json result;bool pass=true;
     {
         const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);require(bool(completion->context),"Metal");
-        if(mode=="canonical"){
+        if(mode=="preview-prefix"){
+            // Exercise Windows preview policy with the real Metal test context.
+            struct PreviewTarget final : NativeMetalTarget {
+                using NativeMetalTarget::NativeMetalTarget;
+                RenderTargetInfo describe() const noexcept override {
+                    auto info=NativeMetalTarget::describe();
+                    info.backend=RenderTargetBackend::kD3D12;
+                    return info;
+                }
+            } target(completion);
+            NativeMetalTarget reference(completion);
+            require(target.resize(256,128).code==BackendSubmissionCode::kAccepted &&
+                    reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"preview targets");
+            SkiaRenderer candidate,oracle;
+            PreviewSurfaceController controller(candidate,target);
+            PreviewGeometry g;
+            PreviewStyleOverride style;
+            auto compare=[&]{
+                ++g.revision;
+                const auto start=candidate.compactWork().generatedKnots;
+                require(candidate.renderPreview(target,g,style).code==BackendSubmissionCode::kAccepted &&
+                        oracle.renderPreview(reference,g,style).code==BackendSubmissionCode::kAccepted,"preview draw");
+                require(reusePixels(target)==reusePixels(reference),"prefix differs from full preview");
+                return candidate.compactWork().generatedKnots-start;
+            };
+            for(unsigned i=0;i<12;++i){
+                require(controller.begin(1,i+1,1,target.generation()),"preview begin");
+                ink::BrushPreviewDelta c;
+                c.revision=i+1;c.compactConfig.emplace();
+                auto tail=std::make_shared<ink::BrushPreviewDelta::Chunk>();
+                tail->knots={{12,12.+i*7,30000},{210,110.-i*7,35000}};
+                c.compactChunks=tail;
+                require(controller.update(c),"preview update");
+                g=controller.geometry();
+                require(compare()<=4,"unchanged preview prefix replayed");
+            }
+            std::swap(g.contours[1],g.contours[3]);
+            require(compare()==24,"reordered prefix reused");
+            style.green=.1F;
+            require(compare()==24,"tint change reused");
+            g.viewport.translationX=3;
+            require(compare()==24,"pan reused");
+            g.contours.erase(g.contours.begin());
+            require(compare()==22,"retired stroke survived");
+            candidate.clearCompactCache();
+            require(compare()==22,"evicted preview reused");
+            result["failure"]="preview prefix";
+        }else if(mode=="rotation"){
+            NativeMetalTarget target(completion),alternate(completion);
+            require(target.resize(256,128).code==BackendSubmissionCode::kAccepted &&
+                    alternate.resize(256,128).code==BackendSubmissionCode::kAccepted,"drawable pair");
+            SkiaRenderer renderer;
+            RenderCacheOptions options;
+            options.maxEntries=8;
+            renderer.setRenderCacheOptions(options);
+            RenderPreparationBudget slice;
+            const auto original=reusePlan(8,0);
+            auto draw=original.referenceDrawList;
+            draw.entries.erase(draw.entries.begin()); // Exclude the shape backdrop.
+            const FramePlan plan{original.frame,std::move(draw),{},false,true};
+            drainCanonical(renderer,target,plan,slice);
+            const auto expected=reusePixels(target);
+            const auto before=renderer.renderCacheWork();
+            require(before.rasterizedGroups>0,"missing cold rasterization");
+
+            // Keep the provider address and generation stable while rotating
+            // between unrelated drawables in the same GPU context.
+            alternate.acquire().frame.surface->getCanvas()->clear(SK_ColorMAGENTA);
+            alternate.release();
+            std::swap(target,alternate);
+            drainCanonical(renderer,target,plan,slice);
+            const auto after=renderer.renderCacheWork();
+            require(reusePixels(target)==expected,"rotated drawable lost pixels");
+            require(after.rasterizedGroups==before.rasterizedGroups &&
+                    after.preparationCoverageSteps==before.preparationCoverageSteps,
+                    "drawable rotation rerasterized unchanged ink");
+            require(target.advanceGeneration().code==BackendSubmissionCode::kAccepted,"surface generation");
+            const auto renewed=reusePlan(8,0,1,target.generation());
+            auto updated=renewed.referenceDrawList;
+            updated.entries.erase(updated.entries.begin());
+            drainCanonical(renderer,target,{renewed.frame,std::move(updated),{},false,true},slice);
+            require(renderer.renderCacheWork().rasterizedGroups>after.rasterizedGroups,
+                    "new surface generation reused old crops");
+            result["failure"]="drawable rotation";
+            result["cold_groups"]=before.rasterizedGroups;
+            result["rotation_groups"]=after.rasterizedGroups-before.rasterizedGroups;
+        }else if(mode=="canonical"){
             std::uint64_t one=0;for(unsigned copies:{1U,8U}){
                 NativeMetalTarget target(completion),reference(completion);require(target.resize(256,128).code==BackendSubmissionCode::kAccepted&&reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"targets");
                 SkiaRenderer renderer,oracle;RenderCacheOptions options;options.maxEntries=copies; // Force original whole-body job rather than per-object tile layers.
