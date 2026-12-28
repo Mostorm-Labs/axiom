@@ -1,17 +1,15 @@
+param([switch]$Recheck)
 $ErrorActionPreference = 'Stop'
-# Only Axiom-specific, operator-provided configuration. Never select by discovery.
-function Get-ApprovedValue($key, $configured) {
-    $machine = [Environment]::GetEnvironmentVariable($key,'Machine')
-    if ($configured -and $machine -and $configured -ine $machine) { return '' }
-    if ($configured) { return $configured }
-    return $machine
+. "$PSScriptRoot/compatibility.ps1"
+if ($env:COMPUTERNAME -ine 'DESKTOP-K2JOAVI' -or $env:RUNNER_NAME -cne 'windows-ci-01') {
+    throw 'Unexpected rehearsal host'
 }
-$env:AXIOM_UI_SID = Get-ApprovedValue 'AXIOM_UI_SID' $env:AXIOM_UI_SID
-$env:WINDOWS_SIGNER_SHA256 = Get-ApprovedValue 'AXIOM_WINDOWS_SIGNER_SHA256' $env:WINDOWS_SIGNER_SHA256
-if ($MyInvocation.InvocationName -eq '.') { return }
 function Measure-Check($label, [scriptblock]$probe) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    try { $ok = [bool](& $probe) } catch { $ok = $false }
+    try {
+        $result = @(& $probe)
+        $ok = $result.Count -eq 1 -and $result[0] -is [bool] -and $result[0]
+    } catch { $ok = $false }
     $status = if ($ok) { 'PASS' } else { 'MISSING or unavailable' }
     $line = "- $label - $status ($($timer.ElapsedMilliseconds) ms)"
     Write-Output $line | Out-Host
@@ -24,6 +22,7 @@ $tools = Measure-Check 'MSVC 14.51 x64' {
 }
 $scheduler = Measure-Check 'Task Scheduler service' { (Get-Service Schedule).Status -eq 'Running' }
 $console = Measure-Check 'Session 1 active and unlocked' {
+    if (!('AxiomConsole' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -42,22 +41,61 @@ public static class AxiomConsole {
     }
 }
 '@
+    }
     [AxiomConsole]::Ready()
 }
-$sid = Measure-Check 'Approved Axiom UI SID configured' { $env:AXIOM_UI_SID -cmatch '^S-1-5-21-\d+-\d+-\d+-\d+$' }
-$desktop = Measure-Check 'Dedicated Axiom desktop identity' {
+# One GitHub runner serializes RX and Axiom. Also refuse an orphaned desktop worker.
+$idle = Measure-Check 'No active RX or Axiom desktop task' {
+    $filter = "CommandLine LIKE '%Invoke-NearCastRxDesktopTests.ps1%' OR CommandLine LIKE '%AxiomUI-%Run.cmd%'"
+    @(Get-CimInstance Win32_Process -Filter $filter -Property ProcessId).Count -eq 0
+}
+$sidConfigured = $env:AXIOM_UI_SID
+$sidMachine = [Environment]::GetEnvironmentVariable('AXIOM_UI_SID','Machine')
+$sidLabel = if ($sidConfigured -or $sidMachine) { 'Explicit UI SID valid and consistent' } else { 'Fixed RX local account enabled' }
+$sid = Measure-Check $sidLabel {
+    $env:AXIOM_UI_SID = Resolve-AxiomSetting $sidConfigured $sidMachine { Get-RxDesktopSid }
+    $env:AXIOM_UI_SID -cmatch '^S-1-5-21-\d+-\d+-\d+-\d+$'
+}
+$desktop = Measure-Check 'Session 1 matches approved non-admin desktop distinct from service' {
+    if (!$sid) { return $false }
     . "$PSScriptRoot/identity.ps1"
+    Test-OrdinaryDesktop $ui.Value
+}
+$pinConfigured = $env:WINDOWS_SIGNER_SHA256
+$pinMachine = [Environment]::GetEnvironmentVariable('AXIOM_WINDOWS_SIGNER_SHA256','Machine')
+$pinLabel = if ($pinConfigured -or $pinMachine) { 'Explicit signer pin valid and consistent' } else { 'Fixed RX public leaf readable with trusted owner and ACL' }
+$pin = Measure-Check $pinLabel {
+    $env:WINDOWS_SIGNER_SHA256 = Resolve-AxiomSetting $pinConfigured $pinMachine { Get-LeafDigest (Get-RxLeaf) }
+    $env:WINDOWS_SIGNER_SHA256 -match '^[0-9a-f]{64}$'
+}
+$store = @{}
+$match = Measure-Check 'Exactly one CurrentUser My leaf matches DER SHA256' {
+    if (!$pin) { return $false }
+    $found = @(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {
+        (Get-LeafDigest $_) -ieq $env:WINDOWS_SIGNER_SHA256
+    })
+    if ($found.Count -ne 1) { return $false }
+    $store.leaf = $found[0]
     $true
 }
-$pin = Measure-Check 'Approved Axiom leaf SHA256 configured' { $env:WINDOWS_SIGNER_SHA256 -match '^[0-9a-f]{64}$' }
-$cert = Measure-Check 'CurrentUser matching code signing certificate with private key' {
-    $hash = [Security.Cryptography.SHA256]::Create()
-    $now = Get-Date
-    @(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {
-        $_.HasPrivateKey -and $_.NotBefore -le $now -and $_.NotAfter -gt $now -and
-        [BitConverter]::ToString($hash.ComputeHash($_.RawData)).Replace('-', '') -ieq $env:WINDOWS_SIGNER_SHA256
-    }).Count -eq 1
+$valid = Measure-Check 'Matching certificate in validity period with code signing EKU' {
+    $match -and (Test-AxiomLeaf $store.leaf $env:WINDOWS_SIGNER_SHA256)
 }
-if (!$tools -or !$scheduler -or !$console -or !$sid -or !$desktop -or !$pin -or !$cert) {
-    throw 'Preflight incomplete. Build, interactive tests, signing, timestamp and package checks not run.'
+$available = Measure-Check 'Matching service certificate reports private key association' {
+    $match -and $store.leaf.HasPrivateKey
+}
+if (!$tools -or !$scheduler -or !$console -or !$idle -or !$desktop -or !$valid -or !$available) {
+    throw 'Incomplete compatibility checks. No further desktop or signing operations.'
+}
+# Bind both rounds without exporting either identifier to GitHub or future jobs.
+$binding = "$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$env:AXIOM_UI_SID/$env:WINDOWS_SIGNER_SHA256"
+$hash = [Security.Cryptography.SHA256]::Create()
+$seal = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($binding)))
+$receipt = Join-Path $env:RUNNER_TEMP "axiom-check-$env:GITHUB_RUN_ID"
+if ($Recheck) {
+    if ([IO.File]::ReadAllText($receipt) -cne $seal) { throw 'Rehearsal identity changed' }
+} else {
+    $stream = [IO.File]::Open($receipt,'CreateNew','Write','None')
+    try { $bytes = [Text.Encoding]::ASCII.GetBytes($seal); $stream.Write($bytes,0,$bytes.Length) }
+    finally { $stream.Dispose() }
 }

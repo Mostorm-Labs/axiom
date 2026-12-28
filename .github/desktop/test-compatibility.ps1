@@ -1,0 +1,32 @@
+# Synthetic data only. Suitable for a non-Windows PowerShell host.
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/compatibility.ps1"
+function Assert-Check([bool]$condition) {
+    if (!$condition) { throw 'Compatibility assertion failed' }
+}
+Assert-Check ((Resolve-AxiomSetting '' '' { 'fallback' }) -eq 'fallback')
+foreach ($pair in @(@('a',''),@('','a'),@('a','A'))) {
+    Assert-Check ((Resolve-AxiomSetting $pair[0] $pair[1] { throw 'Unexpected fallback' }) -eq 'a')
+}
+$failed = $false
+try { $null = Resolve-AxiomSetting 'a' 'b' { 'fallback' } } catch { $failed = $true }
+Assert-Check $failed
+$leaf = [pscustomobject]@{
+    RawData = [byte[]](1,2,3)
+    NotBefore = (Get-Date).AddDays(-1)
+    NotAfter = (Get-Date).AddDays(1)
+    Extensions = @([pscustomobject]@{
+        Oid = @{Value='2.5.29.37'}
+        EnhancedKeyUsages = @([pscustomobject]@{Value='1.3.6.1.5.5.7.3.3'})
+    })
+}
+$pin = Get-LeafDigest $leaf
+Assert-Check ($pin.Length -eq 64)
+Assert-Check (Test-AxiomLeaf $leaf $pin)
+Assert-Check (!(Test-AxiomLeaf $leaf 'wrong'))
+$leaf.NotAfter = (Get-Date).AddMinutes(-1)
+Assert-Check (!(Test-AxiomLeaf $leaf $pin))
+$leaf.NotAfter = (Get-Date).AddDays(1)
+$leaf.Extensions = @()
+Assert-Check (!(Test-AxiomLeaf $leaf $pin))
+Assert-Check (!(Test-RxPath ([pscustomobject]@{Attributes=[IO.FileAttributes]::ReparsePoint})))

@@ -378,13 +378,21 @@ Before use, the operator must confirm the windows-build-signing group restricts
 access to trusted workflows, including this exact main entry in this public repo.
 
 The job checks MSVC 14.51, Task Scheduler, active unlocked console Session 1,
-the dedicated non-admin Axiom desktop SID (`AXIOM_UI_SID`) and the authorized
+the approved non-admin desktop SID (`AXIOM_UI_SID`) and the authorized
 CurrentUser code signing certificate (leaf DER `AXIOM_WINDOWS_SIGNER_SHA256`).
-Both values come from approved Actions variables or pre-existing machine-level
-Axiom environment values. Missing or conflicting values stop the run. The job
-never chooses an account or certificate from discovery. Check the redacted
-preflight summary before diagnosing skipped steps. Actual private-key access
-and timestamping are only proved after successful UI tests.
+Explicit Actions and machine values take precedence and must agree. Only a
+missing value can use its fixed RX default on CI-01. The enabled local
+NearCastRxUi account must match the unlocked desktop and be distinct from
+the service. The public leaf at `C:\DevTools\AutoSigning\cer.cer` must pass
+owner, write ACL and reparse checks. Its DER SHA-256 must match one valid
+code-signing certificate with a key association in the service profile.
+The job never runs AutoSign or imports a key.
+
+The runner serializes jobs. Preflight checks for leftover desktop tasks and
+binds both identities to this run, repeating the checks before and after each
+desktop round. Keep the console idle. The job summary reports checks and
+durations without identity values. Only signing after UI acceptance proves
+actual key access and timestamping. No machine or Actions settings are saved.
 
 The service runs 33 cases and FC08. The limited desktop runs the adapter,
 installed and ZIP consumers, and the packaged Demo's HWND object assertions.

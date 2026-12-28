@@ -31,6 +31,26 @@ class Rehearsal(unittest.TestCase):
         self.assertFalse(matches(white, black[:1]+white[1:], white))
         self.assertFalse(matches([], [], []))
 
+    def test_compatibility_is_local_and_redacted(self):
+        root = Path(__file__).parent
+        checks = (root/'readiness.ps1').read_text()
+        helper = (root/'compatibility.ps1').read_text()
+        self.assertIn("Get-LocalUser -Name 'NearCastRxUi'", helper)
+        self.assertIn(r'C:\DevTools\AutoSigning\cer.cer', helper)
+        self.assertIn('Test-RxPath $item', helper)
+        self.assertIn("Invoke-NearCastRxDesktopTests.ps1", checks)
+        self.assertIn('Rehearsal identity changed', checks)
+        for forbidden in ('GITHUB_ENV', 'GITHUB_OUTPUT', 'AutoSign.bat', 'Export-Pfx', 'SetEnvironmentVariable'):
+            self.assertNotIn(forbidden, checks + helper)
+        for line in (checks + helper).splitlines():
+            if 'Write-' in line or 'Out-File' in line or 'throw ' in line:
+                self.assertNotIn('$env:AXIOM_UI_SID', line)
+                self.assertNotIn('$env:WINDOWS_SIGNER_SHA256', line)
+        rounds = (root/'round.ps1').read_text()
+        self.assertEqual(rounds.count('readiness.ps1'), 2)
+        self.assertLess(rounds.index('dispatch.ps1'), rounds.rindex('readiness.ps1'))
+        self.assertLess(rounds.rindex('readiness.ps1'), rounds.index('finish.py'))
+
     def test_no_publication(self):
         workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
         for forbidden in ('pull_request', 'inputs:', 'secrets.', 'upload-artifact', 'write', 'windows-ci-02'):

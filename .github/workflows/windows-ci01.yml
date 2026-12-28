@@ -9,7 +9,7 @@ jobs:
   rehearse:
     if: >-
       github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
-      github.ref == 'refs/heads/main' && github.actor == 'luckievan' &&
+      github.ref == 'refs/heads/main' && github.actor == 'luckievan' && github.actor_id == '136231429' &&
       github.triggering_actor == github.actor && github.run_attempt == 1 &&
       github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@refs/heads/main' &&
       github.workflow_sha == github.sha
@@ -121,6 +121,6 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($p in "$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID") {
+          foreach ($p in "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID") {
             if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
           }
