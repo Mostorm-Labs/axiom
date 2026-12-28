@@ -1004,11 +1004,21 @@ bool SkiaRenderer::presentLiveEraseOverview(SkiaSurfaceProvider& provider, const
 
 struct SkiaRenderer::CompactCache final {
     // While canonical preparation is pending the preview may contain many
-    // completed strokes. Retain their ordered result, never the changing tail.
+    // completed strokes. Retain their ordered result separately from the tail.
     struct Stamp {
         std::uint64_t session, revision, seed;
         std::weak_ptr<const ink::BrushPreviewDelta::Chunk> chunks;
         foundation::InkBrushConfig paint;
+
+        static Stamp capture(const PreviewGeometry::Contour& c, const PreviewStyleOverride& style) {
+            return {c.session, c.revision, c.compactSeed, c.compactChunks,
+                    internal::previewCompactConfig(*c.compactConfig, style)};
+        }
+        bool matches(const PreviewGeometry::Contour& c, const PreviewStyleOverride& style) const {
+            return session == c.session && revision == c.revision && seed == c.compactSeed &&
+                chunks.lock() == c.compactChunks &&
+                paint == internal::previewCompactConfig(*c.compactConfig, style);
+        }
     };
     struct Prefix {
         const SkiaSurfaceProvider* provider;
@@ -1017,18 +1027,21 @@ struct SkiaRenderer::CompactCache final {
         std::vector<Stamp> stamps;
         resources::ResourceLease lease;
         sk_sp<SkImage> pixels;
+        SkIRect bounds;
+        std::uint32_t contents = 0;
+        std::optional<Stamp> tail;
+
+        std::uint64_t bytes() const {
+            return std::uint64_t(bounds.width()) * bounds.height() * 4;
+        }
 
         bool matches(const SkiaSurfaceProvider& owner, SkSurface& surface,
                      const PreviewGeometry& g, const PreviewStyleOverride& style) const {
             if (provider != &owner || context != surface.recordingContext() ||
                 document != g.documentEpoch || stamps.size() >= g.contours.size() ||
-                pixels->imageInfo() != surface.imageInfo()) return false;
+                pixels->imageInfo() != surface.imageInfo().makeDimensions(bounds.size())) return false;
             for (std::size_t i = 0; i < stamps.size(); ++i) {
-                const auto& c = g.contours[i];
-                const auto& stamp = stamps[i];
-                if (stamp.session != c.session || stamp.revision != c.revision ||
-                    stamp.seed != c.compactSeed || stamp.chunks.lock() != c.compactChunks ||
-                    stamp.paint != internal::previewCompactConfig(*c.compactConfig, style)) return false;
+                if (!stamps[i].matches(g.contours[i], style)) return false;
             }
             return true;
         }
@@ -1038,21 +1051,20 @@ struct SkiaRenderer::CompactCache final {
     void rememberPrefix(SkiaSurfaceProvider& provider, SkSurface& surface,
                         const PreviewGeometry& g, const PreviewStyleOverride& style,
                         const std::shared_ptr<resources::ResourceBudgetManager>& budget,
-                        std::size_t bytes) {
+                        std::size_t bytes, SkIRect bounds) {
         prefix.reset();
         try {
             const auto token = budget->reserve(resources::ResourceClass::kRaster, bytes, false);
             if (!token) return;
             Prefix next{&provider, surface.recordingContext(), g.documentEpoch, {},
-                        resources::ResourceLease(budget, *token), {}};
+                        resources::ResourceLease(budget, *token), {}, bounds, 0, {}};
             if (!next.lease.markGpuUse()) return;
             next.stamps.reserve(g.contours.size() - 1);
             for (std::size_t i = 0; i + 1 < g.contours.size(); ++i) {
-                const auto& c = g.contours[i];
-                next.stamps.push_back({c.session, c.revision, c.compactSeed, c.compactChunks,
-                                      internal::previewCompactConfig(*c.compactConfig, style)});
+                next.stamps.push_back(Stamp::capture(g.contours[i], style));
             }
-            next.pixels = surface.makeImageSnapshot();
+            next.pixels = bounds == SkIRect::MakeWH(surface.width(), surface.height())
+                ? surface.makeImageSnapshot() : surface.makeImageSnapshot(bounds);
             if (next.pixels) prefix.emplace(std::move(next));
         } catch (const std::bad_alloc&) {
             // Optional cache. The destination already contains this prefix.
@@ -1117,7 +1129,8 @@ struct SkiaRenderer::CompactCache final {
         }
     }
     std::uint64_t retainedBytes(std::uint64_t planeBytes) const {
-        auto bytes = planeBytes * (entries.size() + prefix.has_value());
+        auto bytes = planeBytes * entries.size();
+        if (prefix) bytes += prefix->bytes();
         for (const auto& [session, coverage] : v4) bytes += coverage.bytes();
         return bytes;
     }
@@ -1162,10 +1175,12 @@ bool SkiaRenderer::applyCompactInvalidations(const SkiaSurfaceProvider* provider
     if (compactInvalidAll_) {
         compactCache_.reset();
     } else if (compactCache_) {
-        if (const auto& prefix = compactCache_->prefix; prefix &&
-            std::any_of(prefix->stamps.begin(), prefix->stamps.end(), [&](const auto& stamp) {
-                return std::find(sessions.begin(), sessions.end(), stamp.session) != sessions.end();
-            })) compactCache_->prefix.reset();
+        const auto invalid = [&](const auto& stamp) {
+            return std::find(sessions.begin(), sessions.end(), stamp.session) != sessions.end();
+        };
+        if (auto& prefix = compactCache_->prefix; prefix &&
+            ((prefix->tail && invalid(*prefix->tail)) ||
+             std::any_of(prefix->stamps.begin(), prefix->stamps.end(), invalid))) prefix.reset();
         for (const auto session : sessions) {
             compactCache_->v4.erase(session);
             compactCache_->entries.erase(session);
@@ -3531,6 +3546,10 @@ bool SkiaRenderer::drawPreviewContours(SkiaSurfaceProvider& provider, SkSurface&
     const bool hasCompact = std::any_of(geometry.contours.begin(), geometry.contours.end(),
         [&](const auto& c) { return c.compactConfig && c.compactChunks && !internal::isGpuMaterialContour(c, surface); });
     bool retainPrefix = false;
+    bool partial = false;
+    bool preserveSurface = false;
+    auto bounds = SkIRect::MakeWH(info.width(), info.height());
+    auto prefixBytes = planeBytes;
     if (hasCompact) {
         if (!compactCache_ || compactCache_->generation != geometry.surfaceGeneration.value() ||
             compactCache_->scale != geometry.viewport.scale || compactCache_->x != geometry.viewport.translationX ||
@@ -3554,17 +3573,39 @@ bool SkiaRenderer::drawPreviewContours(SkiaSurfaceProvider& provider, SkSurface&
         // Keep the same legacy coverage path: at <=8 MiB a stable and a
         // temporary plane must still fit. Larger views use clipped tiles.
         const auto legacyBytes = planeBytes <= (8U << 20) ? 2 * planeBytes : 256U * 256 * 4;
+        const auto target = provider.describe();
+        // Android presents from a persistent offscreen surface. Preserve only
+        // the pixels under the mutable contour, even on a 4K display.
+        partial = target.backend == RenderTargetBackend::kOpenGL &&
+            target.capabilities.supportsPartialUpdate && target.profileId == "native-gles-preview" &&
+            planeBytes > (8U << 20);
         retainPrefix = renderCacheOptions_.enabled && geometry.contours.size() >= 2 &&
             geometry.contours.size() <= 128 && canvas->isClipRect() &&
             canvas->getDeviceClipBounds() == SkIRect::MakeWH(info.width(), info.height()) &&
-            provider.describe().backend == RenderTargetBackend::kD3D12 && surface.recordingContext() &&
-            planeBytes <= renderCacheOptions_.maxEntryBytes && planeBytes + scratchBytes + legacyBytes <= available &&
+            (partial || target.backend == RenderTargetBackend::kD3D12) && surface.recordingContext() &&
             std::all_of(geometry.contours.begin(), geometry.contours.end(), [](const auto& c) {
                 return c.compactChunks && c.compactConfig && (c.compactConfig->algorithmVersion == 1 ||
                                                              c.compactConfig->algorithmVersion == 4);
             });
-        if (!retainPrefix) compactCache_->prefix.reset();
-        compactCache_->prepare(geometry, surface, planeBytes, scratchBytes, available - (retainPrefix ? planeBytes : 0));
+        if (retainPrefix && partial) {
+            bounds = internal::CompactPreviewCoverage::tailDamage(
+                geometry.contours.back(), canvas->getTotalMatrix(), bounds);
+            prefixBytes = std::uint64_t(bounds.width()) * bounds.height() * 4;
+        }
+        retainPrefix = retainPrefix && prefixBytes && prefixBytes <= renderCacheOptions_.maxEntryBytes &&
+            prefixBytes + scratchBytes + legacyBytes <= available;
+        auto& prior = compactCache_->prefix;
+        if (prior && (!retainPrefix || partial != prior->tail.has_value() ||
+            prior->bytes() + scratchBytes + legacyBytes > available ||
+            (partial && (!prior->contents || prior->contents != surface.generationID())) ||
+            !prior->matches(provider, surface, geometry, style) || !prior->lease.markGpuUse())) {
+            prior.reset();
+        }
+        preserveSurface = partial && prior.has_value();
+        // The previous patch may be larger than its replacement. The lease
+        // manager also accounts for pending GPU reads after replacement.
+        const auto reserved = retainPrefix ? std::max(prefixBytes, prior ? prior->bytes() : 0) : 0;
+        compactCache_->prepare(geometry, surface, planeBytes, scratchBytes, available - reserved);
     } else {
         compactCache_.reset();
     }
@@ -3576,7 +3617,7 @@ bool SkiaRenderer::drawPreviewContours(SkiaSurfaceProvider& provider, SkSurface&
         }
     }
     if (!soleV4) {
-        canvas->clear(SK_ColorTRANSPARENT);
+        if (!preserveSurface) canvas->clear(SK_ColorTRANSPARENT);
         if (compactCache_) for (auto& [session, coverage] : compactCache_->v4) coverage.invalidateDisplay();
     }
     SkPaint paint;
@@ -3724,19 +3765,31 @@ bool SkiaRenderer::drawPreviewContours(SkiaSurfaceProvider& provider, SkSurface&
         std::size_t first = 0;
         if (retainPrefix && compactCache_->prefix) {
             const auto& prior = *compactCache_->prefix;
-            if (prior.matches(provider, surface, geometry, style) && prior.lease.markGpuUse()) {
+            // An append can keep the entire prior frame. On replacement,
+            // restore the saved region before drawing the new tail.
+            if (preserveSurface && prior.tail->matches(geometry.contours[prior.stamps.size()], style)) {
+                first = prior.stamps.size() + 1;
+            } else {
                 SkAutoCanvasRestore restore(canvas, true);
                 canvas->resetMatrix();
                 SkPaint copy;
                 copy.setBlendMode(SkBlendMode::kSrc);
-                canvas->drawImage(prior.pixels, 0, 0, SkSamplingOptions{}, &copy);
+                canvas->drawImage(prior.pixels, static_cast<SkScalar>(prior.bounds.left()),
+                                  static_cast<SkScalar>(prior.bounds.top()), SkSamplingOptions{}, &copy);
                 first = prior.stamps.size();
             }
         }
         for (auto i = first; i < geometry.contours.size(); ++i) {
-            if (retainPrefix && i + 1 == geometry.contours.size() && i != first)
-                compactCache_->rememberPrefix(provider, surface, geometry, style, resourceBudget_, planeBytes);
+            if (retainPrefix && i + 1 == geometry.contours.size()) {
+                const auto& prior = compactCache_->prefix;
+                if (!prior || prior->stamps.size() != i || prior->bounds != bounds)
+                    compactCache_->rememberPrefix(provider, surface, geometry, style, resourceBudget_, prefixBytes, bounds);
+            }
             drawContour(geometry.contours[i]);
+        }
+        if (partial && compactCache_->prefix) {
+            compactCache_->prefix->contents = surface.generationID();
+            compactCache_->prefix->tail = CompactCache::Stamp::capture(geometry.contours.back(), style);
         }
     } else {
         if (geometry.dabs.empty()) drawOutline(geometry.outline, paint);

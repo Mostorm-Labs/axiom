@@ -12,6 +12,7 @@ namespace canvas::render::internal {
 class CompactPreviewCoverage final {
 public:
     // Reserve the largest required temporary before clearing any provider pixels.
+    static SkIRect tailDamage(const PreviewGeometry::Contour&, const SkMatrix&, const SkIRect& viewport);
     static SkISize scratchSize(const PreviewGeometry&, const SkMatrix&, const SkIRect& viewport);
     void draw(SkiaSurfaceProvider&, SkSurface&, const PreviewGeometry&,
               const PreviewGeometry::Contour&, const foundation::InkBrushConfig&,
