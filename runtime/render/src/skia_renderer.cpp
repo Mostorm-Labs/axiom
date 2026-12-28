@@ -3774,7 +3774,8 @@ bool SkiaRenderer::drawPreviewContours(SkiaSurfaceProvider& provider, SkSurface&
                 canvas->resetMatrix();
                 SkPaint copy;
                 copy.setBlendMode(SkBlendMode::kSrc);
-                canvas->drawImage(prior.pixels, prior.bounds.left(), prior.bounds.top(), SkSamplingOptions{}, &copy);
+                canvas->drawImage(prior.pixels, static_cast<SkScalar>(prior.bounds.left()),
+                                  static_cast<SkScalar>(prior.bounds.top()), SkSamplingOptions{}, &copy);
                 first = prior.stamps.size();
             }
         }

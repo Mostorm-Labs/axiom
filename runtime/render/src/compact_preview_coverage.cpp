@@ -149,7 +149,9 @@ SkIRect CompactPreviewCoverage::tailDamage(const PreviewGeometry::Contour& c,
     const auto tile = kCompactCoverageTileExtent / compactCoverageScale(config, true);
     for (int y = 0; y < viewport.height(); y += tile)
         for (int x = 0; x < viewport.width(); x += tile)
-            if (SkRect::Intersects(device, SkRect::MakeXYWH(x, y, tile, tile)))
+            if (SkRect::Intersects(device, SkRect::MakeXYWH(
+                    static_cast<SkScalar>(x), static_cast<SkScalar>(y),
+                    static_cast<SkScalar>(tile), static_cast<SkScalar>(tile))))
                 damage.join(SkIRect::MakeXYWH(x, y, tile, tile));
     damage.intersect(viewport);
     return damage;
