@@ -108,12 +108,13 @@ void mechanism(const std::string& mode,const std::filesystem::path& output){
             RenderCacheOptions disabled;disabled.enabled=false;
             oracle.setRenderCacheOptions(disabled);
             std::uint64_t version=0;
-            const auto draw=[&](int cut,double shift=0,double dy=0,bool overlap=false) {
+            const auto draw=[&](int cut,double shift=0,double dy=0,bool overlap=false,bool wide=false) {
                 ++version;
                 semantic::CompactStrokeContent content;
                 content.stroke.seed=1;
                 content.stroke.config.opacity=.61;
                 content.stroke.knots={{14,19,9800},{99,57+dy,26000},{198,44,42000},{239,116,33000}};
+                if(wide)content.stroke.knots={{4,62,35000},{110,70,41000},{249,62,38000}};
                 semantic::ObjectRecord stroke;
                 stroke.id=ObjectId::fromUint64(75);
                 stroke.kind=semantic::ObjectKind::kVectorStroke;
@@ -146,7 +147,7 @@ void mechanism(const std::string& mode,const std::filesystem::path& output){
                         scene::ImmutableValue<semantic::CompactStrokeContent>::alias(next.content)}});
                 }
                 foundation::DocumentBackground background;
-                if(overlap)background.color={.84F,.81F,.73F,1};
+                if(overlap||wide)background.color={.84F,.81F,.73F,1};
                 FramePlan plan{frame,std::move(list),background,false,true};
                 if(overlap){
                     require(candidate.renderFrame(target,plan).code==BackendSubmissionCode::kAccepted,"V1 repair");
@@ -281,6 +282,123 @@ void mechanism(const std::string& mode,const std::filesystem::path& output){
                 require(stats.roundCoverageHits>=6 && !stats.roundCoverageBuilds,"V1 handoff rerasterized");
                 committed.clear();
                 require(!canonicalBudget->used(),"V1 transfer leaked quota");
+                limits.roundTextureBytes=128*1024;
+                auto* exact=committed.get(entry,matrix,limits,canonicalBudget,stats,true);
+                auto tile=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(256,256));
+                require(exact && tile,"pack fixture");
+                for(int i=0;i<4;++i){
+                    tile->getCanvas()->clear(0xff222222U+i*0x111111U);
+                    require(bool(exact->remember(i*256,0,*tile)),"pack input");
+                }
+                auto epoch=canonicalBudget->beginGpuEpoch();
+                require(bool(epoch),"pack epoch");
+                int lane=-1;
+                auto* ctx=completion->context.get();
+                require(!exact->packed(ctx,0,0,256,256,lane),"pack ignored low quota");
+                limits.roundTextureBytes=512*1024;
+                exact=committed.get(entry,matrix,limits,canonicalBudget,stats,true);
+                for(int i=0;i<4;++i){
+                    require(exact && exact->packed(ctx,i*256,0,256,256,lane) && lane==i,"pack lane");
+                }
+                require(stats.roundTextureUploads==1 && stats.roundTextureHits==3 &&
+                        stats.roundTextureUploadBytes==256*256*4,"pack accounting");
+                require(canonicalBudget->endGpuEpoch(*epoch),"end pack epoch");
+                require(!exact->packed(ctx,0,0,256,256,lane),"retention without epoch");
+                committed.clear();
+                require(canonicalBudget->used()>0,"in-flight pack lost charge");
+                ctx->flushAndSubmit(GrSyncCpu::kYes);
+                require(canonicalBudget->completeGpuEpoch(*epoch) && !canonicalBudget->used(),"pack retirement");
+                // An over-budget stroke must not switch a resident masked
+                // crop to Direct merely because its first tile fitted.
+                limits.roundTextureBytes=0;
+                limits.maxBytes=400*1024;
+                auto* partial=committed.get(entry,matrix,limits,canonicalBudget,stats,true);
+                require(partial && partial->remember(0,0,*tile),"partial prefix missing");
+                require(!partial->remember(256,0,*tile),"partial fixture did not exhaust quota");
+                require(!committed.get(entry,matrix,limits,canonicalBudget,stats,false),
+                        "partial coverage changed mask rounding");
+                require(partial->lookup(0,0,256,256)!=nullptr,"prefix reuse lost");
+                committed.clear();
+                require(!canonicalBudget->used(),"partial prefix leaked quota");
+            }
+            // First contact must keep the same clip, premultiplication and
+            // coverage interpolation after a mask replacement across a seam.
+            RenderCacheOptions packed;
+            packed.roundTextureBytes=2*1024*1024;
+            require(candidate.setRenderCacheOptions(packed),"packed V1 limits");
+            const auto across=draw(82,0,0,false,true);
+            const auto beforePack=candidate.renderCacheWork();
+            const auto nextCut=draw(90,0,0,false,true);
+            require(nextCut!=across,"V1 seam was not cut");
+            require(draw(82,0,0,false,true)==across,"V1 seam repair did not restore prior mask");
+            const auto afterPack=candidate.renderCacheWork();
+            require(afterPack.roundTextureUploads>beforePack.roundTextureUploads &&
+                    afterPack.roundTextureHits>beforePack.roundTextureHits,"V1 texture not shared");
+            require(afterPack.roundRepairFrames>beforePack.roundRepairFrames,"V1 repair was bypassed");
+            require(afterPack.roundRepairPixels-beforePack.roundRepairPixels<2*768*384,"full frame repair");
+            // A streamed prefix is disposable while scratch still contains a
+            // partial body. Compare both handoffs with an independent rebuild.
+            const auto layers=[&](bool masked){
+                const semantic::SemanticGeneration generation{++version};
+                FrameState frame{ViewId{1},CameraState{{128,64},1,0,CameraGeneration{1}},{0,0,256,128},
+                    {256,128,768,384,3,1},generation,SceneRevision{version},
+                    SurfaceGeneration{target.generation()},MetricsGeneration{1},FrameId{version},{0,0,256,128}};
+                ReferenceDrawList list{frame};
+                list.viewportClip={0,0,256,128};
+                for(int i=0;i<12;++i){
+                    semantic::CompactStrokeContent content;
+                    content.stroke.seed=i+1;
+                    content.stroke.config.opacity=.61;
+                    const double y=10+9*i;
+                    content.stroke.knots={{4,y,35000},{110,y+7,41000},{249,y,38000}};
+                    semantic::ObjectRecord stroke;
+                    stroke.id=ObjectId::fromUint64(500+i);
+                    stroke.kind=semantic::ObjectKind::kVectorStroke;
+                    stroke.kind_version=3;
+                    stroke.content=content;
+                    if(masked&&i==2){
+                        semantic::SweptCircleMask cut;
+                        cut.segments={{{{85,22},6},{{85,39},6},{85,30},{85,35}}};
+                        stroke.erase_masks={{ObjectId::fromUint64(825),cut}};
+                    }
+                    auto projected=projectRuntimeScene({&stroke,1},generation);
+                    auto& rec=projected.records.front();
+                    list.entries.push_back(ReferenceTraversalEntry{rec,true,CompactStrokeReferenceCommand{
+                        scene::ImmutableValue<semantic::CompactStrokeContent>::alias(rec.content)}});
+                }
+                foundation::DocumentBackground paper;
+                paper.color={.84F,.81F,.73F,1};
+                return FramePlan{frame,std::move(list),paper,false,true};
+            };
+            for(bool interrupted:{false,true}){
+                SkiaRenderer stream,rebuild;
+                auto cap=packed;
+                cap.maxBytes=384*1024;
+                cap.maxEntryBytes=128*1024;
+                require(stream.setRenderCacheOptions(cap),"streaming budget");
+                cap.roundTextureBytes=0;
+                require(rebuild.setRenderCacheOptions(cap),"rebuild budget");
+                const auto clean=layers(false);
+                RenderPreparationBudget slice;
+                slice.maxGroups=1;
+                if(interrupted){
+                    for(int i=0;i<6;++i){
+                        require(stream.renderFrame(target,clean,nullptr,&slice).code==BackendSubmissionCode::kRetry,
+                                "prefix already completed");
+                        stream.serviceResourceRetirements();
+                    }
+                }else drainCanonical(stream,target,clean,slice);
+                const auto cut=layers(true);
+                drainCanonical(stream,target,cut,slice);
+                drainCanonical(rebuild,reference,cut,slice);
+                const auto stats=stream.renderCacheWork();
+                require(stats.roundRepairFrames==1 && stats.roundRepairPixels>0 &&
+                        stats.roundRepairPixels<768*192,"missed first isolated V1 repair");
+                require(reusePixels(target)==reusePixels(reference),"first V1 repair changed pixels");
+                const auto undone=layers(false);
+                drainCanonical(stream,target,undone,slice);
+                drainCanonical(rebuild,reference,undone,slice);
+                require(reusePixels(target)==reusePixels(reference),"V1 streamed undo changed pixels");
             }
             result["failure"]="V1 erase coverage";
             result["cold_tiles"]=cold.roundCoverageBuilds;

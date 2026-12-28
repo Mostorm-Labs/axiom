@@ -40,6 +40,10 @@ struct RenderCacheOptions final {
     std::size_t navigationMaxQueries=4;
     std::size_t navigationPrewarmTiles=2;
 
+    // Optional sublimit within sharedMaxBytes. Only a qualified canonical
+    // owner retains textures. The preview renderer keeps CPU sources only.
+    std::size_t roundTextureBytes=0;
+
     [[nodiscard]] std::size_t maskHistoryMaxBytes() const noexcept {
         return maxBytes == kUnboundedCacheBytes ? maxEntryBytes : std::min(maxEntryBytes, maxBytes / 4);
     }
@@ -66,6 +70,8 @@ struct MaskHistoryWork final {
 struct RenderCacheWork final {
     MaskHistoryWork maskHistory;
     std::uint64_t roundCoverageHits=0,roundCoverageBuilds=0;
+    std::uint64_t roundTextureHits=0,roundTextureUploads=0,roundTextureUploadBytes=0;
+    std::uint64_t roundRepairFrames=0,roundRepairPixels=0;
     std::uint64_t historyFlattenedPrimitives=0,historyCopiedBytes=0,historyComparedPrimitives=0;
     // Private exact-query cost counters; no new options or consumer surface.
     std::uint64_t exactFullValidations=0,exactValidationKnots=0,exactCompileCalls=0,exactCompileInputs=0,exactConstructedComponents=0,exactBodyUses=0;

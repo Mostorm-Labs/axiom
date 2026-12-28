@@ -8,6 +8,7 @@
 #include <span>
 
 class SkCanvas;
+struct SkIRect;
 class SkImage;
 class SkPicture;
 class SkPath;
@@ -24,7 +25,12 @@ class CompactCoverageTargets;
 class PreparedNavigationGeometry;
 class ReferenceValidationCache;
 enum class HistoryValidationPolicy;
-struct CompactDeviceGrid final {int left=0,top=0,right=0,bottom=0;};
+struct CompactDeviceGrid final {
+    int left=0,top=0,right=0,bottom=0;
+    // Borrowed for this traversal only. Cull whole tiles, never intersect
+    // the actual coverage clip or rebase a material sampler.
+    const SkIRect* bodyClip=nullptr;
+};
 struct CompactStrokeRange final {
     std::size_t begin = 0;
     std::size_t end = 0;

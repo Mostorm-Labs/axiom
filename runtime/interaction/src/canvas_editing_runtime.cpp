@@ -1,3 +1,6 @@
+#if defined(__ANDROID__)
+#include <sys/sysinfo.h>
+#endif
 #include "canvas/scene/paint_order.hpp"
 #include "canvas/semantic/internal/managed_fonts.hpp"
 #include "canvas/foundation/internal/g5_observation.hpp"
@@ -1491,6 +1494,7 @@ std::vector<render::SnapGuideGeometry> CanvasEditingRuntime::alignCreationPlacem
 bool CanvasEditingRuntime::configureInitialRenderCache(const render::RenderCacheOptions& options) noexcept {
   if (std::this_thread::get_id() != ownerThread_ || closed_ || surface_.available) return false;
   try {
+    explicitCacheBudget_ = true;
     return skiaRenderer_.setRenderCacheOptions(options) && previewRenderer_.setRenderCacheOptions(options);
   } catch (...) {
     return false;
@@ -5306,6 +5310,27 @@ void CanvasEditingRuntime::publishSurfaceBinding() noexcept {
   presentedBrushViewport_.reset();
   const auto& snapshot = appBinding_->surfaces().lifecycle().current();
   const auto& metrics = snapshot.metrics;
+#if defined(__ANDROID__)
+  // Only the canonical owner needs retained GPU coverage. Respect explicit
+  // budgets and never replace a manager after a surface has been in use.
+  const auto pixels = std::uint64_t(metrics.physicalWidth) * metrics.physicalHeight;
+  if (!surface_.generation && !explicitCacheBudget_ && pixels >= 8000000 && pixels <= 9000000 &&
+     std::min(metrics.logicalWidth,metrics.logicalHeight)>=700){
+    struct sysinfo memory{};
+    constexpr std::size_t mib=1048576;
+    auto options=skiaRenderer_.renderCacheOptions();
+    if(options.sharedMaxBytes==96*mib && sysinfo(&memory)==0 &&
+       std::uint64_t(memory.totalram)*memory.mem_unit>=6144ULL*mib &&
+       std::uint64_t(memory.freeram)*memory.mem_unit>=512ULL*mib){
+      // Four 4K planes plus packed coverage and the CPU handoff exceed
+      // 160 MiB. Keep the existing 32 MiB crop and 8 MiB entry limits.
+      // Changing crop admission also changes mask edge rounding on zoom.
+      options.sharedMaxBytes=192*mib;
+      options.roundTextureBytes=40*mib;
+      (void)skiaRenderer_.setRenderCacheOptions(options);
+    }
+  }
+#endif
   surface_ = SurfaceBinding{snapshot.surfaceGeneration.value(), snapshot.metricsGeneration.value(),
       metrics.logicalWidth, metrics.logicalHeight, metrics.physicalWidth,
       metrics.physicalHeight, appBinding_->surfaces().lifecycle().available(),
@@ -6368,7 +6393,16 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   // V4 contours can finish many cheap groups inside the same time/coverage
   // allowance. Keep per-group checkpoints without a two-groups-per-RAF floor.
   preparation.maxGroups=64;
-  if(std::any_of(plan->referenceDrawList.entries.begin(),plan->referenceDrawList.entries.end(),
+  // Canonical work can now consume several complete strokes in one
+  // opportunity. Bound recording while a fresh preview still needs the GPU.
+  const auto& entries=plan->referenceDrawList.entries;
+  const auto* tail=entries.empty()?nullptr:
+      std::get_if<render::CompactStrokeReferenceCommand>(&entries.back().command);
+  const bool roundHandoff=skiaRenderer_.renderCacheOptions().roundTextureBytes && tail &&
+      tail->content.get().stroke.config.algorithmVersion==1 &&
+      tail->content.get().stroke.config.family==foundation::InkFamily::kRound;
+  if (roundHandoff && !pendingCanonicalIdentities_.empty()) preparation.maxMicroseconds=6000;
+  if(roundHandoff || std::any_of(plan->referenceDrawList.entries.begin(),plan->referenceDrawList.entries.end(),
                  [](const auto& entry){return !entry.record.eraseMasks.empty();})){
     std::unique_lock previewLock(previewRenderMutex_,std::try_to_lock);
     if(previewLock)skiaRenderer_.takePreviewCoverage(previewRenderer_);

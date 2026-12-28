@@ -31,11 +31,13 @@ struct MaskPixelDifference final {
 // Both lists must have passed production reference validation and describe the
 // same queried world region. Full body/effect/order equality is required; only
 // permanent mask deltas on whole-geometry v4/outline sources may be localized.
+// The isolatedRound caller additionally proves a direct masked V1 plane,
+// identical sampling grid and unchanged per-entry isolation before replay.
 // No geometry/raster algorithm is implemented here: bounds are conservative
 // affine images of mask control hulls. Any failed/bounded proof invalidates.
 MaskPixelDifference maskPixelDifference(std::span<const ReferenceTraversalEntry> before,
                                        std::span<const ReferenceTraversalEntry> after,
-                                       bool canonicalPlane=false) noexcept;
+                                       bool canonicalPlane=false, bool isolatedRound=false) noexcept;
 // Both lists describe the same queried world region. Reuse is bounded to
 // proven mask edits, a single inserted root contour stroke and localized
 // shape/connector edits with the prior sources in the same draw order.
