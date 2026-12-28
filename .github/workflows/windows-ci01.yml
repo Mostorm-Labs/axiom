@@ -3,12 +3,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Run the main rehearsal or only the reviewed branch checks
+        description: Run the main rehearsal or deploy on main or check reviewed branches
         type: choice
-        options: [rehearse, preflight, inspect]
+        options: [rehearse, preflight, inspect, deploy]
         default: rehearse
       expected_sha:
-        description: Exact dispatch branch commit for read-only modes
+        description: Exact commit for deploy and read-only modes
         type: string
         default: ''
 permissions:
@@ -118,6 +118,7 @@ jobs:
           call "w%GITHUB_RUN_ID%\.github\desktop\verify.cmd" || exit /b 1
 
       - name: Verify unsigned desktop and sign tested binaries
+        id: unsigned
         shell: powershell
         timeout-minutes: 30
         working-directory: w${{ github.run_id }}
@@ -133,6 +134,12 @@ jobs:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
           WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
         run: ./.github/desktop/round.ps1 signed
+      - name: Recover interrupted Axiom handoff
+        if: always() && steps.unsigned.outcome != 'skipped' && steps.unsigned.outcome != '' && steps.host.outcome == 'success'
+        working-directory: w${{ github.run_id }}
+        timeout-minutes: 2
+        shell: powershell
+        run: ./.github/desktop/recover.ps1
       - &cleanup
         name: Remove CI-01 working files
         if: always() && runner.name == 'windows-ci-01' && steps.host.outcome == 'success'
@@ -157,6 +164,40 @@ jobs:
           foreach ($p in $paths) {
             if (Test-Path -LiteralPath $p) { Remove-AxiomRunPath (Get-Item -Force -LiteralPath $p) }
           }
+
+  deploy:
+    if: >-
+      inputs.mode == 'deploy' && inputs.expected_sha == github.sha &&
+      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.ref == 'refs/heads/main' && github.actor == 'luckievan' && github.actor_id == '136231429' &&
+      github.triggering_actor == github.actor && github.run_attempt == 1 &&
+      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@refs/heads/main' &&
+      github.workflow_sha == github.sha
+    runs-on: {"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}
+    timeout-minutes: 8
+    steps:
+      - *host
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/desktop/
+      - name: Require current main before deployment
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const {data} = await github.rest.git.getRef({...context.repo, ref:'heads/main'})
+            if (data.object.sha !== context.sha) core.setFailed('Stale main')
+      - name: Install or verify the fixed desktop endpoint
+        working-directory: w${{ github.run_id }}
+        shell: powershell
+        env:
+          AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
+        run: ./.github/desktop/deploy.ps1
+      - *cleanup
 
   preflight:
     if: >-

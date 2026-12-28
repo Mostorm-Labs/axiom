@@ -384,32 +384,62 @@ Keep the console idle. Failed prerequisites skip dependent checks.
 
 #### One-time Axiom desktop endpoint provisioning (CI-01 only)
 
-The service cannot register a new interactive task on this host. The
+The previous temporary registration failed with access denied. The
 [failed run](https://github.com/Mostorm-Labs/axiom/actions/runs/52257065924/job/161601672420#step:13:50)
 stopped at registration. RX [waits for the desktop and checks the same build](https://github.com/Mostorm-Labs/NearCast/blob/5734f061ccae206752593715761e1c188c19b313/docs/VERSIONING.md#L54-L56).
 Its installed launcher's internal trigger is unknown. Axiom uses its own
-on-demand endpoint. The workflow never provisions or updates it.
+on-demand endpoint. Deployment and rehearsal are exclusive manual jobs.
+Keep the console idle and unlocked with the selected ordinary user in
+session 1. Restrict this runner to trusted jobs.
 
-1. A host operator must create a protected local
-   `%ProgramData%\AxiomDesktopV1` with a separate `inbox` child.
-   Only administrators and SYSTEM may replace the installation or modify
-   its files. Grant the runner service and desktop user read/execute.
-   Only the trusted runner service may create and delete request files
-   in the inbox, with inherited desktop read access. No other writers,
-   redirects or shared product directories. This is a trusted deployment
-   prerequisite, including restricting the service to trusted jobs.
-2. Install byte-identical reviewed copies of `endpoint.ps1`,
-   `desktop-entry.ps1` and `Run-Axiom-SDK.cmd.in` from `.github/desktop`
-   in that directory. Refresh together when their contents change.
-3. Provision the scheduler root task `AxiomDesktopV1` once for the selected
-   ordinary console user, interactive token, least privilege, enabled,
-   no triggers or restarts, ignore new instances, demand start allowed,
-   22 minute execution limit. Grant the runner read/run and cancellation
-   of its own instance only. Keep task modification with administrators.
-   Use a single exec action with the installation as working directory,
-   `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` and
-   `-NoProfile -NonInteractive -File "%ProgramData%\AxiomDesktopV1\desktop-entry.ps1"`.
-   Expand both variables to absolute paths at provisioning time.
+After review and merge, compare the main tip to the approved merge SHA.
+From the authorized maintainer CLI, run once for that SHA (PowerShell):
+
+```powershell
+$sha = gh api repos/Mostorm-Labs/axiom/git/ref/heads/main --jq .object.sha
+$sha
+# After comparing against the approved merge
+gh workflow run windows-ci01.yml -R Mostorm-Labs/axiom --ref main -f mode=deploy -f expected_sha=$sha
+```
+
+Deployment uses existing rights only. Creating a protected directory and
+registering an interactive task for a different user with an explicit
+security descriptor may require a local administrator. No password,
+system policy change or global permission grant is needed. The runner
+must be able to query, run and stop the fixed task and create, write and
+delete its own inbox file. The desktop can read the inbox. Installation
+uses only the Axiom directory and task. Matching installs are checked
+again. Foreign, partial or busy installs stop deployment. Setup attempts
+rollback on failure only for a new installation. Inspect leftovers after
+interruption before proceeding.
+
+If creation is denied, use an existing local administrator on CI-01 in
+a fresh trusted Axiom checkout at the same reviewed commit. Confirm the
+checkout identity and clean status before running the installer. It
+requires exactly one matching runner service and resolves its identity
+locally. Do not use a service account for the interactive console.
+
+```powershell
+git rev-parse HEAD
+git status --porcelain
+# Only for the matching clean checkout under 64-bit Windows PowerShell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\.github\desktop\deploy.ps1 -LocalSetup
+```
+
+RemoteSigned is process scoped. Group policy still applies. If blocked,
+stop. Local installation alone does not establish service access. Run
+the authorized deploy job for acceptance after local setup. It checks
+installed bytes, task policy and directory permissions, then verifies a
+random challenge exit code and stops a second waiting instance under the
+runner identity. Neither probe launches a build or signs anything.
+Do not rehearse until acceptance passes. To roll back while idle from
+the original clean installation commit, use the same local command with
+`-LocalSetup -Remove`. Removal refuses an unexpected task or extra files.
+
+An always-run rehearsal step can recover a recorded packet and stop only
+the recorded instance after cancellation. Hard runner termination can
+prevent cleanup. The scheduler limit is 22 minutes. Check stale state
+manually if the runner cannot confirm exit.
 
 The main rehearsal checks the installation before building and before each
 handoff. A missing deployment, busy endpoint or stale ticket stops the run.

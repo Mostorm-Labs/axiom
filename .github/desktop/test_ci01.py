@@ -87,7 +87,14 @@ class Rehearsal(unittest.TestCase):
                          ['run: ./.github/desktop/inspect-handoff.ps1'])
         for forbidden in ('*check', 'round.ps1', 'dispatch.ps1', 'verify.cmd', 'secrets.'):
             self.assertNotIn(forbidden, inspect)
-        for job in (main, probe, inspect):
+        main, deploy = main.split('\n  deploy:\n')
+        for guard in ("inputs.mode == 'deploy' && inputs.expected_sha == github.sha",
+                      "github.ref == 'refs/heads/main'", "data.object.sha !== context.sha",
+                      'windows-ci-01', 'persist-credentials: false', 'deploy.ps1'):
+            self.assertIn(guard, deploy)
+        for forbidden in ('round.ps1', 'verify.cmd', 'LocalSetup', 'Remove', 'inputs.', 'sign.ps1'):
+            self.assertNotIn(forbidden, deploy.split('    steps:')[1])
+        for job in (main, probe, inspect, deploy):
             for guard in ("github.actor == 'luckievan'", "github.actor_id == '136231429'",
                           'github.triggering_actor == github.actor', 'github.run_attempt == 1',
                           'github.workflow_sha == github.sha', "github.repository_id == '1306396623'"):

@@ -9,3 +9,8 @@ verification/fixtures/g5/** -text
 # The C1 manifest pins the byte identity of the compiler and JSON sources.
 verification/fixture-author/compile_g1_04_c.py text eol=lf
 verification/corpus/semantic/v1/g1-04-c/**/*.json text eol=lf
+
+# Endpoint version checks must agree across operator and runner checkouts.
+.github/desktop/endpoint.ps1 text eol=lf
+.github/desktop/desktop-entry.ps1 text eol=lf
+.github/desktop/Run-Axiom-SDK.cmd.in text eol=lf

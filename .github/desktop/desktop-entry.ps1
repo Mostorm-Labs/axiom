@@ -14,6 +14,9 @@ try {
         if ($stream.Length -gt 512) { throw 'Oversized ticket' }
         $text = [IO.StreamReader]::new($stream).ReadToEnd()
     } finally { $stream.Dispose() }
+    # Deployment probes never open a packet or launch a child process.
+    if ($text -cmatch '\Acheck-([1-9][0-9]{5})\z') { exit ([int]$Matches[1]) }
+    if ($text -cmatch '\Astop-[1-9][0-9]{5}\z') { Start-Sleep -Seconds 45; exit 1 }
     $ticket = Read-DesktopTicket $text ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
     $dir = Join-Path $env:ProgramData ('AxiomUI-' + $ticket.id)
     Assert-EndpointPath $dir $true

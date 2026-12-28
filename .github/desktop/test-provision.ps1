@@ -1,0 +1,66 @@
+$ErrorActionPreference = 'Stop'
+$env:ProgramData = [IO.Path]::GetTempPath()
+. "$PSScriptRoot/endpoint.ps1"
+. "$PSScriptRoot/provision.ps1"
+function Reject([scriptblock]$action) {
+    try { & $action } catch { return }
+    throw 'Invalid deployment accepted'
+}
+foreach ($file in 'deploy','provision','desktop-entry','recover','endpoint') {
+    $null = [scriptblock]::Create([IO.File]::ReadAllText("$PSScriptRoot/$file.ps1"))
+}
+if ((Get-InstallPlan 0 0 0 0) -ne 'create' -or (Get-InstallPlan 1 1 1 0) -ne 'verify') { throw 'Plan' }
+Reject { Get-InstallPlan 1 1 0 0 }
+Reject { Get-InstallPlan 1 1 1 1 }
+Reject { Get-InstallPlan 0 1 1 0 }
+Reject { Get-InstallPlan 1 0 1 0 }
+function Start-Sleep($Seconds) {}
+$ticketPath = Join-Path $env:ProgramData ([guid]::NewGuid().ToString('N'))
+$mock = [pscustomobject]@{State=3;LastTaskResult=0;Stopped=$false}
+$mock | Add-Member ScriptMethod GetTask { $this }
+$mock | Add-Member ScriptMethod GetInstances { @{Count=0} }
+$mock | Add-Member ScriptMethod Stop {
+    if ($case -ne 'stuck') { $this.State=3 }
+    $this.Stopped=$true
+}
+$mock | Add-Member ScriptMethod RunEx {
+    if ($case -eq 'denied') { throw [UnauthorizedAccessException]::new() }
+    $read = [IO.File]::Open($ticketPath,'Open','Read','ReadWrite,Delete')
+    try { $probe = [IO.StreamReader]::new($read).ReadToEnd() } finally { $read.Dispose() }
+    if ($probe -cnotmatch '^(check|stop)-([1-9][0-9]{5})$') { throw 'Probe' }
+    $this.LastTaskResult = if ($case -eq 'wrong') { 0 } else { [int]$Matches[2] }
+    $this.State = if ($case -in 'stop','timeout','stuck') { 4 } else { 3 }
+    return $this
+}
+foreach ($case in 'check','stop','denied','wrong','timeout','stuck') {
+    $mock.Stopped = $false
+    if ($case -in 'check','stop') { Confirm-AxiomEndpoint $mock $mock ($case -eq 'stop') }
+    else { Reject { Confirm-AxiomEndpoint $mock $mock ($case -eq 'stuck') } }
+    if ((Test-Path $ticketPath) -or ($mock.Stopped -ne ($case -in 'stop','wrong','timeout','stuck'))) { throw "Cleanup $case" }
+}
+
+# Recovery never stops a different instance and waits for ready state.
+$recordDir = Join-Path $env:ProgramData ([guid]::NewGuid().ToString('N'))
+$null = [IO.Directory]::CreateDirectory($recordDir)
+$identityFile = Join-Path $recordDir 'instance.txt'
+try {
+    $case = 'stop'
+    $mock.Stopped = $false
+    $mock.State = 4
+    $mock | Add-Member NoteProperty InstanceGuid ([guid]::NewGuid())
+    $collection = [pscustomobject]@{Count=1;Instance=$mock}
+    $collection | Add-Member ScriptMethod Item { $this.Instance }
+    $mock | Add-Member -Force ScriptMethod GetInstances {
+        if ($this.State -eq 4) { return $collection }
+        return @{Count=0}
+    }
+    [IO.File]::WriteAllText($identityFile,[guid]::NewGuid().ToString())
+    Reject { Stop-RecordedInstance $mock $recordDir }
+    if ($mock.Stopped) { throw 'Stopped another instance' }
+    [IO.File]::WriteAllText($identityFile,$mock.InstanceGuid.ToString())
+    Stop-RecordedInstance $mock $recordDir
+    if (!$mock.Stopped) { throw 'Own instance still running' }
+} finally {
+    [IO.File]::Delete($identityFile)
+    [IO.Directory]::Delete($recordDir)
+}

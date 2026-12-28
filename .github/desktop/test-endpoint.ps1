@@ -36,7 +36,11 @@ $task | Add-Member ScriptMethod RunEx {
     return $instanceMock
 }
 $folder = [pscustomobject]@{}
-$folder | Add-Member ScriptMethod GetTask { @{State=3;LastTaskResult=[int]($case -eq 'failure')} }
+$folder | Add-Member ScriptMethod GetTask {
+    $current = [pscustomobject]@{State=3;LastTaskResult=[int]($case -eq 'failure')}
+    $current | Add-Member ScriptMethod GetInstances { @{Count=0} }
+    $current
+}
 function Start-Sleep($Seconds) {}
 $ticketPath = Join-Path $env:ProgramData ([guid]::NewGuid().ToString('N'))
 $case = 'success'
@@ -57,7 +61,7 @@ try {
 } finally { [IO.File]::Delete($ticketPath) }
 $actions = [pscustomobject]@{Count=1;Fixed=@{
     Type=0;Path="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    Arguments=('-NoProfile -NonInteractive -File "'+$endpointRoot+'\desktop-entry.ps1"')
+    Arguments=('-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "'+$endpointRoot+'\desktop-entry.ps1"')
     WorkingDirectory=$endpointRoot
 }}
 $actions | Add-Member ScriptMethod Item { $this.Fixed }

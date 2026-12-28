@@ -21,7 +21,10 @@ try {
     & "$PSScriptRoot\dispatch.ps1"
 } finally {
     $env:GITHUB_OUTPUT = $original
-    if ($env:PACKET_ID) { & "$PSScriptRoot\dispatch.ps1" -CleanupOnly }
+    if ($env:PACKET_ID -and !$env:AXIOM_EXIT_UNCONFIRMED) {
+        & "$PSScriptRoot\dispatch.ps1" -CleanupOnly
+        [IO.File]::Delete("$env:EVIDENCE/owned.txt")
+    }
 }
 "- $Phase desktop adapter, Demo pixel checks, installed and ZIP consumers passed ($($timer.ElapsedMilliseconds) ms)" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 $timer.Restart()

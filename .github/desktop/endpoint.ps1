@@ -2,6 +2,7 @@
 $endpointRoot = Join-Path $env:ProgramData 'AxiomDesktopV1'
 $ticketPath = Join-Path $endpointRoot 'inbox\active.txt'
 $endpointName = 'AxiomDesktopV1'
+$endpointArguments = '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "' + $endpointRoot + '\desktop-entry.ps1"'
 
 function Assert-EndpointPath($path, [bool]$directory) {
     $entry = Get-Item -LiteralPath $path -Force -ErrorAction Stop
@@ -30,7 +31,7 @@ function Assert-DesktopRequest($ticket,$request) {
 function Assert-TaskPolicy($definition,$expectedUser) {
     $action = $definition.Actions.Item(1)
     $settings = $definition.Settings
-    $argsExpected = '-NoProfile -NonInteractive -File "' + $endpointRoot + '\desktop-entry.ps1"'
+    $argsExpected = $endpointArguments
     if ($definition.Actions.Count -ne 1 -or $action.Type -ne 0 -or
         $action.Path -ine "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -or
         $action.Arguments -cne $argsExpected -or $action.WorkingDirectory -ine $endpointRoot -or
@@ -70,6 +71,16 @@ function Get-DesktopEndpoint($folder,$sid) {
     return $task
 }
 
+function Stop-DesktopInstance($instance,$folder) {
+    $instance.Stop()
+    for ($i=0; $i -lt 20; $i++) {
+        $current = $folder.GetTask($endpointName)
+        if ($current.State -eq 3 -and $current.GetInstances(0).Count -eq 0) { return }
+        Start-Sleep -Seconds 1
+    }
+    throw 'Could not confirm desktop exit'
+}
+
 function Invoke-DesktopEndpoint($task,$folder) {
     $expires = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 120
     $ticket = ($env:PACKET_ID,$env:GITHUB_RUN_ID,$env:GITHUB_SHA,$env:PACKET_SHA,$env:LAUNCHER_SHA,$expires) -join ':'
@@ -85,6 +96,9 @@ function Invoke-DesktopEndpoint($task,$folder) {
         $deadline = [DateTime]::UtcNow.AddMinutes(23)
         $instance = $task.RunEx($null,4,1,$null)
         if (!$instance) { throw 'Desktop start rejected' }
+        if ($env:GITHUB_JOB -ceq 'rehearse') {
+            [IO.File]::WriteAllText("$env:EVIDENCE/instance.txt",([guid]$instance.InstanceGuid).ToString())
+        }
         Write-Host '::notice::Started preinstalled Axiom desktop task'
         do {
             Start-Sleep -Seconds 3
@@ -96,6 +110,23 @@ function Invoke-DesktopEndpoint($task,$folder) {
     } finally {
         $lease.Dispose()
         # Never stop another invocation or delete the installed task.
-        if ($instance) { $instance.Stop() }
+        if ($instance) {
+            try { Stop-DesktopInstance $instance $folder }
+            catch { $env:AXIOM_EXIT_UNCONFIRMED = 'true'; throw }
+        }
     }
+}
+
+function Stop-RecordedInstance($folder,$dir) {
+    $task = $folder.GetTask($endpointName)
+    $instances = $task.GetInstances(0)
+    if ($null -eq $instances -or $instances.Count -gt 1) { throw 'Cannot establish ownership' }
+    if ($instances.Count -eq 1) {
+        $identity = Join-Path $dir 'instance.txt'
+        Assert-EndpointPath $identity $false
+        $instance = $instances.Item(1)
+        if ([guid]$instance.InstanceGuid -ne [guid][IO.File]::ReadAllText($identity)) { throw 'Foreign instance' }
+        Stop-DesktopInstance $instance $folder
+    }
+    if ($folder.GetTask($endpointName).State -ne 3 -or (Test-Path -LiteralPath $ticketPath)) { throw 'Endpoint busy' }
 }
