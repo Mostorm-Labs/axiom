@@ -120,6 +120,11 @@ if (!$tools -or !$scheduler -or !$console -or !$idle -or !$tasksIdle -or !$worke
     throw 'Incomplete compatibility checks. No further desktop or signing operations.'
 }
 if ($env:GITHUB_JOB -eq 'preflight') { return }
+. "$PSScriptRoot/endpoint.ps1"
+$api = New-Object -ComObject 'Schedule.Service'
+$api.Connect()
+$null = Get-DesktopEndpoint ($api.GetFolder('\')) $env:AXIOM_UI_SID
+Write-Host 'Axiom preinstalled desktop endpoint ready'
 $snapshot = Get-ToolSnapshot 'C:\DevTools\AutoSigning'
 # Bind both rounds without exporting either identifier to GitHub or future jobs.
 $binding = "$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$env:AXIOM_UI_SID/$env:WINDOWS_SIGNER_SHA256/$snapshot"

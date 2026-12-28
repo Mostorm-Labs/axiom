@@ -1,0 +1,101 @@
+# Shared by the runner and the independently provisioned Axiom desktop task.
+$endpointRoot = Join-Path $env:ProgramData 'AxiomDesktopV1'
+$ticketPath = Join-Path $endpointRoot 'inbox\active.txt'
+$endpointName = 'AxiomDesktopV1'
+
+function Assert-EndpointPath($path, [bool]$directory) {
+    $entry = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+    if ($entry.PSIsContainer -ne $directory -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected desktop endpoint path'
+    }
+}
+
+function Read-DesktopTicket([string]$text, [long]$now) {
+    if ($text -cnotmatch '\A([0-9a-f]{32}):([1-9][0-9]{0,19}):([0-9a-f]{40}):([0-9A-F]{64}):([0-9A-F]{64}):([0-9]{10})\z') {
+        throw 'Invalid desktop ticket'
+    }
+    $remaining = [long]$Matches[6] - $now
+    if ($remaining -le 0 -or $remaining -gt 120) { throw 'Expired desktop ticket' }
+    return @{id=$Matches[1];run=$Matches[2];revision=$Matches[3];packet=$Matches[4];launcher=$Matches[5]}
+}
+
+function Assert-DesktopRequest($ticket,$request) {
+    if ($ticket.run -cne $request.run -or $ticket.run -cne $request.parent -or
+        $ticket.revision -cne $request.revision -or $ticket.revision -cne $request.workflow -or
+        $request.attempt -cne '1' -or $request.visual -isnot [bool] -or !$request.visual) {
+        throw 'Wrong desktop batch'
+    }
+}
+
+function Assert-TaskPolicy($definition,$expectedUser) {
+    $action = $definition.Actions.Item(1)
+    $settings = $definition.Settings
+    $argsExpected = '-NoProfile -NonInteractive -File "' + $endpointRoot + '\desktop-entry.ps1"'
+    if ($definition.Actions.Count -ne 1 -or $action.Type -ne 0 -or
+        $action.Path -ine "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -or
+        $action.Arguments -cne $argsExpected -or $action.WorkingDirectory -ine $endpointRoot -or
+        $definition.Triggers.Count -ne 0 -or $definition.Principal.LogonType -ne 3 -or
+        $definition.Principal.RunLevel -ne 0 -or $definition.Principal.UserId -ine $expectedUser -or
+        !$settings.AllowDemandStart -or $settings.MultipleInstances -ne 2 -or
+        $settings.ExecutionTimeLimit -ne 'PT22M' -or $settings.RestartCount -ne 0) {
+        throw 'Unexpected desktop task policy'
+    }
+}
+
+function Get-DesktopEndpoint($folder,$sid) {
+    try {
+        Assert-EndpointPath $endpointRoot $true
+        Assert-EndpointPath (Join-Path $endpointRoot 'inbox') $true
+        foreach ($file in 'endpoint.ps1','desktop-entry.ps1','Run-Axiom-SDK.cmd.in') {
+            $installed = Join-Path $endpointRoot $file
+            Assert-EndpointPath $installed $false
+            if ((Get-FileHash -LiteralPath $installed).Hash -cne
+                (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $file)).Hash) {
+                throw 'Version mismatch'
+            }
+        }
+        $task = $folder.GetTask($endpointName)
+        $definition = $task.Definition
+        $user = $definition.Principal.UserId
+        if ($user -ine $sid) {
+            $resolved = [Security.Principal.NTAccount]::new($user).Translate([Security.Principal.SecurityIdentifier])
+            if ($resolved.Value -ine $sid) { throw 'Identity mismatch' }
+        }
+        Assert-TaskPolicy $definition $user
+    } catch { throw 'Axiom desktop endpoint missing, inaccessible or incompatible' }
+    $instances = $task.GetInstances(0)
+    if ($task.State -ne 3 -or $null -eq $instances -or $instances.Count -ne 0 -or (Test-Path -LiteralPath $ticketPath)) {
+        throw 'Axiom desktop endpoint busy or stale'
+    }
+    return $task
+}
+
+function Invoke-DesktopEndpoint($task,$folder) {
+    $expires = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 120
+    $ticket = ($env:PACKET_ID,$env:GITHUB_RUN_ID,$env:GITHUB_SHA,$env:PACKET_SHA,$env:LAUNCHER_SHA,$expires) -join ':'
+    $null = Read-DesktopTicket $ticket ($expires - 120)
+    # Exclusive creation. Only this handle owns cleanup, including runner exit.
+    $lease = [IO.FileStream]::new($ticketPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,
+        [IO.FileShare]::Read,4096,[IO.FileOptions]::DeleteOnClose)
+    $instance = $null
+    try {
+        $bytes = [Text.Encoding]::ASCII.GetBytes($ticket)
+        $lease.Write($bytes,0,$bytes.Length)
+        $lease.Flush()
+        $deadline = [DateTime]::UtcNow.AddMinutes(23)
+        $instance = $task.RunEx($null,4,1,$null)
+        if (!$instance) { throw 'Desktop start rejected' }
+        Write-Host '::notice::Started preinstalled Axiom desktop task'
+        do {
+            Start-Sleep -Seconds 3
+            $current = $folder.GetTask($endpointName)
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Desktop execution timed out' }
+        } while ($current.State -in 2,4)
+        $instance = $null
+        if ($current.State -ne 3 -or $current.LastTaskResult -ne 0) { throw 'Desktop endpoint failed' }
+    } finally {
+        $lease.Dispose()
+        # Never stop another invocation or delete the installed task.
+        if ($instance) { $instance.Stop() }
+    }
+}

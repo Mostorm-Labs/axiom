@@ -11,10 +11,13 @@ function Trace-Handoff([string]$phase) {
         Write-Host "::notice::Desktop handoff entering $phase"
     }
 }
+$installed = $env:RUNNER_NAME -ceq 'windows-ci-01'
 if ($CleanupOnly) { Trace-Handoff 'cleanup-connect' } else { Trace-Handoff 'scheduler-connect' }
-$scheduler = New-Object -ComObject 'Schedule.Service'
-$scheduler.Connect()
-$folder = $scheduler.GetFolder('\')
+if (!$installed -or !$CleanupOnly) {
+    $scheduler = New-Object -ComObject 'Schedule.Service'
+    $scheduler.Connect()
+    $folder = $scheduler.GetFolder('\')
+}
 
 function Get-AxiomTask {
     try { return $folder.GetTask($name) }
@@ -35,8 +38,10 @@ function Remove-AxiomTask {
 }
 
 if ($CleanupOnly) {
-    Trace-Handoff 'cleanup-task'
-    Remove-AxiomTask
+    if (!$installed) {
+        Trace-Handoff 'cleanup-task'
+        Remove-AxiomTask
+    }
     Trace-Handoff 'cleanup-packet'
     if (Test-Path -LiteralPath $dir) {
         if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected path' }
@@ -46,7 +51,8 @@ if ($CleanupOnly) {
         [IO.Directory]::Delete($dir,$false)
     }
     if (Test-Path -LiteralPath $dir) { throw 'Temporary packet remains' }
-    Write-Output '::notice::Verified temporary scheduled task and handoff directory absent'
+    if ($installed) { Write-Output '::notice::Verified handoff directory absent' }
+    else { Write-Output '::notice::Verified temporary scheduled task and handoff directory absent' }
     return
 }
 
@@ -63,6 +69,17 @@ if ($Preflight) {
     if ((Get-FileHash -LiteralPath "$dir\preflight.ps1").Hash -cne $env:LAUNCHER_SHA) { throw 'Probe changed' }
 } elseif ((Get-FileHash -LiteralPath "$dir\request.zip").Hash -cne $env:PACKET_SHA -or
     (Get-FileHash -LiteralPath "$dir\Run.cmd").Hash -cne $env:LAUNCHER_SHA) { throw 'Desktop input digest mismatch' }
+if ($installed) {
+    if ($Preflight) { throw 'Unexpected CI-01 desktop mode' }
+    . "$PSScriptRoot/endpoint.ps1"
+    Trace-Handoff 'endpoint-check'
+    $endpoint = Get-DesktopEndpoint $folder $ui.Value
+    Trace-Handoff 'endpoint-request'
+    Invoke-DesktopEndpoint $endpoint $folder
+    Trace-Handoff 'receipt'
+    & "$PSScriptRoot/receive.ps1"
+    return
+}
 Trace-Handoff 'task-definition'
 $definition = $scheduler.NewTask(0)
 $definition.RegistrationInfo.Description = $owner

@@ -382,6 +382,45 @@ AXIOM_UI_SID, and checks the console owner, service separation and non-admin
 membership individually. Scheduler and known worker checks are snapshots.
 Keep the console idle. Failed prerequisites skip dependent checks.
 
+#### One-time Axiom desktop endpoint provisioning (CI-01 only)
+
+The service cannot register a new interactive task on this host. The
+[failed run](https://github.com/Mostorm-Labs/axiom/actions/runs/52257065924/job/161601672420#step:13:50)
+stopped at registration. RX [waits for the desktop and checks the same build](https://github.com/Mostorm-Labs/NearCast/blob/5734f061ccae206752593715761e1c188c19b313/docs/VERSIONING.md#L54-L56).
+Its installed launcher's internal trigger is unknown. Axiom uses its own
+on-demand endpoint. The workflow never provisions or updates it.
+
+1. A host operator must create a protected local
+   `%ProgramData%\AxiomDesktopV1` with a separate `inbox` child.
+   Only administrators and SYSTEM may replace the installation or modify
+   its files. Grant the runner service and desktop user read/execute.
+   Only the trusted runner service may create and delete request files
+   in the inbox, with inherited desktop read access. No other writers,
+   redirects or shared product directories. This is a trusted deployment
+   prerequisite, including restricting the service to trusted jobs.
+2. Install byte-identical reviewed copies of `endpoint.ps1`,
+   `desktop-entry.ps1` and `Run-Axiom-SDK.cmd.in` from `.github/desktop`
+   in that directory. Refresh together when their contents change.
+3. Provision the scheduler root task `AxiomDesktopV1` once for the selected
+   ordinary console user, interactive token, least privilege, enabled,
+   no triggers or restarts, ignore new instances, demand start allowed,
+   22 minute execution limit. Grant the runner read/run and cancellation
+   of its own instance only. Keep task modification with administrators.
+   Use a single exec action with the installation as working directory,
+   `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` and
+   `-NoProfile -NonInteractive -File "%ProgramData%\AxiomDesktopV1\desktop-entry.ps1"`.
+   Expand both variables to absolute paths at provisioning time.
+
+The main rehearsal checks the installation before building and before each
+handoff. A missing deployment, busy endpoint or stale ticket stops the run.
+The runner exclusively creates a two-minute admission ticket for one
+random packet and starts the fixed task with no arguments. The task checks
+the packet, launcher template and build identity. The service waits up to
+23 minutes, validates the existing per-packet receipts, closes its ticket
+and removes only its own packet. The task remains installed. A stale or
+busy endpoint requires operator inspection, never automatic replacement.
+Read-only branch checks do not prove this deployment works.
+
 The [RX wrapper](https://github.com/Mostorm-Labs/NearCast/blob/6d554360fab46530e4948771e8863e92b53ce6fb/scripts/Invoke-NearCastAuthenticode.ps1#L29-L77)
 accepts EXE and MSI. Underlying DLL support is unproven. Axiom validates
 the fixed AutoSigning path, file types, absence of redirects, public leaf validity, code signing
