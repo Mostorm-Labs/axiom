@@ -50,6 +50,7 @@ jobs:
         run: |
           if ("$env:RUNNER_NAME/$env:RUNNER_ENVIRONMENT/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-01/self-hosted/Windows/X64') { throw 'Wrong runner' }
           if ($env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$') { throw 'Invalid run' }
+          if ($env:GITHUB_JOB -eq 'diagnostic' -and (Test-Path -LiteralPath "$env:RUNNER_TEMP/fixture-python-$env:GITHUB_RUN_ID")) { throw 'Stale runtime' }
           foreach ($p in "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID") {
             if (Test-Path -LiteralPath $p) { throw 'Stale run path' }
           }
@@ -189,6 +190,7 @@ jobs:
           if ($env:GITHUB_JOB -in 'rehearse','diagnostic') {
             $paths += "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID"
           }
+          if ($env:GITHUB_JOB -eq 'diagnostic') { $paths += "$env:RUNNER_TEMP/fixture-python-$env:GITHUB_RUN_ID" }
           foreach ($p in $paths) {
             if (Test-Path -LiteralPath $p) { Remove-AxiomRunPath (Get-Item -Force -LiteralPath $p) }
             if ($env:GITHUB_JOB -eq 'diagnostic' -and (Test-Path -LiteralPath $p)) { throw 'Diagnostic cleanup incomplete' }
@@ -230,6 +232,16 @@ jobs:
           sparse-checkout: /.github/desktop/
       - *admit
       - *check
+      - name: Prepare pinned disposable Python
+        working-directory: w${{ github.run_id }}
+        shell: powershell
+        run: |
+          $phase = 'python-prepare'
+          try {
+            . ./.github/desktop/fixture-python.ps1
+            Save-FixturePython "$env:RUNNER_TEMP/fixture-python-$env:GITHUB_RUN_ID" ([ref]$phase)
+            Write-Host 'Fixture Python archive verified'
+          } catch { throw "Fixture $phase failed" }
       - *admit
       - name: Sign and discard fixed diagnostic EXE
         id: sample_exe

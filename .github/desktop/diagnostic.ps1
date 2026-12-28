@@ -13,13 +13,17 @@ try {
     Write-Host "Fixture $Kind checkout ok"
     $stage = 'path'
     $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
-    . "$PSScriptRoot/fixture-directory.ps1"
+    . "$PSScriptRoot/fixture-python.ps1"
     Assert-FixtureDirectory $root ($Kind -ceq 'EXE') ([ref]$stage)
+    $exe = New-FixturePython "$env:RUNNER_TEMP/fixture-python-$env:GITHUB_RUN_ID" $Kind ([ref]$stage)
+    $stage = 'python-pipeline'
+    $filter = Get-Command ForEach-Object -CommandType Cmdlet
     $stage = 'python-start'
     Write-Host "Fixture $Kind private-directory ok python-start"
     $env:AXIOM_FIXTURE = $Kind
     $state = @{entry=$false; clean=$false; failed=$false; verified=$false}
-    python -E -s -B -u .github/desktop/diagnostic.py 2>$null | ForEach-Object {
+    & $exe -E -s -S -B -u "$PSScriptRoot/diagnostic.py" 2>$null | & $filter {
+        $stage = 'python-pipeline'
         if ($_ -ceq 'Fixture python-entry') { $state.entry = $true }
         if ($_ -ceq 'Fixture cleanup absent') { $state.clean = $true }
         if ($_ -ceq 'Fixture single-output failed') { $state.failed = $true }

@@ -277,6 +277,22 @@ function Get-AuthenticodeSignature {
                 self.assertEqual(diagnostic.main(),1)
             batch.assert_not_called()
 
+    def test_pinned_diagnostic_runtime(self):
+        import re
+        folder = Path(__file__).parent
+        tools = (folder/'windows-tools.ps1').read_text()
+        helper = (folder/'fixture-python.ps1').read_text()
+        for key in (r'[0-9a-f]{64}', r'https://api.nuget.org/[^ ]+'):
+            self.assertEqual(re.findall(key, tools), re.findall(key, helper))
+        create = helper.split('function New-FixturePython')[1]
+        self.assertLess(create.index('Assert-FixtureArchive'), create.index('tar.exe'))
+        self.assertLess(create.index('sys.version_info'), create.index('return $exe'))
+        for name in ('diagnostic.ps1', 'test-diagnostic.ps1'):
+            script = (folder/name).read_text()
+            self.assertIn('New-FixturePython', script)
+            self.assertIn('& $exe -E -s -S -B -u "$PSScriptRoot/diagnostic.py"', script)
+            self.assertNotRegex(script, r'(?m)^\s*(python|py) ')
+
     def test_diagnostic_workflow(self):
         workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
         job = workflow.split('\n  diagnostic:\n')[1].split('\n  deploy:\n')[0]
