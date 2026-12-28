@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:COMPUTERNAME -ine 'DESKTOP-K2JOAVI' -or $env:RUNNER_NAME -cne 'windows-ci-01') {
     throw 'Unexpected rehearsal host'
 }
-function Measure-Check($label, [scriptblock]$probe, [bool]$enabled = $true) {
+function Measure-Check($label, [scriptblock]$probe, [bool]$enabled = $true, [string]$successCode = '') {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     if (!$enabled) {
         $line = "- $label - NOT RUN (prerequisite failed)"
@@ -12,12 +12,21 @@ function Measure-Check($label, [scriptblock]$probe, [bool]$enabled = $true) {
         $line | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
         return $false
     }
+    $reason = "PROBE_FAILED"
     try {
         $result = @(& $probe)
         $ok = $result.Count -eq 1 -and $result[0] -is [bool] -and $result[0]
+        if ($result.Count -eq 1 -and $result[0] -is [string] -and $result[0] -cin @(
+            'EXPLORER_QUERY_FAILED','EXPLORER_ABSENT','OWNER_METHOD_FAILED','OWNER_NO_STATUS',
+            'OWNER_NONZERO','OWNER_EMPTY','OWNER_MULTIPLE','OWNER_SINGLE','ACL_READ_FAILED',
+            'ACL_UNKNOWN','ACL_PARSE_FAILED','ACL_PARSED','OWNER_UNTRUSTED','WRITE_UNPROTECTED'
+        )) {
+            $reason = $result[0]
+            $ok = $reason -ceq $successCode
+        } elseif ($ok) { $reason = 'OK' }
     } catch { $ok = $false }
     $status = if ($ok) { 'PASS' } else { 'MISSING or unavailable' }
-    $line = "- $label - $status ($($timer.ElapsedMilliseconds) ms)"
+    $line = "- $label - $status [$reason] ($($timer.ElapsedMilliseconds) ms)"
     Write-Output $line | Out-Host
     $line | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
     return $ok
@@ -75,12 +84,8 @@ $sid = Measure-Check $sidLabel {
 }
 $state = @{}
 $owner = Measure-Check 'Single Session 1 Explorer owner' {
-    $owners = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=1" |
-        ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid } | Sort-Object -Unique)
-    if ($owners.Count -ne 1 -or !$owners[0]) { return $false }
-    $state.owner = $owners[0]
-    $true
-}
+    Get-ExplorerStatus $state
+} -successCode 'OWNER_SINGLE'
 $distinct = Measure-Check 'Desktop distinct from service' {
     $state.owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 } -enabled $owner
@@ -92,16 +97,27 @@ $ordinary = Measure-Check 'Selected account is non-admin' {
 } -enabled $sid
 $source = $true
 $parentsSafe = $true
+$labels = 'Tools parent','Signing directory','Public leaf','Signing wrapper','Signing executable'
+$index = 0
 foreach ($entry in 'DevTools','DevTools\AutoSigning','DevTools\AutoSigning\cer.cer',
                    'DevTools\AutoSigning\AutoSign.bat','DevTools\AutoSigning\signtool.exe') {
+    $name = $labels[$index++]
     $directory = $entry -notmatch '\.'
-    $exists = Measure-Check "$entry present without redirection" {
+    $exists = Measure-Check "$name present without redirection" {
         $state.item = Get-Item -LiteralPath "C:\$entry" -Force
         !($state.item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
             ($state.item.PSIsContainer -eq $directory)
     } -enabled $parentsSafe
-    $trusted = Measure-Check "$entry trusted owner" { Test-RxPath $state.item owner } -enabled $exists
-    $protected = Measure-Check "$entry protected against replacement" { Test-RxPath $state.item access } -enabled $exists
+    $decision = @{}
+    $readable = Measure-Check "$name ACL snapshot" { Get-RxAclStatus $state.item $decision } -enabled $exists -successCode 'ACL_PARSED'
+    $trusted = Measure-Check "$name trusted owner" {
+        if (!$decision.ownerAllowed) { return 'OWNER_UNTRUSTED' }
+        $true
+    } -enabled $readable
+    $protected = Measure-Check "$name protected against replacement" {
+        if (!$decision.protected) { return 'WRITE_UNPROTECTED' }
+        $true
+    } -enabled $readable
     $safe = $exists -and $trusted -and $protected
     if ($directory) { $parentsSafe = $safe }
     if ($entry -eq 'DevTools\AutoSigning\cer.cer') { $leafSafe = $safe }

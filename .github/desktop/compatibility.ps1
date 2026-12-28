@@ -20,19 +20,60 @@ function Test-OrdinaryDesktop($sid) {
     return !$group.IsMember("WinNT://$env:COMPUTERNAME/$($user.Name),user")
 }
 
-function Test-RxPath($item, $part = 'all') {
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
-    $acl = Get-Acl -LiteralPath $item.FullName
-    $trusted = @('S-1-5-18','S-1-5-32-544',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
-    if ($part -ne 'access' -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) { return $false }
-    if ($part -eq 'owner') { return $true }
-    $writes = [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
-    foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
-        if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $writes) -and
-            !($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
-            $rule.IdentityReference.Value -notin $trusted) { return $false }
+function Get-ExplorerStatus($state) {
+    try {
+        $shells = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=1" -ErrorAction Stop)
+    } catch { return 'EXPLORER_QUERY_FAILED' }
+    if (!$shells.Count) { return 'EXPLORER_ABSENT' }
+    $single = $null
+    foreach ($shell in $shells) {
+        try {
+            $reply = Invoke-CimMethod -InputObject $shell -MethodName GetOwnerSid -ErrorAction Stop
+        } catch { return 'OWNER_METHOD_FAILED' }
+        if ($null -eq $reply.ReturnValue) { return 'OWNER_NO_STATUS' }
+        if ($reply.ReturnValue -ne 0) { return 'OWNER_NONZERO' }
+        if ([string]::IsNullOrWhiteSpace($reply.Sid)) { return 'OWNER_EMPTY' }
+        if ($single -and $single -cne $reply.Sid) { return 'OWNER_MULTIPLE' }
+        $single = $reply.Sid
     }
-    return $true
+    $state.owner = $single
+    return 'OWNER_SINGLE'
+}
+
+function Get-RxTrusted {
+    $service = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if (!$service) { throw 'Unavailable service identity' }
+    return @('S-1-5-18','S-1-5-32-544',$service)
+}
+
+# One snapshot for both decisions. Never query children after an unsafe parent.
+function Get-RxAclStatus($item, $state) {
+    try { $acl = Get-Acl -LiteralPath $item.FullName -ErrorAction Stop }
+    catch { return 'ACL_READ_FAILED' }
+    if (!$acl) { return 'ACL_UNKNOWN' }
+    try {
+        $trusted = Get-RxTrusted
+        $principal = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+        $rules = $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
+        if (!$principal -or $null -eq $rules) { return 'ACL_UNKNOWN' }
+        $state.ownerAllowed = $principal -in $trusted
+        $state.protected = $true
+        $writes = [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
+        foreach ($rule in $rules) {
+            if (!$rule.IdentityReference.Value -or $null -eq $rule.AccessControlType -or
+                $null -eq $rule.FileSystemRights -or $null -eq $rule.PropagationFlags) { return 'ACL_UNKNOWN' }
+            if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $writes) -and
+                !($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+                $rule.IdentityReference.Value -notin $trusted) { $state.protected = $false }
+        }
+        return 'ACL_PARSED'
+    } catch { return 'ACL_PARSE_FAILED' }
+}
+
+function Test-RxPath($item) {
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    $decision = @{}
+    return (Get-RxAclStatus $item $decision) -ceq 'ACL_PARSED' -and $decision.ownerAllowed -and $decision.protected
 }
 
 function Get-RxLeaf {
