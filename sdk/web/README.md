@@ -1239,3 +1239,14 @@ All request values are copied at invocation; returned DTOs and PNG bytes are
 owned by the caller. Calls run on the Web owner thread and follow the Controller's
 close and non-reentrancy rules. See `verification/web-commands/RESULTS.md` for
 compatibility and evidence; W0 remains an integration candidate.
+
+## Session navigation
+
+```js
+await runtime.setCanvasBounds({width: 800});
+await runtime.setPanConstraint({horizontal: false, vertical: true});
+```
+
+Both axes default to enabled. Pass both as true to unlock, and use
+`setCanvasBounds({})` to remove navigation limits. See the
+[navigation contract](../../docs/planning/sdk/viewport-navigation.md).

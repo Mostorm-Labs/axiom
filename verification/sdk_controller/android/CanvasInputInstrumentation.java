@@ -439,6 +439,15 @@ public final class CanvasInputInstrumentation extends Instrumentation {
         SystemClock.sleep(100);
       }
       if(canvas==null)throw new AssertionError("RN View did not attach");
+      JSONObject initialCamera = state().getJSONObject("camera");
+      request("{\"command\":\"control\",\"kind\":\"panConstraint\",\"horizontal\":false,\"vertical\":true}");
+      request("{\"command\":\"control\",\"kind\":\"pan\",\"x\":12,\"y\":10}");
+      JSONObject movedCamera = state().getJSONObject("camera");
+      if (movedCamera.getDouble("x") != initialCamera.getDouble("x") ||
+          movedCamera.getDouble("y") != initialCamera.getDouble("y") - 10)
+        throw new AssertionError("Constrained JNI pan failed");
+      request("{\"command\":\"control\",\"kind\":\"pan\",\"x\":0,\"y\":-10}");
+      request("{\"command\":\"control\",\"kind\":\"panConstraint\",\"horizontal\":true,\"vertical\":true}");
       checkPreviewDefaults(result);
       if (skiaHold() != 0) throw new AssertionError("Expected immediate handoff by default");
       setSkiaHold(1000);

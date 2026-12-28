@@ -130,6 +130,18 @@ int main(){@autoreleasepool{
  if(nlohmann::json::parse(call(R"({"command":"state"})")).at("value").at("camera").at("scale")!=3.0)throw std::runtime_error("max zoom");
  navigation.scale_delta=.0001F;if(axiom_native_navigation(token.c_str(),attachment,&navigation)!=0)throw std::runtime_error("zoom limit");
  if(nlohmann::json::parse(call(R"({"command":"state"})")).at("value").at("camera").at("scale").get<float>()!=.1F)throw std::runtime_error("min zoom");
+ const auto readCamera = [&] { return nlohmann::json::parse(call(R"({"command":"state"})")).at("value").at("camera"); };
+ const auto locked = readCamera();
+ if(!nlohmann::json::parse(call(R"({"command":"control","kind":"panConstraint","horizontal":false,"vertical":true})")).at("ok"))
+   throw std::runtime_error("pan policy");
+ [view scrollWheel:scroll];
+ const auto scrolled = readCamera();
+ if(scrolled.at("x")!=locked.at("x") || scrolled.at("y")==locked.at("y"))
+   throw std::runtime_error("locked trackpad pan");
+ pinch.testMagnification=.5;pinch.testPhase=NSEventPhaseBegan;[view magnifyWithEvent:pinch];
+ if(readCamera().at("x")!=locked.at("x") || readCamera().at("scale")==locked.at("scale"))
+   throw std::runtime_error("locked trackpad pinch");
+ pinch.testMagnification=0;pinch.testPhase=NSEventPhaseEnded;[view magnifyWithEvent:pinch];
  [view detach];
  if(axiom_native_navigation(token.c_str(),attachment,&navigation)!=AXIOM_NATIVE_REJECTED)
    throw std::runtime_error("detached navigation admitted");

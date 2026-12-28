@@ -4891,15 +4891,7 @@ bool CanvasEditingRuntime::invalidateViewportChange(std::uint64_t previousGenera
   return true;
 }
 
-bool CanvasEditingRuntime::applyViewportNavigation(
-    const interaction::ViewportNavigationSample& sample) noexcept {
-  std::lock_guard lock(previewStateMutex_);
-  const auto previousCameraGeneration=cameraGeneration();
-  if (viewportController_ == nullptr ||
-      !viewportController_->applyNavigation(sample)) {
-    return false;
-  }
-
+bool CanvasEditingRuntime::presentViewportChange(std::uint64_t previousCameraGeneration) noexcept {
   if (previousCameraGeneration == cameraGeneration()) return true;
   if (!invalidateViewportChange(previousCameraGeneration)) return false;
   if (surface_.available && activeSurfaceProvider() != nullptr) {
@@ -4912,21 +4904,36 @@ bool CanvasEditingRuntime::applyViewportNavigation(
   return true;
 }
 
+void CanvasEditingRuntime::setPanConstraint(bool horizontal, bool vertical) noexcept {
+  std::lock_guard lock(previewStateMutex_);
+  viewportController_->setPanConstraint(horizontal, vertical);
+}
+
+bool CanvasEditingRuntime::setCanvasBounds(float x, float y, float width, float height) noexcept {
+  std::lock_guard lock(previewStateMutex_);
+  const auto before = cameraGeneration();
+  if (!viewportController_->setCanvasBounds(x, y, width, height)) return false;
+  return presentViewportChange(before);
+}
+
+bool CanvasEditingRuntime::applyViewportNavigation(
+    const interaction::ViewportNavigationSample& sample) noexcept {
+  std::lock_guard lock(previewStateMutex_);
+  const auto previousCameraGeneration=cameraGeneration();
+  if (viewportController_ == nullptr ||
+      !viewportController_->applyNavigation(sample)) {
+    return false;
+  }
+
+  return presentViewportChange(previousCameraGeneration);
+}
+
 bool CanvasEditingRuntime::setViewportZoomAt(float zoom, float anchorX,
                                           float anchorY) noexcept {
   std::lock_guard lock(previewStateMutex_);
   const auto previousCameraGeneration=cameraGeneration();
   if (!viewportController_ || !viewportController_->zoomAt(zoom, anchorX, anchorY)) return false;
-  if (previousCameraGeneration == cameraGeneration()) return true;
-  if (!invalidateViewportChange(previousCameraGeneration)) return false;
-  if (surface_.available && activeSurfaceProvider() != nullptr) {
-    if (platformPresentationDeferred_) {
-      canonicalPresentationDirty_ = true;
-      return true;
-    }
-    return G5_CALL(g5::Tag::canonical,g5::Purpose::canonical,presentCanonicalFrame(nextCanonicalFrameId(), 0.0, false));
-  }
-  return true;
+  return presentViewportChange(previousCameraGeneration);
 }
 
 bool CanvasEditingRuntime::fitViewportToContent(
@@ -4951,15 +4958,7 @@ bool CanvasEditingRuntime::fitViewportToContent(
   const float translationX = surface_.logicalWidth * 0.5F - fit.zoom * fit.centerX;
   const float translationY = surface_.logicalHeight * 0.5F - fit.zoom * fit.centerY;
   if (!viewportController_->setCamera(fit.zoom, translationX, translationY)) return false;
-  if (!invalidateViewportChange(previousCameraGeneration)) return false;
-  if (surface_.available && activeSurfaceProvider() != nullptr) {
-    if (platformPresentationDeferred_) {
-      canonicalPresentationDirty_ = true;
-      return true;
-    }
-    return G5_CALL(g5::Tag::canonical,g5::Purpose::canonical,presentCanonicalFrame(nextCanonicalFrameId(), 0.0, false));
-  }
-  return true;
+  return presentViewportChange(previousCameraGeneration);
 }
 
 bool CanvasEditingRuntime::fitViewportToSelection() noexcept {
@@ -5311,6 +5310,9 @@ void CanvasEditingRuntime::publishSurfaceBinding() noexcept {
       metrics.logicalWidth, metrics.logicalHeight, metrics.physicalWidth,
       metrics.physicalHeight, appBinding_->surfaces().lifecycle().available(),
       metrics.devicePixelRatio, metrics.displayScale};
+  const auto beforeResize = cameraGeneration();
+  viewportController_->resize(surface_.logicalWidth, surface_.logicalHeight);
+  if (beforeResize != cameraGeneration()) (void)invalidateViewportChange(beforeResize);
   lifecycle_ = std::make_unique<render::SurfaceLifecycle>(snapshot);
   tracker_ = std::make_unique<render::PresentationTracker>(*lifecycle_);
   frameCoordinator_.invalidate(render::FrameRole::kCanonical);
@@ -5539,6 +5541,9 @@ bool CanvasEditingRuntime::selectCanonicalSurfaceProfile(
   surface_.height = accepted.physicalHeight;
   surface_.logicalWidth = accepted.logicalWidth;
   surface_.logicalHeight = accepted.logicalHeight;
+  const auto beforeResize = cameraGeneration();
+  viewportController_->resize(surface_.logicalWidth, surface_.logicalHeight);
+  if (beforeResize != cameraGeneration()) (void)invalidateViewportChange(beforeResize);
   surface_.devicePixelRatio = accepted.devicePixelRatio;
   surface_.displayScale = accepted.displayScale;
   surface_.available = true;

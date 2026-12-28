@@ -1,5 +1,5 @@
 import {AxiomError} from '../axiom.mjs';
-import {copyValue, fontImportArgs} from './values.mjs';
+import {copyValue, navigationControl, fontImportArgs} from './values.mjs';
 import {createManagedFonts, fontAssetSource} from './managed-fonts.mjs';
 import {readSceneBasis,exportSceneJson,importSceneJson,applyScenePatch,importSceneJsonAtomic,applyScenePatchAtomic} from './scene-json.mjs';
 
@@ -106,6 +106,8 @@ export function createTransportController(port) {
     brushPresets:()=>read('presets'),selectBrush:(profileId,revision)=>control({kind:'preset',profileId,revision}),
     setBrushConfig:value=>control({kind:'inkBrush',value}),readBrushConfig:()=>read('readInkBrush'),
     setAppearance:options=>control({kind:'appearance',...options}),orderSelection:front=>control({kind:'order',front}),
+    setPanConstraint:async value=>control(navigationControl('panConstraint',value)),
+    setCanvasBounds:async value=>control(navigationControl('canvasBounds',value)),
     undo:()=>control({kind:'undo'}),redo:()=>control({kind:'redo'}),panBy:(x,y)=>control({kind:'pan',x,y}),zoomAt:(x,y,scale)=>control({kind:'zoom',x,y,scale}),
     fitContent:()=>control({kind:'fit'}),fitSelection:()=>control({kind:'fit',target:1}),fitObject:objectId=>control({kind:'fit',target:2,objectId}),
     resizeSelection:(width,height)=>control({kind:'size',width,height}),transformSelection:matrix=>control({kind:'transform',matrix}),

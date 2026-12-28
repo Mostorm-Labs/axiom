@@ -80,6 +80,10 @@ typedef uint64_t axiom_windows_ink_scope;
 AXIOM_API int axiom_windows_ink_begin(axiom_windows_ink_scope* out);
 AXIOM_API int axiom_windows_ink_end(axiom_windows_ink_scope scope);
 AXIOM_API int axiom_create(const axiom_options*, axiom_runtime*, axiom_buffer* error);
+/* Session-local navigation controls, no input bytes:
+   {"command":"control","kind":"panConstraint","horizontal":false,"vertical":true}
+   {"command":"control","kind":"canvasBounds","x":0,"y":0,"width":800}
+   Omit width or height for an unlimited axis. Omit both to clear bounds. */
 AXIOM_API int axiom_call(
     axiom_runtime, const char*, size_t, const uint8_t*, size_t, axiom_buffer*, axiom_buffer* bytes);
 /* One legacy page into one isolated fresh document. Inputs are borrowed for

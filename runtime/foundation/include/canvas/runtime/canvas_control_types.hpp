@@ -103,6 +103,8 @@ enum class CanvasControlPayloadKind : std::uint8_t {
   kInkBrushConfig,
   kClearCanvas,
   kClearInk,
+  kPanConstraint,
+  kCanvasBounds,
 };
 
 enum class CanvasFitTarget : std::uint8_t { kContent, kSelection, kObject, kWorldRect };
@@ -117,6 +119,8 @@ struct CanvasControlPayload final {
   double width = 100;
   double height = 80;
   bool flag = false;
+  bool horizontal = true;
+  bool vertical = true;
   InkOptionsPatch ink{};
   foundation::InkBrushConfig brushConfig{};
   EraserOptionsPatch eraser{};

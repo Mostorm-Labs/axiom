@@ -74,6 +74,24 @@ try {
     await page.mouse.up();
   };
   await load();
+  await open('parameters-toggle');
+  await open('debug-tab-canvas');
+  const navigation = control('navigation-settings');
+  const field = name => navigation.locator('[name="'+name+'"]');
+  await field('extent').selectOption('width');
+  await field('pan').selectOption('y');
+  await navigation.locator('[type=submit]').click();
+  await waitFor(() => document.querySelector('#navigation-settings output').textContent.includes('1920 × ∞'));
+  await page.evaluate(() => sdk.panBy(45,60));
+  assert.deepEqual(await page.evaluate(() => sdk.readState().camera),{x:0,y:-60,scale:1});
+  await field('width').fill('-1');
+  await navigation.locator('[type=submit]').click();
+  await navigation.locator('[role=alert]').waitFor();
+  await field('restore').click();
+  await waitFor(() => document.querySelector('#navigation-settings output').textContent.includes('无限'));
+  await page.evaluate(() => sdk.panBy(45,-60));
+  assert.deepEqual(await page.evaluate(() => sdk.readState().camera),{x:-45,y:0,scale:1});
+  await load();
   async function showPens() {
     if (!await control('brush-tools').isVisible()) await page.locator('#drawing-tools [data-tool="tool:0"]').click();
     await control('brush-tools').waitFor();

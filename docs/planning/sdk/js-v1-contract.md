@@ -311,3 +311,7 @@ throws `AxiomError` with its validation code and details. The call does not
 mutate the input, allocate an SDK handle, consult a Runtime, resolve fonts, or
 guarantee that a target can import the scene; import retains its own complete
 validation, basis, resource, receipt, and partial-failure rules.
+
+## Session navigation
+
+See [pan constraints and canvas bounds](viewport-navigation.md) for controls, compatibility and examples.

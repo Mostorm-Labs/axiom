@@ -33,6 +33,9 @@ int main(int argc,char** argv) {
  need(axiom_native_create_headless(options,strlen(options),NULL,0,512,512,session)==AXIOM_NATIVE_OK,"create");
  need(axiom_native_headless_pump(session,0)==AXIOM_NATIVE_INVALID_ARGUMENT,"pump bounds");
  need(axiom_native_headless_pump(session,1)==AXIOM_NATIVE_OK,"pump");
+ free(call(session,"{\"command\":\"control\",\"kind\":\"panConstraint\",\"horizontal\":false,\"vertical\":true}",&size));
+ free(call(session,"{\"command\":\"control\",\"kind\":\"canvasBounds\",\"width\":128}",&size));
+ free(request(session,"{\"command\":\"state\"}",NULL,0,&size,"\"x\":192"));
  #ifndef _WIN32
  pthread_t thread;void* status=NULL;
  need(pthread_create(&thread,NULL,wrong_thread,session)==0&&pthread_join(thread,&status)==0,"thread");

@@ -1,5 +1,19 @@
 import {AxiomError} from '../axiom.mjs';
 
+export function navigationControl(kind, options) {
+  const value = copyValue(options);
+  const pan = kind === 'panConstraint';
+  const keys = pan ? ['horizontal', 'vertical'] : ['x', 'y', 'width', 'height'];
+  if (Object.prototype.toString.call(value) !== '[object Object]' ||
+      Object.keys(value).some(key => !keys.includes(key)) ||
+      (pan ? keys.some(key => typeof value[key] !== 'boolean')
+           : Object.entries(value).some(([key, n]) => !Number.isFinite(n) ||
+               ((key === 'width' || key === 'height') && n <= 0)))) {
+    throw new AxiomError('INVALID_ARGUMENT');
+  }
+  return {kind, ...value};
+}
+
 export function copyDiagnosticsOptions(options) {
   if (options === undefined) return undefined;
   const value = copyValue(options);
