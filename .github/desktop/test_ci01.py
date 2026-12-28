@@ -67,7 +67,7 @@ class Rehearsal(unittest.TestCase):
         self.assertIn("data.object.sha !== context.sha", main)
         self.assertIn("inputs.mode == 'preflight' && inputs.expected_sha == github.sha", probe)
         self.assertIn("github.ref == 'refs/heads/luckievan/ci01-rx-check'", probe)
-        self.assertIn("ref: 750cddc7bef5a7448a29bf426e2f957158e13fbe", probe)
+        self.assertIn("ref: 4be3b98a3b44c1ef9edee8691665ddaf4aec712e", probe)
         self.assertIn("persist-credentials: false", probe)
         self.assertIn("if: always() && runner.name == 'windows-ci-01'", main)
         self.assertEqual([line.strip().split('@')[0] for line in probe.splitlines()

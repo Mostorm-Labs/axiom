@@ -42,7 +42,10 @@ jobs:
         shell: powershell
         run: |
           if ("$env:RUNNER_NAME/$env:RUNNER_ENVIRONMENT/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-01/self-hosted/Windows/X64') { throw 'Wrong runner' }
-          if (Test-Path "w$env:GITHUB_RUN_ID") { throw 'Stale checkout' }
+          if ($env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$') { throw 'Invalid run' }
+          foreach ($p in "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID") {
+            if (Test-Path -LiteralPath $p) { throw 'Stale run path' }
+          }
       - name: Require current main before checkout
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
@@ -136,8 +139,23 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($p in "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID") {
-            if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+          function Remove-AxiomRunPath($item) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected cleanup redirection' }
+            if ($item.PSIsContainer) {
+              foreach ($child in (Get-ChildItem -Force -LiteralPath $item.FullName)) {
+                Remove-AxiomRunPath $child
+              }
+              [IO.Directory]::Delete($item.FullName, $false)
+            } else {
+              Remove-Item -LiteralPath $item.FullName -Force
+            }
+          }
+          $paths = @("$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID")
+          if ($env:GITHUB_JOB -eq 'rehearse') {
+            $paths += "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID"
+          }
+          foreach ($p in $paths) {
+            if (Test-Path -LiteralPath $p) { Remove-AxiomRunPath (Get-Item -Force -LiteralPath $p) }
           }
 
   preflight:
@@ -153,10 +171,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - *host
-      # Never execute the dispatch branch's scripts. Only the three reviewed files.
+      # Never execute the dispatch branch's scripts. Only the three pinned checks.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: 750cddc7bef5a7448a29bf426e2f957158e13fbe
+          ref: 4be3b98a3b44c1ef9edee8691665ddaf4aec712e
           persist-credentials: false
           path: w${{ github.run_id }}
           sparse-checkout-cone-mode: false
