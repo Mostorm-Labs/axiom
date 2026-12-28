@@ -5,10 +5,10 @@ on:
       mode:
         description: Run the main rehearsal or only the reviewed branch checks
         type: choice
-        options: [rehearse, preflight]
+        options: [rehearse, preflight, inspect]
         default: rehearse
       expected_sha:
-        description: Exact dispatch branch commit for preflight only
+        description: Exact dispatch branch commit for read-only modes
         type: string
         default: ''
 permissions:
@@ -183,4 +183,31 @@ jobs:
             /.github/desktop/compatibility.ps1
             /.github/desktop/identity.ps1
       - *check
+      - *cleanup
+
+  inspect:
+    if: >-
+      inputs.mode == 'inspect' && inputs.expected_sha == github.sha &&
+      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.ref == 'refs/heads/luckievan/ci01-handoff' &&
+      github.actor == 'luckievan' && github.actor_id == '136231429' &&
+      github.triggering_actor == github.actor && github.run_attempt == 1 &&
+      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@refs/heads/luckievan/ci01-handoff' &&
+      github.workflow_sha == github.sha
+    runs-on: {"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}
+    timeout-minutes: 10
+    steps:
+      - *host
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 775c03b790220a6d9207abca6f513bfd47bb0589
+          persist-credentials: false
+          path: w${{ github.run_id }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/desktop/inspect-handoff.ps1
+      - name: Classify installed launcher syntax only
+        shell: powershell
+        working-directory: w${{ github.run_id }}
+        run: ./.github/desktop/inspect-handoff.ps1
       - *cleanup

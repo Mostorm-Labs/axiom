@@ -37,6 +37,8 @@ $tools = Measure-Check 'MSVC 14.51 x64' {
 $scheduler = Measure-Check 'Task Scheduler service' { (Get-Service Schedule).Status -eq 'Running' }
 $console = Measure-Check 'Session 1 active and unlocked' {
     Initialize-AxiomConsole
+    # Initial main admission only. All identity, idle and packet checks follow.
+    if ($env:GITHUB_JOB -ceq 'rehearse' -and !$Recheck) { return Wait-AxiomConsole }
     [AxiomConsole]::Ready()
 }
 $tasksIdle = Measure-Check 'Axiom scheduled tasks idle and readable' {

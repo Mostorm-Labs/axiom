@@ -76,7 +76,18 @@ class Rehearsal(unittest.TestCase):
     def test_branch_can_only_probe_pinned_scripts(self):
         workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
         main, probe = workflow.split('\n  preflight:\n')
-        for job in (main, probe):
+        probe, inspect = probe.split('\n  inspect:\n')
+        self.assertIn("inputs.mode == 'inspect' && inputs.expected_sha == github.sha", inspect)
+        self.assertIn("github.ref == 'refs/heads/luckievan/ci01-handoff'", inspect)
+        self.assertIn("ref: 775c03b790220a6d9207abca6f513bfd47bb0589", inspect)
+        self.assertIn('persist-credentials: false', inspect)
+        self.assertIn('windows-build-signing', inspect)
+        self.assertIn('windows-ci-01', inspect)
+        self.assertEqual([line.strip() for line in inspect.splitlines() if 'run:' in line],
+                         ['run: ./.github/desktop/inspect-handoff.ps1'])
+        for forbidden in ('*check', 'round.ps1', 'dispatch.ps1', 'verify.cmd', 'secrets.'):
+            self.assertNotIn(forbidden, inspect)
+        for job in (main, probe, inspect):
             for guard in ("github.actor == 'luckievan'", "github.actor_id == '136231429'",
                           'github.triggering_actor == github.actor', 'github.run_attempt == 1',
                           'github.workflow_sha == github.sha', "github.repository_id == '1306396623'"):
