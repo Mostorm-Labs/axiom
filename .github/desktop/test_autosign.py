@@ -125,20 +125,16 @@ class Signing(unittest.TestCase):
                       'WINDOWS_SIGNER_SHA256', "Status -ne 'Valid'", "SignatureType -ne 'Authenticode'"):
             self.assertIn(token, script)
 
-    def test_bundle_pin_reaches_private_stage_only_in_rehearsal(self):
-        workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
-        main, probe = workflow.split('\n  preflight:')
-        self.assertIn('AXIOM_AUTOSIGN_SHA256: ${{ vars.AXIOM_AUTOSIGN_SHA256 }}', main)
-        self.assertNotIn('AXIOM_AUTOSIGN_SHA256', probe)
+    def test_private_stage_needs_no_external_tool_pin(self):
         env = dict.fromkeys(('SystemRoot','USERPROFILE','APPDATA','LOCALAPPDATA','RUNNER_TEMP',
                              'GITHUB_RUN_ID','GITHUB_JOB','GITHUB_REF','RUNNER_NAME','COMPUTERNAME',
                              'WINDOWS_SIGNER_SHA256'), 'fixture')
-        env.update(AXIOM_AUTOSIGN_SHA256='a'*64, UNRELATED='unused')
+        env.update(UNRELATED='unused')
         with patch.dict(os.environ, env, clear=True), patch.object(autosign.subprocess, 'run') as run:
             run.return_value.returncode = 0
             autosign.invoke(self.stage)
             child = run.call_args.kwargs['env']
-            self.assertEqual(child['AXIOM_AUTOSIGN_SHA256'], 'a'*64)
+            self.assertEqual(child['WINDOWS_SIGNER_SHA256'], 'fixture')
             self.assertNotIn('UNRELATED', child)
 
     def test_no_fallback_or_output(self):

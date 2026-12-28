@@ -41,7 +41,7 @@ def powershell(args, directory):
     system = Path(e['SystemRoot'])/'System32'
     env = {k:e[k] for k in ('SystemRoot','USERPROFILE','APPDATA','LOCALAPPDATA','RUNNER_TEMP',
                             'GITHUB_RUN_ID','GITHUB_JOB','GITHUB_REF','RUNNER_NAME','COMPUTERNAME',
-                            'WINDOWS_SIGNER_SHA256','AXIOM_AUTOSIGN_SHA256')}
+                            'WINDOWS_SIGNER_SHA256')}
     env.update(TEMP=str(directory), TMP=str(directory), PATH=str(system), ComSpec=str(system/'cmd.exe'))
     result = subprocess.run([system/'WindowsPowerShell/v1.0/powershell.exe','-NoProfile','-NonInteractive',*args],
                             cwd=directory, env=env, stdin=subprocess.DEVNULL,

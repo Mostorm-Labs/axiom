@@ -77,21 +77,26 @@ function Test-RxPath($item, [bool]$directory = $false) {
         $item.PSIsContainer -eq $directory -and ($directory -or $item.Length -gt 0))
 }
 
-# Execution only. A certificate beside the wrapper cannot authenticate the wrapper.
-function Assert-ReviewedTools($root) {
-    $approved = $env:AXIOM_AUTOSIGN_SHA256
-    if ($approved -notmatch '\A[0-9a-fA-F]{64}\z') { throw 'Independent AutoSign source approval required' }
+# Detect changes within one rehearsal. Trust comes from the managed CI-01 installation.
+function Get-ToolSnapshot($root) {
+    if (!(Test-RxPath (Get-Item -LiteralPath $root -Force) $true)) { throw 'Invalid tool directory' }
     $hashes = foreach ($name in 'AutoSign.bat','signtool.exe','cer.cer') {
         $file = Get-Item -LiteralPath (Join-Path $root $name) -Force -ErrorAction Stop
         if (!(Test-RxPath $file)) { throw 'Invalid tool file' }
         (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName -ErrorAction Stop).Hash
     }
     if ($hashes.Count -ne 3) { throw 'Incomplete AutoSign bundle' }
-    $bytes = [Text.Encoding]::ASCII.GetBytes(($hashes -join '/').ToUpperInvariant())
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { $digest = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '') }
-    finally { $sha.Dispose() }
-    if ($digest -ine $approved) { throw 'AutoSign bundle mismatch' }
+    return ($hashes -join '/')
+}
+
+function Copy-SessionTools($source, $stage, $snapshot) {
+    if ((Get-ToolSnapshot $source) -cne $snapshot) { throw 'Installed tools changed' }
+    foreach ($name in 'AutoSign.bat','cer.cer','signtool.exe') {
+        [IO.File]::Copy((Join-Path $source $name),(Join-Path $stage $name))
+    }
+    if ((Get-ToolSnapshot $stage) -cne $snapshot -or (Get-ToolSnapshot $source) -cne $snapshot) {
+        throw 'AutoSign copy changed'
+    }
 }
 
 function Get-RxLeaf {

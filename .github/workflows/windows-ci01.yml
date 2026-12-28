@@ -28,7 +28,6 @@ jobs:
     runs-on: {"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}
     timeout-minutes: 165
     env:
-      AXIOM_AUTOSIGN_SHA256: ${{ vars.AXIOM_AUTOSIGN_SHA256 }}
       DIRECT: 'true'
       PARENT_RUN: ${{ github.run_id }}
       GIT_CONFIG_COUNT: '1'

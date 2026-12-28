@@ -387,17 +387,12 @@ accepts EXE and MSI. Underlying DLL support is unproven. Axiom validates
 the fixed AutoSigning path, file types, absence of redirects, public leaf validity, code signing
 EKU and any configured AXIOM_WINDOWS_SIGNER_SHA256 against the leaf DER.
 Without a configured pin the digest is observational only. A preflight pass
-does not authorize execution. Source ACLs are not required. The main rehearsal
-requires independently reviewed SHA256 values for the wrapper, executable
-and certificate together, checked again on the private copies before use.
-A maintainer sets the Axiom repository Actions variable `AXIOM_AUTOSIGN_SHA256`
-once per approved RX tool distribution. From an independently verified
-distribution, compute each file's uppercase SHA256 hex in order
-`AutoSign.bat`, `signtool.exe`, `cer.cer`. Join the three strings with
-`/` and SHA256 the ASCII bytes without a newline. Use that final hex digest.
-Never enroll from the runner's working copy. Missing, malformed or mismatched
-values stop the main job. Reuse the value across SDK releases until the tools
-or certificate change. This bundle check is separate from signer verification.
+does not authorize execution. Like RX, the rehearsal trusts the managed
+CI-01 installation at `C:\DevTools\AutoSigning`. It snapshots the three
+files for this run, checks the installed files again and compares their
+service-private copies before use. This detects mid-run changes but cannot
+authenticate an installation already compromised before the snapshot.
+No separate tool approval or source ACL is required.
 It does not require a CurrentUser private key association.
 
 Only after the limited desktop passes the adapter, consumers, Demo HWND

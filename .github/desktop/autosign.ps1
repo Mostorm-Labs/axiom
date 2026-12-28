@@ -16,12 +16,10 @@ $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
 $stage = Join-Path $PWD.Path 'private'
 if (Test-Path -LiteralPath $stage) { throw 'Stale signing directory' }
 [IO.Directory]::CreateDirectory($stage,$acl) | Out-Null
-foreach ($name in 'AutoSign.bat','cer.cer','signtool.exe') {
-    $file = Get-Item -LiteralPath (Join-Path $toolRoot $name) -Force
-    if ($file.PSIsContainer -or !(Test-RxPath $file)) { throw 'Unexpected AutoSign source' }
-    [IO.File]::Copy($file.FullName,(Join-Path $stage $name))
-}
-Assert-ReviewedTools $stage
+$receipt = Join-Path $env:RUNNER_TEMP "axiom-check-$env:GITHUB_RUN_ID"
+$lines = [IO.File]::ReadAllLines($receipt)
+if ($lines.Count -ne 2) { throw 'Missing rehearsal snapshot' }
+Copy-SessionTools $toolRoot $stage $lines[1]
 $queue = New-Item -ItemType Directory (Join-Path $stage 'all_files')
 foreach ($name in 'axiom.dll','axiom_example.exe') {
     [IO.File]::Copy((Join-Path $PWD.Path $name),(Join-Path $queue.FullName $name))

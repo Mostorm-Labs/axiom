@@ -117,31 +117,29 @@ public static class AxiomConsole {
     $item.Length = 1
     # Real hashes over inert synthetic files, never execute the fixtures.
     $sandbox = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')))
-    $previousBundle = $env:AXIOM_AUTOSIGN_SHA256
     try {
         $names = 'AutoSign.bat','signtool.exe','cer.cer'
         foreach ($name in $names) {
             [IO.File]::WriteAllText((Join-Path $sandbox.FullName $name),$name)
         }
-        foreach ($bad in '', 'bad', ('0' * 64)) {
-            $env:AXIOM_AUTOSIGN_SHA256 = $bad
-            $failed = $false
-            try { Assert-ReviewedTools $sandbox.FullName } catch { $failed = $true }
-            Assert-Check $failed
-        }
-        # Independently computed fixture digest.
-        $env:AXIOM_AUTOSIGN_SHA256 = 'D314D97C533AF5CBB9012897E0903591C3F0F557F770094AC2711DA391AD4039'
-        Assert-ReviewedTools $sandbox.FullName
+        $snapshot = Get-ToolSnapshot $sandbox.FullName
+        $stage = $sandbox.CreateSubdirectory('private')
+        Copy-SessionTools $sandbox.FullName $stage.FullName $snapshot
+        Assert-Check ((Get-ToolSnapshot $stage.FullName) -ceq $snapshot)
         foreach ($name in $names) {
             $path = Join-Path $sandbox.FullName $name
             [IO.File]::AppendAllText($path,'changed')
             $failed = $false
-            try { Assert-ReviewedTools $sandbox.FullName } catch { $failed = $true }
+            try { Copy-SessionTools $sandbox.FullName $stage.FullName $snapshot }
+            catch { $failed = $_.Exception.Message -eq 'Installed tools changed' }
             Assert-Check $failed
             [IO.File]::WriteAllText($path,$name)
+            $copy = Join-Path $stage.FullName $name
+            [IO.File]::AppendAllText($copy,'changed')
+            Assert-Check ((Get-ToolSnapshot $stage.FullName) -cne $snapshot)
+            [IO.File]::WriteAllText($copy,$name)
         }
     } finally {
-        $env:AXIOM_AUTOSIGN_SHA256 = $previousBundle
         $sandbox.Delete($true)
     }
     $null = Measure-Check 'dependent' { throw 'PRIVATE_DATA' } -enabled $false 6>$null
