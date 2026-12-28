@@ -61,7 +61,8 @@ struct CanvasRuntimeFacade::Binding final : public CanvasControlPort {
     if (!isTargetCurrent(request.target)) return {CanvasControlError::kStaleTarget, "stale target"};
     auto& runtime = runtime_;
     const auto& p = request.payload;
-    if(runtime_.cpuPendingBusy() && p.kind!=CanvasControlPayloadKind::kPanBy &&
+    if(runtime_.cpuPendingBusy() && p.kind!=CanvasControlPayloadKind::kPanConstraint &&
+       p.kind!=CanvasControlPayloadKind::kCanvasBounds && p.kind!=CanvasControlPayloadKind::kPanBy &&
        p.kind!=CanvasControlPayloadKind::kZoomAt && p.kind!=CanvasControlPayloadKind::kSetZoom &&
        p.kind!=CanvasControlPayloadKind::kEraserOptions && p.kind!=CanvasControlPayloadKind::kSelectTool &&
        p.kind!=CanvasControlPayloadKind::kSelectCreationPreset && p.kind!=CanvasControlPayloadKind::kSelectedTransform && p.kind!=CanvasControlPayloadKind::kUndo && p.kind!=CanvasControlPayloadKind::kRedo)
@@ -108,6 +109,13 @@ struct CanvasRuntimeFacade::Binding final : public CanvasControlPort {
         applied = runtime.setSelectionMode(false) && runtime.setPanTool(false) &&
                   runtime.selectTool(canvas::interaction::CanvasEditingRuntime::ToolMode::kBrush) &&
                   runtime.selectBrushProfile(p.preset.profileId, p.preset.revision);
+        break;
+      case CanvasControlPayloadKind::kPanConstraint:
+        runtime.setPanConstraint(p.horizontal, p.vertical);
+        applied = true;
+        break;
+      case CanvasControlPayloadKind::kCanvasBounds:
+        applied = runtime.setCanvasBounds(p.worldRect[0], p.worldRect[1], p.worldRect[2], p.worldRect[3]);
         break;
       case CanvasControlPayloadKind::kPanBy:
         applied = runtime.applyViewportNavigation({canvas::interaction::ViewportNavigationKind::kWheelPan,

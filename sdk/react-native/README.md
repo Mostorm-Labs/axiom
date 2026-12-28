@@ -338,3 +338,14 @@ to zero. It is independent of native ink settings.
 The Demo also offers `.axiom-debug` import and export when the host supplies
 the corresponding `DemoFileHost` adapters. The bundled iOS Demo file adapter
 provides both actions and handles shared files with the Web Demo.
+
+## Session navigation
+
+```js
+await runtime.setCanvasBounds({width: 800});
+await runtime.setPanConstraint({horizontal: false, vertical: true});
+```
+
+Both axes default to enabled. Pass both as true to unlock, and use
+`setCanvasBounds({})` to remove navigation limits. See the
+[navigation contract](../../docs/planning/sdk/viewport-navigation.md).

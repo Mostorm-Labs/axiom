@@ -173,3 +173,5 @@ Firmware failures can freeze the display. To keep preview inside the canvas,
 pass `{"androidInkPreview":{"refreshStrategy":"surface"}}` at creation.
 In `surface` mode the default handoff waits for the committed frame and
 two display opportunities. The two hide settings apply only in this mode.
+
+See [session navigation](../../docs/planning/sdk/viewport-navigation.md) for axis locks and optional canvas bounds.

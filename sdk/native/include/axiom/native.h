@@ -131,6 +131,10 @@ AXIOM_NATIVE_API int axiom_native_navigation(const char* session,uint64_t genera
 /* JS pointer/hover/surface/close JSON is rejected. Return OK indicates transport
    succeeded; inspect JSON ok/code for semantic rejection. For native marked text,
    see the textInput transport contract in sdk/native/host_contract.md. */
+/* Session-local navigation controls, no input bytes:
+   {"command":"control","kind":"panConstraint","horizontal":false,"vertical":true}
+   {"command":"control","kind":"canvasBounds","x":0,"y":0,"width":800}
+   Omit width or height for an unlimited axis. Omit both to clear bounds. */
 AXIOM_NATIVE_API int axiom_native_call(const char* session,const char* json,size_t length,const uint8_t*,size_t size,axiom_native_buffer*);
 /* Like call(), but returns binary command output in a separate immutable buffer
    instead of expanding it into the response JSON's numeric bytes array. Both

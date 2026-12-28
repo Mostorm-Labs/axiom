@@ -36,6 +36,16 @@ int main() {
             require(state.at("profile") == "unlimited" && state.at("limits").at("optionalBytes").is_null() &&
                         state.at("limits").at("sharedBytes").is_null() && state.at("limits").at("entryBytes").is_null(),
                     "Windows consumer reads the configured cache profile");
+            const auto camera = runtime.state().at("camera");
+            runtime.setPanConstraint(false, true);
+            runtime.control("pan", {{"x", 40}, {"y", 25}});
+            const auto moved = runtime.state().at("camera");
+            require(moved.at("x") == camera.at("x") &&
+                        moved.at("y") == camera.at("y").get<double>() - 25,
+                    "Windows pan constraint");
+            runtime.setCanvasBounds(100.f);
+            runtime.setCanvasBounds();
+            runtime.setPanConstraint(true, true);
             require(runtime.close(), "close diagnostic Runtime");
         }
         options.open = {{"documentId", "11112222333344445555666677778888"}};

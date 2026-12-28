@@ -19,3 +19,5 @@ Android/Fabric+EGL/GLES3. The POC05 files are reference evidence only.
 Attached sessions start with two lightweight faces. The existing C/POD
 transport supports [managed font listing, load and restore](host_contract.md#managed-fonts)
 for both 1.6.0 and 2.x document identities.
+
+See [session navigation](../../docs/planning/sdk/viewport-navigation.md) for axis locks and optional canvas bounds.

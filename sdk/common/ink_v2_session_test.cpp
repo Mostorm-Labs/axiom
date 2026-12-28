@@ -287,6 +287,30 @@ int main(){
     sdk::Session session(std::make_unique<RasterHost>(),callbacks);
     const auto call=[&](sdk::Json j){const auto reply=sdk::Json::parse(session.call(j.dump()));require(reply.value("ok",false),reply.dump().c_str());return reply;};
     call({{"command","open"},{"documentId",std::string(32,'9')},{"builtinFonts",false}});
+    const auto camera = [&] { return call({{"command","state"}}).at("value").at("camera"); };
+    const auto initialCamera = camera();
+    call({{"command","control"},{"kind","panConstraint"},{"horizontal",false},{"vertical",true}});
+    call({{"command","control"},{"kind","pan"},{"x",23},{"y",37}});
+    require(camera().at("x")==initialCamera.at("x") &&
+            camera().at("y")==initialCamera.at("y").get<double>()-37,"constrained pan");
+    call({{"command","control"},{"kind","canvasBounds"},{"width",100},{"height",200}});
+    require(camera().at("x")==78 && camera().at("y")==28,"center bounded camera");
+    call({{"command","control"},{"kind","zoom"},{"x",41},{"y",22},{"scale",2}});
+    require(camera().at("x")==28 && camera().at("scale")==2,"constrained zoom");
+    for (const char* invalid : {
+        R"({"command":"control","kind":"panConstraint","horizontal":false})",
+        R"({"command":"control","kind":"panConstraint","horizontal":0,"vertical":true})",
+        R"({"command":"control","kind":"canvasBounds","width":0})",
+        R"({"command":"control","kind":"canvasBounds","height":-1})",
+        R"({"command":"control","kind":"canvasBounds","x":null})"}) {
+        require(!sdk::Json::parse(session.call(invalid)).at("ok").get<bool>(), "invalid navigation");
+    }
+    call({{"command","control"},{"kind","canvasBounds"}});
+    call({{"command","control"},{"kind","panConstraint"},{"horizontal",true},{"vertical",true}});
+    call({{"command","control"},{"kind","zoom"},{"x",0},{"y",0},{"scale",1}});
+    const auto offset = camera();
+    call({{"command","control"},{"kind","pan"},{"x",offset.at("x")},{"y",offset.at("y")}});
+    require(camera()==initialCamera,"restore unrestricted camera");
     const auto diagnostic = [&](const char* action) {
         return call({{"command", "diagnostics"}, {"action", action}}).at("value");
     };

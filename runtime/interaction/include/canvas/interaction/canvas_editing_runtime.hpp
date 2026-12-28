@@ -208,6 +208,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
 
  private:
   [[nodiscard]] bool idleBrushTool() const noexcept;
+  [[nodiscard]] bool presentViewportChange(std::uint64_t previousGeneration) noexcept;
   [[nodiscard]] bool invalidateViewportChange(std::uint64_t previousGeneration) noexcept;
   friend class canvas::runtime::CanvasRuntimeFacade;
   friend class canvas::runtime::MultiSelectionPort;
@@ -572,6 +573,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] const interaction::ViewportGesture& viewportGesture() const noexcept {
     return viewportController_->state();
   }
+  void setPanConstraint(bool horizontal, bool vertical) noexcept;
+  bool setCanvasBounds(float x, float y, float width, float height) noexcept;
   [[nodiscard]] bool applyViewportNavigation(
       const interaction::ViewportNavigationSample& sample) noexcept;
   // Set an absolute logical zoom while preserving the content point under a

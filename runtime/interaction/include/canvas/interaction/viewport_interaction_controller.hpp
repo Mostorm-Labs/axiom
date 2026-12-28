@@ -26,6 +26,9 @@ class ViewportInteractionController final {
  public:
   [[nodiscard]] bool updateGesture(const input::PointerSample& first,
                                    const input::PointerSample& second) noexcept;
+  void setPanConstraint(bool horizontal, bool vertical) noexcept;
+  bool setCanvasBounds(float x, float y, float width, float height) noexcept;
+  void resize(float width, float height) noexcept;
   void endGesture() noexcept;
   [[nodiscard]] bool applyNavigation(const ViewportNavigationSample& sample) noexcept;
   [[nodiscard]] bool zoomAt(float zoom, float anchorX, float anchorY) noexcept;
@@ -40,6 +43,12 @@ class ViewportInteractionController final {
   void reset() noexcept;
 
  private:
+  struct Axis {
+    std::optional<float> locked;
+    float origin = 0, extent = 0, viewport = 0;
+    float project(float candidate, float scale) const noexcept;
+  };
+  Axis x_, y_;
   struct ZoomOrigin {
     float anchorX, anchorY;
     ViewportGesture camera;

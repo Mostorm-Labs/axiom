@@ -480,3 +480,10 @@ Version readback: `readBuildInfo()` reports `sdkVersion` (`X.Y.Z.Build`),
 `sdkSemver` (`X.Y.Z`) and numeric `buildNumber`. npm `version` stays X.Y.Z with
 separate buildNumber metadata. Local builds use Build=0; release artifacts share
 one pipeline build number. See sdk/VERSIONING.md.
+
+## Navigation
+
+Call `runtime.setCanvasBounds(800.f)` and `runtime.setPanConstraint(false, true)`
+for vertical scrolling on a fixed-width sheet. Use `runtime.setPanConstraint(true, true)`
+and `runtime.setCanvasBounds()` to restore free navigation. The C ABI accepts
+the equivalent JSON controls through `axiom_call`.
