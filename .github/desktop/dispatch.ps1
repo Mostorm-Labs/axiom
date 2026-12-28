@@ -5,6 +5,13 @@ if ($env:PACKET_ID -cnotmatch '^[0-9a-f]{32}$') { throw 'Invalid packet' }
 $name = "AxiomUI-$env:PACKET_ID"
 $dir = Join-Path $env:ProgramData $name
 $owner = "Axiom SDK $env:GITHUB_RUN_ID $env:GITHUB_SHA $env:PACKET_ID"
+# Fixed labels only. A cleanup notice does not prove registration or execution.
+function Trace-Handoff([string]$phase) {
+    if ($env:RUNNER_NAME -ceq 'windows-ci-01' -and $env:GITHUB_JOB -ceq 'rehearse') {
+        Write-Host "::notice::Desktop handoff entering $phase"
+    }
+}
+if ($CleanupOnly) { Trace-Handoff 'cleanup-connect' } else { Trace-Handoff 'scheduler-connect' }
 $scheduler = New-Object -ComObject 'Schedule.Service'
 $scheduler.Connect()
 $folder = $scheduler.GetFolder('\')
@@ -28,7 +35,9 @@ function Remove-AxiomTask {
 }
 
 if ($CleanupOnly) {
+    Trace-Handoff 'cleanup-task'
     Remove-AxiomTask
+    Trace-Handoff 'cleanup-packet'
     if (Test-Path -LiteralPath $dir) {
         if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected path' }
         foreach ($file in 'preflight.ps1','Run.cmd','request.zip','response.json','installed.json','unpacked.json','ui.xml') {
@@ -41,16 +50,20 @@ if ($CleanupOnly) {
     return
 }
 
+Trace-Handoff 'session'
 . "$PSScriptRoot\identity.ps1"
+Trace-Handoff 'packet-access'
 if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected handoff path' }
 $rules = (Get-Acl -LiteralPath $dir).GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier])
 if (!($rules | Where-Object { $_.IdentityReference.Value -eq $ui.Value })) {
     throw 'Desktop identity changed since submission'
 }
+Trace-Handoff 'packet-digests'
 if ($Preflight) {
     if ((Get-FileHash -LiteralPath "$dir\preflight.ps1").Hash -cne $env:LAUNCHER_SHA) { throw 'Probe changed' }
 } elseif ((Get-FileHash -LiteralPath "$dir\request.zip").Hash -cne $env:PACKET_SHA -or
     (Get-FileHash -LiteralPath "$dir\Run.cmd").Hash -cne $env:LAUNCHER_SHA) { throw 'Desktop input digest mismatch' }
+Trace-Handoff 'task-definition'
 $definition = $scheduler.NewTask(0)
 $definition.RegistrationInfo.Description = $owner
 $definition.Principal.UserId = $ui.Value
@@ -70,19 +83,24 @@ if ($Preflight) {
     $definition.Settings.ExecutionTimeLimit = 'PT3M'
 }
 # TASK_CREATE only, no triggers, password, persistent agent or elevation.
+Trace-Handoff 'register'
 $task = $folder.RegisterTaskDefinition($name,$definition,2,$ui.Value,$null,3)
 try {
+    Trace-Handoff 'registered-policy'
     if ($task.Definition.Principal.LogonType -ne 3 -or $task.Definition.Principal.RunLevel -ne 0 -or
         $task.Definition.Triggers.Count -ne 0) { throw 'Unexpected registered task configuration' }
     $deadline = [DateTime]::UtcNow.AddMinutes(23)
+    Trace-Handoff 'start'
     $instance = $task.RunEx($null,4,1,$null) # TASK_RUN_USE_SESSION_ID
     if (!$instance) { throw 'No interactive task instance' }
     Write-Output '::notice::Started limited, interactive, demand-only Worker in Session 1'
+    Trace-Handoff 'wait'
     do {
         Start-Sleep -Seconds 3
         $current = $folder.GetTask($name)
         if ([DateTime]::UtcNow -ge $deadline) { throw 'Desktop execution timed out' }
     } while ($current.State -in 2,4 -or $current.LastTaskResult -in 267009,267011)
+    Trace-Handoff 'result'
     if ($current.LastTaskResult -ne 0) {
         $stage = 'launcher'
         $replyFile = Get-Item -LiteralPath "$dir\response.json"
@@ -105,9 +123,11 @@ try {
         $browser = [IO.File]::ReadAllText($file.FullName).Split('+')[-1]
         Write-Output "::notice::Session 1 $browser D3D12 device and hardware WebGL2 pixel readback passed at $env:GITHUB_SHA (preflight only)"
     } else {
+        Trace-Handoff 'receipt'
         & "$PSScriptRoot\receive.ps1"
     }
 } finally {
+    Trace-Handoff 'remove-task'
     Remove-AxiomTask
     Write-Output '::notice::Removed temporary desktop scheduled task'
 }
