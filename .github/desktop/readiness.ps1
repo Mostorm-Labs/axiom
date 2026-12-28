@@ -17,9 +17,8 @@ function Measure-Check($label, [scriptblock]$probe, [bool]$enabled = $true, [str
         $result = @(& $probe)
         $ok = $result.Count -eq 1 -and $result[0] -is [bool] -and $result[0]
         if ($result.Count -eq 1 -and $result[0] -is [string] -and $result[0] -cin @(
-            'EXPLORER_QUERY_FAILED','EXPLORER_ABSENT','OWNER_METHOD_FAILED','OWNER_NO_STATUS',
-            'OWNER_NONZERO','OWNER_EMPTY','OWNER_MULTIPLE','OWNER_SINGLE','ACL_READ_FAILED',
-            'ACL_UNKNOWN','ACL_PARSE_FAILED','ACL_PARSED','OWNER_UNTRUSTED','WRITE_UNPROTECTED'
+            'SESSION_QUERY_FAILED','SESSION_EMPTY','SESSION_NOT_LOCAL','SESSION_CHANGED',
+            'SESSION_CONFIRMED'
         )) {
             $reason = $result[0]
             $ok = $reason -ceq $successCode
@@ -37,26 +36,7 @@ $tools = Measure-Check 'MSVC 14.51 x64' {
 }
 $scheduler = Measure-Check 'Task Scheduler service' { (Get-Service Schedule).Status -eq 'Running' }
 $console = Measure-Check 'Session 1 active and unlocked' {
-    if (!('AxiomConsole' -as [type])) {
-    Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class AxiomConsole {
-    [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
-    [DllImport("wtsapi32.dll")] static extern bool WTSQuerySessionInformationW(IntPtr server,int id,int info,out IntPtr data,out int size);
-    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr data);
-    public static bool Ready() {
-        IntPtr data; int size;
-        if (WTSGetActiveConsoleSessionId()!=1 || !WTSQuerySessionInformationW(IntPtr.Zero,1,25,out data,out size)) return false;
-        try {
-            // WTSINFOEXW level 1, aligned union on x64, active state and UNLOCK flag.
-            return size>=20 && Marshal.ReadInt32(data)==1 && Marshal.ReadInt32(data,8)==1
-                   && Marshal.ReadInt32(data,12)==0 && Marshal.ReadInt32(data,16)==1;
-        } finally { WTSFreeMemory(data); }
-    }
-}
-'@
-    }
+    Initialize-AxiomConsole
     [AxiomConsole]::Ready()
 }
 $tasksIdle = Measure-Check 'Axiom scheduled tasks idle and readable' {
@@ -83,9 +63,9 @@ $sid = Measure-Check $sidLabel {
     $env:AXIOM_UI_SID -cmatch '^S-1-5-21-\d+-\d+-\d+-\d+$'
 }
 $state = @{}
-$owner = Measure-Check 'Single Session 1 Explorer owner' {
-    Get-ExplorerStatus $state
-} -successCode 'OWNER_SINGLE'
+$owner = Measure-Check 'Active local Session 1 identity' {
+    Get-SessionStatus $state
+} -successCode 'SESSION_CONFIRMED'
 $distinct = Measure-Check 'Desktop distinct from service' {
     $state.owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 } -enabled $owner
@@ -105,32 +85,24 @@ foreach ($entry in 'DevTools','DevTools\AutoSigning','DevTools\AutoSigning\cer.c
     $directory = $entry -notmatch '\.'
     $exists = Measure-Check "$name present without redirection" {
         $state.item = Get-Item -LiteralPath "C:\$entry" -Force
-        !($state.item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
-            ($state.item.PSIsContainer -eq $directory)
+        Test-RxPath $state.item $directory
     } -enabled $parentsSafe
-    $decision = @{}
-    $readable = Measure-Check "$name ACL snapshot" { Get-RxAclStatus $state.item $decision } -enabled $exists -successCode 'ACL_PARSED'
-    $trusted = Measure-Check "$name trusted owner" {
-        if (!$decision.ownerAllowed) { return 'OWNER_UNTRUSTED' }
-        $true
-    } -enabled $readable
-    $protected = Measure-Check "$name protected against replacement" {
-        if (!$decision.protected) { return 'WRITE_UNPROTECTED' }
-        $true
-    } -enabled $readable
-    $safe = $exists -and $trusted -and $protected
-    if ($directory) { $parentsSafe = $safe }
+    $safe = $exists
+    if ($directory) { $parentsSafe = $exists }
     if ($entry -eq 'DevTools\AutoSigning\cer.cer') { $leafSafe = $safe }
+    if ($entry -eq 'DevTools\AutoSigning') { $directorySafe = $safe }
     $source = $source -and $safe
 }
 $parsed = Measure-Check 'Public certificate readable and parseable' {
     $state.leaf = Get-RxLeaf
     $null -ne $state.leaf
-} -enabled $leafSafe
-$pin = Measure-Check 'Public leaf DER SHA256 consistent with configured pins' {
+} -enabled ($directorySafe -and $leafSafe)
+$machinePin = [Environment]::GetEnvironmentVariable('AXIOM_WINDOWS_SIGNER_SHA256','Machine')
+$hasPin = [bool]($machinePin -or $env:WINDOWS_SIGNER_SHA256)
+$pinLabel = if ($hasPin) { 'Public leaf matches configured pins' } else { 'Public leaf digest computed (no independent pin)' }
+$pin = Measure-Check $pinLabel {
     $digest = Get-LeafDigest $state.leaf
-    $machine = [Environment]::GetEnvironmentVariable('AXIOM_WINDOWS_SIGNER_SHA256','Machine')
-    $env:WINDOWS_SIGNER_SHA256 = Resolve-AxiomSetting $env:WINDOWS_SIGNER_SHA256 $machine { $digest }
+    $env:WINDOWS_SIGNER_SHA256 = Resolve-AxiomSetting $env:WINDOWS_SIGNER_SHA256 $machinePin { $digest }
     $env:WINDOWS_SIGNER_SHA256 -ieq $digest
 } -enabled $parsed
 $dates = Measure-Check 'Public leaf within validity period' {
@@ -146,10 +118,12 @@ if (!$tools -or !$scheduler -or !$console -or !$idle -or !$tasksIdle -or !$worke
     throw 'Incomplete compatibility checks. No further desktop or signing operations.'
 }
 if ($env:GITHUB_JOB -eq 'preflight') { return }
+$snapshot = Get-ToolSnapshot 'C:\DevTools\AutoSigning'
 # Bind both rounds without exporting either identifier to GitHub or future jobs.
-$binding = "$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$env:AXIOM_UI_SID/$env:WINDOWS_SIGNER_SHA256"
+$binding = "$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$env:AXIOM_UI_SID/$env:WINDOWS_SIGNER_SHA256/$snapshot"
 $hash = [Security.Cryptography.SHA256]::Create()
 $seal = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($binding)))
+$seal += "`n$snapshot"
 $receipt = Join-Path $env:RUNNER_TEMP "axiom-check-$env:GITHUB_RUN_ID"
 if ($Recheck) {
     if ([IO.File]::ReadAllText($receipt) -cne $seal) { throw 'Rehearsal identity changed' }
