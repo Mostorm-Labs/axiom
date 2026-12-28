@@ -1246,3 +1246,63 @@ All request values are copied at invocation; returned DTOs and PNG bytes are
 owned by the caller. Calls run on the Web owner thread and follow the Controller's
 close and non-reentrancy rules. See `verification/web-commands/RESULTS.md` for
 compatibility and evidence; W0 remains an integration candidate.
+
+## Rectangle templates and scoped scripts
+
+This local v1 profile is available through the Web Runtime and the Native
+Controller. It uses a reusable value template and one solid RGBA theme per
+creation. Each invocation needs its own newly opened empty document with
+no explicit resources, local single-user permission, and an attached Data port.
+The W18 owner supports one linked Shape/1 instance per document. A theme is
+authored at creation. This profile does not expose W19 mode switching,
+multiple linked roots, source mutation, detach, arbitrary scripts or Group/1.
+
+```js
+await runtime.data.attach();
+async function scope() {
+  const basis = await runtime.readSceneBasis();
+  return {basis, permissionRevision:await runtime.readTemplatePermission({basis})};
+}
+const template = {kind:'rectangle',width:80,height:48};
+const creation = await runtime.instantiateTemplate({
+  ...await scope(), template, theme:[1,0,0,1]
+});
+const grant = await scope();
+const script = [{op:'setOpacity',target:creation.materializedId,value:0.25}];
+const edit = await runtime.runTemplateScript({...grant,creation,budget:1,script});
+const value = await runtime.readTemplateInstance({
+  ...await scope(),instanceId:creation.instanceId
+});
+```
+
+The trusted host supplies the basis, creation receipt, budget and permission
+revision. Give an untrusted author only the instruction data format. Parse
+plain JSON, never evaluate code or pass a Controller. Each run allows exactly
+one operation on the receipt's materialized ID. The alternative instruction
+`{op:'clearOpacity',target}` removes an existing override. SET preserves explicit
+presence, including values equal to the source. No loops, expressions, host
+functions, file or network access are available. The budget applies per call.
+The host decides whether to grant a subsequent call.
+
+Dimensions are finite in (0,100000]. Channels and opacity are finite in [0,1]
+and stored at float precision. Creation returns definitionId, sourceId,
+instanceId, materializedId and the same generation and commit fields as an
+edit. A commit includes operationId, runtimeEpoch and ordinal. IDs are nonzero
+32-digit lowercase hexadecimal strings. Revisions, generations, epochs and
+ordinals are unsigned 64-bit decimal strings. Inspection returns the four IDs,
+generation, template, theme, sourceOpacity, effective opacity and overridden.
+The host keeps the creation receipt for edits and gets a fresh basis after
+each commit. Permission changes invalidate previous grants, including after
+regrant. A permission revision is a precondition and grants no rights itself.
+
+Calls copy value DTOs and run serially on the Session owner. Avoid reentry.
+Errors include WRONG_RUNTIME, STALE, PERMISSION_DENIED, INVALID_ARGUMENT,
+BUDGET_EXCEEDED and REJECTED (including incompatible graph, missing creation
+evidence or unavailable publication capacity). Older engines may return
+UNSUPPORTED. A successful mutation is one local commit. Consume and release
+the real Data packet before close. Delivery, presentation, persistence and
+cloud acknowledgement are separate. After response loss reconcile with
+fresh reads before any retry. Save through captureSnapshot and the normal
+resource workflow. A v4 checkpoint restores the linked values and mapping
+for inspection with new authority. It never restores the original editing
+receipt, accepted ledger or history.

@@ -53,3 +53,43 @@ export function intentGroupArgs(owner, input, mode = 'basic') {
   const {owner:ignored,...basis}=value.basis;
   return {...value,basis};
 }
+
+// The host supplies the creation receipt, basis, permission and budget.
+// Bound the untrusted instruction before copying or serializing its contents.
+function templateInstruction(script, budget) {
+  if (!Array.isArray(script) || !script.length) throw new AxiomError('INVALID_ARGUMENT');
+  if (script.length !== 1 || budget !== 1) throw new AxiomError('BUDGET_EXCEEDED');
+  const step = Object.getOwnPropertyDescriptor(script,'0')?.value;
+  if (!step || typeof step !== 'object' || Array.isArray(step)) throw new AxiomError('INVALID_ARGUMENT');
+  const field = key=>Object.getOwnPropertyDescriptor(step,key)?.value;
+  const op = field('op'), target = field('target');
+  if (typeof target !== 'string' || !/^[0-9a-f]{32}$/.test(target)) throw new AxiomError('INVALID_ARGUMENT');
+  const count = Reflect.ownKeys(step).length;
+  if (op === 'clearOpacity' && count === 2) return [{op,target}];
+  if (op !== 'setOpacity' || count !== 3) throw new AxiomError('PERMISSION_DENIED');
+  const value = field('value');
+  if (!Number.isFinite(value)) throw new AxiomError('INVALID_ARGUMENT');
+  return [{op,target,value}];
+}
+
+export function templateMethods(owner, send) {
+  const invoke = async (command, input, fields) => {
+    if (!input || Object.keys(input).length !== fields.length + 1 ||
+        !Object.hasOwn(input,'basis') || !fields.every(k=>Object.hasOwn(input,k)))
+      throw new AxiomError('INVALID_ARGUMENT');
+    const basis = copyValue(input.basis);
+    if (basis?.owner !== owner) throw new AxiomError('WRONG_RUNTIME');
+    delete basis.owner;
+    const args = {basis};
+    for (const key of fields) {
+      args[key] = key === 'script' ? templateInstruction(input.script,args.budget) : copyValue(input[key]);
+    }
+    return (await send(command,args)).value;
+  };
+  return {
+    readTemplatePermission:input=>invoke('readTemplatePermission',input,[]),
+    instantiateTemplate:input=>invoke('instantiateTemplate',input,['permissionRevision','template','theme']),
+    readTemplateInstance:input=>invoke('readTemplateInstance',input,['permissionRevision','instanceId']),
+    runTemplateScript:input=>invoke('runTemplateScript',input,['permissionRevision','creation','budget','script']),
+  };
+}

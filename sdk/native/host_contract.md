@@ -341,3 +341,11 @@ timers, calls while detached return `NOT_ATTACHED`, and reattachment reuses
 the settings. Ordinary pointer batches keep their attachment generation.
 The call borrows JSON only for its duration and returns a caller-released
 reply buffer. ABI v1 and the existing UI-thread and reentrancy rules apply.
+
+The W20 rectangle template profile in [the Web SDK contract](../web/README.md#rectangle-templates-and-scoped-scripts)
+also applies to the headless Native Controller. Session JSON uses the four
+method names as commands, with top-level input fields and no binary input.
+The Controller checks and removes the local basis owner before forwarding.
+On success the response carries `ok:true` and `value`. Failure carries
+`ok:false` and `code`. Use the existing owner thread and ABI buffer release
+rules. This adds no symbol or handle type.

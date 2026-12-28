@@ -1,5 +1,5 @@
 import {AxiomError} from '../axiom.mjs';
-import {copyValue, fontImportArgs, intentGroupArgs} from './values.mjs';
+import {copyValue, fontImportArgs, intentGroupArgs, templateMethods} from './values.mjs';
 import {createManagedFonts, fontAssetSource} from './managed-fonts.mjs';
 import {readSceneBasis,exportSceneJson,importSceneJson,applyScenePatch,importSceneJsonAtomic,applyScenePatchAtomic,validateIntentGroupShapes} from './scene-json.mjs';
 
@@ -132,6 +132,7 @@ export function createTransportController(port) {
     queryObjects:(input={})=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='bounds'&&k!=='kinds'))return Promise.reject(new AxiomError('INVALID_ARGUMENT'));return read('queryObjects',input);},
     readObjectHierarchy:()=>read('readObjectHierarchy'),
     readSceneIndex:()=>read('readSceneIndex'),
+    ...templateMethods(port.owner,enqueue),
     readSceneBasis:()=>readSceneBasis(api,port.owner),
     exportSceneJson:()=>exportSceneJson(api,port.owner),
     importSceneJson:(scene,options)=>importSceneJson(api,port.owner,scene,options),

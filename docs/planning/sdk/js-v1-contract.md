@@ -323,3 +323,12 @@ selection flags, with generation and selection revision. It rejects a result it
 cannot return completely; identity order is not stacking order. The Controller
 returns owned value DTOs. Existing owner-thread, closing and error semantics
 apply, and transforms remain subject to the existing generation fence.
+
+## Local W20 template consumer profile
+
+The [rectangle template and script contract](../../../sdk/web/README.md#rectangle-templates-and-scoped-scripts)
+defines the scoped extension to Runtime and Controller. It consumes the
+implemented W18 empty-owner profile via Session and the shared editor.
+Its solid themes are template parameters. The W19 combined layout and variable
+graph remains a separate owner profile. This changes no frozen schema, SDK
+entry point, external authority or release status.

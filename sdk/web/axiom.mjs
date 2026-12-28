@@ -1,6 +1,6 @@
 import {bindCpuWorkerOwner,unbindCpuWorkerOwner} from './internal/cpu-worker-owner.mjs';
 import {SDK_VERSION, SDK_SEMVER, SDK_BUILD_NUMBER, AxiomError} from '../api/axiom.mjs';
-import {copyDiagnosticsOptions, copyValue, fontImportArgs, intentGroupArgs} from '../api/internal/values.mjs';
+import {copyDiagnosticsOptions, copyValue, fontImportArgs, intentGroupArgs, templateMethods} from '../api/internal/values.mjs';
 import {adaptController} from '../api/internal/controller.mjs';
 import {createManagedFonts, fontAssetSource} from '../api/internal/managed-fonts.mjs';
 import {attachAnchorLayer} from './internal/anchor-layer.mjs';
@@ -1019,6 +1019,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       queryObjects:(input={})=>{if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='bounds'&&k!=='kinds'))throw new AxiomError('INVALID_ARGUMENT');return call('queryObjects',input).value;},
       readObjectHierarchy:()=>call('readObjectHierarchy').value,
       readSceneIndex:()=>call('readSceneIndex').value,
+      ...templateMethods(id,(name,args)=>enqueue(()=>call(name,args),false)),
       readSceneBasis:()=>readSceneBasis(api,id),
       exportSceneJson:()=>exportSceneJson(api,id),
       importSceneJson:(scene,options)=>importSceneJson(api,id,scene,options),

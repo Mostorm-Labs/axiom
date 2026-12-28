@@ -184,7 +184,20 @@ export interface TableAPI {
 export type VectorPathCommand = {op:'move'|'line';point:[number,number]}|{op:'quad';control:[number,number];point:[number,number]}|{op:'cubic';control1:[number,number];control2:[number,number];point:[number,number]}|{op:'close'};
 export interface VectorPathOptions {objectId?:Id128;commands:VectorPathCommand[];fillRule?:'nonzero'|'evenodd';x?:number;y?:number;}
 export interface VectorPathSnapshot {available:boolean;objectId:Id128;commands:VectorPathCommand[];fillRule:'nonzero'|'evenodd';transform:[number,number,number,number,number,number];appearance:AppearanceValues;generation:Revision;}
-interface ControlMethods {
+export interface RectangleTemplate {kind:'rectangle';width:number;height:number}
+export interface TemplateScope {basis:SceneBasis;permissionRevision:Revision}
+export interface TemplateIdentity {definitionId:Id128;sourceId:Id128;instanceId:Id128;materializedId:Id128}
+export interface TemplateCommit {generation:Revision;commit:CommitStamp & {operationId:Id128}}
+export type TemplateCreation = TemplateIdentity & TemplateCommit;
+export type TemplateInstruction = {op:'setOpacity';target:Id128;value:number} | {op:'clearOpacity';target:Id128};
+export interface TemplateMethods {
+  readTemplatePermission(input:{basis:SceneBasis}):Promise<Revision>;
+  instantiateTemplate(input:TemplateScope & {template:RectangleTemplate;theme:Color}):Promise<TemplateCreation>;
+  readTemplateInstance(input:TemplateScope & {instanceId:Id128}):Promise<TemplateIdentity & {
+    generation:Revision;template:RectangleTemplate;theme:Color;sourceOpacity:number;opacity:number;overridden:boolean}>;
+  runTemplateScript(input:TemplateScope & {creation:TemplateCreation;budget:number;script:[TemplateInstruction]}):Promise<TemplateCommit>;
+}
+interface ControlMethods extends TemplateMethods {
   groupObjects(input:{objectIds:Id128[];generation:Revision}):Promise<{objectId:Id128;commit:CommitStamp&{operationId:Id128}}>;
   orderObjects(input:{objectIds:Id128[];generation:Revision;placement:'front'|'back'}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
   styleObjects(input:{objectIds:Id128[];generation:Revision;patch:AppearancePatch}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;

@@ -98,6 +98,10 @@ export interface Runtime {
   queryObjects(input?:{bounds?:[number,number,number,number];kinds?:ProgrammaticObjectKind[]}):ProgrammaticObjectQueryResult;
   readObjectHierarchy():ObjectHierarchy;
   readSceneIndex():SceneIndex;
+  readTemplatePermission:Controller['readTemplatePermission'];
+  instantiateTemplate:Controller['instantiateTemplate'];
+  readTemplateInstance:Controller['readTemplateInstance'];
+  runTemplateScript:Controller['runTemplateScript'];
   readSceneBasis():Promise<SceneBasis>;
   exportSceneJson():Promise<{basis:SceneBasis;generation:Revision;scene:SceneJson}>;
   importSceneJson(scene:SceneJson,options:{basis:SceneBasis;signal?:{readonly aborted:boolean}}):Promise<SceneImportResult>;
