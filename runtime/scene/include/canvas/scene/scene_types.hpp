@@ -125,7 +125,7 @@ struct RuntimeSceneProjection final {
 // include the RF-01 render-participant interface.
 struct RuntimeScenePublicationWork final {
     std::uint64_t materializationCalls=0,materializationRecords=0,bodyCloneBytes=0,maskOnlyHits=0,maskOnlyDeclines=0,bodyComparisonKnots=0,maskRecordsCopied=0;
-    std::uint64_t preparationNanoseconds=0,publicationNanoseconds=0,publications=0,metadataRowsCopied=0,payloadReuses=0,indexBuilds=0;
+    std::uint64_t preparationNanoseconds=0,publicationNanoseconds=0,publications=0,lookupReuses=0,metadataRowsCopied=0,payloadReuses=0,indexBuilds=0;
 };
 class RuntimeScene final {
   public:
@@ -163,7 +163,9 @@ class RuntimeScene final {
 
   private:
     friend class IncrementalRuntimeTestAccess;
-    using LookupIndex = std::vector<std::pair<semantic::ObjectId, std::size_t>>;
+    // Stable, staged and current projections can share the same immutable ID
+    // ordering until a publication actually inserts, removes or reorders rows.
+    using LookupIndex = scene::SharedVector<std::pair<semantic::ObjectId, std::size_t>>;
     struct PreparedPublication final {
         RuntimeSceneProjection projection;
         LookupIndex lookup;

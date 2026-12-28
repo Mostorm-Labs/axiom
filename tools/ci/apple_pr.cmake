@@ -1,0 +1,71 @@
+# Loaded only by the unqualified PR verifier in a fresh build directory.
+include_guard(GLOBAL)
+get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+if(NOT CMAKE_SOURCE_DIR STREQUAL root)
+    return() # try_compile, downstream apps and consumers
+endif()
+
+# Persist the selection for the same Ninja graph's later test configuration.
+if(DEFINED ENV{AXIOM_PR_SDK})
+    set(AXIOM_PR_SDK "$ENV{AXIOM_PR_SDK}" CACHE INTERNAL "PR SDK" FORCE)
+    set(AXIOM_PR_CAS "$ENV{AXIOM_PR_CAS}" CACHE INTERNAL "Clang job cache" FORCE)
+endif()
+if(AXIOM_PR_SDK STREQUAL "iphoneos")
+    include("${root}/cmake/ios.toolchain.cmake")
+elseif(AXIOM_PR_SDK STREQUAL "iphonesimulator")
+    include("${root}/cmake/ios-simulator.toolchain.cmake")
+elseif(NOT AXIOM_PR_SDK STREQUAL "macosx")
+    message(FATAL_ERROR "Missing Apple PR target")
+endif()
+
+# Two independent SDK graphs share a host, not a Ninja jobserver.
+if(DEFINED ENV{AXIOM_PR_PAIR_JOBS})
+    if(DEFINED ENV{AXIOM_PR_IOS_JOBS} OR NOT "$ENV{AXIOM_PR_PAIR_JOBS}" STREQUAL "4")
+        message(FATAL_ERROR "Invalid Apple SDK pair budget")
+    endif()
+    set(CMAKE_JOB_POOLS "pr_sdk=$ENV{AXIOM_PR_PAIR_JOBS}")
+    set(CMAKE_JOB_POOL_COMPILE pr_sdk)
+    set(CMAKE_JOB_POOL_LINK pr_sdk)
+endif()
+
+# The hosted scheduler reserves CPU for the installed Headless tests.
+# This later wave permits only one iOS graph alongside Node.
+if(DEFINED ENV{AXIOM_PR_IOS_JOBS})
+    if(AXIOM_PR_SDK STREQUAL "macosx" OR NOT "$ENV{AXIOM_PR_IOS_JOBS}" MATCHES "^[1-6]$")
+        message(FATAL_ERROR "Invalid hosted iOS compile budget")
+    endif()
+    set(CMAKE_JOB_POOLS "pr_ios=$ENV{AXIOM_PR_IOS_JOBS}")
+    set(CMAKE_JOB_POOL_COMPILE pr_ios)
+endif()
+
+function(axiom_pr_apple_headers)
+    if(NOT APPLE OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" OR
+       NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+        message(FATAL_ERROR "Expected the Apple arm64 Release graph")
+    endif()
+    foreach(module IN ITEMS render semantic scene editor interaction composition ink)
+        set(lib canvas_runtime_${module})
+        get_target_property(sources ${lib} SOURCES)
+        get_target_property(base ${lib} SOURCE_DIR)
+        foreach(src IN LISTS sources)
+            get_filename_component(file "${src}" ABSOLUTE BASE_DIR "${base}")
+            foreach(prop IN ITEMS COMPILE_FLAGS COMPILE_OPTIONS COMPILE_DEFINITIONS INCLUDE_DIRECTORIES GENERATED)
+                get_source_file_property(custom "${file}" TARGET_DIRECTORY ${lib} ${prop})
+                if(custom)
+                    set_source_files_properties("${file}" TARGET_DIRECTORY ${lib} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+                endif()
+            endforeach()
+        endforeach()
+        # Never REUSE_FROM a sibling with different definitions or language.
+        foreach(header IN ITEMS algorithm array cstdint memory optional span string utility vector)
+            target_precompile_headers(${lib} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<${header}$<ANGLE-R>>")
+        endforeach()
+        if(AXIOM_PR_CAS)
+            foreach(flag IN ITEMS -fdepscan=inline -Xclang=-fcache-compile-job -Xclang=-fcas-path
+                                  "-Xclang=${AXIOM_PR_CAS}" -Rcompile-job-cache)
+                target_compile_options(${lib} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${flag}>")
+            endforeach()
+        endif()
+    endforeach()
+endfunction()
+cmake_language(DEFER CALL axiom_pr_apple_headers)

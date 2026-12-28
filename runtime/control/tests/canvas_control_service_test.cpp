@@ -22,14 +22,16 @@ class Port final : public CanvasControlPort {
     return {};
   }
   CanvasControlSnapshot snapshot(const CanvasTargetKey& target) const override {
-    CanvasControlSnapshot out{};
+    auto out = CanvasControlSnapshot();
     out.target = target;
     out.controlRevision = revision;
+    out.selectionRevision = selectionRevision;
     out.canUndo = !undoApplied;
     return out;
   }
   std::uint32_t applied = 0;
   std::uint64_t revision = 4;
+  std::uint64_t selectionRevision = 0;
   bool undoApplied = false;
   bool defer=false;
 };
@@ -49,6 +51,19 @@ int main() {
   Port port;
   CanvasControlService service(port, 1, 8);
   const CanvasTargetKey live{7, 11, 3, 9};
+
+  const auto initial = service.snapshot(live);
+  assert(initial.target == live && initial.writable && initial.cameraScale == 1.0F);
+  assert(!initial.selectedObject && initial.selectionSummary.roots.empty());
+  assert(initial.selectionSummary.properties[0].fieldId == 1U);
+  assert(initial.selectionSummary.properties[2].fieldId == 3U);
+
+  auto edit = service.enqueue(request(90, 1, live, CanvasControlPayloadKind::kDeleteSelected));
+  assert(edit.state == CanvasControlReceiptState::kQueued);
+  ++port.selectionRevision;
+  assert(service.processPending(1) == 0);
+  assert(service.receipt({90, 1})->state == CanvasControlReceiptState::kStaleTarget);
+  assert(port.applied == 0);
 
   auto queued = service.enqueue(request(1, 1, live, CanvasControlPayloadKind::kUndo));
   assert(queued.state == CanvasControlReceiptState::kQueued);

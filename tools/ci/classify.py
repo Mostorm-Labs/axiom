@@ -8,6 +8,9 @@ import sys
 LANES = frozenset({"web_server", "rnw", "windows_remote", "cli", "headless", "skia_tests", "identity", "mac_host", "rn", "macos", "live", "docs", "skill", "plugin", "mcp", "protocol_package",
                    "core", "web", "windows", "android", "apple", "ci", "release",
                    "infrastructure", "semantic_producer", "skia_producer"})
+# Exercise the shipping consumers before signing, even for a reproduced version-only diff.
+VERSION_CHECKS = frozenset({"identity", "ci", "release", "web", "protocol_package",
+                            "windows", "apple", "macos", "android"})
 WEB = frozenset({"web", "plugin", "mcp"})
 NATIVE = frozenset({"windows", "android", "apple", "rn"})
 CORE = WEB | NATIVE | {"core", "protocol_package", "skill", "macos", "live", "rnw", "headless", "web_server"}
@@ -29,6 +32,8 @@ RN_RELEASE = ".github/workflows/rn-sdk-release.yml"
 SDK_RELEASE = ".github/workflows/sdk-preview-release.yml"
 MAIN_WIN = ".github/workflows/main-local-win.yml"
 RELEASE = frozenset({
+    ".github/workflows/sdk-mosapi.yml", "tools/release/mosapi.py", "tools/release/tests/test_mosapi.py",
+    "tools/release/version_pr.py", "tools/release/trusted_pin.py", "tools/release/tests/test_version_pr.py",
     RN_RELEASE, SDK_RELEASE, ".github/workflows/sdk-execute.yml",
     ".github/workflows/rn-execute.yml", ".github/workflows/release-source.yml",
     ".github/workflows/web-preview-registry-readback.yml",
@@ -45,8 +50,22 @@ RELEASE = frozenset({
     "tools/release/tests/test_preview_package.py", "tools/release/tests/test_version_identity.py",
     "tools/release/tests/test_wecom_release.py",
 })
-CI_ONLY = frozenset({
-    "tools/ci/version_scope.py", "tools/ci/test_scope.py", "tools/ci/classify.py", "tools/ci/pr_gate.py", ".github/workflows/pr-gate.yml",
+# Consumed by the Linux classifier, its replay and the final gate. Keep this
+# exact: adjacent files prepare SDKs, execute platform jobs or verify receipts.
+PR_PLAN_INPUTS = frozenset({
+    "tools/ci/classify.py", "tools/ci/test_classify.py",
+    "tools/ci/version_scope.py", "tools/ci/test_scope.py",
+    "tools/ci/pr_gate.py", "tools/ci/test_pr_gate.py",
+    "tools/ci/impact.py", "tools/ci/test_impact.py",
+    "tools/ci/targets.py", "tools/ci/test_targets.py", "tools/ci/policy/targets.json",
+    "tools/ci/render_routes.py", "tools/ci/test_render_routes.py",
+    "tools/ci/apple_targets.py", "tools/ci/test_apple_targets.py",
+    "tools/ci/test_mac_consumers.py", "tools/ci/test_mac_schedule.py", "tools/ci/test_build_boundary.py",
+    "tools/ci/policy/history.tsv", "tools/ci/policy/mode", "tools/ci/policy/notices.txt",
+    ".github/workflows/pr-gate.yml",
+})
+CI_ONLY = PR_PLAN_INPUTS | frozenset({
+    "tools/ci/test_native_verification.py",
     "tools/ci/test_pr_apple.py", "tools/ci/test_pr_ios.py", "tools/ci/test_windows_warm.py",
     ".github/routing/pr-equivalent.cjs", ".github/routing/pr-capacity.test.cjs",
     ".github/routing/pr_apple.py", ".github/routing/pr_summary.py",
@@ -196,9 +215,6 @@ def _owners(paths, *, routing_only=frozenset()):
             result.add("plugin")
         elif path == "tools/ci/validate_special.py":
             result |= {"skill", "plugin", "ci"}
-        elif path in ("tools/ci/test_pr_gate.py", "tools/ci/test_classify.py",
-                      "tools/ci/test_native_verification.py"):
-            result.add("ci")
         elif path in MAC_HOST:
             result |= {"ci", "mac_host"}
         elif path in CI_ONLY:
@@ -314,6 +330,8 @@ def rnw_consumer(path):
 
 def classify(paths, *, routing_only=frozenset()):
     selected = _owners(paths, routing_only=routing_only)
+    if "sdk/version.json" in paths:
+        selected |= VERSION_CHECKS
     if any(rnw_consumer(p) and _owners([p]) != {"docs"} for p in paths):
         selected.add("rnw")
     return selected
@@ -421,6 +439,8 @@ def plan(base, head, count=None):
         for path in paths:
             if path in version:
                 lanes, rule = {"identity"}, "reproduced patch metadata"
+                if path == "sdk/version.json":
+                    lanes.update(VERSION_CHECKS)
             elif path in server:
                 lanes, rule = {"ci", "web", "web_server"}, "additive installed Web check"
             else:
@@ -432,6 +452,7 @@ def plan(base, head, count=None):
                         "standalone server and installed Web SDK" if lanes == {"web", "web_server"} else
                         "documentation" if lanes == {"docs"} else
                         "release workflow and package contracts" if "release" in lanes else
+                        "Linux PR planning, replay and gate contracts" if path in PR_PLAN_INPUTS else
                         "CI routing and gate contracts" if lanes == {"ci"} else
                         "RNW host or shared native dependency" if "rnw" in lanes else
                         "platform or package consumer")

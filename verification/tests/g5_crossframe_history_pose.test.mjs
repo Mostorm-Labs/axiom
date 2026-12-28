@@ -10,7 +10,7 @@ test('actual canonical mixed geometry and shared SnapResolver cover all predeces
  }
 });
 test('snap-aware material witness rejects unsnapped old/white/HUD and keeps <=2 threshold',()=>{
- const w=JSON.parse(fs.readFileSync(new URL('.aegis/results/G5-crossframe-history-pressure-r1/snap-aware-witness.json',root)));
+ const w=JSON.parse(fs.readFileSync(new URL('verification/fixtures/g5/crossframe-history-pressure/snap-aware-witness.json',root)));
  assert.equal(compareExpectedROI(w.rgba,w.rgba,w).positive,true);
  assert.equal(compareExpectedROI(Array(w.rgba.length).fill(255),w.rgba,w).positive,false);
  const hud=Array.from({length:w.rgba.length},(_,i)=>[96,85,255,255][i%4]);assert.equal(compareExpectedROI(hud,w.rgba,w).positive,false);

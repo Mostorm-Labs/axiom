@@ -11,7 +11,7 @@ namespace canvas::verification::g1_04_c {
 // CTest registration still constructs a fresh report in its own process.
 static const auto& acceptedReport() {
     static const auto report = runAcceptedCorpus(
-        std::string(G1_C_SOURCE_DIR) + "/verification/corpus/semantic/v1/g1-04-c/generated/manifest.json");
+        G1_C_MANIFEST);
     return report;
 }
 

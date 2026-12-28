@@ -152,7 +152,7 @@ WebFrameResult WebRuntimeAdapter::prepareFrame(bool force) noexcept {
   // the next camera pose behind disposable tile/refinement work. Canonical and
   // ARC preview submissions retain their qualified completion fences.
   if (!work.canonicalWork && !work.previewWork)
-    return impl_->core.brushPreviewHoldPending() || work.previewWarmupPending ||
+    return work.transientRetry || impl_->core.brushPreviewHoldPending() || work.previewWarmupPending ||
            work.restoredNavigationPending || impl_->core.canonicalPresentationDirty() ||
            (impl_->core.previewActive() && impl_->core.previewRenderState().dirty) ||
            impl_->core.resourceRetirementPending()

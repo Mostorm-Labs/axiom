@@ -1,0 +1,40 @@
+from pathlib import Path
+import unittest
+
+from ci01 import qualified
+from visual import matches
+
+
+class Rehearsal(unittest.TestCase):
+    def test_fixed_source_and_host(self):
+        valid = dict(GITHUB_REPOSITORY_ID='1306396623', GITHUB_REPOSITORY='Mostorm-Labs/axiom',
+                     GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_ACTOR='luckievan',
+                     GITHUB_TRIGGERING_ACTOR='luckievan', GITHUB_REF='refs/heads/main',
+                     GITHUB_WORKFLOW_REF='Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@refs/heads/main',
+                     GITHUB_WORKFLOW_SHA='a'*40, GITHUB_SHA='a'*40, GITHUB_JOB='rehearse',
+                     GITHUB_RUN_ATTEMPT='1', GITHUB_RUN_ID='12', PARENT_RUN='12',
+                     AXIOM_BUILD_NUMBER='0', DELIVER='false', RUNNER_NAME='windows-ci-01',
+                     RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows', RUNNER_ARCH='X64')
+        self.assertTrue(qualified(valid))
+        for key in valid:
+            with self.subTest(key=key):
+                self.assertFalse(qualified(valid | {key:'wrong'}))
+        for change in [dict(GITHUB_EVENT_NAME='pull_request'), dict(RUNNER_NAME='windows-ci-02'),
+                       dict(GITHUB_RUN_ATTEMPT='2'), dict(AXIOM_RECIPIENT='x'), dict(DELIVER='true')]:
+            self.assertFalse(qualified(valid | change))
+
+    def test_visual_change_and_restoration(self):
+        white, black = [255]*100, [0]*100
+        self.assertTrue(matches(white, black, white))
+        self.assertFalse(matches(white, white, white))
+        self.assertFalse(matches(white, black, black))
+        self.assertFalse(matches(white, black[:1]+white[1:], white))
+        self.assertFalse(matches([], [], []))
+
+    def test_no_publication(self):
+        workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
+        for forbidden in ('pull_request', 'inputs:', 'secrets.', 'upload-artifact', 'write', 'windows-ci-02'):
+            self.assertNotIn(forbidden, workflow)
+        self.assertLess(workflow.index('readiness.ps1'), workflow.index('verify.cmd'))
+        self.assertLess(workflow.index('verify.cmd'), workflow.index('round.ps1 unsigned'))
+        self.assertLess(workflow.index('round.ps1 unsigned'), workflow.index('round.ps1 signed'))

@@ -9,7 +9,7 @@ import urllib.request
 REPO = 'Mostorm-Labs/axiom'
 WORKFLOW = 'pr-apple-local.yml'
 PR_LABELS = {'self-hosted', 'macOS', 'ARM64'}
-ROLES = ('ios-arm64', 'ios-simulator-arm64', 'adapter', 'macos-arm64', 'mac_host')
+ROLES = ('bundle', 'ios-arm64', 'ios-simulator-arm64', 'adapter', 'macos-arm64', 'mac_host')
 QUEUE_SECONDS = 300
 
 
@@ -184,12 +184,16 @@ def dispatch(parent, role, merge):
     # for its classification and reusable workflow expansion.
     for _ in range(120):
         jobs = api(f'runs/{parent}/attempts/1/jobs?per_page=100')['jobs']
-        requests = [j for j in jobs if j['name'].endswith(f' / Apple request {role} {merge}')]
+        requests = [j for j in jobs if (j['name'].startswith(f'mac_bundle / Apple request bundle {merge} ')
+                    if role == 'bundle' else j['name'].endswith(f' / Apple request {role} {merge}'))]
         if requests:
             break
         time.sleep(15)
     if len(requests) != 1 or requests[0]['status'] not in ('queued', 'in_progress') or snapshot(parent) != merge:
         raise ValueError('Missing, stale or ambiguous PR request')
+    if role == 'bundle':
+        from pr_bundle import request
+        request(parent, merge)
     unique_controller(parent)
     response = api(f'workflows/{WORKFLOW}/dispatches', {
         'ref': 'main', 'inputs': dict(parent=str(parent), role=role, merge=merge,
@@ -200,6 +204,22 @@ def dispatch(parent, role, merge):
     local = watch(run, role, 'local', os.environ['GITHUB_SHA'])
     if snapshot(parent) != merge:
         raise ValueError('Stale result')
+    if role == 'bundle':
+        unique_controller(parent)
+        from pr_bundle import child
+        for _ in range(18):
+            observed = child(parent, merge, os.environ['GITHUB_SHA'])
+            if observed['id'] != run:
+                raise ValueError('Unrelated dispatch')
+            if observed['status'] == 'completed':
+                if observed['conclusion'] != ('success' if local else 'cancelled'):
+                    raise ValueError('Wrong final worker status')
+                break
+            time.sleep(5)
+        else:
+            raise ValueError('Worker completion not confirmed')
+        if snapshot(parent) != merge:
+            raise ValueError('Parent changed before handoff')
     with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
         print('route=' + ('local' if local else 'hosted'), file=out)
         print('merge=' + merge, file=out)
@@ -242,6 +262,30 @@ def prepare(parent):
         time.sleep(10)
     merge = snapshot(parent)
     roles = classify_request(parent)
+    # Only a live, approved request can dispatch a sandboxed worker.
+    # Wait for the trusted routing decision before expanding the legacy matrix.
+    for _ in range(120):
+        jobs = api(f'runs/{parent}/attempts/1/jobs?per_page=100')['jobs']
+        bundle = [j for j in jobs if j['name'].startswith(f'mac_bundle / Apple request bundle {merge} ')]
+        if any(j['status'] == 'in_progress' for j in bundle):
+            roles = ['bundle']
+            break
+        if any(j['status'] in ('queued','waiting','pending','requested') for j in bundle):
+            time.sleep(5)
+            continue
+        if any(j['name'].endswith(' / Hosted Mac verification') and j['status'] in ('queued','in_progress')
+               for j in jobs):
+            roles = []
+            break
+        if roles and any(j['name'].endswith(f' / Apple request {r} {merge}') and
+                         j['status'] in ('queued', 'in_progress') for r in roles for j in jobs):
+            break
+        if api(f'runs/{parent}')['status'] != 'in_progress':
+            roles = []
+            break
+        time.sleep(5)
+    else:
+        raise RuntimeError('Missing routing decision')
     with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
         print('roles=' + json.dumps(roles), file=out)
         print('merge=' + merge, file=out)

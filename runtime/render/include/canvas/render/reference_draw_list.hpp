@@ -132,12 +132,17 @@ struct ReferenceTraversalEntry final {
     float presentationOpacity = 1.0F;
     // Local transient clipping applied after the canonical cached source.
     // Excluded from canonical bytes and source cache revisions.
-    std::vector<semantic::EraseMaskRecord> presentationEraseMasks{};
+    // Share identical local sweeps between entries and retained display plans.
+    // Appending a later sample must leave earlier frame witnesses immutable.
+    scene::SharedVector<semantic::EraseMaskRecord> presentationEraseMasks{};
     // Erase feedback can cache isolated ink before the trace reaches its body.
     bool presentationEraseActive = false;
     // Paint follows this view even when the navigation worker draws entries
     // outside their parent plan. Immutable content and geometry stay shared.
     foundation::BoardColorMode colorMode = foundation::BoardColorMode::kLight;
+    // Prior sweep segments were outside this object's indexed extent. Used
+    // only on the first frame that attaches a live mask, never for painting.
+    std::size_t presentationEraseFirstSegment = 0;
     bool operator==(const ReferenceTraversalEntry&) const = default;
 };
 

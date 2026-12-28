@@ -1,3 +1,4 @@
+#undef NDEBUG
 #include "trust.hpp"
 #include <openssl/pem.h>
 #include <openssl/ssl.h>

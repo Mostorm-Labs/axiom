@@ -82,6 +82,28 @@ try {
  await open();await shape();await page.evaluate(()=>sdk.selectShape('rectangle'));await drag(560,200,800,360);await page.keyboard.down('Shift');await page.mouse.click(300,270);await page.keyboard.up('Shift');await pause();a=await read();result.checks.multiSelectionDoesNotEdit=a.selection.count===2&&a.text.phase===0;await page.mouse.click(300,270);await pause();a=await read();result.checks.multiClickCollapsesSelectionBeforeEditing=a.selection.count===1&&a.text.phase===0;
  await open();await shape();await page.evaluate(()=>sdk.setSelectionMode('lasso'));await page.mouse.click(300,270);await pause();result.checks.lassoDoesNotEdit=(await read()).text.phase===0;
  await open();await shape();const touch=await page.context().newCDPSession(page);await touch.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{id:11,x:300,y:270}]});await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{id:11,x:300,y:270},{id:12,x:370,y:270}]});await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await pause();result.checks.twoFingerNavigationDoesNotEdit=(await read()).text.phase===0;await touch.detach();
+ // The first finger is over a different selectable root. A navigation
+ // chord must not publish that temporary hit, even between the two Downs.
+ for (const zoom of [false,true]) {
+  await open();await shape();await page.evaluate(()=>sdk.selectShape('rectangle'));await drag(560,200,800,360);
+  const initial=await read(),session=await page.context().newCDPSession(page);
+  await session.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
+  const send=(type,...touchPoints)=>session.send('Input.dispatchTouchEvent',{type,touchPoints});
+  const left={id:41,x:300,y:270},right={id:42,x:530,y:270};
+  await send('touchStart',left);
+  const pending=await read();
+  await send('touchStart',left,right);
+  await send('touchMove',{...left,x:245},{...right,x:zoom?585:475});
+  await send('touchEnd');await pause();
+  const last=await read();
+  result.checks[zoom?'pinchPreservesPointSelection':'panPreservesPointSelection']=
+    initial.selection.count===1 && initial.selection.bounds[0]>500 &&
+    [pending,last].every(r=>r.selection.primary===initial.selection.primary &&
+      r.selection.selectionRevision===initial.selection.selectionRevision &&
+      r.state.generation===initial.state.generation && r.text.phase===0) &&
+    (zoom?last.state.camera.scale>initial.state.camera.scale:last.state.camera.x<initial.state.camera.x);
+  await session.detach();
+ }
  await open();await shape();await page.mouse.move(300,270);await page.mouse.down();await page.evaluate(()=>sdk.panBy(30,0));await page.mouse.up();await pause();result.checks.cameraChangeInvalidatesClick=(await read()).text.phase===0;
  await open();await shape();const finger=await page.context().newCDPSession(page);await finger.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});await finger.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{id:31,x:300,y:270}]});await finger.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await pause();result.checks.singleFingerTapEntersEditor=(await read()).text.phase===1;await finger.detach();
  await open();await shape();await page.mouse.move(300,270);await page.mouse.down();await page.evaluate(async()=>{const mount=document.createElement('div');mount.style.cssText='position:absolute;left:1100px;width:100px;height:100px';document.body.append(mount);const ops=[];const remote=await createRuntime({mount,documentId:sdk.readState().documentId,builtinFonts:false,permission:'localSingleUser',onOperation:b=>ops.push([...b])});await remote.createSticky({size:40,x:800,y:500});await sdk.applyRemoteOperation(new Uint8Array(ops[0]));await remote.close();mount.remove();});await page.mouse.up();await pause();result.checks.semanticChangeInvalidatesClick=(await read()).text.phase===0;

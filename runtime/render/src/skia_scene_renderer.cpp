@@ -1,4 +1,5 @@
 #include "canvas/render/skia_scene_renderer.hpp"
+#include "skia_dab_batch.hpp"
 #include "canvas/ink/compact_geometry.hpp"
 
 #include "include/codec/SkCodec.h"
@@ -81,67 +82,43 @@ const sk_sp<SkImage>& membraneGrainImage() {
     return image;
 }
 
-SkMatrix dabTextureMatrix(float size, float texturePixels, float offsetX = 0.0F,
-                          float offsetY = 0.0F) {
-    const float pixelsToWorld = std::max(size, 0.001F) / texturePixels;
-    const float extent = size * 0.5F;
-    // Skia's image local matrix maps source texels to dab-local coordinates.
-    // The source origin must land at -extent, so the complete 256/1024px
-    // resource occupies the dab instead of only its upper-left quadrant.
-    return SkMatrix::MakeAll(
-        pixelsToWorld, 0.0F, -extent + offsetX * pixelsToWorld,
-        0.0F, pixelsToWorld, -extent + offsetY * pixelsToWorld,
-        0.0F, 0.0F, 1.0F);
+sk_sp<SkShader> dabTexture(const SkImage& shape, const SkImage& grain, float offset) {
+    const SkSamplingOptions sampling(SkFilterMode::kLinear);
+    auto alpha = shape.makeShader(SkTileMode::kClamp, SkTileMode::kClamp, sampling);
+    auto paper = grain.makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat, sampling,
+                                  SkMatrix::Translate(offset, offset));
+    return SkShaders::Blend(SkBlendMode::kModulate, std::move(alpha), std::move(paper));
+}
+
+template<class Dab>
+void appendDab(DabBatch& batch, const Dab& dab, SkColor4f color, float pixels) {
+    const auto point = [&] {
+        if constexpr (std::is_same_v<Dab, semantic::DabInstance>) return SkPoint{float(dab.center.x), float(dab.center.y)};
+        else return SkPoint{float(dab.x), float(dab.y)};
+    }();
+    const float size = float(dab.size);
+    if (!point.isFinite() || !std::isfinite(size) || size <= 0 ||
+        !std::isfinite(dab.rotation) || !std::isfinite(dab.opacity)) return;
+    color.fA = std::clamp(color.fA * dab.opacity, 0.F, 1.F);
+    if (pixels > 0) {
+        // The previous Modulate shader tinted both A8 children with the
+        // paint. Preserve their product when moving tint to vertex color.
+        color.fR *= color.fR;
+        color.fG *= color.fG;
+        color.fB *= color.fB;
+        batch.quad(point.x(), point.y(), size, dab.rotation, color.toSkColor(), pixels);
+    }
+    else batch.disk(point.x(), point.y(), size * .5F, color.toSkColor());
 }
 
 template <typename Dab>
 void drawChalkDabs(SkCanvas& canvas, std::span<const Dab> dabs,
-                   float red, float green, float blue, float alpha,
-                   std::uint32_t materialRevision,
-                   float opacityMultiplier = 1.0F) {
-    for (const auto& dab : dabs) {
-        const double x = [&] { if constexpr (std::is_same_v<Dab, semantic::DabInstance>) return dab.center.x; else return dab.x; }();
-        const double y = [&] { if constexpr (std::is_same_v<Dab, semantic::DabInstance>) return dab.center.y; else return dab.y; }();
-        const double size = dab.size;
-        const float rotation = dab.rotation;
-        const float opacity = dab.opacity;
-        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(size) || size <= 0.0 ||
-            !std::isfinite(rotation) || !std::isfinite(opacity)) continue;
-        canvas.save();
-        canvas.translate(static_cast<float>(x), static_cast<float>(y));
-        canvas.rotate(rotation * 57.2957795F);
-        const float extent = static_cast<float>(size * 0.5);
-        SkPaint paint;
-        paint.setAntiAlias(true);
-        paint.setColor4f({red, green, blue,
-                          std::clamp(alpha * opacity * opacityMultiplier, 0.0F, 1.0F)}, nullptr);
-        const auto shape = chalkShapeImage();
-        const auto grain = chalkGrainImage();
-        if (shape && grain) {
-            // Image shader local matrices map source texels into dab-local
-            // world units (not world units into source texels).
-            const float texturePixels = 256.0F;
-            const SkMatrix shapeLocal =
-                dabTextureMatrix(static_cast<float>(size), texturePixels);
-            const float grainOffset = static_cast<float>((materialRevision * 37U) % 256U);
-            const SkMatrix grainLocal = dabTextureMatrix(
-                static_cast<float>(size), texturePixels, grainOffset, grainOffset);
-            auto shapeShader = shape->makeShader(
-                SkTileMode::kClamp, SkTileMode::kClamp,
-                SkSamplingOptions(SkFilterMode::kLinear), shapeLocal);
-            auto grainShader = grain->makeShader(
-                SkTileMode::kRepeat, SkTileMode::kRepeat,
-                SkSamplingOptions(SkFilterMode::kLinear), grainLocal);
-            // Modulate multiplies both shader color and alpha. Multiply would
-            // preserve an opaque union alpha and expose the square texture
-            // bounds around every dab.
-            paint.setShader(SkShaders::Blend(
-                SkBlendMode::kModulate, std::move(shapeShader), std::move(grainShader)));
-            canvas.drawRect(SkRect::MakeLTRB(-extent, -extent, extent, extent), paint);
-            paint.setShader(nullptr);
-        }
-        canvas.restore();
-    }
+                   float red, float green, float blue, float alpha, std::uint32_t materialRevision) {
+    if (dabs.empty() || !chalkShapeImage() || !chalkGrainImage()) return;
+    const auto offset = float((materialRevision * 37U) % 256U);
+    DabBatch batch(canvas, dabTexture(*chalkShapeImage(), *chalkGrainImage(), offset));
+    for (const auto& dab : dabs) appendDab(batch, dab, {red, green, blue, alpha}, 256);
+    batch.flush();
 }
 
 template <typename Dab>
@@ -203,6 +180,8 @@ void drawContinuousChalkDabs(SkCanvas& canvas, std::span<const Dab> dabs,
     // hash controls skips and normal offsets, so preview/canonical remain
     // identical without forming a periodic dab comb.
     if (chalkShapeImage() && chalkGrainImage() && dabs.size() > 1U) {
+        const auto offset = float((materialRevision * 37U) % 256U);
+        DabBatch overlayBatch(canvas, dabTexture(*chalkShapeImage(), *chalkGrainImage(), offset));
         const auto hash = [](std::size_t index, std::uint32_t revision) {
             std::uint32_t value = static_cast<std::uint32_t>(index) * 0x9e3779b9U;
             value ^= revision * 0x85ebca6bU;
@@ -233,59 +212,27 @@ void drawContinuousChalkDabs(SkCanvas& canvas, std::span<const Dab> dabs,
                 overlay.size *= scale * 1.18F;
                 overlay.rotation += angleJitter;
             }
-            drawChalkDabs(canvas, std::span<const Dab>(&overlay, 1U),
-                          red, green, blue, alpha, materialRevision, 0.46F);
+            appendDab(overlayBatch, overlay, {red, green, blue, alpha * .46F}, 256);
         }
+        overlayBatch.flush();
     }
-    (void)materialRevision;
 }
 } // namespace
 
 void drawDabInstancesToSkCanvas(
     SkCanvas& canvas, std::span<const canvas::semantic::DabInstance> dabs,
     const canvas::semantic::ColorValue& color) {
-    for (const auto& dab : dabs) {
-        if (!std::isfinite(dab.center.x) || !std::isfinite(dab.center.y) ||
-            !std::isfinite(dab.size) || dab.size <= 0.0 ||
-            !std::isfinite(dab.rotation) || !std::isfinite(dab.opacity)) continue;
-        SkPaint paint;
-        paint.setAntiAlias(true);
-        paint.setColor4f({color.r, color.g, color.b,
-                          std::clamp(color.a * dab.opacity, 0.0F, 1.0F)}, nullptr);
-        canvas.save();
-        canvas.rotate(dab.rotation * 57.2957795F,
-                      static_cast<float>(dab.center.x),
-                      static_cast<float>(dab.center.y));
-        canvas.drawOval(SkRect::MakeLTRB(
-            static_cast<float>(dab.center.x - dab.size * 0.5),
-            static_cast<float>(dab.center.y - dab.size * 0.5),
-            static_cast<float>(dab.center.x + dab.size * 0.5),
-            static_cast<float>(dab.center.y + dab.size * 0.5)), paint);
-        canvas.restore();
-    }
+    DabBatch batch(canvas);
+    for (const auto& dab : dabs) appendDab(batch, dab, {color.r, color.g, color.b, color.a}, 0);
+    batch.flush();
 }
 
 void drawPreviewDabsToSkCanvas(
     SkCanvas& canvas, std::span<const canvas::ink::BrushDab> dabs,
     float red, float green, float blue, float alpha) {
-    for (const auto& dab : dabs) {
-        if (!std::isfinite(dab.x) || !std::isfinite(dab.y) ||
-            !std::isfinite(dab.size) || dab.size <= 0.0 ||
-            !std::isfinite(dab.rotation) || !std::isfinite(dab.opacity)) continue;
-        SkPaint paint;
-        paint.setAntiAlias(true);
-        paint.setColor4f({red, green, blue,
-                          std::clamp(alpha * dab.opacity, 0.0F, 1.0F)}, nullptr);
-        canvas.save();
-        canvas.rotate(dab.rotation * 57.2957795F,
-                      static_cast<float>(dab.x), static_cast<float>(dab.y));
-        canvas.drawOval(SkRect::MakeLTRB(
-            static_cast<float>(dab.x - dab.size * 0.5),
-            static_cast<float>(dab.y - dab.size * 0.5),
-            static_cast<float>(dab.x + dab.size * 0.5),
-            static_cast<float>(dab.y + dab.size * 0.5)), paint);
-        canvas.restore();
-    }
+    DabBatch batch(canvas);
+    for (const auto& dab : dabs) appendDab(batch, dab, {red, green, blue, alpha}, 0);
+    batch.flush();
 }
 
 void drawChalkDabsToSkCanvas(
@@ -314,29 +261,11 @@ void drawMembraneDabs(SkCanvas& canvas, std::span<const Dab> dabs,
                       float red, float green, float blue, float alpha) {
     const auto shape = membraneShapeImage();
     const auto grain = membraneGrainImage();
-    for (const auto& dab : dabs) {
-        const double x = [&] { if constexpr (std::is_same_v<Dab, semantic::DabInstance>) return dab.center.x; else return dab.x; }();
-        const double y = [&] { if constexpr (std::is_same_v<Dab, semantic::DabInstance>) return dab.center.y; else return dab.y; }();
-        const double size = dab.size;
-        if (!shape || !grain || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(size) || size <= 0.0) continue;
-        const float extent = static_cast<float>(size * 0.5);
-        canvas.save();
-        canvas.translate(static_cast<float>(x), static_cast<float>(y));
-        canvas.rotate(dab.rotation * 57.2957795F);
-        SkPaint paint;
-        paint.setAntiAlias(true);
-        paint.setColor4f({red, green, blue, std::clamp(alpha * dab.opacity, 0.0F, 1.0F)}, nullptr);
-        const float texturePixels = 1024.0F;
-        const SkMatrix shapeLocal = dabTextureMatrix(static_cast<float>(size), texturePixels);
-        const SkMatrix grainLocal = dabTextureMatrix(static_cast<float>(size), texturePixels);
-        auto shapeShader = shape->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
-                                             SkSamplingOptions(SkFilterMode::kLinear), shapeLocal);
-        auto grainShader = grain->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat,
-                                             SkSamplingOptions(SkFilterMode::kLinear), grainLocal);
-        paint.setShader(SkShaders::Blend(SkBlendMode::kModulate, std::move(shapeShader), std::move(grainShader)));
-        canvas.drawRect(SkRect::MakeLTRB(-extent, -extent, extent, extent), paint);
-        canvas.restore();
-    }
+    if (dabs.empty() || !shape || !grain) return;
+    static const auto texture = dabTexture(*shape, *grain, 0);
+    DabBatch batch(canvas, texture);
+    for (const auto& dab : dabs) appendDab(batch, dab, {red, green, blue, alpha}, 1024);
+    batch.flush();
 }
 
 void drawMembraneDabsToSkCanvas(

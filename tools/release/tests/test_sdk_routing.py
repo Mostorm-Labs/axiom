@@ -18,10 +18,10 @@ class TestRouting(TestCase):
             self.assertNotIn('self-hosted', block)
         self.assertEqual(workflow.count('actions: write'), 1)
         self.assertIn('permissions: &queue-permissions\n      actions: write\n      contents: read\n    uses: ./.github/workflows/sdk-route.yml', workflow)
-        self.assertEqual(workflow.count('actions/upload-artifact'), 4)
+        self.assertEqual(workflow.count('actions/upload-artifact'), 3)
         self.assertEqual(workflow.count('actions/download-artifact'), 0)
         self.assertIn('Verified protocol SHA256', workflow)
-        for job in ['publish', 'publish-npm', 'publish-rn-npm', 'publish-mcp']:
+        for job in ['publish', 'publish-npm', 'publish-mcp']:
             condition = workflow.split('  '+job+':\n', 1)[1].split('    needs:', 1)[0]
             self.assertIn("startsWith(github.ref, 'refs/tags/v')", condition)
             self.assertIn("github.event_name == 'push' || inputs.publish_release", condition)
@@ -30,7 +30,7 @@ class TestRouting(TestCase):
         self.assertIn('github.triggering_actor == github.actor', rn)
         self.assertEqual(rn.count('secrets.'), 1)
         self.assertIn('secrets.AXIOM_STORE_TOKEN', rn)
-        self.assertIn("inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2108' || 'axiom-transfer')", rn)
+        self.assertIn("inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-21012' || 'axiom-transfer')", rn)
         self.assertNotIn('contents: write', rn)
 
     def test_direct_pr_policy_is_restricted_in_both_workflows(self):

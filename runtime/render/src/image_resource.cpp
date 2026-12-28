@@ -46,6 +46,8 @@ std::shared_ptr<const DecodedImage> ImageResourceResolver::resolve(semantic::Res
     if(!resource.bytes)if(const auto pending=impl_->pending.find(id.value);pending!=impl_->pending.end())resource={UINT64_MAX,pending->second.bytes};
     const auto found = impl_->decoded.find(id.value);
     if (found != impl_->decoded.end() && found->second->generation == resource.generation) return found->second;
+    // Retire the old raster even when the new generation is missing or invalid.
+    impl_->rasterImages.erase(id.value);
     auto result = std::make_shared<DecodedImage>();
     result->resourceId = id;
     if(resource.generation==UINT64_MAX)if(const auto pending=impl_->pending.find(id.value);pending!=impl_->pending.end())result->pendingLease=std::make_shared<std::vector<std::shared_ptr<void>>>(pending->second.leases);
@@ -55,7 +57,8 @@ std::shared_ptr<const DecodedImage> ImageResourceResolver::resolve(semantic::Res
         ++impl_->decodes;
         result->state = ImageResourceState::kDecodeFailed;
         result->diagnostic = "image-decode-failed";
-        auto codec = SkCodec::MakeFromData(SkData::MakeWithCopy(resource.bytes->data(), resource.bytes->size()));
+        // The provider snapshot outlives this synchronous codec.
+        auto codec = SkCodec::MakeFromData(SkData::MakeWithoutCopy(resource.bytes->data(), resource.bytes->size()));
         if (codec) {
             switch (codec->getEncodedFormat()) {
                 case SkEncodedImageFormat::kPNG: result->mimeType = "image/png"; break;
@@ -88,11 +91,11 @@ sk_sp<SkImage> ImageResourceResolver::resolveSkImage(semantic::ResourceId id) {
         found->second.image) return found->second.image;
     const auto info = SkImageInfo::Make(decoded->width, decoded->height,
         kRGBA_8888_SkColorType, kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
-    auto data = decoded->pendingLease
-        ? SkData::MakeWithProc(decoded->rgba.data(),decoded->rgba.size(),
-            [](const void*,void* owner){delete static_cast<std::shared_ptr<const DecodedImage>*>(owner);},
-            new std::shared_ptr<const DecodedImage>(decoded))
-        : SkData::MakeWithCopy(decoded->rgba.data(),decoded->rgba.size());
+    // A display list or a pending upload may outlive this generation's
+    // resolver entry. Pin its immutable pixels (and any preview lease).
+    auto data = SkData::MakeWithProc(decoded->rgba.data(),decoded->rgba.size(),
+        [](const void*,void* owner){delete static_cast<std::shared_ptr<const DecodedImage>*>(owner);},
+        new std::shared_ptr<const DecodedImage>(decoded));
     auto image = SkImages::RasterFromData(info,std::move(data), info.minRowBytes());
     if (!image) return nullptr;
     ++impl_->imageBuilds;

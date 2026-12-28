@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const root=new URL('../../',import.meta.url);
-const result=new URL('.aegis/results/G5-table-continuity-proof-r1/',root);
+const result=new URL('verification/fixtures/g5/table-continuity-proof/',root);
 test('canonical snapshot shared SnapResolver predicts image bottom attraction before checking pixels',()=>{
  for(const id of ['oldbab6-mixed-d2','current58f-mixed-d2','current58f-table-localize-d2']){
   const r=JSON.parse(fs.readFileSync(new URL(id+'-snap.json',result)));

@@ -135,14 +135,16 @@ EraseMaskPathCache::NavigationMaskStatus EraseMaskPathCache::replayNavigationHis
  const auto discardConstruction=[&]{cursor.filled.reset();cursor.filledCommand=0;cursor.staging.reset();cursor.buildingPlan.reset();cursor.buildingOrdinal=0;};
  if(cursor.filled&&(cursor.buildingPlan!=p||cursor.buildingOrdinal!=cursor.ordinal))discardConstruction();
  std::size_t examined=0,drawn=0,commandsBuilt=0;const auto& records=std::as_const(p->records);
+ EraseSweepBatch batch(canvas);
+ const auto finish = [&](Status status) { batch.flush(); return status; };
  while(cursor.record<records.size()&&examined<64){
   MPS_PHASE(SelectPhase);
   const auto& record=records[cursor.record];const auto* sweep=std::get_if<semantic::SweptCircleMask>(&record.geometry);
   const auto count=sweep?sweep->segments.size():std::size_t(1);
-  if(cursor.primitive>=count){++cursor.record;cursor.primitive=0;continue;}
+  if(cursor.primitive>=count){batch.flush();++cursor.record;cursor.primitive=0;continue;}
   const auto pageIt=p->pages.find(cursor.ordinal/64);const auto offset=cursor.ordinal%64;
   if(pageIt!=p->pages.end()&&offset==0&&pageIt->second->size==64&&!navigationIntersects(pageIt->second->bounds,canvas)){
-   discardConstruction();const auto& last=pageIt->second->items[63];cursor.record=last.record;cursor.primitive=last.primitive+1;cursor.ordinal+=64;
+   batch.flush();discardConstruction();const auto& last=pageIt->second->items[63];cursor.record=last.record;cursor.primitive=last.primitive+1;cursor.ordinal+=64;
    ++examined;NM_ADD(indexUnits,1);continue;
   }
   SkRect bounds;
@@ -150,15 +152,20 @@ EraseMaskPathCache::NavigationMaskStatus EraseMaskPathCache::replayNavigationHis
   else if(sweep)bounds=navigationBounds(sweep->segments[cursor.primitive]);
   else bounds=SkRect::MakeLTRB(-INFINITY,-INFINITY,INFINITY,INFINITY);
   ++examined;NM_ADD(candidates,1);MPS_ADD(Candidate);
-  if(!navigationIntersects(bounds,canvas)){discardConstruction();++cursor.primitive;++cursor.ordinal;continue;}
-  if(drawn>=drawLimit)return Status::kPending;
+  if(!navigationIntersects(bounds,canvas)){batch.flush();discardConstruction();++cursor.primitive;++cursor.ordinal;continue;}
+  const auto submit = [&](const PreparedMaskPrimitive& primitive) {
+   (void)primitive.lease.markGpuUse();
+   if(sweep)batch.append(sweep->segments[cursor.primitive], &primitive.path);
+   else primitive.draw(canvas);
+  };
+  if(drawn>=drawLimit)return finish(Status::kPending);
 #if !defined(AXIOM_MPS_NO_SHARE)
   if(shared&&cursor.record<shared->primitiveEnds.size()){
    const auto begin=cursor.record?shared->primitiveEnds[cursor.record-1]:0;
    const auto end=shared->primitiveEnds[cursor.record];
    if(cursor.primitive<end-begin){MPS_ADD(Eligible);MPS_ADD(Reused);
     discardConstruction();const auto& primitive=shared->primitives[begin+cursor.primitive];
-    MPS_PHASE(DrawPhase);(void)primitive->lease.markGpuUse();primitive->draw(canvas);
+    MPS_PHASE(DrawPhase);submit(*primitive);
     ++drawn;++cursor.lastDraws;MPS_ADD(Draw);NM_ADD(drawn,1);++cursor.primitive;++cursor.ordinal;continue;
    }
   }
@@ -175,12 +182,12 @@ EraseMaskPathCache::NavigationMaskStatus EraseMaskPathCache::replayNavigationHis
    // admitted job reservation rather than a permanent allresident prerequisite.
    const bool transient=estimate>p->capacity;
    if(!cursor.filled){
-    auto t=p->budget->reserve(resources::ResourceClass::kRecorded,estimate,true,0);if(!t){NM_ADD(waits,1);return Status::kPending;}cursor.staging=resources::ResourceLease(p->budget,*t);
+    auto t=p->budget->reserve(resources::ResourceClass::kRecorded,estimate,true,0);if(!t){NM_ADD(waits,1);return finish(Status::kPending);}cursor.staging=resources::ResourceLease(p->budget,*t);
     cursor.buildingPlan=p;cursor.buildingOrdinal=cursor.ordinal;
     cursor.filled=std::make_unique<SkPathBuilder>(filled&&filled->path.fill_rule==semantic::FillRule::kEvenOdd?SkPathFillType::kEvenOdd:SkPathFillType::kWinding);
    }
    MPS_PHASE(BuildPhase);
-   if(filled){const auto end=std::min(cursor.filledCommand+(256-commandsBuilt),filled->path.commands.size());for(;cursor.filledCommand<end;++cursor.filledCommand){navigationAppend(*cursor.filled,filled->path.commands[cursor.filledCommand]);++commandsBuilt;NM_ADD(pathCommands,1);MPS_ADD(Command);}if(cursor.filledCommand<filled->path.commands.size())return Status::kPending;}
+   if(filled){const auto end=std::min(cursor.filledCommand+(256-commandsBuilt),filled->path.commands.size());for(;cursor.filledCommand<end;++cursor.filledCommand){navigationAppend(*cursor.filled,filled->path.commands[cursor.filledCommand]);++commandsBuilt;NM_ADD(pathCommands,1);MPS_ADD(Command);}if(cursor.filledCommand<filled->path.commands.size())return finish(Status::kPending);}
    else{const auto& s=sweep->segments[cursor.primitive];cursor.filled->moveTo(float(s.p0.position.x),float(s.p0.position.y));cursor.filled->cubicTo(float(s.control1.x),float(s.control1.y),float(s.control2.x),float(s.control2.y),float(s.p1.position.x),float(s.p1.position.y));}
    auto primitive=makePreparedMaskPrimitive();primitive->path=cursor.filled->detach();primitive->bounds=bounds;primitive->swept=bool(sweep);if(sweep)primitive->width=float(2*std::max(sweep->segments[cursor.primitive].p0.radius,sweep->segments[cursor.primitive].p1.radius));
    const auto bytes=sizeof(PreparedMaskPrimitive)+256+primitive->path.approximateBytesUsed();
@@ -190,14 +197,14 @@ EraseMaskPathCache::NavigationMaskStatus EraseMaskPathCache::replayNavigationHis
    if(!p->paths.empty()&&(bytes>p->usage->capacity||p->usage->used()>p->usage->capacity-bytes)){
     auto victim=p->paths.begin();p->pathBytes-=victim->second.primitive->bytes;p->paths.erase(victim);
    }
-   if(bytes>estimate||!cursor.staging.shrink(bytes))return Status::kInvalid;
+   if(bytes>estimate||!cursor.staging.shrink(bytes))return finish(Status::kInvalid);
    primitive->lease=std::move(cursor.staging);primitive->bytes=bytes;discardConstruction();
    NM_ADD(pathBuilds,1);MPS_ADD(NewBuild);
    if(transient||bytes>p->capacity-p->indexBytes||bytes>p->usage->capacity||p->usage->used()>p->usage->capacity-bytes){MPS_ADD(Transient);cursor.ready=std::move(primitive);}
    else{MPS_ADD(Resident);auto charge=std::make_shared<NavigationMaskCharge>();charge->usage=p->usage;charge->bytes=bytes;MPS_IF(mps::charge(charge.get(),p->usage.get(),2,bytes));p->usage->bytes+=bytes;p->usage->owner->bytes+=bytes;primitive->derivedCharge=charge;found=p->paths.emplace(key,NavigationMaskPlan::Cached{std::move(primitive),++p->tick,std::move(charge)}).first;p->pathBytes+=bytes;}
   }
   MPS_PHASE(DrawPhase);
-  if(cursor.ready){(void)cursor.ready->lease.markGpuUse();cursor.ready->draw(canvas);cursor.ready.reset();}else{found->second.used=++p->tick;(void)found->second.primitive->lease.markGpuUse();found->second.primitive->draw(canvas);}++drawn;++cursor.lastDraws;MPS_ADD(Draw);NM_ADD(drawn,1);++cursor.primitive;++cursor.ordinal;
+  if(cursor.ready){submit(*cursor.ready);cursor.ready.reset();}else{found->second.used=++p->tick;submit(*found->second.primitive);}++drawn;++cursor.lastDraws;MPS_ADD(Draw);NM_ADD(drawn,1);++cursor.primitive;++cursor.ordinal;
  }
- return cursor.record==records.size()?Status::kReady:Status::kPending;
+ return finish(cursor.record==records.size()?Status::kReady:Status::kPending);
 }

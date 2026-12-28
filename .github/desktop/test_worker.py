@@ -18,6 +18,17 @@ class Launcher(unittest.TestCase):
         self.assertIn('UserInteractive', body)
         self.assertLess(body.index('Get-FileHash'),body.index('ExtractToDirectory'))
 
+    def test_demo_requires_positive_window_result_and_clean_build(self):
+        from gate import check_demo
+        request = dict(build='1.0.0.0', revision='abc')
+        result = ['BUILD {"sdkVersion":"1.0.0.0","sourceRevision":"abc","dirty":false}',
+                  'PASS DLL /MD external app, real HWND input, commands, isolated owners, lifecycle']
+        check_demo(result, request)
+        for lines in ([], result[:1], result[1:], result * 2,
+                      [result[0].replace('abc','other'), result[1]]):
+            with self.assertRaises(ValueError):
+                check_demo(lines, request)
+
     def test_no_shell_input(self):
         for i, value in enumerate(self.args):
             with self.subTest(i=i), self.assertRaises(ValueError):

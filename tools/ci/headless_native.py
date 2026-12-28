@@ -37,6 +37,8 @@ def prepare(out, env):
 
 
 if __name__ == '__main__':
+    from tools.ci.mac_schedule import seal
     proof = prepare(Path('out'), os.environ)
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         print('proof=' + proof, file=output)
+        print('seal=' + seal(Path('out/headless-sdk')), file=output)

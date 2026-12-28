@@ -3,10 +3,15 @@ name: P1 Windows native compilation
 on:
   workflow_call:
     inputs:
+      pr_targets:
+        type: string
+        default: '[]'
       windows:
         type: boolean
         required: true
     outputs:
+      target_proof:
+        value: ${{ jobs.windows-native.outputs.target_proof }}
       verified:
         value: ${{ jobs.windows-native.outputs.verified }}
 
@@ -17,6 +22,7 @@ jobs:
   windows-native:
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     outputs:
+      target_proof: ${{ steps.targets.outputs.target_proof }}
       verified: ${{ steps.proof.outputs.verified }}
     runs-on: windows-2025
     timeout-minutes: 180
@@ -28,10 +34,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !/.aegis/
       - shell: bash
         run: test ! -e .aegis
       - uses: actions/setup-python@v5
@@ -45,15 +47,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install locked MSVC toolset
-        shell: pwsh
-        run: ./tools/release/install_msvc_14_51.ps1
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-          toolset: '14.51'
-      - run: python -m pip install cmake==3.30.5 ninja==1.11.1.4
+      - name: Acquire MSVC 14.51 x64, Windows SDK 26100 and locked inputs concurrently
+        run: python -m tools.ci.windows_warm prepare
+      - name: Verify active toolchain and offline dependencies
+        run: python -m tools.ci.windows_warm verify
+      - name: Check cold, warm and invalidated Ninja edges with the selected MSVC
+        run: python -m unittest tools.ci.test_windows_warm.Warm.test_ninja_reuses_only_matching_units_and_rebuilds_after_input_changes
       - name: Compile and run isolated Windows native checks
+        if: "!contains(fromJSON(inputs.pr_targets), 'windows-link')"
         shell: pwsh
         run: |
           ./demos/react-native/live-windows/test/build-channel-state.ps1
@@ -63,21 +64,14 @@ jobs:
         if: inputs.windows
         shell: pwsh
         run: |
-          python tools/setup_build_environment.py --core --semantic --target windows-x64-msvc-static --facts-output out/ci-facts.json --status
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/setup_build_environment.py --semantic --target windows-x64-msvc-static --offline --status
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target windows-x64-d3d12 --variant release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m tools.ci.windows_warm verify
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest tools.release.tests.test_preview_package tools.release.tests.test_consumer_package tools.release.tests.test_npm_publish tools.release.tests.test_version_identity -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:CMAKE_TOOLCHAIN_FILE = (Resolve-Path tools/ci/windows_pch.cmake).Path
           python tools/release/build_preview.py --platform windows --facts out/ci-facts.json --skia .deps/skia-sdk/windows-x64-d3d12/release --build out/ci-build-windows --output out/ci-assets --revision "${{ github.sha }}" --native-install out/p1-native-install
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain Windows SDK regression evidence
         if: always() && inputs.windows
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ci-sdk-evidence-windows
           path: |
@@ -91,14 +85,23 @@ jobs:
         if: ${{ !inputs.windows }}
         shell: pwsh
         run: |
-          python tools/release/build_native_sdk.py --target windows-x64 --build out/p1-native-build --output out/p1-native-install
+          $env:CMAKE_TOOLCHAIN_FILE = (Resolve-Path tools/ci/windows_pch.cmake).Path
+          python tools/release/build_native_sdk.py --offline --target windows-x64 --build out/p1-native-build --output out/p1-native-install
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify graph reuse and select Windows consumer
+        id: scope
+        env:
+          PR_TARGETS: ${{ inputs.pr_targets }}
+          WINDOWS: ${{ inputs.windows }}
+        run: python -m tools.ci.windows_warm scope
       - name: Stage matching RNW consumer
+        if: steps.scope.outputs.consumer == 'host'
         shell: pwsh
         run: |
           python demos/react-native/prepare.py windows --native-install out/p1-native-install
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile RNW host and verify compilation evidence
+        if: steps.scope.outputs.consumer == 'host'
         shell: pwsh
         working-directory: demos/react-native/hosts/windows
         run: |
@@ -110,14 +113,20 @@ jobs:
           foreach ($source in @('AxiomRNPhysical.cpp', 'AxiomDemoLiveIdentity.cpp')) {
             if (-not (Select-String -Quiet -SimpleMatch -Path rnw-build.log -Pattern $source)) { throw "Missing compiler evidence for $source" }
           }
+      - name: Require selected Native link and RNW host evidence
+        id: targets
+        if: contains(fromJSON(inputs.pr_targets), 'windows-link') || contains(fromJSON(inputs.pr_targets), 'rnw-link') || contains(fromJSON(inputs.pr_targets), 'native-link')
+        env:
+          PR_TARGETS: ${{ inputs.pr_targets }}
+        run: python -m tools.ci.target_checks ${{ contains(fromJSON(inputs.pr_targets), 'windows-link') && 'windows_native' || 'rnw' }}
       - id: proof
         shell: bash
-        run: echo "verified=$GITHUB_RUN_ID:$GITHUB_SHA:$GITHUB_RUN_ATTEMPT:${{ inputs.windows && 'windows+rnw' || 'rnw' }}" >> "$GITHUB_OUTPUT"
+        run: echo "verified=$GITHUB_RUN_ID:$GITHUB_SHA:$GITHUB_RUN_ATTEMPT:${{ steps.scope.outputs.receipt }}" >> "$GITHUB_OUTPUT"
       - name: Retain RNW build log
-        if: always()
-        uses: actions/upload-artifact@v4
+        if: always() && steps.scope.outputs.consumer == 'host'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: p1-windows-native-log
           path: demos/react-native/hosts/windows/rnw-build.log
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 1

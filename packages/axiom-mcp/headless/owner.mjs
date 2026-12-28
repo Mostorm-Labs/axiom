@@ -1,7 +1,7 @@
 // Private opt-in host: the SDK Runtime owns the document. This module owns
 // only writer admission and checkpoint custody for one authorized document.
 import {captureCheckpoint, restoreCheckpoint, validateCheckpoint} from '../../../sdk/native/node/checkpoint.mjs';
-import {captureProjectBundle, decodeProjectBundle, openProjectBundle} from '../../../sdk/native/node/project-bundle.mjs';
+import {captureProjectWithCheckpoint, decodeProjectBundle, openProjectBundle} from '../../../sdk/native/node/project-bundle.mjs';
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 
 const fail = code => {throw Error(code);};
@@ -64,8 +64,7 @@ export async function createExclusiveOwner({host, documentId}) {
   const prepareProject = async () => {
     const original=record.projectSource ? await decodeProjectBundle(new Uint8Array(Buffer.from(record.projectSource,'base64'))) : undefined;
     const revision=next(record.checkpoint), before=await controller.readState();
-    const bytes=await captureProjectBundle(controller,documentId,revision,original);
-    const checkpoint=await captureCheckpoint(controller,documentId,revision);
+    const {bytes,checkpoint}=await captureProjectWithCheckpoint(controller,documentId,revision,original);
     const after=await controller.readState();
     if(before.generation!==after.generation) return fail('PROJECT_CHANGED');
     return {bytes,checkpoint,revision};

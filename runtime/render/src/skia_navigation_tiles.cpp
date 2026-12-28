@@ -143,11 +143,12 @@ std::pair<std::size_t, std::size_t> compactRange(const ReferenceTraversalEntry& 
     return {begin, std::min(knots.size(), end + 1)};
 }
 
-void drawNavigationEntry(SkCanvas& canvas,const ReferenceTraversalEntry& entry,
+void drawUnmaskedNavigationEntry(SkCanvas& canvas,const ReferenceTraversalEntry& entry,
                          SkiaTextResources* textResources, ImageResourceResolver* images,
                          const SkPath* preparedVectorPath=nullptr){
-    SkAutoCanvasRestore isolatedMask(&canvas,false);
-    if(!entry.record.eraseMasks.empty())canvas.saveLayer(nullptr,nullptr);
+    // Masked bodies are rendered into job.coverage and cleared there before
+    // compositing. The shared tile only receives unmasked entries.
+    SkASSERT(entry.record.eraseMasks.empty());
     const auto& t=entry.record.transform;
     const bool identity=t.a==1.0&&t.b==0.0&&t.c==0.0&&t.d==1.0&&t.tx==0.0&&t.ty==0.0;
     if(identity){drawValidatedIsolatedEntryToSkCanvas(canvas,entry,nullptr,nullptr,nullptr,false,nullptr,images,textResources,preparedVectorPath);return;}
@@ -1395,7 +1396,7 @@ NM_INVOCATION(navigationMasks);
                 draw->concat(SkMatrix::MakeAll(float(t.a),float(t.c),float(t.tx),float(t.b),float(t.d),float(t.ty),0,0,1));
                 auto body=entry;body.record.eraseMasks.clear();
                 const auto& geometry=job.sources->geometry[job.source];
-                drawNavigationEntry(*draw,body,textResources,images,geometry?geometry->vectorPath():nullptr);
+                drawUnmaskedNavigationEntry(*draw,body,textResources,images,geometry?geometry->vectorPath():nullptr);
                 job.sourceInitialized=true;job.bodyComplete=true;NM_ADD(bodyStarts,1);++steps;
                 // Preserve the completed body across mask quanta.
                 continue;
@@ -1415,7 +1416,7 @@ NM_INVOCATION(navigationMasks);
 #endif
             const auto& geometry=job.sources->geometry[job.source];
             const auto* path=geometry?geometry->vectorPath():nullptr;
-            drawNavigationEntry(*job.surface->getCanvas(),entry,textResources,images,path);
+            drawUnmaskedNavigationEntry(*job.surface->getCanvas(),entry,textResources,images,path);
             if(path)++work.vectorPreparedUses;
             ++steps;
         }

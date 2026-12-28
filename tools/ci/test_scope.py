@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from tools.ci.classify import classify, CORE, LANES, routing_changes, VERIFY_NATIVE
 from tools.ci.pr_gate import check
+from tools.ci.test_pr_gate import ENV, combined
 from tools.ci import version_scope as version
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -133,18 +134,47 @@ class ScopeTests(unittest.TestCase):
                     self.assertFalse(version.reconstructed(paths, "a", "b"))
                     new[path] = saved
 
+    def test_changed_plan_requires_release_contract(self):
+        old, sdk, mcp = self.version_fixture()
+        paths = version.SDK | version.HOSTS.keys() | {version.PLAN}
+        new = old | {p: version.render(p, old[p], sdk, (mcp[0], mcp[0])) for p in paths}
+        new[version.PLAN] = json.dumps({"unsignedWindows": sdk[1]}, indent=2) + "\n"
+        tree = b"100644 blob a\tx\0" * len(paths)
+        with patch.object(version, "blob", side_effect=lambda ref, p: (old if ref == "a" else new)[p]), \
+                patch("subprocess.check_output", return_value=tree):
+            self.assertFalse(version.reconstructed(paths, "a", "b"))
+            self.assertTrue({"release", "rn"} <= classify([version.PLAN]))
+            new[version.PLAN] = "{}\n"
+            self.assertFalse(version.reconstructed(paths, "a", "b"))
+
     def test_only_a_pure_added_server_check_can_narrow_the_hosted_workflow(self):
         from tools.ci.classify import server_checks_only
         workflow, validator = ".github/workflows/pr-mac.yml", "tools/ci/pr_mac.py"
         paths = {workflow, validator, "verification/sdk_js/test_server.py"}
         head = {p: (ROOT / p).read_text() for p in (workflow, validator)}
+        # Historical additive route only. Today's split must not match it.
+        actual = head[workflow]
+        begin = actual.index("      - name: Require the Linux installed Web checks")
+        end = actual.index("      - id: build", begin)
+        legacy = """      - name: Check standalone Web server startup and serve the installed SDK
+        id: server
+        if: \"!cancelled() && steps.install.outcome == 'success'\"
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          python -m unittest verification.sdk_js.test_server -v
+          python tools/release/demo_package.py --web-sdk packages/axiom-mcp/node_modules/@mostorm/axiom --output out/ci-web-demo
+          python verification/sdk_js/test_server.py --demo out/ci-web-demo
+"""
+        head[workflow] = actual[:begin] + legacy + actual[end:]
         old = head.copy()
-        begin = head[workflow].index("      - name: Check standalone Web server")
-        end = head[workflow].index("      - id: build", begin)
+        end = begin + len(legacy)
         old[workflow] = head[workflow][:begin] + head[workflow][end:].replace("steps.server.", "steps.install.", 1)
         old[validator] = head[validator].replace('"install", "server", "build"', '"install", "build"')
         with patch.object(version, "blob", side_effect=lambda ref,p: (old if ref == "a" else head)[p]):
             self.assertEqual(server_checks_only(paths, "a", "b"), {workflow, validator})
+            with patch.dict(head, {workflow: actual}):
+                self.assertFalse(server_checks_only(paths, "a", "b"))
             for name in head:
                 with patch.dict(head, {name: head[name] + "\nextra: true\n"}):
                     self.assertFalse(server_checks_only(paths, "a", "b"))
@@ -183,11 +213,13 @@ class ScopeTests(unittest.TestCase):
         self.assertIn("needs: [classify, sdk]", gate)
         self.assertIn("platforms: '[\"web\"]'", gate)
         needs = {name: {"result": "success"} for name in ("classify", "sdk", "mcp", "windows_adapter")}
-        self.assertTrue(check(["mcp"], needs))
-        self.assertFalse(check([], needs))
+        self.assertFalse(check(["mcp"], needs, ENV))
+        needs = combined(["mcp", "windows"])
+        self.assertTrue(check(["mcp"], needs, ENV))
+        self.assertFalse(check([], needs, ENV))
         for result in ("skipped", "cancelled", "failure", "success"):
             needs["win_sdk"] = {"result": result}
-            self.assertEqual(check(["mcp", "windows"], needs), result == "success")
+            self.assertEqual(check(["mcp", "windows"], needs, ENV), result == "success")
 
     def test_hosted_apple_without_decision(self):
         script = (WORKFLOWS / "pr-apple-check.yml").read_text().rsplit("run: |", 1)[1]

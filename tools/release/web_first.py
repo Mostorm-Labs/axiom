@@ -61,9 +61,10 @@ def preflight(context, reuse):
     require(packages[WEB] == context['version'] and registry.PROTOCOL in packages, 'Wrong package set')
     states = registry.check(packages, os.environ['FIRST_PUBLISH'], registry.get)
     web = states.pop(WEB + '@' + context['version'])
-    require(web == ('occupied' if reuse else 'available') and len(states) == len(packages) - 1
+    require((web in ('occupied', 'available') if reuse is None else web == ('occupied' if reuse else 'available')) and len(states) == len(packages) - 1
             and all(s in ('first creation', 'available') for s in states.values()),
             'Conflicting or unverifiable release coordinates')
+    return web
 
 
 def digest(path):
@@ -143,10 +144,14 @@ def deliver(context, archive, directory, *, write):
         require(os.environ['GITHUB_JOB'] == 'publish-web-first' and not os.getenv('WEB_PROOF'),
                 'Unexpected publication job')
         consume(directory / 'candidate', tarball, source, context)
-        preflight(context, False)
-        cli = Path(shutil.which('npm')).resolve()
-        require(cli.name == 'npm-cli.js', 'Missing locked npm CLI')
-        command(directory, 'node', ROOT / 'tools/release/web_put.cjs', cli, tarball, integrity, context['version'], publish=True)
+        if preflight(context, None) == 'available':
+            cli = Path(shutil.which('npm')).resolve()
+            require(cli.name == 'npm-cli.js', 'Missing locked npm CLI')
+            try:
+                command(directory, 'node', ROOT / 'tools/release/web_put.cjs', cli, tarball, integrity, context['version'], publish=True)
+            except (subprocess.SubprocessError, TimeoutError):
+                # Lost PUT acknowledgement: reads only, never resend.
+                preflight(context, True)
     else:
         require(os.environ['GITHUB_JOB'] == 'publish' and os.environ['WEB_PROOF'] == receipt,
                 'Missing or mismatched same-run Web receipt')

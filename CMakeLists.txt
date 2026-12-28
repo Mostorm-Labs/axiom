@@ -118,7 +118,10 @@ if(EMSCRIPTEN)
     add_compile_options("$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,axiom_cpu_worker_kernel>>:-pthread>")
   endif()
 endif()
-option(AXIOM_FC08_QUALIFICATION_HOOKS "Enable private FC08 owner checkpoints in explicit verification builds" OFF)
+# The W17–W19 Frame/History regression still needs private fault checkpoints.
+# Do not build the retired FC08 materialization hosts or ship test hooks.
+option(AXIOM_BUILD_FC08_VERIFICATION "Enable private Frame and History verification" OFF)
+option(AXIOM_FC08_QUALIFICATION_HOOKS "Enable private owner checkpoints in test builds" OFF)
 if(AXIOM_FC08_QUALIFICATION_HOOKS AND
    (NOT BUILD_TESTING OR NOT AXIOM_BUILD_FC08_VERIFICATION))
   message(FATAL_ERROR "FC08 qualification hooks require BUILD_TESTING and AXIOM_BUILD_FC08_VERIFICATION")
@@ -244,11 +247,6 @@ endif()
 if(CANVAS_BUILD_POC01 OR CANVAS_BUILD_POC02 OR CANVAS_BUILD_POC03 OR CANVAS_BUILD_POC05)
   # Preserve the historical binary paths used by the explicit POC workflows.
   add_subdirectory(verification/pocs pocs)
-endif()
-
-option(AXIOM_BUILD_FC08_VERIFICATION "Build isolated FC08 verification materialization hosts" OFF)
-if(AXIOM_BUILD_FC08_VERIFICATION)
-  add_subdirectory(tests/fc08)
 endif()
 
 # Private engineering fixture/observer; never installed or exposed by the SDK.

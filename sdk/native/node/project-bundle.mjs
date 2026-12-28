@@ -1,6 +1,6 @@
 // Source-profile AXMB adapter. Axis owns the container contract and the
 // Runtime owns document state. A decoded bundle is not a live document.
-import {captureCheckpoint} from './checkpoint.mjs';
+import {captureCheckpoint, decodeCheckpointBytes} from './checkpoint.mjs';
 const MAX_FILE = 128 * 1024 * 1024;
 const MAX_HEADER = 1024 * 1024;
 const fail = code => { throw Error(code); };
@@ -94,6 +94,12 @@ export async function openProjectBundle(host, bytes, {resolveResource} = {}) {
 // The caller must fence other writers for the whole call and is responsible
 // for safe filesystem publication and conflict detection.
 export async function captureProjectBundle(controller, documentId, revision, original) {
+  return (await captureProjectWithCheckpoint(controller,documentId,revision,original)).bytes;
+}
+
+// The exclusive owner persists this same validated checkpoint for recovery.
+// Recapturing after serialization would read every resource a second time.
+export async function captureProjectWithCheckpoint(controller, documentId, revision, original) {
   if (original) original=structuredClone(original);
   const before=await controller.readState();
   const checkpoint=await captureCheckpoint(controller,documentId,revision);
@@ -108,16 +114,15 @@ export async function captureProjectBundle(controller, documentId, revision, ori
       blobMap.set(meta.hash,{meta:{...meta},data:data.slice()});
     }
   }
-  const decode=value=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
   for (const entry of checkpoint.resources) {
-    const data=decode(entry.bytes), previous=blobMap.get(entry.sha256);
+    const data=decodeCheckpointBytes(entry.bytes), previous=blobMap.get(entry.sha256);
     if (previous && (previous.data.length!==data.length || await hash(previous.data)!==entry.sha256)) fail('PROJECT_RESOURCE_MISMATCH');
     if (!previous) blobMap.set(entry.sha256,{meta:{hash:entry.sha256,byteLength:data.length},data});
   }
   const manifest={...(original?.manifest??{}),format:'axiom-bundle-v1',version:'1.0.0',documentId,
     documentRevision:revision,generation:after.generation,recoveryFrontier:checkpoint.restore.recoveryFrontier,
     checkpointDigest:checkpoint.restore.checkpointDigest,exportedAt:Date.now(),blobs:[...blobMap.values()].map(x=>x.meta)};
-  const encoder=new TextEncoder(), header=encoder.encode(JSON.stringify(manifest)), snapshot=decode(checkpoint.snapshot);
+  const encoder=new TextEncoder(), header=encoder.encode(JSON.stringify(manifest)), snapshot=decodeCheckpointBytes(checkpoint.snapshot);
   const blobs=[...blobMap.values()].map(({meta,data})=>({key:encoder.encode(meta.hash),mime:encoder.encode(meta.mimeType??''),data}));
   const size=20+header.length+snapshot.length+blobs.reduce((n,b)=>n+8+b.key.length+b.mime.length+b.data.length,0);
   if (header.length>MAX_HEADER || size>MAX_FILE || blobs.some(b=>b.key.length>65535 || b.mime.length>65535)) fail('PROJECT_TOO_LARGE');
@@ -126,5 +131,5 @@ export async function captureProjectBundle(controller, documentId, revision, ori
   part(encoder.encode('AXMB'));u32(1);u32(header.length);part(header);u32(snapshot.length);part(snapshot);u32(blobs.length);
   for (const blob of blobs) {u16(blob.key.length);part(blob.key);u16(blob.mime.length);part(blob.mime);u32(blob.data.length);part(blob.data);}
   await decodeProjectBundle(bytes);
-  return bytes;
+  return {bytes,checkpoint};
 }

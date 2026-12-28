@@ -36,6 +36,22 @@ def session():
     win = ctypes.windll
     if not win.kernel32.ProcessIdToSessionId(os.getpid(),ctypes.byref(sid)) or sid.value != 1 or win.shell32.IsUserAnAdmin():
         raise RuntimeError('Expected a non-elevated Session 1 desktop')
+    if not REQUEST.get('visual'):
+        return sid.value
+    user = win.user32
+    user.OpenInputDesktop.restype = ctypes.c_void_p
+    desktop = user.OpenInputDesktop(0, False, 1)
+    if not desktop:
+        raise RuntimeError('No accessible input desktop')
+    try:
+        name = ctypes.create_unicode_buffer(128)
+        needed = ctypes.c_ulong()
+        if (win.kernel32.WTSGetActiveConsoleSessionId() != sid.value
+                or not user.GetUserObjectInformationW(ctypes.c_void_p(desktop), 2, name, ctypes.sizeof(name), ctypes.byref(needed))
+                or name.value.lower() != 'default'):
+            raise RuntimeError('Expected an active unlocked console')
+    finally:
+        user.CloseDesktop(ctypes.c_void_p(desktop))
     return sid.value
 
 
@@ -59,7 +75,7 @@ def run():
                       AXIOM_VERIFICATION_OUTPUT_DIR=str(ROOT/'evidence'),PYTHONUTF8='1',
                       AXIOM_DEMO_PYTHON=sys.executable)
     sys.path.insert(0,str(ROOT))
-    from gate import check_tests,verify_receipt
+    from gate import check_demo, check_tests, verify_receipt
     from verification.sdk_windows_dll.run_external import verify_exports
     (ROOT/'evidence').mkdir()
     result = dict(**REQUEST,session=sid,status='FAIL')
@@ -101,7 +117,13 @@ def run():
         # The demo's self-test looks for its three fixtures next to the executable.
         for ext in ('png','jpg','webp'):
             shutil.copy2(app.parent/'example/fixtures'/('sample.'+ext),app.parent)
+        session()
         command([app,'--test'],ROOT/'demo.log',120)
+        session()
+        if REQUEST.get('visual'):
+            from visual import exercise
+            check_demo((ROOT/'demo.log').read_text(encoding='utf-8').splitlines(), REQUEST)
+            exercise(app, session)
         command(['dumpbin','/dependents',app],ROOT/'imports.log',120)
         imports = (ROOT/'imports.log').read_text(errors='replace').lower()
         require(not any(x in imports for x in ('vcruntime','msvcp','ucrtbase')), 'Demo CRT mismatch')

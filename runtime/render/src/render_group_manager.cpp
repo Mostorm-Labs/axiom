@@ -1,5 +1,6 @@
 #include "canvas/render/render_group_manager.hpp"
 #include "render_source_identity.hpp"
+#include "navigation_pixel_validity.hpp"
 #include "canvas/scene/bounds_system.hpp"
 #include "canvas/text/text_layout.hpp"
 #include <unordered_set>
@@ -103,10 +104,31 @@ bool appendEraseDamage(RenderGroupManager::EraseDamage& damage,
        previous.presentationOpacity!=current.presentationOpacity)return false;
     const auto& before=previous.presentationEraseMasks;const auto& after=current.presentationEraseMasks;
     if(after.size()<before.size()||(!current.presentationEraseActive&&(!before.empty()||!after.empty())))return false;
+    if (before.identity() == after.identity()) return true;
     for(std::size_t i=0;i<after.size();++i) {
         const auto* sweep=std::get_if<semantic::SweptCircleMask>(&after[i].geometry);
-        if(!sweep) {if(i>=before.size()||before[i]!=after[i])return false;continue;}
+        if (!sweep) {
+            // Affine erasers insert caps before the connecting rectangles.
+            // There need not be a common command prefix. Repaint the union
+            // of both control hulls, retaining the full-frame fallback on an
+            // unprovable bound, ID change or a change in representation.
+            if (i < before.size()) {
+                if (before[i] == after[i]) continue;
+                if (before[i].id != after[i].id ||
+                    !std::holds_alternative<semantic::FilledPathMask>(before[i].geometry)) return false;
+            }
+            for (const auto* entry : {&previous, &current}) {
+                if (entry->presentationEraseMasks.empty()) continue;
+                const auto area = internal::presentationMaskBounds({entry, 1});
+                if (!area) return false;
+                damage.bounds = damage.bounds ? foundation::unionRects(*damage.bounds, *area) : *area;
+            }
+            return true;
+        }
         std::size_t first=0;
+        if (before.empty() && after.size()==1 &&
+            current.presentationEraseFirstSegment < sweep->segments.size())
+            first = current.presentationEraseFirstSegment;
         if(i<before.size()) {
             if(before[i].id!=after[i].id)return false;
             const auto* old=std::get_if<semantic::SweptCircleMask>(&before[i].geometry);if(!old)return false;
@@ -129,6 +151,9 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
     const foundation::WorldRect& clip,std::uint64_t resourceEpoch,bool trackLocalDamage){
     Update result;result.erase.continuous=true;std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash> live;
     live.reserve(sources.size());std::size_t ordinal=0;
+    const auto previousCount=entries_.size();
+    result.unchangedPrefix=previousCount && clip_==clip &&
+        (sources.size()==previousCount || sources.size()==previousCount+1);
     // Absolute ordinals can shift on insertion. Retain the plane only if
     // surviving sources still have their previous relative paint order.
     result.local.bounded = trackLocalDamage && !entries_.empty() && clip_ == clip;
@@ -161,11 +186,17 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
     const auto transient = [](const ReferenceTraversalEntry& e) {
         return e.presentationOpacity != 1 || e.presentationEraseActive || !e.presentationEraseMasks.empty();
     };
+    // Shared masks from the same pose certify the same damage. Keep both
+    // witnesses alive to prevent reuse of a previous allocation address.
+    std::optional<semantic::Transform2D> sharedPose;
+    std::size_t sharedFirst = 0;
+    decltype(ReferenceTraversalEntry::presentationEraseMasks) previousMasks, currentMasks;
     for(const auto& source:sources){const auto id=source.record.objectId;live.insert(id);
         if (result.local.bounded && transient(source)) result.local.bounded = false;
         result.erase.active|=source.presentationEraseActive;
         auto found=entries_.find(id);
         if(found==entries_.end()){
+            if(ordinal!=previousCount)result.unchangedPrefix=false;
             include(source);
             result.erase.continuous=false;
             entries_.emplace(id,Entry{RenderGroup{{id,1},{}},source,ordinal,resourceEpoch});
@@ -179,12 +210,17 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
             const RenderGroupChange change{
                 a.kind!=b.kind||a.kindVersion!=b.kindVersion||a.content!=b.content||
                     !internal::samePaintCommand(old.source.command,source.command)||!internal::samePaintLayout(a.textLayout,b.textLayout),
-                a.transform!=b.transform,clip_!=clip,a.properties!=b.properties||a.eraseMasks!=b.eraseMasks||a.derivedGeometry!=b.derivedGeometry,
+                a.transform!=b.transform,clip_!=clip,a.properties!=b.properties||a.eraseMasks!=b.eraseMasks||!internal::samePaintGeometry(a.derivedGeometry,b.derivedGeometry),
                 old.ordinal!=ordinal||a.placement!=b.placement||old.source.contributesPixels!=source.contributesPixels,
                 old.resourceEpoch!=resourceEpoch||a.directDependencies!=b.directDependencies,
                 old.source.geometryChunked!=source.geometryChunked ||
                     old.source.geometryChunkIndices!=source.geometryChunkIndices};
+            if (result.unchangedPrefix && (transient(old.source) || transient(source) ||
+                old.source.colorMode!=source.colorMode || a.visualBounds!=b.visualBounds ||
+                a.geometryBounds!=b.geometryBounds || a.referenceGeometryDigest!=b.referenceGeometryDigest ||
+                a.hierarchyOrder!=b.hierarchyOrder)) result.unchangedPrefix=false;
             if(change.content||change.transform||change.clip||change.effect||change.order||change.resource||change.geometry||a.worldBounds!=b.worldBounds){
+                result.unchangedPrefix=false;
                 if (change.content || change.transform || change.effect || change.geometry ||
                     change.resource || a.worldBounds != b.worldBounds ||
                     old.source.contributesPixels != source.contributesPixels || a.placement != b.placement) {
@@ -193,9 +229,32 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
                 }
                 result.erase.continuous=false;
                 result.contributions.push_back({id,VisualContribution{a.worldBounds,old.source.contributesPixels,false},VisualContribution{b.worldBounds,source.contributesPixels,false}});
+                if (trackLocalDamage && result.maskEdits.size() < Update::maxMaskEdits &&
+                    change.effect && !change.content && !change.transform && !change.clip &&
+                    !change.order && !change.resource && !change.geometry &&
+                    a.worldBounds == b.worldBounds && a.visualBounds == b.visualBounds &&
+                    a.geometryBounds == b.geometryBounds && a.properties == b.properties &&
+                    internal::samePaintGeometry(a.derivedGeometry,b.derivedGeometry) &&
+                    std::holds_alternative<CompactStrokeReferenceCommand>(source.command))
+                    result.maskEdits.push_back(ordinal);
                 old.group.apply(change);
             }
-            if(!appendEraseDamage(result.erase,old.source,source))result.erase.continuous=false;
+            if (result.erase.continuous) {
+                const bool shareable = old.source.presentationEraseActive && source.presentationEraseActive &&
+                    old.source.presentationOpacity == source.presentationOpacity && !source.presentationEraseMasks.empty();
+                if (!(shareable && sharedPose == b.transform &&
+                      sharedFirst == source.presentationEraseFirstSegment &&
+                      previousMasks.identity() == old.source.presentationEraseMasks.identity() &&
+                      currentMasks.identity() == source.presentationEraseMasks.identity())) {
+                    result.erase.continuous = appendEraseDamage(result.erase, old.source, source);
+                    if (shareable && result.erase.continuous) {
+                        sharedPose = b.transform;
+                        sharedFirst = source.presentationEraseFirstSegment;
+                        previousMasks = old.source.presentationEraseMasks;
+                        currentMasks = source.presentationEraseMasks;
+                    }
+                }
+            }
             // Rebind equal values too: the retained source must be the one
             // whose immutable allocation is covered by this frame's leases.
             old.source=source;
@@ -206,6 +265,7 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
     for(auto it=entries_.begin();it!=entries_.end();)if(!live.contains(it->first)){
         if (result.local.bounded && transient(it->second.source)) result.local.bounded = false;
         include(it->second.source);
+        result.unchangedPrefix=false;
         result.erase.continuous=false;
         result.contributions.push_back({it->first,VisualContribution{it->second.source.record.worldBounds,it->second.source.contributesPixels,false},std::nullopt});
         it=entries_.erase(it);

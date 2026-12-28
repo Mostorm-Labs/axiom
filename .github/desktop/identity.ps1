@@ -5,3 +5,8 @@ if ($desktop.Count -ne 1 -or $desktop[0] -notmatch '^S-1-5-21-' -or $desktop[0] 
     throw 'No distinct confirmed ordinary desktop in session 1'
 }
 $ui = [Security.Principal.SecurityIdentifier]::new($desktop[0])
+
+if ($env:RUNNER_NAME -ceq 'windows-ci-01' -and
+    ($env:AXIOM_UI_SID -cnotmatch '^S-1-5-21-[0-9-]+$' -or $ui.Value -cne $env:AXIOM_UI_SID)) {
+    throw 'Expected the dedicated Axiom desktop'
+}

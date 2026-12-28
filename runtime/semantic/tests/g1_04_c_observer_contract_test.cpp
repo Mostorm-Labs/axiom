@@ -11,7 +11,7 @@ namespace canvas::verification::g1_04_c {
 
 TEST(G1CObserverContract, AcceptedCorpusRunsBothProvidersWithoutMutation) {
     const auto report = runAcceptedCorpus(
-        std::string(G1_C_SOURCE_DIR) + "/verification/corpus/semantic/v1/g1-04-c/generated/manifest.json");
+        G1_C_MANIFEST);
     ASSERT_TRUE(report.ok) << report.error;
     EXPECT_EQ(report.acceptedCases, 90U);
     EXPECT_EQ(report.observations, 180U);
