@@ -82,27 +82,6 @@ public static class AxiomConsole {
 }
 '@
     function Resolve-SessionUser { 'PRIVATE_DATA' }
-    function Get-RxTrusted { "trusted" }
-    function Get-Acl($LiteralPath,$ErrorAction) {
-        if ($scenario -eq 'read') { throw 'PRIVATE_DATA' }
-        if ($scenario -eq 'missing') { return }
-        $acl = [pscustomobject]@{}
-        $acl | Add-Member ScriptMethod GetOwner {
-            if ($scenario -eq 'parse') { throw 'PRIVATE_DATA' }
-            if ($scenario -eq 'owner') { return @{Value='PRIVATE_DATA'} }
-            return @{Value='trusted'}
-        }
-        $acl | Add-Member ScriptMethod GetAccessRules {
-            if ($scenario -eq 'unknown') { return }
-            return [pscustomobject]@{
-                IdentityReference=@{Value='PRIVATE_DATA'}
-                FileSystemRights=if ($scenario -eq 'sibling') { 2 } else { [Security.AccessControl.FileSystemRights]::Write }
-                AccessControlType='Allow'
-                PropagationFlags=if ($scenario -in 'write','sibling') { 0 } else { 2 }
-            }
-        }
-        return $acl
-    }
     $scriptText = Get-Content "$PSScriptRoot/readiness.ps1" -Raw
     $definition = $scriptText.Substring($scriptText.IndexOf('function Measure-Check'))
     . ([scriptblock]::Create($definition.Substring(0,$definition.IndexOf('$tools = Measure'))))
@@ -124,42 +103,25 @@ public static class AxiomConsole {
             Assert-Check ($lines[-1].Contains("[$($cases[$scenario])]"))
         }
     } finally { $env:COMPUTERNAME = $previous }
-    $item = [pscustomobject]@{FullName='PRIVATE_DATA';Attributes=[IO.FileAttributes]::Directory}
-    $cases = @{read='ACL_READ_FAILED';missing='ACL_UNKNOWN';parse='ACL_PARSE_FAILED';unknown='ACL_UNKNOWN';
-               owner='ACL_PARSED';write='ACL_PARSED';safe='ACL_PARSED'}
-    foreach ($scenario in $cases.Keys) {
-        $decision = @{}
-        $ok = Measure-Check 'snapshot' { Get-RxAclStatus $item $decision } -successCode 'ACL_PARSED'
-        Assert-Check ($lines[-1].Contains("[$($cases[$scenario])]"))
-        Assert-Check ($ok -eq ($cases[$scenario] -eq 'ACL_PARSED'))
-        Assert-Check ((Test-RxPath $item) -eq ($scenario -eq 'safe'))
-        if ($ok) {
-            Assert-Check ($decision.ownerAllowed -eq ($scenario -ne 'owner'))
-            Assert-Check ($decision.protected -eq ($scenario -ne 'write'))
-        } else {
-            $null = Measure-Check 'dependent' { throw 'PRIVATE_DATA' } -enabled $ok 6>$null
-            Assert-Check ($lines[-1].Contains('NOT RUN'))
-        }
-    }
-    $parent = [pscustomobject]@{FullName='C:\DevTools';Attributes=[IO.FileAttributes]::Directory}
-    $scenario = 'sibling'
-    Assert-Check (Test-RxPath $parent)
+    $item = [pscustomobject]@{Attributes=0;PSIsContainer=$false;Length=1;FullName='synthetic'}
+    Assert-Check (Test-RxPath $item)
+    Assert-Check (!(Test-RxPath $item $true))
+    $item.Length = 0
     Assert-Check (!(Test-RxPath $item))
-    foreach ($scenario in 'write','owner','read') { Assert-Check (!(Test-RxPath $parent)) }
-    $policy = $scriptText.Substring($scriptText.IndexOf('    $decision = @{}'))
-    $policy = [scriptblock]::Create($policy.Substring(0,$policy.IndexOf('    $safe =')))
-    $state = @{item=$item}
-    $exists = $true
-    $name = 'test'
-    foreach ($scenario in 'read','owner','write','safe') {
-        . $policy 6>$null
-        Assert-Check (($trusted -and $protected) -eq ($scenario -eq 'safe'))
-        if ($scenario -eq 'read') {
-            Assert-Check ($lines[-2].Contains('NOT RUN') -and $lines[-1].Contains('NOT RUN'))
-        }
-        if ($scenario -eq 'owner') { Assert-Check ($lines[-2].Contains('[OWNER_UNTRUSTED]')) }
-        if ($scenario -eq 'write') { Assert-Check ($lines[-1].Contains('[WRITE_UNPROTECTED]')) }
-    }
+    $item.PSIsContainer = $true
+    Assert-Check (Test-RxPath $item $true)
+    $item.Attributes = [IO.FileAttributes]::ReparsePoint
+    Assert-Check (!(Test-RxPath $item $true))
+    $item.Attributes = 0
+    $item.PSIsContainer = $false
+    $item.Length = 1
+    function Get-Item($LiteralPath,[switch]$Force,$ErrorAction) { $item }
+    function Get-FileHash($Algorithm,$LiteralPath,$ErrorAction) { @{Hash=('A' * 64)} }
+    $failed = $false
+    try { Assert-ReviewedTools $PSScriptRoot } catch { $failed = $_.Exception.Message -eq 'Independent AutoSign source approval required' }
+    Assert-Check $failed
+    $null = Measure-Check 'dependent' { throw 'PRIVATE_DATA' } -enabled $false 6>$null
+    Assert-Check ($lines[-1].Contains('NOT RUN'))
     Assert-Check (!(Measure-Check 'unexpected' { 'PRIVATE_DATA' }))
     Assert-Check (!(Measure-Check 'exception' { throw 'PRIVATE_DATA' }))
     Assert-Check (!(($lines -join ' ') -match 'PRIVATE_DATA'))

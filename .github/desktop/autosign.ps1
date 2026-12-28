@@ -21,6 +21,7 @@ foreach ($name in 'AutoSign.bat','cer.cer','signtool.exe') {
     if ($file.PSIsContainer -or !(Test-RxPath $file)) { throw 'Unexpected AutoSign source' }
     [IO.File]::Copy($file.FullName,(Join-Path $stage $name))
 }
+Assert-ReviewedTools $stage
 $queue = New-Item -ItemType Directory (Join-Path $stage 'all_files')
 foreach ($name in 'axiom.dll','axiom_example.exe') {
     [IO.File]::Copy((Join-Path $PWD.Path $name),(Join-Path $queue.FullName $name))

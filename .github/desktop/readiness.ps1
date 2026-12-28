@@ -18,8 +18,7 @@ function Measure-Check($label, [scriptblock]$probe, [bool]$enabled = $true, [str
         $ok = $result.Count -eq 1 -and $result[0] -is [bool] -and $result[0]
         if ($result.Count -eq 1 -and $result[0] -is [string] -and $result[0] -cin @(
             'SESSION_QUERY_FAILED','SESSION_EMPTY','SESSION_NOT_LOCAL','SESSION_CHANGED',
-            'SESSION_CONFIRMED','ACL_READ_FAILED',
-            'ACL_UNKNOWN','ACL_PARSE_FAILED','ACL_PARSED','OWNER_UNTRUSTED','WRITE_UNPROTECTED'
+            'SESSION_CONFIRMED'
         )) {
             $reason = $result[0]
             $ok = $reason -ceq $successCode
@@ -86,34 +85,24 @@ foreach ($entry in 'DevTools','DevTools\AutoSigning','DevTools\AutoSigning\cer.c
     $directory = $entry -notmatch '\.'
     $exists = Measure-Check "$name present without redirection" {
         $state.item = Get-Item -LiteralPath "C:\$entry" -Force
-        !($state.item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
-            ($state.item.PSIsContainer -eq $directory)
+        Test-RxPath $state.item $directory
     } -enabled $parentsSafe
-    $decision = @{}
-    $readable = Measure-Check "$name ACL snapshot" { Get-RxAclStatus $state.item $decision } -enabled $exists -successCode 'ACL_PARSED'
-    $trusted = Measure-Check "$name trusted owner" {
-        if (!$decision.ownerAllowed) { return 'OWNER_UNTRUSTED' }
-        $true
-    } -enabled $readable
-    $protected = Measure-Check "$name protected against replacement" {
-        if (!$decision.protected) { return 'WRITE_UNPROTECTED' }
-        $true
-    } -enabled $readable
-    $safe = $exists -and $trusted -and $protected
-    # Structural safety gates inspection. ACL decisions still gate all use.
+    $safe = $exists
     if ($directory) { $parentsSafe = $exists }
     if ($entry -eq 'DevTools\AutoSigning\cer.cer') { $leafSafe = $safe }
     if ($entry -eq 'DevTools\AutoSigning') { $directorySafe = $safe }
     $source = $source -and $safe
 }
 $parsed = Measure-Check 'Public certificate readable and parseable' {
-    $state.leaf = Get-RxLeaf -InspectParentOnly:($env:GITHUB_JOB -ceq 'preflight')
+    $state.leaf = Get-RxLeaf
     $null -ne $state.leaf
 } -enabled ($directorySafe -and $leafSafe)
-$pin = Measure-Check 'Public leaf DER SHA256 consistent with configured pins' {
+$machinePin = [Environment]::GetEnvironmentVariable('AXIOM_WINDOWS_SIGNER_SHA256','Machine')
+$hasPin = [bool]($machinePin -or $env:WINDOWS_SIGNER_SHA256)
+$pinLabel = if ($hasPin) { 'Public leaf matches configured pins' } else { 'Public leaf digest computed (no independent pin)' }
+$pin = Measure-Check $pinLabel {
     $digest = Get-LeafDigest $state.leaf
-    $machine = [Environment]::GetEnvironmentVariable('AXIOM_WINDOWS_SIGNER_SHA256','Machine')
-    $env:WINDOWS_SIGNER_SHA256 = Resolve-AxiomSetting $env:WINDOWS_SIGNER_SHA256 $machine { $digest }
+    $env:WINDOWS_SIGNER_SHA256 = Resolve-AxiomSetting $env:WINDOWS_SIGNER_SHA256 $machinePin { $digest }
     $env:WINDOWS_SIGNER_SHA256 -ieq $digest
 } -enabled $parsed
 $dates = Measure-Check 'Public leaf within validity period' {
@@ -123,12 +112,14 @@ $dates = Measure-Check 'Public leaf within validity period' {
 $valid = Measure-Check 'Public leaf explicitly permits code signing' {
     Test-AxiomLeaf $state.leaf $env:WINDOWS_SIGNER_SHA256
 } -enabled ($dates -and $pin)
+Write-Host 'Independent tool approval NOT RUN during preflight.'
 Write-Host 'AutoSign DLL and EXE capability, timestamp and package verification NOT RUN during preflight.'
 if (!$tools -or !$scheduler -or !$console -or !$idle -or !$tasksIdle -or !$workersIdle -or
     !$distinct -or !$matchesUser -or !$ordinary -or !$source -or !$valid) {
     throw 'Incomplete compatibility checks. No further desktop or signing operations.'
 }
 if ($env:GITHUB_JOB -eq 'preflight') { return }
+Assert-ReviewedTools 'C:\DevTools\AutoSigning'
 # Bind both rounds without exporting either identifier to GitHub or future jobs.
 $binding = "$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$env:AXIOM_UI_SID/$env:WINDOWS_SIGNER_SHA256"
 $hash = [Security.Cryptography.SHA256]::Create()

@@ -71,56 +71,28 @@ function Get-SessionStatus($state) {
     } catch { return 'SESSION_QUERY_FAILED' }
 }
 
-function Get-RxTrusted {
-    $service = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    if (!$service) { throw 'Unavailable service identity' }
-    return @('S-1-5-18','S-1-5-32-544',$service)
+function Test-RxPath($item, [bool]$directory = $false) {
+    return ($null -ne $item -and $null -ne $item.Attributes -and
+        !($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+        $item.PSIsContainer -eq $directory -and ($directory -or $item.Length -gt 0))
 }
 
-# One snapshot for both decisions. Never query children after an unsafe parent.
-function Get-RxAclStatus($item, $state) {
-    try { $acl = Get-Acl -LiteralPath $item.FullName -ErrorAction Stop }
-    catch { return 'ACL_READ_FAILED' }
-    if (!$acl) { return 'ACL_UNKNOWN' }
-    try {
-        $trusted = Get-RxTrusted
-        $principal = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
-        $rules = $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
-        if (!$principal -or $null -eq $rules) { return 'ACL_UNKNOWN' }
-        $state.ownerAllowed = $principal -in $trusted
-        $state.protected = $true
-        $writes = [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
-        # Creating unrelated siblings does not allow replacing the protected directory.
-        if ($item.FullName -ieq 'C:\DevTools') {
-            $writes = [Security.AccessControl.FileSystemRights]'WriteAttributes,WriteExtendedAttributes,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
-        }
-        foreach ($rule in $rules) {
-            if (!$rule.IdentityReference.Value -or $null -eq $rule.AccessControlType -or
-                $null -eq $rule.FileSystemRights -or $null -eq $rule.PropagationFlags) { return 'ACL_UNKNOWN' }
-            if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $writes) -and
-                !($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
-                $rule.IdentityReference.Value -notin $trusted) { $state.protected = $false }
-        }
-        return 'ACL_PARSED'
-    } catch { return 'ACL_PARSE_FAILED' }
+# Execution only. A certificate beside the wrapper cannot authenticate the wrapper.
+function Assert-ReviewedTools($root) {
+    # Populate only from an independently verified distribution via code review.
+    $approved = @()
+    $hashes = foreach ($name in 'AutoSign.bat','signtool.exe','cer.cer') {
+        $file = Get-Item -LiteralPath (Join-Path $root $name) -Force -ErrorAction Stop
+        if (!(Test-RxPath $file)) { throw 'Invalid tool file' }
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName -ErrorAction Stop).Hash
+    }
+    if (($hashes -join '/') -notin $approved) { throw 'Independent AutoSign source approval required' }
 }
 
-function Test-RxPath($item) {
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
-    $decision = @{}
-    return (Get-RxAclStatus $item $decision) -ceq 'ACL_PARSED' -and $decision.ownerAllowed -and $decision.protected
-}
-
-function Get-RxLeaf([switch]$InspectParentOnly) {
+function Get-RxLeaf {
     foreach ($path in 'C:\DevTools','C:\DevTools\AutoSigning','C:\DevTools\AutoSigning\cer.cer') {
         $item = Get-Item -LiteralPath $path -Force
-        if ($InspectParentOnly -and $path -eq 'C:\DevTools') {
-            if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                throw 'Unsafe tools parent'
-            }
-            continue
-        }
-        if (!(Test-RxPath $item)) { throw 'Untrusted RX certificate path' }
+        if (!(Test-RxPath $item ($path -notlike '*.cer'))) { throw 'Unexpected RX certificate path' }
     }
     if ($item.PSIsContainer -or $item.Length -gt 65536) { throw 'Invalid public leaf' }
     $bytes = [IO.File]::ReadAllBytes($item.FullName)

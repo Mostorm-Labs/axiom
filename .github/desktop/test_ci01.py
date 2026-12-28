@@ -64,7 +64,12 @@ class Rehearsal(unittest.TestCase):
             self.assertIn('Get-SessionStatus', source)
         self.assertIn('$parentsSafe = $exists', checks)
         self.assertIn('$source = $source -and $safe', checks)
-        self.assertIn("-InspectParentOnly:($env:GITHUB_JOB -ceq 'preflight')", checks)
+        self.assertNotIn('Get-Acl', checks + helper)
+        self.assertNotIn('OWNER_UNTRUSTED', checks + helper)
+        self.assertLess(checks.index("if ($env:GITHUB_JOB -eq 'preflight') { return }"),
+                        checks.index('Assert-ReviewedTools'))
+        sign = (root/'autosign.ps1').read_text()
+        self.assertLess(sign.index('Assert-ReviewedTools $stage'), sign.index('call AutoSign.bat'))
         self.assertIn('-enabled ($directorySafe -and $leafSafe)', checks)
         self.assertNotIn('InspectParentOnly', (root/'autosign.ps1').read_text())
 

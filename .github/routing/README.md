@@ -384,8 +384,13 @@ Keep the console idle. Failed prerequisites skip dependent checks.
 
 The [RX wrapper](https://github.com/Mostorm-Labs/NearCast/blob/6d554360fab46530e4948771e8863e92b53ce6fb/scripts/Invoke-NearCastAuthenticode.ps1#L29-L77)
 accepts EXE and MSI. Underlying DLL support is unproven. Axiom validates
-the fixed AutoSigning path, owner and ACL, public leaf validity, code signing
+the fixed AutoSigning path, file types, absence of redirects, public leaf validity, code signing
 EKU and any configured AXIOM_WINDOWS_SIGNER_SHA256 against the leaf DER.
+Without a configured pin the digest is observational only. A preflight pass
+does not authorize execution. Source ACLs are not required. The main rehearsal
+requires independently reviewed SHA256 values for the wrapper, executable
+and certificate together, checked again on the private copies before use.
+No distribution has yet been approved, so execution remains blocked.
 It does not require a CurrentUser private key association.
 
 Only after the limited desktop passes the adapter, consumers, Demo HWND
