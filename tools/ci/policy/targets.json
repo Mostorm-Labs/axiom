@@ -20,7 +20,7 @@
     "rn-macos": "enabled"
   },
   "anchors": {
-    "runtime/render/CMakeLists.txt": "e4d24609ee157619ace60e91aa689b6e4801b4023880c4c9f831617628585473",
+    "runtime/render/CMakeLists.txt": "466fe877dda7d8a13809fb81a57977da2072c52218ac34effee820779c4ac53e",
     "sdk/native/CMakeLists.txt": "c12d400cd2e33ba01e6761435847bc506e4f9756dc84cb0df5400bfc2856b7eb",
     "sdk/react-native/windows/AxiomPackageProvider.h": "eaa1dd357d8a0c6027a74b895a25d810aac1ea4defc82119e8b6027149b1f555",
     "packages/axiom-mcp/headless/owner.mjs": "77b28a29f0a6dad146c640afad00b61f8ccc897f412ebe02b25884d7d0f1a278",
