@@ -28,7 +28,7 @@ namespace canvas::semantic { struct AddEraseMasksOp; }
 namespace canvas::interaction { class CanvasEditingRuntime; }
 
 namespace canvas::render {
-namespace internal {struct TransientDisplaySurface;class SkiaRenderCache;class SkiaNavigationTiles;class SourceRetentionPool;class PreparedGeometryCache;class GpuResourceRetirement;class EraseMaskPathCache;}
+namespace internal {class V1CoverageCache;struct TransientDisplaySurface;class SkiaRenderCache;class SkiaNavigationTiles;class SourceRetentionPool;class PreparedGeometryCache;class GpuResourceRetirement;class EraseMaskPathCache;}
 namespace internal {struct ObjectInteractionWork;class ReferenceValidationCache;class MaterialPreviewCache;struct MaterialPreviewFrame;}
 namespace internal {class CpuCandidateExecutor;class LocalExactJob;class LocalExactCache;
 enum class LocalExactStatus {kPending,kNeedPiece,kNeedFull,kHit,kMiss,kInvalid};}
@@ -281,6 +281,8 @@ class SkiaRenderer final {
         Step step = Step::Copy;
     } previewWarmup_;
     bool prepareMaterialPreview(SkiaSurfaceProvider&, const foundation::InkBrushConfig&) noexcept;
+    std::shared_ptr<internal::V1CoverageCache> recentCoverage_;
+    void takePreviewCoverage(SkiaRenderer&) noexcept;
     struct CompactCache;
     std::shared_ptr<CompactCache> compactCache_;
     CompactWork compactWork_{};

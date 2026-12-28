@@ -718,7 +718,7 @@ bool drawSketchAppearance(SkCanvas& canvas, const ReferenceTraversalEntry& entry
 
 void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageResourceResolver* images,
                  SkiaTextResources* textResources, bool antiAliasConnectors = false,
-                 bool legacyHeadlessGolden = false, const SkPicture* coverage = nullptr, const internal::CompactDeviceGrid* grid = nullptr, internal::CompactRasterWork* rasterWork = nullptr, bool compatibleCoverage = false, internal::CompactCoverageTargets* targets = nullptr, const internal::CompactStrokeRange* range = nullptr, const SkPath* preparedVectorPath = nullptr,bool yieldOnAllocation = false,const internal::PreparedNavigationGeometry* preparedBody = nullptr) {
+                 bool legacyHeadlessGolden = false, const SkPicture* coverage = nullptr, const internal::CompactDeviceGrid* grid = nullptr, internal::CompactRasterWork* rasterWork = nullptr, bool compatibleCoverage = false, internal::CompactCoverageTargets* targets = nullptr, const internal::CompactStrokeRange* range = nullptr, const SkPath* preparedVectorPath = nullptr,bool yieldOnAllocation = false,const internal::PreparedNavigationGeometry* preparedBody = nullptr,internal::V1Coverage* round = nullptr) {
     const auto& record = entry.record;
     const auto mode = entry.colorMode;
     std::visit([&](const auto& command) {
@@ -925,7 +925,7 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
             }
             batch.flush();
         } else if constexpr (std::is_same_v<T, CompactStrokeReferenceCommand>) {
-            internal::drawCompactStrokeToSkCanvas(canvas,command.content.get().stroke.config,command.content.get().stroke.knots,command.content.get().stroke.seed,rasterWork,coverage,grid,compatibleCoverage,targets,range,preparedBody,yieldOnAllocation,mode);
+            internal::drawCompactStrokeToSkCanvas(canvas,command.content.get().stroke.config,command.content.get().stroke.knots,command.content.get().stroke.seed,rasterWork,coverage,grid,compatibleCoverage,targets,range,preparedBody,yieldOnAllocation,mode,round);
         } else if constexpr (std::is_same_v<T, BrushStrokeReferenceCommand>) {
             const auto& stroke = command.content.get().stroke;
             if (stroke.vector_output.outline.empty()) return;
@@ -1441,8 +1441,8 @@ void drawEraseMasksToSkCanvas(SkCanvas& canvas, const ReferenceTraversalEntry& e
 }
 void drawInkBodyToSkCanvas(SkCanvas& canvas,const ReferenceTraversalEntry& entry,
     ImageResourceResolver* images,SkiaTextResources* text,const CompactDeviceGrid* grid,
-    CompactRasterWork* work,bool compatibleCoverage,CompactCoverageTargets* targets,bool yieldOnAllocation,const PreparedNavigationGeometry* preparedBody) {
-    drawCommand(canvas,entry,images,text,true,false,nullptr,grid,work,compatibleCoverage,targets,nullptr,nullptr,yieldOnAllocation,preparedBody);
+    CompactRasterWork* work,bool compatibleCoverage,CompactCoverageTargets* targets,bool yieldOnAllocation,const PreparedNavigationGeometry* preparedBody,V1Coverage* round) {
+    drawCommand(canvas,entry,images,text,true,false,nullptr,grid,work,compatibleCoverage,targets,nullptr,nullptr,yieldOnAllocation,preparedBody,round);
 }
 void drawPresentationEraseMasksToSkCanvas(SkCanvas& canvas,const ReferenceTraversalEntry& entry) {
     eraseMasks(canvas,entry.presentationEraseMasks,false);
@@ -1636,7 +1636,12 @@ static void drawReferenceEntry(SkCanvas& canvas, const FramePlan& plan,
         originalGrid = {clip.left(), clip.top(), clip.right(), clip.bottom()};
         grid = &originalGrid;
     }
-    if (feedback) saveEntryLayer(canvas, entry, entry.presentationOpacity, transform);
+    const auto saveInkLayer = [&](float opacity) {
+        saveEntryLayer(canvas, entry, opacity, transform);
+        if (cache && compact && (previewMask || !entry.record.eraseMasks.empty()))
+            cache->beginMaskLayer(canvas, compact->content.get().stroke.config);
+    };
+    if (feedback) saveInkLayer(entry.presentationOpacity);
     bool cached = false;
     if (cache) {
         try { cached = cache->draw(canvas, plan, entry, isolate || previewMask || cache->canRetainCompact(canvas, entry)); }
@@ -1649,7 +1654,7 @@ static void drawReferenceEntry(SkCanvas& canvas, const FramePlan& plan,
         // Permanent and transient Clear affect only this entry. Applying
         // feedback opacity on restore avoids nesting two more layers.
         if (!feedback) {
-            if (directLayer) saveEntryLayer(canvas, entry, 1, transform);
+            if (directLayer) saveInkLayer(1);
             else canvas.save();
         }
         canvas.concat(transform);
@@ -1657,7 +1662,9 @@ static void drawReferenceEntry(SkCanvas& canvas, const FramePlan& plan,
             drawCommand(canvas, entry, images, text, false, true, nullptr, grid);
         } else {
             const auto body = cache ? cache->readyBody(entry, PreparedConsumer::kDirect) : nullptr;
-            drawInkBodyToSkCanvas(canvas, entry, images, text, grid, nullptr, false, nullptr, false, body.get());
+            auto* round = cache && compact && (!entry.record.eraseMasks.empty() || entry.presentationEraseActive || cache->previewCoverage)
+                ? cache->roundCoverage(canvas,entry,true) : nullptr;
+            drawInkBodyToSkCanvas(canvas, entry, images, text, grid, nullptr, false, nullptr, false, body.get(), round);
         }
         drawEraseMasksToSkCanvas(canvas, entry);
     } else if (previewMask) {

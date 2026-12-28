@@ -6368,6 +6368,11 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   // V4 contours can finish many cheap groups inside the same time/coverage
   // allowance. Keep per-group checkpoints without a two-groups-per-RAF floor.
   preparation.maxGroups=64;
+  if(std::any_of(plan->referenceDrawList.entries.begin(),plan->referenceDrawList.entries.end(),
+                 [](const auto& entry){return !entry.record.eraseMasks.empty();})){
+    std::unique_lock previewLock(previewRenderMutex_,std::try_to_lock);
+    if(previewLock)skiaRenderer_.takePreviewCoverage(previewRenderer_);
+  }
   const auto rendered = skiaRenderer_.renderFrame(*activeSurfaceProvider(), *plan,
       selectionOverlay(), platformPresentationDeferred_ ? &preparation : nullptr);
   AXIOM_IF_EVENT("nc_render role=canonical semantic=%llu scene=%llu camera=%llu frame=%llu code=%u max_groups=%llu reason=%s",(unsigned long long)semanticGeneration.value(),(unsigned long long)sceneRevision(),(unsigned long long)cameraGeneration(),(unsigned long long)plan->frame.frameId.value(),unsigned(rendered.code),(unsigned long long)preparation.maxGroups,rendered.message.c_str());
@@ -6898,6 +6903,9 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
   // full replacement feedback. No SkImage crosses contexts and no canonical
   // receipt is issued until the terminal semantic frame is presented.
   auto& renderer = drawsToCanvas ? skiaRenderer_ : previewRenderer_;
+  if(drawsToCanvas && partialEraseFeedbackActive()){
+    skiaRenderer_.takePreviewCoverage(previewRenderer_);
+  }
   AXIOM_FRAME_TIMING_SCOPE(transientRenderTiming,render);
   const auto presentsBefore = target->presentCount();
   // The frozen erase preview already contains the cut. Compose it over the
