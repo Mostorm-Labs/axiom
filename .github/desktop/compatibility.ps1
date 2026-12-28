@@ -35,17 +35,28 @@ public static class AxiomConsole {
         try { return size > 2 ? Marshal.PtrToStringUni(data) : null; }
         finally { WTSFreeMemory(data); }
     }
-    public static bool Ready() {
+    public static bool Ready() { return State()==1; }
+    public static int State() {
         IntPtr data; int size;
-        if (WTSGetActiveConsoleSessionId()!=1 || !WTSQuerySessionInformationW(IntPtr.Zero,1,25,out data,out size)) return false;
+        if (WTSGetActiveConsoleSessionId()!=1 || !WTSQuerySessionInformationW(IntPtr.Zero,1,25,out data,out size)) return -1;
         try {
             // WTSINFOEXW level 1, aligned union on x64, active state and UNLOCK flag.
             return size>=20 && Marshal.ReadInt32(data)==1 && Marshal.ReadInt32(data,8)==1
-                   && Marshal.ReadInt32(data,12)==0 && Marshal.ReadInt32(data,16)==1;
+                   && Marshal.ReadInt32(data,12)==0 ? Marshal.ReadInt32(data,16) : -1;
         } finally { WTSFreeMemory(data); }
     }
 }
 '@
+    }
+}
+
+# Only an explicitly locked, active console may wait. Unknown states fail closed.
+function Wait-AxiomConsole {
+    for ($poll = 0; $poll -le 30; $poll++) {
+        $status = [AxiomConsole]::State()
+        if ($status -eq 1) { return $true }
+        if ($status -ne 0 -or $poll -eq 30) { return $false }
+        Start-Sleep -Seconds 2
     }
 }
 

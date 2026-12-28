@@ -73,6 +73,13 @@ Assert-Check (Test-AxiomWorkersIdle @())
     Add-Type -TypeDefinition @'
 public static class AxiomConsole {
     public static string Scenario;
+    public static int Polls;
+    public static int State() {
+        Polls++;
+        if (Scenario == "unknown") return -1;
+        if (Scenario == "locked" || (Scenario == "later" && Polls < 3)) return 0;
+        return 1;
+    }
     public static bool Ready() { return Scenario != "locked"; }
     public static string Field(int kind) {
         if (Scenario == "query") throw new System.Exception("PRIVATE_DATA");
@@ -81,6 +88,13 @@ public static class AxiomConsole {
     }
 }
 '@
+    function Start-Sleep($Seconds) { Assert-Check ($Seconds -eq 2) }
+    foreach ($case in 'valid','later','locked','unknown') {
+        [AxiomConsole]::Scenario = $case
+        [AxiomConsole]::Polls = 0
+        Assert-Check ((Wait-AxiomConsole) -eq ($case -in 'valid','later'))
+        Assert-Check ([AxiomConsole]::Polls -eq @{valid=1;later=3;locked=31;unknown=1}[$case])
+    }
     function Resolve-SessionUser { 'PRIVATE_DATA' }
     $scriptText = Get-Content "$PSScriptRoot/readiness.ps1" -Raw
     $definition = $scriptText.Substring($scriptText.IndexOf('function Measure-Check'))
