@@ -378,10 +378,10 @@ bool normalizeInstance(ComponentInstanceContentV1& instance) {
             return a.override_id < b.override_id;
         })) return false;
     for (auto& item : instance.overrides) {
-        if (auto* value = std::get_if<PropertyValue>(&item.value)) {
-            if (!normalizePropertyValue(*value)) return false;
-        } else if (auto* value = std::get_if<DesignValue>(&item.value)) {
-            if (!normalizeDesignValue(*value)) return false;
+        if (auto* property = std::get_if<PropertyValue>(&item.value)) {
+            if (!normalizePropertyValue(*property)) return false;
+        } else if (auto* design = std::get_if<DesignValue>(&item.value)) {
+            if (!normalizeDesignValue(*design)) return false;
         }
     }
     return internal::validInstanceContentV1(instance);

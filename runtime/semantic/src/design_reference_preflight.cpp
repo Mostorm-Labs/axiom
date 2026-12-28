@@ -276,12 +276,12 @@ DesignReferenceResult preflightDesignReferences(
             const auto result = checkTarget(*item.target);
             if (result.issue != DesignReferenceIssue::kNeedsFinalValidation) return result;
             const auto* record = targetRecord(*item.target, records, definitions);
-            if (const auto* value = std::get_if<PropertyValue>(&item.value)) {
+            if (const auto* property = std::get_if<PropertyValue>(&item.value)) {
                 if (item.target->kind != DesignTargetKind::kProperty || !item.target->property_field_id ||
-                    !propertyValueValid(*record, *item.target->property_field_id, *value))
+                    !propertyValueValid(*record, *item.target->property_field_id, *property))
                     return {DesignReferenceIssue::kType, item.override_id};
-            } else if (const auto* value = std::get_if<DesignValue>(&item.value)) {
-                if (!validDesignTargetValue(*item.target, *value)) return {DesignReferenceIssue::kType, item.override_id};
+            } else if (const auto* design = std::get_if<DesignValue>(&item.value)) {
+                if (!validDesignTargetValue(*item.target, *design)) return {DesignReferenceIssue::kType, item.override_id};
             } else return {DesignReferenceIssue::kType, item.override_id};
         }
         return {};
