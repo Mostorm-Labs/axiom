@@ -12,6 +12,7 @@
 #include "../src/navigation_pixel_validity.hpp"
 #include "../src/navigation_source_snapshot.hpp"
 #include "../src/skia_render_cache_internal.hpp"
+#include "../src/render_execution.hpp"
 #include "../src/transient_display_state.hpp"
 #include "canvas/render/skia_text_resources.hpp"
 #include "../src/compact_raster_internal.hpp"
@@ -218,6 +219,103 @@ std::vector<std::uint8_t> pixels(SkiaSurfaceProvider& provider) {
     require(provider.readbackRgba(output).code==BackendSubmissionCode::kAccepted,"readback");
     return output;
 }
+#if defined(G5_TEST_WEBGL)
+void checkStagedInkAppend(TestSurface& target) {
+    // Exercise the GPU working-set path without changing the production quota.
+    RenderCacheOptions options;
+    options.maxEntries=2;
+    SkiaRenderer renderer;
+    require(renderer.setRenderCacheOptions(options),"staged ink options");
+    std::vector<ReferenceTraversalEntry> entries;
+    const auto append=[&](unsigned i) {
+        auto entry=stroke(800+i,15+i*6);
+        auto body=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        body.stroke.config.version=2;
+        body.stroke.config.algorithmVersion=4;
+        body.stroke.config.signalVersion=3;
+        entry.command=CompactStrokeReferenceCommand{body};
+        entry.record.content=body;
+        entries.push_back(std::move(entry));
+    };
+    for(unsigned i=0;i<8;++i)append(i);
+    RenderPreparationBudget slice;
+    slice.maxGroups=2;
+    slice.maxMicroseconds=1000000;
+    const auto finish=[&](unsigned frame) {
+        auto demand=plan(frame,entries);
+        for(unsigned i=0;i<32;++i){
+            auto code=renderer.renderFrame(target,demand,nullptr,&slice).code;
+            if(code==BackendSubmissionCode::kAccepted)return i+1;
+            require(code==BackendSubmissionCode::kRetry,"staged ink rejection");
+        }
+        throw std::runtime_error("staged ink retry limit");
+    };
+    require(finish(100)>1,"staged ink fixture");
+    for(unsigned i=8;i<12;i+=2){
+        append(i);
+        append(i+1);
+        require(finish(100+i)==1,"replayed the completed GPU ink prefix");
+    }
+    TestSurface reference;
+    require(reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"staged reference");
+    const auto compare=[&](unsigned frame){
+        SkiaRenderer fresh;
+        require(fresh.setRenderCacheOptions(options),"staged reference options");
+        RenderPreparationBudget all=slice;
+        all.maxGroups=64;
+        require(fresh.renderFrame(reference,plan(frame,entries),nullptr,&all).code==BackendSubmissionCode::kAccepted &&
+                pixels(target)==pixels(reference),"staged ink append bytes");
+    };
+    compare(112);
+    entries.erase(entries.begin()+2);
+    append(15);
+    append(16);
+    require(finish(113)>1,"stale staged ink after deletion");
+    compare(113);
+}
+#endif
+
+void checkBoundCoverageDenial() {
+    RasterSkiaSurfaceProvider target;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"coverage surface");
+    auto acquired=target.acquire();
+    const auto entry=stroke(720);
+    const auto demand=plan(1,{entry});
+    const auto& mark=std::get<CompactStrokeReferenceCommand>(entry.command).content.get().stroke;
+    auto budget=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{1,1});
+    internal::CompactCoverageTargets targets;
+    targets.budget=budget;
+    RenderCacheWork work{};
+    internal::RenderExecutionScope execution(internal::ExecutionPurpose::kCanonical,demand,
+        *acquired.frame.surface,&target,1,false,1,work);
+    execution.bindTargets(targets);
+    // V1 inside a mixed staged frame receives the cache targets through
+    // the execution scope. Quota denial must reach the owner's retry path.
+    bool retry=false;
+    try {
+        internal::drawCompactStrokeToSkCanvas(*acquired.frame.surface->getCanvas(),
+            mark.config,mark.knots,mark.seed);
+    } catch(const std::bad_alloc&) { retry=true; }
+    require(retry && execution.pending() && !execution.rejected() && !target.presentCount(),
+            "scoped coverage denial escaped preparation retry");
+    // Staged canonical and transient paths bypass the normal prepare()
+    // wrapper. A denied mixed legacy draw must not escape either path.
+    internal::SkiaRenderCache cache;
+    cache.budget=std::make_shared<resources::ResourceBudgetManager>(
+        resources::BudgetLimits{1024*1024,8*1024*1024});
+    auto& surface=*acquired.frame.surface;
+    for (bool direct : {false,true}) {
+        cache.begin(demand,&target,surface,1,{},direct);
+        cache.stageInkAppend(demand);
+        internal::PreparationAllowance allowance;
+        require(cache.prepareWorkingSet(*surface.getCanvas(),demand,allowance,nullptr,nullptr,direct)==
+                    internal::SkiaRenderCache::Preparation::kResourcePending &&
+                !cache.compositePreparedFrame(*surface.getCanvas()) && !target.presentCount(),
+                "denied working set published partial pixels");
+    }
+    target.release();
+}
+
 void checkGrowingInkStream() {
     RasterSkiaSurfaceProvider target, reference;
     require(target.resize(256,128).code==BackendSubmissionCode::kAccepted &&
@@ -260,6 +358,81 @@ void checkGrowingInkStream() {
         require(result.code==BackendSubmissionCode::kAccepted &&
                 direct.renderFrame(reference,next).code==BackendSubmissionCode::kAccepted &&
                 pixels(target)==pixels(reference),"unfinished stroke changed on append");
+        // A later job must survive when earlier strokes are already resident.
+        // Repeat the eight-contact burst while deliberately limiting coverage.
+        SkiaRenderer growing;
+        std::vector<ReferenceTraversalEntry> batch(entries.begin(),entries.end()-1);
+        require(growing.renderFrame(target,plan(192,batch)).code==BackendSubmissionCode::kAccepted,
+                "seed resident ink");
+        batch.push_back(mark);
+        const auto presents=target.presentCount();
+        require(growing.renderFrame(target,plan(193,batch),nullptr,&one).code==BackendSubmissionCode::kRetry,
+                "later stroke did not yield");
+        const auto started=growing.renderCacheWork().misses;
+        for(unsigned n=0;n<8;++n)batch.push_back(stroke(600+n,30+n));
+        const auto burst=plan(194,batch);
+        require(growing.renderFrame(target,burst,nullptr,&one).code==BackendSubmissionCode::kRetry &&
+                growing.renderCacheWork().misses==started && target.presentCount()==presents,
+                "append restarted an interrupted non-leading stroke");
+        attempts=0;
+        do {
+            result=growing.renderFrame(target,burst,nullptr,&one);
+            require(++attempts<300,"burst never presented");
+        } while(result.code==BackendSubmissionCode::kRetry);
+        require(result.code==BackendSubmissionCode::kAccepted &&
+                direct.renderFrame(reference,burst).code==BackendSubmissionCode::kAccepted &&
+                pixels(target)==pixels(reference),"resumed burst changed pixels");
+    }
+    // A completed ink plane must remain reusable across a burst even when
+    // retaining all individual crops would exhaust the shared pool.
+    {
+        SkiaRenderer limited;
+        RenderCacheOptions cap;
+        cap.sharedMaxBytes=1536*1024;
+        cap.maxBytes=cap.sharedMaxBytes;
+        cap.maxEntryBytes=128*1024;
+        require(limited.setRenderCacheOptions(cap),"bounded ink options");
+        std::vector<ReferenceTraversalEntry> batch;
+        auto finish=[&](unsigned frame) {
+            auto demand=plan(frame,batch);
+            for(unsigned tick=0;tick<128;++tick){
+                auto status=limited.renderFrame(target,demand,nullptr,&slice).code;
+                if(status==BackendSubmissionCode::kAccepted){
+                    require(direct.renderFrame(reference,demand).code==BackendSubmissionCode::kAccepted &&
+                            pixels(target)==pixels(reference),"bounded ink lost pixels");
+                    return;
+                }
+                require(status==BackendSubmissionCode::kRetry,"bounded ink rejected");
+            }
+            require(false,"bounded ink failed to drain");
+        };
+        for(unsigned i=0;i<48;++i)batch.push_back(stroke(400+i,20+i%64));
+        finish(151);
+        auto before=limited.renderCacheWork().rasterizedGroups;
+        for(unsigned i=0;i<4;++i)batch.push_back(stroke(500+i,60+i));
+        finish(152);
+        require(limited.renderCacheWork().rasterizedGroups<=before+4,"bounded append rebuilt its prefix");
+        // Append faster than a slice can finish, then stop. Never expose
+        // an incomplete prefix, and compare the drained result byte for byte.
+        for(unsigned frame=153;frame<158;++frame){
+            for(unsigned i=0;i<6;++i)batch.push_back(stroke(frame*10+i,20+i*9));
+            const auto presents=target.presentCount();
+            const auto demand=plan(frame,batch);
+            const auto status=limited.renderFrame(target,demand,nullptr,&slice).code;
+            if(status==BackendSubmissionCode::kAccepted){
+                require(direct.renderFrame(reference,demand).code==BackendSubmissionCode::kAccepted &&
+                        pixels(target)==pixels(reference),"growing ink changed order");
+            }else{
+                require(status==BackendSubmissionCode::kRetry && target.presentCount()==presents,
+                        "growing ink exposed an unfinished plane");
+            }
+        }
+        finish(157);
+        batch.erase(batch.begin()+1);
+        finish(158);
+        limited.clearRenderCache();
+        require(limited.renderCacheWork().entries==0 && limited.renderCacheWork().retainedBytes==0,
+                "bounded ink kept resident crops after release");
     }
     const auto before=target.presentCount();
     bool shown=false;
@@ -4648,6 +4821,7 @@ int main(int argc,char** argv) {
             return finishNative(0);
         }
         if (argc > 1 && std::string_view(argv[1]) == "--appended-stroke-navigation") {
+            checkBoundCoverageDenial();
             checkGrowingInkStream();
             checkAppendedStrokeNavigation();
             return finishNative(0);
@@ -4743,6 +4917,13 @@ int main(int argc,char** argv) {
         if(argc==1){checkRetainedZoomReentry();checkMixedNavigationReentry();}
         TestSurface provider;
         require(provider.resize(256,128).code==BackendSubmissionCode::kAccepted,"surface");
+#if defined(G5_TEST_WEBGL)
+        if(gpuCandidate || (argc>1&&std::string_view(argv[1])=="--staged-append-only")){
+            checkBoundCoverageDenial();
+            checkStagedInkAppend(provider);
+            if(!gpuCandidate)return finishNative(0);
+        }
+#endif
         if(argc>1&&std::string_view(argv[1])=="--exact-pressure-only"){
             TestSurface reference;require(reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"pressure reference");
             checkExactCachePressure(provider,reference);return finishNative(0);

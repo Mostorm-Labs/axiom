@@ -141,6 +141,12 @@ class SkiaRenderCache final {
     [[nodiscard]] const SkRegion* maskRepair(std::uint64_t frame)const noexcept {
         return frame && frame==maskBaseFrame_ && sourceAdmission_ ? &maskRegion_ : nullptr;
     }
+    // Byte pressure can force a streamed retry below the entry limit.
+    // Keep a chosen replay stable even when binding it resets admission.
+    [[nodiscard]] bool streamedInkAppend() const noexcept {
+        return streamFrame_ || stagedBodies_ || replayFirst_;
+    }
+    void stageInkAppend(const FramePlan&) noexcept;
     [[nodiscard]] bool appendedTo(std::uint64_t frame) const noexcept {
         return frame && appendBaseFrame_ && frame>=appendBaseFrame_ && frame<identicalSince_ && sourceAdmission_;
     }

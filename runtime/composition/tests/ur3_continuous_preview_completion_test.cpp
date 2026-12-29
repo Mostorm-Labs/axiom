@@ -25,6 +25,7 @@ class InkPlaygroundHistoryTestAccess {public:
    }
    return count;
  }
+ static auto presented(const interaction::CanvasEditingRuntime& r) { return r.presentedSemanticGeneration_.value(); }
  static auto lastRoot(const interaction::CanvasEditingRuntime& r) {
    return r.semanticObjects_.lastChildOrderBytes(std::nullopt);
  }
@@ -32,6 +33,7 @@ class InkPlaygroundHistoryTestAccess {public:
 };
 }
 namespace canvas::render {
+static bool canonicalBusy=false;
 struct WebGlSurfaceProvider::Impl {RasterSkiaSurfaceProvider raster;WebGlSurfaceConfig config;bool visible=false;};
 WebGlSurfaceProvider::WebGlSurfaceProvider(WebGlSurfaceConfig config):impl_(std::make_shared<Impl>()) {impl_->config=std::move(config);(void)impl_->raster.resize(256,256);}
 WebGlSurfaceProvider::~WebGlSurfaceProvider()=default;
@@ -39,7 +41,10 @@ std::shared_ptr<GpuCompletionService> WebGlSurfaceProvider::gpuCompletionService
 bool WebGlSurfaceProvider::ready()const noexcept{return true;}
 const std::string& WebGlSurfaceProvider::error()const noexcept{static const std::string empty;return empty;}
 RenderTargetInfo WebGlSurfaceProvider::describe()const noexcept{return impl_->raster.describe();}
-SkiaSurfaceAcquireResult WebGlSurfaceProvider::acquire()noexcept{return impl_->raster.acquire();}
+SkiaSurfaceAcquireResult WebGlSurfaceProvider::acquire()noexcept{
+  if(canonicalBusy && impl_->config.appOwnedContext==1)return {};
+  return impl_->raster.acquire();
+}
 void WebGlSurfaceProvider::release()noexcept{impl_->raster.release();}
 BackendSubmissionResult WebGlSurfaceProvider::lose()noexcept{return impl_->raster.lose();}
 BackendSubmissionResult WebGlSurfaceProvider::present()noexcept{return impl_->raster.present();}
@@ -187,6 +192,61 @@ void rejectedBrushAdmissionReleasesReservations() {
   assert(editing.cancelBrushSession(129));
 }
 
+void continuousAppendRetry() {
+  using Access = ink_playground::InkPlaygroundHistoryTestAccess;
+  Fixture f;
+  auto& editing = f.core.qualificationRuntime();
+  f.drain();
+  const auto write = [&] {
+    f.stroke();
+    f.point(input::PointerPhase::kUp, 100, 40);
+  };
+  const auto service = [&] {
+    const auto result = f.adapter.prepareFrame(false);
+    assert(result != platform::WebFrameResult::kRejected);
+    if (result == platform::WebFrameResult::kPending)
+      assert(f.adapter.pollFrame() == platform::WebFrameResult::kRetry);
+  };
+  render::canonicalBusy = true;
+  for (unsigned i = 0; i < 4; ++i) {
+    write();
+    service();
+  }
+  assert(Access::occupiedDisplays(editing) == 4);
+  // Service between individual samples, as with a live pen. The live
+  // overlay must not replace the immutable document being prepared.
+  f.stroke();
+  service();
+  f.point(input::PointerPhase::kUp, 100, 40);
+  render::canonicalBusy = false;
+  for (unsigned i = 0; i < 20 && Access::occupiedDisplays(editing) == 5; ++i)
+    service();
+  // The original roster can retire. Later seals still require their own frame.
+  assert(Access::occupiedDisplays(editing) == 4);
+  assert(f.core.canonicalPresentationDirty());
+  f.drain();
+  assert(Access::occupiedDisplays(editing) == 0);
+  assert(editing.semanticObjectCount() == 5);
+
+  // An edit breaking the append chain must invalidate the stalled plan.
+  render::canonicalBusy = true;
+  write();
+  service();
+  runtime::CanvasControlPayload history{};
+  history.kind = runtime::CanvasControlPayloadKind::kUndo;
+  f.control(history);
+  assert(editing.semanticObjectCount() == 5);
+  render::canonicalBusy = false;
+  f.drain();
+  assert(Access::occupiedDisplays(editing) == 0);
+  assert(Access::presented(editing) == f.core.readback().semanticGeneration);
+  history.kind = runtime::CanvasControlPayloadKind::kRedo;
+  f.control(history);
+  f.drain();
+  assert(editing.semanticObjectCount() == 6);
+  assert(Access::presented(editing) == f.core.readback().semanticGeneration);
+}
+
 void boundedBrushHandoff() {
   Fixture f;
   auto& editing = f.core.qualificationRuntime();
@@ -247,5 +307,5 @@ void boundedBrushHandoff() {
   assert(editing.semanticObjectCount() == 260 && Access::lastRoot(editing) == previous);
 }
 
-int main(){boundedBrushHandoff();rejectedBrushAdmissionReleasesReservations();displayOnlyDelayedCallback();contentAndNewGestureCallbacks();unsignaledPreviewFence();strictQualification();cancelMetricsLifetime();creationCancelUndoRedo();currentRejectAndGpuFailure();std::cout<<"preview completion: all boundary cases passed\n";}
+int main(){continuousAppendRetry();boundedBrushHandoff();rejectedBrushAdmissionReleasesReservations();displayOnlyDelayedCallback();contentAndNewGestureCallbacks();unsignaledPreviewFence();strictQualification();cancelMetricsLifetime();creationCancelUndoRedo();currentRejectAndGpuFailure();std::cout<<"preview completion: all boundary cases passed\n";}
 

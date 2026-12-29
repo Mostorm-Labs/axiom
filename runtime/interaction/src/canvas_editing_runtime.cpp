@@ -1130,7 +1130,11 @@ bool CanvasEditingRuntime::acceptPlatformBatch(const input::PlatformPointerBatch
     ~PreviewScope() { current = previous; }
   } previewScope{platformPresentedInk_, std::exchange(platformPresentedInk_, platformPresentedInk)};
   if(pendingHistoryBarrier()&&!panTool_&&!batch.samples.empty()&&batch.samples.front().phase==input::PointerPhase::kDown)return false;
-  exactDemand_.reset();
+  // A deferred brush retry owns a frozen roster. Validate its scene and
+  // append chain at presentation, including when this sample is rejected.
+  if (platformPresentedInk || dispatchMode()!=DispatchMode::kBrush ||
+      !exactDisplayRoster_.frozen || !exactDisplayRoster_.count)
+    exactDemand_.reset();
   const auto source = batch.samples.front().source;
   if (appBinding_ == nullptr) return false;
   if (!appBinding_->hasInputSource(source)) {
@@ -2455,7 +2459,10 @@ void CanvasEditingRuntime::completeDisplayWork(const DisplayWorkBasis& work,cons
   roster={};
 }
 void CanvasEditingRuntime::coverBrushDisplays(const render::FramePlan& plan) noexcept {
-  if(!platformPresentationDeferred_||plan.frame.sceneGeneration!=semanticGeneration_.current()||plan.frame.sceneReadToken.value()!=sceneRevision()||
+  // Only the validated canonical retry can cover an older prefix. Other
+  // projections (including navigation) must still match the live scene.
+  if(!platformPresentationDeferred_||(exactDemand_.get()!=&plan &&
+      (plan.frame.sceneGeneration!=semanticGeneration_.current()||plan.frame.sceneReadToken.value()!=sceneRevision()))||
       plan.frame.surfaceGeneration.value()!=surface_.generation||plan.frame.metricsGeneration.value()!=surface_.metricsGeneration||
       plan.frame.camera.generation.value()!=cameraGeneration()||plan.referenceDrawList.viewportClip!=foundation::WorldRect{0,0,surface_.logicalWidth,surface_.logicalHeight})return;
   for(auto& r:displayRecords_)if(r.serial&&r.sealed&&!r.covered&&r.kind==DisplayKind::kBrush&&r.document==documentId_&&r.semantic<=plan.frame.sceneGeneration){
@@ -4737,8 +4744,8 @@ bool CanvasEditingRuntime::finishBrushSession(std::uint64_t pointerId) noexcept 
     if (!encoded.ok()) return false;
     const auto decoded = semantic::SemanticCodec::decodeProtobufOperation(encoded.bytes);
     if (!decoded.ok()) return false;
-    const auto* stroke = std::get_if<semantic::AddStrokeOp>(&decoded.operation.payload);
-    const auto* content = stroke ? std::get_if<semantic::CompactStrokeContent>(&stroke->object.content) : nullptr;
+    const auto* decodedStroke = std::get_if<semantic::AddStrokeOp>(&decoded.operation.payload);
+    const auto* content = decodedStroke ? std::get_if<semantic::CompactStrokeContent>(&decodedStroke->object.content) : nullptr;
     if (!content || content->stroke.config != *intent.compactConfig ||
         content->stroke.seed != intent.seed || content->stroke.knots != intent.knots) return false;
     brushReplayDigest_ = hashCompactKnots(content->stroke.knots);
@@ -5979,11 +5986,35 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   const bool retainDemand=platformPresentationDeferred_ &&
       !creationActive() &&
       !selectionTransformActive() && !regionSelectionActive() && !imageCropPresentation_ &&
-      !appearanceSession_ && !tableResize_ && brushSessions_.empty() && eraserTraces_.empty() &&
+      !appearanceSession_ && !tableResize_ && eraserTraces_.empty() &&
+      (brushSessions_.empty() || (exactDemand_ && exactDisplayRoster_.count &&
+          dispatchMode()==DispatchMode::kBrush)) &&
       textState.phase==runtime::TextPhase::kClosed;
+  // Finish an immutable retry before chasing the next ink suffix. Each
+  // generation must have its own still-live brush seal. Undo, erase and
+  // non-ink edits leave a gap and invalidate the old plan immediately.
+  const auto brushSuffix=[&](const render::FrameState& a,const render::FrameState& b){
+    if(!displayOwner_ || !exactDisplayRoster_.frozen || !exactDisplayRoster_.count ||
+       selectionMode_ || panTool_ || selectionOverlay() ||
+       b.sceneGeneration<=a.sceneGeneration || b.sceneReadToken<=a.sceneReadToken)return false;
+    const auto delta=b.sceneGeneration.value()-a.sceneGeneration.value();
+    if(delta>displayRecords_.size() || b.sceneReadToken.value()-a.sceneReadToken.value()!=delta)return false;
+    std::size_t seals=0;
+    for(const auto& r:displayRecords_){
+      if(!r.serial || !r.sealed || r.semantic<=a.sceneGeneration)continue;
+      if(r.kind!=DisplayKind::kBrush || r.document!=documentId_ || r.view!=viewId_.value() ||
+         r.commit.runtime_epoch!=canonicalCommitClock_.runtimeEpoch() ||
+         r.resource!=presentationResourceEpoch_ || r.surface!=surface_.generation ||
+         r.metrics!=surface_.metricsGeneration || r.semantic>b.sceneGeneration ||
+         !sceneCoordinator_->runtimeScene().find(r.object))return false;
+      ++seals;
+    }
+    return seals==delta;
+  };
   const auto sameDemand=[&](const render::FrameState& a,const render::FrameState& b){
     return a.viewId==b.viewId && a.camera==b.camera && a.worldViewport==b.worldViewport &&
-      a.metrics==b.metrics && a.sceneGeneration==b.sceneGeneration && a.sceneReadToken==b.sceneReadToken &&
+      a.metrics==b.metrics &&
+      ((a.sceneGeneration==b.sceneGeneration && a.sceneReadToken==b.sceneReadToken) || brushSuffix(a,b)) &&
       a.surfaceGeneration==b.surfaceGeneration && a.metricsGeneration==b.metricsGeneration && a.viewportClip==b.viewportClip;
   };
   if(!retainDemand || !exactDemand_ || exactDemandProvider_!=activeSurfaceProvider() ||
@@ -6485,7 +6516,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   lastSubmittedCanonicalFrameState_ = std::make_unique<render::FrameState>(frame);
   recordPresentation("canonical-submitted", pendingCanonicalIdentities_.size(), frameMs);
   ++canonicalFrameCount_;
-  canonicalPresentationDirty_ = false;
+  canonicalPresentationDirty_ = frame.sceneGeneration != semanticGeneration;
   navigationActive_=false;navigationRequested_=false;navigationExactPreparation_=false;navigationCameraGeneration_=cameraGeneration();
   // Creation/selection overlays have no ARC handoff identity. Once their
   // replacement canonical frame has been accepted locally, retire them

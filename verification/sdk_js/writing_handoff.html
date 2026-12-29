@@ -4,6 +4,8 @@
 <script type="module">
 // Stage alongside the matching Web SDK. No forwarding bridge or private exports.
 // ?mode=soak or ?batch=1|2|4 with optional &small, &pointMs=8 or &pauseMs=100.
+// Soak options: &rounds=2, &image (stage writing.png), &exercise=duplicate|cancel|extra.
+// The extra control deliberately trips the original count assertion on stroke 29.
 import {createRuntime} from './axiom.mjs';
 const options=new URLSearchParams(location.search), soak=options.get('mode')==='soak';
 const batch=Number(options.get('batch')??4), pointMs=Number(options.get('pointMs')), pauseMs=Number(options.get('pauseMs'));
@@ -13,33 +15,60 @@ const raf=()=>new Promise(requestAnimationFrame), wait=ms=>new Promise(resolve=>
 const require=(ok,reason)=>{if(!ok)throw Error(reason);};
 const start=performance.now(), records=[], tags=new WeakMap();
 window.writingTrace=records;
-let round=0, sequence=0, inDispatch=0, owner;
+let round=0, sequence=0, inDispatch=0, owner, previousCanvas;
+const rounds=Number(options.get('rounds')), exercise=options.get('exercise');
+const fixture=options.has('image')?new Uint8Array(await (await fetch('./writing.png')).arrayBuffer()):null;
 async function run(){
-  const log={round:++round,events:[],errors:[],steps:[],frames:[],requests:[],history:[],foreign:0,blur:0};
+  const log={round:++round,events:[],errors:[],steps:[],frames:[],requests:[],history:[],interfered:false,foreign:0,blur:0};
   records.push(log);
   const sdk=await createRuntime({mount,permission:'localSingleUser',builtinFonts:false,
-    onError:e=>log.errors.push([performance.now(),sequence,e.code]),
+    onError:e=>{
+      log.errors.push([performance.now(),sequence,e.code]);
+      if(e.code!=='INPUT_REJECTED') (log.diagnostics??=[]).push([sequence,e.code,e.message]);
+    },
     onFrame:f=>log.frames.push([performance.now(),f.presented])});
   const c=sdk.canvas;
+  const contacts=new Map();
+  const generations=new Map();
   const state=()=>{
     const s=sdk.readState();
     return {objects:s.objects,generation:s.generation,presented:s.lastCommit.presentedGeneration,
       operation:s.lastCommit.operationId,contacts:s.activeContacts,pending:s.pending?.intents.length??0};
   };
+  const eventIndex=new WeakMap();
   const trace=e=>{
     const tag=tags.get(e);
     if(!tag && e.target!==c)return;
     if(!tag && e.type==='pointerdown')++log.foreign;
+    if((!tag && (e.type!=='pointermove'||e.buttons)) || tag?.[2]==='extra')
+      log.interfered=true;
+    const key=e.pointerType+':'+e.pointerId;
+    if(e.type==='pointerdown'){
+      generations.set(key,(generations.get(key)??0)+1);
+      contacts.set(key,generations.get(key));
+    }
+    eventIndex.set(e,log.events.length);
     log.events.push([performance.now(),tag??(e.isTrusted?'external':'untagged'),e.type,
-      e.pointerType,e.pointerId,e.isTrusted,inDispatch,owner,document.hasFocus()]);
+      e.pointerType,e.pointerId,e.isTrusted,inDispatch,owner,document.hasFocus(),contacts.get(key),e.timeStamp]);
+    if(e.type==='pointerup'||e.type==='pointercancel')contacts.delete(key);
   };
   const blurred=()=>++log.blur;
   window.addEventListener('blur',blurred);
   const events=['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'];
   for(const name of events)window.addEventListener(name,trace,true);
-  // Synthetic events have no OS capture. Keep real DOM events observable.
-  c.setPointerCapture=()=>{};
-  c.hasPointerCapture=()=>false;
+  // Record the state after each release, before a later listener can
+  // start a nested stroke. Async commits remain linked by the settled step.
+  let releasedIds=new Set();
+  const release=e=>{
+    const ids=sdk.queryObjects().objects.map(o=>o.objectId);
+    (log.releases??=[]).push({event:eventIndex.get(e),state:state(),added:ids.filter(id=>!releasedIds.has(id))});
+    releasedIds=new Set(ids);
+  };
+  if(soak)c.addEventListener('pointerup',release);
+  // Synthetic events have no OS capture. Preserve normal browser capture.
+  const capture=c.setPointerCapture.bind(c), captured=c.hasPointerCapture.bind(c);
+  c.setPointerCapture=id=>{if(!inDispatch)capture(id);};
+  c.hasPointerCapture=id=>!inDispatch&&captured(id);
   async function settle(){
     for(let i=0;i<600;i++){
       const s=state();
@@ -58,10 +87,30 @@ async function run(){
     ++inDispatch;
     try{c.dispatchEvent(e);}finally{--inDispatch;}
   }
+  function synthetic(target,type,source,pointerId){
+    const e=new PointerEvent(type,{pointerType:source,pointerId,buttons:type==='pointerdown'?1:0,
+      pressure:.5,bubbles:true,cancelable:true,clientX:90,clientY:90});
+    Object.defineProperty(e,'timeStamp',{value:++sequence*8});
+    tags.set(e,[round,stroke,exercise,sequence]);
+    ++inDispatch;
+    try{target.dispatchEvent(e);}finally{--inDispatch;}
+  }
   let stroke=0;
   async function write(n,erase=false,burst=false){
     const id=++stroke, before=state(), t=performance.now();
     const previous=burst?null:new Set(sdk.queryObjects().objects.map(o=>o.objectId));
+    if(soak)releasedIds=previous;
+    const first=sequence+1,eventStart=log.events.length;
+    if(id===29 && exercise){
+      // Negative control: independent input nested in the release handler.
+      c.addEventListener('pointerup',()=>{
+        if(exercise==='duplicate')synthetic(c,'pointerup','pen',31);
+        if(exercise==='extra'){
+          synthetic(c,'pointerdown','mouse',1);
+          synthetic(c,'pointerup','mouse',1);
+        }
+      },{once:true});
+    }
     let downContacts;
     for(let i=0;i<9;i++){
       if(i&&burst&&pointMs)await wait(pointMs);
@@ -70,7 +119,7 @@ async function run(){
     }
     if(burst){log.requests.push({id,t,before,downContacts,after:state()});return;}
     const after=await settle(), added=sdk.queryObjects().objects.filter(o=>!previous.has(o.objectId));
-    log.steps.push({id,t,elapsed:performance.now()-t,before,downContacts,after,added});
+    log.steps.push({id,first,last:sequence,eventStart,eventEnd:log.events.length,t,elapsed:performance.now()-t,before,downContacts,after,added});
     if(!erase && added.length!==1){
       log.unexpected=added.map(o=>{
         try{return sdk.readRoundStroke(o.objectId);}catch{return o;}
@@ -87,9 +136,23 @@ async function run(){
     log.build=sdk.readBuildInfo();
     log.size=[c.width,c.height,devicePixelRatio];
     sdk.data.attach({capacity:4096,byteCapacity:128*1024*1024});
+    await sdk.setBackground({mode:'plain',color:[1,1,1,1],patternColor:[.46,.6,.76,.55]});
     await wait(500);
     log.initial=await settle();
-    require(log.initial.objects===0,'previous round residue');
+    require(log.initial.objects===0 && !log.initial.contacts && !log.initial.pending,'previous round residue');
+    if(exercise==='cancel'){
+      await sdk.selectBrush('round-handdrawn',1);
+      await sdk.selectTool('ink');
+      synthetic(c,'pointerdown','pen',31);
+      synthetic(c,'pointercancel','pen',31);
+      synthetic(c,'pointerup','pen',31);
+      if(previousCanvas){
+        synthetic(previousCanvas,'pointerdown','pen',31);
+        synthetic(previousCanvas,'pointerup','pen',31);
+      }
+      const current=await settle();
+      require(current.objects===0 && current.generation===log.initial.generation,'cancel or retired canvas committed');
+    }
     for(const v of [1,4]){
       await sdk.selectBrush('round-handdrawn',v);
       await sdk.selectTool('ink');
@@ -103,6 +166,10 @@ async function run(){
       require(state().objects===(v===1?32:64),'seed count');
     }
     if(soak){
+      if(fixture){
+        await sdk.importImage(fixture,'image/png');
+        require((await settle()).objects===65,'image count');
+      }
       await sdk.exportImage({padding:0});
     }else{
       await sdk.selectTool('ink');
@@ -112,8 +179,8 @@ async function run(){
         if(pauseMs)await wait(pauseMs);
         if((i+1)%batch===0)await raf();
       }
-      log.end=state();
-      log.final=await settle();
+      log.end=state();log.endMs=performance.now();
+      log.final=await settle();log.settledMs=performance.now();
       await wait(3000);log.after3=state();
       await wait(30000);log.after33=state();
       log.rejected=log.errors.filter(([, ,code])=>code==='INPUT_REJECTED').length;
@@ -126,23 +193,42 @@ async function run(){
       await history('undo');await history('redo');
       require(log.history.at(-2)[1].objects===log.after33.objects-1 &&
               state().objects===log.after33.objects,'history count');
+      const restored=new Set(sdk.queryObjects().objects.map(o=>o.objectId));
+      require(restored.size===ids.length && ids.every(id=>restored.has(id)),'history identity');
+      const accepted=log.requests.filter(r=>r.downContacts===r.before.contacts+1);
+      require(log.downObserved===log.committed && log.rejected+log.committed===log.requests.length &&
+              new Set(accepted.map(r=>r.after.operation)).size===log.committed &&
+              log.requests.every(r=>r.after.objects-r.before.objects===r.downContacts-r.before.contacts),
+              'admission and commit mismatch');
       require(log.committed===1936 && !log.errors.length && !log.multiple.length,'burst count or error');
     }
     require(!log.errors.length,'SDK error');
-    require(!log.foreign && !log.blur && document.hasFocus(),'external input or focus change');
+    require(!log.interfered && log.foreign===0 && !log.blur && document.hasFocus(),'external input or focus change');
   }finally{
     log.last=state();
-    try{await sdk.close();}finally{
+    log.operations=[];
+    try{
+      for(let packet;(packet=sdk.data.readNext());){
+        const {operationId,source,beforeGeneration,afterGeneration,kind}=packet;
+        log.operations.push({operationId,source,beforeGeneration,afterGeneration,kind});
+        sdk.data.release(packet);
+      }
+      log.remaining=sdk.data.status().pending;
+      await sdk.close();
+      log.closed=performance.now();
+      require(log.remaining===0 && !c.isConnected,'previous runtime not released');
+      if(exercise==='cancel')previousCanvas=c;
+    }finally{
+      c.removeEventListener('pointerup',release);
       owner=0;
       window.removeEventListener('blur',blurred);
       for(const name of events)window.removeEventListener(name,trace,true);
-      log.closed=performance.now();
     }
   }
 }
 try{
   require([1,2,4].includes(batch),'invalid batch');
-  do{await run();}while(soak && performance.now()-start<3600000);
+  do{await run();}while(soak && (rounds?round<rounds:performance.now()-start<3600000));
   result.textContent=JSON.stringify({status:'PASS',round,elapsed:performance.now()-start});
-}catch(e){result.textContent=JSON.stringify({status:'FAIL',round,error:String(e),last:records.at(-1)?.last});}
+}catch(e){result.textContent=JSON.stringify({status:'FAIL',round,error:String(e),interfered:records.at(-1)?.interfered,last:records.at(-1)?.last});}
 </script>
