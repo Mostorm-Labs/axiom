@@ -38,9 +38,11 @@ if (!$SignAfterAdmission) {
 }
 $timer = [Diagnostics.Stopwatch]::StartNew()
 & "$PSScriptRoot/readiness.ps1" -Recheck
-python .github/desktop/finish.py $Phase
-if ($LASTEXITCODE) {
-    if ($SignAfterAdmission) { throw 'Accepted batch signing or packaging failed' }
-    throw 'Signed desktop verification failed'
+if ($SignAfterAdmission) {
+    . "$PSScriptRoot/product.ps1"
+    Invoke-ProductPair
+} else {
+    python .github/desktop/finish.py signed
+    if ($LASTEXITCODE) { throw 'Signed desktop verification failed' }
 }
 "- $Phase package and signing checks passed ($($timer.ElapsedMilliseconds) ms)" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append

@@ -3,12 +3,10 @@ $stageCode = 31
 try {
     . "$PSScriptRoot/compatibility.ps1"
     $base = "$env:RUNNER_TEMP\sdk-$env:GITHUB_RUN_ID"
-    $names = @('axiom.dll','axiom_example.exe')
-    if ($env:GITHUB_JOB -eq 'diagnostic') {
-        if ($PWD.Path -ieq "$base\EXE\autosign") { $names = @('axiom_example.exe') }
-        elseif ($PWD.Path -ieq "$base\DLL\autosign") { $names = @('axiom.dll') }
-        else { throw 'Unexpected fixture scope' }
-    } elseif ($PWD.Path -ine "$base\autosign") { throw 'Unexpected product scope' }
+    if ($env:GITHUB_JOB -ceq 'rehearse') { $base = Join-Path $base 'product' }
+    if ($PWD.Path -ieq "$base\EXE\autosign") { $names = @('axiom_example.exe') }
+    elseif ($PWD.Path -ieq "$base\DLL\autosign") { $names = @('axiom.dll') }
+    else { throw 'Unexpected signing scope' }
     if ($env:GITHUB_JOB -cnotin 'rehearse','diagnostic' -or
         ($env:GITHUB_JOB -eq 'diagnostic' -and $env:GITHUB_REF -cne 'refs/heads/luckievan/ci01-preinstalled') -or
         $env:GITHUB_REF -cnotin 'refs/heads/main','refs/heads/luckievan/ci01-preinstalled' -or

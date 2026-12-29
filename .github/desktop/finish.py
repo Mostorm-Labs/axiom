@@ -8,7 +8,7 @@ import sys
 import xml.etree.ElementTree as ET
 import zipfile
 
-from autosign import sign_pair
+from product import process
 from gate import check_tests
 
 repo = Path.cwd()
@@ -21,7 +21,7 @@ from tools.release.preview_package import sha256
 from tools.release.version_identity import read_identity
 
 
-def finish(phase):
+def finish(phase, action):
     if not qualified(os.environ) or phase not in ('unsigned', 'signed'):
         raise ValueError('Unexpected desktop release')
     root = Path(os.environ['ROOT'])
@@ -54,8 +54,14 @@ def finish(phase):
             raise ValueError('Desktop executable changed')
     print(f'::notice::{phase} window draw/undo/redo passed, DLL {sha256(dll)}, EXE {sha256(exe)}')
     if phase == 'unsigned':
-        sign_pair(root, repo, tested)
+        receipts = {kind:os.environ.get('VERIFIED_'+kind) for kind in ('EXE','DLL')}
+        result = process(root, repo, tested, action, receipts)
+        if action != 'commit':
+            print(result)
+            return
         signed = {path.name:sha256(path) for path in (dll, exe)}
+        if signed != {exe.name: receipts['EXE'], dll.name: receipts['DLL']}:
+            raise ValueError('Signed pair changed')
         shutil.copy2(dll, demo/'axiom.dll')
         shutil.rmtree(stage/'packages')
         package('windows', stage/'install', demo, repo, stage/'packages', revision)
@@ -77,6 +83,7 @@ def finish(phase):
                     raise ValueError('Unexpected reparse point')
                 if path.is_file():
                     z.write(path, path.relative_to(stage).as_posix())
+        print('committed')
     else:
         verify_windows_payloads('windows', {a.name:a for a in archives})
         if digests != json.loads((build/'signed-digests.json').read_text()):
@@ -88,6 +95,6 @@ def finish(phase):
 
 if __name__ == '__main__':
     try:
-        finish(sys.argv[1])
+        finish(sys.argv[1], sys.argv[2] if len(sys.argv) == 3 else None)
     except Exception:
         raise SystemExit('Desktop batch processing failed') from None

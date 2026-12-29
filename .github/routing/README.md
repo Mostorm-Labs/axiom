@@ -514,9 +514,10 @@ It does not require a CurrentUser private key association.
 
 Only after the limited desktop passes the adapter, consumers, Demo HWND
 object checks and visible draw/undo/redo pixel checks does the rehearsal job
-stage the three AutoSign tools in a service-only directory. The private
-all_files queue receives only the tested axiom.dll and axiom_example.exe
-with their original extensions. A tool failure, skipped DLL, modified PE
+invoke the wrapper directly in the job shell after clearing job tokens.
+It signs axiom_example.exe first, then axiom.dll, each in its own service-only
+tool directory and single-file all_files queue. Both verified outputs must
+match their receipts before either tested original is replaced. A tool failure, skipped DLL, modified PE
 payload, invalid signature, wrong signer or absent timestamp stops the run.
 The service rebuilds manifests, verifies the same signed bytes in all three
 archive positions and repeats desktop and consumer tests before cleanup.
