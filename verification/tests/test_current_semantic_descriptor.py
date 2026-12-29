@@ -87,7 +87,7 @@ class CurrentSemanticDescriptorTest(unittest.TestCase):
                 "EditContainerTopologyOp", "SectionContentEdit", "SetSectionContentOp",
             },
             "rich_text.proto": {"RichTextLayoutV2", "RichTextStateV2", "SetRichTextLayoutStep", "RestoreRichTextStateStep"},
-            "operation.proto": {"ResourceExpectation", "ReactivateResource", "UpdateResourceManifestOp"},
+            "operation.proto": {"ResourceExpectation", "ReactivateResource", "UpdateResourceManifestOp", "SetShapeKindOp"},
             "snapshot.proto": {"FontResourceMetadataV2", "ImageResourceMetadataV1", "FontResourceMetadataV1",
                 "BrushResourceMetadataV1", "ResourceManifestEntry", "ResourceManifestTombstone",
                 "ResourceManifest", "RecoveryFrontierV1", "CapabilityRequirementsV1"},
@@ -96,7 +96,7 @@ class CurrentSemanticDescriptorTest(unittest.TestCase):
             ("paint.proto", "FillStyleValue"): {3},
             ("connector.proto", "ConnectorContent"): {4},
             ("property.proto", "PropertyValue"): {8,9},
-            ("operation.proto", "OperationPayload"): {16, 17, 18, 19, 20},
+            ("operation.proto", "OperationPayload"): {16, 17, 18, 19, 20, 21},
             ("object.proto", "ObjectContent"): {12, 13, 14},
             ("object.proto", "ShapeContent"): {4},  # Existing FC02 label; accepted M01 BASE-01 source alignment.
             ("rich_text.proto", "TextStyle"): {7},
@@ -107,7 +107,7 @@ class CurrentSemanticDescriptorTest(unittest.TestCase):
             ("snapshot.proto", "DocumentSnapshot"): set(range(4, 12)),
         })
 
-    def test_fc08_baseline_is_preserved_with_only_accepted_background_and_table_additions(self):
+    def test_fc08_baseline_is_preserved_with_documented_additions(self):
         expected = descriptor.parse_descriptor((ROOT / "tests/fc08/fixtures/descriptor.pb").read_bytes())
         actual = descriptor.parse_descriptor((DIRECTORY / "descriptor.current.pb").read_bytes())
         self.assertEqual(set(actual) - set(expected), {
@@ -115,7 +115,7 @@ class CurrentSemanticDescriptorTest(unittest.TestCase):
             "auditoryworks/axiom/v1/compact_stroke.proto"})
         # Preserve the independently accepted FC08 artifact; compare every
         # original field and enum, allowing only the explicitly accepted tags.
-        allowed = {("paint.proto", "FillStyleValue"): {3}, ("property.proto", "PropertyValue"): {8,9}, ("operation.proto", "OperationPayload"): {19, 20},
+        allowed = {("paint.proto", "FillStyleValue"): {3}, ("property.proto", "PropertyValue"): {8,9}, ("operation.proto", "OperationPayload"): {19, 20, 21},
                    ("object.proto", "ObjectContent"): {13,14},
                    ("connector.proto", "ConnectorContent"): {4},
                    ("snapshot.proto", "DocumentSnapshot"): {11}}
@@ -123,12 +123,30 @@ class CurrentSemanticDescriptorTest(unittest.TestCase):
             current = actual[filename]
             self.assert_historical_enums(original,current)
             messages = {m.name: m for m in current.messages}
-            self.assertEqual(set(messages)-{m.name for m in original.messages}, {"PatternFillV1","SketchStyleV1","CornerStyleV1"} if filename.endswith("/paint.proto") else {"FontResourceMetadataV2"} if filename.endswith("/snapshot.proto") else set())
+            self.assertEqual(set(messages)-{m.name for m in original.messages}, {"PatternFillV1","SketchStyleV1","CornerStyleV1"} if filename.endswith("/paint.proto") else {"FontResourceMetadataV2"} if filename.endswith("/snapshot.proto") else {"SetShapeKindOp"} if filename.endswith("/operation.proto") else set())
             for message in original.messages:
                 self.assertTrue(set(message.fields) <= set(messages[message.name].fields))
                 additions = set(messages[message.name].fields) - set(message.fields)
                 self.assertEqual({field.number for field in additions},
                                  allowed.get((Path(filename).name, message.name), set()))
+
+    def test_shape_kind_wire_signature_and_protocol_descriptor_match(self):
+        current = descriptor.parse_descriptor((DIRECTORY / "descriptor.current.pb").read_bytes())
+        protocol = descriptor.parse_descriptor((ROOT / "sdk/protocol/descriptor.pb").read_bytes())
+        self.assertTrue(protocol.keys() <= current.keys())
+        for name, signature in protocol.items():
+            self.assertEqual(current[name], signature, name)
+        operation = current["auditoryworks/axiom/v1/operation.proto"]
+        messages = {message.name: message for message in operation.messages}
+        fields = messages["SetShapeKindOp"].fields
+        self.assertEqual([(f.name, f.number, f.label, f.type, f.type_name, f.oneof_index) for f in fields], [
+            ("object_id", 1, 1, 11, ".auditoryworks.axiom.v1.Id128", None),
+            ("expected_kind", 2, 1, 13, "", None),
+            ("replacement_kind", 3, 1, 13, "", None),
+        ])
+        payload = next(f for f in messages["OperationPayload"].fields if f.number == 21)
+        self.assertEqual((payload.name, payload.label, payload.type, payload.type_name, payload.oneof_index),
+                         ("set_shape_kind", 1, 11, ".auditoryworks.axiom.v1.SetShapeKindOp", 0))
 
     def test_corrupt_current_or_historical_artifacts_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -307,7 +307,9 @@ void CanvasEditingRuntime::materializeAppearance(semantic::ObjectRecord &record,
                                   semantic::MiterJoin{4}, semantic::SolidDash{}}}
                             : semantic::StrokeStyleValue{semantic::NoStroke{}});
     }
-    if (v.enabled || (record.kind == ObjectKind::kSticky && futureStyleConfigured_))
+    // An absent sketch property reads as disabled with roughness 1.  Preserve
+    // other explicitly selected roughness values even while sketch is disabled.
+    if (v.enabled || v.roughness != 1 || (record.kind == ObjectKind::kSticky && futureStyleConfigured_))
         record.properties.entries.push_back(
             {0x102U, semantic::SketchStyleV1{1, allocateSketchSeed(), v.roughness, v.enabled}});
     if (fill && (v.fillKind == runtime::AppearanceFill::kDiagonal ||

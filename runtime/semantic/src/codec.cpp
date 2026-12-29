@@ -1561,6 +1561,7 @@ CodecResult SemanticCodec::encodeProtobufOperation(OperationKind kind) {
         case OperationKind::kEditContainerTopology: operation.mutable_payload()->mutable_edit_container_topology(); break;
         case OperationKind::kSetDocumentBackground: operation.mutable_payload()->mutable_set_document_background(); break;
         case OperationKind::kEditTable: operation.mutable_payload()->mutable_edit_table(); break;
+        case OperationKind::kSetShapeKind: operation.mutable_payload()->mutable_set_shape_kind(); break;
     }
     std::string bytes;
     if (!operation.SerializeToString(&bytes)) return {SemanticError::kMalformedWire, {}};
@@ -1730,6 +1731,11 @@ DecodedOperation SemanticCodec::decodeProtobufOperation(const std::vector<std::u
                 else return false;
             }, operation.payload);
             break;
+        case auditoryworks::axiom::v1::OperationPayload::kSetShapeKind: {
+            SetShapeKindOp value;const auto& item=decoded.payload().set_shape_kind();
+            payload_ok=item.has_object_id()&&mapId(item.object_id(),value.object_id)&&item.has_expected_kind()&&item.has_replacement_kind();
+            value.expected_kind=item.expected_kind();value.replacement_kind=item.replacement_kind();operation.payload=value;break;
+        }
         case auditoryworks::axiom::v1::OperationPayload::kEditTable: {
             EditTableOp value;const auto& item=decoded.payload().edit_table();
             payload_ok=item.has_object_id()&&mapId(item.object_id(),value.object_id)&&item.has_action()&&isKnownTableEditKind(item.action())&&item.has_expected()&&item.has_replacement()&&internal::fromProtobufTableContent(item.expected(),value.expected)&&internal::fromProtobufTableContent(item.replacement(),value.replacement);
@@ -1803,6 +1809,7 @@ DecodedOperation SemanticCodec::decodeOperation(const std::vector<std::uint8_t>&
         case OperationKind::kEditContainerTopology: operation.payload = EditContainerTopologyOp{}; break;
         case OperationKind::kSetDocumentBackground: operation.payload = SetDocumentBackgroundOp{}; break;
         case OperationKind::kEditTable: operation.payload = EditTableOp{}; break;
+        case OperationKind::kSetShapeKind: operation.payload = SetShapeKindOp{}; break;
     }
     return {std::move(operation), {}, std::move(fields), SemanticError::kNone};
 }

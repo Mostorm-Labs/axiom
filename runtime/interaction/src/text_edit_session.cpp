@@ -699,7 +699,12 @@ runtime::TextStatus TextEditSession::setCreationDefaults(const TextCreationDefau
     TextFormatPatch patch;
     patch.font = defaults.font;
     patch.color = defaults.color;
+    patch.fontSize = defaults.fontSize;
     if (!validFormat(patch, owner_.textManifest())) return TextStatus::kRejected;
+    if (defaults.stickyColor) {
+        TextFormatPatch stickyPatch; stickyPatch.color = defaults.stickyColor;
+        if (!validFormat(stickyPatch, owner_.textManifest())) return TextStatus::kRejected;
+    }
     defaults_ = defaults;
     return TextStatus::kObserved;
 }
@@ -842,11 +847,16 @@ runtime::TextReceipt TextEditSession::intent(const TextIntent& request) {
             (existing->kind == ObjectKind::kTable ||
              (existing->kind == ObjectKind::kRichText && existing->placement.parent_id)) &&
             richContent(*existing)->document.paragraphs.empty();
+        const auto* parent = existing && existing->placement.parent_id
+            ? owner_.textRecord(*existing->placement.parent_id) : nullptr;
+        const bool emptySticky = emptyLabel && parent && parent->kind == ObjectKind::kSticky;
         if (request.kind == TextIntentKind::kCreate || emptyLabel ||
             (existing && shapeLabelTarget(*existing) && !std::get<ShapeContent>(existing->content).label)) {
             TextFormatPatch patch;
             patch.font = defaults_.font;
             if (!emptyLabel) patch.color = defaults_.color;
+            if (request.kind == TextIntentKind::kCreate) patch.fontSize = defaults_.fontSize;
+            if (emptySticky && defaults_.stickyColor) patch.color = defaults_.stickyColor;
             if (!validFormat(patch, manifest)) {
                 end();
                 return outcome(TextStatus::kRejected, request.requestId);

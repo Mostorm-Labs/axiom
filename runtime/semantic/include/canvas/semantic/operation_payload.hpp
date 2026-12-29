@@ -32,6 +32,7 @@ struct PatchPropertiesOp final { std::vector<PropertyPatch> patches; bool operat
 
 struct ObjectSizeItem final { ObjectId object_id{}; double width = 0.0; double height = 0.0; bool operator==(const ObjectSizeItem&) const = default; };
 struct SetObjectSizeOp final { std::vector<ObjectSizeItem> items; bool operator==(const SetObjectSizeOp&) const = default; };
+struct SetShapeKindOp final { ObjectId object_id{}; std::uint32_t expected_kind = 0, replacement_kind = 0; bool operator==(const SetShapeKindOp&) const = default; };
 struct SetVectorPathGeometryOp final { ObjectId object_id{}; VectorPathGeometry geometry{}; bool operator==(const SetVectorPathGeometryOp&) const = default; };
 struct SetImageContentOp final { ObjectId object_id{}; ImageContent content{}; bool operator==(const SetImageContentOp&) const = default; };
 struct AddStrokeOp final { ObjectRecord object{}; bool operator==(const AddStrokeOp&) const = default; };
@@ -66,6 +67,6 @@ using OperationPayload = std::variant<
     SetTransformsOp, PatchPropertiesOp, SetObjectSizeOp,
     SetVectorPathGeometryOp, SetImageContentOp, AddStrokeOp, SplitStrokesOp,
     AddEraseMasksOp, RemoveEraseMasksOp, EditRichTextOp, SetConnectorContentOp, UpdateResourceManifestOp,
-    SetSectionContentOp, EditContainerTopologyOp, SetDocumentBackgroundOp, EditTableOp>;
+    SetSectionContentOp, EditContainerTopologyOp, SetDocumentBackgroundOp, EditTableOp, SetShapeKindOp>;
 
 } // namespace canvas::semantic

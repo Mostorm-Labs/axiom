@@ -1,0 +1,26 @@
+schema: auditoryworks.axiom.v1.shape-kind-change-extension
+version: 1
+status: local-unpublished-implementation
+operation:
+  id: 21
+  tag: 21
+  symbol: SetShapeKind
+  payload: SetShapeKindOp
+  schema_version: 1
+  payload_version: 1
+  object_id: existing_shape
+  expected_kind: [1, 2, 3, 4, 5]
+  replacement_kind: [1, 2, 3, 4, 5]
+  same_kind: reject_without_mutation
+  precondition: exact_expected_kind
+  atomicity: one_object_all_or_nothing
+  retained: [identity, placement, transform, geometry, label, properties, attached_connectors]
+  inverse: swap_expected_and_replacement
+  unknown_operation_reader: reject
+snapshot:
+  dormant_corner:
+    bit: 16384
+    requirement: dormant-shape-corner-v1
+    required_when: retained_corner_on_non_roundable_shape
+    non_roundable_shape_kinds: [2, 4, 5]
+    legacy_reader: reject

@@ -185,6 +185,27 @@ bool RuntimePlatformAccess::setBoardColorMode(RuntimeComposition& owner, foundat
 std::uint32_t RuntimePlatformAccess::readInkPreviewHoldMs(const RuntimeComposition& owner) noexcept {
   return owner.impl_->core.inkPreviewHoldMs();
 }
+bool RuntimePlatformAccess::setShapeClickSize(RuntimeComposition& owner, float width, float height) noexcept {
+  return owner.impl_->core.setShapeClickSize(width, height);
+}
+bool RuntimePlatformAccess::setShapeCreationPreviewOpacity(RuntimeComposition& owner, std::optional<std::array<float,2>> value) noexcept {
+  return owner.impl_->core.setShapeCreationPreviewOpacity(value);
+}
+bool RuntimePlatformAccess::setStickyCreationPreviewOpacity(RuntimeComposition& owner, std::optional<float> value) noexcept {
+  return owner.impl_->core.setStickyCreationPreviewOpacity(value);
+}
+bool RuntimePlatformAccess::canChangeSelectedShapeKind(const RuntimeComposition& owner,semantic::ObjectId id,std::uint32_t kind,std::uint64_t generation,std::uint64_t revision) noexcept {
+  return owner.impl_->core.canChangeSelectedShapeKind(id,kind,generation,revision);
+}
+bool RuntimePlatformAccess::changeSelectedShapeKind(RuntimeComposition& owner,semantic::ObjectId id,std::uint32_t kind,std::uint32_t replacement,std::uint64_t generation,std::uint64_t revision) {
+  return owner.impl_->core.changeSelectedShapeKind(id,kind,replacement,generation,revision);
+}
+bool RuntimePlatformAccess::captureQuickConnectorAppearance(RuntimeComposition& owner) {
+  return owner.impl_->core.captureQuickConnectorAppearance();
+}
+bool RuntimePlatformAccess::initializeDocumentBackground(RuntimeComposition& owner, const foundation::DocumentBackground& value) {
+  return owner.impl_->core.initializeDocumentBackground(value);
+}
 bool RuntimePlatformAccess::setInkPreviewHoldMs(RuntimeComposition& owner, std::uint32_t ms) noexcept {
   return owner.impl_->core.setInkPreviewHoldMs(ms);
 }

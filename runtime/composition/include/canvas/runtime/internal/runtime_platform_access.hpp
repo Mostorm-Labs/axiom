@@ -93,6 +93,13 @@ class RuntimePlatformAccess final {
   [[nodiscard]] static bool setBoardColorMode(RuntimeComposition&, foundation::BoardColorMode) noexcept;
   [[nodiscard]] static std::uint32_t readInkPreviewHoldMs(const RuntimeComposition&) noexcept;
   [[nodiscard]] static bool setInkPreviewHoldMs(RuntimeComposition&, std::uint32_t ms) noexcept;
+  [[nodiscard]] static bool setShapeClickSize(RuntimeComposition&, float width, float height) noexcept;
+  [[nodiscard]] static bool setShapeCreationPreviewOpacity(RuntimeComposition&, std::optional<std::array<float,2>>) noexcept;
+  [[nodiscard]] static bool setStickyCreationPreviewOpacity(RuntimeComposition&, std::optional<float>) noexcept;
+  [[nodiscard]] static bool captureQuickConnectorAppearance(RuntimeComposition&);
+  [[nodiscard]] static bool canChangeSelectedShapeKind(const RuntimeComposition&,semantic::ObjectId,std::uint32_t,std::uint64_t,std::uint64_t) noexcept;
+  [[nodiscard]] static bool changeSelectedShapeKind(RuntimeComposition&,semantic::ObjectId,std::uint32_t,std::uint32_t,std::uint64_t,std::uint64_t);
+  [[nodiscard]] static bool initializeDocumentBackground(RuntimeComposition&, const foundation::DocumentBackground&);
   [[nodiscard]] static std::optional<RgbaColor> readInkPreviewColor(
       const RuntimeComposition&) noexcept;
   [[nodiscard]] static bool setInkPreviewColor(

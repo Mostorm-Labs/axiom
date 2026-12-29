@@ -89,6 +89,7 @@ struct CreationHoverPreview final {
     std::optional<semantic::ObjectRecord> sibling;
     std::optional<scene::ConnectorGeometry> route;
     std::vector<SnapGuideGeometry> guides{};
+    float opacity = .25F;
 };
 
 class EditingOverlay final {

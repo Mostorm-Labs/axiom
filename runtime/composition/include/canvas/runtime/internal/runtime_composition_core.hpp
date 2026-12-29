@@ -144,6 +144,13 @@ class RuntimeCompositionCore final {
   [[nodiscard]] bool setBoardColorMode(foundation::BoardColorMode) noexcept;
   [[nodiscard]] std::uint32_t inkPreviewHoldMs() const noexcept;
   [[nodiscard]] bool setInkPreviewHoldMs(std::uint32_t ms) noexcept;
+  [[nodiscard]] bool setShapeClickSize(float width, float height) noexcept;
+  [[nodiscard]] bool setShapeCreationPreviewOpacity(std::optional<std::array<float,2>>) noexcept;
+  [[nodiscard]] bool setStickyCreationPreviewOpacity(std::optional<float>) noexcept;
+  [[nodiscard]] bool captureQuickConnectorAppearance();
+  [[nodiscard]] bool canChangeSelectedShapeKind(semantic::ObjectId,std::uint32_t,std::uint64_t,std::uint64_t) const noexcept;
+  [[nodiscard]] bool changeSelectedShapeKind(semantic::ObjectId,std::uint32_t,std::uint32_t,std::uint64_t,std::uint64_t);
+  [[nodiscard]] bool initializeDocumentBackground(const foundation::DocumentBackground&);
   [[nodiscard]] std::optional<RgbaColor> inkPreviewColor() const noexcept;
   [[nodiscard]] bool setInkPreviewColor(std::optional<RgbaColor>) noexcept;
   [[nodiscard]] semantic::DocumentId documentId() const noexcept;

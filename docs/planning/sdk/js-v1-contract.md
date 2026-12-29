@@ -12,6 +12,53 @@ TypeScript declarations and a modular WASM engine. Each instance owns a fresh
 engine, document and input lifetime. Application HTML IDs, toolbar state, globals
 and sample `_sdk_*` exports are not dependencies of the public module.
 
+The Web Runtime optionally exposes `setShapeClickSize({width,height})`, a
+serialized owner-thread session setting for ordinary shape clicks. Dimensions
+are finite board units in the inclusive range 1–1,000,000; malformed values
+reject with `INVALID_ARGUMENT`, and an active creation rejects with `BUSY`.
+The applied setting defaults to 240 × 160 for each new Runtime and affects the
+hover, contact preview and commit together. It creates no Operation or History
+entry and does not alter dragged shapes, linked shapes or other tools. Its
+Promise resolves when the setting is applied; it is not a commit, presentation
+or durability receipt. Hosts can detect the method before calling it on older
+packages, which retain their existing default.
+
+Web builds advertising `templateTextDefaults: 1` accept optional `fontSize`
+(finite, > 0 and <= 65536 board units) and `stickyColor` (RGBA components in
+0–1) in `text.setCreationDefaults`. These affect respectively newly created
+standalone text and a newly empty sticky label; existing text is unchanged.
+The required font and color fields retain their original meaning. Older builds
+reject unknown fields, so omit these additions unless the feature is present.
+
+Web builds advertising `initialDocumentBackground: 1` provide
+`initializeDocumentBackground(background)`. The host must positively identify a
+new document, attach operation custody first, and call before edits, restoration,
+replay or remote operations. The validated change is an ordinary published local
+Operation but creates no History entry; Axis remains responsible for durability.
+This method cannot infer whether an empty document ID is an old document. A later
+user-initiated `setBackground` remains an undoable document edit.
+
+Web builds advertising `quickConnectorAppearance: 1` provide
+`captureQuickConnectorAppearance()`: it captures the current creation appearance
+for future quick-expansion connectors without mutating a document or adding
+history. Set the desired connector appearance and existing connector routing and
+marker defaults before capture, then select the desired next tool; capture again
+when the user changes the connector appearance. Routing and marker defaults
+continue to be owned by the existing connector setters. With no capture, legacy
+quick-connector behavior is preserved. Calls execute on the Runtime owner thread,
+reject while creation is active, and the setting lasts for that Runtime session.
+
+The optional `stickyCreationPreviewOpacity: 1` capability adds `setStickyCreationPreviewOpacity(number | null)`. A finite multiplier in `[0,1]` affects only the complete transient creation preview, including the fold; `null` restores the unconfigured behavior. It does not alter canonical appearance, text, history or persistence and does not represent default color provenance. Invalid values reject with `INVALID_ARGUMENT`; configuration during creation rejects with `BUSY`.
+
+The optional `shapeCreationPreviewOpacity: 1` capability exposes `setShapeCreationPreviewOpacity({strokeMultiplier, fillMultiplier} | null)`. Each finite multiplier is in `[0,1]`; `null` restores the unconfigured session behavior. The setting affects ordinary shape hover and drag preview paint and never changes canonical style, operations, document data, or other tools. The Promise resolves after session configuration; invalid values reject with `INVALID_ARGUMENT`, and an active creation rejects with `BUSY`. Older builds can be detected by method presence.
+
+The optional `shapeTypeChange: 1` capability provides an independent selected
+Shape read and a stamped owner-thread change command; see the Web SDK README
+for the five kinds, no-op behavior and errors. Stamps bind Runtime/lifetime,
+document, original object/kind, selection and semantic generation. A mutation
+is one undoable Operation, not a durability acknowledgement. The appended
+semantic Operation and dormant-corner snapshots require compatible readers.
+
 - All Id128 values retain 32 lowercase hexadecimal digits. All uint64 revisions,
   stamps and tokens use decimal strings. Unknown enums and malformed values
   reject; they do not select a fallback object or primary-only operation.

@@ -1,5 +1,71 @@
 # Axiom JavaScript SDK
 
+Text creation defaults accept optional `fontSize` (finite, greater than zero and
+at most 65536 board units) for new standalone text, and `stickyColor` (RGBA in
+0–1) for a new empty sticky label. Omission preserves the prior behavior; these
+settings do not rewrite existing text. Check
+`readBuildInfo().features.templateTextDefaults === 1` before sending these
+fields to an older SDK. Continue to supply `font` and `color` as before.
+
+For a positively identified new document, after attaching Axis operation
+custody and before editing, `initializeDocumentBackground(value)` applies a
+validated background as a published local Operation without adding an Undo
+entry. It rejects a restored or replayed session, an unattached Data port, a
+repeat call, or a nonempty/edited document. The promise confirms Runtime
+application, not local durability; the host must persist the published
+Operation. Never call this on a legacy document simply because template
+metadata is absent. Check `features.initialDocumentBackground === 1` before
+calling on mixed SDK versions; the ordinary `setBackground` remains undoable.
+
+To use a connector appearance for quick expansion independent of the selected
+source object, select the arrow tool, apply its desired `appearance.setDefaults`
+patch, then await `captureQuickConnectorAppearance()`. Existing
+`setConnectorRouting` and `setConnectorDecoration` configure the route and
+markers; switch back to the desired shape tool afterward. The captured style is
+session-local, does not modify existing objects, and the usual uncaptured
+behavior remains unchanged. Check `features.quickConnectorAppearance === 1`
+on mixed SDK versions. The capture rejects while creation is active.
+
+## Change a selected shape type
+
+On builds advertising `readBuildInfo().features.shapeTypeChange === 1`,
+`readSelectedShapeType()` returns `{objectId, kind, canChange, stamp}` for a
+single selected ordinary shape; absent or unsupported selection returns null ID,
+kind and stamp and `canChange: false`. An unavailable or busy selection may
+have a null stamp. The supported `kind` strings are `rectangle`, `ellipse`,
+`triangle`, `diamond`, and `parallelogram`. The read is independent of
+`readShape` and supports styled and labelled shapes.
+
+If `canChange` and `stamp` are present, call
+`await runtime.changeShapeType(kind, stamp)`. A changed result is
+`{ok:true, changed:true}`; selecting the same kind returns `changed:false`
+without an Operation or History entry. The stamp is opaque, belongs to that
+Runtime, and binds the document, object, original kind, selection and semantic
+state. A stale or different selection rejects with `STALE_SELECTION`, a stamp
+from another JS Runtime with `WRONG_RUNTIME`, malformed arguments with
+`INVALID_ARGUMENT`, and an unavailable/locked/busy edit with
+`SHAPE_CHANGE_REJECTED`. Re-read after any change or failed command. The call
+is serialized on the Runtime owner thread; a successful changed result means
+Runtime application, not Axis durability or presentation. Persist published
+Operations through the existing data port.
+
+Existing objects keep identity, geometry, text, style and attached connector
+records. An authored corner radius remains dormant on non-roundable shapes and
+returns when changed back. New kind Operations require a compatible reader;
+older SDKs reject their replay. Snapshots with dormant corners require the new
+reader capability. Controller transports use the same methods, with an awaited
+read. Consumer applications must not emulate this feature by delete/recreate.
+
+## Shape click size
+
+The optional `await runtime.setStickyCreationPreviewOpacity(value)` sets the session-only opacity multiplier for a new sticky preview (hover, contact, and drag), including its folded corner. A finite number in `[0,1]` is applied once to the whole preview; `null` restores the existing hover and drag behavior. It does not change the committed object, data, history, or other tools. Invalid input rejects with `INVALID_ARGUMENT`; changes during creation reject with `BUSY`. Detect support with method presence or `readBuildInfo().features.stickyCreationPreviewOpacity === 1`. This is a preview capability only and does not identify automatic or manually selected colors.
+
+The optional `await runtime.setShapeCreationPreviewOpacity({strokeMultiplier, fillMultiplier})` configures ordinary shape hover and drag previews for this Runtime. Both values must be finite numbers in `[0,1]`; each multiplies the effective stroke or fill alpha once, independently of the object's own opacity. Pass `null` to reset to the unconfigured behavior. The setting does not affect other tools, committed styles, document history, or other sessions. Invalid input rejects with `INVALID_ARGUMENT` and changes during an active creation reject with `BUSY`. Detect older packages with `typeof runtime.setShapeCreationPreviewOpacity === 'function'`, or check `readBuildInfo().features.shapeCreationPreviewOpacity === 1`.
+
+`await runtime.setShapeClickSize({width: 240, height: 160})` sets the size in board units for subsequent clicks with the rectangle, ellipse, triangle, diamond, or parallelogram tool. Each dimension must be a finite number from 1 to 1,000,000 inclusive; invalid input rejects with `INVALID_ARGUMENT`. A change during an active creation rejects with `BUSY`. The setting belongs to the current Runtime session, defaults to 240 by 160, and does not change dragged shapes, linked shapes, other tools, existing objects, document data, or history. Call it after `createRuntime` and await it before selecting or using a shape tool. The returned Promise resolves after the setting is applied, not after a document commit. The call is serialized with other Runtime commands and rejects after close.
+
+Older packages do not have this method; hosts supporting both versions can test `typeof runtime.setShapeClickSize === 'function'` before calling it. Without the method the old default remains 120 by 80.
+
 ## Programmatic round ink
 
 On an initialized Runtime with `permission: 'localSingleUser'`,
@@ -508,7 +574,7 @@ member is selected. It is null outside a group or without a usable scene
 rectangle. The ordinary `bounds` field describes selected members only.
 
 Creation tools show a translucent default object under the mouse before pressing:
-rectangles, ellipses and triangles use 120×80 world units, Sticky uses 200×200,
+rectangles, ellipses, triangles, diamonds and parallelograms use 240×160 world units, Sticky uses 200×200,
 and Table uses 2×2 cells. Click creates that default; drag specifies custom size
 or Table counts. The ghost is drawn at 25% of the object's opacity using the same
 shared Skia geometry and style. Runtime reserves the prospective identity/style

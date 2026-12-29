@@ -96,7 +96,7 @@ bool supportsUndoableCommand(OperationKind kind) noexcept {
         kind == OperationKind::kInsertObjects || kind == OperationKind::kDeleteObjects ||
         kind == OperationKind::kRestoreObjects || kind == OperationKind::kSetTransforms ||
         kind == OperationKind::kPatchProperties || kind == OperationKind::kSetDocumentBackground ||
-        kind == OperationKind::kEditTable;
+        kind == OperationKind::kEditTable || kind == OperationKind::kSetShapeKind;
 }
 bool isContainerCommand(const Operation& op, const ObjectStore& store) noexcept {
     if (op.kind() == OperationKind::kSetSectionContent || op.kind() == OperationKind::kEditContainerTopology) return true;
@@ -185,6 +185,8 @@ std::optional<PreparedUndoableCommand> prepareUndoableCommand(
         RestoreObjectsOp inverse;
         for (const auto& id : plan.deletes) inverse.objects.push_back(*before.find(id));
         u.payload = std::move(inverse);
+    } else if (const auto* shape = std::get_if<SetShapeKindOp>(&f.payload)) {
+        u.payload=SetShapeKindOp{shape->object_id,shape->replacement_kind,shape->expected_kind};
     } else if (const auto* table = std::get_if<EditTableOp>(&f.payload)) {
         auto action=table->action;
         if(action==TableEditKind::kInsert)action=TableEditKind::kRemove;

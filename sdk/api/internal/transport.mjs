@@ -76,6 +76,10 @@ export function createTransportController(port) {
     onObserverError: error => port.onFontObserverError?.(error),
   });
   const api={version:port.version,fonts,
+    setStickyCreationPreviewOpacity:value=>enqueue('setStickyCreationPreviewOpacity',{value}).then(()=>undefined),
+    setShapeCreationPreviewOpacity:value=>enqueue('setShapeCreationPreviewOpacity',{value}).then(()=>undefined),
+    readSelectedShapeType:()=>read('readSelectedShapeType').then(v=>({...v,stamp:v.stamp?{owner:port.owner,token:v.stamp}:null})),
+    changeShapeType:(kind,stamp)=>{try{if(!['rectangle','ellipse','triangle','diamond','parallelogram'].includes(kind)||!stamp||!stamp.token)throw new AxiomError('INVALID_ARGUMENT');return enqueue('changeShapeType',{kind,stamp:own(stamp).token});}catch(e){return Promise.reject(e);}},
     readBuildInfo:()=>request('version'),readState:()=>read('state'),readSelection:()=>read('selection'),
     diagnostics:Object.freeze({
       readCacheProfile:()=>read('diagnostics',{action:'readCacheProfile'}),

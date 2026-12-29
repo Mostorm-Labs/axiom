@@ -404,10 +404,9 @@ bool normalizeContent(ObjectContent& content) {
 }
 
 bool normalizeObject(ObjectRecord& object) {
-    for(const auto& p:object.properties.entries)if(p.field_id==0x103U) {
-        const auto* shape=std::get_if<ShapeContent>(&object.content);
-        if(object.kind!=ObjectKind::kConnector && !(object.kind==ObjectKind::kShape&&shape&&(shape->shape_kind==1||shape->shape_kind==3)))return false;
-    }
+    for (const auto& p : object.properties.entries) if (p.field_id == 0x103U &&
+        object.kind != ObjectKind::kShape && object.kind != ObjectKind::kConnector) return false;
+
     if(object.kind==ObjectKind::kTable)for(const auto& entry:object.properties.entries)if(!((entry.field_id>=1U&&entry.field_id<=4U)||entry.field_id==0x102U))return false;
     if (object.kind == ObjectKind::kSection) {
         // Reject forbidden Section properties before explicit defaults disappear.
@@ -480,6 +479,8 @@ bool normalizeOperationPayload(OperationPayload& payload) {
                 if (!sortUnique(value.items, [](const auto& left, const auto& right) { return objectIdLess(left.object_id, right.object_id); })) return false;
                 for (auto& item : value.items) if (!normalizeDouble(item.width) || !normalizeDouble(item.height)) return false;
                 return true;
+            } else if constexpr (std::is_same_v<Item, SetShapeKindOp>) {
+                return validObjectId(value.object_id);
             } else if constexpr (std::is_same_v<Item, SetVectorPathGeometryOp>) {
                 if (!validObjectId(value.object_id)) return false;
                 return normalizePath(value.geometry);

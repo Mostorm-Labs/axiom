@@ -28,6 +28,13 @@ const enumValue = (values, name) => {
   if (!Object.hasOwn(values, name)) throw new AxiomError('INVALID_ARGUMENT', `Unknown value: ${name}`);
   return values[name];
 };
+const checkedBackground = value => {
+  if(!value||typeof value!=='object'||Object.keys(value).length!==3||
+    !['plain','dots','grid','parchment','notebook'].includes(value.mode)||
+    ![value.color,value.patternColor].every(c=>Array.isArray(c)&&c.length===4&&c.every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1))||
+    value.color[3]!==1)throw new AxiomError('INVALID_ARGUMENT');
+  return {mode:value.mode,color:[...value.color],patternColor:[...value.patternColor]};
+};
 const UNKNOWN_TRANSFER = Object.freeze({source: 'unknown', loadedBytes: null, totalBytes: null});
 const CACHE_TRANSFER = Object.freeze({source: 'cache', loadedBytes: 0, totalBytes: 0});
 const claimedResourceEntries = new WeakSet();
@@ -928,17 +935,19 @@ export async function createRuntime({mount, documentId, restore, initialResource
         return enqueue(()=>call('boardColorMode',{action:'set',mode}).value,false);
       },
       readBackground:()=>call('background').value,
+      initializeDocumentBackground:async value=>{
+        const checked=checkedBackground(value);
+        return enqueue(()=>call('initializeDocumentBackground',{value:checked}),false);
+      },
       setBackground:async value=>{
-        if(!value||typeof value!=='object'||Object.keys(value).length!==3||
-          !['plain','dots','grid','parchment','notebook'].includes(value.mode)||
-          ![value.color,value.patternColor].every(c=>Array.isArray(c)&&c.length===4&&c.every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1))||
-          value.color[3]!==1)throw new AxiomError('INVALID_ARGUMENT');
-        return control({kind:'background',value:{mode:value.mode,color:[...value.color],patternColor:[...value.patternColor]}});
+        return control({kind:'background',value:checkedBackground(value)});
       },
       copySelection:()=>{const result=call('clipboard',{action:'copy'});return {...result.value,stamp:{owner:id,token:result.value.stamp},bytes:module.HEAPU8.slice(module._axiom_js_bytes(),module._axiom_js_bytes()+module._axiom_js_size())};},
       cutSelection:stamp=>{let captured;try{captured=structuredClone(owned(stamp).token);}catch(error){return Promise.reject(error instanceof AxiomError?error:new AxiomError('INVALID_ARGUMENT'));}return enqueue(()=>call('clipboard',{action:'cut',stamp:captured}));},
       duplicateSelection:(options={})=>{let value;try{if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>k!=='offset')||options.offset!==undefined&&!(Array.isArray(options.offset)&&options.offset.length===2&&options.offset.every(n=>typeof n==='number'&&Number.isFinite(n))))throw new AxiomError('INVALID_ARGUMENT');value={...structuredClone(options),stamp:call('multi',{action:'read'}).value.stamp};}catch(error){return Promise.reject(error);}return enqueue(()=>call('clipboard',{...value,action:'duplicate'}));},
       pasteObjects:(bytes,options={})=>{if(Object.prototype.toString.call(bytes)!=='[object Uint8Array]'||bytes.length>16777216)return Promise.reject(new AxiomError('INVALID_ARGUMENT'));let value;try{if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>k!='offset')||options.offset!==undefined&&!(Array.isArray(options.offset)&&options.offset.length===2&&options.offset.every(n=>typeof n==='number'&&Number.isFinite(n))))throw new AxiomError('INVALID_ARGUMENT');value={...structuredClone(options),stamp:call('multi',{action:'read'}).value.stamp};}catch(error){return Promise.reject(error);}const captured=bytes.slice();return enqueue(()=>call('clipboard',{...value,action:'paste'},captured));},
+      readSelectedShapeType:()=>{const v=call('readSelectedShapeType').value;return {...v,stamp:v.stamp?{owner:id,token:v.stamp}:null};},
+      changeShapeType:(kind,stamp)=>{let token;try{if(!['rectangle','ellipse','triangle','diamond','parallelogram'].includes(kind)||!stamp||!stamp.token)throw new AxiomError('INVALID_ARGUMENT');if(stamp.owner!==id)throw new AxiomError('WRONG_RUNTIME');token=structuredClone(stamp.token);}catch(e){return Promise.reject(e);}return enqueue(()=>call('changeShapeType',{kind,stamp:token}),false);},
       readSelection:()=>call('selection').value,
       subscribeOperations:fn=>subscribe('operation',fn),subscribeState:fn=>subscribe('state',fn),
       dispatchEvents:()=>Promise.resolve().then(()=>{if(closed)throw new AxiomError('CLOSED');for(const s of listeners.values())s.paused=false;dispatch();}),
@@ -948,6 +957,27 @@ export async function createRuntime({mount, documentId, restore, initialResource
         release:packet=>{const result=call('data',{action:'release',packet:packetMetadata(owned(packet))});schedule();return result;},
         reportStatus:(packet,localDurable,cloudSynced)=>{const result=call('data',{action:'report',packet:packetMetadata(owned(packet)),localDurable,cloudSynced});schedule();return result;}},
       selectTool:async name=>{const value=enumValue({ink:0,select:1,objectEraser:2,partialEraser:2,hand:3,text:4},name);return enqueue(()=>{const result=call('control',{kind:'tool',value});if(name.endsWith('Eraser'))call('control',{kind:'eraser',mode:name==='objectEraser'?1:2});return result;});},
+      setStickyCreationPreviewOpacity: value => {
+        if (value!==null && (typeof value!=='number' || !Number.isFinite(value) || value<0 || value>1))
+          return Promise.reject(new AxiomError('INVALID_ARGUMENT'));
+        return enqueue(()=>call('setStickyCreationPreviewOpacity',{value}),false).then(()=>undefined);
+      },
+      setShapeCreationPreviewOpacity: value => {
+        if (value !== null && (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 2 ||
+            !Object.hasOwn(value,'strokeMultiplier') || !Object.hasOwn(value,'fillMultiplier') ||
+            ![value.strokeMultiplier,value.fillMultiplier].every(v=>typeof v==='number' && Number.isFinite(v) && v>=0 && v<=1)))
+          return Promise.reject(new AxiomError('INVALID_ARGUMENT'));
+        const copied=value===null?null:{strokeMultiplier:value.strokeMultiplier,fillMultiplier:value.fillMultiplier};
+        return enqueue(()=>call('setShapeCreationPreviewOpacity',{value:copied}),false).then(()=>undefined);
+      },
+      setShapeClickSize: size => {
+        if (!size || typeof size !== "object" || Array.isArray(size) || Object.keys(size).length !== 2 ||
+            !Object.hasOwn(size, 'width') || !Object.hasOwn(size, 'height') ||
+            ![size.width, size.height].every(v => typeof v === "number" && Number.isFinite(v) && v >= 1 && v <= 1000000))
+          return Promise.reject(new AxiomError("INVALID_ARGUMENT"));
+        const {width, height} = size;
+        return enqueue(() => call("setShapeClickSize", {width, height}), false).then(() => undefined);
+      },
       selectShape:async name=>control({kind:'shape',value:enumValue({rectangle:0,ellipse:1,triangle:2,line:3,arrow:4,sticky:5,table:6,section:7,diamond:8,parallelogram:9},name)}),
       setSelectionMode:async name=>control({kind:'selectionMode',value:enumValue({point:0,rectangle:1,lasso:2},name)}),
       setInk:options=>control({kind:'ink',...options}),setEraser:options=>control({kind:'eraser',...options}),
@@ -1066,6 +1096,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       createVectorPath:options=>{let args;try{args=structuredClone(options);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('vectorPath',{action:'create',...args}));},
       readVectorPath:objectId=>call('vectorPath',{action:'read',...(objectId?{objectId}:{})}).value,
       readConnectorDefaults:()=>call('connector',{action:'readDefaults'}).value,
+      captureQuickConnectorAppearance:()=>enqueue(()=>call('captureQuickConnectorAppearance'),false).then(()=>undefined),
       setConnectorEndpoint:options=>{let args;try{args=structuredClone(options);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('connector',{...args,action:'endpoint'}),false);},
       setConnectorDecoration:options=>{let args;try{args=structuredClone(options);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('connector',{...args,action:'decoration'}),false);},
       createConnector:options=>{let args;try{if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['objectId','generation','transform','style','start','end','routing','bend','startArrow','endArrow','startMarker','endMarker'].includes(k))||(options.generation!==undefined&&!options.objectId))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(options);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('connector',{...args,action:'create',objectId:args?.objectId??newId()}),false);},

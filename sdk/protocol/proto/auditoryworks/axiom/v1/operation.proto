@@ -26,6 +26,7 @@ message PropertyPatch { Id128 object_id = 1; uint32 field_id = 2; PropertyPatchA
 message PatchPropertiesOp { repeated PropertyPatch patches = 1; }
 message ObjectSizeItem { Id128 object_id = 1; double width = 2; double height = 3; }
 message SetObjectSizeOp { repeated ObjectSizeItem items = 1; }
+message SetShapeKindOp { Id128 object_id = 1; uint32 expected_kind = 2; uint32 replacement_kind = 3; }
 message SetVectorPathGeometryOp { Id128 object_id = 1; VectorPathGeometry geometry = 2; }
 message SetImageContentOp { Id128 object_id = 1; ImageContent content = 2; }
 message AddStrokeOp { ObjectRecord object = 1; }
@@ -66,6 +67,7 @@ message OperationPayload {
     EditContainerTopologyOp edit_container_topology = 18;
     SetDocumentBackgroundOp set_document_background = 19;
     EditTableOp edit_table = 20;
+    SetShapeKindOp set_shape_kind = 21;
   }
 }
 message Operation {

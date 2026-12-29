@@ -56,7 +56,7 @@ std::optional<std::array<std::uint8_t, 32>> snapshotDigest(const auditoryworks::
     return internal::sha256(framed);
 }
 
-struct SnapshotFeatures final { bool triangle=false,text=false,formatting=false,section=false,label=false,connector=false,background=false,table=false,sketch=false,pattern=false,extendedSketch=false,corners=false,fontFallback=false,compact=false,paperBackground=false,flowchart=false; };
+struct SnapshotFeatures final { bool triangle=false,text=false,formatting=false,section=false,label=false,connector=false,background=false,table=false,sketch=false,pattern=false,extendedSketch=false,corners=false,fontFallback=false,compact=false,paperBackground=false,flowchart=false,dormantShapeCorner=false; };
 SnapshotFeatures snapshotFeatures(const SemanticSnapshot& snapshot) {
     SnapshotFeatures result;
     for(const auto& entry:snapshot.manifest.entries)result.fontFallback=result.fontFallback||(entry.resource_kind==ResourceKind::kFont&&entry.layout_version==2);
@@ -70,6 +70,7 @@ SnapshotFeatures snapshotFeatures(const SemanticSnapshot& snapshot) {
             }
         });
         result.flowchart = result.flowchart || requiresFlowchart(object);
+        result.dormantShapeCorner = result.dormantShapeCorner || internal::requiresDormantShapeCorner(object);
         result.compact=result.compact||std::holds_alternative<CompactStrokeContent>(object.content);
         if(object.kind==ObjectKind::kShape && (object.kind_version>=2 && object.kind_version<=4)) {
             const auto* shape=std::get_if<ShapeContent>(&object.content);
@@ -118,6 +119,7 @@ std::vector<std::string> requiredCapabilities(const SnapshotFeatures& features) 
     if(features.extendedSketch)result.push_back("extended-sketch-v1");
     if (features.paperBackground) result.push_back("paper-background-v1");
     if (features.flowchart) result.push_back("flowchart-v1");
+    if (features.dormantShapeCorner) result.push_back("dormant-shape-corner-v1");
     return result;
 }
 bool capabilityProfile(const SemanticSnapshot& snapshot,SnapshotCapability reader) {
@@ -126,6 +128,7 @@ bool capabilityProfile(const SemanticSnapshot& snapshot,SnapshotCapability reade
         !foundation::validDocumentBackground(snapshot.background)) return false;
     const auto features=snapshotFeatures(snapshot);
     if (features.flowchart && (snapshot.schema_version != 3U || (bits & 8192U) == 0)) return false;
+    if (features.dormantShapeCorner && (snapshot.schema_version != 3U || (bits & 16384U) == 0)) return false;
     if(features.compact&&((bits&2048U)==0||snapshot.schema_version!=3U))return false;
     if(features.corners&&((bits&512U)==0||snapshot.schema_version<3U))return false;
     if(features.fontFallback&&((bits&1024U)==0||snapshot.schema_version<3U))return false;
@@ -168,6 +171,7 @@ bool supportedSnapshotVersion(std::uint32_t version) noexcept {
 }
 
 bool snapshotObjectSupported(std::uint32_t schema_version, SnapshotCapability capability, const ObjectRecord& object) noexcept {
+    if (internal::requiresDormantShapeCorner(object) && (schema_version != 3U || (static_cast<unsigned>(capability) & 16384U) == 0)) return false;
     if (requiresFlowchart(object) && (schema_version != 3U || (static_cast<unsigned>(capability) & 8192U) == 0))
         return false;
     if(std::holds_alternative<CompactStrokeContent>(object.content))return schema_version==3U&&(static_cast<unsigned>(capability)&2048U)!=0;

@@ -225,3 +225,12 @@ test('Skia hold uses shared diagnostics and rejects invalid times before native 
   await c.close();
   await assert.rejects(c.diagnostics.readInkPreviewHoldMs(), {code: 'CLOSED'});
 });
+
+test('Shape preview multipliers are copied before async dispatch and reset is explicit', async()=>{
+  const requests=[];let release;const barrier=new Promise(resolve=>release=resolve);
+  const c=module.createTransportController({owner:'preview',version:'test',async request(command,args){await barrier;requests.push({command,args});return {ok:true};},subscribe(){return()=>{};},async close(){}});
+  const value={strokeMultiplier:.86,fillMultiplier:.48};const pending=c.setShapeCreationPreviewOpacity(value);value.fillMultiplier=0;
+  await assert.rejects(c.setShapeCreationPreviewOpacity({strokeMultiplier:NaN,fillMultiplier:.5}),{code:'INVALID_ARGUMENT'});
+  release();assert.equal(await pending,undefined);assert.equal(await c.setShapeCreationPreviewOpacity(null),undefined);
+  assert.deepEqual(requests,[{command:'setShapeCreationPreviewOpacity',args:{value:{strokeMultiplier:.86,fillMultiplier:.48}}},{command:'setShapeCreationPreviewOpacity',args:{value:null}}]);await c.close();
+});
