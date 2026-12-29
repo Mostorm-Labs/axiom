@@ -177,6 +177,55 @@ class OwnerEvidence(EvidenceFixture):
             self.open_check()
 
 
+    def test_294_only_exact_policy_sync(self):
+        self.pr.update(number=294, title="Axiom SDK v2.11.0")
+        self.pr["head"]["ref"] = "release/v2.11.0"
+        self.run["display_title"] = f"verify #294 main {self.base} {self.merge} 31 hosted"
+        self.responses.update({
+            "pulls/294": self.pr, "pulls/294/reviews?per_page=100": self.reviews,
+            "contents/sdk/version.json?ref=" + self.head: dict(
+                content=base64.b64encode(b'{"version":"2.11.0","buildNumber":0}')),
+            "git/commits/" + self.base: dict(parents=[dict(sha=gate.REVIEWED_BASE), dict(sha="f"*40)]),
+            "git/commits/" + self.head: dict(parents=[dict(sha=gate.REVIEWED_HEAD), dict(sha=self.base)]),
+        })
+
+        def tree(sha):
+            return f"git/trees/{sha}?recursive=1"
+
+        for sha in (gate.REVIEWED_HEAD, gate.REVIEWED_BASE, self.base, self.head):
+            files = [dict(path="sdk/version.json", mode="100644", type="blob",
+                          sha="new" if sha in (gate.REVIEWED_HEAD, self.head) else "old")]
+            if sha in (self.base, self.head):
+                files.extend(dict(path=p, mode="100644", type="blob", sha="policy") for p in gate.POLICY_FILES)
+            self.responses[tree(sha)] = dict(tree=files, truncated=False)
+
+        def verify():
+            return gate.evidence(self.main, self.merge, 42, "2.11.0")
+
+        for number, version in [(295, "2.11.0"), (294, "2.11.1")]:
+            with self.assertRaises(ValueError):
+                gate.authorized_sync(dict(self.pr, number=number), version, self.run, self.jobs)
+        self.open_check("check-294")
+        verify()
+        for obj, changes in [
+            (self.responses[tree(self.head)], dict(truncated=True)),
+            (self.responses[tree(self.head)]["tree"][0], dict(sha="other")),
+            (self.responses[tree(self.base)]["tree"][0], dict(mode="100755")),
+            (self.responses["git/commits/" + self.head], dict(parents=[])),
+            (self.responses["git/commits/" + self.base]["parents"][0], dict(sha=self.head)),
+            (self.pr, dict(merged_by=dict(self.user, id=1))),
+            (self.permission, dict(permission="write")),
+            (self.run, dict(run_attempt=2)),
+            (self.jobs[1]["steps"][0], dict(conclusion="skipped")),
+            (self.jobs[0]["steps"][0], dict(conclusion="skipped")),
+        ]:
+            with self.subTest(changes=changes), patch.dict(obj, changes), self.assertRaises(ValueError):
+                verify()
+        self.reviews.append(dict(self.review, state="CHANGES_REQUESTED"))
+        with self.assertRaises(ValueError):
+            verify()
+
+
 class TrustedPin(unittest.TestCase):
     def setUp(self):
         self.tag = "v9.8.7"
