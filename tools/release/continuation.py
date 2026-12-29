@@ -36,11 +36,27 @@ def check_workflows(base, target, tag):
 
     previous, current = slot(base, before), slot(target, after)
     require(previous[-32:] != current[-32:])
-    for path in paths:
-        expected = blob(base, path).replace(previous, current).replace('refs/tags/v' + old, 'refs/tags/' + tag)
+
+    def rotate(text):
+        expected = text.replace(previous, current).replace('refs/tags/v' + old, 'refs/tags/' + tag)
         for role in ('release', 'transfer', 'verify'):
             prefix = 'axiom-' + role + '-'
             expected = expected.replace(prefix + before, prefix + after)
+        return expected
+
+    for path in paths:
+        original = blob(base, path)
+        if path.endswith('/sdk-execute.yml'):
+            # The source exclusion and final recovery job belong to Build 246.
+            # Split only the trusted base. Compare the entire candidate byte for byte.
+            header, jobs = original.split('\njobs:\n')
+            source, jobs = jobs.split('\n  regression-proof:\n')
+            ordinary, recovery = jobs.split('\n  recover-246:\n')
+            require(source.startswith('  source:\n') and 'refs/tags/v2.10.12' in source)
+            expected = (rotate(header) + '\njobs:\n' + source + '\n  regression-proof:\n'
+                        + rotate(ordinary) + '\n  recover-246:\n' + recovery)
+        else:
+            expected = rotate(original)
         require(blob(target, path) == expected)
 
 

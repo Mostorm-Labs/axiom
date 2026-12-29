@@ -113,3 +113,51 @@ class TagCreation(unittest.TestCase):
             return b''
         with patch.object(c, 'git', side_effect=git), self.assertRaises(ValueError):
             c.check_workflows('base', 'tip', 'v9.8.7')
+
+    def test_rotate_formal_release_only(self):
+        previous = 'AXIOM_XFER_21012_' + 'A' * 32
+        current = 'AXIOM_XFER_2110_' + 'B' * 32
+        old, new = 'refs/tags/v2.10.12', 'refs/tags/v2.11.0'
+        source = f"\njobs:\n  source:\n    if: github.ref != '{old}'\n"
+        recovery = (f"\n  recover-246:\n    if: github.ref == '{old}'\n"
+                    f"    environment: axiom-release-21012\n    slot: {previous}\n")
+
+        def execute(slot, ref, suffix):
+            return (f"      {slot}:\n" + source + "  regression-proof:\n  publish:\n"
+                    f"    if: github.ref == '{ref}' && github.ref_protected\n"
+                    f"    environment: axiom-release-{suffix}\n    slot: {slot}\n" + recovery)
+
+        def files(slot, ref, suffix):
+            return {'sdk-execute.yml': execute(slot, ref, suffix),
+                    'sdk-preview-release.yml': slot, 'sdk-route.yml': ref,
+                    'rn-execute.yml': 'axiom-transfer-' + suffix}
+
+        base = files(previous, old, '21012')
+        tip = files(current, new, '2110')
+
+        def git(*args):
+            if args[0] == 'ls-tree':
+                return b'100644 blob fixture'
+            if args[0] == 'cat-file':
+                ref, path = args[-1].split(':')
+                if path == 'sdk/version.json':
+                    return b'{"version":"2.10.12"}'
+                return (base if ref == 'base' else tip)[Path(path).name].encode()
+            return b''
+
+        with patch.object(c, 'git', side_effect=git):
+            c.check_workflows('base', 'tip', 'v2.11.0')
+            candidate = tip['sdk-execute.yml']
+            for before, after in [(source, source.replace(old, new)),
+                                  (recovery, recovery.replace(old, new)),
+                                  (recovery, recovery.replace(previous, current)),
+                                  (recovery, recovery.replace('21012', '2110')),
+                                  (new, old), ('axiom-release-2110', 'axiom-release-21012'),
+                                  ('slot: ' + current, 'slot: ' + previous),
+                                  (' && github.ref_protected', '')]:
+                with self.subTest(before=before), patch.dict(tip, {
+                        'sdk-execute.yml': candidate.replace(before, after)}), self.assertRaises(ValueError):
+                    c.check_workflows('base', 'tip', 'v2.11.0')
+            for path in ('sdk-preview-release.yml', 'sdk-route.yml', 'rn-execute.yml'):
+                with patch.dict(tip, {path: base[path]}), self.assertRaises(ValueError):
+                    c.check_workflows('base', 'tip', 'v2.11.0')
