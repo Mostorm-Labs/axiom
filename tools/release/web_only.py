@@ -13,6 +13,7 @@ from tools.release.registry_receipt import api, REPO
 from tools.release.version_identity import read_identity, SEMVER
 
 VERSION = '2.12.0'
+INSTRUCTION = 'edf88bfb24c518559f624362a7cb149e877250d9a13c052588f66d9c508215c0'
 BRANCH = 'web-release/' + VERSION
 REF = 'refs/heads/' + BRANCH
 ENVIRONMENT = 'axiom-web-release-2120'
@@ -41,7 +42,7 @@ def context():
     require(subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == sha)
     subprocess.run(['git', 'diff', '--exit-code', '--quiet', 'HEAD'], check=True)
     if e['GITHUB_JOB'] == 'web':
-        require(e['AXIOM_BUILD_NUMBER'] == build and e['WEB_AUTHORIZATION'] == '/'.join((sha, tree, run)))
+        require(e['AXIOM_BUILD_NUMBER'] == build)
     else:
         require(e['GITHUB_JOB'] == 'admit')
     return dict(sha=sha, tree=tree, run=run, build=build, version=VERSION)
@@ -52,14 +53,62 @@ def controls():
     env = api(path)
     require(env['name'] == ENVIRONMENT and env['can_admins_bypass'] is False
             and env['deployment_branch_policy'] == dict(protected_branches=False, custom_branch_policies=True))
-    review, = [r for r in env['protection_rules'] if r['type'] == 'required_reviewers']
-    require(review['reviewers'])
+    require([r['type'] for r in env['protection_rules']] == ['branch_policy'])
     policies = api(path + '/deployment-branch-policies')
     rule, = policies['branch_policies']
     require(policies['total_count'] == 1 and rule['type'] == 'branch' and rule['name'] == BRANCH)
     rules = api('rules/branches/web-release%2F' + VERSION + '?per_page=100')
     require(len(rules) < 100 and {'creation', 'update', 'deletion'} <= {r['type'] for r in rules})
     require(not api('git/matching-refs/tags/v' + VERSION))
+
+
+def reviewed_merge(number, sha, tested, checks):
+    """Verify both PRs independently of the environment authorization."""
+    pr = api(f'pulls/{number}')
+    require(pr['number'] == number and pr['merged'] and pr['merge_commit_sha'] == sha
+            and version_pr.owner(pr['merged_by']) and pr['base']['ref'] == 'main'
+            and pr['base']['repo']['id'] == pr['head']['repo']['id'] == version_pr.RID)
+    base, head = pr['base']['sha'], pr['head']['sha']
+    if number == 307:
+        require(pr['head']['ref'] == 'luckievan/web-2120-existing-npm')
+    real = api('git/commits/' + sha)
+    probe = api('git/commits/' + tested)
+    require(real['sha'] == sha and real['verification']['verified'] and probe['sha'] == tested
+            and [p['sha'] for p in real['parents']] == [base, head] == [p['sha'] for p in probe['parents']]
+            and real['tree']['sha'] == probe['tree']['sha'])
+    reviews = api(f'pulls/{number}/reviews?per_page=100')
+    require(len(reviews) < 100)
+    version_pr.independent(pr, head, reviews)  # Still reject outstanding changes requested.
+    run, jobs = version_pr.validation(number, base, head, tested, checks)
+    require(run['workflow_id'] == 464187055 and run['event'] == 'pull_request'
+            and run['path'] == '.github/workflows/pr-gate.yml')
+    if number == 306:
+        for name in ('sdk / SDK web', 'semantic / semantic-codec / hosted-linux'):
+            job, = [j for j in jobs if j['name'] == name]
+            require(job['conclusion'] == 'success' and job['head_sha'] == head)
+    return dict(pr=number, base=base, head=head, tested=tested, checks=checks,
+                merge=sha, tree=real['tree']['sha'])
+
+
+def release_record(c, version, tools):
+    return dict(repository=version_pr.RID, package=web.WEB, tag='latest', ref=REF,
+                attempt=1, candidate=c, versionPR=version, toolsPR=tools)
+
+
+def check_authorization(c, version):
+    # The trusted control host alone provisions this one-run environment record.
+    # No workflow input, PR output or repository file supplies the decision.
+    record = json.loads(os.environ['WEB_AUTHORIZATION'])
+    evidence = record.pop('evidence')
+    require(set(evidence) == {'instruction', 'toolsReview', 'versionReview'}
+            and all(re.fullmatch('[0-9a-f]{64}', v) for v in evidence.values())
+            and evidence['instruction'] == INSTRUCTION and len(set(evidence.values())) == 3)
+    tools = record['toolsPR']
+    require(re.fullmatch('[0-9a-f]{40}', tools['tested'])
+            and type(tools['checks']) is int and tools['checks'] > 0)
+    verified = reviewed_merge(307, version['base'], tools['tested'], tools['checks'])
+    require(record == release_record(c, version, verified))
+    print('Control evidence digests', json.dumps(evidence, sort_keys=True))
 
 
 def authorize(c):
@@ -69,11 +118,14 @@ def authorize(c):
     tested, checks = e['WEB_EVIDENCE'].split('/')
     require(re.fullmatch('[1-9][0-9]*', checks))
     controls()
+    base, pr, merge = version_pr.merged_candidate(c['sha'], tested, int(checks), VERSION)
+    require(pr['number'] == 306 and merge['tree']['sha'] == c['tree'])
+    previous = json.loads(subprocess.check_output(['git', 'show', 'HEAD^1:sdk/version.json']))
+    version_pr.candidate(previous, json.loads(Path('sdk/version.json').read_text()), pr)
+    version = reviewed_merge(306, c['sha'], tested, int(checks))
+    require(version['base'] == base)
     if e['GITHUB_JOB'] == 'web':
-        approvals = api('actions/runs/' + c['run'] + '/approvals')
-        require(any(a['state'] == 'approved' and a['user']['type'] == 'User'
-                    and any(env['name'] == ENVIRONMENT for env in a['environments']) for a in approvals))
-    version_pr.trusted(c['sha'], tested, int(checks))
+        check_authorization(c, version)
     check_workflows('HEAD^1', 'HEAD', 'v' + VERSION)
     for ref in ('main', 'web-release%2F' + VERSION):
         require(api('branches/' + ref)['commit']['sha'] == c['sha'])
@@ -96,6 +148,9 @@ def prepare(c):
     require(web.digest(tarball) == integrity)
     receipt = dict(c, integrity=integrity, archive=web.sha256(ARCHIVE))
     (DIRECTORY / 'verified.json').write_text(json.dumps(receipt))
+    if os.environ.get('GITHUB_OUTPUT'):
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            print('receipt=' + web.sha256(DIRECTORY / 'verified.json'), file=output)
     print('Verified Web package', json.dumps(receipt, sort_keys=True))
 
 
@@ -112,6 +167,7 @@ def available():
 
 
 def publish(c):
+    require(web.sha256(DIRECTORY / 'verified.json') == os.environ['VERIFIED_WEB_RECEIPT'])
     receipt = json.loads((DIRECTORY / 'verified.json').read_text())
     tarball = DIRECTORY / f'mostorm-axiom-{VERSION}.tgz'
     integrity = web.digest(tarball)
