@@ -387,6 +387,36 @@ class PortableConsumer(TestCase):
         with patch.object(portable_web.sys, 'platform', 'darwin'), self.assertRaises(ValueError):
             portable_web.main()
 
+    def test_w5_browser_capture_handoff_and_negative_cases(self):
+        payload = b'{"format":"axiom-w5-browser-capture-v1","revision":"merge","checkpoint":{}}'
+        inner = sha256(payload).hexdigest()
+        stream = BytesIO()
+        with zipfile.ZipFile(stream, 'w') as archive:
+            archive.writestr('w5-browser-in.json', payload)
+        raw = stream.getvalue()
+        outer = 'sha256:' + sha256(raw).hexdigest()
+        item = dict(id=77, name='w5-browser-in-7-1-merge-tree-sdk-' + inner,
+                    expired=False, workflow_run=dict(id=7, head_sha='head'),
+                    digest=outer, size_in_bytes=len(raw))
+
+        def exchange(items, data=raw):
+            def get(path):
+                if path == 'runs/7/artifacts?per_page=100':
+                    return dict(artifacts=items, total_count=len(items))
+                self.assertEqual(path, 'artifacts/77/zip')
+                return data
+            return handoff.w5_browser_copy(get, '7', 1, 'head', 'merge', 'tree', 'sdk')
+
+        self.assertEqual(exchange([item]), (payload, f'77:{outer}:{inner}'))
+        for items in ([], [item, item], [dict(item, expired=True)], [dict(item, digest='wrong')],
+                      [dict(item, name=item['name'].replace('sdk', 'wrong'))],
+                      [dict(item, name=item['name'].replace('7-1', '7-2'))],
+                      [dict(item, workflow_run=dict(id=8, head_sha='head'))]):
+            with self.assertRaises(ValueError):
+                exchange(items)
+        with self.assertRaises(ValueError):
+            exchange([item], raw[:-1])
+
 
 class EvidenceUpload(TestCase):
     def test_lost_ack_reconciles_exact_immutable_bytes(self):

@@ -155,6 +155,13 @@ jobs:
           path: out/browser.packet
           if-no-files-found: error
           retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.portable.outcome == 'success' && contains(fromJSON(inputs.pr_targets), 'w5-browser')
+        with:
+          name: w5-browser-in-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ steps.web.outputs.tree }}-${{ steps.web.outputs.digest }}-${{ steps.portable.outputs.w5_browser_digest }}
+          path: out/w5-browser-in.json
+          if-no-files-found: error
+          retention-days: 1
       - id: targets
         if: github.event_name == 'pull_request' && matrix.platform == 'web' && (contains(fromJSON(inputs.pr_targets), 'webgl') || contains(fromJSON(inputs.pr_targets), 'web-races'))
         env:

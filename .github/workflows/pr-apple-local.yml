@@ -87,6 +87,7 @@ jobs:
         env:
           WEB_RECEIPT: ${{ steps.bundle.outputs.web }}
           WEB_IDENTITY: ${{ steps.bundle.outputs.web_identity }}
+          W5_BROWSER_IN: ${{ steps.bundle.outputs.w5_browser_in }}
           BUNDLE_IDENTITY: ${{ steps.bundle.outputs.identity }}
         working-directory: w${{ github.run_id }}
         shell: bash

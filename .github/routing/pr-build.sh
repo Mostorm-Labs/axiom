@@ -40,9 +40,17 @@ from tools.ci import targets, target_checks
 checks = sorted(set(selected) & (targets.LOCAL_MAC | targets.mac_consumers.ALL))
 handoff = {}
 if targets.mac_consumers.ALL.intersection(checks):
+    import hashlib
     from tools.ci import mac_schedule
     mac_schedule.run_reviewed(identity, os.environ)
-    handoff = dict(web=os.environ["WEB_RECEIPT"], web_identity=os.environ["WEB_IDENTITY"])
+    browser_out = Path("out/w5-browser-out.json")
+    raw_out = browser_out.read_bytes()
+    if browser_out.is_symlink() or not 20 < len(raw_out) <= 4 * 1024 * 1024:
+        raise ValueError("Invalid w5-browser native handoff")
+    handoff = dict(web=os.environ["WEB_RECEIPT"], web_identity=os.environ["WEB_IDENTITY"],
+                   browser_in=os.environ["W5_BROWSER_IN"],
+                   browser_out_sha256=hashlib.sha256(raw_out).hexdigest(),
+                   browser_out_json=raw_out.decode("utf-8"))
 if checks:
     if sorted(target_checks.mac(checks)) != checks:
         raise ValueError("Not all selected Mac checks ran")

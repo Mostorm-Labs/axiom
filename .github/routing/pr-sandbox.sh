@@ -18,15 +18,15 @@ for key in GITHUB_ACTIONS GITHUB_EVENT_NAME GITHUB_WORKFLOW_REF GITHUB_RUN_ID GI
 done
 if [[ "$ROLE" == bundle ]]; then
   if [[ -n "${WEB_RECEIPT:-}" ]]; then
-    /usr/bin/codesign --verify --strict -R='anchor apple generic and identifier "com.google.Chrome" and certificate leaf[subject.OU] = "EQHXZ8M8AV"' "/Applications/Google Chrome.app"
     test ! -e out
+    test -n "${W5_BROWSER_IN:-}"
+    test -f "$GITHUB_WORKSPACE/web$GITHUB_RUN_ID/w5-browser-in.json" && test ! -L "$GITHUB_WORKSPACE/web$GITHUB_RUN_ID/w5-browser-in.json"
     mkdir out
     mv "$GITHUB_WORKSPACE/web$GITHUB_RUN_ID" out/mcp-sdk
-    exec_env+=("WEB_RECEIPT=$WEB_RECEIPT" "WEB_IDENTITY=$WEB_IDENTITY")
-    # Only the reviewed installed tests need loopback and a private Chrome profile.
+    exec_env+=("WEB_RECEIPT=$WEB_RECEIPT" "WEB_IDENTITY=$WEB_IDENTITY" "W5_BROWSER_IN=$W5_BROWSER_IN")
+    # Only the reviewed installed tests need loopback; real Chrome runs on hosted Linux.
     cat >> "$root/build.sb" <<'PROFILE'
 (allow network-bind network-inbound (local ip "localhost:*"))
-(allow file-read-data (subpath "/Applications/Google Chrome.app"))
 PROFILE
   fi
   exec_env+=("BUNDLE_IDENTITY=$BUNDLE_IDENTITY" AXIOM_PR_APPLE_BUILD=1)

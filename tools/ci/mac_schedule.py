@@ -529,6 +529,14 @@ def run_reviewed(identity, env):
     # Apple slices have already run in their own isolated homes. Never rebuild them here.
     from tools.ci import headless_native, test_mcp_sdk
     check(not REPORT.exists(), "Stale reviewed schedule")
+    browser_in = OUT / "mcp-sdk/w5-browser-in.json"
+    browser_out = OUT / "w5-browser-out.json"
+    check(not browser_in.is_symlink() and browser_in.is_file()
+          and 20 < browser_in.stat().st_size <= 8 * 1024 * 1024
+          and re.fullmatch(r"[1-9][0-9]*:sha256:[a-f0-9]{64}:[a-f0-9]{64}", env.get("W5_BROWSER_IN", ""))
+          and digest(browser_in) == env["W5_BROWSER_IN"].rsplit(":", 1)[1]
+          and not browser_out.exists() and not browser_out.is_symlink(),
+          "Missing or mismatched w5-browser capture")
     env["NATIVE_PROOF"] = headless_native.prepare(OUT, env)
     env["NATIVE_SEAL"] = seal(NATIVE)
     test_mcp_sdk.install_headless(ARCHIVE, producer=str(identity["parent"]))
@@ -537,8 +545,16 @@ def run_reviewed(identity, env):
     for role, paths in (("headless", suites(schedule["suites"])), ("browser", {BROWSER: 1})):
         check(paths and not any((OUT / (role + suffix)).exists() for suffix in (".tap", ".counts")),
               "Missing suites or stale result")
-        supervise([[tests(role, paths, 1, schedule["source"])]], False)
+        entry = tests(role, paths, 1, schedule["source"])
+        if role == "browser":
+            entry = (entry[0], entry[1], dict(entry[2], AXIOM_W5_BROWSER_STAGE="native",
+                                              AXIOM_W5_BROWSER_IN=str(browser_in.resolve()),
+                                              AXIOM_W5_BROWSER_OUT=str(browser_out.resolve())))
+        supervise([[entry]], False)
         counts(role, paths)
+    check(not browser_out.is_symlink() and browser_out.is_file()
+          and 20 < browser_out.stat().st_size <= 4 * 1024 * 1024,
+          "Missing w5-browser native handoff")
     with REPORT.open("x") as output:
         json.dump(dict(plan=schedule, results=evidence(schedule)), output)
 

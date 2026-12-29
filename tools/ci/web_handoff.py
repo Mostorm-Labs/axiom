@@ -195,8 +195,40 @@ def browser_copy(get, run, number, head, merge, tree, sdk):
     return restore_export(data, FONT.read_bytes())
 
 
+def w5_browser_copy(get, run, number, head, merge, tree, sdk):
+    path = f'runs/{run}/artifacts?per_page=100'
+    prefix = f'w5-browser-in-{run}-{number}-'
+
+    def current():
+        page = get(path)
+        if page['total_count'] != len(page['artifacts']):
+            raise ValueError('Incomplete w5-browser inventory')
+        item, = [x for x in page['artifacts'] if x['name'].startswith(prefix)]
+        digest = item['name'].removeprefix(f'{prefix}{merge}-{tree}-{sdk}-')
+        if (item['expired'] or item['id'] <= 0 or str(item['workflow_run']['id']) != run
+                or item['workflow_run']['head_sha'] != head or not re.fullmatch('[a-f0-9]{64}', digest)
+                or not 0 < item['size_in_bytes'] <= 8 * 1024 * 1024):
+            raise ValueError('Incorrect w5-browser provenance')
+        return item['id'], item['size_in_bytes'], item['digest'], digest
+
+    before = current()
+    ident, size, outer, inner = before
+    raw = get(f'artifacts/{ident}/zip')
+    if len(raw) != size or 'sha256:' + hashlib.sha256(raw).hexdigest() != outer:
+        raise ValueError('Damaged w5-browser archive')
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        entry, = archive.infolist()
+        if entry.filename != 'w5-browser-in.json' or not 20 < entry.file_size <= 8 * 1024 * 1024:
+            raise ValueError('Unexpected w5-browser packet')
+        data = archive.read(entry)
+    if current() != before or hashlib.sha256(data).hexdigest() != inner:
+        raise ValueError('Changed w5-browser capture')
+    print(f'w5-browser handoff {ident} outer={outer} inner={inner} bytes={len(data)}', flush=True)
+    return data, f'{ident}:{outer}:{inner}'
+
+
 def join(get, run, attempt, head, merge, tree, dest, *, runner, ref,
-         timeout=900, clock=time.monotonic, sleep=time.sleep, portable=False, project=False, proxy=None):
+         timeout=900, clock=time.monotonic, sleep=time.sleep, portable=False, project=False, w5_browser=False, proxy=None):
     deadline = clock() + timeout
     if not re.fullmatch(r'refs/pull/[1-9][0-9]*/merge', ref):
         raise ValueError('Not a pull request merge ref')
@@ -255,6 +287,7 @@ def join(get, run, attempt, head, merge, tree, dest, *, runner, ref,
         if step['conclusion'] != 'success':
             raise ValueError('Missing Linux consumer')
     copy = browser_copy(get, run, number, head, merge, tree, digest) if project else None
+    browser_in = w5_browser_copy(get, run, number, head, merge, tree, digest) if w5_browser else None
     if artifact(get, run, number, head, merge, tree) != item:
         raise ValueError('Web artifact changed during download')
     require_current_refs()
@@ -271,10 +304,13 @@ def join(get, run, attempt, head, merge, tree, dest, *, runner, ref,
         (stage / asset.filename).write_bytes(data)
         if copy:
             (stage / 'browser.axiom').write_bytes(copy)
+        if browser_in:
+            (stage / 'w5-browser-in.json').write_bytes(browser_in[0])
         if dest.exists() or dest.is_symlink():
             raise FileExistsError(dest)
         stage.rename(dest)
-    return f'{run}:{merge}:{number}:{digest}', f'{ident}:{outer}:{tree}'
+    result = (f'{run}:{merge}:{number}:{digest}', f'{ident}:{outer}:{tree}')
+    return (*result, browser_in[1]) if browser_in else result
 
 
 if __name__ == '__main__':

@@ -108,18 +108,28 @@ class GateTests(unittest.TestCase):
         plan = needs["classify"]["outputs"]
         plan.update(local_bundle="true", targets=json.dumps(tasks), groups='["mac"]')
         outputs = needs["headless"]["outputs"]
+        browser_in = "71:sha256:" + "e" * 64 + ":" + "f" * 64
+        browser_out_sha = "9" * 64
         proof = dict(parent=42, child=88, proxy=100, job=101, runner=666, attempt=1,
                      base="base", head="head", tree=TREE, merge=ENV["GITHUB_SHA"],
                      inner="a"*64, outer="sha256:"+"b"*64, artifact=17, web=WEB, web_identity=ARCHIVE,
+                     browser_in=browser_in, browser_out_sha256=browser_out_sha,
                      roles=sorted(json.loads(plan["apple_targets"]) + ["mac_host"] + tasks))
+        browser_proof = ":".join(("42", "88", ENV["GITHUB_SHA"], TREE, "b" * 64, "f" * 64, browser_out_sha, "linux-chrome"))
         with tempfile.TemporaryDirectory() as root:
             event = Path(root) / "event.json"
             event.write_text(json.dumps(dict(pull_request=dict(base=dict(sha="base"),head=dict(sha="head")))))
             env = ENV | dict(GITHUB_EVENT_PATH=str(event), GITHUB_RUN_ATTEMPT="1")
             outputs["evidence"] = json.dumps(proof)
+            outputs["browser_proof"] = browser_proof
             self.assertTrue(check(MAC, needs, env))
-            for bad in [dict(web="wrong"), dict(web_identity="wrong"), dict(roles=proof["roles"][:-1])]:
+            for bad in [dict(web="wrong"), dict(web_identity="wrong"), dict(browser_in="wrong"),
+                        dict(browser_out_sha256="wrong"), dict(roles=proof["roles"][:-1])]:
                 outputs["evidence"] = json.dumps(proof | bad)
+                self.assertFalse(check(MAC, needs, env))
+            outputs["evidence"] = json.dumps(proof)
+            for bad_bp in ("", browser_proof.replace("linux-chrome", "mac"), browser_proof.replace("88", "89")):
+                outputs["browser_proof"] = bad_bp
                 self.assertFalse(check(MAC, needs, env))
 
     def test_windows_native_gate_requires_independent_adapter_and_consumers(self):
@@ -192,7 +202,9 @@ class GateTests(unittest.TestCase):
             self.assertNotIn("secrets", caller)
         job = (ROOT / ".github/workflows/pr-mac.yml").read_text()
         self.assertEqual(job.count("runs-on: macos-15"), 1)
-        self.assertEqual(job.count("runs-on: ubuntu-24.04"), 1)
+        self.assertEqual(job.count("runs-on: ubuntu-24.04"), 2)
+        self.assertIn("  browser_reopen:\n", job)
+        self.assertIn("MODE: reopen", job)
         self.assertIn("runs-on: macos-15", job)
         self.assertNotIn("secrets.", job)
         from tools.ci import mac_schedule

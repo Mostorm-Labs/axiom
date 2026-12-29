@@ -4,9 +4,7 @@ The default is GitHub-hosted macos-15. Forks, other authors, other operators and
 native macOS and the Darwin shell checks independently. A single explicitly reviewed lane can still use its
 existing route. Reviewed combinations with a complete supported role set share one
 sandboxed worker and a digest-bound evidence packet. Reviewed Headless bundles require the ARM64 SDK and every selected installed
-suite, including the browser. The worker joins the parent Linux Web receipt
-through its live Ubuntu proxy and binds its own native evidence to the child
-run and the same merge tree. Unsupported selections stay hosted. Metadata edits can reuse an equivalent completed PR gate.
+suite, including the browser. Real Chrome capture and reopen run in trusted hosted Linux (`ubuntu-24.04`) jobs with full Chrome sandboxing, while the local Mac worker runs all native Headless suites and the native handoff phase inside `pr-sandbox.sh` without Chrome or `launchservicesd`. The worker joins the parent Linux Web receipt and Chrome capture artifact through its live Ubuntu proxy, binds its native evidence and return checkpoint to the child run and the same merge tree, and `pr-gate` requires the matched Linux Chrome reopen proof. Unsupported selections stay hosted. Metadata edits can reuse an equivalent completed PR gate.
 
 ## Hosted path for isolated selections
 

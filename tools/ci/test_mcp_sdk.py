@@ -17,8 +17,8 @@ from tools.release.version_identity import read_identity, validate_manifest
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def extract_verified(archive, revision, destination):
-    expected = read_identity(ROOT)
+def extract_verified(archive, revision, destination, *, root=ROOT):
+    expected = read_identity(root)
     with zipfile.ZipFile(archive) as z:
         entries = z.namelist()
         if len(entries) != len(set(entries)):
@@ -85,14 +85,14 @@ def install_sdk(temp, sdk, metadata, consumer):
     return env
 
 
-def install_headless(archive, *, producer=None):
+def install_headless(archive, *, producer=None, root=ROOT):
     from tools.ci.web_receipt import verify
     revision = os.environ['GITHUB_SHA']
     if not re.fullmatch(r'[0-9a-f]{40}', revision) or not re.fullmatch(r'[1-9][0-9]*', os.environ['GITHUB_RUN_ID']):
         raise ValueError('expected a full revision and run ID')
     verify(archive, os.environ['WEB_RECEIPT'], producer or os.environ['GITHUB_RUN_ID'],
            revision, int(os.environ['GITHUB_RUN_ATTEMPT']))
-    source = ROOT / 'packages/axiom-mcp'
+    source = Path(root) / 'packages/axiom-mcp'
     modules = source / 'node_modules'
     if modules.exists() or modules.is_symlink():
         raise ValueError('Expected a clean headless consumer')
@@ -101,7 +101,7 @@ def install_headless(archive, *, producer=None):
         temp = Path(directory)
         sdk = temp / 'sdk'
         sdk.mkdir()
-        metadata = extract_verified(archive, revision, sdk)
+        metadata = extract_verified(archive, revision, sdk, root=Path(root))
         consumer = temp / 'mcp'
         consumer.mkdir()
         for filename in ('package.json', 'package-lock.json'):
