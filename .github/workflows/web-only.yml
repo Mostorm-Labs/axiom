@@ -1,6 +1,9 @@
 name: Formal Web SDK 2.12.0
 on:
   workflow_call:
+    secrets:
+      AXIOM_NPM_TOKEN:
+        required: true
     inputs:
       revision:
         type: string
@@ -40,8 +43,8 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
-      - name: Verify protected branch, version review and environment before requesting approval
-        env: &identity
+      - name: Verify protected branch, version review and environment before qualification
+        env:
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           WEB_EVIDENCE: ${{ inputs.evidence }}
@@ -66,13 +69,17 @@ jobs:
     env:
       AXIOM_BUILD_NUMBER: ${{ github.run_number }}
       AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
-      WEB_AUTHORIZATION: ${{ vars.AXIOM_WEB_AUTHORIZATION }}
       CHROME: /usr/bin/google-chrome
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *checkout
-      - name: Bind approval to the exact run, commit and tree
-        env: *identity
+      - name: Bind trusted release record to the exact run, commit and tree
+        env: &authorized
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+          WEB_EVIDENCE: ${{ inputs.evidence }}
+          WEB_AUTHORIZATION: ${{ vars.AXIOM_WEB_AUTHORIZATION }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 -B -m tools.release.web_only approved
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
@@ -87,6 +94,7 @@ jobs:
           python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target web-wasm-webgl2 --variant release
           echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
       - name: Verify WASM, ZIP, npm package and clean browser consumers
+        id: verify
         run: |
           set -euo pipefail
           python -m unittest tools.release.tests.test_web_only tools.release.tests.test_web_first
@@ -96,10 +104,11 @@ jobs:
             --revision "$GITHUB_SHA" --emsdk .deps/emsdk --chrome "$CHROME"
           npm ci --prefix verification --ignore-scripts --no-fund --no-audit
           python -B -m tools.release.web_only prepare
-      - name: Recheck version review and approval
-        env: *identity
+      - name: Recheck technical review, checks and release authority
+        env: *authorized
         run: python -B -m tools.release.web_only approved
       - name: Publish one verified Web tarball and compare installed readback
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_WEB_NPM_2120 }}
+          VERIFIED_WEB_RECEIPT: ${{ steps.verify.outputs.receipt }}
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
         run: python -B -m tools.release.web_only publish

@@ -80,7 +80,7 @@ function bindings(file, job, keys) {
 }
 
 test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
-  for (const [name,count] of [['sdk-preview-release',1],['sdk-execute',2],['rn-execute',1],['rn-sdk-release',0]]) {
+  for (const [name,count] of [['sdk-preview-release',2],['sdk-execute',2],['rn-execute',1],['rn-sdk-release',0]]) {
     const text = read(name)
     assert.doesNotMatch(text,/secrets:\s*inherit/)
     assert.equal((text.match(/^    secrets:/gm)||[]).length,count)
@@ -373,4 +373,27 @@ test('Web upload allows exactly one TLS PUT of the verified archive through npm'
   assert.equal(sent.length,0)
   await run()
   assert.equal(sent.length,1)
+})
+
+test('protected Web dispatch exposes only repository npm access in the final approved step',()=>{
+  const caller = read('sdk-preview-release').split('\n  web-only:\n')[1]
+  assert.deepEqual(bindings('sdk-preview-release','web-only',['AXIOM_NPM_TOKEN']),
+    {AXIOM_NPM_TOKEN:'${{ secrets.AXIOM_NPM_TOKEN }}'})
+  assert.match(caller,/uses: Mostorm-Labs\/axiom\/\.github\/workflows\/web-only.yml@main/)
+  const condition = caller.split('if: >-')[1].split('permissions:')[0].trim()
+  const allowed = new Function('github','inputs','return (' + condition + ')')
+  const event = {event_name:'workflow_dispatch',repository_id:'1306396623',repository:'Mostorm-Labs/axiom',
+    ref:'refs/heads/web-release/2.12.0',ref_protected:true,actor:'luckievan',triggering_actor:'luckievan',
+    run_attempt:1,sha:version}
+  const args = {web_only:'evidence',reviewed_sha:version,web_preview:'off'}
+  assert.ok(allowed(event,args))
+  for (const change of [{event_name:'pull_request'},{ref:'refs/heads/main'},{ref_protected:false},
+    {actor:'other'},{triggering_actor:'other'},{run_attempt:2},{sha:other}])
+    assert.ok(!allowed({...event,...change},args))
+  for (const change of [{web_only:''},{web_preview:'publish'},{publish_release:true},{protocol_publish:true}])
+    assert.ok(!allowed(event,{...args,...change}))
+  const route = read('web-only')
+  assert.match(route,/workflow_call:\n    secrets:\n      AXIOM_NPM_TOKEN:\n        required: true/)
+  assert.equal((route.match(/secrets\.|NODE_AUTH_TOKEN/g)||[]).length,2)
+  assert.match(route,/environment: axiom-web-release-2120[\s\S]*web_only prepare[\s\S]*web_only approved\n      - name: [^\n]+\n        env:\n          VERIFIED_WEB_RECEIPT: \$\{\{ steps\.verify\.outputs\.receipt \}\}\n          NODE_AUTH_TOKEN: \$\{\{ secrets\.AXIOM_NPM_TOKEN \}\}\n        run: python -B -m tools.release.web_only publish\s*$/)
 })

@@ -104,6 +104,8 @@ jobs:
       pull-requests: read
       deployments: read
     uses: Mostorm-Labs/axiom/.github/workflows/web-only.yml@main
+    secrets:
+      AXIOM_NPM_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
     with:
       revision: ${{ inputs.reviewed_sha }}
       evidence: ${{ inputs.web_only }}
