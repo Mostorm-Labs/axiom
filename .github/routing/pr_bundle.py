@@ -20,9 +20,12 @@ render-frame render-cache render-text render-headless render-gpu render-brush re
 render-bounds render-batch render-objects""".split())
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/ci'))
+import mac_consumers
+
 def roles(value):
     items = value.split(',')
-    if not items or len(set(items)) != len(items) or not set(items).intersection(KEYS) or set(items) - KEYS.keys() - CHECKS:
+    if not items or len(set(items)) != len(items) or not set(items).intersection(KEYS) or set(items) - KEYS.keys() - CHECKS - mac_consumers.ALL:
         raise ValueError('Invalid role list')
     return sorted(items)
 
@@ -31,12 +34,19 @@ def request(parent, merge):
     page = route.api(f'runs/{parent}/attempts/1/jobs?per_page=100')
     if page['total_count'] != len(page['jobs']):
         raise ValueError('Incomplete request inventory')
-    prefix = f'mac_bundle / Apple request bundle {merge} '
-    job, = [j for j in page['jobs'] if j['name'].startswith(prefix)]
+    prefixes = tuple(f'{key} / Apple request bundle {merge} ' for key in ('mac_bundle','headless'))
+    job, = [j for j in page['jobs'] if j['name'].startswith(prefixes)]
+    prefix, = [p for p in prefixes if job['name'].startswith(p)]
+    selected = roles(job['name'][len(prefix):])
+    if prefix.startswith('headless'):
+        if 'macos-arm64' not in selected or not mac_consumers.validate(selected, ['headless']):
+            raise ValueError('Incomplete Headless bundle')
+    elif mac_consumers.ALL.intersection(selected):
+        raise ValueError('Unexpected installed suite')
     if (job['run_id'] != parent or job['run_attempt'] != 1 or job['status'] != 'in_progress'
             or job['head_sha'] != os.environ['REVIEW'].split(':')[1]):
         raise ValueError('Stale parent proxy')
-    return job['id'], roles(job['name'][len(prefix):])
+    return job['id'], selected
 
 
 def child(parent, merge, base):
@@ -65,13 +75,20 @@ def packet(item, raw, expected):
     data = json.loads(body)
     if item['name'] != f"apple-proof-{expected['child']}-{digest}" or data.pop('identity') != expected:
         raise ValueError('Wrong evidence identity')
+    web = {}
+    if mac_consumers.ALL.intersection(expected['roles']):
+        web = data.pop('handoff')
+        if (set(web) != {'web','web_identity'} or not re.fullmatch(
+                f"{expected['parent']}:{expected['merge']}:1:[a-f0-9]{{64}}", web['web'])
+                or not re.fullmatch(r'[1-9][0-9]*:[a-f0-9]{64}:' + expected['tree'], web['web_identity'])):
+            raise ValueError('Wrong parent Web receipt')
     if set(data) != set(expected['roles']) or not all(data.values()):
         raise ValueError('Missing role evidence')
     for role, record in data.items():
-        if role in CHECKS:
+        if role in CHECKS | mac_consumers.ALL:
             if record != dict(run=str(expected['child']), parent=expected['parent'], merge=expected['merge'],
                               attempt=1, tree=expected['tree'], executor='mac',
-                              passed=sorted(CHECKS.intersection(expected['roles']))):
+                              passed=sorted((CHECKS | mac_consumers.ALL).intersection(expected['roles']))):
                 raise ValueError('Unrelated native checks')
         elif role == 'mac_host':
             if record != 'passed':
@@ -89,8 +106,8 @@ def packet(item, raw, expected):
                     or any(not re.fullmatch('[0-9a-f]{64}', v) for v in record['files'].values())
                     or record['apple']['arch'] != 'arm64' or record['apple']['configuration'] != 'Release'):
                 raise ValueError('Wrong native evidence')
-    proof = dict(expected, artifact=item['id'], outer=item['digest'], inner=digest)
-    for role in CHECKS.intersection(data):
+    proof = dict(expected, **web, artifact=item['id'], outer=item['digest'], inner=digest)
+    for role in (CHECKS | mac_consumers.ALL).intersection(data):
         proof['target_proof'] = data[role]
     return proof
 
@@ -145,6 +162,18 @@ def main(env):
         identity = dict(parent=parent, proxy=proxy, child=rid, job=job['id'], runner=job['runner_id'],
                         base=base, head=env['HEAD'], merge=merge, tree=commit['tree']['sha'], roles=selected, attempt=1)
         with open(env['GITHUB_OUTPUT'], 'a') as out:
+            if mac_consumers.ALL.intersection(selected):
+                from web_handoff import join, fetch
+                number = route.api(f'runs/{parent}')['pull_requests'][0]['number']
+                name = f"headless / Apple request bundle {merge} " + ','.join(selected)
+                receipt, artifact = join(fetch, str(parent), 1, env['HEAD'], merge, identity['tree'],
+                    Path(f'web{rid}'), runner=env['RUNNER_NAME'], ref=f'refs/pull/{number}/merge',
+                    portable=True, proxy=(proxy, name))
+                if route.snapshot(parent) != merge or request(parent,merge) != (proxy,selected):
+                    raise ValueError('Superseded consumer')
+                route.verify_assignment(rid,'bundle',base)
+                print('web=' + receipt, file=out)
+                print('web_identity=' + artifact, file=out)
             print('identity=' + json.dumps(identity), file=out)
         return
     if env['MODE'] != 'proxy' or parent != int(env['GITHUB_RUN_ID']) or merge != env['GITHUB_SHA']:
@@ -161,6 +190,8 @@ def main(env):
     with open(env['GITHUB_OUTPUT'], 'a') as out:
         print('route='+env['RESULT'], file=out)
         if proof:
+            if 'web_identity' in proof:
+                print('web_identity='+proof['web_identity'], file=out)
             if 'target_proof' in proof:
                 print('target_proof='+json.dumps(proof['target_proof']), file=out)
             print('evidence='+json.dumps(proof), file=out)

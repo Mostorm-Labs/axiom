@@ -25,7 +25,7 @@ on:
         type: string
     outputs:
       web_identity:
-        value: ${{ jobs.verify.outputs.web_identity }}
+        value: ${{ jobs.proxy.outputs.web_identity || jobs.verify.outputs.web_identity }}
       target_proof:
         value: ${{ jobs.proxy.outputs.target_proof || jobs.verify.outputs.target_proof }}
       evidence:
@@ -46,11 +46,12 @@ permissions:
 jobs:
   proxy:
     name: Apple request bundle ${{ github.sha }} ${{ join(fromJSON(inputs.bundle_roles || '[]'), ',') }}
-    if: inputs.local_bundle && !contains(fromJSON(inputs.selected), 'headless')
+    if: inputs.local_bundle
     runs-on: ubuntu-24.04
     timeout-minutes: 270
     outputs:
       target_proof: ${{ steps.check.outputs.target_proof }}
+      web_identity: ${{ steps.check.outputs.web_identity }}
       route: ${{ steps.check.outputs.route }}
       evidence: ${{ steps.check.outputs.evidence }}
       darwin: ${{ steps.check.outputs.darwin }}

@@ -42,7 +42,7 @@ async function verify(job, overrides={}, patch={}, response) {
 
 test('SDK and RN use the same pre-checkout proof for both members of Default',async()=>{
   // The protected Linux guard and native revision guard precede the shared assignment proof.
-  assert.equal(verifier(sdk).replace(/            if \(context.eventName === 'push'\) \{[\s\S]*?\n            \}\n/,''),verifier(rn).replace(/            if \(context.eventName === 'push' \|\| MAC_JOB[\s\S]*?\n            \}\n/,''))
+  assert.equal(verifier(sdk).replace(/            if \(context.eventName === 'push' \|\| RUNNER_OS === 'Linux'\) \{[\s\S]*?\n            \}\n/,''),verifier(rn).replace(/            if \(context.eventName === 'push' \|\| MAC_JOB[\s\S]*?\n            \}\n/,''))
   for (const job of historical.slice(0,2)) {
     await verify(job)
     await verify({...job,...mac})
@@ -225,7 +225,7 @@ test('the protected tag writes Web first and only advances from verified results
   const run = (name, overrides={}, event={}, inputs={}) => {
     const source = job(name).split('    if: >-\n')[1].split(/\n    \S/)[0]
       .replace(/needs\.([\w-]+)/g,"needs['$1']")
-    const success = {result:'success',outputs:{recipient:'release',owner:'hosted',proof:'proof',metadata:'metadata',
+    const success = {result:'success',outputs:{recipient:'release',owner:'hosted',apple:'pool',selector:'"ubuntu-24.04"',proof:'proof',metadata:'metadata',
       web_packet:'web',windows_packet:'windows',apple_packet:'apple'}}
     const needs = Object.fromEntries(job(name).match(/needs: \[([^\]]+)\]/)[1].split(', ').map(key=>[key,success]))
     if ('protocol-check' in needs) needs['protocol-check']={result:'skipped'}
@@ -527,4 +527,29 @@ test('protected Apple admission binds the live main, tag, control, tree and uniq
     for (const change of [{runner_group_id:2},{runner_id:123},{status:'completed'},{labels:base.labels},
       {head_sha:'other'},{run_id:9},{head_branch:'main'}]) await assert.rejects(check({},change))
   }
+})
+
+test('reviewed manual coordinator binds current main and never dispatches a Mac probe', async()=>{
+  const route = yaml('sdk-route')
+  const body = route.split('      - id: linux\n')[1].split('          script: |\n')[1].split('\n      - id: route')[0]
+  const bind = new AsyncFunction('github','context','core','process',body)
+  const sha = 'b'.repeat(40), ref = 'refs/heads/main'
+  const env = {GITHUB_REF_PROTECTED:'true', GITHUB_REPOSITORY_ID:'1306396623', CONTROL_SHA:sha,
+    GITHUB_WORKFLOW_SHA:sha, GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@'+ref}
+  async function check(overrides={}, reviewed_sha=sha, current=sha) {
+    const result = {}
+    await bind({rest:{repos:{getCommit:async()=>({data:{sha:current}})}}},
+      {ref,sha,actor:'luckievan',payload:{inputs:{reviewed_sha}}},
+      {setOutput:(k,v)=>result[k]=v},{env:{...env,POLICY:'linux-pool',...overrides}})
+    return result
+  }
+  for (const [target,policy] of [['pool','local-first'],['02','02'],['03','03']])
+    assert.deepEqual(await check({POLICY:'linux-'+target}),{owner:'hosted',selector:'"ubuntu-24.04"',policy})
+  for (const bad of [{CONTROL_SHA:'other'},{GITHUB_REF_PROTECTED:'false'},{POLICY:'linux-any'}])
+    await assert.rejects(check(bad))
+  await assert.rejects(check({},''))
+  await assert.rejects(check({},sha,'moved'))
+  assert.match(route,/if: steps.linux.outcome == 'skipped'/)
+  assert.match(route,/timeout-minutes: 355/)
+  assert.match(rn,/timeout-minutes: .*inputs.role && 315 \|\| 360/)
 })

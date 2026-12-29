@@ -85,12 +85,12 @@ def install_sdk(temp, sdk, metadata, consumer):
     return env
 
 
-def install_headless(archive):
+def install_headless(archive, *, producer=None):
     from tools.ci.web_receipt import verify
     revision = os.environ['GITHUB_SHA']
     if not re.fullmatch(r'[0-9a-f]{40}', revision) or not re.fullmatch(r'[1-9][0-9]*', os.environ['GITHUB_RUN_ID']):
         raise ValueError('expected a full revision and run ID')
-    verify(archive, os.environ['WEB_RECEIPT'], os.environ['GITHUB_RUN_ID'],
+    verify(archive, os.environ['WEB_RECEIPT'], producer or os.environ['GITHUB_RUN_ID'],
            revision, int(os.environ['GITHUB_RUN_ATTEMPT']))
     source = ROOT / 'packages/axiom-mcp'
     modules = source / 'node_modules'

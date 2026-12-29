@@ -51,7 +51,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: guard
-          sparse-checkout: .github/routing
+          sparse-checkout: |
+            .github/routing
+            tools/ci
           persist-credentials: false
       - name: Verify local capacity and Python
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -75,7 +77,7 @@ jobs:
           BASE: ${{ inputs.base }}
           PARENT: ${{ inputs.parent }}
           MODE: worker
-        run: HEAD="${REVIEW#*:}" python3 -I guard/.github/routing/pr_bundle.py
+        run: HEAD="${REVIEW#*:}" "$AXIOM_MAIN_PYTHON" -I guard/.github/routing/pr_bundle.py
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ inputs.merge }}
@@ -83,6 +85,8 @@ jobs:
           persist-credentials: false
       - name: Verify the same Build 0 tree as the PR
         env:
+          WEB_RECEIPT: ${{ steps.bundle.outputs.web }}
+          WEB_IDENTITY: ${{ steps.bundle.outputs.web_identity }}
           BUNDLE_IDENTITY: ${{ steps.bundle.outputs.identity }}
         working-directory: w${{ github.run_id }}
         shell: bash
@@ -110,4 +114,4 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - if: always() && contains(fromJSON('["mac-ci-arm64-02","mac-ci-arm64-03-Gin"]'), runner.name)
-        run: rm -rf -- "w$GITHUB_RUN_ID" guard
+        run: rm -rf -- "w$GITHUB_RUN_ID" "web$GITHUB_RUN_ID" guard

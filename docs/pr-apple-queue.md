@@ -3,10 +3,12 @@
 The default is GitHub-hosted macos-15. Forks, other authors, other operators and unreviewed revisions stay there. No PR job has Actions write access. The classifier selects iOS ARM64, its optional ARM64 simulator, GT-G0-13,
 native macOS and the Darwin shell checks independently. A single explicitly reviewed lane can still use its
 existing route. Reviewed combinations with a complete supported role set share one
-sandboxed worker and a digest-bound evidence packet. Headless and unsupported
-selections stay hosted. Metadata edits can reuse an equivalent completed PR gate.
+sandboxed worker and a digest-bound evidence packet. Reviewed Headless bundles require the ARM64 SDK and every selected installed
+suite, including the browser. The worker joins the parent Linux Web receipt
+through its live Ubuntu proxy and binds its own native evidence to the child
+run and the same merge tree. Unsupported selections stay hosted. Metadata edits can reuse an equivalent completed PR gate.
 
-## One hosted Mac per PR selection
+## Hosted path for isolated selections
 
 The two mutually exclusive callers in `pr-gate.yml` use the same single
 `macos-15` job in `pr-mac.yml` with a six-hour ceiling. Only the headless

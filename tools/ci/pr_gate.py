@@ -52,8 +52,10 @@ def mac_proof(selection, needs, env):
                 roles.append("mac_host")
             tasks = targets.subset("mac", json.loads(plan["targets"]))
             roles.extend(tasks)
-            if (plan.get("local_bundle") != "true" or mode not in ("hosted", "single")
-                    or not set(tasks) <= targets.LOCAL_MAC
+            if (plan.get("local_bundle") != "true" or mode not in ("hosted", "single", "headless")
+                    or not set(tasks) <= targets.LOCAL_MAC | (targets.mac_consumers.ALL if web else set())
+                    or (job == "headless" and (not web or proof["web"] != web or proof["web_identity"] != outputs["web_identity"]
+                                              or not targets.mac_consumers.validate(tasks, selection)))
                     or proof["roles"] != sorted(roles) or not roles or len(roles) != len(set(roles))
                     or proof["runner"] not in (490, 666) or proof["attempt"] != 1
                     or env["GITHUB_RUN_ATTEMPT"] != "1" or dispatch["attempt"] != 1

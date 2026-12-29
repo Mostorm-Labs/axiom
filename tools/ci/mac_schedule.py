@@ -48,12 +48,12 @@ def seal(directory):
     return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 
-def installed(env, source):
+def installed(env, source, *, producer=None):
     proof = f"{source['run']}:{source['merge']}:{source['attempt']}"
     check(env["NATIVE_PROOF"] == proof and env["NATIVE_SEAL"] == seal(NATIVE),
           "Signed consumer differs from this attempt")
     receipt = env["WEB_RECEIPT"]
-    web_receipt.verify(ARCHIVE, receipt, source["run"], source["merge"], source["attempt"])
+    web_receipt.verify(ARCHIVE, receipt, producer or source["run"], source["merge"], source["attempt"])
     with zipfile.ZipFile(ARCHIVE) as archive:
         manifest = archive.read("manifest.json")
     metadata = json.loads(manifest)
@@ -514,8 +514,38 @@ def run(env):
             print(role, "|", elapsed, file=output)
 
 
+def reviewed_plan(identity, env):
+    source = targets.identity(env)
+    check(source == dict(run=str(identity["child"]), attempt=1, merge=identity["merge"], tree=identity["tree"])
+          and identity["attempt"] == 1 and identity["parent"] != identity["child"],
+          "Wrong reviewed consumer")
+    chosen = mac_consumers.validate(identity["roles"], ["headless"])
+    inputs = installed(env, source, producer=str(identity["parent"]))
+    return dict(source=source, devices=[k for k,v in IOS.items() if v in identity["roles"]],
+                suites=chosen, inputs=inputs, parent=identity["parent"])
+
+
+def run_reviewed(identity, env):
+    # Apple slices have already run in their own isolated homes. Never rebuild them here.
+    from tools.ci import headless_native, test_mcp_sdk
+    check(not REPORT.exists(), "Stale reviewed schedule")
+    env["NATIVE_PROOF"] = headless_native.prepare(OUT, env)
+    env["NATIVE_SEAL"] = seal(NATIVE)
+    test_mcp_sdk.install_headless(ARCHIVE, producer=str(identity["parent"]))
+    subprocess.run(["npm", "run", "build"], cwd="packages/axiom-mcp", check=True)
+    schedule = reviewed_plan(identity, env)
+    for role, paths in (("headless", suites(schedule["suites"])), ("browser", {BROWSER: 1})):
+        check(paths and not any((OUT / (role + suffix)).exists() for suffix in (".tap", ".counts")),
+              "Missing suites or stale result")
+        supervise([[tests(role, paths, 1, schedule["source"])]], False)
+        counts(role, paths)
+    with REPORT.open("x") as output:
+        json.dump(dict(plan=schedule, results=evidence(schedule)), output)
+
+
 def verify_schedule(env):
-    expected = plan(env)
+    expected = (reviewed_plan(json.loads(env["BUNDLE_IDENTITY"]), env)
+                if env.get("BUNDLE_IDENTITY") else plan(env))
     results = evidence(expected)
     check(json.loads(REPORT.read_text()) == dict(plan=expected, results=results), "Wrong Mac schedule receipt")
     return expected["suites"], set(results)

@@ -102,6 +102,26 @@ class GateTests(unittest.TestCase):
                 outputs["evidence"] = json.dumps(proof | bad)
                 self.assertFalse(check(selection, needs, env))
 
+    def test_reviewed_headless_requires_matching_web_and_all_suites(self):
+        needs = combined(MAC)
+        tasks = sorted(targets.mac_consumers.ALL)
+        plan = needs["classify"]["outputs"]
+        plan.update(local_bundle="true", targets=json.dumps(tasks), groups='["mac"]')
+        outputs = needs["headless"]["outputs"]
+        proof = dict(parent=42, child=88, proxy=100, job=101, runner=666, attempt=1,
+                     base="base", head="head", tree=TREE, merge=ENV["GITHUB_SHA"],
+                     inner="a"*64, outer="sha256:"+"b"*64, artifact=17, web=WEB, web_identity=ARCHIVE,
+                     roles=sorted(json.loads(plan["apple_targets"]) + ["mac_host"] + tasks))
+        with tempfile.TemporaryDirectory() as root:
+            event = Path(root) / "event.json"
+            event.write_text(json.dumps(dict(pull_request=dict(base=dict(sha="base"),head=dict(sha="head")))))
+            env = ENV | dict(GITHUB_EVENT_PATH=str(event), GITHUB_RUN_ATTEMPT="1")
+            outputs["evidence"] = json.dumps(proof)
+            self.assertTrue(check(MAC, needs, env))
+            for bad in [dict(web="wrong"), dict(web_identity="wrong"), dict(roles=proof["roles"][:-1])]:
+                outputs["evidence"] = json.dumps(proof | bad)
+                self.assertFalse(check(MAC, needs, env))
+
     def test_windows_native_gate_requires_independent_adapter_and_consumers(self):
         needs = combined(["windows"])
         needs["classify"]["outputs"]["targets"] = '["windows-link"]'

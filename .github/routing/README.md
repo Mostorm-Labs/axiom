@@ -377,6 +377,19 @@ subsequent delivery. Cleanup still uses the selected owner and original run.
 API reads and publication cannot be atomic. Keep tag mutations locked during
 delivery. Inspect existing drafts and package receipts after any interruption.
 
+For a local full manual build use protected main or the protected publication
+tag at the current main SHA. Supply that exact reviewed_sha on attempt 1.
+The operator and control workflow must match the reviewed source. Ubuntu owns
+the private transfer and publication steps. AXIOM_MAC_POLICY selects validation
+and the approved AXIOM_RELEASE_MAC_POLICY / AXIOM_RELEASE_MAC_TARGETS pair
+selects publication (02 / 02, 03 / 03 or local-first / 02,03). The native
+producer checks the live repository job, Default group 1, runner ID, labels,
+commit and tree before building. Organization inventory access is unnecessary.
+Manual staging never authorizes encrypted tag inspection. The standalone
+Apple queue child has 315 minutes within its 355-minute controller, leaving
+time for admission, unassigned cancellation and cleanup. Direct native
+production keeps its independent 360-minute limit.
+
 Before rollout verify 02 has axiom-delivery-490 and 03 has mac-ci-arm64-03.
 The shared labels alone cannot return later jobs to 03. Until qualified,
 select a qualified pinned owner or hosted lane. Keep the PR pool unchanged.

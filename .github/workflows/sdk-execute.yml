@@ -96,7 +96,7 @@ jobs:
     with:
       role: g0
       evidence: ${{ needs.regression-proof.outputs.evidence }}
-      policy: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && needs.mac-owner.outputs.policy || github.event_name != 'push' && vars.AXIOM_MAC_POLICY || '' }}
+      policy: ${{ (inputs.web_preview == 'off' || github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && needs.mac-owner.outputs.policy || github.event_name != 'push' && vars.AXIOM_MAC_POLICY || '' }}
       formal: ${{ github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish' }}
       build: ${{ needs.identity.outputs.build_number }}
       cadence: RELEASE
@@ -119,7 +119,7 @@ jobs:
     with:
       role: g1
       evidence: ${{ needs.regression-proof.outputs.evidence }}
-      policy: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && needs.mac-owner.outputs.policy || github.event_name != 'push' && vars.AXIOM_MAC_POLICY || '' }}
+      policy: ${{ (inputs.web_preview == 'off' || github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && needs.mac-owner.outputs.policy || github.event_name != 'push' && vars.AXIOM_MAC_POLICY || '' }}
       formal: ${{ github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish' }}
       build: ${{ needs.identity.outputs.build_number }}
       cadence: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 'RELEASE' || 'NIGHTLY' }}
@@ -183,11 +183,18 @@ jobs:
             }
             const ids = new Map([['mac-ci-arm64-02', 490], ['mac-ci-arm64-03-Gin', 666]])
             const attempt = Number(GITHUB_RUN_ATTEMPT)
-            if (context.eventName === 'push') {
+            if (context.eventName === 'push' || RUNNER_OS === 'Linux') {
+              const manual = context.eventName === 'workflow_dispatch'
+              if (manual) {
+                const {data} = await github.rest.repos.getCommit({...context.repo,ref:'refs/heads/main'})
+                if (data.sha !== context.sha || context.payload.inputs.reviewed_sha !== context.sha ||
+                    context.actor !== 'luckievan' || process.env.GITHUB_WORKFLOW_SHA !== context.sha)
+                  throw Error('Unreviewed Linux coordinator')
+              }
               if (MAC_SCOPE !== 'hosted' || RUNNER_ENVIRONMENT !== 'github-hosted' ||
                   RUNNER_OS !== 'Linux' || RUNNER_ARCH !== 'X64' || attempt !== 1 ||
                   GITHUB_REPOSITORY !== 'Mostorm-Labs/axiom' || GITHUB_REPOSITORY_ID !== '1306396623' ||
-                  process.env.GITHUB_REF_PROTECTED !== 'true' || !context.ref.startsWith('refs/tags/v') ||
+                  process.env.GITHUB_REF_PROTECTED !== 'true' || (!(manual && context.ref === 'refs/heads/main') && !context.ref.startsWith('refs/tags/v')) ||
                   !['protocol-candidate','Build and verify web','verify-release','publish',
                     'publish-web-first','publish-mcp','publish-protocol','Notify WeCom of the SDK publication'].includes(MAC_JOB))
                 throw Error('Unexpected protected Linux release job')
@@ -408,6 +415,13 @@ jobs:
           PUBLISH: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') }}
           PROTECTED: ${{ github.ref_protected }}
           MODE: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && (vars.AXIOM_RELEASE_MAC_POLICY || '02') || (!inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview == 'off' && 'hosted') || vars.AXIOM_MAC_POLICY }}
+          CHECK_POLICY: ${{ vars.AXIOM_MAC_POLICY }}
+          REVIEWED_FULL: >-
+            ${{ github.event_name == 'workflow_dispatch' && github.actor == 'luckievan' &&
+            github.actor == github.triggering_actor && github.run_attempt == 1 && github.ref_protected &&
+            inputs.reviewed_sha == github.sha && github.sha == fromJSON(toJSON(job)).workflow_sha &&
+            (github.ref == 'refs/heads/main' || (inputs.publish_release && startsWith(github.ref, 'refs/tags/v'))) &&
+            !inputs.protocol_validate && !inputs.protocol_publish && !inputs.browser_probe_only && inputs.web_preview == 'off' }}
           FULL_RELEASE: ${{ github.event_name == 'push' || inputs.publish_release }}
           STORE_URL: ${{ vars.AXIOM_STORE_URL }}
           CAPABLE: ${{ vars.AXIOM_RELEASE_MAC_TARGETS }}
@@ -625,7 +639,7 @@ jobs:
       role: owner
       evidence: ${{ needs.regression-proof.outputs.evidence }}
       cadence: RELEASE
-      policy: ${{ needs.identity.outputs.target }}
+      policy: ${{ github.event_name == 'workflow_dispatch' && contains(fromJSON('["pool","02","03"]'), needs.identity.outputs.apple) && format('linux-{0}', needs.identity.outputs.apple) || needs.identity.outputs.target }}
       formal: ${{ needs.identity.outputs.fallback != 'true' }}
       build: ${{ needs.identity.outputs.build_number }}
 
@@ -1246,6 +1260,7 @@ jobs:
     if: >-
       !cancelled() && needs.identity.result == 'success' && needs.mac-owner.result == 'success' &&
       needs.mac-owner.outputs.owner == 'hosted' &&
+      (needs.identity.outputs.apple == 'hosted' || needs.mac-owner.outputs.selector == '"ubuntu-24.04"') &&
       (github.event_name != 'push' || (github.ref_protected && needs.identity.outputs.recipient != '')) &&
       github.event_name != 'pull_request' && !inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
     needs: [identity, mac-owner]

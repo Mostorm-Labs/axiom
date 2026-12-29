@@ -18,7 +18,17 @@ class QueueTests(TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def test_multi_lane_and_headless_stay_hosted_for_reviewed_pairs(self):
+    def test_reviewed_headless_bundle(self):
+        from tools.ci import targets
+        suites = targets.mac_consumers.ALL
+        roles = ['macos-arm64','ios-arm64','ios-simulator-arm64','adapter']
+        plan = dict(mac='headless', selected=['headless','mac_host'], targets=sorted(suites), apple_targets=roles)
+        self.assertEqual(targets.bundle_roles(plan), sorted(roles + ['mac_host'] + list(suites)))
+        self.assertFalse(targets.bundle_roles(dict(plan, apple_targets=roles[1:])))
+        with self.assertRaises(ValueError):
+            targets.bundle_roles(dict(plan, targets=sorted(suites - {'w5-browser'})))
+
+    def test_legacy_single_role_classifier_excludes_bundles(self):
         mac = 'sdk/macos/impl.mm'
         headless = 'verification/w5-headless/owner.test.mjs'
         for paths, roles in [([mac], ['macos-arm64']), ([headless], []), ([mac, headless], []),

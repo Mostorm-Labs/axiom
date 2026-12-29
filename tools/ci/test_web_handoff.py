@@ -36,6 +36,19 @@ class Join(TestCase):
                          digest='sha256:' + self.outer)
         self.items = [self.item]
 
+    def test_exact_live_proxy_only(self):
+        name = 'headless / Apple request bundle merge macos-arm64,w5-browser,w5-owner'
+        proxy = dict(self.mac, name=name, labels=['ubuntu-24.04'])
+        def read():
+            return handoff.producer(self.fetch, '7', 1, 'h', 'mac-ci-arm64-02', proxy=(4,name))
+        self.jobs[1] = [self.web, proxy]
+        self.assertEqual(read()[0], 1)
+        for others in ([self.mac, proxy], [proxy, proxy], [dict(proxy, id=9)],
+                       [dict(proxy, status='completed')], [dict(proxy, labels=['macos-15'])]):
+            self.jobs[1] = [self.web, *others]
+            with self.assertRaises(ValueError):
+                read()
+
     def fetch(self, path):
         if path.startswith('git/ref/pull/8/'):
             return self.refs[path.split('/')[-1]]

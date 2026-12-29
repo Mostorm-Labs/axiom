@@ -49,7 +49,17 @@ class MacPolicy(TestCase):
             with self.assertRaises(ValueError):
                 policy.plan(env | change)
 
-    def test_full_manual_publication_cannot_select_local(self):
+    def test_reviewed_manual_preserves_transfer_and_separate_producer(self):
+        for mode, allowed, target in [('02','02','02'),('03','03','03'),('local-first','02,03','pool')]:
+            env = dict(self.env, FULL_RELEASE='true', REVIEWED_FULL='true', MODE=mode, CAPABLE=allowed)
+            self.assertEqual(policy.plan(env), 'hosted')
+            self.assertEqual(policy.apple_target(env), target)
+            self.assertEqual(policy.apple_target(dict(env, PUBLISH='false', CHECK_POLICY=mode)), target)
+            for key in ('PROTECTED','STORAGE','NPM','NOTIFY','REVIEWED_FULL'):
+                with self.assertRaises(ValueError):
+                    policy.plan(dict(env, **{key:'false'}))
+
+    def test_unreviewed_full_manual_publication_cannot_select_local(self):
         env = dict(self.env, FULL_RELEASE='true', MODE='hosted', CAPABLE='hosted')
         self.assertEqual(policy.plan(env), 'hosted')
         for change in (dict(MODE='auto'), dict(CAPABLE='02,hosted'), dict(MODE='02', CAPABLE='02')):

@@ -36,7 +36,7 @@ def plan(env):
     target = choose(mode, allowed, int(env['GITHUB_RUN_ID']))
     if formal:
         sealed = env.get('SEALED') == 'true'
-        if sealed:
+        if sealed or env.get('REVIEWED_FULL') == 'true':
             apple_target(env)
             target = 'hosted'  # Ubuntu owns the protected handoff and publishers.
         elif env.get('FULL_RELEASE') == 'true' and (mode != 'hosted' or allowed != {'hosted'}):
@@ -51,7 +51,9 @@ def plan(env):
 
 def apple_target(env):
     # The Linux handoff owner is independent of the native producer.
-    if env.get('SEALED') != 'true':
+    if env.get('REVIEWED_FULL') == 'true' and env['PUBLISH'] != 'true':
+        return choose(env.get('CHECK_POLICY') or 'local-first', {'02','03','hosted'}, int(env['GITHUB_RUN_ID']))
+    if env.get('SEALED') != 'true' and env.get('REVIEWED_FULL') != 'true':
         return 'hosted'
     approved = {('local-first', '02,03'): 'pool', ('02', '02'): '02',
                 ('03', '03'): '03', ('hosted', 'hosted'): 'hosted'}

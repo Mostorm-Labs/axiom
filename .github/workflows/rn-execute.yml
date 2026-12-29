@@ -130,7 +130,7 @@ jobs:
       (inputs.owner == '490' || inputs.target == '02') && '{"group":"Default","labels":["self-hosted","macOS","ARM64","axiom-delivery-490"]}' ||
         (inputs.owner == '666' || inputs.target == '03') && '{"group":"Default","labels":["self-hosted","macOS","ARM64","mac-ci-arm64-03"]}' ||
         '{"group":"Default","labels":["self-hosted","macOS","ARM64"]}') }}
-    timeout-minutes: 360
+    timeout-minutes: ${{ inputs.role && 315 || 360 }}
     outputs:
       validation: ${{ steps.validation.outputs.proof }}
       semantic: ${{ steps.semantic.outcome }}
@@ -259,7 +259,15 @@ jobs:
               const {data} = await github.rest.repos.getCommit({...context.repo,ref:context.ref})
               if (data.sha !== context.sha) throw Error('Release tag changed')
             }
-            if (context.eventName === 'push' || MAC_JOB === 'local apple') {
+            if (context.eventName === 'push' || MAC_JOB === 'local apple' ||
+                (MAC_JOB === 'native-sdk / native (apple)' && MAC_SCOPE !== 'hosted')) {
+              if (context.eventName !== 'push' && MAC_JOB !== 'local apple') {
+                if (context.eventName !== 'workflow_dispatch' || context.actor !== 'luckievan' ||
+                    process.env.GITHUB_REF_PROTECTED !== 'true' || context.payload.inputs.reviewed_sha !== context.sha ||
+                    (context.ref !== 'refs/heads/main' && !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref)))
+                  throw Error('Unreviewed manual Apple producer')
+                core.exportVariable('AXIOM_MANUAL_REVIEW', context.sha)
+              }
               const {data:main} = await github.rest.repos.getCommit({...context.repo,ref:'refs/heads/main'})
               if (main.sha !== context.sha || process.env.CONTROL_SHA !== main.sha ||
                   process.env.GITHUB_WORKFLOW_SHA !== main.sha ||
@@ -526,7 +534,7 @@ jobs:
           PYTHON
           echo "proof=$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$GITHUB_REF" >> "$GITHUB_OUTPUT"
       - name: Remove portable staging on this producer even on failure
-        if: always() && github.event_name != 'push' && env.PORTABLE == 'true' && runner.environment == 'github-hosted'
+        if: always() && github.event_name != 'push' && env.PORTABLE == 'true' && (runner.environment == 'github-hosted' || steps.mac_identity.outcome == 'success')
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |

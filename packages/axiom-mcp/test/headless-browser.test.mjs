@@ -132,7 +132,18 @@ test('real Chrome hands off to MCP Headless and reopens full checkpoint', {skip:
     const nativeRevision=process.env.AXIOM_W5_PR_NATIVE_REVISION ??
       JSON.parse(await readFile(path.join(native,'native-manifest.json'),'utf8')).source_revision;
     if(process.env.AXIOM_W5_PR_NATIVE_REVISION!==undefined){
-      assert.equal(process.env.GITHUB_EVENT_NAME,'pull_request');
+      if(process.env.GITHUB_EVENT_NAME==='workflow_dispatch'){
+        assert.equal(process.env.GITHUB_WORKFLOW_REF,'Mostorm-Labs/axiom/.github/workflows/pr-apple-local.yml@refs/heads/main');
+        assert.equal(process.env.AXIOM_PR_APPLE_BUILD,'1');
+        assert.equal(process.env.GITHUB_RUN_ATTEMPT,'1');
+        const bundle=JSON.parse(process.env.BUNDLE_IDENTITY);
+        assert.equal(String(bundle.child),process.env.GITHUB_RUN_ID);
+        assert.equal(bundle.merge,nativeRevision);
+        assert.equal(bundle.attempt,1);
+        assert.notEqual(bundle.parent,bundle.child);
+        assert.ok(bundle.roles.includes('w5-browser')&&bundle.roles.includes('macos-arm64'));
+        assert.equal(process.env.WEB_RECEIPT.split(':').slice(0,3).join(':'),[bundle.parent,nativeRevision,1].join(':'));
+      }else assert.equal(process.env.GITHUB_EVENT_NAME,'pull_request');
       assert.match(nativeRevision,/^[0-9a-f]{40}$/);
       assert.equal(nativeRevision,process.env.GITHUB_SHA);
       const {createHeadlessController}=await import('../../../sdk/native/node/controller.mjs');

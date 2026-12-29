@@ -62,7 +62,7 @@ def unique(items, name):
     return matches[0] if matches else None
 
 
-def producer(get, run, attempt, head, runner):
+def producer(get, run, attempt, head, runner, *, proxy=None):
     # The existing capacity controller may retry *only* an unassigned Mac.
     # GitHub copies successful jobs into the retry with a NEW job id and
     # run_attempt, but the original runner, timestamps and steps. Only follow
@@ -77,7 +77,17 @@ def producer(get, run, attempt, head, runner):
         if len(jobs) != page['total_count'] or any(
                 str(j['run_id']) != run or j['run_attempt'] != number or j['head_sha'] != head for j in jobs):
             raise ValueError('Truncated or unrelated workflow jobs')
-        mac = unique(jobs, MAC)
+        if proxy:
+            other = unique(jobs, MAC)
+            if attempt != 1 or (other and (other.get('runner_id') or other.get('steps')
+                    or other.get('runner_name') or other['status'] == 'in_progress'
+                    or other['conclusion'] not in (None, 'skipped'))):
+                raise ValueError('Conflicting hosted consumer')
+            mac = unique(jobs, proxy[1])
+            if not mac or mac['id'] != proxy[0] or not mac['name'].startswith('headless / Apple request bundle '):
+                raise ValueError('Missing reviewed proxy')
+        else:
+            mac = unique(jobs, MAC)
         if not mac:
             raise ValueError('Missing hosted Mac')
         if number == attempt:
@@ -86,7 +96,8 @@ def producer(get, run, attempt, head, runner):
             if (mac['status'] != 'in_progress' or mac['conclusion'] is not None
                     or not mac['started_at'] or mac['completed_at'] is not None
                     or mac['id'] <= 0 or mac['runner_id'] <= 0 or not runner
-                    or mac['runner_name'] != runner or mac['labels'] != ['macos-15']):
+                    or (not proxy and mac['runner_name'] != runner)
+                    or mac['labels'] != (['ubuntu-24.04'] if proxy else ['macos-15'])):
                 raise ValueError('No live hosted Mac for this attempt and runner')
             job_ids.extend((mac['id'], mac['runner_id']))
         if number < attempt and (mac['conclusion'] != 'cancelled' or mac['steps'] or mac['runner_id'] != 0
@@ -185,7 +196,7 @@ def browser_copy(get, run, number, head, merge, tree, sdk):
 
 
 def join(get, run, attempt, head, merge, tree, dest, *, runner, ref,
-         timeout=900, clock=time.monotonic, sleep=time.sleep, portable=False, project=False):
+         timeout=900, clock=time.monotonic, sleep=time.sleep, portable=False, project=False, proxy=None):
     deadline = clock() + timeout
     if not re.fullmatch(r'refs/pull/[1-9][0-9]*/merge', ref):
         raise ValueError('Not a pull request merge ref')
@@ -211,7 +222,7 @@ def join(get, run, attempt, head, merge, tree, dest, *, runner, ref,
     while clock() < deadline:
         status = require_current_run()
         require_current_refs()
-        source = producer(get, run, attempt, head, runner)
+        source = producer(get, run, attempt, head, runner, proxy=proxy)
         number, jobs, _ = source
         # Keep the current Mac, runner and Web job pinned while the producer
         # finishes. Prior attempts may only be discovered after it completes.
@@ -247,7 +258,7 @@ def join(get, run, attempt, head, merge, tree, dest, *, runner, ref,
     if artifact(get, run, number, head, merge, tree) != item:
         raise ValueError('Web artifact changed during download')
     require_current_refs()
-    if producer(get, run, attempt, head, runner) != source:
+    if producer(get, run, attempt, head, runner, proxy=proxy) != source:
         raise ValueError('Web producer or Mac changed during download')
     final = require_current_run()
     if clock() >= deadline:

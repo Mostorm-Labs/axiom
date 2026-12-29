@@ -7,7 +7,7 @@ if [[ "$ROLE" == bundle ]]; then
   for role in $selected; do
     case "$role" in
       mac_host|macos-arm64|ios-arm64|ios-simulator-arm64|adapter) ;;
-      apple-*|render-*|metal|ink-work) continue ;;
+      apple-*|render-*|metal|ink-work|w5-*|w6-*) continue ;;
       *) exit 1 ;;
     esac
     mkdir "$HOME/$role"
@@ -20,7 +20,7 @@ if [[ "$ROLE" == bundle ]]; then
   done
   test "$failed" = 0
   if [[ -d "$HOME/macos-arm64/venv" ]]; then
-    export PATH="$HOME/macos-arm64/venv/bin:$PATH"
+    export PATH="$HOME/macos-arm64/venv/bin:$PWD/.deps/node/bin:$PATH"
     export AXIOM_SDK_STORE="$HOME/macos-arm64/store"
   fi
   python3.12 - <<'PYTHON'
@@ -37,12 +37,19 @@ if "adapter" in selected:
 adapter = Path.home() / "reference/verification/evidence/g0/gt-g0-13"
 verify_files(Path("out"), adapter, steps, os.environ, identity["tree"])
 from tools.ci import targets, target_checks
-checks = sorted(set(selected) & targets.LOCAL_MAC)
+checks = sorted(set(selected) & (targets.LOCAL_MAC | targets.mac_consumers.ALL))
+handoff = {}
+if targets.mac_consumers.ALL.intersection(checks):
+    from tools.ci import mac_schedule
+    mac_schedule.run_reviewed(identity, os.environ)
+    handoff = dict(web=os.environ["WEB_RECEIPT"], web_identity=os.environ["WEB_IDENTITY"])
 if checks:
     if sorted(target_checks.mac(checks)) != checks:
         raise ValueError("Not all selected Mac checks ran")
     receipt = dict(targets.identity(os.environ), parent=identity["parent"], executor="mac", passed=checks)
 proof = {"identity":identity}
+if handoff:
+    proof["handoff"] = handoff
 for role in selected:
     if role in checks:
         proof[role] = receipt

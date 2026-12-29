@@ -200,7 +200,7 @@ def dispatch(parent, role, merge):
     # for its classification and reusable workflow expansion.
     for _ in range(120):
         jobs = api(f'runs/{parent}/attempts/1/jobs?per_page=100')['jobs']
-        requests = [j for j in jobs if (j['name'].startswith(f'mac_bundle / Apple request bundle {merge} ')
+        requests = [j for j in jobs if (j['name'].startswith((f'mac_bundle / Apple request bundle {merge} ', f'headless / Apple request bundle {merge} '))
                     if role == 'bundle' else j['name'].endswith(f' / Apple request {role} {merge}'))]
         if requests:
             break
@@ -287,7 +287,7 @@ def prepare(parent):
     # Wait for the trusted routing decision before expanding the legacy matrix.
     for _ in range(120):
         jobs = api(f'runs/{parent}/attempts/1/jobs?per_page=100')['jobs']
-        bundle = [j for j in jobs if j['name'].startswith(f'mac_bundle / Apple request bundle {merge} ')]
+        bundle = [j for j in jobs if j['name'].startswith((f'mac_bundle / Apple request bundle {merge} ', f'headless / Apple request bundle {merge} '))]
         if any(j['status'] == 'in_progress' for j in bundle):
             roles = ['bundle']
             break

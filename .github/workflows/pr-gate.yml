@@ -33,7 +33,7 @@ jobs:
       bundle_roles: ${{ steps.select.outputs.bundle_roles }}
       local_bundle: >-
         ${{ steps.select.outputs.bundle_ready == 'true' && github.run_attempt == 1 &&
-        (steps.select.outputs.mac == 'hosted' || steps.select.outputs.mac == 'single') &&
+        (steps.select.outputs.mac == 'hosted' || steps.select.outputs.mac == 'single' || steps.select.outputs.mac == 'headless') &&
         steps.select.outputs.bundle_roles != '' && steps.select.outputs.bundle_roles != '[]' &&
         vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02') ||
         ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03') ||
@@ -383,6 +383,8 @@ jobs:
     if: needs.classify.outputs.mac == 'headless'
     uses: ./.github/workflows/pr-mac.yml
     with:
+      bundle_roles: ${{ needs.classify.outputs.bundle_roles }}
+      local_bundle: ${{ needs.classify.outputs.local_bundle == 'true' }}
       selected: ${{ needs.classify.outputs.selected }}
       apple_targets: ${{ needs.classify.outputs.apple_targets }}
       simulator: ${{ needs.classify.outputs.simulator }}

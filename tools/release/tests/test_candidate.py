@@ -42,6 +42,12 @@ class Candidate(TestCase):
                        GITHUB_JOB='native', RUNNER_OS='macOS', RUNNER_ARCH='ARM64',
                        RUNNER_ENVIRONMENT='self-hosted', RUNNER_NAME=name, AXIOM_RELEASE_MAC_ID=identity,
                        AXIOM_MAC_SCOPE=scope, DELIVER='true')
+            manual = dict(env, GITHUB_EVENT_NAME='workflow_dispatch', AXIOM_MANUAL_REVIEW=SHA, AXIOM_RECIPIENT='')
+            self.assertTrue(apple_source.manual(manual))
+            self.assertFalse(apple_source.release(manual))
+            self.assertFalse(candidate.trusted(manual))
+            for key in ('AXIOM_MANUAL_REVIEW','CONTROL_SHA','RUNNER_NAME','GITHUB_REF_PROTECTED','GITHUB_ACTOR'):
+                self.assertFalse(apple_source.manual(dict(manual, **{key:'wrong'})))
             self.assertTrue(apple_source.release(env))
             self.assertTrue(apple_source.release(dict(env, AXIOM_MAC_SCOPE='pool')))
             self.assertFalse(candidate.trusted(env))

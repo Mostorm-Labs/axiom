@@ -17,6 +17,18 @@ for key in GITHUB_ACTIONS GITHUB_EVENT_NAME GITHUB_WORKFLOW_REF GITHUB_RUN_ID GI
   exec_env+=("$key=${!key}")
 done
 if [[ "$ROLE" == bundle ]]; then
+  if [[ -n "${WEB_RECEIPT:-}" ]]; then
+    /usr/bin/codesign --verify --strict -R='anchor apple generic and identifier "com.google.Chrome" and certificate leaf[subject.OU] = "EQHXZ8M8AV"' "/Applications/Google Chrome.app"
+    test ! -e out
+    mkdir out
+    mv "$GITHUB_WORKSPACE/web$GITHUB_RUN_ID" out/mcp-sdk
+    exec_env+=("WEB_RECEIPT=$WEB_RECEIPT" "WEB_IDENTITY=$WEB_IDENTITY")
+    # Only the reviewed installed tests need loopback and a private Chrome profile.
+    cat >> "$root/build.sb" <<'PROFILE'
+(allow network-bind network-inbound (local ip "localhost:*"))
+(allow file-read-data (subpath "/Applications/Google Chrome.app"))
+PROFILE
+  fi
   exec_env+=("BUNDLE_IDENTITY=$BUNDLE_IDENTITY" AXIOM_PR_APPLE_BUILD=1)
 fi
 /usr/bin/nice -n 15 /usr/bin/env -i "${exec_env[@]}" /usr/bin/sandbox-exec -D ROOT="$root" -D TREE="$(pwd -P)" \
