@@ -42,12 +42,22 @@ class Candidate(TestCase):
                        GITHUB_JOB='native', RUNNER_OS='macOS', RUNNER_ARCH='ARM64',
                        RUNNER_ENVIRONMENT='self-hosted', RUNNER_NAME=name, AXIOM_RELEASE_MAC_ID=identity,
                        AXIOM_MAC_SCOPE=scope, DELIVER='true')
-            manual = dict(env, GITHUB_EVENT_NAME='workflow_dispatch', AXIOM_MANUAL_REVIEW=SHA, AXIOM_RECIPIENT='')
+            manual = dict(env, GITHUB_EVENT_NAME='workflow_dispatch', AXIOM_MANUAL_REVIEW=SHA)
             self.assertTrue(apple_source.manual(manual))
             self.assertFalse(apple_source.release(manual))
             self.assertFalse(candidate.trusted(manual))
-            for key in ('AXIOM_MANUAL_REVIEW','CONTROL_SHA','RUNNER_NAME','GITHUB_REF_PROTECTED','GITHUB_ACTOR'):
+            for key in ('AXIOM_MANUAL_REVIEW','AXIOM_RECIPIENT','CONTROL_SHA','RUNNER_NAME','GITHUB_REF_PROTECTED','GITHUB_ACTOR'):
                 self.assertFalse(apple_source.manual(dict(manual, **{key:'wrong'})))
+            self.assertFalse(apple_source.manual(dict(manual, AXIOM_RECIPIENT='')))
+            self.assertFalse(apple_source.manual(dict(manual, AXIOM_STORE_TOKEN='leaked')))
+            with TemporaryDirectory() as temp, patch.dict(os.environ, manual, RUNNER_TEMP=temp):
+                self.assertEqual(age_tool.cache_root(), Path(temp)/('sdk-'+RUN)/'age')
+                self.assertEqual(delivery.stage_path(), Path(temp)/('axiom-delivery-'+RUN))
+            with TemporaryDirectory() as temp, patch.dict(os.environ, manual | {'AXIOM_RECIPIENT': ''}, RUNNER_TEMP=temp):
+                with self.assertRaises(ValueError):
+                    age_tool.cache_root()
+                with self.assertRaises(ValueError):
+                    delivery.stage_path()
             self.assertTrue(apple_source.release(env))
             self.assertTrue(apple_source.release(dict(env, AXIOM_MAC_SCOPE='pool')))
             self.assertFalse(candidate.trusted(env))

@@ -124,7 +124,8 @@ def cache_root():
         return temp / 'axiom-age'
     if os.getenv('GITHUB_JOB') == 'native':
         import runpy
-        if runpy.run_path(str(Path(__file__).with_name('apple_source.py')))['release'](os.environ):
+        source = runpy.run_path(str(Path(__file__).with_name('apple_source.py')))
+        if source['release'](os.environ) or source['manual'](os.environ):
             return temp / ('sdk-' + os.environ['GITHUB_RUN_ID']) / 'age'
     if os.getenv('GITHUB_JOB') == 'build-windows':
         import runpy

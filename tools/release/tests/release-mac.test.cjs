@@ -42,7 +42,7 @@ async function verify(job, overrides={}, patch={}, response) {
 
 test('SDK and RN use the same pre-checkout proof for both members of Default',async()=>{
   // The protected Linux guard and native revision guard precede the shared assignment proof.
-  assert.equal(verifier(sdk).replace(/            if \(context.eventName === 'push' \|\| RUNNER_OS === 'Linux'\) \{[\s\S]*?\n            \}\n/,''),verifier(rn).replace(/            if \(context.eventName === 'push' \|\| RUNNER_ENVIRONMENT === 'self-hosted' \|\| MAC_SCOPE !== 'hosted'\) \{[\s\S]*?\n            \}\n/,''))
+  assert.equal(verifier(sdk).replace(/            if \(context.eventName === 'push' \|\| RUNNER_OS === 'Linux'\) \{[\s\S]*?\n            \}\n/,''),verifier(rn).replace(/            if \(context.eventName === 'push' \|\| MAC_JOB === 'native-sdk \/ native \(apple\)' \|\| RUNNER_ENVIRONMENT === 'self-hosted' \|\| MAC_SCOPE !== 'hosted'\) \{[\s\S]*?\n            \}\n/,''))
   for (const job of historical.slice(0,2)) {
     await verify(job)
     await verify({...job,...mac})
@@ -206,8 +206,8 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
     assert.doesNotMatch(block,/AXIOM_HANDOFF_KEY|AXIOM_XFER_|AXIOM_SEALED_IDENTITY|AXIOM_NPM_TOKEN/)
   }
   assert.match(sdk,/verify-release:\n    if: >-[\s\S]*?needs.handoff.outputs.proof[\s\S]*?    environment: .*'axiom-verify-2110'/)
-  assert.match(sdk,/working-directory: guard[\s\S]*local_delivery relay-apple/)
-  assert.doesNotMatch(rn, /AXIOM_STORE_TOKEN|secrets\./)
+  assert.match(sdk,/apple-relay:\n    needs: \[identity, native-sdk\][\s\S]*?runs-on: ubuntu-24\.04\n    environment: axiom-apple-relay[\s\S]*?python3 -I -B guard\/tools\/release\/local_delivery\.py relay-apple/)
+  assert.doesNotMatch(rn, /AXIOM_STORE_TOKEN|secrets\.|manual-apple\.tar/)
   assert.match(sdk,/if: github.event_name == 'push'[\s\S]*registry_receipt.py --verify-push/)
   assert.match(sdk,/Verified protocol packet [\s\S]*exchange restore protocol-artifact/)
   assert.match(sdk,/python3 -m tools.release.release_assets/)
@@ -216,10 +216,6 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
       const step=upload.split('\n      - ')[0]
       assert.match(step,/^[a-f0-9]{40}\n/)
       if (text === rn && !step.includes('sealed.age')) {
-        if (step.includes('manual-apple.tar')) {
-          assert.match(step,/path: .*manual-apple\.tar\n +retention-days: 1[\s\S]*if-no-files-found: error\n +overwrite: false/)
-          continue
-        }
         assert.match(step,/path: (w\$\{\{ github.run_id \}\}\/out\/install-(ios-(simulator-)?arm64|android-(x86_64|arm64-v8a))\/native-manifest.json|a\$\{\{ github.run_id \}\}\/verification\/evidence\/g0\/gt-g0-13)\n/)
         assert.match(step,/retention-days: 1(?:\n|$)/)
         assert.match(step,/if-no-files-found: error/)
@@ -285,7 +281,7 @@ test('the protected tag writes Web first and only advances from verified results
   assert.ok(run('validate-windows',{},manual,{...publish,publish_release:false}))
   const gates = {'release-semantic':{result:'success'}}
   assert.ok(run('handoff',gates,manual,publish))
-  for (const predecessor of ['build-windows','windows-relay'])
+  for (const predecessor of ['build-windows','windows-relay','apple-relay'])
     for (const result of ['failure','skipped','cancelled'])
       assert.ok(!run('handoff',{...gates,[predecessor]:{result}},manual,publish))
   for(const name of ['build-windows','native-sdk']) {
@@ -591,7 +587,7 @@ test('reviewed manual coordinator binds current main and never dispatches a Mac 
       {setOutput:(k,v)=>result[k]=v},{env:{...env,POLICY:'linux-pool',...overrides}})
     return result
   }
-  for (const [target,policy] of [['pool','local-first'],['02','02'],['03','03']])
+  for (const [target,policy] of [['pool','local-first'],['02','02'],['03','03'],['hosted','hosted']])
     assert.deepEqual(await check({POLICY:'linux-'+target}),{owner:'hosted',selector:'"ubuntu-24.04"',policy})
   for (const bad of [{CONTROL_SHA:'other'},{GITHUB_REF_PROTECTED:'false'},{POLICY:'linux-any'}])
     await assert.rejects(check(bad))

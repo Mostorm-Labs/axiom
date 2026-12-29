@@ -120,7 +120,7 @@ test('only the SDK wrapper forwards named secrets and RN receives zero secrets',
   for (const line of normal.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
     assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.11\.0' && github.ref_protected/)
   }
-  for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff,'AXIOM_WINDOWS_RELAY_IDENTITY']]]) {
+  for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff,'AXIOM_WINDOWS_RELAY_IDENTITY','AXIOM_APPLE_RELAY_IDENTITY']]]) {
     const declarations = bindings(file,'workflow_call',keys)
     for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff].includes(key)))
   }
@@ -130,10 +130,10 @@ test('age is staged before every sealed operation, outside identity and token st
   function job(file, name) {
     return read(file).split('\n  '+name+':\n')[1].split(/\n  \S/)[0]
   }
-  function isolated(body) {
+  function isolated(body, pattern = /if: github.event_name == 'push'/) {
     const steps = body.split(/^      - /m).filter(s => s.includes('age_tool.py prepare'))
     assert.equal(steps.length, 1)
-    assert.match(steps[0], /if: github.event_name == 'push'/)
+    assert.match(steps[0], pattern)
     assert.match(steps[0], /timeout-minutes: 5\n/)
     assert.doesNotMatch(steps[0], /env:|secrets|token|continue-on-error/i)
   }
@@ -151,8 +151,11 @@ test('age is staged before every sealed operation, outside identity and token st
     assert.ok(stage > body.indexOf('steps:') && stage < body.indexOf(operation), name)
   }
   assert.match(sdkJob('build-windows'), /round.ps1 signed[\s\S]*age_tool.py prepare[\s\S]*local_delivery upload/)
+  const appleRelay = sdkJob('apple-relay')
+  isolated(appleRelay, /python3 -I -B guard\/tools\/release\/age_tool\.py prepare/)
+  assert.ok(appleRelay.indexOf('age_tool.py prepare') < appleRelay.indexOf('AXIOM_SEALED_IDENTITY:'))
   const native = job('rn-execute','native')
-  isolated(native)
+  isolated(native, /if: \(github.event_name == 'push' \|\| env.DELIVER == 'true'\) && inputs.recipient != ''/)
   assert.ok(native.indexOf('age_tool.py prepare') < native.indexOf('tools.release.local_delivery apple'))
   const pr = job('p1-windows-native','windows-native')
   assert.match(pr, /age_tool\.py prepare\n[\s\S]+age_tool\.py offline\n/)

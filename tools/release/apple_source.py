@@ -23,8 +23,9 @@ def _source(e, dispatch):
                 and ((dispatch and ref == 'refs/heads/main') or re.fullmatch(r'refs/tags/v[0-9]+\.[0-9]+\.[0-9]+', ref))
                 and re.fullmatch('[0-9a-f]{40}', sha)
                 and re.fullmatch('[1-9][0-9]*', build) and re.fullmatch('[1-9][0-9]*', run)
-                and ((not e.get('AXIOM_RECIPIENT') and e.get('AXIOM_MANUAL_REVIEW') == sha) if dispatch
-                     else re.fullmatch('age1[a-z0-9]{58}', e.get('AXIOM_RECIPIENT', '')))
+                and re.fullmatch('age1[a-z0-9]{58}', e.get('AXIOM_RECIPIENT', ''))
+                and not e.get('AXIOM_STORE_TOKEN')
+                and (not dispatch or e.get('AXIOM_MANUAL_REVIEW') == sha)
                 and all(e.get(k) == v for k, v in dict(
                     GITHUB_REPOSITORY_ID='1306396623', GITHUB_REPOSITORY=repo,
                     GITHUB_ACTOR='luckievan', GITHUB_ACTOR_ID='136231429', GITHUB_TRIGGERING_ACTOR='luckievan',

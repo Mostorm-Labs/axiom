@@ -113,7 +113,9 @@ jobs:
       github.event_name != 'pull_request' && github.run_attempt == 1 &&
        inputs.owner == 'hosted' &&
        inputs.reviewed_sha == github.sha && inputs.release_build_number == format('{0}', github.run_number) &&
-       (github.event_name == 'workflow_dispatch' && (inputs.target == 'hosted' || (github.ref_protected && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))) ||
+       (github.event_name == 'workflow_dispatch' && github.ref_protected && inputs.recipient != '' &&
+        contains(fromJSON('["pool","02","03","hosted"]'), inputs.target) &&
+        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) ||
         (github.event_name == 'push' && github.ref_protected &&
         inputs.recipient && contains(fromJSON('["pool","02","03","hosted"]'), inputs.target) && startsWith(github.ref, 'refs/tags/v'))))
     permissions:
@@ -139,7 +141,7 @@ jobs:
       android_arm: ${{ steps.android_arm.outputs.artifact-id }}
       android_x64: ${{ steps.android_x64.outputs.artifact-id }}
       apple: ${{ steps.apple.outputs.apple }}
-      apple_packet: ${{ steps.apple.outputs.apple && (steps.sealed.outputs.artifact-id && format('{0}:{1}', steps.sealed.outputs.artifact-id, steps.sealed.outputs.artifact-digest) || steps.manual_packet.outputs.artifact-id && format('{0}:{1}', steps.manual_packet.outputs.artifact-id, steps.manual_packet.outputs.artifact-digest)) || '' }}
+      apple_packet: ${{ steps.apple.outputs.apple && steps.sealed.outputs.artifact-id && format('{0}:{1}', steps.sealed.outputs.artifact-id, steps.sealed.outputs.artifact-digest) || '' }}
     env:
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.longpaths
@@ -257,7 +259,7 @@ jobs:
               const {data} = await github.rest.repos.getCommit({...context.repo,ref:context.ref})
               if (data.sha !== context.sha) throw Error('Release tag changed')
             }
-            if (context.eventName === 'push' || RUNNER_ENVIRONMENT === 'self-hosted' || MAC_SCOPE !== 'hosted') {
+            if (context.eventName === 'push' || MAC_JOB === 'native-sdk / native (apple)' || RUNNER_ENVIRONMENT === 'self-hosted' || MAC_SCOPE !== 'hosted') {
               if (context.eventName !== 'push' && MAC_JOB === 'native-sdk / native (apple)') {
                 if (context.eventName !== 'workflow_dispatch' || context.actor !== 'luckievan' ||
                     process.env.GITHUB_REF_PROTECTED !== 'true' || context.payload.inputs.reviewed_sha !== context.sha ||
@@ -379,7 +381,7 @@ jobs:
             const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
             await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
       - name: Stage and verify pinned age without credentials
-        if: github.event_name == 'push' && inputs.recipient != ''
+        if: (github.event_name == 'push' || env.DELIVER == 'true') && inputs.recipient != ''
         timeout-minutes: 5
         working-directory: w${{ github.run_id }}
         run: '"${AXIOM_MAIN_PYTHON:-python}" -I -B tools/release/age_tool.py prepare'
@@ -411,18 +413,12 @@ jobs:
               echo "$key=${!key}" >> "$GITHUB_ENV"
             done
           fi
-      - name: Seal only receipt-bound files for protected push
-        if: github.event_name == 'push' && env.PORTABLE == 'true' && env.DELIVER == 'true'
+      - name: Seal only receipt-bound files
+        if: env.PORTABLE == 'true' && env.DELIVER == 'true'
         working-directory: w${{ github.run_id }}
         env:
           RECEIPT: ${{ steps.apple.outputs.apple }}
         run: python -m tools.release.local_delivery upload
-      - name: Stage receipt-bound manual Apple packet without store credentials
-        if: github.event_name == 'workflow_dispatch' && env.PORTABLE == 'true' && env.DELIVER == 'true'
-        working-directory: w${{ github.run_id }}
-        env:
-          RECEIPT: ${{ steps.apple.outputs.apple }}
-        run: python -m tools.release.local_delivery stage-manual
       - name: Retain only the sealed release packet
         if: env.AXIOM_RECIPIENT && env.PORTABLE == 'true' && env.DELIVER == 'true'
         id: sealed
@@ -430,17 +426,6 @@ jobs:
         with:
           name: axiom-${{ github.run_id }}-1-${{ matrix.platform }}
           path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: error
-          overwrite: false
-      - name: Retain only the verified manual Apple packet
-        if: github.event_name == 'workflow_dispatch' && env.PORTABLE == 'true' && env.DELIVER == 'true'
-        id: manual_packet
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: axiom-manual-${{ github.run_id }}-1-${{ matrix.platform }}
-          path: ${{ runner.temp }}/sealed-${{ github.run_id }}/manual-apple.tar
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
@@ -551,12 +536,12 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
-            const prefixes = ['axiom-delivery-', 'sealed-']
-            if (process.platform === 'win32') prefixes.push('sdk-')
+            const prefixes = ['axiom-delivery-', 'sealed-', 'sdk-']
             for (const prefix of prefixes) {
               const path = require('node:path').join(process.env.RUNNER_TEMP, prefix + context.runId)
               require('node:fs').rmSync(path, {recursive:true,force:true,maxRetries:3})
             }
+            require('node:fs').rmSync(require('node:path').join(process.env.RUNNER_TEMP, 'axiom-age'), {recursive:true,force:true,maxRetries:3})
       - name: Remove isolated Mac checkout
         if: always() && github.event_name != 'push' && steps.mac_identity.outcome == 'success'
         shell: bash

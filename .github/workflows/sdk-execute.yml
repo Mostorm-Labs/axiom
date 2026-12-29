@@ -10,6 +10,8 @@ on:
         required: false
       AXIOM_WINDOWS_RELAY_IDENTITY:
         required: false
+      AXIOM_APPLE_RELAY_IDENTITY:
+        required: false
       AXIOM_STORE_TOKEN:
         required: false
       AXIOM_NPM_TOKEN:
@@ -642,7 +644,7 @@ jobs:
       role: owner
       evidence: ${{ needs.regression-proof.outputs.evidence }}
       cadence: RELEASE
-      policy: ${{ github.event_name == 'workflow_dispatch' && contains(fromJSON('["pool","02","03"]'), needs.identity.outputs.apple) && format('linux-{0}', needs.identity.outputs.apple) || needs.identity.outputs.target }}
+      policy: ${{ github.event_name == 'workflow_dispatch' && !inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off' && github.ref_protected && inputs.reviewed_sha == github.sha && contains(fromJSON('["pool","02","03","hosted"]'), needs.identity.outputs.apple) && format('linux-{0}', needs.identity.outputs.apple) || needs.identity.outputs.target }}
       formal: ${{ needs.identity.outputs.fallback != 'true' }}
       build: ${{ needs.identity.outputs.build_number }}
 
@@ -1272,17 +1274,84 @@ jobs:
     with:
       owner: ${{ needs.mac-owner.outputs.owner }}
       target: ${{ needs.identity.outputs.apple }}
-      recipient: ${{ needs.identity.outputs.recipient }}
+      recipient: ${{ needs.identity.outputs.recipient || (github.event_name == 'workflow_dispatch' && github.ref_protected && inputs.reviewed_sha == github.sha && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && vars.AXIOM_APPLE_RELAY_RECIPIENT) || '' }}
       release_build_number: ${{ needs.identity.outputs.build_number }}
       reviewed_sha: ${{ github.sha }}
 
+  apple-relay:
+    needs: [identity, native-sdk]
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_protected &&
+      needs.identity.result == 'success' && needs.native-sdk.result == 'success' &&
+      needs.native-sdk.outputs.apple_packet != ''
+    runs-on: ubuntu-24.04
+    environment: axiom-apple-relay
+    permissions: *mac-read
+    timeout-minutes: 15
+    steps:
+      - name: Require protected hosted Linux and live main before checkout
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+        with:
+          script: |
+            const e = process.env
+            const repo = 'Mostorm-Labs/axiom'
+            if (e.RUNNER_ENVIRONMENT !== 'github-hosted' || e.RUNNER_OS !== 'Linux' || e.RUNNER_ARCH !== 'X64' ||
+                e.GITHUB_REPOSITORY !== repo || e.GITHUB_REPOSITORY_ID !== '1306396623' ||
+                e.GITHUB_RUN_ATTEMPT !== '1' || e.GITHUB_REF_PROTECTED !== 'true' ||
+                context.eventName !== 'workflow_dispatch' || context.actor !== 'luckievan' ||
+                e.GITHUB_WORKFLOW_REF !== repo + '/.github/workflows/sdk-preview-release.yml@' + context.ref ||
+                e.CONTROL_REF !== repo + '/.github/workflows/sdk-execute.yml@refs/heads/main' ||
+                e.CONTROL_SHA !== context.sha || e.GITHUB_WORKFLOW_SHA !== context.sha ||
+                context.payload.inputs.reviewed_sha !== context.sha ||
+                (context.ref !== 'refs/heads/main' && !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref)))
+              throw Error('Untrusted manual Apple relay')
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'refs/heads/main'})
+            if (main.sha !== context.sha || !/^[0-9a-f]{40}$/.test(main.commit?.tree?.sha || ''))
+              throw Error('Manual Apple source changed')
+            if (context.ref !== 'refs/heads/main') {
+              const {data: tag} = await github.rest.repos.getCommit({...context.repo, ref: context.ref})
+              if (tag.sha !== context.sha) throw Error('Release tag changed')
+            }
+            core.exportVariable('AXIOM_EXPECTED_TREE', main.commit.tree.sha)
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            sdk
+          path: guard
+      - name: Stage and verify pinned age without credentials
+        timeout-minutes: 5
+        run: python3 -I -B guard/tools/release/age_tool.py prepare
+      - name: Unseal, verify and privately relay manual Apple archives on hosted Linux
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
+          AXIOM_EXPECTED_RECIPIENT: ${{ vars.AXIOM_APPLE_RELAY_RECIPIENT }}
+          AXIOM_SEALED_IDENTITY: ${{ secrets.AXIOM_APPLE_RELAY_IDENTITY }}
+          AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
+          AXIOM_STORE_TOKEN: ${{ secrets.AXIOM_STORE_TOKEN }}
+          APPLE_PACKET: ${{ needs.native-sdk.outputs.apple_packet }}
+          APPLE_RECEIPT: ${{ needs.native-sdk.outputs.apple }}
+          APPLE_TARGET: ${{ needs.identity.outputs.apple }}
+          EXPECTED_TREE: ${{ env.AXIOM_EXPECTED_TREE }}
+        run: python3 -I -B guard/tools/release/local_delivery.py relay-apple
+      - name: Clean up relay staging on hosted Linux
+        if: always()
+        run: rm -rf guard "$RUNNER_TEMP/axiom-age" "$RUNNER_TEMP/sealed-$GITHUB_RUN_ID" "$RUNNER_TEMP/axiom-delivery-$GITHUB_RUN_ID"
+
   handoff:
     name: Check release delivery
-    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, release-conformance, release-semantic, protocol-candidate, protocol-check, regression-proof]
+    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, apple-relay, release-conformance, release-semantic, protocol-candidate, protocol-check, regression-proof]
     if: >-
       !cancelled() && needs.identity.result == 'success' &&
       needs.regression-proof.result == 'success' && needs.build.result == 'success' &&
       needs.native-sdk.result == 'success' && needs.native-sdk.outputs.apple_packet != '' &&
+      (github.event_name == 'push' || needs.apple-relay.result == 'success') &&
       needs.mac-owner.result == 'success' && needs.mac-owner.outputs.owner == 'hosted' &&
       (((github.event_name == 'push' || inputs.publish_release) && needs.build-windows.result == 'success' &&
         needs.build-windows.outputs.windows_packet != '' && (github.event_name == 'push' || needs.windows-relay.result == 'success')) ||
@@ -1323,7 +1392,7 @@ jobs:
       !cancelled() && needs.handoff.result == 'success' &&
       (github.event_name != 'push' || needs.handoff.outputs.proof != '')
     environment: ${{ needs.identity.outputs.recipient && 'axiom-verify-2110' || 'axiom-transfer' }}
-    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, handoff]
+    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, apple-relay, handoff]
     runs-on: >-
       ${{ fromJSON(needs.mac-owner.outputs.selector) }}
     timeout-minutes: 15
@@ -1363,29 +1432,6 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *verify-release-source
       - *stage-age
-      - name: Checkout trusted relay tool on hosted Linux
-        if: github.event_name == 'workflow_dispatch' && needs.native-sdk.outputs.apple_packet != ''
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          persist-credentials: false
-          sparse-checkout: |
-            tools
-            sdk
-          path: guard
-      - name: Verify and privately relay manual Apple archives on hosted Linux
-        if: github.event_name == 'workflow_dispatch' && needs.native-sdk.outputs.apple_packet != ''
-        working-directory: guard
-        env:
-          GH_TOKEN: ${{ github.token }}
-          AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
-          AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
-          APPLE_PACKET: ${{ needs.native-sdk.outputs.apple_packet }}
-          APPLE_RECEIPT: ${{ needs.native-sdk.outputs.apple }}
-          APPLE_TARGET: ${{ needs.identity.outputs.apple }}
-          EXPECTED_TREE: ${{ env.AXIOM_EXPECTED_TREE }}
-        run: python3 -I -B -m tools.release.local_delivery relay-apple
       - id: collect
         name: Verify release identity, SDK and demo pairs, shared fonts and native receipts
         working-directory: w${{ github.run_id }}
@@ -1434,7 +1480,7 @@ jobs:
       - *local-cleanup
 
   cleanup-delivery:
-    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, protocol-candidate, handoff, verify-release]
+    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, apple-relay, protocol-candidate, handoff, verify-release]
     if: >-
       always() && needs.mac-owner.result == 'success' && needs.identity.outputs.direct == 'true' &&
       needs.mac-owner.outputs.owner == 'hosted' && !inputs.browser_probe_only && !inputs.protocol_validate &&
