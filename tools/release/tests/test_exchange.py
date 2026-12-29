@@ -329,7 +329,10 @@ class SignedReceipt(TestCase):
         execute = (delivery.REPO / '.github/workflows/sdk-execute.yml').read_text()
         wrapper = (delivery.REPO / '.github/workflows/sdk-preview-release.yml').read_text()
         slot, = re.findall(r'^      (AXIOM_XFER_' + suffix + r'_[0-9A-F]{32}):$', execute, re.M)
-        self.assertCountEqual(re.findall(r'^      (AXIOM_XFER_\w+):$', execute, re.M), [slot])
+        old, = re.findall(r'secrets\.(AXIOM_XFER_21012_[A-F0-9]{32})', execute.split('\n  recover-246:\n')[1])
+        self.assertCountEqual(re.findall(r'^      (AXIOM_XFER_\w+):$', execute, re.M), [slot, old])
+        self.assertIn('      ' + old + ':\n        required: false\n', execute)
+        self.assertNotIn('secrets.' + old, execute.split('\n  recover-246:\n')[0])
         self.assertNotIn("recover-241:", execute)
         self.assertNotIn("publish-rn-npm:", execute)
         public = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'fixture.pub'

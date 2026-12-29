@@ -93,16 +93,16 @@ to trusted operators. Restrict each of these environments to that exact tag,
 disallow admin bypass, and keep PRs and branches out. No additional human
 approval or main protection change is required for this path.
 
-* `axiom-transfer-21012` is for hosted producers. Give them the public
+* `axiom-transfer-2110` is for hosted producers. Give them the public
   recipient only. No additional test recipient or environment is needed.
 * Windows production requires a verified, timestamped pair from CI-01.
   The historical v2.10.12 waiver cannot satisfy the current receipt checks.
   See [Windows release prerequisites](#windows-release-prerequisites).
-* `axiom-verify-21012` gets only the current handoff identity. `axiom-release-21012` gets
+* `axiom-verify-2110` gets only the current handoff identity. `axiom-release-2110` gets
   the same identity for publication. Generate one fresh X25519 pair with
   `age-keygen -pq=false` from age 1.4.0 in an isolated, trusted secret manager.
   Securely inject just the identity line as environment secret
-  under the same exact `AXIOM_XFER_21012_` name declared in `sdk-execute.yml`.
+  under the same exact `AXIOM_XFER_2110_` name declared in `sdk-execute.yml`.
   The [reusable workflow contract](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)
   requires `sdk-preview-release.yml` to pass that same name explicitly.
   Only the two tag environments supply its value. Keep the name absent from
@@ -112,7 +112,7 @@ approval or main protection change is required for this path.
   for the signed receipt. Before decryption each consumer independently
   derives the public recipient and checks it against that signed identity.
   Retire only this run's two slots after delivery or abandonment.
-* In `axiom-release-21012` pin `AXIOM_REGISTRY_SIGNER` to the authorized operator's
+* In `axiom-release-2110` pin `AXIOM_REGISTRY_SIGNER` to the authorized operator's
   OpenSSH Ed25519 public key (type and base64 only). Independently review the
   three registry tools and set `AXIOM_REGISTRY_TOOL_SHA256` to the result of
   `python3 -I -B tools/release/registry_receipt.py --pin` from that clean tree.
