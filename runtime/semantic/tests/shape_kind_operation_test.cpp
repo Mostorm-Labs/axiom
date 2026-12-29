@@ -54,7 +54,9 @@ template<class Store> void roundTrips() {
         EXPECT_EQ(newShape.shape_kind,to);EXPECT_EQ(newShape.width,oldShape.width);EXPECT_EQ(newShape.height,oldShape.height);EXPECT_EQ(newShape.label,oldShape.label);
         ASSERT_EQ(engine.apply(op(102,SetShapeKindOp{before.id,to,from}),ApplySource::kRestoreReplay,store,manifest,ledger,generation,clock).disposition,ApplyDisposition::kApplied);
         EXPECT_EQ(*store.find(before.id),before);
-        if constexpr(std::is_same_v<Store,IndexedObjectStore>) EXPECT_TRUE(internal::ObjectStoreMutator::indexMatchesRebuild(store));
+        if constexpr(std::is_same_v<Store,IndexedObjectStore>) {
+            EXPECT_TRUE(internal::ObjectStoreMutator::indexMatchesRebuild(store));
+        }
     }
 }
 }
