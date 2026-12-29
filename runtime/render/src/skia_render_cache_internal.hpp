@@ -103,6 +103,7 @@ class SkiaRenderCache final {
         // Never retain this result as a complete scene or navigation plane.
         bool damageOnly=false;
         bool sparse=false;
+        bool localMask=false;
     };
     Preparation prepare(SkCanvas&,const FramePlan&,const RenderPreparationBudget&,ImageResourceResolver*,
                         SkiaTextResources*,PreparationAllowance* shared=nullptr,const InkReplay* replay=nullptr,
@@ -366,6 +367,7 @@ class SkiaRenderCache final {
         bool reuseClean=false;
         foundation::ObjectId materialSource{};
         SkIRect patch=SkIRect::MakeEmpty();
+        bool streamClean=false;
     };
     std::size_t compactCount_=0,imageCount_=0;
     static constexpr std::size_t kImageBatchThreshold=8;
