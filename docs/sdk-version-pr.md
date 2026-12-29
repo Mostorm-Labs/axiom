@@ -226,3 +226,20 @@ instruction 为本节指令去引号且无换行的 UTF-8 SHA-256，review 为�
 SHA-256，controlPR 为本次控制 PR 的 reviewed_merge 结果。不得使用旧登记脚本
 直接调度。先离线演练新记录和单次登记，再按原受信流程接续。机主授权窗口、
 私仓排重、检查期间主线锁定、登记时序、单次写入和回读规则均保持不变。
+
+### 仅限 #309 指定首轮的 Web 控制接续
+
+机主指令“Web检查通过了就直接合并309吧，停掉剩下的CI，继续发布Web包”
+仅替代上节对 #309 的整轮成功要求及直接父约束。#309 签验实合
+`2efba71ab4cae0a4c41046cf33219cf75d6c8f4e` 的第一亲仍为 #306。
+52635740143 首轮取消，24 成功、27 跳过，Windows native 和 Headless 取消，
+pr-gate 失败，容量恢复 52637825187 跳过。固定 54 项结论及本轮 Web SDK、
+收据、安装、上传、MCP 消费、平台、Semantic 与 release 步骤。原独审仅证明
+代码复核，取消授权单独绑定。#306、#307 和正式调度首轮要求保持原状。
+
+main 仅接续三文件工具 PR，第一亲为 #309 实合。独立核实唯一首轮、来源、
+合成与实合签验关系、无阻塞意见及强制规则，要求 classify、ci、docs、
+admission-fixtures 和 release 成功，拒绝已失败或取消的运行，无需等待聚合结果。
+受信端核实新独审后将其摘要及关系写入 continuation.review 和 controlPR，
+新增 continuation.prior 保存 #309 的 instruction、review 和 controlPR。
+沿用 #306 数据分支及原登记、验包、防重要求。不得使用旧记录。

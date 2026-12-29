@@ -1,4 +1,4 @@
-"""No external calls. Test the single frozen Web evidence exception."""
+"""No external calls. Test the frozen Web evidence exceptions."""
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -42,13 +42,11 @@ class WebEvidence(TestCase):
                             gate.verify_jobs(page)
 
     def test_control_checkout_is_separate_and_direct_child(self):
-        paths = ['.github/workflows/web-only.yml', 'tools/ci/classify.py', 'tools/release/web_2120.py',
-                 'tools/release/tests/test_web_2120.py', 'tools/release/tests/release-entry.test.cjs',
-                 'docs/sdk-version-pr.md']
-        for parent, extra in [(gate.SDK, []), ('other', []), (gate.SDK, ['sdk/web/axiom.mjs'])]:
+        paths = ['tools/release/web_2120.py', 'tools/release/tests/test_web_2120.py', 'docs/sdk-version-pr.md']
+        for parent, extra in [(gate.CONTROL, []), (gate.SDK, []), (gate.CONTROL, ['sdk/web/axiom.mjs'])]:
             with patch.object(gate.subprocess, 'check_output',
                               side_effect=['control', parent, '\n'.join(paths + extra), '']):
-                if parent == gate.SDK and not extra:
+                if parent == gate.CONTROL and not extra:
                     gate.verify_control('control')
                 else:
                     with self.assertRaises(ValueError):
@@ -56,15 +54,17 @@ class WebEvidence(TestCase):
 
     def test_old_authorization_or_foreign_run_is_rejected(self):
         c = dict(run='17', build='8', sha=gate.SDK, tree=gate.TREE, version='2.12.0')
-        relation = dict(pr=309, base=gate.SDK, tested='a'*40, checks=1)
-        extra = dict(instruction=gate.INSTRUCTION, review='b'*64, controlPR=relation)
+        relation = dict(gate.PR309, pr=310, base=gate.CONTROL, merge='control')
+        extra = dict(instruction=gate.INSTRUCTION, review='b'*64, controlPR=relation,
+                     prior=dict(instruction=gate.OWNER309, review=gate.REVIEW309, controlPR=gate.PR309))
         evidence = dict(instruction=gate.w.INSTRUCTION,
                         toolsReview='1f722ef0700e6cd8a3669a8eef3371602d8d6b9ebad4fd209e10cdad7f1bcddf',
                         versionReview='6672937c29b008545110a8377d2b6bdc90828f7c645f97a5308fbe38461c73c2')
         record = dict(gate.w.release_record(c, gate.VERSION_PR, {}), evidence=evidence, continuation=extra)
-        with patch.object(gate.w, 'reviewed_merge', side_effect=lambda n,*args: relation if n == 309 else {}):
+        with patch.object(gate.w, 'reviewed_merge', return_value={}), patch.object(gate, 'verify_tools'):
             gate.verify_record(c, 'control', record.copy())
-            for change in (dict(candidate=dict(c, run='18')), dict(continuation=dict(extra, instruction='')),
+            for change in (dict(continuation=dict(extra, prior={})), dict(continuation=dict(extra, review=gate.REVIEW309)),
+                           dict(candidate=dict(c, run='18')), dict(continuation=dict(extra, instruction='')),
                            dict(evidence=dict(evidence, versionReview='d'*64))):
                 with self.assertRaises(ValueError):
                     gate.verify_record(c, 'control', dict(record, **change))
@@ -85,3 +85,35 @@ class WebEvidence(TestCase):
                 gate.version_pr.validation(309, gate.SDK, head, tested, run['id'])
             api.assert_called_once_with(
                 'actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=' + head + '&per_page=100')
+
+    def test_309_requires_cancelled_run_and_successful_web_steps(self):
+        run = dict(check_suite_id=142350581035, status='completed', conclusion='cancelled')
+        jobs = [dict(id=i, name=str(i), status='completed', conclusion='success',
+                     steps=[dict(name=s, number=26, conclusion='success') for s in labels])
+                for i, labels in gate.STEPS309.items()]
+        jobs.extend(dict(id=i, name=str(i), status='completed', conclusion='skipped') for i in range(49))
+        with patch.object(gate, 'verify_bridge', return_value=(run, jobs)):
+            with self.assertRaises(ValueError):
+                gate.verify_309()
+            with patch.object(gate, 'OUTCOMES309', gate.jobs_digest(jobs)):
+                gate.verify_309()
+                with patch.dict(run, conclusion='success'), self.assertRaises(ValueError):
+                    gate.verify_309()
+                for job in jobs[:5]:
+                    for step in job['steps']:
+                        with patch.dict(step, conclusion='skipped'), self.assertRaises(ValueError):
+                            gate.verify_309()
+
+    def test_tools_need_applicable_checks_even_before_aggregate(self):
+        r = dict(gate.PR309, pr=310, base=gate.CONTROL, merge='control')
+        run = dict(status='in_progress', conclusion=None)
+        jobs = [dict(name=name, status='completed', conclusion='success',
+                     steps=[dict(name=s, conclusion='success') for s in gate.STEPS309[162886008719]])
+                for name in ('classify', 'ci', 'docs', 'admission-fixtures', 'release')]
+        with patch.object(gate, 'verify_bridge', return_value=(run, jobs)):
+            gate.verify_tools(r, 'control')
+            for job in jobs:
+                with patch.dict(job, conclusion='skipped'), self.assertRaises(ValueError):
+                    gate.verify_tools(r, 'control')
+            with patch.dict(run, status='completed', conclusion='cancelled'), self.assertRaises(ValueError):
+                gate.verify_tools(r, 'control')
