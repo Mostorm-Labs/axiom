@@ -43,13 +43,21 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &control
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: out/web-control
+          sparse-checkout: tools/release/web_2120.py
+          sparse-checkout-cone-mode: false
+          fetch-depth: 2
+          persist-credentials: false
       - name: Verify protected branch, version review and environment before qualification
         env:
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           WEB_EVIDENCE: ${{ inputs.evidence }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 -B -m tools.release.web_only admit
+        run: python3 -IB out/web-control/tools/release/web_2120.py admit
 
   semantic:
     needs: admit
@@ -73,6 +81,8 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *checkout
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *control
       - name: Bind trusted release record to the exact run, commit and tree
         env: &authorized
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
@@ -80,7 +90,7 @@ jobs:
           WEB_EVIDENCE: ${{ inputs.evidence }}
           WEB_AUTHORIZATION: ${{ vars.AXIOM_WEB_AUTHORIZATION }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 -B -m tools.release.web_only approved
+        run: python3 -IB out/web-control/tools/release/web_2120.py approved
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
@@ -106,7 +116,7 @@ jobs:
           python -B -m tools.release.web_only prepare
       - name: Recheck technical review, checks and release authority
         env: *authorized
-        run: python -B -m tools.release.web_only approved
+        run: python -IB out/web-control/tools/release/web_2120.py approved
       - name: Publish one verified Web tarball and compare installed readback
         env:
           VERIFIED_WEB_RECEIPT: ${{ steps.verify.outputs.receipt }}

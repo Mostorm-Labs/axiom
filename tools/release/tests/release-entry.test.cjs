@@ -395,5 +395,5 @@ test('protected Web dispatch exposes only repository npm access in the final app
   const route = read('web-only')
   assert.match(route,/workflow_call:\n    secrets:\n      AXIOM_NPM_TOKEN:\n        required: true/)
   assert.equal((route.match(/secrets\.|NODE_AUTH_TOKEN/g)||[]).length,2)
-  assert.match(route,/environment: axiom-web-release-2120[\s\S]*web_only prepare[\s\S]*web_only approved\n      - name: [^\n]+\n        env:\n          VERIFIED_WEB_RECEIPT: \$\{\{ steps\.verify\.outputs\.receipt \}\}\n          NODE_AUTH_TOKEN: \$\{\{ secrets\.AXIOM_NPM_TOKEN \}\}\n        run: python -B -m tools.release.web_only publish\s*$/)
+  assert.match(route,/environment: axiom-web-release-2120[\s\S]*web_only prepare[\s\S]*web_2120\.py approved\n      - name: [^\n]+\n        env:\n          VERIFIED_WEB_RECEIPT: \$\{\{ steps\.verify\.outputs\.receipt \}\}\n          NODE_AUTH_TOKEN: \$\{\{ secrets\.AXIOM_NPM_TOKEN \}\}\n        run: python -B -m tools.release.web_only publish\s*$/)
 })
