@@ -303,6 +303,7 @@ struct SkiaRenderer::NavigationCache final {
 
     bool isolate=false;
     std::uint64_t sceneCacheFrame = 0;
+    std::size_t capturedEntries = 0;
     bool capturedFullViewport = false;
     foundation::BoardColorMode inkPlaneColor = foundation::BoardColorMode::kLight;
     bool inkIsolation = false;
@@ -452,27 +453,34 @@ struct SkiaRenderer::NavigationCache final {
         if(!inkReplayBasis(target,plan,canvas,epoch))return {};
         const auto& after=plan.referenceDrawList.entries;
         const auto full=SkIRect::MakeWH(image->width(),image->height());
-        if(after.size()<=cache.options.maxEntries){
-            const auto* area=cache.firstRoundRepair(sceneCacheFrame);
-            if(!area || !prepared || !context || context!=canvas.recordingContext() ||
+        if(const auto* area=cache.firstRoundRepair(sceneCacheFrame);
+           area && after.size()<=cache.options.maxEntries){
+            if(!prepared || !context || context!=canvas.recordingContext() ||
                frame->camera!=plan.frame.camera || !valid.full(worldBounds()))return {};
             return inkRegion(*area);
         }
         // Navigation dirties the new stroke's area on commit, but the
         // captured image still contains every pixel of the PREVIOUS plane.
         // A cross-scene rebind clears sceneCacheFrame and cannot qualify.
-        if(cache.appendedTo(sceneCacheFrame) && after.size()>1 &&
+        // Several strokes can land between two GPU submissions. The group
+        // ledger proves the entire old prefix; qualify every new entry and
+        // start exactly at the captured count, never at just the last mark.
+        if(cache.appendedTo(sceneCacheFrame) && capturedEntries && capturedEntries<after.size() &&
            inkIsolation==internal::requiresInkIsolation(plan)){
-            const auto& last=after.back();
-            const auto* ink=std::get_if<CompactStrokeReferenceCommand>(&last.command);
-            const bool appendable=(ink && ink->content.get().stroke.config.algorithmVersion==4) ||
-                std::holds_alternative<ShapeReferenceCommand>(last.command);
-            if(appendable && last.contributesPixels && !last.record.placement.parent_id &&
-               last.record.directDependencies.empty() && last.record.eraseMasks.empty() &&
-               !last.presentationEraseActive && last.presentationEraseMasks.empty() &&
-               last.presentationOpacity==1 && !last.geometryChunked)
-                return inkRegion(full,after.size()-1);
+            const auto eligible=[&](const auto& entry){
+                const auto* ink=std::get_if<CompactStrokeReferenceCommand>(&entry.command);
+                const bool appendable=(ink && ink->content.get().stroke.config.algorithmVersion==4) ||
+                    (after.size()>cache.options.maxEntries && capturedEntries+1==after.size() &&
+                     std::holds_alternative<ShapeReferenceCommand>(entry.command));
+                return appendable && entry.contributesPixels && !entry.record.placement.parent_id &&
+                    entry.record.directDependencies.empty() && entry.record.eraseMasks.empty() &&
+                    !entry.presentationEraseActive && entry.presentationEraseMasks.empty() &&
+                    entry.presentationOpacity==1 && !entry.geometryChunked;
+            };
+            if(std::all_of(after.begin()+capturedEntries,after.end(),eligible))
+                return inkRegion(full,capturedEntries);
         }
+        if(after.size()<=cache.options.maxEntries)return {};
         if(const auto* region=cache.maskRepair(sceneCacheFrame)){
             auto replay=inkRegion(region->getBounds());
             replay.sparse=true;
@@ -1588,12 +1596,25 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
     const auto retainedAcquisition = cache && navigationCache_ && navigationCache_->usedForAcquisition &&
         navigationCache_->matchesScenePixels(provider, plan, *cache, resourceEpoch_)
         ? navigationCache_ : nullptr;
+    // A full canonical plane and its isolated scratch must fit while the
+    // preceding image is still in use. Switch before optional crops consume
+    // that headroom, even if the entry count has not reached its limit.
+    const auto planeBytes=std::uint64_t(metrics.physicalWidth)*metrics.physicalHeight*4;
+    const bool stageAppend=cache && preparation && gpuContext && resourceBudget_ &&
+        !cache->stagedBodies() && planeBytes<=renderCacheOptions_.sharedMaxBytes/2 &&
+        resourceBudget_->reserveAvailability(resources::ResourceClass::kCanonicalFrame,
+            std::size_t(planeBytes*2),true)!=resources::ResourceBudgetManager::ReserveAvailability::kAvailable;
     const auto replaySource=cache&&preparation&&gpuContext&&renderCacheOptions_.enabled&&
         renderCacheOptions_.gpuCoverageCandidate&&!renderCacheOptions_.tileCandidate&&!retainedAcquisition&&
         (plan.referenceDrawList.entries.size()>renderCacheOptions_.maxEntries ||
-         (navigationCache_&&cache->firstRoundRepair(navigationCache_->sceneCacheFrame)))?navigationCache_:nullptr;
+         (navigationCache_ && (cache->firstRoundRepair(navigationCache_->sceneCacheFrame) ||
+          ((stageAppend || cache->streamedInkAppend()) && cache->appendedTo(navigationCache_->sceneCacheFrame)))))?navigationCache_:nullptr;
     const auto inkReplay=replaySource?replaySource->canonicalInkReplay(
         provider,plan,*acquired.frame.surface->getCanvas(),resourceEpoch_,*cache):std::nullopt;
+    if(stageAppend && inkReplay && inkReplay->first && inkReplay->first<plan.referenceDrawList.entries.size() &&
+       cache->appendedTo(replaySource->sceneCacheFrame) &&
+       std::holds_alternative<CompactStrokeReferenceCommand>(plan.referenceDrawList.entries.back().command))
+        cache->stageInkAppend(plan);
     AXIOM_PREPARED_TRACE(preparedTrace,preparedGeometry_,"canonical");
     internal::PreparationAllowance allowance(preparation?*preparation:RenderPreparationBudget{});
     if (cpuPendingOpportunity_ && cpuPendingOpportunity_->sharesCanonicalBudget)
@@ -1710,6 +1731,7 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
                     candidate->capturedFullViewport=fullViewport;
                     candidate->inkPlaneColor=plan.colorMode;
                     if (cache) candidate->sceneCacheFrame = cache->frameSequence();
+                    candidate->capturedEntries = plan.referenceDrawList.entries.size();
                     if(fullViewport)
                         candidate->sources=internal::NavigationSourceSnapshot::capture(
                             plan.referenceDrawList.entries,renderCacheOptions_,resourceBudget_,sourceRetention_,

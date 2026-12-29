@@ -616,7 +616,11 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
         if(!tile){
             if(decision){if(work)work->resourcePending=!execution->rejected();return;}
             if(yieldOnAllocation&&work){work->resourcePending=true;return;}
-            if(targets)throw std::bad_alloc();throw std::runtime_error("compact coverage tile allocation failed");
+            // A legacy stroke in a mixed working set borrows the very same
+            // charged tiles via the execution scope. Unwind partial coverage
+            // to the preparation owner's resource retry in both cases.
+            if(allocationOwner!=&localTargets)throw std::bad_alloc();
+            throw std::runtime_error("compact coverage tile allocation failed");
         }
         if(tile&&tile->getCanvas()->recordingContext())AXIOM_FRAME_TIMING_ADD(gpu_coverage_tiles,1);
         else {AXIOM_FRAME_TIMING_ADD(cpu_coverage_tiles,1);
