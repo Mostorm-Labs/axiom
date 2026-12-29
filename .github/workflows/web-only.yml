@@ -1,6 +1,9 @@
 name: Formal Web SDK 2.12.0
 on:
   workflow_call:
+    secrets:
+      AXIOM_NPM_TOKEN:
+        required: true
     inputs:
       revision:
         type: string
@@ -101,5 +104,5 @@ jobs:
         run: python -B -m tools.release.web_only approved
       - name: Publish one verified Web tarball and compare installed readback
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_WEB_NPM_2120 }}
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
         run: python -B -m tools.release.web_only publish
