@@ -141,3 +141,21 @@ Only a stable release publishes the checked MCP tarball, after Web npm success.
 The package has its own version. Bump it when the payload changes. An identical
 published version with matching integrity and latest tag is safe to retry.
 Preview, validation and standalone RN or protocol runs never publish MCP.
+
+### Private Web 2.12.0 preview only
+
+The explicit `web_preview=single` mode requires the protected
+`web-release/2.12.0` branch, the signed #310 merge as both its tip and main,
+and that exact SHA as `reviewed_sha`. Leave every other mode off or empty.
+The operator must verify the reviewed tree, rules, available version,
+release window and absence of other dispatches before creating the immutable
+branch or dispatching once. Using this branch for the preview permanently
+excludes the earlier formal plan that required the #306 tip.
+
+The workflow checks that only reviewed tooling and documentation changed
+since #306. It uses the first attempt's run number as the SDK Build and
+publishes only restricted `@mostorm/axiom@2.12.0-web.<run_id>.1` with
+`web-preview`. It retains no public ZIP. The installed package includes the
+SDK and source manifest. Check the exact archive digest and unchanged
+`latest` after publication. On uncertain results, reconcile read-only.
+Do not retry a write or rebuild an existing run.
