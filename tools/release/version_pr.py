@@ -113,8 +113,8 @@ def unedited(comment):
             and node["isMinimized"] is False)
 
 
-def owner_confirmation(pr, version, merge, run, jobs, preview):
-    require(RID == 1306396623 and version == OWNER_VERSION and pr["number"] == OWNER_PR
+def owner_validation(pr, version, run, jobs):
+    require(RID == 1306396623
             and owner(pr["user"]) and run["workflow_id"] == 464187055
             and run["event"] == "pull_request" and run["path"] == ".github/workflows/pr-gate.yml")
     permission = api("collaborators/luckievan/permission")
@@ -137,6 +137,13 @@ def owner_confirmation(pr, version, merge, run, jobs, preview):
         require(job["run_attempt"] == 1 and job["runner_id"] > 0 and job["status"] == "completed"
                 and step["status"] == "completed" and step["conclusion"] == "success"
                 and utc(step["completed_at"]) <= utc(job["completed_at"]) <= completed)
+    return completed, now
+
+
+def owner_confirmation(pr, version, merge, run, jobs, preview):
+    require(version == OWNER_VERSION and pr["number"] == OWNER_PR)
+    completed, now = owner_validation(pr, version, run, jobs)
+    base, head = pr["base"]["sha"], pr["head"]["sha"]
     message = (f"Axiom owner authorization: I personally confirm release v{version} "
                f"Mostorm-Labs/axiom@{RID} PR #{OWNER_PR} base={base} head={head} "
                f"merge={merge['sha']} tree={merge['tree']['sha']} run={run['id']} "
@@ -161,6 +168,38 @@ def owner_confirmation(pr, version, merge, run, jobs, preview):
           f"actor={OWNER_ID} created={comment['created_at']} run={run['id']}", file=sys.stderr)
 
 
+# Owner decision e3719 applies only to the independently reviewed #294 tree.
+REVIEWED_HEAD = "e8d1e192811997f21faf189b88af71752038e5ce"
+REVIEWED_BASE = "023538ff1d80cc68e52c6387d6ba8fab46ec147b"
+POLICY_FILES = {"tools/release/version_pr.py", "tools/release/tests/test_version_pr.py",
+                "docs/sdk-version-pr.md"}
+
+
+def authorized_sync(pr, version, run, jobs):
+    require(version == "2.11.0" and pr["number"] == 294 and (not pr["merged"] or owner(pr["merged_by"])))
+    owner_validation(pr, version, run, jobs)
+    base, head = pr["base"]["sha"], pr["head"]["sha"]
+    policy = api("git/commits/" + base)
+    sync = api("git/commits/" + head)
+    require(len(policy["parents"]) == 2 and policy["parents"][0]["sha"] == REVIEWED_BASE
+            and [p["sha"] for p in sync["parents"]] == [REVIEWED_HEAD, base])
+
+    def files(ref):
+        result = api(f"git/trees/{ref}?recursive=1")
+        require(result["truncated"] is False)
+        return {f["path"]: (f["mode"], f["sha"]) for f in result["tree"] if f["type"] != "tree"}
+
+    # Only the reviewed main policy may differ from the already audited release.
+    expected = files(REVIEWED_HEAD)
+    approved = files(base)
+    original = files(REVIEWED_BASE)
+    for path in POLICY_FILES:
+        require(approved[path][0] == "100644")
+        original[path] = expected[path] = approved[path]
+    require(original == approved and expected == files(head))
+    print(f"Owner decision e3719 v2.11.0 PR #294 head={head} run={run['id']}", file=sys.stderr)
+
+
 def authorize(pr, version, merge, checks, mode=None):
     number = pr["number"]
     base, head = pr["base"]["sha"], pr["head"]["sha"]
@@ -168,20 +207,25 @@ def authorize(pr, version, merge, checks, mode=None):
     require(len(reviews) < 100)
     reviewed = independent(pr, head, reviews)
     run, jobs = validation(number, base, head, merge["sha"], checks)
+    if number == 294 and version == "2.11.0":
+        require(mode is None)
+        return authorized_sync(pr, version, run, jobs)
     if mode or not reviewed:
         return owner_confirmation(pr, version, merge, run, jobs, mode == "owner-text")
 
 
 def before_merge(mode):
-    require(mode in ("owner-text", "owner-check"))
-    pr = api(f"pulls/{OWNER_PR}")
-    identity(pr, OWNER_VERSION)
+    require(mode in ("owner-text", "owner-check", "check-294"))
+    number, version = (294, "2.11.0") if mode == "check-294" else (OWNER_PR, OWNER_VERSION)
+    pr = api(f"pulls/{number}")
+    require(pr["number"] == number)
+    identity(pr, version)
     base, head = pr["base"]["sha"], pr["head"]["sha"]
     require(pr["state"] == "open" and not pr["merged"] and pr["mergeable"] is True
             and api("branches/main")["commit"]["sha"] == base)
     merge = api("git/commits/" + pr["merge_commit_sha"])
     require(merge["sha"] == pr["merge_commit_sha"] and [p["sha"] for p in merge["parents"]] == [base, head])
-    return authorize(pr, OWNER_VERSION, merge, None, mode)
+    return authorize(pr, version, merge, None, None if mode == "check-294" else mode)
 
 
 def evidence(sha, tested, checks, version):
@@ -216,6 +260,8 @@ if __name__ == "__main__":
         print(before_merge("owner-text"))
     elif sys.argv[1:] == ["owner-check"]:
         before_merge("owner-check")
+    elif sys.argv[1:] == ["check-294"]:
+        before_merge("check-294")
     elif sys.argv[1:] == ["verify"]:
         # Called only after registry_receipt independently verified this exact signed tag.
         ref = api("git/ref/tags/" + os.environ["GITHUB_REF_NAME"])["object"]
@@ -224,4 +270,4 @@ if __name__ == "__main__":
         doc = json.loads(base64.b64decode(tag["message"].split(".")[1], validate=True))
         trusted(os.environ["GITHUB_SHA"], doc["tested"], doc["checks"])
     else:
-        sys.exit("Expected preflight, owner-text, owner-check or verify")
+        sys.exit("Expected preflight, owner-text, owner-check, check-294 or verify")
