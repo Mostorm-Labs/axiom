@@ -228,7 +228,7 @@ def before_merge(mode):
     return authorize(pr, version, merge, None, None if mode == "check-294" else mode)
 
 
-def evidence(sha, tested, checks, version):
+def merged_candidate(sha, tested, checks, version):
     require(re.fullmatch("[0-9a-f]{40}", sha) and re.fullmatch("[0-9a-f]{40}", tested)
             and type(checks) is int and checks > 0)
     commit = api("git/commits/" + sha)
@@ -243,6 +243,11 @@ def evidence(sha, tested, checks, version):
     identity(pr, version)
     require(pr["merged"] and pr["merge_commit_sha"] == sha and pr["head"]["sha"] == head
             and pr["base"]["sha"] == base and pr["merged_by"]["login"] == "luckievan")
+    return base, pr, merge
+
+
+def evidence(sha, tested, checks, version):
+    base, pr, merge = merged_candidate(sha, tested, checks, version)
     authorize(pr, version, merge, checks)
     return base, pr
 
