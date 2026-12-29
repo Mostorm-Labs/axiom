@@ -1,7 +1,7 @@
 # Mac CI rehearsal (110)
 
-This draft PR exercises the Apple Build 0 checks on mac-ci-arm64-03-Gin
-(ID 666, Default group 1, label `mac-ci-arm64-03`) only. There is no fallback.
+This draft PR exercises the Apple Build 0 checks on mac-ci-arm64-02
+(ID 490, Default group 1, label `axiom-delivery-490`) only. There is no fallback.
 The job requires 12 GiB free, all three Apple SDKs and native CPython 3.12.
 Sandboxed Git commands use the Apple-signed Git in the selected Xcode installation.
 The maintainer requests one run by changing the PR title to

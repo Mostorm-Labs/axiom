@@ -23,7 +23,7 @@ jobs:
       github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/mac-rehearsal.yml@refs/pull/301/merge'
     runs-on:
       group: Default
-      labels: [self-hosted, macOS, ARM64, mac-ci-arm64-03]
+      labels: [self-hosted, macOS, ARM64, axiom-delivery-490]
     concurrency: mac-rehearsal-301
     timeout-minutes: 180
     steps:
@@ -33,7 +33,8 @@ jobs:
         run: |
           set -euo pipefail
           echo "::add-mask::$HOME"
-          test "$RUNNER_NAME/$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-03-Gin/self-hosted/macOS/ARM64
+          test "$RUNNER_NAME/$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/self-hosted/macOS/ARM64
+          test "$(scutil --get LocalHostName)" = MBP1573
           test "$(uname -m)" = arm64
           for volume in . /private/tmp; do
             free=$(df -k "$volume" | awk 'END {print $4}')
@@ -79,9 +80,9 @@ jobs:
                 r.actor.id !== 136231429 || r.triggering_actor.id !== 136231429 ||
                 r.path !== '.github/workflows/mac-rehearsal.yml' || r.status !== 'in_progress' ||
                 page.total_count !== 1 || j.status !== 'in_progress' || j.head_sha !== head ||
-                j.runner_id !== 666 || j.runner_name !== 'mac-ci-arm64-03-Gin' || j.runner_group_id !== 1 ||
+                j.runner_id !== 490 || j.runner_name !== 'mac-ci-arm64-02' || j.runner_group_id !== 1 ||
                 j.runner_group_name !== 'default' || j.run_attempt !== 1 ||
-                j.labels.sort().join() !== 'ARM64,mac-ci-arm64-03,macOS,self-hosted') throw Error('Wrong assignment')
+                j.labels.sort().join() !== 'ARM64,axiom-delivery-490,macOS,self-hosted') throw Error('Wrong assignment')
             core.info(JSON.stringify({head,merge:context.sha,tree:merge.tree.sha,job:j.id,runner:j.runner_id}))
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -261,7 +262,7 @@ jobs:
                               {*pr_mac.TARGETS, 'adapter'}, os.environ, tree)
           with open('out/handoff.json','x') as f:
               json.dump(dict(head=os.environ['HEAD_SHA'], merge=os.environ['GITHUB_SHA'], tree=tree,
-                             run=os.environ['GITHUB_RUN_ID'], attempt=1, runner=666, checks=sorted(tasks),
+                             run=os.environ['GITHUB_RUN_ID'], attempt=1, runner=490, checks=sorted(tasks),
                              installedConsumer='passed', qualification='NOT_QUALIFIED'), f)
           PY
           BUILD
