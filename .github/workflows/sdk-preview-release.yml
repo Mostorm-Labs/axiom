@@ -3,6 +3,10 @@ name: Axiom SDK and demo release
 on:
   workflow_dispatch:
     inputs:
+      web_only:
+        description: 'Formal Web 2.12.0 only. Tested PR merge SHA and checks run ID separated by /'
+        type: string
+        required: false
       reviewed_sha:
         description: 'Full reviewed commit SHA for a manual build outside main'
         type: string
@@ -49,7 +53,7 @@ permissions:
 jobs:
   sdk:
     name: sdk
-    if: github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
+    if: github.ref != 'refs/heads/web-release/2.12.0' && !inputs.web_only && github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
     permissions:
       pull-requests: read
       actions: write
@@ -84,3 +88,22 @@ jobs:
       web_preview: ${{ inputs.web_preview || 'off' }}
       publish_release: ${{ inputs.publish_release || false }}
       browser_probe_only: ${{ inputs.browser_probe_only || false }}
+
+  web-only:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.web_only &&
+      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.ref == 'refs/heads/web-release/2.12.0' && github.ref_protected &&
+      github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == 1 &&
+      inputs.reviewed_sha == github.sha && inputs.web_preview == 'off' &&
+      !inputs.publish_release && !inputs.browser_probe_only && !inputs.protocol_validate &&
+      !inputs.protocol_publish && !inputs.protocol_source_run && !inputs.protocol_source_revision
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      deployments: read
+    uses: Mostorm-Labs/axiom/.github/workflows/web-only.yml@main
+    with:
+      revision: ${{ inputs.reviewed_sha }}
+      evidence: ${{ inputs.web_only }}

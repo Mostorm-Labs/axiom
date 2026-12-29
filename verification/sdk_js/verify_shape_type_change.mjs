@@ -36,7 +36,22 @@ try{await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.
  const replay=await page.evaluate(async()=>{let cursor=null,p;while((p=r.data.readNext(cursor)))cursor=p;if(cursor)r.data.release(cursor);await r.close();r=await make();r.data.attach();const results=await r.applyReplayOperations(savedPackets.map(p=>({operationId:p.operationId,bytes:p.bytes})));return {count:results.length,failed:results.filter(x=>!x.ok),state:r.readState()};});assert.equal(replay.failed.length,0);assert.equal(replay.state.objects,2);
  await page.evaluate(async()=>{await r.fonts.load();await r.fonts.load('noto-sans-cjk-sc');await r.selectTool('select');await r.setSelectionMode('rectangle');});await page.mouse.move(380,140);await page.mouse.down();await page.mouse.move(420,200,{steps:10});await page.mouse.up();await page.waitForFunction(()=>r.readSelectedShapeType().canChange);const replayed=await page.evaluate(()=>r.readSelectedShapeType());assert.equal(replayed.objectId,prepared.id);assert.equal(replayed.kind,'triangle');
  const controller=await page.evaluate(async()=>{await r.close();window.c=await createController({mount:document.querySelector('#board'),documentId:'11223344556677889900aabbccddeeff',permission:'localSingleUser',assetBaseURL:location.href});await c.selectShape('rectangle');return (await c.readBuildInfo()).features.shapeTypeChange;});assert.equal(controller,1);await page.mouse.click(150,150);await page.waitForFunction(async()=>{try{return (await c.readSelectedShapeType()).canChange;}catch(e){if(e.code==='BUSY')return false;throw e;}});const controllerResult=await page.evaluate(async()=>{const read=async()=>{for(let i=0;i<100;i++){try{return await c.readSelectedShapeType();}catch(e){if(e.code!=='BUSY')throw e;await new Promise(r=>setTimeout(r,10));}}throw Error('read busy');};const before=await read();const change=await c.changeShapeType('ellipse',before.stamp);const after=await read();return {before,change,after};});assert.equal(controllerResult.change.changed,true);assert.equal(controllerResult.after.objectId,controllerResult.before.objectId);assert.equal(controllerResult.after.kind,'ellipse');
- await page.evaluate(()=>c.selectShape('diamond'));await page.mouse.click(500,400);await page.waitForFunction(async()=>{try{const s=await c.readState(),v=await c.readSelection();return s.objects===2&&v.status===1&&v.count===1;}catch(e){if(e.code==='BUSY')return false;throw e;}});await page.evaluate(()=>c.setSelectionMode('rectangle'));await page.mouse.move(80,80);await page.mouse.down();await page.mouse.move(800,650,{steps:10});await page.mouse.up();const multiple=await page.evaluate(async stamp=>({selected:await c.readSelectedShapeType(),selection:await c.readSelection(),error:await c.changeShapeType('triangle',stamp).then(()=>null,e=>e.code)}),controllerResult.after.stamp);assert.equal(multiple.selection.count,2);assert.equal(multiple.selected.canChange,false);assert.equal(multiple.error,'STALE_SELECTION');await page.evaluate(()=>c.close());
+ await page.evaluate(()=>c.selectShape('diamond'));await page.mouse.click(500,400);
+ // A pending create can already expose a selection. Await each asynchronous controller read.
+ await page.evaluate(async()=>{
+   for(let i=0;i<500;i++){
+     try{
+       const s=await c.readState();
+       if(!s.activeContacts&&!s.pending?.intents.length&&s.objects===2&&s.generation===s.lastCommit.presentedGeneration){
+         const v=await c.readSelection();
+         if(v.status===1&&v.count===1&&(await c.readSelectedShapeType()).kind==='diamond')return;
+       }
+     }catch(e){if(e.code!=='BUSY')throw e;}
+     await new Promise(resolve=>requestAnimationFrame(resolve));
+   }
+   throw Error('Diamond creation did not settle');
+ });
+ await page.evaluate(()=>c.setSelectionMode('rectangle'));await page.mouse.move(80,80);await page.mouse.down();await page.mouse.move(800,650,{steps:10});await page.mouse.up();const multiple=await page.evaluate(async stamp=>({selected:await c.readSelectedShapeType(),selection:await c.readSelection(),error:await c.changeShapeType('triangle',stamp).then(()=>null,e=>e.code)}),controllerResult.after.stamp);assert.equal(multiple.selection.count,2);assert.equal(multiple.selected.canChange,false);assert.equal(multiple.error,'STALE_SELECTION');await page.evaluate(()=>c.close());
 
  assert.deepEqual(errors,[]);await page.screenshot({path:path.join(out,'final.png')});console.log(JSON.stringify({status:'PASS',count:result.count,initial:initial.a,objectId:prepared.id,wireBefore:wireBefore.start,wireAfter:wireAfter.start}));
 }finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}
