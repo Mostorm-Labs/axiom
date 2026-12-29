@@ -1,4 +1,5 @@
 #include "mask_residency_policy.hpp"
+#include "compact_raster_internal.hpp"
 #include "canvas/semantic/operation_payload.hpp"
 #include "canvas/foundation/internal/g5_observation.hpp"
 namespace g5 = canvas::foundation::internal::g5;
@@ -303,6 +304,7 @@ struct SkiaRenderer::NavigationCache final {
 
     bool isolate=false;
     std::uint64_t sceneCacheFrame = 0;
+    std::size_t capturedEntries = 0;
     bool capturedFullViewport = false;
     foundation::BoardColorMode inkPlaneColor = foundation::BoardColorMode::kLight;
     bool inkIsolation = false;
@@ -452,28 +454,36 @@ struct SkiaRenderer::NavigationCache final {
         if(!inkReplayBasis(target,plan,canvas,epoch))return {};
         const auto& after=plan.referenceDrawList.entries;
         const auto full=SkIRect::MakeWH(image->width(),image->height());
-        if(after.size()<=cache.options.maxEntries){
-            const auto* area=cache.firstRoundRepair(sceneCacheFrame);
-            if(!area || !prepared || !context || context!=canvas.recordingContext() ||
+        if(const auto* area=cache.firstRoundRepair(sceneCacheFrame);
+           area && after.size()<=cache.options.maxEntries){
+            if(!prepared || !context || context!=canvas.recordingContext() ||
                frame->camera!=plan.frame.camera || !valid.full(worldBounds()))return {};
             return inkRegion(*area);
         }
         // Navigation dirties the new stroke's area on commit, but the
         // captured image still contains every pixel of the PREVIOUS plane.
         // A cross-scene rebind clears sceneCacheFrame and cannot qualify.
-        if(cache.appendedTo(sceneCacheFrame) && after.size()>1 &&
+        // Several strokes can land between two GPU submissions. The group
+        // ledger proves the entire old prefix; qualify every new entry and
+        // start exactly at the captured count, never at just the last mark.
+        if(cache.appendedTo(sceneCacheFrame) && capturedEntries && capturedEntries<after.size() &&
            inkIsolation==internal::requiresInkIsolation(plan)){
-            const auto& last=after.back();
-            const auto* ink=std::get_if<CompactStrokeReferenceCommand>(&last.command);
-            const bool appendable=(ink && ink->content.get().stroke.config.algorithmVersion==4) ||
-                std::holds_alternative<ShapeReferenceCommand>(last.command);
-            if(appendable && last.contributesPixels && !last.record.placement.parent_id &&
-               last.record.directDependencies.empty() && last.record.eraseMasks.empty() &&
-               !last.presentationEraseActive && last.presentationEraseMasks.empty() &&
-               last.presentationOpacity==1 && !last.geometryChunked)
-                return inkRegion(full,after.size()-1);
+            const auto eligible=[&](const auto& entry){
+                const auto* ink=std::get_if<CompactStrokeReferenceCommand>(&entry.command);
+                const bool appendable=(ink && ink->content.get().stroke.config.algorithmVersion==4) ||
+                    (after.size()>cache.options.maxEntries && capturedEntries+1==after.size() &&
+                     std::holds_alternative<ShapeReferenceCommand>(entry.command));
+                return appendable && entry.contributesPixels && !entry.record.placement.parent_id &&
+                    entry.record.directDependencies.empty() && entry.record.eraseMasks.empty() &&
+                    !entry.presentationEraseActive && entry.presentationEraseMasks.empty() &&
+                    entry.presentationOpacity==1 && !entry.geometryChunked;
+            };
+            if(std::all_of(after.begin()+capturedEntries,after.end(),eligible))
+                return inkRegion(full,capturedEntries);
         }
-        if(const auto* region=cache.maskRepair(sceneCacheFrame)){
+        if(after.size()<=cache.options.maxEntries &&
+           (!sources || sources->entries.size()!=after.size()))return {};
+        if(const auto* region=cache.maskRepair(sceneCacheFrame); region && after.size()>cache.options.maxEntries){
             auto replay=inkRegion(region->getBounds());
             replay.sparse=true;
             return replay;
@@ -519,20 +529,35 @@ struct SkiaRenderer::NavigationCache final {
             return inkRegion(*clip);
         }
         if(before.size()!=after.size())return {};
-        // A local mask replay requires independently isolated, whole V4
+        // A local mask replay requires independently isolated, whole ink
         // sources. A destination clear or changed paint order requires a
         // normal full preparation.
+        const bool isolated=internal::requiresInkIsolation(plan);
         for(std::size_t i=0;i<after.size();++i){
             const auto& e=after[i];const auto* ink=std::get_if<CompactStrokeReferenceCommand>(&e.command);
-            if(!ink||ink->content.get().stroke.config.algorithmVersion!=4||e.geometryChunked||
-               before[i].geometryChunked||before[i].colorMode!=e.colorMode)return {};
+            if(!ink||e.geometryChunked||before[i].geometryChunked||before[i].colorMode!=e.colorMode)return {};
+            const auto version=ink->content.get().stroke.config.algorithmVersion;
+            if(version!=4 && (after.size()>cache.options.maxEntries || (version!=5 && version!=6) ||
+               (!before[i].record.eraseMasks.empty()&&!inkIsolation) ||
+               (!e.record.eraseMasks.empty()&&!isolated)))return {};
         }
-        const auto difference=internal::maskPixelDifference(before,after,true);
+        const auto difference=internal::maskPixelDifference(before,after,true,
+            internal::MaskReplaySource::IsolatedMaterial);
         if(!difference.compatible)return {};
         if(!difference.damage)return inkRegion(full,after.size());
+        // On a single coverage tile the resident material patch path
+        // already limits the damage. Do not force it into streaming.
+        if(!cache.stagedBodies() && after.size()<=cache.options.maxEntries &&
+           full.width()<=internal::kCompactCoverageTileExtent &&
+           full.height()<=internal::kCompactCoverageTileExtent)return {};
         const auto clip=inkClip(plan,*difference.damage);
         if(!clip)return {};
-        return inkRegion(*clip);
+        auto replay=inkRegion(*clip);
+        // Under memory pressure, staged bodies can lose every material
+        // even below the entry limit. Only the qualified mask delta above
+        // permits skipping coverage tiles on this path.
+        replay.localMask=after.size()<=cache.options.maxEntries;
+        return replay;
     }
     // The canonical snapshot precedes selection chrome. Only the immediately
     // following group comparison can prove which of those pixels survive.
@@ -556,7 +581,7 @@ struct SkiaRenderer::NavigationCache final {
                    e.presentationOpacity==1 && c->content.get().stroke.config.algorithmVersion==1 &&
                    c->content.get().stroke.config.family==foundation::InkFamily::kRound;
            })){
-            const auto change=internal::maskPixelDifference(sources->entries,list.entries,true,true);
+            const auto change=internal::maskPixelDifference(sources->entries,list.entries,true,internal::MaskReplaySource::IsolatedRound);
             if(change.compatible && change.damage){
                 const auto area=inkClip(plan,*change.damage);
                 if(area && !area->isEmpty() && std::int64_t(area->width())*area->height()<
@@ -1589,12 +1614,45 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
     const auto retainedAcquisition = cache && navigationCache_ && navigationCache_->usedForAcquisition &&
         navigationCache_->matchesScenePixels(provider, plan, *cache, resourceEpoch_)
         ? navigationCache_ : nullptr;
-    const auto replaySource=cache&&preparation&&gpuContext&&renderCacheOptions_.enabled&&
-        renderCacheOptions_.gpuCoverageCandidate&&!renderCacheOptions_.tileCandidate&&!retainedAcquisition&&
-        (plan.referenceDrawList.entries.size()>renderCacheOptions_.maxEntries ||
-         (navigationCache_&&cache->firstRoundRepair(navigationCache_->sceneCacheFrame)))?navigationCache_:nullptr;
-    const auto inkReplay=replaySource?replaySource->canonicalInkReplay(
+    // A full canonical plane and its isolated scratch must fit while the
+    // preceding image is still in use. Switch before optional crops consume
+    // that headroom, even if the entry count has not reached its limit.
+    const auto planeBytes=std::uint64_t(metrics.physicalWidth)*metrics.physicalHeight*4;
+    const bool stageAppend=cache && preparation && gpuContext && resourceBudget_ &&
+        !cache->stagedBodies() && planeBytes<=renderCacheOptions_.sharedMaxBytes/2 &&
+        resourceBudget_->reserveAvailability(resources::ResourceClass::kCanonicalFrame,
+            std::size_t(planeBytes*2),true)!=resources::ResourceBudgetManager::ReserveAvailability::kAvailable;
+    const auto entryCount=plan.referenceDrawList.entries.size();
+    const bool canReplay=cache&&preparation&&gpuContext&&renderCacheOptions_.enabled&&
+        renderCacheOptions_.gpuCoverageCandidate&&!renderCacheOptions_.tileCandidate&&!retainedAcquisition;
+    const auto replaySource=canReplay&&
+        (entryCount>renderCacheOptions_.maxEntries ||
+         (navigationCache_ && (navigationCache_->capturedEntries==entryCount ||
+          cache->firstRoundRepair(navigationCache_->sceneCacheFrame) ||
+          ((stageAppend || cache->streamedInkAppend()) && cache->appendedTo(navigationCache_->sceneCacheFrame)))))?navigationCache_:nullptr;
+    auto inkReplay=replaySource?replaySource->canonicalInkReplay(
         provider,plan,*acquired.frame.surface->getCanvas(),resourceEpoch_,*cache):std::nullopt;
+    const bool localMask=inkReplay && inkReplay->localMask;
+    const bool countChanged=canReplay && navigationCache_ && entryCount<=renderCacheOptions_.maxEntries &&
+        navigationCache_->capturedEntries!=entryCount;
+    // A count change is only a hint. Revalidate every ordered paint source
+    // and mask before using a previous plane. Hold it across optional cache
+    // reclamation because InkReplay borrows the image during preparation.
+    std::shared_ptr<NavigationCache> historyPlane;
+    if((localMask || countChanged) && entryCount && navigationFallback_ && navigationFallback_->sources &&
+       navigationFallback_->sources->entries.size()==entryCount &&
+       navigationFallback_->context==acquired.frame.surface->recordingContext()){
+        const auto prior=navigationFallback_->canonicalInkReplay(
+            provider,plan,*acquired.frame.surface->getCanvas(),resourceEpoch_,*cache);
+        if(prior && prior->first==entryCount){
+            historyPlane=navigationFallback_;
+            inkReplay=prior;
+        }
+    }
+    if(stageAppend && replaySource && inkReplay && inkReplay->first && inkReplay->first<entryCount &&
+       cache->appendedTo(replaySource->sceneCacheFrame) &&
+       std::holds_alternative<CompactStrokeReferenceCommand>(plan.referenceDrawList.entries.back().command))
+        cache->stageInkAppend(plan);
     AXIOM_PREPARED_TRACE(preparedTrace,preparedGeometry_,"canonical");
     internal::PreparationAllowance allowance(preparation?*preparation:RenderPreparationBudget{});
     if (cpuPendingOpportunity_ && cpuPendingOpportunity_->sharesCanonicalBudget)
@@ -1711,6 +1769,7 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
                     candidate->capturedFullViewport=fullViewport;
                     candidate->inkPlaneColor=plan.colorMode;
                     if (cache) candidate->sceneCacheFrame = cache->frameSequence();
+                    candidate->capturedEntries = plan.referenceDrawList.entries.size();
                     if(fullViewport)
                         candidate->sources=internal::NavigationSourceSnapshot::capture(
                             plan.referenceDrawList.entries,renderCacheOptions_,resourceBudget_,sourceRetention_,
@@ -1740,6 +1799,19 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
                         pendingNavigation_->matches(&provider, plan.frame))
                         consider(pendingNavigation_);
                     consider(previous);consider(navigationFallback_);
+                    // Reuse the existing slot only on a mask edit, removal
+                    // or exact restoration. Pending GPU releases stay charged.
+                    const bool removed=countChanged && previous && previous->capturedEntries>entryCount;
+                    if(!fallback && (localMask || removed || historyPlane) && resourceBudget_ &&
+                       previous && previous->sources && candidate->sources &&
+                       // A deletion retains an already charged image. Optional
+                       // crops may fill the pool until they retire. Keep the
+                       // old image reclaimable in the existing fallback slot
+                       // if the pool can hold both images, scratch and output.
+                       ((removed && planeBytes<=renderCacheOptions_.sharedMaxBytes/4) ||
+                        resourceBudget_->reserveAvailability(resources::ResourceClass::kCanonicalFrame,
+                            std::size_t(2*planeBytes),true)!=resources::ResourceBudgetManager::ReserveAvailability::kUnavailable))
+                        fallback=previous;
                     navigationFallback_=std::move(fallback);
                     navigationCache_=std::move(candidate);
                 }

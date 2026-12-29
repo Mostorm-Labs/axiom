@@ -26,6 +26,8 @@ class RenderGroupManager final {
         // All prior groups retain their exact paint inputs and order. There
         // may be one new trailing entry, never an insertion or a removal.
         bool unchangedPrefix=false;
+        // All prior groups are unchanged, followed by one or more new groups.
+        bool appendedOnly=false;
         // Ordinals whose only paint change was permanent ink masks. The
         // caller may reuse a prior plane only if these cover every delta.
         static constexpr std::size_t maxMaskEdits=256;

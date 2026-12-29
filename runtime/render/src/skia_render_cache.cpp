@@ -37,6 +37,12 @@ constexpr std::size_t kHistoricalMaskPathsPerSlice = 512;
 // receive all predecessor pixels. Limit this traffic to ~6 MiB per slice.
 constexpr std::size_t kMaterialPixelsPerSlice = 1536 * 1024;
 
+static bool isWatercolorWash(const CompactStrokeReferenceCommand& command) {
+    const auto& config=command.content.get().stroke.config;
+    return config.family==foundation::InkFamily::kWatercolor &&
+           config.algorithmVersion==6 && config.materialVersion==10;
+}
+
 static std::size_t historicalMaskPathCount(const ReferenceTraversalEntry& entry) {
     std::size_t count = 0;
     for (const auto& mask : entry.record.eraseMasks) {
@@ -383,7 +389,7 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
     // when an optional navigation snapshot could not admit that many entries.
     // Preserve this witness only across identical cooperative retries.
     if (!sameBasis || !updates.unchangedPrefix || !updates.contributions.empty()) {
-        appendBaseFrame_=sameBasis && updates.unchangedPrefix ? identicalSince_ : 0;
+        appendBaseFrame_=sameBasis && updates.appendedOnly ? identicalSince_ : 0;
         identicalSince_=tick_+1;
     }
     scenePixelsUnchanged_ = sameBasis && updates.contributions.empty() && updates.erase.continuous &&
@@ -459,11 +465,59 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
             preparationCursor_<ordered.size() && !replayBase_ && !roundPrefix_ &&
             compositeLease_.markGpuUse();
         const bool complete=!clip.isEmpty() && compositeReady_ && preparedFrame_;
+        // Repeated ink appends can otherwise restart the same private plane
+        // every opportunity until every display slot awaits presentation.
+        // Only immutable, ordered ink on the same full surface qualifies.
+        // The new demand must still be admitted and finish before publication.
+        const bool appendInk = sameBasis && !transient && !incompatible && !ownerChanged &&
+            admissionReady_ && admissionSummary_.isolatedInk == requiresInkIsolation(plan) &&
+            previousInkPlane == tick_ && inkPlaneFrame_ && updates.appendedOnly &&
+            frame_->camera == f.camera && frame_->sceneReadToken < f.sceneReadToken &&
+            !stagedBodies_ && !roundPrefix_ &&
+            !plan.transparentBackground && activeSource_.isZero() &&
+            plan.referenceDrawList.viewportClip == foundation::WorldRect{0,0,f.metrics.logicalWidth,f.metrics.logicalHeight};
+        // The isolated job owns scratch, not the destination. A growing
+        // non-streamed batch can also have completed residents ahead of it.
+        // Recheck those residents after the replacement admission below.
+        const bool resumeScratch = appendInk && (!preparationCursor_ || !streamFrame_) && !replayBase_ &&
+            pending_ && scratch_ && preparationCursor_ < ordered.size() &&
+            pending_->id == ordered[preparationCursor_].record.objectId &&
+            admissions_.contains(pending_->id) &&
+            admissions_.at(pending_->id).kind == AdmissionKind::kRaster &&
+            (!context || scratchLease_.markGpuUse());
+        const bool cleanPrefix = !pending_ || (admissions_.contains(pending_->id) &&
+            admissions_.at(pending_->id).kind != AdmissionKind::kComposite);
+        bool resumeInk = appendInk && preparationCursor_ && streamFrame_ && cleanPrefix &&
+            !replayBase_ && composite_ &&
+            (!context || compositeLease_.markGpuUse());
+        // A finished stream owns an immutable image, possibly also retained
+        // by navigation. Copy only into a separately charged private plane.
+        // If the optional allocation fails, use normal full preparation.
+        if (appendInk && streamFrame_ && preparationCursor_ && compositeReady_ && preparedFrame_ && !composite_ &&
+            acquireWorkSurface(*surface.getCanvas(), composite_, compositeLease_, false,
+                               resources::ResourceClass::kCanonicalFrame)) {
+            (void)compositeLease_.markGpuUse();
+            preparedFrame_->markGpuUse();
+            SkPaint copy;
+            copy.setBlendMode(SkBlendMode::kSrc);
+            composite_->getCanvas()->drawImage(preparedFrame_->image, 0, 0, SkSamplingOptions{}, &copy);
+            resumeInk = true;
+        }
         const auto cursor=preparationCursor_;
         auto plane=std::move(composite_);
         auto lease=std::move(compositeLease_);
+        auto scratchJob = resumeScratch ? std::move(pending_) : nullptr;
         resetPreparation("cache-site-245");
-        if(prefix){
+        if(scratchJob){
+            pending_ = std::move(scratchJob);
+            preparationCursor_ = cursor;
+        }
+        if(resumeInk){
+            composite_=std::move(plane);
+            compositeLease_=std::move(lease);
+            streamFrame_=true;
+            preparationCursor_=cursor;
+        }else if(prefix){
             // Never publish this prefix or snapshot the pending scratch.
             // A failed or superseded job drops the target and its clip.
             composite_=std::move(plane);
@@ -658,7 +712,8 @@ bool SkiaRenderCache::sameMaskSource(const ReferenceTraversalEntry& entry,const 
 bool SkiaRenderCache::canReuseCleanCrop(const ReferenceTraversalEntry& entry,const Entry& resident)const{
     if(!sameMaskSource(entry,resident))return false;
     const auto& config=std::get<CompactStrokeReferenceCommand>(entry.command).content.get().stroke.config;
-    return config.algorithmVersion==1&&config.family==foundation::InkFamily::kRound&&
+    return ((config.algorithmVersion==1&&config.family==foundation::InkFamily::kRound)||
+            isWatercolorWash(std::get<CompactStrokeReferenceCommand>(entry.command)))&&
         (resident.material->masks.empty()||resident.clean.image);
 }
 
@@ -893,6 +948,17 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareBody(const ReferenceTravers
     }
     return Preparation::kReady;
 }
+void SkiaRenderCache::stageInkAppend(const FramePlan& plan) noexcept {
+    // The caller holds the full old plane. Its optional per-object crops
+    // must not crowd out the next plane. Release leases normally (including
+    // GPU retirement), then prepare only the suffix on the working surface.
+    releaseMaterialSources(false);
+    bodyDependencies_.clear();
+    stagedBodies_=true;
+    stagedDemand_=std::count_if(plan.referenceDrawList.entries.begin(),plan.referenceDrawList.entries.end(),
+        [&](const auto& entry){return needsPreparedBody(entry);});
+}
+
 SkiaRenderCache::Preparation SkiaRenderCache::prepareBodies(SkCanvas& canvas,const FramePlan& plan,PreparationAllowance& allowance){
     if(!options.enabled||!options.gpuCoverageCandidate||!canvas.recordingContext()||!preparedGeometry)return Preparation::kReady;
     if(!sourceAdmission_)return Preparation::kResourcePending;
@@ -931,7 +997,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareBodies(SkCanvas& canvas,con
 }
 SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas,const FramePlan& plan,
     PreparationAllowance& allowance,ImageResourceResolver* images,SkiaTextResources* text,bool direct,
-    const EditingOverlay* overlay,const InkReplay* replay){
+    const EditingOverlay* overlay,const InkReplay* replay) try {
     if(!stagedBodies_)return Preparation::kReady;
     if(!sourceAdmission_)return Preparation::kResourcePending;
     if(!allowance.limits.maxGroups||!allowance.limits.maxCoverageSteps||!allowance.limits.maxMicroseconds)return Preparation::kRejected;
@@ -1016,7 +1082,10 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
         if(!pending_){
             if(isolated){target->resetMatrix();target->clear(SK_ColorTRANSPARENT);}
             configureScratch(*target,plan,entryMatrix(canvas,plan,entry));
-            auto job=std::make_unique<CompactStrokeRasterJob>(*target,stroke.config,stroke.knots,nullptr,
+            const auto bounds=target->getDeviceClipBounds();
+            const CompactDeviceGrid grid{bounds.left(),bounds.top(),bounds.right(),bounds.bottom(),
+                replay&&replay->localMask&&!direct&&isolated?&replay->clip:nullptr};
+            auto job=std::make_unique<CompactStrokeRasterJob>(*target,stroke.config,stroke.knots,grid.bodyClip?&grid:nullptr,
                 options.gpuCoverageCandidate,budget,std::min(options.maxEntryBytes,options.maxBytes),reclaimRecorded,true,
                 geometry,direct);
             target->restore();pending_=std::make_unique<Pending>(Pending{entry.record.objectId,validity,{},std::move(job)});
@@ -1063,6 +1132,12 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
     if(direct&&overlay)drawTransientChrome(*composite_->getCanvas(),plan,*overlay);
     if(!finishComposite())return Preparation::kResourcePending;
     flushPreparation();return Preparation::kReady;
+} catch (const std::bad_alloc&) {
+    // A mixed staged pass can enter synchronous legacy coverage without
+    // going through prepare(). Discard the partially painted plane and
+    // release its leases before either canonical or transient retry.
+    clear();
+    return Preparation::kResourcePending;
 }
 SkiaRenderCache::Preparation SkiaRenderCache::prepare(
     SkCanvas& canvas,const FramePlan& plan,const RenderPreparationBudget& slice,ImageResourceResolver* images,SkiaTextResources* text,PreparationAllowance* shared,const InkReplay* replay,bool changedView){
@@ -1172,17 +1247,31 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
             // clean source on the same device grid. A cold miss keeps Direct.
             const bool masked=!entry.record.eraseMasks.empty();
             const auto old=compact?entries_.find(entry.record.objectId):entries_.end();
-            const bool current=old!=entries_.end()&&hasPixels(entry);
-            const bool reuseClean=compact&&compact->content.get().stroke.config.algorithmVersion==1&&
+            bool current=old!=entries_.end()&&hasPixels(entry);
+            // A streamed mask pass can leave the clean material at its original
+            // effect revision. Undo may requalify it only after both histories
+            // are empty and every non-mask pixel dependency still matches.
+            const bool cleanContour=!current && old!=entries_.end() && needsPreparedBody(entry) &&
+                sameMaskSource(entry,old->second) && old->second.material->masks.empty();
+            if(cleanContour && !masked){
+                old->second.validity.revisions.effect=groups_.find(entry.record.objectId)->revisions.effect;
+                current=true;
+            }
+            // Keep a GPU wash on the same device grid for cold and warm
+            // masks. A Direct layer requantizes translucent overlap even
+            // outside the swept area.
+            const bool wash=compact&&canvas.recordingContext()&&options.gpuCoverageCandidate&&
+                !entry.geometryChunked&&isWatercolorWash(*compact);
+            const bool reuseClean=compact&&(wash||compact->content.get().stroke.config.algorithmVersion==1)&&
                 (masked||!current)&&old!=entries_.end()&&canvas.recordingContext()&&
                 (plan.isolateEraseMasks||requiresInkEntryIsolation(entry,admissionSummary_.isolatedInk))&&
                 canReuseCleanCrop(entry,old->second) &&
                 // A direct erase used a bounded layer on this grid. On redo
                 // preserve its mask AA phase even if undo has since finished
                 // an unmasked crop on the full-frame scratch.
-                !(masked && roundCoverage_.get(entry, entryMatrix(canvas,plan,entry), options,budget,work,false));
+                !(!wash && masked && roundCoverage_.get(entry, entryMatrix(canvas,plan,entry), options,budget,work,false));
             if(!compact||!entry.contributesPixels||(masked&&
-               compact->content.get().stroke.config.algorithmVersion!=4&&!reuseClean)){
+               compact->content.get().stroke.config.algorithmVersion!=4&&!wash&&!reuseClean)){
                 admissions_.insert_or_assign(entry.record.objectId,Admission{{},AdmissionKind::kDirect});
                 AXIOM_FRAME_TIMING_ADD(prepare_direct,1);
                 ++work.preparationDirectEntries;continue;
@@ -1263,6 +1352,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
             if(indexed&&!alias)materials.emplace(key,&entry);
             ++admitted;
             Admission item{crop,AdmissionKind::kRaster,reuseClean,materialSource};
+            item.streamClean=cleanContour && masked && !alias && crop==old->second.bounds;
             if(indexed&&!alias&&!current&&old!=entries_.end()&&old->second.bounds==crop&&
                old->second.material&&old->second.material->body==body)
                 item.patch=materialDamage(entry,old->second,entryMatrix(canvas,plan,entry));
@@ -1273,7 +1363,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
         for(auto it=entries_.begin();it!=entries_.end();){
             const auto admissionEntry=admissions_.find(it->first);const auto* group=groups_.find(it->first);
             if(admissionEntry==admissions_.end()||admissionEntry->second.kind!=AdmissionKind::kRaster||!group||
-               (!admissionEntry->second.reuseClean&&admissionEntry->second.patch.isEmpty()&&
+               (!admissionEntry->second.reuseClean&&!admissionEntry->second.streamClean&&admissionEntry->second.patch.isEmpty()&&
                 RenderSourceResolver::resolve(it->second.validity,{group->revisions,targetEpoch_,false})!=RenderSourceKind::kRasterCache)){
                 auto removed=it++;eraseEntry(removed);
             }else ++it;
@@ -1294,6 +1384,18 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
             if(item.crop.isEmpty())continue;
             admissionSummary_.needsCoverage=true;
             if(item.kind!=AdmissionKind::kComposite){admissionSummary_.needsScratch=true;break;}
+        }
+        // Appending can switch to streaming or evict an earlier crop. In
+        // either case start at zero: scratch cannot stand in for a prefix.
+        if (pending_ && preparationCursor_ && !composite_) {
+            const auto job = admissions_.find(pending_->id);
+            if (streamFrame_ || job==admissions_.end() || job->second.kind!=AdmissionKind::kRaster ||
+                job->second.crop!=pending_->crop ||
+                !std::all_of(visible.begin(),visible.begin()+preparationCursor_,
+                    [&](const auto& entry){return hasPixels(entry);})) {
+                pending_.reset();
+                preparationCursor_=0;
+            }
         }
         admissionReady_=true;
     }
@@ -1439,18 +1541,30 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
         auto* target=(directComposite?composite_:scratch_)->getCanvas();
         bool restoredClean=false,coverageMaterial=false;
         SkIRect patch=SkIRect::MakeEmpty();
-        if(raster&&!pending_&&admission->second.reuseClean){
+        // The stream consumes scratch immediately in painter order. Keep the
+        // single charged clean crop instead of replacing it with masked pixels
+        // and rebuilding its white coverage on each history transition.
+        const bool streamClean=streamFrame_&&admission->second.streamClean;
+        // A completed device layer already includes the historical masks.
+        // Restoring its unmasked crop here would overwrite the erasure, and
+        // the mask pass below deliberately skips completed layers.
+        if(!paintedLayer&&raster&&!pending_&&(admission->second.reuseClean||streamClean)){
             // The workspace may have been reclaimed during an earlier slice.
             // Restore only this crop. Nothing outside it is read by store().
             const auto resident=entries_.find(entry.record.objectId);
             if(resident!=entries_.end()&&resident->second.bounds==admission->second.crop&&
-               canReuseCleanCrop(entry,resident->second)){
+               (streamClean ? sameMaskSource(entry,resident->second)&&resident->second.material->masks.empty()
+                            : canReuseCleanCrop(entry,resident->second))){
                 auto& previous=resident->second;
                 auto& lease=previous.clean.image?previous.clean.pixels:previous.material->pixels;
                 const auto& image=previous.clean.image?previous.clean.image:previous.image;
                 (void)lease.markGpuUse();
                 SkPaint copy;copy.setBlendMode(SkBlendMode::kSrc);
                 target->resetMatrix();
+                // kSrc replaces even transparent pixels inside the crop. The
+                // stream clips its read to that same rectangle, and masked
+                // entries cannot enter retained runs. Keep mask AA on the
+                // full device grid without clearing the entire viewport.
                 target->drawImage(image,float(previous.bounds.left()),float(previous.bounds.top()),SkSamplingOptions{},&copy);
                 restoredClean=true;
                 bodyHit=true;
@@ -1548,11 +1662,22 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
         // from an already-streaming frame. The finished body can be consumed
         // directly from scratch even if this cache allocation is unavailable.
         const auto bytes=std::size_t(crop.width())*crop.height()*4;
-        const bool canKeep=!streamFrame_||!budget||
-            (coverageReserve<=options.sharedMaxBytes && bytes<=options.sharedMaxBytes-coverageReserve &&
-             budget->reserveAvailability(resources::ResourceClass::kRaster,bytes+coverageReserve,true)==
+        // A streamed ink append copies its immutable predecessor into a
+        // separately charged destination. Keep room for that copy while
+        // filling the current plane. Before streaming starts, both planes
+        // are still outstanding. This is only an optional crop decision:
+        // the actual surfaces must still acquire leases on the next tick.
+        const auto room = options.sharedMaxBytes - coverageReserve;
+        // Do not force a small resident-only workload into a stream if the
+        // configured pool cannot even hold scratch and both destinations.
+        const bool allowCopy = inkPlaneFrame_ && frameBytes <= room / 3;
+        const auto inkPlanes = allowCopy ? (streamFrame_ ? 1u : 2u) : 0u;
+        const bool canKeep=(!streamFrame_ && !inkPlanes)||!budget||
+            (bytes<=room && (!inkPlanes || frameBytes<=(room-bytes)/inkPlanes) &&
+             budget->reserveAvailability(resources::ResourceClass::kRaster,
+                                         bytes+coverageReserve+frameBytes*inkPlanes,true)==
                  resources::ResourceBudgetManager::ReserveAvailability::kAvailable);
-        const bool stored=raster&&canKeep&&store(canvas,entry,validity,crop,false,true,
+        const bool stored=raster&&!(streamClean&&restoredClean)&&canKeep&&store(canvas,entry,validity,crop,false,true,
             restoredClean&&!entry.record.eraseMasks.empty(),patch);
         // Consume the already materialized source; never run coverage again to
         // warm a retained layer. Its device grid and shader origin stay intact.
@@ -1741,6 +1866,9 @@ void SkiaRenderCache::planRuns(SkCanvas& canvas,const FramePlan& plan){
     for(std::size_t i=0;i<plan.referenceDrawList.entries.size();){
         if(!eligible(plan.referenceDrawList.entries[i])){++i;continue;}
         const auto begin=i;while(i<plan.referenceDrawList.entries.size()&&eligible(plan.referenceDrawList.entries[i]))++i;
+        // A resumed plane skips these inputs. A new run starting before
+        // the cursor can never capture its first entry or release its build buffers.
+        if(begin<preparationCursor_)continue;
         if(i-begin<2||std::any_of(runs_.begin(),runs_.end(),[&](const auto& r){return r.begin==begin&&r.end==i;}))continue;
         const auto allocation=bytes*(begin==0?2:1);
         if(runs_.size()>=8||allocation>options.maxBytes||work.retainedRunBytes>options.maxBytes-allocation)continue;

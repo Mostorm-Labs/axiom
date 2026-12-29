@@ -616,7 +616,11 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
         if(!tile){
             if(decision){if(work)work->resourcePending=!execution->rejected();return;}
             if(yieldOnAllocation&&work){work->resourcePending=true;return;}
-            if(targets)throw std::bad_alloc();throw std::runtime_error("compact coverage tile allocation failed");
+            // A legacy stroke in a mixed working set borrows the very same
+            // charged tiles via the execution scope. Unwind partial coverage
+            // to the preparation owner's resource retry in both cases.
+            if(allocationOwner!=&localTargets)throw std::bad_alloc();
+            throw std::runtime_error("compact coverage tile allocation failed");
         }
         if(tile&&tile->getCanvas()->recordingContext())AXIOM_FRAME_TIMING_ADD(gpu_coverage_tiles,1);
         else {AXIOM_FRAME_TIMING_ADD(cpu_coverage_tiles,1);
@@ -725,6 +729,9 @@ CompactStrokeRasterJob::CompactStrokeRasterJob(SkCanvas& canvas,const foundation
      coverageScale_(compactCoverageScale(config,compatible&&canvas.recordingContext())),
      matrix_(canvas.getTotalMatrix()),deviceClip_(canvas.getDeviceClipBounds()),canonicalReplay_(canonicalReplay),reclaim_(std::move(reclaim)){
     clip_=grid?SkIRect::MakeLTRB(grid->left,grid->top,grid->right,grid->bottom):deviceClip_;
+    // Cull whole prepared tiles without shifting the coverage grid.
+    if(prepared_ && grid && grid->bodyClip && !deviceClip_.intersect(*grid->bodyClip))
+        deviceClip_.setEmpty();
     x_=clip_.left();y_=clip_.top();done_=knots.empty()||clip_.isEmpty();
     support_=prepared_?prepared_->support():SkRect::MakeEmpty();
     if(!prepared_)for(const auto& k:knots){

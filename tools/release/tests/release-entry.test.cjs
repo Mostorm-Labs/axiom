@@ -6,13 +6,13 @@ const read = file => fs.readFileSync(path.resolve(__dirname, '../../../.github/w
 const source = read('release-source').split('          script: |\n')[1]
 const check = new (Object.getPrototypeOf(async function(){}).constructor)('github','context','process',source)
 const version = 'a'.repeat(40), other = 'b'.repeat(40)
-const tag = 'refs/tags/v2.10.12'
+const tag = 'refs/tags/v2.11.0'
 const repo = {owner:'Mostorm-Labs',repo:'axiom'}
 const sdk = '.github/workflows/sdk-preview-release.yml', rn = '.github/workflows/rn-sdk-release.yml'
 const repository = {id:1306396623}
 const trusted = {login:'luckievan'}
 const base = {repository,head_repository:repository,run_attempt:1,head_sha:version,actor:trusted,
-  triggering_actor:trusted,path:sdk,event:'push',run_number:37,status:'in_progress',head_branch:'v2.10.12'}
+  triggering_actor:trusted,path:sdk,event:'push',run_number:37,status:'in_progress',head_branch:'v2.11.0'}
 function simulate({entry='sdk',event='workflow_dispatch',ref=tag,actor='luckievan',revision=version,
   main=version,resolved=version,wrapper='trusted',run={},parent={},env={},payload={}}={}) {
   const file = entry==='sdk'?sdk:rn
@@ -37,7 +37,7 @@ test('reject wrong wrapper, changed tag, stale input, fork, spoof and duplicate 
     {event:'push',payload:{deleted:true}},{event:'push',payload:{forced:true}},{event:'pull_request'},
     {entry:'rn',payload:{inputs:{role:'owner'}}},{actor:'other'},{revision:other},{run:{head_repository:{id:99}}},{run:{path:rn}},
     {run:{head_sha:other}},{run:{run_attempt:2}},{env:{GITHUB_RUN_ATTEMPT:'2'}},
-    {env:{CONTROL_SHA:other}},{env:{CONTROL_REF:'refs/tags/v2.10.12'}},{env:{GITHUB_WORKFLOW_REF:'foreign'}},{ref:'refs/tags/not-a-version'}])
+    {env:{CONTROL_SHA:other}},{env:{CONTROL_REF:'refs/tags/v2.11.0'}},{env:{GITHUB_WORKFLOW_REF:'foreign'}},{ref:'refs/tags/not-a-version'}])
     await assert.rejects(simulate(input))
 })
 test('bot dispatch requires exact matching parent before runner selection',async()=>{
@@ -65,8 +65,8 @@ test('only main workers own local jobs, outer workflows keep stable run identity
 // Replay the workflow expressions with synthetic names, never credential values.
 const store = 'AXIOM_STORE_TOKEN'
 const publication = [store, 'AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY']
-const recoveryHandoff = 'AXIOM_XFER_2108_11C916D41575D88A5BFD4B4314F82D72'
-const handoff = 'AXIOM_XFER_21012_B46104C949E7DE88E5553AC5222A11EF'
+const recoveryHandoff = 'AXIOM_XFER_21012_B46104C949E7DE88E5553AC5222A11EF'
+const handoff = 'AXIOM_XFER_2110_CB1B1828EEE5E58014E9FAC11F4B95F2'
 const markers = names => Object.fromEntries(names.map(name => [name, name]))
 function bindings(file, job, keys) {
   const body = read(file).split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
@@ -92,16 +92,16 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
   assert.match(recovery,/environment: axiom-release-21012/)
   assert.match(recovery,/inputs.protocol_source_run == '52130757805'/)
   assert.match(recovery,/github.sha == '80e2cae11d3a967fcc48691b3d01761962dff553'/)
-  assert.deepEqual([...recovery.matchAll(/secrets\.(AXIOM_XFER_\w+)/g)].map(m=>m[1]),[handoff])
+  assert.deepEqual([...recovery.matchAll(/secrets\.(AXIOM_XFER_\w+)/g)].map(m=>m[1]),[recoveryHandoff])
   assert.match(recovery,/AXIOM_SEALED_IDENTITY: .*github.event_name == 'workflow_dispatch' && github.ref == 'refs\/tags\/v2\.10\.12' && github.ref_protected && secrets\.AXIOM_XFER_21012_/)
   assert.ok(recovery.indexOf('age_tool.py prepare') < recovery.indexOf('AXIOM_SEALED_IDENTITY:'))
   const refs = [...normal.matchAll(/secrets\.(AXIOM_XFER_\w+)/g)]
   assert.deepEqual(refs.map(m=>m[1]),Array(6).fill(handoff))
   assert.doesNotMatch(sdkExecution,/secrets\s*\[|AXIOM_HANDOFF_KEY/)
   for (const line of normal.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
-    assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.12' && github.ref_protected/)
+    assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.11\.0' && github.ref_protected/)
   }
-  for (const [file,keys] of [['sdk-execute',[...publication,handoff,'AXIOM_WINDOWS_RELAY_IDENTITY']],['rn-execute',[store]]]) {
+  for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff,'AXIOM_WINDOWS_RELAY_IDENTITY']],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
     for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff].includes(key)))
   }

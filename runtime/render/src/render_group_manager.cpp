@@ -153,7 +153,7 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
     live.reserve(sources.size());std::size_t ordinal=0;
     const auto previousCount=entries_.size();
     result.unchangedPrefix=previousCount && clip_==clip &&
-        (sources.size()==previousCount || sources.size()==previousCount+1);
+        sources.size()>=previousCount;
     // Absolute ordinals can shift on insertion. Retain the plane only if
     // surviving sources still have their previous relative paint order.
     result.local.bounded = trackLocalDamage && !entries_.empty() && clip_ == clip;
@@ -196,7 +196,7 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
         result.erase.active|=source.presentationEraseActive;
         auto found=entries_.find(id);
         if(found==entries_.end()){
-            if(ordinal!=previousCount)result.unchangedPrefix=false;
+            if(ordinal<previousCount)result.unchangedPrefix=false;
             include(source);
             result.erase.continuous=false;
             entries_.emplace(id,Entry{RenderGroup{{id,1},{}},source,ordinal,resourceEpoch});
@@ -270,6 +270,8 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
         result.contributions.push_back({it->first,VisualContribution{it->second.source.record.worldBounds,it->second.source.contributesPixels,false},std::nullopt});
         it=entries_.erase(it);
     }else ++it;
+    result.appendedOnly=result.unchangedPrefix && sources.size()>previousCount;
+    result.unchangedPrefix &= sources.size()<=previousCount+1;
     clip_=clip;return result;
 }
 const RenderGroup* RenderGroupManager::find(foundation::ObjectId id)const noexcept {

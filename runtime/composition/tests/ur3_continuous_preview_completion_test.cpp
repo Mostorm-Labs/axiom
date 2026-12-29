@@ -5,6 +5,8 @@
 #include "canvas/runtime/internal/runtime_platform_access.hpp"
 #include "canvas/render/webgl_surface_backend.hpp"
 #include <cassert>
+#include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <string_view>
 #include <functional>
@@ -14,10 +16,24 @@ unsigned ur3FenceResult=2;
 bool ur3ContextLost=false;
 namespace canvas::ink_playground {
 class InkPlaygroundHistoryTestAccess {public:
+ static std::size_t occupiedDisplays(const interaction::CanvasEditingRuntime& r) {
+   std::size_t count = 0;
+   for (const auto& record : r.displayRecords_) {
+     if (!record.serial) continue;
+     assert(record.sealed);
+     ++count;
+   }
+   return count;
+ }
+ static auto presented(const interaction::CanvasEditingRuntime& r) { return r.presentedSemanticGeneration_.value(); }
+ static auto lastRoot(const interaction::CanvasEditingRuntime& r) {
+   return r.semanticObjects_.lastChildOrderBytes(std::nullopt);
+ }
  static void retainPreviewForFailure(interaction::CanvasEditingRuntime&r){r.submittedDisplayRoster_.bound=false;}
 };
 }
 namespace canvas::render {
+static bool canonicalBusy=false;
 struct WebGlSurfaceProvider::Impl {RasterSkiaSurfaceProvider raster;WebGlSurfaceConfig config;bool visible=false;};
 WebGlSurfaceProvider::WebGlSurfaceProvider(WebGlSurfaceConfig config):impl_(std::make_shared<Impl>()) {impl_->config=std::move(config);(void)impl_->raster.resize(256,256);}
 WebGlSurfaceProvider::~WebGlSurfaceProvider()=default;
@@ -25,7 +41,10 @@ std::shared_ptr<GpuCompletionService> WebGlSurfaceProvider::gpuCompletionService
 bool WebGlSurfaceProvider::ready()const noexcept{return true;}
 const std::string& WebGlSurfaceProvider::error()const noexcept{static const std::string empty;return empty;}
 RenderTargetInfo WebGlSurfaceProvider::describe()const noexcept{return impl_->raster.describe();}
-SkiaSurfaceAcquireResult WebGlSurfaceProvider::acquire()noexcept{return impl_->raster.acquire();}
+SkiaSurfaceAcquireResult WebGlSurfaceProvider::acquire()noexcept{
+  if(canonicalBusy && impl_->config.appOwnedContext==1)return {};
+  return impl_->raster.acquire();
+}
 void WebGlSurfaceProvider::release()noexcept{impl_->raster.release();}
 BackendSubmissionResult WebGlSurfaceProvider::lose()noexcept{return impl_->raster.lose();}
 BackendSubmissionResult WebGlSurfaceProvider::present()noexcept{return impl_->raster.present();}
@@ -151,5 +170,142 @@ void currentRejectAndGpuFailure(){
  {Fixture f;f.stroke();f.point(input::PointerPhase::kUp,80,40);assert(f.adapter.prepareFrame(false)==platform::WebFrameResult::kPending);const auto canonical=f.core.lastSubmittedCanonicalWork();assert(canonical);ink_playground::InkPlaygroundHistoryTestAccess::retainPreviewForFailure(f.core.qualificationRuntime());assert(f.core.receivePlatformPresented({*canonical,render::PresentOutcome::kPresented,render::PresentEvidenceKind::kPlatformQualified,{}}));assert(f.core.previewActive());f.core.qualificationRuntime().setCanonicalVisibilitySink(&sink);assert(f.adapter.pollFrame()==platform::WebFrameResult::kRejected);assert(f.adapter.frameStatus().pending);assert(f.adapter.presentedCount()==0);f.core.qualificationRuntime().setCanonicalVisibilitySink(nullptr);}
  {Fixture f;f.stroke();assert(f.adapter.prepareFrame(false)==platform::WebFrameResult::kPending);ur3ContextLost=true;assert(f.adapter.pollFrame()==platform::WebFrameResult::kIdle);assert(!f.adapter.frameStatus().pending);assert(f.adapter.presentedCount()==0);ur3ContextLost=false;}
 }
-int main(){displayOnlyDelayedCallback();contentAndNewGestureCallbacks();unsignaledPreviewFence();strictQualification();cancelMetricsLifetime();creationCancelUndoRedo();currentRejectAndGpuFailure();std::cout<<"preview completion: all boundary cases passed\n";}
+void rejectedBrushAdmissionReleasesReservations() {
+  struct RejectBegin final : ink::ArcPreviewSink {
+    unsigned attempts = 0;
+    ink::PreviewSubmitResult begin(const ink::PreviewIdentity&, const ink::BrushPreviewDelta&) noexcept override {
+      ++attempts;
+      return ink::PreviewSubmitResult::kRejected;
+    }
+    ink::PreviewSubmitResult update(const ink::PreviewIdentity&, const ink::BrushPreviewDelta&) noexcept override {
+      std::abort();
+    }
+    ink::PreviewSubmitResult cancel(const ink::PreviewIdentity&) noexcept override { std::abort(); }
+  } sink;
+  Fixture f;
+  auto& editing = f.core.qualificationRuntime();
+  editing.setArcPreviewSink(&sink);
+  for (unsigned id = 1; id <= 128; ++id) assert(!editing.beginBrushSession(id));
+  assert(sink.attempts == 128);
+  editing.setArcPreviewSink(nullptr);
+  assert(editing.beginBrushSession(129));
+  assert(editing.cancelBrushSession(129));
+}
+
+void continuousAppendRetry() {
+  using Access = ink_playground::InkPlaygroundHistoryTestAccess;
+  Fixture f;
+  auto& editing = f.core.qualificationRuntime();
+  f.drain();
+  const auto write = [&] {
+    f.stroke();
+    f.point(input::PointerPhase::kUp, 100, 40);
+  };
+  const auto service = [&] {
+    const auto result = f.adapter.prepareFrame(false);
+    assert(result != platform::WebFrameResult::kRejected);
+    if (result == platform::WebFrameResult::kPending)
+      assert(f.adapter.pollFrame() == platform::WebFrameResult::kRetry);
+  };
+  render::canonicalBusy = true;
+  for (unsigned i = 0; i < 4; ++i) {
+    write();
+    service();
+  }
+  assert(Access::occupiedDisplays(editing) == 4);
+  // Service between individual samples, as with a live pen. The live
+  // overlay must not replace the immutable document being prepared.
+  f.stroke();
+  service();
+  f.point(input::PointerPhase::kUp, 100, 40);
+  render::canonicalBusy = false;
+  for (unsigned i = 0; i < 20 && Access::occupiedDisplays(editing) == 5; ++i)
+    service();
+  // The original roster can retire. Later seals still require their own frame.
+  assert(Access::occupiedDisplays(editing) == 4);
+  assert(f.core.canonicalPresentationDirty());
+  f.drain();
+  assert(Access::occupiedDisplays(editing) == 0);
+  assert(editing.semanticObjectCount() == 5);
+
+  // An edit breaking the append chain must invalidate the stalled plan.
+  render::canonicalBusy = true;
+  write();
+  service();
+  runtime::CanvasControlPayload history{};
+  history.kind = runtime::CanvasControlPayloadKind::kUndo;
+  f.control(history);
+  assert(editing.semanticObjectCount() == 5);
+  render::canonicalBusy = false;
+  f.drain();
+  assert(Access::occupiedDisplays(editing) == 0);
+  assert(Access::presented(editing) == f.core.readback().semanticGeneration);
+  history.kind = runtime::CanvasControlPayloadKind::kRedo;
+  f.control(history);
+  f.drain();
+  assert(editing.semanticObjectCount() == 6);
+  assert(Access::presented(editing) == f.core.readback().semanticGeneration);
+}
+
+void boundedBrushHandoff() {
+  Fixture f;
+  auto& editing = f.core.qualificationRuntime();
+  runtime::CanvasControlPayload preset{};
+  preset.kind = runtime::CanvasControlPayloadKind::kSelectPreset;
+  preset.preset = {"round-handdrawn", 1};
+  f.control(preset);
+  f.drain();
+  const auto write = [&](unsigned n) {
+    for (unsigned i = 0; i < 9; ++i) {
+      input::PlatformPointerSample s{};
+      s.source = 71;
+      s.pointer = 1;
+      s.sequence = ++f.seq;
+      s.timestampNs = f.seq * 8000000;
+      s.pressure = .5;
+      s.phase = i == 0 ? input::PointerPhase::kDown :
+                i == 8 ? input::PointerPhase::kUp : input::PointerPhase::kMove;
+      s.x = (48 + 52 * i) / 2.f;
+      s.y = (80 + 11 * (n % 32) + 10 * std::sin(.5 * i + n % 32)) / 2;
+      if (!f.core.submit({{s}})) {
+        assert(i == 0);
+        return false;
+      }
+    }
+    return true;
+  };
+  for (unsigned n = 0; n < 128; ++n) assert(write(n));
+  assert(editing.semanticObjectCount() == 128);
+  using Access = ink_playground::InkPlaygroundHistoryTestAccess;
+  assert(Access::occupiedDisplays(editing) == 128);
+  assert(!write(128) && f.seq == 1153);
+  assert(Access::occupiedDisplays(editing) == 128);
+  assert(editing.pendingCanonicalHandoffCount() == 128);
+  f.drain();
+  assert(editing.pendingCanonicalHandoffCount() == 0);
+  assert(Access::occupiedDisplays(editing) == 0);
+  assert(write(128));
+  f.drain();
+  assert(editing.semanticObjectCount() == 129);
+  auto previous = Access::lastRoot(editing);
+  for (unsigned n = 129; n < 260; ++n) {
+    assert(write(n));
+    const auto current = Access::lastRoot(editing);
+    assert(semantic::OrderKey(previous) < semantic::OrderKey(current));
+    previous = current;
+    if (n % 8 == 7) f.drain();
+  }
+  f.drain();
+  runtime::CanvasControlPayload history{};
+  history.kind = runtime::CanvasControlPayloadKind::kUndo;
+  f.control(history);
+  f.drain();
+  assert(editing.semanticObjectCount() == 259);
+  history.kind = runtime::CanvasControlPayloadKind::kRedo;
+  f.control(history);
+  f.drain();
+  assert(editing.semanticObjectCount() == 260 && Access::lastRoot(editing) == previous);
+}
+
+int main(){continuousAppendRetry();boundedBrushHandoff();rejectedBrushAdmissionReleasesReservations();displayOnlyDelayedCallback();contentAndNewGestureCallbacks();unsignaledPreviewFence();strictQualification();cancelMetricsLifetime();creationCancelUndoRedo();currentRejectAndGpuFailure();std::cout<<"preview completion: all boundary cases passed\n";}
 

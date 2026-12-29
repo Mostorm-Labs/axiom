@@ -399,10 +399,13 @@ void CanvasEditingRuntime::serviceCpuActivePrefixes(std::chrono::steady_clock::t
 }
 void CanvasEditingRuntime::serviceCpuPendingErases()noexcept{
  if(cpuPending_&&cpuPending_->enabled){
-  // Share the preparation slice with actual deferred work. With an idle
-  // queue, rendering measures its own slice after frame setup.
+  // A queued brush commits through servicePendingLocalHead and returns
+  // before erase preparation. Charging that commit and frame setup to
+  // coverage can leave just one tile per retry during continuous input.
+  // Keep sharing the slice with selection, active jobs and other intents.
+  const auto* head=cpuPending_->head();
   skiaRenderer_.beginCpuPendingOpportunity(pendingRegionSelection_.has_value() ||
-      cpuPending_->head() || cpuPending_->requestOwner());
+      (head && head->kind!=CpuPendingEraseState::Kind::Brush) || cpuPending_->requestOwner());
  }
  const auto began=std::chrono::steady_clock::now();
  struct OwnerTurn {std::shared_ptr<CpuPendingEraseState> state;std::chrono::steady_clock::time_point began;

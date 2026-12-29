@@ -227,6 +227,11 @@ if(CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR CANVAS_RENDER_ENABLE_SKIA_PROGRAMMABLE_
       target_link_libraries(canvas_runtime_render PRIVATE Threads::Threads)
     endif()
     target_sources(canvas_runtime_render PRIVATE src/cpu_worker_protocol.cpp)
+    if(EMSCRIPTEN)
+      # Keep the resource-denial handlers for both staged and regular
+      # preparation. Link-time exception support alone drops these catches.
+      set_property(SOURCE src/skia_render_cache.cpp src/skia_renderer.cpp APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
+    endif()
     target_sources(canvas_runtime_render PRIVATE src/skia_renderer.cpp src/navigation_overview.cpp src/compact_preview_coverage.cpp src/material_preview_cache.cpp)
     target_sources(canvas_runtime_render PRIVATE src/skia_render_cache.cpp src/skia_object_runs.cpp src/skia_ink_layers.cpp src/skia_mask_history.cpp src/skia_navigation_tiles.cpp src/skia_prepared_geometry.cpp
         src/prepared_body_job.cpp src/navigation_pixel_validity.cpp)

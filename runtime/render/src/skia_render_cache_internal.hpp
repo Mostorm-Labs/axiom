@@ -103,6 +103,7 @@ class SkiaRenderCache final {
         // Never retain this result as a complete scene or navigation plane.
         bool damageOnly=false;
         bool sparse=false;
+        bool localMask=false;
     };
     Preparation prepare(SkCanvas&,const FramePlan&,const RenderPreparationBudget&,ImageResourceResolver*,
                         SkiaTextResources*,PreparationAllowance* shared=nullptr,const InkReplay* replay=nullptr,
@@ -141,6 +142,12 @@ class SkiaRenderCache final {
     [[nodiscard]] const SkRegion* maskRepair(std::uint64_t frame)const noexcept {
         return frame && frame==maskBaseFrame_ && sourceAdmission_ ? &maskRegion_ : nullptr;
     }
+    // Byte pressure can force a streamed retry below the entry limit.
+    // Keep a chosen replay stable even when binding it resets admission.
+    [[nodiscard]] bool streamedInkAppend() const noexcept {
+        return streamFrame_ || stagedBodies_ || replayFirst_;
+    }
+    void stageInkAppend(const FramePlan&) noexcept;
     [[nodiscard]] bool appendedTo(std::uint64_t frame) const noexcept {
         return frame && appendBaseFrame_ && frame>=appendBaseFrame_ && frame<identicalSince_ && sourceAdmission_;
     }
@@ -360,6 +367,7 @@ class SkiaRenderCache final {
         bool reuseClean=false;
         foundation::ObjectId materialSource{};
         SkIRect patch=SkIRect::MakeEmpty();
+        bool streamClean=false;
     };
     std::size_t compactCount_=0,imageCount_=0;
     static constexpr std::size_t kImageBatchThreshold=8;

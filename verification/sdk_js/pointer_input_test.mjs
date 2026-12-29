@@ -338,3 +338,33 @@ test('secondary and chorded mouse releases follow the existing DOM contact lifet
   f.tick(100);
   assert.deepEqual(f.phases(), [DOWN, UP, DOWN, UP]);
 });
+
+test('nested contacts, duplicate terminal events and reused IDs stay isolated across mounts', t => {
+  const f = fixture(t);
+  const pen = {pointerType:'pen', pointerId:31};
+  const mouse = {pointerType:'mouse', pointerId:31};
+  f.canvas.addEventListener('pointerdown', () => {
+    // Another listener dispatches an independent source inside the probe's Down.
+    f.emit('pointerdown', 2, mouse);
+    f.emit('pointerup', 3, mouse);
+    f.emit('pointerup', 4, mouse);
+  }, {once:true});
+  f.emit('pointerdown', 1, pen);
+  f.emit('pointerup', 5, pen);
+  f.emit('pointerup', 6, pen);
+  assert.deepEqual(f.facts.map(({source,phase}) => [source,phase]),
+    [[2,DOWN],[1,DOWN],[1,UP],[2,UP]]);
+  f.emit('pointerdown', 7, pen);
+  f.lose(8, pen);
+  f.dispose();
+  assert.deepEqual(f.phases(), [DOWN,DOWN,UP,UP,DOWN,CANCEL]);
+  const next = [];
+  const close = installPointerInput({canvas:f.canvas, logicalSize:()=>[400,300],
+    submit:fact=>{next.push(fact.phase);return true;}});
+  t.after(close);
+  f.emit('pointerdown', 9, pen);
+  f.tick(100);
+  f.emit('pointerup', 10, pen);
+  assert.deepEqual(next, [DOWN,UP]);
+  assert.equal(f.facts.length, 6);
+});
