@@ -101,7 +101,7 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
   for (const line of normal.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
     assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.11\.0' && github.ref_protected/)
   }
-  for (const [file,keys] of [['sdk-execute',[...publication,handoff,'AXIOM_WINDOWS_RELAY_IDENTITY']],['rn-execute',[store]]]) {
+  for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff,'AXIOM_WINDOWS_RELAY_IDENTITY']],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
     for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff].includes(key)))
   }

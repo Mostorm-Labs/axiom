@@ -6,6 +6,8 @@ on:
     secrets:
       AXIOM_XFER_2110_CB1B1828EEE5E58014E9FAC11F4B95F2:
         required: true
+      AXIOM_XFER_21012_B46104C949E7DE88E5553AC5222A11EF:
+        required: false
       AXIOM_WINDOWS_RELAY_IDENTITY:
         required: false
       AXIOM_STORE_TOKEN:
