@@ -14,7 +14,7 @@ jobs:
       github.event.number == 301 && github.event.pull_request.draft &&
       github.event.pull_request.head.repo.id == 1306396623 &&
       github.head_ref == 'luckievan/mac-ci-rehearsal' && github.base_ref == 'main' &&
-      github.event.pull_request.base.sha == '7a4fcfcad5d4a1c425becc0d167af4ff66edd340' &&
+      github.event.pull_request.base.sha == '548440fb290b88b574f0cb07461998b8ba8fcc8c' &&
       github.actor == 'luckievan' && github.actor_id == '136231429' &&
       github.event.pull_request.user.id == 136231429 && github.triggering_actor == github.actor &&
       github.run_attempt == 1 && github.event.changes.title.from &&
@@ -55,7 +55,7 @@ jobs:
           script: |
             const repo = context.repo
             const {data:p} = await github.rest.pulls.get({...repo, pull_number:301})
-            const base = '7a4fcfcad5d4a1c425becc0d167af4ff66edd340'
+            const base = '548440fb290b88b574f0cb07461998b8ba8fcc8c'
             const head = context.payload.pull_request.head.sha
             const ref = async ref => (await github.rest.git.getRef({...repo, ref})).data.object.sha
             if (p.state !== 'open' || !p.draft || p.user.id !== 136231429 ||
