@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Rehearse, deploy, run read-only checks, sign disposable fixtures or compare unsigned shell startup on PR 288
+        description: Run synthetic admission checks, rehearse, deploy, run read-only checks, sign disposable fixtures or compare unsigned shell startup on PR 288
         type: choice
-        options: [rehearse, preflight, inspect, deploy, diagnostic, startup]
+        options: [rehearse, preflight, inspect, deploy, diagnostic, startup, admission]
         default: rehearse
       expected_sha:
         description: Exact commit required except for main rehearsal
@@ -355,6 +355,47 @@ jobs:
         env:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
         run: ./.github/desktop/deploy.ps1
+      - *cleanup
+
+  admission:
+    if: >-
+      inputs.mode == 'admission' && inputs.expected_sha == github.sha &&
+      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'luckievan' && github.actor_id == '136231429' &&
+      github.triggering_actor == github.actor && github.run_attempt == 1 &&
+      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@refs/heads/main' &&
+      github.workflow_sha == github.sha
+    runs-on: {"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}
+    timeout-minutes: 10
+    steps:
+      - *host
+      - name: Require current main before checkout
+        if: github.ref == 'refs/heads/main'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const {data} = await github.rest.git.getRef({...context.repo, ref:'heads/main'})
+            if (data.object.sha !== context.sha) core.setFailed('Stale main')
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/desktop/admission.ps1
+            /.github/desktop/test-admission.ps1
+      - name: Test admission with synthetic inputs only
+        shell: powershell
+        working-directory: w${{ github.run_id }}
+        run: |
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+          if ($PSVersionTable.PSVersion.ToString(2) -ne '5.1') { throw 'Windows PowerShell 5.1 required' }
+          try { & ./.github/desktop/test-admission.ps1 } catch {
+            Write-Host '::error::Admission fixture failed'
+            exit 1
+          }
       - *cleanup
 
   preflight:

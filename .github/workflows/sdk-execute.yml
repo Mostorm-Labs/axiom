@@ -1070,7 +1070,14 @@ jobs:
         env:
           ADMISSION_TOKEN: ${{ github.token }}
         run: |
-          & ./.github/desktop/admission.ps1
+          try { & ./.github/desktop/admission.ps1 } catch {
+            $message = $_.Exception.Message
+            if ($message -cnotmatch '\ACI-01 admission failed: (context|checkout|release-context|(run|main|tag)-(read|match))\z') {
+              $message = 'CI-01 admission failed: invocation'
+            }
+            Write-Host "::error::$message"
+            exit 1
+          }
           "CI01_ADMITTED=$env:GITHUB_RUN_ID/$env:GITHUB_SHA" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Check tools, active console, dedicated UI identity and signing certificate
         shell: powershell

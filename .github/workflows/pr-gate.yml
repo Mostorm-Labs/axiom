@@ -639,8 +639,25 @@ jobs:
         run: python3 -m unittest tools.ci.test_scope tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs -v
       - if: "!cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.classify.outputs.selected), 'release')"
         run: python3 -m unittest tools.release.tests.test_mac_policy tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
-  release:
+  admission-fixtures:
     needs: classify
+    if: contains(fromJSON(needs.classify.outputs.selected), 'release')
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.ToString(2) -ne '5.1') { throw 'Windows PowerShell 5.1 required' }
+          try { & ./.github/desktop/test-admission.ps1 } catch {
+            Write-Host '::error::Admission fixture failed'
+            exit 1
+          }
+  release:
+    needs: [classify, admission-fixtures]
     if: contains(fromJSON(needs.classify.outputs.selected), 'release')
     runs-on: ubuntu-24.04
     steps:
