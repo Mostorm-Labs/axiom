@@ -136,6 +136,50 @@ jobs:
           grep -Fq "(subpath \"$bundle\")" "$root/build.sb"
           printf '#!/bin/sh\nexec "%s" "$@"\n' "$git_bin" > "$root/bin/git"
           chmod 700 "$root/bin/git"
+          stage=xcode-tools
+          # The system shims write xcrun_db outside TMPDIR. Resolve only fixed
+          # lookups before sandboxing and execute the signed tools inside it.
+          tools="$developer/Toolchains/XcodeDefault.xctoolchain/usr/bin"
+          for tool in clang nm lipo vtool xcodebuild; do
+            binary="$tools/$tool"
+            if [[ "$tool" == xcodebuild ]]; then binary="$developer/usr/bin/$tool"; fi
+            test "$(/usr/bin/xcrun --find "$tool")" = "$binary"
+            test -x "$binary"
+            "$PYTHON_BIN" -I -B -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); sys.exit(p.resolve(strict=True).parent != p.parent)' "$binary"
+            /usr/bin/codesign -v -R='anchor apple' "$binary"
+            printf '#!/bin/sh\nexec "%s" "$@"\n' "$binary" > "$root/bin/$tool"
+          done
+          mkdir "$root/sdk"
+          for sdk in macosx iphoneos iphonesimulator; do
+            /usr/bin/xcrun --sdk "$sdk" --find clang++ > "$root/sdk/$sdk.compiler"
+            test "$(cat "$root/sdk/$sdk.compiler")" = "$tools/clang++"
+            /usr/bin/xcrun --sdk "$sdk" --show-sdk-path > "$root/sdk/$sdk.path"
+            /usr/bin/xcrun --sdk "$sdk" --show-sdk-build-version > "$root/sdk/$sdk.build"
+            sdk_path=$(cat "$root/sdk/$sdk.path")
+            [[ "$sdk_path" == "$developer"/Platforms/*.platform/Developer/SDKs/*.sdk && -d "$sdk_path" ]]
+            grep -Eq '^[[:alnum:]]+$' "$root/sdk/$sdk.build"
+            echo "$sdk build $(cat "$root/sdk/$sdk.build")"
+          done
+          cat > "$root/bin/xcrun" <<'LOOKUP'
+          #!/bin/bash
+          set -eu
+          case "$1" in
+            lipo|vtool) tool=$1; shift; exec "$HOME/bin/$tool" "$@" ;;
+            --sdk)
+              case "$2" in
+                macosx|iphoneos|iphonesimulator)
+                  if [[ $# == 4 && $3 == --find && $4 == clang++ ]]; then
+                    exec cat "$HOME/sdk/$2.compiler"
+                  fi
+                  if [[ $# == 3 && $3 == --show-sdk-path ]]; then exec cat "$HOME/sdk/$2.path"; fi
+                  if [[ $# == 3 && $3 == --show-sdk-build-version ]]; then exec cat "$HOME/sdk/$2.build"; fi
+                  ;;
+              esac
+              ;;
+          esac
+          exec /usr/bin/xcrun "$@"
+          LOOKUP
+          chmod 700 "$root/bin/"*
           stage=sandbox-launch
           marker=$(uuidgen)
           echo "::stop-commands::$marker"
