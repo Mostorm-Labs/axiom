@@ -6,13 +6,13 @@ $env:GITHUB_SHA = $env:GITHUB_WORKFLOW_SHA = $expected
 $env:GITHUB_RUN_ID = '123'
 $env:GITHUB_RUN_ATTEMPT = '1'
 function git { if ($case -eq 'checkout') { return 'wrong' }; return $expected }
-function Invoke-RestMethod($url,$Headers,$TimeoutSec,$MaximumRedirection) {
+function Invoke-RestMethod([switch]$UseBasicParsing,$Uri,$Headers,$TimeoutSec,$MaximumRedirection,$UserAgent,$WarningAction) {
     $fixture = @{head_sha=$expected; head_repository=@{id=1306396623}; head_branch=$ref
         event='workflow_dispatch'; run_attempt=1; id=123; status='in_progress'
         actor=@{id=136231429}; triggering_actor=@{id=136231429}; path='.github/workflows/windows-ci01.yml'}
     if ($case -eq 'actor') { $fixture.actor.id = 1 }
     if ($case -eq 'automatic') { $fixture.event = 'pull_request' }
-    switch -Wildcard ($url) {
+    switch -Wildcard ($Uri) {
         '*/actions/runs/123' { return $fixture }
         '*/actions/workflows/*' {
             $fixture.id = 122
@@ -60,8 +60,8 @@ $env:GITHUB_REF = 'refs/tags/v9.8.7'
 $env:GITHUB_REF_PROTECTED = 'true'
 $env:CONTROL_SHA = $expected
 $env:AXIOM_BUILD_NUMBER = '77'
-function Invoke-RestMethod($url,$Headers,$TimeoutSec,$MaximumRedirection) {
-    switch -Wildcard ($url) {
+function Invoke-RestMethod([switch]$UseBasicParsing,$Uri,$Headers,$TimeoutSec,$MaximumRedirection,$UserAgent,$WarningAction) {
+    switch -Wildcard ($Uri) {
         '*/actions/runs/123' {
             $release = @{head_sha=$expected; repository=@{id=1306396623}; head_repository=@{id=1306396623}
                 head_branch='v9.8.7'; event=$env:GITHUB_EVENT_NAME; run_attempt=1; run_number=77; id=123
@@ -89,4 +89,59 @@ foreach ($case in 'push','workflow_dispatch','pull_request','other-run','foreign
     $ok = $true
     try { & "$PSScriptRoot/admission.ps1" } catch { $ok = $false }
     if ($ok -ne ($case -in 'push','workflow_dispatch')) { throw "Release admission $case" }
+}
+
+# Exercise production-sized run IDs and JSON objects, never real network calls.
+$env:GITHUB_RUN_ID = '51000000123'
+$env:GITHUB_EVENT_NAME = 'push'
+function Invoke-RestMethod([switch]$UseBasicParsing,$Uri,$Headers,$TimeoutSec,$MaximumRedirection,$UserAgent,$WarningAction) {
+    switch -Wildcard ($Uri) {
+        '*/actions/runs/51000000123' {
+            $stageName = 'run'
+            $item = @{head_sha=$expected; repository=@{id=1306396623}; head_repository=@{id=1306396623}
+                head_branch='v9.8.7'; event='push'; run_attempt=1; run_number=77; id=51000000123L
+                status='in_progress'; actor=@{id=136231429}; triggering_actor=@{id=136231429}
+                path='.github/workflows/sdk-preview-release.yml'}
+            if ($case -eq 'actor-array') { $item.actor.id = @(136231429) }
+            if ($case -eq 'run-mismatch') { $item.status = 'completed' }
+        }
+        '*/git/ref/heads/main' {
+            $stageName = 'main'
+            $item = @{object=@{type='commit';sha=$expected}}
+            if ($case -eq 'main-mismatch') { $item.object.sha = 'b'*40 }
+        }
+        '*/commits/refs/tags/v9.8.7' {
+            # The commits endpoint peels an annotated tag to its commit.
+            $stageName = 'tag'
+            $item = @{sha=$expected;commit=@{tree=@{sha='b'*40}}}
+            if ($case -eq 'tag-mismatch') { $item.sha = 'c'*40 }
+        }
+        default { throw 'Unexpected API' }
+    }
+    if ($case -eq "$stageName-unavailable") { throw 'synthetic-private-marker' }
+    if ($case -eq "$stageName-error") { $item = @{message='synthetic-private-marker'} }
+    if ($case -eq "$stageName-array") { return ,@($item) }
+    if ($case -eq 'tag-empty' -and $stageName -eq 'tag') { $item.sha = @() }
+    return ($item | ConvertTo-Json -Depth 6 | ConvertFrom-Json)
+}
+$cases = @{success='';'actor-array'='run-match';'tag-empty'='tag-match';context='context';checkout='checkout';control='release-context'}
+foreach ($endpoint in 'run','main','tag') {
+    $cases["$endpoint-unavailable"] = "$endpoint-read"
+    $cases["$endpoint-array"] = "$endpoint-match"
+    $cases["$endpoint-error"] = "$endpoint-match"
+    $cases["$endpoint-mismatch"] = "$endpoint-match"
+}
+foreach ($case in $cases.Keys) {
+    $env:ADMISSION_TOKEN = 'mock'
+    $env:GITHUB_RUN_ATTEMPT = if ($case -eq 'context') { '2' } else { '1' }
+    $env:CONTROL_SHA = if ($case -eq 'control') { 'bad' } else { $expected }
+    $admitted = $false
+    $failure = ''
+    try {
+        & "$PSScriptRoot/admission.ps1"
+        $admitted = $true
+    } catch { $failure = $_.Exception.Message }
+    if ($admitted -ne ($case -eq 'success') -or (!$admitted -and $failure -cne "CI-01 admission failed: $($cases[$case])")) {
+        throw "Unexpected synthetic admission result: $case"
+    }
 }

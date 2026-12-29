@@ -91,13 +91,23 @@ class Rehearsal(unittest.TestCase):
         for forbidden in ('*check', 'round.ps1', 'dispatch.ps1', 'verify.cmd', 'secrets.'):
             self.assertNotIn(forbidden, inspect)
         main, deploy = main.split('\n  deploy:\n')
+        deploy, admission = deploy.split('\n  admission:\n')
+        for guard in ("inputs.mode == 'admission' && inputs.expected_sha == github.sha",
+                      "github.ref == 'refs/heads/main'", "data.object.sha !== context.sha",
+                      "windows-ci-01", "persist-credentials: false", "shell: powershell",
+                      "PSVersion.ToString(2) -ne '5.1'", "& ./.github/desktop/test-admission.ps1",
+                      "ref: ${{ github.sha }}", "- *host", "- *cleanup"):
+            self.assertIn(guard, admission)
+        for forbidden in ('secrets.', 'deploy.ps1', 'round.ps1', 'sign.ps1', 'verify.cmd',
+                          'ADMISSION_TOKEN', 'CI01_ADMITTED', 'upload-artifact', 'continue-on-error'):
+            self.assertNotIn(forbidden, admission)
         for guard in ("inputs.mode == 'deploy' && inputs.expected_sha == github.sha",
                       "github.ref == 'refs/heads/main'", "data.object.sha !== context.sha",
                       'windows-ci-01', 'persist-credentials: false', 'deploy.ps1'):
             self.assertIn(guard, deploy)
         for forbidden in ('round.ps1', 'verify.cmd', 'LocalSetup', 'Remove', 'inputs.', 'sign.ps1'):
             self.assertNotIn(forbidden, deploy.split('    steps:')[1])
-        for job in (main, probe, inspect, deploy):
+        for job in (main, probe, inspect, deploy, admission):
             for guard in ("github.actor == 'luckievan'", "github.actor_id == '136231429'",
                           'github.triggering_actor == github.actor', 'github.run_attempt == 1',
                           'github.workflow_sha == github.sha', "github.repository_id == '1306396623'"):
