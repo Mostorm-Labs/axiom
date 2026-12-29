@@ -106,33 +106,57 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          stage=checkout
+          trap 'echo "Rehearsal failed at $stage" >&2' ERR
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          stage=workspace
           umask 077
           root=$(mktemp -d /private/tmp/axiom-301.XXXXXXXX)
           trap 'rm -rf -- "$root"' EXIT
           mkdir "$root/tmp" "$root/bin"
           # Bypass the xcrun shim only for Git inside this sandbox.
-          git_bin=/Applications/Xcode.app/Contents/Developer/usr/bin/git
-          test "$(xcrun --find git)" = "$git_bin"
-          /usr/bin/codesign -v -R='anchor apple' "$git_bin"
+          stage=xcode-selection
+          developer=$(/usr/bin/xcode-select -p)
+          case "$developer" in
+            /Applications/Xcode.app/Contents/Developer|/Applications/Xcode-27.0.0.app/Contents/Developer) ;;
+            *) echo "Unapproved Xcode selection" >&2; exit 1 ;;
+          esac
+          bundle=${developer%/Contents/Developer}
+          echo "Selected ${bundle##*/}"
+          stage=git-location
+          git_bin="$developer/usr/bin/git"
+          test "$(/usr/bin/xcrun --find git)" = "$git_bin"
+          test -x "$git_bin"
+          "$PYTHON_BIN" -I -B -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); sys.exit(p.resolve(strict=True)!=p or not p.is_file())' "$git_bin"
+          stage=git-signature
+          /usr/bin/codesign -v -R='identifier "com.apple.git" and anchor apple' "$git_bin"
+          stage=sandbox-profile
+          # Replace the single read-only bundle rule, never grant both or all of /Applications.
+          sed "s|/Applications/Xcode[.]app|$bundle|" .github/routing/pr-build.sb > "$root/build.sb"
+          grep -Fq "(subpath \"$bundle\")" "$root/build.sb"
           printf '#!/bin/sh\nexec "%s" "$@"\n' "$git_bin" > "$root/bin/git"
           chmod 700 "$root/bin/git"
+          stage=sandbox-launch
           marker=$(uuidgen)
           echo "::stop-commands::$marker"
           /usr/bin/nice -n 15 /usr/bin/env -i HOME="$root" PYTHON_BIN="$PYTHON_BIN" TMPDIR="$root/tmp/" RUNNER_TEMP="$root/tmp" \
-            CFFIXED_USER_HOME="$root" PATH="$root/bin:/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+            CFFIXED_USER_HOME="$root" DEVELOPER_DIR="$developer" PATH="$root/bin:/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
             SSL_CERT_FILE=/etc/ssl/cert.pem LANG=en_US.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
             GITHUB_ACTIONS="$GITHUB_ACTIONS" GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" GITHUB_SHA="$GITHUB_SHA" \
             HEAD_SHA="$HEAD_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
             AXIOM_BUILD_NUMBER=0 AXIOM_EVIDENCE_SOURCE_COMMIT="$GITHUB_SHA" AXIOM_APPLE_PHYSICAL_EXECUTION=false \
             AXIOM_SDK_STORE="$root/store" CMAKE_BUILD_PARALLEL_LEVEL=3 \
-            /usr/bin/sandbox-exec -D ROOT="$root" -D TREE="$(pwd -P)" -f .github/routing/pr-build.sb \
+            /usr/bin/sandbox-exec -D ROOT="$root" -D TREE="$(pwd -P)" -f "$root/build.sb" \
             /bin/bash --noprofile --norc <<'BUILD'
           set -euo pipefail
+          stage=python-venv
+          trap 'echo "Sandbox failed at $stage (line $LINENO)" >&2' ERR
           "$PYTHON_BIN" -I -B -m venv "$HOME/venv"
           export PATH="$HOME/venv/bin:$PWD/.deps/node/bin:$PATH"
+          stage=sandbox-git
           test "$(command -v git)" = "$HOME/bin/git"
           git --version
+          stage=apple-verification
           python .github/routing/locked-wheels.py
           python .github/routing/core.py
           python tools/bootstrap_deps.py --node
