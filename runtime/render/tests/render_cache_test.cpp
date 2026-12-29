@@ -3794,6 +3794,261 @@ void checkV1EraseCrops() {
 }
 
 #if defined(G5_TEST_WEBGL)
+void checkWashMaskHistory() {
+    TestSurface target;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"wash mask surface");
+    const auto preset=ink::BrushPackageCatalog{}.loadDefault("watercolor-lite-v1",4);
+    std::vector<ReferenceTraversalEntry> sources;
+    for(unsigned row=0;row<6;++row){
+        auto entry=stroke(99200+row);
+        auto content=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        content.stroke.config=*preset.package.compactConfig;
+        const double y=24+13*row;
+        content.stroke.knots={{8,y,32768},{100,y+8,40000},{246,y,41000}};
+        entry.command=CompactStrokeReferenceCommand{content};
+        entry.record.content=content;
+        entry.record.worldBounds={0,0,256,128};
+        sources.push_back(std::move(entry));
+    }
+    unsigned frame=99210;
+    auto render=[&](SkiaRenderer& engine){
+        const auto demand=plan(++frame,sources,target.generation());
+        RenderPreparationBudget slice;
+        slice.maxCoverageSteps=8;
+        slice.maxMicroseconds=1000000;
+        for(unsigned attempt=0;attempt<128;++attempt){
+            const auto result=engine.renderFrame(target,demand,nullptr,&slice);
+            if(result.code==BackendSubmissionCode::kRetry)continue;
+            require(result.code==BackendSubmissionCode::kAccepted,"wash mask rejected");
+            return pixels(target);
+        }
+        throw std::runtime_error("wash mask did not converge");
+    };
+    SkiaRenderer cached,cold;
+    const auto before=render(cached);
+    const auto warm=cached.renderCacheWork();
+    require(warm.entries>=sources.size(),"wash fixture needs clean crops");
+    semantic::SweptCircleMask sweep;
+    sweep.segments.push_back({{{96,2},5},{{96,126},5},{96,40},{96,80}});
+    for(auto& entry:sources)entry.record.eraseMasks.push_back({ObjectId::fromUint64(99290),sweep});
+    const auto cut=render(cached);
+    require(before!=cut,"wash mask missed ink");
+    const auto masked=cached.renderCacheWork();
+    require(masked.preparationDirectEntries==warm.preparationDirectEntries &&
+            masked.executionGpuTiles==warm.executionGpuTiles,"wash rerasterized clean crops");
+    for(std::size_t i=0;i<before.size();++i){
+        const auto x=i/4%256;
+        if(x<90||x>102)require(before[i]==cut[i],"wash changed outside mask");
+    }
+    require(render(cold)==cut,"cold wash differs from warm mask");
+    for(auto& entry:sources)entry.record.eraseMasks.clear();
+    require(render(cached)==before,"wash undo changed pixels");
+    for(auto& entry:sources)entry.record.eraseMasks.push_back({ObjectId::fromUint64(99290),sweep});
+    require(render(cached)==cut,"wash redo changed pixels");
+}
+void checkWholeStrokeHistory() {
+    TestSurface target;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"whole stroke surface");
+    RenderCacheOptions options;
+    options.maxBytes=256*1024;
+    options.maxEntries=64;
+    SkiaRenderer renderer;
+    require(renderer.setRenderCacheOptions(options),"whole stroke options");
+    std::vector<ReferenceTraversalEntry> entries;
+    const auto preset=ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",7);
+    for(unsigned i=0;i<18;++i){
+        auto entry=stroke(99600+i);
+        auto content=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        content.stroke.config=*preset.package.compactConfig;
+        content.stroke.config.opacity=.65;
+        const double y=12.+5*i;
+        content.stroke.knots={{8,y,32768},{112,y+15,40000},{246,y,41000}};
+        entry.command=CompactStrokeReferenceCommand{content};
+        entry.record.content=content;
+        entry.record.worldBounds={0,0,256,128};
+        entries.push_back(std::move(entry));
+    }
+    unsigned frame=99650;
+    auto render=[&]{
+        const auto demand=plan(++frame,entries,target.generation());
+        RenderPreparationBudget slice;
+        slice.maxGroups=4;
+        slice.maxMicroseconds=1000000;
+        for(unsigned i=0;i<128;++i){
+            const auto submission=renderer.renderFrame(target,demand,nullptr,&slice);
+            if(submission.code==BackendSubmissionCode::kRetry)continue;
+            require(submission.code==BackendSubmissionCode::kAccepted,"whole stroke rejected");
+            return pixels(target);
+        }
+        throw std::runtime_error("whole stroke history pending");
+    };
+    const auto original=entries;
+    const auto before=render();
+    entries.erase(entries.begin()+2,entries.end()-2);
+    const auto cut=render();
+    require(cut!=before,"whole stroke cut missing");
+    const auto cold=renderer.renderCacheWork();
+    entries=original;
+    require(render()==before,"whole stroke undo changed pixels");
+    const auto restored=renderer.renderCacheWork();
+    require(restored.gpuCoverageTiles==cold.gpuCoverageTiles &&
+            restored.cpuCoverageTiles==cold.cpuCoverageTiles,"whole stroke undo rebuilt removed contours");
+    entries.erase(entries.begin()+2,entries.end()-2);
+    require(render()==cut,"whole stroke redo changed pixels");
+    entries=original;
+    entries.front().record.transform.tx=6;
+    require(render()!=before,"whole stroke history ignored a transform");
+}
+void checkStagedMaskHistory(bool resident = false) {
+    // Keep the entry count below quota. Wide contours exhaust optional
+    // material space first, as on a high-DPR display.
+    TestSurface target;
+    require(target.resize(768,384).code==BackendSubmissionCode::kAccepted,"staged mask surface");
+    RenderCacheOptions options;
+    options.sharedMaxBytes=(resident?96:10)*1024*1024;
+    options.maxBytes=options.sharedMaxBytes;
+    options.maxEntries=resident?512:64;
+    SkiaRenderer renderer;
+    require(renderer.setRenderCacheOptions(options),"staged mask options");
+    std::vector<ReferenceTraversalEntry> sources;
+    unsigned frame=99300;
+    auto render=[&]{
+        ++frame;
+        FrameState state{ViewId{1},CameraState{{0,0},1,0,CameraGeneration{1}},
+            {0,0,256,128},{256,128,768,384,3,3},semantic::SemanticGeneration{frame},
+            SceneRevision{frame},SurfaceGeneration{target.generation()},MetricsGeneration{1},FrameId{frame}};
+        ReferenceDrawList list{state};
+        list.viewportClip={0,0,256,128};
+        list.entries=sources;
+        const FramePlan demand{state,std::move(list)};
+        RenderPreparationBudget slice;
+        slice.maxCoverageSteps=16;
+        slice.maxMicroseconds=1000000;
+        for(unsigned i=0;i<512;++i){
+#if defined(G5_TEST_WEBGL)
+            emscripten_sleep(2);
+#endif
+            const auto result=renderer.renderFrame(target,demand,nullptr,&slice);
+            if(result.code==BackendSubmissionCode::kRetry)continue;
+            require(result.code==BackendSubmissionCode::kAccepted,"staged mask rejected");
+            const auto acquired=target.acquire();
+            require(acquired.code==SkiaSurfaceAcquireCode::kAcquired,"staged readback acquire");
+            std::vector<std::uint8_t> rgba(768*384*4);
+            const auto info=SkImageInfo::Make(768,384,kRGBA_8888_SkColorType,kPremul_SkAlphaType,SkColorSpace::MakeSRGB());
+            const auto ok=acquired.frame.surface->readPixels(info,rgba.data(),768*4,0,0);
+            target.release();
+            require(ok,"staged mask readback");
+            return rgba;
+        }
+        throw std::runtime_error("staged mask did not converge "+std::to_string(frame));
+    };
+    const auto preset=ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",7);
+    for(unsigned row=0;row<(resident?3u:24u);++row){
+        auto entry=stroke(99400+row);
+        auto content=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        content.stroke.config=*preset.package.compactConfig;
+        content.stroke.knots={{8,8.+row,32768},{128,116.-row,40000},{246,10.+row,41000}};
+        entry.command=CompactStrokeReferenceCommand{content};
+        entry.record.content=content;
+        entry.record.worldBounds={0,0,256,128};
+        sources.push_back(std::move(entry));
+        if(row%4==2)render();
+    }
+    const auto before=render();
+    const auto warm=renderer.renderCacheWork();
+    semantic::SweptCircleMask sweep;
+    sweep.segments.push_back({{{128,2},5},{{128,126},5},{128,40},{128,80}});
+    const auto addMask=[&]{
+        for(auto& entry:sources)entry.record.eraseMasks.push_back({ObjectId::fromUint64(99500),sweep});
+    };
+    addMask();
+    const auto cut=render();
+    require(cut!=before,"staged cut missing");
+    const auto work=renderer.renderCacheWork();
+    if(resident){
+        require(warm.entries>=sources.size(),"expected resident contours");
+    }else{
+        require(warm.entries==0,"staged fixture still has resident material");
+        require(work.gpuCoverageTiles>warm.gpuCoverageTiles &&
+            work.gpuCoverageTiles-warm.gpuCoverageTiles<=sources.size()*2 &&
+            work.cpuCoverageTiles==warm.cpuCoverageTiles,"staged mask rebuilt distant tiles");
+    }
+    for(std::size_t i=0;i<before.size();++i){
+        const auto x=i/4%768;
+        if(x<364||x>404)require(before[i]==cut[i],"staged mask changed distant pixels");
+    }
+    for(auto& entry:sources)entry.record.eraseMasks.clear();
+    require(render()==before,"staged undo changed pixels");
+    addMask();
+    require(render()==cut,"staged redo changed pixels");
+    sources.front().record.transform.tx=5;
+    require(render()!=cut,"staged replay hid a transform");
+}
+void checkStreamedMaskHistory() {
+    TestSurface target, reference;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted &&
+            reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"streamed mask surfaces");
+    RenderCacheOptions options;
+    options.maxBytes=256*1024;
+    options.maxEntries=64;
+    SkiaRenderer cached;
+    require(cached.setRenderCacheOptions(options),"streamed mask options");
+    std::vector<ReferenceTraversalEntry> sources;
+    const auto preset=ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",7);
+    for(unsigned row=0;row<24;++row){
+        auto entry=stroke(99000+row);
+        auto content=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        content.stroke.config=*preset.package.compactConfig;
+        content.stroke.config.opacity=.65;
+        const double y=12+4*row;
+        content.stroke.knots={{8,y,32768},{100,y+8,40000},{246,y,41000}};
+        entry.command=CompactStrokeReferenceCommand{content};
+        entry.record.content=content;
+        entry.record.worldBounds={0,0,256,128};
+        sources.push_back(std::move(entry));
+    }
+    unsigned frame=99100;
+    auto compare=[&]{
+        const auto demand=plan(++frame,sources,target.generation());
+        RenderPreparationBudget slice;
+        slice.maxCoverageSteps=4;
+        slice.maxMicroseconds=1000000;
+        auto render=[&](SkiaRenderer& engine, TestSurface& surface){
+            for(unsigned attempt=0;attempt<256;++attempt){
+                const auto result=engine.renderFrame(surface,demand,nullptr,&slice);
+                if(result.code==BackendSubmissionCode::kRetry)continue;
+                require(result.code==BackendSubmissionCode::kAccepted,"streamed mask rejected");
+                return pixels(surface);
+            }
+            throw std::runtime_error("streamed mask did not converge");
+        };
+        SkiaRenderer cold;
+        require(cold.setRenderCacheOptions(options),"cold mask options");
+        const auto actual=render(cached,target);
+        require(actual==render(cold,reference),"streamed mask differs from cold coverage");
+        const auto work=cached.renderCacheWork();
+        require(work.retainedBytes<=options.maxBytes,"streamed mask exceeded budget");
+        return work;
+    };
+    const auto warm=compare();
+    require(warm.entries>4 && warm.entries<sources.size(),"stream fixture needs partial residency");
+    semantic::SweptCircleMask sweep;
+    sweep.segments.push_back({{{96,2},5},{{96,126},5},{96,40},{96,80}});
+    for(auto& entry:sources)entry.record.eraseMasks.push_back({ObjectId::fromUint64(99190),sweep});
+    const auto cut=compare();
+    // Only the non-resident suffix needs new material after undo. A cold
+    // oracle above checks the complete overlap, including mask AA edges.
+    for(auto& entry:sources)entry.record.eraseMasks.clear();
+    const auto undo=compare();
+    require(undo.rasterizedGroups-cut.rasterizedGroups<=sources.size()-warm.entries,
+            "mask undo rebuilt retained clean strokes");
+    for(auto& entry:sources)entry.record.eraseMasks.push_back({ObjectId::fromUint64(99190),sweep});
+    compare();
+    sources.front().record.transform.tx=3;
+    compare();
+    for(auto& entry:sources)entry.record.eraseMasks.clear();
+    compare();
+}
 void checkV4MaterialPatches() {
     TestSurface target,reference;
     require(target.resize(256,128).code==BackendSubmissionCode::kAccepted&&
@@ -4014,6 +4269,11 @@ void checkEraseScratchDamage() {
     checkV1EraseCrops();
 #if defined(G5_TEST_WEBGL)
     checkV4MaterialPatches();
+    checkWholeStrokeHistory();
+    checkStagedMaskHistory();
+    checkStagedMaskHistory(true);
+    checkStreamedMaskHistory();
+    checkWashMaskHistory();
 #endif
     PartialUpdateTestSurface target,reference;
     reference.partial=false;

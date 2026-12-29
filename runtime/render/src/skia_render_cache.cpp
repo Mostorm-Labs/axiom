@@ -37,6 +37,12 @@ constexpr std::size_t kHistoricalMaskPathsPerSlice = 512;
 // receive all predecessor pixels. Limit this traffic to ~6 MiB per slice.
 constexpr std::size_t kMaterialPixelsPerSlice = 1536 * 1024;
 
+static bool isWatercolorWash(const CompactStrokeReferenceCommand& command) {
+    const auto& config=command.content.get().stroke.config;
+    return config.family==foundation::InkFamily::kWatercolor &&
+           config.algorithmVersion==6 && config.materialVersion==10;
+}
+
 static std::size_t historicalMaskPathCount(const ReferenceTraversalEntry& entry) {
     std::size_t count = 0;
     for (const auto& mask : entry.record.eraseMasks) {
@@ -706,7 +712,8 @@ bool SkiaRenderCache::sameMaskSource(const ReferenceTraversalEntry& entry,const 
 bool SkiaRenderCache::canReuseCleanCrop(const ReferenceTraversalEntry& entry,const Entry& resident)const{
     if(!sameMaskSource(entry,resident))return false;
     const auto& config=std::get<CompactStrokeReferenceCommand>(entry.command).content.get().stroke.config;
-    return config.algorithmVersion==1&&config.family==foundation::InkFamily::kRound&&
+    return ((config.algorithmVersion==1&&config.family==foundation::InkFamily::kRound)||
+            isWatercolorWash(std::get<CompactStrokeReferenceCommand>(entry.command)))&&
         (resident.material->masks.empty()||resident.clean.image);
 }
 
@@ -1075,7 +1082,10 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
         if(!pending_){
             if(isolated){target->resetMatrix();target->clear(SK_ColorTRANSPARENT);}
             configureScratch(*target,plan,entryMatrix(canvas,plan,entry));
-            auto job=std::make_unique<CompactStrokeRasterJob>(*target,stroke.config,stroke.knots,nullptr,
+            const auto bounds=target->getDeviceClipBounds();
+            const CompactDeviceGrid grid{bounds.left(),bounds.top(),bounds.right(),bounds.bottom(),
+                replay&&replay->localMask&&!direct&&isolated?&replay->clip:nullptr};
+            auto job=std::make_unique<CompactStrokeRasterJob>(*target,stroke.config,stroke.knots,grid.bodyClip?&grid:nullptr,
                 options.gpuCoverageCandidate,budget,std::min(options.maxEntryBytes,options.maxBytes),reclaimRecorded,true,
                 geometry,direct);
             target->restore();pending_=std::make_unique<Pending>(Pending{entry.record.objectId,validity,{},std::move(job)});
@@ -1237,17 +1247,31 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
             // clean source on the same device grid. A cold miss keeps Direct.
             const bool masked=!entry.record.eraseMasks.empty();
             const auto old=compact?entries_.find(entry.record.objectId):entries_.end();
-            const bool current=old!=entries_.end()&&hasPixels(entry);
-            const bool reuseClean=compact&&compact->content.get().stroke.config.algorithmVersion==1&&
+            bool current=old!=entries_.end()&&hasPixels(entry);
+            // A streamed mask pass can leave the clean material at its original
+            // effect revision. Undo may requalify it only after both histories
+            // are empty and every non-mask pixel dependency still matches.
+            const bool cleanContour=!current && old!=entries_.end() && needsPreparedBody(entry) &&
+                sameMaskSource(entry,old->second) && old->second.material->masks.empty();
+            if(cleanContour && !masked){
+                old->second.validity.revisions.effect=groups_.find(entry.record.objectId)->revisions.effect;
+                current=true;
+            }
+            // Keep a GPU wash on the same device grid for cold and warm
+            // masks. A Direct layer requantizes translucent overlap even
+            // outside the swept area.
+            const bool wash=compact&&canvas.recordingContext()&&options.gpuCoverageCandidate&&
+                !entry.geometryChunked&&isWatercolorWash(*compact);
+            const bool reuseClean=compact&&(wash||compact->content.get().stroke.config.algorithmVersion==1)&&
                 (masked||!current)&&old!=entries_.end()&&canvas.recordingContext()&&
                 (plan.isolateEraseMasks||requiresInkEntryIsolation(entry,admissionSummary_.isolatedInk))&&
                 canReuseCleanCrop(entry,old->second) &&
                 // A direct erase used a bounded layer on this grid. On redo
                 // preserve its mask AA phase even if undo has since finished
                 // an unmasked crop on the full-frame scratch.
-                !(masked && roundCoverage_.get(entry, entryMatrix(canvas,plan,entry), options,budget,work,false));
+                !(!wash && masked && roundCoverage_.get(entry, entryMatrix(canvas,plan,entry), options,budget,work,false));
             if(!compact||!entry.contributesPixels||(masked&&
-               compact->content.get().stroke.config.algorithmVersion!=4&&!reuseClean)){
+               compact->content.get().stroke.config.algorithmVersion!=4&&!wash&&!reuseClean)){
                 admissions_.insert_or_assign(entry.record.objectId,Admission{{},AdmissionKind::kDirect});
                 AXIOM_FRAME_TIMING_ADD(prepare_direct,1);
                 ++work.preparationDirectEntries;continue;
@@ -1328,6 +1352,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
             if(indexed&&!alias)materials.emplace(key,&entry);
             ++admitted;
             Admission item{crop,AdmissionKind::kRaster,reuseClean,materialSource};
+            item.streamClean=cleanContour && masked && !alias && crop==old->second.bounds;
             if(indexed&&!alias&&!current&&old!=entries_.end()&&old->second.bounds==crop&&
                old->second.material&&old->second.material->body==body)
                 item.patch=materialDamage(entry,old->second,entryMatrix(canvas,plan,entry));
@@ -1338,7 +1363,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
         for(auto it=entries_.begin();it!=entries_.end();){
             const auto admissionEntry=admissions_.find(it->first);const auto* group=groups_.find(it->first);
             if(admissionEntry==admissions_.end()||admissionEntry->second.kind!=AdmissionKind::kRaster||!group||
-               (!admissionEntry->second.reuseClean&&admissionEntry->second.patch.isEmpty()&&
+               (!admissionEntry->second.reuseClean&&!admissionEntry->second.streamClean&&admissionEntry->second.patch.isEmpty()&&
                 RenderSourceResolver::resolve(it->second.validity,{group->revisions,targetEpoch_,false})!=RenderSourceKind::kRasterCache)){
                 auto removed=it++;eraseEntry(removed);
             }else ++it;
@@ -1516,18 +1541,30 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
         auto* target=(directComposite?composite_:scratch_)->getCanvas();
         bool restoredClean=false,coverageMaterial=false;
         SkIRect patch=SkIRect::MakeEmpty();
-        if(raster&&!pending_&&admission->second.reuseClean){
+        // The stream consumes scratch immediately in painter order. Keep the
+        // single charged clean crop instead of replacing it with masked pixels
+        // and rebuilding its white coverage on each history transition.
+        const bool streamClean=streamFrame_&&admission->second.streamClean;
+        // A completed device layer already includes the historical masks.
+        // Restoring its unmasked crop here would overwrite the erasure, and
+        // the mask pass below deliberately skips completed layers.
+        if(!paintedLayer&&raster&&!pending_&&(admission->second.reuseClean||streamClean)){
             // The workspace may have been reclaimed during an earlier slice.
             // Restore only this crop. Nothing outside it is read by store().
             const auto resident=entries_.find(entry.record.objectId);
             if(resident!=entries_.end()&&resident->second.bounds==admission->second.crop&&
-               canReuseCleanCrop(entry,resident->second)){
+               (streamClean ? sameMaskSource(entry,resident->second)&&resident->second.material->masks.empty()
+                            : canReuseCleanCrop(entry,resident->second))){
                 auto& previous=resident->second;
                 auto& lease=previous.clean.image?previous.clean.pixels:previous.material->pixels;
                 const auto& image=previous.clean.image?previous.clean.image:previous.image;
                 (void)lease.markGpuUse();
                 SkPaint copy;copy.setBlendMode(SkBlendMode::kSrc);
                 target->resetMatrix();
+                // kSrc replaces even transparent pixels inside the crop. The
+                // stream clips its read to that same rectangle, and masked
+                // entries cannot enter retained runs. Keep mask AA on the
+                // full device grid without clearing the entire viewport.
                 target->drawImage(image,float(previous.bounds.left()),float(previous.bounds.top()),SkSamplingOptions{},&copy);
                 restoredClean=true;
                 bodyHit=true;
@@ -1640,7 +1677,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
              budget->reserveAvailability(resources::ResourceClass::kRaster,
                                          bytes+coverageReserve+frameBytes*inkPlanes,true)==
                  resources::ResourceBudgetManager::ReserveAvailability::kAvailable);
-        const bool stored=raster&&canKeep&&store(canvas,entry,validity,crop,false,true,
+        const bool stored=raster&&!(streamClean&&restoredClean)&&canKeep&&store(canvas,entry,validity,crop,false,true,
             restoredClean&&!entry.record.eraseMasks.empty(),patch);
         // Consume the already materialized source; never run coverage again to
         // warm a retained layer. Its device grid and shader origin stay intact.
