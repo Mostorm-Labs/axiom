@@ -14,7 +14,7 @@ jobs:
       github.event.number == 301 && github.event.pull_request.draft &&
       github.event.pull_request.head.repo.id == 1306396623 &&
       github.head_ref == 'luckievan/mac-ci-rehearsal' && github.base_ref == 'main' &&
-      github.event.pull_request.base.sha == '2c24537a2d557b9168b49dc6714ca4a0cc4cb297' &&
+      github.event.pull_request.base.sha == '7a4fcfcad5d4a1c425becc0d167af4ff66edd340' &&
       github.actor == 'luckievan' && github.actor_id == '136231429' &&
       github.event.pull_request.user.id == 136231429 && github.triggering_actor == github.actor &&
       github.run_attempt == 1 && github.event.changes.title.from &&
@@ -54,7 +54,7 @@ jobs:
           script: |
             const repo = context.repo
             const {data:p} = await github.rest.pulls.get({...repo, pull_number:301})
-            const base = '2c24537a2d557b9168b49dc6714ca4a0cc4cb297'
+            const base = '7a4fcfcad5d4a1c425becc0d167af4ff66edd340'
             const head = context.payload.pull_request.head.sha
             const ref = async ref => (await github.rest.git.getRef({...repo, ref})).data.object.sha
             if (p.state !== 'open' || !p.draft || p.user.id !== 136231429 ||
@@ -214,6 +214,28 @@ jobs:
           export AXIOM_PR_APPLE_BUILD=1 AXIOM_NATIVE_PARALLEL=3
           python tools/setup_build_environment.py --core
           for target in macos-arm64 ios-arm64 ios-simulator-arm64; do
+            # Prime the isolated Store before compilation. Retry only TLS EOF
+            # from the locked Semantic transfer, never validation or the build.
+            python - "$target" <<'RESOLVE'
+          import ssl, sys, time
+          from urllib.error import URLError
+          from tools.setup_build_environment import SdkError, setup_environment
+          for attempt in range(1, 4):
+              try:
+                  setup_environment(core=False, semantic=True, target=sys.argv[1])
+                  break
+              except SdkError as error:
+                  cause = error.__cause__
+                  while isinstance(cause, SdkError):
+                      cause = cause.__cause__
+                  if isinstance(cause, URLError):
+                      cause = cause.reason
+                  if (attempt == 3 or not isinstance(cause, ssl.SSLEOFError)
+                          or cause.reason != 'UNEXPECTED_EOF_WHILE_READING'):
+                      raise
+                  print(f'{error} (attempt {attempt}/3, retrying)', file=sys.stderr, flush=True)
+                  time.sleep(2 ** attempt)
+          RESOLVE
             python tools/ci/verify_native_sdk.py "$target"
           done
           sdk="$PWD/out/ci-native-install-macos-arm64"
