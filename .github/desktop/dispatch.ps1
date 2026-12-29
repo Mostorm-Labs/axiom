@@ -74,6 +74,10 @@ if ($installed) {
     . "$PSScriptRoot/endpoint.ps1"
     Trace-Handoff 'endpoint-check'
     $endpoint = Get-DesktopEndpoint $folder $ui.Value
+    if ($env:GITHUB_JOB -ceq 'build-windows') {
+        . "$PSScriptRoot/release-task.ps1"
+        $endpoint = New-ReleaseTask $endpoint $folder
+    }
     Trace-Handoff 'endpoint-request'
     Invoke-DesktopEndpoint $endpoint $folder
     Trace-Handoff 'receipt'

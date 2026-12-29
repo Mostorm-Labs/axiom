@@ -124,7 +124,7 @@ function Invoke-DesktopEndpoint($task,$folder) {
         $deadline = [DateTime]::UtcNow.AddMinutes(23)
         $instance = $task.RunEx($null,4,1,$null)
         if (!$instance) { throw 'Desktop start rejected' }
-        if ($env:GITHUB_JOB -cin 'rehearse','build-windows') {
+        if ($env:GITHUB_JOB -ceq 'rehearse') {
             [IO.File]::WriteAllText("$env:EVIDENCE/instance.txt",([guid]$instance.InstanceGuid).ToString())
         }
         Write-Host '::notice::Started preinstalled Axiom desktop task'

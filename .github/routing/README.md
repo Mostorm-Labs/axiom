@@ -383,12 +383,18 @@ Before enabling the next release, the operator must verify these settings.
   `AXIOM_WINDOWS_SIGNER_SHA256` on the machine or in Actions variables.
   Conflicting or absent pins stop production. Confirm the dedicated
   non-admin Session 1 identity and idle console.
-* The installed `endpoint.ps1` must match the reviewed checkout byte for
-  byte. Its service-side instance record now covers the release job too.
-  Before using either workflow with this revision, have the operator
-  update the Axiom endpoint using the provisioning procedure below and
-  verify it with the standalone deployment acceptance. Never bypass drift.
-* Only for a separately authorized manual publication, prepare a dedicated
+  The Build 0 rehearsal recorded an observed leaf without an independent
+  pin. That observation cannot authorize a release. Check the approved
+  pin independently before the first production run.
+* Keep the installed endpoint from rehearsal 27. Its three files and
+  byte-for-byte checks are unchanged. The release service records the
+  returned instance GUID before handing the instance to the existing
+  timeout and cleanup code. A failed record stops only that instance.
+* Protected pushes need no relay configuration. The v2.10.12 verify
+  environment and its identity are restricted to that exact tag, which
+  rejects manual rebuilds. Manual registry preflight supplies no signed
+  recipient. Never extend that historical identity to another ref.
+  Only for a separately authorized manual publication, prepare a dedicated
   age pair. Set the public repository variable `AXIOM_WINDOWS_RELAY_RECIPIENT`
   and restrict the `axiom-windows-relay` environment to the exact protected
   release tag with no bypass. Keep `AXIOM_WINDOWS_RELAY_IDENTITY` solely
@@ -407,7 +413,7 @@ final consumer evidence and seals just that pair. Cleanup failure blocks
 publication. Missing assignment, a busy desktop, failed signing or stale
 evidence never selects another producer. The hosted verifier and publisher
 continue to bind the delivered bytes to the same SHA256SUMS and release.json.
-MosAPI consumes the verified GitHub assets. Never rerun a failed build or
+MosAPI consumes the SDKs and metadata from GitHub. The Demo stays on GitHub. Never rerun a failed build or
 substitute rehearsal outputs for a publication retry.
 
 ### Windows CI-01 standalone rehearsal

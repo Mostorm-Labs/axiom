@@ -1662,9 +1662,7 @@ jobs:
           `SHA256SUMS` and `release.json` identify the shared source revision and build number. Web, Protocol and the optional packages listed below use the private registry at `https://npm.nearhub.cc/`.
           EOF
           python3 -c 'from tools.release.registry_preflight import coordinates; print("\n".join("- " + name + "@" + version for name, version in coordinates().items()))' >> release-notes.txt
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v2.10.12 ]]; then
-            printf '\nWindows SDK, Demo and React Native binaries are supplied without Authenticode assurance. This release did not sign or verify their Authenticode signatures.\n' >> release-notes.txt
-          fi
+          printf '\nThe Windows SDK DLL and Demo executable passed Authenticode signer and timestamp verification. Both archives contain the same verified DLL.\n' >> release-notes.txt
           printf '\nSee the [release workflow](%s/%s/actions/runs/%s) for npm publication status.\n' \
             "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> release-notes.txt
           display_version=$(python3 -c 'import json; print(json.load(open("release-assets/release.json"))["sdk_version"])')

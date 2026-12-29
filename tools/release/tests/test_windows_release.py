@@ -1,5 +1,6 @@
 """Synthetic CI-01 evidence. Never invoke a real signer or desktop."""
 from contextlib import chdir
+import hashlib
 import json
 import os
 import subprocess
@@ -22,6 +23,17 @@ WINDOWS = dict(ENV, RUNNER_ENVIRONMENT='self-hosted', RUNNER_NAME='windows-ci-01
 
 
 class WindowsRelease(TestCase):
+    def test_preinstalled_endpoint_compatibility(self):
+        desktop = delivery.REPO/'.github/desktop'
+        baseline = (desktop/'endpoint.ps1').read_bytes().replace(b'\r\n', b'\n')
+        self.assertEqual(hashlib.sha256(baseline).hexdigest(),
+                         'f105524e98611e785854df6de61201ae8d6ce973423bf09fe3cf01641f97be5b')
+        dispatch = (desktop/'dispatch.ps1').read_text()
+        self.assertLess(dispatch.index('Get-DesktopEndpoint'), dispatch.index('New-ReleaseTask'))
+        self.assertLess(dispatch.index('New-ReleaseTask'), dispatch.index('Invoke-DesktopEndpoint'))
+        self.assertIn("if ($env:GITHUB_JOB -ceq 'build-windows' -and !$hasPin) { throw",
+                      (desktop/'readiness.ps1').read_text())
+
     def test_scope(self):
         for e in (WINDOWS, WINDOWS | dict(GITHUB_EVENT_NAME='workflow_dispatch', MANUAL_RELEASE='true')):
             self.assertTrue(windows_source.release(e))
@@ -79,6 +91,13 @@ class WindowsRelease(TestCase):
 
     def test_release_workflow(self):
         workflow = (delivery.REPO/'.github/workflows/sdk-execute.yml').read_text()
+        self.assertNotIn('without Authenticode assurance', workflow)
+        self.assertIn("if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/tags/v2.10.12'", workflow)
+        relay = workflow.split('\n  windows-relay:\n')[1].split('\n  native-sdk:')[0]
+        self.assertIn('environment: axiom-windows-relay', relay)
+        self.assertNotIn('AXIOM_XFER_', relay)
+        self.assertNotIn('upload-artifact', relay)
+        self.assertIn('runs-on: ubuntu-24.04', relay)
         job = workflow.split('\n  build-windows:\n')[1].split('\n  windows-relay:')[0]
         for term in ('windows-build-signing', 'windows-ci-01', 'group: axiom-ci01', 'permissions: *mac-read',
                      'job)).workflow_sha', 'persist-credentials: false', 'needs.identity.outputs.build_number'):

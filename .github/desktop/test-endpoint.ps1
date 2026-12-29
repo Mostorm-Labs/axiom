@@ -103,3 +103,32 @@ $broken = [pscustomobject]@{}
 $broken | Add-Member ScriptProperty UserId { throw 'private sentinel' }
 $definition.Principal = $broken
 Reject { Assert-TaskPolicy $definition $target }
+
+# Same installed endpoint and ticket in both modes. A failed service record
+# must stop the instance even before RunEx returns to the endpoint.
+. "$PSScriptRoot/release-task.ps1"
+$instanceMock | Add-Member NoteProperty InstanceGuid ([guid]::NewGuid())
+$originalJob = $env:GITHUB_JOB
+$originalEvidence = $env:EVIDENCE
+$env:EVIDENCE = (New-Item -ItemType Directory (Join-Path $env:ProgramData ([guid]::NewGuid().ToString()))).FullName
+$case = 'success'
+try {
+    foreach ($job in 'rehearse','build-windows') {
+        $env:GITHUB_JOB = $job
+        $record = Join-Path $env:EVIDENCE 'instance.txt'
+        $instanceMock.Stopped = $false
+        $caller = if ($job -eq 'rehearse') { $task } else { New-ReleaseTask $task $folder }
+        Invoke-DesktopEndpoint $caller $folder
+        if ([IO.File]::ReadAllText($record) -cne $instanceMock.InstanceGuid.ToString() -or
+            $instanceMock.Stopped -or (Test-Path $ticketPath)) { throw 'Instance tracking failed' }
+        if ($job -eq 'build-windows') {
+            Reject { Invoke-DesktopEndpoint $caller $folder }
+            if (!$instanceMock.Stopped -or (Test-Path $ticketPath)) { throw 'Record failure leaked instance' }
+        }
+        [IO.File]::Delete($record)
+    }
+} finally {
+    [IO.Directory]::Delete($env:EVIDENCE,$true)
+    $env:GITHUB_JOB = $originalJob
+    $env:EVIDENCE = $originalEvidence
+}
