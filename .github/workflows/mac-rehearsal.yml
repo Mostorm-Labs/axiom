@@ -23,7 +23,7 @@ jobs:
       github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/mac-rehearsal.yml@refs/pull/301/merge'
     runs-on:
       group: Default
-      labels: [self-hosted, macOS, ARM64, axiom-check-666]
+      labels: [self-hosted, macOS, ARM64, mac-ci-arm64-03]
     concurrency: mac-rehearsal-301
     timeout-minutes: 180
     steps:
@@ -81,7 +81,7 @@ jobs:
                 page.total_count !== 1 || j.status !== 'in_progress' || j.head_sha !== head ||
                 j.runner_id !== 666 || j.runner_name !== 'mac-ci-arm64-03-Gin' || j.runner_group_id !== 1 ||
                 j.runner_group_name !== 'default' || j.run_attempt !== 1 ||
-                j.labels.sort().join() !== 'ARM64,axiom-check-666,macOS,self-hosted') throw Error('Wrong assignment')
+                j.labels.sort().join() !== 'ARM64,mac-ci-arm64-03,macOS,self-hosted') throw Error('Wrong assignment')
             core.info(JSON.stringify({head,merge:context.sha,tree:merge.tree.sha,job:j.id,runner:j.runner_id}))
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
