@@ -459,11 +459,55 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
             preparationCursor_<ordered.size() && !replayBase_ && !roundPrefix_ &&
             compositeLease_.markGpuUse();
         const bool complete=!clip.isEmpty() && compositeReady_ && preparedFrame_;
+        // Repeated ink appends can otherwise restart the same private plane
+        // every opportunity until every display slot awaits presentation.
+        // Only immutable, ordered ink on the same full surface qualifies.
+        // The new demand must still be admitted and finish before publication.
+        const bool appendInk = sameBasis && !transient && !incompatible && !ownerChanged &&
+            admissionReady_ && admissionSummary_.isolatedInk == requiresInkIsolation(plan) &&
+            previousInkPlane == tick_ && inkPlaneFrame_ && updates.appendedOnly &&
+            frame_->camera == f.camera && frame_->sceneReadToken < f.sceneReadToken &&
+            !stagedBodies_ && !roundPrefix_ &&
+            !plan.transparentBackground && activeSource_.isZero() &&
+            plan.referenceDrawList.viewportClip == foundation::WorldRect{0,0,f.metrics.logicalWidth,f.metrics.logicalHeight};
+        // Preserve an interrupted isolated first stroke on its original scratch
+        // surface. No predecessor can overwrite it. Never reuse partially
+        // painted destination pixels as a completed entry.
+        const bool firstScratch = appendInk && !preparationCursor_ && !replayBase_ &&
+            pending_ && scratch_ && pending_->id == ordered.front().record.objectId &&
+            admissions_.contains(pending_->id) &&
+            admissions_.at(pending_->id).kind == AdmissionKind::kRaster &&
+            (!context || scratchLease_.markGpuUse());
+        const bool cleanPrefix = !pending_ || (admissions_.contains(pending_->id) &&
+            admissions_.at(pending_->id).kind != AdmissionKind::kComposite);
+        bool resumeInk = appendInk && preparationCursor_ && streamFrame_ && cleanPrefix &&
+            !replayBase_ && composite_ &&
+            (!context || compositeLease_.markGpuUse());
+        // A finished stream owns an immutable image, possibly also retained
+        // by navigation. Copy only into a separately charged private plane.
+        // If the optional allocation fails, use normal full preparation.
+        if (appendInk && streamFrame_ && preparationCursor_ && compositeReady_ && preparedFrame_ && !composite_ &&
+            acquireWorkSurface(*surface.getCanvas(), composite_, compositeLease_, false,
+                               resources::ResourceClass::kCanonicalFrame)) {
+            (void)compositeLease_.markGpuUse();
+            preparedFrame_->markGpuUse();
+            SkPaint copy;
+            copy.setBlendMode(SkBlendMode::kSrc);
+            composite_->getCanvas()->drawImage(preparedFrame_->image, 0, 0, SkSamplingOptions{}, &copy);
+            resumeInk = true;
+        }
         const auto cursor=preparationCursor_;
         auto plane=std::move(composite_);
         auto lease=std::move(compositeLease_);
+        auto firstJob = firstScratch ? std::move(pending_) : nullptr;
         resetPreparation("cache-site-245");
-        if(prefix){
+        pending_ = std::move(firstJob);
+        if(resumeInk){
+            composite_=std::move(plane);
+            compositeLease_=std::move(lease);
+            streamFrame_=true;
+            preparationCursor_=cursor;
+        }else if(prefix){
             // Never publish this prefix or snapshot the pending scratch.
             // A failed or superseded job drops the target and its clip.
             composite_=std::move(plane);
@@ -1741,6 +1785,9 @@ void SkiaRenderCache::planRuns(SkCanvas& canvas,const FramePlan& plan){
     for(std::size_t i=0;i<plan.referenceDrawList.entries.size();){
         if(!eligible(plan.referenceDrawList.entries[i])){++i;continue;}
         const auto begin=i;while(i<plan.referenceDrawList.entries.size()&&eligible(plan.referenceDrawList.entries[i]))++i;
+        // A resumed plane skips these inputs. A new run starting before
+        // the cursor can never capture its first entry or release its build buffers.
+        if(begin<preparationCursor_)continue;
         if(i-begin<2||std::any_of(runs_.begin(),runs_.end(),[&](const auto& r){return r.begin==begin&&r.end==i;}))continue;
         const auto allocation=bytes*(begin==0?2:1);
         if(runs_.size()>=8||allocation>options.maxBytes||work.retainedRunBytes>options.maxBytes-allocation)continue;

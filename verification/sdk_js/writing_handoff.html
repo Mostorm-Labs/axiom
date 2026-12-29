@@ -1,0 +1,148 @@
+<!doctype html><meta charset="utf-8"><title>Writing lifecycle probe</title>
+<style>body{margin:0}#mount{width:100vw;height:100vh}pre{white-space:pre-wrap}</style>
+<div id="mount"></div><pre id="result">PENDING</pre>
+<script type="module">
+// Stage alongside the matching Web SDK. No forwarding bridge or private exports.
+// ?mode=soak or ?batch=1|2|4 with optional &small, &pointMs=8 or &pauseMs=100.
+import {createRuntime} from './axiom.mjs';
+const options=new URLSearchParams(location.search), soak=options.get('mode')==='soak';
+const batch=Number(options.get('batch')??4), pointMs=Number(options.get('pointMs')), pauseMs=Number(options.get('pauseMs'));
+const mount=document.querySelector('#mount'), result=document.querySelector('#result');
+if(options.has('small')) mount.style.width=mount.style.height='512px';
+const raf=()=>new Promise(requestAnimationFrame), wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const require=(ok,reason)=>{if(!ok)throw Error(reason);};
+const start=performance.now(), records=[], tags=new WeakMap();
+window.writingTrace=records;
+let round=0, sequence=0, inDispatch=0, owner;
+async function run(){
+  const log={round:++round,events:[],errors:[],steps:[],frames:[],requests:[],history:[],foreign:0,blur:0};
+  records.push(log);
+  const sdk=await createRuntime({mount,permission:'localSingleUser',builtinFonts:false,
+    onError:e=>log.errors.push([performance.now(),sequence,e.code]),
+    onFrame:f=>log.frames.push([performance.now(),f.presented])});
+  const c=sdk.canvas;
+  const state=()=>{
+    const s=sdk.readState();
+    return {objects:s.objects,generation:s.generation,presented:s.lastCommit.presentedGeneration,
+      operation:s.lastCommit.operationId,contacts:s.activeContacts,pending:s.pending?.intents.length??0};
+  };
+  const trace=e=>{
+    const tag=tags.get(e);
+    if(!tag && e.target!==c)return;
+    if(!tag && e.type==='pointerdown')++log.foreign;
+    log.events.push([performance.now(),tag??(e.isTrusted?'external':'untagged'),e.type,
+      e.pointerType,e.pointerId,e.isTrusted,inDispatch,owner,document.hasFocus()]);
+  };
+  const blurred=()=>++log.blur;
+  window.addEventListener('blur',blurred);
+  const events=['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'];
+  for(const name of events)window.addEventListener(name,trace,true);
+  // Synthetic events have no OS capture. Keep real DOM events observable.
+  c.setPointerCapture=()=>{};
+  c.hasPointerCapture=()=>false;
+  async function settle(){
+    for(let i=0;i<600;i++){
+      const s=state();
+      if(!s.pending&&!s.contacts&&s.generation===s.presented)return s;
+      await raf();
+    }
+    throw Error('presentation timeout');
+  }
+  function send(n,i,erase,id){
+    const r=c.getBoundingClientRect(),type=i===0?'pointerdown':i===8?'pointerup':'pointermove';
+    const e=new PointerEvent(type,{pointerId:31,pointerType:'pen',buttons:i===8?0:1,
+      pressure:.5,bubbles:true,cancelable:true,clientX:r.left+(48+52*i)*r.width/512,
+      clientY:r.top+(erase?64+48*n:80+11*n+10*Math.sin(.5*i+n))*r.height/512});
+    Object.defineProperty(e,'timeStamp',{value:++sequence*8});
+    tags.set(e,[round,id,i,sequence]);
+    ++inDispatch;
+    try{c.dispatchEvent(e);}finally{--inDispatch;}
+  }
+  let stroke=0;
+  async function write(n,erase=false,burst=false){
+    const id=++stroke, before=state(), t=performance.now();
+    const previous=burst?null:new Set(sdk.queryObjects().objects.map(o=>o.objectId));
+    let downContacts;
+    for(let i=0;i<9;i++){
+      if(i&&burst&&pointMs)await wait(pointMs);
+      send(n%32,i,erase,id);
+      if(!i)downContacts=sdk.readState().activeContacts;
+    }
+    if(burst){log.requests.push({id,t,before,downContacts,after:state()});return;}
+    const after=await settle(), added=sdk.queryObjects().objects.filter(o=>!previous.has(o.objectId));
+    log.steps.push({id,t,elapsed:performance.now()-t,before,downContacts,after,added});
+    if(!erase && added.length!==1){
+      log.unexpected=added.map(o=>{
+        try{return sdk.readRoundStroke(o.objectId);}catch{return o;}
+      });
+    }
+    if(!erase)require(after.objects===before.objects+1 && added.length===1,'stroke count');
+  }
+  async function history(action){
+    await sdk[action]();
+    log.history.push([action,await settle()]);
+  }
+  try{
+    owner=round;
+    log.build=sdk.readBuildInfo();
+    log.size=[c.width,c.height,devicePixelRatio];
+    sdk.data.attach({capacity:4096,byteCapacity:128*1024*1024});
+    await wait(500);
+    log.initial=await settle();
+    require(log.initial.objects===0,'previous round residue');
+    for(const v of [1,4]){
+      await sdk.selectBrush('round-handdrawn',v);
+      await sdk.selectTool('ink');
+      for(let n=0;n<32;n++)await write(n);
+      await sdk.selectTool('partialEraser');
+      await sdk.setEraser({mode:2,diameter:20});
+      for(let n=0;n<3;n++){
+        await write(n,true);
+        for(const action of ['undo','redo','undo'])await history(action);
+      }
+      require(state().objects===(v===1?32:64),'seed count');
+    }
+    if(soak){
+      await sdk.exportImage({padding:0});
+    }else{
+      await sdk.selectTool('ink');
+      const seed=await settle();
+      for(let i=0;i<1936;i++){
+        await write(i,false,true);
+        if(pauseMs)await wait(pauseMs);
+        if((i+1)%batch===0)await raf();
+      }
+      log.end=state();
+      log.final=await settle();
+      await wait(3000);log.after3=state();
+      await wait(30000);log.after33=state();
+      log.rejected=log.errors.filter(([, ,code])=>code==='INPUT_REJECTED').length;
+      log.downObserved=log.requests.filter(r=>r.downContacts===r.before.contacts+1).length;
+      log.committed=log.after33.objects-seed.objects;
+      log.multiple=log.requests.filter(r=>r.after.objects>r.before.objects+1).map(r=>r.id);
+      const ids=sdk.queryObjects().objects.map(o=>o.objectId);
+      log.uniqueIds=new Set(ids).size;
+      require(log.uniqueIds===log.after33.objects,'duplicate or missing IDs');
+      await history('undo');await history('redo');
+      require(log.history.at(-2)[1].objects===log.after33.objects-1 &&
+              state().objects===log.after33.objects,'history count');
+      require(log.committed===1936 && !log.errors.length && !log.multiple.length,'burst count or error');
+    }
+    require(!log.errors.length,'SDK error');
+    require(!log.foreign && !log.blur && document.hasFocus(),'external input or focus change');
+  }finally{
+    log.last=state();
+    try{await sdk.close();}finally{
+      owner=0;
+      window.removeEventListener('blur',blurred);
+      for(const name of events)window.removeEventListener(name,trace,true);
+      log.closed=performance.now();
+    }
+  }
+}
+try{
+  require([1,2,4].includes(batch),'invalid batch');
+  do{await run();}while(soak && performance.now()-start<3600000);
+  result.textContent=JSON.stringify({status:'PASS',round,elapsed:performance.now()-start});
+}catch(e){result.textContent=JSON.stringify({status:'FAIL',round,error:String(e),last:records.at(-1)?.last});}
+</script>

@@ -908,7 +908,10 @@ bool CanvasEditingRuntime::brushBatch(
   if (samples.front().phase == input::PointerPhase::kDown) {
     if(!reservePendingLocal(samples.front().key,"brush"))return false;
     const auto loaded=brushCatalog_.loadDefault(selectedBrushProfile_,selectedBrushRevision_);
-    if(!loaded||!beginBrushSession(session,loaded.package,0x4500ULL+session))return false;
+    if(!loaded||!beginBrushSession(session,loaded.package,0x4500ULL+session)){
+      cancelPendingLocal(samples.front().key);
+      return false;
+    }
   }
   std::vector<ink::BrushSample> confirmed;
   std::vector<ink::BrushSample> predicted;
@@ -2226,6 +2229,7 @@ bool CanvasEditingRuntime::beginBrushSession(std::uint64_t pointerId,
     const auto disposition = arcPreviewSink_->begin(
         ink::PreviewIdentity{1U, pointerId, 1U}, initial);
     if (disposition == ink::PreviewSubmitResult::kRejected) {
+      cancelDisplay(pointerId, DisplayKind::kBrush);
       brushSessions_.erase(pointerId);
       brushSessionPackages_.erase(pointerId);
       brushSessionSeeds_.erase(pointerId);
@@ -2236,6 +2240,7 @@ bool CanvasEditingRuntime::beginBrushSession(std::uint64_t pointerId,
       !previewController_->begin(1U, pointerId, 1U, previewProvider_->generation())) {
     if (arcPreviewSink_ != nullptr)
       (void)arcPreviewSink_->cancel(ink::PreviewIdentity{1U, pointerId, 1U});
+    cancelDisplay(pointerId, DisplayKind::kBrush);
     brushSessions_.erase(pointerId);
     brushSessionPackages_.erase(pointerId);
     brushSessionSeeds_.erase(pointerId);
@@ -4704,6 +4709,26 @@ bool CanvasEditingRuntime::finishBrushSession(std::uint64_t pointerId) noexcept 
   if (objectId.isZero()) return false;
   auto operation = BrushCommitAdapter::build(
       intent, package, operationId, documentId_, localOperationIdentity(operationId), objectId);
+  // Legacy brush keys wrap after 254 operations. Keep a compatible key
+  // only when it actually sorts above all earlier root objects, including
+  // ordered local intents which have not reached the document yet.
+  auto& stroke = std::get<semantic::AddStrokeOp>(operation.payload).object;
+  auto order = semanticObjects_.lastChildOrderBytes(std::nullopt);
+  if (pendingLocalEnabled()) {
+    for (const auto& prior : cpuPending_->slots) {
+      if (!prior || !prior->serial) continue;
+      for (const auto& created : prior->creates) {
+        if (created.placement.parent_id) continue;
+        const auto& key = created.placement.order_key;
+        if (order.empty() || semantic::OrderKey(order) < key)
+          order.assign(key.bytes().begin(), key.bytes().end());
+      }
+    }
+  }
+  if (!order.empty() && !(semantic::OrderKey(order) < stroke.placement.order_key)) {
+    if (!nextSiblingOrderKey(order)) return false;
+    stroke.placement.order_key = semantic::OrderKey(std::move(order));
+  }
   std::vector<std::uint8_t> verifiedBytes;
   if (intent.compactConfig) {
     // Compact replay starts from persisted effective pressure, never from raw

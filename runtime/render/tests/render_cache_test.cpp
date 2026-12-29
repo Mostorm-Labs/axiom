@@ -218,6 +218,69 @@ std::vector<std::uint8_t> pixels(SkiaSurfaceProvider& provider) {
     require(provider.readbackRgba(output).code==BackendSubmissionCode::kAccepted,"readback");
     return output;
 }
+void checkGrowingInkStream() {
+    RasterSkiaSurfaceProvider target, reference;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted &&
+            reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"ink stream surfaces");
+    SkiaRenderer renderer, direct;
+    RenderCacheOptions options;
+    options.maxEntries=1;
+    require(renderer.setRenderCacheOptions(options) && direct.setRenderCacheOptions({.enabled=false}),
+            "ink stream policy");
+    RenderPreparationBudget slice;
+    slice.maxGroups=4;
+    slice.maxMicroseconds=1000000;
+    std::vector<ReferenceTraversalEntry> entries;
+    for(unsigned i=0;i<8;++i) entries.push_back(stroke(100+i,20+i*8));
+    // One long first stroke must not restart at its first coverage step
+    // on each appended contact, even before a composite plane exists.
+    {
+        SkiaRenderer slow;
+        auto mark=stroke(500);
+        auto content=std::get<CompactStrokeReferenceCommand>(mark.command).content.get();
+        content.stroke.knots.clear();
+        for(unsigned i=0;i<240;++i)
+            content.stroke.knots.push_back({20.+i*.85,40.+std::sin(i*.06)*15,32768});
+        mark.command=CompactStrokeReferenceCommand{content};
+        mark.record.content=content;
+        RenderPreparationBudget one=slice;
+        one.maxCoverageSteps=1;
+        require(slow.renderFrame(target,plan(190,{mark}),nullptr,&one).code==BackendSubmissionCode::kRetry,
+                "first stroke did not yield");
+        const auto misses=slow.renderCacheWork().misses;
+        auto next=plan(191,{mark,entries.front()});
+        require(slow.renderFrame(target,next,nullptr,&one).code==BackendSubmissionCode::kRetry &&
+                slow.renderCacheWork().misses==misses,"append restarted unfinished stroke");
+        BackendSubmissionResult result;
+        unsigned attempts=0;
+        do {
+            result=slow.renderFrame(target,next,nullptr,&one);
+            require(++attempts<200,"unfinished stroke never converged");
+        } while(result.code==BackendSubmissionCode::kRetry);
+        require(result.code==BackendSubmissionCode::kAccepted &&
+                direct.renderFrame(reference,next).code==BackendSubmissionCode::kAccepted &&
+                pixels(target)==pixels(reference),"unfinished stroke changed on append");
+    }
+    const auto before=target.presentCount();
+    bool shown=false;
+    for(unsigned step=0;step<12;++step) {
+        const auto demand=plan(200+step,entries);
+        const auto result=renderer.renderFrame(target,demand,nullptr,&slice);
+        if(result.code==BackendSubmissionCode::kAccepted) {
+            require(direct.renderFrame(reference,demand).code==BackendSubmissionCode::kAccepted &&
+                    pixels(target)==pixels(reference),"appended stream differs from direct");
+            if(shown) return;
+            shown=true;
+        } else {
+            require(result.code==BackendSubmissionCode::kRetry && target.presentCount()==before+shown,
+                    "partial growing stream published");
+        }
+        entries.push_back(stroke(2000+2*step,30+step));
+        entries.push_back(stroke(2001+2*step,50+step));
+    }
+    require(false,"continuous appends starved presentation");
+}
+
 void checkMarqueeSceneReuse() {
     RasterSkiaSurfaceProvider target;
     require(target.resize(256, 128).code == BackendSubmissionCode::kAccepted, "marquee target");
@@ -4585,6 +4648,7 @@ int main(int argc,char** argv) {
             return finishNative(0);
         }
         if (argc > 1 && std::string_view(argv[1]) == "--appended-stroke-navigation") {
+            checkGrowingInkStream();
             checkAppendedStrokeNavigation();
             return finishNative(0);
         }
