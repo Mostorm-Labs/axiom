@@ -1,0 +1,155 @@
+name: Mac CI rehearsal 110
+on:
+  pull_request:
+    branches: [main]
+    types: [edited]
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+jobs:
+  apple:
+    if: >-
+      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
+      github.event.number == 301 && github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.id == 1306396623 &&
+      github.head_ref == 'luckievan/mac-ci-rehearsal' && github.base_ref == 'main' &&
+      github.event.pull_request.base.sha == '9c09b23f0dcae2fcfbd2f95a975392e981a60927' &&
+      github.actor == 'luckievan' && github.actor_id == '136231429' &&
+      github.event.pull_request.user.id == 136231429 && github.triggering_actor == github.actor &&
+      github.run_attempt == 1 && github.event.changes.title.from &&
+      github.event.pull_request.title == format('Mac CI rehearsal 110 @ {0}', github.event.pull_request.head.sha) &&
+      github.ref == 'refs/pull/301/merge' && github.workflow_sha == github.sha &&
+      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/mac-rehearsal.yml@refs/pull/301/merge'
+    runs-on:
+      group: Default
+      labels: [self-hosted, macOS, ARM64, axiom-delivery-490]
+    concurrency: mac-rehearsal-301
+    timeout-minutes: 180
+    steps:
+      - name: Check local registration and capacity
+        id: host
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$HOME"
+          test "$RUNNER_NAME/$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = mac-ci-arm64-02/self-hosted/macOS/ARM64
+          test "$(scutil --get LocalHostName)" = MBP1573
+          test "$(uname -m)" = arm64
+          test "$(df -k . | awk 'END {print $4}')" -ge 12582912
+          [[ ! -e "w$GITHUB_RUN_ID" && ! -L "w$GITHUB_RUN_ID" ]]
+      - &admit
+        name: Check live PR, merge parents, workflow and assigned runner
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const repo = context.repo
+            const {data:p} = await github.rest.pulls.get({...repo, pull_number:301})
+            const base = '9c09b23f0dcae2fcfbd2f95a975392e981a60927'
+            const head = context.payload.pull_request.head.sha
+            const ref = async ref => (await github.rest.git.getRef({...repo, ref})).data.object.sha
+            if (p.state !== 'open' || !p.draft || p.user.id !== 136231429 ||
+                p.head.repo.id !== 1306396623 || p.head.ref !== 'luckievan/mac-ci-rehearsal' ||
+                p.base.ref !== 'main' || p.base.sha !== base || p.head.sha !== head ||
+                p.title !== 'Mac CI rehearsal 110 @ ' + head || p.merge_commit_sha !== context.sha ||
+                await ref('heads/main') !== base || await ref('heads/' + p.head.ref) !== head ||
+                await ref('pull/301/merge') !== context.sha) throw Error('Stale request')
+            const commit = async commit_sha => (await github.rest.git.getCommit({...repo,commit_sha})).data
+            const merge = await commit(context.sha)
+            if (merge.parents.map(x=>x.sha).join() !== [base,head].join() ||
+                merge.tree.sha !== (await commit(head)).tree.sha) throw Error('Wrong merge')
+            const {data:files} = await github.rest.pulls.listFiles({...repo,pull_number:301})
+            if (p.changed_files !== 2 || files.length !== 2 || files.some(f=>f.status !== 'added') ||
+                files.map(f=>f.filename).sort().join() !== '.github/workflows/mac-rehearsal.yml,docs/mac-ci-rehearsal.md')
+              throw Error('Unexpected PR content')
+            const run = {...repo,run_id:context.runId}
+            const {data:r} = await github.rest.actions.getWorkflowRun(run)
+            const {data:page} = await github.rest.actions.listJobsForWorkflowRunAttempt({...run,attempt_number:1})
+            const j = page.jobs[0]
+            if (r.event !== 'pull_request' || r.head_sha !== head || r.run_attempt !== 1 ||
+                r.actor.id !== 136231429 || r.triggering_actor.id !== 136231429 ||
+                r.path !== '.github/workflows/mac-rehearsal.yml' || r.status !== 'in_progress' ||
+                page.total_count !== 1 || j.status !== 'in_progress' || j.head_sha !== head ||
+                j.runner_id !== 490 || j.runner_name !== 'mac-ci-arm64-02' || j.runner_group_id !== 1 ||
+                j.runner_group_name !== 'default' || j.run_attempt !== 1 ||
+                j.labels.sort().join() !== 'ARM64,axiom-delivery-490,macOS,self-hosted') throw Error('Wrong assignment')
+            core.info(JSON.stringify({head,merge:context.sha,tree:merge.tree.sha,job:j.id,runner:j.runner_id}))
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+      - name: Build and verify Apple SDKs and adapter in the PR sandbox
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          umask 077
+          root=$(mktemp -d /private/tmp/axiom-301.XXXXXXXX)
+          trap 'rm -rf -- "$root"' EXIT
+          mkdir "$root/tmp"
+          marker=$(uuidgen)
+          echo "::stop-commands::$marker"
+          /usr/bin/nice -n 15 /usr/bin/env -i HOME="$root" TMPDIR="$root/tmp/" RUNNER_TEMP="$root/tmp" \
+            CFFIXED_USER_HOME="$root" PATH="/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+            SSL_CERT_FILE=/etc/ssl/cert.pem LANG=en_US.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+            GITHUB_ACTIONS="$GITHUB_ACTIONS" GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" GITHUB_SHA="$GITHUB_SHA" \
+            HEAD_SHA="$HEAD_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+            AXIOM_BUILD_NUMBER=0 AXIOM_EVIDENCE_SOURCE_COMMIT="$GITHUB_SHA" AXIOM_APPLE_PHYSICAL_EXECUTION=false \
+            AXIOM_SDK_STORE="$root/store" CMAKE_BUILD_PARALLEL_LEVEL=3 \
+            /usr/bin/sandbox-exec -D ROOT="$root" -D TREE="$(pwd -P)" -f .github/routing/pr-build.sb \
+            /bin/bash --noprofile --norc <<'BUILD'
+          set -euo pipefail
+          python3.12 -m venv "$HOME/venv"
+          export PATH="$HOME/venv/bin:$PWD/.deps/node/bin:$PATH"
+          python .github/routing/locked-wheels.py
+          python .github/routing/core.py
+          python tools/bootstrap_deps.py --node
+          test "$(node --version)" = v24.18.0
+          python -m unittest tools.ci.test_apple_build tools.ci.test_apple_targets tools.ci.test_native_verification
+          (cd verification && npm ci --ignore-scripts && npm run build)
+          bash .github/routing/apple-adapter.sh
+          log=out/g0-13-apple/Testing/Temporary/LastTest.log
+          grep '^boundary on: ' "$log"
+          grep '^boundary off: ' "$log"
+          export AXIOM_PR_APPLE_BUILD=1 AXIOM_NATIVE_PARALLEL=3
+          python tools/setup_build_environment.py --core
+          for target in macos-arm64 ios-arm64 ios-simulator-arm64; do
+            python tools/ci/verify_native_sdk.py "$target"
+          done
+          sdk="$PWD/out/ci-native-install-macos-arm64"
+          clang verification/sdk_controller/native_c_test.c -I "$sdk/include" -F "$sdk/lib" \
+            -framework axiom "-Wl,-rpath,$sdk/lib" -o out/consumer
+          out/consumer "$PWD/assets"
+          python - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          from tools.ci import pr_mac, target_checks
+          tasks = {'apple-build', 'apple-host', 'native-abi'}
+          if target_checks.mac(sorted(tasks)) != tasks:
+              raise ValueError('Incomplete Apple checks')
+          tree = subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip()
+          pr_mac.verify_files(Path('out'), Path('verification/evidence/g0/gt-g0-13'),
+                              {*pr_mac.TARGETS, 'adapter'}, os.environ, tree)
+          with open('out/handoff.json','x') as f:
+              json.dump(dict(head=os.environ['HEAD_SHA'], merge=os.environ['GITHUB_SHA'], tree=tree,
+                             run=os.environ['GITHUB_RUN_ID'], attempt=1, runner=490, checks=sorted(tasks),
+                             installedConsumer='passed', qualification='NOT_QUALIFIED'), f)
+          PY
+          BUILD
+          echo "::$marker::"
+      - *admit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: apple-301-${{ github.sha }}-${{ github.run_id }}
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            w${{ github.run_id }}/out/handoff.json
+            w${{ github.run_id }}/out/ci-native-evidence-*.json
+            w${{ github.run_id }}/verification/evidence/g0/gt-g0-13
+      - if: always() && steps.host.outcome == 'success'
+        run: rm -rf -- "w$GITHUB_RUN_ID"
