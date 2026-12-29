@@ -16,6 +16,9 @@ class Rehearsal(unittest.TestCase):
                      AXIOM_BUILD_NUMBER='0', DELIVER='false', RUNNER_NAME='windows-ci-01',
                      RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows', RUNNER_ARCH='X64')
         self.assertTrue(qualified(valid))
+        from ci01 import diagnostic
+        sample = valid | {'GITHUB_JOB':'diagnostic'}
+        self.assertFalse(diagnostic(sample))
         for key in valid:
             with self.subTest(key=key):
                 self.assertFalse(qualified(valid | {key:'wrong'}))
@@ -87,12 +90,19 @@ class Rehearsal(unittest.TestCase):
                          ['run: ./.github/desktop/inspect-handoff.ps1'])
         for forbidden in ('*check', 'round.ps1', 'dispatch.ps1', 'verify.cmd', 'secrets.'):
             self.assertNotIn(forbidden, inspect)
-        for job in (main, probe, inspect):
+        main, deploy = main.split('\n  deploy:\n')
+        for guard in ("inputs.mode == 'deploy' && inputs.expected_sha == github.sha",
+                      "github.ref == 'refs/heads/main'", "data.object.sha !== context.sha",
+                      'windows-ci-01', 'persist-credentials: false', 'deploy.ps1'):
+            self.assertIn(guard, deploy)
+        for forbidden in ('round.ps1', 'verify.cmd', 'LocalSetup', 'Remove', 'inputs.', 'sign.ps1'):
+            self.assertNotIn(forbidden, deploy.split('    steps:')[1])
+        for job in (main, probe, inspect, deploy):
             for guard in ("github.actor == 'luckievan'", "github.actor_id == '136231429'",
                           'github.triggering_actor == github.actor', 'github.run_attempt == 1',
                           'github.workflow_sha == github.sha', "github.repository_id == '1306396623'"):
                 self.assertIn(guard, job)
-        self.assertIn("inputs.mode == 'rehearse' && inputs.expected_sha == ''", main)
+        self.assertIn("github.ref == 'refs/heads/main' && inputs.expected_sha == ''", main)
         self.assertIn("github.ref == 'refs/heads/main'", main)
         self.assertIn("data.object.sha !== context.sha", main)
         self.assertIn("inputs.mode == 'preflight' && inputs.expected_sha == github.sha", probe)
@@ -113,3 +123,32 @@ class Rehearsal(unittest.TestCase):
         self.assertLess(workflow.index('readiness.ps1'), workflow.index('verify.cmd'))
         self.assertLess(workflow.index('verify.cmd'), workflow.index('round.ps1 unsigned'))
         self.assertLess(workflow.index('round.ps1 unsigned'), workflow.index('round.ps1 signed'))
+
+    def test_only_bound_manual_pr(self):
+        ref = 'refs/heads/luckievan/ci01-preinstalled'
+        valid = dict(GITHUB_REPOSITORY_ID='1306396623', GITHUB_REPOSITORY='Mostorm-Labs/axiom',
+                     GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_ACTOR='luckievan',
+                     GITHUB_TRIGGERING_ACTOR='luckievan', GITHUB_REF=ref,
+                     GITHUB_WORKFLOW_REF='Mostorm-Labs/axiom/.github/workflows/windows-ci01.yml@'+ref,
+                     GITHUB_WORKFLOW_SHA='a'*40, GITHUB_SHA='a'*40, GITHUB_JOB='rehearse',
+                     GITHUB_RUN_ATTEMPT='1', GITHUB_RUN_ID='12', PARENT_RUN='12',
+                     AXIOM_BUILD_NUMBER='0', DELIVER='false', RUNNER_NAME='windows-ci-01',
+                     RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows', RUNNER_ARCH='X64',
+                     EXPECTED_SHA='a'*40, CI01_ADMITTED='12/'+'a'*40)
+        self.assertTrue(qualified(valid))
+        from ci01 import diagnostic
+        sample = valid | {'GITHUB_JOB':'diagnostic'}
+        self.assertTrue(diagnostic(sample))
+        self.assertFalse(qualified(sample))
+        self.assertFalse(diagnostic(valid))
+        for key in sample:
+            self.assertFalse(diagnostic(sample | {key:'wrong'}), key)
+        for key in valid:
+            self.assertFalse(qualified(valid | {key:'wrong'}), key)
+        workflow = (Path(__file__).parents[1]/'workflows/windows-ci01.yml').read_text()
+        main, deploy = workflow.split('\n  deploy:\n')
+        for job in (main, deploy.split('\n  preflight:')[0]):
+            self.assertIn(ref, job)
+            self.assertIn('inputs.expected_sha == github.sha', job)
+        self.assertIn('*admit', main.split('round.ps1 unsigned\n')[1].split('-SignAfterAdmission')[0])
+        self.assertLess(deploy.index('*admit'), deploy.index('deploy.ps1'))

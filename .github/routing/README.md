@@ -371,16 +371,133 @@ set together, and retain verified artifacts and receipts.
 
 ### Windows CI-01 rehearsal only
 
-The maintainer can dispatch the full Build 0 rehearsal only from current main.
-The fixed review branch accepts only preflight mode with its exact dispatch
+The maintainer can manually rehearse Build 0 on current main or the reviewed
+head of open same-repository PR #288 targeting main. Automatic PR events
+never qualify. For #288, compare the full independently reviewed SHA with
+the live head before each command. Use that literal SHA for both jobs.
+After either head changes or the PR closes, the branch path stops.
+
+```powershell
+$sha = '<reviewed 40-character PR head>'
+gh workflow run windows-ci01.yml -R Mostorm-Labs/axiom --ref luckievan/ci01-preinstalled -f mode=deploy -f expected_sha=$sha
+# Only after successful runner acceptance at this SHA
+gh workflow run windows-ci01.yml -R Mostorm-Labs/axiom --ref luckievan/ci01-preinstalled -f mode=rehearse -f expected_sha=$sha
+```
+
+Admission checks the live run, Git checkout, workflow and branch SHA,
+including open PR identity and the latest same-head deployment job and
+acceptance step for branch rehearsal. It repeats before both desktop
+rounds and between unsigned UI acceptance and signing. Read access to
+Actions and pull requests is scoped to deploy and rehearse. Keep the
+reviewed branch under maintainer control throughout dispatch. In-workflow
+checks cannot protect against replacement of the workflow itself.
+
+On main, rehearse with an empty expected SHA. Neither path publishes.
+The separate ci01-session branch accepts only preflight mode with its exact dispatch
 SHA. It checks out three pinned scripts, reports compatibility, and cannot
-start a desktop task, build or sign. Neither mode publishes packages.
+start a desktop task, build or sign.
 
 On windows-ci-01 the service requires an active, unlocked Session 1 console.
 It checks the approved RX local account by default, or an explicitly pinned
 AXIOM_UI_SID, and checks the console owner, service separation and non-admin
 membership individually. Scheduler and known worker checks are snapshots.
 Keep the console idle. Failed prerequisites skip dependent checks.
+
+#### One-time Axiom desktop endpoint provisioning (CI-01 only)
+
+The previous temporary registration failed with access denied. The
+[failed run](https://github.com/Mostorm-Labs/axiom/actions/runs/52257065924/job/161601672420#step:13:50)
+stopped at registration. RX [waits for the desktop and checks the same build](https://github.com/Mostorm-Labs/NearCast/blob/5734f061ccae206752593715761e1c188c19b313/docs/VERSIONING.md#L54-L56).
+Its installed launcher's internal trigger is unknown. Axiom uses its own
+on-demand endpoint. Deployment and rehearsal are exclusive manual jobs.
+Keep the console idle and unlocked with the selected ordinary user in
+session 1. Restrict this runner to trusted jobs.
+
+For signing diagnostics only, the authorized maintainer can manually select
+`mode=diagnostic` with the exact reviewed `expected_sha` on the same-repository
+open PR 288 branch. This signs real but disposable, inert x64 DLL/EXE
+fixtures compiled from fixed source in a fresh service-private directory.
+It repeats live admission and readiness, runs EXE then DLL synchronously with one
+file per private queue, and deletes each fixture before the next admission.
+The job PowerShell invokes the local wrapper directly and checks Authenticode,
+the signer pin and timestamp in the same shell. Job tokens are excluded.
+Python compiles, checks the original and signed PE bytes and removes samples.
+Only a verified result or an isolated output failure with confirmed cleanup
+can reach the second admission. Both signature and timestamp receipts are
+required. A shared failure stops the run and later steps show as skipped. No input
+file, archive, UI run, deployment, publication or upload is accepted.
+Success applies only to the fixtures. Product signing still requires its
+own deployment acceptance, desktop evidence and matching product hashes.
+A startup or unclassified failure does not establish that the batch ran.
+
+After review and merge, compare the main tip to the approved merge SHA.
+From the authorized maintainer CLI, run once for that SHA (PowerShell):
+
+```powershell
+$sha = gh api repos/Mostorm-Labs/axiom/git/ref/heads/main --jq .object.sha
+$sha
+# After comparing against the approved merge
+gh workflow run windows-ci01.yml -R Mostorm-Labs/axiom --ref main -f mode=deploy -f expected_sha=$sha
+```
+
+The deploy job verifies an existing installation only. Missing endpoints stop before creation. Creating a protected directory and
+registering an interactive task for a different user with an explicit
+security descriptor may require a local administrator. No password,
+system policy change or global permission grant is needed. The runner
+must be able to query, run and stop the fixed task and create, write and
+delete its own inbox file. The desktop can read the inbox. Installation
+uses only the Axiom directory and task. Matching installs are checked
+again. Foreign, partial or busy installs stop deployment. Setup attempts
+rollback on failure only for a new installation. Inspect leftovers after
+interruption before proceeding.
+
+For first installation, use an existing local administrator on CI-01 in
+a fresh trusted Axiom checkout at the same reviewed commit. Confirm the
+checkout identity and clean status before running the installer. It
+requires exactly one matching runner service and resolves its identity
+locally. Do not use a service account for the interactive console.
+
+```powershell
+git rev-parse HEAD
+git status --porcelain
+# Only for the matching clean checkout under 64-bit Windows PowerShell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\.github\desktop\deploy.ps1 -LocalSetup
+```
+
+Only local installation can proceed with a command marker present.
+It checks workers, tasks and endpoint inventory and stops on query errors.
+It registers or verifies a triggerless low-privilege task and returns
+without starting it or writing a request. A text match cannot establish
+desktop activity. Removal and service deployment still stop on
+`idle-marker-present` or `idle-marker-query` before provisioning or probes.
+Readiness, both UI rounds and pre-sign checks stop on `MARKER_PRESENT`
+or `MARKER_QUERY_FAILED`. Investigate before proceeding, even after a
+successful local installation.
+
+RemoteSigned is process scoped. Group policy still applies. If blocked,
+stop. Local installation alone does not establish service access. Run
+the authorized deploy job for acceptance after local setup. It checks
+installed bytes, task policy and directory permissions, then verifies a
+random challenge exit code and stops a second waiting instance under the
+runner identity. Neither probe launches a build or signs anything.
+Do not rehearse until acceptance passes. To roll back while idle from
+the original clean installation commit, use the same local command with
+`-LocalSetup -Remove`. Removal refuses an unexpected task or extra files.
+
+An always-run rehearsal step can recover a recorded packet and stop only
+the recorded instance after cancellation. Hard runner termination can
+prevent cleanup. The scheduler limit is 22 minutes. Check stale state
+manually if the runner cannot confirm exit.
+
+Each rehearsal checks the installation before building and before each
+handoff. A missing deployment, busy endpoint or stale ticket stops the run.
+The runner exclusively creates a two-minute admission ticket for one
+random packet and starts the fixed task with no arguments. The task checks
+the packet, launcher template and build identity. The service waits up to
+23 minutes, validates the existing per-packet receipts, closes its ticket
+and removes only its own packet. The task remains installed. A stale or
+busy endpoint requires operator inspection, never automatic replacement.
+Read-only branch checks do not prove this deployment works.
 
 The [RX wrapper](https://github.com/Mostorm-Labs/NearCast/blob/6d554360fab46530e4948771e8863e92b53ce6fb/scripts/Invoke-NearCastAuthenticode.ps1#L29-L77)
 accepts EXE and MSI. Underlying DLL support is unproven. Axiom validates
@@ -396,7 +513,7 @@ No separate tool approval or source ACL is required.
 It does not require a CurrentUser private key association.
 
 Only after the limited desktop passes the adapter, consumers, Demo HWND
-object checks and visible draw/undo/redo pixel checks does the main job
+object checks and visible draw/undo/redo pixel checks does the rehearsal job
 stage the three AutoSign tools in a service-only directory. The private
 all_files queue receives only the tested axiom.dll and axiom_example.exe
 with their original extensions. A tool failure, skipped DLL, modified PE

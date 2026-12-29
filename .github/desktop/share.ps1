@@ -11,6 +11,9 @@ $dir = Join-Path $env:ProgramData "AxiomUI-$id"
 if (Test-Path -LiteralPath $dir) { throw 'Collision' }
 [IO.Directory]::CreateDirectory($dir,$access) | Out-Null
 try {
+    if ($env:GITHUB_JOB -ceq 'rehearse') {
+        [IO.File]::WriteAllText("$env:EVIDENCE/owned.txt","$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$id")
+    }
     if (!$Preflight) {
         $zip = Join-Path $dir 'request.zip'
         [IO.File]::Copy("$env:ROOT\request.zip",$zip,$false)

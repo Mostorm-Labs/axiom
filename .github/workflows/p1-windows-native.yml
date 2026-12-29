@@ -34,6 +34,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Compare request streams on Windows PowerShell 5.1
+        shell: powershell
+        timeout-minutes: 2
+        run: |
+          & ./.github/desktop/test-stream.ps1
+      - name: Check in-memory desktop task policy on Windows PowerShell 5.1
+        shell: powershell
+        timeout-minutes: 2
+        run: |
+          & ./.github/desktop/test-task-definition.ps1
       - shell: bash
         run: test ! -e .aegis
       - uses: actions/setup-python@v5
@@ -51,6 +61,12 @@ jobs:
         run: python -m tools.ci.windows_warm prepare
       - name: Verify active toolchain and offline dependencies
         run: python -m tools.ci.windows_warm verify
+      - name: Compile disposable diagnostic fixtures without signing
+        shell: powershell
+        working-directory: .github/desktop
+        timeout-minutes: 2
+        run: |
+          & ./test-diagnostic.ps1
       - name: Check cold, warm and invalidated Ninja edges with the selected MSVC
         run: python -m unittest tools.ci.test_windows_warm.Warm.test_ninja_reuses_only_matching_units_and_rebuilds_after_input_changes
       - name: Compile and run isolated Windows native checks

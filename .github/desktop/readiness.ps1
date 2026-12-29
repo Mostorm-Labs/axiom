@@ -18,7 +18,7 @@ function Measure-Check($label, [scriptblock]$probe, [bool]$enabled = $true, [str
         $ok = $result.Count -eq 1 -and $result[0] -is [bool] -and $result[0]
         if ($result.Count -eq 1 -and $result[0] -is [string] -and $result[0] -cin @(
             'SESSION_QUERY_FAILED','SESSION_EMPTY','SESSION_NOT_LOCAL','SESSION_CHANGED',
-            'SESSION_CONFIRMED'
+            'SESSION_CONFIRMED','MARKER_PRESENT','MARKER_QUERY_FAILED'
         )) {
             $reason = $result[0]
             $ok = $reason -ceq $successCode
@@ -53,9 +53,14 @@ $workersIdle = Measure-Check 'No residual Session 1 Axiom workers and paths read
     $workers = @(Get-CimInstance Win32_Process -Filter $filter -Property ExecutablePath -ErrorAction Stop)
     Test-AxiomWorkersIdle $workers
 }
-$idle = Measure-Check 'No active RX desktop task' {
+$idle = Measure-Check 'Desktop command marker absent' {
     $filter = "CommandLine LIKE '%Invoke-NearCastRxDesktopTests.ps1%'"
-    @(Get-CimInstance Win32_Process -Filter $filter -Property ProcessId).Count -eq 0
+    try {
+        if (@(Get-CimInstance Win32_Process -Filter $filter -Property ProcessId -ErrorAction Stop).Count) {
+            return 'MARKER_PRESENT'
+        }
+        return $true
+    } catch { return 'MARKER_QUERY_FAILED' }
 }
 $sidConfigured = $env:AXIOM_UI_SID
 $sidMachine = [Environment]::GetEnvironmentVariable('AXIOM_UI_SID','Machine')
@@ -120,6 +125,11 @@ if (!$tools -or !$scheduler -or !$console -or !$idle -or !$tasksIdle -or !$worke
     throw 'Incomplete compatibility checks. No further desktop or signing operations.'
 }
 if ($env:GITHUB_JOB -eq 'preflight') { return }
+. "$PSScriptRoot/endpoint.ps1"
+$api = New-Object -ComObject 'Schedule.Service'
+$api.Connect()
+$null = Get-DesktopEndpoint ($api.GetFolder('\')) $env:AXIOM_UI_SID
+Write-Host 'Axiom preinstalled desktop endpoint ready'
 $snapshot = Get-ToolSnapshot 'C:\DevTools\AutoSigning'
 # Bind both rounds without exporting either identifier to GitHub or future jobs.
 $binding = "$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$env:AXIOM_UI_SID/$env:WINDOWS_SIGNER_SHA256/$snapshot"

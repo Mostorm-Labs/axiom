@@ -609,6 +609,13 @@ jobs:
         run: python3 tools/check_runtime_abi_manifest.py --root .
       - if: "!cancelled() && steps.checkout.outcome == 'success'"
         run: python3 tools/fc08/check_runtime_inputs.py
+      - name: Simulate desktop handoff and deployment
+        if: "!cancelled() && steps.checkout.outcome == 'success'"
+        shell: pwsh
+        run: |
+          & ./.github/desktop/test-endpoint.ps1
+          & ./.github/desktop/test-provision.ps1
+          & ./.github/desktop/test-admission.ps1
       - name: Lint all workflows
         if: "!cancelled() && steps.checkout.outcome == 'success'"
         run: |

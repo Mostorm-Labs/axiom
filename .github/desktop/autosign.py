@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import struct
+import sys
 import subprocess
 
 from ci01 import qualified
@@ -36,6 +37,11 @@ def check_image(original, signed, dll):
         raise ValueError('AutoSign did not preserve the tested executable')
 
 
+class ItemFailure(RuntimeError):
+    # A single output did not meet the signature or timestamp requirement.
+    pass
+
+
 def powershell(args, directory):
     e = os.environ
     system = Path(e['SystemRoot'])/'System32'
@@ -43,11 +49,24 @@ def powershell(args, directory):
                             'GITHUB_RUN_ID','GITHUB_JOB','GITHUB_REF','RUNNER_NAME','COMPUTERNAME',
                             'WINDOWS_SIGNER_SHA256')}
     env.update(TEMP=str(directory), TMP=str(directory), PATH=str(system), ComSpec=str(system/'cmd.exe'))
-    result = subprocess.run([system/'WindowsPowerShell/v1.0/powershell.exe','-NoProfile','-NonInteractive',*args],
-                            cwd=directory, env=env, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    label = 'batch' if args[0] == '-File' else ('DLL' if 'axiom.dll' in args[1] else 'EXE')
+    try:
+        result = subprocess.run([system/'WindowsPowerShell/v1.0/powershell.exe','-NoProfile','-NonInteractive',*args],
+                                cwd=directory, env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        print('AutoSign', label, 'process-start-failed')
+        raise RuntimeError('PowerShell start failed') from None
+    stages = ({31:'script-preflight',32:'certificate',33:'private-stage',34:'snapshot',
+               35:'tool-copy',36:'queue',37:'working-directory',38:'cmd-launch',39:'batch-nonzero',
+               40:'location-cleanup'} if label == 'batch' else
+              {51:'signature-query',52:'authenticode',53:'timestamp',54:'signer'})
     if result.returncode:
-        raise RuntimeError('AutoSign or signature verification failed')
+        print('AutoSign', label, stages.get(result.returncode, 'startup-or-unclassified'))
+        if label != 'batch' and result.returncode == 53:
+            raise ItemFailure('Signature or timestamp missing')
+        raise RuntimeError('Signing subprocess failed')
+    print('AutoSign', label, 'batch-ok' if label == 'batch' else 'signature-and-timestamp-ok')
 
 
 def invoke(directory):
@@ -57,10 +76,11 @@ def invoke(directory):
 def verify(path):
     powershell(['-Command', r"""
 $ErrorActionPreference = 'Stop'
-$s = Get-AuthenticodeSignature -LiteralPath (Join-Path $PWD.Path 'TARGET')
-if ($s.Status -ne 'Valid' -or $s.SignatureType -ne 'Authenticode' -or !$s.TimeStamperCertificate) { exit 1 }
+try { $s = Get-AuthenticodeSignature -LiteralPath (Join-Path $PWD.Path 'TARGET') } catch { exit 51 }
+if ($s.Status -ne 'Valid' -or $s.SignatureType -ne 'Authenticode') { exit 52 }
 $hash = [Security.Cryptography.SHA256]::Create().ComputeHash($s.SignerCertificate.RawData)
-if ([BitConverter]::ToString($hash).Replace('-', '') -ine $env:WINDOWS_SIGNER_SHA256) { exit 1 }
+if ([BitConverter]::ToString($hash).Replace('-', '') -ine $env:WINDOWS_SIGNER_SHA256) { exit 54 }
+if (!$s.TimeStamperCertificate) { exit 53 }
 """.replace('TARGET', path.name)], path.parent)
 
 
@@ -72,10 +92,20 @@ def sign_pair(root, repo, expected):
             or any(p.resolve() != p for p in (root, repo))):
         raise ValueError('Unexpected signing scope')
     paths = (root/'packet/install/bin/axiom.dll', repo/'out/b/demo/axiom_example.exe')
+    _batch(root, paths, expected, product=True)
+
+
+def _batch(root, paths, expected, *, product):
     stage = root/'autosign'
+    names = tuple(p.name for p in paths)
+    if product and names != ('axiom.dll','axiom_example.exe'):
+        raise ValueError('Unexpected pair')
+    if not product and (names not in (('axiom.dll',), ('axiom_example.exe',)) or paths[0].parent != root):
+        raise ValueError('Unexpected fixture root')
     stage.mkdir()
     # Only a newly created run-local directory is eligible for cleanup.
     try:
+        print('AutoSign staging inputs', flush=True)
         for path in paths:
             regular(path)
             payload = path.read_bytes()
@@ -83,31 +113,51 @@ def sign_pair(root, repo, expected):
                 raise ValueError('Signing input changed')
             check_image(payload, None, path.suffix == '.dll')
             (stage/path.name).write_bytes(payload)
+        print('AutoSign inputs staged', flush=True)
+        print('AutoSign invoking wrapper', flush=True)
         invoke(stage)
         queue = stage/'private/all_files'
         if queue.resolve() != queue or set(queue.iterdir()) != {queue/p.name for p in paths}:
             raise ValueError('Unexpected AutoSign output set')
+        print('AutoSign output set ok')
         verified = {}
         for path in paths:
             output = queue/path.name
-            regular(output)
             try:
+                regular(output)
                 payload = (stage/path.name).read_bytes()
                 if hashlib.sha256(payload).hexdigest() != expected[path.name]:
                     raise ValueError('Staged input changed')
                 signed = output.read_bytes()
+                if not product and signed == payload:
+                    print('AutoSign unchanged unsigned output')
+                    raise ItemFailure('Unsigned output')
                 check_image(payload, signed, path.suffix == '.dll')
+                print('AutoSign PE consistent', flush=True)
+                if not product:
+                    print('AutoSign checking signature and timestamp', flush=True)
                 verify(output)
                 if output.read_bytes() != signed:
                     raise ValueError('Signed file changed during verification')
                 verified[path] = signed
-                print('Verified AutoSign signature and timestamp for', path.name)
-            except (RuntimeError, ValueError, struct.error):
-                print('Missing, unsupported or invalid AutoSign result for', path.name)
-        if len(verified) != 2:
+                print('AutoSign verified', 'DLL' if path.suffix == '.dll' else 'EXE')
+            except (RuntimeError, ValueError, struct.error, OSError):
+                print('AutoSign invalid result', 'DLL' if path.suffix == '.dll' else 'EXE')
+                if not product:
+                    raise
+        if len(verified) != len(paths):
             raise ValueError('Both tested binaries require valid signatures')
+        if not product:
+            return
         for path, signed in verified.items():
             regular(path)
             path.write_bytes(signed)
     finally:
-        shutil.rmtree(stage)
+        failed = sys.exc_info()[0] is not None
+        try:
+            shutil.rmtree(stage)
+            print('AutoSign cleanup ok')
+        except Exception:
+            print('AutoSign cleanup failed')
+            if not failed or not product:
+                raise RuntimeError('Signing cleanup failed') from None
