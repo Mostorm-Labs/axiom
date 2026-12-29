@@ -68,3 +68,20 @@ class WebEvidence(TestCase):
                            dict(evidence=dict(evidence, versionReview='d'*64))):
                 with self.assertRaises(ValueError):
                     gate.verify_record(c, 'control', dict(record, **change))
+
+    def test_recovered_control_pr_cannot_authorize_a_fresh_dispatch(self):
+        # Automatic recovery may turn the PR green on attempt 2. A first-attempt
+        # release dispatch still needs independent first-attempt control evidence.
+        repo = dict(id=gate.version_pr.RID)
+        head, tested = 'a' * 40, 'b' * 40
+        run = dict(id=17, run_number=8, run_attempt=2, head_sha=head,
+                   repository=repo, head_repository=repo, event='pull_request',
+                   path='.github/workflows/pr-gate.yml', workflow_id=464187055,
+                   display_title=f'verify #309 main {gate.SDK} {tested} 6 hosted',
+                   status='completed', conclusion='success')
+        page = dict(total_count=1, workflow_runs=[run])
+        with patch.object(gate.version_pr, 'api', side_effect=[page]) as api:
+            with self.assertRaisesRegex(ValueError, 'Invalid version PR evidence'):
+                gate.version_pr.validation(309, gate.SDK, head, tested, run['id'])
+            api.assert_called_once_with(
+                'actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=' + head + '&per_page=100')
