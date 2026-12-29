@@ -1,6 +1,6 @@
 {
   "name": "@mostorm/axiom-react-native-android",
-  "version": "2.11.0",
+  "version": "2.11.1",
   "description": "Axiom React Native Android adapter and libaxiom.so runtime package",
   "private": true,
   "type": "module",
@@ -22,7 +22,7 @@
     "package.json"
   ],
   "dependencies": {
-    "@mostorm/axiom-react-native": "2.11.0"
+    "@mostorm/axiom-react-native": "2.11.1"
   },
   "peerDependencies": {
     "react": "19.2.0 || 19.2.3",
