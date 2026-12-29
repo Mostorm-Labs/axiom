@@ -90,11 +90,17 @@ jobs:
           umask 077
           root=$(mktemp -d /private/tmp/axiom-301.XXXXXXXX)
           trap 'rm -rf -- "$root"' EXIT
-          mkdir "$root/tmp"
+          mkdir "$root/tmp" "$root/bin"
+          # Bypass the xcrun shim only for Git inside this sandbox.
+          git_bin=/Applications/Xcode.app/Contents/Developer/usr/bin/git
+          test "$(xcrun --find git)" = "$git_bin"
+          /usr/bin/codesign -v -R='anchor apple' "$git_bin"
+          printf '#!/bin/sh\nexec "%s" "$@"\n' "$git_bin" > "$root/bin/git"
+          chmod 700 "$root/bin/git"
           marker=$(uuidgen)
           echo "::stop-commands::$marker"
           /usr/bin/nice -n 15 /usr/bin/env -i HOME="$root" TMPDIR="$root/tmp/" RUNNER_TEMP="$root/tmp" \
-            CFFIXED_USER_HOME="$root" PATH="/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+            CFFIXED_USER_HOME="$root" PATH="$root/bin:/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
             SSL_CERT_FILE=/etc/ssl/cert.pem LANG=en_US.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
             GITHUB_ACTIONS="$GITHUB_ACTIONS" GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" GITHUB_SHA="$GITHUB_SHA" \
             HEAD_SHA="$HEAD_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
@@ -105,6 +111,8 @@ jobs:
           set -euo pipefail
           python3.12 -m venv "$HOME/venv"
           export PATH="$HOME/venv/bin:$PWD/.deps/node/bin:$PATH"
+          test "$(command -v git)" = "$HOME/bin/git"
+          git --version
           python .github/routing/locked-wheels.py
           python .github/routing/core.py
           python tools/bootstrap_deps.py --node
