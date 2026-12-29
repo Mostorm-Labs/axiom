@@ -11,3 +11,14 @@ Only the rehearsal workflow and this note may differ from the pinned main tree.
 
 The evidence describes unsigned verification builds and logical Apple adapter
 checks. It does not qualify physical devices or authorize publication.
+
+## Capacity and retries
+
+Check both the runner workspace and `/private/tmp` with `df -k` before requesting
+a run. The job checks each again on arrival and stops below 12,582,912 KiB.
+Allow room for other disk activity between dispatch and assignment. In run
+52584017280, available space fell by 144,536 KiB over that interval.
+
+Only attempt 1 is eligible. After a capacity failure, verify that the previous
+job has ended and that both volumes have recovered before requesting a fresh
+run on a reviewed head. A rerun of the failed job cannot produce valid evidence.
