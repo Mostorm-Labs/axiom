@@ -6,7 +6,8 @@ function Invoke-FixtureFile([string]$Action) {
     return $lines[1]
 }
 
-function Invoke-FixtureSigning($Item, $Kind, $Digest, [ref]$Phase) {
+function Invoke-FixtureSigning($Item, $Kind, $Digest, [ref]$Phase, [ref]$Receipt) {
+    $label = if ($Receipt) { 'Product' } else { 'Fixture' }
     $name = if ($Kind -ceq 'EXE') { 'axiom_example.exe' } else { 'axiom.dll' }
     $work = Join-Path $Item 'autosign'
     $Phase.Value = 'input'
@@ -14,7 +15,7 @@ function Invoke-FixtureSigning($Item, $Kind, $Digest, [ref]$Phase) {
     Push-Location -LiteralPath $work
     try {
         $Phase.Value = 'wrapper'
-        Write-Host "Fixture $Kind invoking wrapper"
+        Write-Host "$label $Kind invoking wrapper"
         # Same job shell as RX. The wrapper synchronously waits for cmd and exits with a stage code.
         $global:LASTEXITCODE = -1
         & "$PSScriptRoot/autosign.ps1" *> $null
@@ -24,17 +25,21 @@ function Invoke-FixtureSigning($Item, $Kind, $Digest, [ref]$Phase) {
             throw 'batch'
         }
     } finally { Pop-Location }
-    Write-Host "Fixture $Kind wrapper returned zero"
+    Write-Host "$label $Kind wrapper returned zero"
     $Phase.Value = 'PE'
-    $env:AXIOM_FIXTURE_DIGEST = $Digest
-    try { $signed = Invoke-FixtureFile check }
-    finally { Remove-Item Env:AXIOM_FIXTURE_DIGEST -ErrorAction SilentlyContinue }
+    if ($Receipt) {
+        $signed = Invoke-ProductCheck $Kind
+    } else {
+        $env:AXIOM_FIXTURE_DIGEST = $Digest
+        try { $signed = Invoke-FixtureFile check }
+        finally { Remove-Item Env:AXIOM_FIXTURE_DIGEST -ErrorAction SilentlyContinue }
+    }
     if ($signed -ceq 'unchanged') {
-        Write-Host "Fixture $Kind unchanged unsigned output"
+        Write-Host "$label $Kind unchanged unsigned output"
         return 'item-failed'
     }
     if ($signed -cnotmatch '^[a-f0-9]{64}$') { throw 'digest' }
-    Write-Host "Fixture $Kind PE consistent"
+    Write-Host "$label $Kind PE consistent"
     $path = Join-Path $work "private/all_files/$name"
     $lock = [IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     try {
@@ -50,10 +55,11 @@ function Invoke-FixtureSigning($Item, $Kind, $Digest, [ref]$Phase) {
         if ((Get-FileHash -LiteralPath $path).Hash -ine $signed) { throw 'changed' }
         $Phase.Value = 'timestamp'
         if (!$sig.TimeStamperCertificate) {
-            Write-Host "Fixture $Kind missing timestamp"
+            Write-Host "$label $Kind missing timestamp"
             return 'item-failed'
         }
-        Write-Host "Fixture $Kind signature signer timestamp verified"
+        Write-Host "$label $Kind signature signer timestamp verified"
+        if ($Receipt) { $Receipt.Value = $signed }
         return 'verified'
     } finally { $lock.Dispose() }
 }

@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import autosign
+import product
 
 
 def image(dll):
@@ -46,6 +47,43 @@ class Signing(unittest.TestCase):
         for ctx in [patch.dict(os.environ, env, clear=True), patch.object(autosign, 'qualified', return_value=True)]:
             ctx.start()
             self.addCleanup(ctx.stop)
+
+    @patch.object(product, 'qualified', return_value=True)
+    def test_product_pair(self, qualified):
+        def run(action):
+            return product.process(self.root, self.repo, self.expected, action, receipts)
+
+        receipts = {}
+        self.assertEqual(run('prepare').split(), [self.expected[p.name] for p in reversed(self.inputs)])
+        for kind, src in zip(('EXE', 'DLL'), reversed(self.inputs)):
+            stage = self.root/'product'/kind/'autosign'
+            self.assertEqual(list(stage.iterdir()), [stage/src.name])
+            queue = stage/'private/all_files'
+            queue.mkdir(parents=True)
+            data = bytearray(src.read_bytes())
+            struct.pack_into('<II', data, 296, 512, 8)
+            output = queue/src.name
+            output.write_bytes(data + b'fixture!')
+            receipts[kind] = run(kind)
+        output.write_bytes(data + b'changed!')
+        with self.assertRaisesRegex(ValueError, 'Verified bytes'):
+            run('commit')
+        output.write_bytes(data + b'fixture!')
+        write = Path.write_bytes
+        def fail_second(path, payload):
+            if path == self.inputs[0] and payload.endswith(b'fixture!'):
+                raise OSError('second write')
+            return write(path, payload)
+        with patch.object(Path, 'write_bytes', fail_second), self.assertRaises(OSError):
+            run('commit')
+        for src in self.inputs:
+            self.assertEqual(product.digest(src.read_bytes()), self.expected[src.name])
+        qualified.return_value = False
+        with self.assertRaises(ValueError):
+            run('commit')
+        qualified.return_value = True
+        run('commit')
+        self.assertTrue(all(p.read_bytes().endswith(b'fixture!') for p in self.inputs))
 
     def fake(self, stage):
         self.assertEqual(stage, self.stage)
