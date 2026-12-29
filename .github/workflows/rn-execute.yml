@@ -95,7 +95,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/sdk-route.yml
     with:
-      policy: ${{ inputs.target || github.ref != 'refs/heads/main' && 'hosted' || '' }}
+      policy: ${{ inputs.target || (github.ref != 'refs/heads/main' || !github.ref_protected) && 'hosted' || '' }}
       formal: ${{ inputs.target != '' }}
       role: ${{ matrix.role }}
       build: '0'
@@ -109,14 +109,15 @@ jobs:
       (github.actor == 'github-actions[bot]' || github.actor == (github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan')) &&
       inputs.tag == github.sha && inputs.parent && inputs.build &&
       (inputs.lane == 'hosted' || inputs.lane == 'local' || (inputs.lane == 'blocked' && inputs.role == 'queue-test')) &&
-       inputs.role == 'apple' && (inputs.lane == 'hosted' || github.ref == 'refs/heads/main')) ||
+       inputs.role == 'apple' && (inputs.lane == 'hosted' || (github.ref == 'refs/heads/main' && github.ref_protected))) ||
       (github.repository == 'Mostorm-Labs/axiom' && github.triggering_actor == github.actor &&
       ((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
        (!github.event.repository.private && github.actor == 'luckievan')) &&
       github.event_name != 'pull_request' && github.run_attempt == 1 &&
        inputs.owner == 'hosted' &&
        inputs.reviewed_sha == github.sha && inputs.release_build_number == format('{0}', github.run_number) &&
-       (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_protected &&
+       (github.event_name == 'workflow_dispatch' && (inputs.target == 'hosted' || (github.ref_protected && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))) ||
+        (github.event_name == 'push' && github.ref_protected &&
         inputs.recipient && contains(fromJSON('["pool","02","03","hosted"]'), inputs.target) && startsWith(github.ref, 'refs/tags/v'))))
     permissions:
       contents: read
@@ -259,9 +260,8 @@ jobs:
               const {data} = await github.rest.repos.getCommit({...context.repo,ref:context.ref})
               if (data.sha !== context.sha) throw Error('Release tag changed')
             }
-            if (context.eventName === 'push' || MAC_JOB === 'local apple' ||
-                (MAC_JOB === 'native-sdk / native (apple)' && MAC_SCOPE !== 'hosted')) {
-              if (context.eventName !== 'push' && MAC_JOB !== 'local apple') {
+            if (context.eventName === 'push' || RUNNER_ENVIRONMENT === 'self-hosted' || MAC_SCOPE !== 'hosted') {
+              if (context.eventName !== 'push' && MAC_JOB === 'native-sdk / native (apple)') {
                 if (context.eventName !== 'workflow_dispatch' || context.actor !== 'luckievan' ||
                     process.env.GITHUB_REF_PROTECTED !== 'true' || context.payload.inputs.reviewed_sha !== context.sha ||
                     (context.ref !== 'refs/heads/main' && !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref)))
@@ -271,9 +271,10 @@ jobs:
               const {data:main} = await github.rest.repos.getCommit({...context.repo,ref:'refs/heads/main'})
               if (main.sha !== context.sha || process.env.CONTROL_SHA !== main.sha ||
                   process.env.GITHUB_WORKFLOW_SHA !== main.sha ||
-                  (context.eventName === 'push' && (process.env.GITHUB_REF_PROTECTED !== 'true' ||
-                   context.actor !== 'luckievan' || !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref))) ||
-                  (MAC_JOB === 'local apple' && context.ref !== 'refs/heads/main'))
+                  process.env.GITHUB_REF_PROTECTED !== 'true' ||
+                  (context.ref !== 'refs/heads/main' && !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref)) ||
+                  (context.eventName === 'push' && (context.actor !== 'luckievan' || !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref))) ||
+                  (['local apple', 'local local-test'].includes(MAC_JOB) && context.ref !== 'refs/heads/main'))
                 throw Error('Untrusted native revision')
               core.exportVariable('CONTROL_SHA',main.sha)
               core.exportVariable('AXIOM_NATIVE_TREE', main.commit.tree.sha)
@@ -594,7 +595,8 @@ jobs:
       github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
       github.run_attempt == 1 && github.actor == 'github-actions[bot]' && github.triggering_actor == github.actor &&
       inputs.role == 'owner' && inputs.tag == github.sha && inputs.parent && inputs.build &&
-      (inputs.lane == 'local' || inputs.lane == 'hosted')
+      (inputs.lane == 'hosted' || (inputs.lane == 'local' && github.ref_protected &&
+       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))))
     permissions:
       actions: read
       contents: read
@@ -610,6 +612,7 @@ jobs:
       - name: Verify selected owner
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           MAC_JOB: ${{ format('{0} owner', inputs.lane) }}
           MAC_SCOPE: ${{ inputs.lane == 'hosted' && 'hosted' || inputs.target }}
         with: *mac-assignment
@@ -622,7 +625,9 @@ jobs:
       github.run_attempt == 1 && github.actor == github.triggering_actor &&
       (github.actor == 'github-actions[bot]' || github.actor == (github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan')) &&
       inputs.tag == github.sha && inputs.parent && inputs.build &&
-      (inputs.lane == 'hosted' || inputs.lane == 'local' || (inputs.lane == 'blocked' && inputs.role == 'queue-test')) &&
+      (inputs.lane == 'hosted' || (inputs.lane == 'blocked' && inputs.role == 'queue-test') ||
+       (inputs.lane == 'local' && github.ref_protected &&
+        (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/tags/v') && inputs.role != 'local-test')))) &&
       contains(fromJSON('["g0","g1","protocol","web","local-test","queue-test"]'), inputs.role)
     permissions:
       actions: read
@@ -648,6 +653,7 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         timeout-minutes: 2
         env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           MAC_JOB: ${{ format('local {0}', inputs.role) }}
           MAC_SCOPE: ${{ inputs.owner || inputs.target || 'pool' }}
         with: *mac-assignment
@@ -683,7 +689,11 @@ jobs:
         with:
           script: |
             const cwd = require('node:path').resolve('w'+context.runId)
-            require('node:child_process').execFileSync('/bin/bash',['.github/routing/mac-capacity.sh'],{cwd,stdio:'inherit'})
+            const exec = require('node:child_process').execFileSync
+            if (exec('/usr/bin/git',['rev-parse','HEAD'],{cwd,encoding:'utf8'}).trim() !== context.sha ||
+                exec('/usr/bin/git',['rev-parse','HEAD^{tree}'],{cwd,encoding:'utf8'}).trim() !== process.env.AXIOM_NATIVE_TREE)
+              throw Error('Validation tree changed')
+            exec('/bin/bash',['.github/routing/mac-capacity.sh'],{cwd,stdio:'inherit'})
             core.exportVariable('AXIOM_MAIN_PYTHON',require(cwd+'/.github/routing/main-mac-python.cjs')().executable)
       - name: Prepare isolated release checks
         working-directory: w${{ github.run_id }}

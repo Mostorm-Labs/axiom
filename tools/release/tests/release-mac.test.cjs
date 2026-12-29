@@ -42,7 +42,7 @@ async function verify(job, overrides={}, patch={}, response) {
 
 test('SDK and RN use the same pre-checkout proof for both members of Default',async()=>{
   // The protected Linux guard and native revision guard precede the shared assignment proof.
-  assert.equal(verifier(sdk).replace(/            if \(context.eventName === 'push' \|\| RUNNER_OS === 'Linux'\) \{[\s\S]*?\n            \}\n/,''),verifier(rn).replace(/            if \(context.eventName === 'push' \|\| MAC_JOB[\s\S]*?\n            \}\n/,''))
+  assert.equal(verifier(sdk).replace(/            if \(context.eventName === 'push' \|\| RUNNER_OS === 'Linux'\) \{[\s\S]*?\n            \}\n/,''),verifier(rn).replace(/            if \(context.eventName === 'push' \|\| RUNNER_ENVIRONMENT === 'self-hosted' \|\| MAC_SCOPE !== 'hosted'\) \{[\s\S]*?\n            \}\n/,''))
   for (const job of historical.slice(0,2)) {
     await verify(job)
     await verify({...job,...mac})
@@ -90,8 +90,10 @@ test('reject mismatches, partial evidence, different source, or ambiguous assign
   }
 })
 test('checkout and tools require a distinct release proof and never reuse main authorization',()=>{
+  const sha = 'a'.repeat(40)
   const env = {GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml@refs/tags/v2.9.0',
-    GITHUB_REF:'refs/tags/v2.9.0',GITHUB_REPOSITORY:'Mostorm-Labs/axiom',GITHUB_REPOSITORY_ID:'1306396623',
+    GITHUB_REF:'refs/tags/v2.9.0',GITHUB_REF_PROTECTED:'true',GITHUB_SHA:sha,CONTROL_SHA:sha,
+    GITHUB_REPOSITORY:'Mostorm-Labs/axiom',GITHUB_REPOSITORY_ID:'1306396623',
     RUNNER_ENVIRONMENT:'self-hosted',RUNNER_OS:'macOS',RUNNER_ARCH:'ARM64',GITHUB_JOB:'validation',
     GITHUB_ACTOR:'github-actions[bot]',GITHUB_TRIGGERING_ACTOR:'github-actions[bot]',
     GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_RUN_ATTEMPT:'1',DELIVER:'false',AXIOM_MAC_SCOPE:'pool'}
@@ -102,9 +104,12 @@ test('checkout and tools require a distinct release proof and never reuse main a
   for (const host of [mac,gin]) {
     assert.ok(allowed(host))
     assert.ok(allowed(host,{GITHUB_JOB:'native'}))
+    assert.ok(allowed(host,{GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml@refs/heads/main'}))
     for (const patch of [{AXIOM_RELEASE_MAC_ID:host===mac?'666':'490'},
       {AXIOM_MAIN_MAC_ID:String(host.runner_id),AXIOM_RELEASE_MAC_ID:''},
-      {GITHUB_EVENT_NAME:'pull_request'},{GITHUB_TRIGGERING_ACTOR:'other'},{GITHUB_REF:'refs/heads/main'}])
+      {GITHUB_EVENT_NAME:'pull_request'},{GITHUB_TRIGGERING_ACTOR:'other'},{GITHUB_REF:'refs/heads/main'},
+      {GITHUB_REF:'refs/heads/feature',GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml@refs/heads/feature'},
+      {GITHUB_REF_PROTECTED:'false'},{CONTROL_SHA:'b'.repeat(40)}])
       assert.equal(allowed(host,patch),false)
   }
   assert.equal(allowed(gin,{DELIVER:'true'}),false)
@@ -527,6 +532,43 @@ test('protected Apple admission binds the live main, tag, control, tree and uniq
     for (const change of [{runner_group_id:2},{runner_id:123},{status:'completed'},{labels:base.labels},
       {head_sha:'other'},{run_id:9},{head_branch:'main'}]) await assert.rejects(check({},change))
   }
+})
+
+test('all self-hosted RN validation and owner jobs reject non-main or drifted refs before checkout', async()=>{
+  const native = new AsyncFunction('github','context','core','process','setTimeout',verifier(rn))
+  const sha = 'a'.repeat(40), tree = 'b'.repeat(40)
+  for (const [role, ref, head_branch] of [
+    ['local protocol', 'refs/heads/main', 'main'],
+    ['local web', 'refs/heads/main', 'main'],
+    ['local g0', 'refs/tags/v1.2.3', 'v1.2.3'],
+    ['local owner', 'refs/heads/main', 'main'],
+    ['local local-test', 'refs/heads/main', 'main']
+  ]) {
+    const job = {...base, ...gin, run_id:77, head_branch, head_sha:sha,
+      labels:[...base.labels, 'mac-ci-arm64-03'], name:'rn / ' + role}
+    async function check(vars={}, ctxPatch={}, mainSha=sha) {
+      const ctx = {runId:77, sha, ref, actor:'github-actions[bot]', eventName:'workflow_dispatch', ...ctxPatch}
+      const env = {GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml@'+ctx.ref,
+        GITHUB_REPOSITORY:'Mostorm-Labs/axiom', GITHUB_REPOSITORY_ID:'1306396623', GITHUB_RUN_ATTEMPT:'1',
+        GITHUB_REF_NAME:ctx.ref.replace(/^refs\/(heads|tags)\//,''), MAC_JOB:role, MAC_SCOPE:'03',
+        GITHUB_REF_PROTECTED:'true', GITHUB_WORKFLOW_SHA:sha, CONTROL_SHA:sha, RUNNER_NAME:gin.runner_name,
+        RUNNER_ENVIRONMENT:'self-hosted', RUNNER_OS:'macOS', RUNNER_ARCH:'ARM64', ...vars}
+      const output = {}
+      await native({rest:{repos:{getCommit:async({ref:r})=>({data:{
+        sha:r==='refs/heads/main'?mainSha:sha, commit:{tree:{sha:tree}}}})}},
+        request:async()=>({data:{total_count:1,jobs:[{...job,head_branch:env.GITHUB_REF_NAME}]}})},
+        ctx, {info(){}, exportVariable:(k,v)=>{output[k]=v}}, {env}, fn=>fn())
+      assert.equal(output.AXIOM_NATIVE_TREE, tree)
+      assert.equal(output.AXIOM_RELEASE_MAC_ID, '666')
+    }
+    await check()
+    await assert.rejects(check({}, {ref:'refs/heads/feature'}), /Untrusted native revision/)
+    await assert.rejects(check({GITHUB_REF_PROTECTED:'false'}), /Untrusted native revision/)
+    await assert.rejects(check({CONTROL_SHA:'c'.repeat(40)}), /Untrusted native revision/)
+    await assert.rejects(check({GITHUB_WORKFLOW_SHA:'c'.repeat(40)}), /Untrusted native revision/)
+    await assert.rejects(check({}, {}, 'c'.repeat(40)), /Untrusted native revision/)
+  }
+  assert.match(rn, /Validation tree changed[\s\S]*mac-capacity\.sh/)
 })
 
 test('reviewed manual coordinator binds current main and never dispatches a Mac probe', async()=>{

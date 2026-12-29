@@ -75,11 +75,15 @@ class MacPolicy(TestCase):
                 policy.plan(self.env | change)
 
     def exercise(self, policy_name, results, strict='false'):
+        sha = 'a'*40
         env = dict(GITHUB_RUN_ID='12', GITHUB_REPOSITORY=queue.REPO, GITHUB_RUN_ATTEMPT='1',
-                   GITHUB_SHA='a'*40, GITHUB_REF_NAME='main', ROLE='owner', BUILD='4',
-                   CADENCE='NIGHTLY', PREVIEW='false', POLICY=policy_name, FORMAL=strict)
+                   GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA=sha, GITHUB_REF='refs/heads/main',
+                   GITHUB_REF_NAME='main', GITHUB_REF_PROTECTED='true', GITHUB_WORKFLOW_SHA=sha,
+                   CONTROL_SHA=sha, CONTROL_REF=f'{queue.REPO}/.github/workflows/sdk-route.yml@refs/heads/main',
+                   GITHUB_WORKFLOW_REF=f'{queue.REPO}/.github/workflows/sdk-preview-release.yml@refs/heads/main',
+                   ROLE='owner', BUILD='4', CADENCE='NIGHTLY', PREVIEW='false', POLICY=policy_name, FORMAL=strict)
         with TemporaryDirectory() as temp, patch.dict(sys.modules, mac_policy=policy), \
-                patch.object(queue,'api',return_value={'workflow_run_id':1,'status':'completed','conclusion':'cancelled'}), \
+                patch.object(queue,'api',return_value={'workflow_run_id':1,'status':'completed','conclusion':'cancelled','sha':sha}), \
                 patch.object(queue,'verify_source'), patch.object(queue,'watch',side_effect=results) as watch:
             output = Path(temp)/'route'
             queue.route(env | dict(GITHUB_OUTPUT=str(output)))
@@ -96,12 +100,16 @@ class MacPolicy(TestCase):
             self.exercise('pool',[RuntimeError('assigned failure')])
 
     def test_explicit_hosted_owner_and_release_checks_never_dispatch_local(self):
+        sha = 'a'*40
         for role in ('owner', 'g0', 'g1'):
             env = dict(GITHUB_RUN_ID='12', GITHUB_REPOSITORY=queue.REPO, GITHUB_RUN_ATTEMPT='1',
-                       GITHUB_SHA='a'*40, GITHUB_REF_NAME='v1.2.3', ROLE=role, BUILD='4',
-                       CADENCE='RELEASE', PREVIEW='false', POLICY='hosted', FORMAL='true')
+                       GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA=sha, GITHUB_REF='refs/tags/v1.2.3',
+                       GITHUB_REF_NAME='v1.2.3', GITHUB_REF_PROTECTED='true', GITHUB_WORKFLOW_SHA=sha,
+                       CONTROL_SHA=sha, CONTROL_REF=f'{queue.REPO}/.github/workflows/sdk-route.yml@refs/heads/main',
+                       GITHUB_WORKFLOW_REF=f'{queue.REPO}/.github/workflows/sdk-preview-release.yml@refs/tags/v1.2.3',
+                       ROLE=role, BUILD='4', CADENCE='RELEASE', PREVIEW='false', POLICY='hosted', FORMAL='true')
             with self.subTest(role=role), patch.dict(sys.modules, mac_policy=policy), \
-                    patch.object(queue,'api',return_value={'workflow_run_id':1}) as api, \
+                    patch.object(queue,'api',return_value={'workflow_run_id':1,'sha':sha}) as api, \
                     patch.object(queue,'verify_source'), patch.object(queue,'watch',return_value=False):
                 with self.assertRaisesRegex(RuntimeError, 'No successful'):
                     queue.route(env)

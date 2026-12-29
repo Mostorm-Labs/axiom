@@ -178,7 +178,10 @@ jobs:
         if: steps.linux.outcome == 'skipped'
         name: Watch assignment and require a verified result
         env:
-          POLICY: ${{ inputs.policy || vars.AXIOM_MAC_POLICY }}
+          POLICY: ${{ inputs.policy || (github.ref == 'refs/heads/main' && github.ref_protected && vars.AXIOM_MAC_POLICY || 'hosted') }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+          GITHUB_REF_PROTECTED: ${{ github.ref_protected }}
           FORMAL: ${{ inputs.formal }}
           ROLE: ${{ inputs.role }}
           BUILD: ${{ inputs.build }}

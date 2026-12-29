@@ -22,11 +22,12 @@ jobs:
           # actionlint 1.7.12 predates job.workflow_sha and job.workflow_ref. Reject absent fields below.
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+          REF_PROTECTED: ${{ github.ref_protected }}
           REVISION: ${{ inputs.revision }}
           OPERATOR: ${{ github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan' }}
         with:
           script: |
-            const {ENTRY, REVISION, OPERATOR, GITHUB_WORKFLOW_REF, GITHUB_RUN_ATTEMPT} = process.env
+            const {ENTRY, REVISION, OPERATOR, GITHUB_WORKFLOW_REF, GITHUB_WORKFLOW_SHA, GITHUB_RUN_ATTEMPT, REF_PROTECTED} = process.env
             const {ref, sha, eventName, actor, repo, runId} = context
             const path = '.github/workflows/' + (ENTRY === 'sdk' ? 'sdk-preview-release.yml' : 'rn-sdk-release.yml')
             const repository = 'Mostorm-Labs/axiom'
@@ -35,10 +36,11 @@ jobs:
             const bot = ENTRY === 'rn' && actor === 'github-actions[bot]'
             if (!['sdk','rn'].includes(ENTRY) || repo.owner + '/' + repo.repo !== repository ||
                 GITHUB_WORKFLOW_REF !== repository + '/' + path + '@' + ref ||
+                GITHUB_WORKFLOW_SHA !== sha ||
                 (ENTRY === 'rn' && Boolean(context.payload.inputs?.role) !== bot) ||
                 GITHUB_RUN_ATTEMPT !== '1' || (!bot && actor !== OPERATOR) ||
                 (!tag && !ref.startsWith('refs/heads/')) ||
-                (push ? ENTRY !== 'sdk' || !tag || context.payload.deleted || context.payload.forced :
+                (push ? ENTRY !== 'sdk' || !tag || REF_PROTECTED !== 'true' || context.payload.deleted || context.payload.forced :
                   eventName !== 'workflow_dispatch' ||
                   (REVISION !== sha && !(ref === 'refs/heads/main' && !bot &&
                     REVISION === (ENTRY === 'rn' ? 'main' : '')))))
@@ -48,11 +50,22 @@ jobs:
                 run.repository?.id !== 1306396623 || run.head_repository?.id !== 1306396623 ||
                 run.run_attempt !== 1 || run.actor?.login !== actor || run.triggering_actor?.login !== actor)
               throw Error('Release caller mismatch')
+            let requireMain = push
             if (bot) {
               const i = context.payload.inputs
-              const rn = ['apple', 'local-test', 'queue-test'].includes(i.role)
-              if (!/^[1-9][0-9]*$/.test(i.parent) || i.tag !== sha)
+              const rnRoles = ['apple', 'local-test', 'queue-test']
+              const sdkRoles = ['owner', 'g0', 'g1', 'protocol', 'web']
+              const rn = rnRoles.includes(i.role)
+              if ((!rn && !sdkRoles.includes(i.role)) ||
+                  !['local', 'hosted', 'blocked'].includes(i.lane) ||
+                  (i.lane === 'blocked' && i.role !== 'queue-test') ||
+                  !/^[1-9][0-9]*$/.test(i.parent) || i.tag !== sha)
                 throw Error('Missing parent or revision')
+              if (i.lane === 'local') {
+                if (REF_PROTECTED !== 'true' || (ref !== 'refs/heads/main' && (rn || !tag)))
+                  throw Error('Untrusted local validation ref')
+                requireMain = true
+              }
               const {data: p} = await github.rest.actions.getWorkflowRun({...repo,run_id:Number(i.parent)})
               if (p.path !== '.github/workflows/' + (rn ? 'rn-sdk-release.yml' : 'sdk-preview-release.yml') ||
                   p.repository?.id !== 1306396623 || p.head_repository?.id !== 1306396623 ||
@@ -61,12 +74,16 @@ jobs:
                   p.run_attempt !== 1 || !['in_progress','queued'].includes(p.status) ||
                   !['push','workflow_dispatch'].includes(p.event) || String(rn ? 0 : p.run_number) !== i.build)
                 throw Error('Unexpected parent')
+            } else if (ENTRY === 'rn' && context.payload.inputs?.target) {
+              if (REF_PROTECTED !== 'true' || ref !== 'refs/heads/main')
+                throw Error('Pinned local RN target requires protected main')
+              requireMain = true
             }
             const commit = async ref => (await github.rest.repos.getCommit({...repo,ref})).data.sha
             const main = await commit('refs/heads/main')
             if (process.env.CONTROL_REF !== repository + '/.github/workflows/release-source.yml@refs/heads/main' ||
                 process.env.CONTROL_SHA !== main) throw Error('Unexpected control revision')
-            if (await commit(ref) !== sha || (push && main !== sha))
+            if (await commit(ref) !== sha || (requireMain && main !== sha))
               throw Error('Release revision changed')
             // An identically named branch copy must not modify the wrapper or its arguments.
             const blob = async ref => (await github.rest.repos.getContent({...repo,path,ref})).data.sha

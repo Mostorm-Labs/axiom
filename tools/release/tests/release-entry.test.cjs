@@ -22,6 +22,7 @@ function simulate({entry='sdk',event='workflow_dispatch',ref=tag,actor='luckieva
       getContent:async x=>({data:{sha:x.ref===main?'trusted':wrapper}})}}}
   return check(github,{repo,runId:42,sha:version,actor,eventName:event,ref,payload},
     {env:{ENTRY:entry,REVISION:revision,OPERATOR:'luckievan',GITHUB_RUN_ATTEMPT:'1',
+      REF_PROTECTED:'true',GITHUB_WORKFLOW_SHA:version,
       CONTROL_SHA:main,CONTROL_REF:'Mostorm-Labs/axiom/.github/workflows/release-source.yml@refs/heads/main',
       GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/'+file+'@'+ref,...env}})
 }
@@ -31,20 +32,37 @@ test('tag push and manual selection preserve caller SHA, including standalone RN
   await simulate({main:other})
   await simulate({entry:'rn',main:other})
   await simulate({entry:'rn',revision:'main',ref:'refs/heads/main'})
+  await simulate({entry:'rn',ref:'refs/heads/feature',main:other,env:{REF_PROTECTED:'false'}})
 })
 test('reject wrong wrapper, changed tag, stale input, fork, spoof and duplicate attempts',async()=>{
   for(const input of [{main:other,wrapper:'tampered'},{resolved:other},{event:'push',main:other},
+    {event:'push',env:{REF_PROTECTED:'false'}},
     {event:'push',payload:{deleted:true}},{event:'push',payload:{forced:true}},{event:'pull_request'},
     {entry:'rn',payload:{inputs:{role:'owner'}}},{actor:'other'},{revision:other},{run:{head_repository:{id:99}}},{run:{path:rn}},
-    {run:{head_sha:other}},{run:{run_attempt:2}},{env:{GITHUB_RUN_ATTEMPT:'2'}},
-    {env:{CONTROL_SHA:other}},{env:{CONTROL_REF:'refs/tags/v2.11.0'}},{env:{GITHUB_WORKFLOW_REF:'foreign'}},{ref:'refs/tags/not-a-version'}])
+    {run:{head_sha:other}},{run:{run_attempt:2}},{env:{GITHUB_RUN_ATTEMPT:'2'}},{env:{GITHUB_WORKFLOW_SHA:other}},
+    {env:{CONTROL_SHA:other}},{env:{CONTROL_REF:'refs/tags/v2.11.0'}},{env:{GITHUB_WORKFLOW_REF:'foreign'}},{ref:'refs/tags/not-a-version'},
+    {entry:'rn',ref:'refs/heads/feature',payload:{inputs:{target:'03'}},main:other}])
     await assert.rejects(simulate(input))
 })
 test('bot dispatch requires exact matching parent before runner selection',async()=>{
-  const child={entry:'rn',actor:'github-actions[bot]',payload:{inputs:{tag:version,parent:'9',role:'owner',build:'37'}}}
+  const child={entry:'rn',actor:'github-actions[bot]',payload:{inputs:{tag:version,parent:'9',role:'owner',lane:'local',build:'37'}}}
   await simulate(child)
+  await simulate({...child,ref:'refs/heads/feature',main:other,env:{REF_PROTECTED:'false'},
+    payload:{inputs:{tag:version,parent:'9',role:'protocol',lane:'hosted',build:'37'}},
+    parent:{head_branch:'feature',event:'workflow_dispatch'}})
   for(const parent of [{path:rn},{run_number:38},{status:'completed'},{head_sha:other},{head_branch:'main'}])
     await assert.rejects(simulate({...child,parent}))
+  for(const bad of [
+    {ref:'refs/heads/feature',main:other,parent:{head_branch:'feature',event:'workflow_dispatch'},
+      payload:{inputs:{tag:version,parent:'9',role:'protocol',lane:'local',build:'37'}}},
+    {ref:'refs/heads/feature',main:version,env:{REF_PROTECTED:'false'},parent:{head_branch:'feature',event:'workflow_dispatch'},
+      payload:{inputs:{tag:version,parent:'9',role:'web',lane:'local',build:'37'}}},
+    {main:other,payload:{inputs:{tag:version,parent:'9',role:'protocol',lane:'local',build:'37'}}},
+    {env:{REF_PROTECTED:'false'}},
+    {payload:{inputs:{tag:version,parent:'9',role:'unknown',lane:'hosted',build:'37'}}},
+    {payload:{inputs:{tag:version,parent:'9',role:'protocol',lane:'blocked',build:'37'}}},
+    {payload:{inputs:{tag:version,parent:'9',role:'apple',lane:'local',build:'0'}},parent:{path:rn}}])
+    await assert.rejects(simulate({...child,...bad}))
 })
 test('only main workers own local jobs, outer workflows keep stable run identity',()=>{
   for(const [name,kind] of [['sdk-preview-release','sdk'],['rn-sdk-release','rn']]){
