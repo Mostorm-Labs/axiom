@@ -8,9 +8,9 @@ Dispatch **Axiom SDK and demo release** on main with all defaults for a full ver
 | mac-ci-arm64-03-Gin (666) | Manual validation, standalone native and reviewed PR checks |
 
 The local pool is for separate verification workflows. Run physical-device
-qualification and ink soak independently when needed. An SDK release neither
-schedules an interactive machine nor claims hardware, physical IME or touch
-qualification. Its Windows jobs use GitHub-hosted x64 workers.
+qualification and ink soak independently when needed. A formal Windows SDK release requires an interactive
+CI-01 session. The desktop tests cover the adapter and Demo. Physical IME
+and touch qualification remain separate.
 
 ## Replaying PR selection
 
@@ -60,8 +60,9 @@ are the only eligible members in Default, including offline workers. Add
 `axiom-delivery-490` only to 02 and `axiom-check-666` only to 03. A missing
 pin can strand later jobs. Test both labels before enabling a full build.
 A protected SDK tag push requires hosted regression. Full SDK production uses
-GitHub-hosted Ubuntu 24.04 x64, macOS 15 ARM64 and Windows 2025 x64.
-The Windows SDK, Demo, regression builds all run on hosted workers.
+GitHub-hosted Ubuntu 24.04 x64 and macOS 15 ARM64 plus windows-ci-01 for
+the signed Windows SDK and Demo. Windows 2025 remains available for
+nonpublishing validation and the separate regression workflows.
 A failure cannot fall back to a different machine.
 
 | Variable | Purpose | Default |
@@ -94,16 +95,9 @@ approval or main protection change is required for this path.
 
 * `axiom-transfer-21012` is for hosted producers. Give them the public
   recipient only. No additional test recipient or environment is needed.
-* The Windows producer must finish both external consumer checks before sealing.
-  Only the protected `v2.10.12` push ships the Windows SDK and Demo binaries
-  without requiring Authenticode. Both Windows components preserve existing bytes and
-  report `not-performed` for signing and signature verification. Payload checks,
-  digests, Apple signing and the SSH registry receipt still apply.
-  Other versions must stay blocked until qualified Windows signing is available
-  for both components. The signing policy requires the CurrentUser signing
-  facility and the leaf DER SHA-256 pin in `AXIOM_WINDOWS_SIGNER_SHA256`.
-  Sign before manifest creation and verify the shipped DLLs and Demo executable
-  again before encryption.
+* Windows production requires a verified, timestamped pair from CI-01.
+  The historical v2.10.12 waiver cannot satisfy the current receipt checks.
+  See [Windows release prerequisites](#windows-release-prerequisites).
 * `axiom-verify-21012` gets only the current handoff identity. `axiom-release-21012` gets
   the same identity for publication. Generate one fresh X25519 pair with
   `age-keygen -pq=false` from age 1.4.0 in an isolated, trusted secret manager.
@@ -168,7 +162,7 @@ The [release plan](../../sdk/release-plan.json) selects optional packages by
 exact SDK version. The default private set is Web and Protocol.
 The `reactNative` key is rejected for every version. RN packages are private local Demo inputs.
 Set `mcp` to the SDK version to request the separately versioned MCP tarball.
-Each selection and the `unsignedWindows` exception expire independently.
+The historical `unsignedWindows` entry grants no signing exemption.
 Every candidate still requires its own reviewed tag-only names, rules and pins.
 
 The pre-tag signer checks operator authorization, existing refs, releases and
@@ -197,7 +191,7 @@ different Build to continue an existing release. Treat capacity cancellation
 with no assignment and no steps separately from a failed executed check.
 Neither is a successful gate.
 
-### First write and hosted Windows checks for v2.10.12
+### Historical first write and hosted Windows checks for v2.10.12
 
 The v2.10.12 plan selects Web and Protocol, both existing private packages.
 RN, MCP and standalone Headless are outside this release. The 12 sealed
@@ -318,7 +312,7 @@ these entry files support this layout.
 The Axiom Mac subset of **Selected workflows** is below. Never replace the
 shared Default list with this subset. Inventory other repositories, Linux,
 existing Windows groups, low-frequency workflows and in-flight callers first.
-The full SDK release needs no local runner grant.
+Full releases require a separate Windows group grant described below.
 
 ```text
 Mostorm-Labs/axiom/.github/workflows/main-local-mac.yml@refs/heads/main
@@ -369,7 +363,60 @@ version or rerun an old build. For rollback stop new dispatches, drain work,
 restore the previously reviewed access policy before reverting the workflow
 set together, and retain verified artifacts and receipts.
 
-### Windows CI-01 rehearsal only
+### Windows release prerequisites
+
+The release wrapper calls `sdk-execute.yml@main`. Only the protected tag
+push or an explicitly authorized full tag publication dispatch can schedule
+`build-windows`. Keep the existing version-specific restrictions, signed
+pre-tag receipt, registry tool pin and version PR checks. A version bump
+still requires its own reviewed release configuration. The v2.10.12
+recovery path remains limited to its original artifacts.
+
+Before enabling the next release, the operator must verify these settings.
+
+* Permit the direct job definition
+  `Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@refs/heads/main`
+  in `windows-build-signing`. Keep other workflow grants intact. The job
+  requires registration 464, windows-ci-01, and shares the `axiom-ci01`
+  concurrency group with the standalone workflow.
+* Confirm an independently reviewed leaf DER SHA-256 in
+  `AXIOM_WINDOWS_SIGNER_SHA256` on the machine or in Actions variables.
+  Conflicting or absent pins stop production. Confirm the dedicated
+  non-admin Session 1 identity and idle console.
+  The Build 0 rehearsal recorded an observed leaf without an independent
+  pin. That observation cannot authorize a release. Check the approved
+  pin independently before the first production run.
+* Keep the installed endpoint from rehearsal 27. Its three files and
+  byte-for-byte checks are unchanged. The release service records the
+  returned instance GUID before handing the instance to the existing
+  timeout and cleanup code. A failed record stops only that instance.
+* Protected pushes need no relay configuration. The v2.10.12 verify
+  environment and its identity are restricted to that exact tag, which
+  rejects manual rebuilds. Manual registry preflight supplies no signed
+  recipient. Never extend that historical identity to another ref.
+  Only for a separately authorized manual publication, prepare a dedicated
+  age pair. Set the public repository variable `AXIOM_WINDOWS_RELAY_RECIPIENT`
+  and restrict the `axiom-windows-relay` environment to the exact protected
+  release tag with no bypass. Keep `AXIOM_WINDOWS_RELAY_IDENTITY` solely
+  in that environment. The hosted Linux relay needs the existing HTTPS
+  store settings. It checks the key, artifact ID, digest, run, source,
+  Build and signed receipt before create-only PUT of the two original ZIPs.
+  A protected push uses only the signed receipt recipient and existing
+  verifier and publisher environments.
+
+CI-01 has read-only repository and Actions access. It checks the live tag,
+main, reviewed control SHA, run and checkout before the desktop rounds,
+signing and handoff. It uses the positive parent Build throughout the
+[rehearsed product procedure](https://github.com/Mostorm-Labs/axiom/actions/runs/52427864373).
+The service checks the signed archive digests against both the repack and
+final consumer evidence and seals just that pair. Cleanup failure blocks
+publication. Missing assignment, a busy desktop, failed signing or stale
+evidence never selects another producer. The hosted verifier and publisher
+continue to bind the delivered bytes to the same SHA256SUMS and release.json.
+MosAPI consumes the SDKs and metadata from GitHub. The Demo stays on GitHub. Never rerun a failed build or
+substitute rehearsal outputs for a publication retry.
+
+### Windows CI-01 standalone rehearsal
 
 The maintainer can manually rehearse Build 0 on current main or the reviewed
 head of open same-repository PR #288 targeting main. Automatic PR events
@@ -500,7 +547,7 @@ busy endpoint requires operator inspection, never automatic replacement.
 Read-only branch checks do not prove this deployment works.
 
 The [RX wrapper](https://github.com/Mostorm-Labs/NearCast/blob/6d554360fab46530e4948771e8863e92b53ce6fb/scripts/Invoke-NearCastAuthenticode.ps1#L29-L77)
-accepts EXE and MSI. Underlying DLL support is unproven. Axiom validates
+accepts EXE and MSI. Axiom verifies DLL support independently for every batch. Axiom validates
 the fixed AutoSigning path, file types, absence of redirects, public leaf validity, code signing
 EKU and any configured AXIOM_WINDOWS_SIGNER_SHA256 against the leaf DER.
 Without a configured pin the digest is observational only. A preflight pass

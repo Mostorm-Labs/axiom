@@ -219,8 +219,8 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         release = (WORKFLOWS / "sdk-execute.yml").read_text(encoding="utf-8")
         rn = (WORKFLOWS / "rn-execute.yml").read_text(encoding="utf-8")
         github_job = release.split("\n  publish:\n", 1)[1].split("\n  publish-npm:\n", 1)[0]
-        collector = release.split("  verify-release:\n", 1)[1].split("  publish-web-preview:", 1)[0]
-        self.assertIn("needs: [identity, mac-owner, build, build-windows, native-sdk, handoff]", collector)
+        collector = release.split("  verify-release:\n", 1)[1].split("\n  cleanup-delivery:", 1)[0]
+        self.assertIn("needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, handoff]", collector)
         handoff = release.split("\n  handoff:\n", 1)[1].split("\n  verify-release:", 1)[0]
         for job in ("build", "build-windows", "native-sdk", "release-conformance", "release-semantic",
                     "protocol-candidate", "protocol-check"):
@@ -252,7 +252,26 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertEqual(rn.count("/sealed.age"), 1)
         self.assertIn("/sealed.age", rn)
         self.assertNotIn("actions/download-artifact", rn)
-        self.assertEqual(release.count("actions/upload-artifact"), 3)
+        owners = [name for name, body in re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', release, re.M | re.S)
+                  for _ in range(body.count("actions/upload-artifact"))]
+        self.assertEqual(owners, ["protocol-candidate", "build", "build-windows", "verify-release"])
+        self.assertEqual(release.count("actions/upload-artifact"), len(owners))
+        windows, rest = release.split("\n  build-windows:\n")[1].split("\n  windows-relay:\n")
+        relay = rest.split("\n  native-sdk:\n")[0]
+        self.assertIn("permissions: &mac-read\n      contents: read\n      actions: read", release)
+        for job in (windows, relay):
+            self.assertIn("permissions: *mac-read", job)
+            self.assertNotIn(": write", job)
+        self.assertNotIn("secrets.", windows)
+        self.assertNotIn("environment:", windows)
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref_protected", relay)
+        self.assertIn("WINDOWS_PACKET: ${{ needs.build-windows.outputs.windows_packet }}", relay)
+        self.assertIn("WINDOWS_RECEIPT: ${{ needs.build-windows.outputs.windows }}", relay)
+        self.assertIn("needs.build-windows.outputs.windows_packet != '' && (github.event_name == 'push' || needs.windows-relay.result == 'success')", handoff)
+        self.assertIn("github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.validate-windows.result == 'success'", handoff)
+        self.assertIn("WINDOWS_RECEIPT: ${{ needs.build-windows.outputs.windows || (github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.validate-windows.outputs.windows) || '' }}", collector)
+        self.assertIn('"windows":"${{ needs.build-windows.outputs.windows_packet }}"', collector)
+        self.assertNotIn("needs.windows-relay.outputs", collector)
         self.assertEqual(release.count("actions/download-artifact"), 0)
         self.assertIn("Verified protocol SHA256", release)
         for retired in ("publish-rn-npm", "winrn", "include_rn", "recover-241", "rn_publish"):

@@ -6,6 +6,8 @@ on:
     secrets:
       AXIOM_XFER_21012_B46104C949E7DE88E5553AC5222A11EF:
         required: true
+      AXIOM_WINDOWS_RELAY_IDENTITY:
+        required: false
       AXIOM_STORE_TOKEN:
         required: false
       AXIOM_NPM_TOKEN:
@@ -668,11 +670,11 @@ jobs:
           if ("$env:RUNNER_ENVIRONMENT/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'github-hosted/Windows/X64' -or
               $env:PORTABLE -cne 'true' -or $env:DIRECT -cne 'true' -or $env:DELIVER -cne 'true' -or
               $env:GITHUB_REPOSITORY_ID -cne '1306396623' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or
-              $env:GITHUB_JOB -cne 'build-windows' -or $env:PARENT_RUN -cne $env:GITHUB_RUN_ID -or
+              $env:GITHUB_JOB -cne 'validate-windows' -or $env:PARENT_RUN -cne $env:GITHUB_RUN_ID -or
               $env:AXIOM_BUILD_NUMBER -cne $env:GITHUB_RUN_NUMBER -or
               $env:GITHUB_WORKFLOW_REF -cne "Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@$env:GITHUB_REF" -or
               $env:GITHUB_REF -cnotmatch '^refs/(heads/main|tags/v[0-9]+[.][0-9]+[.][0-9]+)$' -or
-              $env:GITHUB_EVENT_NAME -cnotin @('push','workflow_dispatch')) { throw 'Unexpected hosted producer' }
+              $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch') { throw 'Unexpected hosted producer' }
       - name: Verify release Mac before checkout
         id: mac_identity
         if: env.DIRECT == 'true' && matrix.platform == 'web'
@@ -864,7 +866,7 @@ jobs:
         shell: cmd
         working-directory: w${{ github.run_id }}
         env:
-          WINDOWS_SIGNER_SHA256: ${{ (github.event_name != 'push' || github.ref != 'refs/tags/v2.10.12') && vars.AXIOM_WINDOWS_SIGNER_SHA256 || '' }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
         run: |
           set "WINDOWS_PROOF=out/b/windows-consumers.json"
           python .github/routing/pr_summary.py windows || exit /b 1
@@ -944,16 +946,15 @@ jobs:
       - *local-cleanup
 
 
-  build-windows:
-    name: Build and verify ${{ matrix.platform }}
+  validate-windows:
+    name: Validate Windows without publication
     needs: [identity, mac-owner]
     if: >-
       !cancelled() && needs.identity.result == 'success' && needs.mac-owner.result == 'success' &&
       needs.mac-owner.outputs.owner == 'hosted' &&
-      ((github.event_name == 'push' && github.ref_protected && needs.identity.outputs.recipient != '') ||
-       (github.event_name == 'workflow_dispatch' && !inputs.browser_probe_only && !inputs.protocol_validate &&
-        !inputs.protocol_publish && inputs.web_preview == 'off'))
-    environment: ${{ github.event_name == 'push' && 'axiom-transfer-21012' || 'axiom-transfer' }}
+      github.event_name == 'workflow_dispatch' && !inputs.publish_release &&
+      !inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off'
+    environment: axiom-transfer
     permissions: *mac-read
     runs-on: windows-2025
     timeout-minutes: 120
@@ -961,11 +962,273 @@ jobs:
       matrix:
         platform: [windows]
     outputs:
+      windows: ${{ steps.windows.outputs.windows }}
+    env: *producer-env
+    steps: *producer-steps
+
+  build-windows:
+    name: Build and verify windows
+    needs: [identity, mac-owner]
+    if: >-
+      !cancelled() && needs.identity.result == 'success' && needs.mac-owner.result == 'success' &&
+      needs.mac-owner.outputs.owner == 'hosted' && github.ref_protected && startsWith(github.ref, 'refs/tags/v') &&
+      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.actor == 'luckievan' && github.actor_id == '136231429' && github.triggering_actor == github.actor &&
+      github.run_attempt == 1 && github.workflow_sha == github.sha &&
+      ((github.event_name == 'push' && needs.identity.outputs.recipient != '') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish_release && inputs.reviewed_sha == github.sha &&
+        !inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off'))
+    concurrency:
+      group: axiom-ci01
+      cancel-in-progress: false
+    permissions: *mac-read
+    runs-on: {"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}
+    timeout-minutes: 165
+    outputs:
       cleanup: ${{ steps.cleanup.outputs.proof }}
       windows: ${{ steps.windows.outputs.windows }}
       windows_packet: ${{ steps.windows.outputs.windows && steps.sealed.outputs.artifact-id && format('{0}:{1}', steps.sealed.outputs.artifact-id, steps.sealed.outputs.artifact-digest) || '' }}
-    env: *producer-env
-    steps: *producer-steps
+    env:
+      MANUAL_RELEASE: ${{ inputs.publish_release || false }}
+      WINDOWS_RECIPIENT: ${{ needs.identity.outputs.recipient || (inputs.publish_release && vars.AXIOM_WINDOWS_RELAY_RECIPIENT) || '' }}
+      PORTABLE: 'true'
+      DELIVER: 'true'
+      AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
+      DIRECT: 'true'
+      PARENT_RUN: ${{ github.run_id }}
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: 'true'
+      PYTHONUTF8: '1'
+    steps:
+      - id: host
+        env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+        shell: powershell
+        run: |
+          if ("$env:RUNNER_NAME/$env:RUNNER_ENVIRONMENT/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-01/self-hosted/Windows/X64' -or
+              $env:CONTROL_REF -cne 'Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@refs/heads/main' -or
+              $env:CONTROL_SHA -cne $env:GITHUB_SHA -or $env:GITHUB_WORKFLOW_SHA -cne $env:GITHUB_SHA -or
+              $env:GITHUB_WORKFLOW_REF -cne "Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@$env:GITHUB_REF" -or
+              $env:GITHUB_JOB -cne 'build-windows' -or $env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$' -or
+              $env:AXIOM_BUILD_NUMBER -cnotmatch '^[1-9][0-9]*$' -or $env:AXIOM_BUILD_NUMBER -cne $env:GITHUB_RUN_NUMBER -or
+              $env:WINDOWS_RECIPIENT -cnotmatch '^age1[a-z0-9]{58}$') { throw 'Unexpected Windows release' }
+          foreach ($p in "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sealed-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/axiom-delivery-$env:GITHUB_RUN_ID") {
+            if (Test-Path -LiteralPath $p) { throw 'Stale run path' }
+          }
+          "CONTROL_SHA=$env:CONTROL_SHA" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Require live main and tag before checkout
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const {data} = await github.request(
+              'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
+              {...context.repo, run_id:context.runId, attempt_number:1, per_page:100})
+            const active = data.jobs.filter(j => j.status === 'in_progress' && j.name === 'sdk / Build and verify windows')
+            if (data.total_count !== data.jobs.length || active.length !== 1 ||
+                active[0].run_id !== context.runId || active[0].run_attempt !== 1 ||
+                active[0].runner_id !== 464 || active[0].runner_name !== 'windows-ci-01' ||
+                active[0].runner_group_name !== 'windows-build-signing' || active[0].head_sha !== context.sha)
+              throw Error('Unverified CI-01 assignment')
+            for (const ref of ['refs/heads/main', context.ref]) {
+              const {data} = await github.rest.repos.getCommit({...context.repo, ref})
+              if (data.sha !== context.sha) throw Error('Release source changed')
+            }
+      - id: source
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &ci01-source
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            !/verification/fixtures/g5/
+            !/verification/corpus/
+            !/verification/evidence/
+            !/verification/pocs/
+            ${{ !github.event.repository.private && '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf' || '' }}
+            ${{ !github.event.repository.private && '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf' || '' }}
+      - id: retry
+        if: steps.source.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *ci01-source
+      - name: Last checkout attempt
+        if: steps.retry.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *ci01-source
+      - &admit
+        name: Verify live run, checkout and authorized source
+        working-directory: w${{ github.run_id }}
+        shell: powershell
+        env:
+          ADMISSION_TOKEN: ${{ github.token }}
+        run: |
+          & ./.github/desktop/admission.ps1
+          "CI01_ADMITTED=$env:GITHUB_RUN_ID/$env:GITHUB_SHA" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Check tools, active console, dedicated UI identity and signing certificate
+        shell: powershell
+        working-directory: w${{ github.run_id }}
+        env:
+          AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
+        run: ./.github/desktop/readiness.ps1
+      - name: Verify and restore the reviewed public font blobs
+        if: env.DIRECT == 'true' && !github.event.repository.private
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const root = require('node:path').resolve('w' + context.runId)
+            const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
+            await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
+      - name: Prepare isolated Windows tools
+        shell: powershell
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
+      - name: Stage private Windows inputs
+        shell: powershell
+        working-directory: w${{ github.run_id }}
+        env:
+          READ_TOKEN: ${{ github.token }}
+        run: python tools/release/stage_locked_assets.py windows-x64-msvc-static windows-x64-d3d12
+      - name: Windows packaging regression tests
+        shell: cmd
+        working-directory: w${{ github.run_id }}
+        run: |
+          python tools/bootstrap_deps.py --node || exit /b 1
+          set "PATH=%CD%\.deps\node;%PATH%"
+          python -m unittest tools.release.tests.test_preview_package tools.release.tests.test_consumer_package tools.release.tests.test_npm_publish tools.release.tests.test_parallel_native tools.release.tests.test_version_identity -v || exit /b 1
+      - name: Locked SDK and Windows tests
+        timeout-minutes: 75
+        shell: cmd
+        run: |
+          call "w%GITHUB_RUN_ID%\.github\desktop\verify.cmd" || exit /b 1
+
+      - *admit
+      - name: Verify unsigned desktop
+        id: unsigned
+        shell: powershell
+        timeout-minutes: 30
+        working-directory: w${{ github.run_id }}
+        env:
+          AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
+        run: ./.github/desktop/round.ps1 unsigned
+      - *admit
+      - name: Sign only the accepted desktop batch
+        shell: powershell
+        working-directory: w${{ github.run_id }}
+        timeout-minutes: 15
+        env:
+          AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
+        run: ./.github/desktop/round.ps1 unsigned -SignAfterAdmission
+      - *admit
+      - name: Verify timestamped archives and signed desktop consumers
+        shell: powershell
+        timeout-minutes: 30
+        working-directory: w${{ github.run_id }}
+        env:
+          AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
+        run: ./.github/desktop/round.ps1 signed
+      - name: Clean up interrupted Axiom handoff
+        if: always() && steps.unsigned.outcome != 'skipped' && steps.unsigned.outcome != '' && steps.host.outcome == 'success'
+        working-directory: w${{ github.run_id }}
+        timeout-minutes: 2
+        shell: powershell
+        run: ./.github/desktop/recover.ps1
+      - *admit
+      - name: Bind the signed desktop pair to this Build
+        id: windows
+        shell: powershell
+        working-directory: w${{ github.run_id }}
+        env:
+          AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
+          WINDOWS_PROOF: out/b/windows-consumers.json
+          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
+          AXIOM_RECIPIENT: ${{ env.WINDOWS_RECIPIENT }}
+        run: |
+          & ./.github/desktop/readiness.ps1 -Recheck
+          python .github/routing/pr_summary.py windows
+          if ($LASTEXITCODE) { throw 'Windows delivery verification failed' }
+          python -m tools.release.local_delivery windows
+          if ($LASTEXITCODE) { throw 'Windows delivery verification failed' }
+      - name: Prepare pinned age
+        shell: powershell
+        working-directory: w${{ github.run_id }}
+        run: python -I -B tools/release/age_tool.py prepare
+      - name: Seal the verified pair
+        shell: powershell
+        working-directory: w${{ github.run_id }}
+        env:
+          AXIOM_RECIPIENT: ${{ env.WINDOWS_RECIPIENT }}
+          RECEIPT: ${{ steps.windows.outputs.windows }}
+        run: python -m tools.release.local_delivery upload
+      - name: Retain only the sealed release packet
+        id: sealed
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: axiom-${{ github.run_id }}-1-windows
+          path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: false
+      - id: cleanup
+        name: Remove CI-01 working files
+        if: always() && runner.name == 'windows-ci-01' && steps.host.outcome == 'success'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Remove-AxiomRunPath($item) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected cleanup redirection' }
+            if ($item.PSIsContainer) {
+              foreach ($child in (Get-ChildItem -Force -LiteralPath $item.FullName)) {
+                Remove-AxiomRunPath $child
+              }
+              [IO.Directory]::Delete($item.FullName, $false)
+            } else {
+              Remove-Item -LiteralPath $item.FullName -Force
+            }
+          }
+          foreach ($p in "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sealed-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/axiom-delivery-$env:GITHUB_RUN_ID") {
+            if (Test-Path -LiteralPath $p) { Remove-AxiomRunPath (Get-Item -Force -LiteralPath $p) }
+            if (Test-Path -LiteralPath $p) { throw 'Incomplete Windows cleanup' }
+          }
+          "proof=$($env:GITHUB_RUN_ID):1:$($env:GITHUB_SHA):build-windows" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+  windows-relay:
+    needs: [identity, build-windows]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref_protected && needs.build-windows.outputs.windows_packet != ''
+    runs-on: ubuntu-24.04
+    environment: axiom-windows-relay
+    permissions: *mac-read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            sdk
+      - run: python3 -I -B tools/release/age_tool.py prepare
+      - name: Restore only this signed Windows pair to the immutable dispatch store
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
+          AXIOM_EXPECTED_RECIPIENT: ${{ vars.AXIOM_WINDOWS_RELAY_RECIPIENT }}
+          AXIOM_SEALED_IDENTITY: ${{ secrets.AXIOM_WINDOWS_RELAY_IDENTITY }}
+          AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
+          AXIOM_STORE_TOKEN: ${{ secrets.AXIOM_STORE_TOKEN }}
+          WINDOWS_PACKET: ${{ needs.build-windows.outputs.windows_packet }}
+          WINDOWS_RECEIPT: ${{ needs.build-windows.outputs.windows }}
+        run: python3 -m tools.release.local_delivery relay
 
   native-sdk:
     if: >-
@@ -985,12 +1248,15 @@ jobs:
       reviewed_sha: ${{ github.sha }}
 
   handoff:
-    name: Check hosted delivery
-    needs: [identity, mac-owner, build, build-windows, native-sdk, release-conformance, release-semantic, protocol-candidate, protocol-check, regression-proof]
+    name: Check release delivery
+    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, release-conformance, release-semantic, protocol-candidate, protocol-check, regression-proof]
     if: >-
       !cancelled() && needs.identity.result == 'success' &&
-      needs.regression-proof.result == 'success' && needs.build.result == 'success' && needs.build-windows.result == 'success' && needs.native-sdk.result == 'success' &&
+      needs.regression-proof.result == 'success' && needs.build.result == 'success' && needs.native-sdk.result == 'success' &&
       needs.mac-owner.result == 'success' && needs.mac-owner.outputs.owner == 'hosted' &&
+      (((github.event_name == 'push' || inputs.publish_release) && needs.build-windows.result == 'success' &&
+        needs.build-windows.outputs.windows_packet != '' && (github.event_name == 'push' || needs.windows-relay.result == 'success')) ||
+       (github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.validate-windows.result == 'success')) &&
       needs.release-conformance.result == 'success' &&
       ((github.event_name == 'push' && needs.release-semantic.result == 'skipped') ||
        (github.event_name != 'push' && needs.release-semantic.result == 'success')) &&
@@ -1027,7 +1293,7 @@ jobs:
       !cancelled() && needs.handoff.result == 'success' &&
       (github.event_name != 'push' || needs.handoff.outputs.proof != '')
     environment: ${{ needs.identity.outputs.recipient && 'axiom-verify-21012' || 'axiom-transfer' }}
-    needs: [identity, mac-owner, build, build-windows, native-sdk, handoff]
+    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, handoff]
     runs-on: >-
       ${{ fromJSON(needs.mac-owner.outputs.selector) }}
     timeout-minutes: 15
@@ -1072,7 +1338,7 @@ jobs:
         working-directory: w${{ github.run_id }}
         env:
           AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
-          WINDOWS_RECEIPT: ${{ needs.build-windows.outputs.windows }}
+          WINDOWS_RECEIPT: ${{ needs.build-windows.outputs.windows || (github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.validate-windows.outputs.windows) || '' }}
           AXIOM_RECIPIENT: ${{ needs.identity.outputs.recipient }}
           AXIOM_EXPECTED_RECIPIENT: ${{ needs.identity.outputs.recipient }}
           AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.10.12' && github.ref_protected && needs.identity.outputs.recipient && secrets.AXIOM_XFER_21012_B46104C949E7DE88E5553AC5222A11EF || '' }}
@@ -1115,7 +1381,7 @@ jobs:
       - *local-cleanup
 
   cleanup-delivery:
-    needs: [identity, mac-owner, build, build-windows, native-sdk, protocol-candidate, handoff, verify-release]
+    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, protocol-candidate, handoff, verify-release]
     if: >-
       always() && needs.mac-owner.result == 'success' && needs.identity.outputs.direct == 'true' &&
       needs.mac-owner.outputs.owner == 'hosted' && !inputs.browser_probe_only && !inputs.protocol_validate &&
@@ -1127,12 +1393,14 @@ jobs:
       - name: Require receipts from the original hosts
         env:
           RESULTS: ${{ toJSON(needs) }}
+          VALIDATION: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish_release }}
         run: |
           python3 - <<'PYTHON'
           import json, os
           needs = json.loads(os.environ["RESULTS"])
-          for name in ("build","build-windows","native-sdk","protocol-candidate","verify-release"):
-              if os.environ["GITHUB_EVENT_NAME"] != "push":
+          windows = "validate-windows" if os.getenv("VALIDATION") == "true" else "build-windows"
+          for name in ("build",windows,"native-sdk","protocol-candidate","verify-release"):
+              if os.environ["GITHUB_EVENT_NAME"] != "push" and name != "build-windows":
                   if name == "protocol-candidate" and needs[name]["result"] == "skipped":
                       continue
               else:
@@ -1394,9 +1662,7 @@ jobs:
           `SHA256SUMS` and `release.json` identify the shared source revision and build number. Web, Protocol and the optional packages listed below use the private registry at `https://npm.nearhub.cc/`.
           EOF
           python3 -c 'from tools.release.registry_preflight import coordinates; print("\n".join("- " + name + "@" + version for name, version in coordinates().items()))' >> release-notes.txt
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v2.10.12 ]]; then
-            printf '\nWindows SDK, Demo and React Native binaries are supplied without Authenticode assurance. This release did not sign or verify their Authenticode signatures.\n' >> release-notes.txt
-          fi
+          printf '\nThe Windows SDK DLL and Demo executable passed Authenticode signer and timestamp verification. Both archives contain the same verified DLL.\n' >> release-notes.txt
           printf '\nSee the [release workflow](%s/%s/actions/runs/%s) for npm publication status.\n' \
             "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> release-notes.txt
           display_version=$(python3 -c 'import json; print(json.load(open("release-assets/release.json"))["sdk_version"])')

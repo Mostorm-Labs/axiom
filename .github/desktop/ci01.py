@@ -1,8 +1,13 @@
-"""No release or automatic pull request qualifies for the local rehearsal."""
+"""Separate the protected release and disposable Build 0 scopes."""
 import re
 
 
 def qualified(e):
+    if e.get('GITHUB_JOB') == 'build-windows':
+        from pathlib import Path
+        import runpy
+        policy = Path(__file__).resolve().parents[2] / 'tools/release/windows_source.py'
+        return runpy.run_path(str(policy))['release'](e)
     return _qualified(e, 'rehearse')
 
 

@@ -18,7 +18,7 @@ function Invoke-ProductPair {
     $owned = $false
     $clean = $false
     try {
-        if ($env:GITHUB_JOB -cne 'rehearse' -or $env:CI01_ADMITTED -cne "$env:GITHUB_RUN_ID/$env:GITHUB_SHA" -or
+        if ($env:GITHUB_JOB -cnotin 'rehearse','build-windows' -or $env:CI01_ADMITTED -cne "$env:GITHUB_RUN_ID/$env:GITHUB_SHA" -or
             $env:ROOT -ine (Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID")) { throw 'scope' }
         foreach ($key in 'ADMISSION_TOKEN','READ_TOKEN','GITHUB_TOKEN','GH_TOKEN','ACTIONS_RUNTIME_TOKEN','ACTIONS_ID_TOKEN_REQUEST_TOKEN') {
             [Environment]::SetEnvironmentVariable($key,$null,'Process')

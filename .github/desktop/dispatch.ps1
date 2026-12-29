@@ -7,7 +7,7 @@ $dir = Join-Path $env:ProgramData $name
 $owner = "Axiom SDK $env:GITHUB_RUN_ID $env:GITHUB_SHA $env:PACKET_ID"
 # Fixed labels only. A cleanup notice does not prove registration or execution.
 function Trace-Handoff([string]$phase) {
-    if ($env:RUNNER_NAME -ceq 'windows-ci-01' -and $env:GITHUB_JOB -ceq 'rehearse') {
+    if ($env:RUNNER_NAME -ceq 'windows-ci-01' -and $env:GITHUB_JOB -cin 'rehearse','build-windows') {
         Write-Host "::notice::Desktop handoff entering $phase"
     }
 }
@@ -74,6 +74,10 @@ if ($installed) {
     . "$PSScriptRoot/endpoint.ps1"
     Trace-Handoff 'endpoint-check'
     $endpoint = Get-DesktopEndpoint $folder $ui.Value
+    if ($env:GITHUB_JOB -ceq 'build-windows') {
+        . "$PSScriptRoot/release-task.ps1"
+        $endpoint = New-ReleaseTask $endpoint $folder
+    }
     Trace-Handoff 'endpoint-request'
     Invoke-DesktopEndpoint $endpoint $folder
     Trace-Handoff 'receipt'

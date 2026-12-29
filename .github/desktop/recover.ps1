@@ -1,7 +1,7 @@
 # Only service-written records in this fresh rehearsal checkout.
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/require-runner.ps1"
-if ($env:GITHUB_JOB -cne 'rehearse' -or $env:RUNNER_NAME -cne 'windows-ci-01') { throw 'Wrong scope' }
+if ($env:GITHUB_JOB -cnotin 'rehearse','build-windows' -or $env:RUNNER_NAME -cne 'windows-ci-01') { throw 'Wrong scope' }
 . "$PSScriptRoot/endpoint.ps1"
 foreach ($phase in 'unsigned','signed') {
     $dir = Join-Path $PWD "out/b/$phase"

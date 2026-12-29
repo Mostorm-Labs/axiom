@@ -3,13 +3,15 @@ $stageCode = 31
 try {
     . "$PSScriptRoot/compatibility.ps1"
     $base = "$env:RUNNER_TEMP\sdk-$env:GITHUB_RUN_ID"
-    if ($env:GITHUB_JOB -ceq 'rehearse') { $base = Join-Path $base 'product' }
+    if ($env:GITHUB_JOB -cin 'rehearse','build-windows') { $base = Join-Path $base 'product' }
     if ($PWD.Path -ieq "$base\EXE\autosign") { $names = @('axiom_example.exe') }
     elseif ($PWD.Path -ieq "$base\DLL\autosign") { $names = @('axiom.dll') }
     else { throw 'Unexpected signing scope' }
-    if ($env:GITHUB_JOB -cnotin 'rehearse','diagnostic' -or
+    if ($env:GITHUB_JOB -cnotin 'rehearse','diagnostic','build-windows' -or
         ($env:GITHUB_JOB -eq 'diagnostic' -and $env:GITHUB_REF -cne 'refs/heads/luckievan/ci01-preinstalled') -or
-        $env:GITHUB_REF -cnotin 'refs/heads/main','refs/heads/luckievan/ci01-preinstalled' -or
+        ($env:GITHUB_JOB -ceq 'build-windows' -and ($env:GITHUB_REF -cnotmatch '^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' -or
+            $env:CI01_ADMITTED -cne "$env:GITHUB_RUN_ID/$env:GITHUB_SHA")) -or
+        ($env:GITHUB_JOB -cne 'build-windows' -and $env:GITHUB_REF -cnotin 'refs/heads/main','refs/heads/luckievan/ci01-preinstalled') -or
         $env:RUNNER_NAME -cne 'windows-ci-01' -or $env:COMPUTERNAME -ine 'DESKTOP-K2JOAVI' -or
         $env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$') { throw 'Unexpected signing scope' }
     $toolRoot = 'C:\DevTools\AutoSigning'

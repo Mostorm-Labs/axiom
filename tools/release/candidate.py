@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 from tools.release.version_identity import read_identity
+from tools.release.windows_source import release
 
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE = ("ios-arm64", "ios-simulator-arm64", "macos-arm64", "android-arm64-v8a", "android-x86_64")
@@ -100,7 +101,7 @@ def trusted(env):
 def inspect(role, env=os.environ, root=ROOT):
     build = read_identity(root, env)
     require(tuple(env[k] for k in ("RUNNER_OS", "RUNNER_ARCH", "GITHUB_JOB")) == HOSTS[role]
-            and trusted(env) and env["GITHUB_REF"] == "refs/tags/v" + build["version"]
+            and (release(env) if role == "windows" else trusted(env)) and env["GITHUB_REF"] == "refs/tags/v" + build["version"]
             and env["GITHUB_RUN_NUMBER"] == str(build["buildNumber"]) and build["buildNumber"] > 0,
             "Wrong protected producer or Build")
     out = root / "out"
@@ -135,7 +136,7 @@ def validate_receipts(needs, env):
         require(needs[name]["result"] == "success", f"Missing check for {name}")
     require(needs["regression-proof"]["outputs"]["evidence"] == "common:" + proof, "Wrong common proof")
     scope = needs["identity"]["outputs"]
-    from tools.release.local_delivery import delivery_roles, include_mcp, unsigned_windows_tag
+    from tools.release.local_delivery import delivery_roles, include_mcp
 
     require(not scope.get("include_rn") and scope["include_mcp"] == str(include_mcp()).lower(),
             "Wrong signed scope")
@@ -152,7 +153,7 @@ def validate_receipts(needs, env):
                 and set(item["digests"]) == fixed
                 and all(re.fullmatch(SHA, d) for d in item["digests"].values()), "Wrong SDK receipt")
         if role == "windows":
-            require(item["authenticode"] == ("not-performed" if tag == unsigned_windows_tag() else "verified"),
+            require(item["authenticode"] == "verified",
                     "Wrong signing policy")
         packet = outputs[role + "_packet"]
         require(re.fullmatch("[1-9][0-9]*:" + SHA, packet), "Wrong packet")

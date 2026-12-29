@@ -11,7 +11,7 @@ $dir = Join-Path $env:ProgramData "AxiomUI-$id"
 if (Test-Path -LiteralPath $dir) { throw 'Collision' }
 [IO.Directory]::CreateDirectory($dir,$access) | Out-Null
 try {
-    if ($env:GITHUB_JOB -ceq 'rehearse') {
+    if ($env:GITHUB_JOB -cin 'rehearse','build-windows') {
         [IO.File]::WriteAllText("$env:EVIDENCE/owned.txt","$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$id")
     }
     if (!$Preflight) {
