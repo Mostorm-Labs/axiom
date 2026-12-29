@@ -71,6 +71,8 @@ enum class TextIntentKind : std::uint8_t {
 struct TextCreationDefaults final {
     std::optional<foundation::ObjectId> font;
     std::array<float, 4> color{0, 0, 0, 1};
+    std::optional<double> fontSize{};
+    std::optional<std::array<float, 4>> stickyColor{};
     bool operator==(const TextCreationDefaults&) const = default;
 };
 struct TextFormatPatch final {

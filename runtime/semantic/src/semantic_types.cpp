@@ -16,7 +16,7 @@ bool isKnownObjectKind(ObjectKind kind) noexcept {
 
 bool isKnownOperationKind(OperationKind kind) noexcept {
     const auto value = static_cast<std::uint8_t>(kind);
-    return value >= 1U && value <= 20U;
+    return value >= 1U && value <= 21U;
 }
 
 } // namespace canvas::semantic

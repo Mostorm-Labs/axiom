@@ -1,5 +1,8 @@
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/interaction/sibling_order.hpp"
+#include "../../interaction/src/undoable_command.hpp"
+#include "canvas/semantic/reference_object_store.hpp"
+#include "canvas/semantic/applied_operation_ledger.hpp"
 #include "canvas/text/text_layout.hpp"
 #include "canvas/scene/hierarchy_geometry.hpp"
 #include "host_font_resources.hpp"
@@ -8,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cmath>
+#include <limits>
 #include <gtest/gtest.h>
 #include <iterator>
 #include <chrono>
@@ -183,6 +187,47 @@ TEST(FC02StickyLabel, TypingKeepsSizeUntilSelectedExpand) {
     ASSERT_TRUE(geometry.available);
     EXPECT_GE(geometry.caret[1], after->transform.ty);
     EXPECT_LE(geometry.caret[5], after->transform.ty + grown.height);
+}
+TEST(FC02TemplateDefaults, NewTextAndStickyColorAreIndependent) {
+    Host h(true);
+    auto defaults=h.facade.readTextCreationDefaults();
+    defaults.color={1,1,1,1}; defaults.fontSize=24;
+    defaults.stickyColor=std::array<float,4>{0.1F,0.2F,0.3F,1};
+    ASSERT_EQ(h.facade.setTextCreationDefaults(defaults),runtime::TextStatus::kObserved);
+    auto invalid=defaults; invalid.fontSize=-1;
+    EXPECT_NE(h.facade.setTextCreationDefaults(invalid),runtime::TextStatus::kObserved);
+    EXPECT_EQ(h.facade.readTextCreationDefaults(),defaults);
+    ASSERT_EQ(h.intent(runtime::TextIntentKind::kCreate).status,runtime::TextStatus::kApplied);
+    auto text=h.facade.readTextEditor(); ASSERT_TRUE(text.format.fontSize); EXPECT_DOUBLE_EQ(*text.format.fontSize,24);
+    ASSERT_TRUE(text.format.color); EXPECT_EQ(*text.format.color,defaults.color); EXPECT_DOUBLE_EQ(text.width,320);
+    ASSERT_EQ(h.input(runtime::TextInputKind::kReplace,u"Text").status,runtime::TextStatus::kApplied);
+    ASSERT_EQ(h.intent(runtime::TextIntentKind::kFinish).status,runtime::TextStatus::kApplied);
+    semantic::ObjectRecord sticky; sticky.id=foundation::ObjectId::fromUint64(1901);
+    sticky.kind=semantic::ObjectKind::kSticky; sticky.kind_version=1;
+    sticky.placement.order_key=semantic::OrderKey({1}); sticky.transform.tx=20; sticky.transform.ty=100;
+    sticky.content=semantic::StickyContent{200,200}; seedSticky(h,sticky);
+    runtime::TextIntent edit; edit.clientId=15; edit.requestId=++h.request;
+    edit.target=h.facade.mountedCanvasTargets().front(); edit.kind=runtime::TextIntentKind::kEditAtPoint;
+    edit.object=sticky.id; edit.viewX=32; edit.viewY=112;
+    ASSERT_EQ(h.facade.submitTextIntent(edit).status,runtime::TextStatus::kQueued); ASSERT_TRUE(h.runtime.ownerPump());
+    ASSERT_EQ(h.facade.textIntentReceipt(15,h.request)->status,runtime::TextStatus::kApplied);
+    text=h.facade.readTextEditor(); ASSERT_TRUE(text.format.color); EXPECT_EQ(*text.format.color,*defaults.stickyColor);
+}
+TEST(FC02TemplateDefaults, InitialBackgroundKeepsFirstEditAsFirstUndo) {
+    Host h(true); auto& editor=h.runtime.qualificationRuntime();
+    foundation::DocumentBackground background; background.mode=foundation::BackgroundMode::kGrid;
+    background.color={0.9F,0.95F,1,1}; background.patternColor={0.5F,0.6F,0.7F,1};
+    ASSERT_TRUE(editor.initializeDocumentBackground(background));
+    EXPECT_EQ(h.facade.readBackground(),background);
+    EXPECT_FALSE(h.facade.readRuntimeState().history.canUndo);
+    ASSERT_EQ(h.intent(runtime::TextIntentKind::kCreate).status,runtime::TextStatus::kApplied);
+    ASSERT_EQ(h.input(runtime::TextInputKind::kReplace,u"Test").status,runtime::TextStatus::kApplied);
+    ASSERT_EQ(h.intent(runtime::TextIntentKind::kFinish).status,runtime::TextStatus::kApplied);
+    runtime::CanvasControlRequest undo; undo.clientId=1902;undo.requestId=1;
+    undo.target=h.facade.mountedCanvasTargets().front(); undo.payload.kind=runtime::CanvasControlPayloadKind::kUndo;
+    ASSERT_EQ(h.facade.submitCanvasControl(undo).state,runtime::ProductControlState::kQueued); ASSERT_TRUE(h.runtime.ownerPump());
+    EXPECT_EQ(h.runtime.semanticObjectCount(),0U); EXPECT_EQ(h.facade.readBackground(),background);
+    EXPECT_FALSE(editor.initializeDocumentBackground(background));
 }
 TEST(FC02StickyLabel, LongUnbrokenTextWrapsBeforeSquareExpansion) {
     Host h(true);
@@ -2260,8 +2305,66 @@ TEST(CreationHover, ShowsDefaultWithoutCreatingDocumentObjectsOrHistory) {
     const auto shape=h.facade.readSelectionSummary().primary;
     const auto* record=h.runtime.qualificationRuntime().qualificationObjectRecord(shape);
     ASSERT_NE(record,nullptr);
-    EXPECT_EQ(std::get<semantic::ShapeContent>(record->content).width,120);
-    EXPECT_EQ(std::get<semantic::ShapeContent>(record->content).height,80);
+    EXPECT_EQ(std::get<semantic::ShapeContent>(record->content).width,240);
+    EXPECT_EQ(std::get<semantic::ShapeContent>(record->content).height,160);
+}
+TEST(CreationHover, ConfiguredShapeSizeMatchesHoverContactAndCommit) {
+    Host h(true);
+    ASSERT_TRUE(h.runtime.qualificationRuntime().setShapeClickSize(120, 80));
+    runtime::CanvasControlRequest control; control.clientId=6013; control.requestId=1;
+    control.target=h.facade.mountedCanvasTargets().front();
+    control.payload.kind=runtime::CanvasControlPayloadKind::kSelectCreationPreset;
+    control.payload.creationPreset=runtime::CanvasCreationPreset::kRectangle;
+    ASSERT_EQ(h.facade.submitCanvasControl(control).state,runtime::ProductControlState::kQueued);
+    ASSERT_TRUE(h.runtime.ownerPump());
+    ASSERT_TRUE(h.runtime.hoverSelectionAtViewPoint(40,60));
+    const auto& hover=h.runtime.qualificationRuntime().selectionOverlay()->creationHover();
+    ASSERT_TRUE(hover);
+    const auto& hoverShape=std::get<semantic::ShapeContent>(hover->primary.content);
+    EXPECT_EQ(hoverShape.width,120); EXPECT_EQ(hoverShape.height,80);
+    const auto id=hover->primary.id;
+    ASSERT_TRUE(h.runtime.registerSource(6013));
+    input::PlatformPointerSample p; p.source=6013; p.pointer=1; p.sequence=1;
+    p.timestampNs=1000; p.phase=input::PointerPhase::kDown; p.x=40; p.y=60;
+    input::PlatformPointerBatch b; b.samples={p}; ASSERT_TRUE(h.runtime.submit(b));
+    const auto& preview=h.runtime.qualificationRuntime().creationPreview();
+    ASSERT_TRUE(preview.valid);
+    const auto& previewShape=std::get<semantic::ShapeContent>(preview.record.content);
+    EXPECT_EQ(previewShape.width,120); EXPECT_EQ(previewShape.height,80);
+    EXPECT_FALSE(h.runtime.qualificationRuntime().setShapeClickSize(10,10));
+    p.sequence=2; p.timestampNs=2000; p.phase=input::PointerPhase::kUp; b.samples={p};
+    ASSERT_TRUE(h.runtime.submit(b));
+    const auto* actual=h.runtime.qualificationRuntime().qualificationObjectRecord(id);
+    ASSERT_NE(actual,nullptr);
+    const auto& shape=std::get<semantic::ShapeContent>(actual->content);
+    EXPECT_EQ(shape.width,120); EXPECT_EQ(shape.height,80);
+}
+TEST(CreationHover, DefaultSizeIsSharedByAllOrdinaryShapes) {
+    for (const auto preset : {runtime::CanvasCreationPreset::kRectangle, runtime::CanvasCreationPreset::kEllipse,
+                              runtime::CanvasCreationPreset::kTriangle, runtime::CanvasCreationPreset::kDiamond,
+                              runtime::CanvasCreationPreset::kParallelogram}) {
+        Host h(true);
+        runtime::CanvasControlRequest tool; tool.clientId=6014; tool.requestId=1;
+        tool.target=h.facade.mountedCanvasTargets().front();
+        tool.payload.kind=runtime::CanvasControlPayloadKind::kSelectCreationPreset; tool.payload.creationPreset=preset;
+        ASSERT_EQ(h.facade.submitCanvasControl(tool).state,runtime::ProductControlState::kQueued);
+        ASSERT_TRUE(h.runtime.ownerPump()); ASSERT_TRUE(h.runtime.hoverSelectionAtViewPoint(40,60));
+        const auto& hover=h.runtime.qualificationRuntime().selectionOverlay()->creationHover(); ASSERT_TRUE(hover);
+        const auto id=hover->primary.id; const auto previewRecord=hover->primary;
+        const auto& hoverShape=std::get<semantic::ShapeContent>(previewRecord.content);
+        EXPECT_EQ(hoverShape.width,240); EXPECT_EQ(hoverShape.height,160);
+        ASSERT_TRUE(h.runtime.registerSource(6014));
+        input::PlatformPointerSample p; p.source=6014; p.pointer=1; p.sequence=1; p.timestampNs=1000;
+        p.phase=input::PointerPhase::kDown; p.x=40; p.y=60;
+        input::PlatformPointerBatch b; b.samples={p}; ASSERT_TRUE(h.runtime.submit(b));
+        const auto& preview=h.runtime.qualificationRuntime().creationPreview(); ASSERT_TRUE(preview.valid);
+        EXPECT_EQ(std::get<semantic::ShapeContent>(preview.record.content).width,240);
+        EXPECT_EQ(std::get<semantic::ShapeContent>(preview.record.content).height,160);
+        p.sequence=2; p.timestampNs=2000; p.phase=input::PointerPhase::kUp; b.samples={p};
+        ASSERT_TRUE(h.runtime.submit(b));
+        const auto* actual=h.runtime.qualificationRuntime().qualificationObjectRecord(id); ASSERT_NE(actual,nullptr);
+        EXPECT_EQ(actual->transform,previewRecord.transform); EXPECT_EQ(actual->content,previewRecord.content);
+    }
 }
 TEST(CreationHover, ReusesStyleSeedObjectAndTableAxesThroughMovementAndClick) {
     for(const auto preset:{runtime::CanvasCreationPreset::kRectangle,runtime::CanvasCreationPreset::kSticky,runtime::CanvasCreationPreset::kTable}) {
@@ -2321,6 +2424,8 @@ TEST(CreationHover, AlignsTheDefaultShapeAndCommitsThePreviewedPosition) {
     EXPECT_LE(overlay->guides()[0].start.x, 24);
     EXPECT_GE(overlay->guides()[0].end.x, 224);
     const auto preview = overlay->creationHover()->primary;
+    EXPECT_EQ(std::get<semantic::ShapeContent>(preview.content).width, 240);
+    EXPECT_EQ(std::get<semantic::ShapeContent>(preview.content).height, 160);
     EXPECT_DOUBLE_EQ(preview.transform.tx, 104);
     EXPECT_DOUBLE_EQ(preview.transform.ty, 45);
     EXPECT_EQ(h.runtime.semanticObjectCount(), 1U);
@@ -2441,6 +2546,98 @@ TEST(CreationHover, AttachmentPreviewReusesTheCommittedSiblingFactoryAndIdentiti
     EXPECT_EQ(sibling->properties,expected);
     const auto* connector=h.runtime.qualificationRuntime().qualificationObjectRecord(preview.primary.id);ASSERT_NE(connector,nullptr);
     EXPECT_EQ(connector->content,preview.primary.content);
+}
+
+TEST(CreationHover, AttachmentCentersStayOffsetInScreenPixelsAcrossZoomAndPan) {
+    Host h(true); seedShape(h,labelShape());
+    runtime::CanvasControlRequest command; command.clientId=6015; command.requestId=1;
+    command.target=h.facade.mountedCanvasTargets().front();
+    command.payload.kind=runtime::CanvasControlPayloadKind::kSelectTool;
+    command.payload.tool=runtime::CanvasToolKind::kSelect;
+    ASSERT_EQ(h.facade.submitCanvasControl(command).state,runtime::ProductControlState::kQueued);
+    ASSERT_TRUE(h.runtime.ownerPump());
+    auto& editor=h.runtime.qualificationRuntime(); ASSERT_TRUE(editor.selectAtViewPoint(120,90));
+    for (float scale : {0.1F,0.25F,1.0F,2.0F,3.0F}) {
+        command.requestId++; command.payload={}; command.payload.kind=runtime::CanvasControlPayloadKind::kZoomAt;
+        command.payload.scale=scale; command.payload.x=128; command.payload.y=128; command.payload.hasAnchor=true;
+        ASSERT_EQ(h.facade.submitCanvasControl(command).state,runtime::ProductControlState::kQueued); ASSERT_TRUE(h.runtime.ownerPump());
+        command.requestId++; command.payload={}; command.payload.kind=runtime::CanvasControlPayloadKind::kPanBy;
+        command.payload.x=2; command.payload.y=3;
+        ASSERT_EQ(h.facade.submitCanvasControl(command).state,runtime::ProductControlState::kQueued); ASSERT_TRUE(h.runtime.ownerPump());
+        ASSERT_TRUE(editor.renderSelectionOverlay()); const auto* overlay=editor.selectionOverlay(); ASSERT_NE(overlay,nullptr);
+        const auto& corners=overlay->selectionOutline().corners; const auto& ports=overlay->attachmentPoints(); ASSERT_EQ(ports.size(),4U);
+        EXPECT_NEAR(corners[0].y-ports[0].center.y,25,0.1);
+        EXPECT_NEAR(ports[1].center.x-corners[1].x,25,0.1);
+        EXPECT_NEAR(ports[2].center.y-corners[2].y,25,0.1);
+        EXPECT_NEAR(corners[3].x-ports[3].center.x,25,0.1);
+    }
+}
+TEST(CreationHover, QuickConnectorUsesCapturedAppearanceAndCurvedDefaults) {
+    Host h(true); seedShape(h,labelShape());
+    runtime::AppearanceRequest appearance; appearance.action=runtime::AppearanceAction::kDefaults;
+    appearance.patch.strokeEnabled=true; appearance.patch.stroke=semantic::ColorValue{1,0,0,1};
+    appearance.patch.strokeWidth=3; appearance.patch.enabled=true; appearance.patch.roughness=1;
+    ASSERT_TRUE(h.facade.appearanceCommand(appearance).applied);
+    auto& editor=h.runtime.qualificationRuntime(); ASSERT_TRUE(editor.captureQuickConnectorAppearance());
+    appearance.patch.stroke=semantic::ColorValue{0,0,1,1}; ASSERT_TRUE(h.facade.appearanceCommand(appearance).applied);
+    runtime::ConnectorRoutingRequest routing; routing.routing=semantic::ConnectorRouting::kCurved; routing.bend=0.42;
+    ASSERT_EQ(h.facade.setConnectorRouting(routing).state,runtime::ConnectorCommandState::kApplied);
+    runtime::ConnectorDecorationRequest markers; markers.startMarker=runtime::ConnectorMarker::kOpenArrow;
+    markers.endMarker=runtime::ConnectorMarker::kOpenArrow;
+    ASSERT_EQ(h.facade.setConnectorDecoration(markers).state,runtime::ConnectorCommandState::kApplied);
+    runtime::CanvasControlRequest tool; tool.clientId=6016;tool.requestId=1;tool.target=h.facade.mountedCanvasTargets().front();
+    tool.payload.kind=runtime::CanvasControlPayloadKind::kSelectTool; tool.payload.tool=runtime::CanvasToolKind::kSelect;
+    ASSERT_EQ(h.facade.submitCanvasControl(tool).state,runtime::ProductControlState::kQueued); ASSERT_TRUE(h.runtime.ownerPump());
+    ASSERT_TRUE(editor.selectAtViewPoint(120,90)); const auto point=editor.selectionOverlay()->attachmentPoints()[1].center;
+    ASSERT_TRUE(h.runtime.hoverSelectionAtViewPoint(point.x,point.y));
+    const auto preview=*editor.selectionOverlay()->creationHover();
+    const auto& wire=std::get<semantic::ConnectorContent>(preview.primary.content);
+    EXPECT_EQ(wire.routing,semantic::ConnectorRouting::kCurved); EXPECT_DOUBLE_EQ(wire.bend,0.42);
+    bool foundStroke=false; for(const auto& entry:preview.primary.properties.entries) if(entry.field_id==0x101U) {
+        const auto* value=std::get_if<semantic::StrokeStyleValue>(&entry.value); ASSERT_NE(value,nullptr);
+        const auto* stroke=std::get_if<semantic::SolidStroke>(value); ASSERT_NE(stroke,nullptr);
+        EXPECT_EQ(stroke->color,(semantic::ColorValue{1,0,0,1})); EXPECT_DOUBLE_EQ(stroke->width,3); foundStroke=true;
+    } EXPECT_TRUE(foundStroke);
+    ASSERT_TRUE(h.runtime.registerSource(6016));
+    for(auto phase:{input::PointerPhase::kDown,input::PointerPhase::kUp}) {
+        input::PlatformPointerSample p; p.source=6016;p.pointer=1;p.sequence=phase==input::PointerPhase::kDown?1:2;
+        p.timestampNs=p.sequence*1000;p.phase=phase;p.x=point.x;p.y=point.y;
+        input::PlatformPointerBatch b;b.samples={p};ASSERT_TRUE(h.runtime.submit(b));
+    }
+    const auto* committed=editor.qualificationObjectRecord(preview.primary.id); ASSERT_NE(committed,nullptr);
+    EXPECT_EQ(committed->content,preview.primary.content);
+    auto properties=preview.primary.properties;
+    std::erase_if(properties.entries,[](const auto& e){return e.field_id==3U&&std::holds_alternative<float>(e.value)&&std::get<float>(e.value)==1.0F;});
+    EXPECT_EQ(committed->properties,properties);
+}
+
+TEST(CreationHover, QuickConnectorRetainsDisabledRoughnessInPreviewAndCommit) {
+    for (double roughness : {0.0, 2.0}) {
+        Host h(true); seedShape(h,labelShape());
+        runtime::AppearanceRequest appearance; appearance.action=runtime::AppearanceAction::kDefaults;
+        appearance.patch.enabled=false; appearance.patch.roughness=roughness;
+        ASSERT_TRUE(h.facade.appearanceCommand(appearance).applied);
+        auto& editor=h.runtime.qualificationRuntime(); ASSERT_TRUE(editor.captureQuickConnectorAppearance());
+        runtime::CanvasControlRequest tool; tool.clientId=6017;tool.requestId=1;tool.target=h.facade.mountedCanvasTargets().front();
+        tool.payload.kind=runtime::CanvasControlPayloadKind::kSelectTool;tool.payload.tool=runtime::CanvasToolKind::kSelect;
+        ASSERT_EQ(h.facade.submitCanvasControl(tool).state,runtime::ProductControlState::kQueued); ASSERT_TRUE(h.runtime.ownerPump());
+        ASSERT_TRUE(editor.selectAtViewPoint(120,90));const auto point=editor.selectionOverlay()->attachmentPoints()[1].center;
+        ASSERT_TRUE(h.runtime.hoverSelectionAtViewPoint(point.x,point.y));
+        const auto preview=*editor.selectionOverlay()->creationHover();
+        auto findSketch=[](const auto& record) -> const semantic::SketchStyleV1* {
+            for(const auto& e:record.properties.entries) if(e.field_id==0x102U) return std::get_if<semantic::SketchStyleV1>(&e.value);
+            return nullptr;
+        };
+        const auto* style=findSketch(preview.primary); ASSERT_NE(style,nullptr); EXPECT_FALSE(style->enabled); EXPECT_DOUBLE_EQ(style->roughness,roughness);
+        ASSERT_TRUE(h.runtime.registerSource(6017));
+        for(auto phase:{input::PointerPhase::kDown,input::PointerPhase::kUp}) {
+            input::PlatformPointerSample p;p.source=6017;p.pointer=1;p.sequence=phase==input::PointerPhase::kDown?1:2;
+            p.timestampNs=p.sequence*1000;p.phase=phase;p.x=point.x;p.y=point.y;
+            input::PlatformPointerBatch b;b.samples={p};ASSERT_TRUE(h.runtime.submit(b));
+        }
+        const auto* committed=editor.qualificationObjectRecord(preview.primary.id);ASSERT_NE(committed,nullptr);
+        const auto* saved=findSketch(*committed);ASSERT_NE(saved,nullptr);EXPECT_EQ(*saved,*style);
+    }
 }
 
 TEST(SiblingOrder, FlatBatchesRemainStrictlyOrderedAcrossByteCarries) {
@@ -2782,4 +2979,94 @@ TEST(PartialEraseLive, SweepInsideBoundsWithoutVisibleInkDoesNotCreateHistory) {
     const auto before=q.snapshotObjects();const auto generation=q.semanticGeneration();q.setPlatformPresentationDeferred(true);ASSERT_TRUE(q.setEraserOptions(2,20));ASSERT_TRUE(q.eraserBegin(811));
     ASSERT_TRUE(q.eraserSample(811,100,25,true));ASSERT_TRUE(q.eraserSample(811,190,25,true));runtime::RuntimeFrameOpportunity frame;ASSERT_TRUE(h.runtime.serviceFrameOpportunity(false,frame));
     EXPECT_EQ(q.snapshotObjects(),before);ASSERT_TRUE(q.eraserFinish(811));EXPECT_EQ(q.snapshotObjects(),before);EXPECT_EQ(q.semanticGeneration(),generation);
+}
+
+TEST(ShapeKindHistory, AdmittedOperationProducesExactInverse) {
+    semantic::ReferenceObjectStore objects;semantic::AppliedOperationLedger applied;
+    semantic::SemanticGenerationState generation;semantic::CanonicalCommitClock clock(semantic::RuntimeEpoch{1});semantic::OperationEngine engine;
+    auto original=labelShape();const semantic::DocumentId document{foundation::ObjectId::fromUint64(1)};
+    semantic::Operation insert{semantic::OperationId{foundation::ObjectId::fromUint64(9801)},document,1,1,semantic::InsertObjectsOp{{original}}};
+    ASSERT_EQ(engine.apply(insert,semantic::ApplySource::kLocalCommand,objects,applied,generation,clock).disposition,semantic::ApplyDisposition::kApplied);
+    semantic::Operation change{semantic::OperationId{foundation::ObjectId::fromUint64(9802)},document,1,1,semantic::SetShapeKindOp{original.id,1,2}};
+    const semantic::StatefulValidationContext context{objects,applied};auto result=engine.prepare(change,context);ASSERT_TRUE(result.plan);
+    semantic::StagedObjectView after(objects);ASSERT_TRUE(after.stageReplace(result.plan->replacements.front()));
+    auto history=interaction::prepareUndoableCommand(*result.plan,context,after);ASSERT_TRUE(history);
+    EXPECT_EQ(std::get<semantic::SetShapeKindOp>(history->inverse.payload),(semantic::SetShapeKindOp{original.id,2,1}));
+    EXPECT_EQ(history->before.size(),1U);EXPECT_EQ(history->after.size(),1U);
+    EXPECT_EQ(engine.apply(change,semantic::ApplySource::kLocalCommand,objects,applied,generation,clock).disposition,semantic::ApplyDisposition::kApplied);
+    EXPECT_EQ(engine.apply(history->inverse,semantic::ApplySource::kUndoRedo,objects,applied,generation,clock).disposition,semantic::ApplyDisposition::kApplied);
+    EXPECT_EQ(*objects.find(original.id),original);
+}
+
+TEST(ShapeKindHistory, SelectedRuntimeCommandHasOneUndoAndRejectsStale) {
+    Host h(true);seedShape(h,labelShape());
+    ASSERT_TRUE(h.facade.setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kLocalSingleUser));
+    runtime::CanvasControlRequest tool;tool.clientId=986;tool.requestId=1;tool.target=h.facade.mountedCanvasTargets().front();
+    tool.payload.kind=runtime::CanvasControlPayloadKind::kSelectTool;tool.payload.tool=runtime::CanvasToolKind::kSelect;
+    ASSERT_EQ(h.facade.submitCanvasControl(tool).state,runtime::ProductControlState::kQueued);ASSERT_TRUE(h.runtime.ownerPump());
+    auto& editor=h.runtime.qualificationRuntime();ASSERT_TRUE(editor.selectAtViewPoint(120,90));
+    const auto id=labelShape().id;const auto before=*editor.qualificationObjectRecord(id);
+    const auto state=h.facade.readRuntimeState();const auto generation=state.control.semanticGeneration, revision=state.control.selectionRevision;
+    EXPECT_FALSE(editor.changeSelectedShapeKind(id,1,2,generation+1,revision));
+    EXPECT_FALSE(editor.changeSelectedShapeKind(foundation::ObjectId::fromUint64(999),1,2,generation,revision));
+    EXPECT_FALSE(editor.changeSelectedShapeKind(id,1,2,generation,revision+1));
+    EXPECT_FALSE(editor.changeSelectedShapeKind(id,2,3,generation,revision));
+    EXPECT_TRUE(editor.changeSelectedShapeKind(id,1,1,generation,revision));
+    EXPECT_FALSE(h.facade.readRuntimeState().history.canUndo);
+    ASSERT_TRUE(editor.changeSelectedShapeKind(id,1,2,generation,revision));
+    ASSERT_TRUE(h.facade.readRuntimeState().history.canUndo);
+    ASSERT_EQ(std::get<semantic::ShapeContent>(editor.qualificationObjectRecord(id)->content).shape_kind,2U);
+    ASSERT_TRUE(editor.undo());EXPECT_EQ(*editor.qualificationObjectRecord(id),before);
+    ASSERT_TRUE(editor.redo());EXPECT_EQ(std::get<semantic::ShapeContent>(editor.qualificationObjectRecord(id)->content).shape_kind,2U);
+    ASSERT_TRUE(editor.patchSelectedProperty(2U,semantic::PropertyValue{true}));
+    const auto locked=h.facade.readRuntimeState();
+    EXPECT_FALSE(editor.changeSelectedShapeKind(id,2,3,locked.control.semanticGeneration,locked.control.selectionRevision));
+    EXPECT_EQ(h.facade.readRuntimeState().control.semanticGeneration,locked.control.semanticGeneration);
+}
+
+TEST(ShapePreviewOpacity, SessionOnlyAndPreviewCopyPreservesCanonicalStyle) {
+    Host h(true);auto& editor=h.runtime.qualificationRuntime();
+    EXPECT_FALSE(editor.setShapeCreationPreviewOpacity(std::array<float,2>{-0.1F,.5F}));
+    EXPECT_FALSE(editor.setShapeCreationPreviewOpacity(std::array<float,2>{std::numeric_limits<float>::infinity(),.5F}));
+    ASSERT_TRUE(editor.setShapeCreationPreviewOpacity(std::array<float,2>{.8F,.4F}));
+    runtime::CanvasControlRequest tool;tool.clientId=7090;tool.requestId=1;tool.target=h.facade.mountedCanvasTargets().front();
+    tool.payload.kind=runtime::CanvasControlPayloadKind::kSelectCreationPreset;tool.payload.creationPreset=runtime::CanvasCreationPreset::kRectangle;
+    ASSERT_EQ(h.facade.submitCanvasControl(tool).state,runtime::ProductControlState::kQueued);ASSERT_TRUE(h.runtime.ownerPump());
+    ASSERT_TRUE(h.runtime.hoverSelectionAtViewPoint(40,60));ASSERT_NE(editor.selectionOverlay(),nullptr);ASSERT_TRUE(editor.selectionOverlay()->creationHover());
+    EXPECT_FLOAT_EQ(editor.selectionOverlay()->creationHover()->opacity,1.0F);ASSERT_TRUE(h.runtime.registerSource(7090));
+    input::PlatformPointerSample p;p.source=7090;p.pointer=1;p.sequence=1;p.timestampNs=1000;p.phase=input::PointerPhase::kDown;p.x=40;p.y=60;
+    input::PlatformPointerBatch batch;batch.samples={p};ASSERT_TRUE(h.runtime.submit(batch));
+    EXPECT_FALSE(editor.setShapeCreationPreviewOpacity(std::nullopt));
+    ASSERT_NE(editor.selectionOverlay(),nullptr);ASSERT_TRUE(editor.selectionOverlay()->creationPreview());
+    EXPECT_NE(editor.selectionOverlay()->creationPreview()->properties,editor.creationPreview().record.properties);
+    p.sequence=2;p.timestampNs=2000;p.phase=input::PointerPhase::kMove;p.x=220;p.y=160;batch.samples={p};ASSERT_TRUE(h.runtime.submit(batch));
+    ASSERT_NE(editor.selectionOverlay(),nullptr);ASSERT_TRUE(editor.selectionOverlay()->creationPreview());
+    const auto& original=editor.creationPreview().record;const auto& drawn=*editor.selectionOverlay()->creationPreview();
+    int checked=0;
+    for(const auto& prop:original.properties.entries)for(const auto& painted:drawn.properties.entries)if(prop.field_id==painted.field_id){
+        if(const auto* a=std::get_if<semantic::FillStyleValue>(&prop.value))if(const auto* x=std::get_if<semantic::SolidFill>(a)){
+            const auto* y=std::get_if<semantic::SolidFill>(&std::get<semantic::FillStyleValue>(painted.value));ASSERT_NE(y,nullptr);EXPECT_FLOAT_EQ(y->color.a,x->color.a*.4F);++checked;}
+        if(const auto* a=std::get_if<semantic::StrokeStyleValue>(&prop.value))if(const auto* x=std::get_if<semantic::SolidStroke>(a)){
+            const auto* y=std::get_if<semantic::SolidStroke>(&std::get<semantic::StrokeStyleValue>(painted.value));ASSERT_NE(y,nullptr);EXPECT_FLOAT_EQ(y->color.a,x->color.a*.8F);++checked;}
+    }
+    EXPECT_GT(checked,0);EXPECT_EQ(h.runtime.semanticObjectCount(),0U);EXPECT_EQ(editor.submittedOperationCount(),0U);
+    p.sequence=3;p.timestampNs=3000;p.phase=input::PointerPhase::kCancel;batch.samples={p};ASSERT_TRUE(h.runtime.submit(batch));
+    EXPECT_EQ(h.runtime.semanticObjectCount(),0U);ASSERT_TRUE(editor.setShapeCreationPreviewOpacity(std::nullopt));
+}
+
+TEST(StickyPreviewOpacity, SessionOnlyAndFoldedPreviewDoesNotMutateModel) {
+    Host h(true);auto& editor=h.runtime.qualificationRuntime();
+    EXPECT_FALSE(editor.setStickyCreationPreviewOpacity(-.1F));
+    EXPECT_FALSE(editor.setStickyCreationPreviewOpacity(std::numeric_limits<float>::infinity()));
+    ASSERT_TRUE(editor.setStickyCreationPreviewOpacity(.55F));
+    runtime::CanvasControlRequest tool;tool.clientId=7091;tool.requestId=1;tool.target=h.facade.mountedCanvasTargets().front();
+    tool.payload.kind=runtime::CanvasControlPayloadKind::kSelectCreationPreset;tool.payload.creationPreset=runtime::CanvasCreationPreset::kSticky;
+    ASSERT_EQ(h.facade.submitCanvasControl(tool).state,runtime::ProductControlState::kQueued);ASSERT_TRUE(h.runtime.ownerPump());
+    ASSERT_TRUE(h.runtime.hoverSelectionAtViewPoint(40,60));ASSERT_NE(editor.selectionOverlay(),nullptr);ASSERT_TRUE(editor.selectionOverlay()->creationHover());EXPECT_FLOAT_EQ(editor.selectionOverlay()->creationHover()->opacity,.55F);
+    ASSERT_TRUE(h.runtime.registerSource(7091));input::PlatformPointerSample p;p.source=7091;p.pointer=1;p.sequence=1;p.timestampNs=1000;p.phase=input::PointerPhase::kDown;p.x=40;p.y=60;
+    input::PlatformPointerBatch batch;batch.samples={p};ASSERT_TRUE(h.runtime.submit(batch));EXPECT_FALSE(editor.setStickyCreationPreviewOpacity(std::nullopt));
+    ASSERT_NE(editor.selectionOverlay(),nullptr);ASSERT_TRUE(editor.selectionOverlay()->creationPreview());const auto& drawn=*editor.selectionOverlay()->creationPreview();
+    auto it=std::find_if(drawn.properties.entries.begin(),drawn.properties.entries.end(),[](const auto& e){return e.field_id==3U;});ASSERT_NE(it,drawn.properties.entries.end());EXPECT_FLOAT_EQ(std::get<float>(it->value),.55F);
+    EXPECT_EQ(h.runtime.semanticObjectCount(),0U);EXPECT_EQ(editor.submittedOperationCount(),0U);
+    p.sequence=2;p.timestampNs=2000;p.phase=input::PointerPhase::kCancel;batch.samples={p};ASSERT_TRUE(h.runtime.submit(batch));EXPECT_EQ(h.runtime.semanticObjectCount(),0U);ASSERT_TRUE(editor.setStickyCreationPreviewOpacity(std::nullopt));
 }

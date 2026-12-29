@@ -39,3 +39,8 @@ additive delta to the explicitly accepted background/Table extensions.
 The current descriptor also records the existing curved connector route and
 endpoint decorations from `5d1802330`, plus the compact brush config v3 width
 ratios (tags 31 and 32). The historical descriptor and FC08 artifact are unchanged.
+
+The local shape-kind extension adds `SetShapeKindOp` and the `OperationPayload`
+oneof arm at tag 21. Its compatibility boundary is described in
+`docs/planning/sdk/shape-kind-semantic-v1.md`: older operation readers reject
+the new arm. The historical descriptor and FC08 artifact remain unchanged.

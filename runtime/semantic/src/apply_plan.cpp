@@ -1,6 +1,7 @@
 #include "canvas/semantic/apply_plan.hpp"
 
 #include "canvas/semantic/idempotency.hpp"
+#include "canvas/semantic/operation_state_validator.hpp"
 #include "canvas/semantic/internal/managed_fonts.hpp"
 #include "canvas/semantic/staged_object_view.hpp"
 #include "sha256_internal.hpp"
@@ -84,6 +85,20 @@ PrepareResult prepareApplyPlan(const Operation& operation, const StatefulValidat
         } else if constexpr (std::is_same_v<T, SetTransformsOp>) { ReplaceObjectsStatePlanInputs out; status=validateSetTransformsState(payload,context.objects,&out); if(status.ok()) plan.replacements=std::move(out.replacements);
         } else if constexpr (std::is_same_v<T, PatchPropertiesOp>) { ReplaceObjectsStatePlanInputs out; status=validatePatchPropertiesState(payload,context.objects,&out); if(status.ok()) plan.replacements=std::move(out.replacements);
         } else if constexpr (std::is_same_v<T, SetObjectSizeOp>) { ReplaceObjectsStatePlanInputs out; status=validateSetObjectSizeState(payload,context.objects,&out); if(status.ok()) plan.replacements=std::move(out.replacements);
+        } else if constexpr (std::is_same_v<T, SetShapeKindOp>) {
+            const auto* old=context.objects.find(payload.object_id);
+            if (!old) { status={StatefulIssue::kObjectMissing};return; }
+            status=validateRecordStateForOperation(*old,StateRule::kEditExisting);
+            if (!status.ok()) return;
+            const auto* shape=std::get_if<ShapeContent>(&old->content);
+            if (!shape || old->kind!=ObjectKind::kShape || shape->shape_kind!=payload.expected_kind) {
+                status={StatefulIssue::kInvalidApplicability};return;
+            }
+            auto next=*old;
+            auto& changed=std::get<ShapeContent>(next.content);
+            changed.shape_kind=payload.replacement_kind;
+            next.kind_version=changed.shape_kind>=4 ? 4U : changed.label ? 3U : changed.shape_kind==3 ? 2U : 1U;
+            plan.replacements.push_back(std::move(next));
         } else if constexpr (std::is_same_v<T, SetVectorPathGeometryOp>) { ReplaceObjectsStatePlanInputs out; status=validateSetVectorPathGeometryState(payload,context.objects,&out); if(status.ok()) plan.replacements=std::move(out.replacements);
         } else if constexpr (std::is_same_v<T, SetImageContentOp>) { ReplaceObjectsStatePlanInputs out; status=validateSetImageContentState(payload,context.objects,&out); if(status.ok()) plan.replacements=std::move(out.replacements);
         } else if constexpr (std::is_same_v<T, AddEraseMasksOp>) { ReplaceObjectsStatePlanInputs out; status=validateAddEraseMasksState(payload,context.objects,&out); if(status.ok()) plan.replacements=std::move(out.replacements);

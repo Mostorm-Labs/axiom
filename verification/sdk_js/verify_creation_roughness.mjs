@@ -1,0 +1,40 @@
+import {stageWebConsumer} from './web_consumer_files.mjs';
+import {chromium} from '../node_modules/playwright/index.mjs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import http from 'node:http';
+import assert from 'node:assert/strict';
+
+const sdk=path.resolve(process.argv[2]),out=path.resolve(process.argv[3]);
+await fs.mkdir(out,{recursive:true});const root=path.join(out,'demo');await stageWebConsumer(sdk,root);
+await fs.writeFile(path.join(root,'test.html'),`<!doctype html><style>body{margin:0}#board{width:1000px;height:700px}</style><div id="board"></div><script type="module">import{createRuntime}from './axiom.mjs';window.make=options=>createRuntime({mount:document.querySelector('#board'),documentId:'aabbccddeeff00112233445566778899',permission:'localSingleUser',assetBaseURL:location.href,...options});window.r=await make();</script>`);
+const server=http.createServer(async(req,res)=>{try{const file=path.resolve(root,'.'+new URL(req.url,'http://local').pathname);if(!file.startsWith(root+path.sep))throw Error('path');res.setHeader('Content-Type',file.endsWith('.wasm')?'application/wasm':file.endsWith('.mjs')?'text/javascript':file.endsWith('.html')?'text/html':'application/octet-stream');res.end(await fs.readFile(file));}catch{res.writeHead(404);res.end();}});
+let browser;
+try {
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.launch({executablePath:process.env.CHROME||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']});
+ const page=await browser.newPage({viewport:{width:1000,height:700}});const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+ await page.goto(`http://127.0.0.1:${server.address().port}/test.html`);await page.waitForFunction(()=>window.r);
+ const check=async(enabled,roughness,label)=>{const a=await page.evaluate(()=>r.appearance.read().values);assert.equal(a.enabled,enabled,label+' enabled');assert.equal(a.roughness,roughness,label+' roughness');};
+ await page.evaluate(async()=>{r.data.attach();await r.appearance.setDefaults({enabled:false,roughness:0,strokeEnabled:true,strokeWidth:2});await r.selectShape('rectangle');});
+ await page.mouse.click(150,150);await page.waitForFunction(()=>r.readState().objects===1);await check(false,0,'rectangle');
+ await page.evaluate(async()=>{await r.appearance.patch({enabled:true});});await check(true,0,'enable');await page.evaluate(async()=>{await r.appearance.patch({enabled:false});});await check(false,0,'disable');
+ await page.evaluate(async()=>{await r.selectShape('arrow');await r.appearance.setDefaults({enabled:false,roughness:0,strokeEnabled:true,strokeWidth:2});await r.captureQuickConnectorAppearance();await r.selectShape('rectangle');});
+ await page.evaluate(()=>r.selectTool('select'));await page.mouse.move(420,230);await page.waitForTimeout(150);await page.mouse.click(420,230);await page.waitForFunction(()=>r.readState().objects===3);
+ await page.evaluate(()=>r.selectTool('select'));await page.mouse.click(465,230);await check(false,0,'quick click');
+ await page.evaluate(()=>r.undo());await page.waitForFunction(()=>r.readState().objects===1);await page.evaluate(()=>r.redo());await page.waitForFunction(()=>r.readState().objects===3);await page.mouse.click(465,230);await check(false,0,'quick redo');
+ await page.evaluate(()=>r.undo());await page.waitForFunction(()=>r.readState().objects===1);await page.mouse.click(200,200);await page.mouse.move(420,230);await page.mouse.down();await page.mouse.move(650,300,{steps:8});await page.mouse.up();await page.waitForFunction(()=>r.readState().objects===3);
+ const data=await page.evaluate(async()=>{const id=r.queryObjects({kinds:['connector']}).objects[0].objectId;const snapshot=await r.captureSnapshot({generation:r.readState().generation,documentRevision:'1',recoveryFrontier:[8,1,16,1,24,1]});let cursor=null,p;window.replayPackets=[];while((p=r.data.readNext(cursor))){window.replayPackets.push({operationId:p.operationId,bytes:p.bytes});cursor=p;}if(cursor)r.data.release(cursor);await r.close();r=await make({restore:{bytes:snapshot.bytes,metadata:{documentRevision:'1',recoveryFrontier:[8,1,16,1,24,1],checkpointDigest:snapshot.checkpointDigest,resourceBinding:'1'}}});return {id,route:r.readConnector(id).route};});
+ const segments=data.route.slice(1).map((b,i)=>({a:data.route[i],b,length:Math.hypot(b[0]-data.route[i][0],b[1]-data.route[i][1])})).sort((a,b)=>b.length-a.length);
+ const mid=[(segments[0].a[0]+segments[0].b[0])/2,(segments[0].a[1]+segments[0].b[1])/2];await page.evaluate(()=>r.selectTool('select'));await page.mouse.click(mid[0],mid[1]);await check(false,0,'drag restored');
+ await page.evaluate(async()=>{await r.close();r=await make();r.data.attach();const outcomes=await r.applyReplayOperations(window.replayPackets);if(outcomes.some(x=>!x.ok))throw Error('replay failed');await r.selectTool('select');});
+ await page.mouse.click(mid[0],mid[1]);await check(false,0,'operation replay');
+ await page.evaluate(async()=>{await r.selectShape('line');await r.appearance.setDefaults({enabled:false,roughness:0,strokeEnabled:true,strokeWidth:2});});
+ await page.mouse.move(100,500);await page.mouse.down();await page.mouse.move(350,500,{steps:5});await page.mouse.up();await page.waitForTimeout(100);await check(false,0,'line drag');
+ await page.evaluate(async()=>{await r.selectShape('arrow');await r.appearance.setDefaults({enabled:false,roughness:0});});
+ await page.mouse.move(100,600);await page.mouse.down();await page.mouse.move(350,600,{steps:5});await page.mouse.up();await page.waitForTimeout(100);await check(false,0,'arrow drag');
+ await page.evaluate(async()=>{await r.selectShape('rectangle');await r.appearance.setDefaults({enabled:false,roughness:2});});await page.mouse.click(700,350);await page.waitForFunction(()=>r.readState().objects===6);await check(false,2,'disabled nonzero');
+ await page.evaluate(async()=>{await r.selectShape('rectangle');await r.appearance.setDefaults({enabled:true,roughness:1});});await page.mouse.click(700,100);await page.waitForFunction(()=>r.readState().objects===7);await check(true,1,'handdrawn');
+ await page.evaluate(async()=>{let cursor=null,p;while((p=r.data.readNext(cursor)))cursor=p;if(cursor)r.data.release(cursor);await r.close();r=await make();await r.selectShape('rectangle');});
+ await page.mouse.click(150,150);await page.waitForFunction(()=>r.readState().objects===1);await check(false,1,'unconfigured default');
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({status:'PASS',checks:['rectangle','enable-disable','quick-click','undo-redo','quick-drag-snapshot','operation-replay','line-drag','arrow-drag','disabled-nonzero','handdrawn','unconfigured-default']}));
+}finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}

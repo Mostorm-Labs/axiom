@@ -674,7 +674,7 @@ bool validObjectRecordStructure(const ObjectRecord& object) {
     }
     if (const auto* shape = std::get_if<ShapeContent>(&object.content)) {
         if (!validShapeForVersion(*shape, object.kind_version)) return false;
-        if(shape->shape_kind!=1&&shape->shape_kind!=3&&std::any_of(object.properties.entries.begin(),object.properties.entries.end(),[](const auto& p){return p.field_id==0x103U;}))return false;
+        // Corner metadata may remain dormant on kinds which cannot render it.
     }
     if (const auto* image = std::get_if<ImageContent>(&object.content)) {
         if (!validImage(*image)) return false;
@@ -945,6 +945,10 @@ ValidationResult validatePayloadStructure(const Operation& operation) noexcept t
                     if (!std::isfinite(item.width) || item.width <= 0.0 ||
                         !std::isfinite(item.height) || item.height <= 0.0) return {ValidationIssue::kInvalidLeaf};
                 }
+            } else if constexpr (std::is_same_v<Payload, SetShapeKindOp>) {
+                if (!validId(payload.object_id) || payload.expected_kind < 1 || payload.expected_kind > 5 ||
+                    payload.replacement_kind < 1 || payload.replacement_kind > 5 ||
+                    payload.expected_kind == payload.replacement_kind) return {ValidationIssue::kInvalidLeaf};
             } else if constexpr (std::is_same_v<Payload, SetVectorPathGeometryOp> ||
                                  std::is_same_v<Payload, SetImageContentOp> ||
                                  std::is_same_v<Payload, EditRichTextOp> ||

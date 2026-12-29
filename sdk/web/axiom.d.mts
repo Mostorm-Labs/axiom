@@ -1,6 +1,6 @@
 import type {RuntimeFonts,ProgrammaticStrokeInput,ProgrammaticShapeInput,ProgrammaticObjectKind,ProgrammaticObjectQueryResult,RoundStrokeSnapshot,RoundStrokeInsert,ShapeSnapshot,PlainTextSnapshot,SceneIndex,SceneJson,SceneImportResult,AtomicSceneResult,ScenePatch,SimpleConnectorSnapshot,SceneBasis} from '../api/axiom.mjs';
 export type {ControllerFonts, DynamicFont, FontLoadOptions, FontLoadProgress, FontRestoreResult, LoadedFont, RuntimeFonts} from '../api/axiom.mjs';
-import type {AxiomError,Id128,Revision,ImageExportOptions,ImageExportResult,CommitStamp,DataProgress,OperationMetadata,OperationPacket,DataStatus,Stamp,Color,InkBrushConfig,BoardColorMode,DocumentBackground,PropertyValue,Stroke,MultiProperty,MultiProjection,ResourceToken,ResourceCatalog,InitialResources,TextToken,TextSnapshot,FontEntry,FontCatalog,FontImportOptions,ImportedFont,ConnectorRoute,ConnectorMarker,ConnectorDefaults,ConnectorDecoration,TextCreationDefaults,Endpoint,ImageContent,ImageReplaceTarget,CommandResult,RuntimeState,BoardOverview,SectionOptions,SectionTitleFrame,TextFormat,AppearanceStamp,AppearanceValues,AppearancePatch,AppearanceSnapshot,AppearanceToken,AppearanceResult,AppearanceAPI,TableTarget,TableSnapshot,TableAPI,VectorPathCommand,VectorPathOptions,VectorPathSnapshot,Controller,DiagnosticsOptions,CacheProfileState,CacheUsageState} from '../api/axiom.mjs';
+import type {AxiomError,Id128,Revision,ImageExportOptions,ImageExportResult,ShapeKind,ShapeChangeStamp,SelectedShapeType,ShapeChangeResult,CommitStamp,DataProgress,OperationMetadata,OperationPacket,DataStatus,Stamp,Color,InkBrushConfig,BoardColorMode,DocumentBackground,PropertyValue,Stroke,MultiProperty,MultiProjection,ResourceToken,ResourceCatalog,InitialResources,TextToken,TextSnapshot,FontEntry,FontCatalog,FontImportOptions,ImportedFont,ConnectorRoute,ConnectorMarker,ConnectorDefaults,ConnectorDecoration,TextCreationDefaults,Endpoint,ImageContent,ImageReplaceTarget,CommandResult,RuntimeState,BoardOverview,SectionOptions,SectionTitleFrame,TextFormat,AppearanceStamp,AppearanceValues,AppearancePatch,AppearanceSnapshot,AppearanceToken,AppearanceResult,AppearanceAPI,TableTarget,TableSnapshot,TableAPI,VectorPathCommand,VectorPathOptions,VectorPathSnapshot,Controller,DiagnosticsOptions,CacheProfileState,CacheUsageState} from '../api/axiom.mjs';
 export * from '../api/axiom.mjs';
 /** Checks the Scene JSON v1 interchange subset; does not verify target Runtime resources or importability. */
 export function validateSceneJson(scene: unknown): true;
@@ -136,12 +136,13 @@ export interface Runtime {
     /** Runtime-local RGBA (each channel in 0–1) or null. Returns the applied setting. */
     setInkPreviewColor(color:Color|null):Promise<Color|null>;
   };
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;programmaticInk:1;programmaticShapes:1;scenePatchAtomic:1;programmaticText:1;programmaticTransform:1;programmaticDelete:1;programmaticQuery:1;programmaticGroup:1;programmaticStyle:1;programmaticOrder:1;programmaticCell:1;programmaticImage:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;panConstraint:1;canvasBounds:1;nearhubLegacyImport:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;programmaticInk:1;programmaticShapes:1;scenePatchAtomic:1;programmaticText:1;programmaticTransform:1;programmaticDelete:1;programmaticQuery:1;programmaticGroup:1;programmaticStyle:1;programmaticOrder:1;programmaticCell:1;programmaticImage:1;flowchart:1;shapeTypeChange:1;shapeCreationPreviewOpacity:1;stickyCreationPreviewOpacity:1;textCreationDefaults:1;templateTextDefaults:1;quickConnectorAppearance:1;initialDocumentBackground:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;panConstraint:1;canvasBounds:1;nearhubLegacyImport:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
   /** Per-view display only. Dark maps HSL lightness L to 1 - L while preserving hue, saturation and alpha. */
   readBoardColorMode():BoardColorMode;
   setBoardColorMode(mode:BoardColorMode):Promise<BoardColorMode>;
   readBackground():DocumentBackground;
+  initializeDocumentBackground(value:DocumentBackground):Promise<CommandResult>;
   /** Read-only committed content; owned bytes. Default complete visible content, 16px padding. */
   exportImage(options?:ImageExportOptions):Promise<ImageExportResult>;
   setBackground(value:DocumentBackground):Promise<CommandResult>;
@@ -156,8 +157,14 @@ export interface Runtime {
   cutSelection(stamp:Stamp):Promise<CommandResult>;
   duplicateSelection(options?:{offset?:[number,number]}):Promise<CommandResult>;
   pasteObjects(bytes:Uint8Array,options?:{offset?:[number,number]}):Promise<CommandResult>;
+  readSelectedShapeType():SelectedShapeType;
+  changeShapeType(kind:ShapeKind,stamp:ShapeChangeStamp):Promise<ShapeChangeResult>;
   readSelection():{count:number;roots:Id128[];primary:Id128;status:number;reason:number;groupScope:Id128|null;groupScopeBounds:[number,number,number,number]|null;bounds:[number,number,number,number]|null;actions:{available:boolean;state:number;reason:number}[];generation:Revision;selectionRevision:Revision;kind:number;width:number;height:number;transform:[number,number,number,number,number,number]|null;appearance:{fill:Color;stroke:Color;strokeWidth:number;opacity:number;fillEnabled:boolean;strokeEnabled:boolean}|null};
   selectTool(name:'ink'|'select'|'objectEraser'|'partialEraser'|'hand'|'text'):Promise<CommandResult>;
+  /** Set the session shape click size in board units (default 240 × 160; each 1 to 1,000,000). */
+  setShapeClickSize(size:{width:number;height:number}):Promise<void>;
+  setStickyCreationPreviewOpacity(value:number|null):Promise<void>;
+  setShapeCreationPreviewOpacity(value:{strokeMultiplier:number;fillMultiplier:number}|null):Promise<void>;
   selectShape(name:'rectangle'|'ellipse'|'triangle'|'line'|'arrow'|'sticky'|'table'|'section'|'diamond'|'parallelogram'):Promise<CommandResult>;
   setSelectionMode(name:'point'|'rectangle'|'lasso'):Promise<CommandResult>;
   setInk(options:{size?:number;opacity?:number;color?:[number,number,number,number]}):Promise<CommandResult>;
@@ -202,6 +209,7 @@ export interface Runtime {
   createConnector(options:{objectId?:Id128;generation?:Revision;transform?:[number,number,number,number,number,number];style?:SimpleConnectorSnapshot['style'];start:Endpoint;end:Endpoint;routing?:ConnectorRoute;bend?:number;startArrow?:boolean;endArrow?:boolean;startMarker?:ConnectorMarker;endMarker?:ConnectorMarker}):Promise<{objectId:Id128;commit?:CommitStamp&{operationId:Id128}}>;
   readSimpleConnector(objectId:Id128):SimpleConnectorSnapshot;
   readConnectorDefaults():ConnectorDefaults;
+  captureQuickConnectorAppearance():Promise<void>;
   setConnectorEndpoint(options:{objectId:Id128;side:'start'|'end';endpoint:Endpoint;generation:Revision}):Promise<CommandResult&{changed:boolean;generation:Revision}>;
   setConnectorDecoration(options:ConnectorDecoration):Promise<CommandResult&{changed:boolean;generation:Revision}>;
   setConnectorRouting(options:{objectId?:Id128;routing:ConnectorRoute;bend?:number;generation?:Revision}):Promise<CommandResult>;

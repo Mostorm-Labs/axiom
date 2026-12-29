@@ -247,6 +247,7 @@ void fc01_new_edit_families_retain_exact_typed_inverse() {
     const std::vector<std::pair<OperationPayload, OperationPayload>> edits{
         {InsertObjectsOp{{shape}}, DeleteObjectsOp{{shape.id}}},
         {SetObjectSizeOp{{{shape.id, 200, 160}}}, SetObjectSizeOp{{{shape.id,100,80}}}},
+        {SetShapeKindOp{shape.id,3,2}, SetShapeKindOp{shape.id,2,3}},
         {PatchPropertiesOp{{{shape.id,3,PropertyPatchAction::kSet,PropertyValue{0.5F}}}},
          PatchPropertiesOp{{{shape.id,3,PropertyPatchAction::kClear,{}}}}},
         {SetPlacementsOp{{{shape.id,{std::nullopt,OrderKey{{2}}}}}},

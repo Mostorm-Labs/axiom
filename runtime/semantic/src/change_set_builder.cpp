@@ -35,6 +35,7 @@ SemanticChangeFlags replacementFlag(OperationKind kind) {
     case OperationKind::kAddEraseMasks:
     case OperationKind::kRemoveEraseMasks:
         return SemanticChangeFlags::kEraseMasks;
+    case OperationKind::kSetShapeKind:
     case OperationKind::kSetObjectSize:
     case OperationKind::kSetVectorPathGeometry:
     case OperationKind::kSetImageContent:

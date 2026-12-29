@@ -81,6 +81,7 @@ bool supportedForward(const semantic::Operation& operation) noexcept {
         case OperationKind::kAddEraseMasks:
         case OperationKind::kSetPlacements:
         case OperationKind::kPatchProperties:
+        case OperationKind::kSetShapeKind:
         case OperationKind::kSetObjectSize:
         case OperationKind::kSetImageContent:
         case OperationKind::kEditTable:
@@ -101,6 +102,7 @@ bool supportedInverse(const semantic::Operation& operation) noexcept {
         case OperationKind::kRemoveEraseMasks:
         case OperationKind::kSetPlacements:
         case OperationKind::kPatchProperties:
+        case OperationKind::kSetShapeKind:
         case OperationKind::kSetObjectSize:
         case OperationKind::kSetImageContent:
         case OperationKind::kEditTable:
