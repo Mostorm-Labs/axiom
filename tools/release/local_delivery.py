@@ -19,6 +19,7 @@ from tools.release.consumer_package import (
 from tools.release.preview_package import sha256
 from tools.release.registry_preflight import release_plan
 from tools.release.windows_source import release
+from tools.release.apple_source import release as apple_release
 from tools.release.mcp_package import ARCHIVE as MCP_ARCHIVE
 from tools.release.version_identity import manifest_identity, read_identity
 
@@ -53,7 +54,7 @@ def stage_path():
     # GITHUB_WORKSPACE. Keep this run's files in their own sibling of _temp.
     temp = Path(os.environ['RUNNER_TEMP'])
     portable = os.getenv('PORTABLE') == 'true'
-    if portable and os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted' and not release(os.environ):
+    if portable and os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted' and not (release(os.environ) or apple_release(os.environ)):
         raise ValueError('Unexpected portable transfer host')
     folder = (temp if portable else temp.parent) / ('axiom-delivery-' + run)
     folder.mkdir(mode=0o700, exist_ok=True)

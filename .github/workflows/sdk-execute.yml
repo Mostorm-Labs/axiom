@@ -108,7 +108,7 @@ jobs:
     permissions: *queue-permissions
     uses: ./.github/workflows/main-regression.yml
     with:
-      hosted: true
+      hosted: ${{ github.event_name == 'push' }}
 
   release-semantic:
     needs: [identity, mac-owner, regression-proof]
@@ -219,8 +219,9 @@ jobs:
                     job.runner_name !== RUNNER_NAME || job.runner_id !== ids.get(RUNNER_NAME))
                   throw Error('Unexpected release Mac assignment')
                 const expected = {'02':490,'03':666,'490':490,'666':666}[MAC_SCOPE]
-                const label = job.runner_id===490 ? 'axiom-delivery-490' : 'axiom-check-666'
-                if (expected && (job.runner_id!==expected || !job.labels.includes(label)))
+                const label = job.runner_id===490 ? 'axiom-delivery-490' : 'mac-ci-arm64-03'
+                if (job.status !== 'in_progress' || job.labels.length !== (expected ? 4 : 3) ||
+                    (expected && (job.runner_id!==expected || !job.labels.includes(label))))
                   throw Error('Unexpected pinned release owner')
                 core.exportVariable('AXIOM_MAC_SCOPE', MAC_SCOPE)
                 core.info('Verified ' + MAC_JOB + ' on ' + RUNNER_NAME + ' (' + job.runner_id + ')')
@@ -387,6 +388,7 @@ jobs:
     outputs:
       fallback: ${{ steps.policy.outputs.fallback }}
       target: ${{ steps.policy.outputs.target }}
+      apple: ${{ steps.policy.outputs.apple }}
       signer: ${{ steps.policy.outputs.signer }}
       pin: ${{ steps.policy.outputs.pin }}
     steps:
@@ -446,6 +448,7 @@ jobs:
       recipient: ${{ steps.signed.outputs.recipient }}
       fallback: ${{ needs.credentials.outputs.fallback }}
       target: ${{ needs.credentials.outputs.target }}
+      apple: ${{ needs.credentials.outputs.apple }}
       direct: ${{ steps.identity.outputs.direct }}
       build_number: ${{ steps.identity.outputs.build_number }}
     steps:
@@ -1252,6 +1255,7 @@ jobs:
       AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && needs.mac-owner.outputs.owner == 'hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
     with:
       owner: ${{ needs.mac-owner.outputs.owner }}
+      target: ${{ needs.identity.outputs.apple }}
       recipient: ${{ needs.identity.outputs.recipient }}
       release_build_number: ${{ needs.identity.outputs.build_number }}
       reviewed_sha: ${{ github.sha }}

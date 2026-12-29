@@ -16,8 +16,8 @@ const gin = {...job, runner_name:'mac-ci-arm64-03-Gin', runner_id:666}
 async function simulate(state, runs=[run], platform='mac') {
   let time = 0, cancelled = false
   const actions = {
-    getWorkflowRun:async () => ({data:runs[0]}),
-    listJobsForWorkflowRun:async () => ({data:{jobs:[{run_id:12,run_attempt:1,name:"verify",head_sha:"a",head_branch:"main",...state(cancelled)}]}}),
+    getWorkflowRun:async () => ({data:cancelled ? {...runs[0],status:'completed',conclusion:'cancelled'} : runs[0]}),
+    listJobsForWorkflowRun:async () => ({data:{total_count:1,jobs:[{id:31,run_id:12,run_attempt:1,name:"verify",head_sha:"a",head_branch:"main",...state(cancelled)}]}}),
     cancelWorkflowRun:async request => {
       assert.equal(request.run_id,12)
       assert.equal(time,platform === 'mac' ? 300000 : 180000)
@@ -45,6 +45,8 @@ test('only a confirmed unassigned cancellation permits fallback', async () => {
   assert.equal(await simulate(stop=>stop?cancelled:queued),'hosted')
   await assert.rejects(simulate(stop=>stop?{...cancelled,runner_id:490,runner_name:job.runner_name}:queued))
   assert.equal(await simulate(stop=>stop?gin:queued),'local')
+  await assert.rejects(simulate(stop=>stop?{...cancelled,id:32}:queued),/replacement/)
+  await assert.rejects(simulate(stop=>stop?{...cancelled,runner_group_id:1}:queued),/partial/)
   await assert.rejects(simulate(()=>queued))
   await assert.rejects(simulate(()=>cancelled))
 })
@@ -199,4 +201,25 @@ test('Windows checks use their own child, deadline and attempt', async()=>{
   const queued = {runner_id:0,steps:[],status:'queued'}
   assert.equal(await simulate(stop=>stop?{...queued,status:'completed',conclusion:'cancelled'}:queued,win,'win'),'hosted')
   await assert.rejects(simulate(stop=>stop?{...queued,status:'completed',conclusion:'cancelled',steps:[{}]}:queued,win,'win'))
+})
+
+test('reserve a Mac without disturbing Android observation and enforce the disk floor on arrival', t => {
+  if (process.platform === 'win32') return t.skip('bash fixture')
+  const home = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'capacity-'))
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}))
+  const check = (space, name='mac-ci-arm64-02') => spawnSync('/bin/bash',['-c',`
+    uname(){ echo arm64; }
+    scutil(){ echo MBP1573; }
+    df(){ echo "disk blocks used $SPACE"; }
+    source "$1"
+  `,'bash',path.join(__dirname,'mac-capacity.sh')],{env:{
+    HOME:home,SPACE:String(space),GITHUB_WORKSPACE:home,RUNNER_TEMP:home,
+    RUNNER_NAME:name,RUNNER_ENVIRONMENT:'self-hosted',RUNNER_OS:'macOS',RUNNER_ARCH:'ARM64'
+  }}).status
+  assert.equal(check(12582912),0)
+  assert.equal(check(12582912,'mac-ci-arm64-03-Gin'),0)
+  assert.notEqual(check(12582911),0)
+  assert.notEqual(check(12582912,'other'),0)
+  fs.writeFileSync(path.join(home,'.axiom-mac-reserved'),'')
+  assert.notEqual(check(12582912),0)
 })

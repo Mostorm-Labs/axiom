@@ -35,11 +35,16 @@ class MacPolicy(TestCase):
         for host in ['02','03']:
             self.assertIn(policy.LABELS[host], policy.selector(host)['labels'])
 
-    def test_sealed_tag_is_hosted_only_without_storage_service(self):
+    def test_sealed_tag_keeps_linux_coordinator_without_storage_service(self):
         env = dict(self.env, SEALED='true', MODE='hosted', CAPABLE='hosted', HANDOFF='true',
                    STORE_URL='', STORAGE='false')
         self.assertEqual(policy.plan(env), 'hosted')
-        for change in (dict(MODE='auto'), dict(CAPABLE='hosted,02'), dict(PROTECTED='false'),
+        for mode, allowed, target in [('02','02','02'),('03','03','03'),('local-first','02,03','pool')]:
+            chosen = env | dict(MODE=mode, CAPABLE=allowed)
+            self.assertEqual(policy.plan(chosen), 'hosted')
+            self.assertEqual(policy.apple_target(chosen), target)
+        for change in (dict(MODE='auto'), dict(CAPABLE='hosted,02'), dict(MODE='03', CAPABLE='02'),
+                       dict(MODE='local-first', CAPABLE='02,03,hosted'), dict(PROTECTED='false'),
                        dict(HANDOFF='false'), dict(NPM='false'), dict(GITHUB_RUN_ATTEMPT='2')):
             with self.assertRaises(ValueError):
                 policy.plan(env | change)
@@ -64,7 +69,7 @@ class MacPolicy(TestCase):
                    GITHUB_SHA='a'*40, GITHUB_REF_NAME='main', ROLE='owner', BUILD='4',
                    CADENCE='NIGHTLY', PREVIEW='false', POLICY=policy_name, FORMAL=strict)
         with TemporaryDirectory() as temp, patch.dict(sys.modules, mac_policy=policy), \
-                patch.object(queue,'api',return_value={'workflow_run_id':1}), \
+                patch.object(queue,'api',return_value={'workflow_run_id':1,'status':'completed','conclusion':'cancelled'}), \
                 patch.object(queue,'verify_source'), patch.object(queue,'watch',side_effect=results) as watch:
             output = Path(temp)/'route'
             queue.route(env | dict(GITHUB_OUTPUT=str(output)))

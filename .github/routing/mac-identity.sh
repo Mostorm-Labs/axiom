@@ -28,12 +28,19 @@ elif [[ "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/sdk-p
     push/refs/tags/v*|workflow_dispatch/refs/heads/*|workflow_dispatch/refs/tags/*) ;;
     *) exit 1 ;;
   esac
+  test "$GITHUB_RUN_ATTEMPT" = 1
+  if [[ "$GITHUB_JOB" == native && "$DELIVER" == true ]]; then
+    test "$GITHUB_EVENT_NAME/$GITHUB_REF_PROTECTED/$PORTABLE" = push/true/true
+    test "$CONTROL_SHA" = "$GITHUB_SHA"
+    test "$GITHUB_ACTOR" = luckievan
+    [[ "$GITHUB_WORKFLOW_REF" == Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@refs/tags/v* ]] || exit 1
+  fi
   case "$RUNNER_NAME/${AXIOM_RELEASE_MAC_ID:-}" in
     mac-ci-arm64-02/490) ;;
     mac-ci-arm64-03-Gin/666)
-      test "$GITHUB_RUN_ATTEMPT" = 1
       case "${AXIOM_MAC_SCOPE:-}/$GITHUB_JOB" in
-        pool/native|pool/validation|03/native|03/validation) test "$DELIVER" = false ;;
+        pool/native|03/native) ;;
+        pool/validation|03/validation) test "$DELIVER" = false ;;
         666/build|666/native|666/protocol-candidate|666/validation) ;;
         *) exit 1 ;;
       esac

@@ -508,6 +508,11 @@ class GateTests(unittest.TestCase):
         jobs = {k: dict(result='success') for k in names}
         jobs['route_mac']['outputs'] = dict(target='hosted')
         jobs['apple']['outputs'] = dict(device='success', simulator='success', adapter='success', evidence=proof)
+        local = jobs | dict(route_mac=dict(result='success', outputs=dict(target='local')),
+                            apple=dict(result='skipped'), web=dict(result='skipped'))
+        self.assertEqual(check_regression(local, env), proof)
+        for key in ('route_mac','native','semantic','windows'):
+            self.assertFalse(check_regression(local | {key:dict(result='failure')}, env))
         for event in ('push', 'workflow_dispatch'):
             env['GITHUB_EVENT_NAME'] = event
             self.assertEqual(check_regression(jobs, env), proof)

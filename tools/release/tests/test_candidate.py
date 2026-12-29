@@ -34,6 +34,29 @@ class Candidate(TestCase):
                 if state != jobs[name]["result"]:
                     self.assertIsNone(check_regression.check(jobs | {name: jobs[name] | {"result": state}}, env))
 
+    def test_local_apple_identity_only_grants_producer_staging(self):
+        from tools.release import age_tool, apple_source
+        for identity, scope, name in [('490','02','mac-ci-arm64-02'), ('666','03','mac-ci-arm64-03-Gin')]:
+            env = dict(ENV, GITHUB_ACTOR='luckievan', GITHUB_ACTOR_ID='136231429',
+                       GITHUB_TRIGGERING_ACTOR='luckievan', GITHUB_WORKFLOW_SHA=SHA, CONTROL_SHA=SHA,
+                       GITHUB_JOB='native', RUNNER_OS='macOS', RUNNER_ARCH='ARM64',
+                       RUNNER_ENVIRONMENT='self-hosted', RUNNER_NAME=name, AXIOM_RELEASE_MAC_ID=identity,
+                       AXIOM_MAC_SCOPE=scope, DELIVER='true')
+            self.assertTrue(apple_source.release(env))
+            self.assertTrue(apple_source.release(dict(env, AXIOM_MAC_SCOPE='pool')))
+            self.assertFalse(candidate.trusted(env))
+            with TemporaryDirectory() as temp, patch.dict(os.environ, env, RUNNER_TEMP=temp):
+                self.assertEqual(age_tool.cache_root(), Path(temp)/('sdk-'+RUN)/'age')
+                self.assertEqual(delivery.stage_path(), Path(temp)/('axiom-delivery-'+RUN))
+                for key in env.keys() - {'GH_TOKEN'}:
+                    with self.subTest(key=key), patch.dict(os.environ, {key:'foreign'}):
+                        self.assertFalse(apple_source.release(os.environ))
+                with patch.dict(os.environ, GITHUB_EVENT_NAME='pull_request'):
+                    with self.assertRaises(ValueError):
+                        delivery.stage_path()
+                    with self.assertRaises(ValueError):
+                        age_tool.cache_root()
+
     def fixtures(self):
         needs = {name: dict(result="success", outputs={}) for name in
                  ("identity", "mac-owner", "build", "build-windows", "native-sdk",

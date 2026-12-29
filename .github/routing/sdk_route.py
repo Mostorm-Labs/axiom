@@ -67,7 +67,8 @@ def assigned_runner(job, lane, role, target):
                  and job.get('runner_group_id') == 1 and actual[2] == 'default'
                  and {'self-hosted', 'macOS', 'ARM64'} <= set(job.get('labels') or []))
         if target in ('02', '03'):
-            valid = valid and actual[0] == {'02': 490, '03': 666}[target]
+            label = {'02': 'axiom-delivery-490', '03': 'mac-ci-arm64-03'}[target]
+            valid = valid and actual[0] == {'02': 490, '03': 666}[target] and label in job['labels']
     if not valid:
         raise RuntimeError('Wrong runner')
     return actual
@@ -117,7 +118,8 @@ def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep, ta
                         raise RuntimeError('Wrong runner')
                     runner = actual
                     assigned = True
-                elif j['status'] == 'in_progress' or j.get('steps') or j.get('runner_name'):
+                elif (j['status'] == 'in_progress' or j.get('steps') or j.get('runner_name')
+                      or j.get('runner_group_id') or j.get('runner_group_name')):
                     assigned = True
                 active.append(j)
             elif j['conclusion'] != 'skipped':
@@ -148,8 +150,8 @@ def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep, ta
             print(job['html_url'], job['runner_name'], job['runner_id'], state, int(elapsed), flush=True)
         if status == 'completed':
             if (cancelling is not None and not assigned and job['conclusion'] == 'cancelled'
-                    and (role != 'owner' or (job['runner_id'] == 0 and job.get('steps') == []
-                         and not job.get('runner_group_id') and not job.get('runner_group_name')))):
+                    and job['runner_id'] == 0 and job.get('steps') == []
+                    and not job.get('runner_group_id') and not job.get('runner_group_name')):
                 return False
             if assigned and job['runner_id'] and job['conclusion'] == 'success':
                 return ('hosted' if lane == 'hosted' else str(job['runner_id'])) if role == 'owner' else True
@@ -188,6 +190,11 @@ def route(env):
         print(f'{role} {lane} https://github.com/{REPO}/actions/runs/{run}', flush=True)
         verify_source(first_read(api, f'runs/{run}', time.sleep), run, env)
         result = watch(run, role, lane, sha, target=target, ref=env['GITHUB_REF_NAME'])
+        if not result and lane != lanes[-1]:
+            terminal = api(f'runs/{run}')
+            verify_source(terminal, run, env)
+            if terminal['status'] != 'completed' or terminal['conclusion'] != 'cancelled':
+                raise RuntimeError('Unconfirmed child cancellation')
         if result:
             if role == 'owner':
                 policy = {'490': '02', '666': '03', 'hosted': 'hosted'}[result]

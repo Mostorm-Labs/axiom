@@ -5,6 +5,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 
 REPO = 'Mostorm-Labs/axiom'
 WORKFLOW = 'pr-apple-local.yml'
@@ -40,6 +41,8 @@ def first_read(request, path, sleep):
 def verify_source(data, run, env):
     if (data['id'] != run or data['run_attempt'] != 1 or data['event'] != 'workflow_dispatch'
             or data['path'] != '.github/workflows/' + WORKFLOW
+            or data['repository'].get('id') != 1306396623 or data['head_repository'].get('id') != 1306396623
+            or data['triggering_actor']['login'] != 'github-actions[bot]'
             or data['head_repository']['full_name'] != REPO or data['head_sha'] != env['GITHUB_SHA']
             or data['head_branch'] != env['GITHUB_REF_NAME']
             or data['actor']['login'] != 'github-actions[bot]'):
@@ -48,7 +51,7 @@ def verify_source(data, run, env):
 
 def expected_mac(job):
     hosts = {'02': (490, 'mac-ci-arm64-02', 'axiom-delivery-490'),
-             '03': (666, 'mac-ci-arm64-03-Gin', 'axiom-check-666')}
+             '03': (666, 'mac-ci-arm64-03-Gin', 'mac-ci-arm64-03')}
     policy = os.environ.get('PR_POLICY', 'local-first')
     for key, (identity, name, label) in hosts.items():
         if policy not in ('local-first', 'auto', key):
@@ -72,7 +75,10 @@ def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep):
     url = path + '/attempts/1/jobs?per_page=100'
     first = True
     while True:
-        jobs = (first_read(request, url, sleep) if first else request(url))['jobs']
+        page = first_read(request, url, sleep) if first else request(url)
+        jobs = page['jobs']
+        if page['total_count'] != len(jobs):
+            raise RuntimeError('Incomplete worker page')
         first = False
         if len(jobs) > 1 or (jobs and jobs[0]['conclusion'] == 'skipped'):
             raise RuntimeError('Ambiguous or skipped worker')
@@ -126,6 +132,10 @@ def validate(source, pr, parents, base, review):
     head = source['head_sha']
     if (source['path'] != '.github/workflows/pr-gate.yml' or source['event'] != 'pull_request'
             or source['status'] != 'in_progress' or source['run_attempt'] != 1
+            or any(repo.get('id') != 1306396623 for repo in (
+                source['head_repository'], pr['head']['repo'], pr['base']['repo']))
+            or any(actor.get('id') != 136231429 for actor in (
+                source['actor'], source['triggering_actor'], pr['user']))
             or source['head_repository']['full_name'] != REPO
             or pr['head']['repo']['full_name'] != REPO or pr['base']['repo']['full_name'] != REPO
             or pr['base']['ref'] != 'main' or pr['state'] != 'open'
@@ -155,14 +165,20 @@ def snapshot(parent):
             or link['head']['sha'] != pr['head']['sha'] or source['workflow_id'] != 464187055
             or source['display_title'] != f"verify #{number} main {pr['base']['sha']} {merge['sha']} {pr['changed_files']} review"):
         raise ValueError('Wrong request identity')
-    if source['id'] != parent or merge['sha'] != pr['merge_commit_sha']:
+    if (source['id'] != parent or merge['sha'] != pr['merge_commit_sha']
+            or source['head_branch'] != pr['head']['ref']
+            or api('git/ref/heads/' + urllib.parse.quote(pr['head']['ref'], safe='/'),
+                   actions=False)['object']['sha'] != pr['head']['sha']):
         raise ValueError('PR merge changed')
     return merge['sha']
 
 
 def verify_assignment(run, role, sha):
     # Do not rely solely on the asynchronous controller to reject a wrong host.
-    job, = api(f'runs/{run}/attempts/1/jobs?per_page=100')['jobs']
+    page = api(f'runs/{run}/attempts/1/jobs?per_page=100')
+    if page['total_count'] != 1:
+        raise ValueError('Ambiguous assignment')
+    job, = page['jobs']
     if (job['run_id'] != run or job['run_attempt'] != 1 or job['head_sha'] != sha
             or job['name'] != f'local {role}' or job['status'] != 'in_progress'
             or not expected_mac(job)):
@@ -202,6 +218,11 @@ def dispatch(parent, role, merge):
     print(f'https://github.com/{REPO}/actions/runs/{run}', flush=True)
     verify_source(first_read(api, f'runs/{run}', time.sleep), run, os.environ)
     local = watch(run, role, 'local', os.environ['GITHUB_SHA'])
+    if not local:
+        terminal = api(f'runs/{run}')
+        verify_source(terminal, run, os.environ)
+        if terminal['status'] != 'completed' or terminal['conclusion'] != 'cancelled':
+            raise ValueError('Cancellation not confirmed')
     if snapshot(parent) != merge:
         raise ValueError('Stale result')
     if role == 'bundle':
@@ -305,3 +326,9 @@ if __name__ == '__main__':
         run = int(os.environ['GITHUB_RUN_ID'])
         verify_source(api(f'runs/{run}'), run, os.environ)
         verify_assignment(run, os.environ['ROLE'], os.environ['GITHUB_SHA'])
+        commit = api('git/commits/' + os.environ['MERGE'], actions=False)
+        tree = commit['tree']['sha']
+        if commit['sha'] != os.environ['MERGE'] or len(tree) != 40 or set(tree) - set('0123456789abcdef'):
+            raise ValueError('Unexpected reviewed tree')
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            print('tree=' + tree, file=output)

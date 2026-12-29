@@ -47,7 +47,7 @@ class QueueTests(TestCase):
             state = states.pop(0)
             if isinstance(state, int):
                 raise HTTPError(path, state, 'API error', {}, None)
-            return {'jobs': [{**base, **state}]}
+            return {'total_count': 1, 'jobs': [{**base, **state}]}
         with redirect_stdout(StringIO()):
             return route.watch(12, role, lane, 'abc', request, lambda: clock[0],
                                lambda delay: clock.__setitem__(0, clock[0] + delay))
@@ -119,7 +119,7 @@ class QueueTests(TestCase):
                    name='local mac_host', status='in_progress')
         for change in [{}, dict(runner_id=490), dict(runner_id=999), dict(runner_id=None),
                        dict(runner_group_name='Default'), dict(runner_group_id=2), dict(labels=['self-hosted','macOS','ARM64','axiom-delivery-490']), dict(status='queued'), dict(run_attempt=2)]:
-            with patch.object(route, 'api', return_value={'jobs': [job | change]}):
+            with patch.object(route, 'api', return_value={'total_count': 1, 'jobs': [job | change]}):
                 if change:
                     with self.assertRaises(ValueError):
                         route.verify_assignment(12, 'mac_host', 'abc')
@@ -178,7 +178,7 @@ class QueueTests(TestCase):
             self.assertTrue(route.expected_mac(other | dict(labels=[*route.PR_LABELS, "axiom-delivery-490"])))
             self.assertFalse(route.expected_mac(self.mac))
         with patch.dict(route.os.environ, PR_POLICY='03'):
-            self.assertTrue(route.expected_mac(self.mac | dict(labels=[*route.PR_LABELS, 'axiom-check-666'])))
+            self.assertTrue(route.expected_mac(self.mac | dict(labels=[*route.PR_LABELS, 'mac-ci-arm64-03'])))
             self.assertFalse(route.expected_mac(other))
         with patch.dict(route.os.environ, PR_POLICY='hosted'):
             self.assertFalse(route.expected_mac(self.mac))
@@ -195,7 +195,8 @@ class QueueTests(TestCase):
         env = dict(GITHUB_SHA='abc', GITHUB_REF_NAME='main')
         data = dict(id=12, run_attempt=1, event='workflow_dispatch',
                     path='.github/workflows/pr-apple-local.yml', head_sha='abc',
-                    head_repository=dict(full_name=route.REPO), head_branch='main',
+                    repository=dict(id=1306396623), head_repository=dict(id=1306396623, full_name=route.REPO), head_branch='main',
+                    triggering_actor=dict(login='github-actions[bot]'),
                     actor=dict(login='github-actions[bot]'))
         route.verify_source(data, 12, env)
         for key in data:
@@ -203,8 +204,8 @@ class QueueTests(TestCase):
                 route.verify_source(data | {key: dict(full_name='fork', login='other')}, 12, env)
 
     def test_authorization(self):
-        repo = dict(full_name=route.REPO)
-        actor = dict(login='luckievan')
+        repo = dict(id=1306396623, full_name=route.REPO)
+        actor = dict(id=136231429, login='luckievan')
         source = dict(head_sha='h', path='.github/workflows/pr-gate.yml', event='pull_request',
                       status='in_progress', run_attempt=1, head_repository=repo,
                       actor=actor, triggering_actor=actor)
@@ -239,16 +240,20 @@ class MacSandboxTests(TestCase):
             root = Path(directory)
             tree = root / 'tree'
             tree.mkdir()
-            for name in ('pr-build.sb', 'pr-sandbox.sh'):
+            for name in ('pr-build.sb', 'pr-sandbox.sh', 'apple-tools.sh'):
                 shutil.copyfile(routing / name, root / name)
             (root / 'mock-key').write_text('canary')
             (root / 'pr-build.sh').write_text('''set -eu
 test -z "${GH_TOKEN-}${GITHUB_ENV-}${SSH_AUTH_SOCK-}"
 echo "$HOME" > home
 touch "$TMPDIR/ok"
+test "$(command -v git)" = "$HOME/bin/git"
+git --version
+mkdir "$HOME/role"
+test -d "$(HOME="$HOME/role" xcrun --sdk macosx --show-sdk-path)"
 if cat ../mock-key >/dev/null 2>&1 || touch ../escape 2>/dev/null; then exit 1; fi
 ''')
-            env = dict(os.environ, GH_TOKEN='mock', GITHUB_ENV='mock', SSH_AUTH_SOCK='mock')
+            env = dict(os.environ, AXIOM_MAIN_PYTHON=sys.executable, GH_TOKEN='mock', GITHUB_ENV='mock', SSH_AUTH_SOCK='mock')
             for key in ('GITHUB_ACTIONS GITHUB_EVENT_NAME GITHUB_WORKFLOW_REF GITHUB_RUN_ID '
                         'GITHUB_RUN_ATTEMPT RUNNER_NAME ROLE MERGE AXIOM_BUILD_NUMBER '
                         'AXIOM_APPLE_PHYSICAL_EXECUTION AXIOM_EVIDENCE_SOURCE_COMMIT').split():

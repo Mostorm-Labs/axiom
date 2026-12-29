@@ -9,7 +9,9 @@ mkdir out/native-verify-macos
 package="$PWD/out/payload-macos"
 frameworks="$package/native/macos"
 codesign --verify --strict "$frameworks/axiom.framework"
-clang verification/sdk_controller/native_c_test.c \
+sysroot=$(xcrun --sdk macosx --show-sdk-path)
+test -f "$sysroot/usr/include/math.h"
+clang -isysroot "$sysroot" verification/sdk_controller/native_c_test.c \
   -I "$package/native/include" -F "$frameworks" -framework axiom \
   "-Wl,-rpath,$frameworks" -o out/native-verify-macos/consumer
 out/native-verify-macos/consumer "$package/native/assets"

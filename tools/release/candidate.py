@@ -7,6 +7,7 @@ import re
 
 from tools.release.version_identity import read_identity
 from tools.release.windows_source import release
+from tools.release.apple_source import release as apple_release
 
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE = ("ios-arm64", "ios-simulator-arm64", "macos-arm64", "android-arm64-v8a", "android-x86_64")
@@ -101,7 +102,7 @@ def trusted(env):
 def inspect(role, env=os.environ, root=ROOT):
     build = read_identity(root, env)
     require(tuple(env[k] for k in ("RUNNER_OS", "RUNNER_ARCH", "GITHUB_JOB")) == HOSTS[role]
-            and (release(env) if role == "windows" else trusted(env)) and env["GITHUB_REF"] == "refs/tags/v" + build["version"]
+            and (release(env) if role == "windows" else (trusted(env) or (role == "apple" and apple_release(env)))) and env["GITHUB_REF"] == "refs/tags/v" + build["version"]
             and env["GITHUB_RUN_NUMBER"] == str(build["buildNumber"]) and build["buildNumber"] > 0,
             "Wrong protected producer or Build")
     out = root / "out"

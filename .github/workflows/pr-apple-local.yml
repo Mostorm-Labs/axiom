@@ -33,7 +33,7 @@ jobs:
     runs-on:
       group: Default
       labels: ${{ fromJSON((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02' && '["self-hosted","macOS","ARM64","axiom-delivery-490"]' ||
-        (vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03' && '["self-hosted","macOS","ARM64","axiom-check-666"]' ||
+        (vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03' && '["self-hosted","macOS","ARM64","mac-ci-arm64-03"]' ||
         '["self-hosted","macOS","ARM64"]') }}
     timeout-minutes: 180
     env:
@@ -53,7 +53,14 @@ jobs:
           path: guard
           sparse-checkout: .github/routing
           persist-credentials: false
+      - name: Verify local capacity and Python
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            require('node:child_process').execFileSync('/bin/bash',['guard/.github/routing/mac-capacity.sh'],{stdio:'inherit'})
+            core.exportVariable('AXIOM_MAIN_PYTHON',require('./guard/.github/routing/main-mac-python.cjs')().executable)
       - name: Recheck authorization on main before fetching the reviewed tree
+        id: reviewed
         env:
           PARENT: ${{ inputs.parent }}
           REVIEW: ${{ vars.AXIOM_APPLE_REVIEW }}
@@ -82,6 +89,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$MERGE"
+          test "$(git rev-parse HEAD^{tree})" = "${{ steps.reviewed.outputs.tree }}"
           marker=$(uuidgen)
           echo "::stop-commands::$marker"
           trap 'echo "::$marker::"' EXIT

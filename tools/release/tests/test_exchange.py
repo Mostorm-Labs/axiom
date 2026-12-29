@@ -369,6 +369,15 @@ class SignedReceipt(TestCase):
             receipt.check_controls('luckievan', ENV['AXIOM_RECIPIENT'], public)
         with patch.object(receipt, 'api', side_effect=paths.__getitem__):
             check()
+            key = 'environments/axiom-release-' + suffix + '/variables?per_page=100'
+            for mode, targets in [('02','02'),('03','03'),('local-first','02,03'),('03','02')]:
+                selected = dict(variables, AXIOM_RELEASE_MAC_POLICY=mode, AXIOM_RELEASE_MAC_TARGETS=targets)
+                with patch.dict(paths, {key: entries('variables', [dict(name=k, value=v) for k,v in selected.items()])}):
+                    if mode == '03' and targets == '02':
+                        with self.assertRaises(ValueError):
+                            check()
+                    else:
+                        check()
             for name, value in [('rulesets/2', dict(bypass_actors=[{}])),
                                 ('actions/runs?branch=' + target, dict(total_count=1)),
                                 ('actions/organization-secrets?per_page=100', entries('secrets', [dict(name=slot)])),
