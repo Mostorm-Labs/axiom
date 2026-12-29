@@ -53,7 +53,14 @@ def check_workflows(base, target, tag):
             source, jobs = jobs.split('\n  regression-proof:\n')
             ordinary, recovery = jobs.split('\n  recover-246:\n')
             require(source.startswith('  source:\n') and 'refs/tags/v2.10.12' in source)
-            expected = (rotate(header) + '\njobs:\n' + source + '\n  regression-proof:\n'
+            header = rotate(header)
+            if old == '2.10.12':
+                # Declare the environment-only recovery reference without forwarding it.
+                required = f"      {current}:\n        required: true\n"
+                optional = f"      {previous}:\n        required: false\n"
+                require(header.count(required) == 1 and recovery.count('secrets.' + previous) == 1)
+                header = header.replace(required, required + optional)
+            expected = (header + '\njobs:\n' + source + '\n  regression-proof:\n'
                         + rotate(ordinary) + '\n  recover-246:\n' + recovery)
         else:
             expected = rotate(original)
