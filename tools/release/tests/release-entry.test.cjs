@@ -50,6 +50,12 @@ test('bot dispatch requires exact matching parent before runner selection',async
   await simulate({...child,ref:'refs/heads/feature',main:other,env:{REF_PROTECTED:'false'},
     payload:{inputs:{tag:version,parent:'9',role:'protocol',lane:'hosted',build:'37'}},
     parent:{head_branch:'feature',event:'workflow_dispatch'}})
+  // Non-publish local validation on live unprotected main succeeds only with exact main/control/wrapper binding.
+  await simulate({...child,ref:'refs/heads/main',env:{REF_PROTECTED:'false'},
+    payload:{inputs:{tag:version,parent:'9',role:'protocol',lane:'local',build:'37'}},
+    parent:{head_branch:'main',event:'workflow_dispatch'}})
+  await simulate({entry:'rn',ref:'refs/heads/main',env:{REF_PROTECTED:'false'},
+    payload:{inputs:{target:'03'}}})
   for(const parent of [{path:rn},{run_number:38},{status:'completed'},{head_sha:other},{head_branch:'main'}])
     await assert.rejects(simulate({...child,parent}))
   for(const bad of [
@@ -57,6 +63,10 @@ test('bot dispatch requires exact matching parent before runner selection',async
       payload:{inputs:{tag:version,parent:'9',role:'protocol',lane:'local',build:'37'}}},
     {ref:'refs/heads/feature',main:version,env:{REF_PROTECTED:'false'},parent:{head_branch:'feature',event:'workflow_dispatch'},
       payload:{inputs:{tag:version,parent:'9',role:'web',lane:'local',build:'37'}}},
+    {ref:'refs/heads/main',main:other,env:{REF_PROTECTED:'false'},parent:{head_branch:'main',event:'workflow_dispatch'},
+      payload:{inputs:{tag:version,parent:'9',role:'protocol',lane:'local',build:'37'}}},
+    {ref:'refs/heads/main',env:{REF_PROTECTED:'false',CONTROL_SHA:other},parent:{head_branch:'main',event:'workflow_dispatch'},
+      payload:{inputs:{tag:version,parent:'9',role:'protocol',lane:'local',build:'37'}}},
     {main:other,payload:{inputs:{tag:version,parent:'9',role:'protocol',lane:'local',build:'37'}}},
     {env:{REF_PROTECTED:'false'}},
     {payload:{inputs:{tag:version,parent:'9',role:'unknown',lane:'hosted',build:'37'}}},

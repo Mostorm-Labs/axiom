@@ -213,22 +213,29 @@ class QueueTests(TestCase):
             return req
 
         route.verify_controller(base_env, 'protocol', '03', request=commits())
+        # Non-publish main validation works even while main has protected=false, as long as live main == sha == control.
+        route.verify_controller(base_env | dict(GITHUB_REF_PROTECTED='false'), 'protocol', '03', request=commits())
+        route.verify_controller(base_env | dict(GITHUB_REF_PROTECTED='false'), 'web', '02', request=commits())
         # Non-main branch is allowed ONLY when target is hosted.
         feature_env = base_env | dict(
             GITHUB_REF='refs/heads/feature', GITHUB_REF_NAME='feature', GITHUB_REF_PROTECTED='false',
             GITHUB_WORKFLOW_REF=f'{route.REPO}/.github/workflows/sdk-preview-release.yml@refs/heads/feature')
         route.verify_controller(feature_env, 'protocol', 'hosted', request=commits(main_sha=other, ref_sha=sha))
-        # Non-main, unprotected, drifted main, wrong control SHA, or wrong workflow ref must fail closed for local.
+        # Non-main, unprotected tag, drifted main, wrong control SHA, or wrong workflow ref must fail closed for local.
+        tag_env = base_env | dict(
+            GITHUB_REF='refs/tags/v2.11.0', GITHUB_REF_NAME='v2.11.0',
+            GITHUB_WORKFLOW_REF=f'{route.REPO}/.github/workflows/sdk-preview-release.yml@refs/tags/v2.11.0')
         for bad_env, m_sha, r_sha in (
             (feature_env, other, sha),
             (feature_env, sha, sha),
-            (base_env | dict(GITHUB_REF_PROTECTED='false'), sha, sha),
+            (tag_env | dict(GITHUB_REF_PROTECTED='false'), sha, sha),
+            (base_env | dict(GITHUB_REF_PROTECTED='false', CONTROL_SHA=other), sha, sha),
+            (base_env | dict(GITHUB_REF_PROTECTED='false', GITHUB_WORKFLOW_SHA=other), sha, sha),
+            (base_env | dict(GITHUB_REF_PROTECTED='false'), other, sha),
             (base_env | dict(CONTROL_SHA=other), sha, sha),
             (base_env | dict(GITHUB_WORKFLOW_SHA=other), sha, sha),
             (base_env, other, sha),
-            (base_env | dict(GITHUB_REF='refs/tags/v2.11.0', GITHUB_REF_NAME='v2.11.0',
-                             GITHUB_WORKFLOW_REF=f'{route.REPO}/.github/workflows/sdk-preview-release.yml@refs/tags/v2.11.0'),
-             sha, other),
+            (tag_env, sha, other),
             (base_env | dict(GITHUB_WORKFLOW_REF=f'{route.REPO}/.github/workflows/rn-sdk-release.yml@refs/heads/main'), sha, sha),
         ):
             with self.assertRaises(ValueError):

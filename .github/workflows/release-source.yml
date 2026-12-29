@@ -62,7 +62,7 @@ jobs:
                   !/^[1-9][0-9]*$/.test(i.parent) || i.tag !== sha)
                 throw Error('Missing parent or revision')
               if (i.lane === 'local') {
-                if (REF_PROTECTED !== 'true' || (ref !== 'refs/heads/main' && (rn || !tag)))
+                if (ref !== 'refs/heads/main' && (rn || !tag || REF_PROTECTED !== 'true'))
                   throw Error('Untrusted local validation ref')
                 requireMain = true
               }
@@ -75,8 +75,8 @@ jobs:
                   !['push','workflow_dispatch'].includes(p.event) || String(rn ? 0 : p.run_number) !== i.build)
                 throw Error('Unexpected parent')
             } else if (ENTRY === 'rn' && context.payload.inputs?.target) {
-              if (REF_PROTECTED !== 'true' || ref !== 'refs/heads/main')
-                throw Error('Pinned local RN target requires protected main')
+              if (ref !== 'refs/heads/main')
+                throw Error('Pinned local RN target requires exact main')
               requireMain = true
             }
             const commit = async ref => (await github.rest.repos.getCommit({...repo,ref})).data.sha

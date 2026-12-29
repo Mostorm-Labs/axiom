@@ -24,10 +24,16 @@ elif [[ "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/sdk-p
   test "$RUNNER_ENVIRONMENT" = self-hosted
   test "$GITHUB_REPOSITORY/$GITHUB_REPOSITORY_ID" = Mostorm-Labs/axiom/1306396623
   test "$GITHUB_ACTOR" = "$GITHUB_TRIGGERING_ACTOR"
-  test "$GITHUB_REF_PROTECTED" = true
   test "${CONTROL_SHA:-}" = "$GITHUB_SHA"
   case "$GITHUB_EVENT_NAME/$GITHUB_REF" in
-    push/refs/tags/v*|workflow_dispatch/refs/heads/main|workflow_dispatch/refs/tags/v*) ;;
+    push/refs/tags/v*|workflow_dispatch/refs/tags/v*)
+      test "$GITHUB_REF_PROTECTED" = true
+      ;;
+    workflow_dispatch/refs/heads/main)
+      if [[ "${DELIVER:-false}" == true ]]; then
+        test "$GITHUB_REF_PROTECTED" = true
+      fi
+      ;;
     *) exit 1 ;;
   esac
   test "$GITHUB_RUN_ATTEMPT" = 1

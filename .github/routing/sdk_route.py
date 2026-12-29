@@ -183,9 +183,9 @@ def verify_controller(env, role, target, *, request=None):
         raise ValueError('Controller revision drifted')
     if target != 'hosted':
         tag = bool(re.fullmatch(r'refs/tags/v[0-9]+\.[0-9]+\.[0-9]+', ref))
-        if (env.get('GITHUB_REF_PROTECTED') != 'true'
-                or (ref != 'refs/heads/main' and (role in RN_ROLES or not tag))):
-            raise ValueError('Local Mac validation requires protected main or release tag')
+        if ref != 'refs/heads/main':
+            if role in RN_ROLES or not tag or env.get('GITHUB_REF_PROTECTED') != 'true':
+                raise ValueError('Local Mac validation requires exact main or protected release tag')
         main = request('commits/refs/heads/main', actions=False)['sha']
         if main != sha or env.get('CONTROL_SHA') != main or env.get('GITHUB_WORKFLOW_SHA') != main:
             raise ValueError('Local Mac dispatch requires exact current main')

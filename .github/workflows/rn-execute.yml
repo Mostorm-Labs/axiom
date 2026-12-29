@@ -92,7 +92,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/sdk-route.yml
     with:
-      policy: ${{ inputs.target || (github.ref != 'refs/heads/main' || !github.ref_protected) && 'hosted' || '' }}
+      policy: ${{ inputs.target || (github.ref != 'refs/heads/main') && 'hosted' || '' }}
       formal: ${{ inputs.target != '' }}
       role: ${{ matrix.role }}
       build: '0'
@@ -106,7 +106,7 @@ jobs:
       (github.actor == 'github-actions[bot]' || github.actor == (github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan')) &&
       inputs.tag == github.sha && inputs.parent && inputs.build &&
       (inputs.lane == 'hosted' || inputs.lane == 'local' || (inputs.lane == 'blocked' && inputs.role == 'queue-test')) &&
-       inputs.role == 'apple' && (inputs.lane == 'hosted' || (github.ref == 'refs/heads/main' && github.ref_protected))) ||
+       inputs.role == 'apple' && (inputs.lane == 'hosted' || github.ref == 'refs/heads/main')) ||
       (github.repository == 'Mostorm-Labs/axiom' && github.triggering_actor == github.actor &&
       ((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
        (!github.event.repository.private && github.actor == 'luckievan')) &&
@@ -268,9 +268,10 @@ jobs:
                 core.exportVariable('AXIOM_MANUAL_REVIEW', context.sha)
               }
               const {data:main} = await github.rest.repos.getCommit({...context.repo,ref:'refs/heads/main'})
+              const needProtected = context.eventName === 'push' || MAC_JOB === 'native-sdk / native (apple)' || context.ref !== 'refs/heads/main'
               if (main.sha !== context.sha || process.env.CONTROL_SHA !== main.sha ||
                   process.env.GITHUB_WORKFLOW_SHA !== main.sha ||
-                  process.env.GITHUB_REF_PROTECTED !== 'true' ||
+                  (needProtected && process.env.GITHUB_REF_PROTECTED !== 'true') ||
                   (context.ref !== 'refs/heads/main' && !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref)) ||
                   (context.eventName === 'push' && (context.actor !== 'luckievan' || !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref))) ||
                   (['local apple', 'local local-test'].includes(MAC_JOB) && context.ref !== 'refs/heads/main'))
@@ -592,8 +593,8 @@ jobs:
       github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
       github.run_attempt == 1 && github.actor == 'github-actions[bot]' && github.triggering_actor == github.actor &&
       inputs.role == 'owner' && inputs.tag == github.sha && inputs.parent && inputs.build &&
-      (inputs.lane == 'hosted' || (inputs.lane == 'local' && github.ref_protected &&
-       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))))
+      (inputs.lane == 'hosted' || (inputs.lane == 'local' &&
+       (github.ref == 'refs/heads/main' || (github.ref_protected && startsWith(github.ref, 'refs/tags/v')))))
     permissions:
       actions: read
       contents: read
@@ -623,8 +624,8 @@ jobs:
       (github.actor == 'github-actions[bot]' || github.actor == (github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan')) &&
       inputs.tag == github.sha && inputs.parent && inputs.build &&
       (inputs.lane == 'hosted' || (inputs.lane == 'blocked' && inputs.role == 'queue-test') ||
-       (inputs.lane == 'local' && github.ref_protected &&
-        (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/tags/v') && inputs.role != 'local-test')))) &&
+       (inputs.lane == 'local' &&
+        (github.ref == 'refs/heads/main' || (github.ref_protected && startsWith(github.ref, 'refs/tags/v') && inputs.role != 'local-test')))) &&
       contains(fromJSON('["g0","g1","protocol","web","local-test","queue-test"]'), inputs.role)
     permissions:
       actions: read

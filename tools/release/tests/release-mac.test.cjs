@@ -105,11 +105,14 @@ test('checkout and tools require a distinct release proof and never reuse main a
     assert.ok(allowed(host))
     assert.ok(allowed(host,{GITHUB_JOB:'native'}))
     assert.ok(allowed(host,{GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml@refs/heads/main'}))
+    assert.ok(allowed(host,{GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml@refs/heads/main',GITHUB_REF_PROTECTED:'false'}))
     for (const patch of [{AXIOM_RELEASE_MAC_ID:host===mac?'666':'490'},
       {AXIOM_MAIN_MAC_ID:String(host.runner_id),AXIOM_RELEASE_MAC_ID:''},
       {GITHUB_EVENT_NAME:'pull_request'},{GITHUB_TRIGGERING_ACTOR:'other'},{GITHUB_REF:'refs/heads/main'},
       {GITHUB_REF:'refs/heads/feature',GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml@refs/heads/feature'},
-      {GITHUB_REF_PROTECTED:'false'},{CONTROL_SHA:'b'.repeat(40)}])
+      {GITHUB_REF_PROTECTED:'false'},{CONTROL_SHA:'b'.repeat(40)},
+      {GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/rn-sdk-release.yml@refs/heads/main',GITHUB_REF_PROTECTED:'false',CONTROL_SHA:'b'.repeat(40)},
+      {GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@refs/heads/main',GITHUB_JOB:'native',DELIVER:'true',PORTABLE:'true',GITHUB_ACTOR:'luckievan',GITHUB_TRIGGERING_ACTOR:'luckievan',AXIOM_MANUAL_REVIEW:sha,GITHUB_REF_PROTECTED:'false'}])
       assert.equal(allowed(host,patch),false)
   }
   assert.equal(allowed(gin,{DELIVER:'true'}),false)
@@ -564,12 +567,32 @@ test('all self-hosted RN validation and owner jobs reject non-main or drifted re
       assert.equal(output.AXIOM_RELEASE_MAC_ID, '666')
     }
     await check()
+    if (ref === 'refs/heads/main') {
+      // Non-publish local validation on unprotected main is allowed only when live main, control and workflow SHA all match.
+      await check({GITHUB_REF_PROTECTED:'false'})
+    } else {
+      await assert.rejects(check({GITHUB_REF_PROTECTED:'false'}), /Untrusted native revision/)
+    }
     await assert.rejects(check({}, {ref:'refs/heads/feature'}), /Untrusted native revision/)
-    await assert.rejects(check({GITHUB_REF_PROTECTED:'false'}), /Untrusted native revision/)
     await assert.rejects(check({CONTROL_SHA:'c'.repeat(40)}), /Untrusted native revision/)
     await assert.rejects(check({GITHUB_WORKFLOW_SHA:'c'.repeat(40)}), /Untrusted native revision/)
     await assert.rejects(check({}, {}, 'c'.repeat(40)), /Untrusted native revision/)
   }
+  // Manual full delivery on main MUST still require GITHUB_REF_PROTECTED=true (never loosened).
+  const manualJob = {...base, ...gin, run_id:77, head_branch:'main', head_sha:sha,
+    labels:[...base.labels, 'mac-ci-arm64-03'], name:'sdk / native-sdk / native (apple)'}
+  await assert.rejects(native(
+    {rest:{repos:{getCommit:async()=>({data:{sha, commit:{tree:{sha:tree}}}})}},
+     request:async()=>({data:{total_count:1, jobs:[manualJob]}})},
+    {runId:77, sha, ref:'refs/heads/main', actor:'luckievan', eventName:'workflow_dispatch',
+     payload:{inputs:{reviewed_sha:sha}}},
+    {info(){}, exportVariable(){}},
+    {env:{GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@refs/heads/main',
+      GITHUB_REPOSITORY:'Mostorm-Labs/axiom', GITHUB_REPOSITORY_ID:'1306396623', GITHUB_RUN_ATTEMPT:'1',
+      GITHUB_REF_NAME:'main', MAC_JOB:'native-sdk / native (apple)', MAC_SCOPE:'03',
+      GITHUB_REF_PROTECTED:'false', GITHUB_WORKFLOW_SHA:sha, CONTROL_SHA:sha, RUNNER_NAME:gin.runner_name,
+      RUNNER_ENVIRONMENT:'self-hosted', RUNNER_OS:'macOS', RUNNER_ARCH:'ARM64'}},
+    fn=>fn()), /Unreviewed manual Apple producer/)
   assert.match(rn, /Validation tree changed[\s\S]*mac-capacity\.sh/)
 })
 
