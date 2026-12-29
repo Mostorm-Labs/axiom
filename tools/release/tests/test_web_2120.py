@@ -115,5 +115,14 @@ class WebEvidence(TestCase):
             for job in jobs:
                 with patch.dict(job, conclusion='skipped'), self.assertRaises(ValueError):
                     gate.verify_tools(r, 'control')
-            with patch.dict(run, status='completed', conclusion='cancelled'), self.assertRaises(ValueError):
+            jobs.extend([dict(name='headless / Hosted Mac verification', conclusion='cancelled'),
+                         dict(name='pr-gate', conclusion='failure')])
+            with patch.dict(run, status='completed', conclusion='cancelled'):
                 gate.verify_tools(r, 'control')
+                for outcome in ('cancelled', 'failure', 'skipped', None):
+                    with patch.dict(jobs[4], conclusion=outcome), self.assertRaises(ValueError):
+                        gate.verify_tools(r, 'control')
+                with patch.dict(jobs[4]['steps'][1], conclusion='failure'), self.assertRaises(ValueError):
+                    gate.verify_tools(r, 'control')
+                with patch.dict(jobs[5], conclusion='failure'), self.assertRaises(ValueError):
+                    gate.verify_tools(r, 'control')

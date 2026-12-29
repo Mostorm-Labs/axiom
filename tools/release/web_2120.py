@@ -159,10 +159,13 @@ def verify_tools(r, control):
     require(set(r) == set(PR309) and type(r['pr']) is int and r['pr'] > 309 and r['base'] == CONTROL
             and r['merge'] == control and type(r['checks']) is int and r['checks'] > 0
             and all(re.fullmatch('[a-f0-9]{40}', r[k]) for k in ('tested', 'tree', 'head')))
-    run, jobs = verify_bridge(r, 'luckievan/web-2120-control-proof', 3)
+    _, jobs = verify_bridge(r, 'luckievan/web-2120-control-proof', 3)
     # The three-file tool change is qualified by its own applicable jobs.
-    require((run['status'], run['conclusion']) in (('in_progress', None), ('queued', None), ('completed', 'success'))
-            and all(j['conclusion'] in (None, 'success', 'skipped') for j in jobs))
+    # Cancellation of unrelated platforms can fail pr-gate. Never substitute
+    # that aggregate (or a successful run) for the required tool evidence.
+    for job in jobs:
+        if job['name'] != 'pr-gate':
+            require(job['conclusion'] in (None, 'success', 'skipped', 'cancelled'))
     for name in ('classify', 'ci', 'docs', 'admission-fixtures', 'release'):
         job, = [j for j in jobs if j['name'] == name]
         require(job['status'] == 'completed' and job['conclusion'] == 'success')

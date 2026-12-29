@@ -239,7 +239,9 @@ pr-gate 失败，容量恢复 52637825187 跳过。固定 54 项结论及本轮 
 
 main 仅接续三文件工具 PR，第一亲为 #309 实合。独立核实唯一首轮、来源、
 合成与实合签验关系、无阻塞意见及强制规则，要求 classify、ci、docs、
-admission-fixtures 和 release 成功，拒绝已失败或取消的运行，无需等待聚合结果。
+admission-fixtures 和 release 成功。直接核验适用作业和发布测试，缺失、失败、
+跳过或取消均拒绝。无关平台取消及由此产生的汇总结论不作为单发判据。
+受信端须核实取消范围和原因，其他作业实际失败仍阻断。
 受信端核实新独审后将其摘要及关系写入 continuation.review 和 controlPR，
 新增 continuation.prior 保存 #309 的 instruction、review 和 controlPR。
 沿用 #306 数据分支及原登记、验包、防重要求。不得使用旧记录。
