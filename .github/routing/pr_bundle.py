@@ -279,7 +279,10 @@ def reopen(env, *, get=None, run_node=None, install_fn=None):
             '--test-reporter=tap', '--test-reporter-destination=' + str(tap),
             '--test-reporter=./tools/ci/mac_report.mjs', '--test-reporter-destination=' + str(counts_file),
             browser_test]
-    run_env = {**env, 'AXIOM_W5_WEB_SDK': str(installed_sdk),
+    safe_env = {k: env[k] for k in ('PATH', 'HOME', 'TMPDIR', 'TEMP', 'TMP', 'LANG',
+                                    'SSL_CERT_FILE', 'NODE_OPTIONS') if k in env}
+    run_env = {**safe_env,
+               'AXIOM_W5_WEB_SDK': str(installed_sdk),
                'AXIOM_W5_CHROME': env['AXIOM_W5_CHROME'],
                'AXIOM_W5_BROWSER_STAGE': 'reopen',
                'AXIOM_W5_BROWSER_OUT': str(browser_out.resolve(strict=True)),

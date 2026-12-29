@@ -500,6 +500,9 @@ class BundleTests(TestCase):
             def fake_node(argv, cwd, env):
                 self.assertEqual(env['AXIOM_W5_BROWSER_STAGE'], 'reopen')
                 self.assertEqual(Path(env['AXIOM_W5_BROWSER_OUT']).read_text(), browser_out_json)
+                for secret_key in ('GH_TOKEN', 'GITHUB_TOKEN', 'GITHUB_OUTPUT', 'GITHUB_ENV',
+                                   'GITHUB_PATH', 'GITHUB_STEP_SUMMARY', 'ACTIONS_RUNTIME_TOKEN'):
+                    self.assertNotIn(secret_key, env)
                 (cwd / 'out/reopen.tap').write_text('# pass 1\n# fail 0\n# skipped 0\n# cancelled 0\n# todo 0\n')
                 (cwd / 'out/reopen.counts').write_text(json.dumps({'packages/axiom-mcp/test/headless-browser.test.mjs': 1}))
 
@@ -508,7 +511,10 @@ class BundleTests(TestCase):
                               GITHUB_SHA=merge, GITHUB_REF='refs/pull/9/merge',
                               PARENT='1', BASE=base, HEAD=head, MERGE=merge,
                               EVIDENCE=json.dumps(proof), WORKSPACE=str(workspace),
-                              AXIOM_W5_CHROME='/usr/bin/google-chrome', REVIEW=f'{base}:{head}')
+                              AXIOM_W5_CHROME='/usr/bin/google-chrome', REVIEW=f'{base}:{head}',
+                              GH_TOKEN='secret-gh', GITHUB_TOKEN='secret-gt', GITHUB_OUTPUT='/tmp/out',
+                              GITHUB_ENV='/tmp/env', GITHUB_PATH='/tmp/path',
+                              GITHUB_STEP_SUMMARY='/tmp/sum', ACTIONS_RUNTIME_TOKEN='secret-art')
             bp = self.bundle.reopen(reopen_env, get=fake_get, run_node=fake_node, install_fn=fake_install)
             self.assertEqual(bp, ':'.join(('1', '31', merge, tree, web_digest, browser_in_inner, browser_out_sha, 'linux-chrome')))
             # Wrong host / tampered evidence / failed TAP must reject.
