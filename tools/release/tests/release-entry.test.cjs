@@ -101,7 +101,7 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
   for (const line of normal.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
     assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.10\.12' && github.ref_protected/)
   }
-  for (const [file,keys] of [['sdk-execute',[...publication,handoff]],['rn-execute',[store]]]) {
+  for (const [file,keys] of [['sdk-execute',[...publication,handoff,'AXIOM_WINDOWS_RELAY_IDENTITY']],['rn-execute',[store]]]) {
     const declarations = bindings(file,'workflow_call',keys)
     for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff].includes(key)))
   }
@@ -131,7 +131,7 @@ test('age is staged before every sealed operation, outside identity and token st
     const stage = body.search(/- [*&]stage-age\n/)
     assert.ok(stage > body.indexOf('steps:') && stage < body.indexOf(operation), name)
   }
-  assert.match(sdkJob('build-windows'), /steps: \*producer-steps/)
+  assert.match(sdkJob('build-windows'), /round.ps1 signed[\s\S]*age_tool.py prepare[\s\S]*local_delivery upload/)
   const native = job('rn-execute','native')
   isolated(native)
   assert.ok(native.indexOf('age_tool.py prepare') < native.indexOf('tools.release.local_delivery apple'))

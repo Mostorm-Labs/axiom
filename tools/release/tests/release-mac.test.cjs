@@ -165,8 +165,8 @@ test('hosted release routes never request a local regression child or remote cle
   const nested = rn.split('\n  native:\n')[1].split('\n    permissions:')[0]
   assert.match(nested, /!inputs.release_build_number && github.event_name == 'workflow_dispatch'/)
   assert.match(nested, /inputs.owner == 'hosted' &&\s+inputs.reviewed_sha == github.sha && inputs.release_build_number == format/)
-  assert.doesNotMatch(sdk, /windows-ci-0|desktop_packet|desktop-(ready|accept|preflight)|g0-physical|\.github\\desktop\\(dispatch|share|verify)|Session 1|AXIOM_DESKTOP|nearcast-tx-release-service/)
-  assert.match(sdk, /build-windows:\n[\s\S]*?runs-on: windows-2025\n[\s\S]*?steps: \*producer-steps/)
+  assert.doesNotMatch(sdk, /windows-ci-02|desktop_packet|desktop-(ready|accept|preflight)|g0-physical|Session 1|AXIOM_DESKTOP|nearcast-tx-release-service/)
+  assert.match(sdk, /validate-windows:\n[\s\S]*?runs-on: windows-2025\n[\s\S]*?steps: \*producer-steps/)
   assert.match(sdk, /build_preview\.py --platform windows .*--output "%ROOT%\\packages"[\s\S]*WINDOWS_PROOF=[\s\S]*local_delivery windows/)
   assert.match(yaml('g0-physical'), /workflow_dispatch:/)
   for(const name of ['share','dispatch','receive'])
@@ -219,7 +219,7 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
 
 test('the protected tag writes Web first and only advances from verified results',()=>{
   const job = name => sdk.split('\n  '+name+':\n')[1].split(/\n  \S/)[0]
-  const run = (name, overrides={}, event={}) => {
+  const run = (name, overrides={}, event={}, inputs={}) => {
     const source = job(name).split('    if: >-\n')[1].split(/\n    \S/)[0]
       .replace(/needs\.([\w-]+)/g,"needs['$1']")
     const success = {result:'success',outputs:{recipient:'release',owner:'hosted',proof:'proof',metadata:'metadata',
@@ -229,7 +229,8 @@ test('the protected tag writes Web first and only advances from verified results
     if ('release-semantic' in needs) needs['release-semantic']={result:'skipped'}
     Object.assign(needs, overrides)
     return new Function('github','needs','inputs','cancelled','startsWith','return ('+source+')')(
-      {event_name:'push',repository:'Mostorm-Labs/axiom',ref:'refs/tags/v2.10.12',ref_protected:true,...event},needs,{},()=>false,(s,p)=>s.startsWith(p))
+      {event_name:'push',repository:'Mostorm-Labs/axiom',repository_id:'1306396623',actor:'luckievan',actor_id:'136231429',
+       triggering_actor:'luckievan',run_attempt:1,workflow_sha:'abc',sha:'abc',ref:'refs/tags/v2.10.12',ref_protected:true,...event},needs,inputs,()=>false,(s,p)=>s.startsWith(p))
   }
   for (const scope of ['true','false','']) {
     assert.equal(run('publish-mcp',{'verify-release':{result:'success',outputs:{include_mcp:scope}}}),scope==='true')
@@ -257,6 +258,22 @@ test('the protected tag writes Web first and only advances from verified results
   for(const event of [{ref_protected:false},{ref:'refs/tags/v2.10.2'},{event_name:'workflow_dispatch'}])
     assert.ok(!run('publish-web-first',{},event))
   assert.ok(!run('publish-web-first',{identity:{result:'success',outputs:{recipient:''}}}))
+  for (const event of [{actor_id:'1'}, {event_name:'pull_request'}, {ref_protected:false},
+                       {ref:'refs/heads/main'}, {run_attempt:2}, {workflow_sha:'other'}])
+    assert.ok(!run('build-windows',{},event))
+  assert.ok(!run('validate-windows'))
+  const manual = {event_name:'workflow_dispatch'}
+  const publish = {publish_release:true, reviewed_sha:'abc', web_preview:'off'}
+  assert.ok(run('build-windows',{},manual,publish))
+  assert.ok(!run('validate-windows',{},manual,publish))
+  assert.ok(!run('build-windows',{},manual,{...publish,reviewed_sha:'other'}))
+  assert.ok(!run('build-windows',{},manual,{...publish,publish_release:false}))
+  assert.ok(run('validate-windows',{},manual,{...publish,publish_release:false}))
+  const gates = {'release-semantic':{result:'success'}}
+  assert.ok(run('handoff',gates,manual,publish))
+  for (const predecessor of ['build-windows','windows-relay'])
+    for (const result of ['failure','skipped','cancelled'])
+      assert.ok(!run('handoff',{...gates,[predecessor]:{result}},manual,publish))
   for(const name of ['build-windows','native-sdk']) {
     assert.ok(run(name))
     assert.doesNotMatch(job(name),/publish-web-first/)
@@ -459,4 +476,21 @@ test('cleanup aggregation rejects another attempt, missing receipts and cancella
       {outputs:{}},{outputs:{cleanup:needs[name].outputs.cleanup.replace('42:1','42:2')}}])
       assert.notEqual(run({...needs,[name]:{...needs[name],...patch}}),0)
   }
+})
+
+test('CI-01 requires a single live assignment and exact tag and main before checkout', async()=>{
+  const body = sdk.split('      - name: Require live main and tag before checkout')[1]
+    .split('          script: |\n')[1].split('      - id: source')[0]
+  const verify = new AsyncFunction('github','context',body)
+  const ctx = {runId:77,sha:'abc',ref:'refs/tags/v9.8.7'}
+  const job = {run_id:77,run_attempt:1,runner_id:464,runner_name:'windows-ci-01',
+    runner_group_name:'windows-build-signing',head_sha:'abc',status:'in_progress',name:'sdk / Build and verify windows'}
+  const check = (jobs,stale) => verify({
+    request:async()=>({data:{total_count:jobs.length,jobs}}),
+    rest:{repos:{getCommit:async({ref})=>({data:{sha:ref===stale?'old':ctx.sha}})}}
+  },ctx)
+  await check([job])
+  for (const rows of [[],[job,job],...Object.keys(job).map(key=>[{...job,[key]:'wrong'}])])
+    await assert.rejects(check(rows))
+  for (const ref of ['refs/heads/main',ctx.ref]) await assert.rejects(check([job],ref))
 })

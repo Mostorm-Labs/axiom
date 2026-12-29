@@ -38,7 +38,7 @@ $scheduler = Measure-Check 'Task Scheduler service' { (Get-Service Schedule).Sta
 $console = Measure-Check 'Session 1 active and unlocked' {
     Initialize-AxiomConsole
     # Initial main admission only. All identity, idle and packet checks follow.
-    if ($env:GITHUB_JOB -ceq 'rehearse' -and !$Recheck) { return Wait-AxiomConsole }
+    if ($env:GITHUB_JOB -cin 'rehearse','build-windows' -and !$Recheck) { return Wait-AxiomConsole }
     [AxiomConsole]::Ready()
 }
 $tasksIdle = Measure-Check 'Axiom scheduled tasks idle and readable' {
@@ -106,6 +106,7 @@ $parsed = Measure-Check 'Public certificate readable and parseable' {
 } -enabled ($directorySafe -and $leafSafe)
 $machinePin = [Environment]::GetEnvironmentVariable('AXIOM_WINDOWS_SIGNER_SHA256','Machine')
 $hasPin = [bool]($machinePin -or $env:WINDOWS_SIGNER_SHA256)
+if ($env:GITHUB_JOB -ceq 'build-windows' -and !$hasPin) { throw 'Release requires an independent signer pin' }
 $pinLabel = if ($hasPin) { 'Public leaf matches configured pins' } else { 'Public leaf digest computed (no independent pin)' }
 $pin = Measure-Check $pinLabel {
     $digest = Get-LeafDigest $state.leaf

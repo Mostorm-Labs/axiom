@@ -354,7 +354,7 @@ class GateTests(unittest.TestCase):
         hosted = (ROOT / ".github/workflows/sdk-execute.yml").read_text()
         guard = hosted.split("    steps: &producer-steps\n", 1)[1].split("\n      - ", 1)[0]
         self.assertIn("github-hosted/Windows/X64", guard)
-        self.assertIn("$env:GITHUB_JOB -cne 'build-windows'", guard)
+        self.assertIn("$env:GITHUB_JOB -cne 'validate-windows'", guard)
         self.assertIn("$env:PARENT_RUN -cne $env:GITHUB_RUN_ID", guard)
         local = (ROOT / ".github/workflows/main-local-win.yml").read_text()
         step = local.split("      - name: Verify Windows desktop machine before checkout\n")[1]

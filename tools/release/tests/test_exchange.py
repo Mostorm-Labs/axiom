@@ -91,7 +91,7 @@ class Exchange(TestCase):
         for role, names in delivery.delivery_roles().items():
             files, ids[role] = self.packet(role, names)
             receipts[role] = dict(delivery.identity(), role=role, digests=files)
-        receipts['windows']['authenticode'] = 'not-performed'
+        receipts['windows']['authenticode'] = 'verified'
         os.environ['ARTIFACTS'] = json.dumps(ids)
         for bad in (dict(receipts, winrn={}), {k: v for k, v in receipts.items() if k != 'apple'}):
             with self.assertRaisesRegex(ValueError, 'Incomplete'):
@@ -132,11 +132,11 @@ class Exchange(TestCase):
         self.assertEqual(x.digest(browser / ARCHIVE), receipts['web']['digests'][ARCHIVE])
         os.environ['ARTIFACTS'] = json.dumps(ids)
         for role in ('windows',):
-            for status in (None, 'verified'):
+            for status in (None, 'not-performed'):
                 receipts[role]['authenticode'] = status
                 with self.assertRaisesRegex(ValueError, 'Authenticode receipt'):
                     delivery.combine(receipts, self.root / 'wrong')
-            receipts[role]['authenticode'] = 'not-performed'
+            receipts[role]['authenticode'] = 'verified'
 
         # Protocol is sealed separately. A receipt from the other MCP plan must fail.
         web = receipts['web']['digests'].copy()
@@ -230,50 +230,35 @@ class Exchange(TestCase):
             x.restore({}, self.root)
 
     @patch.object(delivery, 'release_plan', return_value={'unsignedWindows'})
-    def test_preserve_binaries_and_report_no_authenticode_only_for_this_release(self, _):
-        env = dict(RUNNER_ENVIRONMENT='github-hosted', RUNNER_OS='Windows', RUNNER_ARCH='X64',
-                   DELIVER='true', ROOT=str(self.root), GITHUB_OUTPUT=str(self.root/'outputs'),
-                   GITHUB_STEP_SUMMARY=str(self.root/'summary'))
+    def test_legacy_waiver_cannot_authorize_a_hosted_build(self, _):
         payload = self.root / 'axiom.dll'
         payload.write_bytes(b'existing bytes')
-        folder = self.root / 'packages'
-        folder.mkdir(parents=True)
-        with zipfile.ZipFile(folder/'axiom-sdk-windows.zip', 'w') as z:
-            z.writestr('bin/axiom.dll', payload.read_bytes())
-        with zipfile.ZipFile(folder/'axiom-demo-windows.zip', 'w') as z:
-            z.writestr('axiom.dll', payload.read_bytes())
-            z.writestr('axiom_example.exe', b'demo')
-        with patch.dict(os.environ, env, GITHUB_JOB='build-windows'), patch.object(subprocess, 'run') as cmd:
-            self.assertFalse(delivery.sign_windows('windows', payload))
-            with patch.dict(os.environ, WINDOWS_SIGNER_SHA256='a'*64):
-                self.assertFalse(delivery.sign_windows('windows', payload))
-            self.assertEqual(payload.read_bytes(), b'existing bytes')
-            proof = self.root/'windows-consumers.json'
-            os.environ['WINDOWS_PROOF'] = str(proof)
-            with self.assertRaises(FileNotFoundError):
-                delivery.record('windows')
-            record = dict(revision=SHA, version=delivery.read_identity(delivery.REPO)['displayVersion'],
-                          run=RUN, digests={a.name:x.digest(a) for a in folder.glob('*.zip')})
-            for change in [dict(revision='b'*40), dict(version='2.10.12.99'), dict(run='999'), dict(digests={})]:
-                proof.write_text(json.dumps(record | change))
-                with self.assertRaisesRegex(ValueError, 'consumer proof'):
-                    delivery.record('windows')
-            proof.write_text(json.dumps(record))
-            with patch('tools.release.candidate.inspect', return_value={'windows': '1'*64}):
-                delivery.record('windows')
-            record = json.loads((self.root/'outputs').read_text().split('=', 1)[1])
-            self.assertEqual(record['authenticode'], 'not-performed')
-            self.assertIn('not performed', (self.root/'summary').read_text())
-            for change in [dict(GITHUB_EVENT_NAME='pull_request'), dict(GITHUB_REF_PROTECTED='false'),
-                           dict(GITHUB_RUN_ATTEMPT='2'), dict(DELIVER='false'), dict(PORTABLE='false'),
-                           dict(GITHUB_WORKFLOW_REF='other'), dict(GITHUB_JOB='native'),
-                           dict(RUNNER_ENVIRONMENT='self-hosted', RUNNER_NAME='windows-ci-02'),
-                           dict(AXIOM_RECIPIENT=''), dict(GITHUB_REPOSITORY_ID='1'), dict(AXIOM_BUILD_NUMBER='1')]:
-                with patch.dict(os.environ, change), self.assertRaises(ValueError):
-                    delivery.sign_windows('windows', payload)
-            with patch.dict(os.environ, GITHUB_JOB='native'), self.assertRaises(ValueError):
-                delivery.sign_windows('winrn', payload)
-            cmd.assert_not_called()
+        with patch.dict(os.environ, RUNNER_OS='Windows', GITHUB_JOB='build-windows', DELIVER='true'):
+            with self.assertRaises(ValueError):
+                delivery.sign_windows('windows', payload)
+            with self.assertRaises(ValueError):
+                delivery.verify_windows_payloads('windows', {})
+
+    def test_manual_relay_only_restores_this_signed_pair(self):
+        from tools.release import candidate
+        os.environ.update(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_JOB='build-windows')
+        files, packet = self.packet('windows', delivery.ROLES['windows'])
+        item = dict(delivery.identity(), role='windows', digests=files, authenticode='verified',
+                    contract=candidate.contract('windows'), graphs={'windows': 'a'*64})
+        os.environ.update(GITHUB_JOB='windows-relay', WINDOWS_RECEIPT=json.dumps(item), WINDOWS_PACKET=packet)
+        uploads = {}
+        def put(method, path, kind):
+            self.assertEqual((method, kind), ('PUT', 'delivery'))
+            uploads[path.name] = x.digest(path)
+        with patch('tools.release.portable_delivery.current', side_effect=put):
+            delivery.relay()
+            self.assertEqual(uploads, files)
+            uploads.clear()
+            for change in [dict(run='1'), dict(authenticode='not-performed'), dict(buildNumber=0),
+                           dict(digests=dict.fromkeys(files, 'b'*64)), dict(revision='f'*40)]:
+                with patch.dict(os.environ, WINDOWS_RECEIPT=json.dumps(item | change)), self.assertRaises(ValueError):
+                    delivery.relay()
+            self.assertFalse(uploads)
 
     def test_only_dedicated_windows_signing_context(self):
         payload = self.root / 'axiom.dll'

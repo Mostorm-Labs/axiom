@@ -49,7 +49,7 @@ class Candidate(TestCase):
             item = dict(delivery.identity(), role=role, graphs=graphs, contract=candidate.contract(role),
                         digests=dict.fromkeys(files, "a"*64))
             if role == "windows":
-                item["authenticode"] = "not-performed" if delivery.unsigned_windows_tag() else "verified"
+                item["authenticode"] = "verified"
             needs[job]["outputs"].update({role: json.dumps(item), role + "_packet": str(i)+":"+str(i)*64})
         return needs
 
@@ -83,7 +83,7 @@ class Candidate(TestCase):
                 candidate.validate_receipts(bad, ENV)
         for key, value in (("run", "1"), ("revision", "b"*40), ("role", "web"), ("buildNumber", 0),
                            ("sdk_version", "2.0.0.0"), ("contract", candidate.contract("apple")),
-                           ("graphs", {"windows": "invalid"}), ("digests", {}), ("authenticode", "invalid")):
+                           ("graphs", {"windows": "invalid"}), ("digests", {}), ("authenticode", "not-performed")):
             bad = deepcopy(needs)
             out = bad["build-windows"]["outputs"]
             out["windows"] = json.dumps(json.loads(out["windows"]) | {key: value})

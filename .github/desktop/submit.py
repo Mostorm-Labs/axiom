@@ -83,7 +83,10 @@ def prepare(tests, build, output, revision, env):
 
 from ci01 import qualified
 if qualified(os.environ):
-    pass
+    # CI-01 must first exercise the unsigned installation. The public age
+    # recipient is supplied to local_delivery only after both desktop rounds.
+    if os.getenv('AXIOM_RECIPIENT'):
+        raise RuntimeError('Premature desktop delivery')
 elif os.getenv('PORTABLE') == 'true':
     if (os.environ['RUNNER_ENVIRONMENT'] != 'github-hosted' or os.environ['GITHUB_REPOSITORY_ID'] != '1306396623'
             or (os.environ['RUNNER_OS'], os.environ['RUNNER_ARCH']) != ('Windows', 'X64')

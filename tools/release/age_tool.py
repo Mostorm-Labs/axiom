@@ -122,6 +122,10 @@ def cache_root():
         raise ValueError('invalid runner temp')
     if os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted':
         return temp / 'axiom-age'
+    if os.getenv('GITHUB_JOB') == 'build-windows':
+        import runpy
+        if runpy.run_path(str(Path(__file__).with_name('windows_source.py')))['release'](os.environ):
+            return temp / ('sdk-' + os.environ['GITHUB_RUN_ID']) / 'age'
     raise ValueError('unexpected age runner')
 
 

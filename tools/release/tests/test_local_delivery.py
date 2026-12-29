@@ -126,6 +126,7 @@ class DeliveryTest(TestCase):
                             digests[name] = sha256(release/name)
                             delivery.save(release/name, digests[name])
                         receipts[role] = dict(delivery.identity(), role=role, digests=digests)
+                    receipts['windows']['authenticode'] = 'verified'
                     checkout.rmdir()
                     scratch.rmdir()
                 result = delivery.combine(receipts, root/'verified')

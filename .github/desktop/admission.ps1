@@ -34,8 +34,21 @@ function Assert-Admission {
     $job = $env:GITHUB_JOB
     if ($sha -cnotmatch '^[0-9a-f]{40}$' -or $env:GITHUB_WORKFLOW_SHA -cne $sha -or
         $env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or
-        $job -cnotin 'deploy','rehearse','diagnostic','startup' -or (git rev-parse HEAD) -cne $sha) { throw 'Checkout' }
+        $job -cnotin 'deploy','rehearse','diagnostic','startup','build-windows' -or (git rev-parse HEAD) -cne $sha) { throw 'Checkout' }
     $run = Read-Api "actions/runs/$env:GITHUB_RUN_ID"
+    if ($job -ceq 'build-windows') {
+        if ($env:GITHUB_REF -cnotmatch '^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' -or
+            $env:CONTROL_SHA -cne $sha -or $env:GITHUB_REF_PROTECTED -cne 'true' -or
+            $run.path -cne '.github/workflows/sdk-preview-release.yml' -or
+            $run.head_sha -cne $sha -or $run.repository.id -ne 1306396623 -or $run.head_repository.id -ne 1306396623 -or
+            $run.actor.id -ne 136231429 -or $run.triggering_actor.id -ne 136231429 -or
+            "$($run.id)" -cne $env:GITHUB_RUN_ID -or $run.run_attempt -ne 1 -or $run.status -cne 'in_progress' -or
+            "refs/tags/$($run.head_branch)" -cne $env:GITHUB_REF -or $run.event -cne $env:GITHUB_EVENT_NAME -or
+            $run.event -cnotin 'push','workflow_dispatch' -or "$($run.run_number)" -cne $env:AXIOM_BUILD_NUMBER -or
+            (Read-Api 'git/ref/heads/main').object.sha -cne $sha -or
+            (Read-Api "commits/$env:GITHUB_REF").sha -cne $sha) { throw 'Release' }
+        return
+    }
     if (!(Test-TrustedRun $run) -or "$($run.id)" -cne $env:GITHUB_RUN_ID -or
         $run.status -cne 'in_progress' -or $env:GITHUB_REF -cne "refs/heads/$($run.head_branch)") { throw 'Run' }
     if ($run.head_branch -ceq $branch) {

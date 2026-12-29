@@ -105,7 +105,10 @@ def binding(role, files):
     run, sha, tag = e['GITHUB_RUN_ID'], e['GITHUB_SHA'], e['GITHUB_REF']
     require(e['GITHUB_REPOSITORY_ID'] == '1306396623' and e['GITHUB_REPOSITORY'] == REPO
             and e['GITHUB_RUN_ATTEMPT'] == '1' and e['GITHUB_REF_PROTECTED'] == 'true'
-            and e['GITHUB_EVENT_NAME'] == 'push' and re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', tag)
+            and (e['GITHUB_EVENT_NAME'] == 'push' or
+                 (role == 'windows' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
+                  and e['GITHUB_JOB'] in ('build-windows', 'windows-relay')))
+            and re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', tag)
             and e['GITHUB_WORKFLOW_REF'] == REPO + '/.github/workflows/sdk-preview-release.yml@' + tag
             and re.fullmatch('[1-9][0-9]*', run) and re.fullmatch('[0-9a-f]{40}', sha)
             and re.fullmatch('[1-9][0-9]*', e['GITHUB_RUN_NUMBER'])
@@ -157,8 +160,10 @@ def restore(entries, directory):
     e = os.environ
     require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'Linux'
             and e.get('RUNNER_ARCH') == 'X64'
-            and e.get('GITHUB_JOB') in ('verify-release', 'publish-web-first', 'publish',
-                                        'publish-mcp', 'publish-protocol'))
+            and ((e.get('GITHUB_JOB') in ('verify-release', 'publish-web-first', 'publish',
+                                          'publish-mcp', 'publish-protocol') and e['GITHUB_EVENT_NAME'] == 'push')
+                 or (e.get('GITHUB_JOB') == 'windows-relay' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
+                     and set(entries) == {'windows'})))
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         binary = install(tmp)

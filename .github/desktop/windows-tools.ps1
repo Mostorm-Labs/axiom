@@ -12,7 +12,7 @@ $vc = (Get-Item $cl).Directory.Parent.Parent.Parent.Parent.Parent.Parent.FullNam
 "VCVARS=$vc\Auxiliary\Build\vcvars64.bat" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
 $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
 mkdir $root | Out-Null
-$ci01 = $env:RUNNER_NAME -ceq 'windows-ci-01' -and $env:GITHUB_JOB -ceq 'rehearse'
+$ci01 = $env:RUNNER_NAME -ceq 'windows-ci-01' -and $env:GITHUB_JOB -cin 'rehearse','build-windows'
 if ($ci01) {
   $env:TEMP = $env:TMP = (New-Item -ItemType Directory "$root\tmp").FullName
   "TEMP=$env:TEMP","TMP=$env:TMP" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV

@@ -66,7 +66,8 @@ exit 0
             $saved[$key] = [Environment]::GetEnvironmentVariable($key)
             [Environment]::SetEnvironmentVariable($key,$settings[$key])
         }
-        foreach ($case in 'success','second','timestamp','cleanup') {
+        foreach ($case in 'success','release','second','timestamp','cleanup') {
+            $env:GITHUB_JOB = if ($case -eq 'success') { 'rehearse' } else { 'build-windows' }
             $calls = [Collections.Generic.List[string]]::new()
             $failed = $false
             try { Invoke-ProductPair }
@@ -76,7 +77,7 @@ exit 0
                 timestamp { 'prepare EXE' }
                 default { 'prepare EXE DLL commit' }
             }
-            if ($failed -ne ($case -ne 'success') -or ($calls -join ' ') -cne $wanted -or
+            if ($failed -ne ($case -notin 'success','release') -or ($calls -join ' ') -cne $wanted -or
                 (Test-Path "$env:ROOT/product")) { throw "Product regression $case" }
         }
     } finally {
