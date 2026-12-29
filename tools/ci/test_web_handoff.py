@@ -189,6 +189,50 @@ class Join(TestCase):
             self.join()
         self.assertFalse(self.dest.exists())
 
+    def fourth_attempt(self):
+        # Run 52332346688: three unassigned Macs, one successful Linux build.
+        self.run.update(run_attempt=4)
+        for number in range(1, 5):
+            mac = dict(self.mac, run_attempt=number, id=10*number)
+            if number < 4:
+                mac.update(status='completed', conclusion='cancelled', steps=[], runner_id=0, runner_name='')
+            web = dict(self.web, run_attempt=number, id=10*number+1,
+                       created_at='01' if number == 1 else f'{number+3:02}')
+            self.jobs[number] = [mac, web]
+
+    def test_fourth_attempt_finds_original_web(self):
+        self.fourth_attempt()
+        self.assertEqual(self.join()[0], '7:merge:1:' + self.inner)
+        self.assertEqual((self.dest / 'axiom-sdk-js.zip').read_bytes(), b'installed')
+
+    def test_fourth_attempt_refuses_broken_chain(self):
+        for change, reason in (
+                (lambda jobs: jobs[0].update(runner_id=9), 'unassigned Mac'),
+                (lambda jobs: jobs.pop(), 'wrong-platform'),
+                (lambda jobs: jobs[1].update(steps=[dict(name='changed')]), 'Unverified carried'),
+                (lambda jobs: jobs[1].update(head_sha='other'), 'unrelated')):
+            with self.subTest(reason=reason):
+                self.fourth_attempt()
+                change(self.jobs[2])
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.join()
+                self.assertFalse(self.dest.exists())
+
+    def test_fourth_attempt_rechecks_chain_after_download(self):
+        self.fourth_attempt()
+        fetch = self.fetch
+
+        def changed(path):
+            data = fetch(path)
+            if path == 'artifacts/88/zip':
+                self.jobs[2][1]['id'] += 1
+            return data
+
+        self.fetch = changed
+        with self.assertRaisesRegex(ValueError, 'changed during download'):
+            self.join()
+        self.assertFalse(self.dest.exists())
+
     def test_recovery_requires_unassigned_mac_and_no_new_producer(self):
         self.run.update(run_attempt=2)
         copy = dict(self.web, run_attempt=2, created_at='04')

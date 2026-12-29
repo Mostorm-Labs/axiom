@@ -69,7 +69,9 @@ def producer(get, run, attempt, head, runner):
     # a completed-before-created copy through a chain of unassigned Macs.
     copied = None
     job_ids = []
-    for number in range(attempt, max(0, attempt - 3), -1):
+    # The live run bounds the search, not the automatic retry budget.
+    # A manual Mac retry can carry the same Web build beyond attempt three.
+    for number in range(attempt, 0, -1):
         page = get(f'runs/{run}/attempts/{number}/jobs?per_page=100')
         jobs = page['jobs']
         if len(jobs) != page['total_count'] or any(
