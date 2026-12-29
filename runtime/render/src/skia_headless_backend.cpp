@@ -1503,7 +1503,7 @@ void drawTransientChrome(SkCanvas& canvas, const FramePlan& plan, const EditingO
             bounds.join(transform.mapRect(entryLayerBounds(*entry)));
         }
         if (!bounds.isEmpty()) {
-            saveBoundedLayer(canvas, bounds, .25F);
+            saveBoundedLayer(canvas, bounds, hover->opacity);
             for (const auto& entry : entries) {
                 if (!entry) continue;
                 SkAutoCanvasRestore object(&canvas, true);

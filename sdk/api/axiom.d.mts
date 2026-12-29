@@ -25,6 +25,11 @@ export interface ProgrammaticStrokeInput {
   brush:{size:number;color:Color;opacity?:number;roundMode?:1|2;pressureSource?:1|2};
   samples:{x:number;y:number;tMs:number;pressure?:number}[];
 }
+export type ShapeKind = 'rectangle'|'ellipse'|'triangle'|'diamond'|'parallelogram';
+/** Opaque, session-owned selection stamp; obtain it from readSelectedShapeType. */
+export interface ShapeChangeStamp {readonly owner:string;readonly token:unknown;}
+export interface SelectedShapeType {objectId:Id128|null;kind:ShapeKind|null;canChange:boolean;stamp:ShapeChangeStamp|null;}
+export interface ShapeChangeResult {ok:true;changed:boolean;}
 export interface ProgrammaticShapeInput {
   objectId?:Id128; generation?:Revision;
   kind:'rectangle'|'ellipse'|'triangle'|'diamond'|'parallelogram';
@@ -80,7 +85,7 @@ export type ConnectorDecoration = {objectId?:Id128;generation?:Revision} & (
   {startArrow:boolean;endArrow:boolean;startMarker?:never;endMarker?:never} |
   ({startMarker:ConnectorMarker;endMarker?:ConnectorMarker}|{startMarker?:ConnectorMarker;endMarker:ConnectorMarker}) & {startArrow?:never;endArrow?:never}
 );
-export interface TextCreationDefaults {font:Id128|null;color:Color;}
+export interface TextCreationDefaults {font:Id128|null;color:Color;fontSize?:number;stickyColor?:Color;}
 export interface Stroke {color:Color;width:number;cap:1|2|3;join:{kind:'miter';limit:number}|{kind:'round'|'bevel'};dash:{segments:number[];offset:number}|null;}
 export interface MultiProperty {total:number;eligible:Id128[];excluded:{objectId:Id128;reason:number}[];mixed:boolean;partial:boolean;available:boolean;availability:number;strokeWidthAvailable:boolean;uniformValue:PropertyValue|null;}
 export interface MultiProjection {available:boolean;stamp:Stamp;roots:Id128[];properties:Record<string,MultiProperty>;}
@@ -215,7 +220,7 @@ interface ControlMethods {
     /** Runtime-local RGBA (each channel in 0–1) or null. Returns the applied setting. */
     setInkPreviewColor(color:Color|null):Promise<Color|null>;
   };
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;programmaticInk:1;programmaticShapes:1;scenePatchAtomic:1;programmaticText:1;programmaticTransform:1;programmaticDelete:1;programmaticQuery:1;programmaticGroup:1;programmaticStyle:1;programmaticOrder:1;programmaticCell:1;programmaticImage:1;flowchart:1;textCreationDefaults:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;panConstraint:1;canvasBounds:1;nearhubLegacyImport:0|1;windowsInkPreview?:1;windowsRoundInk?:0|1;windowsBoardInkPreview?:0|1;windowsAnnotationInkPresenter?:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;programmaticInk:1;programmaticShapes:1;scenePatchAtomic:1;programmaticText:1;programmaticTransform:1;programmaticDelete:1;programmaticQuery:1;programmaticGroup:1;programmaticStyle:1;programmaticOrder:1;programmaticCell:1;programmaticImage:1;flowchart:1;shapeTypeChange:1;shapeCreationPreviewOpacity:1;stickyCreationPreviewOpacity:1;textCreationDefaults:1;templateTextDefaults:1;quickConnectorAppearance?:1;initialDocumentBackground?:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;panConstraint:1;canvasBounds:1;nearhubLegacyImport:0|1;windowsInkPreview?:1;windowsRoundInk?:0|1;windowsBoardInkPreview?:0|1;windowsAnnotationInkPresenter?:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():RuntimeState;
   /** Per-view display only. Dark maps HSL lightness L to 1 - L while preserving hue, saturation and alpha. */
   readBoardColorMode():BoardColorMode;
@@ -235,8 +240,12 @@ interface ControlMethods {
   cutSelection(stamp:Stamp):Promise<CommandResult>;
   duplicateSelection(options?:{offset?:[number,number]}):Promise<CommandResult>;
   pasteObjects(bytes:Uint8Array,options?:{offset?:[number,number]}):Promise<CommandResult>;
+  readSelectedShapeType():SelectedShapeType;
+  changeShapeType(kind:ShapeKind,stamp:ShapeChangeStamp):Promise<ShapeChangeResult>;
   readSelection():{count:number;roots:Id128[];primary:Id128;status:number;reason:number;groupScope:Id128|null;groupScopeBounds:[number,number,number,number]|null;bounds:[number,number,number,number]|null;actions:{available:boolean;state:number;reason:number}[];generation:Revision;selectionRevision:Revision;kind:number;width:number;height:number;transform:[number,number,number,number,number,number]|null;appearance:{fill:Color;stroke:Color;strokeWidth:number;opacity:number;fillEnabled:boolean;strokeEnabled:boolean}|null};
   selectTool(name:'ink'|'select'|'objectEraser'|'partialEraser'|'hand'|'text'):Promise<CommandResult>;
+  setStickyCreationPreviewOpacity(value:number|null):Promise<void>;
+  setShapeCreationPreviewOpacity(value:{strokeMultiplier:number;fillMultiplier:number}|null):Promise<void>;
   selectShape(name:'rectangle'|'ellipse'|'triangle'|'line'|'arrow'|'sticky'|'table'|'section'|'diamond'|'parallelogram'):Promise<CommandResult>;
   setSelectionMode(name:'point'|'rectangle'|'lasso'):Promise<CommandResult>;
   setInk(options:{size?:number;opacity?:number;color?:[number,number,number,number]}):Promise<CommandResult>;

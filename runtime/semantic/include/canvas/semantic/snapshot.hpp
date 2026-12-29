@@ -34,7 +34,9 @@ enum class SnapshotCapability : std::uint16_t {
     kAllWithPaperBackgroundV1 = 8191,
     kFlowchartV1 = 8192,
     kAllWithFlowchartV1 = 16383,
-    kCurrent = kAllWithFlowchartV1,
+    kDormantShapeCornerV1 = 16384,
+    kAllWithDormantShapeCornerV1 = 32767,
+    kCurrent = kAllWithDormantShapeCornerV1,
 };
 
 struct SemanticSnapshot final {

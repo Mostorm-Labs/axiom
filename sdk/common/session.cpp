@@ -142,6 +142,30 @@ class Session::Impl {
     std::uint64_t sequence = 0;
     bool lost = false;
     bool openedFromSnapshot = false;
+    bool initialBackgroundAllowed = false;
+    static foundation::DocumentBackground parseDocumentBackground(const J& value) {
+        if (!value.is_object() || value.size()!=3 || !value.contains("mode") ||
+            !value.contains("color") || !value.contains("patternColor")) throw std::invalid_argument("background fields");
+        const auto mode=std::ranges::find(kBackgroundModes,value.at("mode").get<std::string>(),
+            &std::pair<BackgroundMode,std::string_view>::second);
+        if (mode==std::end(kBackgroundModes)) throw std::invalid_argument("background mode");
+        const auto color=[](const J& input) {
+            if (!input.is_array() || input.size()!=4) throw std::invalid_argument("background color");
+            std::array<float,4> output{};
+            for (unsigned i=0;i<4;++i) {
+                if (!input[i].is_number()) throw std::invalid_argument("background component");
+                const auto n=input[i].get<double>();
+                if (!std::isfinite(n) || n<0 || n>1) throw std::invalid_argument("background range");
+                output[i]=static_cast<float>(n);
+            }
+            return output;
+        };
+        foundation::DocumentBackground result; result.mode=mode->first;
+        result.color=color(value.at("color")); result.patternColor=color(value.at("patternColor"));
+        if (value.at("color")[3].get<double>()!=1.0 || !foundation::validDocumentBackground(result))
+            throw std::invalid_argument("background must be opaque");
+        return result;
+    }
 #if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
     bool nearHubApiAccess = false;
 #endif
@@ -609,7 +633,7 @@ class Session::Impl {
             const auto b = runtime::readRuntimeBuildInfo();
             J result = {{"ok", true},
                     {"apiVersion", 1},
-                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"managedFonts",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"programmaticInk",1}, {"flowchart",1}, {"textCreationDefaults",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}, {"inkPreviewColor",1}, {"inkPreviewHold",1}, {"clearInk",1}, {"boardColorMode",1}, {"panConstraint",1}, {"canvasBounds",1}}},
+                    {"features", {{"objectClipboard", 1}, {"livePartialErase", 1}, {"shellAxis", 1}, {"resourceCustody", 1}, {"documentBackground", 1}, {"paperBackground", 1}, {"imageExport", 1}, {"table", 1}, {"tableBulkEdit", 1}, {"sketchStyle",1}, {"patternFill",1}, {"appearancePreview",1}, {"sketchExtended",1}, {"vectorPath",1}, {"roundedCorners",1}, {"fontFallback",2}, {"fontImport",1}, {"managedFonts",1}, {"inkV2",1}, {"compactStroke",1}, {"materialInk",1}, {"simulatedPressure",1}, {"devicePressure",1}, {"laserTransient",1}, {"programmaticInk",1}, {"flowchart",1}, {"textCreationDefaults",1},{"templateTextDefaults",1},{"shapeTypeChange",1},{"shapeCreationPreviewOpacity",1},{"stickyCreationPreviewOpacity",1}, {"diagnosticCacheProfiles",1}, {"diagnosticCacheUsage",1}, {"inkPreviewColor",1}, {"inkPreviewHold",1}, {"clearInk",1}, {"boardColorMode",1}, {"panConstraint",1}, {"canvasBounds",1}}},
                     {"sdkVersion", AXIOM_SDK_VERSION},
                     {"sdkSemver", AXIOM_SDK_SEMVER},
                     {"version", AXIOM_SDK_SEMVER},
@@ -617,6 +641,10 @@ class Session::Impl {
                     {"sourceRevision", b.sourceRevision},
                     {"dirty", b.dirty},
                     {"platform", b.platform}};
+#if defined(__EMSCRIPTEN__)
+            result["features"]["quickConnectorAppearance"] = 1;
+            result["features"]["initialDocumentBackground"] = 1;
+#endif
             if (adapter->annotationOverlay()) result["features"]["windowsAnnotationOverlay"] = 1;
             if (const auto nativeInk = adapter->annotationNativeInk())
                 result["features"]["windowsAnnotationNativeInk"] = *nativeInk ? 1 : 0;
@@ -683,6 +711,7 @@ class Session::Impl {
                 return error("DIAGNOSTIC_CACHE_REJECTED");
             }
             openedFromSnapshot = j.contains("restore");
+            initialBackgroundAllowed = !openedFromSnapshot;
             textInstance.lifecycle.owner = owner.get();
             auto bound = adapter->open(*owner, j);
             if (!bound.value("ok", false))
@@ -978,6 +1007,92 @@ class Session::Impl {
         }
         if (command == "state")
             return {{"ok", true}, {"value", state()}};
+        if (command == "initializeDocumentBackground") {
+            if (j.size()!=2 || !j.contains("value")) return error("INVALID_ARGUMENT");
+            const auto background=parseDocumentBackground(j.at("value"));
+            if (!initialBackgroundAllowed || !dataPort.attached) return error("NOT_FRESH_DOCUMENT");
+            if (!runtime::RuntimePlatformAccess::initializeDocumentBackground(*owner,background)) return error("BACKGROUND_REJECTED");
+            initialBackgroundAllowed=false;
+            return {{"ok",true}};
+        }
+        if (command == "captureQuickConnectorAppearance") {
+            if (j.size()!=1) return error("INVALID_ARGUMENT");
+            return runtime::RuntimePlatformAccess::captureQuickConnectorAppearance(*owner)
+                ? J{{"ok",true}} : error("BUSY");
+        }
+        if (command == "readSelectedShapeType") {
+            if (j.size()!=1) return error("INVALID_ARGUMENT");
+            const auto selection=facade().readSelectionSummary();
+            const auto projection=facade().readMultiSelection();
+            const auto control=facade().readCanvasControlSnapshot(target());
+            static constexpr const char* names[]={"", "rectangle", "ellipse", "triangle", "diamond", "parallelogram"};
+            const auto kind=control.selectedShapeKind;
+            if (selection.count!=1 || control.selectedKind!=static_cast<unsigned>(semantic::ObjectKind::kShape) || kind<1 || kind>5)
+                return {{"ok",true},{"value",{{"objectId",nullptr},{"kind",nullptr},{"canChange",false},{"stamp",nullptr}}}};
+            if (!projection.available || projection.roots.size()!=1 || projection.roots.front()!=selection.primary)
+                return {{"ok",true},{"value",{{"objectId",hexId(selection.primary)},{"kind",names[kind]},{"canChange",false},{"stamp",nullptr}}}};
+            const bool can=runtime::RuntimePlatformAccess::canChangeSelectedShapeKind(*owner,selection.primary,kind,selection.semanticGeneration,selection.selectionRevision);
+            J stamp={{"documentId",hexId(*owner->documentId())},{"objectId",hexId(selection.primary)}, {"kind",kind},{"selection",stampJson(projection.stamp)}};
+            return {{"ok",true},{"value",{{"objectId",hexId(selection.primary)},{"kind",names[kind]},{"canChange",can},{"stamp",stamp}}}};
+        }
+        if (command == "changeShapeType") {
+            if (j.size()!=3 || !j.contains("kind") || !j.contains("stamp") || !j.at("kind").is_string()) return error("INVALID_ARGUMENT");
+            static constexpr std::array<std::string_view,5> names{"rectangle","ellipse","triangle","diamond","parallelogram"};
+            const auto name=j.at("kind").get<std::string>();const auto it=std::ranges::find(names,name);
+            if (it==names.end()) return error("INVALID_ARGUMENT");
+            const auto& stamp=j.at("stamp");
+            if (!stamp.is_object() || stamp.size()!=4 || !stamp.contains("documentId") || !stamp.contains("objectId") || !stamp.contains("kind") || !stamp.contains("selection")) return error("INVALID_ARGUMENT");
+            foundation::ObjectId document,id;runtime::MultiSelectionStamp expected;std::uint32_t kind;
+            try {document=rawId(stamp.at("documentId"));id=rawId(stamp.at("objectId"));expected=parseStamp(stamp.at("selection"));kind=unsignedValue(stamp.at("kind"),5);}
+            catch(...) {return error("INVALID_ARGUMENT");}
+            if(kind<1) return error("INVALID_ARGUMENT");
+            const auto selection=facade().readSelectionSummary();const auto projection=facade().readMultiSelection();
+            const auto control=facade().readCanvasControlSnapshot(target());
+            if (!projection.available || document!=*owner->documentId() || selection.count!=1 || selection.primary!=id ||
+                projection.roots.size()!=1 || projection.roots.front()!=id || control.selectedShapeKind!=kind ||
+                projection.stamp.runtimeInstance!=expected.runtimeInstance || projection.stamp.lifetimeGeneration!=expected.lifetimeGeneration ||
+                projection.stamp.attachmentEpoch!=expected.attachmentEpoch ||
+                projection.stamp.selectionRevision!=expected.selectionRevision || projection.stamp.semanticGeneration!=expected.semanticGeneration ||
+                projection.stamp.permissionRevision!=expected.permissionRevision) return error("STALE_SELECTION");
+            if(!runtime::RuntimePlatformAccess::canChangeSelectedShapeKind(*owner,id,kind,expected.semanticGeneration,expected.selectionRevision)) return error("SHAPE_CHANGE_REJECTED");
+            const auto replacement=static_cast<std::uint32_t>(it-names.begin()+1);
+            if(!runtime::RuntimePlatformAccess::changeSelectedShapeKind(*owner,id,kind,replacement,expected.semanticGeneration,expected.selectionRevision)) return error("SHAPE_CHANGE_REJECTED");
+            return {{"ok",true},{"changed",kind!=replacement}};
+        }
+        if (command == "setStickyCreationPreviewOpacity") {
+            if (j.size()!=2 || !j.contains("value")) return error("INVALID_ARGUMENT");
+            const auto& value=j.at("value");std::optional<float> opacity;
+            if (!value.is_null()) {
+                if (!value.is_number()) return error("INVALID_ARGUMENT");
+                const double n=value.get<double>();if (!std::isfinite(n) || n<0 || n>1) return error("INVALID_ARGUMENT");
+                opacity=static_cast<float>(n);
+            }
+            if (!runtime::RuntimePlatformAccess::setStickyCreationPreviewOpacity(*owner,opacity)) return error("BUSY");
+            return {{"ok",true}};
+        }
+        if (command == "setShapeCreationPreviewOpacity") {
+            if (j.size()!=2 || !j.contains("value")) return error("INVALID_ARGUMENT");
+            const auto& value=j.at("value");std::optional<std::array<float,2>> opacity;
+            if (!value.is_null()) {
+                if (!value.is_object() || value.size()!=2 || !value.contains("strokeMultiplier") || !value.contains("fillMultiplier") ||
+                    !value.at("strokeMultiplier").is_number() || !value.at("fillMultiplier").is_number()) return error("INVALID_ARGUMENT");
+                const double stroke=value.at("strokeMultiplier").get<double>(),fill=value.at("fillMultiplier").get<double>();
+                if (!std::isfinite(stroke) || !std::isfinite(fill) || stroke<0 || stroke>1 || fill<0 || fill>1) return error("INVALID_ARGUMENT");
+                opacity=std::array<float,2>{static_cast<float>(stroke),static_cast<float>(fill)};
+            }
+            if (!runtime::RuntimePlatformAccess::setShapeCreationPreviewOpacity(*owner,opacity)) return error("BUSY");
+            return {{"ok",true}};
+        }
+        if (command == "setShapeClickSize") {
+            if (j.size() != 3 || !j.contains("width") || !j.contains("height") ||
+                !j.at("width").is_number() || !j.at("height").is_number()) return error("INVALID_ARGUMENT");
+            const auto width = j.at("width").get<double>(), height = j.at("height").get<double>();
+            if (!std::isfinite(width) || !std::isfinite(height) || width < 1 || height < 1 ||
+                width > 1000000 || height > 1000000) return error("INVALID_ARGUMENT");
+            if (!runtime::RuntimePlatformAccess::setShapeClickSize(*owner, static_cast<float>(width), static_cast<float>(height)))
+                return error("BUSY");
+            return {{"ok", true}};
+        }
         if (command == "text") {
             const auto action = j.at("action").get<std::string>();
             if (action == "importFont") {
@@ -998,16 +1113,30 @@ class Session::Impl {
             }
             if (action == "readCreationDefaults") {
                 const auto defaults = facade().readTextCreationDefaults();
-                return {{"ok", true}, {"value", {{"font", defaults.font ? J(hexId(*defaults.font)) : J(nullptr)},
-                                                  {"color", defaults.color}}}};
+                J value = {{"font", defaults.font ? J(hexId(*defaults.font)) : J(nullptr)}, {"color", defaults.color}};
+                if (defaults.fontSize) value["fontSize"] = *defaults.fontSize;
+                if (defaults.stickyColor) value["stickyColor"] = *defaults.stickyColor;
+                return {{"ok", true}, {"value", std::move(value)}};
             }
             if (action == "setCreationDefaults") {
                 const auto& value = j.at("defaults");
-                if (!value.is_object() || value.size() != 2 || !value.at("color").is_array() ||
+                if (!value.is_object() || !value.contains("font") || !value.contains("color") ||
+                    value.size() < 2 || value.size() > 4 || !value.at("color").is_array() ||
                     value.at("color").size() != 4) return error("INVALID_ARGUMENT");
+                for (const auto& entry : value.items())
+                    if (entry.key() != "font" && entry.key() != "color" && entry.key() != "fontSize" && entry.key() != "stickyColor")
+                        return error("INVALID_ARGUMENT");
                 runtime::TextCreationDefaults defaults;
                 if (!value.at("font").is_null()) defaults.font = rawId(value.at("font"));
                 defaults.color = value.at("color").get<std::array<float, 4>>();
+                if (value.contains("fontSize")) {
+                    if (!value.at("fontSize").is_number()) return error("INVALID_ARGUMENT");
+                    defaults.fontSize = value.at("fontSize").get<double>();
+                }
+                if (value.contains("stickyColor")) {
+                    if (!value.at("stickyColor").is_array() || value.at("stickyColor").size()!=4) return error("INVALID_ARGUMENT");
+                    defaults.stickyColor = value.at("stickyColor").get<std::array<float,4>>();
+                }
                 const auto result = facade().setTextCreationDefaults(defaults);
                 if (result == runtime::TextStatus::kObserved) return {{"ok", true}};
                 return error(result == runtime::TextStatus::kBusy ? "BUSY" : "TEXT_REJECTED");
@@ -2266,31 +2395,7 @@ class Session::Impl {
                     static_cast<runtime::CanvasCreationPreset>(unsignedValue(j.at("value"), kMaxCreationPreset));
             } else if (kind == "background") {
                 p.kind = K::kDocumentBackground;
-                const auto& value = j.at("value");
-                if (!value.is_object() || value.size() != 3 || !value.contains("mode") ||
-                    !value.contains("color") || !value.contains("patternColor"))
-                    throw std::invalid_argument("background fields");
-                const auto mode = std::ranges::find(kBackgroundModes, value.at("mode").get<std::string>(),
-                    &std::pair<BackgroundMode, std::string_view>::second);
-                if (mode == std::end(kBackgroundModes)) throw std::invalid_argument("background mode");
-                p.background.mode = mode->first;
-                const auto color = [](const J& input) {
-                    if (!input.is_array() || input.size() != 4) throw std::invalid_argument("background color");
-                    std::array<float,4> output{};
-                    for (unsigned i=0;i<4;++i) {
-                        if (!input[i].is_number()) throw std::invalid_argument("background color component");
-                        const auto component = input[i].get<double>();
-                        if (!std::isfinite(component) || component < 0 || component > 1)
-                            throw std::invalid_argument("background color range");
-                        output[i] = static_cast<float>(component);
-                    }
-                    return output;
-                };
-                p.background.color = color(value.at("color"));
-                p.background.patternColor = color(value.at("patternColor"));
-                if (value.at("color")[3].get<double>() != 1.0 ||
-                    !foundation::validDocumentBackground(p.background))
-                    throw std::invalid_argument("background must be opaque");
+                p.background = parseDocumentBackground(j.at("value"));
             } else if (kind == "selectionMode") {
                 p.kind = K::kSelectionAcquisitionMode;
                 p.selectionAcquisitionMode =
@@ -2667,6 +2772,7 @@ class Session::Impl {
             return result;
         }
         if (command == "remoteBatch" || command == "replayBatch") {
+            initialBackgroundAllowed=false;
             const auto& packets = j.at("packets");
             if (!packets.is_array() || packets.size() > 256)
                 return error("INVALID_BATCH");
@@ -2684,6 +2790,7 @@ class Session::Impl {
             return {{"ok", true}, {"value", results}};
         }
         if (command == "remote" || command == "replay") {
+            initialBackgroundAllowed=false;
             if (dataPort.closing)
                 return error("DOCUMENT_CLOSING");
             const auto op = semantic::SemanticCodec::decodeProtobufOperation(bytes);

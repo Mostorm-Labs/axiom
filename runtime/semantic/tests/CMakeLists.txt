@@ -1035,7 +1035,7 @@ add_test(
             --root ${PROJECT_SOURCE_DIR})
 
 add_executable(canvas_semantic_operation_engine_15_operation_conformance_test
-  operation_engine_15_operation_conformance_test.cpp)
+  operation_engine_15_operation_conformance_test.cpp shape_kind_operation_test.cpp)
 target_link_libraries(canvas_semantic_operation_engine_15_operation_conformance_test
   PRIVATE canvas_runtime_semantic GTest::gtest_main)
 target_include_directories(canvas_semantic_operation_engine_15_operation_conformance_test

@@ -11,6 +11,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "cpu_pending_erase_state.hpp"
 #include "partial_erase_geometry.hpp"
 #include "pending_scene_preparation.hpp"
+#include "shape_preview_opacity.hpp"
 #include "canvas/semantic/table_content.hpp"
 #include "undoable_command.hpp"
 
@@ -1418,7 +1419,68 @@ void CanvasEditingRuntime::materializeCreationAppearance(semantic::ObjectRecord&
   materializeAppearance(record, fill);
 }
 
-semantic::ObjectRecord CanvasEditingRuntime::makeCreationPrototype(CreationPreset preset,bool linked) {
+bool CanvasEditingRuntime::setShapeClickSize(float width, float height) noexcept {
+  if (closed_ || creationActive() || !std::isfinite(width) || !std::isfinite(height) ||
+      width < 1.0F || height < 1.0F || width > 1000000.0F || height > 1000000.0F) return false;
+  shapeClickWidth_ = width; shapeClickHeight_ = height;
+  (void)clearCreationHover();
+  return true;
+}
+
+bool CanvasEditingRuntime::setShapeCreationPreviewOpacity(std::optional<std::array<float,2>> value) noexcept {
+  if (closed_ || creationActive()) return false;
+  if (value && (!std::isfinite((*value)[0]) || !std::isfinite((*value)[1]) ||
+      (*value)[0] < 0 || (*value)[0] > 1 || (*value)[1] < 0 || (*value)[1] > 1)) return false;
+  shapeCreationPreviewOpacity_ = value;
+  if (selectionView_ && validCreationHover()) {
+    installCreationHover(selectionView_->editingOverlay());
+    canonicalPresentationDirty_ = true;
+    if (platformPresentationDeferred_) transientOverlayDirty_ = true;
+    else (void)presentTransientOverlayFrame(nextCanonicalFrameId());
+  }
+  return true;
+}
+
+bool CanvasEditingRuntime::setStickyCreationPreviewOpacity(std::optional<float> value) noexcept {
+  if (closed_ || creationActive() || (value && (!std::isfinite(*value) || *value<0 || *value>1))) return false;
+  stickyCreationPreviewOpacity_=value;
+  if (selectionView_ && validCreationHover()) {
+    installCreationHover(selectionView_->editingOverlay());
+    canonicalPresentationDirty_=true;
+    if (platformPresentationDeferred_) transientOverlayDirty_=true;
+    else (void)presentTransientOverlayFrame(nextCanonicalFrameId());
+  }
+  return true;
+}
+bool CanvasEditingRuntime::canChangeSelectedShapeKind(semantic::ObjectId id,std::uint32_t expectedKind,
+    std::uint64_t generation,std::uint64_t selectionRevision) const noexcept {
+  if (!multiSelectionPermissionAllowed_ || !textReady() || explicitIntentActive_ || appearanceSession_ ||
+      (interaction_->textSession() && interaction_->textSession()->active()) ||
+      generation!=semanticGeneration_.current().value() || selectionRevision!=selection_.revision() ||
+      selectedObjectCount()!=1 || selection_.primary()!=id || !textWritable(id) || expectedKind<1 || expectedKind>5) return false;
+  const auto* object=semanticObjects_.find(id);
+  const auto* shape=object && object->kind==semantic::ObjectKind::kShape ? std::get_if<semantic::ShapeContent>(&object->content) : nullptr;
+  return shape && shape->shape_kind==expectedKind;
+}
+
+bool CanvasEditingRuntime::changeSelectedShapeKind(semantic::ObjectId id,std::uint32_t expectedKind,
+    std::uint32_t replacementKind,std::uint64_t generation,std::uint64_t selectionRevision) {
+  if (replacementKind<1 || replacementKind>5 || !canChangeSelectedShapeKind(id,expectedKind,generation,selectionRevision)) return false;
+  if (expectedKind==replacementKind) return true;
+  const auto operationId=allocateOperationId();if (operationId.isZero()) return false;
+  return history_.executeUndoable({operationId,documentId_,1,1,semantic::SetShapeKindOp{id,expectedKind,replacementKind}});
+}
+
+bool CanvasEditingRuntime::captureQuickConnectorAppearance() {
+  if (closed_ || creationActive() || !textReady()) return false;
+  semantic::ObjectRecord record; record.kind=semantic::ObjectKind::kConnector;
+  materializeCreationAppearance(record,false);
+  quickConnectorAppearance_=std::move(record.properties);
+  (void)clearCreationHover();
+  return true;
+}
+
+semantic::ObjectRecord CanvasEditingRuntime::makeCreationPrototype(CreationPreset preset,bool linked,bool quick) {
   semantic::ObjectRecord record;record.id=allocateTextIdentity();if(record.id.isZero())return {};
   record.placement.order_key=semantic::OrderKey{{0xFE,1}};
   if(preset==CreationPreset::kTable) {
@@ -1434,7 +1496,7 @@ semantic::ObjectRecord CanvasEditingRuntime::makeCreationPrototype(CreationPrese
   const bool filled=shape||linked||(sticky&&futureStyleConfigured_);
   if(sticky){record.kind=semantic::ObjectKind::kSticky;record.kind_version=1;record.content=semantic::StickyContent{200,200};}
   else if(shape){record.kind=semantic::ObjectKind::kShape;record.kind_version=shapeCreationVersion(kind);
-    record.content=semantic::ShapeContent{kind,120,80};}
+    record.content=semantic::ShapeContent{kind,linked ? 120.0F : shapeClickWidth_,linked ? 80.0F : shapeClickHeight_};}
   else if(preset==CreationPreset::kLine||preset==CreationPreset::kArrow) {
     const auto& defaults = preset == CreationPreset::kLine ? lineDefaults_ : connectorDefaults_;
     record.kind = semantic::ObjectKind::kConnector;
@@ -1442,7 +1504,11 @@ semantic::ObjectRecord CanvasEditingRuntime::makeCreationPrototype(CreationPrese
     record.content = semantic::ConnectorContent{{semantic::FreePointEndpoint{{0,0}}},
         {semantic::FreePointEndpoint{{120,0}}}, defaults.routing, defaults.bend};
   } else return {};
-  materializeCreationAppearance(record,filled);
+  if (quick && preset==CreationPreset::kArrow && quickConnectorAppearance_) {
+    record.properties=*quickConnectorAppearance_;
+    for (auto& entry : record.properties.entries)
+      if (auto* sketch=std::get_if<semantic::SketchStyleV1>(&entry.value)) sketch->seed=allocateSketchSeed();
+  } else materializeCreationAppearance(record,filled);
   if (record.kind==semantic::ObjectKind::kConnector) {
     const auto defaults = preset == CreationPreset::kLine ? lineDefaults_ : resolvedConnectorDefaults(true);
     if (defaults.startMarker != runtime::ConnectorMarker::kNone)
@@ -1587,7 +1653,7 @@ bool CanvasEditingRuntime::creationPointer(const input::PointerKey& key, input::
       creationHover_->context==regionContext()&&creationHover_->generation==semanticGeneration_.current().value()&&
       creationHover_->defaults==appearanceDefaults()&&creation.startAttachment()&&
       *creation.startAttachment()==semantic::AttachedEndpoint{creationHover_->source,semantic::StablePortAnchor{creationHover_->port}};
-    auto prototype=(normalHover||linkedHover)?creationHover_->preview.primary:makeCreationPrototype(creationPreset_);
+    auto prototype=(normalHover||linkedHover)?creationHover_->preview.primary:makeCreationPrototype(creationPreset_,false,quick);
     if(linkedHover&&creationHover_->preview.sibling)creationSiblingPrototypes_[key]=*creationHover_->preview.sibling;
     foundation::WorldPoint start{content.first,content.second};
     if (normalHover) {
@@ -1610,8 +1676,8 @@ bool CanvasEditingRuntime::creationPointer(const input::PointerKey& key, input::
     const bool box=shapeKind(creationPreset_) != 0 || creationPreset_==CreationPreset::kSticky;
     if(quick || box) creationClickOrigins_[key]={x,y};
     if(box) {
-      const float width=creationPreset_==CreationPreset::kSticky?200.0F:120.0F;
-      const float height=creationPreset_==CreationPreset::kSticky?200.0F:80.0F;
+      const float width=creationPreset_==CreationPreset::kSticky?200.0F:shapeClickWidth_;
+      const float height=creationPreset_==CreationPreset::kSticky?200.0F:shapeClickHeight_;
       creation.setSnapTargets({});
       (void)creation.move(key,{start.x+width,start.y+height});
     }
@@ -1687,8 +1753,8 @@ bool CanvasEditingRuntime::creationPointer(const input::PointerKey& key, input::
     creation.setEndAttachment(std::nullopt);
   } else if(click!=creationClickOrigins_.end()) {
     const auto start=creation.preview().start;
-    finalEnd={start.x+(creationPreset_==CreationPreset::kSticky?200.0F:120.0F),
-              start.y+(creationPreset_==CreationPreset::kSticky?200.0F:80.0F)};
+    finalEnd={start.x+(creationPreset_==CreationPreset::kSticky?200.0F:shapeClickWidth_),
+              start.y+(creationPreset_==CreationPreset::kSticky?200.0F:shapeClickHeight_)};
     creation.setSnapTargets({});
   }
   if (!creation.move(key, finalEnd)) { eraseSession(); return true; }
@@ -2530,6 +2596,29 @@ bool CanvasEditingRuntime::setDocumentBackground(const foundation::DocumentBackg
   semantic::Operation operation{allocateOperationId(), documentId_, 1, 1,
       semantic::SetDocumentBackgroundOp{value}};
   return history_.executeUndoable(operation);
+}
+
+bool CanvasEditingRuntime::initializeDocumentBackground(const foundation::DocumentBackground& value) {
+  if (!foundation::validDocumentBackground(value) || !textReady() || explicitIntentActive_ ||
+      !snapshotCaptureReady() || history_.size()!=0 || semanticObjects_.size()!=0 ||
+      semanticObjects_.documentBackground()!=foundation::DocumentBackground{}) return false;
+  if (value==semanticObjects_.documentBackground()) return true;
+  semantic::Operation operation{allocateOperationId(), documentId_, 1, 1,
+      semantic::SetDocumentBackgroundOp{value}};
+  PublicationReservation publication(localOperationSink_,operation);
+  if (!publication) return false;
+  auto result=resourceManifestPort_
+      ? operationEngine_.apply(operation,semantic::ApplySource::kLocalCommand,semanticObjects_,
+                               *resourceManifestPort_,appliedOperations_,semanticGeneration_,canonicalCommitClock_)
+      : operationEngine_.apply(operation,semantic::ApplySource::kLocalCommand,semanticObjects_,
+                               appliedOperations_,semanticGeneration_,canonicalCommitClock_);
+  if (result.disposition!=semantic::ApplyDisposition::kApplied || !result.commit_record) return false;
+  const semantic::SemanticReadView view(semanticObjects_,semanticGeneration_.current());
+  const canvas::SceneCommitInput input(result.commit_record->before_generation,result.commit_record->after_generation,
+                                        view,&result.commit_record->change_set);
+  if (sceneCoordinator_ && sceneCompiler_) (void)sceneCoordinator_->apply(*sceneCompiler_,input);
+  observeApplied(operation,result); ++submittedOperationCount_; canonicalPresentationDirty_=true;
+  return true;
 }
 
 bool CanvasEditingRuntime::canonicalWriteAdmission() const noexcept {
@@ -6352,6 +6441,18 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
                             screen(guide.spanEnd, guide.position)});
     }
     auto previewRecord = creationPreview().record;
+    if (shapeCreationPreviewOpacity_) applyShapePreviewOpacity(previewRecord, *shapeCreationPreviewOpacity_);
+    if (previewRecord.kind==semantic::ObjectKind::kSticky && stickyCreationPreviewOpacity_) {
+      bool found=false;
+      for (auto& property : previewRecord.properties.entries) if (property.field_id==3U) {
+        if (auto* opacity=std::get_if<float>(&property.value)) { *opacity *= *stickyCreationPreviewOpacity_; found=true; }
+      }
+      if (!found) {
+        auto& entries=previewRecord.properties.entries;
+        const auto at=std::lower_bound(entries.begin(),entries.end(),3U,[](const auto& e,auto field){return e.field_id<field;});
+        entries.insert(at,{3U,*stickyCreationPreviewOpacity_});
+      }
+    }
     if (auto* connector = std::get_if<semantic::ConnectorContent>(&previewRecord.content)) {
       if (std::holds_alternative<semantic::AttachedEndpoint>(connector->start.value))
         connector->start.value = semantic::FreePointEndpoint{{creationPreview().start.x,
@@ -6906,6 +7007,18 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
       }
     }
     auto previewRecord = creationPreview().record;
+    if (shapeCreationPreviewOpacity_) applyShapePreviewOpacity(previewRecord, *shapeCreationPreviewOpacity_);
+    if (previewRecord.kind==semantic::ObjectKind::kSticky && stickyCreationPreviewOpacity_) {
+      bool found=false;
+      for (auto& property : previewRecord.properties.entries) if (property.field_id==3U) {
+        if (auto* opacity=std::get_if<float>(&property.value)) { *opacity *= *stickyCreationPreviewOpacity_; found=true; }
+      }
+      if (!found) {
+        auto& entries=previewRecord.properties.entries;
+        const auto at=std::lower_bound(entries.begin(),entries.end(),3U,[](const auto& e,auto field){return e.field_id<field;});
+        entries.insert(at,{3U,*stickyCreationPreviewOpacity_});
+      }
+    }
     if (auto* connector = std::get_if<semantic::ConnectorContent>(&previewRecord.content)) {
       if (std::holds_alternative<semantic::AttachedEndpoint>(connector->start.value))
         connector->start.value = semantic::FreePointEndpoint{{creationPreview().start.x,

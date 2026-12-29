@@ -208,6 +208,7 @@ std::string_view operationName(OperationKind kind) {
         case OperationKind::kEditContainerTopology: return "EditContainerTopology";
         case OperationKind::kSetDocumentBackground: return "SetDocumentBackground";
         case OperationKind::kEditTable: return "EditTable";
+        case OperationKind::kSetShapeKind: return "SetShapeKind";
     }
     return "Unknown";
 }

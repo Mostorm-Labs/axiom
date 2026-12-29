@@ -1403,19 +1403,20 @@ void drawEditingOverlayToSkCanvas(SkCanvas& canvas, const SurfaceMetrics& metric
     for (const auto& point : overlay.attachmentPoints()) {
         if (!point.active) continue;
         const auto [x, y] = point.center;
-        const float radius = point.hovered ? 5.5F : 2.75F;
+        // Attachment controls are in logical screen pixels, independently of
+        // the document zoom. Include the stroke in the 24 px diameter.
+        constexpr float radius = 11.25F;
         attachmentPaint.setStyle(SkPaint::kFill_Style);
-        attachmentPaint.setColor(SK_ColorWHITE);
+        attachmentPaint.setColor(point.hovered ? SkColorSetRGB(0x67, 0x61, 0xF8) : SK_ColorWHITE);
         canvas.drawCircle(x, y, radius, attachmentPaint);
         attachmentPaint.setStyle(SkPaint::kStroke_Style);
-        attachmentPaint.setStrokeWidth(1.25F);
-        attachmentPaint.setColor(point.hovered ? SkColorSetRGB(0x67, 0x61, 0xF8)
-                                              : SkColorSetRGB(0x99, 0x96, 0xE5));
+        attachmentPaint.setStrokeWidth(1.5F);
+        attachmentPaint.setColor(SkColorSetRGB(0x67, 0x61, 0xF8));
         canvas.drawCircle(x, y, radius, attachmentPaint);
-        if (point.hovered) {
-            canvas.drawLine(x - 2.5F, y, x + 2.5F, y, attachmentPaint);
-            canvas.drawLine(x, y - 2.5F, x, y + 2.5F, attachmentPaint);
-        }
+        attachmentPaint.setColor(point.hovered ? SK_ColorWHITE : SkColorSetRGB(0x67, 0x61, 0xF8));
+        attachmentPaint.setStrokeWidth(2.0F);
+        canvas.drawLine(x - 5.0F, y, x + 5.0F, y, attachmentPaint);
+        canvas.drawLine(x, y - 5.0F, x, y + 5.0F, attachmentPaint);
     }
     if(overlay.connectorFeedbackVisible()){
         SkPaint p;p.setAntiAlias(true);p.setColor(SkColorSetRGB(0x67,0x61,0xF8));

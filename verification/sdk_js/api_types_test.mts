@@ -44,6 +44,17 @@ const invalidUnknown: WasmTransferProgress = {source: 'unknown', loadedBytes: 0,
 void [networkPartial, networkComplete, cacheHit, unknownTransfer, invalidCache, invalidUnknown];
 void createRuntime({mount:document.createElement('div'),onStartupProgress});
 const sdk=await createRuntime({mount:document.createElement('div'),permission:'localSingleUser',onOperation:bytes=>{bytes.slice();}});
+await sdk.text.setCreationDefaults({...sdk.text.readCreationDefaults(),fontSize:24,stickyColor:[0.1,0.2,0.3,1]});
+await sdk.captureQuickConnectorAppearance();
+await sdk.initializeDocumentBackground({mode:'grid',color:[1,1,1,1],patternColor:[0.5,0.5,0.5,1]});
+const selectedShape=sdk.readSelectedShapeType();
+if(selectedShape.stamp){const changed=await sdk.changeShapeType('ellipse',selectedShape.stamp);const value:boolean=changed.changed;void value;
+// @ts-expect-error only the five supported basic shapes are accepted
+await sdk.changeShapeType('star',selectedShape.stamp);}
+const shapeFeature:1=sdk.readBuildInfo().features.shapeTypeChange;void shapeFeature;
+await sdk.setShapeClickSize({width:240,height:160});
+// @ts-expect-error both dimensions are required numbers
+await sdk.setShapeClickSize({width:'240'});
 const legacyImportFeature:0|1=sdk.readBuildInfo().features.nearhubLegacyImport;
 const programmaticInkFeature:1=sdk.readBuildInfo().features.programmaticInk;
 const atomicFeature:1=sdk.readBuildInfo().features.scenePatchAtomic;
@@ -140,6 +151,8 @@ const onFontProgress = (event:FontLoadProgress) => {
 const managed:LoadedFont = await sdk.fonts.load('excalifont', {onProgress:onFontProgress});
 const restored:FontRestoreResult = await sdk.fonts.load({onProgress:onFontProgress});
 const portable = await createController({mount:document.createElement('div')});
+const portableShape=await portable.readSelectedShapeType();
+if(portableShape.stamp) {const portableChange=await portable.changeShapeType('diamond',portableShape.stamp);void portableChange.changed;}
 const asyncList:readonly DynamicFont[] = await portable.fonts.list();
 const asyncManaged:LoadedFont = await portable.fonts.load('excalifont');
 const asyncRestored:FontRestoreResult = await portable.fonts.load();
@@ -288,3 +301,17 @@ const pendingState=sdk.readState().pending;
 if(pendingState){const serial:string=pendingState.intents[0].token.serial;void serial;
 // @ts-expect-error pending DTO is read-only
 pendingState.intents.push({});}
+
+const previewOpacityCapability:1=sdk.readBuildInfo().features.shapeCreationPreviewOpacity;
+void previewOpacityCapability;
+await sdk.setShapeCreationPreviewOpacity({strokeMultiplier:.86,fillMultiplier:.48});
+await sdk.setShapeCreationPreviewOpacity(null);
+// @ts-expect-error both multipliers are required
+await sdk.setShapeCreationPreviewOpacity({strokeMultiplier:.5});
+// @ts-expect-error multipliers are numeric
+await sdk.setShapeCreationPreviewOpacity({strokeMultiplier:'half',fillMultiplier:.5});
+
+const stickyPreviewVersion:1=sdk.readBuildInfo().features.stickyCreationPreviewOpacity;
+void stickyPreviewVersion;await sdk.setStickyCreationPreviewOpacity(.55);await sdk.setStickyCreationPreviewOpacity(null);
+// @ts-expect-error preview opacity is a number or null
+await sdk.setStickyCreationPreviewOpacity('55%');

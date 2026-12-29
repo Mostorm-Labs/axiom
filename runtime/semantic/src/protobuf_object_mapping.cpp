@@ -417,6 +417,9 @@ bool toProtobufOperation(const Operation& source, p::Operation& destination) {
             }
         } else if constexpr (std::is_same_v<T, SetObjectSizeOp>) {
             for(const auto& item:value.items) {auto* out=appendOwned(payload->mutable_set_object_size()->mutable_items());setId(item.object_id,out->mutable_object_id());out->set_width(item.width);out->set_height(item.height);}
+        } else if constexpr (std::is_same_v<T, SetShapeKindOp>) {
+            auto* out=payload->mutable_set_shape_kind();setId(value.object_id,out->mutable_object_id());
+            out->set_expected_kind(value.expected_kind);out->set_replacement_kind(value.replacement_kind);
         } else if constexpr (std::is_same_v<T, SetVectorPathGeometryOp>) {
             auto* out=payload->mutable_set_vector_path_geometry();setId(value.object_id,out->mutable_object_id());setGeometry(value.geometry,out->mutable_geometry());
         } else if constexpr (std::is_same_v<T, SetImageContentOp>) {

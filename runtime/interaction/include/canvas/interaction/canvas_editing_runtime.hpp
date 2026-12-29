@@ -239,6 +239,16 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
                                            std::uint64_t sequence,
                                            std::uint64_t timestampNs) noexcept;
   [[nodiscard]] bool selectCreationPreset(CreationPreset preset) noexcept;
+  [[nodiscard]] bool setShapeClickSize(float width, float height) noexcept;
+  [[nodiscard]] bool setShapeCreationPreviewOpacity(std::optional<std::array<float,2>> value) noexcept;
+  [[nodiscard]] bool setStickyCreationPreviewOpacity(std::optional<float> value) noexcept;
+  [[nodiscard]] bool captureQuickConnectorAppearance();
+  [[nodiscard]] bool canChangeSelectedShapeKind(semantic::ObjectId id, std::uint32_t expectedKind,
+      std::uint64_t generation, std::uint64_t selectionRevision) const noexcept;
+  // Private Runtime seam; consumer selection stamps and receipts are not exposed here.
+  [[nodiscard]] bool changeSelectedShapeKind(semantic::ObjectId id, std::uint32_t expectedKind,
+      std::uint32_t replacementKind, std::uint64_t generation, std::uint64_t selectionRevision);
+
   [[nodiscard]] bool creationPointer(const input::PointerKey& key, input::PointerPhase phase,
                                      float x, float y, bool touch=false) noexcept;
   [[nodiscard]] bool creationActive() const noexcept { return !creations_.empty() || textCreation_.has_value() || placementCreation_.has_value(); }
@@ -403,6 +413,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] runtime::ImageExportResult exportImage(const runtime::ImageExportOptions&) noexcept;
   [[nodiscard]] foundation::DocumentBackground documentBackground() const noexcept { return semanticObjects_.documentBackground(); }
   [[nodiscard]] bool setDocumentBackground(const foundation::DocumentBackground&);
+  [[nodiscard]] bool initializeDocumentBackground(const foundation::DocumentBackground&);
   [[nodiscard]] std::vector<semantic::ObjectId> referencedTextFonts() const {
     return semanticObjects_.referencedTextFonts();
   }
@@ -1309,7 +1320,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::optional<CreationHover> creationHover_;
   std::unordered_map<input::PointerKey,render::ScreenPoint,input::PointerKeyHash> creationClickOrigins_;
   std::unordered_map<input::PointerKey,semantic::ObjectRecord,input::PointerKeyHash> creationSiblingPrototypes_;
-  semantic::ObjectRecord makeCreationPrototype(CreationPreset,bool linked=false);
+  semantic::ObjectRecord makeCreationPrototype(CreationPreset,bool linked=false,bool quick=false);
   [[nodiscard]] std::vector<render::SnapGuideGeometry> alignCreationPlacement(semantic::ObjectRecord&) const;
   semantic::ObjectRecord makeConnectorSibling(semantic::ObjectId,std::uint32_t,foundation::WorldPoint,semantic::ObjectRecord={});
   std::optional<scene::ConnectorGeometry> layoutConnectorSibling(
@@ -1332,6 +1343,10 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::unordered_map<input::PointerKey, CreationFence, input::PointerKeyHash> creationFences_;
   input::PointerKey latestCreationPointer_{};
   CreationPreset creationPreset_ = CreationPreset::kRectangle;
+  std::optional<semantic::PropertyBag> quickConnectorAppearance_;
+  float shapeClickWidth_ = 240.0F, shapeClickHeight_ = 160.0F;
+  std::optional<std::array<float,2>> shapeCreationPreviewOpacity_;
+  std::optional<float> stickyCreationPreviewOpacity_;
   runtime::CanvasAppearance futureAppearance_{};
   runtime::AppearanceValues futureStyle_=[] {runtime::AppearanceValues v;v.fillKind=runtime::AppearanceFill::kSolid;return v;}();
   bool futureStyleConfigured_=false;

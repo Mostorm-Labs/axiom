@@ -1,4 +1,5 @@
 #include "canvas/interaction/canvas_editing_runtime.hpp"
+#include "shape_preview_opacity.hpp"
 #include "canvas/scene/bounds_system.hpp"
 #include "canvas/scene/hierarchy_geometry.hpp"
 #include "cpu_pending_erase_state.hpp"
@@ -212,8 +213,16 @@ bool CanvasEditingRuntime::clearCreationHover() noexcept {
     return changed;
 }
 void CanvasEditingRuntime::installCreationHover(render::EditingOverlay& overlay) {
-    if(validCreationHover())overlay.setCreationHover(creationHover_->preview);
-    else overlay.clearCreationHover();
+    if (validCreationHover()) {
+        auto preview=creationHover_->preview;
+        if (creationHover_->source.isZero() && preview.primary.kind==semantic::ObjectKind::kShape && shapeCreationPreviewOpacity_) {
+            applyShapePreviewOpacity(preview.primary,*shapeCreationPreviewOpacity_);
+            preview.opacity=1.0F;
+        }
+        if (creationHover_->source.isZero() && preview.primary.kind==semantic::ObjectKind::kSticky && stickyCreationPreviewOpacity_)
+            preview.opacity=*stickyCreationPreviewOpacity_;
+        overlay.setCreationHover(preview);
+    } else overlay.clearCreationHover();
 }
 bool CanvasEditingRuntime::updateCreationHover(float x,float y) {
     auto* editor=interaction_->textSession();
@@ -249,7 +258,7 @@ bool CanvasEditingRuntime::updateCreationHover(float x,float y) {
         auto preset=CreationPreset::kArrow;
         if(creationHover_&&creationHover_->source==next.source&&creationHover_->defaults==next.defaults) {
             next.preview.primary=creationHover_->preview.primary;next.preview.sibling=creationHover_->preview.sibling;
-        } else next.preview.primary=makeCreationPrototype(preset);
+        } else next.preview.primary=makeCreationPrototype(preset,false,true);
         const semantic::AttachedEndpoint start{next.source,semantic::StablePortAnchor{next.port}};
         const auto sourcePoint=fixedAttachmentPosition(start);
         if(!sourcePoint)return clearCreationHover();
@@ -258,7 +267,8 @@ bool CanvasEditingRuntime::updateCreationHover(float x,float y) {
         next.preview.sibling=makeConnectorSibling(next.source,targetPort,end,next.preview.sibling.value_or(semantic::ObjectRecord{}));
         if(next.preview.primary.id.isZero()||next.preview.sibling->id.isZero())return clearCreationHover();
         next.preview.primary.content=semantic::ConnectorContent{{start},
-            {semantic::AttachedEndpoint{next.preview.sibling->id,semantic::StablePortAnchor{targetPort}}},activeConnectorDefaults().routing};
+            {semantic::AttachedEndpoint{next.preview.sibling->id,semantic::StablePortAnchor{targetPort}}},
+            connectorDefaults_.routing,connectorDefaults_.bend};
         next.preview.route=layoutConnectorSibling(next.preview.primary,*next.preview.sibling,targetPort,*sourcePoint);
         if(!next.preview.route)return clearCreationHover();
     }

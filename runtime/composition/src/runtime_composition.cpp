@@ -144,6 +144,31 @@ bool RuntimeCompositionCore::setBoardColorMode(foundation::BoardColorMode mode) 
 std::uint32_t RuntimeCompositionCore::inkPreviewHoldMs() const noexcept {
   return static_cast<std::uint32_t>(runtime_->brushPreviewHold().count());
 }
+bool RuntimeCompositionCore::setShapeClickSize(float width, float height) noexcept {
+  return std::this_thread::get_id() == ownerThread_ && state_ == RuntimeCompositionState::kReady &&
+         runtime_->setShapeClickSize(width, height);
+}
+bool RuntimeCompositionCore::setShapeCreationPreviewOpacity(std::optional<std::array<float,2>> value) noexcept {
+  return std::this_thread::get_id() == ownerThread_ && state_ == RuntimeCompositionState::kReady &&
+         runtime_->setShapeCreationPreviewOpacity(value);
+}
+bool RuntimeCompositionCore::setStickyCreationPreviewOpacity(std::optional<float> value) noexcept {
+  return std::this_thread::get_id()==ownerThread_ && state_==RuntimeCompositionState::kReady && runtime_->setStickyCreationPreviewOpacity(value);
+}
+bool RuntimeCompositionCore::canChangeSelectedShapeKind(semantic::ObjectId id,std::uint32_t kind,std::uint64_t generation,std::uint64_t revision) const noexcept {
+  return std::this_thread::get_id()==ownerThread_ && state_==RuntimeCompositionState::kReady && runtime_ && runtime_->canChangeSelectedShapeKind(id,kind,generation,revision);
+}
+bool RuntimeCompositionCore::changeSelectedShapeKind(semantic::ObjectId id,std::uint32_t kind,std::uint32_t replacement,std::uint64_t generation,std::uint64_t revision) {
+  return std::this_thread::get_id()==ownerThread_ && state_==RuntimeCompositionState::kReady && runtime_ && runtime_->changeSelectedShapeKind(id,kind,replacement,generation,revision);
+}
+bool RuntimeCompositionCore::captureQuickConnectorAppearance() {
+  return std::this_thread::get_id() == ownerThread_ && state_ == RuntimeCompositionState::kReady &&
+         runtime_->captureQuickConnectorAppearance();
+}
+bool RuntimeCompositionCore::initializeDocumentBackground(const foundation::DocumentBackground& value) {
+  return std::this_thread::get_id()==ownerThread_ && state_==RuntimeCompositionState::kReady &&
+         runtime_->initializeDocumentBackground(value);
+}
 bool RuntimeCompositionCore::setInkPreviewHoldMs(std::uint32_t ms) noexcept {
   return runtime_->setInkPreviewHoldMs(ms);
 }

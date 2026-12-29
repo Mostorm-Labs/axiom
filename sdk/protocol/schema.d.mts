@@ -744,6 +744,11 @@ export interface ObjectSizeItem {
 export interface SetObjectSizeOp {
   items?: ObjectSizeItem[];
 }
+export interface SetShapeKindOp {
+  objectId?: Id128;
+  expectedKind?: number;
+  replacementKind?: number;
+}
 export interface SetVectorPathGeometryOp {
   objectId?: Id128;
   geometry?: VectorPathGeometry;
@@ -823,6 +828,7 @@ export interface OperationPayload {
   editContainerTopology?: EditContainerTopologyOp;
   setDocumentBackground?: SetDocumentBackgroundOp;
   editTable?: EditTableOp;
+  setShapeKind?: SetShapeKindOp;
 }
 export interface Operation {
   operationId?: Id128;
