@@ -206,6 +206,8 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
     assert.doesNotMatch(block,/AXIOM_HANDOFF_KEY|AXIOM_XFER_|AXIOM_SEALED_IDENTITY|AXIOM_NPM_TOKEN/)
   }
   assert.match(sdk,/verify-release:\n    if: >-[\s\S]*?needs.handoff.outputs.proof[\s\S]*?    environment: .*'axiom-verify-2110'/)
+  assert.match(sdk,/working-directory: guard[\s\S]*local_delivery relay-apple/)
+  assert.doesNotMatch(rn, /AXIOM_STORE_TOKEN|secrets\./)
   assert.match(sdk,/if: github.event_name == 'push'[\s\S]*registry_receipt.py --verify-push/)
   assert.match(sdk,/Verified protocol packet [\s\S]*exchange restore protocol-artifact/)
   assert.match(sdk,/python3 -m tools.release.release_assets/)
@@ -214,6 +216,10 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
       const step=upload.split('\n      - ')[0]
       assert.match(step,/^[a-f0-9]{40}\n/)
       if (text === rn && !step.includes('sealed.age')) {
+        if (step.includes('manual-apple.tar')) {
+          assert.match(step,/path: .*manual-apple\.tar\n +retention-days: 1[\s\S]*if-no-files-found: error\n +overwrite: false/)
+          continue
+        }
         assert.match(step,/path: (w\$\{\{ github.run_id \}\}\/out\/install-(ios-(simulator-)?arm64|android-(x86_64|arm64-v8a))\/native-manifest.json|a\$\{\{ github.run_id \}\}\/verification\/evidence\/g0\/gt-g0-13)\n/)
         assert.match(step,/retention-days: 1(?:\n|$)/)
         assert.match(step,/if-no-files-found: error/)

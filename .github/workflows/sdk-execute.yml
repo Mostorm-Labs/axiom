@@ -192,6 +192,7 @@ jobs:
                 if (data.sha !== context.sha || context.payload.inputs.reviewed_sha !== context.sha ||
                     context.actor !== 'luckievan' || process.env.GITHUB_WORKFLOW_SHA !== context.sha)
                   throw Error('Unreviewed Linux coordinator')
+                if (data.commit?.tree?.sha) core.exportVariable('AXIOM_EXPECTED_TREE', data.commit.tree.sha)
               }
               if (MAC_SCOPE !== 'hosted' || RUNNER_ENVIRONMENT !== 'github-hosted' ||
                   RUNNER_OS !== 'Linux' || RUNNER_ARCH !== 'X64' || attempt !== 1 ||
@@ -310,7 +311,7 @@ jobs:
         env:
           AXIOM_RECIPIENT: ${{ needs.identity.outputs.recipient }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
         working-directory: w${{ github.run_id }}
         shell: bash
         run: |
@@ -903,7 +904,7 @@ jobs:
         env:
           KEEP: ${{ inputs.web_preview == 'publish' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
         run: |
           ${{ runner.environment == 'github-hosted' && 'python3' || '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3' }} - <<'PYTHON'
           import json, os, pathlib, shutil
@@ -920,7 +921,7 @@ jobs:
         working-directory: w${{ github.run_id }}
         env:
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
           RECEIPT: ${{ steps.web.outputs.web || steps.windows.outputs.windows }}
         run: python -m tools.release.local_delivery upload
       - name: Retain only the sealed release packet
@@ -1268,8 +1269,6 @@ jobs:
     needs: [identity, mac-owner]
     permissions: *queue-permissions
     uses: ./.github/workflows/rn-execute.yml
-    secrets:
-      AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && needs.mac-owner.outputs.owner == 'hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
     with:
       owner: ${{ needs.mac-owner.outputs.owner }}
       target: ${{ needs.identity.outputs.apple }}
@@ -1282,7 +1281,8 @@ jobs:
     needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, release-conformance, release-semantic, protocol-candidate, protocol-check, regression-proof]
     if: >-
       !cancelled() && needs.identity.result == 'success' &&
-      needs.regression-proof.result == 'success' && needs.build.result == 'success' && needs.native-sdk.result == 'success' &&
+      needs.regression-proof.result == 'success' && needs.build.result == 'success' &&
+      needs.native-sdk.result == 'success' && needs.native-sdk.outputs.apple_packet != '' &&
       needs.mac-owner.result == 'success' && needs.mac-owner.outputs.owner == 'hosted' &&
       (((github.event_name == 'push' || inputs.publish_release) && needs.build-windows.result == 'success' &&
         needs.build-windows.outputs.windows_packet != '' && (github.event_name == 'push' || needs.windows-relay.result == 'success')) ||
@@ -1363,6 +1363,29 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *verify-release-source
       - *stage-age
+      - name: Checkout trusted relay tool on hosted Linux
+        if: github.event_name == 'workflow_dispatch' && needs.native-sdk.outputs.apple_packet != ''
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            sdk
+          path: guard
+      - name: Verify and privately relay manual Apple archives on hosted Linux
+        if: github.event_name == 'workflow_dispatch' && needs.native-sdk.outputs.apple_packet != ''
+        working-directory: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
+          AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
+          AXIOM_STORE_TOKEN: ${{ runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
+          APPLE_PACKET: ${{ needs.native-sdk.outputs.apple_packet }}
+          APPLE_RECEIPT: ${{ needs.native-sdk.outputs.apple }}
+          APPLE_TARGET: ${{ needs.identity.outputs.apple }}
+          EXPECTED_TREE: ${{ env.AXIOM_EXPECTED_TREE }}
+        run: python3 -I -B -m tools.release.local_delivery relay-apple
       - id: collect
         name: Verify release identity, SDK and demo pairs, shared fonts and native receipts
         working-directory: w${{ github.run_id }}
@@ -1379,7 +1402,7 @@ jobs:
           WEB_RECEIPT: ${{ needs.build.outputs.web }}
           PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
           INCLUDE_MCP: ${{ needs.identity.outputs.include_mcp }}
           APPLE_RECEIPT: ${{ needs.native-sdk.outputs.apple }}
         run: ${{ runner.environment == 'github-hosted' && 'python3' || '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3' }} -m tools.release.local_delivery collect
@@ -1498,7 +1521,7 @@ jobs:
         id: verify
         env:
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
         shell: bash
         working-directory: w${{ github.run_id }}
         run: |
@@ -1519,7 +1542,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.protocol_publish && inputs.protocol_source_revision || github.sha }}
           AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.11.0' && github.ref_protected && secrets.AXIOM_XFER_2110_CB1B1828EEE5E58014E9FAC11F4B95F2 || '' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1631,7 +1654,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
         working-directory: w${{ github.run_id }}
         run: python3 -m tools.release.local_delivery restore release-assets
       - name: Recheck the exact archives before publication
@@ -1772,7 +1795,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
         working-directory: w${{ github.run_id }}
         run: python3 -m tools.release.local_delivery restore release-assets
       - name: Load locked Node and isolate npm credentials
@@ -1937,7 +1960,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
         working-directory: w${{ github.run_id }}
         run: python3 -m tools.release.local_delivery restore release-assets
       - *npm-tools

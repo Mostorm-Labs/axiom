@@ -1,9 +1,6 @@
 name: Native SDK and validation
 on:
   workflow_call:
-    secrets:
-      AXIOM_STORE_TOKEN:
-        required: false
     inputs:
       reviewed_sha:
         required: false
@@ -142,7 +139,7 @@ jobs:
       android_arm: ${{ steps.android_arm.outputs.artifact-id }}
       android_x64: ${{ steps.android_x64.outputs.artifact-id }}
       apple: ${{ steps.apple.outputs.apple }}
-      apple_packet: ${{ steps.apple.outputs.apple && steps.sealed.outputs.artifact-id && format('{0}:{1}', steps.sealed.outputs.artifact-id, steps.sealed.outputs.artifact-digest) || '' }}
+      apple_packet: ${{ steps.apple.outputs.apple && (steps.sealed.outputs.artifact-id && format('{0}:{1}', steps.sealed.outputs.artifact-id, steps.sealed.outputs.artifact-digest) || steps.manual_packet.outputs.artifact-id && format('{0}:{1}', steps.manual_packet.outputs.artifact-id, steps.manual_packet.outputs.artifact-digest)) || '' }}
     env:
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.longpaths
@@ -414,14 +411,18 @@ jobs:
               echo "$key=${!key}" >> "$GITHUB_ENV"
             done
           fi
-      - name: Seal or privately transfer only receipt-bound files
-        if: env.PORTABLE == 'true' && env.DELIVER == 'true'
+      - name: Seal only receipt-bound files for protected push
+        if: github.event_name == 'push' && env.PORTABLE == 'true' && env.DELIVER == 'true'
         working-directory: w${{ github.run_id }}
         env:
-          AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
           RECEIPT: ${{ steps.apple.outputs.apple }}
         run: python -m tools.release.local_delivery upload
+      - name: Stage receipt-bound manual Apple packet without store credentials
+        if: github.event_name == 'workflow_dispatch' && env.PORTABLE == 'true' && env.DELIVER == 'true'
+        working-directory: w${{ github.run_id }}
+        env:
+          RECEIPT: ${{ steps.apple.outputs.apple }}
+        run: python -m tools.release.local_delivery stage-manual
       - name: Retain only the sealed release packet
         if: env.AXIOM_RECIPIENT && env.PORTABLE == 'true' && env.DELIVER == 'true'
         id: sealed
@@ -429,6 +430,17 @@ jobs:
         with:
           name: axiom-${{ github.run_id }}-1-${{ matrix.platform }}
           path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: false
+      - name: Retain only the verified manual Apple packet
+        if: github.event_name == 'workflow_dispatch' && env.PORTABLE == 'true' && env.DELIVER == 'true'
+        id: manual_packet
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: axiom-manual-${{ github.run_id }}-1-${{ matrix.platform }}
+          path: ${{ runner.temp }}/sealed-${{ github.run_id }}/manual-apple.tar
           retention-days: 1
           compression-level: 0
           if-no-files-found: error

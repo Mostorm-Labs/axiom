@@ -260,6 +260,97 @@ class Exchange(TestCase):
                     delivery.relay()
             self.assertFalse(uploads)
 
+    def test_manual_apple_staging_and_linux_relay_never_expose_store_token_to_mac(self):
+        tree = 'c' * 40
+        stage_dir = self.root / ('axiom-delivery-' + RUN)
+        stage_dir.mkdir(mode=0o700)
+        files = {}
+        for name in sorted(delivery.ROLES['apple']):
+            path = stage_dir / name
+            with zipfile.ZipFile(path, 'w') as z:
+                z.writestr('manifest.txt', name)
+            files[name] = x.digest(path)
+        receipt = dict(delivery.identity(), role='apple', digests=files)
+        mac_env = dict(ENV, RUNNER_TEMP=str(self.root), GITHUB_EVENT_NAME='workflow_dispatch',
+                       GITHUB_REF='refs/heads/main', GITHUB_ACTOR='luckievan', GITHUB_ACTOR_ID='136231429',
+                       GITHUB_TRIGGERING_ACTOR='luckievan', GITHUB_WORKFLOW_SHA=SHA, CONTROL_SHA=SHA,
+                       GITHUB_WORKFLOW_REF=x.REPO + '/.github/workflows/sdk-preview-release.yml@refs/heads/main',
+                       GITHUB_JOB='native', RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='macOS',
+                       RUNNER_ARCH='ARM64', RUNNER_NAME='mac-ci-arm64-03-Gin',
+                       AXIOM_RELEASE_MAC_ID='666', AXIOM_MAC_SCOPE='03', AXIOM_MANUAL_REVIEW=SHA,
+                       AXIOM_NATIVE_TREE=tree, AXIOM_RECIPIENT='', DELIVER='true', PORTABLE='true')
+        # Local Mac must refuse staging if AXIOM_STORE_TOKEN was accidentally supplied.
+        with patch.dict(os.environ, mac_env | {'AXIOM_STORE_TOKEN': 'leaked'}, clear=True), \
+                patch.object(delivery.subprocess, 'check_output', return_value=tree + '\n'), \
+                self.assertRaises(ValueError):
+            delivery.stage_manual(receipt)
+        # Clean local Mac staging without AXIOM_STORE_TOKEN succeeds and builds manual-apple.tar.
+        with patch.dict(os.environ, mac_env, clear=True), \
+                patch.object(delivery.subprocess, 'check_output', return_value=tree + '\n'):
+            delivery.stage_manual(receipt)
+        tar_path = self.root / ('sealed-' + RUN) / 'manual-apple.tar'
+        self.assertTrue(tar_path.is_file())
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, 'w') as archive:
+            archive.write(tar_path, 'manual-apple.tar')
+        raw = stream.getvalue()
+        outer = hashlib.sha256(raw).hexdigest()
+        packet_ref = '91:' + outer
+        artifact_meta = dict(id=91, name=f'axiom-manual-{RUN}-1-apple', expired=False,
+                             size_in_bytes=len(raw), digest='sha256:' + outer,
+                             workflow_run=dict(id=int(RUN), repository_id=1306396623,
+                                               head_repository_id=1306396623, head_sha=SHA))
+        job_03 = dict(name='sdk / native-sdk / native (apple)', run_id=int(RUN), run_attempt=1,
+                      head_sha=SHA, status='completed', conclusion='success',
+                      runner_id=666, runner_name='mac-ci-arm64-03-Gin',
+                      runner_group_id=1, runner_group_name='Default',
+                      labels=['self-hosted', 'macOS', 'ARM64', 'mac-ci-arm64-03'])
+
+        def relay_request(host, path, dest=None, token=None):
+            self.assertEqual(host, 'api.github.com')
+            self.assertEqual(token, 'fixture')
+            if path.endswith('/jobs?per_page=100'):
+                return dict(total_count=1, jobs=[job_03])
+            if path == x.API + '91':
+                return artifact_meta
+            if path == x.API + '91/zip':
+                dest.write_bytes(raw)
+                return None
+            raise AssertionError(path)
+
+        linux_env = dict(ENV, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/main',
+                         GITHUB_WORKFLOW_REF=x.REPO + '/.github/workflows/sdk-preview-release.yml@refs/heads/main',
+                         GITHUB_JOB='verify-release', RUNNER_ENVIRONMENT='github-hosted',
+                         RUNNER_OS='Linux', RUNNER_ARCH='X64', AXIOM_RECIPIENT='',
+                         APPLE_PACKET=packet_ref, APPLE_RECEIPT=json.dumps(receipt),
+                         APPLE_TARGET='03', EXPECTED_TREE=tree)
+        uploads = {}
+        def put(method, path, kind):
+            self.assertEqual((method, kind), ('PUT', 'delivery'))
+            uploads[path.name] = x.digest(path)
+
+        with patch.dict(os.environ, linux_env, clear=True), \
+                patch.object(x, 'request', side_effect=relay_request), \
+                patch('tools.release.portable_delivery.current', side_effect=put):
+            delivery.relay_apple()
+            self.assertEqual(uploads, files)
+            # Negative cases: wrong runner, non-Linux host, wrong tree, wrong target, tampered receipt, failed job.
+            uploads.clear()
+            for bad_env in (dict(RUNNER_ENVIRONMENT='self-hosted'), dict(RUNNER_OS='macOS'),
+                            dict(EXPECTED_TREE='d' * 40), dict(APPLE_TARGET='02'),
+                            dict(APPLE_PACKET='91:' + '0' * 64), dict(GITHUB_REF_PROTECTED='false'),
+                            dict(APPLE_RECEIPT=json.dumps(receipt | {'revision': 'f' * 40}))):
+                with patch.dict(os.environ, linux_env | bad_env, clear=True), self.assertRaises(ValueError):
+                    delivery.relay_apple()
+            job_03['conclusion'] = 'failure'
+            with self.assertRaises(ValueError):
+                delivery.relay_apple()
+            job_03['conclusion'] = 'success'
+            artifact_meta['expired'] = True
+            with self.assertRaises(ValueError):
+                delivery.relay_apple()
+            self.assertFalse(uploads)
+
     def test_only_dedicated_windows_signing_context(self):
         payload = self.root / 'axiom.dll'
         payload.touch()

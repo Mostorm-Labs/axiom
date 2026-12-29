@@ -28,8 +28,8 @@ class TestRouting(TestCase):
         rn = (ROOT/'.github/workflows/rn-execute.yml').read_text()
         self.assertIn("github.event_name != 'pull_request'", rn)
         self.assertIn('github.triggering_actor == github.actor', rn)
-        self.assertEqual(rn.count('secrets.'), 1)
-        self.assertIn('secrets.AXIOM_STORE_TOKEN', rn)
+        self.assertEqual(rn.count('secrets.'), 0)
+        self.assertNotIn('AXIOM_STORE_TOKEN', rn)
         self.assertIn("inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2110' || 'axiom-transfer')", rn)
         self.assertNotIn('contents: write', rn)
 

@@ -237,19 +237,20 @@ class CiTriggerBoundaryTest(unittest.TestCase):
             self.assertLess(create.index(required), create.index("'--method', 'POST'"))
         self.assertIn("item = read(release_id)", assets)
         self.assertNotIn("--clobber", assets)
-        for forbidden in ("gh release", "npm publish", "contents: write", "secrets.AXIOM_NPM_TOKEN"):
+        for forbidden in ("gh release", "npm publish", "contents: write", "secrets.AXIOM_NPM_TOKEN", "AXIOM_STORE_TOKEN"):
             self.assertNotIn(forbidden, rn)
-        # Transfer has separate credentials. The native job has no publication token.
-        self.assertEqual(rn.count('secrets.'), rn.count('secrets.AXIOM_STORE_TOKEN'))
+        # Native production has zero secrets; private store relay runs only on hosted Linux.
+        self.assertEqual(rn.count('secrets.'), 0)
         for workflow in (release, rn):
             self.assertNotIn("actions/cache", workflow)
             self.assertEqual(workflow.count("actions: write"), 1)
             self.assertEqual(workflow.count("actions: write\n      contents: read\n    uses: ./.github/workflows/sdk-route.yml"), 1)
         self.assertNotIn("actions: write", rn.split("  native:\n", 1)[1])
         self.assertNotIn("actions: write", release.split("  protocol-candidate:\n", 1)[1])
-        self.assertEqual(rn.count("actions/upload-artifact"), 6)
+        self.assertEqual(rn.count("actions/upload-artifact"), 7)
         self.assertEqual(rn.count("/native-manifest.json"), 4)
         self.assertEqual(rn.count("/sealed.age"), 1)
+        self.assertEqual(rn.count("/manual-apple.tar"), 1)
         self.assertIn("/sealed.age", rn)
         self.assertNotIn("actions/download-artifact", rn)
         owners = [name for name, body in re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', release, re.M | re.S)

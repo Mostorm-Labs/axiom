@@ -380,9 +380,13 @@ delivery. Inspect existing drafts and package receipts after any interruption.
 For a local full manual build use protected main or the protected publication
 tag at the current main SHA. Supply that exact reviewed_sha on attempt 1.
 The operator and control workflow must match the reviewed source. Ubuntu owns
-the private transfer and publication steps. AXIOM_MAC_POLICY selects validation
-and the approved AXIOM_RELEASE_MAC_POLICY / AXIOM_RELEASE_MAC_TARGETS pair
-selects publication (02 / 02, 03 / 03 or local-first / 02,03). The native
+the private transfer and publication steps. Neither `rn-execute.yml` nor any
+self-hosted Mac receives `AXIOM_STORE_TOKEN`; manual native builds stage a
+binding-verified `manual-apple.tar` artifact that hosted Linux `verify-release`
+verifies (run, attempt, job assignment, SHA, tree, artifact digest and ZIP
+integrity) before create-only private upload. AXIOM_MAC_POLICY selects
+validation and the approved AXIOM_RELEASE_MAC_POLICY / AXIOM_RELEASE_MAC_TARGETS
+pair selects publication (02 / 02, 03 / 03 or local-first / 02,03). The native
 producer checks the live repository job, Default group 1, runner ID, labels,
 commit and tree before building. Organization inventory access is unnecessary.
 Manual staging never authorizes encrypted tag inspection. The standalone

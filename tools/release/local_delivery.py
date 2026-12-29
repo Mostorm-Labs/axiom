@@ -10,6 +10,7 @@ import subprocess
 import ipaddress
 import base64
 import secrets
+import tarfile
 import tempfile
 import zipfile
 
@@ -353,6 +354,169 @@ def relay():
             current('PUT', folder/name, 'delivery')
 
 
+def stage_manual(receipt):
+    e = os.environ
+    role = receipt.get('role')
+    files = receipt.get('digests', {})
+    run, sha, ref, build = e['GITHUB_RUN_ID'], e['GITHUB_SHA'], e['GITHUB_REF'], e['GITHUB_RUN_NUMBER']
+    if (role != 'apple' or e.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'
+            or e.get('GITHUB_REPOSITORY_ID') != '1306396623' or e.get('GITHUB_REPOSITORY') != 'Mostorm-Labs/axiom'
+            or e.get('GITHUB_RUN_ATTEMPT') != '1' or e.get('PORTABLE') != 'true' or e.get('DELIVER') != 'true'
+            or e.get('AXIOM_RECIPIENT') or e.get('AXIOM_STORE_TOKEN')
+            or e.get('AXIOM_BUILD_NUMBER') != build
+            or any(receipt.get(k) != v for k, v in identity().items())
+            or set(files) != ROLES['apple']
+            or not all(re.fullmatch('[0-9a-f]{64}', d) for d in files.values())):
+        raise ValueError('Unexpected manual Apple staging context')
+    tree = subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], cwd=REPO, text=True).strip()
+    if not re.fullmatch('[0-9a-f]{40}', tree):
+        raise ValueError('Invalid manual Apple tree')
+    expected_tree = e.get('AXIOM_NATIVE_TREE')
+    if expected_tree and tree != expected_tree:
+        raise ValueError('Manual Apple tree mismatch')
+    context = dict(repository=1306396623, run=run, attempt=1, ref=ref, sha=sha, tree=tree,
+                   build=build, role='apple', digests=files)
+    root = Path(e['RUNNER_TEMP']) / ('sealed-' + run)
+    root.mkdir(mode=0o700)
+    packet = root / 'manual-apple.tar'
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        binding = Path(tmp) / 'binding.json'
+        binding.write_text(json.dumps(context, sort_keys=True))
+        with tarfile.open(packet, 'x') as tar:
+            tar.add(binding, 'binding.json')
+            for name, expected in sorted(files.items()):
+                path = stage_path() / name
+                if path.is_symlink() or not path.is_file() or sha256(path) != expected:
+                    raise ValueError('Package changed before manual staging')
+                tar.add(path, name, recursive=False)
+    from tools.release import exchange
+    if packet.stat().st_size >= exchange.LIMIT - 1024**2:
+        packet.unlink()
+        raise ValueError('Oversize manual Apple packet')
+
+
+def verify_manual_apple_job(run, sha, target, token):
+    from tools.release import exchange
+    page = exchange.request('api.github.com',
+                            f'/repos/{exchange.REPO}/actions/runs/{run}/attempts/1/jobs?per_page=100',
+                            token=token)
+    jobs = page.get('jobs', [])
+    if page.get('total_count') != len(jobs):
+        raise ValueError('Truncated manual Apple job inventory')
+    matches = [j for j in jobs if j.get('name') == 'sdk / native-sdk / native (apple)']
+    if len(matches) != 1:
+        raise ValueError('Missing or ambiguous manual Apple producer job')
+    job = matches[0]
+    if (job.get('run_id') != int(run) or job.get('run_attempt') != 1
+            or job.get('head_sha') != sha or job.get('status') != 'completed'
+            or job.get('conclusion') != 'success'):
+        raise ValueError('Unverified manual Apple producer job')
+    labels = set(job.get('labels') or [])
+    group_name = str(job.get('runner_group_name') or '').lower()
+    if target == 'hosted':
+        if labels != {'macos-15'} or group_name != 'github actions':
+            raise ValueError('Unexpected hosted Apple producer runner')
+        return
+    hosts = {'02': (490, 'mac-ci-arm64-02', 'axiom-delivery-490'),
+             '03': (666, 'mac-ci-arm64-03-Gin', 'mac-ci-arm64-03')}
+    base_labels = {'self-hosted', 'macOS', 'ARM64'}
+    if target in hosts:
+        rid, rname, pin = hosts[target]
+        ok = (job.get('runner_id') == rid and job.get('runner_name') == rname
+              and job.get('runner_group_id') == 1 and group_name == 'default'
+              and labels == base_labels | {pin})
+    elif target == 'pool':
+        ok = ((job.get('runner_id'), job.get('runner_name')) in {(490, 'mac-ci-arm64-02'), (666, 'mac-ci-arm64-03-Gin')}
+              and job.get('runner_group_id') == 1 and group_name == 'default'
+              and labels == base_labels)
+    else:
+        ok = False
+    if not ok:
+        raise ValueError('Unexpected local Apple producer runner')
+
+
+def relay_apple():
+    from tools.release import exchange
+    from tools.release.portable_delivery import current
+    e = os.environ
+    run, sha, ref, build = e['GITHUB_RUN_ID'], e['GITHUB_SHA'], e['GITHUB_REF'], e['GITHUB_RUN_NUMBER']
+    target = e.get('APPLE_TARGET', '')
+    expected_tree = e.get('EXPECTED_TREE', '')
+    version = read_identity(REPO)['version']
+    item = json.loads(e['APPLE_RECEIPT'])
+    files = item.get('digests', {})
+    if (e.get('RUNNER_ENVIRONMENT') != 'github-hosted' or e.get('RUNNER_OS') != 'Linux'
+            or e.get('RUNNER_ARCH') != 'X64' or e.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'
+            or e.get('GITHUB_JOB') != 'verify-release' or e.get('GITHUB_REPOSITORY_ID') != '1306396623'
+            or e.get('GITHUB_REPOSITORY') != exchange.REPO or e.get('GITHUB_RUN_ATTEMPT') != '1'
+            or e.get('AXIOM_BUILD_NUMBER') != build
+            or e.get('GITHUB_WORKFLOW_REF') != exchange.REPO + '/.github/workflows/sdk-preview-release.yml@' + ref
+            or target not in ('hosted', 'pool', '02', '03')
+            or (ref.startswith('refs/tags/') and ref != 'refs/tags/v' + version)
+            or (target != 'hosted' and (e.get('GITHUB_REF_PROTECTED') != 'true'
+                                        or ref not in ('refs/heads/main', 'refs/tags/v' + version)
+                                        or not re.fullmatch('[0-9a-f]{40}', expected_tree)))
+            or any(item.get(k) != v for k, v in identity().items())
+            or item.get('role') != 'apple' or set(files) != ROLES['apple']
+            or not all(re.fullmatch('[0-9a-f]{64}', d) for d in files.values())):
+        raise ValueError('Wrong manual Apple receipt')
+    packet = e.get('APPLE_PACKET', '')
+    parts = packet.split(':')
+    if len(parts) != 2 or not re.fullmatch('[1-9][0-9]*', parts[0]) or not re.fullmatch('[0-9a-f]{64}', parts[1]):
+        raise ValueError('Invalid manual Apple packet reference')
+    artifact_id, checksum = parts
+    token = e.get('GH_TOKEN', '')
+    if not token:
+        raise ValueError('Missing read token for manual Apple relay')
+    verify_manual_apple_job(run, sha, target, token)
+    meta = exchange.request('api.github.com', exchange.API + artifact_id, token=token)
+    workflow_run = meta.get('workflow_run', {})
+    if (meta.get('id') != int(artifact_id) or meta.get('expired') is not False
+            or meta.get('name') != f'axiom-manual-{run}-1-apple'
+            or meta.get('digest') != 'sha256:' + checksum
+            or not 0 < meta.get('size_in_bytes', 0) <= exchange.LIMIT
+            or workflow_run.get('id') != int(run)
+            or workflow_run.get('repository_id') != 1306396623
+            or workflow_run.get('head_repository_id') != 1306396623
+            or workflow_run.get('head_sha') != sha):
+        raise ValueError('Invalid manual Apple artifact metadata')
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        archive, tar_path, folder = root / 'apple.zip', root / 'manual-apple.tar', root / 'files'
+        folder.mkdir(mode=0o700)
+        exchange.download('api.github.com', exchange.API + artifact_id + '/zip', archive, token)
+        if sha256(archive) != checksum:
+            raise ValueError('Corrupt manual Apple artifact archive')
+        with zipfile.ZipFile(archive) as z:
+            if z.namelist() != ['manual-apple.tar'] or z.infolist()[0].file_size > exchange.LIMIT:
+                raise ValueError('Unexpected manual Apple archive contents')
+            with z.open('manual-apple.tar') as src, tar_path.open('xb') as dst:
+                shutil.copyfileobj(src, dst)
+        with tarfile.open(tar_path, 'r:') as tar:
+            members = tar.getmembers()
+            if (tar.getnames() != ['binding.json', *sorted(files)]
+                    or not all(m.isfile() for m in members)
+                    or tar.getmember('binding.json').size > 16384):
+                raise ValueError('Unexpected manual Apple packet layout')
+            binding = json.load(tar.extractfile('binding.json'))
+            tree = expected_tree or binding.get('tree', '')
+            expected_binding = dict(repository=1306396623, run=run, attempt=1, ref=ref, sha=sha,
+                                    tree=tree, build=build, role='apple', digests=files)
+            if not re.fullmatch('[0-9a-f]{40}', tree) or binding != expected_binding:
+                raise ValueError('Manual Apple binding mismatch')
+            for name, expected in sorted(files.items()):
+                dest = folder / name
+                with tar.extractfile(name) as src, dest.open('xb') as dst:
+                    shutil.copyfileobj(src, dst)
+                if sha256(dest) != expected:
+                    raise ValueError('Manual Apple archive digest mismatch: ' + name)
+                with zipfile.ZipFile(dest) as check_zip:
+                    if check_zip.testzip() is not None:
+                        raise ValueError('Corrupt manual Apple ZIP: ' + name)
+        for name in sorted(files):
+            current('PUT', folder / name, 'delivery')
+
+
 if __name__ == '__main__':
     if sys.argv[1] == 'verify-draft':
         tag = os.environ['GITHUB_REF_NAME']
@@ -362,6 +526,10 @@ if __name__ == '__main__':
         verify_draft(draft, Path(sys.argv[2]), tag)
     elif sys.argv[1] == 'relay':
         relay()
+    elif sys.argv[1] == 'relay-apple':
+        relay_apple()
+    elif sys.argv[1] == 'stage-manual':
+        stage_manual(json.loads(os.environ['RECEIPT']))
     elif sys.argv[1] == 'collect':
         if os.getenv('AXIOM_RECIPIENT') and (os.environ['INCLUDE_MCP'] != str(include_mcp()).lower()
                 or os.getenv('WINRN_RECEIPT') or os.getenv('INCLUDE_RN')):
@@ -382,6 +550,8 @@ if __name__ == '__main__':
             from tools.release import exchange
             exchange.seal(role, receipt['digests'], stage_path())
             sys.exit(0)
+        if os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
+            raise ValueError('Private store upload requires a hosted runner')
         for name, digest in receipt['digests'].items():
             path = stage_path()/name
             if path.is_symlink() or sha256(path) != digest:

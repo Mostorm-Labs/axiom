@@ -97,12 +97,13 @@ function bindings(file, job, keys) {
   return Object.fromEntries(rows)
 }
 
-test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
-  for (const [name,count] of [['sdk-preview-release',2],['sdk-execute',2],['rn-execute',1],['rn-sdk-release',0]]) {
+test('only the SDK wrapper forwards named secrets and RN receives zero secrets',()=>{
+  for (const [name,count] of [['sdk-preview-release',2],['sdk-execute',1],['rn-execute',0],['rn-sdk-release',0]]) {
     const text = read(name)
     assert.doesNotMatch(text,/secrets:\s*inherit/)
     assert.equal((text.match(/^    secrets:/gm)||[]).length,count)
   }
+  assert.doesNotMatch(read('rn-execute'), /AXIOM_STORE_TOKEN|secrets\./)
   const sdkExecution = read('sdk-execute')
   assert.doesNotMatch(sdkExecution,/\n  recover-241:/)
   const [normal, recovery, extra] = sdkExecution.split('\n  recover-246:\n')
@@ -119,7 +120,7 @@ test('only the SDK wrapper and nested RN transfer forward named secrets',()=>{
   for (const line of normal.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
     assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.11\.0' && github.ref_protected/)
   }
-  for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff,'AXIOM_WINDOWS_RELAY_IDENTITY']],['rn-execute',[store]]]) {
+  for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff,'AXIOM_WINDOWS_RELAY_IDENTITY']]]) {
     const declarations = bindings(file,'workflow_call',keys)
     for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff].includes(key)))
   }
@@ -215,13 +216,8 @@ test('publication references require protected publication, validation gets at m
     assert.deepEqual(forward(entry,{...main,ref:'refs/heads/topic'},inputs),{})
   for (const inputs of [{browser_probe_only:true},{web_preview:'validate'}])
     assert.deepEqual(forward(entry,main,inputs),{})
-  const rnCall = bindings('sdk-execute','native-sdk',[store])
-  assert.deepEqual(forward(rnCall,push,{},'hosted',markers([...publication,handoff])),{})
-  for (const owner of ['490','666','','hosted'])
-    {
-      assert.deepEqual(forward(rnCall,push,{},owner),{})
-      assert.deepEqual(forward(rnCall,main,{},owner),owner==='hosted'?markers([store]):{})
-    }
+  const nativeCall = read('sdk-execute').split('\n  native-sdk:\n')[1].split(/\n  \S/)[0]
+  assert.doesNotMatch(nativeCall, /secrets:|AXIOM_STORE_TOKEN/)
 })
 
 test('immutable asset reconciliation is guarded by exact tag and version',()=>{
