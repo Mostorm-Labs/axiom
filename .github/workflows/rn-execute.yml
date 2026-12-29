@@ -97,7 +97,7 @@ jobs:
       build: '0'
   native:
     needs: source
-    environment: ${{ inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2110' || 'axiom-transfer') || 'axiom-validation' }}
+    environment: ${{ inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2120' || 'axiom-transfer') || 'axiom-validation' }}
     name: ${{ inputs.role && format('{0} {1}', inputs.lane, inputs.role) || format('native ({0})', matrix.platform) }}
     if: >-
       (!inputs.release_build_number && github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
