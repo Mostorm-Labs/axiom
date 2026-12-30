@@ -2327,11 +2327,24 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     if(!gpu.finish())return BackendSubmissionResult::rejected("navigation GPU submission failed");
     return provider.present();
 }
+bool SkiaRenderer::canReuseNavigationBackdrop(const SkiaSurfaceProvider& provider,
+        const FrameState& frame, const NavigationBackdrop& backdrop) const noexcept {
+    const auto& cache = navigationCache_;
+    return cache && !pendingNavigation_ && !cache->insertedInk && !cache->display &&
+        cache->capturedFullViewport && cache->matches(&provider, frame) &&
+        cache->frame->sceneGeneration == frame.sceneGeneration &&
+        cache->frame->sceneReadToken == frame.sceneReadToken &&
+        provider.generation() == frame.surfaceGeneration.value() && cache->resource == resourceEpoch_ &&
+        !cache->isolate && cache->inkPlaneColor == backdrop.colorMode &&
+        cache->background == backdrop.background && backdrop.background.color[3] == 1 &&
+        !hasBackgroundPattern(backdrop.background) && cache->valid.full(cache->worldBounds());
+}
+
 BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& provider,
     const CanonicalViewportTransform& camera,const FrameState& current,const NavigationSourceQuery& query,bool allowPrewarm,
     const EditingOverlay* selectionOverlay,const NavigationBackgroundQuery& backgroundOnly,const FramePlan* currentComposition,
     bool prepareOnly, const FramePlan* frozenErasePreview, const TransientDisplayIdentity& identity,
-    const foundation::WorldRect* frozenEraseWorldBounds){
+    const foundation::WorldRect* frozenEraseWorldBounds, const NavigationBackdrop* backdrop){
     const auto navigationStarted=PC_NAV_NOW();
     G5_ROUTE(g5NavRoute,g5::Route::nav_unprepared);
     G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,current.viewId.value(),current.sceneGeneration.value(),current.sceneReadToken.value(),current.surfaceGeneration.value(),current.metricsGeneration.value(),resourceEpoch_,g5::bits(camera.scale),g5::bits(camera.translationX),g5::bits(camera.translationY));
@@ -2429,7 +2442,16 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     // exact pixels. Unknown policy cannot authorize regional reuse.
     foundation::DocumentBackground background{};
     bool isolation=false;
-    if(currentComposition){
+    if (backdrop) {
+        // Selection geometry is rebuilt for this camera and drawn after
+        // composition. It never enters the retained canonical image.
+        if (currentComposition || frozenErasePreview || prepareOnly ||
+            (selectionOverlay && (selectionOverlay->creationPreview() || selectionOverlay->textCaret)) ||
+            !canReuseNavigationBackdrop(provider, current, *backdrop) ||
+            navigationCache_->context != preparedTarget.frame.surface->recordingContext())
+            return BackendSubmissionResult::retry("navigation backdrop changed");
+        background = backdrop->background;
+    } else if(currentComposition){
         const auto& p=*currentComposition;
         if(p.frame!=current||provider.generation()!=current.surfaceGeneration.value()||
            internal::validateNavigationReferencePlan(p,validationService()).code!=BackendSubmissionCode::kAccepted||
@@ -2462,7 +2484,8 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         return old.a == camera.scale &&
                (old.tx != camera.translationX || old.ty != camera.translationY);
     };
-    const bool exposingEdges = currentComposition && navigationCache_ && navigationCache_->sameTarget(&provider, current) &&
+    const bool provenComposition = currentComposition || backdrop;
+    const bool exposingEdges = provenComposition && navigationCache_ && navigationCache_->sameTarget(&provider, current) &&
         (camera.scale < navigationCache_->transform.a || translated(navigationCache_->transform));
     // Metal's drawable submission is part of the scheduler's measured
     // display cost. Leave room to refine during pinch-in as well as pan/out.
@@ -2532,7 +2555,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     // The current complete plane has first claim on this opportunity's query
     // allowance. An optional older fallback must not consume the fourth strip
     // proof on every settled zoom-out before visible coverage is considered.
-    if(!committedErase && (!currentComposition||!backgroundOnly||!compatibleBackdrop(navigationCache_)||
+    if(!committedErase && (!provenComposition||!backgroundOnly||!compatibleBackdrop(navigationCache_)||
        !navigationCache_->matches(&provider,current)||!navigationCache_->valid.full(navigationCache_->worldBounds())))
         revalidate(navigationFallback_);
     // A rejected cross-Scene query cannot authorize new tiles under this
@@ -2658,7 +2681,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         const auto result=navigationTiles_->render(provider,camera,current,query,resourceEpoch_,options,
             resourceBudget_,allowPrewarm,retained.draw?&retained:nullptr,&textResources_,images_,drawOverlay,
             sourceRetention_,gpuRetirements_,preparedGeometry_,backgroundColor(background),validationProofs_,
-            currentComposition!=nullptr,renderCache_?renderCache_->navigationBodies():nullptr,backgroundOnly,
+            provenComposition,renderCache_?renderCache_->navigationBodies():nullptr,backgroundOnly,
             eraseQueries_,patterned?currentComposition:nullptr,prepareOnly);
         if (!frozenErasePreview && qualifiedEraseOverview && result.code != BackendSubmissionCode::kRejected &&
             !navigationTiles_->work.presented && !navigationTiles_->work.coverageComplete &&
@@ -3466,7 +3489,8 @@ BackendSubmissionResult SkiaRenderer::renderTransientOverlay(SkiaSurfaceProvider
 }
 BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     SkiaSurfaceProvider& provider, const FramePlan& plan,
-    const EditingOverlay* selectionOverlay,const TransientDisplayIdentity& identity,bool publish,bool retainSelectionTransform) {
+    const EditingOverlay* selectionOverlay,const TransientDisplayIdentity& identity,bool publish,bool retainSelectionTransform,
+    const std::shared_ptr<const FramePlan>& frozen) {
     AXIOM_FRAME_TIMING_SCOPE(feedbackTotalTiming,feedback_total);
     AXIOM_FRAME_TIMING_SET(feedback_publish_requested,publish);
     AXIOM_FRAME_TIMING_ADD(feedback_entries,plan.referenceDrawList.entries.size());
@@ -3508,7 +3532,13 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         provider.release();return BackendSubmissionResult::rejected("stale transient target");
     }
     AXIOM_FRAME_TIMING_SCOPE(feedbackValidationTiming,feedback_validation);
-    const auto validation=internal::validateReferencePlan(plan,validationService(),internal::HistoryValidationPolicy::kPublishedImmutable);
+    const auto prior = validatedFrozenErase_.lock();
+    const bool ownsFrozenPlan = frozen.get() == &plan;
+    const bool validated = ownsFrozenPlan && prior == frozen &&
+        !prior.owner_before(frozen) && !frozen.owner_before(prior);
+    const auto validation = validated ? BackendSubmissionResult::accepted() :
+        internal::validateReferencePlan(plan,validationService(),internal::HistoryValidationPolicy::kPublishedImmutable);
+    if (ownsFrozenPlan && validation.code == BackendSubmissionCode::kAccepted) validatedFrozenErase_ = frozen;
     AXIOM_FRAME_TIMING_END(feedbackValidationTiming);
     if(validation.code!=BackendSubmissionCode::kAccepted){provider.release();return validation;}
     if(!identity.owner&&pendingNavigation_)pendingNavigation_.reset();
@@ -3591,7 +3621,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         renderCache_->sourcePool=sourceRetention_;renderCache_->preparedGeometry=preparedGeometry_;renderCache_->validationProofs=validationProofs_;
         renderCache_->budget=resourceBudget_;renderCache_->options=renderCacheOptions_;
         renderCache_->begin(plan,&provider,*acquired.frame.surface,resourceEpoch_,
-            selectionOverlay?selectionOverlay->selectedObject():foundation::ObjectId{},true,targetInfo.backend);
+            selectionOverlay?selectionOverlay->selectedObject():foundation::ObjectId{},true,targetInfo.backend,frozen);
         cache=renderCache_.get();execution.bindTargets(cache->executionTargets());
         if(gpuLiveV4){
             const auto navigation=std::weak_ptr<internal::SkiaNavigationTiles>(navigationTiles_);

@@ -51,6 +51,13 @@ struct TransientDisplayIdentity final {
         return owner&&owner.get()==b.owner.get()&&!owner.owner_before(b.owner)&&!b.owner.owner_before(owner)&&((contributionCount||b.contributionCount)?contributionCount==b.contributionCount&&contributions==b.contributions:revision==b.revision&&inputRevision==b.inputRevision);
     }
 };
+// A camera change can reuse the validated backdrop of an unchanged canonical
+// frame. Tile contents and exposed regions still require their own proofs.
+struct NavigationBackdrop {
+    foundation::DocumentBackground background;
+    foundation::BoardColorMode colorMode;
+};
+
 class SkiaRenderer final {
   public:
     SkiaRenderer();
@@ -84,7 +91,8 @@ class SkiaRenderer final {
         const FramePlan* currentComposition=nullptr,
         bool prepareOnly=false, const FramePlan* frozenErasePreview=nullptr,
         const TransientDisplayIdentity& identity={},
-        const foundation::WorldRect* frozenEraseWorldBounds=nullptr);
+        const foundation::WorldRect* frozenEraseWorldBounds=nullptr,
+        const NavigationBackdrop* backdrop=nullptr);
     [[nodiscard]] NavigationWork navigationWork() const noexcept;
     void cancelNavigationWork() noexcept;
     [[nodiscard]] BackendSubmissionResult renderTransientOverlay(
@@ -207,7 +215,7 @@ class SkiaRenderer final {
     [[nodiscard]] BackendSubmissionResult renderCanonical(
         SkiaSurfaceProvider&, const FramePlan&, const EditingOverlay*,
         const RenderPreparationBudget*, const std::shared_ptr<const FramePlan>&);
-    std::weak_ptr<const FramePlan> validatedDemand_;
+    std::weak_ptr<const FramePlan> validatedDemand_, validatedFrozenErase_;
     internal::ReferenceValidationCache* validationService() const noexcept;
     mutable std::shared_ptr<internal::ReferenceValidationCache> validationProofs_;
     std::shared_ptr<internal::GpuResourceRetirement> gpuRetirements_;
@@ -215,7 +223,8 @@ class SkiaRenderer final {
     struct PartialEraseFrame;
     std::shared_ptr<PartialEraseFrame> partialEraseFrame_;
     std::shared_ptr<internal::TransientDisplaySurface> transientDisplay_;
-    BackendSubmissionResult prepareTransientFrame(SkiaSurfaceProvider&,const FramePlan&,const EditingOverlay*,const TransientDisplayIdentity&,bool publish=true,bool retainSelectionTransform=false);
+    BackendSubmissionResult prepareTransientFrame(SkiaSurfaceProvider&,const FramePlan&,const EditingOverlay*,const TransientDisplayIdentity&,bool publish=true,bool retainSelectionTransform=false,
+        const std::shared_ptr<const FramePlan>& frozen = {});
     struct NavigationCache;
     struct OverviewPreparation;
     std::shared_ptr<OverviewPreparation> overviewPreparation_;
@@ -266,6 +275,8 @@ class SkiaRenderer final {
     friend class PreviewSurfaceController;
     friend class canvas::interaction::CanvasEditingRuntime;
     friend struct HidpiPreviewQualification;
+    bool canReuseNavigationBackdrop(const SkiaSurfaceProvider&, const FrameState&,
+                                    const NavigationBackdrop&) const noexcept;
     void invalidateCompactSession(std::uint64_t) noexcept;
     bool applyCompactInvalidations(const SkiaSurfaceProvider*, const void* context) noexcept;
     void serviceCompactRetirements() noexcept;
