@@ -6015,16 +6015,33 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   if(!prepareRestoredView && navigationSubmittedGeneration_==generation && !skiaRenderer_.navigationWork().pending && !idlePrewarm)return true;
   const auto zoom=camera.scale;
   const auto compositionFrame = makeFrame(zoom, camera.translationX, camera.translationY);
-  const auto visible=render::VisibilityResolver::resolve(compositionFrame,*runtimeSceneHost_,sceneCoordinator_->runtimeScene());
-  if(!visible)return false;
-  auto sources=render::DirectReferenceSource::buildNavigation(compositionFrame,visible.value(),sceneCoordinator_->runtimeScene());
-  if(!sources)return false;
-  const auto composition = render::FramePlanBuilder::buildShared(
-      compositionFrame, std::move(sources.value()), semanticObjects_.documentBackground(),
-      transparentCanvas_, false, boardColorMode_);
-  if(!composition)return false;
-  G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,cameraGeneration(),semanticGeneration_.current().value(),sceneRevision(),surface_.generation,surface_.metricsGeneration,g5::bits(viewportController_->state().scale),g5::bits(viewportController_->state().translationX),g5::bits(viewportController_->state().translationY));
   if (!frozenErasePreview && selectionOverlay() != nullptr) (void)renderSelectionOverlay();
+  const auto* overlay = selectionOverlay();
+  // Camera-only feedback needs the current background policy, not a second
+  // traversal of all visible objects. Preserve the ordered plan for handoff,
+  // transient content, and every change to the canonical cache basis.
+  const render::NavigationBackdrop backdrop{
+      foundation::boardBackground(boardColorMode_, semanticObjects_.documentBackground()), boardColorMode_};
+  const bool reuseBackdrop = !prepareRestoredView && !frozenErasePreview && !transparentCanvas_ &&
+      !appearanceSession_ && !endpointDrag_ && transformOverrides_.empty() &&
+      (!overlay || (!overlay->creationPreview() && !overlay->textCaret)) &&
+      !previewActive() && pendingCanonicalIdentities_.empty() &&
+      std::none_of(displayRecords_.begin(), displayRecords_.end(), [](const auto& record) {
+          return record.serial && record.sealed && !record.covered && record.kind == DisplayKind::kBrush;
+      }) && skiaRenderer_.canReuseNavigationBackdrop(*target, compositionFrame, backdrop);
+  std::shared_ptr<const render::FramePlan> composition;
+  if (!reuseBackdrop) {
+    const auto visible = render::VisibilityResolver::resolve(compositionFrame, *runtimeSceneHost_, sceneCoordinator_->runtimeScene());
+    if (!visible) return false;
+    auto sources = render::DirectReferenceSource::buildNavigation(compositionFrame, visible.value(), sceneCoordinator_->runtimeScene());
+    if (!sources) return false;
+    const auto plan = render::FramePlanBuilder::buildShared(
+        compositionFrame, std::move(sources.value()), semanticObjects_.documentBackground(),
+        transparentCanvas_, false, boardColorMode_);
+    if (!plan) return false;
+    composition = plan.value();
+  }
+  G5_OBSERVE(g5::Kind::Basis,g5::Tag::navigation_basis,true,cameraGeneration(),semanticGeneration_.current().value(),sceneRevision(),surface_.generation,surface_.metricsGeneration,g5::bits(viewportController_->state().scale),g5::bits(viewportController_->state().translationX),g5::bits(viewportController_->state().translationY));
   // Runtime owns the Scene query and ordered immutable commands. Render asks
   // for whole world tile regions, including its filter gutter.
   const render::NavigationSourceQuery query=[&](const foundation::WorldRect& region,
@@ -6078,8 +6095,8 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   }
   const auto result=skiaRenderer_.renderNavigation(provider,
       {camera.scale,camera.translationX,camera.translationY},compositionFrame,query,idlePrewarm,
-      selectionOverlay(),backgroundOnly,composition.value().get(),prepareRestoredView,
-      frozenErasePreview, eraseIdentity, frozenWorldHull);
+      overlay,backgroundOnly,composition.get(),prepareRestoredView,
+      frozenErasePreview, eraseIdentity, frozenWorldHull, reuseBackdrop ? &backdrop : nullptr);
   if (prepareRestoredView) {
     if (result.code != render::BackendSubmissionCode::kAccepted) {
       restoredNavigationOpportunities_ = 0;
@@ -6092,8 +6109,8 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   if (provider.presentCount() != presentsBefore) {
     recordSubmittedViewport({camera.scale, 0, 0, camera.scale,
                              camera.translationX, camera.translationY});
-    if (result.code == render::BackendSubmissionCode::kAccepted && skiaRenderer_.navigationWork().coverageComplete)
-      coverBrushDisplays(*composition.value());
+    if (composition && result.code == render::BackendSubmissionCode::kAccepted && skiaRenderer_.navigationWork().coverageComplete)
+      coverBrushDisplays(*composition);
   }
   AXIOM_IF_EVENT("nc_render role=navigation semantic=%llu scene=%llu camera=%llu code=%u presented=%u pending=%u reason=%s",(unsigned long long)semanticGeneration().value(),(unsigned long long)sceneRevision(),(unsigned long long)cameraGeneration(),unsigned(result.code),unsigned(skiaRenderer_.navigationWork().presented),unsigned(skiaRenderer_.navigationWork().pending),result.message.c_str());
   if(result.code!=render::BackendSubmissionCode::kAccepted){

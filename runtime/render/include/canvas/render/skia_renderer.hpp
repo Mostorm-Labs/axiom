@@ -51,6 +51,13 @@ struct TransientDisplayIdentity final {
         return owner&&owner.get()==b.owner.get()&&!owner.owner_before(b.owner)&&!b.owner.owner_before(owner)&&((contributionCount||b.contributionCount)?contributionCount==b.contributionCount&&contributions==b.contributions:revision==b.revision&&inputRevision==b.inputRevision);
     }
 };
+// A camera change can reuse the validated backdrop of an unchanged canonical
+// frame. Tile contents and exposed regions still require their own proofs.
+struct NavigationBackdrop {
+    foundation::DocumentBackground background;
+    foundation::BoardColorMode colorMode;
+};
+
 class SkiaRenderer final {
   public:
     SkiaRenderer();
@@ -84,7 +91,8 @@ class SkiaRenderer final {
         const FramePlan* currentComposition=nullptr,
         bool prepareOnly=false, const FramePlan* frozenErasePreview=nullptr,
         const TransientDisplayIdentity& identity={},
-        const foundation::WorldRect* frozenEraseWorldBounds=nullptr);
+        const foundation::WorldRect* frozenEraseWorldBounds=nullptr,
+        const NavigationBackdrop* backdrop=nullptr);
     [[nodiscard]] NavigationWork navigationWork() const noexcept;
     void cancelNavigationWork() noexcept;
     [[nodiscard]] BackendSubmissionResult renderTransientOverlay(
@@ -267,6 +275,8 @@ class SkiaRenderer final {
     friend class PreviewSurfaceController;
     friend class canvas::interaction::CanvasEditingRuntime;
     friend struct HidpiPreviewQualification;
+    bool canReuseNavigationBackdrop(const SkiaSurfaceProvider&, const FrameState&,
+                                    const NavigationBackdrop&) const noexcept;
     void invalidateCompactSession(std::uint64_t) noexcept;
     bool applyCompactInvalidations(const SkiaSurfaceProvider*, const void* context) noexcept;
     void serviceCompactRetirements() noexcept;
