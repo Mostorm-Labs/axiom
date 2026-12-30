@@ -1,0 +1,57 @@
+import copy
+import hashlib
+import io
+import unittest
+import zipfile
+
+from tools.release import batch_manifest as manifest
+from tools.release.tests.test_parallel_policy import ParallelPolicy
+
+
+class BatchManifest(unittest.TestCase):
+    def setUp(self):
+        fixture = ParallelPolicy()
+        fixture.setUp()
+        self.identity = fixture.identity
+        self.digests = {'sdk.zip': 'a'*64, 'demo.zip': 'b'*64}
+        self.data = manifest.contents(self.identity, self.digests, set(self.digests))
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as archive:
+            archive.writestr(manifest.NAME, self.data)
+        self.archive = buf.getvalue()
+        digest = 'sha256:' + hashlib.sha256(self.archive).hexdigest()
+        self.artifact = dict(id=7, name=manifest.NAME, expired=False, digest=digest,
+                             workflow_run=dict(id=42, head_sha=self.identity['sha'], repository_id=1306396623,
+                                               head_repository_id=1306396623))
+        self.receipt = dict(name=manifest.NAME, artifact_id=7, run_id=42, attempt=1,
+                            revision=self.identity['sha'], version=self.identity['version'], digest=digest)
+        self.job = dict(name='sdk / verify-release', run_id=42, run_attempt=1, head_sha=self.identity['sha'],
+                        status='completed', conclusion='success', runner_id=20,
+                        steps=[dict(name=name, status='completed', conclusion='success')
+                               for name in (manifest.WRITE_STEP, manifest.UPLOAD_STEP)])
+        self.args = dict(identity=self.identity, digests=self.digests, expected=set(self.digests), job=self.job,
+                         artifact=self.artifact, receipt=self.receipt, download=lambda _: self.archive,
+                         release_asset=self.data)
+
+    def test_same_verified_batch(self):
+        result = manifest.verify(**self.args)
+        self.assertEqual(result['run'], 42)
+        self.assertEqual(result['build'], 250)
+
+    def test_untrusted_manifest_source_and_release_content_rejected(self):
+        for change in ({'release_asset': b'forged'}, {'download': lambda _: b'forged'},
+                       {'job': self.job | {'run_id': 43}}, {'job': self.job | {'run_attempt': 2}},
+                       {'job': self.job | {'conclusion': 'failure'}},
+                       {'artifact': self.artifact | {'expired': True}},
+                       {'receipt': self.receipt | {'run_id': 43}},
+                       {'digests': self.digests | {'sdk.zip': 'f'*64}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                manifest.verify(**(self.args | change))
+        job = copy.deepcopy(self.job)
+        job['steps'][1]['conclusion'] = 'failure'
+        with self.assertRaises(ValueError):
+            manifest.verify(**(self.args | {'job': job}))
+
+
+if __name__ == '__main__':
+    unittest.main()

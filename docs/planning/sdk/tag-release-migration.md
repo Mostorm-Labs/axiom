@@ -37,8 +37,11 @@ selects missing assets in a draft. A foreign batch, mismatched existing bytes,
 missing authenticated batch binding, incomplete listing or any attempted change
 to a published release fails closed. The caller must authenticate the draft's
 batch binding against the original same-run manifest and retrieve those original
-artifacts; a plain caller-supplied JSON field is not evidence. A narrow GitHub upload/finalize transport exists but has not been connected to
-authenticated manifest binding, live state reads or the production workflow. An
+artifacts; a plain caller-supplied JSON field is not evidence. `batch_manifest.py` checks the exact manifest bytes against an immutable same-run
+artifact and successful verify-job steps. The workflow must guarantee the
+verify job is its only successful uploader, with overwrite disabled. A narrow
+GitHub upload/finalize transport exists but live state reads, this manifest
+check and the production workflow are not connected yet. An
 unbound draft requires investigation, not automatic overwrite.
 
 ## Parallel execution design
