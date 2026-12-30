@@ -1,5 +1,6 @@
 from pathlib import Path
 import threading
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -50,3 +51,27 @@ class ParallelNative(unittest.TestCase):
             for call in run.call_args_list:
                 self.assertNotIn("SECRET", call.kwargs["env"])
                 self.assertTrue(call.kwargs["check"])
+
+    def test_split_unsigned_then_proof_bound_staging(self):
+        identity = dict(run="42", attempt=1, revision="a" * 40, ref="refs/tags/v3.1.0",
+                        build=71, version="3.1.0", tree="b" * 40)
+        installs = {"fixture": "c" * 64}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(producer, "split_identity", return_value=identity), \
+                patch.object(producer, "compile_family") as compile_family, \
+                patch.object(producer, "install_digests", return_value=installs), \
+                patch.object(producer, "stage") as stage:
+            producer.compile_only(directory, identity["revision"], {})
+            self.assertEqual(compile_family.call_count, 2)
+            self.assertEqual(stage.call_count, 0)
+            with self.assertRaises(ValueError):
+                producer.stage_compiled(directory, identity["revision"], "bad", {})
+            proof = "common:42:1:" + identity["revision"] + ":" + identity["ref"]
+            producer.stage_compiled(directory, identity["revision"], proof, {})
+            self.assertEqual([call.args[0] for call in stage.call_args_list], ["android", "macos", "ios"])
+            marker = Path(directory) / "out/native-unsigned-compilation.json"
+            marker.write_text('{"source":{}}')
+            stage.reset_mock()
+            with self.assertRaises(ValueError):
+                producer.stage_compiled(directory, identity["revision"], proof, {})
+            stage.assert_not_called()
