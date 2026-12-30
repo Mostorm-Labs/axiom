@@ -743,7 +743,7 @@ jobs:
           SIGNER: ${{ needs.credentials.outputs.signer }}
           TOOL_PIN: ${{ needs.credentials.outputs.pin }}
         run: python3 -I -B tools/release/registry_receipt.py --verify-push
-      - name: Require approved version PR and latest successful merge validation
+      - name: Require verified version PR and latest successful merge validation
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}

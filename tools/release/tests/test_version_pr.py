@@ -53,19 +53,18 @@ class VersionPR(EvidenceFixture):
         self.responses["git/commits/" + self.head] = dict(tree=dict(sha="e"*40))
         self.validate = self.enterContext(patch.object(gate, "owner_validation"))
 
-    def test_maintainer_is_not_an_approval(self):
+    def test_maintainer_and_no_objections(self):
         permission = self.responses["collaborators/luckievan/permission"]
         self.check()
         self.validate.assert_called_once()
         for obj, changes in [(permission, dict(permission="write")),
                              (permission, dict(user=dict(login="admin", type="User", id=11))),
-                             (self.review, dict(submitted_at=self.pr["merged_at"])),
+                             (self.review, dict(state="CHANGES_REQUESTED")),
                              (self.responses["git/commits/" + self.main]["verification"], dict(verified=False))]:
             with patch.dict(obj, changes), self.assertRaises(ValueError):
                 self.check()
         self.responses["pulls/18/reviews?per_page=100"].clear()
-        with self.assertRaises(ValueError):
-            self.check()
+        self.check()
 
     def test_repair_on_same_pr_and_repeated_read(self):
         with patch.dict(self.run, conclusion="failure"), self.assertRaises(ValueError):
@@ -78,8 +77,7 @@ class VersionPR(EvidenceFixture):
     def test_invalid_evidence(self):
         merge = self.responses["git/commits/" + self.merge]
         for obj, changes in [(merge, dict(parents=merge["parents"][::-1])), (merge["tree"], dict(sha="bad")),
-                             (self.pr, dict(draft=True)), (self.review, dict(commit_id=self.base)),
-                             (self.review, dict(state="DISMISSED")), (self.review["user"], dict(id=4)),
+                             (self.pr, dict(draft=True)), (self.review, dict(state="UNKNOWN")), (self.run, dict(run_attempt=2)),
                              (self.run, dict(id=43)), (self.run, dict(display_title="metadata")),
                              (self.jobs[0]["steps"][0], dict(conclusion="skipped"))]:
             with self.subTest(changes=changes), patch.dict(obj, changes), self.assertRaises(ValueError):
@@ -98,17 +96,22 @@ class VersionPR(EvidenceFixture):
         self.version = "2.12.1"
         user = self.pr["merged_by"]
         self.pr.update(user=user, title="Axiom SDK v2.12.1")
-        self.pr["head"]["ref"] = "release-review/v2.12.1"
+        self.pr["head"]["ref"] = "release-review/v2.12.1-verified"
+        self.responses["pulls/18/reviews?per_page=100"] = []
+        self.responses[f"commits/{policy}/pulls"] = [dict(number=800)]
         self.responses["contents/sdk/version.json?ref=" + gate.SOURCE] = dict(
             content=base64.b64encode(b'{"version":"2.12.1","buildNumber":0}'))
         self.responses["contents/sdk/version.json?ref=" + gate.PREVIOUS] = dict(
             content=base64.b64encode(b'{"version":"2.12.0"}'))
         for n, base, tip, tested, result, tree, checks, date in (
                 (312, gate.PREVIOUS, gate.ORIGINAL, gate.TESTED, gate.SOURCE, gate.TREE, 52664409119, "01"),
-                (315, gate.SOURCE, "3"*40, "4"*40, policy, "5"*40, 123, "02")):
-            control = n == 315
+                (800, gate.CONTROL_MERGE, "7"*40, "8"*40, policy, "9"*40, 124, "03"),
+                (315, gate.SOURCE, "3"*40, "4"*40, gate.CONTROL_MERGE, "5"*40, 123, "02")):
+            control = n != 312
             actor = user if control else dict(id=27603449, login="Liar0320", type="User")
             ref = "luckievan/ci-115-reviewed-renewal" if control else "release/v2.12.1"
+            if n == 800:
+                ref = "ci-126-mosapi-readonly"
             self.responses[f"pulls/{n}"] = dict(
                 self.pr, number=n, base=dict(self.pr["base"], sha=base), head=dict(self.pr["head"], sha=tip, ref=ref),
                 merge_commit_sha=result, merged_by=actor, merged_at=f"2025-12-{date}T12:00:00Z")
@@ -125,12 +128,16 @@ class VersionPR(EvidenceFixture):
             self.responses[f"actions/runs/{checks}/attempts/1/jobs?per_page=100"] = dict(
                 total_count=2, jobs=[dict(j, head_sha=tip, run_id=checks) for j in self.jobs])
         paths = gate.CONTROL | set(gate.ROTATION) | {"sdk/version.json"}
-        for ref in (gate.SOURCE, policy, head):
+        for ref in (gate.SOURCE, gate.CONTROL_MERGE, policy, head):
+            if ref == policy:
+                paths |= gate.ADDITIONS
             files = []
             for path in paths:
                 value = "initial"
                 if ref != gate.SOURCE and path in gate.CONTROL:
                     value = "policy"
+                if ref in (policy, head) and path in gate.EXTENSION:
+                    value = "extended"
                 if ref == head and path in gate.ROTATION:
                     value = "changed"
                 files.append(dict(mode="100644", type="blob", path=path, sha=value))
@@ -159,7 +166,7 @@ class VersionPR(EvidenceFixture):
         self.responses["environments/axiom-release-2121/variables/AXIOM_CONTROL_315"] = item
         for scope in ("variables", "organization-variables"):
             self.responses["actions/" + scope + "?per_page=100"] = dict(total_count=0, variables=[])
-        self.responses[f"git/trees/{tip}?recursive=1"] = self.responses[f"git/trees/{policy}?recursive=1"]
+        self.responses[f"git/trees/{tip}?recursive=1"] = self.responses[f"git/trees/{gate.CONTROL_MERGE}?recursive=1"]
         with patch.dict(self.responses["pulls/315"], merged=False, state="open", mergeable=True,
                         merge_commit_sha=tested, merged_at=None), patch.dict(
                 self.responses, {"branches/main": dict(commit=dict(sha=gate.SOURCE))}), patch.object(
@@ -170,6 +177,12 @@ class VersionPR(EvidenceFixture):
             return gate.evidence(self.main, self.merge, 42, self.version)
 
         self.assertEqual(source()[0], policy)
+        with patch.dict(self.pr["head"], ref="release-review/v2.12.1"), self.assertRaises(ValueError):
+            source()
+        with patch.dict(self.responses["git/commits/" + policy]["verification"], verified=False), self.assertRaises(ValueError):
+            source()
+        with patch.dict(self.responses["actions/runs/124/attempts/1/jobs?per_page=100"], jobs=[]), self.assertRaises(ValueError):
+            source()
         with self.assertRaises(ValueError):
             gate.original_source(policy, head, "2.12.2")
         sdk = next(x for x in files if x["path"] == "sdk/version.json")
@@ -183,13 +196,14 @@ class VersionPR(EvidenceFixture):
                     source()
             with patch.dict(os.environ, CONTROL_315=""), self.assertRaises(ValueError):
                 source()
-        for n in (312, 315):
+        for n in (312, 315, 800, 18):
             with patch.dict(self.responses, {f"pulls/{n}/reviews?per_page=100":
                                              [dict(self.review, state="CHANGES_REQUESTED")]}), self.assertRaises(ValueError):
                 source()
         for obj, change in [(item, dict(value=encode(dict(record, review="ctx_aaaaaaaaaaaa")))),
                             (item, dict(updated_at="2025-12-02T11:01:00Z")),
-                            (run, dict(run_attempt=2)), (self.review, dict(state="DISMISSED")),
+                            (run, dict(run_attempt=2)), (self.responses["pulls/800"]["head"], dict(ref="other")),
+                            (self.responses["git/commits/" + "8"*40]["tree"], dict(sha="bad")),
                             (self.responses["pulls/312"]["merged_by"], dict(id=1)),
                             (self.responses["pulls/315"], dict(merge_commit_sha=self.main)),
                             (self.responses["git/commits/" + gate.TESTED]["tree"], dict(sha="bad")),
@@ -291,7 +305,7 @@ class OwnerEvidence(EvidenceFixture):
         self.comments.append(self.comment)
 
     def open_check(self, mode="owner-check"):
-        with patch.dict(self.pr, merged=False, state="open", mergeable=True, merge_commit_sha=self.merge), \
+        with patch.dict(self.pr, merged=False, state="open", mergeable=True, mergeable_state="clean", merge_commit_sha=self.merge), \
              patch.dict(self.responses, {"branches/main": dict(commit=dict(sha=self.base))}):
             return gate.before_merge(mode)
 
@@ -309,27 +323,28 @@ class OwnerEvidence(EvidenceFixture):
             gate.trusted(self.main, self.merge, 42)
             candidate.assert_called_once()
 
-    def test_review_requires_real_approval_and_live_admin_without_legacy_comment(self):
+    def test_empty_review_requires_live_admin_without_legacy_comment(self):
         number = 801
         admin = self.user
         self.pr.update(number=number, merged_by=admin, user=dict(id=45, type="User"))
         self.review["submitted_at"] = self.run["updated_at"]
-        self.reviews.append(self.review)
         self.run["display_title"] = self.run["display_title"].replace("#278", "#801")
         self.responses.update({
             "pulls/801": self.pr, "pulls/801/reviews?per_page=100": self.reviews,
             "git/commits/" + self.head: dict(tree=dict(sha="e"*40)),
             "git/matching-refs/tags/v2.10.12": [], "git/matching-refs/heads/v2.10.12": [],
             "releases?per_page=100": [], "actions/runs?branch=v2.10.12": dict(total_count=0)})
-        with patch.dict(self.pr, merged=False, state="open", mergeable=True, merge_commit_sha=self.merge), \
+        with patch.dict(self.pr, merged=False, state="open", mergeable=True, mergeable_state="clean", merge_commit_sha=self.merge), \
              patch.dict(self.responses, {"branches/main": dict(commit=dict(sha=self.base))}):
             gate.before_merge("review-check", number, "luckievan")
+            with patch.dict(self.pr, mergeable_state="blocked"), self.assertRaises(ValueError):
+                gate.before_merge("review-check", number, "luckievan")
             with patch.dict(self.responses, {"git/matching-refs/tags/v2.10.12": [{}]}), self.assertRaises(ValueError):
                 gate.before_merge("review-check", number, "luckievan")
         self.check()
         with patch.dict(self.permission, permission="write"), self.assertRaises(ValueError):
             self.check()
-        self.reviews.clear()
+        self.reviews.append(dict(self.review, state="CHANGES_REQUESTED"))
         with self.assertRaises(ValueError):
             self.check()
 

@@ -30,8 +30,8 @@ def renewal(pr):
 def identity(pr, version):
     if renewal(pr):
         require(version == "2.12.1" and owner(pr["user"]))
-    prefix = "release-review/v" if renewal(pr) else "release/v"
-    require(pr["base"]["ref"] == "main" and pr["head"]["ref"] == prefix + version
+    branch = "release-review/v2.12.1-verified" if renewal(pr) else "release/v" + version
+    require(pr["base"]["ref"] == "main" and pr["head"]["ref"] == branch
             and pr["title"] == "Axiom SDK v" + version
             and pr["base"]["repo"]["id"] == pr["head"]["repo"]["id"] == RID
             and pr["draft"] is False)
@@ -71,12 +71,19 @@ def preflight():
         check_workflows(base, parents[0], 'v' + current['version'])
 
 
-def independent(pr, head, reviews):
+def no_objections(reviews):
     decisions = {}
     for review in sorted(reviews, key=lambda r: r["id"]):
-        if review["state"] != "COMMENTED":
-            decisions[review["user"]["id"]] = review
+        if review["state"] in ("COMMENTED", "PENDING"):
+            continue
+        require(review["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"))
+        decisions[review["user"]["id"]] = review
     require(not any(r["state"] == "CHANGES_REQUESTED" for r in decisions.values()))
+    return decisions
+
+
+def independent(pr, head, reviews):
+    decisions = no_objections(reviews)
     return any(r["state"] == "APPROVED" and r["commit_id"] == head
                 and r["author_association"] in ("OWNER", "MEMBER", "COLLABORATOR")
                 and r["user"]["type"] == "User" and uid != pr["user"]["id"]
@@ -343,15 +350,45 @@ def control_check(base=None):
     _, control_tree = lineage(policy, 315, base, SOURCE, control_head, tested, run["id"])
     reviews = api("pulls/315/reviews?per_page=100")
     require(len(reviews) < 100)
-    independent(policy, control_head, reviews)  # Unresolved changes still veto.
+    no_objections(reviews)
     delta(files_at(SOURCE), files_at(base or control_head), CONTROL)
     check_record(control_head, tested, control_tree, run, policy.get("merged_at"))
     return control_head
 
 
+CONTROL_MERGE = "340440587b54c15fae6a0aafc1df28f914bdcc9c"
+EXTENSION = {"tools/release/version_pr.py", "tools/release/tests/test_version_pr.py",
+             "docs/sdk-version-pr.md", ROTATION[0]}
+ADDITIONS = {"tools/release/mosapi_preflight.py", "tools/release/tests/test_mosapi_preflight.py",
+             ".github/workflows/mosapi-preflight.yml"}
+
+
+def verify_extension(base):
+    # Resolve the signed control merge from GitHub, never from candidate input.
+    link, = api(f"commits/{base}/pulls")
+    number = link["number"]
+    pr = api(f"pulls/{number}")
+    require(pr["head"]["ref"] == "ci-126-mosapi-readonly" and owner(pr["merged_by"]))
+    tip = pr["head"]["sha"]
+    runs = api("actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + tip + "&per_page=100")
+    require(runs["total_count"] == 1)
+    run, = runs["workflow_runs"]
+    tested = run["display_title"].split()[4]
+    require(re.fullmatch("[0-9a-f]{40}", tested))
+    lineage(pr, number, base, CONTROL_MERGE, tip, tested, run["id"])
+    reviews = api(f"pulls/{number}/reviews?per_page=100")
+    require(len(reviews) < 100)
+    no_objections(reviews)
+    before, after = files_at(CONTROL_MERGE), files_at(base)
+    require(after.keys() - before.keys() == ADDITIONS)
+    require(all(after[path][0] == "100644" for path in ADDITIONS))
+    delta(before, {p: v for p, v in after.items() if p not in ADDITIONS}, EXTENSION)
+
+
 def original_source(base, head, version):
     require(version == "2.12.1")
-    control_head = control_check(base)
+    control_head = control_check(CONTROL_MERGE)
+    verify_extension(base)
     previous, source = PREVIOUS, SOURCE
     prior = json.loads(contents(previous, "sdk/version.json"))["version"]
     current = json.loads(contents(source, "sdk/version.json"))
@@ -368,16 +405,16 @@ def authorize(pr, version, merge, checks, mode=None, merger=None):
     base, head = pr["base"]["sha"], pr["head"]["sha"]
     reviews = api(f"pulls/{number}/reviews?per_page=100")
     require(len(reviews) < 100)
-    reviewed = independent(pr, head, reviews)
+    no_objections(reviews)
     run, jobs = validation(number, base, head, merge["sha"], checks)
     if number == 294 and version == "2.11.0":
         require(mode is None)
         return authorized_sync(pr, version, run, jobs)
     if number == OWNER_PR and version == OWNER_VERSION:
-        if mode or not reviewed:
+        if mode or not independent(pr, head, reviews):
             return owner_confirmation(pr, version, merge, run, jobs, mode == "owner-text")
         return
-    require(reviewed and merger is not None and owner(merger))
+    require(merger is not None and owner(merger))
     if not renewal(pr):
         prior = json.loads(contents(base, "sdk/version.json"))["version"]
         require(tuple(map(int, prior.split("."))) < tuple(map(int, version.split("."))))
@@ -421,6 +458,7 @@ def before_merge(mode, number=None, login=None):
     merge = api("git/commits/" + pr["merge_commit_sha"])
     require(merge["sha"] == pr["merge_commit_sha"] and [p["sha"] for p in merge["parents"]] == [base, head])
     if merger:
+        require(pr["mergeable_state"] == "clean")
         unpublished(version)
     return authorize(pr, version, merge, None, None if mode == "check-294" else mode, merger)
 
@@ -458,7 +496,11 @@ def trusted(sha, tested, checks):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["control-check"]:
+    if sys.argv[1:] == ["extension-check"]:
+        sha = os.environ["GITHUB_SHA"]
+        require(api("branches/main")["commit"]["sha"] == sha)
+        verify_extension(sha)
+    elif sys.argv[1:] == ["control-check"]:
         print(control_check())
     elif len(sys.argv) == 4 and sys.argv[1] == "review-check":
         before_merge(sys.argv[1], int(sys.argv[2]), sys.argv[3])

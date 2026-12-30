@@ -1,0 +1,28 @@
+name: Read-only MosAPI evidence for v2.12.1
+on: workflow_dispatch
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  inspect:
+    if: >-
+      github.repository_id == '1306396623' && github.ref == 'refs/heads/main' &&
+      github.actor_id == '136231429' && github.actor == 'luckievan' &&
+      github.triggering_actor == github.actor && github.run_attempt == 1 &&
+      vars.MOSAPI_ENABLED == 'true' && vars.MOSAPI_PRODUCT_ID == '659'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify signed main control merge and its tested source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B -m tools.release.version_pr extension-check
+      - name: Collect counts only and stop for reconciliation
+        env:
+          MOSAPI_TOKEN: ${{ secrets.MOSAPI_TOKEN }}
+        run: python3 -B -m tools.release.mosapi_preflight
