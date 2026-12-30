@@ -103,11 +103,12 @@ def validation(number, base, head, tested, checks):
             and run["display_title"].startswith(f"verify #{number} main {base} {tested} "))
     jobs = api(f"actions/runs/{checks}/attempts/1/jobs?per_page=100")
     require(jobs["total_count"] == len(jobs["jobs"]))
-    if number in (318, 319):
-        # Only these two pinned CI-only controller plans lack a release lane.
+    if number in (318, 319, 320):
+        # Only these pinned CI-only controller plans lack a release lane.
         expected = {
             318: (CONTROL_MERGE, ROUTE_HEAD, ROUTE_TESTED, ROUTE_RUN, 343, 3, 163110395143),
             319: (ROUTE_MERGE, DETAIL_HEAD, DETAIL_TESTED, DETAIL_RUN, 345, 2, 163119659145),
+            320: (DETAIL_MERGE, DECISION_HEAD, DECISION_TESTED, DECISION_RUN, 347, 2, 163133103378),
         }
         prior, tip, merge, run_id, sequence, count, gate = expected[number]
         require((base, head, tested, checks) == (prior, tip, merge, run_id)
@@ -393,13 +394,18 @@ DETAIL_TESTED = "6fbc7a5b9ea7dd2c951fe0bc825e148f13f511ea"
 DETAIL_MERGE = "8a71044822bb5e9036ee5e718ba3a0c34f72fd6e"
 DETAIL_TREE = "3d2d1dec6603a7e7fb2b95c9ccb8139c2fe0553d"
 DETAIL_RUN = 52706803165
-OLD_HEAD = "131eaeed55ebef982028d98cfeeba1207c2f5afd"
-SYNC = "4e2ac8bd31aeb71c7b0510c4f51080ee612021c7"
-SYNC_TREE = "6b1afefb44d8f9a9402c5eddc837ccbd918da492"
+DECISION_HEAD = "e8a8890ab765db2bf1a4db7d1074a0482eead342"
+DECISION_TESTED = "623d5df05a7e16c24847fedb0cfbde72c0c63300"
+DECISION_MERGE = "ed977f78c0712be850c7ddbf480e59fbea8df104"
+DECISION_TREE = "d8542bd27881be43db69a4fa0b45f0ce3d588295"
+DECISION_RUN = 52710868712
+OLD_HEAD = "86d7bf30a41208543d1d655e267650408d15db93"
+SYNC = "234ea7b78d4f4a22a85fe4747da24ae7d7b20cbe"
+SYNC_TREE = "87c024ee1d5c5216494c62710601fa9b8f03d4b7"
 
 
 def sync_topology(tip, read):
-    require(read(tip)[0] == [SYNC] and read(SYNC) == ([OLD_HEAD, DETAIL_MERGE], SYNC_TREE))
+    require(read(tip)[0] == [SYNC] and read(SYNC) == ([OLD_HEAD, DECISION_MERGE], SYNC_TREE))
 
 
 def route_source():
@@ -421,20 +427,29 @@ def route_source():
     no_objections(reviews)
     delta(files_at(ROUTE_MERGE), files_at(DETAIL_MERGE),
           {".github/routing/pr_apple.py", "tools/ci/test_pr_apple.py"})
+    pr = api("pulls/320")
+    require(owner(pr["merged_by"]) and pr["head"]["ref"] == "fix-apple-decision" and pr["changed_files"] == 2)
+    _, tree = lineage(pr, 320, DECISION_MERGE, DETAIL_MERGE, DECISION_HEAD, DECISION_TESTED, DECISION_RUN)
+    require(tree == DECISION_TREE)
+    reviews = api("pulls/320/reviews?per_page=100")
+    require(len(reviews) < 100)
+    no_objections(reviews)
+    delta(files_at(DETAIL_MERGE), files_at(DECISION_MERGE),
+          {".github/routing/pr_apple.py", "tools/ci/test_pr_apple.py"})
 
 
 def apple_admission(pr, head, variables):
     # Before synchronize GitHub can still expose the previous tested PR snapshot.
     # apple_check independently pins both live refs. Never use this for post-push evidence.
-    previous = (pr["base"]["sha"] == ROUTE_MERGE and pr["head"]["sha"] == OLD_HEAD
-                and pr.get("merge_commit_sha") == "d2af3425943ced7156873bb3908b81a014bb45df")
+    previous = (pr["base"]["sha"] == DETAIL_MERGE and pr["head"]["sha"] == OLD_HEAD
+                and pr.get("merge_commit_sha") == "aa47cec0b621b574d07f47ab0e68bd699aac674f")
     require(pr["number"] == 317 and pr["state"] == "open" and not pr["draft"] and owner(pr["user"])
             and pr["base"]["repo"]["id"] == pr["head"]["repo"]["id"] == RID
-            and pr["base"]["ref"] == "main" and (pr["base"]["sha"] == DETAIL_MERGE or previous)
+            and pr["base"]["ref"] == "main" and (pr["base"]["sha"] == DECISION_MERGE or previous)
             and pr["head"]["ref"] == "ci-126-mosapi-readonly" and pr["head"]["sha"] != head)
     require(variables.get("AXIOM_APPLE_POOL") == "reviewed-existing-v1"
             and variables.get("AXIOM_PR_MAC_POLICY") == "03"
-            and variables.get("AXIOM_APPLE_REVIEW") == DETAIL_MERGE + ":" + head)
+            and variables.get("AXIOM_APPLE_REVIEW") == DECISION_MERGE + ":" + head)
 
 
 def apple_check():
@@ -446,34 +461,34 @@ def apple_check():
     maintainer("luckievan")
     control_check(CONTROL_MERGE)
     route_source()
-    require(api("branches/main")["commit"]["sha"] == DETAIL_MERGE)
+    require(api("branches/main")["commit"]["sha"] == DECISION_MERGE)
     pr = api("pulls/317")
     require(pr["head"]["sha"] == OLD_HEAD)
     sync_topology(head, lambda ref: (git("show", "-s", "--format=%P", ref).decode().split(),
                                      git("rev-parse", ref + "^{tree}").decode().strip()))
-    require(set(git("diff", "--name-only", DETAIL_MERGE, head).decode().splitlines()) == EXTENSION | ADDITIONS)
+    require(set(git("diff", "--name-only", DECISION_MERGE, head).decode().splitlines()) == EXTENSION | ADDITIONS)
     require(api("actions/workflows/pr-gate.yml/runs?head_sha=" + head)["total_count"] == 0)
     names = ("AXIOM_APPLE_POOL", "AXIOM_PR_MAC_POLICY", "AXIOM_APPLE_REVIEW")
     apple_admission(pr, head, {name: api("actions/variables/" + name)["value"] for name in names})
     require(api("git/ref/heads/ci-126-mosapi-readonly")["object"]["sha"] == OLD_HEAD
-            and api("git/ref/heads/main")["object"]["sha"] == DETAIL_MERGE)
-    print(DETAIL_MERGE + ":" + head)
+            and api("git/ref/heads/main")["object"]["sha"] == DECISION_MERGE)
+    print(DECISION_MERGE + ":" + head)
 
 
 def apple_receipt(parent, tested):
-    path = "actions/workflows/pr-apple-local.yml/runs?event=workflow_dispatch&head_sha=" + DETAIL_MERGE
+    path = "actions/workflows/pr-apple-local.yml/runs?event=workflow_dispatch&head_sha=" + DECISION_MERGE
     page = api(path + "&per_page=100")
     require(page["total_count"] == len(page["workflow_runs"]))
     title = f"Apple worker {parent} bundle {tested}"
     child, = [r for r in page["workflow_runs"] if r["display_title"] == title]
     require(child["repository"]["id"] == child["head_repository"]["id"] == RID
-            and child["head_sha"] == DETAIL_MERGE and child["head_branch"] == "main"
+            and child["head_sha"] == DECISION_MERGE and child["head_branch"] == "main"
             and child["actor"]["login"] == child["triggering_actor"]["login"] == "github-actions[bot]"
             and child["run_attempt"] == 1 and child["conclusion"] == "success")
     jobs = api(f"actions/runs/{child['id']}/attempts/1/jobs?per_page=100")
     job, = jobs["jobs"]
     require(jobs["total_count"] == 1 and job["run_id"] == child["id"] and job["run_attempt"] == 1
-            and job["name"] == "local bundle" and job["head_sha"] == DETAIL_MERGE
+            and job["name"] == "local bundle" and job["head_sha"] == DECISION_MERGE
             and job["conclusion"] == "success" and job["runner_id"] == 666
             and job["runner_group_id"] == 1 and job["runner_group_name"] == "default"
             and job["runner_name"] == "mac-ci-arm64-03-Gin"
@@ -503,12 +518,12 @@ def verify_extension(base):
     tested = run["display_title"].split()[4]
     require(re.fullmatch("[0-9a-f]{40}", tested))
     require(run["display_title"].endswith(" 8 review"))
-    lineage(pr, number, base, DETAIL_MERGE, tip, tested, run["id"])
+    lineage(pr, number, base, DECISION_MERGE, tip, tested, run["id"])
     apple_receipt(run["id"], tested)
     reviews = api(f"pulls/{number}/reviews?per_page=100")
     require(len(reviews) < 100)
     no_objections(reviews)
-    before, after = files_at(DETAIL_MERGE), files_at(base)
+    before, after = files_at(DECISION_MERGE), files_at(base)
     require(after.keys() - before.keys() == ADDITIONS)
     require(all(after[path][0] == "100644" for path in ADDITIONS))
     delta(before, {p: v for p, v in after.items() if p not in ADDITIONS}, EXTENSION)

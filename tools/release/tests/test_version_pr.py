@@ -109,7 +109,9 @@ class VersionPR(EvidenceFixture):
                  gate.ROUTE_TREE, gate.ROUTE_RUN, "03"),
                 (319, gate.ROUTE_MERGE, gate.DETAIL_HEAD, gate.DETAIL_TESTED, gate.DETAIL_MERGE,
                  gate.DETAIL_TREE, gate.DETAIL_RUN, "03"),
-                (317, gate.DETAIL_MERGE, "7"*40, "8"*40, policy, "9"*40, 124, "03"),
+                (320, gate.DETAIL_MERGE, gate.DECISION_HEAD, gate.DECISION_TESTED, gate.DECISION_MERGE,
+                 gate.DECISION_TREE, gate.DECISION_RUN, "03"),
+                (317, gate.DECISION_MERGE, "7"*40, "8"*40, policy, "9"*40, 124, "03"),
                 (315, gate.SOURCE, "3"*40, "4"*40, gate.CONTROL_MERGE, "5"*40, 123, "02")):
             control = n != 312
             actor = user if control else dict(id=27603449, login="Liar0320", type="User")
@@ -120,6 +122,8 @@ class VersionPR(EvidenceFixture):
                 ref = "fix-apple-request"
             if n == 319:
                 ref = "fix-apple-pr-contract"
+            if n == 320:
+                ref = "fix-apple-decision"
             self.responses[f"pulls/{n}"] = dict(
                 self.pr, number=n, base=dict(self.pr["base"], sha=base), head=dict(self.pr["head"], sha=tip, ref=ref),
                 merge_commit_sha=result, merged_by=actor, merged_at=f"2025-12-{date}T12:00:00Z")
@@ -144,6 +148,12 @@ class VersionPR(EvidenceFixture):
                 detail_run = run
             self.responses["actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + tip +
                            "&per_page=100"] = dict(total_count=1, workflow_runs=[run])
+            if n == 320:
+                self.responses["pulls/320"]["changed_files"] = 2
+                run.update(run_number=347, display_title=f"verify #320 main {base} {tested} 2 hosted")
+                decision_run = run
+            self.responses["actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + tip +
+                           "&per_page=100"] = dict(total_count=1, workflow_runs=[run])
             self.responses[f"actions/runs/{checks}/attempts/1/jobs?per_page=100"] = dict(
                 total_count=2, jobs=[dict(j, head_sha=tip, run_id=checks) for j in self.jobs])
         route_jobs = self.responses[f"actions/runs/{gate.ROUTE_RUN}/attempts/1/jobs?per_page=100"]
@@ -156,21 +166,28 @@ class VersionPR(EvidenceFixture):
             run_attempt=1, head_sha=gate.DETAIL_HEAD, id=163119659145 if name == "pr-gate" else i,
             steps=[dict(name="Validate selected jobs", conclusion="success")])
             for i, name in enumerate(("classify", "ci", "pr-gate"))] + [dict(conclusion="skipped") for _ in range(34)])
+        decision_jobs = self.responses[f"actions/runs/{gate.DECISION_RUN}/attempts/1/jobs?per_page=100"]
+        decision_jobs.update(total_count=37, jobs=[dict(name=name, conclusion="success", run_id=gate.DECISION_RUN,
+            run_attempt=1, head_sha=gate.DECISION_HEAD, id=163133103378 if name == "pr-gate" else i,
+            steps=[dict(name="Validate selected jobs", conclusion="success")])
+            for i, name in enumerate(("classify", "ci", "pr-gate"))] + [dict(conclusion="skipped") for _ in range(34)])
         self.responses["git/commits/" + "7"*40]["parents"] = [dict(sha=gate.SYNC)]
-        sync = dict(sha=gate.SYNC, parents=[dict(sha=gate.OLD_HEAD), dict(sha=gate.DETAIL_MERGE)],
+        sync = dict(sha=gate.SYNC, parents=[dict(sha=gate.OLD_HEAD), dict(sha=gate.DECISION_MERGE)],
                     tree=dict(sha=gate.SYNC_TREE))
         self.responses["git/commits/" + gate.SYNC] = sync
         route_paths = {".github/workflows/pr-apple-controller.yml", ".github/routing/pr_apple.py",
                        "tools/ci/test_pr_apple.py"}
         paths = route_paths | gate.CONTROL | gate.EXTENSION | set(gate.ROTATION) | {"sdk/version.json"}
-        for ref in (gate.SOURCE, gate.CONTROL_MERGE, gate.ROUTE_MERGE, gate.DETAIL_MERGE, policy, head):
+        for ref in (gate.SOURCE, gate.CONTROL_MERGE, gate.ROUTE_MERGE, gate.DETAIL_MERGE, gate.DECISION_MERGE, policy, head):
             if ref == policy:
                 paths |= gate.ADDITIONS
             files = []
             for path in paths:
-                value = "route" if ref in (gate.ROUTE_MERGE, gate.DETAIL_MERGE, policy, head) and path in route_paths else "initial"
-                if ref in (gate.DETAIL_MERGE, policy, head) and path in {".github/routing/pr_apple.py", "tools/ci/test_pr_apple.py"}:
+                value = "route" if ref in (gate.ROUTE_MERGE, gate.DETAIL_MERGE, gate.DECISION_MERGE, policy, head) and path in route_paths else "initial"
+                if ref in (gate.DETAIL_MERGE, gate.DECISION_MERGE, policy, head) and path in {".github/routing/pr_apple.py", "tools/ci/test_pr_apple.py"}:
                     value = "detail"
+                if ref in (gate.DECISION_MERGE, policy, head) and path in {".github/routing/pr_apple.py", "tools/ci/test_pr_apple.py"}:
+                    value = "decision"
                 if ref != gate.SOURCE and path in gate.CONTROL:
                     value = "policy"
                 if ref in (policy, head) and path in gate.EXTENSION:
@@ -215,21 +232,21 @@ class VersionPR(EvidenceFixture):
         self.responses["actions/workflows/sdk-mosapi.yml/runs?per_page=100"] = deliveries
         now = gate.datetime.now(gate.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         bot = dict(login="github-actions[bot]")
-        child = dict(parent, id=501, actor=bot, triggering_actor=bot, head_sha=gate.DETAIL_MERGE,
+        child = dict(parent, id=501, actor=bot, triggering_actor=bot, head_sha=gate.DECISION_MERGE,
                      head_branch="main", display_title="Apple worker 124 bundle " + "8"*40)
-        worker = dict(name="local bundle", run_id=501, run_attempt=1, head_sha=gate.DETAIL_MERGE,
+        worker = dict(name="local bundle", run_id=501, run_attempt=1, head_sha=gate.DECISION_MERGE,
                       conclusion="success", runner_id=666, runner_group_id=1, runner_group_name="default",
                       runner_name="mac-ci-arm64-03-Gin", labels=["self-hosted", "macOS", "ARM64", "mac-ci-arm64-03"])
         self.responses["actions/workflows/pr-apple-local.yml/runs?event=workflow_dispatch&head_sha=" +
-                       gate.DETAIL_MERGE + "&per_page=100"] = dict(total_count=1, workflow_runs=[child])
+                       gate.DECISION_MERGE + "&per_page=100"] = dict(total_count=1, workflow_runs=[child])
         self.responses["actions/runs/501/attempts/1/jobs?per_page=100"] = dict(total_count=1, jobs=[worker])
         current = dict(self.responses["pulls/317"], state="open", merged=False)
         variables = dict(AXIOM_APPLE_POOL="reviewed-existing-v1", AXIOM_PR_MAC_POLICY="03",
-                         AXIOM_APPLE_REVIEW=gate.DETAIL_MERGE + ":" + head)
+                         AXIOM_APPLE_REVIEW=gate.DECISION_MERGE + ":" + head)
         gate.apple_admission(current, head, variables)
-        previous = dict(current, base=dict(current["base"], sha=gate.ROUTE_MERGE),
+        previous = dict(current, base=dict(current["base"], sha=gate.DETAIL_MERGE),
                         head=dict(current["head"], sha=gate.OLD_HEAD),
-                        merge_commit_sha="d2af3425943ced7156873bb3908b81a014bb45df")
+                        merge_commit_sha="aa47cec0b621b574d07f47ab0e68bd699aac674f")
         gate.apple_admission(previous, head, variables)
         with self.assertRaises(ValueError):
             gate.apple_admission(dict(previous, merge_commit_sha="bad"), head, variables)
@@ -253,7 +270,10 @@ class VersionPR(EvidenceFixture):
         self.assertEqual(source()[0], policy)
         self.run.update(workflow_id=464187055, path=".github/workflows/pr-gate.yml")
         gate.query_source(self.main)
-        for obj, change in [(detail_run, dict(run_attempt=2)), (detail_run, dict(run_number=344)),
+        for obj, change in [(decision_run, dict(run_attempt=2)), (decision_run, dict(run_number=345)),
+                            (decision_jobs["jobs"][2], dict(id=1)), (child, dict(head_sha=gate.DETAIL_MERGE)),
+                            (self.responses["git/commits/" + gate.DECISION_MERGE]["verification"], dict(verified=False)),
+                            (detail_run, dict(run_attempt=2)), (detail_run, dict(run_number=344)),
                             (detail_jobs["jobs"][2], dict(id=1)), (child, dict(head_sha=gate.ROUTE_MERGE)),
                             (self.responses["git/commits/" + gate.DETAIL_MERGE]["verification"], dict(verified=False)),
                             (route_run, dict(run_attempt=2)), (route_run, dict(run_number=344)),
@@ -261,7 +281,7 @@ class VersionPR(EvidenceFixture):
                             (sync, dict(parents=sync["parents"][::-1])), (sync["tree"], dict(sha="bad")),
                             (self.responses["git/commits/" + "7"*40], dict(parents=sync["parents"])),
                             (self.responses["git/commits/" + gate.ROUTE_MERGE]["verification"], dict(verified=False)),
-                            (worker, dict(head_sha=gate.ROUTE_MERGE)), (worker, dict(runner_id=490)), (worker, dict(runner_group_id=3)),
+                            (worker, dict(head_sha=gate.DETAIL_MERGE)), (worker, dict(runner_id=490)), (worker, dict(runner_group_id=3)),
                             (child, dict(run_attempt=2)), (parent, dict(run_attempt=2)),
                             (parent, dict(display_title=parent["display_title"].replace("review", "hosted")))]:
             with patch.dict(obj, change), self.assertRaises(ValueError):
@@ -298,7 +318,7 @@ class VersionPR(EvidenceFixture):
                     source()
             with patch.dict(os.environ, CONTROL_315=""), self.assertRaises(ValueError):
                 source()
-        for n in (312, 315, 318, 319, 317, 18):
+        for n in (312, 315, 318, 319, 320, 317, 18):
             with patch.dict(self.responses, {f"pulls/{n}/reviews?per_page=100":
                                              [dict(self.review, state="CHANGES_REQUESTED")]}), self.assertRaises(ValueError):
                 source()
