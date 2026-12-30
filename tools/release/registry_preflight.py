@@ -16,6 +16,13 @@ SOURCE_FILES = ('sdk/version.json', 'sdk/release-plan.json', 'sdk/web/package.js
                 'sdk/protocol/package.json', 'packages/axiom-mcp/package.json')
 
 
+def latest_at_least(latest, target):
+    pattern = r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}'
+    if not isinstance(latest, str) or not isinstance(target, str) or not re.fullmatch(pattern, latest) or not re.fullmatch(pattern, target):
+        return False
+    return tuple(map(int, latest.split('.'))) >= tuple(map(int, target.split('.')))
+
+
 def release_plan(root=ROOT):
     """An opt-in and a signing exception expire independently at the next version."""
     version = json.loads((root / 'sdk/version.json').read_text())['version']

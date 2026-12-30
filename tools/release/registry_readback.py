@@ -26,9 +26,11 @@ def verify(name, version, expected_integrity, *, build=None, read=registry_prefl
     status, package = read(path)
     code, item = read(path + '/' + version)
     tar_path = '/' + name + '/-/' + name.split('/')[-1] + '-' + version + '.tgz'
-    parent_item = package.get('versions', {}).get(version)
+    versions = package.get('versions', {})
+    latest = package.get('dist-tags', {}).get('latest')
+    parent_item = versions.get(version) if isinstance(versions, dict) else None
     if (status != 200 or code != 200 or package.get('name') != name
-            or package.get('dist-tags', {}).get('latest') != version
+            or not isinstance(versions, dict) or not registry_preflight.latest_at_least(latest, version) or latest not in versions
             or not isinstance(parent_item, dict) or not isinstance(item, dict)
             or any(entry.get('name') != name or entry.get('version') != version
                    or (build is not None and entry.get('buildNumber') != build)

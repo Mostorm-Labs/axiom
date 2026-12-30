@@ -27,8 +27,10 @@ class AutoRegistryTests(unittest.TestCase):
         self.events.append(('validate', name))
         self.assertEqual(version, identity['version'])
 
-    def publish(self, path, version, tag, *, name, allow_first):
+    def publish(self, path, version, tag, *, name, allow_first, recovery_tag, allow_newer_latest):
         self.assertFalse(allow_first)
+        self.assertTrue(allow_newer_latest)
+        self.assertEqual(recovery_tag, 'axiom-recovery-42-1')
         self.events.append(('publish', name))
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         if name in self.uploaded and self.uploaded[name] != digest:
@@ -61,10 +63,11 @@ class AutoRegistryTests(unittest.TestCase):
         self.assertEqual(set(self.run_delivery().values()), {'already-published-identical'})
 
     def test_partial_registry_failure_then_same_batch_resume(self):
-        def fail_on_protocol(path, version, tag, *, name, allow_first):
+        def fail_on_protocol(path, version, tag, *, name, allow_first, recovery_tag, allow_newer_latest):
             if name == registry_preflight.PROTOCOL:
                 raise RuntimeError('synthetic registry failure')
-            return self.publish(path, version, tag, name=name, allow_first=allow_first)
+            return self.publish(path, version, tag, name=name, allow_first=allow_first,
+                                recovery_tag=recovery_tag, allow_newer_latest=allow_newer_latest)
         with self.assertRaises(RuntimeError):
             self.run_delivery(publish=fail_on_protocol)
         self.assertEqual(set(self.uploaded), {registry_preflight.WEB})

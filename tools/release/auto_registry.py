@@ -58,7 +58,9 @@ def deliver(*, identity, facts, candidates, include_mcp, validate, publish=None,
         path, version, integrity = prepared[name]
         if path.is_symlink() or not path.is_file() or protocol_registry.integrity(path) != integrity:
             raise ValueError('Registry candidate changed before publication')
-        result = publish(path, version, 'latest', name=name, allow_first=False)
+        recovery_tag = f"axiom-recovery-{identity['run']}-{identity['attempt']}"
+        result = publish(path, version, 'latest', name=name, allow_first=False,
+                         recovery_tag=recovery_tag, allow_newer_latest=True)
         readback(name, version, integrity,
                  build=identity['build'] if name != registry_preflight.MCP else None)
         results[name] = result

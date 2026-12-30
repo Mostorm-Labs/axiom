@@ -43,6 +43,11 @@ class RegistryReadbackTests(unittest.TestCase):
     def test_valid_exact_metadata_and_bytes(self):
         self.verify()
 
+    def test_later_latest_allows_exact_historical_readback_without_mutation(self):
+        newer = self.package | {'dist-tags':{'latest':'3.2.0'},
+                                'versions':self.package['versions'] | {'3.2.0':{}}}
+        self.verify(package=newer)
+
     def test_changed_bytes_redirect_or_metadata_fail(self):
         for options in ({'data': b'other'}, {'status': 302},
                         {'item': self.item | {'buildNumber': 72}},

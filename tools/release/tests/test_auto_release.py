@@ -59,7 +59,7 @@ class AutoReleaseTests(unittest.TestCase):
             self.assertEqual(os.environ.get('NODE_AUTH_TOKEN'), 'npm-fixture')
             for name in ('GH_TOKEN', 'AXIOM_SEALED_IDENTITY', 'WECOM_ROBOTS_KEY'):
                 self.assertNotIn(name, os.environ)
-            def publish(path, version, tag, *, name, allow_first):
+            def publish(path, version, tag, *, name, allow_first, recovery_tag, allow_newer_latest):
                 if fail_protocol and name == registry_preflight.PROTOCOL:
                     raise RuntimeError('synthetic registry failure')
                 digest = hashlib.sha256(path.read_bytes()).hexdigest()
