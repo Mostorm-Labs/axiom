@@ -5,8 +5,11 @@ PR evidence verifier is always invoked. This module never creates a release or t
 It is not connected to the production workflow yet.
 """
 import re
+import os
+import subprocess
 
 from tools.release import registry_preflight, version_pr
+from tools.ci import version_scope
 
 REPOSITORY = "Mostorm-Labs/axiom"
 REPOSITORY_ID = 1306396623
@@ -42,6 +45,19 @@ def immutable_tags(rulesets):
     raise ValueError("Missing immutable version tag protection")
 
 
+def version_scope_verified(base, head):
+    """Independently reject non-metadata changes in the reviewed version PR."""
+    if not re.fullmatch(SHA, base) or not re.fullmatch(SHA, head):
+        return False
+    env = os.environ | {"GIT_NO_REPLACE_OBJECTS": "1"}
+    raw = subprocess.check_output(["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                                   "--name-only", "-z", base, head], env=env)
+    if not raw or not raw.endswith(b"\0"):
+        return False
+    paths = [part.decode("utf-8") for part in raw[:-1].split(b"\0")]
+    return len(paths) == len(set(paths)) and version_scope.synchronized(paths, base, head)
+
+
 def admit(*, context, tag_object, main_sha, version, tested, checks, environment,
           policies, rulesets, releases, package_status):
     """Validate an exact tag, reviewed PR, environment, and unpublished coordinates.
@@ -73,6 +89,7 @@ def admit(*, context, tag_object, main_sha, version, tested, checks, environment
         base, pr = version_pr.evidence(sha, tested, checks, version)
         require(re.fullmatch(SHA, base) is not None and pr["merged"] is True
                 and pr["merge_commit_sha"] == sha and pr["base"]["ref"] == "main")
+        require(version_scope_verified(base, pr["head"]["sha"]))
         return {"version": version, "sha": sha, "tested": tested, "checks": checks}
     except (KeyError, TypeError, IndexError, AttributeError) as error:
         raise ValueError("Missing or malformed release admission evidence") from error

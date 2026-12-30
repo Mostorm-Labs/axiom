@@ -8,7 +8,7 @@ from tools.release import registry_preflight, tag_admission
 class TagAdmission(unittest.TestCase):
     def setUp(self):
         self.sha, self.tested, self.base = "a" * 40, "b" * 40, "c" * 40
-        self.pr = {"merged": True, "merge_commit_sha": self.sha, "base": {"ref": "main"}}
+        self.pr = {"merged": True, "merge_commit_sha": self.sha, "base": {"ref": "main"}, "head": {"sha": "d" * 40}}
         self.coordinates = {registry_preflight.WEB: "3.1.0", registry_preflight.PROTOCOL: "3.1.0"}
         self.args = dict(
             context=dict(repository=tag_admission.REPOSITORY, repository_id=tag_admission.REPOSITORY_ID,
@@ -28,12 +28,14 @@ class TagAdmission(unittest.TestCase):
 
     def admit(self, args=None):
         with patch.object(registry_preflight, "coordinates", return_value=self.coordinates), \
-                patch.object(tag_admission.version_pr, "evidence", return_value=(self.base, self.pr)):
+                patch.object(tag_admission.version_pr, "evidence", return_value=(self.base, self.pr)), \
+                patch.object(tag_admission, "version_scope_verified", return_value=True):
             return tag_admission.admit(**(args or self.args))
 
     def test_success_uses_exact_version_pr_evidence(self):
         with patch.object(registry_preflight, "coordinates", return_value=self.coordinates), \
-                patch.object(tag_admission.version_pr, "evidence", return_value=(self.base, self.pr)) as evidence:
+                patch.object(tag_admission.version_pr, "evidence", return_value=(self.base, self.pr)) as evidence, \
+                patch.object(tag_admission, "version_scope_verified", return_value=True):
             self.assertEqual(tag_admission.admit(**self.args)["sha"], self.sha)
             evidence.assert_called_once_with(self.sha, self.tested, 17, "3.1.0")
 
@@ -83,6 +85,21 @@ class TagAdmission(unittest.TestCase):
                 tag_admission.admit(**self.args)
             with patch.object(tag_admission.version_pr, "evidence", return_value=(self.base, {**self.pr, "merge_commit_sha": "d" * 40})), self.assertRaises(ValueError):
                 tag_admission.admit(**self.args)
+
+    def test_rejects_mixed_version_source(self):
+        with patch.object(registry_preflight, "coordinates", return_value=self.coordinates), \
+                patch.object(tag_admission.version_pr, "evidence", return_value=(self.base, self.pr)), \
+                patch.object(tag_admission, "version_scope_verified", return_value=False), self.assertRaises(ValueError):
+            tag_admission.admit(**self.args)
+
+    def test_version_scope_uses_complete_nul_delimited_diff(self):
+        with patch.object(tag_admission.subprocess, "check_output", return_value=b"sdk/version.json\0"), \
+                patch.object(tag_admission.version_scope, "synchronized", return_value=True) as scope:
+            self.assertTrue(tag_admission.version_scope_verified(self.base, "d" * 40))
+            scope.assert_called_once_with(["sdk/version.json"], self.base, "d" * 40)
+        for raw in (b"", b"sdk/version.json", b"sdk/version.json\0sdk/version.json\0"):
+            with patch.object(tag_admission.subprocess, "check_output", return_value=raw):
+                self.assertFalse(tag_admission.version_scope_verified(self.base, "d" * 40))
 
 
 if __name__ == "__main__":

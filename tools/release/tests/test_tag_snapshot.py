@@ -44,7 +44,8 @@ class TagSnapshot(unittest.TestCase):
         def read(path):
             return copy.deepcopy(self.paths[path])
         with patch.object(registry_preflight, "coordinates", return_value=self.fixture.coordinates), \
-                patch.object(tag_admission.version_pr, "evidence", return_value=(self.fixture.base, self.fixture.pr)):
+                patch.object(tag_admission.version_pr, "evidence", return_value=(self.fixture.base, self.fixture.pr)), \
+                patch.object(tag_admission, "version_scope_verified", return_value=True):
             return tag_snapshot.collect(event=event or self.event, api=read,
                 registry_check=lambda *_: self.fixture.args["package_status"])
 
