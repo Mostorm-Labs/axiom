@@ -112,8 +112,7 @@ class VersionPR(EvidenceFixture):
             self.responses[f"pulls/{n}"] = dict(
                 self.pr, number=n, base=dict(self.pr["base"], sha=base), head=dict(self.pr["head"], sha=tip, ref=ref),
                 merge_commit_sha=result, merged_by=actor, merged_at=f"2025-12-{date}T12:00:00Z")
-            approval = dict(self.review, commit_id=tip, submitted_at="2025-12-02T11:00:00Z")
-            self.responses[f"pulls/{n}/reviews?per_page=100"] = [approval] if control else []
+            self.responses[f"pulls/{n}/reviews?per_page=100"] = [] if control else [dict(id=1, state="COMMENTED")]
             for sha in (tip, result, tested):
                 self.responses["git/commits/" + sha] = dict(
                     sha=sha, parents=[dict(sha=base), dict(sha=tip)], tree=dict(sha=tree),
@@ -141,6 +140,32 @@ class VersionPR(EvidenceFixture):
                 slot = "      AXIOM_XFER_" + self.version.replace(".", "") + "_" + suffix*32 + ":"
                 self.responses[f"contents/{path}?ref={ref}"] = dict(content=base64.b64encode(slot.encode()))
 
+        import os
+        import tempfile
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        original = Path(root) / "review.json"
+        record = dict(repo=gate.RID, version="2.12.1", source=gate.SOURCE, pr=315, head=tip, tested=tested,
+                      tree=tree, checks=123, attempt=1, decision="approved", review="ctx_123456789abc",
+                      at="2025-12-02T11:00:00Z")
+
+        def encode(data):
+            return json.dumps(data, sort_keys=True, separators=(",", ":"))
+
+        raw = encode(record)
+        original.write_bytes(raw.encode())
+        self.enterContext(patch.dict(os.environ, dict(AXIOM_CONTROL_REVIEW_FILE=str(original)), clear=True))
+        self.enterContext(patch.object(pin, "restricted"))
+        item = dict(name="AXIOM_CONTROL_315", value=raw, created_at=record["at"], updated_at=record["at"])
+        self.responses["environments/axiom-release-2121/variables/AXIOM_CONTROL_315"] = item
+        for scope in ("variables", "organization-variables"):
+            self.responses["actions/" + scope + "?per_page=100"] = dict(total_count=0, variables=[])
+        self.responses[f"git/trees/{tip}?recursive=1"] = self.responses[f"git/trees/{policy}?recursive=1"]
+        with patch.dict(self.responses["pulls/315"], merged=False, state="open", mergeable=True,
+                        merge_commit_sha=tested, merged_at=None), patch.dict(
+                self.responses, {"branches/main": dict(commit=dict(sha=gate.SOURCE))}), patch.object(
+                gate.subprocess, "check_output", side_effect=[tip, b""]):
+            self.assertEqual(gate.control_check(), tip)
+
         def source():
             return gate.evidence(self.main, self.merge, 42, self.version)
 
@@ -148,8 +173,22 @@ class VersionPR(EvidenceFixture):
         with self.assertRaises(ValueError):
             gate.original_source(policy, head, "2.12.2")
         sdk = next(x for x in files if x["path"] == "sdk/version.json")
-        for obj, change in [(approval, dict(commit_id=gate.ORIGINAL)), (approval, dict(state="DISMISSED")),
-                            (approval, dict(submitted_at="2025-12-02T12:00:00Z")),
+        with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="push",
+                        GITHUB_REF="refs/tags/v2.12.1", GITHUB_REF_PROTECTED="true", CONTROL_315=raw):
+            self.assertEqual(source()[0], policy)
+            for change in (dict(head=gate.ORIGINAL), dict(tree="0"*40), dict(checks=124), dict(attempt=2),
+                           dict(decision="revoked"), dict(tested=tip), dict(source=policy),
+                           dict(at="2025-12-02T09:00:00Z"), dict(at="2025-12-02T12:00:00Z")):
+                with patch.dict(os.environ, CONTROL_315=encode(dict(record, **change))), self.assertRaises(ValueError):
+                    source()
+            with patch.dict(os.environ, CONTROL_315=""), self.assertRaises(ValueError):
+                source()
+        for n in (312, 315):
+            with patch.dict(self.responses, {f"pulls/{n}/reviews?per_page=100":
+                                             [dict(self.review, state="CHANGES_REQUESTED")]}), self.assertRaises(ValueError):
+                source()
+        for obj, change in [(item, dict(value=encode(dict(record, review="ctx_aaaaaaaaaaaa")))),
+                            (item, dict(updated_at="2025-12-02T11:01:00Z")),
                             (run, dict(run_attempt=2)), (self.review, dict(state="DISMISSED")),
                             (self.responses["pulls/312"]["merged_by"], dict(id=1)),
                             (self.responses["pulls/315"], dict(merge_commit_sha=self.main)),

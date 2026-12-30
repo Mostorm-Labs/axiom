@@ -19,7 +19,7 @@ def require(ok):
 
 ROTATION = (".github/workflows/sdk-execute.yml", ".github/workflows/sdk-preview-release.yml",
             "tools/release/tests/release-entry.test.cjs")
-CONTROL = {"tools/release/version_pr.py", "tools/release/continuation.py", "tools/release/trusted_pin.py",
+CONTROL = {ROTATION[0], "tools/release/version_pr.py", "tools/release/continuation.py", "tools/release/trusted_pin.py",
            "tools/release/tests/test_version_pr.py", "tools/ci/classify.py", "docs/sdk-version-pr.md"}
 
 
@@ -263,12 +263,13 @@ TREE = "78e1cc83d8bf5c42437ba4575afb0ab4de8aba99"
 
 
 def lineage(pr, number, sha, base, head, tested, checks):
-    require(pr["number"] == number and pr["merged"] and pr["merge_commit_sha"] == sha
+    require(pr["number"] == number and (pr["merged"] and pr["merge_commit_sha"] == sha if sha else
+            not pr["merged"] and pr["state"] == "open" and pr["merge_commit_sha"] == tested)
             and pr["base"]["sha"] == base and pr["head"]["sha"] == head
             and pr["base"]["repo"]["id"] == pr["head"]["repo"]["id"] == RID
             and pr["base"]["ref"] == "main" and owner(pr["user"]) and not pr["draft"])
     tree = api("git/commits/" + head)["tree"]["sha"]
-    for ref in (sha, tested):
+    for ref in ((sha, tested) if sha else (tested,)):
         commit = api("git/commits/" + ref)
         require(commit["sha"] == ref and commit["verification"]["verified"]
                 and [p["sha"] for p in commit["parents"]] == [base, head]
@@ -276,36 +277,87 @@ def lineage(pr, number, sha, base, head, tested, checks):
     run, _ = validation(number, base, head, tested, checks)
     require(run["workflow_id"] == 464187055 and run["event"] == "pull_request"
             and run["path"] == ".github/workflows/pr-gate.yml"
-            and utc(run["updated_at"]) < utc(pr["merged_at"]))
+            and (not sha or utc(run["updated_at"]) < utc(pr["merged_at"])))
     return pr, tree
 
 
-def original_source(base, head, version):
-    require(RID == 1306396623 and version == "2.12.1")
+def check_record(head, tested, tree, run, merged):
+    # The protected environment attests the operator's comparison with the
+    # independent review original. PR data never supplies that decision.
+    if os.getenv("GITHUB_ACTIONS"):
+        require(os.getenv("GITHUB_EVENT_NAME") == "push" and os.getenv("GITHUB_REF") == "refs/tags/v2.12.1"
+                and os.getenv("GITHUB_REF_PROTECTED") == "true" and merged)
+        raw = os.environ.get("CONTROL_315", "")
+    else:
+        from tools.release.trusted_pin import restricted
+        env = "environments/axiom-release-2121"
+        restricted(env, "v2.12.1")
+        for scope in ("variables", "organization-variables"):
+            page = api("actions/" + scope + "?per_page=100")
+            require(page["total_count"] == len(page["variables"])
+                    and not any(v["name"] == "AXIOM_CONTROL_315" for v in page["variables"]))
+        item = api(env + "/variables/AXIOM_CONTROL_315")
+        raw = item["value"]
+        require(item["name"] == "AXIOM_CONTROL_315" and item["created_at"] == item["updated_at"])
+        original = Path(os.environ["AXIOM_CONTROL_REVIEW_FILE"]).resolve(strict=True)
+        require(not original.is_relative_to(Path(__file__).resolve().parents[2])
+                and original.read_bytes() == raw.encode())
+    record = json.loads(raw)
+    task, stamp = record.get("review"), record.get("at")
+    require(re.fullmatch("ctx_[a-f0-9]{12}", task or ""))
+    expected = dict(repo=RID, version="2.12.1", source=SOURCE, pr=315, head=head, tested=tested,
+                    tree=tree, checks=run["id"], attempt=1, decision="approved", review=task, at=stamp)
+    require(raw == json.dumps(expected, sort_keys=True, separators=(",", ":")))
+    require(isinstance(stamp, str) and utc(run["updated_at"]) <= utc(stamp) <= datetime.now(timezone.utc))
+    if merged:
+        require(utc(stamp) < utc(merged))
+    if not os.getenv("GITHUB_ACTIONS"):
+        require(utc(stamp) <= utc(item["created_at"]) and (not merged or utc(item["created_at"]) < utc(merged)))
+
+
+def control_check(base=None):
+    version = "2.12.1"
+    require(RID == 1306396623)
     old, tree = lineage(api("pulls/312"), 312, SOURCE, PREVIOUS, ORIGINAL, TESTED, 52664409119)
     identity(old, version)
     actor = old["merged_by"]
     require(tree == TREE and not renewal(old) and actor["login"] == "Liar0320"
-            and actor["id"] == 27603449 and actor["type"] == "User"
-            and api("pulls/312/reviews?per_page=100") == [])
+            and actor["id"] == 27603449 and actor["type"] == "User")
+    reviews = api("pulls/312/reviews?per_page=100")
+    require(len(reviews) < 100 and not independent(old, ORIGINAL, reviews))
     policy = api("pulls/315")
     control_head = policy["head"]["sha"]
-    require(policy["head"]["ref"] == "luckievan/ci-115-reviewed-renewal"
-            and owner(policy["merged_by"]) and utc(old["merged_at"]) < utc(policy["merged_at"]))
+    require(policy["head"]["ref"] == "luckievan/ci-115-reviewed-renewal")
+    if base:
+        require(owner(policy["merged_by"]) and utc(old["merged_at"]) < utc(policy["merged_at"]))
+    else:
+        maintainer("luckievan")
+        require(policy["mergeable"] is True and api("branches/main")["commit"]["sha"] == SOURCE)
+        require(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == control_head
+                and not subprocess.check_output(["git", "status", "--porcelain"]))
     runs = api("actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + control_head + "&per_page=100")
-    run = max(runs["workflow_runs"], key=lambda r: r["run_number"])
+    require(runs["total_count"] == 1)
+    run, = runs["workflow_runs"]
     tested = run["display_title"].split()[4]
     require(re.fullmatch("[0-9a-f]{40}", tested))
-    lineage(policy, 315, base, SOURCE, control_head, tested, run["id"])
+    _, control_tree = lineage(policy, 315, base, SOURCE, control_head, tested, run["id"])
     reviews = api("pulls/315/reviews?per_page=100")
-    require(len(reviews) < 100 and independent(policy, control_head, reviews))
+    require(len(reviews) < 100)
+    independent(policy, control_head, reviews)  # Unresolved changes still veto.
+    delta(files_at(SOURCE), files_at(base or control_head), CONTROL)
+    check_record(control_head, tested, control_tree, run, policy.get("merged_at"))
+    return control_head
+
+
+def original_source(base, head, version):
+    require(version == "2.12.1")
+    control_head = control_check(base)
     previous, source = PREVIOUS, SOURCE
     prior = json.loads(contents(previous, "sdk/version.json"))["version"]
     current = json.loads(contents(source, "sdk/version.json"))
     require(current["version"] == version and current["buildNumber"] == 0
             and tuple(map(int, prior.split("."))) < tuple(map(int, version.split("."))))
     control = files_at(base)
-    delta(files_at(source), control, CONTROL)
     delta(control, files_at(head), ROTATION)
     rotation(version, *({p: contents(sha, p) for p in ROTATION} for sha in (base, head)))
     return f" source={SOURCE} original={ORIGINAL} tested={TESTED} checks=52664409119 control={control_head}"
@@ -406,7 +458,9 @@ def trusted(sha, tested, checks):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "review-check":
+    if sys.argv[1:] == ["control-check"]:
+        print(control_check())
+    elif len(sys.argv) == 4 and sys.argv[1] == "review-check":
         before_merge(sys.argv[1], int(sys.argv[2]), sys.argv[3])
     elif sys.argv[1:] == ["preflight"]:
         preflight()

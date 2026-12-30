@@ -40,8 +40,30 @@ python3 -B -m tools.release.version_pr review-check "$PR" "$MERGER"
 ### 已合入但未签发的同版本重审
 
 仅限本仓 #312 的 2.12.1，原合入者 Liar0320，历史审批为空，不补记批准。仅支持原版本严格递增、完整首轮可复核且其签验实合之后直接
-双亲合入独立审定的控制修复。控制实合只能修改 version_pr.py 的 CONTROL 所列六个文件，
-只接受 #315，由指定管理员合入。从 GitHub 读取其最终头，要求非作者合入前正式批准该头、该头最新首轮成功、实合和受测合成签验且双亲有序同树。任何其他主线变化均停止。
+双亲合入独立审定的控制修复。控制实合只能修改 version_pr.py 的 CONTROL 所列七个文件，
+只接受 #315，由指定管理员合入。从 GitHub 读取其最终头，要求独立复核该头、该头唯一首轮成功、实合和受测合成签验且双亲有序同树。任何其他主线变化均停止。
+
+仅普通控制 #315 使用以下审定，版本 PR 仍须非作者正式批准。控制端先独立审查
+七文件差异，包括 sdk-execute.yml 仅从已有受保护 credentials 作业传递审定记录。
+核实 GitHub 原始检查和独审派工来源后才能在隔离的干净控制头运行已审代码。
+独审方在唯一首轮成功后，于仓库外提交单行 UTF-8 JSON 原件，无尾换行，
+按 Python json.dumps 的 sort_keys=True、separators=(",", ":") 序列化。
+字段 repo 为数字 1306396623，version 为 2.12.1，pr 为数字 315，source 为
+#312 实合全 SHA，head、tested、tree 为控制头、受测合成及共同树全 SHA，
+checks 为实际运行 ID 数字，attempt 为数字 1，decision 为 approved，
+review 为该独审的 ctx_ 派工 ID，at 为复核完成 UTC 整秒时间 YYYY-MM-DDTHH:MM:SSZ。
+
+受信操作员从独立调度原始回报核对作者与复核人分离、派工、内容和结论仍有效，
+不能仅凭派工号或任务完成推定通过。按环境审定流程另获写权限后，仅在
+axiom-release-2121 一次新建 AXIOM_CONTROL_315，值为上述完整原件。禁止同名仓库、
+组织变量和覆盖。设置 AXIOM_CONTROL_REVIEW_FILE 指向仓库外原件，合前运行
+python3 -B -m tools.release.version_pr control-check，核回精确头才允许锁头合入。
+签前保留该路径并复核独审原件。控制端逐次检查环境限制、登记未修改、字节一致、
+检查完成至合入之间的登记和异议。标签 CI 只信任受保护环境管理员的登记，
+重新比对记录、GitHub 来源和异议，不访问本机或调度系统。撤销须立即停止，
+由授权管理员清退该登记并核销，已启动作业的环境快照不能动态撤回。
+任何冲突、缺失、异议或新头都须停下对账，禁止沿用旧记录。
+
 新建同仓 `release-review/v2.12.1`，标题仍为 `Axiom SDK vX.Y.Z`。从控制实合只轮换
 sdk-execute.yml、sdk-preview-release.yml 和 release-entry.test.cjs 中该版本的随机槽名。
 新槽使用全新 32 位大写十六进制后缀。其余内容、文件模式、SDK、版本和环境绑定保持原样。

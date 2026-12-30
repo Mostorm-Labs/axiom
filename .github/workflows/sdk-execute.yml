@@ -560,6 +560,7 @@ jobs:
       validation: ${{ steps.policy.outputs.validation }}
       signer: ${{ steps.policy.outputs.signer }}
       pin: ${{ steps.policy.outputs.pin }}
+      control315: ${{ steps.policy.outputs.control315 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -592,6 +593,7 @@ jobs:
           HANDOFF: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.1' && github.ref_protected && secrets.AXIOM_XFER_2121_06482CAAE5F687272760061D5B49A203 != '' }}
           SIGNER: ${{ vars.AXIOM_REGISTRY_SIGNER }}
           PIN: ${{ vars.AXIOM_REGISTRY_TOOL_SHA256 }}
+          CONTROL_315: ${{ vars.AXIOM_CONTROL_315 }}
           STORAGE: ${{ !(inputs.protocol_validate && !github.ref_protected) && secrets.AXIOM_STORE_TOKEN != '' }}
           NPM: ${{ secrets.AXIOM_NPM_TOKEN != '' }}
           NOTIFY: ${{ secrets.WECOM_ROBOTS_KEY != '' }}
@@ -599,6 +601,8 @@ jobs:
           python3 .github/routing/mac_policy.py >> "$GITHUB_OUTPUT"
           if [[ "$SEALED" == true ]]; then
             [[ "$SIGNER" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ && "$PIN" =~ ^[a-f0-9]{64}$ ]]
+            [[ "$CONTROL_315" != *$'\n'* && "$CONTROL_315" != *$'\r'* ]]
+            printf 'control315=%s\n' "$CONTROL_315" >> "$GITHUB_OUTPUT"
             printf 'signer=%s\npin=%s\n' "$SIGNER" "$PIN" >> "$GITHUB_OUTPUT"
           fi
 
@@ -743,6 +747,7 @@ jobs:
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
+          CONTROL_315: ${{ needs.credentials.outputs.control315 }}
         run: python3 -m tools.release.version_pr verify
       - name: Require the authorized pre-tag registry check for this SHA
         id: registry
