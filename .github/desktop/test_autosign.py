@@ -43,7 +43,7 @@ class Signing(unittest.TestCase):
         self.outside = base/'other'
         self.outside.write_bytes(b'untouched')
         env = dict(GITHUB_RUN_ID='7', RUNNER_TEMP=str(base), GITHUB_WORKSPACE=str(base),
-                   WINDOWS_SIGNER_SHA256='a'*64)
+                   AXIOM_RUN_SIGNER_DIGEST='a'*64)
         for ctx in [patch.dict(os.environ, env, clear=True), patch.object(autosign, 'qualified', return_value=True)]:
             ctx.start()
             self.addCleanup(ctx.stop)
@@ -166,7 +166,7 @@ class Signing(unittest.TestCase):
             autosign.verify(self.inputs[0])
         script = ps.call_args.args[0][1]
         for token in ('Get-AuthenticodeSignature', 'TimeStamperCertificate', 'SignerCertificate.RawData',
-                      'WINDOWS_SIGNER_SHA256', "Status -ne 'Valid'", "SignatureType -ne 'Authenticode'"):
+                      'AXIOM_RUN_SIGNER_DIGEST', "Status -ne 'Valid'", "SignatureType -ne 'Authenticode'"):
             self.assertIn(token, script)
 
         self.assertLess(script.index('exit 54'), script.index('exit 53'))
@@ -186,7 +186,7 @@ function Get-AuthenticodeSignature {
 """
         for pin, code in [('a'*64, 54), (hashlib.sha256(bytes([1,2,3])).hexdigest(), 53)]:
             result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-Command',
-                                     f"$env:WINDOWS_SIGNER_SHA256='{pin}'\n"+fake+script],
+                                     f"$env:AXIOM_RUN_SIGNER_DIGEST='{pin}'\n"+fake+script],
                                     env=dict(os.environ, SystemRoot=SYSTEM_ROOT), capture_output=True)
             self.assertEqual(result.returncode, code)
             env = dict.fromkeys(('SystemRoot','USERPROFILE','APPDATA','LOCALAPPDATA','GITHUB_JOB',
@@ -199,13 +199,13 @@ function Get-AuthenticodeSignature {
     def test_private_stage_needs_no_external_tool_pin(self):
         env = dict.fromkeys(('SystemRoot','USERPROFILE','APPDATA','LOCALAPPDATA','RUNNER_TEMP',
                              'GITHUB_RUN_ID','GITHUB_JOB','GITHUB_REF','RUNNER_NAME','COMPUTERNAME',
-                             'WINDOWS_SIGNER_SHA256'), 'fixture')
+                             'AXIOM_RUN_SIGNER_DIGEST'), 'fixture')
         env.update(UNRELATED='unused')
         with patch.dict(os.environ, env, clear=True), patch.object(autosign.subprocess, 'run') as run:
             run.return_value.returncode = 0
             autosign.invoke(self.stage)
             child = run.call_args.kwargs['env']
-            self.assertEqual(child['WINDOWS_SIGNER_SHA256'], 'fixture')
+            self.assertEqual(child['AXIOM_RUN_SIGNER_DIGEST'], 'fixture')
             self.assertNotIn('UNRELATED', child)
 
     def test_no_fallback_or_output(self):

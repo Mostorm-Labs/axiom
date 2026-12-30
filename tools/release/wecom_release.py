@@ -280,6 +280,10 @@ def release_message(env):
     return format_message(heading, links, baseline, revision, subjects)
 
 
+class WeComRejected(ValueError):
+    """The webhook explicitly rejected the request without accepting a message."""
+
+
 def send_message(key, content):
     if not key:
         raise ValueError("Missing WECOM_ROBOTS_KEY repository secret")
@@ -305,7 +309,7 @@ def send_message(key, content):
     if type(error_code) is not int:
         raise ValueError("WeCom webhook response has no integer errcode")
     if error_code != 0:
-        raise ValueError(f"WeCom rejected the release notification with errcode {error_code}")
+        raise WeComRejected(f"WeCom rejected the release notification with errcode {error_code}")
 
 
 def main(args, env):

@@ -1,9 +1,7 @@
 name: Reviewed Apple controller
 run-name: Apple request ${{ github.event.workflow_run.id }}
 on:
-  workflow_run:
-    workflows: [PR checks]
-    types: [requested]
+  workflow_dispatch:
 permissions:
   actions: read
   contents: read

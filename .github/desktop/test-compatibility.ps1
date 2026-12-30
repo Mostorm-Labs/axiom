@@ -11,6 +11,13 @@ foreach ($pair in @(@('a',''),@('','a'),@('a','A'))) {
 $failed = $false
 try { $null = Resolve-AxiomSetting 'a' 'b' { 'fallback' } } catch { $failed = $true }
 Assert-Check $failed
+# Missing managed certificate must fail before any signing action.
+& {
+    function Get-Item { throw 'missing fixture' }
+    $failed = $false
+    try { $null = Get-RxLeaf } catch { $failed = $true }
+    Assert-Check $failed
+}
 $leaf = [pscustomobject]@{
     RawData = [byte[]](1,2,3)
     NotBefore = (Get-Date).AddDays(-1)

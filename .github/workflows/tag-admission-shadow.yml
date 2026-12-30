@@ -1,0 +1,61 @@
+name: Read-only tag admission
+on:
+  workflow_call:
+    outputs:
+      read_only_proof:
+        value: ${{ jobs.admission.outputs.read_only_proof }}
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  deployments: read
+jobs:
+  admission:
+    if: >-
+      contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && startsWith(github.ref, 'refs/tags/v') &&
+      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
+      github.run_attempt > 0
+    runs-on: ubuntu-24.04
+    environment: axiom-release-preflight
+    outputs:
+      read_only_proof: ${{ steps.verify.outputs.read_only_proof }}
+    steps:
+      - name: Verify main control and candidate before checkout
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+        with:
+          script: |
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref:'refs/heads/main'})
+            const {data: tag} = await github.rest.repos.getCommit({...context.repo, ref:context.ref})
+            if (context.payload.deleted || context.payload.forced || tag.sha !== context.sha ||
+                !/^[0-9a-f]{40}$/.test(process.env.CONTROL_SHA) || process.env.CONTROL_REF !==
+                'Mostorm-Labs/axiom/.github/workflows/tag-admission-shadow.yml@refs/heads/main')
+              throw Error('Untrusted tag or control revision')
+            for (const source of new Set([context.sha, process.env.CONTROL_SHA])) {
+              if (main.sha === source) continue
+              const {data: comparison} = await github.rest.repos.compareCommitsWithBasehead({
+                ...context.repo, basehead: `${source}...${main.sha}`, per_page: 1
+              })
+              if (comparison.status !== 'ahead' || comparison.base_commit.sha !== source ||
+                  comparison.merge_base_commit.sha !== source)
+                throw Error('Tagged commit or control is not an ancestor of main')
+            }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify read-only tag admission
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_REGISTRY_READ_TOKEN }}
+          AXIOM_RELEASE_RECIPIENT: ${{ vars.AXIOM_RELEASE_RECIPIENT }}
+          AXIOM_RELEASE_RETENTION_DAYS: ${{ vars.AXIOM_RELEASE_RETENTION_DAYS }}
+          MOSAPI_ENABLED: ${{ vars.MOSAPI_ENABLED }}
+          AXIOM_EMPTY_NAMESPACES: ${{ vars.AXIOM_EMPTY_NAMESPACES }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+        run: python3 -m tools.release.tag_snapshot

@@ -24,15 +24,18 @@ SEMVER = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
 
 
 def blob(ref, path):
-    return subprocess.check_output(["git", "show", f"{ref}:{path}"]).decode()
+    return subprocess.check_output(["git", "--no-replace-objects", "show", f"{ref}:{path}"]).decode()
 
 
-def patch_pair(old, new):
-    if not re.fullmatch(SEMVER, old):
+def patch_pair(old, new, *, patch_only=False):
+    if not re.fullmatch(SEMVER, old) or not re.fullmatch(SEMVER, new):
         raise ValueError("Invalid base version")
-    prefix, patch = old.rsplit(".", 1)
-    if new != old and new != f"{prefix}.{int(patch)+1}":
-        raise ValueError("Not a patch sync")
+    if patch_only:
+        prefix, patch = old.rsplit(".", 1)
+        if new != old and new != f"{prefix}.{int(patch)+1}":
+            raise ValueError("Not a historical patch sync")
+    elif tuple(map(int, new.split("."))) < tuple(map(int, old.split("."))):
+        raise ValueError("Version cannot move backwards")
     return old, new
 
 
@@ -96,17 +99,18 @@ def render(path, source, sdk, mcp):
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
-def reconstructed(paths, old, new):
+def reconstructed(paths, old, new, *, patch_only=False):
     """Reject a partial or contaminated sync as a unit. Route unrelated paths separately."""
     files = set(paths) & CANDIDATES
     if not files.intersection({VERSION, MCP + "package.json"}):
         return set()
     try:
         for ref in (old, new):
-            entries = subprocess.check_output(["git", "ls-tree", "-z", ref, "--", *files]).split(b"\0")[:-1]
+            entries = subprocess.check_output(["git", "--no-replace-objects", "ls-tree", "-z", ref, "--", *files]).split(b"\0")[:-1]
             if len(entries) != len(files) or any(not entry.startswith(b"100644 blob ") for entry in entries):
                 return set()
-        sdk, mcp = [patch_pair(*(json.loads(blob(ref, path))["version"] for ref in (old, new)))
+        sdk, mcp = [patch_pair(*(json.loads(blob(ref, path))["version"] for ref in (old, new)),
+                               patch_only=patch_only)
                     for path in (VERSION, MCP + "package.json")]
         if sdk[0] != sdk[1] and not ({"sdk/web/package.json", "sdk/api/package.json"} | DECLARATIONS | {VERSION}) <= files:
             return set()

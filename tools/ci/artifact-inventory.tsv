@@ -38,11 +38,11 @@ pr-mac.yml	247	verify	upload	ci-native-evidence-ios-simulator-arm64	1	./.github/
 pr-mac.yml	297	verify	upload	gt-g0-13-apple-xctest-${{ github.sha }}	1	./.github/actions/pr-evidence	Apple 回执与门禁
 r1-full-release.yml	41	publish	download	r1-full-skia-release-set	-	actions/download-artifact@v4	跨机汇合或发布恢复
 rn-execute.yml	386	native	upload	axiom-${{ github.run_id }}-1-${{ matrix.platform }}	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
-rn-execute.yml	396	native	upload	ci-native-evidence-ios-arm64	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
-rn-execute.yml	404	native	upload	ci-native-evidence-ios-simulator-arm64	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
-rn-execute.yml	412	native	upload	ci-native-evidence-android-arm64-v8a	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
-rn-execute.yml	420	native	upload	ci-native-evidence-android-x86_64	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
-rn-execute.yml	475	native	upload	gt-g0-13-apple-xctest-${{ github.sha }}	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
+rn-execute.yml	396	native	upload	ci-native-evidence-ios-arm64-${{ github.run_attempt }}	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
+rn-execute.yml	404	native	upload	ci-native-evidence-ios-simulator-arm64-${{ github.run_attempt }}	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
+rn-execute.yml	412	native	upload	ci-native-evidence-android-arm64-v8a-${{ github.run_attempt }}	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
+rn-execute.yml	420	native	upload	ci-native-evidence-android-x86_64-${{ github.run_attempt }}	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
+rn-execute.yml	475	native	upload	gt-g0-13-apple-xctest-${{ github.sha }}-${{ github.run_attempt }}	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
 sdk-execute.yml	317	protocol-candidate	upload	axiom-${{ github.run_id }}-1-protocol	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
 sdk-execute.yml	893	build	upload	axiom-${{ github.run_id }}-1-${{ matrix.platform }}	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
 sdk-execute.yml	1080	verify-release	upload	axiom-${{ github.run_id }}-1-metadata	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复

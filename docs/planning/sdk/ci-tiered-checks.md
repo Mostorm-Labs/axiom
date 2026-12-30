@@ -8,29 +8,23 @@ Git history, counts rename-aware changes against the event count, and uses a
 NUL-delimited, rename-disabled diff to route both old and new names. A missing,
 empty, malformed or incomplete diff and unknown paths select all lanes.
 
-The lanes form a union: docs, skill, plugin, MCP and standalone protocol
-package changes have their own checks; Web, Windows, Android and Apple changes
-select their corresponding SDK and adapter checks. Shared Runtime, schema,
-common SDK and public Windows headers also select schema, protocol, semantic
-replay, C++, Web, Windows, Android and iOS checks. CI and dependency changes select
-shared checks and infrastructure contracts. Semantic or Skia producer inputs
-add their existing change classifiers and recipe tests in PRs. The heavy
-Semantic and Skia producers are available through manual, non-publishing
-qualification workflows. Locked published dependencies remain
-the normal consumer source. Every Linux job uses hosted Ubuntu.
+The lanes form a union for docs, skill, plugin, MCP, protocol, Web, Windows,
+Android, CI and infrastructure. Apple-related paths select the Linux G0 logical
+Apple contract; PRs do not build or run native Apple software. The planner
+projects historical and trusted-base Mac obligations out of the dispatch and
+keeps the other platform lanes and target receipts. It rejects Mac lanes and
+Mac target groups at the final gate. A qualifying version PR remains Web-only
+only when all changed files can be reconstructed as version metadata from the
+trusted base. Other edits retain their ordinary checks even if the title and
+branch match the version PR convention.
+CLI uses Windows; Skia PR consumer smoke uses Windows, Web and Android. No PR
+starts the reviewed Apple controller or hosted capacity recovery workflow.
 
-`Main regression` runs the complete active-product consumer and cross-platform
-graph only before formal SDK publication, with a final result job. macOS desktop is not an
-active required product: macOS-only paths receive the whitespace check, while
-shared Apple and iOS paths still select iOS device and simulator SDK builds and
-the iPhone/iPad adapter. Generic SDK infrastructure and release contract tests
-run on Ubuntu and Windows; their Mac runs and macOS native/Semantic/Skia desktop
-consumer targets remain available on explicit dispatch. The iOS SDK builds
-already exercise the locked Semantic resolver and offline Store, so PR/regression do
-not repeat separate iOS Semantic cross-compiles. Platform-neutral iOS/iPadOS
-logical profiles run on Ubuntu; the Apple native adapter still uses macOS.
-The release workflow and directly dispatched full Semantic/Skia consumer
-workflows retain their original macOS targets.
+The existing scheduled G0 workflow is unchanged. Manual native Apple and
+consumer verification remains available through the existing workflow dispatch
+entries. Formal SDK publication independently runs the protected Main regression
+and native Apple verification, including its existing signing checks; PR evidence
+cannot satisfy that release gate.
 
 The SDK tag push or manual tag dispatch with publish_release and reviewed_sha
 calls Main regression once after source, approval and identity checks. No main
@@ -70,8 +64,8 @@ artifacts and never recompile them under an existing Build.
 
 For formal SDK regressions, the [runner routing rules](../../../.github/routing/README.md)
 describe the isolated local builds and queue deadlines. The two hosted
-controllers alone can cancel their own unassigned sibling runs. Public PRs
-default to hosted. G1 provides the Debug Semantic build when selected alongside
+controllers alone can cancel their own unassigned sibling runs. G1 provides the
+Debug Semantic build when selected alongside
 the environment contracts. Standalone environment validation retains its build.
 The release-set source snapshot runs on failure or explicit dispatch.
 
@@ -82,10 +76,9 @@ NIGHTLY and RELEASE. The scheduled run starts at 02:17 UTC and compares two
 runs. SDK tag push runs one logical pass. Manual RELEASE requires a full main
 ancestor SHA. Both RELEASE and the SDK dry run require five fresh HOSTED profiles. G1 remains
 independent. `g0-platform-adapters.yml` selects android, apple or windows.
-PRs changing only ordinary shared implementation files in the classifier
-allowlist can omit the iOS simulator. Apple, build, packaging, dependency and
-unknown changes retain both iOS targets when Apple checks are selected.
-Main and SDK package verification always build both slices.
+PRs execute platform-neutral Apple logical contracts on Ubuntu. The existing
+standalone and formal-release native Apple workflows continue to cover device,
+simulator and adapter builds; a PR pass does not establish native Apple results.
 
 The default reviewed SDK verification also calls `g0-physical.yml`. For a
 standalone check select that workflow on main and supply the exact reviewed
@@ -145,8 +138,8 @@ integrate by reconciling the final graphs and revalidating their package checks.
 Typical routing estimates: a docs-only change selects docs; Web SDK changes
 select Web; public Windows ABI or shared Runtime changes select the shared
 cross-platform set; a CI workflow change selects shared checks and the CI and
-infrastructure contracts; a macOS desktop-only path selects whitespace, while
-iOS changes select device, simulator and adapter checks. Unknown paths
+infrastructure contracts; Apple and macOS paths select the Linux logical contract, while native device,
+simulator and adapter checks remain available outside PR automation. Unknown paths
 conservatively select every lane.
 Actual runner counts, durations and outcomes require a hosted run.
 

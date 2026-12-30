@@ -163,8 +163,13 @@ def check_controls(actor, recipient, public_key):
     execute = (workflows / 'sdk-execute.yml').read_text()
     slot, = re.findall(r'^      (AXIOM_XFER_' + suffix + r'_[0-9A-F]{32}):$', execute, re.M)
     require(re.fullmatch('age1[a-z0-9]{58}', recipient))
-    require(wrapper.count('      ' + slot + ': ${{ secrets.' + slot + ' }}\n') == 1)
-    require('      ' + slot + ':\n        required: true\n' in execute)
+    original = '      ' + slot + ': ${{ secrets.' + slot + ' }}\n'
+    conditional = ('      ' + slot + ": ${{ vars.AXIOM_RELEASE_SHADOW != 'true' && secrets." + slot + " || '' }}\n")
+    automatic = ('      ' + slot + ": ${{ !(startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && secrets." + slot + " || '' }}\n")
+    # The new isolated path must not receive this historical identity. The
+    # legacy path still checks the nonempty secret and protected environment.
+    require((wrapper.count(original) == 1 and '      ' + slot + ':\n        required: true\n' in execute)
+            or ((wrapper.count(conditional) == 1 or wrapper.count(automatic) == 1) and '      ' + slot + ':\n        required: false\n' in execute))
     require('secrets: inherit' not in wrapper + execute and 'AXIOM_DESKTOP_' not in wrapper + execute)
     scopes = {'release': {slot}, 'verify': {slot}, 'transfer': set()}
 

@@ -45,14 +45,64 @@ class Mirror(unittest.TestCase):
 
     def github(self, path, body):
         if path == 'deployments':
-            self.entries.append(dict(body, id=3, sha=body['ref']))
+            self.entries.append(dict(body, id=3, sha=body['ref'], creator={'id':41898282,'login':'github-actions[bot]'}))
             return self.entries[-1]
         self.assertEqual(path, 'deployments/3/statuses')
-        self.statuses.append(dict(body, id=len(self.statuses)))
+        self.statuses.append(dict(body, id=len(self.statuses)+1, creator={'id':41898282,'login':'github-actions[bot]'}))
         return self.statuses[-1]
 
     def journal(self):
         return m.Journal(self.root, TAG)
+
+    def test_fixed_journal_reuses_environment_and_rejects_conflicting_batch(self):
+        other = dict(id=7, sha='b'*40, description='axiom-mosapi:v1.0.0:'+'c'*64)
+        self.entries.append(other)
+        journal = m.Journal(self.root, TAG, fixed=True)
+        self.assertIn('environment=axiom-release-mosapi', journal.index)
+        self.assertEqual(journal.identity[1], SHA)
+        self.assertTrue(journal.identity[2].startswith('axiom-mosapi:'+TAG+':'))
+        self.assertEqual(m.Journal(self.root,TAG,fixed=True).identity,journal.identity)
+        self.entries[-1]['sha'] = 'f'*40
+        with self.assertRaises(m.DeliveryError): m.Journal(self.root,TAG,fixed=True)
+        self.entries[-1]['sha'] = SHA
+        self.entries.append(dict(self.entries[-1],id=8))
+        with self.assertRaises(m.DeliveryError): m.Journal(self.root,TAG,fixed=True)
+
+    def test_fixed_delivery_reuses_completed_journal_without_reupload(self):
+        uploads, updates = [], []
+        def request(path, body=None, mime=None):
+            if path.startswith('updates?'):
+                return {'meta':{'pagination':{'total':len(updates)}},'data':[{'id':42} for _ in updates]}
+            if path == 'upload':
+                uploads.append(body)
+                return [{'id':len(uploads)}]
+            if path == 'updates':
+                updates.append(json.loads(body)['data'])
+                return {'data':{'id':42}}
+            payload=updates[0]
+            attrs=dict(payload,products={'data':[{'id':659}]},
+                       otaFiles=[dict(item,file={'data':item['file']}) for item in payload['otaFiles']])
+            return {'data':{'id':42,'attributes':attrs}}
+        with patch.object(m,'request',side_effect=request),patch.object(m,'recheck_automatic') as recheck:
+            m.update(self.root,TAG,m.Journal(self.root,TAG,fixed=True),fixed=True)
+            m.update(self.root,TAG,m.Journal(self.root,TAG,fixed=True),fixed=True)
+            self.assertEqual((len(uploads),len(updates)),(8,1))
+            self.assertEqual(recheck.call_count,4)
+        self.statuses[0]['creator']['id']=99
+        with self.assertRaises(m.DeliveryError): m.Journal(self.root,TAG,fixed=True)
+
+    def test_unknown_fixed_upload_never_blindly_repeats(self):
+        attempts=[]
+        def request(path, body=None, mime=None):
+            if path.startswith('updates?'): return {'meta':{'pagination':{'total':0}},'data':[]}
+            if path == 'upload':
+                attempts.append(path)
+                raise TimeoutError('synthetic ambiguous result')
+            raise AssertionError(path)
+        with patch.object(m,'request',side_effect=request),patch.object(m,'recheck_automatic'):
+            with self.assertRaises(TimeoutError): m.update(self.root,TAG,m.Journal(self.root,TAG,fixed=True),fixed=True)
+            with self.assertRaises(m.DeliveryError): m.update(self.root,TAG,m.Journal(self.root,TAG,fixed=True),fixed=True)
+        self.assertEqual(attempts,['upload'])
 
     def test_identity_and_content(self):
         m.verify_files(self.root, self.release, TAG, SHA, 250)
@@ -79,6 +129,7 @@ class Mirror(unittest.TestCase):
                 m.verify(self.root, TAG)
         with self.assertRaises(ValueError):
             m.verify(self.root, 'v2.10.8')
+        m.require_new_tag('v2.10.8', legacy=False)
 
     def test_original_failed_run_with_successful_publisher(self):
         repo = dict(full_name=m.wc.REPO)

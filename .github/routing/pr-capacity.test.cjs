@@ -3,10 +3,10 @@ const assert = require('node:assert/strict')
 const equivalent = require('./pr-equivalent.cjs')
 test('metadata only reuses the same successful original gate', async () => {
   const repo = {id:1306396623}, actor = {id:8}
-  const current = {id:4,run_attempt:1,head_sha:'sha',display_title:'metadata #1 main base merge 5 hosted',
+  const current = {id:4,run_attempt:1,head_sha:'sha',display_title:'metadata #1 main base merge 5 linux',
     actor,triggering_actor:actor,path:'.github/workflows/pr-gate.yml',event:'pull_request',
     repository:repo,head_repository:repo,workflow_id:123}
-  const previous = {...current,id:3,display_title:'verify #1 main base merge 5 hosted',
+  const previous = {...current,id:3,display_title:'verify #1 main base merge 5 linux',
     status:'completed',conclusion:'success'}
   const pr = {id:42,number:1,draft:false,state:'open',merge_commit_sha:'merge',changed_files:5,
     head:{sha:'sha',repo},base:{ref:'main',sha:'base',repo}}
@@ -28,8 +28,9 @@ test('metadata only reuses the same successful original gate', async () => {
   assert.equal(await run({}, {pull_request:{...pr,head:{sha:'sha',repo:{id:1}}}}),'')
   for (const action of ['ready_for_review','converted_to_draft']) assert.equal(await run({}, {action}),'')
   assert.equal(await run(),'3')
+  assert.equal(await run({display_title:'verify #1 main base merge 5 hosted'}),'')
   for (const change of [{id:5},{run_attempt:2},{head_sha:'wrong'},{event:'push'},{actor:{id:9}},
-    {conclusion:'failure'},{status:'in_progress'},{display_title:'verify #1 main new merge 5 hosted'}])
+    {conclusion:'failure'},{status:'in_progress'},{display_title:'verify #1 main new merge 5 linux'}])
     assert.equal(await run(change),'')
   assert.equal(await run({}, {changes:{base:{}}}),'')
   assert.equal(await run({}, {action:'synchronize'}),'')
@@ -73,7 +74,7 @@ async function simulate({attempt=1,change={},job={},pr={},annotations=notes,newe
   return writes
 }
 test('trusted controller has no PR checkout or input interpolation; one write only',async()=>{
-  assert.doesNotMatch(yaml,/checkout|workflow_dispatch|contents: write|AXIOM_APPLE_POOL/)
+  assert.doesNotMatch(yaml,/checkout|workflow_run:|contents: write|AXIOM_APPLE_POOL/)
   assert.doesNotMatch(yaml.split('script: |')[1],/\$\{\{/)
   assert.match(yaml,/retries: 0/)
   const writes=await simulate()

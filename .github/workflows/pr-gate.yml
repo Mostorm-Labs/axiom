@@ -2,17 +2,8 @@ name: PR checks
 run-name: >-
   ${{ github.event.pull_request.draft && 'draft' || github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'verify' }}
   #${{ github.event.number }} ${{ github.base_ref }} ${{ github.event.pull_request.base.sha }}
-  ${{ github.sha }} ${{ github.event.pull_request.changed_files }}
-  ${{ vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02') ||
-  ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03') ||
-  (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'local-first' ||
-  ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'auto' &&
-  !startsWith(github.sha, '0') && !startsWith(github.sha, '1') && !startsWith(github.sha, '2') && !startsWith(github.sha, '3'))))) &&
-  (github.event.action != 'edited' || github.event.changes.base) &&
-  github.repository == 'Mostorm-Labs/axiom' && github.event.pull_request.head.repo.full_name == github.repository &&
-  github.event.pull_request.user.login == 'luckievan' && github.actor == 'luckievan' &&
-  github.triggering_actor == github.actor && github.base_ref == 'main' &&
-  vars.AXIOM_APPLE_REVIEW == format('{0}:{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) && 'review' || 'hosted' }}
+  ${{ github.sha }} ${{ github.event.pull_request.changed_files }} linux
+
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review, converted_to_draft]
@@ -20,7 +11,7 @@ permissions:
   contents: read
 concurrency:
   group: >-
-    pr-checks-${{ github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'verify' }}-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.pull_request.base.sha }}-${{ github.sha }}-${{ github.event.pull_request.changed_files }}-${{ github.actor_id }}-${{ vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' }}-${{ github.run_attempt }}
+    pr-checks-${{ github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'verify' }}-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.pull_request.base.sha }}-${{ github.sha }}-${{ github.event.pull_request.changed_files }}-${{ github.actor_id }}-${{ github.run_attempt }}
   cancel-in-progress: false
 jobs:
   classify:
@@ -30,36 +21,6 @@ jobs:
       pull-requests: read
     runs-on: ubuntu-24.04
     outputs:
-      bundle_roles: ${{ steps.select.outputs.bundle_roles }}
-      local_bundle: >-
-        ${{ steps.select.outputs.bundle_ready == 'true' && github.run_attempt == 1 &&
-        (steps.select.outputs.mac == 'hosted' || steps.select.outputs.mac == 'single' || steps.select.outputs.mac == 'headless') &&
-        steps.select.outputs.bundle_roles != '' && steps.select.outputs.bundle_roles != '[]' &&
-        vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02') ||
-        ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03') ||
-        (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'local-first' ||
-        ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'auto' &&
-        !startsWith(github.sha, '0') && !startsWith(github.sha, '1') && !startsWith(github.sha, '2') && !startsWith(github.sha, '3'))))) &&
-        (github.event.action != 'edited' || github.event.changes.base) &&
-        github.repository == 'Mostorm-Labs/axiom' && github.event.pull_request.head.repo.full_name == github.repository &&
-        github.event.pull_request.user.login == 'luckievan' && github.actor == 'luckievan' &&
-        github.triggering_actor == github.actor && github.base_ref == 'main' &&
-        vars.AXIOM_APPLE_REVIEW == format('{0}:{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) }}
-      reviewed: >-
-        ${{ steps.select.outputs.bundle_ready != 'true' && steps.select.outputs.mac == 'single' &&
-        (!contains(fromJSON(steps.select.outputs.selected || '[]'), 'apple') ||
-        (contains(fromJSON(steps.select.outputs.apple_targets), 'ios-arm64') &&
-        contains(fromJSON(steps.select.outputs.apple_targets), 'adapter'))) &&
-        !contains(fromJSON(steps.select.outputs.groups || '[]'), 'mac') && vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' && (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '02') ||
-        ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == '03') ||
-        (((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'local-first' ||
-        ((vars.AXIOM_PR_MAC_POLICY || vars.AXIOM_MAC_POLICY || 'local-first') == 'auto' &&
-        !startsWith(github.sha, '0') && !startsWith(github.sha, '1') && !startsWith(github.sha, '2') && !startsWith(github.sha, '3'))))) &&
-        (github.event.action != 'edited' || github.event.changes.base) &&
-        github.repository == 'Mostorm-Labs/axiom' && github.event.pull_request.head.repo.full_name == github.repository &&
-        github.event.pull_request.user.login == 'luckievan' && github.actor == 'luckievan' &&
-        github.triggering_actor == github.actor && github.base_ref == 'main' &&
-        vars.AXIOM_APPLE_REVIEW == format('{0}:{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) }}
       prior: ${{ steps.prior.outputs.result }}
       selected: ${{ steps.select.outputs.selected }}
       targets: ${{ steps.select.outputs.targets }}
@@ -118,31 +79,19 @@ jobs:
             echo "Verified original PR gate in run $PRIOR" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          # Use only the base policy for reductions. On bootstrap and policy edits
-          # the PR planner can add obligations, never subtract the trusted floor.
+          # Preserve the trusted base floor after projecting out PR Mac work.
           trusted=$(mktemp -d)
           git archive "$BASE" tools/ci | tar -x -C "$trusted"
           planner="$trusted/tools/ci/impact.py"
           floor="$trusted/floor.json"
           if [[ ! -f "$planner" ]] || ! git diff --quiet "$BASE...$HEAD" -- tools/ci .github/workflows/{pr-gate,pr-mac,pr-apple-check,p1-windows-native,ci-native,ci-sdk,g0-platform-adapters,g0-conformance,g1-semantic-codec}.yml; then
-            # This scope only *adds* protection. The trusted classifier owns
-            # the exact Linux-only paths and decides which edits need replay.
-            replay=1
-            history=(--replay)
+            # This scope only adds protection using the trusted base plan.
             if [[ -f "$planner" ]]; then
               python3 "$planner" --mode legacy "$BASE" "$HEAD" "$GITHUB_SHA" "$COUNT" > "$floor"
-              replay=$(python3 -I -c 'import json,sys; print(int(bool(json.load(sys.stdin)["replay_inputs"])))' < "$floor")
-              history+=(--trusted-history "$trusted/tools/ci/policy/history.tsv")
             else
               python3 "$trusted/tools/ci/classify.py" "$BASE" "$HEAD" "$COUNT" > "$floor"
             fi
             digest=$(sha256sum "$floor")
-            if [[ "$replay" == 1 ]]; then
-              python3 tools/ci/impact.py "${history[@]}" > "$RUNNER_TEMP/replay.jsonl"
-              cases=$(wc -l < "$RUNNER_TEMP/replay.jsonl")
-              (( cases >= 30 ))
-              echo "Historical plans replayed: $cases" >> "$GITHUB_STEP_SUMMARY"
-            fi
             python3 tools/ci/impact.py --floor "$floor" "$BASE" "$HEAD" "$GITHUB_SHA" "$COUNT" > selection.json
             echo "$digest" | sha256sum -c -
           else
@@ -152,36 +101,38 @@ jobs:
           import json, os, pathlib, sys
           trusted = pathlib.Path(sys.argv[1])
           sys.path.insert(0, str(trusted / "tools/ci"))
-          from classify import LANES, mac_mode
+          from classify import LANES
+          import version_scope as trusted_version_scope
+          try:
+              import impact as trusted_impact
+          except ModuleNotFoundError as error:
+              if error.name != "impact":
+                  raise
+              trusted_impact = None
+          sys.path.insert(0, os.getcwd())
+          from tools.ci.impact import pr_dispatch
           plan = json.load(open("selection.json"))
           if (plan["base"], plan["head"], plan["merge"]) != tuple(os.environ[k] for k in ("BASE", "HEAD", "GITHUB_SHA")):
               raise SystemExit("selection identity mismatch")
           selected = set(plan["selected"])
-          if (not selected or not selected <= LANES or plan["selected"] != sorted(selected)
-                  or type(plan["simulator"]) is not bool or plan["mac"] != mac_mode(selected)):
+          if not selected or not selected <= LANES or plan["selected"] != sorted(selected):
               raise SystemExit("invalid dispatch")
+          if selected & {"apple", "macos", "mac_host", "headless"} or plan["mac"] != "none" or plan["apple_targets"] or plan["simulator"] or "mac" in plan["groups"]:
+              raise SystemExit("PR Mac dispatch forbidden")
           if (trusted / "floor.json").exists():
               floor = json.loads((trusted / "floor.json").read_text())
-              if not set(floor["selected"]) <= selected or (floor["simulator"] and plan["simulator"] is not True):
+              if plan.get("version_pr"):
+                  if trusted_impact is None:
+                      raise SystemExit("version PR requires trusted policy")
+                  if not trusted_version_scope.synchronized({item["path"] for item in floor["reasons"]}, floor["ancestor"], floor["head"]):
+                      raise SystemExit("version PR contains non-version changes")
+                  with open(os.environ["GITHUB_EVENT_PATH"]) as event_file:
+                      floor = trusted_impact.version_pr_plan(floor, json.load(event_file))
+                  if not floor.get("version_pr") or plan["selected"] != ["web"] or plan["targets"]:
+                      raise SystemExit("untrusted version PR exception")
+              floor = pr_dispatch(floor)
+              if not set(floor["selected"]) <= selected or not set(floor["targets"]) <= set(plan["targets"]):
                   raise SystemExit("selection below trusted base")
-              # Bases before per-SDK receipts required a device and the adapter
-              # for every Apple lane, plus the simulator when requested.
-              original = set(floor["selected"])
-              legacy = {"macos-arm64"} if original & {"macos", "headless"} else set()
-              if "apple" in original:
-                  legacy.update({"ios-arm64", "adapter"})
-                  if floor["simulator"]:
-                      legacy.add("ios-simulator-arm64")
-              if not set(floor.get("apple_targets", legacy)) <= set(plan["apple_targets"]):
-                  raise SystemExit("Apple targets below trusted base")
-              # A pre-split headless base implicitly required every original suite.
-              if "headless" in original and not any(t.startswith("w5-") for t in floor.get("targets", [])):
-                  prior = {"w5-controller", "w5-owner", "w5-gateway", "w5-grants", "w5-service",
-                           "w6-project", "w6-native", "w6-write", "w6-recovery"}
-                  if not prior <= set(plan["targets"]):
-                      raise SystemExit("Headless checks below trusted base")
-              if not set(floor.get("targets", [])) <= set(plan["targets"]):
-                  raise SystemExit("target checks below trusted base")
               if any(plan["execution"].get(k) != value for k, value in floor.get("execution", {}).items()):
                   raise SystemExit("trusted executor or prerequisite changed")
           PYTHON
@@ -190,9 +141,6 @@ jobs:
           cp selection.json plan.json
           python3 -c 'import json,os; x=json.load(open("selection.json"))["selected"]; f=open(os.environ["GITHUB_OUTPUT"],"a"); print("selected="+json.dumps(x,separators=(",",":")),file=f)'
           python3 -c 'import json;print("simulator="+json.dumps(json.load(open("selection.json"))["simulator"]))' >> "$GITHUB_OUTPUT"
-          if git cat-file -e "$BASE:.github/routing/pr_bundle.py" 2>/dev/null; then
-            echo "bundle_ready=true" >> "$GITHUB_OUTPUT"
-          fi
           python3 -c 'import json;print("mac="+json.load(open("selection.json"))["mac"])' >> "$GITHUB_OUTPUT"
           python3 - <<'PYTHON' >> "$GITHUB_STEP_SUMMARY"
           import html, json
@@ -345,7 +293,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(contains(fromJSON(needs.classify.outputs.targets), 'cli-mac') && '["windows-2025"]' || '["macos-15","windows-2025"]') }}
+        os: [windows-2025]
     runs-on: ${{ matrix.os }}
     env:
       AXIOM_BUILD_NUMBER: '0'
@@ -356,57 +304,11 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
-      - if: runner.os == 'macOS'
-        run: |
-          python -m pip install cmake==3.30.5 ninja==1.11.1.4
-          python tools/ci/verify_native_sdk.py macos-arm64
-          codesign --force --sign - out/ci-native-install-macos-arm64/lib/axiom.framework
-          echo "CLI_NATIVE=$PWD/out/ci-native-install-macos-arm64" >> "$GITHUB_ENV"
       - if: runner.os == 'Windows'
         run: python tools/setup_build_environment.py --core --status
       - run: cmake -S tools/axiom-cli -B out/cli -DAXIOM_NATIVE_SDK="${{ env.CLI_NATIVE }}" -DAXIOM_JSON_INCLUDE_DIR="${{ github.workspace }}/.deps/nlohmann-json/single_include" -DBUILD_TESTING=ON
       - run: cmake --build out/cli --config Release --parallel 3
       - run: python tools/ci/checked_ctest.py out/cli cli
-      - if: runner.os == 'macOS' && hashFiles('verification/w11-contracts/compare.py') != ''
-        run: |
-          (cd packages/axiom-mcp && npm ci --ignore-scripts && npm run build)
-          export DYLD_FRAMEWORK_PATH="$CLI_NATIVE/lib"
-          python verification/w11-contracts/compare.py out/cli/axiom packages/axiom-mcp/dist/server.js
-          python verification/w11-contracts/file_outcome_test.py
-  # Headless always has independent native work. Join sdk at installation
-  # and verify both job outputs in pr-gate. Web-only consumers retain needs.
-  headless:
-    needs: classify
-    permissions:
-      contents: read
-      actions: read
-    if: needs.classify.outputs.mac == 'headless'
-    uses: ./.github/workflows/pr-mac.yml
-    with:
-      bundle_roles: ${{ needs.classify.outputs.bundle_roles }}
-      local_bundle: ${{ needs.classify.outputs.local_bundle == 'true' }}
-      selected: ${{ needs.classify.outputs.selected }}
-      apple_targets: ${{ needs.classify.outputs.apple_targets }}
-      simulator: ${{ needs.classify.outputs.simulator }}
-      check_targets: ${{ contains(fromJSON(needs.classify.outputs.groups), 'mac') }}
-      pr_targets: ${{ needs.classify.outputs.targets }}
-  mac_bundle:
-    needs: classify
-    permissions:
-      contents: read
-      actions: read
-    if: >-
-      needs.classify.outputs.reviewed != 'true' &&
-      (needs.classify.outputs.mac == 'single' || needs.classify.outputs.mac == 'hosted')
-    uses: ./.github/workflows/pr-mac.yml
-    with:
-      bundle_roles: ${{ needs.classify.outputs.bundle_roles }}
-      local_bundle: ${{ needs.classify.outputs.local_bundle == 'true' }}
-      check_targets: ${{ contains(fromJSON(needs.classify.outputs.groups), 'mac') }}
-      pr_targets: ${{ needs.classify.outputs.targets }}
-      selected: ${{ needs.classify.outputs.selected }}
-      apple_targets: ${{ needs.classify.outputs.apple_targets }}
-      simulator: ${{ needs.classify.outputs.simulator }}
   protocol_package:
     needs: classify
     outputs:
@@ -457,6 +359,7 @@ jobs:
     uses: ./.github/workflows/g0-conformance.yml
     with:
       cadence: PR
+      logical_apple_on_linux: true
       boundary: ${{ needs.windows_adapter.result == 'success' && needs.windows_adapter.outputs.boundary || '' }}
   semantic:
     needs: classify
@@ -464,17 +367,15 @@ jobs:
     uses: ./.github/workflows/g1-semantic-codec.yml
   sdk:
     needs: classify
-    if: contains(fromJSON(needs.classify.outputs.selected), 'web_server') || contains(fromJSON(needs.classify.outputs.selected), 'web') || contains(fromJSON(needs.classify.outputs.selected), 'mcp') || contains(fromJSON(needs.classify.outputs.selected), 'headless')
+    if: contains(fromJSON(needs.classify.outputs.selected), 'web_server') || contains(fromJSON(needs.classify.outputs.selected), 'web') || contains(fromJSON(needs.classify.outputs.selected), 'mcp')
     uses: ./.github/workflows/ci-sdk.yml
     with:
       pr_targets: ${{ needs.classify.outputs.targets }}
       platforms: '["web"]'
-      portable_web: ${{ needs.classify.outputs.mac == 'headless' }}
-      mcp_artifact: ${{ contains(fromJSON(needs.classify.outputs.selected), 'web_server') || contains(fromJSON(needs.classify.outputs.selected), 'mcp') || contains(fromJSON(needs.classify.outputs.selected), 'headless') }}
+      mcp_artifact: ${{ contains(fromJSON(needs.classify.outputs.selected), 'web_server') || contains(fromJSON(needs.classify.outputs.selected), 'mcp') }}
   web_server:
     needs: [classify, sdk]
-    # Headless uses the same installed probe in the Linux SDK job.
-    if: contains(fromJSON(needs.classify.outputs.selected), 'web_server') && needs.classify.outputs.mac != 'headless'
+    if: contains(fromJSON(needs.classify.outputs.selected), 'web_server')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -539,60 +440,6 @@ jobs:
     with:
       pr_targets: ${{ needs.classify.outputs.targets }}
       platform: android
-  apple:
-    needs: [classify, mac_bundle, headless]
-    if: >-
-      always() && !cancelled() && needs.classify.result == 'success' &&
-      (contains(fromJSON(needs.classify.outputs.apple_targets || '[]'), 'ios-arm64') ||
-      contains(fromJSON(needs.classify.outputs.apple_targets || '[]'), 'ios-simulator-arm64'))
-    permissions: &apple-read
-      actions: read
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        role: >-
-          ${{ fromJSON(!contains(fromJSON(needs.classify.outputs.apple_targets || '[]'), 'ios-arm64') &&
-              '["ios-simulator-arm64"]' || needs.classify.outputs.simulator == 'false' &&
-              '["ios-arm64"]' || '["ios-arm64","ios-simulator-arm64"]') }}
-    uses: ./.github/workflows/pr-apple-check.yml
-    with:
-      role: ${{ matrix.role }}
-      reviewed: ${{ needs.classify.outputs.reviewed == 'true' }}
-      bundled: ${{ needs.classify.outputs.reviewed != 'true' }}
-      outcome: >-
-        ${{ needs.headless.outputs[matrix.role == 'ios-arm64' && 'device' || 'simulator'] ||
-            needs.mac_bundle.outputs[matrix.role == 'ios-arm64' && 'device' || 'simulator'] }}
-  apple_adapter:
-    needs: [classify, mac_bundle, headless]
-    if: always() && !cancelled() && needs.classify.result == 'success' && contains(fromJSON(needs.classify.outputs.apple_targets || '[]'), 'adapter')
-    permissions: *apple-read
-    uses: ./.github/workflows/pr-apple-check.yml
-    with:
-      role: adapter
-      reviewed: ${{ needs.classify.outputs.reviewed == 'true' }}
-      bundled: ${{ needs.classify.outputs.reviewed != 'true' }}
-      outcome: ${{ needs.headless.outputs.adapter || needs.mac_bundle.outputs.adapter }}
-  macos:
-    needs: [classify, mac_bundle, headless]
-    if: always() && !cancelled() && needs.classify.result == 'success' && contains(fromJSON(needs.classify.outputs.selected), 'macos')
-    permissions: *apple-read
-    uses: ./.github/workflows/pr-apple-check.yml
-    with:
-      role: macos-arm64
-      bundled: ${{ needs.classify.outputs.reviewed != 'true' }}
-      outcome: ${{ needs.headless.outputs.native || needs.mac_bundle.outputs.native }}
-      reviewed: ${{ needs.classify.outputs.reviewed == 'true' }}
-  mac_host:
-    needs: [classify, mac_bundle, headless]
-    if: always() && !cancelled() && needs.classify.result == 'success' && contains(fromJSON(needs.classify.outputs.selected), 'mac_host')
-    permissions: *apple-read
-    uses: ./.github/workflows/pr-apple-check.yml
-    with:
-      role: mac_host
-      bundled: ${{ needs.classify.outputs.reviewed != 'true' }}
-      outcome: ${{ needs.headless.outputs.darwin || needs.mac_bundle.outputs.darwin }}
-      reviewed: ${{ needs.classify.outputs.reviewed == 'true' }}
   ci:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'ci')
@@ -604,7 +451,7 @@ jobs:
       - if: "!cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.classify.outputs.selected), 'docs')"
         run: python3 tools/check_docs.py
       - if: "!cancelled() && steps.checkout.outcome == 'success'"
-        run: python3 -m unittest tools.ci.test_impact tools.ci.test_checked_ctest -v
+        run: python3 -m unittest tools.ci.test_impact tools.ci.test_checked_ctest tools.ci.test_pr_no_mac -v
       - if: "!cancelled() && steps.checkout.outcome == 'success'"
         run: python3 -m unittest tools.ci.test_targets tools.ci.test_apple_targets tools.ci.test_apple_build tools.ci.test_mac_consumers tools.ci.test_mac_schedule tools.ci.test_build_boundary tools.ci.test_render_routes tools.ci.test_web_handoff -v
       - if: "!cancelled() && steps.checkout.outcome == 'success'"
@@ -702,7 +549,7 @@ jobs:
       pull-requests: read
       actions: read
     if: ${{ always() }}
-    needs: [classify, target_linux, web_server, windows_native, rnw, windows_remote, cli, identity, headless, skia_tests, win_sdk, mac_bundle, mac_host, rn, live, macos, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, apple, apple_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
+    needs: [classify, target_linux, web_server, windows_native, rnw, windows_remote, cli, identity, skia_tests, win_sdk, rn, live, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
     runs-on: ubuntu-24.04
     steps:
       - name: Draft checks cannot authorize a merge

@@ -52,36 +52,58 @@ permissions:
   contents: read
 
 jobs:
+  # Read-only admission gates the automatic tag path and holds only a registry read identity.
+  shadow-admission:
+    if: >-
+      contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) &&
+      startsWith(github.ref, 'refs/tags/v') && (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) &&
+      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.run_attempt > 0
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      deployments: read
+    uses: Mostorm-Labs/axiom/.github/workflows/tag-admission-shadow.yml@main
+
   sdk:
     name: sdk
-    if: inputs.web_preview != 'single' && github.ref != 'refs/heads/web-release/2.12.0' && !inputs.web_only && github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
+    needs: shadow-admission
+    if: >-
+      !cancelled() && inputs.web_preview != 'single' && github.ref != 'refs/heads/web-release/2.12.0' &&
+      !inputs.web_only && github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      (github.run_attempt == 1 || ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/v'))) &&
+      (!(startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) || !startsWith(github.ref, 'refs/tags/v') || needs.shadow-admission.result == 'success')
     permissions:
       pull-requests: read
       actions: write
       checks: read
       contents: write
+      statuses: write
+      deployments: read
     uses: Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@main
     # Only verify and release environments supply the handoff identity. Never forward it to RN.
     secrets:
-      AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E: ${{ secrets.AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E }}
+      AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E: ${{ !(startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && secrets.AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E || '' }}
       AXIOM_STORE_TOKEN: >-
-        ${{ github.event_name != 'push' && !inputs.browser_probe_only && inputs.web_preview != 'validate' &&
+        ${{ github.event_name != 'push' && !((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && inputs.publish_release && startsWith(github.ref, 'refs/tags/v')) && !inputs.browser_probe_only && inputs.web_preview != 'validate' &&
             ((github.event_name == 'workflow_dispatch' && !inputs.publish_release && !inputs.protocol_publish && inputs.web_preview != 'publish' &&
               (!inputs.protocol_validate || github.ref_protected)) ||
              (github.ref_protected && ((startsWith(github.ref, 'refs/tags/v') && inputs.publish_release) ||
               (github.ref == 'refs/heads/main' && (inputs.protocol_publish || inputs.web_preview == 'publish'))))) &&
             secrets.AXIOM_STORE_TOKEN || '' }}
       AXIOM_NPM_TOKEN: >-
-        ${{ github.ref_protected && !inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview != 'validate' &&
+        ${{ !(startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && github.ref_protected && !inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview != 'validate' &&
             ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish_release)) ||
              (github.ref == 'refs/heads/main' && (inputs.protocol_publish || inputs.web_preview == 'publish'))) &&
             secrets.AXIOM_NPM_TOKEN || '' }}
       WECOM_ROBOTS_KEY: >-
-        ${{ github.ref_protected && !inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview != 'validate' &&
+        ${{ !(startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && github.ref_protected && !inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview != 'validate' &&
             ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish_release)) ||
              (github.ref == 'refs/heads/main' && (inputs.protocol_publish || inputs.web_preview == 'publish'))) &&
             secrets.WECOM_ROBOTS_KEY || '' }}
     with:
+      admission_proof: ${{ needs.shadow-admission.outputs.read_only_proof || '' }}
       reviewed_sha: ${{ inputs.reviewed_sha }}
       protocol_validate: ${{ inputs.protocol_validate || false }}
       protocol_publish: ${{ inputs.protocol_publish || false }}
