@@ -21,7 +21,7 @@ def get_json(*args):
  except ValueError as e:raise RuntimeError('invalid npm registry response') from e
  if value is None:raise RuntimeError('empty registry evidence')
  return value
-def publish_exact(archive,version,tag,*,name=NAME):
+def publish_exact(archive,version,tag,*,name=NAME,allow_first=True):
  if not os.environ.get('NODE_AUTH_TOKEN'):raise RuntimeError('npm credentials are unavailable')
  auth=npm('whoami')
  if auth.returncode:raise RuntimeError('npm authentication failed')
@@ -37,7 +37,7 @@ def publish_exact(archive,version,tag,*,name=NAME):
  # An exact-version 404 can conceal a package. Confirm visible parent metadata too.
  parent=get_json('view',name,'name','versions','dist-tags')
  if parent is None:
-  if spec not in os.environ.get('FIRST_PUBLISH','').split(','):raise RuntimeError('unconfirmed first publication')
+  if not allow_first or spec not in os.environ.get('FIRST_PUBLISH','').split(','):raise RuntimeError('unconfirmed first publication')
  elif (not isinstance(parent,dict) or parent.get('name')!=name or not isinstance(parent.get('versions'),list)
        or not parent['versions'] or not all(isinstance(v,str) and v for v in parent['versions'])
        or version in parent['versions'] or not isinstance(parent.get('dist-tags'),dict)

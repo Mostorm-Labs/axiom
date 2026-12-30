@@ -50,3 +50,9 @@ class RegistryTests(unittest.TestCase):
    with patch.object(r,'npm',side_effect=[self.result('user'),missing,parent]) as calls,self.assertRaises(RuntimeError):
     r.publish_exact(self.p,'2.3.0','latest')
    self.assertEqual(calls.call_count,3)
+ @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy','FIRST_PUBLISH':'@mostorm/axiom-protocol@2.3.0'})
+ def test_automatic_mode_rejects_unconfirmed_first_creation_even_with_legacy_override(self):
+  missing=self.result({'error':{'code':'E404'}},1)
+  with patch.object(r,'npm',side_effect=[self.result('user'),missing,missing]) as calls,self.assertRaises(RuntimeError):
+   r.publish_exact(self.p,'2.3.0','latest',allow_first=False)
+  self.assertEqual(calls.call_count,3)
