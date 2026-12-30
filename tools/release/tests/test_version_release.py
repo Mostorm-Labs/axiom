@@ -42,11 +42,16 @@ class GenericVersionEvidence(unittest.TestCase):
     def test_maintainer_and_successful_retry(self):
         self.assertEqual(self.verify(), (self.base, self.pr))
 
+    def test_pure_version_pr_allows_descriptive_branch_and_title(self):
+        self.paths['pulls/12']['title'] = 'Prepare next SDK'
+        self.paths['pulls/12']['head']['ref'] = 'release/next-sdk'
+        self.assertEqual(self.verify()[0], self.base)
+
     def test_invalid_evidence_rejected(self):
         for path, mutate in [
             ('collaborators/alice/permission', lambda p: p.update(permission='write')),
             ('pulls/12', lambda p: p.update(merge_commit_sha='f'*40)),
-            ('pulls/12', lambda p: p['head'].update(ref='other')),
+            ('pulls/12', lambda p: p['base'].update(ref='other')),
             ('git/commits/'+self.sha, lambda p: p['verification'].update(verified=False)),
             ('git/commits/'+self.tested, lambda p: p['tree'].update(sha='f'*40)),
             ('actions/runs/7/attempts/2/jobs?per_page=100', lambda p: p['jobs'][0].update(conclusion='failure')),

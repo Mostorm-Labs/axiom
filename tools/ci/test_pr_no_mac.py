@@ -40,11 +40,14 @@ class PRNoMac(unittest.TestCase):
         event = {"repository": {"full_name": "Mostorm-Labs/axiom"}, "pull_request": {
             "title": "Axiom SDK v1.2.3", "base": {"ref": "main"},
             "head": {"repo": {"full_name": "Mostorm-Labs/axiom"}, "ref": "release/v1.2.3"}}}
-        with patch.object(impact, "git", return_value=b'{"version":"1.2.3","buildNumber":0}'), \
+        with patch.object(impact, "git", side_effect=lambda _, ref: b'{"version":"1.2.2","buildNumber":0}' if ref.startswith("base:") else b'{"version":"1.2.3","buildNumber":0}'), \
                 patch.object(impact.version_scope, "synchronized", return_value=True):
             result = impact.pr_dispatch(impact.version_pr_plan(plan, event))
             self.assertEqual(result["selected"], ["web"])
             self.assertEqual(result["targets"], [])
+            event["pull_request"]["title"] = "Prepare next SDK"
+            event["pull_request"]["head"]["ref"] = "topic/version-sync"
+            self.assertEqual(impact.version_pr_plan(plan, event)["selected"], ["web"])
             event["pull_request"]["head"]["repo"]["full_name"] = "someone/fork"
             self.assertNotIn("version_pr", impact.version_pr_plan(plan, event))
 

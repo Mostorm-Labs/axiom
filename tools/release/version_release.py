@@ -9,6 +9,17 @@ import re
 from tools.release import version_pr
 
 
+
+def identity(pr):
+    """Bind the PR to this repository and main; title and branch name are descriptive."""
+    try:
+        version_pr.require(pr['base']['ref'] == 'main' and pr['draft'] is False
+                           and pr['base']['repo']['id'] == pr['head']['repo']['id'] == version_pr.RID
+                           and isinstance(pr['head']['ref'], str) and bool(pr['head']['ref']))
+    except (KeyError, TypeError) as error:
+        raise ValueError('Invalid version PR identity') from error
+
+
 def maintainer(api, user):
     if (not isinstance(user, dict) or user.get('type') != 'User'
             or type(user.get('id')) is not int or user['id'] < 1
@@ -44,7 +55,7 @@ def evidence(sha, tested, checks, version, *, api=None):
         version_pr.require(type(number) is int and number > 0)
         pr = api('pulls/' + str(number))
         version_pr.require(pr['number'] == number)
-        version_pr.identity(pr, version)
+        identity(pr)
         version_pr.require(pr['merged'] is True and pr['merge_commit_sha'] == sha
                            and pr['base']['sha'] == base and pr['head']['sha'] == head)
         maintainer(api, pr['merged_by'])

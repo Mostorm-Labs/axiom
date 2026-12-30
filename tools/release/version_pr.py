@@ -65,9 +65,10 @@ def fixed_candidate(base, current, pr, paths):
     from tools.ci.version_scope import synchronized, validate_checkout
     validate_checkout()
     version = current["version"]
-    require(current["buildNumber"] == 0 and not renewal(pr))
+    require(current["buildNumber"] == 0)
     require(tuple(map(int, version.split("."))) > tuple(map(int, base["version"].split("."))))
-    identity(pr, version)
+    from tools.release import version_release
+    version_release.identity(pr)
     require(synchronized(paths, pr["base"]["sha"], pr["head"]["sha"]))
     coordinates = registry.coordinates()
     require(coordinates[registry.WEB] == version and coordinates[registry.PROTOCOL] == version)

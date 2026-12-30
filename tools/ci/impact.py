@@ -326,17 +326,20 @@ def version_pr_plan(plan, event):
     """A same-repository version PR uses only the Web SDK verification lane."""
     try:
         pr = event["pull_request"]
-        title = re.fullmatch(r"Axiom SDK v((?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2})", pr["title"])
         repo = event["repository"]["full_name"]
-        if (not title or repo != "Mostorm-Labs/axiom" or pr["base"]["ref"] != "main"
-                or pr["head"]["repo"]["full_name"] != repo
-                or pr["head"]["ref"] not in ("release/v" + title[1], "release-review/v" + title[1])):
+        if (repo != "Mostorm-Labs/axiom" or pr["base"]["ref"] != "main"
+                or pr["head"]["repo"]["full_name"] != repo):
             return plan
         identity = json.loads(git("show", plan["head"] + ":sdk/version.json"))
-        if identity.get("version") != title[1] or identity.get("buildNumber") != 0:
+        previous = json.loads(git("show", plan["ancestor"] + ":sdk/version.json"))
+        version, old = identity.get("version"), previous.get("version")
+        if (not isinstance(version, str) or not re.fullmatch(version_scope.SEMVER, version)
+                or not isinstance(old, str) or not re.fullmatch(version_scope.SEMVER, old)
+                or type(identity.get("buildNumber")) is not int or identity["buildNumber"] != 0
+                or tuple(map(int, version.split("."))) <= tuple(map(int, old.split(".")))):
             return plan
         paths = {item["path"] for item in plan["reasons"]}
-        if not version_scope.synchronized(paths, plan["ancestor"], plan["head"]):
+        if version_scope.VERSION not in paths or not version_scope.synchronized(paths, plan["ancestor"], plan["head"]):
             return plan
     except (KeyError, TypeError, ValueError, subprocess.SubprocessError):
         return plan

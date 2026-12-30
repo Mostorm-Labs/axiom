@@ -86,6 +86,12 @@ class VersionPR(EvidenceFixture):
                 patch.object(gate.registry, "coordinates", return_value=coords):
             gate.fixed_candidate(base, current, pr, ["sdk/version.json"])
             scope.assert_called_once_with(["sdk/version.json"], self.base, self.head)
+        pr["title"] = "Prepare next SDK"
+        pr["head"]["ref"] = "release/next-sdk"
+        with patch.object(version_scope, "validate_checkout"), \
+                patch.object(version_scope, "synchronized", return_value=True), \
+                patch.object(gate.registry, "coordinates", return_value=coords):
+            gate.fixed_candidate(base, current, pr, ["sdk/version.json"])
         with patch.object(version_scope, "validate_checkout"), \
                 patch.object(version_scope, "synchronized", return_value=False), \
                 patch.object(gate.registry, "coordinates", return_value=coords), self.assertRaises(ValueError):
