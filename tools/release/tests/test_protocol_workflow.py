@@ -2,12 +2,12 @@
 import json,re,subprocess,unittest
 from pathlib import Path
 WORKFLOW=Path(__file__).resolve().parents[3]/'.github/workflows/sdk-execute.yml'
-def predicate(job,github,inputs,needs):
+def predicate(job,github,inputs,needs,variables=None):
  text=WORKFLOW.read_text();block=re.split(r'\n  (?=\S)',text.split('\n  '+job+':\n',1)[1],maxsplit=1)[0];condition=re.split(r'\n    [a-z-]+:',block.split('    if: >-\n',1)[1],maxsplit=1)[0]
  expression=' '.join(line.strip() for line in condition.splitlines())
  expression=re.sub(r'needs\.([\w-]+)',lambda m:'needs['+json.dumps(m[1])+']',expression)
- code='const [github,inputs,needs]=JSON.parse(process.argv[1]); const cancelled=()=>false, startsWith=(a,b)=>a.startsWith(b); console.log(Boolean('+expression+'));'
- return subprocess.check_output(['node','-e',code,json.dumps([github,inputs,needs])],text=True).strip()=='true'
+ code='const [github,inputs,needs,vars]=JSON.parse(process.argv[1]); const cancelled=()=>false, startsWith=(a,b)=>a.startsWith(b); console.log(Boolean('+expression+'));'
+ return subprocess.check_output(['node','-e',code,json.dumps([github,inputs,needs,variables or {}])],text=True).strip()=='true'
 class WorkflowPublicationTests(unittest.TestCase):
  def setUp(self):
   self.github={'event_name':'workflow_dispatch','repository':'Mostorm-Labs/axiom','repository_id':'1306396623','ref':'refs/heads/main','ref_protected':True,'run_attempt':1,'actor':'luckievan','triggering_actor':'luckievan'};self.inputs={'protocol_publish':False,'protocol_validate':False,'web_preview':'off','publish_release':False,'browser_probe_only':False};self.needs={k:{'result':'skipped'} for k in ['identity','protocol-candidate','publish-web-preview','publish-npm']};self.needs['identity']['result']='success'
@@ -32,6 +32,9 @@ class WorkflowPublicationTests(unittest.TestCase):
   self.run_case(True,inputs={'protocol_publish':True})
   self.run_case(True,inputs={'web_preview':'publish'},needs={'protocol-candidate':'success','publish-web-preview':'success'})
   self.run_case(True,github={'event_name':'push','ref':'refs/tags/v2.3.0'},needs={'protocol-candidate':'success','publish-npm':'success'})
+  statuses={**self.needs, 'protocol-candidate':{'result':'success'}, 'publish-npm':{'result':'success'}}
+  self.assertFalse(predicate('publish-protocol', {**self.github,'event_name':'push','ref':'refs/tags/v2.3.0'},
+                             self.inputs, statuses, {'AXIOM_RELEASE_SHADOW':'true'}))
  def test_candidate_only_for_required_routes(self):
   cases=[({'event_name':'pull_request'}, {}, False),
          ({}, {'protocol_validate':True}, True),

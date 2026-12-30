@@ -35,7 +35,8 @@ class TestRouting(TestCase):
         self.assertIn('github.triggering_actor == github.actor', rn)
         self.assertEqual(rn.count('secrets.'), 0)
         self.assertNotIn('AXIOM_STORE_TOKEN', rn)
-        self.assertIn("inputs.release_build_number && (github.event_name == 'push' && 'axiom-transfer-2122' || 'axiom-transfer')", rn)
+        self.assertIn("inputs.release_build_number && (github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-producer'", rn)
+        self.assertIn("github.event_name == 'push' && 'axiom-transfer-2122' || 'axiom-transfer'", rn)
         self.assertNotIn('contents: write', rn)
 
     def test_direct_pr_policy_is_restricted_in_both_workflows(self):

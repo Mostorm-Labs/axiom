@@ -114,7 +114,8 @@ class WindowsRelease(TestCase):
     def test_release_workflow(self):
         workflow = (delivery.REPO/'.github/workflows/sdk-execute.yml').read_text()
         self.assertNotIn('without Authenticode assurance', workflow)
-        self.assertIn("if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/tags/v2.10.12'", workflow)
+        source = workflow.split('  source:\n', 1)[1].split('  source-auto:\n', 1)[0]
+        self.assertIn("github.event_name != 'workflow_dispatch' || github.ref != 'refs/tags/v2.10.12'", source)
         relay = workflow.split('\n  windows-relay:\n')[1].split('\n  native-sdk:')[0]
         self.assertIn('environment: axiom-windows-relay', relay)
         self.assertNotIn('AXIOM_XFER_', relay)
