@@ -1329,6 +1329,17 @@ jobs:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
           WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
         run: ./.github/desktop/round.ps1 unsigned
+      - name: Recheck same-run regression before product signing
+        if: github.event_name == 'push'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        timeout-minutes: 65
+        with:
+          script: |
+            const root = require('node:path').resolve('w' + context.runId)
+            await require(root + '/.github/routing/wait-regression.cjs')({
+              github, context, build:Number(process.env.AXIOM_BUILD_NUMBER),
+              sleep:ms=>new Promise(resolve=>setTimeout(resolve,ms))
+            })
       - *admit
       - name: Sign only the accepted desktop batch
         shell: powershell

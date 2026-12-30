@@ -38,3 +38,13 @@ test('cancellation or a new attempt before return blocks signing',async()=>{
     await assert.rejects(wait(args))
   }
 })
+test('the Windows signing step requires the regression guard first',()=>{
+  const yaml=require('node:fs').readFileSync(require.resolve('../workflows/sdk-execute.yml'),'utf8')
+  const job=yaml.split('\n  build-windows:\n')[1].split('\n  windows-relay:\n')[0]
+  const unsigned=job.indexOf('name: Verify unsigned desktop')
+  const guard=job.indexOf('name: Recheck same-run regression before product signing')
+  const signing=job.indexOf('name: Sign only the accepted desktop batch')
+  assert.ok(unsigned >= 0 && unsigned < guard && guard < signing)
+  assert.match(job.slice(guard,signing),/wait-regression\.cjs/)
+  assert.match(job,/name: Remove CI-01 working files[\s\S]*?if: always\(\)/)
+})
