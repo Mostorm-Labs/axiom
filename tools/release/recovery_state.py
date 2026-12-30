@@ -54,13 +54,14 @@ def authenticate_manifest(identity, digests, expected, api, artifact_bytes, rele
     if len(verify_jobs) != 1:
         raise ValueError('Missing or ambiguous manifest producer')
     artifacts = items(api, f"actions/runs/{identity['run']}/artifacts", 'artifacts')
-    entries = [item for item in artifacts if item['name'] == batch_manifest.NAME]
+    artifact_name = batch_manifest.artifact_name(identity['attempt'])
+    entries = [item for item in artifacts if item['name'] == artifact_name]
     if len(entries) != 1:
         raise ValueError('Missing or ambiguous manifest artifact')
     artifact = api('actions/artifacts/' + str(entries[0]['id']))
     if artifact['id'] != entries[0]['id']:
         raise ValueError('Manifest artifact identity changed')
-    receipt = dict(name=batch_manifest.NAME, artifact_id=artifact['id'], run_id=identity['run'],
+    receipt = dict(name=artifact_name, artifact_id=artifact['id'], run_id=identity['run'],
                    attempt=identity['attempt'], revision=identity['sha'], version=identity['version'],
                    digest=artifact['digest'])
     return batch_manifest.verify(identity=identity, digests=digests, expected=expected,

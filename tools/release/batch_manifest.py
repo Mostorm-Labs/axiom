@@ -19,6 +19,12 @@ WRITE_STEP = 'Record verified batch manifest'
 UPLOAD_STEP = 'Retain immutable verified batch manifest'
 
 
+def artifact_name(attempt):
+    if type(attempt) is not int or attempt < 1:
+        raise ValueError('Invalid manifest attempt')
+    return f'axiom-release-batch-{attempt}.json'
+
+
 def marker(data):
     """Bind an initially empty draft to an authenticated same-run manifest."""
     if not isinstance(data, bytes) or not 0 < len(data) <= 65536:
@@ -59,7 +65,8 @@ def verify(*, identity, digests, expected, job, artifact, receipt, download, rel
             matches = [step for step in job['steps'] if step['name'] == name]
             if len(matches) != 1 or matches[0]['status'] != 'completed' or matches[0]['conclusion'] != 'success':
                 raise ValueError('Missing manifest step')
-        if artifact['name'] != NAME:
+        expected_name = artifact_name(identity['attempt'])
+        if artifact['name'] != expected_name:
             raise ValueError('Unexpected manifest artifact')
         captured = []
         def read(artifact_id):
@@ -67,7 +74,7 @@ def verify(*, identity, digests, expected, job, artifact, receipt, download, rel
             captured.append(data)
             return data
         artifact_inventory.verify(run_id=identity['run'], attempt=identity['attempt'], revision=identity['sha'],
-                                  version=identity['version'], expected={NAME}, artifacts=[artifact],
+                                  version=identity['version'], expected={expected_name}, artifacts=[artifact],
                                   receipts=[receipt], read=read)
         with zipfile.ZipFile(io.BytesIO(captured[0])) as archive:
             entries = archive.infolist()

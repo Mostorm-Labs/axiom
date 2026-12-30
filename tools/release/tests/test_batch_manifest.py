@@ -20,10 +20,10 @@ class BatchManifest(unittest.TestCase):
             archive.writestr(manifest.NAME, self.data)
         self.archive = buf.getvalue()
         digest = 'sha256:' + hashlib.sha256(self.archive).hexdigest()
-        self.artifact = dict(id=7, name=manifest.NAME, expired=False, digest=digest,
+        self.artifact = dict(id=7, name=manifest.artifact_name(1), expired=False, digest=digest,
                              workflow_run=dict(id=42, head_sha=self.identity['sha'], repository_id=1306396623,
                                                head_repository_id=1306396623))
-        self.receipt = dict(name=manifest.NAME, artifact_id=7, run_id=42, attempt=1,
+        self.receipt = dict(name=manifest.artifact_name(1), artifact_id=7, run_id=42, attempt=1,
                             revision=self.identity['sha'], version=self.identity['version'], digest=digest)
         self.job = dict(name='sdk / verify-release', run_id=42, run_attempt=1, head_sha=self.identity['sha'],
                         status='completed', conclusion='success', runner_id=20,
@@ -37,6 +37,23 @@ class BatchManifest(unittest.TestCase):
         result = manifest.verify(**self.args)
         self.assertEqual(result['run'], 42)
         self.assertEqual(result['build'], 250)
+
+    def test_later_attempt_manifest_cannot_reuse_previous_artifact(self):
+        identity = self.identity | {'attempt': 2}
+        data = manifest.contents(identity, self.digests, set(self.digests))
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as archive:
+            archive.writestr(manifest.NAME, data)
+        blob = buf.getvalue()
+        digest = 'sha256:' + hashlib.sha256(blob).hexdigest()
+        job = self.job | {'run_attempt': 2}
+        artifact = self.artifact | {'name':manifest.artifact_name(2), 'digest':digest}
+        receipt = self.receipt | {'name':manifest.artifact_name(2), 'attempt':2, 'digest':digest}
+        args = self.args | {'identity':identity, 'job':job, 'artifact':artifact, 'receipt':receipt,
+                            'download':lambda _:blob, 'release_asset':data}
+        self.assertEqual(manifest.verify(**args)['attempt'], 2)
+        with self.assertRaises(ValueError):
+            manifest.verify(**(args | {'artifact':artifact | {'name':manifest.artifact_name(1)}}))
 
     def test_write_requires_exact_unchanged_assets_and_never_overwrites(self):
         import tempfile

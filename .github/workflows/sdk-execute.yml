@@ -1927,7 +1927,7 @@ jobs:
         if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: axiom-release-batch.json
+          name: axiom-release-batch-${{ github.run_attempt }}.json
           path: ${{ steps.batch_manifest.outputs.manifest }}
           if-no-files-found: error
           overwrite: false

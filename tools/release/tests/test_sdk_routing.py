@@ -22,7 +22,7 @@ class TestRouting(TestCase):
         manifest = workflow.split('      - name: Retain immutable verified batch manifest', 1)[1].split('      - name:', 1)[0]
         self.assertIn("github.event_name == 'push'", manifest)
         self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true'", manifest)
-        self.assertIn('name: axiom-release-batch.json', manifest)
+        self.assertIn('name: axiom-release-batch-${{ github.run_attempt }}.json', manifest)
         self.assertNotIn('secrets.', manifest)
         self.assertEqual(workflow.count('actions/download-artifact'), 0)
         self.assertIn('Verified protocol SHA256', workflow)

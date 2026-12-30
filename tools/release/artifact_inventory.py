@@ -14,7 +14,7 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 def verify(*, run_id, attempt, revision, version, expected, artifacts, receipts, read):
     try:
-        if (type(run_id) is not int or run_id < 1 or type(attempt) is not int or attempt != 1
+        if (type(run_id) is not int or run_id < 1 or type(attempt) is not int or attempt < 1
                 or not isinstance(revision, str) or not SHA.fullmatch(revision)
                 or not isinstance(version, str) or not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version)
                 or not isinstance(expected, set) or not expected

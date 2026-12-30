@@ -30,7 +30,7 @@ class RecoveryState(unittest.TestCase):
             'actions/runs/42/attempts/1/jobs?per_page=100&page=1':
                 {'total_count': 1, 'jobs': [batch.job | {'id': 11}]},
             'actions/runs/42/artifacts?per_page=100&page=1':
-                {'total_count': 1, 'artifacts': [{'id': 7, 'name': batch_manifest.NAME}]},
+                {'total_count': 1, 'artifacts': [{'id': 7, 'name': batch_manifest.artifact_name(1)}]},
             'actions/artifacts/7': batch.artifact,
         }
 

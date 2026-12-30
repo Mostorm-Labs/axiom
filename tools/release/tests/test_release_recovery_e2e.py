@@ -30,7 +30,7 @@ class InMemoryGitHub:
         with zipfile.ZipFile(buffer, 'w') as archive:
             archive.writestr(batch_manifest.NAME, self.manifest)
         self.archive = buffer.getvalue()
-        self.artifact = dict(id=7, name=batch_manifest.NAME, expired=False,
+        self.artifact = dict(id=7, name=batch_manifest.artifact_name(1), expired=False,
                              digest='sha256:' + hashlib.sha256(self.archive).hexdigest(),
                              workflow_run=dict(id=42, head_sha='a'*40, repository_id=1306396623,
                                                head_repository_id=1306396623))
@@ -55,7 +55,7 @@ class InMemoryGitHub:
                 'body':batch_manifest.release_body(self.identity, self.manifest)}] if self.present else []),
             'releases/10/assets?per_page=100&page=1': self.assets,
             'actions/runs/42/attempts/1/jobs?per_page=100&page=1': {'total_count':1, 'jobs':[job]},
-            'actions/runs/42/artifacts?per_page=100&page=1': {'total_count':1, 'artifacts':[{'id':7, 'name':batch_manifest.NAME}]},
+            'actions/runs/42/artifacts?per_page=100&page=1': {'total_count':1, 'artifacts':[{'id':7, 'name':batch_manifest.artifact_name(1)}]},
             'actions/artifacts/7': self.artifact,
         }
         return copy.deepcopy(values[path])
