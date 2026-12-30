@@ -31,7 +31,7 @@ endif()
 
 # Native GPU windows also run the candidate executor without the Web worker profile.
 if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND NOT EMSCRIPTEN AND
-   (APPLE OR WIN32 OR ANDROID OR AXIOM_CPU_PENDING_ERASE))
+   (APPLE OR WIN32 OR AXIOM_CPU_PENDING_ERASE))
   add_executable(axiom_cpu_candidate_executor_tests tests/cpu_candidate_executor_test.cpp)
   target_link_libraries(axiom_cpu_candidate_executor_tests PRIVATE canvas_runtime_render canvas_runtime_interaction CanvasSkia::Skia)
   add_test(NAME G5CpuCandidateExecutor COMMAND axiom_cpu_candidate_executor_tests)

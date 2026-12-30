@@ -20,9 +20,6 @@ static_assert(!supportsNativeErase(Kind::kGpuOffscreen, Backend::kD3D12));
 #if defined(_WIN32)
 static_assert(supportsNativeErase(Kind::kGpuWindow, Backend::kD3D12));
 static_assert(!supportsNativeErase(Kind::kGpuWindow, Backend::kOpenGL));
-#elif defined(__ANDROID__)
-static_assert(supportsNativeErase(Kind::kGpuWindow, Backend::kOpenGL));
-static_assert(!supportsNativeErase(Kind::kGpuWindow, Backend::kD3D12));
 #elif defined(__APPLE__)
 static_assert(supportsNativeErase(Kind::kGpuWindow, Backend::kMetal));
 static_assert(supportsNativeErase(Kind::kGpuOffscreen, Backend::kMetal));

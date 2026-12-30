@@ -14,7 +14,7 @@
 #include <limits>
 #include <map>
 namespace canvas::interaction {
-#if (defined(__EMSCRIPTEN_PTHREADS__) || defined(__APPLE__) || defined(_WIN32) || defined(__ANDROID__)) && defined(CANVAS_RENDER_HAS_SKIA)
+#if (defined(__EMSCRIPTEN_PTHREADS__) || defined(__APPLE__) || defined(_WIN32)) && defined(CANVAS_RENDER_HAS_SKIA)
 #define AXIOM_THREADED_ERASE_CANDIDATES
 struct ThreadedEraseBatch {
  struct Target {
