@@ -45,6 +45,10 @@ class ObjectStoreMutator final {
     [[nodiscard]] static bool insertFresh(IndexedObjectStore& store, ObjectRecord record);
     [[nodiscard]] static bool replaceExisting(IndexedObjectStore& store, ObjectRecord record);
     [[nodiscard]] static bool eraseExisting(IndexedObjectStore& store, const ObjectId& id);
+    // Consumes a private one-target erase plan's replacement. The normalized
+    // operation remains available for encoding, history and publication.
+    [[nodiscard]] static std::unique_ptr<PreparedIndexedContainerApply> takeEraseReplacement(
+        IndexedObjectStore&, PreparedApplyPlan&);
     [[nodiscard]] static std::unique_ptr<PreparedIndexedContainerApply> prepareContainerPlan(
         IndexedObjectStore&, const PreparedApplyPlan&, bool admitted = false,
         const ObjectStore* stagedBefore = nullptr, std::size_t intentOperation = 0);

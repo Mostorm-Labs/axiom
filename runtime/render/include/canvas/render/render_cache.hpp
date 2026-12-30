@@ -11,7 +11,7 @@ inline constexpr auto kUnboundedCacheBytes = std::numeric_limits<std::size_t>::m
 struct RenderCacheOptions final {
     bool enabled=true;
     // Explicit value profile stays conservative for tests/tools. The ordinary
-    // SkiaRenderer constructor applies the private CMake desktop/mobile policy
+    // SkiaRenderer constructor applies the shared build policy
     // to all three limits; these ceilings do not preallocate memory.
     std::size_t maxBytes=32U*1024U*1024U;
     // Shared derived-resource hard cap, independent of optional cache capacity.
@@ -43,6 +43,21 @@ struct RenderCacheOptions final {
     // Optional sublimit within sharedMaxBytes. Only a qualified canonical
     // owner retains textures. The preview renderer keeps CPU sources only.
     std::size_t roundTextureBytes=0;
+
+    // Explicit diagnostic profiles and custom budgets keep their previous
+    // admission limits. The standard build uses one policy on every platform.
+    static constexpr std::size_t maxPendingIntents = 32;
+    static constexpr std::size_t maxWorkerGrantBytes = 80U * 1024U * 1024U;
+    bool standardPolicy = false;
+    [[nodiscard]] std::size_t pendingLimit() const noexcept {
+        return standardPolicy ? maxPendingIntents : 8;
+    }
+    [[nodiscard]] std::size_t workerGrantLimit() const noexcept {
+        return standardPolicy ? 48 : 16;
+    }
+    [[nodiscard]] bool underPressure(std::size_t used) const noexcept {
+        return standardPolicy && used >= 1024U * 1024U * 1024U;
+    }
 
     [[nodiscard]] std::size_t maskHistoryMaxBytes() const noexcept {
         return maxBytes == kUnboundedCacheBytes ? maxEntryBytes : std::min(maxEntryBytes, maxBytes / 4);

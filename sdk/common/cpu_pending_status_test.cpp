@@ -40,6 +40,7 @@ int main(int argc,char**argv){try{
   for(unsigned i=0;i<count*2;++i){const auto& j=facts.at("jobLedger")[i];require(j.at("status")=="Ready"&&j.at("token")[5]==std::to_string(100+i)&&j.at("inputBytes")==0,"detailed job field/order changed");}
   if(count){auto changed=facts;changed["terminals"][0]["status"]="foreign";changed["jobLedger"][0]["status"]="foreign";require(call({{"command","cpuPending"},{"action","facts"}})==facts,"detail return aliased owner");}
  }
+ const auto brushBefore=call({{"command","readInkBrush"}}).at("value");
  auto& state=ink_playground::InkPlaygroundHistoryTestAccess::state(editor);
  // Serial0 reserves admission but is not pending. The live request owner
  // overrides an earlier frozen head; all eight token words stay exact.
@@ -50,6 +51,10 @@ int main(int argc,char**argv){try{
  auto request=std::make_unique<interaction::CpuPendingEraseState::Intent>();request->serial=8;request->phase=interaction::CpuPendingEraseState::Phase::Waiting;
  request->identity={UINT64_MAX,UINT64_MAX-1,3,4,5,6,7,UINT64_MAX-2};state.slots[2]=std::move(request);
  value=editor.cpuPendingStatus();require(value.reserved==3&&value.pending==2&&value.head==8&&value.requestReady&&value.token==state.slots[2]->identity,"requestOwner/head/token status drift");
+ // The tray must see the current tool without consuming a queued erase.
+ require(call({{"command","readInkBrush"}}).at("value")==brushBefore &&
+         editor.cpuPendingStatus().pending==2 && editor.cpuPendingStatus().token==value.token,
+         "reading the brush blocked or changed pending work");
  state.slots[2]->requestTaken=true;require(!editor.cpuPendingStatus().requestReady,"taken request still ready");
  editor.suspendCpuPendingExecutor();require(editor.cpuPendingStatus().suspended,"suspend status stale");editor.failCpuPendingExecutor();value=editor.cpuPendingStatus();require(!value.suspended&&value.error=="CPU_PENDING_EXECUTOR_UNAVAILABLE","unavailable status stale");
  auto terminal=editor.cpuPendingTerminal(100);require(bool(terminal),"singleterminal missing");terminal->status="foreign";require(editor.cpuPendingTerminal(100)->status=="NoOp"&&!editor.cpuPendingTerminal(99999),"singleterminal aliases owner/foreignmatch");

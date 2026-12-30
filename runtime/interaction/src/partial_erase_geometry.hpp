@@ -1,6 +1,7 @@
 #pragma once
 #include "canvas/semantic/erase_mask.hpp"
-#include "canvas/semantic/object_record.hpp"
+#include "canvas/semantic/operation_payload.hpp"
+#include <utility>
 #include "canvas/foundation/world_geometry.hpp"
 #include <algorithm>
 #include <span>
@@ -8,6 +9,31 @@
 #include <cmath>
 #include <limits>
 namespace canvas::interaction {
+// initializer_list elements are const. Move the owned segments directly into
+// the one record instead of deep-copying them again for every target.
+inline semantic::EraseMaskAddItem singleEraseHit(foundation::ObjectId id, semantic::EraseMaskGeometry geometry) {
+    semantic::EraseMaskAddItem item{id, {}};
+    item.masks.push_back({{}, std::move(geometry)});
+    return item;
+}
+
+inline std::size_t compactAxisAlignedEraseTrace(std::span<foundation::WorldPoint> trace) noexcept {
+    const auto between = [](auto a, auto b, auto c) {
+        return (a <= b && b <= c) || (a >= b && b >= c);
+    };
+    std::size_t kept = 0;
+    for (const auto point : trace) {
+        if (kept >= 2) {
+            const auto& a = trace[kept - 2];
+            const auto& b = trace[kept - 1];
+            if ((a.x == b.x && b.x == point.x && between(a.y,b.y,point.y)) ||
+                            (a.y == b.y && b.y == point.y && between(a.x,b.x,point.x))) --kept;
+        }
+        trace[kept++] = point;
+    }
+    return kept;
+}
+
 inline semantic::EraseCubicSegment partialEraseWorldSegment(
     foundation::WorldPoint a, foundation::WorldPoint b, double radius) noexcept {
     return {{{a.x, a.y}, radius}, {{b.x, b.y}, radius},

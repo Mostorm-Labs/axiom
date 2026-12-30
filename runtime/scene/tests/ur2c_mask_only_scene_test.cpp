@@ -59,9 +59,18 @@ class Compiler:public ISemanticSceneCompiler {
 semantic::EraseMaskRecord mask(unsigned id){semantic::SweptCircleMask sweep;sweep.segments.push_back({{{double(id*2),30},5},{{double(id*2),90},5},{double(id*2),40},{double(id*2),80}});return {ObjectId::fromUint64(1000+id),sweep};}
 struct Fixture {
  semantic::ReferenceObjectStore store;Scene scene{std::make_unique<testing::FakeRenderScene>(),std::make_unique<testing::FakeSpatialIndex>()};SceneBinding binding{scene};IncrementalRuntimeCoordinator coordinator{binding};Compiler compiler;std::uint64_t generation=1;
- Fixture(bool mixed){
+ Fixture(bool mixed,unsigned algorithm=4){
   semantic::ObjectRecord ink;ink.id=ObjectId::fromUint64(1);ink.kind=semantic::ObjectKind::kVectorStroke;ink.kind_version=3;ink.placement.order_key=semantic::OrderKey({1});
   semantic::CompactStrokeContent content;content.stroke.config.version=2;content.stroke.config.algorithmVersion=4;content.stroke.config.signalVersion=3;content.stroke.seed=42;
+  if (algorithm==5 || algorithm==6) {
+   auto& config=content.stroke.config;
+   config.algorithmVersion=algorithm;
+   config.family=algorithm==5 ? foundation::InkFamily::kCrayon : foundation::InkFamily::kChalk;
+   config.materialVersion=algorithm==5 ? 3 : 4;
+   config.materialSamplingVersion=1;
+   config.materialResourceId=algorithm==5 ? foundation::kInkCrayonV3ResourceId : foundation::kInkDryWetV3ResourceId;
+   config.materialResourceSha256=algorithm==5 ? foundation::kInkCrayonV3ResourceSha256 : foundation::kInkDryWetV3ResourceSha256;
+  }
   for(unsigned i=0;i<7199;++i)content.stroke.knots.push_back({i*.2,64+25*std::sin(i*.023),32768});ink.content=content;
   require(semantic::internal::ObjectStoreMutator::insertFresh(store,ink),"seed ink");
   if(mixed)for(unsigned i=2;i<=5;++i){auto r=ink;r.id=ObjectId::fromUint64(i);r.kind_version=1;r.placement.order_key=semantic::OrderKey({std::uint8_t(i)});r.transform.tx=1800+i*100;
@@ -83,8 +92,8 @@ struct Fixture {
   const auto change=semantic::ChangeSet::fromChanges(before,after,{{id,flags,{}}});const auto view=semantic::SemanticReadView(store,after);return coordinator.apply(compiler,SceneCommitInput(before,after,view,&change));
  }
 };
-void reuse(bool mixed){
- Fixture f(mixed);const auto old=f.coordinator.runtimeScene().records();const auto* first=f.coordinator.runtimeScene().find(ObjectId::fromUint64(1));const auto content=first->content.shared();const auto chunks=first->geometryChunks.storage();const auto index=first->geometryIndex;
+void reuse(bool mixed,unsigned algorithm=4){
+ Fixture f(mixed,algorithm);const auto old=f.coordinator.runtimeScene().records();const auto* first=f.coordinator.runtimeScene().find(ObjectId::fromUint64(1));const auto content=first->content.shared();const auto chunks=first->geometryChunks.storage();const auto index=first->geometryIndex;
  const auto initial=f.coordinator.runtimeScene().publicationWork();
  const auto previousBounds=f.scene.publishedBounds();
  const auto reused=f.scene.commitDiagnostics().boundsReuseCount;
@@ -692,7 +701,7 @@ int main(int argc,char** argv) {
   else if (mode=="--remove" || mode=="--append") rootInkEdits(mode=="--append");
   else if (mode=="--insert") independentInkInsert();
   else if (mode=="--atomic") atomic();
-  else if (mode=="--mixed") { reuseMasksAfterNodeCreation(); reuse(true); }
+  else if (mode=="--mixed") { reuseMasksAfterNodeCreation(); reuse(true); reuse(true,5); reuse(true,6); }
   else reuse(false);
   return 0;
  } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }

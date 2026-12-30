@@ -82,6 +82,8 @@ void completeCommandsAndPixels(){
         require(bool(full)&&bool(transient),"complete source construction");
         require(!full.value().canonicalBytes.empty()&&!full.value().digest.empty(),"canonical encoding removed");
         require(transient.value().canonicalBytes.empty()&&transient.value().digest.empty(),"discarded transient encoding");
+        require(pixels(full.value())==pixels(transient.value()),
+                "unmodified masked plan differs without reference serialization");
         auto stripped=full.value();stripped.canonicalBytes.clear();stripped.digest.clear();
         require(stripped==transient.value(),"full commands/identities/clip/metadata differ");
         require(stripped.entries.size()==5&&stripped.entries[3].record.objectId==fixture.ids[3],"offscreen selected source dropped");

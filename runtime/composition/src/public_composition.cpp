@@ -133,6 +133,9 @@ bool RuntimePlatformAccess::queueCpuPendingCompletion(RuntimeComposition& o,std:
 std::array<std::uint64_t,4> RuntimePlatformAccess::cpuWorkerBasis(RuntimeComposition& o)noexcept{return o.impl_->core.cpuWorkerBasis();}
 interaction::PendingLocalValue RuntimePlatformAccess::pendingLocalValue(RuntimeComposition& o){return o.impl_->core.pendingLocalValue();}
 interaction::CpuPendingEraseFacts RuntimePlatformAccess::cpuPendingFacts(RuntimeComposition& o)noexcept{return o.impl_->core.cpuPendingFacts();}
+bool RuntimePlatformAccess::servicePendingOwner(RuntimeComposition& o) noexcept {
+  return o.impl_->core.headlessOwnerPump();
+}
 interaction::CpuPendingEraseStatus RuntimePlatformAccess::cpuPendingStatus(RuntimeComposition& o)noexcept{return o.impl_->core.cpuPendingStatus();}
 std::optional<interaction::CpuPendingEraseTerminal> RuntimePlatformAccess::cpuPendingTerminal(RuntimeComposition& o,std::uint64_t serial)noexcept{return o.impl_->core.cpuPendingTerminal(serial);}
 std::uint64_t RuntimePlatformAccess::reserveCpuWorkerGrant(RuntimeComposition& o,std::uint64_t e,std::size_t b)noexcept{return o.impl_->core.reserveCpuWorkerGrant(e,b);}
@@ -158,6 +161,7 @@ bool RuntimePlatformAccess::configureDiagnosticCache(
   if (index >= limits.size()) return false;
   auto options = owner.impl_->core.renderCacheOptions();
   const auto [optional, shared, entry] = limits[index];
+  options.standardPolicy = false;
   options.maxBytes = optional;
   options.sharedMaxBytes = shared;
   options.maxEntryBytes = entry;
