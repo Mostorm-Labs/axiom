@@ -55,9 +55,11 @@ def admit(event, role, *, api, sleep=time.sleep):
                 or not isinstance(ref, str) or not re.fullmatch('refs/tags/v' + tag_admission.SEMVER, ref)
                 or event['workflow_sha'] != sha
                 or event['workflow_ref'] != tag_admission.REPOSITORY + '/.github/workflows/sdk-preview-release.yml@' + ref
-                or event['control_ref'] != tag_admission.REPOSITORY + '/.github/workflows/' +
-                   ('sdk-execute.yml' if role == 'windows' else 'rn-execute.yml' if role == 'apple'
-                    else HOSTED[role][1]) + '@refs/heads/main'
+                or not (event['control_ref'] == tag_admission.REPOSITORY + '/.github/workflows/' +
+                        ('sdk-execute.yml' if role == 'windows' else 'rn-execute.yml' if role == 'apple'
+                         else HOSTED[role][1]) + '@refs/heads/main'
+                        or (role in ('publisher', 'notify') and control == sha
+                            and event['control_ref'] == event['workflow_ref']))
                 or type(event['actor_id']) is not int
                 or type(event['run_id']) is not int or event['run_id'] < 1
                 or type(event['attempt']) is not int or event['attempt'] < 1

@@ -33,7 +33,7 @@ class RoundEvidence(unittest.TestCase):
         from pathlib import Path
         root = Path(round_evidence.__file__).resolve().parents[2]
         text = (root/'.github/workflows/sdk-execute.yml').read_text()
-        job = text.split('  round-shadow:\n', 1)[1].split('  publish-auto:\n', 1)[0]
+        job = text.split('  round-shadow:\n', 1)[1].split('  auto-ready:\n', 1)[0]
         self.assertIn('cleanup-delivery', job)
         self.assertIn("startsWith(github.ref, 'refs/tags/v')", job)
         self.assertIn('python3 -m tools.release.round_evidence', job)
@@ -79,6 +79,10 @@ class RoundEvidence(unittest.TestCase):
         identity, facts = round_evidence.collect(event, api=api)
         self.assertEqual(identity['run'], 42)
         self.assertEqual(facts['g0']['build'], 250)
+        top = event | {'control_ref':event['workflow_ref']}
+        self.assertEqual(round_evidence.collect(top, api=api)[0]['run'], 42)
+        with self.assertRaises(ValueError):
+            round_evidence.collect(top | {'control_sha':'c'*40}, api=api)
         dispatch = event | {'event':'workflow_dispatch', 'dispatch_inputs':{'publish_release':'true', 'reviewed_sha':sha}}
         values['actions/runs/42']['event'] = 'workflow_dispatch'
         self.assertEqual(round_evidence.collect(dispatch, api=api)[0]['event'], 'workflow_dispatch')

@@ -78,7 +78,14 @@ test('only main workers own local jobs, outer workflows keep stable run identity
   for(const [name,kind] of [['sdk-preview-release','sdk'],['rn-sdk-release','rn']]){
     const wrapper=read(name), body=read(kind+'-execute')
     assert.ok(wrapper.includes('uses: Mostorm-Labs/axiom/.github/workflows/'+kind+'-execute.yml@main'))
-    assert.doesNotMatch(wrapper,/runs-on:|secrets: inherit/)
+    assert.doesNotMatch(wrapper,/secrets: inherit/)
+    const runnerJobs = wrapper.match(/^    runs-on: .+$/gm) || []
+    assert.equal(runnerJobs.length, kind === 'sdk' ? 2 : 0)
+    if (kind === 'sdk') for (const job of ['publish-auto','notify-auto']) {
+      const body = wrapper.split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
+      assert.match(body,/runs-on: ubuntu-24\.04/)
+      assert.match(body,/environment: axiom-release-(publish|notify)/)
+    }
     assert.match(body,/  workflow_call:/)
     assert.doesNotMatch(body,/^  (push|workflow_dispatch):/m)
     assert.match(body,/uses: .\/.github\/workflows\/release-source.yml/)
@@ -108,7 +115,7 @@ function bindings(file, job, keys) {
 }
 
 test('only the SDK wrapper forwards named secrets and RN receives zero secrets',()=>{
-  for (const [name,count] of [['sdk-preview-release',3],['sdk-execute',1],['rn-execute',0],['rn-sdk-release',0]]) {
+  for (const [name,count] of [['sdk-preview-release',4],['sdk-execute',1],['rn-execute',0],['rn-sdk-release',0]]) {
     const text = read(name)
     assert.doesNotMatch(text,/secrets:\s*inherit/)
     assert.equal((text.match(/^    secrets:/gm)||[]).length,count)
@@ -183,6 +190,24 @@ function forward(bindings, github, inputs, owner, secrets=markers(publication), 
   }
   return result
 }
+
+test('registry credential is named only for eligible trusted tag admission',()=>{
+  const entry = bindings('sdk-preview-release','shadow-admission',['AXIOM_NPM_TOKEN'])
+  const secret = {AXIOM_NPM_TOKEN:'synthetic'}
+  const push = {event_name:'push',ref:'refs/tags/v2.12.3',sha:'abc'}
+  assert.deepEqual(forward(entry,push,{},null,secret),secret)
+  const manual = {...push,event_name:'workflow_dispatch'}
+  assert.deepEqual(forward(entry,manual,{publish_release:true,reviewed_sha:'abc'},null,secret),secret)
+  for (const [event,inputs] of [[{...push,event_name:'pull_request'},{}],
+      [{...push,ref:'refs/heads/main'},{}], [manual,{}],
+      [manual,{publish_release:true,reviewed_sha:'wrong'}]])
+    assert.deepEqual(forward(entry,event,inputs,null,secret),{})
+  const shadow=read('tag-admission-shadow')
+  assert.match(shadow,/environment: axiom-release-preflight/)
+  assert.equal((shadow.match(/secrets\.AXIOM_NPM_TOKEN/g)||[]).length,1)
+  assert.ok(shadow.indexOf('Verify main control and candidate before checkout') < shadow.indexOf('secrets.AXIOM_NPM_TOKEN'))
+  assert.doesNotMatch(shadow,/secrets:\s*inherit|contents:\s*write/)
+})
 
 // A job-scoped environment supplies the value only for a name passed by the caller.
 // Reproduce Build 234 with an available environment slot but no wrapper mapping.

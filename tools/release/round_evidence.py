@@ -82,7 +82,8 @@ def collect(event, *, api):
                 or not isinstance(ref, str) or not re.fullmatch('refs/tags/v' + tag_admission.SEMVER, ref)
                 or event['workflow_sha'] != sha
                 or event['workflow_ref'] != tag_admission.REPOSITORY + '/.github/workflows/sdk-preview-release.yml@' + ref
-                or event['control_ref'] != tag_admission.REPOSITORY + '/.github/workflows/sdk-execute.yml@refs/heads/main'
+                or not (event['control_ref'] == tag_admission.REPOSITORY + '/.github/workflows/sdk-execute.yml@refs/heads/main'
+                        or (control == sha and event['control_ref'] == event['workflow_ref']))
                 or type(event['actor_id']) is not int
                 or type(event['run_id']) is not int or type(event['attempt']) is not int
                 or type(event['build']) is not int):
