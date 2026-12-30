@@ -207,7 +207,7 @@ class SkiaRenderer final {
     [[nodiscard]] BackendSubmissionResult renderCanonical(
         SkiaSurfaceProvider&, const FramePlan&, const EditingOverlay*,
         const RenderPreparationBudget*, const std::shared_ptr<const FramePlan>&);
-    std::weak_ptr<const FramePlan> validatedDemand_;
+    std::weak_ptr<const FramePlan> validatedDemand_, validatedFrozenErase_;
     internal::ReferenceValidationCache* validationService() const noexcept;
     mutable std::shared_ptr<internal::ReferenceValidationCache> validationProofs_;
     std::shared_ptr<internal::GpuResourceRetirement> gpuRetirements_;
@@ -215,7 +215,8 @@ class SkiaRenderer final {
     struct PartialEraseFrame;
     std::shared_ptr<PartialEraseFrame> partialEraseFrame_;
     std::shared_ptr<internal::TransientDisplaySurface> transientDisplay_;
-    BackendSubmissionResult prepareTransientFrame(SkiaSurfaceProvider&,const FramePlan&,const EditingOverlay*,const TransientDisplayIdentity&,bool publish=true,bool retainSelectionTransform=false);
+    BackendSubmissionResult prepareTransientFrame(SkiaSurfaceProvider&,const FramePlan&,const EditingOverlay*,const TransientDisplayIdentity&,bool publish=true,bool retainSelectionTransform=false,
+        const std::shared_ptr<const FramePlan>& frozen = {});
     struct NavigationCache;
     struct OverviewPreparation;
     std::shared_ptr<OverviewPreparation> overviewPreparation_;

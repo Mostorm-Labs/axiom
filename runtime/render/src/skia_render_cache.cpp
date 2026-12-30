@@ -272,7 +272,7 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
         clear();
         boardMode_ = plan.colorMode;
     }
-    const bool retryingFrame = !transient && sourceAdmission_ && frame_ && *frame_ == f &&
+    const bool retryingFrame = (!transient || retainedPlan.get()==&plan) && sourceAdmission_ && frame_ && *frame_ == f &&
         target_ == target && surface_ == &surface && resourceEpoch_ == resourceEpoch &&
         groupMetadataOwner_.lock() == budget;
     scenePixelsUnchanged_ = false;
@@ -298,7 +298,7 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
     // the same owner and address. A borrowed plan always takes the full path.
     const auto admitted=admittedPlan_.lock();
     admittedPlan_.reset();
-    const bool owned=!transient && retainedPlan.get()==&plan;
+    const bool owned=retainedPlan.get()==&plan;
     bool reuseMetadata=retryingFrame && owned && admitted==retainedPlan &&
         !admitted.owner_before(retainedPlan) && !retainedPlan.owner_before(admitted) &&
         !groupSourceLeases_.empty() && groupSourceLeases_.front()->usage.get()==&sourcePool->statistics();

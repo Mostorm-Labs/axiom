@@ -3466,7 +3466,8 @@ BackendSubmissionResult SkiaRenderer::renderTransientOverlay(SkiaSurfaceProvider
 }
 BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     SkiaSurfaceProvider& provider, const FramePlan& plan,
-    const EditingOverlay* selectionOverlay,const TransientDisplayIdentity& identity,bool publish,bool retainSelectionTransform) {
+    const EditingOverlay* selectionOverlay,const TransientDisplayIdentity& identity,bool publish,bool retainSelectionTransform,
+    const std::shared_ptr<const FramePlan>& frozen) {
     AXIOM_FRAME_TIMING_SCOPE(feedbackTotalTiming,feedback_total);
     AXIOM_FRAME_TIMING_SET(feedback_publish_requested,publish);
     AXIOM_FRAME_TIMING_ADD(feedback_entries,plan.referenceDrawList.entries.size());
@@ -3508,7 +3509,13 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         provider.release();return BackendSubmissionResult::rejected("stale transient target");
     }
     AXIOM_FRAME_TIMING_SCOPE(feedbackValidationTiming,feedback_validation);
-    const auto validation=internal::validateReferencePlan(plan,validationService(),internal::HistoryValidationPolicy::kPublishedImmutable);
+    const auto prior = validatedFrozenErase_.lock();
+    const bool retained = frozen.get() == &plan;
+    const bool validated = retained && prior == frozen &&
+        !prior.owner_before(frozen) && !frozen.owner_before(prior);
+    const auto validation = validated ? BackendSubmissionResult::accepted() :
+        internal::validateReferencePlan(plan,validationService(),internal::HistoryValidationPolicy::kPublishedImmutable);
+    if (retained && validation.code == BackendSubmissionCode::kAccepted) validatedFrozenErase_ = frozen;
     AXIOM_FRAME_TIMING_END(feedbackValidationTiming);
     if(validation.code!=BackendSubmissionCode::kAccepted){provider.release();return validation;}
     if(!identity.owner&&pendingNavigation_)pendingNavigation_.reset();
@@ -3591,7 +3598,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         renderCache_->sourcePool=sourceRetention_;renderCache_->preparedGeometry=preparedGeometry_;renderCache_->validationProofs=validationProofs_;
         renderCache_->budget=resourceBudget_;renderCache_->options=renderCacheOptions_;
         renderCache_->begin(plan,&provider,*acquired.frame.surface,resourceEpoch_,
-            selectionOverlay?selectionOverlay->selectedObject():foundation::ObjectId{},true,targetInfo.backend);
+            selectionOverlay?selectionOverlay->selectedObject():foundation::ObjectId{},true,targetInfo.backend,frozen);
         cache=renderCache_.get();execution.bindTargets(cache->executionTargets());
         if(gpuLiveV4){
             const auto navigation=std::weak_ptr<internal::SkiaNavigationTiles>(navigationTiles_);

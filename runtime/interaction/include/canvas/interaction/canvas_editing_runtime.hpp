@@ -1100,6 +1100,14 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   unsigned restoredNavigationOpportunities_ = 0;
   unsigned restoredOverviewOpportunities_ = 0;
   bool restoredNearNavigationReady_ = false;
+  struct FrozenEraseRetry {
+    std::shared_ptr<const render::FramePlan> plan;
+    std::weak_ptr<CpuPendingEraseState> pending;
+    const render::SkiaSurfaceProvider* provider = nullptr;
+    semantic::DocumentId document{};
+    std::uint64_t revision = 0, resources = 0, selection = 0;
+  };
+  FrozenEraseRetry frozenEraseRetry_;
   std::shared_ptr<const render::FramePlan> exactDemand_;
   const render::SkiaSurfaceProvider* exactDemandProvider_=nullptr;
   semantic::DocumentId exactDemandDocument_{};
@@ -1161,6 +1169,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   void coverBrushDisplays(const render::FramePlan&) noexcept;
   void cancelDisplayDemands() noexcept;
   void invalidateCanonicalPixels() noexcept {
+    frozenEraseRetry_ = {};
     exactDemand_.reset();
     canonicalPresentationDirty_ = true;
     navigationActive_ = false;
