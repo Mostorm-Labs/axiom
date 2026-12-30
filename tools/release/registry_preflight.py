@@ -112,7 +112,7 @@ def get(path):
         connection.close()
 
 
-def inspect(name, version, first, read):
+def inspect(name, version, first, read, *, legacy_control=True):
     path = '/' + name.replace('/', '%2f')
     status, package = read(path)
     code, exact = read(path + '/' + version)
@@ -132,7 +132,7 @@ def inspect(name, version, first, read):
     versions = package.get('versions')
     if package.get('name') != name or not isinstance(versions, dict) or not versions:
         return 'unknown'
-    if name == WEB and CONTROL not in versions:
+    if legacy_control and name == WEB and CONTROL not in versions:
         return 'unknown'
     tags = package.get('dist-tags', {})
     if not isinstance(tags, dict):
@@ -160,6 +160,34 @@ def check(packages, confirmed, read=get):
         spec = name + '@' + version
         results[spec] = inspect(name, version, spec in entries, read)
     return results
+
+
+def check_auto(packages, confirmed='', read=get):
+    """Verify registry visibility without a per-version operator assertion.
+
+    Missing packages remain unknown: an authenticated 404 alone cannot prove
+    that a private package does not exist or that the caller can publish it.
+    """
+    if confirmed:
+        raise ValueError('Automatic admission cannot attest first creation')
+    status, user = read('/-/whoami')
+    if status != 200 or not isinstance(user.get('username'), str) or not user['username'].strip():
+        raise ValueError('Authentication failed')
+    path = '/' + WEB.replace('/', '%2f')
+    status, package = read(path)
+    versions = package.get('versions')
+    if status != 200 or package.get('name') != WEB or not isinstance(versions, dict) or not versions:
+        raise ValueError('Scope check failed')
+    candidates = sorted(version for version in versions if isinstance(version, str)
+                        and re.fullmatch(r'(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}', version))
+    if not candidates:
+        raise ValueError('Scope check failed')
+    sample = candidates[-1]
+    status, exact = read(path + '/' + sample)
+    if status != 200 or exact.get('name') != WEB or exact.get('version') != sample:
+        raise ValueError('Scope check failed')
+    return {name + '@' + version: inspect(name, version, False, read, legacy_control=False)
+            for name, version in packages.items()}
 
 
 def main():

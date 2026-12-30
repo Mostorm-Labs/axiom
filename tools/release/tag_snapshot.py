@@ -23,7 +23,7 @@ def require_ancestor(api, sha, main):
             raise ValueError("Release or control is not an ancestor of main")
 
 
-def collect(*, event, api=version_pr.api, registry_check=registry_preflight.check):
+def collect(*, event, api=version_pr.api, registry_check=registry_preflight.check_auto):
     try:
         context = dict(repository=event["repository"], repository_id=event["repository_id"],
                        event=event["event"], ref=event["ref"],

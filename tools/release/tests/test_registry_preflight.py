@@ -30,6 +30,25 @@ class RegistryTests(unittest.TestCase):
     def check(self):
         return registry.check(self.packages, self.first, self.responses.__getitem__)
 
+    def test_automatic_scope_uses_visible_package_not_fixed_version(self):
+        path = '/@mostorm%2faxiom'
+        self.responses[path] = (200, {'name': registry.WEB, 'versions': {'4.5.6': {}}})
+        self.responses[path + '/4.5.6'] = (200, {'name': registry.WEB, 'version': '4.5.6'})
+        del self.responses[path + '/2.3.0']
+        result = registry.check_auto(self.packages, '', self.responses.__getitem__)
+        self.assertEqual(result[registry.WEB + '@' + self.packages[registry.WEB]], 'available')
+        self.assertEqual(result[registry.PROTOCOL + '@' + self.packages[registry.PROTOCOL]], 'unknown')
+        with self.assertRaises(ValueError):
+            registry.check_auto(self.packages, self.first, self.responses.__getitem__)
+
+    def test_automatic_scope_requires_authentication_and_exact_visible_sample(self):
+        for path, response in [('/-/whoami', (403, {})),
+                               ('/@mostorm%2faxiom', (404, {'error': 'hidden'})),
+                               ('/@mostorm%2faxiom', (200, {'name': registry.WEB, 'versions': {'bad': {}}})),
+                               ('/@mostorm%2faxiom/2.3.0', (200, {'name': registry.MCP, 'version': '2.3.0'}))]:
+            with self.subTest(path=path), patch.dict(self.responses, {path: response}), self.assertRaises(ValueError):
+                registry.check_auto(self.packages, '', self.responses.__getitem__)
+
     def test_expiring_rn_selection(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
