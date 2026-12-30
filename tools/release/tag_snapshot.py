@@ -1,0 +1,81 @@
+"""Collect read-only inputs for the future tag admission policy.
+
+Only a trusted workflow at the exact main revision may call this function.
+It makes GET requests via the established release API and performs no writes.
+This module is not connected to any production workflow.
+"""
+import re
+
+from tools.release import registry_preflight, tag_admission, version_pr
+
+
+def collect(*, event, api=version_pr.api, evidence=version_pr.evidence,
+            registry_check=registry_preflight.check):
+    try:
+        context = dict(repository=event["repository"], repository_id=event["repository_id"],
+                       event=event["event"], ref=event["ref"], ref_protected=event["ref_protected"],
+                       attempt=event["attempt"], sha=event["sha"], deleted=event["deleted"], forced=event["forced"])
+        tag = context["ref"].removeprefix("refs/tags/")
+        if not re.fullmatch("v" + tag_admission.SEMVER, tag):
+            raise ValueError("Invalid version tag")
+        if (context["event"] != "push" or context["repository"] != tag_admission.REPOSITORY
+                or context["repository_id"] != tag_admission.REPOSITORY_ID
+                or context["ref"] != "refs/tags/" + tag or context["ref_protected"] is not True
+                or context["attempt"] != 1 or context["deleted"] is not False or context["forced"] is not False
+                or event["actor"] != "luckievan" or event["triggering_actor"] != event["actor"]
+                or event["workflow_ref"] != tag_admission.REPOSITORY + "/.github/workflows/sdk-preview-release.yml@" + context["ref"]
+                or event["workflow_sha"] != context["sha"]):
+            raise ValueError("Untrusted release invocation")
+        permission = api("collaborators/" + event["actor"] + "/permission")
+        if permission["permission"] != "admin" or not version_pr.owner(permission["user"]):
+            raise ValueError("Untrusted release actor")
+        if type(event["run_id"]) is not int or event["run_id"] < 1:
+            raise ValueError("Missing release run identity")
+        run = api("actions/runs/" + str(event["run_id"]))
+        if (run["id"] != event["run_id"] or run["path"] != ".github/workflows/sdk-preview-release.yml"
+                or run["event"] != "push" or run["head_sha"] != context["sha"] or run["run_attempt"] != 1
+                or run["repository"]["id"] != tag_admission.REPOSITORY_ID
+                or run["head_repository"]["id"] != tag_admission.REPOSITORY_ID
+                or run["actor"]["login"] != event["actor"] or run["triggering_actor"]["login"] != event["actor"]):
+            raise ValueError("Untrusted release run")
+        # Require a single annotated tag object bound to this event's revision.
+        ref = api("git/ref/tags/" + tag)["object"]
+        if ref["type"] != "tag" or not re.fullmatch(tag_admission.SHA, ref["sha"]):
+            raise ValueError("Annotated tag required")
+        tag_object = api("git/tags/" + ref["sha"])
+        main = api("branches/main")["commit"]["sha"]
+        if main != context["sha"]:
+            raise ValueError("Tag is not the current main revision")
+        pulls = api("commits/" + context["sha"] + "/pulls")
+        if len(pulls) != 1:
+            raise ValueError("Expected one associated version PR")
+        pr = api("pulls/" + str(pulls[0]["number"]))
+        head = pr["head"]["sha"]
+        runs = api("actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + head + "&per_page=100")
+        if runs["total_count"] != len(runs["workflow_runs"]) or not runs["workflow_runs"]:
+            raise ValueError("Incomplete PR validation history")
+        run = max(runs["workflow_runs"], key=lambda item: item["run_number"])
+        parts = run["display_title"].split()
+        if (len(parts) != 7 or parts[:3] != ["verify", "#" + str(pr["number"]), "main"]
+                or parts[3] != pr["base"]["sha"] or not re.fullmatch(tag_admission.SHA, parts[4])
+                or not parts[5].isdigit() or parts[6] != "linux"):
+            raise ValueError("Invalid PR validation identity")
+        rules = api("rulesets?includes_parents=false&per_page=100")
+        if not isinstance(rules, list) or len(rules) >= 100:
+            raise ValueError("Incomplete ruleset listing")
+        rulesets = [api("rulesets/" + str(item["id"])) for item in rules]
+        environment = api("environments/" + tag_admission.ENVIRONMENT)
+        policy = api("environments/" + tag_admission.ENVIRONMENT + "/deployment-branch-policies?per_page=100")
+        tag_admission.immutable_tags(rulesets)
+        tag_admission.protected_environment(environment, policy)
+        releases = api("releases?per_page=100")
+        if not isinstance(releases, list) or len(releases) >= 100:
+            raise ValueError("Incomplete release listing")
+        packages = registry_preflight.coordinates()
+        statuses = registry_check(packages, "")
+        return tag_admission.admit(context=context, tag_object=tag_object, main_sha=main, version=tag[1:],
+                                   tested=parts[4], checks=run["id"], environment=environment,
+                                   policies=policy, rulesets=rulesets, releases=releases,
+                                   package_status=statuses, evidence=evidence)
+    except (KeyError, TypeError, IndexError, AttributeError) as error:
+        raise ValueError("Missing or malformed release snapshot") from error
