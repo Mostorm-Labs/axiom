@@ -1,11 +1,12 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.ci import headless_native, verify_native_sdk
+from tools.ci import headless_native, install_android_ndk, verify_native_sdk
 from tools.release import build_native_sdk, native_package
 from tools.release.version_identity import read_identity
 
@@ -14,6 +15,75 @@ SHA = 'a' * 40
 ENV = {'GITHUB_ACTIONS': 'true', 'GITHUB_EVENT_NAME': 'pull_request',
        'GITHUB_RUN_ID': '12', 'GITHUB_RUN_ATTEMPT': '2',
        'GITHUB_SHA': SHA, 'AXIOM_BUILD_NUMBER': '0'}
+
+
+class AndroidNdkInstallTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.sdk = self.root / 'sdk'
+        (self.sdk / 'licenses').mkdir(parents=True)
+        (self.sdk / 'licenses/android-sdk-license').write_text('accepted')
+        self.version = '27.2.12479018'
+
+    def install(self):
+        return install_android_ndk.install('sdkmanager', self.sdk, self.root, self.version)
+
+    def stage(self, sdk, version):
+        ndk = sdk / 'ndk' / self.version
+        (ndk / 'build/cmake').mkdir(parents=True)
+        (ndk / 'build/cmake/android.toolchain.cmake').touch()
+        (ndk / 'source.properties').write_text('Pkg.Revision = ' + version)
+        return ndk
+
+    @patch('tools.ci.install_android_ndk.subprocess.run')
+    def test_isolated_retry_only_for_locked_ndk_zip(self, run):
+        calls = []
+
+        def manager(args, **kwargs):
+            calls.append(args)
+            self.assertEqual(args[-1], 'ndk;' + self.version)
+            if len(calls) == 1:
+                return subprocess.CompletedProcess(args, 1, install_android_ndk.ZIP_ERROR)
+            sdk = Path(args[1].removeprefix('--sdk_root='))
+            self.assertNotEqual(sdk, self.sdk)
+            self.assertFalse((sdk / 'ndk').exists())
+            self.assertEqual((sdk / 'licenses/android-sdk-license').read_text(), 'accepted')
+            self.assertTrue(kwargs['check'])
+            self.assertEqual(kwargs['env']['ANDROID_USER_HOME'], str(sdk.parent / 'user'))
+            self.stage(sdk, self.version)
+
+        run.side_effect = manager
+        original = self.stage(self.sdk, 'partial')
+        self.assertNotEqual(self.install(), original)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(original.exists())
+
+    @patch('tools.ci.install_android_ndk.subprocess.run')
+    def test_no_retry_on_other_errors_or_bad_install(self, run):
+        for message in ('checksum mismatch', 'license rejected',
+                        install_android_ndk.ZIP_ERROR.replace(self.version, 'other')):
+            run.return_value = subprocess.CompletedProcess([], 1, message)
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.install()
+        run.return_value = subprocess.CompletedProcess([], 0, '')
+        ndk = self.stage(self.sdk, 'wrong')
+        with self.assertRaises(ValueError):
+            self.install()
+        (ndk / 'source.properties').write_text('Pkg.Revision = ' + self.version)
+        self.assertEqual(self.install(), ndk)
+        with self.assertRaises(ValueError):
+            install_android_ndk.install('sdkmanager', self.sdk, self.root, 'other')
+        self.assertEqual(run.call_count, 5)
+
+    @patch('tools.ci.install_android_ndk.subprocess.run')
+    def test_second_failure_propagates(self, run):
+        run.side_effect = [subprocess.CompletedProcess([], 1, install_android_ndk.ZIP_ERROR),
+                           subprocess.CalledProcessError(1, 'sdkmanager')]
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.install()
+        self.assertEqual(run.call_count, 2)
 
 
 class NativeVerificationTest(unittest.TestCase):

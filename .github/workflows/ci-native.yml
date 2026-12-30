@@ -52,8 +52,8 @@ jobs:
           set -euo pipefail
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "ndk;27.2.12479018" "platforms;android-35" "platform-tools"
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          "$SDKMANAGER" "platforms;android-35" "platform-tools"
+          python tools/ci/install_android_ndk.py
       - name: Verify locked native SDK for PR or main
         if: (github.event_name == 'pull_request' || github.event_name == 'push' || inputs.regression_sha != '')
         shell: bash
