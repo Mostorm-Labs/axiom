@@ -423,18 +423,57 @@ test('isolated RELEASE G1 requires the pinned commit and full history before res
   assert.notEqual(check('shallow', head), 0)
   // Standalone G1 validation checkout (including retries) must also fetch full history and verify the pinned baseline descriptor.
   const valJob = rn.split('\n  validation:\n')[1]
-  assert.match(valJob, /with: &validation-source\n          ref: \$\{\{ github\.sha \}\}\n          fetch-depth: \$\{\{ inputs\.role == 'g1' && 0 \|\| 1 \}\}/)
+  const fetchMatch = valJob.match(/with: &validation-source\n          ref: \$\{\{ github\.sha \}\}\n          fetch-depth: \$\{\{ ([^}]+) \}\}/)
+  assert.ok(fetchMatch, 'validation-source must pin github.sha and a fetch-depth expression')
+  const evalDepth = (expr, role) => new Function('inputs', `return (${expr})`)({role})
+  // Guard against GitHub Actions falsy-zero trap (e.g. "inputs.role == 'g1' && 0 || 1" evaluates to 1).
+  assert.equal(evalDepth("inputs.role == 'g1' && 0 || 1", 'g1'), 1)
+  assert.equal(evalDepth(fetchMatch[1], 'g1'), 0)
+  for (const nonG1 of ['protocol', 'web', '']) assert.equal(evalDepth(fetchMatch[1], nonG1), 1)
+  // Initial checkout + both retry steps share *validation-source so retries preserve fetch-depth: 0 for G1.
+  assert.match(valJob, /id: source\n        continue-on-error: true\n        uses: actions\/checkout@d23441a48e516b6c34aea4fa41551a30e30af803\n        with: &validation-source/)
+  assert.match(valJob, /id: retry\n        if: steps\.source\.outcome == 'failure'\n        continue-on-error: true\n        uses: actions\/checkout@d23441a48e516b6c34aea4fa41551a30e30af803\n        with: \*validation-source/)
+  assert.match(valJob, /name: Last checkout attempt\n        if: steps\.retry\.outcome == 'failure'\n        uses: actions\/checkout@d23441a48e516b6c34aea4fa41551a30e30af803\n        with: \*validation-source/)
   assert.equal((valJob.match(/with: \*validation-source/g) || []).length, 2)
-  assert.match(valJob, /Verify G1 commit history and pinned baseline descriptor[\s\S]*git rev-parse --is-shallow-repository[\s\S]*git cat-file -e e7a0581706b4e4370fd397ccffef81aa84e48a27\^\{commit\}[\s\S]*git merge-base --is-ancestor e7a0581706b4e4370fd397ccffef81aa84e48a27 HEAD[\s\S]*ca3d93f126d32f22d4972e8c019f16e7e6b41068a69db9cd09f9dbf2d5547239/)
+  const baselineSha = 'e7a0581706b4e4370fd397ccffef81aa84e48a27'
+  const baselineDigest = 'ca3d93f126d32f22d4972e8c019f16e7e6b41068a69db9cd09f9dbf2d5547239'
+  const repoRoot = path.resolve(__dirname, '../../..')
+  assert.match(fs.readFileSync(path.join(repoRoot, 'verification/tools/validate_semantic_contract.py'), 'utf8'),
+    new RegExp(`G1_02R_BASELINE\\s*=\\s*"${baselineSha}"`))
+  assert.match(fs.readFileSync(path.join(repoRoot, '.github/routing/semantic-check.sh'), 'utf8'),
+    new RegExp(`${baselineDigest}  evidence-ci/g1-semantic-codec/descriptor-before-refreeze\\.pb`))
+  assert.match(valJob, new RegExp(
+    `Verify G1 commit history and pinned baseline descriptor[\\s\\S]*git rev-parse --is-shallow-repository[\\s\\S]*git cat-file -e ${baselineSha}\\^\\{commit\\}[\\s\\S]*git merge-base --is-ancestor ${baselineSha} HEAD[\\s\\S]*${baselineDigest}`))
   const valGuard = valJob.split('name: Verify G1 commit history and pinned baseline descriptor\n')[1].split('        run: |\n')[1].split('\n      - name: Stage pinned consumer inputs')[0]
-  const g1Check = (dir, sha) => spawnSync('bash',['-ec',valGuard],{cwd:path.join(root,dir), env:{...process.env, GITHUB_SHA:sha}}).status
+  const runGuard = (script, dir, sha) => spawnSync('bash',['-ec',script],{cwd:path.join(root,dir), env:{...process.env, GITHUB_SHA:sha}}).status
   // Both full and shallow synthetic repos lack the pinned e7a05817 baseline commit and must fail closed.
-  assert.notEqual(g1Check('full', head), 0)
-  assert.notEqual(g1Check('shallow', head), 0)
-  // Real repository checkout has e7a05817 as an ancestor of HEAD with the exact pinned descriptor SHA-256.
-  const repoRoot = path.resolve(root, '..')
-  const realHead = spawnSync('git',['rev-parse','HEAD'],{cwd:path.resolve(__dirname,'../../..'),encoding:'utf8'}).stdout.trim()
-  assert.equal(spawnSync('bash',['-ec',valGuard],{cwd:path.resolve(__dirname,'../../..'), env:{...process.env, GITHUB_SHA:realHead}}).status, 0)
+  assert.notEqual(runGuard(valGuard, 'full', head), 0)
+  assert.notEqual(runGuard(valGuard, 'shallow', head), 0)
+  // Self-contained synthetic G1 repo works identically on shallow CI checkouts and full clones.
+  git('init','-q','g1-full')
+  const descriptorRel = 'schema/axiom/v1/descriptor/descriptor.lock.pb'
+  const descriptorBytes = Buffer.from('synthetic-pinned-descriptor-v1\n')
+  const descriptorDigest = require('node:crypto').createHash('sha256').update(descriptorBytes).digest('hex')
+  fs.mkdirSync(path.join(root, 'g1-full', path.dirname(descriptorRel)), {recursive:true})
+  fs.writeFileSync(path.join(root, 'g1-full', descriptorRel), descriptorBytes)
+  git('-C','g1-full','add',descriptorRel)
+  git('-C','g1-full','commit','-qm','pinned baseline')
+  const synthBaseline = git('-C','g1-full','rev-parse','HEAD')
+  git('-C','g1-full','commit','--allow-empty','-qm','candidate')
+  const g1Head = git('-C','g1-full','rev-parse','HEAD')
+  const mainBranch = git('-C','g1-full','rev-parse','--abbrev-ref','HEAD')
+  // Create a non-ancestor orphan commit with the exact same descriptor blob to verify merge-base --is-ancestor.
+  git('-C','g1-full','checkout','-q','--orphan','unrelated')
+  git('-C','g1-full','commit','-qm','unrelated baseline')
+  const orphanCommit = git('-C','g1-full','rev-parse','HEAD')
+  git('-C','g1-full','checkout','-q',mainBranch)
+  git('clone','--no-local','--depth=1','g1-full','g1-shallow')
+  const synthGuard = valGuard.replaceAll(baselineSha, synthBaseline).replaceAll(baselineDigest, descriptorDigest)
+  assert.equal(runGuard(synthGuard, 'g1-full', g1Head), 0)
+  assert.notEqual(runGuard(synthGuard, 'g1-shallow', g1Head), 0)
+  assert.notEqual(runGuard(synthGuard, 'g1-full', synthBaseline), 0)
+  assert.notEqual(runGuard(valGuard.replaceAll(baselineSha, orphanCommit).replaceAll(baselineDigest, descriptorDigest), 'g1-full', g1Head), 0)
+  assert.notEqual(runGuard(valGuard.replaceAll(baselineSha, synthBaseline).replaceAll(baselineDigest, '0'.repeat(64)), 'g1-full', g1Head), 0)
 })
 
 test('protected non-Apple work requires a hosted Linux x64 assignment before checkout', async () => {

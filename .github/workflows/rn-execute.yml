@@ -661,7 +661,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: &validation-source
           ref: ${{ github.sha }}
-          fetch-depth: ${{ inputs.role == 'g1' && 0 || 1 }}
+          fetch-depth: ${{ inputs.role != 'g1' && 1 || 0 }}
           persist-credentials: false
           path: w${{ github.run_id }}
           sparse-checkout-cone-mode: false
