@@ -2,16 +2,16 @@ import copy
 import unittest
 
 from tools.release import producer_evidence, round_evidence
-from tools.release.tests.test_parallel_policy import ParallelPolicy
-from tools.release.tests.test_producer_evidence import ProducerEvidence
+from tools.release.tests import test_parallel_policy as _fixture_test_parallel_policy
+from tools.release.tests import test_producer_evidence as _fixture_test_producer_evidence
 
 
 class RoundEvidence(unittest.TestCase):
     def setUp(self):
-        identity = ParallelPolicy()
+        identity = _fixture_test_parallel_policy.ParallelPolicy()
         identity.setUp()
         self.identity = identity.identity
-        producer = ProducerEvidence()
+        producer = _fixture_test_producer_evidence.ProducerEvidence()
         producer.setUp()
         self.jobs = producer.jobs
         # Producer fixture is bound to the same run and SHA as the identity.

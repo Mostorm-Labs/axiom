@@ -6,12 +6,12 @@ import unittest
 from unittest.mock import patch
 
 from tools.release import publication_notice
-from tools.release.tests.test_auto_github import AutoGitHub
+from tools.release.tests import test_auto_github as _fixture_test_auto_github
 
 
 class PublicationNoticeTests(unittest.TestCase):
     def setUp(self):
-        fixture = AutoGitHub()
+        fixture = _fixture_test_auto_github.AutoGitHub()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         fixture.publish()

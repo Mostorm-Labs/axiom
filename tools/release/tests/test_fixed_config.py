@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.release import fixed_config
-from tools.release.tests.test_tag_snapshot import TagSnapshot
+from tools.release.tests import test_tag_snapshot as _fixture_test_tag_snapshot
 
 
 class FixedConfig(unittest.TestCase):
@@ -17,7 +17,7 @@ class FixedConfig(unittest.TestCase):
                 fixed_config.retention(requested, limit)
 
     def setUp(self):
-        fixture = TagSnapshot()
+        fixture = _fixture_test_tag_snapshot.TagSnapshot()
         fixture.setUp()
         self.event = fixture.event
         self.admission = {'version': '3.1.0', 'sha': fixture.fixture.sha}

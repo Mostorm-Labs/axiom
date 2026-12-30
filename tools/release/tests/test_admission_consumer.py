@@ -5,12 +5,12 @@ import unittest
 from unittest.mock import patch
 
 from tools.release import admission_consumer, registry_preflight, tag_admission, trusted_run, version_release
-from tools.release.tests.test_trusted_run import TrustedRun
+from tools.release.tests import test_trusted_run as _fixture_test_trusted_run
 
 
 class AdmissionConsumer(unittest.TestCase):
     def setUp(self):
-        fixture = TrustedRun()
+        fixture = _fixture_test_trusted_run.TrustedRun()
         fixture.setUp()
         self.event = fixture.event
         self.proof = dict(version='3.1.0', sha=self.event['sha'], tested='c'*40, checks=17,

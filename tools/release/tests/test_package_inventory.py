@@ -5,7 +5,8 @@ import tempfile
 import unittest
 
 from tools.release import package_inventory
-from tools.release.tests.test_consumer_package import (ConsumerPayloadTest, REPO, REVISION,
+from tools.release.tests import test_consumer_package as _fixture_consumer
+from tools.release.tests.test_consumer_package import ( REPO, REVISION,
                                                         rn_package_fixtures, web_windows_archives)
 
 
@@ -16,7 +17,7 @@ class PackageInventory(unittest.TestCase):
             release = root / "release"
             version = json.loads((REPO / "sdk/version.json").read_text())["version"]
             rn_package_fixtures(root / "packages", version, 71)
-            result = ConsumerPayloadTest().package_native(root)
+            result = _fixture_consumer.ConsumerPayloadTest().package_native(root)
             self.assertEqual(result.returncode, 0, result.stderr)
             web_windows_archives(root, release, version, 71)
             digests = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in release.glob("*.zip")}

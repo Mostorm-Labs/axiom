@@ -4,12 +4,12 @@ import json
 import unittest
 
 from tools.release import batch_manifest, draft_start, github_draft
-from tools.release.tests.test_recovery_state import RecoveryState
+from tools.release.tests import test_recovery_state as _fixture_test_recovery_state
 
 
 class DraftStart(unittest.TestCase):
     def setUp(self):
-        fixture = RecoveryState()
+        fixture = _fixture_test_recovery_state.RecoveryState()
         fixture.setUp()
         self.fixture = fixture
         self.template = copy.deepcopy(fixture.paths['releases?per_page=100&page=1'][0])
@@ -75,7 +75,7 @@ class DraftStart(unittest.TestCase):
 
 class DraftTransport(unittest.TestCase):
     def test_only_fixed_draft_create_request_is_sent(self):
-        fixture = RecoveryState()
+        fixture = _fixture_test_recovery_state.RecoveryState()
         fixture.setUp()
         identity, data = fixture.batch.identity, fixture.batch.data
         calls = []

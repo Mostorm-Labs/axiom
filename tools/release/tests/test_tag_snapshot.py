@@ -6,12 +6,12 @@ import tempfile
 from unittest.mock import patch
 
 from tools.release import registry_preflight, tag_admission, tag_snapshot
-from tools.release.tests.test_tag_admission import TagAdmission
+from tools.release.tests import test_tag_admission as _fixture_test_tag_admission
 
 
 class TagSnapshot(unittest.TestCase):
     def setUp(self):
-        fixture = TagAdmission()
+        fixture = _fixture_test_tag_admission.TagAdmission()
         fixture.setUp()
         self.fixture = fixture
         sha, head, base, tested = fixture.sha, "d" * 40, fixture.base, fixture.tested

@@ -2,12 +2,12 @@ import copy
 import unittest
 
 from tools.release import batch_manifest, recovery_payload
-from tools.release.tests.test_auto_github import AutoGitHub
+from tools.release.tests import test_auto_github as _fixture_test_auto_github
 
 
 class RecoveryPayloadTests(unittest.TestCase):
     def setUp(self):
-        fixture = AutoGitHub()
+        fixture = _fixture_test_auto_github.AutoGitHub()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.world = fixture.world

@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.release import recover_release, registry_preflight
-from tools.release.tests.test_parallel_policy import ParallelPolicy
+from tools.release.tests import test_parallel_policy as _fixture_test_parallel_policy
 
 
 class RecoverReleaseTests(unittest.TestCase):
@@ -14,7 +14,7 @@ class RecoverReleaseTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        fixture = ParallelPolicy()
+        fixture = _fixture_test_parallel_policy.ParallelPolicy()
         fixture.setUp()
         self.identity, self.facts = fixture.identity, fixture.facts
         self.env = {'GITHUB_JOB':'resume', 'GITHUB_EVENT_NAME':'workflow_dispatch', 'AXIOM_AUTO_RECOVERY':'true',

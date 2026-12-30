@@ -5,12 +5,12 @@ import unittest
 import zipfile
 
 from tools.release import batch_manifest as manifest
-from tools.release.tests.test_parallel_policy import ParallelPolicy
+from tools.release.tests import test_parallel_policy as _fixture_test_parallel_policy
 
 
 class BatchManifest(unittest.TestCase):
     def setUp(self):
-        fixture = ParallelPolicy()
+        fixture = _fixture_test_parallel_policy.ParallelPolicy()
         fixture.setUp()
         self.identity = fixture.identity
         self.digests = {'sdk.zip': 'a'*64, 'demo.zip': 'b'*64}

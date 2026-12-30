@@ -9,7 +9,8 @@ from unittest.mock import patch
 import zipfile
 
 from tools.release import artifact_inventory, producer_evidence, shadow_bundle
-from tools.release.tests.test_consumer_package import (ConsumerPayloadTest, REPO, REVISION,
+from tools.release.tests import test_consumer_package as _fixture_consumer
+from tools.release.tests.test_consumer_package import ( REPO, REVISION,
                                                         rn_package_fixtures, web_windows_archives)
 
 
@@ -28,7 +29,7 @@ class ShadowBundle(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             rn_package_fixtures(root / "packages", version, 71)
-            result = ConsumerPayloadTest().package_native(root)
+            result = _fixture_consumer.ConsumerPayloadTest().package_native(root)
             self.assertEqual(result.returncode, 0, result.stderr)
             web_windows_archives(root, root / "release", version, 71)
             files = {}

@@ -9,13 +9,13 @@ import unittest
 import zipfile
 
 from tools.release import batch_manifest, draft_start, github_draft, github_upload, recovery_state, round_evidence, upload_resume
-from tools.release.tests.test_round_evidence import RoundEvidence
+from tools.release.tests import test_round_evidence as _fixture_test_round_evidence
 
 
 class InMemoryGitHub:
     def __init__(self, root):
         self.root = root
-        self.fixture = RoundEvidence()
+        self.fixture = _fixture_test_round_evidence.RoundEvidence()
         self.fixture.setUp()
         self.identity = self.fixture.identity
         self.facts = round_evidence.validate(identity=self.identity, run=self.fixture.run,

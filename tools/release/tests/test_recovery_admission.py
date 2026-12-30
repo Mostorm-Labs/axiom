@@ -5,12 +5,12 @@ import tempfile
 import unittest
 
 from tools.release import recovery_admission
-from tools.release.tests.test_round_evidence import RoundEvidence
+from tools.release.tests import test_round_evidence as _fixture_test_round_evidence
 
 
 class RecoveryAdmissionTests(unittest.TestCase):
     def setUp(self):
-        fixture = RoundEvidence()
+        fixture = _fixture_test_round_evidence.RoundEvidence()
         fixture.setUp()
         sha, repo = 'a' * 40, 'Mostorm-Labs/axiom'
         self.event = dict(repository=repo, repository_id=1306396623, event='workflow_dispatch',

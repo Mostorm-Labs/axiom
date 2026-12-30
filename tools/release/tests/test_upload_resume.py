@@ -2,12 +2,12 @@ import copy
 import unittest
 
 from tools.release import upload_resume
-from tools.release.tests.test_parallel_policy import ParallelPolicy
+from tools.release.tests import test_parallel_policy as _fixture_test_parallel_policy
 
 
 class UploadResume(unittest.TestCase):
     def setUp(self):
-        fixture = ParallelPolicy()
+        fixture = _fixture_test_parallel_policy.ParallelPolicy()
         fixture.setUp()
         self.identity, self.facts = fixture.identity, fixture.facts
         self.digests = {'sdk.zip': 'a'*64, 'demo.zip': 'b'*64}

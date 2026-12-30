@@ -3,16 +3,16 @@ import hashlib
 import unittest
 
 from tools.release import batch_manifest, recovery_state
-from tools.release.tests.test_batch_manifest import BatchManifest
-from tools.release.tests.test_parallel_policy import ParallelPolicy
+from tools.release.tests import test_batch_manifest as _fixture_test_batch_manifest
+from tools.release.tests import test_parallel_policy as _fixture_test_parallel_policy
 
 
 class RecoveryState(unittest.TestCase):
     def setUp(self):
-        batch = BatchManifest()
+        batch = _fixture_test_batch_manifest.BatchManifest()
         batch.setUp()
         self.batch = batch
-        f = ParallelPolicy()
+        f = _fixture_test_parallel_policy.ParallelPolicy()
         f.setUp()
         self.facts = f.facts
         ref_id = 'e'*40
