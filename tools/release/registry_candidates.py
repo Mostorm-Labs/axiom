@@ -43,13 +43,14 @@ def prepare(*, identity, facts, delivery, payload, directory, api):
     protocol_tar = protocol_dir/'candidate.tgz'
     if digest(protocol_tar) != protocol_files['candidate.tgz']:
         raise ValueError('Protocol packet changed')
-    token = os.environ.pop('GH_TOKEN', None)
+    isolated = {key:os.environ.pop(key, None) for key in ('GH_TOKEN', 'AXIOM_SEALED_IDENTITY', 'WECOM_ROBOTS_KEY')}
     try:
         version, tag = protocol_package.validate_archive(protocol_tar, str(identity['run']), identity['build'],
                                                            identity['version'], workspace)
     finally:
-        if token is not None:
-            os.environ['GH_TOKEN'] = token
+        for key, value in isolated.items():
+            if value is not None:
+                os.environ[key] = value
     if version != identity['version'] or tag != 'latest':
         raise ValueError('Protocol package identity differs from release')
     result = {

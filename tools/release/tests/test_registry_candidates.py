@@ -55,8 +55,10 @@ class RegistryCandidatesTests(unittest.TestCase):
 
     def test_github_token_is_not_passed_to_protocol_validation(self):
         def validate(*_):
-            self.assertNotIn('GH_TOKEN', os.environ)
+            for name in ('GH_TOKEN', 'AXIOM_SEALED_IDENTITY', 'WECOM_ROBOTS_KEY'):
+                self.assertNotIn(name, os.environ)
             return '3.1.0', 'latest'
-        with patch.dict(os.environ, {'GH_TOKEN':'synthetic'}):
+        with patch.dict(os.environ, {'GH_TOKEN':'synthetic', 'AXIOM_SEALED_IDENTITY':'synthetic-age',
+                                     'WECOM_ROBOTS_KEY':'synthetic-wecom'}):
             self.prepare(protocol_validator=validate)
             self.assertEqual(os.environ['GH_TOKEN'], 'synthetic')
