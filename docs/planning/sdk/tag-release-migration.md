@@ -22,6 +22,34 @@ authenticate producer job results, authorize publication, or provide storage
 confidentiality. Those checks and their trusted workflow integration remain
 necessary before any cutover.
 
+`package_inventory.py` binds the staged ZIPs to their producer digests and
+reuses the existing SDK, Demo and native package verification. The local
+`shadow_bundle.py` simulation joins admission, producer job results, artifact
+digests and fixture packages, and deliberately never authorizes publication.
+It does not prove product signatures, registry access or live runner behavior.
+
+## Parallel execution design
+
+The current production graph still waits for `regression-proof` before
+`mac-owner`; Web, CI-01 Windows, Apple/Android and Protocol therefore do not
+yet start in parallel with the full regression. `sdk-route.yml` independently
+requires the same completed regression proof for the hosted owner. CI-01's
+unsigned validation and signing currently run in the same job and staging
+directory. A cutover needs a trusted selection phase and a safe continuation
+that keeps CI-01 exclusive, verifies the exact unsigned batch, and runs cleanup
+and recovery even if the regression fails or is cancelled.
+
+The prospective `parallel_policy.py` models read-only Web and Protocol work,
+unsigned CI-01 work and Apple/Android work on `mac-ci-arm64-03-Gin` alongside
+regression. It requires a same-run regression and unsigned batch before signing,
+then G0, all producer results, package verification and cleanup before publish.
+`wait-regression.cjs` tests a read-only same-attempt regression-proof wait,
+including failures, cancellation, stale identities and main/tag movement. Neither
+is wired into a production job: runner exclusivity, capacity, OS signatures,
+safe state transfer, failure cleanup and actual Actions job names still require
+implementation and verification. Publication and signing must remain serial
+until those requirements are met.
+
 The optional `tag-admission-shadow.yml` is called from a protected tag push
 only when `AXIOM_RELEASE_SHADOW` is `true`. It checks the trusted main control
 revision before checkout, holds read-only GitHub permissions, and receives only
