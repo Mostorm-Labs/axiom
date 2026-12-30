@@ -58,8 +58,17 @@ def unqualified_check(env):
 
 
 def require_fresh_build(env):
-    if int(env.get('GITHUB_RUN_ATTEMPT', '1')) != 1:
-        raise ValueError('Recompilation requires a new workflow run; retry publication using existing artifacts only')
+    # This is a build-only mode selector. Publication independently requires
+    # authenticated same-attempt source, job, regression and artifact evidence.
+    attempt = env.get('GITHUB_RUN_ATTEMPT', '1')
+    automatic = (env.get('GITHUB_EVENT_NAME') == 'push'
+                 and env.get('GITHUB_REPOSITORY') == 'Mostorm-Labs/axiom'
+                 and env.get('GITHUB_REPOSITORY_ID') == '1306396623'
+                 and bool(re.fullmatch('refs/tags/v' + SEMVER, env.get('GITHUB_REF', '')))
+                 and any(env.get(key) == 'true' for key in
+                         ('AXIOM_AUTO_PRODUCER', 'AXIOM_AUTO_WINDOWS', 'AXIOM_AUTO_APPLE')))
+    if not re.fullmatch('[1-9][0-9]*', attempt) or (attempt != '1' and not automatic):
+        raise ValueError('Recompilation requires an admitted automatic release attempt')
 
 
 def manifest_identity(value):
