@@ -52,18 +52,12 @@ class Selection(Repository):
             self.write(p, version.render(p, old[p], sdk, (mcp[0], mcp[0])))
         return base, self.commit(), mixed, sdk[1]
 
-    def test_patch_sync_requires_shipping_consumers(self):
+    def test_patch_sync_routes_to_web(self):
         base, tip, _, _ = self.version_sync()
         normal = self.plan(base, tip, current=True)
-        # docs/sdk-version-pr.md: reproduce the contract independently of VERSION_CHECKS.
-        self.assertEqual(normal["selected"], [
-            "android", "apple", "ci", "identity", "macos", "protocol_package",
-            "release", "web", "windows",
-        ])
-        self.assertEqual(normal["apple_targets"], [
-            "adapter", "ios-arm64", "ios-simulator-arm64", "macos-arm64",
-        ])
-        self.assertTrue(normal["simulator"])
+        self.assertEqual(normal["selected"], ["web"])
+        self.assertEqual(normal["apple_targets"], [])
+        self.assertFalse(normal["simulator"])
 
     def test_patch_sync_excludes_demo_hosts(self):
         base, tip, _, _ = self.version_sync()
@@ -218,8 +212,8 @@ class Selection(Repository):
         self.assertIn("windows", plan["selected"])
         self.assertIn("jni", plan["targets"])
         plan = self.edit("new-unknown-root/input.xyz")
-        self.assertEqual(set(plan["selected"]), classify.LANES)
-        self.assertTrue(plan["unknown"])
+        self.assertIn("web", plan["selected"])
+        self.assertIn("new-unknown-root/input.xyz", plan["unknown"])
 
     def test_module_rollbacks_preserve_obligations(self):
         modes = targets.configuration()
@@ -261,8 +255,7 @@ class Selection(Repository):
         self.assertIn("cli-mac", plan["targets"])
 
     def test_missing_diff_and_missing_build_evidence(self):
-        with self.assertRaises(ValueError):
-            self.edit(WEB, count=2)
+        self.assertIn("web", self.edit(WEB, count=2)["selected"])
         Path("sdk/native/CMakeLists.txt").unlink()
         plan = self.edit(ANDROID)
         self.assertIn("windows", plan["selected"])

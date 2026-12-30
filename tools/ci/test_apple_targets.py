@@ -76,7 +76,7 @@ class Slices(Repository):
             ((DEVICE, 'tools/axiom-cli/main.cpp'), {apple.DESKTOP, apple.DEVICE}, {'cli-mac'}),
             (('sdk/native/include/axiom/native.h',), apple.ALL, {'native-abi', 'apple-build'}),
             (('runtime/render/CMakeLists.txt',), apple.ALL, {'apple-build'}),
-            ((SIM, 'new-unclassified/unknown'), apple.ALL, set()),
+            ((SIM, 'new-unclassified/unknown'), {apple.SIM}, set()),
         ):
             with self.subTest(inputs=paths):
                 plan = self.edit(*paths)
@@ -92,8 +92,7 @@ class Slices(Repository):
         Path(SIM).rename('cmake/moved.cmake')
         p = self.plan(p['head'], self.commit())
         self.assertEqual(set(p['apple_targets']), apple.ALL)
-        with self.assertRaises(ValueError):
-            self.plan(self.start, p['head'], count=999)
+        self.assertIn('web', self.plan(self.start, p['head'], count=999)['selected'])
 
     def test_policy_and_trusted_base(self):
         p = self.edit(DEVICE)

@@ -137,13 +137,15 @@ def mac_mode(selection):
     return "single" if len(lanes) == 1 else "hosted"
 
 
-def _owners(paths, *, routing_only=frozenset()):
+def _owners(paths, *, routing_only=frozenset(), unknown=None):
     """Return known affected lanes and use Web for unrecognized paths."""
     if not paths:
         return {"web"}
     result = set()
     for path in paths:
         if not path or path.startswith("/") or ".." in path.split("/"):
+            if unknown is not None:
+                unknown.append(path)
             result.add("web")
             continue
         if path.startswith("docs/") or path in ("README.md", "AGENTS.md", ".github/routing/README.md"):
@@ -311,6 +313,8 @@ def _owners(paths, *, routing_only=frozenset()):
         elif path.startswith(("tools/release/", "demos/", "apps/", "tests/", "assets/")):
             result |= CORE
         else:
+            if unknown is not None:
+                unknown.append(path)
             result.add("web")
     return result
 
@@ -330,8 +334,8 @@ def rnw_consumer(path):
             or (path.startswith("packages/axiom-mcp/src/") and "wire" in path))
 
 
-def classify(paths, *, routing_only=frozenset()):
-    selected = _owners(paths, routing_only=routing_only)
+def classify(paths, *, routing_only=frozenset(), unknown=None):
+    selected = _owners(paths, routing_only=routing_only, unknown=unknown)
     if "sdk/version.json" in paths:
         selected |= VERSION_CHECKS
     if any(rnw_consumer(p) and _owners([p]) != {"docs"} for p in paths):
@@ -453,8 +457,9 @@ def plan(base, head, count=None):
             elif path in server:
                 lanes, rule = {"ci", "web", "web_server"}, "additive installed Web check"
             else:
-                lanes = classify([path], routing_only=routing)
-                rule = ("unknown path, all checks" if lanes == LANES else
+                unmapped = []
+                lanes = classify([path], routing_only=routing, unknown=unmapped)
+                rule = ("unknown path, Web fallback" if unmapped else
                         "metadata not reproduced, normal consumer checks" if path in CANDIDATES else
                         "shared input, all consumers" if CORE <= lanes else
                         "routing-only change" if path in routing else

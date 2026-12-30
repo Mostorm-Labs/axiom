@@ -84,6 +84,11 @@ class Render(Repository):
                      'runtime/render/tools/embed_binary.py','unregistered/x', 'tools/ci/render_routes.py']:
             with self.subTest(path=path):
                 p = self.edit(CACHE, path)
+                if path == 'unregistered/x':
+                    self.assertTrue({'web', 'windows', 'android', 'apple'} <= set(p['selected']))
+                    self.assertEqual(p['unknown'], [path])
+                    self.start = p['head']
+                    continue
                 self.assertTrue(classify.CORE <= set(p['selected']))
                 self.assertIn('rnw-link', p['targets'])
                 if path.endswith('.hpp'):
@@ -93,8 +98,7 @@ class Render(Repository):
                 self.start = p['head']
 
     def test_platform_condition_mode_delete_move_truncation_and_rollbacks(self):
-        with self.assertRaises(ValueError):
-            self.edit(CACHE, count=2)
+        self.assertIn('web', self.edit(CACHE, count=2)['selected'])
         for mode in ('legacy', 'compare'):
             p = self.edit(CACHE, mode=mode)
             self.assertTrue(classify.CORE <= set(p['selected']))

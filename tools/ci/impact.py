@@ -122,9 +122,11 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False, f
     fallback = ["incomplete diff: Web fallback"] if incomplete else []
     if policy:
         fallback.append("policy change: baseline floor")
-    unknown = [r["path"] for r in old["reasons"] if set(r["lanes"]) == classify.LANES]
+    unknown = [r["path"] for r in old["reasons"]
+               if r["rule"] == "unknown path, Web fallback" or
+               (frozen and set(r["lanes"]) == classify.LANES)]
     if unknown:
-        fallback.append("unclassified: full coverage")
+        fallback.append("unclassified: Web fallback" if not frozen else "unclassified: full coverage")
     proof = None
     if TEST in paths:
         try:
@@ -145,7 +147,7 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False, f
     held = set()
     candidate = {"web"} if incomplete else set()
     status = git("diff", "--name-status", "-M", "-z", ancestor, head, "--").decode().split("\0")
-    reductions = (mode == "enabled" and not policy and not unknown and
+    reductions = (mode == "enabled" and not policy and (not frozen or not unknown) and
                   len(status) == 2 * len(paths) + 1 and all(s == "M" for s in status[:-1:2])
                   and not git("diff", "--summary", ancestor, head, "--")
                   and not git("diff", "--summary", base, merge, "--"))
@@ -200,7 +202,7 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False, f
         if item["rule"] != "reproduced patch metadata" or path in versions:
             checks, additions, route = targets.resolve(
                 path, checks, (base, ancestor, head, merge), modes,
-                not policy and not unknown, apple_enabled=mode == "enabled", frozen=frozen)
+                not policy and (not frozen or not unknown), apple_enabled=mode == "enabled", frozen=frozen)
             if route:
                 item["target_rule"] = route
                 # Keep additions local until their consumer edges are resolved.
@@ -241,7 +243,7 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False, f
     baseline = set(old["selected"])
     if not candidate or not candidate <= classify.LANES:
         raise ValueError("invalid candidate lanes")
-    active = mode == "enabled" and not policy and not unknown
+    active = mode == "enabled" and not policy and (not frozen or not unknown)
     selected = candidate | held if active else baseline | required
     # Compare/rollback must retain newly discovered obligations, too.
     if mode != "enabled":

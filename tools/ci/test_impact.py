@@ -1,5 +1,7 @@
 """Exercise the planner on data-only commits, without running any fixture."""
 import os
+import json
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -23,6 +25,7 @@ class Repository(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(temp.name)
         self.git("init", "-q")
+        self.git("config", "core.autocrlf", "false")
         self.git("config", "user.name", "fixture")
         self.git("config", "user.email", "fixture@example.invalid")
         self.merges = {}
@@ -103,6 +106,13 @@ class ImpactTests(Repository):
         self.write("sdk/version.json", '{"version":"3.4.5", "buildNumber":0}')
         report = self.plan(self.tip, self.commit(), current=True)
         self.assertEqual(api.version_pr_plan(report, event)["selected"], ["web"])
+        with tempfile.NamedTemporaryFile(mode="w") as event_file:
+            json.dump(event, event_file)
+            event_file.flush()
+            env = dict(os.environ, GITHUB_EVENT_NAME="pull_request", GITHUB_EVENT_PATH=event_file.name)
+            output = subprocess.check_output([sys.executable, api.__file__, self.tip, report["head"], report["merge"]],
+                                             env=env, text=True)
+            self.assertEqual(json.loads(output)["selected"], ["web"])
         event["pull_request"]["head"]["ref"] = "feature/v3.4.5"
         self.assertNotEqual(api.version_pr_plan(report, event)["selected"], ["web"])
         event["pull_request"]["head"]["ref"] = "release/v3.4.6"

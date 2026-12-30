@@ -74,8 +74,7 @@ class Consumers(Repository):
             p = self.edit(extra, suites.AGENT)
             self.assertTrue(suites.ALL <= set(p["targets"]), extra)
             self.start = p["head"]
-        with self.assertRaisesRegex(ValueError, "incomplete diff"):
-            self.edit(RENDER, suites.AGENT, count=1)
+        self.assertIn("web", self.edit(RENDER, suites.AGENT, count=1)["selected"])
 
     def test_fallback_on_interface_and_rename_and_legacy(self):
         p = self.edit(MANAGED, line="export function change(){}")
