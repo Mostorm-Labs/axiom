@@ -4,6 +4,7 @@ from itertools import product
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -34,6 +35,83 @@ def workspace():
 
 @unittest.skipUnless(hasattr(os, "killpg"), "POSIX hosted Mac process groups")
 class Workers(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("node"), "requires macOS Node")
+    def test_reviewed_group(self):
+        with workspace(), patch.object(schedule.subprocess, "check_output", side_effect=AssertionError):
+            def run(role, script, timeout=5):
+                Path("probe.cjs").write_text(script)
+                entry = (role, ["node", "--test", "probe.cjs"], {})
+                return schedule.supervise([[entry]], False, timeout, reviewed_tests=True)
+
+            Path("tools/ci").mkdir(parents=True)
+            shutil.copyfile(Path(schedule.__file__).with_name("mac_report.mjs"), "tools/ci/mac_report.mjs")
+            schedule.OUT.mkdir()
+            Path("probe.cjs").write_text("require('node:test')('ok', () => {})")
+            paths = {"probe.cjs": 1}
+            for role in ("headless", "browser"):
+                entry = schedule.tests(role, paths, 1, {"merge": "fixture"})
+                schedule.supervise([[entry]], False, reviewed_tests=True)
+                self.assertEqual(schedule.counts(role, paths), paths)
+            with patch.object(schedule.time, "sleep", side_effect=lambda _: os.kill(os.getpid(), signal.SIGTERM)), \
+                    self.assertRaises(InterruptedError):
+                run("headless", "setInterval(() => {}, 1000)")
+            with self.assertRaises(subprocess.CalledProcessError):
+                run("browser", "process.exit(7)")
+            with self.assertRaises(TimeoutError):
+                run("browser", "require('fs').writeFileSync('pid', String(process.pid));"
+                    "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)", 2)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(Path("pid").read_text()), 0)
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("node"), "requires macOS Node")
+    def test_reviewed_cleanup_preserves_test_failure(self):
+        with workspace():
+            entry = ("headless", ["node", "--test", "probe.cjs"], {})
+            for code, error in (("process.exit(7)", subprocess.CalledProcessError),
+                                ("setInterval(() => {}, 1000)", TimeoutError),
+                                ("process.exit(0)", PermissionError)):
+                Path("probe.cjs").write_text(code)
+                stop = schedule.stop
+
+                def denied(processes, send):
+                    stop(processes, send)
+                    if processes:
+                        raise PermissionError("cleanup denied")
+
+                with patch.object(schedule, "stop", denied), self.assertRaises(error) as caught:
+                    schedule.supervise([[entry]], False, 1 if error is TimeoutError else 10, reviewed_tests=True)
+                if error is not PermissionError:
+                    self.assertIsInstance(caught.exception.__cause__, PermissionError)
+                if error is subprocess.CalledProcessError:
+                    # node --test reports the suite status, not the worker's exit(7).
+                    self.assertEqual(caught.exception.returncode, 1)
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("node"), "requires macOS Node")
+    def test_reviewed_reaps_worker_after_suite_exit(self):
+        with workspace():
+            Path("worker.cjs").write_text("""
+                process.on('SIGTERM', () => {});
+                require('fs').writeFileSync('worker.pid', String(process.pid));
+                setTimeout(() => {}, 15000);
+            """)
+            Path("probe.cjs").write_text("""
+                const fs = require('fs');
+                require('child_process').spawn(process.execPath, ['worker.cjs'], {stdio:'ignore'}).unref();
+                setInterval(() => { if (fs.existsSync('worker.pid')) process.exit(7); }, 10);
+            """)
+            entry = ("browser", ["node", "--test", "probe.cjs"], {})
+            with self.assertRaises(subprocess.CalledProcessError) as failure:
+                schedule.supervise([[entry]], False, 10, reviewed_tests=True)
+            self.assertEqual(failure.exception.returncode, 1)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(Path("worker.pid").read_text()), 0)
+
+    def test_group_cleanup_is_scoped(self):
+        with self.assertRaises(ValueError):
+            schedule.supervise([[child("device", "pass")]], False, reviewed_tests=True)
+        with patch.object(os, "killpg", side_effect=PermissionError), self.assertRaises(PermissionError):
+            schedule.signal_test_groups([SimpleNamespace(pid=123)], signal.SIGTERM)
+
     def test_two_chains_and_serial_switch(self):
         self.assertEqual(schedule.budget(10, 16, "auto"), (True, 6, 3))
         self.assertEqual(schedule.budget(3, 7, "auto"), (True, 2, 2))
