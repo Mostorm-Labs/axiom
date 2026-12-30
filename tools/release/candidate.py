@@ -118,7 +118,7 @@ def automatic_handoff(env):
         proof = trusted_run.admit(event, 'handoff', api=GitHubRead(env['GH_TOKEN']).api)
         return (isinstance(proof, dict)
                 and all(type(proof.get(key)) is int for key in ('run', 'attempt', 'build'))
-                and proof == dict(run=int(env['GITHUB_RUN_ID']), attempt=1, sha=env['GITHUB_SHA'],
+                and proof == dict(run=int(env['GITHUB_RUN_ID']), attempt=int(env['GITHUB_RUN_ATTEMPT']), sha=env['GITHUB_SHA'],
                                   ref=env['GITHUB_REF'], build=int(env['GITHUB_RUN_NUMBER'])))
     except (KeyError, TypeError, ValueError, OSError):
         return False
@@ -169,7 +169,9 @@ def validate_receipts(needs, env):
     require((trusted(env) or automatic_handoff(env)) and tag == "refs/tags/v" + build["version"]
             and env["GITHUB_RUN_NUMBER"] == str(build["buildNumber"]) and build["buildNumber"] > 0
             and re.fullmatch("[1-9][0-9]*", run) and re.fullmatch("[a-f0-9]{40}", sha), "Wrong candidate")
-    proof = f"{run}:1:{sha}:{tag}"
+    attempt = env['GITHUB_RUN_ATTEMPT']
+    require(re.fullmatch('[1-9][0-9]*', attempt), 'Wrong attempt')
+    proof = f"{run}:{attempt}:{sha}:{tag}"
     for name in ("identity", "mac-owner", "build", "build-windows", "native-sdk",
                  "regression-proof", "release-conformance", "protocol-candidate"):
         require(needs[name]["result"] == "success", f"Missing check for {name}")

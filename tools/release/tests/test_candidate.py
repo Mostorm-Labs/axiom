@@ -91,6 +91,19 @@ class Candidate(TestCase):
             with patch.object(trusted_run, 'admit', return_value=proof | {'attempt':2}):
                 self.assertFalse(candidate.automatic_handoff(env))
 
+    def test_later_handoff_attempt_rejects_prior_regression(self):
+        needs = self.fixtures()
+        proof = PROOF.replace(':1:', ':2:')
+        needs['regression-proof']['outputs']['evidence'] = 'common:' + proof
+        needs['native-sdk']['outputs']['validation'] = proof
+        env = ENV | {'GITHUB_JOB':'handoff', 'AXIOM_AUTO_HANDOFF':'true',
+                     'GITHUB_REF_PROTECTED':'false', 'GITHUB_RUN_ATTEMPT':'2'}
+        with patch.object(candidate, 'automatic_handoff', return_value=True):
+            self.assertEqual(candidate.validate_receipts(needs, env), proof)
+            needs['regression-proof']['outputs']['evidence'] = 'common:' + PROOF
+            with self.assertRaises(ValueError):
+                candidate.validate_receipts(needs, env)
+
     def test_local_apple_identity_only_grants_producer_staging(self):
         from tools.release import age_tool, apple_source
         for identity, scope, name in [('490','02','mac-ci-arm64-02'), ('666','03','mac-ci-arm64-03-Gin')]:
