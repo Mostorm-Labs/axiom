@@ -25,6 +25,11 @@ test('early owner selects only a read-only hosted coordinator',async()=>{
   assert.deepEqual(await execute(),{owner:'hosted',policy:'hosted',selector:'"ubuntu-24.04"'})
   assert.equal((yaml.match(/inputs\.role != 'owner' && inputs\.role != 'owner-preflight'/g)||[]).length,3)
 })
+test('conformance accepts any exact protected version only with same-run proof',async()=>{
+  const proof=['common',42,1,sha,ref].join(':')
+  assert.deepEqual(await execute({ROLE:'g0',PROOF:proof}),{})
+  await assert.rejects(execute({ROLE:'g0',PROOF:''}))
+})
 test('invalid source, protection, proof or run cannot route',async()=>{
   for (const change of [{PROOF:'forged'},{PROTECTED:'false'},{CONTROL_SHA:'b'.repeat(40)},
     {AXIOM_BUILD_NUMBER:'72'},{ROLE:'g0'}, {GITHUB_RUN_ATTEMPT:'2'}])

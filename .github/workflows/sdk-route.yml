@@ -73,7 +73,7 @@ jobs:
             const entry = '.github/workflows/sdk-preview-release.yml'
             const early = e.ROLE === 'owner-preflight'
             const owner = e.ROLE === 'owner' || early
-            if (eventName !== 'push' || (early ? !/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(ref) : ref !== 'refs/tags/v2.12.2') || e.PROTECTED !== 'true' ||
+            if (eventName !== 'push' || !/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(ref) || e.PROTECTED !== 'true' ||
                 e.FORMAL !== 'true' || e.POLICY !== 'hosted' || e.CADENCE !== 'RELEASE' ||
                 !['owner','owner-preflight','g0'].includes(e.ROLE) || actor !== 'luckievan' ||
                 repo.owner + '/' + repo.repo !== repository || e.GITHUB_RUN_ATTEMPT !== '1' ||
