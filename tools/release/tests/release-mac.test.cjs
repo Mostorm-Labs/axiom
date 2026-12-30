@@ -799,3 +799,156 @@ test('reviewed manual coordinator binds current main and never dispatches a Mac 
   assert.match(route,/timeout-minutes: 355/)
   assert.match(rn,/timeout-minutes: .*inputs.role && 315 \|\| 360/)
 })
+
+test('all actions/github-script steps parse cleanly under the real action wrapper without parameter collisions', async () => {
+  // actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd wraps every script in an AsyncFunction
+  // with these injected parameters; top-level const/let/function declarations with the same names fail with SyntaxError.
+  const injected = ['require', '__original_require__', '__webpack_require__', 'github', 'context', 'core', 'glob', 'io', 'exec']
+  // Negative counterexamples: original failing declaration and every injected identifier must be rejected by the wrapper.
+  assert.throws(
+    () => new AsyncFunction(...injected, "const exec = require('node:child_process').execFileSync"),
+    /SyntaxError|Identifier 'exec' has already been declared/)
+  for (const name of ['github', 'context', 'core', 'glob', 'io', 'exec', 'require']) {
+    assert.throws(() => new AsyncFunction(...injected, `const ${name} = 1`),
+      new RegExp(`Identifier '${name}' has already been declared`))
+  }
+  const workflowDir = path.resolve(__dirname, '../../../.github/workflows')
+  const files = fs.readdirSync(workflowDir).filter(f => f.endsWith('.yml')).sort()
+  let totalUses = 0, inlineCount = 0, aliasCount = 0
+  const rnScripts = new Map()
+  for (const file of files) {
+    const text = fs.readFileSync(path.join(workflowDir, file), 'utf8')
+    const lines = text.split(/\r?\n/)
+    const anchors = new Set([...text.matchAll(/\bwith:\s*&([A-Za-z0-9_-]+)/g)].map(m => m[1]))
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(/^(\s*)(-\s+)?uses:\s*actions\/github-script@/)
+      if (!m) continue
+      totalUses++
+      const stepIndent = m[1].length + (m[2] ? m[2].length : 0)
+      let stepName = ''
+      for (let b = i - 1; b >= 0; b--) {
+        const line = lines[b]
+        if (line.trim() === '' || line.trim().startsWith('#')) continue
+        const indent = line.match(/^(\s*)/)[1].length
+        if (indent < m[1].length - 2) break
+        const nm = line.match(/^\s*(?:-\s+)?name:\s*(.+)$/)
+        if (nm) { stepName = nm[1].trim(); break }
+        if (line.trim().startsWith('-')) break
+      }
+      let scriptLine = -1, blockScalar = false, inlineScript = null, aliasRef = null
+      for (let j = i + 1; j < lines.length; j++) {
+        const line = lines[j]
+        if (line.trim() === '' || line.trim().startsWith('#')) continue
+        const indent = line.match(/^(\s*)/)[1].length
+        if (indent < stepIndent) break
+        if (m[2] && indent === m[1].length && line.trim().startsWith('-')) break
+        const am = line.match(/^\s*with:\s*\*([A-Za-z0-9_-]+)/)
+        if (am) { aliasRef = am[1]; break }
+        const sm = line.match(/^(\s*)script:\s*(.*)$/)
+        if (sm) {
+          scriptLine = j
+          const rest = sm[2].trim()
+          if (rest === '|' || rest === '|-' || rest === '|+') blockScalar = true
+          else inlineScript = rest.replace(/^["']|["']$/g, '')
+          break
+        }
+      }
+      if (aliasRef) {
+        assert.ok(anchors.has(aliasRef), `${file}:${i + 1} references unknown anchor *${aliasRef}`)
+        aliasCount++
+        continue
+      }
+      assert.notEqual(scriptLine, -1, `${file}:${i + 1} actions/github-script step is missing script:`)
+      let script = ''
+      if (blockScalar) {
+        const keyIndent = lines[scriptLine].match(/^(\s*)/)[1].length
+        let contentIndent = null
+        const buf = []
+        for (let k = scriptLine + 1; k < lines.length; k++) {
+          const line = lines[k]
+          if (line.trim() === '') { buf.push(''); continue }
+          const indent = line.match(/^(\s*)/)[1].length
+          if (indent <= keyIndent) break
+          if (contentIndent === null) contentIndent = indent
+          buf.push(line.slice(Math.min(contentIndent, indent)))
+        }
+        script = buf.join('\n')
+      } else {
+        script = inlineScript
+      }
+      inlineCount++
+      assert.doesNotMatch(script, /\bvar\s+(?:require|github|context|core|glob|io|exec)\b/,
+        `${file}:${scriptLine + 1} must not shadow injected actions/github-script parameters with var`)
+      // Compile-only verification under the real action parameter list (never execute untrusted workflow scripts).
+      assert.doesNotThrow(
+        () => new AsyncFunction(...injected, script),
+        `${file}:${scriptLine + 1} failed to parse under actions/github-script wrapper`)
+      if (file === 'rn-execute.yml' && stepName) rnScripts.set(stepName, script)
+    }
+  }
+  assert.ok(totalUses >= 40 && inlineCount >= 35 && inlineCount + aliasCount === totalUses)
+  // Behavioral positive and fail-closed verification of both fixed rn-execute.yml pre-staging guards under the real wrapper.
+  const sha = 'a'.repeat(40), tree = 'b'.repeat(40)
+  for (const [name, expectedErr, checksHead] of [
+    ['Check native capacity, tree and interpreter before staging', /Native tree changed/, false],
+    ['Check validation host before staging', /Validation tree changed/, true],
+  ]) {
+    const script = rnScripts.get(name)
+    assert.ok(script, `Missing rn-execute.yml step: ${name}`)
+    const fn = new AsyncFunction(...injected, 'process', script)
+    const runStub = async ({gitHead = sha, gitTree = tree, capError = null} = {}) => {
+      const calls = [], exported = {}
+      const fakeRequire = id => {
+        if (id === 'node:path') return path
+        if (id === 'node:child_process') {
+          return {
+            execFileSync: (cmd, args, opts) => {
+              calls.push({cmd, args, cwd: opts?.cwd})
+              if (cmd === '/usr/bin/git' && args[1] === 'HEAD') return gitHead + '\n'
+              if (cmd === '/usr/bin/git' && args[1] === 'HEAD^{tree}') return gitTree + '\n'
+              if (cmd === '/bin/bash' && args[0] === '.github/routing/mac-capacity.sh') {
+                if (capError) throw capError
+                return ''
+              }
+              throw Error('Unexpected command: ' + cmd)
+            }
+          }
+        }
+        if (id.endsWith('/.github/routing/main-mac-python.cjs')) return () => ({executable: '/stub/python3.12'})
+        throw Error('Unexpected require: ' + id)
+      }
+      try {
+        await fn(fakeRequire, fakeRequire, undefined, {}, {runId: 99, sha},
+          {exportVariable: (k, v) => { exported[k] = v }}, {}, {}, {},
+          {env: {AXIOM_NATIVE_TREE: tree}})
+      } catch (err) {
+        err.calls = calls
+        err.exported = exported
+        throw err
+      }
+      return {calls, exported}
+    }
+    const ok = await runStub()
+    assert.deepEqual(ok.exported, {AXIOM_MAIN_PYTHON: '/stub/python3.12'})
+    assert.ok(ok.calls.some(c => c.cmd === '/bin/bash' && c.args[0] === '.github/routing/mac-capacity.sh' && c.cwd.endsWith('w99')))
+    await assert.rejects(runStub({gitTree: 'c'.repeat(40)}), err => {
+      assert.match(err.message, expectedErr)
+      assert.deepEqual(err.exported, {})
+      assert.ok(!err.calls.some(c => c.cmd === '/bin/bash'))
+      return true
+    })
+    if (checksHead) {
+      await assert.rejects(runStub({gitHead: 'c'.repeat(40)}), err => {
+        assert.match(err.message, expectedErr)
+        assert.deepEqual(err.exported, {})
+        assert.ok(!err.calls.some(c => c.cmd === '/bin/bash'))
+        return true
+      })
+    }
+    await assert.rejects(runStub({capError: Error('Insufficient disk')}), err => {
+      assert.match(err.message, /Insufficient disk/)
+      assert.deepEqual(err.exported, {})
+      return true
+    })
+  }
+})
