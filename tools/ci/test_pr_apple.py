@@ -602,8 +602,7 @@ class RequestedEventTests(TestCase):
         with self.assertRaises(ValueError):
             run([[]], [], 'completed')
 
-    def test_live_parent(self):
-        import tempfile
+    def parent_fixture(self):
         repo = dict(id=1306396623, full_name=route.REPO)
         actor = dict(id=136231429, login='luckievan')
         base = dict(sha='base', ref='main', repo=repo)
@@ -618,6 +617,86 @@ class RequestedEventTests(TestCase):
                      'commits/refs/pull/7/merge': dict(sha='merge', parents=[base, head]),
                      'runs/11/attempts/1/jobs?per_page=100': dict(total_count=1, jobs=[
                          dict(name='headless / Apple request bundle merge adapter', status='in_progress')])}
+
+        return pr, source, responses
+
+    def test_reviewed_routes_before_dispatch(self):
+        with patch("sys.path", sys.path.copy()):
+            sys.path.insert(0, str(Path(route.__file__).parent))
+            import pr_bundle
+        import tempfile
+        from tools.ci import targets
+        rotation = ['.github/workflows/sdk-preview-release.yml', '.github/workflows/sdk-execute.yml',
+                    'tools/release/tests/release-entry.test.cjs']
+        control = ['.github/workflows/mosapi-preflight.yml', rotation[1], 'docs/sdk-version-pr.md',
+                   'tools/bootstrap_deps.py', 'tools/release/mosapi_preflight.py',
+                   'tools/release/tests/test_mosapi_preflight.py', 'tools/release/tests/test_version_pr.py',
+                   'tools/release/version_pr.py']
+        apple = ['adapter', 'ios-arm64', 'ios-simulator-arm64', 'macos-arm64']
+
+        class BeforePost(Exception):
+            pass
+
+        def exercise(paths, *, extra=None, invalid=None, copies=1, source_change=None):
+            pr, source, responses = self.parent_fixture()
+            pr['changed_files'] = len(paths)
+            source['display_title'] = f'verify #7 main base merge {len(paths)} review'
+            source.update(source_change or {})
+            responses['runs/11'] = source
+            files = [dict(filename=p, status='modified') for p in paths]
+            files[0].update(extra or {})
+            responses['pulls/7/files?per_page=100&page=1'] = files
+            responses['workflows/pr-apple-controller.yml/runs?event=workflow_run&head_sha=base&per_page=100'] = (
+                dict(total_count=1, workflow_runs=[dict(id=99, display_title='Apple request 11')]))
+            suite = paths == control
+            plan = dict(mac='headless' if suite else 'hosted', selected=['headless'] if suite else [],
+                        targets=sorted(targets.mac_consumers.ALL) if suite else [], apple_targets=apple)
+            roles = targets.bundle_roles(plan)
+            self.assertEqual((len(roles), len(','.join(roles))), (14, 157) if suite else (4, 49))
+            prefix = 'headless' if suite else 'mac_bundle'
+            job = dict(id=42, run_id=11, run_attempt=1, head_sha='head', status='in_progress',
+                       name=f"{prefix} / Apple request bundle merge {','.join(roles)}")
+            job.update(invalid or {})
+            responses['runs/11/attempts/1/jobs?per_page=100'] = dict(total_count=copies, jobs=[job]*copies)
+
+            def get(path, body=None, *, actions=True):
+                if body is not None:
+                    self.assertEqual(path, f'workflows/{route.WORKFLOW}/dispatches')
+                    self.assertEqual(body, dict(ref='main', inputs=dict(parent='11', role='bundle',
+                                                                       merge='merge', base='base')))
+                    raise BeforePost
+                return responses[path]
+
+            with tempfile.NamedTemporaryFile() as out, patch.object(route, 'api', get), patch.object(
+                    pr_bundle.route, "api", get), patch.object(route.time, 'sleep'), patch.dict(
+                    route.os.environ, PR_POLICY='03', GITHUB_SHA='base', REVIEW='base:head',
+                    GITHUB_OUTPUT=out.name, GITHUB_RUN_ID='99', GITHUB_WORKSPACE=str(Path(route.__file__).parents[2])):
+                route.prepare(11)
+                output = out.read()
+                if output == b'roles=[]\nmerge=merge\n':
+                    return
+                self.assertEqual(output, b'roles=["bundle"]\nmerge=merge\n')
+                route.dispatch(11, 'bundle', 'merge')
+
+        for paths in (rotation, control):
+            with self.assertRaises(BeforePost):
+                exercise(paths)
+        for paths in (rotation[:-1], rotation + ['docs/sdk-version-pr.md'], rotation + rotation[:1],
+                      rotation[:2] + rotation[:1], ['docs/sdk-version-pr.md']):
+            exercise(paths)
+        exercise(rotation, extra=dict(status='renamed', previous_filename=rotation[0]))
+        exercise(rotation, extra=dict(status='added'))
+        for changes in [dict(copies=2), dict(invalid=dict(head_sha='other')), dict(invalid=dict(run_attempt=2)),
+                        dict(source_change=dict(run_attempt=2)), dict(source_change=dict(head_repository=dict(id=1))),
+                        dict(source_change=dict(head_sha='other')), dict(invalid=dict(run_id=12))]:
+            with self.assertRaises(ValueError):
+                exercise(rotation, **changes)
+        with self.assertRaisesRegex(RuntimeError, 'Missing routing decision'):
+            exercise(rotation, copies=0)
+
+    def test_live_parent(self):
+        import tempfile
+        pr, source, responses = self.parent_fixture()
 
         def run(*pending, **changes):
             reads = iter([dict(source, status='queued', display_title=''),
