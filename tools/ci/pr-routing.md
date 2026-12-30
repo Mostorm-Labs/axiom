@@ -31,4 +31,14 @@ Mac 上传凭据由 pr_evidence.py 绑定作业、轮次、提交、树、随机
 
 [#268 Mac](https://github.com/Mostorm-Labs/axiom/actions/runs/52064756006/job/160986089906) 第 16–19 步安装 6、服务 2、npm 构建 2、原生联测 168 秒，随后联合检查 574 秒。[Web](https://github.com/Mostorm-Labs/axiom/actions/runs/52096470228/job/161087644014) Chrome 探测 9 秒、组合构建消费 442 秒，[MCP](https://github.com/Mostorm-Labs/axiom/actions/runs/52096470228/job/161090608551) 联测 18 秒。旧轮 Mac 曾等 15 分 14 秒零步骤取消。没有将并行机器时间当作关键路径节省。新调度、传输故障及竞态为离线模拟。复用历史匹配 Web 包在开发 Mac 实跑真实 Chrome 导出约 11.6 秒、竞态两例约 5.2 秒和服务检查，未在本地冒充 Ubuntu 或验证新线上调度。
 
-回放用 python -m unittest discover -s tools/ci、node --test .github/routing/*.test.cjs 和受信 history.tsv。回退按提交逆序还原工作流与配套选择器、证据和测试，保留原门禁并重新验证。无需调整线上变量、删除历史制品或重跑旧轮。Home 审核与切换顺序见 [Registry pin handoff](verification-guards.md#registry-pin-handoff)。
+常规 PR 仍校验受信 base 下限，CI 分类代码发生变化时运行分类器单元测试；历史 PR 全量回放不在 PR 分类或门禁中执行。需要时在 Actions 的 **PR history replay** 中选择目标分支并手动运行，任务使用 main 的受信历史清单；失败会显示为该手动任务失败，不阻塞 PR，也没有定时触发。
+
+本地回放需先获取包含历史合并提交的完整仓库，并确保 `origin/main` 是希望采用的受信基线：
+
+```bash
+trusted=$(mktemp -d)
+git archive origin/main tools/ci/policy/history.tsv | tar -x -C "$trusted"
+python3 tools/ci/impact.py --replay --trusted-history "$trusted/tools/ci/policy/history.tsv" > /tmp/axiom-pr-history.jsonl
+```
+
+退出码非零表示历史计划、基线覆盖或来源证据不一致；输出的 JSONL 包含每个成功回放的结果。分类器单元测试可用 `python3 -m unittest discover -s tools/ci`，路由测试可用 `node --test .github/routing/*.test.cjs`。回退按提交逆序还原工作流与配套选择器、证据和测试，保留原门禁并重新验证。无需调整线上变量、删除历史制品或重跑旧轮。Home 审核与切换顺序见 [Registry pin handoff](verification-guards.md#registry-pin-handoff)。

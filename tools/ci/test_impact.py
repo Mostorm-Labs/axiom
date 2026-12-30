@@ -224,13 +224,14 @@ class ImpactTests(Repository):
                     self.assertIn("Linux PR planning", result["reasons"][0]["rule"])
                     start = end
 
-    def test_linux_dispatch_replays_and_requires_ci(self):
+    def test_linux_dispatch_requires_ci_without_historical_replay(self):
         gate = (Path(__file__).resolve().parents[2] / ".github/workflows/pr-gate.yml").read_text()
         classify = gate.split("\n  classify:\n", 1)[1].split("\n  docs:\n", 1)[0]
         ci = gate.split("\n  ci:\n", 1)[1].split("\n  release:\n", 1)[0]
-        for step in ("replay_inputs", "--replay", "--trusted-history", "--floor",
-                     "selection below trusted base"):
+        for step in ("--floor", "selection below trusted base"):
             self.assertIn(step, classify)
+        self.assertNotIn("--replay", gate)
+        self.assertNotIn("--trusted-history", gate)
         for step in ("ubuntu-24.04", "actionlint", "tools.ci.test_impact", "tools.ci.test_classify",
                      "tools.ci.test_scope", "tools.ci.test_pr_gate", "tools/check_docs.py",
                      "tools/check_runtime_abi_manifest.py", "tools/fc08/check_runtime_inputs.py"):
@@ -240,6 +241,19 @@ class ImpactTests(Repository):
         for status in ("failure", "skipped", "cancelled", "success"):
             jobs["ci"] = {"result": status}
             self.assertEqual(check(["ci"], jobs), status == "success")
+
+    def test_historical_replay_is_a_manual_read_only_workflow(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/pr-history-replay.yml").read_text()
+        trigger = workflow.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
+        self.assertIn("workflow_dispatch:", trigger)
+        for event in ("pull_request", "schedule", "push", "workflow_call"):
+            self.assertNotIn(event + ":", trigger)
+        for required in ("contents: read", "ubuntu-24.04", "ref: main", "fetch-depth: 0",
+                         "--replay", "--trusted-history", "tools/ci/policy/history.tsv"):
+            self.assertIn(required, workflow)
+        self.assertNotIn("continue-on-error", workflow)
+        self.assertNotIn("self-hosted", workflow)
 
     def test_trusted_bootstrap_and_next_policy_edit(self):
         for path in PLANNER:

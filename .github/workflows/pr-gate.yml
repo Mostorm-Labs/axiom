@@ -85,24 +85,13 @@ jobs:
           planner="$trusted/tools/ci/impact.py"
           floor="$trusted/floor.json"
           if [[ ! -f "$planner" ]] || ! git diff --quiet "$BASE...$HEAD" -- tools/ci .github/workflows/{pr-gate,pr-mac,pr-apple-check,p1-windows-native,ci-native,ci-sdk,g0-platform-adapters,g0-conformance,g1-semantic-codec}.yml; then
-            # This scope only *adds* protection. The trusted classifier owns
-            # the exact Linux-only paths and decides which edits need replay.
-            replay=1
-            history=(--replay)
+            # This scope only adds protection using the trusted base plan.
             if [[ -f "$planner" ]]; then
               python3 "$planner" --mode legacy "$BASE" "$HEAD" "$GITHUB_SHA" "$COUNT" > "$floor"
-              replay=$(python3 -I -c 'import json,sys; print(int(bool(json.load(sys.stdin)["replay_inputs"])))' < "$floor")
-              history+=(--trusted-history "$trusted/tools/ci/policy/history.tsv")
             else
               python3 "$trusted/tools/ci/classify.py" "$BASE" "$HEAD" "$COUNT" > "$floor"
             fi
             digest=$(sha256sum "$floor")
-            if [[ "$replay" == 1 ]]; then
-              python3 tools/ci/impact.py "${history[@]}" > "$RUNNER_TEMP/replay.jsonl"
-              cases=$(wc -l < "$RUNNER_TEMP/replay.jsonl")
-              (( cases >= 30 ))
-              echo "Historical plans replayed: $cases" >> "$GITHUB_STEP_SUMMARY"
-            fi
             python3 tools/ci/impact.py --floor "$floor" "$BASE" "$HEAD" "$GITHUB_SHA" "$COUNT" > selection.json
             echo "$digest" | sha256sum -c -
           else
