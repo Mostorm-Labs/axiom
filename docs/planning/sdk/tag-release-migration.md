@@ -45,6 +45,13 @@ manifest checks are not connected to the production workflow yet. The reader
 never forwards its GitHub token to redirected artifact storage. An
 unbound draft requires investigation, not automatic overwrite.
 
+`trusted_run.py` supplies a read-only, prospective producer admission check:
+it verifies the permitted actor, original run, source and control ancestry,
+annotated tag, successful admission job and exact CI-01/03 assignment. It does
+not allocate a runner or prove capacity, and is not yet wired into the existing
+producer jobs. The workflow must run the reviewed main control code separately
+from the candidate checkout and preserve the capacity and concurrency checks.
+
 ## Parallel execution design
 
 After source and release identity checks, the protected push owner now selects
