@@ -68,8 +68,12 @@ def produce(repo, revision):
 def split_identity(repo, revision, env):
     """Bind an unsigned build to one protected tag attempt and checkout."""
     from tools.release.version_identity import regression_check, ci_build_number
-    if (not regression_check(env) or env.get("GITHUB_EVENT_NAME") != "push"
-            or env.get("GITHUB_REF_PROTECTED") != "true" or env.get("GITHUB_RUN_ATTEMPT") != "1"
+    from tools.release.apple_source import release as apple_release
+    automatic = env.get("AXIOM_AUTO_APPLE") == "true"
+    if ((automatic and not apple_release(env))
+            or (not automatic and (not regression_check(env) or env.get("GITHUB_REF_PROTECTED") != "true"))
+            or env.get("GITHUB_EVENT_NAME") != "push" or env.get("GITHUB_RUN_ATTEMPT") != "1"
+            or env.get("AXIOM_REGRESSION_SHA") != revision
             or env.get("GITHUB_SHA") != revision or env.get("AXIOM_BUILD_NUMBER") != env.get("GITHUB_RUN_NUMBER")):
         raise ValueError("Untrusted native build identity")
     build = read_identity(repo, env)

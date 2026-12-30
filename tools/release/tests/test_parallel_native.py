@@ -110,3 +110,20 @@ class ParallelNative(unittest.TestCase):
                                  ("GITHUB_REF", "refs/tags/v3.1.1")):
                 with self.subTest(field=field), self.assertRaises(ValueError):
                     producer.split_identity(Path.cwd(), sha, env | {field: value})
+
+    def test_automatic_native_compile_requires_authenticated_ci03_context(self):
+        from tools.release.tests.test_apple_auto_source import AppleAutomaticSource
+        fixture = AppleAutomaticSource()
+        fixture.setUp()
+        env = fixture.env | {'AXIOM_REGRESSION_SHA':fixture.sha}
+        with patch.object(producer, 'read_identity', return_value={'version':'3.1.0','buildNumber':17}), \
+                patch.object(producer.native, 'source_identity', return_value=(fixture.sha, False)), \
+                patch.object(producer.subprocess, 'check_output', return_value=b'c'*40):
+            self.assertEqual(producer.split_identity(Path.cwd(), fixture.sha, env)['run'], '42')
+            for change in ({'AXIOM_REGRESSION_SHA':'b'*40}, {'AXIOM_MAC_SCOPE':'pool'},
+                           {'AXIOM_ADMISSION_PROOF':'{}'}, {'GITHUB_EVENT_NAME':'pull_request'}):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    producer.split_identity(Path.cwd(), fixture.sha, env | change)
+            with self.assertRaises(ValueError):
+                producer.split_identity(Path.cwd(), fixture.sha, env | {
+                    'AXIOM_ADMISSION_PROOF':'{}', 'GITHUB_ACTOR':'luckievan', 'GITHUB_REF_PROTECTED':'true'})
