@@ -29,9 +29,9 @@ if(EMSCRIPTEN AND (CANVAS_RENDER_ENABLE_SKIA_HEADLESS OR
     target_sources(canvas_runtime_render PRIVATE src/webgl_surface_backend.cpp)
 endif()
 
-# Native GPU windows also run the candidate executor without the Web worker profile.
+# Native Metal also runs the candidate executor without the Web worker profile.
 if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND NOT EMSCRIPTEN AND
-   (APPLE OR WIN32 OR AXIOM_CPU_PENDING_ERASE))
+   (APPLE OR AXIOM_CPU_PENDING_ERASE))
   add_executable(axiom_cpu_candidate_executor_tests tests/cpu_candidate_executor_test.cpp)
   target_link_libraries(axiom_cpu_candidate_executor_tests PRIVATE canvas_runtime_render canvas_runtime_interaction CanvasSkia::Skia)
   add_test(NAME G5CpuCandidateExecutor COMMAND axiom_cpu_candidate_executor_tests)

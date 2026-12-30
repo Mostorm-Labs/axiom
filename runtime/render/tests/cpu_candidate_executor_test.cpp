@@ -1,4 +1,3 @@
-#include "canvas/render/native_erase_target.hpp"
 #include "canvas/render/cpu_candidate_executor.hpp"
 #include "../../interaction/src/partial_erase_geometry.hpp"
 #include <chrono>
@@ -11,20 +10,6 @@ using namespace canvas::render;
 using namespace canvas::render::internal;
 
 namespace {
-using Kind = RenderTargetKind;
-using Backend = RenderTargetBackend;
-static_assert(!supportsNativeErase(Kind::kCpuRaster, Backend::kRaster));
-static_assert(!supportsNativeErase(Kind::kGpuWindow, Backend::kWebGL2));
-static_assert(!supportsNativeErase(Kind::kGpuOffscreen, Backend::kOpenGL));
-static_assert(!supportsNativeErase(Kind::kGpuOffscreen, Backend::kD3D12));
-#if defined(_WIN32)
-static_assert(supportsNativeErase(Kind::kGpuWindow, Backend::kD3D12));
-static_assert(!supportsNativeErase(Kind::kGpuWindow, Backend::kOpenGL));
-#elif defined(__APPLE__)
-static_assert(supportsNativeErase(Kind::kGpuWindow, Backend::kMetal));
-static_assert(supportsNativeErase(Kind::kGpuOffscreen, Backend::kMetal));
-#endif
-
 void require(bool result, const char* detail) {
     if (!result) throw std::runtime_error(detail);
 }

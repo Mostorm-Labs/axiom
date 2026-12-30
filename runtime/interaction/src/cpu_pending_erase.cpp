@@ -1,4 +1,3 @@
-#include "canvas/render/native_erase_target.hpp"
 #include "canvas/interaction/canvas_editing_runtime.hpp"
 #include "cpu_pending_erase_state.hpp"
 #include <array>
@@ -14,7 +13,7 @@
 #include <limits>
 #include <map>
 namespace canvas::interaction {
-#if (defined(__EMSCRIPTEN_PTHREADS__) || defined(__APPLE__) || defined(_WIN32)) && defined(CANVAS_RENDER_HAS_SKIA)
+#if (defined(__EMSCRIPTEN_PTHREADS__) || defined(__APPLE__)) && defined(CANVAS_RENDER_HAS_SKIA)
 #define AXIOM_THREADED_ERASE_CANDIDATES
 struct ThreadedEraseBatch {
  struct Target {
@@ -178,11 +177,9 @@ bool CanvasEditingRuntime::bindCpuPendingExecutor(std::array<std::uint64_t,4> ba
 #endif
 }
 void CanvasEditingRuntime::enableNativePendingErase(std::array<std::uint64_t,4> basis) noexcept {
-#if defined(AXIOM_THREADED_ERASE_CANDIDATES) && !defined(__EMSCRIPTEN__)
+#if defined(__APPLE__) && defined(CANVAS_RENDER_HAS_SKIA)
  const auto* provider = activeSurfaceProvider();
- if (cpuPending_ || !provider) return;
- const auto target = provider->describe();
- if (render::internal::supportsNativeErase(target.kind, target.backend) &&
+ if (!cpuPending_ && provider && provider->describe().backend == render::RenderTargetBackend::kMetal &&
      bindPendingErase(basis, 1))
   cpuPending_->native = true;
 #else
