@@ -409,8 +409,6 @@ class SkiaRenderCache final {
     bool cleanRoundStream_=false;
     static SkIRect roundLayerClip(const FramePlan&,const ReferenceTraversalEntry&);
     SkIRect firstRoundDamage(const FramePlan&,const RenderGroupManager::Update&) const;
-    std::size_t drawStreamedSource(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,
-                                   ImageResourceResolver*,SkiaTextResources*);
     void drawStreamedRound(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,
                            ImageResourceResolver*,SkiaTextResources*);
     std::size_t preparationCursor_=0;

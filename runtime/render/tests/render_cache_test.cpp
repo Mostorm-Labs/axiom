@@ -614,10 +614,9 @@ void checkPendingPencilReplay() {
     }
 }
 
-void checkDenseTextureMaskBudget(bool crossing = false) {
+void checkDenseTextureMaskBudget() {
     using Cache = internal::SkiaRenderCache;
-    const auto brush = crossing ? ink::BrushPackageCatalog{}.loadDefault("pencil-compact-v1", 4)
-                                : ink::BrushPackageCatalog{}.loadDefault("chalk-compact-v1", 6);
+    const auto brush = ink::BrushPackageCatalog{}.loadDefault("chalk-compact-v1", 6);
     std::vector<ReferenceTraversalEntry> entries;
     for (unsigned i = 0; i < 7; ++i) {
         auto entry = stroke(920 + i, 12 + 15*i);
@@ -629,11 +628,8 @@ void checkDenseTextureMaskBudget(bool crossing = false) {
             const double x = 24 + k*10;
             semantic::SweptCircleMask mask;
             for (unsigned j = 0; j < 7; ++j) {
-                // The long sweep crosses the layer with most contours outside it.
-                // The short control keeps enough in-layer work to require a yield.
-                const double step = crossing ? 96 : 2;
-                const double y = crossing ? (double(j) - 3) * step + 60 : 12 + 15*i + j * step;
-                mask.segments.push_back({{{x,y},3},{{x,y+step},3},{x,y+step/3},{x,y+2*step/3}});
+                const double y = 5 + j*16;
+                mask.segments.push_back({{{x,y},3},{{x,y+16},3},{x,y+5},{x,y+11}});
             }
             entry.record.eraseMasks.push_back({ObjectId::fromUint64(1000 + i*20 + k), mask});
         }
@@ -652,12 +648,10 @@ void checkDenseTextureMaskBudget(bool crossing = false) {
         cache.begin(demand,&cache,*actual,1,{},false,RenderTargetBackend::kWebGL2);
         return cache.prepare(*actual->getCanvas(),demand,slice,nullptr,nullptr);
     };
-    if (!crossing)
-        require(advance()==Cache::Preparation::kPending && !cache.completedFrame(),
-                "canonical direct texture history bypassed the WebGL mask budget");
+    require(advance()==Cache::Preparation::kPending && !cache.completedFrame(),
+            "canonical direct texture history bypassed the WebGL mask budget");
     require(advance()==Cache::Preparation::kReady && cache.compositePreparedFrame(*actual->getCanvas()),
-            crossing ? "off-layer pencil segments delayed the completed frame" :
-                       "canonical texture mask slice lost its prefix");
+            "canonical texture mask slice lost its prefix");
     Cache oracle;
     oracle.budget = std::make_shared<resources::ResourceBudgetManager>();
     oracle.begin(demand,&oracle,*reference,1,{},true);
@@ -5447,7 +5441,6 @@ int main(int argc,char** argv) {
             checkPendingPencilReplay();
             checkTextureEraseHandoff(false, "pencil-compact-v1", 4);
             checkDenseTextureMaskBudget();
-            checkDenseTextureMaskBudget(true);
             checkGrowingInkStream();
             checkAppendedStrokeNavigation();
             return finishNative(0);

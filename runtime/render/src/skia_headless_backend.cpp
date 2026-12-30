@@ -1081,21 +1081,14 @@ void drawCommand(SkCanvas& canvas, const ReferenceTraversalEntry& entry, ImageRe
     }, entry.command);
 }
 
-void eraseMasks(SkCanvas& canvas, std::span<const semantic::EraseMaskRecord> masks,
-                bool committed = true, std::size_t* culled = nullptr) {
+void eraseMasks(SkCanvas& canvas, std::span<const semantic::EraseMaskRecord> masks, bool committed = true) {
     for (const auto& mask : masks) {
         if (const auto* filled = std::get_if<semantic::FilledPathMask>(&mask.geometry)) {
             internal::drawErasePrimitive(canvas,*filled);
         } else if (const auto* swept = std::get_if<semantic::SweptCircleMask>(&mask.geometry)) {
             // A live prefix may already be composited into retained pixels.
             // Extending a joined path would also change AA outside the damage.
-            if (culled) {
-                const auto clip = SkRect::Make(canvas.getDeviceClipBounds()).makeOutset(2, 2);
-                internal::EraseSweepBatch batch(canvas, &clip);
-                for (const auto& segment : swept->segments) batch.append(segment);
-                batch.flush();
-                *culled += batch.culled();
-            } else if (committed) internal::drawEraseSweep(canvas, swept->segments);
+            if (committed) internal::drawEraseSweep(canvas, swept->segments);
             else for (const auto& segment : swept->segments) internal::drawErasePrimitive(canvas, segment);
         }
     }
@@ -1622,8 +1615,7 @@ void drawReferenceBackgroundToSkCanvas(SkCanvas& canvas,const FramePlan& plan) {
 static void drawReferenceEntry(SkCanvas& canvas, const FramePlan& plan,
     const ReferenceTraversalEntry& entry, const SkMatrix& world, bool hasBackdrop,
     ImageResourceResolver* images, SkiaTextResources* text, SkiaRenderCache* cache,
-    const CompactDeviceGrid* grid, bool legacyHeadless = false, bool coverageOnly = false,
-    std::size_t* culled = nullptr) {
+    const CompactDeviceGrid* grid, bool legacyHeadless = false, bool coverageOnly = false) {
     const auto transform = SkMatrix::Concat(world, matrix(entry.record.transform));
     const bool isolate = shouldIsolateInkEntry(entry, hasBackdrop) || entry.presentationEraseActive ||
                          (plan.isolateEraseMasks && !entry.record.eraseMasks.empty());
@@ -1676,11 +1668,7 @@ static void drawReferenceEntry(SkCanvas& canvas, const FramePlan& plan,
                 ? cache->roundCoverage(canvas,entry,true) : nullptr;
             drawInkBodyToSkCanvas(canvas, entry, images, text, grid, nullptr, false, nullptr, false, body.get(), round);
         }
-        if (culled && directLayer && compact && compact->content.get().stroke.config.algorithmVersion >= 5) {
-            // Only the isolated material layer is cleared. Use its actual device
-            // clip, preserving the original grid, paint and presentation order.
-            eraseMasks(canvas, entry.record.eraseMasks, true, culled);
-        } else drawEraseMasksToSkCanvas(canvas, entry);
+        drawEraseMasksToSkCanvas(canvas, entry);
     } else if (previewMask) {
         canvas.concat(transform);
     }
@@ -1721,17 +1709,6 @@ SkIRect SkiaRenderCache::roundLayerClip(const FramePlan& plan,const ReferenceTra
     const auto local=SkMatrix::Concat(matrix(plan.referenceDrawList.worldToView),matrix(entry.record.transform));
     const auto bounds=device.mapRect(local.mapRect(entryLayerBounds(entry)));
     return bounds.isFinite()&&!bounds.isEmpty()?bounds.makeOutset(4,4).roundOut():SkIRect::MakeEmpty();
-}
-
-std::size_t SkiaRenderCache::drawStreamedSource(SkCanvas& canvas, const FramePlan& plan,
-    const ReferenceTraversalEntry& entry, ImageResourceResolver* images, SkiaTextResources* text) {
-    SkAutoCanvasRestore restore(&canvas, true);
-    scaleToDevice(canvas, plan.frame.metrics);
-    canvas.clipRect(rect(plan.referenceDrawList.viewportClip));
-    std::size_t culled = 0;
-    drawReferenceEntry(canvas, plan, entry, matrix(plan.referenceDrawList.worldToView),
-        requiresInkIsolation(plan), images, text, nullptr, nullptr, false, false, &culled);
-    return culled;
 }
 
 void SkiaRenderCache::drawStreamedRound(SkCanvas& canvas,const FramePlan& plan,

@@ -42,8 +42,7 @@ inline void drawErasePrimitive(SkCanvas& canvas, const semantic::EraseCubicSegme
 // Partition a constant-width run into a few paths with disjoint support.
 class EraseSweepBatch {
 public:
-    explicit EraseSweepBatch(SkCanvas& canvas, const SkRect* clip = nullptr)
-        : canvas_(canvas), matrix_(canvas.getTotalMatrix()), clip_(clip) {}
+    explicit EraseSweepBatch(SkCanvas& canvas) : canvas_(canvas), matrix_(canvas.getTotalMatrix()) {}
 
     void append(const semantic::EraseCubicSegment& s, const SkPath* prepared = nullptr) {
         const float width = float(2 * std::max(s.p0.radius, s.p1.radius));
@@ -68,10 +67,7 @@ public:
         if (slot == runs_.size()) runs_.emplace_back();
         if (slot == used_) ++used_;
         auto& run = runs_[slot];
-        // Decide the slot before culling. Even an invisible contour participates
-        // in partitioning the original sweep into disjoint round-capped paths.
-        if (clip_ && !SkRect::Intersects(bounds, *clip_)) ++culled_;
-        else if (run.bounds.isEmpty() && prepared) run.single = *prepared;
+        if (run.bounds.isEmpty() && prepared) run.single = *prepared;
         else {
             if (!run.single.isEmpty()) { run.path.addPath(run.single); run.single.reset(); }
             appendEraseCubic(run.path, s);
@@ -81,19 +77,17 @@ public:
         end_ = s.p1.position;
         ++count_;
     }
-    std::size_t culled() const noexcept { return culled_; }
     std::size_t submissions() const noexcept { return submissions_; }
     void flush() {
+        submissions_ += used_;
         for (unsigned i = 0; i < used_; ++i) {
             auto& run = runs_[i];
-            run.bounds = SkRect::MakeEmpty();
-            if (run.single.isEmpty() && run.path.countPoints() == 0) continue;
-            ++submissions_;
             if (run.single.isEmpty()) drawEraseStroke(canvas_, run.path.detach(), width_, SkBlendMode::kClear);
             else {
                 drawEraseStroke(canvas_, run.single, width_, SkBlendMode::kClear);
                 run.single.reset();
             }
+            run.bounds = SkRect::MakeEmpty();
         }
         count_ = used_ = 0;
     }
@@ -105,8 +99,6 @@ private:
     };
     SkCanvas& canvas_;
     SkMatrix matrix_;
-    const SkRect* clip_;
-    std::size_t culled_ = 0;
     std::vector<Run> runs_;
     semantic::Vec2 end_{};
     float width_ = 0;
