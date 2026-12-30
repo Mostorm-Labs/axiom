@@ -40,8 +40,9 @@ batch binding against the original same-run manifest and retrieve those original
 artifacts; a plain caller-supplied JSON field is not evidence. `batch_manifest.py` checks the exact manifest bytes against an immutable same-run
 artifact and successful verify-job steps. The workflow must guarantee the
 verify job is its only successful uploader, with overwrite disabled. A narrow
-GitHub upload/finalize transport exists but live state reads, this manifest
-check and the production workflow are not connected yet. An
+GitHub upload/finalize transport and authenticated state reader exist; their
+manifest checks are not connected to the production workflow yet. The reader
+never forwards its GitHub token to redirected artifact storage. An
 unbound draft requires investigation, not automatic overwrite.
 
 ## Parallel execution design
