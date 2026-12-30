@@ -123,6 +123,9 @@ class VersionPR(EvidenceFixture):
             run = dict(self.run, id=checks, head_sha=tip, workflow_id=464187055,
                        path=".github/workflows/pr-gate.yml", updated_at=f"2025-12-{date}T10:00:00Z",
                        display_title=f"verify #{n} main {base} {tested} 6 hosted")
+            if n == 317:
+                run["display_title"] = f"verify #317 main {base} {tested} 8 review"
+                parent = run
             self.responses["actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + tip +
                            "&per_page=100"] = dict(total_count=1, workflow_runs=[run])
             self.responses[f"actions/runs/{checks}/attempts/1/jobs?per_page=100"] = dict(
@@ -177,6 +180,23 @@ class VersionPR(EvidenceFixture):
         deliveries = dict(total_count=1, workflow_runs=[dict(status="completed", id=9)])
         self.responses["actions/workflows/sdk-mosapi.yml/runs?per_page=100"] = deliveries
         now = gate.datetime.now(gate.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        bot = dict(login="github-actions[bot]")
+        child = dict(parent, id=501, actor=bot, triggering_actor=bot, head_sha=gate.CONTROL_MERGE,
+                     head_branch="main", display_title="Apple worker 124 bundle " + "8"*40)
+        worker = dict(name="local bundle", run_id=501, run_attempt=1, head_sha=gate.CONTROL_MERGE,
+                      conclusion="success", runner_id=666, runner_group_id=1, runner_group_name="default",
+                      runner_name="mac-ci-arm64-03-Gin", labels=["self-hosted", "macOS", "ARM64", "mac-ci-arm64-03"])
+        self.responses["actions/workflows/pr-apple-local.yml/runs?event=workflow_dispatch&head_sha=" +
+                       gate.CONTROL_MERGE + "&per_page=100"] = dict(total_count=1, workflow_runs=[child])
+        self.responses["actions/runs/501/attempts/1/jobs?per_page=100"] = dict(total_count=1, jobs=[worker])
+        current = dict(self.responses["pulls/317"], state="open", merged=False)
+        variables = dict(AXIOM_APPLE_POOL="reviewed-existing-v1", AXIOM_PR_MAC_POLICY="03",
+                         AXIOM_APPLE_REVIEW=gate.CONTROL_MERGE + ":" + head)
+        gate.apple_admission(current, head, variables)
+        for change in (dict(AXIOM_APPLE_REVIEW=""), dict(AXIOM_APPLE_REVIEW="stale:" + head),
+                       dict(AXIOM_PR_MAC_POLICY="02"), dict(AXIOM_APPLE_POOL="")):
+            with self.assertRaises(ValueError):
+                gate.apple_admission(current, head, dict(variables, **change))
         receipt = dict(self.run, id=500, head_sha=self.main, path=".github/workflows/mosapi-preflight.yml",
                        event="workflow_dispatch", head_branch="main", actor=user, triggering_actor=user,
                        created_at=now, updated_at=now)
@@ -193,6 +213,11 @@ class VersionPR(EvidenceFixture):
         self.assertEqual(source()[0], policy)
         self.run.update(workflow_id=464187055, path=".github/workflows/pr-gate.yml")
         gate.query_source(self.main)
+        for obj, change in [(worker, dict(runner_id=490)), (worker, dict(runner_group_id=3)),
+                            (child, dict(run_attempt=2)), (parent, dict(run_attempt=2)),
+                            (parent, dict(display_title=parent["display_title"].replace("review", "hosted")))]:
+            with patch.dict(obj, change), self.assertRaises(ValueError):
+                source()
         with patch.dict(self.responses, {"deployments?environment=sdk-mosapi-v2.12.1&per_page=1": [{}]}), self.assertRaises(ValueError):
             source()
         with patch.dict(receipt, created_at=self.pr["merged_at"], updated_at=self.pr["merged_at"]):

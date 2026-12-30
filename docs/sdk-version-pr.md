@@ -65,7 +65,12 @@ python3 -B -m tools.release.version_pr control-check，核回精确头才允许�
 任何冲突、缺失、异议或新头都须停下对账，禁止沿用旧记录。
 
 从 #315 实合 340440587b54c15fae6a0aafc1df28f914bdcc9c 直接双亲合入
-本仓 #317 ci-126-mosapi-readonly。受信操作员先对照独立技术核验原始结论检查精确末头、
+本仓 #317 ci-126-mosapi-readonly。#317 新头独立核验并预登记精确 base:head 后，
+推送前从该干净检出运行 python3 -B -m tools.release.version_pr apple-check。
+该命令只读核对同仓、账号、前一头、尚无检查、受审池及 03 策略和登记。
+正常推送一次触发 synchronize，保留登记直到子作业验证结束。签验只接受首轮
+review 和对应本地 bundle 在 Default 组 1 的 666 成功。托管回退及重跑均不可替代。
+受信操作员先对照独立技术核验原始结论检查精确末头、
 唯一成功首轮和八文件范围（含托管 Mac PR 的锁定核心依赖下载修复），按仓库规则由 luckievan 锁头合入。签前和标签验证
 从实际父提交重读两次控制合入的签验、双亲同树、检查、异议和范围，
 #315 的审定不授权后续变更。新基线不能沿用 #316 或其检查结果。

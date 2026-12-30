@@ -363,6 +363,52 @@ ADDITIONS = {"tools/release/mosapi_preflight.py", "tools/release/tests/test_mosa
              ".github/workflows/mosapi-preflight.yml"}
 
 
+def apple_admission(pr, head, variables):
+    require(pr["number"] == 317 and pr["state"] == "open" and not pr["draft"] and owner(pr["user"])
+            and pr["base"]["repo"]["id"] == pr["head"]["repo"]["id"] == RID
+            and pr["base"]["ref"] == "main" and pr["base"]["sha"] == CONTROL_MERGE
+            and pr["head"]["ref"] == "ci-126-mosapi-readonly" and pr["head"]["sha"] != head)
+    require(variables.get("AXIOM_APPLE_POOL") == "reviewed-existing-v1"
+            and variables.get("AXIOM_PR_MAC_POLICY") == "03"
+            and variables.get("AXIOM_APPLE_REVIEW") == CONTROL_MERGE + ":" + head)
+
+
+def apple_check():
+    """Read-only last check before the synchronize event snapshots PR routing."""
+    from tools.release.trusted_pin import git
+    head = git("rev-parse", "HEAD").decode().strip()
+    require(not git("status", "--porcelain") and git("branch", "--show-current").strip() == b"ci-126-mosapi-readonly")
+    require(owner(json.loads(subprocess.check_output(["gh", "api", "user"]))))
+    maintainer("luckievan")
+    require(api("branches/main")["commit"]["sha"] == CONTROL_MERGE)
+    pr = api("pulls/317")
+    require(git("show", "-s", "--format=%P", head).decode().strip() == pr["head"]["sha"])
+    require(api("actions/workflows/pr-gate.yml/runs?head_sha=" + head)["total_count"] == 0)
+    names = ("AXIOM_APPLE_POOL", "AXIOM_PR_MAC_POLICY", "AXIOM_APPLE_REVIEW")
+    apple_admission(pr, head, {name: api("actions/variables/" + name)["value"] for name in names})
+    print(CONTROL_MERGE + ":" + head)
+
+
+def apple_receipt(parent, tested):
+    path = "actions/workflows/pr-apple-local.yml/runs?event=workflow_dispatch&head_sha=" + CONTROL_MERGE
+    page = api(path + "&per_page=100")
+    require(page["total_count"] == len(page["workflow_runs"]))
+    title = f"Apple worker {parent} bundle {tested}"
+    child, = [r for r in page["workflow_runs"] if r["display_title"] == title]
+    require(child["repository"]["id"] == child["head_repository"]["id"] == RID
+            and child["head_sha"] == CONTROL_MERGE and child["head_branch"] == "main"
+            and child["actor"]["login"] == child["triggering_actor"]["login"] == "github-actions[bot]"
+            and child["run_attempt"] == 1 and child["conclusion"] == "success")
+    jobs = api(f"actions/runs/{child['id']}/attempts/1/jobs?per_page=100")
+    job, = jobs["jobs"]
+    require(jobs["total_count"] == 1 and job["run_id"] == child["id"] and job["run_attempt"] == 1
+            and job["name"] == "local bundle" and job["head_sha"] == CONTROL_MERGE
+            and job["conclusion"] == "success" and job["runner_id"] == 666
+            and job["runner_group_id"] == 1 and job["runner_group_name"] == "default"
+            and job["runner_name"] == "mac-ci-arm64-03-Gin"
+            and set(job["labels"]) == {"self-hosted", "macOS", "ARM64", "mac-ci-arm64-03"})
+
+
 def verify_extension(base):
     # Resolve the signed control merge from GitHub, never from candidate input.
     link, = api(f"commits/{base}/pulls")
@@ -377,7 +423,9 @@ def verify_extension(base):
     run, = runs["workflow_runs"]
     tested = run["display_title"].split()[4]
     require(re.fullmatch("[0-9a-f]{40}", tested))
+    require(run["display_title"].endswith(" 8 review"))
     lineage(pr, number, base, CONTROL_MERGE, tip, tested, run["id"])
+    apple_receipt(run["id"], tested)
     reviews = api(f"pulls/{number}/reviews?per_page=100")
     require(len(reviews) < 100)
     no_objections(reviews)
@@ -573,7 +621,9 @@ def trusted(sha, tested, checks, issued=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["extension-check"]:
+    if sys.argv[1:] == ["apple-check"]:
+        apple_check()
+    elif sys.argv[1:] == ["extension-check"]:
         sha = os.environ["GITHUB_SHA"]
         query_source(sha)
         delivery_idle()
