@@ -99,6 +99,31 @@ int main(){
   const auto plan=FramePlanBuilder::build(frame,refs,background);assert(plan);
   SkiaRenderer renderer;
   const NavigationSourceQuery query=[&](const auto&,auto& entries,NavigationSourceDiagnostics& d){entries=refs.entries;d.sceneStamped=true;d.semanticGeneration=2;d.sceneRevision=2;return true;};
+  {
+    SkiaRenderer retained;
+    assert(retained.renderFrame(provider, plan.value()).code == BackendSubmissionCode::kAccepted);
+    const NavigationBackdrop backdrop{plan.value().background, plan.value().colorMode};
+    const auto navigate = [&](const FrameState& current, const NavigationBackdrop& policy) {
+        return retained.renderNavigation(provider, {1,0,0}, current, query, false, nullptr, {},
+                                         nullptr, false, nullptr, {}, nullptr, &policy).code;
+    };
+    assert(navigate(frame, backdrop) == BackendSubmissionCode::kAccepted);
+    assert(retained.navigationWork().presented);
+    const auto count = provider.presentCount();
+    auto changed = backdrop;
+    changed.background.color[1] = .2F;
+    assert(navigate(frame, changed) != BackendSubmissionCode::kAccepted);
+    changed = backdrop;
+    changed.colorMode = foundation::BoardColorMode::kDark;
+    assert(navigate(frame, changed) != BackendSubmissionCode::kAccepted);
+    const FrameState edited{frame.viewId,frame.camera,frame.worldViewport,frame.metrics,
+        frame.sceneGeneration,SceneRevision{3},frame.surfaceGeneration,frame.metricsGeneration,
+        frame.frameId,frame.viewportClip};
+    assert(navigate(edited, backdrop) != BackendSubmissionCode::kAccepted);
+    retained.invalidatePresentationResources();
+    assert(navigate(frame, backdrop) != BackendSubmissionCode::kAccepted);
+    assert(provider.presentCount() == count);
+  }
   bool presented=false;
   for(unsigned i=0;i<8192&&!presented;++i){const auto r=renderer.renderNavigation(provider,{1,0,0},frame,query,false,nullptr,{},&plan.value());assert(r.code!=BackendSubmissionCode::kRejected);presented=renderer.navigationWork().presented;}
   assert(presented);const auto before=provider.presentCount();
