@@ -22,7 +22,7 @@ def get_json(*args):
  except ValueError as e:raise RuntimeError('invalid npm registry response') from e
  if value is None:raise RuntimeError('empty registry evidence')
  return value
-def publish_exact(archive,version,tag,*,name=NAME,allow_first=True,recovery_tag=None,allow_newer_latest=False):
+def publish_exact(archive,version,tag,*,name=NAME,allow_first=True,recovery_tag=None,allow_newer_latest=False,allow_empty=False):
  if not os.environ.get('NODE_AUTH_TOKEN'):raise RuntimeError('npm credentials are unavailable')
  auth=npm('whoami')
  if auth.returncode:raise RuntimeError('npm authentication failed')
@@ -42,10 +42,12 @@ def publish_exact(archive,version,tag,*,name=NAME,allow_first=True,recovery_tag=
  if parent is None:
   if not allow_first or spec not in os.environ.get('FIRST_PUBLISH','').split(','):raise RuntimeError('unconfirmed first publication')
  elif (not isinstance(parent,dict) or parent.get('name')!=name or not isinstance(parent.get('versions'),list)
-       or not parent['versions'] or not all(isinstance(v,str) and v for v in parent['versions'])
+       or (not parent['versions'] and not allow_empty)
+       or not all(isinstance(v,str) and v for v in parent['versions'])
        or version in parent['versions'] or not isinstance(parent.get('dist-tags'),dict)
+       or (not parent['versions'] and parent['dist-tags'])
        or version in parent['dist-tags'].values()):raise RuntimeError('ambiguous registry absence')
- if parent is not None and tag=='latest' and allow_newer_latest:
+ if parent is not None and parent['versions'] and tag=='latest' and allow_newer_latest:
   latest=parent['dist-tags'].get('latest')
   if not latest_at_least(latest,latest):raise RuntimeError('unverifiable latest tag')
   if latest_at_least(latest,version) and latest!=version:

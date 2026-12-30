@@ -75,6 +75,35 @@ class AutoRegistryTests(unittest.TestCase):
         self.assertEqual(result[registry_preflight.WEB], 'already-published-identical')
         self.assertEqual(set(result), set(self.candidates))
 
+    def test_first_selected_initialized_package_uses_current_batch(self):
+        namespace = registry_preflight.PROTOCOL
+        def scope(packages):
+            return {name+'@'+version:('empty initialized' if name == namespace else 'available')
+                    for name,version in packages.items()}
+        def publish(path, version, tag, *, name, allow_first, recovery_tag, allow_newer_latest, allow_empty=False):
+            self.assertEqual(allow_empty,name == namespace)
+            return self.publish(path,version,tag,name=name,allow_first=allow_first,
+                                recovery_tag=recovery_tag,allow_newer_latest=allow_newer_latest)
+        result=self.run_delivery(preflight=scope,publish=publish)
+        self.assertEqual(set(result),set(self.candidates))
+        self.events.clear()
+        candidates={name:item for name,item in self.candidates.items() if name != registry_preflight.MCP}
+        self.run_delivery(candidates=candidates,include_mcp=False,preflight=scope,publish=publish)
+        self.assertNotIn(('publish',registry_preflight.MCP),self.events)
+        def bad(packages): return {name+'@'+version:('empty initialized' if name == registry_preflight.WEB else 'available') for name,version in packages.items()}
+        with self.assertRaises(ValueError): self.run_delivery(preflight=bad,publish=publish)
+
+    def test_first_mcp_namespace_is_scoped_to_the_selected_package(self):
+        def scope(packages):
+            return {name+'@'+version:('empty initialized' if name == registry_preflight.MCP else 'available')
+                    for name,version in packages.items()}
+        def publish(path, version, tag, *, name, allow_first, recovery_tag, allow_newer_latest, allow_empty=False):
+            self.assertEqual(allow_empty,name == registry_preflight.MCP)
+            return self.publish(path,version,tag,name=name,allow_first=allow_first,
+                                recovery_tag=recovery_tag,allow_newer_latest=allow_newer_latest)
+        result=self.run_delivery(preflight=scope,publish=publish)
+        self.assertEqual(result[registry_preflight.MCP],'published-and-verified')
+
     def test_existing_different_bytes_stop_without_overwrite(self):
         self.uploaded[registry_preflight.WEB] = '0' * 64
         with self.assertRaises(ValueError):

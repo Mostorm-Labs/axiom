@@ -8,6 +8,7 @@ permissions:
   contents: read
   actions: read
   pull-requests: read
+  deployments: read
 jobs:
   admission:
     if: >-
@@ -53,6 +54,8 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_REGISTRY_READ_TOKEN }}
           AXIOM_RELEASE_RECIPIENT: ${{ vars.AXIOM_RELEASE_RECIPIENT }}
           AXIOM_RELEASE_RETENTION_DAYS: ${{ vars.AXIOM_RELEASE_RETENTION_DAYS }}
+          MOSAPI_ENABLED: ${{ vars.MOSAPI_ENABLED }}
+          AXIOM_EMPTY_NAMESPACES: ${{ vars.AXIOM_EMPTY_NAMESPACES }}
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
         run: python3 -m tools.release.tag_snapshot

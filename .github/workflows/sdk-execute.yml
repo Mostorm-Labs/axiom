@@ -2080,6 +2080,7 @@ jobs:
       contents: write
       actions: read
       checks: read
+      deployments: read
     outputs:
       release_id: ${{ steps.publish.outputs.release_id }}
       manifest_digest: ${{ steps.publish.outputs.manifest_digest }}
@@ -2138,6 +2139,7 @@ jobs:
           AXIOM_EXPECTED_RECIPIENT: ${{ needs.identity.outputs.recipient }}
           AXIOM_SEALED_IDENTITY: ${{ secrets.AXIOM_RELEASE_IDENTITY }}
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+          AXIOM_EMPTY_NAMESPACES: ${{ vars.AXIOM_EMPTY_NAMESPACES }}
           DELIVERY_FILES: ${{ needs.verify-release.outputs.files }}
           METADATA: ${{ needs.verify-release.outputs.metadata }}
           INCLUDE_MCP: ${{ needs.identity.outputs.include_mcp }}

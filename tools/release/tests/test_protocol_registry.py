@@ -22,6 +22,25 @@ class RegistryTests(unittest.TestCase):
   responses=iter([self.result('user'),self.result({'error':{'code':'E404'}},1),self.result({'name':r.NAME,'versions':['2.2.0'],'dist-tags':{'latest':'2.2.0'}}),self.result({}),self.result(self.value),self.result({'latest':'2.3.0'})])
   with patch.object(r,'npm',side_effect=lambda *args:next(responses)) as calls:self.assertEqual(r.publish_exact(self.p,'2.3.0','latest'),'published-and-verified');self.assertEqual(calls.call_count,6)
  @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
+ def test_empty_initialized_namespace_publishes_first_candidate_only_when_authorized(self):
+  missing=self.result({'error':{'code':'E404'}},1)
+  parent=self.result({'name':r.NAME,'versions':[],'dist-tags':{}})
+  with patch.object(r,'npm',side_effect=[self.result('user'),missing,parent]) as calls,self.assertRaises(RuntimeError):
+   r.publish_exact(self.p,'2.3.0','latest',allow_first=False)
+  self.assertEqual(calls.call_count,3)
+  responses=[self.result('user'),missing,parent,self.result({}),self.result(self.value),self.result({'latest':'2.3.0'})]
+  with patch.object(r,'npm',side_effect=responses) as calls:
+   self.assertEqual(r.publish_exact(self.p,'2.3.0','latest',allow_first=False,allow_empty=True,allow_newer_latest=True),'published-and-verified')
+   self.assertIn('--tag=latest',calls.call_args_list[3].args)
+  forbidden=self.result({'error':{'code':'E403'}},1)
+  with patch.object(r,'npm',side_effect=[self.result('user'),missing,parent,forbidden,missing]) as calls,self.assertRaises(RuntimeError):
+   r.publish_exact(self.p,'2.3.0','latest',allow_first=False,allow_empty=True)
+  self.assertEqual(calls.call_count,5)
+  hidden=self.result({'error':{'code':'E404'}},1)
+  with patch.object(r,'npm',side_effect=[self.result('user'),missing,hidden]) as calls,self.assertRaises(RuntimeError):
+   r.publish_exact(self.p,'2.3.0','latest',allow_first=False,allow_empty=True)
+  self.assertEqual(calls.call_count,3)
+ @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
  def test_identical_never_republishes(self):
   responses=iter([self.result('user'),self.result(self.value),self.result({'latest':'2.3.0'})])
   with patch.object(r,'npm',side_effect=lambda *args:next(responses)) as calls:self.assertEqual(r.publish_exact(self.p,'2.3.0','latest'),'already-published-identical');self.assertEqual(calls.call_count,3)

@@ -95,6 +95,8 @@ def main(environ):
     event = trusted_run.event_from_environment(environ)
     trusted_run.admit(event, 'publisher', api=reader.api)
     identity, facts = round_evidence.collect(event, api=reader.api)
+    from tools.release import registry_preflight
+    registry_preflight.verify_namespaces(reader.api, 'axiom-release-publish', environ.get('AXIOM_EMPTY_NAMESPACES', ''))
     temp = Path(environ['RUNNER_TEMP'])
     run = environ['GITHUB_RUN_ID']
     if not temp.is_absolute() or not temp.is_dir() or temp.is_symlink() or not re.fullmatch('[1-9][0-9]*', run):

@@ -16,8 +16,9 @@ def publication_source(*, event, identity, digest, release_id, api):
     if run == identity['run'] and attempt == identity['attempt']:
         return None
     data = api(f'actions/runs/{run}/attempts/{attempt}')
-    actor = data['actor']
-    version_release.maintainer(api, {'login':actor['login'], 'id':actor['id'], 'type':'User'})
+    actor, trigger = data['actor'], data['triggering_actor']
+    version_release.run_actors(api, {'actor':actor['login'], 'actor_id':actor['id'],
+                                    'triggering_actor':trigger['login']}, data)
     main = api('branches/main')['commit']['sha']
     sha = data['head_sha']
     if (data['id'] != run or data['run_attempt'] != attempt or data['status'] != 'completed'

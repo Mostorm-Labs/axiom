@@ -1,6 +1,6 @@
 """Fail-closed validation of producer jobs from a trusted Actions API response.
 
-This prospective policy is not wired to publication. It verifies the required
+This policy verifies the required
 steps ran in the same attempt; artifact bytes and product signatures still need
 independent validation before publication.
 """

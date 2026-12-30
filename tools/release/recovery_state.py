@@ -1,7 +1,7 @@
 """Read and authenticate the live state used for a same-batch upload resume.
 
 API and download callbacks must use authenticated GitHub responses. This
-module performs no writes and is not yet connected to the publication workflow.
+module performs no writes and supplies the publication and recovery workflows.
 """
 import hashlib
 import re

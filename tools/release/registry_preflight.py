@@ -119,7 +119,7 @@ def get(path):
         connection.close()
 
 
-def inspect(name, version, first, read, *, legacy_control=True):
+def inspect(name, version, first, read, *, legacy_control=True, reserved_empty=False):
     path = '/' + name.replace('/', '%2f')
     status, package = read(path)
     code, exact = read(path + '/' + version)
@@ -137,18 +137,19 @@ def inspect(name, version, first, read, *, legacy_control=True):
             return 'first creation'
         return 'unknown'
     versions = package.get('versions')
-    if package.get('name') != name or not isinstance(versions, dict) or not versions:
+    if (package.get('name') != name or not isinstance(versions, dict)
+            or (not versions and (legacy_control or not reserved_empty or name not in (PROTOCOL, MCP)))):
         return 'unknown'
     if legacy_control and name == WEB and CONTROL not in versions:
         return 'unknown'
     tags = package.get('dist-tags', {})
-    if not isinstance(tags, dict):
+    if not isinstance(tags, dict) or (not versions and ('dist-tags' not in package or tags)):
         return 'unknown'
     if version in versions or version in tags.values():
         return 'occupied'
     if first or exact['error'] != f"this version doesn't exist: {version}":
         return 'unknown'
-    return 'available'
+    return 'empty initialized' if not versions else 'available'
 
 
 def check(packages, confirmed, read=get):
@@ -169,14 +170,38 @@ def check(packages, confirmed, read=get):
     return results
 
 
-def check_auto(packages, confirmed='', read=get):
+def reserved_namespaces(value):
+    """An administrator may attest pre-created, empty, access-controlled namespaces."""
+    if not isinstance(value, str): raise ValueError('Invalid initialized namespace configuration')
+    names = value.split(',') if value else []
+    if len(names) != len(set(names)) or not set(names) <= {PROTOCOL, MCP}:
+        raise ValueError('Invalid initialized namespace configuration')
+    return set(names)
+
+
+def verify_namespaces(api, environment, value):
+    """Require nonempty attestations to come from this protected environment."""
+    names = reserved_namespaces(value)
+    if not names:
+        return names
+    if environment not in ('axiom-release-preflight', 'axiom-release-publish'):
+        raise ValueError('Unexpected namespace attestation environment')
+    record = api('environments/'+environment+'/variables/AXIOM_EMPTY_NAMESPACES')
+    if not isinstance(record, dict) or record.get('name') != 'AXIOM_EMPTY_NAMESPACES' or record.get('value') != value:
+        raise ValueError('Namespace attestation is not environment-scoped')
+    return names
+
+
+def check_auto(packages, confirmed='', read=get, *, namespaces=None):
     """Verify registry visibility without a per-version operator assertion.
 
-    Missing packages remain unknown: an authenticated 404 alone cannot prove
-    that a private package does not exist or that the caller can publish it.
+    A 404 alone never proves absence or permission. An administrator may
+    attest an initialized empty namespace only when current authenticated
+    metadata explicitly identifies it and shows no versions or tags.
     """
     if confirmed:
         raise ValueError('Automatic admission cannot attest first creation')
+    reserved = reserved_namespaces(os.environ.get('AXIOM_EMPTY_NAMESPACES', '') if namespaces is None else namespaces)
     status, user = read('/-/whoami')
     if status != 200 or not isinstance(user.get('username'), str) or not user['username'].strip():
         raise ValueError('Authentication failed')
@@ -193,7 +218,7 @@ def check_auto(packages, confirmed='', read=get):
     status, exact = read(path + '/' + sample)
     if status != 200 or exact.get('name') != WEB or exact.get('version') != sample:
         raise ValueError('Scope check failed')
-    return {name + '@' + version: inspect(name, version, False, read, legacy_control=False)
+    return {name + '@' + version: inspect(name, version, False, read, legacy_control=False, reserved_empty=name in reserved)
             for name, version in packages.items()}
 
 

@@ -52,6 +52,30 @@ class TagSnapshot(unittest.TestCase):
             return tag_snapshot.collect(event=event or self.event, api=read,
                 registry_check=lambda *_: self.fixture.args["package_status"])
 
+    def test_empty_namespace_attestation_must_match_both_environment_variables(self):
+        import os
+        name='@mostorm/axiom-protocol'
+        for env in ('axiom-release-preflight','axiom-release-publish'):
+            self.paths['environments/'+env+'/variables/AXIOM_EMPTY_NAMESPACES']={
+                'name':'AXIOM_EMPTY_NAMESPACES','value':name}
+        with patch.dict(os.environ,{'AXIOM_EMPTY_NAMESPACES':name}):
+            self.assertEqual(self.run_snapshot()['version'],'3.1.0')
+            self.paths['environments/axiom-release-publish/variables/AXIOM_EMPTY_NAMESPACES']['value']=''
+            with self.assertRaises(ValueError): self.run_snapshot()
+
+    def test_enabled_mosapi_requires_a_fixed_main_only_environment(self):
+        name = 'axiom-release-mosapi'
+        self.paths['environments/'+name] = self.fixture.args['environment'] | {'name':name}
+        path = 'environments/'+name+'/deployment-branch-policies?per_page=100'
+        self.paths[path] = {'total_count':1,'branch_policies':[{'type':'branch','name':'main'}]}
+        event = self.event | {'mosapi_enabled':True}
+        self.assertEqual(self.run_snapshot(event)['version'],'3.1.0')
+        self.paths[path]['branch_policies'][0]['name'] = '*'
+        with self.assertRaises(ValueError): self.run_snapshot(event)
+        # A disabled optional mirror imposes no additional environment dependency.
+        del self.paths['environments/'+name]
+        self.assertEqual(self.run_snapshot()['version'],'3.1.0')
+
     def test_complete_snapshot(self):
         self.assertEqual(self.run_snapshot()["checks"], 17)
 

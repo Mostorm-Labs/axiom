@@ -88,6 +88,15 @@ class TagAdmission(unittest.TestCase):
         bad['branch_policies'][1]['name'] = '*'
         with self.assertRaises(ValueError): tag_admission.protected_environment(base,bad)
 
+    def test_only_selected_initialized_namespaces_may_have_no_versions(self):
+        args = copy.deepcopy(self.args)
+        args['package_status'][registry_preflight.PROTOCOL+'@3.1.0'] = 'empty initialized'
+        self.assertEqual(self.admit(args)['version'],'3.1.0')
+        args['package_status'][registry_preflight.WEB+'@3.1.0'] = 'empty initialized'
+        with self.assertRaises(ValueError): self.admit(args)
+        args['package_status'][registry_preflight.MCP+'@3.1.0'] = 'empty initialized'
+        with self.assertRaises(ValueError): self.admit(args)
+
     def test_unrelated_draft_does_not_block_a_new_release(self):
         args = copy.deepcopy(self.args)
         args['releases'] = [{'draft': True, 'tag_name': 'v2.0.0'}]

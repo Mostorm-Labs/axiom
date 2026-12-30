@@ -3,7 +3,7 @@
 The verifier requires authenticated job and artifact API responses and an
 immutable same-run Actions artifact upload by the completed verify job. The
 caller must obtain the release asset bytes from the matching live release.
-This module is not connected to a production workflow.
+The publication and recovery workflows use this verifier.
 """
 import io
 import hashlib

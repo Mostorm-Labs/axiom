@@ -34,7 +34,7 @@ class NotificationRecoveryTests(unittest.TestCase):
         actor = {'login':'alice','id':555,'type':'User'}
         run = dict(id=43,run_attempt=2,status='completed',conclusion='success',event='workflow_dispatch',
                    path='.github/workflows/release-recovery.yml',head_branch='main',head_sha=sha,
-                   repository={'id':1306396623},head_repository={'id':1306396623},actor=actor)
+                   repository={'id':1306396623},head_repository={'id':1306396623},actor=actor,triggering_actor=actor)
         job = {'id':99,'name':'Resume same-batch publication'}
         proof = f"Verified recovered batch {identity['run']}/{identity['attempt']}/{sha}/{digest}/10"
         paths = {'actions/runs/43/attempts/2':run, 'collaborators/alice/permission':{'permission':'maintain','user':actor},

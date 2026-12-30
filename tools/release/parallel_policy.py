@@ -1,4 +1,4 @@
-"""Prospective parallel release DAG policy; not wired to production.
+"""Parallel release DAG policy for authenticated same-attempt facts.
 
 Facts must come from trusted current-attempt GitHub job results. Evaluation is
 read-only and cannot start jobs, access signing identities, or publish anything.

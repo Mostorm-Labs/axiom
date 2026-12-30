@@ -1,8 +1,8 @@
-"""Collect read-only inputs for the future tag admission policy.
+"""Collect read-only inputs for tag admission.
 
 Only a trusted workflow at the exact main revision may call this function.
 It makes GET requests via the established release API and performs no writes.
-This module is not connected to any production workflow.
+The tag workflow calls this module before publication.
 """
 import re
 import json
@@ -92,7 +92,8 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
                 or not parts[5].isdigit() or parts[6] != "linux"):
             raise ValueError("Invalid PR validation identity")
         environments = {}
-        for name in tag_admission.FIXED_ENVIRONMENTS:
+        names = tag_admission.FIXED_ENVIRONMENTS + (tag_admission.OPTIONAL_ENVIRONMENTS if event.get('mosapi_enabled') is True else ())
+        for name in names:
             info = api("environments/" + name)
             policies = api("environments/" + name + "/deployment-branch-policies?per_page=100")
             tag_admission.protected_environment(info, policies, name)
@@ -100,6 +101,9 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
         environment, policy = environments[tag_admission.ENVIRONMENT]
         releases = pagination.collect(api, "releases?per_page=100")
         packages = registry_preflight.coordinates_at(context['sha'])
+        configured = os.environ.get('AXIOM_EMPTY_NAMESPACES', '')
+        for name in ('axiom-release-preflight', 'axiom-release-publish'):
+            registry_preflight.verify_namespaces(api, name, configured)
         statuses = registry_check(packages, "")
         result = tag_admission.admit(context=context, tag_object=tag_object, main_sha=main, main_contains_sha=True, version=tag[1:],
                                      tested=parts[4], checks=run["id"], environment=environment,
@@ -131,6 +135,8 @@ def event_from_environment(environ):
                 workflow_ref=environ["GITHUB_WORKFLOW_REF"],
                 workflow_sha=environ["GITHUB_WORKFLOW_SHA"], control_sha=environ["CONTROL_SHA"],
                 control_ref=environ["CONTROL_REF"])
+    if environ.get("MOSAPI_ENABLED", "").lower() == "true":
+        event["mosapi_enabled"] = True
     if environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch':
         event['dispatch_inputs'] = payload['inputs']
     return event

@@ -18,6 +18,7 @@ def main(environ):
     reader = github_read.GitHubRead(token)
     event = recovery_admission.event_from_environment(environ)
     identity, facts = recovery_admission.collect(event, api=reader.api)
+    registry_preflight.verify_namespaces(reader.api, 'axiom-release-publish', environ.get('AXIOM_EMPTY_NAMESPACES', ''))
     checkout = subprocess.check_output(['git', '--no-replace-objects', 'rev-parse', 'HEAD'], text=True).strip()
     if checkout != identity['sha']:
         raise ValueError('Recovery checkout differs from original source')

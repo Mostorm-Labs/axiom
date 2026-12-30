@@ -63,6 +63,7 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
+      deployments: read
     uses: Mostorm-Labs/axiom/.github/workflows/tag-admission-shadow.yml@main
 
   sdk:
@@ -79,6 +80,7 @@ jobs:
       checks: read
       contents: write
       statuses: write
+      deployments: read
     uses: Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@main
     # Only verify and release environments supply the handoff identity. Never forward it to RN.
     secrets:

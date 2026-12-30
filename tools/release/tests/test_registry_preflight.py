@@ -53,6 +53,38 @@ class RegistryTests(unittest.TestCase):
         self.assertFalse(any('axiom-mcp' in path for path in seen))
         self.assertEqual(result[registry.PROTOCOL+'@'+packages[registry.PROTOCOL]], 'unknown')
 
+    def test_administrator_initialized_empty_namespaces_need_current_visible_metadata(self):
+        for name in (registry.PROTOCOL, registry.MCP):
+            path = '/'+name.replace('/','%2f')
+            version = self.packages[name]
+            self.responses[path] = (200, {'name':name,'versions':{},'dist-tags':{}})
+            self.responses[path+'/'+version] = (404, {'error':f"this version doesn't exist: {version}"})
+            packages = {registry.WEB:self.packages[registry.WEB],name:version}
+            spec = name+'@'+version
+            self.assertEqual(registry.check_auto(packages,read=self.responses.__getitem__,namespaces='')[spec],'unknown')
+            self.assertEqual(registry.check_auto(packages,read=self.responses.__getitem__,namespaces=name)[spec],'empty initialized')
+            self.responses[path] = (200, {'name':name,'versions':{}})
+            self.assertEqual(registry.check_auto(packages,read=self.responses.__getitem__,namespaces=name)[spec],'unknown')
+            self.responses[path] = (404, {'error':'no such package'})
+            self.assertEqual(registry.check_auto(packages,read=self.responses.__getitem__,namespaces=name)[spec],'unknown')
+            self.responses[path] = (200, {'name':name,'versions':{},'dist-tags':{'latest':'1.0.0'}})
+            self.assertEqual(registry.check_auto(packages,read=self.responses.__getitem__,namespaces=name)[spec],'unknown')
+        for invalid in (registry.WEB,registry.PROTOCOL+','+registry.PROTOCOL,'*'):
+            with self.assertRaises(ValueError): registry.check_auto(self.packages,read=self.responses.__getitem__,namespaces=invalid)
+
+    def test_namespace_attestation_must_be_read_from_exact_protected_environment(self):
+        value=registry.PROTOCOL+','+registry.MCP
+        path='environments/axiom-release-preflight/variables/AXIOM_EMPTY_NAMESPACES'
+        calls=[]
+        def read(request):
+            calls.append(request)
+            return {'name':'AXIOM_EMPTY_NAMESPACES','value':value}
+        self.assertEqual(registry.verify_namespaces(read,'axiom-release-preflight',value),{registry.PROTOCOL,registry.MCP})
+        self.assertEqual(calls,[path])
+        self.assertEqual(registry.verify_namespaces(lambda _:self.fail('unexpected API'),'axiom-release-preflight',''),set())
+        with self.assertRaises(ValueError): registry.verify_namespaces(lambda _: {'name':'AXIOM_EMPTY_NAMESPACES','value':registry.PROTOCOL},'axiom-release-preflight',value)
+        with self.assertRaises(ValueError): registry.verify_namespaces(read,'untrusted',value)
+
     def test_automatic_scope_requires_authentication_and_exact_visible_sample(self):
         for path, response in [('/-/whoami', (403, {})),
                                ('/@mostorm%2faxiom', (404, {'error': 'hidden'})),

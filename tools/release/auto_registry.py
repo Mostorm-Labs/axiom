@@ -45,7 +45,10 @@ def deliver(*, identity, facts, candidates, include_mcp, validate, publish=None,
     states = preflight({name:version for name, (_, version, _) in prepared.items()})
     if (not isinstance(states, dict)
             or set(states) != {name + '@' + version for name, (_, version, _) in prepared.items()}
-            or any(value not in ('available', 'occupied') for value in states.values())):
+            or any(states[name + '@' + version] not in ('available', 'occupied') and not
+                   (name in (registry_preflight.PROTOCOL, registry_preflight.MCP) and
+                    states[name + '@' + version] == 'empty initialized')
+                   for name, (_, version, _) in prepared.items())):
         raise ValueError('Registry state is unknown')
     for name, (_, version, integrity) in prepared.items():
         if states[name + '@' + version] == 'occupied':
@@ -59,8 +62,10 @@ def deliver(*, identity, facts, candidates, include_mcp, validate, publish=None,
         if path.is_symlink() or not path.is_file() or protocol_registry.integrity(path) != integrity:
             raise ValueError('Registry candidate changed before publication')
         recovery_tag = f"axiom-recovery-{identity['run']}-{identity['attempt']}"
-        result = publish(path, version, 'latest', name=name, allow_first=False,
-                         recovery_tag=recovery_tag, allow_newer_latest=True)
+        options = dict(name=name, allow_first=False, recovery_tag=recovery_tag, allow_newer_latest=True)
+        if states[name + '@' + version] == 'empty initialized':
+            options['allow_empty'] = True
+        result = publish(path, version, 'latest', **options)
         readback(name, version, integrity,
                  build=identity['build'] if name != registry_preflight.MCP else None)
         results[name] = result

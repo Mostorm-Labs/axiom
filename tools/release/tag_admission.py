@@ -1,8 +1,8 @@
-"""Read-only admission for a future protected tag release.
+"""Read-only admission for an authenticated tag release.
 
 Callers must fetch complete, authenticated API snapshots. The existing version
 PR evidence verifier is always invoked. This module never creates a release or tag.
-It is not connected to the production workflow yet.
+The workflow supplies authenticated snapshots before any publication.
 """
 import re
 import os
@@ -16,6 +16,7 @@ REPOSITORY_ID = 1306396623
 ENVIRONMENT = "axiom-release-publish"
 FIXED_ENVIRONMENTS = ("axiom-release-preflight", "axiom-release-producer",
                       "axiom-release-verify", ENVIRONMENT, "axiom-release-notify")
+OPTIONAL_ENVIRONMENTS = ("axiom-release-mosapi",)
 SEMVER = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 SHA = r"[0-9a-f]{40}"
 
@@ -26,11 +27,11 @@ def require(condition):
 
 
 def protected_environment(info, policies, name=ENVIRONMENT):
-    require(name in FIXED_ENVIRONMENTS and info["name"] == name and info["can_admins_bypass"] is False)
+    require(name in FIXED_ENVIRONMENTS + OPTIONAL_ENVIRONMENTS and info["name"] == name and info["can_admins_bypass"] is False)
     require(info["deployment_branch_policy"] == {"protected_branches": False, "custom_branch_policies": True})
     require({r["type"] for r in info["protection_rules"]} == {"branch_policy"})
     entries = policies["branch_policies"]
-    expected = {('tag', 'v*')}
+    expected = {('branch', 'main')} if name in OPTIONAL_ENVIRONMENTS else {('tag', 'v*')}
     if name in (ENVIRONMENT, 'axiom-release-notify'):
         expected.add(('branch', 'main'))
     require(policies["total_count"] == len(entries) == len(expected))
@@ -77,7 +78,11 @@ def admit(*, context, tag_object, main_sha, main_contains_sha, version, tested, 
         coordinates = registry_preflight.coordinates_at(sha)
         require(coordinates[registry_preflight.WEB] == version
                 and coordinates[registry_preflight.PROTOCOL] == version)
-        require(package_status == {name + "@" + value: "available" for name, value in coordinates.items()})
+        require(set(package_status) == {name + "@" + value for name, value in coordinates.items()}
+                and all(package_status[name + "@" + value] == "available" or
+                        (name in (registry_preflight.PROTOCOL, registry_preflight.MCP) and
+                         package_status[name + "@" + value] == "empty initialized")
+                        for name, value in coordinates.items()))
         base, pr = (evidence_fn or version_release.evidence)(sha, tested, checks, version)
         require(re.fullmatch(SHA, base) is not None and pr["merged"] is True
                 and pr["merge_commit_sha"] == sha and pr["base"]["ref"] == "main")

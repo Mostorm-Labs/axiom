@@ -44,15 +44,35 @@ uses a separate job and key.
 The preflight reads only the package coordinates selected in the tagged
 `sdk/release-plan.json`. Web and Protocol are required; MCP is checked only if
 selected. A private registry 404 alone cannot distinguish a nonexistent package
-from lack of permission: ambiguous responses stop admission. An administrator
-must establish visibility and create/provision an actually new selected package
-once under the registry's normal controlled process, after independently
-confirming both nonexistence and creation permission. Provision a legitimate
-earlier version without occupying the candidate version, and verify that the
-scoped publisher can read and write the package. There is no per-version
-first-publication acknowledgement or hardcoded `2.3.0` sample. Inaccessible or
-unknown packages must never be treated as free. Verify this procedure with the
-actual registry before cutover.
+from lack of permission and always stops admission. There is no per-version
+first-publication acknowledgement or fixed `2.3.0` sample.
+
+For a first Protocol or MCP package, the registry administrator may initialize
+that package's namespace **without publishing an older version**, provided the
+registry supports that operation. Before setting the attestation, independently
+verify the namespace is empty, the authenticated metadata returns the exact
+package name with explicit empty `versions` and `dist-tags`, the reader sees a
+complete version list, the publisher can create versions, and the registry
+prevents overwriting an existing version. Restrict creation and configuration to
+authorized identities. Set the exact comma-separated package names in
+`AXIOM_EMPTY_NAMESPACES` in both the preflight and publisher environments. This
+is a one-time per-package attestation, not a version or digest approval. On
+that same run the preflight and publisher each re-read the authenticated empty
+namespace and exact version; the publisher attempts only the current verified
+batch, and a denied write or any missing, hidden, inconsistent or occupied
+metadata fails closed. Once the first version exists normal readback applies.
+Do not set the variable merely because of a 404 or a successful login.
+
+The [npm registry API documentation](https://api-docs.npmjs.com/) notes that
+missing access can itself produce 404. The local read-only capability probe
+reached `npm.nearhub.cc` using the
+repository-documented `/etc/ssl/cert.pem`, but did not use production
+credentials or establish the registry's empty-namespace, metadata completeness,
+ACL or overwrite semantics. If the registry cannot expose and securely reserve
+an empty namespace with those guarantees, this branch cannot safely bootstrap
+it automatically. An administrator must first arrange a registry-specific
+namespace/permission capability; do not publish a placeholder version or treat
+an unknown response as absence. Unselected MCP requires no initialization.
 
 A fresh Build for the same unchanged tag is a new workflow dispatch on the tag
 with `publish_release=true` and `reviewed_sha` equal to the tagged SHA. The new
@@ -101,8 +121,8 @@ artifacts rather than guessing or resending.
 
 ## One-time configuration before enabling this workflow
 
-No online configuration is changed by this branch. The five exact fixed
-GitHub environments are:
+No online configuration is changed by this branch. The five required fixed GitHub environments and one optional MosAPI
+environment are:
 
 | Environment | Allowed custom deployment policies | Secret or purpose |
 | --- | --- | --- |
@@ -111,13 +131,17 @@ GitHub environments are:
 | `axiom-release-verify` | tag `v*` | `AXIOM_RELEASE_IDENTITY` for isolated artifact verification |
 | `axiom-release-publish` | tag `v*`, branch `main` | `AXIOM_RELEASE_IDENTITY` and scoped `AXIOM_NPM_TOKEN`; release and authenticated same-batch recovery |
 | `axiom-release-notify` | tag `v*`, branch `main` | `WECOM_ROBOTS_KEY`; normal and recovery notification only |
+| `axiom-release-mosapi` (only when enabled) | branch `main` | `MOSAPI_TOKEN`; verified optional MosAPI mirroring and a fixed deployment journal |
 
-Each environment must use custom deployment policies, have administrator bypass
+Each applicable environment must use custom deployment policies, have administrator bypass
 disabled, and have no additional reviewers or protection rules; admission
 verifies the exact policy set and fails closed if it is missing or different.
 Grant the GitHub Actions token only the job-level permissions shown in the
-workflow: publishing needs contents write and read-only Actions/checks;
-notification needs statuses write and read-only contents/Actions/checks. The
+workflow: preflight and publishing use deployments read for environment policy
+and scoped namespace-variable verification; publishing also needs contents write
+and read-only Actions/checks. Notification needs statuses write and read-only
+contents/Actions/checks; the optional MosAPI job alone needs deployments write
+for its fixed journal. The
 public `AXIOM_RELEASE_RECIPIENT` repository variable must match the age private
 identity supplied to the verification and publishing environments. Set the
 optional retention variable and check the effective repository cap. The read
@@ -125,10 +149,23 @@ registry identity must be separate from the publication identity. Verify the
 registry token's scope, the WeCom destination, CI-01 signing certificate and
 platform signing identities without exposing them to build jobs.
 
+When `MOSAPI_ENABLED=true`, also configure `MOSAPI_PRODUCT_ID=659`, the fixed
+main-only `axiom-release-mosapi` environment and its scoped `MOSAPI_TOKEN`.
+The admission validates this optional environment only when enabled; a disabled
+mirror never receives credentials or performs writes. The listener accepts the
+new completed publisher or exact successful recovery, rechecks the original PR,
+run/attempt, tag, batch manifest, asset digests and completed publisher before
+exposing its token, and verifies eight downloaded files before delivery. A
+fixed-environment deployment journal serializes each tag and prevents repeat
+uploads; a lost write acknowledgement remains pending for explicit operator
+reconciliation. The release notification is sent separately once; the new
+MosAPI path does not send a second WeCom message. Historical legacy delivery
+keeps its old journal and rules. See [MosAPI operations](../../sdk-mosapi.md).
+
 The existing environments `axiom-release`, `axiom-transfer` and `axiom-verify`
 were observed to allow only `v2.10.1`, while `axiom-registry-read` allowed only
 `main`; they cannot be assumed to satisfy these policies. An administrator must
-compare and deliberately configure the five exact names above, migrate only
+compare and deliberately configure the applicable exact names above, migrate only
 the required scoped credentials, and verify policies before merging or using
 the new path. Old environments and historical controls may remain for old
 workflows. Do not create an automatically unprotected environment or give
