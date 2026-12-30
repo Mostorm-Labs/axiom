@@ -43,6 +43,18 @@ class RoundEvidence(unittest.TestCase):
             self.assertNotIn(forbidden, job)
         self.assertLess(job.index('Verify trusted control before checkout'), job.index('actions/checkout'))
 
+    def test_verifier_source_is_checked_before_private_identity_is_exposed(self):
+        from pathlib import Path
+        root = Path(round_evidence.__file__).resolve().parents[2]
+        text = (root/'.github/workflows/sdk-execute.yml').read_text()
+        job = text.split('  verify-release:\n', 1)[1].split('  cleanup-delivery:\n', 1)[0]
+        guard = job.index('Verify same-run verifier source (shadow)')
+        identity = job.index('secrets.AXIOM_RELEASE_IDENTITY')
+        self.assertLess(guard, identity)
+        self.assertIn('axiom-release-verify', job)
+        self.assertIn('AXIOM_AUTO_VERIFY:', job)
+        self.assertNotIn('secrets.', job[:guard])
+
     def test_full_success_and_original_failed_upload_run(self):
         facts = self.verify()
         self.assertEqual(facts['regression']['run'], 42)

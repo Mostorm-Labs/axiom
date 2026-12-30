@@ -4,6 +4,8 @@ on:
     # The publication policy checks actual values only in publication modes.
     # The single-use handoff identity comes only from the two tag environments.
     secrets:
+      AXIOM_RELEASE_IDENTITY:
+        required: false
       AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E:
         required: true
       AXIOM_XFER_21012_B46104C949E7DE88E5553AC5222A11EF:
@@ -336,7 +338,7 @@ jobs:
                   RUNNER_OS !== 'Linux' || RUNNER_ARCH !== 'X64' || attempt !== 1 ||
                   GITHUB_REPOSITORY !== repoName || GITHUB_REPOSITORY_ID !== '1306396623' ||
                   (process.env.GITHUB_REF_PROTECTED !== 'true' &&
-                   !(process.env.AUTOMATIC_PRODUCER === 'true' && ['protocol-candidate','Build and verify web'].includes(MAC_JOB))) ||
+                   !(process.env.AUTOMATIC_PRODUCER === 'true' && ['protocol-candidate','Build and verify web','verify-release'].includes(MAC_JOB))) ||
                   (process.env.CONTROL_REF && process.env.CONTROL_REF !== repoName + '/.github/workflows/sdk-execute.yml@refs/heads/main'))
                 throw Error('Unexpected protected Linux release job')
               if (!manual) {
@@ -1829,7 +1831,7 @@ jobs:
     if: >-
       !cancelled() && needs.handoff.result == 'success' &&
       (github.event_name != 'push' || needs.handoff.outputs.proof != '')
-    environment: ${{ needs.identity.outputs.recipient && 'axiom-verify-2122' || 'axiom-transfer' }}
+    environment: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-verify' || needs.identity.outputs.recipient && 'axiom-verify-2122' || 'axiom-transfer' }}
     needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, apple-relay, handoff]
     runs-on: >-
       ${{ fromJSON(needs.mac-owner.outputs.selector) }}
@@ -1850,8 +1852,25 @@ jobs:
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           MAC_JOB: verify-release
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
+          AUTOMATIC_PRODUCER: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
         with: *mac-assignment
       - *host-python
+      - name: Checkout trusted verifier admission control
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: g${{ github.run_id }}
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Verify same-run verifier source (shadow)
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        working-directory: g${{ github.run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+        run: python3 -m tools.release.trusted_run verify
       - id: checkout_source
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -1881,8 +1900,11 @@ jobs:
           WINDOWS_RECEIPT: ${{ needs.build-windows.outputs.windows || (github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.validate-windows.outputs.windows) || '' }}
           AXIOM_RECIPIENT: ${{ needs.identity.outputs.recipient }}
           AXIOM_EXPECTED_RECIPIENT: ${{ needs.identity.outputs.recipient }}
-          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.2' && github.ref_protected && needs.identity.outputs.recipient && secrets.AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E || '' }}
+          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && secrets.AXIOM_RELEASE_IDENTITY || github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW != 'true' && github.ref == 'refs/tags/v2.12.2' && github.ref_protected && needs.identity.outputs.recipient && secrets.AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E || '' }}
           GH_TOKEN: ${{ github.token }}
+          AXIOM_AUTO_VERIFY: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           ARTIFACTS: >-
             {"windows":"${{ needs.build-windows.outputs.windows_packet }}","web":"${{ needs.build.outputs.web_packet }}",
              "apple":"${{ needs.native-sdk.outputs.apple_packet }}"}

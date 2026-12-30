@@ -109,6 +109,8 @@ class TrustedRun(unittest.TestCase):
             self.admit(event, 'native-source')
         job.update(name='sdk / Check release delivery')
         self.assertEqual(self.admit(event, 'handoff')['run'], 42)
+        job.update(name='sdk / verify-release')
+        self.assertEqual(self.admit(event, 'verify')['run'], 42)
 
     def test_authorized_manual_fresh_build_on_same_tag(self):
         self.paths['actions/runs/42']['event'] = 'workflow_dispatch'

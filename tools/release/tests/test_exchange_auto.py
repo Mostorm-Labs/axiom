@@ -57,6 +57,20 @@ class AutomaticExchange(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     exchange.binding('web', files)
 
+    def test_verifier_requires_a_live_same_run_hosted_assignment(self):
+        env = self.env | {'GITHUB_JOB':'verify-release', 'AXIOM_AUTO_VERIFY':'true'}
+        with patch.object(trusted_run, 'event_from_environment', return_value=self.event), \
+                patch.object(trusted_run, 'admit', return_value=self.proof) as admit, \
+                patch('tools.release.github_read.GitHubRead'):
+            self.assertTrue(exchange.automatic_verifier(env))
+            self.assertEqual(admit.call_args.args[:2], (self.event, 'verify'))
+            for change in ({'GITHUB_JOB':'publish'}, {'GITHUB_EVENT_NAME':'pull_request'}, {'AXIOM_AUTO_VERIFY':'false'}):
+                self.assertFalse(exchange.automatic_verifier(env | change))
+            with patch.object(trusted_run, 'admit', return_value=self.proof | {'attempt':2}):
+                self.assertFalse(exchange.automatic_verifier(env))
+            with patch.object(trusted_run, 'admit', side_effect=ValueError('foreign verifier')):
+                self.assertFalse(exchange.automatic_verifier(env))
+
 
 if __name__ == '__main__':
     unittest.main()

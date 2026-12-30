@@ -92,8 +92,10 @@ stage, waits for the same-run regression before signing, and uses the same
 original-host cleanup. The shadow Apple producer authenticates CI-03 before
 unsigned compilation, rechecks source after regression and before staging, and
 retains its original cleanup. These changes have only local fixture coverage;
-live platform signing and cleanup remain unverified. The delivery verifier and
-publisher still need equivalent integration.
+live platform signing and cleanup remain unverified. The shadow delivery
+verifier now authenticates the same-run handoff before using the fixed
+receiving environment and retains the verified batch manifest. The publisher
+and upload recovery still need equivalent integration.
 
 The prospective `parallel_policy.py` models read-only Web and Protocol work,
 unsigned CI-01 work and Apple/Android work on `mac-ci-arm64-03-Gin` alongside
@@ -145,7 +147,8 @@ and PRs cannot run either tag-only check.
   Verify environment, branch, tag, and token restrictions through the live API.
   Configure the fixed public `AXIOM_RELEASE_RECIPIENT` at repository scope (or
   identically in preflight and the control job's environment) and its
-  matching private identity only in the receiving environment; do not expose
+  matching private identity as `AXIOM_RELEASE_IDENTITY` only in the receiving
+  environment; do not expose
   that identity to builders.
 - Establish fixed protected signing and publisher environments, narrow GitHub
   permissions, approved signing identities and independent registry readback.

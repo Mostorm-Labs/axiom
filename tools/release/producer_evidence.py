@@ -8,16 +8,20 @@ import re
 
 
 ORDER = {
-    "sdk / Build and verify web": ("Web SDK, browser, package and consumer tests",
+    "sdk / Build and verify web": ("Verify hosted source and admission (shadow)",
+                                   "Web SDK, browser, package and consumer tests",
                                    "Check removal on this hosted producer even on cancellation"),
     "sdk / Build and verify windows": (
+        "Verify CI-01 source and admission (shadow)",
         "Check tools, active console, dedicated UI identity and signing certificate",
         "Locked SDK and Windows tests", "Verify unsigned desktop",
         "Recheck same-run regression before product signing", "Sign only the accepted desktop batch",
         "Verify timestamped archives and signed desktop consumers", "Remove CI-01 working files"),
     "sdk / native-sdk / native (apple)": (
-        "Check native capacity, tree and interpreter before staging", "Compile unsigned native SDKs",
-        "Require same-run regression before native staging", "Build native SDKs and verify native payloads",
+        "Check native capacity, tree and interpreter before staging", "Verify Apple source and admission (shadow)",
+        "Bind automatic Apple producer identity", "Compile unsigned native SDKs",
+        "Require same-run regression before native staging", "Recheck Apple source after regression",
+        "Build native SDKs and verify native payloads",
         "Run RELEASE semantic checks on macOS", "GT-G0-13 Apple host/reference (iPhone + iPadOS)",
         "Check removal on this hosted producer even on cancellation"),
 }
