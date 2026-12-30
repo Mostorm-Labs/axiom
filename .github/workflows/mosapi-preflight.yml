@@ -19,7 +19,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha=$(gh api repos/Mostorm-Labs/axiom/pulls/317 --jq 'select(.merged and .merged_by.id == 136231429 and .base.sha == "340440587b54c15fae6a0aafc1df28f914bdcc9c") | .merge_commit_sha')
+          sha=$(gh api repos/Mostorm-Labs/axiom/pulls/317 --jq 'select(.merged and .merged_by.id == 136231429 and .base.sha == "88599a1173703cca279c5f8d936ab06a9dedd2e1") | .merge_commit_sha')
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
