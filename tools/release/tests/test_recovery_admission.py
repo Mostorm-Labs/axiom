@@ -1,4 +1,7 @@
 import copy
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
 from tools.release import recovery_admission
@@ -43,6 +46,28 @@ class RecoveryAdmissionTests(unittest.TestCase):
                         {'runner_environment':'self-hosted'}, {'triggering_actor':'bob'}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.collect(self.event | changes)
+
+    def test_current_main_may_advance_while_both_sources_remain_ancestors(self):
+        self.paths['branches/main']['commit']['sha'] = 'b'*40
+        self.paths['compare/'+'a'*40+'...'+'b'*40+'?per_page=1'] = {
+            'status':'ahead', 'base_commit':{'sha':'a'*40}, 'merge_base_commit':{'sha':'a'*40}}
+        self.assertEqual(self.collect()[0]['run'], 42)
+        self.paths['compare/'+'a'*40+'...'+'b'*40+'?per_page=1']['status'] = 'diverged'
+        with self.assertRaises(ValueError): self.collect()
+
+    def test_dispatch_inputs_require_explicit_source_tag_and_sha(self):
+        with tempfile.TemporaryDirectory() as directory:
+            event = Path(directory)/'event.json'
+            event.write_text(json.dumps({'inputs':{'source_run':'42', 'reviewed_sha':'a'*40, 'tag':'v3.1.0'}}))
+            values = dict(GITHUB_EVENT_PATH=str(event), GITHUB_REPOSITORY='Mostorm-Labs/axiom',
+                GITHUB_REPOSITORY_ID='1306396623', GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/main',
+                GITHUB_WORKFLOW_REF=self.event['workflow_ref'], GITHUB_WORKFLOW_SHA='a'*40, GITHUB_SHA='a'*40,
+                GITHUB_RUN_ID='43', GITHUB_RUN_ATTEMPT='1', GITHUB_ACTOR='alice', GITHUB_ACTOR_ID='555',
+                GITHUB_TRIGGERING_ACTOR='alice', RUNNER_NAME='Hosted runner', RUNNER_ENVIRONMENT='github-hosted',
+                RUNNER_OS='Linux', RUNNER_ARCH='X64')
+            self.assertEqual(recovery_admission.event_from_environment(values), self.event)
+            event.write_text(json.dumps({'inputs':{'source_run':'42', 'reviewed_sha':'main', 'tag':'v3.1.0'}}))
+            with self.assertRaises(ValueError): recovery_admission.event_from_environment(values)
 
     def test_rejects_failed_original_evidence_or_changed_tag(self):
         for path, mutate in [

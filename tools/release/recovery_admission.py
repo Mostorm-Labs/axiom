@@ -3,6 +3,9 @@
 This read-only module does not transfer credentials, download artifacts or
 publish. A caller must still restore and verify the original immutable bytes.
 """
+import json
+import os
+from pathlib import Path
 import re
 
 from tools.release import recovery_state, round_evidence, tag_admission, trusted_run, version_release
@@ -26,7 +29,8 @@ def collect(event, *, api):
             raise ValueError('Untrusted recovery invocation')
         version_release.maintainer(api, {'login':event['actor'], 'id':event['actor_id'], 'type':'User'})
         main = api('branches/main')['commit']['sha']
-        if main != control or not trusted_run.ancestor(api, sha, main):
+        if (not isinstance(main, str) or not re.fullmatch(tag_admission.SHA, main)
+                or not trusted_run.ancestor(api, control, main) or not trusted_run.ancestor(api, sha, main)):
             raise ValueError('Untrusted recovery control or source')
         current = api('actions/runs/' + str(event['run_id']))
         if (current['id'] != event['run_id'] or current['path'] != '.github/workflows/release-recovery.yml'
@@ -64,3 +68,41 @@ def collect(event, *, api):
         return identity, facts
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError('Incomplete recovery evidence') from error
+
+
+def event_from_environment(environ):
+    payload = json.loads(Path(environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8'))
+    inputs = payload.get('inputs')
+    if (not isinstance(inputs, dict) or set(inputs) != {'source_run', 'reviewed_sha', 'tag'}
+            or not isinstance(inputs['source_run'], str) or not re.fullmatch('[1-9][0-9]*', inputs['source_run'])
+            or not isinstance(inputs['reviewed_sha'], str) or not re.fullmatch(tag_admission.SHA, inputs['reviewed_sha'])
+            or not isinstance(inputs['tag'], str) or not re.fullmatch('v' + tag_admission.SEMVER, inputs['tag'])):
+        raise ValueError('Invalid recovery request')
+    return dict(repository=environ['GITHUB_REPOSITORY'], repository_id=int(environ['GITHUB_REPOSITORY_ID']),
+                event=environ['GITHUB_EVENT_NAME'], ref=environ['GITHUB_REF'],
+                workflow_ref=environ['GITHUB_WORKFLOW_REF'], workflow_sha=environ['GITHUB_WORKFLOW_SHA'],
+                control_sha=environ['GITHUB_SHA'], sha=inputs['reviewed_sha'], tag_ref='refs/tags/'+inputs['tag'],
+                run_id=int(environ['GITHUB_RUN_ID']), source_run=int(inputs['source_run']),
+                attempt=int(environ['GITHUB_RUN_ATTEMPT']), actor=environ['GITHUB_ACTOR'],
+                actor_id=int(environ['GITHUB_ACTOR_ID']), triggering_actor=environ['GITHUB_TRIGGERING_ACTOR'],
+                runner_name=environ['RUNNER_NAME'], runner_environment=environ['RUNNER_ENVIRONMENT'],
+                runner_os=environ['RUNNER_OS'], runner_arch=environ['RUNNER_ARCH'])
+
+
+def main(environ):
+    from tools.release.github_read import GitHubRead
+    event = event_from_environment(environ)
+    identity, _ = collect(event, api=GitHubRead(environ['GH_TOKEN']).api)
+    if environ.get('GITHUB_OUTPUT'):
+        with open(environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+            for key in ('sha', 'run', 'attempt', 'build', 'ref', 'version'):
+                print(key + '=' + str(identity[key]), file=stream)
+    print('Authenticated original same-batch recovery source')
+
+
+if __name__ == '__main__':
+    import sys
+    try:
+        main(os.environ)
+    except Exception:
+        sys.exit('Same-batch recovery admission failed')
