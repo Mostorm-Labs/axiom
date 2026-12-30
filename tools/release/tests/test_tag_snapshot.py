@@ -15,14 +15,14 @@ class TagSnapshot(unittest.TestCase):
         fixture.setUp()
         self.fixture = fixture
         sha, head, base, tested = fixture.sha, "d" * 40, fixture.base, fixture.tested
-        self.event = fixture.args["context"] | dict(actor="luckievan", triggering_actor="luckievan", run_id=8,
+        self.event = fixture.args["context"] | dict(actor="luckievan", triggering_actor="luckievan", run_id=8, run_number=71,
             workflow_ref=tag_admission.REPOSITORY + "/.github/workflows/sdk-preview-release.yml@refs/tags/v3.1.0",
             workflow_sha=sha)
         self.paths = {
             "collaborators/luckievan/permission": {"permission": "admin", "user":
                 {"id": 136231429, "login": "luckievan", "type": "User"}},
             "actions/runs/8": dict(id=8, path=".github/workflows/sdk-preview-release.yml", event="push", head_sha=sha,
-                run_attempt=1, repository={"id": tag_admission.REPOSITORY_ID},
+                run_attempt=1, run_number=71, repository={"id": tag_admission.REPOSITORY_ID},
                 head_repository={"id": tag_admission.REPOSITORY_ID},
                 actor={"login": "luckievan"}, triggering_actor={"login": "luckievan"}),
             "git/ref/tags/v3.1.0": {"object": {"type": "tag", "sha": "e" * 40}},
@@ -76,7 +76,7 @@ class TagSnapshot(unittest.TestCase):
                    "GITHUB_REPOSITORY_ID": str(tag_admission.REPOSITORY_ID), "GITHUB_EVENT_NAME": "push",
                    "GITHUB_REF": self.event["ref"], "GITHUB_REF_PROTECTED": "true", "GITHUB_RUN_ATTEMPT": "1",
                    "GITHUB_SHA": self.fixture.sha, "GITHUB_ACTOR": "luckievan", "GITHUB_TRIGGERING_ACTOR": "luckievan",
-                   "GITHUB_RUN_ID": "8", "GITHUB_WORKFLOW_REF": self.event["workflow_ref"],
+                   "GITHUB_RUN_ID": "8", "GITHUB_RUN_NUMBER": "71", "GITHUB_WORKFLOW_REF": self.event["workflow_ref"],
                    "GITHUB_WORKFLOW_SHA": self.fixture.sha}
             self.assertEqual(tag_snapshot.event_from_environment(env), self.event)
         root = Path(__file__).resolve().parents[3]

@@ -31,11 +31,13 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
         permission = api("collaborators/" + event["actor"] + "/permission")
         if permission["permission"] != "admin" or not version_pr.owner(permission["user"]):
             raise ValueError("Untrusted release actor")
-        if type(event["run_id"]) is not int or event["run_id"] < 1:
+        if (type(event["run_id"]) is not int or event["run_id"] < 1 or
+                type(event["run_number"]) is not int or event["run_number"] < 1):
             raise ValueError("Missing release run identity")
         run = api("actions/runs/" + str(event["run_id"]))
         if (run["id"] != event["run_id"] or run["path"] != ".github/workflows/sdk-preview-release.yml"
                 or run["event"] != "push" or run["head_sha"] != context["sha"] or run["run_attempt"] != 1
+                or run["run_number"] != event["run_number"]
                 or run["repository"]["id"] != tag_admission.REPOSITORY_ID
                 or run["head_repository"]["id"] != tag_admission.REPOSITORY_ID
                 or run["actor"]["login"] != event["actor"] or run["triggering_actor"]["login"] != event["actor"]):
@@ -89,7 +91,8 @@ def event_from_environment(environ):
                 ref_protected=environ["GITHUB_REF_PROTECTED"] == "true", attempt=int(environ["GITHUB_RUN_ATTEMPT"]),
                 sha=environ["GITHUB_SHA"], deleted=payload["deleted"], forced=payload["forced"],
                 actor=environ["GITHUB_ACTOR"], triggering_actor=environ["GITHUB_TRIGGERING_ACTOR"],
-                run_id=int(environ["GITHUB_RUN_ID"]), workflow_ref=environ["GITHUB_WORKFLOW_REF"],
+                run_id=int(environ["GITHUB_RUN_ID"]), run_number=int(environ["GITHUB_RUN_NUMBER"]),
+                workflow_ref=environ["GITHUB_WORKFLOW_REF"],
                 workflow_sha=environ["GITHUB_WORKFLOW_SHA"])
 
 
