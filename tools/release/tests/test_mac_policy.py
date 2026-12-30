@@ -66,6 +66,17 @@ class MacPolicy(TestCase):
             with self.assertRaises(ValueError):
                 policy.plan(env | change)
 
+    def test_linux_storage_modes_pin_hosted_ubuntu_while_keeping_protection(self):
+        # protocol_publish and web_preview=publish keep formal protection/storage checks and pin hosted.
+        pub = dict(self.env, MODE='02', CAPABLE='02', LINUX_STORAGE='true')
+        self.assertEqual(policy.plan(pub), 'hosted')
+        for key in ('PROTECTED', 'STORAGE', 'NPM', 'NOTIFY', 'STORE_URL'):
+            with self.assertRaises(ValueError):
+                policy.plan(pub | {key: ''})
+        # protocol_validate (PUBLISH=false) also resolves to hosted when LINUX_STORAGE=true.
+        val = dict(self.env, PUBLISH='false', MODE='03', LINUX_STORAGE='true')
+        self.assertEqual(policy.plan(val), 'hosted')
+
     def test_fail_before_publication(self):
         for key in ['CAPABLE','PROTECTED','NPM','STORAGE','NOTIFY','STORE_URL']:
             with self.subTest(key=key), self.assertRaises(ValueError):

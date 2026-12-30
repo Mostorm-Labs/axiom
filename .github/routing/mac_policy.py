@@ -36,8 +36,9 @@ def plan(env):
     target = choose(mode, allowed, int(env['GITHUB_RUN_ID']))
     if formal:
         sealed = env.get('SEALED') == 'true'
-        if sealed or env.get('REVIEWED_FULL') == 'true':
-            apple_target(env)
+        if sealed or env.get('REVIEWED_FULL') == 'true' or env.get('LINUX_STORAGE') == 'true':
+            if sealed or env.get('REVIEWED_FULL') == 'true':
+                apple_target(env)
             target = 'hosted'  # Ubuntu owns the protected handoff and publishers.
         elif env.get('FULL_RELEASE') == 'true' and (mode != 'hosted' or allowed != {'hosted'}):
             raise ValueError('Protected handoff requires the hosted coordinator')
@@ -46,6 +47,8 @@ def plan(env):
                 raise ValueError('Missing protected release input ' + key)
         if not sealed and not env.get('STORE_URL', '').startswith('https://'):
             raise ValueError('Private HTTPS storage is required')
+    elif env.get('LINUX_STORAGE') == 'true':
+        target = 'hosted'
     return target
 
 

@@ -430,11 +430,36 @@ test('protected non-Apple work requires a hosted Linux x64 assignment before che
     GITHUB_RUN_ATTEMPT:'1', MAC_JOB:'Build and verify web'}
   const check = patch => run({rest:{repos:{getCommit:async()=>({data:{sha:base.head_sha}})}}},
     {eventName:'push',ref:'refs/tags/'+base.head_branch,sha:base.head_sha},{},{env:{...env,...patch}})
-  for (const MAC_JOB of ['protocol-candidate','Build and verify web','verify-release','publish',
+  for (const MAC_JOB of ['protocol-candidate','Build and verify web','verify-release','publish','publish-web-preview',
     'publish-web-first','publish-mcp','publish-protocol','Notify WeCom of the SDK publication']) await check({MAC_JOB})
   for (const patch of [{RUNNER_OS:'macOS'},{RUNNER_ARCH:'ARM64'},{MAC_JOB:'native'},{GITHUB_RUN_ATTEMPT:'2'},
     {GITHUB_REF_PROTECTED:'false'},{RUNNER_ENVIRONMENT:'self-hosted'},{MAC_SCOPE:'pool'}])
     await assert.rejects(check(patch), /Unexpected protected Linux/)
+  // Manual protected Linux jobs require exact live main, CONTROL_SHA, GITHUB_WORKFLOW_SHA and tree.
+  const tree = 'e'.repeat(40)
+  const manualCheck = (patch={}, inputs={reviewed_sha:base.head_sha}, mainSha=base.head_sha, treeSha=tree) => {
+    const exported = {}
+    return run(
+      {rest:{repos:{getCommit:async()=>({data:{sha:mainSha, commit:{tree:{sha:treeSha}}}})}}},
+      {eventName:'workflow_dispatch', ref:'refs/heads/main', sha:base.head_sha, actor:'luckievan', payload:{inputs}},
+      {exportVariable:(k,v)=>{exported[k]=v}},
+      {env:{...env, GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@refs/heads/main',
+            GITHUB_WORKFLOW_SHA:base.head_sha, CONTROL_SHA:base.head_sha, MAC_JOB:'protocol-candidate', ...patch}}
+    ).then(() => exported)
+  }
+  for (const MAC_JOB of ['protocol-candidate','Build and verify web','publish-web-preview','publish-protocol']) {
+    assert.deepEqual(await manualCheck({MAC_JOB}, {}), {AXIOM_EXPECTED_TREE: tree})
+    assert.deepEqual(await manualCheck({MAC_JOB}, {reviewed_sha:base.head_sha}), {AXIOM_EXPECTED_TREE: tree})
+  }
+  await assert.rejects(manualCheck({MAC_JOB:'verify-release'}, {}), /Unreviewed Linux coordinator/)
+  for (const bad of [{CONTROL_SHA:'other'},{GITHUB_WORKFLOW_SHA:'other'},{GITHUB_REF_PROTECTED:'false'}])
+    await assert.rejects(manualCheck(bad))
+  await assert.rejects(manualCheck({}, {}, 'moved'), /Unreviewed Linux coordinator/)
+  await assert.rejects(manualCheck({}, {}, base.head_sha, ''), /Missing main tree/)
+  const protoJob = sdk.split('\n  protocol-candidate:\n')[1].split('\n  credentials:\n')[0]
+  assert.match(protoJob, /runs-on: ubuntu-24\.04\n/)
+  assert.match(protoJob, /git rev-parse 'HEAD\^\{tree\}'/)
+  assert.match(protoJob, /test "\$GITHUB_REF_PROTECTED" = true[\s\S]*test -n "\$AXIOM_STORE_TOKEN"[\s\S]*portable_delivery PUT protocol/)
 })
 
 test('always clean on the same hosted machine and never certify a failed removal', async t => {
@@ -603,15 +628,19 @@ test('reviewed manual coordinator binds current main and never dispatches a Mac 
   const sha = 'b'.repeat(40), ref = 'refs/heads/main'
   const env = {GITHUB_REF_PROTECTED:'true', GITHUB_REPOSITORY_ID:'1306396623', CONTROL_SHA:sha,
     GITHUB_WORKFLOW_SHA:sha, GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@'+ref}
-  async function check(overrides={}, reviewed_sha=sha, current=sha) {
+  async function check(overrides={}, reviewed_sha=sha, current=sha, extraInputs={}) {
     const result = {}
     await bind({rest:{repos:{getCommit:async()=>({data:{sha:current}})}}},
-      {ref,sha,actor:'luckievan',payload:{inputs:{reviewed_sha}}},
+      {ref,sha,actor:'luckievan',payload:{inputs:{reviewed_sha,...extraInputs}}},
       {setOutput:(k,v)=>result[k]=v},{env:{...env,POLICY:'linux-pool',...overrides}})
     return result
   }
   for (const [target,policy] of [['pool','local-first'],['02','02'],['03','03'],['hosted','hosted']])
     assert.deepEqual(await check({POLICY:'linux-'+target}),{owner:'hosted',selector:'"ubuntu-24.04"',policy})
+  for (const extra of [{protocol_validate:'true'},{protocol_publish:'true'},{web_preview:'publish'}])
+    assert.deepEqual(await check({POLICY:'linux-hosted'},'',sha,extra),{owner:'hosted',selector:'"ubuntu-24.04"',policy:'hosted'})
+  await assert.rejects(check({POLICY:'linux-hosted'},'',sha,{web_preview:'single'}))
+  await assert.rejects(check({POLICY:'linux-pool'},'',sha,{protocol_validate:'true'}))
   for (const bad of [{CONTROL_SHA:'other'},{GITHUB_REF_PROTECTED:'false'},{POLICY:'linux-any'}])
     await assert.rejects(check(bad))
   await assert.rejects(check({},''))

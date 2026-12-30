@@ -158,7 +158,7 @@ jobs:
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.protocol_validate || inputs.web_preview == 'publish'))
     needs: [identity, mac-owner]
-    runs-on: ${{ fromJSON(needs.mac-owner.outputs.selector) }}
+    runs-on: ubuntu-24.04
     environment: ${{ github.event_name == 'push' && 'axiom-transfer-2110' || 'axiom-transfer' }}
     timeout-minutes: 100
     outputs:
@@ -173,8 +173,9 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         timeout-minutes: 2
         env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           MAC_JOB: ${{ github.job }}
-          MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
+          MAC_SCOPE: ${{ github.job == 'protocol-candidate' && 'hosted' || needs.mac-owner.outputs.owner }}
         with: &mac-assignment
           retries: 2
           script: |
@@ -191,16 +192,21 @@ jobs:
               const manual = context.eventName === 'workflow_dispatch'
               if (manual) {
                 const {data} = await github.rest.repos.getCommit({...context.repo,ref:'refs/heads/main'})
-                if (data.sha !== context.sha || context.payload.inputs.reviewed_sha !== context.sha ||
-                    context.actor !== 'luckievan' || process.env.GITHUB_WORKFLOW_SHA !== context.sha)
+                const reviewed = context.payload?.inputs?.reviewed_sha
+                const mainDefault = context.ref === 'refs/heads/main' && !reviewed &&
+                  ['protocol-candidate','Build and verify web','publish-web-preview','publish-protocol'].includes(MAC_JOB)
+                if (data.sha !== context.sha || (!mainDefault && reviewed !== context.sha) ||
+                    context.actor !== 'luckievan' || process.env.GITHUB_WORKFLOW_SHA !== context.sha ||
+                    process.env.CONTROL_SHA !== context.sha)
                   throw Error('Unreviewed Linux coordinator')
-                if (data.commit?.tree?.sha) core.exportVariable('AXIOM_EXPECTED_TREE', data.commit.tree.sha)
+                if (!/^[0-9a-f]{40}$/.test(data.commit?.tree?.sha || '')) throw Error('Missing main tree')
+                core.exportVariable('AXIOM_EXPECTED_TREE', data.commit.tree.sha)
               }
               if (MAC_SCOPE !== 'hosted' || RUNNER_ENVIRONMENT !== 'github-hosted' ||
                   RUNNER_OS !== 'Linux' || RUNNER_ARCH !== 'X64' || attempt !== 1 ||
                   GITHUB_REPOSITORY !== 'Mostorm-Labs/axiom' || GITHUB_REPOSITORY_ID !== '1306396623' ||
                   process.env.GITHUB_REF_PROTECTED !== 'true' || (!(manual && context.ref === 'refs/heads/main') && !context.ref.startsWith('refs/tags/v')) ||
-                  !['protocol-candidate','Build and verify web','verify-release','publish',
+                  !['protocol-candidate','Build and verify web','verify-release','publish','publish-web-preview',
                     'publish-web-first','publish-mcp','publish-protocol','Notify WeCom of the SDK publication'].includes(MAC_JOB))
                 throw Error('Unexpected protected Linux release job')
               return
@@ -273,18 +279,22 @@ jobs:
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *validation-source
+      - name: Verify protocol candidate commit and tree
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = github-hosted/Linux/X64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "${AXIOM_EXPECTED_TREE:-}" =~ ^[0-9a-f]{40}$ ]]
+            test "$(git rev-parse 'HEAD^{tree}')" = "$AXIOM_EXPECTED_TREE"
+          fi
       - name: Prepare isolated release checks
         working-directory: w${{ github.run_id }}
         shell: bash
         run: |
-          if [[ "$RUNNER_ENVIRONMENT" == self-hosted && '${{ github.event.repository.private }}' == false ]]; then
-            bash .github/routing/mac-checkout.sh
-          fi
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            source .github/routing/hosted-linux.sh
-          else
-            source .github/routing/mac-tools.sh
-          fi
+          test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = github-hosted/Linux/X64
+          source .github/routing/hosted-linux.sh
           for key in HOME TMPDIR SSL_CERT_FILE NPM_CONFIG_USERCONFIG NPM_CONFIG_CACHE AXIOM_SDK_STORE; do
             echo "$key=${!key}" >> "$GITHUB_ENV"
           done
@@ -314,6 +324,7 @@ jobs:
           AXIOM_RECIPIENT: ${{ needs.identity.outputs.recipient }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
           AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
+          GITHUB_REF_PROTECTED: ${{ github.ref_protected }}
         working-directory: w${{ github.run_id }}
         shell: bash
         run: |
@@ -326,6 +337,9 @@ jobs:
             test -n "$AXIOM_RECIPIENT"
             python3 -m tools.release.exchange seal "$dest"
           else
+            test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = github-hosted/Linux/X64
+            test "$GITHUB_REF_PROTECTED" = true
+            test -n "$AXIOM_STORE_TOKEN"
             python3 -m tools.release.portable_delivery PUT protocol "$dest/candidate.tgz"
           fi
           echo "::notice::Verified protocol SHA256 $(shasum -a 256 "$dest/candidate.tgz" | cut -d' ' -f1)"
@@ -419,7 +433,8 @@ jobs:
         env:
           PUBLISH: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') }}
           PROTECTED: ${{ github.ref_protected }}
-          MODE: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && (vars.AXIOM_RELEASE_MAC_POLICY || '02') || (!inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview == 'off' && 'hosted') || ((github.ref != 'refs/heads/main' || (inputs.protocol_validate && !github.ref_protected)) && 'hosted') || vars.AXIOM_MAC_POLICY }}
+          MODE: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && (vars.AXIOM_RELEASE_MAC_POLICY || '02') || (inputs.protocol_validate && 'hosted') || (!inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview == 'off' && 'hosted') || (github.ref != 'refs/heads/main' && 'hosted') || vars.AXIOM_MAC_POLICY }}
+          LINUX_STORAGE: ${{ github.event_name == 'workflow_dispatch' && github.ref_protected && (inputs.protocol_validate || inputs.protocol_publish || inputs.web_preview == 'publish') }}
           CHECK_POLICY: ${{ vars.AXIOM_MAC_POLICY }}
           REVIEWED_FULL: >-
             ${{ github.event_name == 'workflow_dispatch' && github.actor == 'luckievan' &&
@@ -610,6 +625,7 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         timeout-minutes: 2
         env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           MAC_JOB: browser-probe
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
         with: *mac-assignment
@@ -644,7 +660,7 @@ jobs:
       role: owner
       evidence: ${{ needs.regression-proof.outputs.evidence }}
       cadence: RELEASE
-      policy: ${{ github.event_name == 'workflow_dispatch' && !inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off' && github.ref_protected && inputs.reviewed_sha == github.sha && contains(fromJSON('["pool","02","03","hosted"]'), needs.identity.outputs.apple) && format('linux-{0}', needs.identity.outputs.apple) || needs.identity.outputs.target }}
+      policy: ${{ github.event_name == 'workflow_dispatch' && github.ref_protected && ((inputs.protocol_validate || inputs.protocol_publish || inputs.web_preview == 'publish') && 'linux-hosted' || (!inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off' && inputs.reviewed_sha == github.sha && contains(fromJSON('["pool","02","03","hosted"]'), needs.identity.outputs.apple) && format('linux-{0}', needs.identity.outputs.apple))) || needs.identity.outputs.target }}
       formal: ${{ needs.identity.outputs.fallback != 'true' }}
       build: ${{ needs.identity.outputs.build_number }}
 
@@ -705,6 +721,7 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         timeout-minutes: 2
         env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           MAC_JOB: Build and verify web
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
         with: *mac-assignment
@@ -1408,6 +1425,7 @@ jobs:
         id: mac_identity
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           MAC_JOB: verify-release
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
         with: *mac-assignment
@@ -1805,6 +1823,7 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         timeout-minutes: 2
         env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           MAC_JOB: ${{ github.job }}
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
         with: *mac-assignment
