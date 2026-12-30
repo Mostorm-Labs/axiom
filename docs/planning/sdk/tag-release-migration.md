@@ -182,9 +182,11 @@ and PRs cannot run either tag-only check.
   and publishing environments; do not expose
   that identity to builders. Configure the scoped `AXIOM_NPM_TOKEN` only in
   the publisher environment, separate from the preflight read token.
-- Configure the fixed `axiom-release-recovery` environment with no
-  administrator bypass and exactly one custom branch policy named `main`.
-  It needs the scoped publisher identity and matching age private identity.
+- Configure fixed `axiom-release-recovery` and `axiom-release-recovery-notify`
+  environments with no administrator bypass and exactly one custom branch
+  policy named `main`. Recovery needs the scoped publisher identity and
+  matching age private identity; its separate notification environment needs
+  only the WeCom webhook key.
   The main-only manual recovery entry requires the original run ID, unchanged
   tag and exact source SHA, authenticates all original job evidence, and
   reconstructs the original encrypted packet references. Missing or expired

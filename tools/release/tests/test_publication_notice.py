@@ -53,6 +53,20 @@ class PublicationNoticeTests(unittest.TestCase):
         self.assertLess(job.index('Recheck notification source and same-run results'), job.index('secrets.WECOM_ROBOTS_KEY'))
         self.assertNotIn('AXIOM_NPM_TOKEN', job)
 
+    def test_recovery_notification_requires_completed_recovery_job(self):
+        source = dict(run=43, attempt=1, sha='f'*40, job='Resume same-batch publication',
+                      step='Resume and read back the exact original batch')
+        job = dict(id=1000, name=source['job'], run_id=43, run_attempt=1, head_sha=source['sha'],
+                   status='completed', conclusion='success', runner_id=123,
+                   steps=[dict(name=source['step'], status='completed', conclusion='success')])
+        def api(path):
+            if path == 'actions/runs/43/attempts/1/jobs?per_page=100&page=1':
+                return {'total_count':1, 'jobs':[job]}
+            return self.world.api(path)
+        self.assertTrue(self.verify(api=api, publisher=source))
+        job['conclusion'] = 'failure'
+        with self.assertRaises(ValueError): self.verify(api=api, publisher=source)
+
     def test_notification_render_has_no_webhook_key(self):
         from tools.release import github_read, notification_guard, notification_status, round_evidence, trusted_run, wecom_release
         env = {'GITHUB_JOB':'notify-auto', 'AXIOM_AUTO_NOTIFY':'true', 'GH_TOKEN':'synthetic',

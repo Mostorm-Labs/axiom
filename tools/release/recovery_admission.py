@@ -11,8 +11,10 @@ import re
 from tools.release import recovery_state, round_evidence, tag_admission, trusted_run, version_release
 
 
-def collect(event, *, api):
+def collect(event, *, api, role='resume'):
     try:
+        if role not in ('resume', 'notify'):
+            raise ValueError('Invalid recovery role')
         repo = tag_admission.REPOSITORY
         control, sha, ref = event['control_sha'], event['sha'], event['tag_ref']
         if (event['repository'] != repo or event['repository_id'] != tag_admission.REPOSITORY_ID
@@ -42,7 +44,8 @@ def collect(event, *, api):
                 or current['actor']['login'] != event['actor'] or current['triggering_actor']['login'] != event['actor']):
             raise ValueError('Untrusted recovery run')
         jobs = recovery_state.items(api, f"actions/runs/{event['run_id']}/attempts/{event['attempt']}/jobs", 'jobs')
-        current_jobs = [job for job in jobs if job['name'] == 'Resume same-batch publication']
+        name = 'Resume same-batch publication' if role == 'resume' else 'Notify recovered release'
+        current_jobs = [job for job in jobs if job['name'] == name]
         if len(current_jobs) != 1:
             raise ValueError('Missing or ambiguous recovery job')
         job = current_jobs[0]
@@ -89,10 +92,10 @@ def event_from_environment(environ):
                 runner_os=environ['RUNNER_OS'], runner_arch=environ['RUNNER_ARCH'])
 
 
-def main(environ):
+def main(environ, role='resume'):
     from tools.release.github_read import GitHubRead
     event = event_from_environment(environ)
-    identity, _ = collect(event, api=GitHubRead(environ['GH_TOKEN']).api)
+    identity, _ = collect(event, api=GitHubRead(environ['GH_TOKEN']).api, role=role)
     if environ.get('GITHUB_OUTPUT'):
         with open(environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
             for key in ('sha', 'run', 'attempt', 'build', 'ref', 'version'):
@@ -103,6 +106,8 @@ def main(environ):
 if __name__ == '__main__':
     import sys
     try:
-        main(os.environ)
+        if len(sys.argv) > 2:
+            raise ValueError('Unexpected recovery role')
+        main(os.environ, sys.argv[1] if len(sys.argv) == 2 else 'resume')
     except Exception:
         sys.exit('Same-batch recovery admission failed')

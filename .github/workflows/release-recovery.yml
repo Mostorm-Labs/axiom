@@ -108,3 +108,68 @@ jobs:
               if path.exists(): shutil.rmtree(path)
               if path.exists() or path.is_symlink(): raise SystemExit('Recovery cleanup failed')
           PYTHON
+
+  notify-recovery:
+    name: Notify recovered release
+    needs: resume
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
+      github.run_attempt > 0 && github.triggering_actor == github.actor && needs.resume.result == 'success'
+    runs-on: ubuntu-24.04
+    environment: axiom-release-recovery-notify
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      statuses: write
+    steps:
+      - name: Checkout trusted recovery notification control
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: g${{ github.run_id }}
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Authenticate the original batch for notification
+        id: admission
+        working-directory: g${{ github.run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m tools.release.recovery_admission notify
+      - name: Checkout authenticated original history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ steps.admission.outputs.sha }}
+          path: w${{ github.run_id }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            sdk
+      - name: Notify the recovered release at most once
+        working-directory: w${{ github.run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WECOM_ROBOTS_KEY: ${{ secrets.WECOM_ROBOTS_KEY }}
+          AXIOM_AUTO_NOTIFY: 'true'
+          DELIVERY_FILES: ${{ needs.resume.outputs.delivery_files }}
+          RELEASE_ID: ${{ needs.resume.outputs.release_id }}
+          MANIFEST_DIGEST: ${{ needs.resume.outputs.manifest_digest }}
+        run: python3 -m tools.release.publication_notice
+      - name: Remove recovery notification staging
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import os, pathlib, re, shutil
+          run = os.environ['GITHUB_RUN_ID']
+          workspace = pathlib.Path(os.environ['GITHUB_WORKSPACE'])
+          if not re.fullmatch('[1-9][0-9]*', run) or not workspace.is_absolute():
+              raise SystemExit('Invalid notification cleanup scope')
+          for path in (workspace/('w'+run), workspace/('g'+run)):
+              if path.is_symlink(): raise SystemExit('Unexpected notification cleanup link')
+              if path.exists(): shutil.rmtree(path)
+              if path.exists() or path.is_symlink(): raise SystemExit('Notification cleanup failed')
+          PYTHON

@@ -64,6 +64,14 @@ class RecoveryAdmissionTests(unittest.TestCase):
         jobs['jobs'][0]['run_attempt'] = 1
         with self.assertRaises(ValueError): self.collect(self.event | {'attempt':2})
 
+    def test_notification_role_requires_its_own_live_assignment(self):
+        jobs = self.paths['actions/runs/43/attempts/1/jobs?per_page=100&page=1']['jobs']
+        jobs[0]['name'] = 'Notify recovered release'
+        identity, _ = recovery_admission.collect(self.event, role='notify',
+            api=lambda path:copy.deepcopy(self.paths[path]))
+        self.assertEqual(identity['run'], 42)
+        with self.assertRaises(ValueError): self.collect()
+
     def test_dispatch_inputs_require_explicit_source_tag_and_sha(self):
         with tempfile.TemporaryDirectory() as directory:
             event = Path(directory)/'event.json'

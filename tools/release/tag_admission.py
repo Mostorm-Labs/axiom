@@ -15,7 +15,8 @@ REPOSITORY = "Mostorm-Labs/axiom"
 REPOSITORY_ID = 1306396623
 ENVIRONMENT = "axiom-release-publish"
 FIXED_ENVIRONMENTS = ("axiom-release-preflight", "axiom-release-producer",
-                      "axiom-release-verify", ENVIRONMENT, "axiom-release-notify", "axiom-release-recovery")
+                      "axiom-release-verify", ENVIRONMENT, "axiom-release-notify", "axiom-release-recovery",
+                      "axiom-release-recovery-notify")
 SEMVER = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 SHA = r"[0-9a-f]{40}"
 
@@ -31,7 +32,7 @@ def protected_environment(info, policies, name=ENVIRONMENT):
     require({r["type"] for r in info["protection_rules"]} == {"branch_policy"})
     entries = policies["branch_policies"]
     require(policies["total_count"] == len(entries) == 1)
-    policy_type, pattern = ('branch', 'main') if name == 'axiom-release-recovery' else ('tag', 'v*')
+    policy_type, pattern = ('branch', 'main') if name in ('axiom-release-recovery', 'axiom-release-recovery-notify') else ('tag', 'v*')
     require(entries[0]["type"] == policy_type and entries[0]["name"] == pattern)
 
 
