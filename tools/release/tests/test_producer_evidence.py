@@ -23,7 +23,7 @@ class ProducerEvidence(unittest.TestCase):
         self.assertTrue(self.validate())
 
     def test_missing_stale_ambiguous_or_failed_evidence(self):
-        for field, value in (("run_id", 43), ("run_attempt", 2), ("head_sha", "b" * 40),
+        for field, value in (("run_id", 43), ("run_attempt", 2), ("run_attempt", True), ("head_sha", "b" * 40),
                              ("status", "in_progress"), ("conclusion", "failure"), ("runner_id", 0)):
             jobs = copy.deepcopy(self.jobs)
             jobs[0][field] = value

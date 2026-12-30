@@ -75,7 +75,7 @@ def admit(*, context, tag_object, main_sha, version, tested, checks, environment
         require(type(checks) is int and checks > 0 and main_sha == sha)
         require(context["repository"] == REPOSITORY and context["repository_id"] == REPOSITORY_ID
                 and context["event"] == "push" and context["ref"] == "refs/tags/" + tag
-                and context["ref_protected"] is True and context["attempt"] == 1
+                and context["ref_protected"] is True and type(context["attempt"]) is int and context["attempt"] == 1
                 and context["deleted"] is False and context["forced"] is False)
         require(tag_object["tag"] == tag and tag_object["object"]["type"] == "commit"
                 and tag_object["object"]["sha"] == sha)

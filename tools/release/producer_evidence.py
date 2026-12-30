@@ -24,14 +24,15 @@ def validate(*, run_id, revision, attempt, total_count, jobs):
                 or type(total_count) is not int or not isinstance(jobs, list) or total_count != len(jobs)):
             raise ValueError("Incomplete job response")
         ids = [job["id"] for job in jobs]
-        if len(set(ids)) != len(ids):
+        if any(type(job_id) is not int or job_id < 1 for job_id in ids) or len(set(ids)) != len(ids):
             raise ValueError("Duplicate job identity")
         for name, required_steps in REQUIRED.items():
             matching = [job for job in jobs if job["name"] == name]
             if len(matching) != 1:
                 raise ValueError("Missing or ambiguous producer")
             job = matching[0]
-            if (job["run_id"] != run_id or job["run_attempt"] != attempt or job["head_sha"] != revision
+            if (type(job["run_id"]) is not int or job["run_id"] != run_id
+                    or type(job["run_attempt"]) is not int or job["run_attempt"] != attempt or job["head_sha"] != revision
                     or job["status"] != "completed" or job["conclusion"] != "success"
                     or type(job["runner_id"]) is not int or job["runner_id"] < 1):
                 raise ValueError("Untrusted producer identity or result")

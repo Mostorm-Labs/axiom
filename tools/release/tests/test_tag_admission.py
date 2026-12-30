@@ -41,7 +41,7 @@ class TagAdmission(unittest.TestCase):
 
     def test_rejects_untrusted_invocations_and_identity(self):
         for key, value in (("event", "workflow_dispatch"), ("ref", "refs/heads/main"),
-                           ("ref_protected", False), ("repository_id", 1), ("attempt", 2),
+                           ("ref_protected", False), ("repository_id", 1), ("attempt", 2), ("attempt", True),
                            ("deleted", True), ("forced", True), ("sha", "d" * 40)):
             args = copy.deepcopy(self.args)
             args["context"][key] = value
