@@ -6,6 +6,7 @@
 namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/foundation/internal/frame_timing.hpp"
 #include "skia_render_cache_internal.hpp"
+#include "body_demand.hpp"
 #include "canvas/render/skia_scene_renderer.hpp"
 #include "canvas/ink/compact_geometry.hpp"
 #include "include/core/SkCanvas.h"
@@ -271,7 +272,7 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
         clear();
         boardMode_ = plan.colorMode;
     }
-    const bool retryingFrame = !transient && sourceAdmission_ && frame_ && *frame_ == f &&
+    const bool retryingFrame = (!transient || retainedPlan.get()==&plan) && sourceAdmission_ && frame_ && *frame_ == f &&
         target_ == target && surface_ == &surface && resourceEpoch_ == resourceEpoch &&
         groupMetadataOwner_.lock() == budget;
     scenePixelsUnchanged_ = false;
@@ -297,10 +298,11 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
     // the same owner and address. A borrowed plan always takes the full path.
     const auto admitted=admittedPlan_.lock();
     admittedPlan_.reset();
-    const bool owned=!transient && retainedPlan.get()==&plan;
-    bool reuseMetadata=retryingFrame && owned && admitted==retainedPlan &&
+    const bool owned=retainedPlan.get()==&plan;
+    const bool sameOwnedPlan=retryingFrame && owned && admitted==retainedPlan &&
         !admitted.owner_before(retainedPlan) && !retainedPlan.owner_before(admitted) &&
         !groupSourceLeases_.empty() && groupSourceLeases_.front()->usage.get()==&sourcePool->statistics();
+    bool reuseMetadata=sameOwnedPlan;
     const auto retain=[&]()->bool{
         SourceRetentions holds;std::size_t bytes=0;
         for(const auto& source:plan.referenceDrawList.entries){
@@ -389,7 +391,22 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
         options.roundTextureBytes && ordered.size()==admissions_.size() && !plan.transparentBackground;
     const bool trackLocal = sameBasis && !transient && !options.tileCandidate && options.enabled &&
         (firstRound || plan.referenceDrawList.entries.size() > options.maxEntries);
-    auto updates=groups_.update(plan.referenceDrawList.entries,plan.referenceDrawList.viewportClip,resourceEpoch,trackLocal);
+    // Only a completed begin publishes admittedPlan_. The group's source
+    // list and leases are still bound to that immutable plan. A fresh lease
+    // lookup that happens to return equal sources is insufficient. Keep all
+    // damage tracking for live feedback and continue staging on every retry.
+    RenderGroupManager::Update updates;
+    if (sameOwnedPlan && sameBasis && !transient && stagedBodies_ && !ordered.empty() &&
+        std::none_of(ordered.begin(),ordered.end(),[](const auto& entry) {
+            return entry.presentationOpacity!=1 || entry.presentationEraseActive ||
+                   !entry.presentationEraseMasks.empty();
+        })) {
+        updates.unchangedPrefix=true;
+        updates.erase.continuous=true;
+        updates.local.bounded=trackLocal;
+    } else {
+        updates=groups_.update(ordered,plan.referenceDrawList.viewportClip,resourceEpoch,trackLocal);
+    }
     // Recreated groups restart their revision counters. Drop stale
     // stamps here, including on frames presented via another fast path.
     pruneObjectRuns();
@@ -1050,19 +1067,22 @@ void SkiaRenderCache::stageInkAppend(const FramePlan& plan) noexcept {
 SkiaRenderCache::Preparation SkiaRenderCache::prepareBodies(SkCanvas& canvas,const FramePlan& plan,PreparationAllowance& allowance){
     if(!options.enabled||!options.gpuCoverageCandidate||!canvas.recordingContext()||!preparedGeometry)return Preparation::kReady;
     if(!sourceAdmission_)return Preparation::kResourcePending;
-    const auto demands=std::count_if(plan.referenceDrawList.entries.begin(),plan.referenceDrawList.entries.end(),
+    // Do not spend the preparation slice recounting an oversized prefix.
+    // This bounds only admission. The working set still prepares every
+    // required body in painter order, including after replay invalidation.
+    const auto demands=bodyDemandForAdmission(plan.referenceDrawList.entries,options.maxEntries,stagedBodies_,stagedDemand_,
         [&](const auto& e){return needsPreparedBody(e)&&(!hasPixels(e)||e.presentationEraseActive);});
     // A strictly smaller demand gets one normal-residency admission attempt.
     // Same-demand retries retain their cooperative staged progress and latch.
-    if(stagedBodies_&&std::size_t(demands)<stagedDemand_){
+    if(stagedBodies_&&demands<stagedDemand_){
         stagedBodies_=false;stagedMaterial_=false;stagedDemand_=0;bodyDependencies_.clear();resetPreparation("cache-site-543");
     }
-    if(std::size_t(demands)>options.maxEntries&&!stagedBodies_&&!movingEraseBodies_){
+    if(demands>options.maxEntries&&!stagedBodies_&&!movingEraseBodies_){
         stagedDemand_=demands;stagedBodies_=true;bodyDependencies_.clear();resetPreparation("cache-site-546");
     }
     // An oversized unique body set remains staged. Re-admitting the full
     // prefix before every staged step discards the same job indefinitely.
-    if(stagedBodies_&&(stagedMaterial_||!movingEraseBodies_||std::size_t(demands)>options.maxEntries))return Preparation::kReady;
+    if(stagedBodies_&&(stagedMaterial_||!movingEraseBodies_||demands>options.maxEntries))return Preparation::kReady;
     for(const auto& entry:plan.referenceDrawList.entries){
         if(!needsPreparedBody(entry)||(hasPixels(entry)&&!entry.presentationEraseActive))continue;
         const auto result=prepareBody(entry,allowance);

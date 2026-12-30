@@ -2592,6 +2592,7 @@ void CanvasEditingRuntime::coverBrushDisplays(const render::FramePlan& plan) noe
   }
 }
 void CanvasEditingRuntime::cancelDisplayDemands() noexcept {
+  frozenEraseRetry_ = {};
   for(auto& r:displayRecords_)if(r.serial){G5_OBSERVE(g5::Kind::Terminal,g5::Tag::display_record,true,r.serial,3);r={};}
   exactDisplayRoster_={};submittedDisplayRoster_={};++previewDisplayRevision_;previewDisplayDirty_=false;
 }
@@ -5569,6 +5570,7 @@ void CanvasEditingRuntime::publishSurfaceBinding() noexcept {
   exactDisplayRoster_={};submittedDisplayRoster_={};
   ++previewDisplayRevision_;previewDisplayDirty_=previewActive();
   for(auto& r:displayRecords_)if(r.serial){G5_OBSERVE(g5::Kind::Terminal,g5::Tag::display_record,true,r.serial,3,surface_.generation,surface_.metricsGeneration);}
+  frozenEraseRetry_ = {};
   exactDemand_.reset();
   lastPresentedCanonicalFrame_.reset();
   lastPresentedCanonicalFrameState_.reset();
@@ -5710,6 +5712,7 @@ bool CanvasEditingRuntime::loseSurface() noexcept {
   exactDisplayRoster_={};submittedDisplayRoster_={};
   ++previewDisplayRevision_;previewDisplayDirty_=previewActive();
   for(auto& r:displayRecords_)if(r.serial){G5_OBSERVE(g5::Kind::Terminal,g5::Tag::display_record,true,r.serial,3,surface_.generation,surface_.metricsGeneration);}
+  frozenEraseRetry_ = {};
   exactDemand_.reset();
   clearAppearancePreview();
   resetTextTap();
@@ -6132,6 +6135,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   G5_SCOPE(g5Scope,g5::Tag::canonical,g5::Purpose::canonical);
 
   AXIOM_FRAME_TIMING_BEGIN(navigationExactPreparation_,viewId_.value(),frameId,semanticGeneration().value(),sceneRevision(),cameraGeneration(),surface_.generation,surface_.metricsGeneration);
+  frozenEraseRetry_ = {};
   canonicalPresentationRetryable_ = false;
   AXIOM_ANDROID_DIAG("present begin frame=%llu objects=%zu scene_records=%zu", static_cast<unsigned long long>(frameId), semanticObjects_.size(), sceneCoordinator_ == nullptr ? 0U : sceneCoordinator_->runtimeScene().records().size());
   if (!surface_.available || frameId == 0U) { AXIOM_ANDROID_DIAG("present reject surface=%d frame=%llu", surface_.available ? 1 : 0, static_cast<unsigned long long>(frameId)); return false; }
@@ -6931,7 +6935,7 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
       objectEraseFeedbackActive() || partialEraseFeedbackActive();
   auto* target = drawsToCanvas ? activeSurfaceProvider() : previewProvider_;
   if (target == nullptr) return false;
-  const render::FrameState frame{
+  const render::FrameState requested{
       viewId_,
       render::CameraState{foundation::WorldPoint{
                               (centerX - viewport.translationX) / zoom,
@@ -6948,6 +6952,37 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
        render::MetricsGeneration{surface_.metricsGeneration}, render::FrameId{frameId},
       foundation::WorldRect{0.0F, 0.0F, surface_.logicalWidth,
                             surface_.logicalHeight}};
+  // An admitted trace and any following sealed strokes are immutable. Each
+  // admission, cancellation or terminal advances the queue revision. Active
+  // contacts and other editing overlays must rebuild from their live input.
+  const auto eraseIdentity = eraseDisplayIdentity();
+  const bool frozen = platformPresentationDeferred_ && partialEraseFeedbackActive() &&
+      cpuPending_ && cpuPending_->head() && cpuPending_->head()->kind == CpuPendingEraseState::Kind::Erase &&
+      !eraseIdentity.owner && !objectEraseFeedbackActive() &&
+      eraserTraces_.empty() && brushSessions_.empty() && !selectionMode_ && !panTool_ &&
+      !creationMode_ && !creationActive() && !selectionTransformActive() &&
+      !regionSelectionActive() && !appearanceSession_ && !endpointDrag_ &&
+      !validCreationHover() && !connectorHover_ && !textCreation_ && !imageCropPresentation_ &&
+      transformOverrides_.empty() && !tableResize_ &&
+      std::all_of(cpuPending_->slots.begin(), cpuPending_->slots.end(), [](const auto& p) {
+        return !p || (p->serial && (p->kind == CpuPendingEraseState::Kind::Erase ||
+                                    p->kind == CpuPendingEraseState::Kind::Brush));
+      });
+  auto& retry = frozenEraseRetry_;
+  if (retry.plan) {
+    const auto& old = retry.plan->frame;
+    if (!frozen || retry.pending.lock()!=cpuPending_ || retry.revision!=cpuPending_->revision ||
+        retry.provider!=target || retry.document!=documentId_ || retry.resources!=presentationResourceEpoch_ ||
+        retry.selection!=selection_.revision() || retry.plan->colorMode!=boardColorMode_ ||
+        retry.plan->transparentBackground!=transparentCanvas_ ||
+        retry.plan->background!=foundation::boardBackground(boardColorMode_,documentBackground()) ||
+        old.viewId!=requested.viewId || old.camera!=requested.camera || old.worldViewport!=requested.worldViewport ||
+        old.metrics!=requested.metrics || old.sceneGeneration!=requested.sceneGeneration ||
+        old.sceneReadToken!=requested.sceneReadToken || old.surfaceGeneration!=requested.surfaceGeneration ||
+        old.metricsGeneration!=requested.metricsGeneration || old.viewportClip!=requested.viewportClip)
+      retry = {};
+  }
+  const auto& frame = retry.plan ? retry.plan->frame : requested;
   const render::RuntimeFrameCapture previewCapture{
       {frame.viewId, frame.frameId, frame.sceneReadToken.value(),
        frame.sceneGeneration.value(), frame.surfaceGeneration, frame.metricsGeneration},
@@ -6962,7 +6997,22 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
     transientOverlayDirty_ = false;
     return true;
   };
-  const auto eraseIdentity = eraseDisplayIdentity();
+  // Only the full composite reaches this path. Qualified sweep overlays
+  // still use live damage and navigation, including a camera change.
+  const auto submitFrozen = [&] {
+    const auto plan = retry.plan;
+    const auto before = target->presentCount();
+    skiaRenderer_.takePreviewCoverage(previewRenderer_);
+    const auto result = skiaRenderer_.prepareTransientFrame(*target,*plan,selectionOverlay(),eraseIdentity,true,false,plan);
+    if (target->presentCount()!=before) recordSubmittedViewport(plan->referenceDrawList.worldToView);
+    if (result.code == render::BackendSubmissionCode::kRetry) return false;
+    if (result.code != render::BackendSubmissionCode::kAccepted) { retry = {}; return false; }
+    coverBrushDisplays(*plan);
+    const bool complete = completePreview();
+    retry = {};
+    return complete;
+  };
+  if (retry.plan) return submitFrozen();
   // After one complete traversal proves an editable ink-only plane, moves
   // in the same scene can supply just the current ordered world sweeps.
   if (drawsToCanvas && target->describe().backend == render::RenderTargetBackend::kWebGL2 &&
@@ -7290,6 +7340,11 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
   // Deferred editing uses the canonical target's warm cache for approximate
   // full replacement feedback. No SkImage crosses contexts and no canonical
   // receipt is issued until the terminal semantic frame is presented.
+  if (frozen) {
+    retry = {plan.value(), cpuPending_, target, documentId_, cpuPending_->revision,
+             presentationResourceEpoch_, selection_.revision()};
+    return submitFrozen();
+  }
   auto& renderer = drawsToCanvas ? skiaRenderer_ : previewRenderer_;
   if(drawsToCanvas && partialEraseFeedbackActive()){
     skiaRenderer_.takePreviewCoverage(previewRenderer_);
@@ -7320,12 +7375,13 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
 }
 
 bool CanvasEditingRuntime::retryTransientOverlayFrame() noexcept {
-  if (!transientOverlayDirty_) return true;
+  if (!transientOverlayDirty_) { frozenEraseRetry_ = {}; return true; }
   if (!creationActive() && !selectionTransformActive() && !regionSelectionActive() && !objectEraseFeedbackActive() && !partialEraseFeedbackActive() && !validCreationHover() && !connectorHover_) return clearTransientOverlay();
   return G5_CALL(g5::Tag::transient,g5::Purpose::transient,presentTransientOverlayFrame(nextCanonicalFrameId(),true));
 }
 
 bool CanvasEditingRuntime::clearTransientOverlay() noexcept {
+  frozenEraseRetry_ = {};
   // An older qualified frame cannot consume a newer active feedback demand.
   if(partialEraseFeedbackActive()||objectEraseFeedbackActive()||selectionTransformActive()||creationActive()||regionSelectionActive())return true;
   std::lock_guard renderLock(previewRenderMutex_);

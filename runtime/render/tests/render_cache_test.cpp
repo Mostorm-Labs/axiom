@@ -10,6 +10,7 @@
 #include "canvas/ink/brush_package_catalog.hpp"
 #include "canvas/render/image_resource.hpp"
 #include "../src/skia_navigation_tiles.hpp"
+#include "../src/body_demand.hpp"
 #include "../src/navigation_pixel_validity.hpp"
 #include "../src/navigation_source_snapshot.hpp"
 #include "../src/skia_render_cache_internal.hpp"
@@ -48,6 +49,18 @@
 
 using namespace canvas;
 using namespace canvas::render;
+namespace canvas::render {
+struct HidpiPreviewQualification {
+    static auto submit(SkiaRenderer& renderer, SkiaSurfaceProvider& target,
+                       const std::shared_ptr<const FramePlan>& demand) {
+        EditingOverlay overlay(demand->frame);
+        return renderer.prepareTransientFrame(target,*demand,&overlay,{},true,false,demand);
+    }
+    static auto validated(const SkiaRenderer& renderer) {
+        return renderer.validatedFrozenErase_.lock();
+    }
+};
+}
 namespace canvas::render::internal {
 struct ContinuousZoomProbe {
     static void primeCosts(SkiaNavigationTiles& tiles, double displayUs, double setupUs) {
@@ -226,6 +239,78 @@ std::vector<std::uint8_t> pixels(SkiaSurfaceProvider& provider) {
     require(provider.readbackRgba(output).code==BackendSubmissionCode::kAccepted,"readback");
     return output;
 }
+void checkStagedGroupRetry() {
+    RasterSkiaSurfaceProvider target;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"group target");
+    auto acquired=target.acquire();
+    auto storage=std::make_unique<internal::SkiaRenderCache>();
+    auto& cache=*storage;
+    cache.budget=std::make_shared<resources::ResourceBudgetManager>(
+        resources::BudgetLimits{64*1024*1024,128*1024*1024});
+    auto original=std::make_shared<const FramePlan>(plan(1,{stroke(72)}));
+    auto replacement=std::make_shared<const FramePlan>(plan(1,{stroke(73)}));
+    const auto admit=[&](const auto& owner,unsigned epoch) {
+        cache.begin(*owner,&target,*acquired.frame.surface,epoch,{},false,
+                    RenderTargetBackend::kRaster,owner);
+        cache.stageInkAppend(*owner);
+        return cache.scenePixelsUnchanged();
+    };
+    require(!admit(original,1) && admit(original,1),"immutable retry lost its groups");
+    require(!admit(replacement,1),"replacement inherited prior groups");
+    require(!admit(original,1),"restoration missed group change");
+    require(!admit(original,2),"resource epoch inherited old pixels");
+    cache.clear();
+    require(!admit(original,2) && admit(original,2),"group rebuild after clear");
+}
+
+void checkFrozenComposite() {
+    TestSurface target;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"frozen target");
+    SkiaRenderer renderer;
+    const auto draw=[&](const std::shared_ptr<const FramePlan>& demand) {
+        for (unsigned attempt=0;attempt<128;++attempt) {
+            const auto result=HidpiPreviewQualification::submit(renderer,target,demand);
+            require(HidpiPreviewQualification::validated(renderer)==demand,"frozen validation owner");
+            if (result.code==BackendSubmissionCode::kAccepted) return pixels(target);
+            require(result.code==BackendSubmissionCode::kRetry,"frozen composite rejected");
+        }
+        throw std::runtime_error("frozen composite never submitted");
+    };
+    auto original=std::make_shared<const FramePlan>(plan(1,{stroke(72)}));
+    const auto first=draw(original);
+    require(first==draw(original),"same frozen composite changed pixels");
+    auto changed=stroke(72);
+    semantic::SweptCircleMask mask;
+    mask.segments.push_back({{{100,10},12},{{100,90},12},{100,40},{100,60}});
+    changed.presentationEraseActive=true;
+    changed.presentationEraseMasks.push_back({{},std::move(mask)});
+    auto cut=std::make_shared<const FramePlan>(plan(1,{changed}));
+    require(first!=draw(cut),"same generation replacement lost the cut");
+    require(first==draw(original),"cancel retained old mask pixels");
+    original.reset();
+    require(!HidpiPreviewQualification::validated(renderer),"validation retained the plan");
+}
+
+void checkBodyDemandAdmission() {
+    // One frame opportunity per four inputs. Resident and texture-only
+    // entries do not require new contour bodies.
+    std::vector<unsigned> entries(10000);
+    for (unsigned i=0; i<entries.size(); ++i) entries[i]=i%7;
+    std::size_t visits=0;
+    const auto count=[&](bool staged, std::size_t prior) {
+        visits=0;
+        return canvas::render::internal::bodyDemandForAdmission(entries,512,staged,prior,
+            [&](unsigned brush){ ++visits; return brush<3; });
+    };
+    require(count(false,0)==4287,"initial admission needs the exact staging threshold");
+    require(count(true,513)==513 && visits<1200,"staged retry rescanned the full prefix");
+    require(count(true,2048)==2048,"larger staging threshold");
+    entries.resize(1400);
+    require(count(true,2048)==600 && visits==1400,"shrinking demand must reopen admission");
+    entries.resize(1000);
+    require(count(true,0)==429 && visits==1000,"resident demand must be exact");
+}
+
 #if defined(G5_TEST_WEBGL)
 void checkStagedInkAppend(TestSurface& target) {
     // Exercise the GPU working-set path without changing the production quota.
@@ -5308,6 +5393,12 @@ void checkMaskedCanonicalPreparation(bool gpuV4=false) {
 int main(int argc,char** argv) {
     const bool gpuCandidate=argc>1&&std::string_view(argv[1])=="--gpu-candidate";
     try {
+        checkBodyDemandAdmission();
+        if (argc==1 || (argc>1 && std::string_view(argv[1])=="--frozen-composite")) {
+            checkStagedGroupRetry();
+            checkFrozenComposite();
+            if (argc>1) return finishNative(0);
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--background-batching") {
             checkBackgroundBatching();
             return finishNative(0);
