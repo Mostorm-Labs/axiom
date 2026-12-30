@@ -4,7 +4,7 @@ on:
     # The publication policy checks actual values only in publication modes.
     # The single-use handoff identity comes only from the two tag environments.
     secrets:
-      AXIOM_XFER_2121_06482CAAE5F687272760061D5B49A203:
+      AXIOM_XFER_2121_FF44604FA578355B29390286B41E7BBC:
         required: true
       AXIOM_XFER_21012_B46104C949E7DE88E5553AC5222A11EF:
         required: false
@@ -590,7 +590,7 @@ jobs:
           STORE_URL: ${{ vars.AXIOM_STORE_URL }}
           CAPABLE: ${{ vars.AXIOM_RELEASE_MAC_TARGETS }}
           SEALED: ${{ github.event_name == 'push' }}
-          HANDOFF: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.1' && github.ref_protected && secrets.AXIOM_XFER_2121_06482CAAE5F687272760061D5B49A203 != '' }}
+          HANDOFF: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.1' && github.ref_protected && secrets.AXIOM_XFER_2121_FF44604FA578355B29390286B41E7BBC != '' }}
           SIGNER: ${{ vars.AXIOM_REGISTRY_SIGNER }}
           PIN: ${{ vars.AXIOM_REGISTRY_TOOL_SHA256 }}
           CONTROL_315: ${{ vars.AXIOM_CONTROL_315 }}
@@ -1623,7 +1623,7 @@ jobs:
           WINDOWS_RECEIPT: ${{ needs.build-windows.outputs.windows || (github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.validate-windows.outputs.windows) || '' }}
           AXIOM_RECIPIENT: ${{ needs.identity.outputs.recipient }}
           AXIOM_EXPECTED_RECIPIENT: ${{ needs.identity.outputs.recipient }}
-          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.1' && github.ref_protected && needs.identity.outputs.recipient && secrets.AXIOM_XFER_2121_06482CAAE5F687272760061D5B49A203 || '' }}
+          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.1' && github.ref_protected && needs.identity.outputs.recipient && secrets.AXIOM_XFER_2121_FF44604FA578355B29390286B41E7BBC || '' }}
           GH_TOKEN: ${{ github.token }}
           ARTIFACTS: >-
             {"windows":"${{ needs.build-windows.outputs.windows_packet }}","web":"${{ needs.build.outputs.web_packet }}",
@@ -1770,7 +1770,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ inputs.protocol_publish && inputs.protocol_source_run || github.run_id }}
           SOURCE_SHA: ${{ inputs.protocol_publish && inputs.protocol_source_revision || github.sha }}
-          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.1' && github.ref_protected && secrets.AXIOM_XFER_2121_06482CAAE5F687272760061D5B49A203 || '' }}
+          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.1' && github.ref_protected && secrets.AXIOM_XFER_2121_FF44604FA578355B29390286B41E7BBC || '' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
           AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
         shell: bash
@@ -1881,7 +1881,7 @@ jobs:
           DELIVERY_FILES: ${{ needs.verify-release.outputs.files }}
           METADATA: ${{ needs.verify-release.outputs.metadata }}
           AXIOM_EXPECTED_RECIPIENT: ${{ needs.verify-release.outputs.recipient }}
-          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.1' && github.ref_protected && needs.verify-release.outputs.metadata && secrets.AXIOM_XFER_2121_06482CAAE5F687272760061D5B49A203 || '' }}
+          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.1' && github.ref_protected && needs.verify-release.outputs.metadata && secrets.AXIOM_XFER_2121_FF44604FA578355B29390286B41E7BBC || '' }}
           GH_TOKEN: ${{ github.token }}
           PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
@@ -2140,7 +2140,7 @@ jobs:
         working-directory: w${{ github.run_id }}
         env:
           GH_TOKEN: ${{ github.token }}
-          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.1' && github.ref_protected && secrets.AXIOM_XFER_2121_06482CAAE5F687272760061D5B49A203 || '' }}
+          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.1' && github.ref_protected && secrets.AXIOM_XFER_2121_FF44604FA578355B29390286B41E7BBC || '' }}
         run: python3 -m tools.release.web_first restore
       - name: Recheck main and tag before the first registry write
         env:
@@ -2191,7 +2191,7 @@ jobs:
           DELIVERY_FILES: ${{ needs.verify-release.outputs.files }}
           METADATA: ${{ needs.verify-release.outputs.metadata }}
           AXIOM_EXPECTED_RECIPIENT: ${{ needs.verify-release.outputs.recipient }}
-          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.1' && github.ref_protected && needs.verify-release.outputs.metadata && secrets.AXIOM_XFER_2121_06482CAAE5F687272760061D5B49A203 || '' }}
+          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.1' && github.ref_protected && needs.verify-release.outputs.metadata && secrets.AXIOM_XFER_2121_FF44604FA578355B29390286B41E7BBC || '' }}
           GH_TOKEN: ${{ github.token }}
           PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}

@@ -94,7 +94,7 @@ test('only main workers own local jobs, outer workflows keep stable run identity
 const store = 'AXIOM_STORE_TOKEN'
 const publication = [store, 'AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY']
 const recoveryHandoff = 'AXIOM_XFER_21012_B46104C949E7DE88E5553AC5222A11EF'
-const handoff = 'AXIOM_XFER_2121_06482CAAE5F687272760061D5B49A203'
+const handoff = 'AXIOM_XFER_2121_FF44604FA578355B29390286B41E7BBC'
 const markers = names => Object.fromEntries(names.map(name => [name, name]))
 function bindings(file, job, keys) {
   const body = read(file).split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
