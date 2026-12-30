@@ -32,7 +32,7 @@ class QueueTests(TestCase):
         mac = 'sdk/macos/impl.mm'
         headless = 'verification/w5-headless/owner.test.mjs'
         for paths, roles in [([mac], ['macos-arm64']), ([headless], []), ([mac, headless], []),
-                             (['docs/readme.md'], []), (['tools/ci/headless_native.py'], []),
+                             (['docs/readme.md'], None), (['tools/ci/headless_native.py'], []),
                              (['.github/routing/mac-tools.sh'], ['mac_host']),
                              (['sdk/react-native-ios/a'], ['ios-arm64', 'adapter', 'ios-simulator-arm64']),
                              ([mac, 'sdk/react-native-ios/a'], []), (['.github/workflows/pr-mac.yml'], []),
@@ -551,6 +551,46 @@ class RequestedEventTests(TestCase):
         self.assertIn("needs.plan.result == 'success'", dispatch)
         self.assertIn("needs.plan.outputs.roles != ''", dispatch)
 
+    def test_346_decision(self):
+        hosted = dict(name='headless / Hosted Mac verification', status='queued')
+        proxy = dict(name='headless / Apple request bundle merge adapter', status='in_progress')
+        for jobs in ([], [hosted], [hosted, dict(proxy, status='queued')]):
+            self.assertIsNone(route.decision(jobs, [], 'merge'))
+        for jobs in ([proxy], [proxy, hosted], [hosted, proxy]):
+            self.assertEqual(route.decision(jobs, [], 'merge'), ['bundle'])
+        for jobs in ([proxy, proxy], [dict(proxy, status='completed', conclusion='cancelled')],
+                     [dict(proxy, name=proxy['name'].replace('merge', 'other'))]):
+            with self.assertRaises(ValueError):
+                route.decision(jobs, [], 'merge')
+        self.assertEqual(route.decision([dict(hosted, status='in_progress')], [], 'merge'), [])
+
+    def test_wait_for_expansion(self):
+        import tempfile
+        hosted = dict(name='headless / Hosted Mac verification', status='queued')
+        proxy = dict(name='headless / Apple request bundle merge adapter', status='queued')
+
+        def run(pages, roles, status='queued'):
+            def get(path):
+                if path == 'runs/11':
+                    return dict(status=status, run_attempt=1)
+                jobs = pages.pop(0)
+                return dict(total_count=len(jobs), jobs=jobs)
+
+            with tempfile.NamedTemporaryFile() as out, patch.dict(route.os.environ, GITHUB_OUTPUT=out.name), \
+                    patch.object(route, 'ready_parent'), patch.object(route, 'snapshot', return_value='merge'), \
+                    patch.object(route, 'classify_request', return_value=roles), patch.object(route, 'api', get), \
+                    patch.object(route.time, 'sleep'):
+                route.prepare(11)
+                return out.read()
+
+        self.assertEqual(run([], None), b'roles=[]\nmerge=merge\n')
+        self.assertEqual(run([[], [hosted], [proxy], [dict(proxy, status='in_progress')]], []),
+                         b'roles=["bundle"]\nmerge=merge\n')
+        with self.assertRaises(RuntimeError):
+            run([[]] * 120, [])
+        with self.assertRaises(ValueError):
+            run([[]], [], 'completed')
+
     def test_live_parent(self):
         import tempfile
         repo = dict(id=1306396623, full_name=route.REPO)
@@ -565,7 +605,7 @@ class RequestedEventTests(TestCase):
                       pull_requests=[pr], display_title='verify #7 main base merge 8 review')
         responses = {'branches/main': dict(commit=base), 'pulls/7': pr, 'git/ref/heads/fix': dict(object=head),
                      'commits/refs/pull/7/merge': dict(sha='merge', parents=[base, head]),
-                     'runs/11/attempts/1/jobs?per_page=100': dict(jobs=[
+                     'runs/11/attempts/1/jobs?per_page=100': dict(total_count=1, jobs=[
                          dict(name='headless / Apple request bundle merge adapter', status='in_progress')])}
 
         def run(*pending, **changes):

@@ -270,6 +270,8 @@ def classify_request(parent, source=None):
     if len(files) != count:
         raise ValueError('Incomplete file list')
     lanes = classify(paths)
+    if mac_mode(lanes) == 'none':
+        return None
     if mac_mode(lanes) != 'single':
         return []
     roles = []
@@ -323,34 +325,59 @@ def ready_parent(parent):
     raise RuntimeError('Parent metadata did not become ready')
 
 
+def decision(jobs, roles, merge):
+    # Hosted depends on the proxy. Its queued placeholder can precede even
+    # the creation of the proxy, so it cannot establish the route.
+    prefixes = ('mac_bundle / Apple request bundle ', 'headless / Apple request bundle ')
+    bundle = [j for j in jobs if j['name'].startswith(prefixes) and j.get('conclusion') != 'skipped']
+    if bundle:
+        job, = bundle
+        if not job['name'].startswith(tuple(p + merge + ' ' for p in prefixes)):
+            raise ValueError('Wrong bundle merge')
+        if job['status'] == 'in_progress':
+            return ['bundle']
+        if job['status'] not in ('queued', 'waiting', 'pending', 'requested'):
+            raise ValueError('Inactive bundle')
+        return None
+    for role in roles:
+        matches = [j for j in jobs if j['name'].endswith(f' / Apple request {role} {merge}')]
+        if matches:
+            job, = matches
+            if job['status'] in ('queued', 'in_progress'):
+                return roles
+    if any(j['name'] in ('headless / Hosted Mac verification', 'mac_bundle / Hosted Mac verification')
+           and (j['status'] == 'in_progress' or j.get('conclusion') == 'success') for j in jobs):
+        return []
+    return None
+
+
 def prepare(parent):
+    deadline = time.monotonic() + 1800
     source = ready_parent(parent)
     merge = snapshot(parent, source)
     roles = classify_request(parent, source)
-    # Only a live, approved request can dispatch a sandboxed worker.
-    # Wait for the trusted routing decision before expanding the legacy matrix.
-    for _ in range(120):
-        jobs = api(f'runs/{parent}/attempts/1/jobs?per_page=100')['jobs']
-        bundle = [j for j in jobs if j['name'].startswith((f'mac_bundle / Apple request bundle {merge} ', f'headless / Apple request bundle {merge} '))]
-        if any(j['status'] == 'in_progress' for j in bundle):
-            roles = ['bundle']
-            break
-        if any(j['status'] in ('queued','waiting','pending','requested') for j in bundle):
-            time.sleep(5)
-            continue
-        if any(j['name'].endswith(' / Hosted Mac verification') and j['status'] in ('queued','in_progress')
-               for j in jobs):
-            roles = []
-            break
-        if roles and any(j['name'].endswith(f' / Apple request {r} {merge}') and
-                         j['status'] in ('queued', 'in_progress') for r in roles for j in jobs):
-            break
-        if api(f'runs/{parent}')['status'] != 'in_progress':
-            roles = []
-            break
-        time.sleep(5)
+    if roles is None:
+        roles = []  # Trusted classifier selected no Mac lanes.
     else:
-        raise RuntimeError('Missing routing decision')
+        for _ in range(120):
+            if time.monotonic() >= deadline:
+                break
+            page = api(f'runs/{parent}/attempts/1/jobs?per_page=100')
+            if page['total_count'] != len(page['jobs']):
+                raise ValueError('Incomplete routing inventory')
+            result = decision(page['jobs'], roles, merge)
+            if result is not None:
+                roles = result
+                break
+            current = api(f'runs/{parent}')
+            if (current['run_attempt'] != 1 or current['status'] not in
+                    ('in_progress', 'queued', 'waiting', 'pending', 'requested')):
+                raise ValueError('Inactive parent during routing')
+            time.sleep(min(5, max(0, deadline - time.monotonic())))
+        else:
+            raise RuntimeError('Missing routing decision')
+    if time.monotonic() >= deadline:
+        raise RuntimeError('Routing deadline exceeded')
     with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
         print('roles=' + json.dumps(roles), file=out)
         print('merge=' + merge, file=out)
