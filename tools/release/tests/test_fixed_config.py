@@ -24,7 +24,7 @@ class FixedConfig(unittest.TestCase):
         self.assertEqual(self.resolve(), {'recipient': self.recipient, 'include_mcp': True})
 
     def test_rejects_wrong_event_or_absent_recipient(self):
-        for key, value in [('event', 'workflow_dispatch'), ('repository', 'other/repo'),
+        for key, value in [('event', 'pull_request'), ('repository', 'other/repo'),
                            ('repository_id', True), ('ref', 'refs/heads/main'), ('sha', 'b'*40),
                            ('attempt', 2), ('run_id', 0), ('run_number', True), ('actor', 'other')]:
             with self.subTest(key=key), self.assertRaises(ValueError):

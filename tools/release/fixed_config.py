@@ -12,7 +12,7 @@ from tools.release import registry_preflight, tag_admission
 def resolve(event, admission, recipient):
     try:
         version = admission['version']
-        if (event['event'] != 'push' or event['repository'] != tag_admission.REPOSITORY
+        if (event['event'] not in ('push', 'workflow_dispatch') or event['repository'] != tag_admission.REPOSITORY
                 or type(event['repository_id']) is not int or event['repository_id'] != tag_admission.REPOSITORY_ID
                 or not isinstance(version, str) or not re.fullmatch(tag_admission.SEMVER, version)
                 or event['ref'] != 'refs/tags/v' + version or event['sha'] != admission['sha']
@@ -20,7 +20,9 @@ def resolve(event, admission, recipient):
                 or type(event['attempt']) is not int or event['attempt'] != 1
                 or type(event['run_id']) is not int or event['run_id'] < 1
                 or type(event['run_number']) is not int or event['run_number'] < 1
-                or event['actor'] != 'luckievan' or event['triggering_actor'] != event['actor']
+                or not isinstance(event['actor'], str) or not event['actor']
+                or type(event['actor_id']) is not int or event['actor_id'] < 1
+                or event['triggering_actor'] != event['actor']
                 or not isinstance(recipient, str) or not re.fullmatch(r'age1[a-z0-9]{58}', recipient)):
             raise ValueError('Invalid fixed release configuration')
         return {'recipient': recipient, 'include_mcp': 'mcp' in registry_preflight.release_plan()}

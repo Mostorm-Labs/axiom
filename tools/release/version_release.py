@@ -1,0 +1,73 @@
+"""Verify generic merged version PR evidence for a tag release.
+
+The legacy version-specific verifier remains available for historical releases.
+This path accepts an authorized maintainer and a successful PR gate attempt,
+while binding the tested merge and source tree to the exact tagged commit.
+"""
+from tools.release import version_pr
+
+
+def maintainer(api, user):
+    if (not isinstance(user, dict) or user.get('type') != 'User'
+            or type(user.get('id')) is not int or user['id'] < 1
+            or not isinstance(user.get('login'), str) or not user['login']):
+        raise ValueError('Invalid maintainer identity')
+    permission = api('collaborators/' + user['login'] + '/permission')
+    account = permission['user']
+    if (permission['permission'] not in ('admin', 'maintain') or account['type'] != 'User'
+            or account['id'] != user['id'] or account['login'] != user['login']):
+        raise ValueError('Maintainer is not authorized')
+    return True
+
+
+def evidence(sha, tested, checks, version, *, api=None):
+    if api is None:
+        api = version_pr.api
+    try:
+        version_pr.require(type(checks) is int and checks > 0)
+        commit = api('git/commits/' + sha)
+        base, head = [item['sha'] for item in commit['parents']]
+        tested_commit = api('git/commits/' + tested)
+        version_pr.require(commit['sha'] == sha and commit['verification']['verified'] is True
+                           and tested_commit['sha'] == tested
+                           and [item['sha'] for item in tested_commit['parents']] == [base, head]
+                           and tested_commit['tree']['sha'] == commit['tree']['sha'])
+        pulls = api('commits/' + sha + '/pulls')
+        version_pr.require(isinstance(pulls, list) and len(pulls) == 1)
+        pr = api('pulls/' + str(pulls[0]['number']))
+        version_pr.identity(pr, version)
+        version_pr.require(pr['merged'] is True and pr['merge_commit_sha'] == sha
+                           and pr['base']['sha'] == base and pr['head']['sha'] == head)
+        maintainer(api, pr['merged_by'])
+        reviews = api('pulls/' + str(pr['number']) + '/reviews?per_page=100')
+        version_pr.require(isinstance(reviews, list) and len(reviews) < 100)
+        version_pr.independent(pr, head, reviews)  # Unresolved changes veto.
+        history = api('actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=' + head + '&per_page=100')
+        runs = history['workflow_runs']
+        version_pr.require(isinstance(runs, list) and runs and history['total_count'] == len(runs) and len(runs) < 100)
+        run = max(runs, key=lambda item: item['run_number'])
+        attempt = run['run_attempt']
+        version_pr.require(type(attempt) is int and attempt > 0 and run['id'] == checks
+                           and run['head_sha'] == head and run['event'] == 'pull_request'
+                           and run['path'] == '.github/workflows/pr-gate.yml'
+                           and run['repository']['id'] == run['head_repository']['id'] == version_pr.RID
+                           and run['status'] == 'completed' and run['conclusion'] == 'success'
+                           and run['display_title'].startswith(f"verify #{pr['number']} main {base} {tested} ")
+                           and version_pr.utc(run['updated_at']) < version_pr.utc(pr['merged_at']))
+        listing = api(f'actions/runs/{checks}/attempts/{attempt}/jobs?per_page=100')
+        jobs = listing['jobs']
+        version_pr.require(isinstance(jobs, list) and len(jobs) < 100 and listing['total_count'] == len(jobs))
+        for name, step_name in (('sdk / SDK web', 'Build, test and verify package consumer'),
+                                ('pr-gate', 'Validate selected jobs')):
+            matches = [job for job in jobs if job['name'] == name]
+            version_pr.require(len(matches) == 1)
+            job = matches[0]
+            steps = [step for step in job['steps'] if step['name'] == step_name]
+            version_pr.require(job['run_id'] == checks and job['run_attempt'] == attempt
+                               and job['head_sha'] == head and job['status'] == 'completed'
+                               and job['conclusion'] == 'success' and type(job['runner_id']) is int
+                               and job['runner_id'] > 0 and len(steps) == 1
+                               and steps[0]['status'] == 'completed' and steps[0]['conclusion'] == 'success')
+        return base, pr
+    except (KeyError, TypeError, IndexError, ValueError) as error:
+        raise ValueError('Invalid generic version PR evidence') from error

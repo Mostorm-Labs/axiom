@@ -15,7 +15,7 @@ class TagAdmission(unittest.TestCase):
                          event="push", ref="refs/tags/v3.1.0", attempt=1,
                          sha=self.sha, deleted=False, forced=False),
             tag_object={"tag": "v3.1.0", "object": {"type": "commit", "sha": self.sha}},
-            main_sha=self.sha, version="3.1.0", tested=self.tested, checks=17,
+            main_sha=self.sha, main_contains_sha=True, version="3.1.0", tested=self.tested, checks=17,
             environment={"name": tag_admission.ENVIRONMENT, "can_admins_bypass": False,
                          "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
                          "protection_rules": [{"type": "branch_policy"}]},
@@ -24,26 +24,26 @@ class TagAdmission(unittest.TestCase):
 
     def admit(self, args=None):
         with patch.object(registry_preflight, "coordinates", return_value=self.coordinates), \
-                patch.object(tag_admission.version_pr, "evidence", return_value=(self.base, self.pr)), \
+                patch.object(tag_admission.version_release, "evidence", return_value=(self.base, self.pr)), \
                 patch.object(tag_admission, "version_scope_verified", return_value=True):
             return tag_admission.admit(**(args or self.args))
 
     def test_success_uses_exact_version_pr_evidence(self):
         with patch.object(registry_preflight, "coordinates", return_value=self.coordinates), \
-                patch.object(tag_admission.version_pr, "evidence", return_value=(self.base, self.pr)) as evidence, \
+                patch.object(tag_admission.version_release, "evidence", return_value=(self.base, self.pr)) as evidence, \
                 patch.object(tag_admission, "version_scope_verified", return_value=True):
             self.assertEqual(tag_admission.admit(**self.args)["sha"], self.sha)
             evidence.assert_called_once_with(self.sha, self.tested, 17, "3.1.0")
 
     def test_rejects_untrusted_invocations_and_identity(self):
-        for key, value in (("event", "workflow_dispatch"), ("ref", "refs/heads/main"),
+        for key, value in (("event", "pull_request"), ("ref", "refs/heads/main"),
                            ("repository_id", 1), ("attempt", 2), ("attempt", True),
                            ("deleted", True), ("forced", True), ("sha", "d" * 40)):
             args = copy.deepcopy(self.args)
             args["context"][key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.admit(args)
-        for key, value in (("version", "3.1.1"), ("main_sha", "d" * 40),
+        for key, value in (("version", "3.1.1"), ("main_contains_sha", False),
                            ("tested", "bad"), ("checks", 0), ("tag_object", {})):
             args = copy.deepcopy(self.args)
             args[key] = value
@@ -72,14 +72,14 @@ class TagAdmission(unittest.TestCase):
         def reject(*_):
             raise ValueError("PR verification failed")
         with patch.object(registry_preflight, "coordinates", return_value=self.coordinates):
-            with patch.object(tag_admission.version_pr, "evidence", side_effect=reject), self.assertRaises(ValueError):
+            with patch.object(tag_admission.version_release, "evidence", side_effect=reject), self.assertRaises(ValueError):
                 tag_admission.admit(**self.args)
-            with patch.object(tag_admission.version_pr, "evidence", return_value=(self.base, {**self.pr, "merge_commit_sha": "d" * 40})), self.assertRaises(ValueError):
+            with patch.object(tag_admission.version_release, "evidence", return_value=(self.base, {**self.pr, "merge_commit_sha": "d" * 40})), self.assertRaises(ValueError):
                 tag_admission.admit(**self.args)
 
     def test_rejects_mixed_version_source(self):
         with patch.object(registry_preflight, "coordinates", return_value=self.coordinates), \
-                patch.object(tag_admission.version_pr, "evidence", return_value=(self.base, self.pr)), \
+                patch.object(tag_admission.version_release, "evidence", return_value=(self.base, self.pr)), \
                 patch.object(tag_admission, "version_scope_verified", return_value=False), self.assertRaises(ValueError):
             tag_admission.admit(**self.args)
 

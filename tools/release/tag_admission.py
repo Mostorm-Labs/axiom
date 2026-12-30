@@ -8,7 +8,7 @@ import re
 import os
 import subprocess
 
-from tools.release import registry_preflight, version_pr
+from tools.release import registry_preflight, version_pr, version_release
 from tools.ci import version_scope
 
 REPOSITORY = "Mostorm-Labs/axiom"
@@ -47,8 +47,8 @@ def version_scope_verified(base, head):
     return len(paths) == len(set(paths)) and version_scope.synchronized(paths, base, head)
 
 
-def admit(*, context, tag_object, main_sha, version, tested, checks, environment,
-          policies, releases, package_status):
+def admit(*, context, tag_object, main_sha, main_contains_sha, version, tested, checks, environment,
+          policies, releases, package_status, evidence_fn=None):
     """Validate an exact tag, reviewed PR, environment, and unpublished coordinates.
 
     ``releases`` must be a complete list; ``package_status`` maps every package
@@ -61,9 +61,10 @@ def admit(*, context, tag_object, main_sha, version, tested, checks, environment
         tag = "v" + version
         sha = context["sha"]
         require(re.fullmatch(SHA, sha) is not None and re.fullmatch(SHA, tested) is not None)
-        require(type(checks) is int and checks > 0 and main_sha == sha)
+        require(type(checks) is int and checks > 0 and re.fullmatch(SHA, main_sha) is not None
+                and main_contains_sha is True)
         require(context["repository"] == REPOSITORY and context["repository_id"] == REPOSITORY_ID
-                and context["event"] == "push" and context["ref"] == "refs/tags/" + tag
+                and context["event"] in ("push", "workflow_dispatch") and context["ref"] == "refs/tags/" + tag
                 and type(context["attempt"]) is int and context["attempt"] == 1
                 and context["deleted"] is False and context["forced"] is False)
         require(tag_object["tag"] == tag and tag_object["object"]["type"] == "commit"
@@ -74,7 +75,7 @@ def admit(*, context, tag_object, main_sha, version, tested, checks, environment
         require(coordinates[registry_preflight.WEB] == version
                 and coordinates[registry_preflight.PROTOCOL] == version)
         require(package_status == {name + "@" + value: "available" for name, value in coordinates.items()})
-        base, pr = version_pr.evidence(sha, tested, checks, version)
+        base, pr = (evidence_fn or version_release.evidence)(sha, tested, checks, version)
         require(re.fullmatch(SHA, base) is not None and pr["merged"] is True
                 and pr["merge_commit_sha"] == sha and pr["base"]["ref"] == "main")
         require(version_scope_verified(base, pr["head"]["sha"]))

@@ -7,14 +7,13 @@ version metadata PRs can now pass preflight without a version-specific slot,
 but the current production tag path still requires one. Do not retire those
 controls or use this rehearsal as release authorization.
 
-`tag_admission.py` verifies the exact tag push event, current main,
+`tag_admission.py` verifies the exact tag push or authorized tag retry, main ancestry,
 annotated tag target, a fixed environment policy,
 unpublished package coordinates and the existing version PR verifier. The
 snapshot collector obtains these facts through authenticated read-only API
-calls and rejects incomplete listings. It requires a successful first-attempt
-Web PR gate for the exact tested merge and delegates the PR lineage and review
-checks to `version_pr.evidence`. It rejects duplicate or incompletely listed
-tag runs and rechecks main and the tag ref after collecting evidence. A registry
+calls and rejects incomplete listings. It requires a successful Web PR gate for the exact tested merge and delegates the PR lineage and review
+checks to `version_release.evidence`. It rejects concurrent or incompletely listed
+tag runs while permitting completed earlier runs for a fresh Build and rechecks main and the tag ref after collecting evidence. A registry
 result that cannot prove a package
 version is available, including a first publication, is rejected.
 

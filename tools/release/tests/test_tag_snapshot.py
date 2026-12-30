@@ -15,7 +15,7 @@ class TagSnapshot(unittest.TestCase):
         fixture.setUp()
         self.fixture = fixture
         sha, head, base, tested = fixture.sha, "d" * 40, fixture.base, fixture.tested
-        self.event = fixture.args["context"] | dict(actor="luckievan", triggering_actor="luckievan", run_id=8, run_number=71,
+        self.event = fixture.args["context"] | dict(actor="luckievan", actor_id=136231429, triggering_actor="luckievan", run_id=8, run_number=71,
             workflow_ref=tag_admission.REPOSITORY + "/.github/workflows/sdk-preview-release.yml@refs/tags/v3.1.0",
             workflow_sha=sha)
         self.paths = {
@@ -25,8 +25,8 @@ class TagSnapshot(unittest.TestCase):
                 run_attempt=1, run_number=71, repository={"id": tag_admission.REPOSITORY_ID},
                 head_repository={"id": tag_admission.REPOSITORY_ID},
                 actor={"login": "luckievan"}, triggering_actor={"login": "luckievan"}),
-            "actions/workflows/sdk-preview-release.yml/runs?event=push&head_sha=" + sha + "&per_page=100":
-                {"total_count": 1, "workflow_runs": [{"id": 8, "head_branch": "v3.1.0"}]},
+            "actions/workflows/sdk-preview-release.yml/runs?head_sha=" + sha + "&per_page=100":
+                {"total_count": 1, "workflow_runs": [{"id": 8, "head_branch": "v3.1.0", "status": "in_progress"}]},
             "git/ref/tags/v3.1.0": {"object": {"type": "tag", "sha": "e" * 40}},
             "git/tags/" + "e" * 40: fixture.args["tag_object"],
             "branches/main": {"commit": {"sha": sha}},
@@ -45,13 +45,42 @@ class TagSnapshot(unittest.TestCase):
         def read(path):
             return copy.deepcopy(self.paths[path])
         with patch.object(registry_preflight, "coordinates", return_value=self.fixture.coordinates), \
-                patch.object(tag_admission.version_pr, "evidence", return_value=(self.fixture.base, self.fixture.pr)), \
+                patch.object(tag_admission.version_release, "evidence", return_value=(self.fixture.base, self.fixture.pr)), \
                 patch.object(tag_admission, "version_scope_verified", return_value=True):
             return tag_snapshot.collect(event=event or self.event, api=read,
                 registry_check=lambda *_: self.fixture.args["package_status"])
 
     def test_complete_snapshot(self):
         self.assertEqual(self.run_snapshot()["checks"], 17)
+
+    def test_merged_ancestor_remains_eligible_after_main_advances(self):
+        current = "f" * 40
+        sha = self.fixture.sha
+        self.paths["branches/main"] = {"commit": {"sha": current}}
+        path = "compare/" + sha + "..." + current + "?per_page=1"
+        self.paths[path] = {"status": "ahead", "base_commit": {"sha": sha}, "merge_base_commit": {"sha": sha}}
+        self.assertEqual(self.run_snapshot()["sha"], sha)
+        for field in ("status", "base_commit", "merge_base_commit"):
+            saved = copy.deepcopy(self.paths[path])
+            self.paths[path][field] = "diverged" if field == "status" else {"sha": "e"*40}
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.run_snapshot()
+            self.paths[path] = saved
+
+    def test_authorized_maintainer_can_retry_on_the_same_unchanged_tag(self):
+        event = self.event | {"event": "workflow_dispatch", "actor": "alice", "actor_id": 555,
+                              "triggering_actor": "alice"}
+        user = {"id": 555, "login": "alice", "type": "User"}
+        self.paths["collaborators/alice/permission"] = {"permission": "maintain", "user": user}
+        self.paths["actions/runs/8"].update(event="workflow_dispatch", actor=user, triggering_actor=user)
+        path = "actions/workflows/sdk-preview-release.yml/runs?head_sha=" + self.fixture.sha + "&per_page=100"
+        self.paths[path] = {"total_count": 2, "workflow_runs": [
+            {"id": 8, "head_branch": "v3.1.0", "status": "in_progress"},
+            {"id": 9, "head_branch": "v3.1.0", "status": "completed"}]}
+        self.assertEqual(self.run_snapshot(event)["checks"], 17)
+        self.paths["collaborators/alice/permission"]["permission"] = "write"
+        with self.assertRaises(ValueError):
+            self.run_snapshot(event)
 
     def test_no_tag_policy_or_ref_protected_dependency(self):
         event = self.event | {'ref_protected': False}
@@ -98,23 +127,26 @@ class TagSnapshot(unittest.TestCase):
                             value["object"]["sha"] = "f" * 40
                 return value
             with self.subTest(path=path), patch.object(registry_preflight, "coordinates", return_value=self.fixture.coordinates), \
-                    patch.object(tag_admission.version_pr, "evidence", return_value=(self.fixture.base, self.fixture.pr)), \
+                    patch.object(tag_admission.version_release, "evidence", return_value=(self.fixture.base, self.fixture.pr)), \
                     patch.object(tag_admission, "version_scope_verified", return_value=True), self.assertRaisesRegex(ValueError, 'changed during'):
                 tag_snapshot.collect(event=self.event, api=read,
                                      registry_check=lambda *_: self.fixture.args["package_status"])
 
     def test_duplicate_or_incomplete_tag_run_history_rejected(self):
-        path = "actions/workflows/sdk-preview-release.yml/runs?event=push&head_sha=" + self.fixture.sha + "&per_page=100"
+        path = "actions/workflows/sdk-preview-release.yml/runs?head_sha=" + self.fixture.sha + "&per_page=100"
         for history in ({"total_count": 0, "workflow_runs": []},
-                        {"total_count": 2, "workflow_runs": [{"id": 8, "head_branch": "v3.1.0"}]},
-                        {"total_count": 2, "workflow_runs": [{"id": 8, "head_branch": "v3.1.0"},
-                                                               {"id": 9, "head_branch": "v3.1.0"}]},
-                        {"total_count": 1, "workflow_runs": [{"id": 9, "head_branch": "v3.1.0"}]}):
+                        {"total_count": 2, "workflow_runs": [{"id": 8, "head_branch": "v3.1.0", "status": "in_progress"}]},
+                        {"total_count": 2, "workflow_runs": [{"id": 8, "head_branch": "v3.1.0", "status": "in_progress"},
+                                                               {"id": 9, "head_branch": "v3.1.0", "status": "in_progress"}]},
+                        {"total_count": 1, "workflow_runs": [{"id": 9, "head_branch": "v3.1.0", "status": "in_progress"}]}):
             self.paths[path] = history
             with self.subTest(history=history), self.assertRaises(ValueError):
                 self.run_snapshot()
-        self.paths[path] = {"total_count": 2, "workflow_runs": [{"id": 8, "head_branch": "v3.1.0"},
+        self.paths[path] = {"total_count": 2, "workflow_runs": [{"id": 8, "head_branch": "v3.1.0", "status": "in_progress"},
                                                                  {"id": 9, "head_branch": "other"}]}
+        self.assertEqual(self.run_snapshot()["checks"], 17)
+        self.paths[path] = {"total_count": 2, "workflow_runs": [{"id": 8, "head_branch": "v3.1.0", "status": "in_progress"},
+                                                                 {"id": 9, "head_branch": "v3.1.0", "status": "completed"}]}
         self.assertEqual(self.run_snapshot()["checks"], 17)
 
     def test_event_parser_and_shadow_boundary(self):
@@ -124,7 +156,7 @@ class TagSnapshot(unittest.TestCase):
             env = {"GITHUB_EVENT_PATH": str(path), "GITHUB_REPOSITORY": tag_admission.REPOSITORY,
                    "GITHUB_REPOSITORY_ID": str(tag_admission.REPOSITORY_ID), "GITHUB_EVENT_NAME": "push",
                    "GITHUB_REF": self.event["ref"], "GITHUB_RUN_ATTEMPT": "1",
-                   "GITHUB_SHA": self.fixture.sha, "GITHUB_ACTOR": "luckievan", "GITHUB_TRIGGERING_ACTOR": "luckievan",
+                   "GITHUB_SHA": self.fixture.sha, "GITHUB_ACTOR": "luckievan", "GITHUB_ACTOR_ID": "136231429", "GITHUB_TRIGGERING_ACTOR": "luckievan",
                    "GITHUB_RUN_ID": "8", "GITHUB_RUN_NUMBER": "71", "GITHUB_WORKFLOW_REF": self.event["workflow_ref"],
                    "GITHUB_WORKFLOW_SHA": self.fixture.sha}
             self.assertEqual(tag_snapshot.event_from_environment(env), self.event)

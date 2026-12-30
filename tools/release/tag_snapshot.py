@@ -20,40 +20,44 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
         tag = context["ref"].removeprefix("refs/tags/")
         if not re.fullmatch("v" + tag_admission.SEMVER, tag):
             raise ValueError("Invalid version tag")
-        if (context["event"] != "push" or context["repository"] != tag_admission.REPOSITORY
+        if (context["event"] not in ("push", "workflow_dispatch") or context["repository"] != tag_admission.REPOSITORY
                 or context["repository_id"] != tag_admission.REPOSITORY_ID
                 or context["ref"] != "refs/tags/" + tag
+                or not isinstance(context["sha"], str) or not re.fullmatch(tag_admission.SHA, context["sha"])
                 or context["attempt"] != 1 or context["deleted"] is not False or context["forced"] is not False
-                or event["actor"] != "luckievan" or event["triggering_actor"] != event["actor"]
+                or not isinstance(event["actor"], str) or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", event["actor"])
+                or type(event["actor_id"]) is not int or event["actor_id"] < 1
+                or event["triggering_actor"] != event["actor"]
                 or event["workflow_ref"] != tag_admission.REPOSITORY + "/.github/workflows/sdk-preview-release.yml@" + context["ref"]
                 or event["workflow_sha"] != context["sha"]):
             raise ValueError("Untrusted release invocation")
-        permission = api("collaborators/" + event["actor"] + "/permission")
-        if permission["permission"] != "admin" or not version_pr.owner(permission["user"]):
-            raise ValueError("Untrusted release actor")
+        from tools.release import version_release
+        version_release.maintainer(api, {'id': event['actor_id'], 'login': event['actor'], 'type': 'User'})
         if (type(event["run_id"]) is not int or event["run_id"] < 1 or
                 type(event["run_number"]) is not int or event["run_number"] < 1):
             raise ValueError("Missing release run identity")
         run = api("actions/runs/" + str(event["run_id"]))
         if (run["id"] != event["run_id"] or run["path"] != ".github/workflows/sdk-preview-release.yml"
-                or run["event"] != "push" or run["head_sha"] != context["sha"] or run["run_attempt"] != 1
+                or run["event"] != context["event"] or run["head_sha"] != context["sha"] or run["run_attempt"] != 1
                 or run["run_number"] != event["run_number"]
                 or run["repository"]["id"] != tag_admission.REPOSITORY_ID
                 or run["head_repository"]["id"] != tag_admission.REPOSITORY_ID
                 or run["actor"]["login"] != event["actor"] or run["triggering_actor"]["login"] != event["actor"]):
             raise ValueError("Untrusted release run")
-        # A failed, cancelled or completed prior tag run still consumes the
-        # candidate: a new run must not race or silently republish its output.
-        history = api("actions/workflows/sdk-preview-release.yml/runs?event=push&head_sha="
+        # Old completed attempts do not forbid a fresh Build. Another live run
+        # for the same tag would race external publication, so reject it.
+        history = api("actions/workflows/sdk-preview-release.yml/runs?head_sha="
                       + context["sha"] + "&per_page=100")
         runs = history["workflow_runs"]
         if (not isinstance(runs, list) or type(history["total_count"]) is not int
                 or history["total_count"] != len(runs) or len(runs) >= 100):
             raise ValueError("Incomplete release run history")
         matches = [entry for entry in runs if entry.get("head_branch") == tag]
-        if (len(matches) != 1 or type(matches[0].get("id")) is not int
-                or matches[0]["id"] != event["run_id"]):
-            raise ValueError("Duplicate or missing tag release run")
+        if (sum(type(entry.get("id")) is int and entry["id"] == event["run_id"] for entry in matches) != 1
+                or any(type(entry.get("id")) is not int or entry.get("status") not in
+                       ("queued", "in_progress", "waiting", "pending", "completed") for entry in matches)
+                or any(entry["id"] != event["run_id"] and entry["status"] != "completed" for entry in matches)):
+            raise ValueError("Concurrent or missing tag release run")
         # Require a single annotated tag object bound to this event's revision.
         ref = api("git/ref/tags/" + tag)["object"]
         if ref["type"] != "tag" or not re.fullmatch(tag_admission.SHA, ref["sha"]):
@@ -61,7 +65,10 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
         tag_object = api("git/tags/" + ref["sha"])
         main = api("branches/main")["commit"]["sha"]
         if main != context["sha"]:
-            raise ValueError("Tag is not the current main revision")
+            comparison = api("compare/" + context["sha"] + "..." + main + "?per_page=1")
+            if (comparison["status"] != "ahead" or comparison["base_commit"]["sha"] != context["sha"]
+                    or comparison["merge_base_commit"]["sha"] != context["sha"]):
+                raise ValueError("Tag commit is not an ancestor of main")
         pulls = api("commits/" + context["sha"] + "/pulls")
         if len(pulls) != 1:
             raise ValueError("Expected one associated version PR")
@@ -88,9 +95,11 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
             raise ValueError("Incomplete release listing")
         packages = registry_preflight.coordinates()
         statuses = registry_check(packages, "")
-        result = tag_admission.admit(context=context, tag_object=tag_object, main_sha=main, version=tag[1:],
+        result = tag_admission.admit(context=context, tag_object=tag_object, main_sha=main, main_contains_sha=True, version=tag[1:],
                                      tested=parts[4], checks=run["id"], environment=environment,
-                                     policies=policy, releases=releases, package_status=statuses)
+                                     policies=policy, releases=releases, package_status=statuses,
+                                     evidence_fn=lambda sha, tested, checks, version: version_release.evidence(
+                                         sha, tested, checks, version, api=api))
         if (api("branches/main")["commit"]["sha"] != main
                 or api("git/ref/tags/" + tag)["object"] != ref):
             raise ValueError("Tag or main changed during admission")
@@ -101,11 +110,14 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
 
 def event_from_environment(environ):
     payload = json.loads(Path(environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    if environ["GITHUB_EVENT_NAME"] == "push" and ("deleted" not in payload or "forced" not in payload):
+        raise ValueError("Incomplete push event")
     return dict(repository=environ["GITHUB_REPOSITORY"], repository_id=int(environ["GITHUB_REPOSITORY_ID"]),
                 event=environ["GITHUB_EVENT_NAME"], ref=environ["GITHUB_REF"],
                 attempt=int(environ["GITHUB_RUN_ATTEMPT"]),
-                sha=environ["GITHUB_SHA"], deleted=payload["deleted"], forced=payload["forced"],
-                actor=environ["GITHUB_ACTOR"], triggering_actor=environ["GITHUB_TRIGGERING_ACTOR"],
+                sha=environ["GITHUB_SHA"], deleted=payload.get("deleted", False), forced=payload.get("forced", False),
+                actor=environ["GITHUB_ACTOR"], actor_id=int(environ["GITHUB_ACTOR_ID"]),
+                triggering_actor=environ["GITHUB_TRIGGERING_ACTOR"],
                 run_id=int(environ["GITHUB_RUN_ID"]), run_number=int(environ["GITHUB_RUN_NUMBER"]),
                 workflow_ref=environ["GITHUB_WORKFLOW_REF"],
                 workflow_sha=environ["GITHUB_WORKFLOW_SHA"])

@@ -6,9 +6,9 @@ from tools.release import parallel_policy as policy
 
 class ParallelPolicy(unittest.TestCase):
     def setUp(self):
-        self.identity = dict(repository_id=1306396623, event="push", actor="luckievan",
-                             triggering_actor="luckievan", attempt=1, run=42, build=250, sha="a" * 40,
-                             main_sha="a" * 40, tag_sha="a" * 40, ref="refs/tags/v3.1.0", version="3.1.0")
+        self.identity = dict(repository_id=1306396623, event="push", actor="alice", actor_id=555, authorized=True,
+                             triggering_actor="alice", attempt=1, run=42, build=250, sha="a" * 40,
+                             main_contains_sha=True, tag_sha="a" * 40, ref="refs/tags/v3.1.0", version="3.1.0")
         names = set(policy.PUBLICATION) | {"admission", "windows_unsigned", "windows_signing_capacity"} | {
             name + "_capacity" for name in policy.BUILD}
         self.facts = {name: dict(result="success", run=42, attempt=1, sha="a" * 40,
@@ -37,7 +37,8 @@ class ParallelPolicy(unittest.TestCase):
 
     def test_untrusted_event_or_wrong_tag_rejected(self):
         for field, value in (("event", "pull_request"), ("attempt", 2),
-                             ("sha", "b" * 40), ("version", "3.1.1"), ("actor", "other")):
+                             ("sha", "b" * 40), ("version", "3.1.1"), ("actor", "other"),
+                             ("authorized", False), ("main_contains_sha", False)):
             identity = self.identity | {field: value}
             self.assertFalse(policy.ready("web", identity, self.facts, runner="ubuntu-24.04"))
             self.assertFalse(policy.ready("publish", identity, self.facts))

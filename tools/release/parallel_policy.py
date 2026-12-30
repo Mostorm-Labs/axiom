@@ -18,13 +18,14 @@ def valid_identity(identity):
     try:
         sha = identity["sha"]
         ref = identity["ref"]
-        return (identity["repository_id"] == 1306396623 and identity["event"] == "push"
-                and identity["actor"] == "luckievan"
+        return (identity["repository_id"] == 1306396623 and identity["event"] in ("push", "workflow_dispatch")
+                and identity["authorized"] is True and isinstance(identity["actor"], str) and bool(identity["actor"])
+                and type(identity["actor_id"]) is int and identity["actor_id"] > 0
                 and identity["triggering_actor"] == identity["actor"] and identity["attempt"] == 1
                 and type(identity["attempt"]) is int and type(identity["run"]) is int and identity["run"] > 0
                 and type(identity["build"]) is int and identity["build"] > 0
                 and isinstance(sha, str) and bool(re.fullmatch("[0-9a-f]{40}", sha))
-                and identity["main_sha"] == sha and identity["tag_sha"] == sha
+                and identity["main_contains_sha"] is True and identity["tag_sha"] == sha
                 and isinstance(ref, str) and bool(re.fullmatch(r"refs/tags/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}", ref))
                 and identity["version"] == ref.removeprefix("refs/tags/v"))
     except (KeyError, TypeError):
