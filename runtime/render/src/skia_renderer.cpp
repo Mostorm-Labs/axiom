@@ -747,7 +747,8 @@ struct SkiaRenderer::NavigationCache final {
     }
     std::optional<internal::SkiaRenderCache::InkReplay> canonicalInkReplay(
             const SkiaSurfaceProvider& target,const FramePlan& plan,const SkCanvas& canvas,
-            std::uint64_t epoch,const internal::SkiaRenderCache& cache) const {
+            std::uint64_t epoch,const internal::SkiaRenderCache& cache,
+            bool residentAppend=false) const {
         if(!inkReplayBasis(target,plan,canvas,epoch))return {};
         const auto& after=plan.referenceDrawList.entries;
         const auto full=SkIRect::MakeWH(image->width(),image->height());
@@ -767,12 +768,11 @@ struct SkiaRenderer::NavigationCache final {
            inkIsolation==internal::requiresInkIsolation(plan)){
             const auto eligible=[&](const auto& entry){
                 const auto* ink=std::get_if<CompactStrokeReferenceCommand>(&entry.command);
-                // Staged material draws the new suffix in painter order on
-                // the canonical device grid. Keep resident crops on their
-                // existing path and reject any change to the prefix above.
+                // Both staged and resident material draw the suffix in
+                // painter order on the canonical device grid.
                 const auto algorithm=ink?ink->content.get().stroke.config.algorithmVersion:0;
                 const bool appendable=algorithm==4 || ((algorithm==5 || algorithm==6) &&
-                    after.size()>cache.options.maxEntries) ||
+                    (residentAppend || after.size()>cache.options.maxEntries)) ||
                     (after.size()>cache.options.maxEntries && capturedEntries+1==after.size() &&
                      std::holds_alternative<ShapeReferenceCommand>(entry.command));
                 return appendable && entry.contributesPixels && !entry.record.placement.parent_id &&
@@ -2025,13 +2025,21 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
     const auto entryCount=plan.referenceDrawList.entries.size();
     const bool canReplay=cache&&preparation&&gpuContext&&renderCacheOptions_.enabled&&
         renderCacheOptions_.gpuCoverageCandidate&&!renderCacheOptions_.tileCandidate&&!retainedAcquisition;
+    // A resident WebGL ink board otherwise composites every cached crop
+    // again on each pen-up. Reuse the complete canonical image only when
+    // the group ledger proves an unchanged prefix and the same ink plane
+    // can be prepared within the existing full-frame budget.
+    const bool residentAppend=canReplay && targetInfo.backend==RenderTargetBackend::kWebGL2 &&
+        navigationCache_ && entryCount<=renderCacheOptions_.maxEntries &&
+        cache->sameInkPlane(cache->frameSequence()) && cache->appendedTo(navigationCache_->sceneCacheFrame) &&
+        planeBytes<=renderCacheOptions_.sharedMaxBytes/3;
     const auto replaySource=canReplay&&
-        (entryCount>renderCacheOptions_.maxEntries ||
+        (residentAppend || entryCount>renderCacheOptions_.maxEntries ||
          (navigationCache_ && (navigationCache_->capturedEntries==entryCount ||
           cache->firstRoundRepair(navigationCache_->sceneCacheFrame) ||
           ((stageAppend || cache->streamedInkAppend()) && cache->appendedTo(navigationCache_->sceneCacheFrame)))))?navigationCache_:nullptr;
     auto inkReplay=replaySource?replaySource->canonicalInkReplay(
-        provider,plan,*acquired.frame.surface->getCanvas(),resourceEpoch_,*cache):std::nullopt;
+        provider,plan,*acquired.frame.surface->getCanvas(),resourceEpoch_,*cache,residentAppend):std::nullopt;
     const bool localMask=inkReplay && inkReplay->localMask;
     const bool countChanged=canReplay && navigationCache_ && entryCount<=renderCacheOptions_.maxEntries &&
         navigationCache_->capturedEntries!=entryCount;

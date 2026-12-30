@@ -312,6 +312,43 @@ void checkBodyDemandAdmission() {
 }
 
 #if defined(G5_TEST_WEBGL)
+void checkResidentInkAppend(TestSurface& target) {
+    // Stay below both the entry and byte limits. The previous plane should
+    // cover every completed stroke, including translucent textured overlap.
+    SkiaRenderer renderer;
+    TestSurface reference;
+    require(reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"resident reference");
+    RenderPreparationBudget slice;
+    slice.maxGroups=64;
+    slice.maxMicroseconds=1000000;
+    std::vector<ReferenceTraversalEntry> entries;
+    const auto append=[&](const char* profile,unsigned revision) {
+        const auto package=ink::BrushPackageCatalog{}.loadDefault(profile,revision);
+        auto entry=stroke(900+entries.size(),35+entries.size()*2);
+        auto body=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        body.stroke.config=*package.package.compactConfig;
+        entry.command=CompactStrokeReferenceCommand{body};
+        entry.record.content=body;
+        entries.push_back(std::move(entry));
+        auto demand=plan(200+entries.size(),entries);
+        const auto before=renderer.renderCacheWork();
+        require(renderer.renderFrame(target,demand,nullptr,&slice).code==BackendSubmissionCode::kAccepted,
+                "resident ink append");
+        const auto after=renderer.renderCacheWork();
+        require(entries.size()==1 || after.hits==before.hits,"redrew resident ink prefix on append");
+        SkiaRenderer fresh;
+        require(fresh.renderFrame(reference,demand,nullptr,&slice).code==BackendSubmissionCode::kAccepted &&
+                pixels(target)==pixels(reference),"resident ink append bytes");
+    };
+    append("round-handdrawn",7);
+    append("fountain-pen-v1",10);
+    append("watercolor-lite-v1",4);
+    append("highlighter-compact-v1",1);
+    append("crayon-wax-v1",8);
+    append("chalk-compact-v1",6);
+    append("pencil-compact-v1",4);
+}
+
 void checkStagedInkAppend(TestSurface& target) {
     // Exercise the GPU working-set path without changing the production quota.
     RenderCacheOptions options;
@@ -5539,6 +5576,7 @@ int main(int argc,char** argv) {
 #if defined(G5_TEST_WEBGL)
         if(gpuCandidate || (argc>1&&std::string_view(argv[1])=="--staged-append-only")){
             checkBoundCoverageDenial();
+            checkResidentInkAppend(provider);
             checkStagedInkAppend(provider);
             if(!gpuCandidate)return finishNative(0);
         }
