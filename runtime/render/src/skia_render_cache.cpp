@@ -6,6 +6,7 @@
 namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/foundation/internal/frame_timing.hpp"
 #include "skia_render_cache_internal.hpp"
+#include "body_demand.hpp"
 #include "canvas/render/skia_scene_renderer.hpp"
 #include "canvas/ink/compact_geometry.hpp"
 #include "include/core/SkCanvas.h"
@@ -1050,19 +1051,22 @@ void SkiaRenderCache::stageInkAppend(const FramePlan& plan) noexcept {
 SkiaRenderCache::Preparation SkiaRenderCache::prepareBodies(SkCanvas& canvas,const FramePlan& plan,PreparationAllowance& allowance){
     if(!options.enabled||!options.gpuCoverageCandidate||!canvas.recordingContext()||!preparedGeometry)return Preparation::kReady;
     if(!sourceAdmission_)return Preparation::kResourcePending;
-    const auto demands=std::count_if(plan.referenceDrawList.entries.begin(),plan.referenceDrawList.entries.end(),
+    // Do not spend the preparation slice recounting an oversized prefix.
+    // This bounds only admission. The working set still prepares every
+    // required body in painter order, including after replay invalidation.
+    const auto demands=bodyDemandForAdmission(plan.referenceDrawList.entries,options.maxEntries,stagedBodies_,stagedDemand_,
         [&](const auto& e){return needsPreparedBody(e)&&(!hasPixels(e)||e.presentationEraseActive);});
     // A strictly smaller demand gets one normal-residency admission attempt.
     // Same-demand retries retain their cooperative staged progress and latch.
-    if(stagedBodies_&&std::size_t(demands)<stagedDemand_){
+    if(stagedBodies_&&demands<stagedDemand_){
         stagedBodies_=false;stagedMaterial_=false;stagedDemand_=0;bodyDependencies_.clear();resetPreparation("cache-site-543");
     }
-    if(std::size_t(demands)>options.maxEntries&&!stagedBodies_&&!movingEraseBodies_){
+    if(demands>options.maxEntries&&!stagedBodies_&&!movingEraseBodies_){
         stagedDemand_=demands;stagedBodies_=true;bodyDependencies_.clear();resetPreparation("cache-site-546");
     }
     // An oversized unique body set remains staged. Re-admitting the full
     // prefix before every staged step discards the same job indefinitely.
-    if(stagedBodies_&&(stagedMaterial_||!movingEraseBodies_||std::size_t(demands)>options.maxEntries))return Preparation::kReady;
+    if(stagedBodies_&&(stagedMaterial_||!movingEraseBodies_||demands>options.maxEntries))return Preparation::kReady;
     for(const auto& entry:plan.referenceDrawList.entries){
         if(!needsPreparedBody(entry)||(hasPixels(entry)&&!entry.presentationEraseActive))continue;
         const auto result=prepareBody(entry,allowance);

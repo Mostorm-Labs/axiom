@@ -10,6 +10,7 @@
 #include "canvas/ink/brush_package_catalog.hpp"
 #include "canvas/render/image_resource.hpp"
 #include "../src/skia_navigation_tiles.hpp"
+#include "../src/body_demand.hpp"
 #include "../src/navigation_pixel_validity.hpp"
 #include "../src/navigation_source_snapshot.hpp"
 #include "../src/skia_render_cache_internal.hpp"
@@ -226,6 +227,26 @@ std::vector<std::uint8_t> pixels(SkiaSurfaceProvider& provider) {
     require(provider.readbackRgba(output).code==BackendSubmissionCode::kAccepted,"readback");
     return output;
 }
+void checkBodyDemandAdmission() {
+    // One frame opportunity per four inputs. Resident and texture-only
+    // entries do not require new contour bodies.
+    std::vector<unsigned> entries(10000);
+    for (unsigned i=0; i<entries.size(); ++i) entries[i]=i%7;
+    std::size_t visits=0;
+    const auto count=[&](bool staged, std::size_t prior) {
+        visits=0;
+        return canvas::render::internal::bodyDemandForAdmission(entries,512,staged,prior,
+            [&](unsigned brush){ ++visits; return brush<3; });
+    };
+    require(count(false,0)==4287,"initial admission needs the exact staging threshold");
+    require(count(true,513)==513 && visits<1200,"staged retry rescanned the full prefix");
+    require(count(true,2048)==2048,"larger staging threshold");
+    entries.resize(1400);
+    require(count(true,2048)==600 && visits==1400,"shrinking demand must reopen admission");
+    entries.resize(1000);
+    require(count(true,0)==429 && visits==1000,"resident demand must be exact");
+}
+
 #if defined(G5_TEST_WEBGL)
 void checkStagedInkAppend(TestSurface& target) {
     // Exercise the GPU working-set path without changing the production quota.
@@ -5308,6 +5329,7 @@ void checkMaskedCanonicalPreparation(bool gpuV4=false) {
 int main(int argc,char** argv) {
     const bool gpuCandidate=argc>1&&std::string_view(argv[1])=="--gpu-candidate";
     try {
+        checkBodyDemandAdmission();
         if (argc > 1 && std::string_view(argv[1]) == "--background-batching") {
             checkBackgroundBatching();
             return finishNative(0);
