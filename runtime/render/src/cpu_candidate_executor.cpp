@@ -1,7 +1,7 @@
 #include "canvas/render/cpu_candidate_executor.hpp"
 #include "cpu_local_exact.hpp"
 
-#if defined(__EMSCRIPTEN_PTHREADS__) || defined(__APPLE__) || defined(AXIOM_TEST_CPU_CANDIDATE_EXECUTOR)
+#if defined(__EMSCRIPTEN_PTHREADS__) || defined(__APPLE__) || defined(_WIN32) || defined(__ANDROID__) || defined(AXIOM_TEST_CPU_CANDIDATE_EXECUTOR)
 #include <condition_variable>
 #include <deque>
 #include <optional>
