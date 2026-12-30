@@ -6,13 +6,13 @@ const read = file => fs.readFileSync(path.resolve(__dirname, '../../../.github/w
 const source = read('release-source').split('          script: |\n')[1]
 const check = new (Object.getPrototypeOf(async function(){}).constructor)('github','context','process',source)
 const version = 'a'.repeat(40), other = 'b'.repeat(40)
-const tag = 'refs/tags/v2.11.0'
+const tag = 'refs/tags/v2.12.0'
 const repo = {owner:'Mostorm-Labs',repo:'axiom'}
 const sdk = '.github/workflows/sdk-preview-release.yml', rn = '.github/workflows/rn-sdk-release.yml'
 const repository = {id:1306396623}
 const trusted = {login:'luckievan'}
 const base = {repository,head_repository:repository,run_attempt:1,head_sha:version,actor:trusted,
-  triggering_actor:trusted,path:sdk,event:'push',run_number:37,status:'in_progress',head_branch:'v2.11.0'}
+  triggering_actor:trusted,path:sdk,event:'push',run_number:37,status:'in_progress',head_branch:'v2.12.0'}
 function simulate({entry='sdk',event='workflow_dispatch',ref=tag,actor='luckievan',revision=version,
   main=version,resolved=version,wrapper='trusted',run={},parent={},env={},payload={}}={}) {
   const file = entry==='sdk'?sdk:rn
@@ -40,7 +40,7 @@ test('reject wrong wrapper, changed tag, stale input, fork, spoof and duplicate 
     {event:'push',payload:{deleted:true}},{event:'push',payload:{forced:true}},{event:'pull_request'},
     {entry:'rn',payload:{inputs:{role:'owner'}}},{actor:'other'},{revision:other},{run:{head_repository:{id:99}}},{run:{path:rn}},
     {run:{head_sha:other}},{run:{run_attempt:2}},{env:{GITHUB_RUN_ATTEMPT:'2'}},{env:{GITHUB_WORKFLOW_SHA:other}},
-    {env:{CONTROL_SHA:other}},{env:{CONTROL_REF:'refs/tags/v2.11.0'}},{env:{GITHUB_WORKFLOW_REF:'foreign'}},{ref:'refs/tags/not-a-version'},
+    {env:{CONTROL_SHA:other}},{env:{CONTROL_REF:'refs/tags/v2.12.0'}},{env:{GITHUB_WORKFLOW_REF:'foreign'}},{ref:'refs/tags/not-a-version'},
     {entry:'rn',ref:'refs/heads/feature',payload:{inputs:{target:'03'}},main:other}])
     await assert.rejects(simulate(input))
 })
@@ -94,7 +94,7 @@ test('only main workers own local jobs, outer workflows keep stable run identity
 const store = 'AXIOM_STORE_TOKEN'
 const publication = [store, 'AXIOM_NPM_TOKEN', 'WECOM_ROBOTS_KEY']
 const recoveryHandoff = 'AXIOM_XFER_21012_B46104C949E7DE88E5553AC5222A11EF'
-const handoff = 'AXIOM_XFER_2110_CB1B1828EEE5E58014E9FAC11F4B95F2'
+const handoff = 'AXIOM_XFER_2120_36A5098CA5FD4E8CA9BF347A342A2760'
 const markers = names => Object.fromEntries(names.map(name => [name, name]))
 function bindings(file, job, keys) {
   const body = read(file).split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
@@ -108,7 +108,7 @@ function bindings(file, job, keys) {
 }
 
 test('only the SDK wrapper forwards named secrets and RN receives zero secrets',()=>{
-  for (const [name,count] of [['sdk-preview-release',2],['sdk-execute',1],['rn-execute',0],['rn-sdk-release',0]]) {
+  for (const [name,count] of [['sdk-preview-release',3],['sdk-execute',1],['rn-execute',0],['rn-sdk-release',0]]) {
     const text = read(name)
     assert.doesNotMatch(text,/secrets:\s*inherit/)
     assert.equal((text.match(/^    secrets:/gm)||[]).length,count)
@@ -128,7 +128,7 @@ test('only the SDK wrapper forwards named secrets and RN receives zero secrets',
   assert.deepEqual(refs.map(m=>m[1]),Array(6).fill(handoff))
   assert.doesNotMatch(sdkExecution,/secrets\s*\[|AXIOM_HANDOFF_KEY/)
   for (const line of normal.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
-    assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.11\.0' && github.ref_protected/)
+    assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.12\.0' && github.ref_protected/)
   }
   for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff,'AXIOM_WINDOWS_RELAY_IDENTITY','AXIOM_APPLE_RELAY_IDENTITY']]]) {
     const declarations = bindings(file,'workflow_call',keys)
@@ -422,5 +422,23 @@ test('protected Web dispatch exposes only repository npm access in the final app
   const route = read('web-only')
   assert.match(route,/workflow_call:\n    secrets:\n      AXIOM_NPM_TOKEN:\n        required: true/)
   assert.equal((route.match(/secrets\.|NODE_AUTH_TOKEN/g)||[]).length,2)
-  assert.match(route,/environment: axiom-web-release-2120[\s\S]*web_only prepare[\s\S]*web_only approved\n      - name: [^\n]+\n        env:\n          VERIFIED_WEB_RECEIPT: \$\{\{ steps\.verify\.outputs\.receipt \}\}\n          NODE_AUTH_TOKEN: \$\{\{ secrets\.AXIOM_NPM_TOKEN \}\}\n        run: python -B -m tools.release.web_only publish\s*$/)
+  assert.match(route,/environment: axiom-web-release-2120[\s\S]*web_only prepare[\s\S]*web_2120\.py approved\n      - name: [^\n]+\n        env:\n          VERIFIED_WEB_RECEIPT: \$\{\{ steps\.verify\.outputs\.receipt \}\}\n          NODE_AUTH_TOKEN: \$\{\{ secrets\.AXIOM_NPM_TOKEN \}\}\n        run: python -B -m tools.release.web_only publish\s*$/)
+})
+
+test('single preview is exclusive to the reviewed protected branch',()=>{
+  const wrapper=read('sdk-preview-release')
+  const gate=wrapper.split('\n  preview-source:\n')[1].split('if: >-')[1].split('permissions:')[0]
+  const allowed=new Function('github','inputs','return ('+gate+')')
+  const event={event_name:'workflow_dispatch',repository_id:'1306396623',repository:'Mostorm-Labs/axiom',
+    ref:'refs/heads/web-release/2.12.0',ref_protected:true,actor:'luckievan',triggering_actor:'luckievan',
+    run_attempt:1,sha:version}
+  const args={web_preview:'single',reviewed_sha:version}
+  assert.ok(allowed(event,args))
+  for(const change of [{ref_protected:false},{ref:'refs/heads/main'},{actor:'other'},{run_attempt:2},{sha:other}])
+    assert.ok(!allowed({...event,...change},args))
+  for(const key of ['web_only','protocol_validate','protocol_publish','protocol_source_run',
+    'protocol_source_revision','publish_release','browser_probe_only','web_preview'])
+    assert.ok(!allowed(event,{...args,[key]:'conflict'}))
+  assert.deepEqual(bindings('sdk-preview-release','single-preview',['AXIOM_NPM_TOKEN']),
+    {AXIOM_NPM_TOKEN:'${{ secrets.AXIOM_NPM_TOKEN }}'})
 })
