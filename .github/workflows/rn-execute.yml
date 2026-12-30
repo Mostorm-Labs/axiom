@@ -363,10 +363,10 @@ jobs:
         with:
           script: |
             const cwd = require('node:path').resolve('w'+context.runId)
-            const exec = require('node:child_process').execFileSync
-            if (exec('/usr/bin/git',['rev-parse','HEAD^{tree}'],{cwd,encoding:'utf8'}).trim() !== process.env.AXIOM_NATIVE_TREE)
+            const execFile = require('node:child_process').execFileSync
+            if (execFile('/usr/bin/git',['rev-parse','HEAD^{tree}'],{cwd,encoding:'utf8'}).trim() !== process.env.AXIOM_NATIVE_TREE)
               throw Error('Native tree changed')
-            exec('/bin/bash',['.github/routing/mac-capacity.sh'],{cwd,stdio:'inherit'})
+            execFile('/bin/bash',['.github/routing/mac-capacity.sh'],{cwd,stdio:'inherit'})
             const {executable} = require(cwd+'/.github/routing/main-mac-python.cjs')()
             core.exportVariable('AXIOM_MAIN_PYTHON',executable)
       - name: Expand trusted Mac checkout
@@ -688,11 +688,11 @@ jobs:
         with:
           script: |
             const cwd = require('node:path').resolve('w'+context.runId)
-            const exec = require('node:child_process').execFileSync
-            if (exec('/usr/bin/git',['rev-parse','HEAD'],{cwd,encoding:'utf8'}).trim() !== context.sha ||
-                exec('/usr/bin/git',['rev-parse','HEAD^{tree}'],{cwd,encoding:'utf8'}).trim() !== process.env.AXIOM_NATIVE_TREE)
+            const execFile = require('node:child_process').execFileSync
+            if (execFile('/usr/bin/git',['rev-parse','HEAD'],{cwd,encoding:'utf8'}).trim() !== context.sha ||
+                execFile('/usr/bin/git',['rev-parse','HEAD^{tree}'],{cwd,encoding:'utf8'}).trim() !== process.env.AXIOM_NATIVE_TREE)
               throw Error('Validation tree changed')
-            exec('/bin/bash',['.github/routing/mac-capacity.sh'],{cwd,stdio:'inherit'})
+            execFile('/bin/bash',['.github/routing/mac-capacity.sh'],{cwd,stdio:'inherit'})
             core.exportVariable('AXIOM_MAIN_PYTHON',require(cwd+'/.github/routing/main-mac-python.cjs')().executable)
       - name: Prepare isolated release checks
         working-directory: w${{ github.run_id }}
