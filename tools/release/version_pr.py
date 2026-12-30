@@ -28,6 +28,8 @@ def renewal(pr):
 
 
 def identity(pr, version):
+    if renewal(pr):
+        require(version == "2.12.1" and owner(pr["user"]))
     prefix = "release-review/v" if renewal(pr) else "release/v"
     require(pr["base"]["ref"] == "main" and pr["head"]["ref"] == prefix + version
             and pr["title"] == "Axiom SDK v" + version
@@ -220,15 +222,16 @@ def authorized_sync(pr, version, run, jobs):
 
 
 def maintainer(login):
-    require(re.fullmatch("[A-Za-z0-9-]+", login))
+    require(login == "luckievan")
     permission = api(f"collaborators/{login}/permission")
     user = permission["user"]
     require(permission["permission"] == "admin" and user["type"] == "User"
-            and user["login"] == login and type(user["id"]) is int and user["id"] > 0)
+            and owner(user))
     return user
 
 
 def rotation(version, before, after):
+    require(version == "2.12.1")
     pattern = r"^      (AXIOM_XFER_" + version.replace(".", "") + r"_[0-9A-F]{32}):$"
     old, = re.findall(pattern, before[ROTATION[0]], re.M)
     new, = re.findall(pattern, after[ROTATION[0]], re.M)
@@ -252,22 +255,51 @@ def delta(before, after, paths):
     require(all(before[p][0] == after[p][0] == "100644" for p in paths))
 
 
+SOURCE = "831ef60a22c483bf6177a3e9cd77d21afee4027b"
+PREVIOUS = "a7e007088627abb3500b6774fd73937380e29702"
+ORIGINAL = "5f7b669af9076f7dbdc0e995f2ecae037f72fe5a"
+TESTED = "2780f4ad8c894b466f7fa2e5b228bbc428ed177e"
+TREE = "78e1cc83d8bf5c42437ba4575afb0ab4de8aba99"
+
+
+def lineage(pr, number, sha, base, head, tested, checks):
+    require(pr["number"] == number and pr["merged"] and pr["merge_commit_sha"] == sha
+            and pr["base"]["sha"] == base and pr["head"]["sha"] == head
+            and pr["base"]["repo"]["id"] == pr["head"]["repo"]["id"] == RID
+            and pr["base"]["ref"] == "main" and owner(pr["user"]) and not pr["draft"])
+    tree = api("git/commits/" + head)["tree"]["sha"]
+    for ref in (sha, tested):
+        commit = api("git/commits/" + ref)
+        require(commit["sha"] == ref and commit["verification"]["verified"]
+                and [p["sha"] for p in commit["parents"]] == [base, head]
+                and commit["tree"]["sha"] == tree)
+    run, _ = validation(number, base, head, tested, checks)
+    require(run["workflow_id"] == 464187055 and run["event"] == "pull_request"
+            and run["path"] == ".github/workflows/pr-gate.yml"
+            and utc(run["updated_at"]) < utc(pr["merged_at"]))
+    return pr, tree
+
+
 def original_source(base, head, version):
-    # Only a signed control merge directly above the signed original version.
-    policy = api("git/commits/" + base)
-    source, _ = [p["sha"] for p in policy["parents"]]
-    commit = api("git/commits/" + source)
-    require(policy["verification"]["verified"] and commit["verification"]["verified"]
-            and policy["sha"] == base and commit["sha"] == source)
-    previous, original = [p["sha"] for p in commit["parents"]]
-    old, = api(f"commits/{source}/pulls")
-    old = api(f"pulls/{old['number']}")
+    require(RID == 1306396623 and version == "2.12.1")
+    old, tree = lineage(api("pulls/312"), 312, SOURCE, PREVIOUS, ORIGINAL, TESTED, 52664409119)
     identity(old, version)
-    require(not renewal(old) and old["merged"] and old["merge_commit_sha"] == source
-            and old["base"]["sha"] == previous and old["head"]["sha"] == original)
-    old_reviews = api(f"pulls/{old['number']}/reviews?per_page=100")
-    require(len(old_reviews) < 100)
-    independent(old, original, old_reviews)  # Objections block. No approval is carried forward.
+    actor = old["merged_by"]
+    require(tree == TREE and not renewal(old) and actor["login"] == "Liar0320"
+            and actor["id"] == 27603449 and actor["type"] == "User"
+            and api("pulls/312/reviews?per_page=100") == [])
+    policy = api("pulls/315")
+    control_head = policy["head"]["sha"]
+    require(policy["head"]["ref"] == "luckievan/ci-115-reviewed-renewal"
+            and owner(policy["merged_by"]) and utc(old["merged_at"]) < utc(policy["merged_at"]))
+    runs = api("actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + control_head + "&per_page=100")
+    run = max(runs["workflow_runs"], key=lambda r: r["run_number"])
+    tested = run["display_title"].split()[4]
+    require(re.fullmatch("[0-9a-f]{40}", tested))
+    lineage(policy, 315, base, SOURCE, control_head, tested, run["id"])
+    reviews = api("pulls/315/reviews?per_page=100")
+    require(len(reviews) < 100 and independent(policy, control_head, reviews))
+    previous, source = PREVIOUS, SOURCE
     prior = json.loads(contents(previous, "sdk/version.json"))["version"]
     current = json.loads(contents(source, "sdk/version.json"))
     require(current["version"] == version and current["buildNumber"] == 0
@@ -276,17 +308,7 @@ def original_source(base, head, version):
     delta(files_at(source), control, CONTROL)
     delta(control, files_at(head), ROTATION)
     rotation(version, *({p: contents(sha, p) for p in ROTATION} for sha in (base, head)))
-    runs = api("actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + original + "&per_page=100")
-    require(0 < runs["total_count"] == len(runs["workflow_runs"]))
-    run = max(runs["workflow_runs"], key=lambda r: r["run_number"])
-    tested = run["display_title"].split()[4]
-    require(re.fullmatch("[0-9a-f]{40}", tested))
-    synthetic = api("git/commits/" + tested)
-    require(synthetic["sha"] == tested and synthetic["verification"]["verified"]
-            and [p["sha"] for p in synthetic["parents"]] == [previous, original]
-            and synthetic["tree"]["sha"] == commit["tree"]["sha"])
-    validation(old["number"], previous, original, tested, run["id"])
-    return f" source={source} original={original} tested={tested} checks={run['id']}"
+    return f" source={SOURCE} original={ORIGINAL} tested={TESTED} checks=52664409119 control={control_head}"
 
 
 def authorize(pr, version, merge, checks, mode=None, merger=None):
@@ -303,7 +325,10 @@ def authorize(pr, version, merge, checks, mode=None, merger=None):
         if mode or not reviewed:
             return owner_confirmation(pr, version, merge, run, jobs, mode == "owner-text")
         return
-    require(reviewed and merger is not None)
+    require(reviewed and merger is not None and owner(merger))
+    if not renewal(pr):
+        prior = json.loads(contents(base, "sdk/version.json"))["version"]
+        require(tuple(map(int, prior.split("."))) < tuple(map(int, version.split("."))))
     if pr["merged"]:
         require(utc(run["updated_at"]) < utc(pr["merged_at"]))
     require(merge["verification"]["verified"] and run["event"] == "pull_request")
@@ -345,11 +370,6 @@ def before_merge(mode, number=None, login=None):
     require(merge["sha"] == pr["merge_commit_sha"] and [p["sha"] for p in merge["parents"]] == [base, head])
     if merger:
         unpublished(version)
-        registry_version = json.loads(contents(base, "sdk/version.json"))["version"]
-        if renewal(pr):
-            require(version == registry_version)
-        else:
-            require(tuple(map(int, version.split("."))) > tuple(map(int, registry_version.split("."))))
     return authorize(pr, version, merge, None, None if mode == "check-294" else mode, merger)
 
 
@@ -369,9 +389,7 @@ def merged_candidate(sha, tested, checks, version):
     require(pr["merged"] and pr["merge_commit_sha"] == sha and pr["head"]["sha"] == head
             and pr["base"]["sha"] == base and commit["verification"]["verified"])
     actor = pr["merged_by"]
-    if number in (294, OWNER_PR):
-        require(owner(actor))
-    require(actor["type"] == "User" and maintainer(actor["login"])["id"] == actor["id"])
+    require(owner(actor) and maintainer(actor["login"])["id"] == actor["id"])
     return base, pr, merge
 
 

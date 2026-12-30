@@ -46,15 +46,15 @@ class VersionPR(EvidenceFixture):
     def setUp(self):
         super().setUp()
         self.run.update(event="pull_request", updated_at="2026-01-01T00:00:00Z")
-        self.pr.update(merged_by=dict(login="admin", type="User", id=10),
+        self.pr.update(merged_by=dict(login="luckievan", type="User", id=gate.OWNER_ID),
                        merged_at="2026-01-02T00:00:00Z")
         self.review.update(submitted_at="2026-01-01T00:00:00Z")
-        self.responses["collaborators/admin/permission"] = dict(permission="admin", user=self.pr["merged_by"])
+        self.responses["collaborators/luckievan/permission"] = dict(permission="admin", user=self.pr["merged_by"])
         self.responses["git/commits/" + self.head] = dict(tree=dict(sha="e"*40))
         self.validate = self.enterContext(patch.object(gate, "owner_validation"))
 
     def test_maintainer_is_not_an_approval(self):
-        permission = self.responses["collaborators/admin/permission"]
+        permission = self.responses["collaborators/luckievan/permission"]
         self.check()
         self.validate.assert_called_once()
         for obj, changes in [(permission, dict(permission="write")),
@@ -92,6 +92,122 @@ class VersionPR(EvidenceFixture):
             self.assertNotIn(value, job)
         self.assertIn("release", classify(["sdk/version.json"]))
         self.assertNotIn("release", classify(["docs/pr-speed.md"]))
+
+    def test_source_and_rotation(self):
+        policy, head = self.base, self.head
+        self.version = "2.12.1"
+        user = self.pr["merged_by"]
+        self.pr.update(user=user, title="Axiom SDK v2.12.1")
+        self.pr["head"]["ref"] = "release-review/v2.12.1"
+        self.responses["contents/sdk/version.json?ref=" + gate.SOURCE] = dict(
+            content=base64.b64encode(b'{"version":"2.12.1","buildNumber":0}'))
+        self.responses["contents/sdk/version.json?ref=" + gate.PREVIOUS] = dict(
+            content=base64.b64encode(b'{"version":"2.12.0"}'))
+        for n, base, tip, tested, result, tree, checks, date in (
+                (312, gate.PREVIOUS, gate.ORIGINAL, gate.TESTED, gate.SOURCE, gate.TREE, 52664409119, "01"),
+                (315, gate.SOURCE, "3"*40, "4"*40, policy, "5"*40, 123, "02")):
+            control = n == 315
+            actor = user if control else dict(id=27603449, login="Liar0320", type="User")
+            ref = "luckievan/ci-115-reviewed-renewal" if control else "release/v2.12.1"
+            self.responses[f"pulls/{n}"] = dict(
+                self.pr, number=n, base=dict(self.pr["base"], sha=base), head=dict(self.pr["head"], sha=tip, ref=ref),
+                merge_commit_sha=result, merged_by=actor, merged_at=f"2025-12-{date}T12:00:00Z")
+            approval = dict(self.review, commit_id=tip, submitted_at="2025-12-02T11:00:00Z")
+            self.responses[f"pulls/{n}/reviews?per_page=100"] = [approval] if control else []
+            for sha in (tip, result, tested):
+                self.responses["git/commits/" + sha] = dict(
+                    sha=sha, parents=[dict(sha=base), dict(sha=tip)], tree=dict(sha=tree),
+                    verification=dict(verified=True))
+            run = dict(self.run, id=checks, head_sha=tip, workflow_id=464187055,
+                       path=".github/workflows/pr-gate.yml", updated_at=f"2025-12-{date}T10:00:00Z",
+                       display_title=f"verify #{n} main {base} {tested} 6 hosted")
+            self.responses["actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + tip +
+                           "&per_page=100"] = dict(total_count=1, workflow_runs=[run])
+            self.responses[f"actions/runs/{checks}/attempts/1/jobs?per_page=100"] = dict(
+                total_count=2, jobs=[dict(j, head_sha=tip, run_id=checks) for j in self.jobs])
+        paths = gate.CONTROL | set(gate.ROTATION) | {"sdk/version.json"}
+        for ref in (gate.SOURCE, policy, head):
+            files = []
+            for path in paths:
+                value = "initial"
+                if ref != gate.SOURCE and path in gate.CONTROL:
+                    value = "policy"
+                if ref == head and path in gate.ROTATION:
+                    value = "changed"
+                files.append(dict(mode="100644", type="blob", path=path, sha=value))
+            self.responses[f"git/trees/{ref}?recursive=1"] = dict(truncated=False, tree=files)
+        for ref, suffix in ((policy, "A"), (head, "B")):
+            for path in gate.ROTATION:
+                slot = "      AXIOM_XFER_" + self.version.replace(".", "") + "_" + suffix*32 + ":"
+                self.responses[f"contents/{path}?ref={ref}"] = dict(content=base64.b64encode(slot.encode()))
+
+        def source():
+            return gate.evidence(self.main, self.merge, 42, self.version)
+
+        self.assertEqual(source()[0], policy)
+        with self.assertRaises(ValueError):
+            gate.original_source(policy, head, "2.12.2")
+        sdk = next(x for x in files if x["path"] == "sdk/version.json")
+        for obj, change in [(approval, dict(commit_id=gate.ORIGINAL)), (approval, dict(state="DISMISSED")),
+                            (approval, dict(submitted_at="2025-12-02T12:00:00Z")),
+                            (run, dict(run_attempt=2)), (self.review, dict(state="DISMISSED")),
+                            (self.responses["pulls/312"]["merged_by"], dict(id=1)),
+                            (self.responses["pulls/315"], dict(merge_commit_sha=self.main)),
+                            (self.responses["git/commits/" + gate.TESTED]["tree"], dict(sha="bad")),
+                            (self.responses["collaborators/luckievan/permission"], dict(permission="write")),
+                            (sdk, dict(sha="extra")), (self.run, dict(run_attempt=2)),
+                            (self.responses["git/commits/" + self.merge]["tree"], dict(sha="other")),
+                            (self.responses[f"git/trees/{policy}?recursive=1"], dict(truncated=True)),
+                            (self.responses[f"contents/{gate.ROTATION[1]}?ref={head}"],
+                             self.responses[f"contents/{gate.ROTATION[1]}?ref={policy}"])]:
+            with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(ValueError):
+                source()
+            with patch.dict(obj, change), self.assertRaises(ValueError):
+                gate.trusted(self.main, self.merge, 42)
+
+    def test_control_checkout_rejects_extra_file_or_reused_slot(self):
+        from tools.release import continuation
+        paths = list(gate.ROTATION)
+        slots = dict(base="A", target="B")
+
+        def git(command, *args):
+            if command == "diff":
+                return b"" if "--" in args else "\n".join(paths).encode()
+            if command == "ls-tree":
+                return b"100644 blob fixture"
+            ref, path = args[-1].split(":")
+            if path == "sdk/version.json":
+                return b'{"version":"2.12.1"}'
+            return ("      AXIOM_XFER_2121_" + slots[ref]*32 + ":").encode()
+
+        with patch.object(continuation, "git", side_effect=git):
+            continuation.check_workflows("base", "target", "v2.12.1")
+            with patch.dict(slots, target="A"), self.assertRaises(ValueError):
+                continuation.check_workflows("base", "target", "v2.12.1")
+            paths.append("sdk/version.json")
+            with self.assertRaises(ValueError):
+                continuation.check_workflows("base", "target", "v2.12.1")
+
+    def test_mixed_workflow_edit_preserves_ordinary_checks(self):
+        from tools.ci import classify as planner
+        paths = (*gate.ROTATION, "docs/other.md")
+        with patch.object(planner, "find_merge_base", return_value="base"), \
+             patch.object(planner, "diff_paths", return_value=paths), \
+             patch.object(planner, "routing_changes", return_value=set()), \
+             patch.object(planner, "server_checks_only", return_value=set()):
+            result = planner.plan("base", "head")
+        self.assertEqual(set(result["selected"]), planner.classify(paths))
+        self.assertNotIn("identity", result["selected"])
+
+    def test_rotation_requires_all_version_checks(self):
+        from tools.ci import classify as planner
+        with patch.object(planner, "find_merge_base", return_value="base"), \
+             patch.object(planner, "diff_paths", return_value=gate.ROTATION), \
+             patch.object(planner, "routing_changes", return_value=set()), \
+             patch.object(planner, "server_checks_only", return_value=set()):
+            result = planner.plan("base", "head")
+        self.assertTrue(planner.VERSION_CHECKS <= set(result["selected"]))
+        self.assertEqual(len(result["reasons"]), 3)
 
 
 class OwnerEvidence(EvidenceFixture):
@@ -156,22 +272,21 @@ class OwnerEvidence(EvidenceFixture):
 
     def test_review_requires_real_approval_and_live_admin_without_legacy_comment(self):
         number = 801
-        admin = dict(login="delegate", id=123, type="User")
+        admin = self.user
         self.pr.update(number=number, merged_by=admin, user=dict(id=45, type="User"))
         self.review["submitted_at"] = self.run["updated_at"]
         self.reviews.append(self.review)
         self.run["display_title"] = self.run["display_title"].replace("#278", "#801")
         self.responses.update({
             "pulls/801": self.pr, "pulls/801/reviews?per_page=100": self.reviews,
-            "collaborators/delegate/permission": dict(permission="admin", user=admin),
             "git/commits/" + self.head: dict(tree=dict(sha="e"*40)),
             "git/matching-refs/tags/v2.10.12": [], "git/matching-refs/heads/v2.10.12": [],
             "releases?per_page=100": [], "actions/runs?branch=v2.10.12": dict(total_count=0)})
         with patch.dict(self.pr, merged=False, state="open", mergeable=True, merge_commit_sha=self.merge), \
              patch.dict(self.responses, {"branches/main": dict(commit=dict(sha=self.base))}):
-            gate.before_merge("review-check", number, "delegate")
+            gate.before_merge("review-check", number, "luckievan")
             with patch.dict(self.responses, {"git/matching-refs/tags/v2.10.12": [{}]}), self.assertRaises(ValueError):
-                gate.before_merge("review-check", number, "delegate")
+                gate.before_merge("review-check", number, "luckievan")
         self.check()
         with patch.dict(self.permission, permission="write"), self.assertRaises(ValueError):
             self.check()
@@ -275,88 +390,6 @@ class OwnerEvidence(EvidenceFixture):
             verify()
 
 
-class Renewal(EvidenceFixture):
-    def test_source_and_rotation(self):
-        policy, head = "1"*40, "2"*40
-        self.responses["git/commits/" + policy] = dict(
-            sha=policy, parents=[dict(sha=self.main), dict(sha="3"*40)], verification=dict(verified=True))
-        self.responses["contents/sdk/version.json?ref=" + self.main] = dict(
-            content=base64.b64encode(json.dumps(dict(version=self.version, buildNumber=0)).encode()))
-        self.responses["pulls/18/reviews?per_page=100"] = []
-        paths = gate.CONTROL | set(gate.ROTATION) | {"sdk/version.json"}
-        for ref in (self.main, policy, head):
-            files = []
-            for path in paths:
-                value = "initial"
-                if ref != self.main and path in gate.CONTROL:
-                    value = "policy"
-                if ref == head and path in gate.ROTATION:
-                    value = "changed"
-                files.append(dict(mode="100644", type="blob", path=path, sha=value))
-            self.responses[f"git/trees/{ref}?recursive=1"] = dict(truncated=False, tree=files)
-        for ref, suffix in ((policy, "A"), (head, "B")):
-            for path in gate.ROTATION:
-                slot = "      AXIOM_XFER_" + self.version.replace(".", "") + "_" + suffix*32 + ":"
-                self.responses[f"contents/{path}?ref={ref}"] = dict(content=base64.b64encode(slot.encode()))
-
-        def source():
-            return gate.original_source(policy, head, self.version)
-
-        self.assertIn("tested=" + self.merge, source())
-        sdk = next(x for x in files if x["path"] == "sdk/version.json")
-        for obj, change in [(sdk, dict(sha="extra")), (self.run, dict(run_attempt=2)),
-                            (self.responses["git/commits/" + self.merge]["tree"], dict(sha="other")),
-                            (self.responses[f"git/trees/{policy}?recursive=1"], dict(truncated=True)),
-                            (self.responses[f"contents/{gate.ROTATION[1]}?ref={head}"],
-                             self.responses[f"contents/{gate.ROTATION[1]}?ref={policy}"])]:
-            with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(ValueError):
-                source()
-
-    def test_control_checkout_rejects_extra_file_or_reused_slot(self):
-        from tools.release import continuation
-        paths = list(gate.ROTATION)
-        slots = dict(base="A", target="B")
-
-        def git(command, *args):
-            if command == "diff":
-                return b"" if "--" in args else "\n".join(paths).encode()
-            if command == "ls-tree":
-                return b"100644 blob fixture"
-            ref, path = args[-1].split(":")
-            if path == "sdk/version.json":
-                return b'{"version":"1.2.3"}'
-            return ("      AXIOM_XFER_123_" + slots[ref]*32 + ":").encode()
-
-        with patch.object(continuation, "git", side_effect=git):
-            continuation.check_workflows("base", "target", "v1.2.3")
-            with patch.dict(slots, target="A"), self.assertRaises(ValueError):
-                continuation.check_workflows("base", "target", "v1.2.3")
-            paths.append("sdk/version.json")
-            with self.assertRaises(ValueError):
-                continuation.check_workflows("base", "target", "v1.2.3")
-
-    def test_mixed_workflow_edit_preserves_ordinary_checks(self):
-        from tools.ci import classify as planner
-        paths = (*gate.ROTATION, "docs/other.md")
-        with patch.object(planner, "find_merge_base", return_value="base"), \
-             patch.object(planner, "diff_paths", return_value=paths), \
-             patch.object(planner, "routing_changes", return_value=set()), \
-             patch.object(planner, "server_checks_only", return_value=set()):
-            result = planner.plan("base", "head")
-        self.assertEqual(set(result["selected"]), planner.classify(paths))
-        self.assertNotIn("identity", result["selected"])
-
-    def test_rotation_requires_all_version_checks(self):
-        from tools.ci import classify as planner
-        with patch.object(planner, "find_merge_base", return_value="base"), \
-             patch.object(planner, "diff_paths", return_value=gate.ROTATION), \
-             patch.object(planner, "routing_changes", return_value=set()), \
-             patch.object(planner, "server_checks_only", return_value=set()):
-            result = planner.plan("base", "head")
-        self.assertTrue(planner.VERSION_CHECKS <= set(result["selected"]))
-        self.assertEqual(len(result["reasons"]), 3)
-
-
 class OperatorPreflight(unittest.TestCase):
     def test_staging_uses_only_reviewed_code_and_target_data(self):
         import tempfile
@@ -376,7 +409,7 @@ class OperatorPreflight(unittest.TestCase):
              patch.object(pin.subprocess, "run") as run:
             for state in ([root, b"target"], [root, b"base", b"dirty"], [root, b"base", b""]):
                 with patch.object(pin, "git", side_effect=state), self.assertRaises(ValueError):
-                    pin.read_only_preflight("base", "tools", "target", "v1.2.3")
+                    pin.read_only_preflight("base", "tools", "target", "v2.12.1")
             run.assert_not_called()
 
 
