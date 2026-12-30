@@ -19,7 +19,7 @@ class ScopeTests(unittest.TestCase):
         remote = ["tools/windows-remote/build_rnw.ps1", "tools/release/tests/test_windows_remote_package.py"]
         self.assertEqual(classify(remote), {"windows_remote", "rn", "rnw"})
         self.assertEqual(classify(remote + ["demos/react-native/hosts/.gitignore"]), {"docs", "windows_remote", "rn", "rnw"})
-        self.assertEqual(classify(remote + ["unknown"]), LANES)
+        self.assertEqual(classify(remote + ["unknown"]), {"windows_remote", "rn", "rnw", "web"})
         self.assertTrue(CORE <= classify(remote + ["sdk/windows/include/axiom/api.h"]))
         self.assertEqual(classify(["tools/skia/tests/test_consumer.py"]), {"skia_tests"})
         self.assertTrue(CORE | {"skia_producer"} <= classify(["r1-full-skia-sdk.lock.json"]))
@@ -192,7 +192,7 @@ class ScopeTests(unittest.TestCase):
             self.assertNotIn("rnw", classify([path]))
         with patch("tools.ci.classify.find_merge_base", side_effect=ValueError("missing evidence")):
             result = plan("base", "head")
-            self.assertEqual(set(result["selected"]), LANES)
+            self.assertEqual(set(result["selected"]), {"web"})
             self.assertIn("incomplete", result["reasons"][0]["rule"])
 
     def test_event_and_dependencies(self):

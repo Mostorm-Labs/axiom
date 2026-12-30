@@ -79,7 +79,7 @@ def reviewed_merge(number, sha, tested, checks):
     reviews = api(f'pulls/{number}/reviews?per_page=100')
     require(len(reviews) < 100)
     version_pr.independent(pr, head, reviews)  # Still reject outstanding changes requested.
-    run, jobs = version_pr.validation(number, base, head, tested, checks)
+    run, jobs = version_pr.validation(number, base, head, tested, checks, legacy=True)
     require(run['workflow_id'] == 464187055 and run['event'] == 'pull_request'
             and run['path'] == '.github/workflows/pr-gate.yml')
     if number == 306:

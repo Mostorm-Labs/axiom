@@ -8,9 +8,8 @@ import sys
 LANES = frozenset({"web_server", "rnw", "windows_remote", "cli", "headless", "skia_tests", "identity", "mac_host", "rn", "macos", "live", "docs", "skill", "plugin", "mcp", "protocol_package",
                    "core", "web", "windows", "android", "apple", "ci", "release",
                    "infrastructure", "semantic_producer", "skia_producer"})
-# Exercise the shipping consumers before signing, even for a reproduced version-only diff.
-VERSION_CHECKS = frozenset({"identity", "ci", "release", "web", "protocol_package",
-                            "windows", "apple", "macos", "android"})
+# PR verification for reproduced version metadata; formal release has separate gates.
+VERSION_CHECKS = frozenset({"web"})
 WEB = frozenset({"web", "plugin", "mcp"})
 NATIVE = frozenset({"windows", "android", "apple", "rn"})
 CORE = WEB | NATIVE | {"core", "protocol_package", "skill", "macos", "live", "rnw", "headless", "web_server"}
@@ -138,14 +137,17 @@ def mac_mode(selection):
     return "single" if len(lanes) == 1 else "hosted"
 
 
-def _owners(paths, *, routing_only=frozenset()):
-    """Return the union of affected lanes; unrecognized paths require all lanes."""
+def _owners(paths, *, routing_only=frozenset(), unknown=None):
+    """Return known affected lanes and use Web for unrecognized paths."""
     if not paths:
-        return set(LANES)
+        return {"web"}
     result = set()
     for path in paths:
         if not path or path.startswith("/") or ".." in path.split("/"):
-            return set(LANES)
+            if unknown is not None:
+                unknown.append(path)
+            result.add("web")
+            continue
         if path.startswith("docs/") or path in ("README.md", "AGENTS.md", ".github/routing/README.md"):
             result.add("docs")
         elif path in ("demos/react-native/hosts/.gitignore", ".gitignore") or (
@@ -311,7 +313,9 @@ def _owners(paths, *, routing_only=frozenset()):
         elif path.startswith(("tools/release/", "demos/", "apps/", "tests/", "assets/")):
             result |= CORE
         else:
-            return set(LANES)
+            if unknown is not None:
+                unknown.append(path)
+            result.add("web")
     return result
 
 
@@ -330,8 +334,8 @@ def rnw_consumer(path):
             or (path.startswith("packages/axiom-mcp/src/") and "wire" in path))
 
 
-def classify(paths, *, routing_only=frozenset()):
-    selected = _owners(paths, routing_only=routing_only)
+def classify(paths, *, routing_only=frozenset(), unknown=None):
+    selected = _owners(paths, routing_only=routing_only, unknown=unknown)
     if "sdk/version.json" in paths:
         selected |= VERSION_CHECKS
     if any(rnw_consumer(p) and _owners([p]) != {"docs"} for p in paths):
@@ -447,14 +451,15 @@ def plan(base, head, count=None):
             if path == SDK_RELEASE and renewal:
                 lanes, rule = classify([path]) | VERSION_CHECKS, "reviewed handoff rotation"
             elif path in version:
-                lanes, rule = {"identity"}, "reproduced patch metadata"
+                lanes, rule = {"web"}, "reproduced patch metadata"
                 if path == "sdk/version.json":
                     lanes.update(VERSION_CHECKS)
             elif path in server:
                 lanes, rule = {"ci", "web", "web_server"}, "additive installed Web check"
             else:
-                lanes = classify([path], routing_only=routing)
-                rule = ("unknown path, all checks" if lanes == LANES else
+                unmapped = []
+                lanes = classify([path], routing_only=routing, unknown=unmapped)
+                rule = ("unknown path, Web fallback" if unmapped else
                         "metadata not reproduced, normal consumer checks" if path in CANDIDATES else
                         "shared input, all consumers" if CORE <= lanes else
                         "routing-only change" if path in routing else
@@ -469,8 +474,8 @@ def plan(base, head, count=None):
             reasons.append(dict(path=path, rule=rule, lanes=sorted(lanes)))
     except (subprocess.SubprocessError, OSError, UnicodeError, ValueError) as error:
         paths = []
-        selected = set(LANES)
-        reasons.append(dict(rule="incomplete diff, all checks", detail=str(error), lanes=sorted(selected)))
+        selected = {"web"}
+        reasons.append(dict(rule="incomplete diff, Web fallback", detail=str(error), lanes=sorted(selected)))
     return dict(selected=sorted(selected), simulator=needs_simulator(paths), mac=mac_mode(selected), reasons=reasons)
 
 

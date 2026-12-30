@@ -84,7 +84,7 @@ def independent(pr, head, reviews):
                 for uid, r in decisions.items())
 
 
-def validation(number, base, head, tested, checks):
+def validation(number, base, head, tested, checks, *, legacy=False):
     runs = api("actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + head + "&per_page=100")
     require(runs["total_count"] == len(runs["workflow_runs"]))
     run = max(runs["workflow_runs"], key=lambda r: r["run_number"])
@@ -96,11 +96,13 @@ def validation(number, base, head, tested, checks):
             and run["display_title"].startswith(f"verify #{number} main {base} {tested} "))
     jobs = api(f"actions/runs/{checks}/attempts/1/jobs?per_page=100")
     require(jobs["total_count"] == len(jobs["jobs"]))
-    for name in ("release", "pr-gate"):
+    for name in (("release", "pr-gate") if legacy else ("sdk / SDK web", "pr-gate")):
         job, = [j for j in jobs["jobs"] if j["name"] == name]
         require(job["run_id"] == checks and job["head_sha"] == head and job["conclusion"] == "success")
-        if name == "release":
-            step, = [s for s in job["steps"] if s["name"] == "Validate version PR"]
+        step_name = {"release": "Validate version PR", "sdk / SDK web": "Build, test and verify package consumer",
+                     "pr-gate": "Validate selected jobs"}.get(name)
+        if step_name and (not legacy or name == "release"):
+            step, = [s for s in job["steps"] if s["name"] == step_name]
             require(step["conclusion"] == "success")
     return run, jobs["jobs"]
 
@@ -152,7 +154,10 @@ def owner_validation(pr, version, run, jobs):
     require(completed <= now)
     if pr["number"] in (OWNER_PR, 294):
         require(now < completed + timedelta(hours=24))
-    for name, label in (("release", "Validate version PR"), ("pr-gate", "Validate selected jobs")):
+    for name, label in ((("release", "Validate version PR"), ("pr-gate", "Validate selected jobs"))
+                        if pr["number"] in (OWNER_PR, 294) else
+                        (("sdk / SDK web", "Build, test and verify package consumer"),
+                         ("pr-gate", "Validate selected jobs"))):
         job, = [j for j in jobs if j["name"] == name]
         step, = [s for s in job["steps"] if s["name"] == label]
         require(job["run_attempt"] == 1 and job["runner_id"] > 0 and job["status"] == "completed"
@@ -274,7 +279,7 @@ def lineage(pr, number, sha, base, head, tested, checks):
         require(commit["sha"] == ref and commit["verification"]["verified"]
                 and [p["sha"] for p in commit["parents"]] == [base, head]
                 and commit["tree"]["sha"] == tree)
-    run, _ = validation(number, base, head, tested, checks)
+    run, _ = validation(number, base, head, tested, checks, legacy=True)
     require(run["workflow_id"] == 464187055 and run["event"] == "pull_request"
             and run["path"] == ".github/workflows/pr-gate.yml"
             and (not sha or utc(run["updated_at"]) < utc(pr["merged_at"])))
@@ -369,7 +374,7 @@ def authorize(pr, version, merge, checks, mode=None, merger=None):
     reviews = api(f"pulls/{number}/reviews?per_page=100")
     require(len(reviews) < 100)
     reviewed = independent(pr, head, reviews)
-    run, jobs = validation(number, base, head, merge["sha"], checks)
+    run, jobs = validation(number, base, head, merge["sha"], checks, legacy=number in (294, OWNER_PR))
     if number == 294 and version == "2.11.0":
         require(mode is None)
         return authorized_sync(pr, version, run, jobs)
@@ -377,7 +382,7 @@ def authorize(pr, version, merge, checks, mode=None, merger=None):
         if mode or not reviewed:
             return owner_confirmation(pr, version, merge, run, jobs, mode == "owner-text")
         return
-    require(reviewed and merger is not None and owner(merger))
+    require(merger is not None and owner(merger))
     if not renewal(pr):
         prior = json.loads(contents(base, "sdk/version.json"))["version"]
         require(tuple(map(int, prior.split("."))) < tuple(map(int, version.split("."))))

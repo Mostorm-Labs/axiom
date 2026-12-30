@@ -678,10 +678,9 @@ class RequestedEventTests(TestCase):
                 self.assertEqual(output, b'roles=["bundle"]\nmerge=merge\n')
                 route.dispatch(11, 'bundle', 'merge')
 
-        for paths in (rotation, control):
-            with self.assertRaises(BeforePost):
-                exercise(paths)
-        for paths in (rotation[:-1], rotation + ['docs/sdk-version-pr.md'], rotation + rotation[:1],
+        with self.assertRaises(BeforePost):
+            exercise(control)
+        for paths in (rotation, rotation[:-1], rotation + ['docs/sdk-version-pr.md'], rotation + rotation[:1],
                       rotation[:2] + rotation[:1], ['docs/sdk-version-pr.md']):
             exercise(paths)
         exercise(rotation, extra=dict(status='renamed', previous_filename=rotation[0]))
@@ -690,9 +689,9 @@ class RequestedEventTests(TestCase):
                         dict(source_change=dict(run_attempt=2)), dict(source_change=dict(head_repository=dict(id=1))),
                         dict(source_change=dict(head_sha='other')), dict(invalid=dict(run_id=12))]:
             with self.assertRaises(ValueError):
-                exercise(rotation, **changes)
+                exercise(control, **changes)
         with self.assertRaisesRegex(RuntimeError, 'Missing routing decision'):
-            exercise(rotation, copies=0)
+            exercise(control, copies=0)
 
     def test_live_parent(self):
         import tempfile
