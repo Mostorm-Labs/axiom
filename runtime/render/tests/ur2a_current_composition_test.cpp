@@ -99,6 +99,56 @@ int main(){
   const auto plan=FramePlanBuilder::build(frame,refs,background);assert(plan);
   SkiaRenderer renderer;
   const NavigationSourceQuery query=[&](const auto&,auto& entries,NavigationSourceDiagnostics& d){entries=refs.entries;d.sceneStamped=true;d.semanticGeneration=2;d.sceneRevision=2;return true;};
+  {
+    SkiaRenderer retained;
+    assert(retained.renderFrame(provider, plan.value()).code == BackendSubmissionCode::kAccepted);
+    const NavigationBackdrop backdrop{plan.value().background, plan.value().colorMode};
+    const auto navigate = [&](const FrameState& current, const NavigationBackdrop& policy) {
+        return retained.renderNavigation(provider, {1,0,0}, current, query, false, nullptr, {},
+                                         nullptr, false, nullptr, {}, nullptr, &policy).code;
+    };
+    assert(navigate(frame, backdrop) == BackendSubmissionCode::kAccepted);
+    assert(retained.navigationWork().presented);
+    // Compare the same camera and selection with and without a fresh plan.
+    // The overlay belongs to the current pose, outside the cached pixels.
+    const FrameState zoomed{frame.viewId, {{128,64},2,0,CameraGeneration{3}}, {64,32,192,96},
+        frame.metrics, frame.sceneGeneration, frame.sceneReadToken, frame.surfaceGeneration,
+        frame.metricsGeneration, FrameId{3}, frame.viewportClip};
+    EditingOverlay overlay(zoomed);
+    EditingOverlayInput selected{};
+    selected.selectedObject = fixture.ids.front();
+    selected.worldBounds = {90,50,140,82};
+    selected.selected = true;
+    assert(overlay.update(selected));
+    const auto zoomPlan = FramePlanBuilder::build(zoomed, fixture.references(zoomed), background);
+    assert(zoomPlan);
+    const auto pixels = [&](bool reuse) {
+        SkiaRenderer other;
+        assert(other.renderFrame(provider, plan.value()).code == BackendSubmissionCode::kAccepted);
+        const auto status = other.renderNavigation(provider, {2,-128,-64}, zoomed, query, false,
+            &overlay, {}, reuse ? nullptr : &zoomPlan.value(), false, nullptr, {}, nullptr,
+            reuse ? &backdrop : nullptr);
+        assert(status.code == BackendSubmissionCode::kAccepted && other.navigationWork().presented);
+        std::vector<std::uint8_t> rgba(256*dpr*128*dpr*4);
+        assert(provider.readbackRgba(rgba).code == BackendSubmissionCode::kAccepted);
+        return rgba;
+    };
+    assert(pixels(false) == pixels(true));
+    const auto count = provider.presentCount();
+    auto changed = backdrop;
+    changed.background.color[1] = .2F;
+    assert(navigate(frame, changed) != BackendSubmissionCode::kAccepted);
+    changed = backdrop;
+    changed.colorMode = foundation::BoardColorMode::kDark;
+    assert(navigate(frame, changed) != BackendSubmissionCode::kAccepted);
+    const FrameState edited{frame.viewId,frame.camera,frame.worldViewport,frame.metrics,
+        frame.sceneGeneration,SceneRevision{3},frame.surfaceGeneration,frame.metricsGeneration,
+        frame.frameId,frame.viewportClip};
+    assert(navigate(edited, backdrop) != BackendSubmissionCode::kAccepted);
+    retained.invalidatePresentationResources();
+    assert(navigate(frame, backdrop) != BackendSubmissionCode::kAccepted);
+    assert(provider.presentCount() == count);
+  }
   bool presented=false;
   for(unsigned i=0;i<8192&&!presented;++i){const auto r=renderer.renderNavigation(provider,{1,0,0},frame,query,false,nullptr,{},&plan.value());assert(r.code!=BackendSubmissionCode::kRejected);presented=renderer.navigationWork().presented;}
   assert(presented);const auto before=provider.presentCount();
