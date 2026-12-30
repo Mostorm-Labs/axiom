@@ -128,7 +128,9 @@ jobs:
 
   release-conformance:
     needs: [identity, mac-owner, regression-proof]
-    if: ${{ !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate }}
+    if: >-
+      !cancelled() && needs.identity.result == 'success' && needs.mac-owner.result == 'success' &&
+      needs.regression-proof.result == 'success' && !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate
     permissions: &queue-permissions
       actions: write
       contents: read
@@ -144,7 +146,9 @@ jobs:
 
   full-regression:
     needs: identity
-    if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      !cancelled() && needs.identity.result == 'success' &&
+      (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
     permissions: *queue-permissions
     uses: ./.github/workflows/main-regression.yml
     with:
@@ -307,10 +311,11 @@ jobs:
 
   protocol-candidate:
     if: >-
+      !cancelled() && needs.identity.result == 'success' && needs.mac-owner.result == 'success' && (
       (github.event_name == 'push' && (github.ref_protected || (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))) && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && inputs.publish_release && inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && github.ref_protected &&
-       (inputs.publish_release || inputs.protocol_validate || inputs.web_preview == 'publish'))
+       (inputs.publish_release || inputs.protocol_validate || inputs.web_preview == 'publish')))
     needs: [identity, mac-owner]
     runs-on: ubuntu-24.04
     environment: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && 'axiom-release-producer' || github.event_name == 'push' && 'axiom-transfer-2122' || 'axiom-transfer' }}
@@ -632,8 +637,8 @@ jobs:
     if: >-
       !cancelled() &&
       !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/tags/v2.10.8' && inputs.publish_release && inputs.protocol_publish) &&
-      (((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && needs.source-auto.result == 'success') ||
-       ((!((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))))) && needs.source.result == 'success'))
+      (((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && needs.source-auto.result == 'success' && needs.source.result == 'skipped') ||
+       ((!((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))))) && needs.source.result == 'success' && needs.source-auto.result == 'skipped'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -732,15 +737,17 @@ jobs:
   identity:
     needs: credentials
     if: >-
+      !cancelled() && needs.credentials.result == 'success' && (
       github.event_name == 'pull_request' ||
       (github.repository == 'Mostorm-Labs/axiom' && ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) || github.triggering_actor == github.actor) &&
        (!inputs.browser_probe_only || inputs.web_preview != 'off') &&
        (((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && needs.credentials.outputs.admission != '') ||
-        (((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
+        (!((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))) &&
+         ((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
           (!github.event.repository.private && github.actor == 'luckievan')) &&
          ((github.event_name == 'workflow_dispatch' &&
            (inputs.reviewed_sha == github.sha || (github.ref == 'refs/heads/main' && !inputs.reviewed_sha))) ||
-          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))))))
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))))))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -2091,6 +2098,40 @@ jobs:
     steps:
       - id: ready
         run: echo 'ready=true' >> "$GITHUB_OUTPUT"
+
+  auto-release-sentinel:
+    needs: [identity, verify-release, cleanup-delivery, round-shadow, auto-ready]
+    if: >-
+      always() && !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))
+    runs-on: ubuntu-24.04
+    permissions: {}
+    env:
+      IDENTITY: ${{ needs.identity.result }}
+      VERIFY: ${{ needs.verify-release.result }}
+      CLEANUP: ${{ needs.cleanup-delivery.result }}
+      ROUND: ${{ needs.round-shadow.result }}
+      READY: ${{ needs.auto-ready.result }}
+      READY_PROOF: ${{ needs.auto-ready.outputs.ready }}
+      BUILD: ${{ needs.identity.outputs.build_number }}
+      RECIPIENT: ${{ needs.identity.outputs.recipient }}
+      FILES: ${{ needs.verify-release.outputs.files }}
+      METADATA: ${{ needs.verify-release.outputs.metadata }}
+    steps:
+      - name: Require verified production and cleanup
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$IDENTITY" = success
+          test "$VERIFY" = success
+          test "$CLEANUP" = success
+          test "$ROUND" = success
+          test "$READY" = success
+          test "$READY_PROOF" = true
+          test -n "$BUILD"
+          test -n "$RECIPIENT"
+          test -n "$FILES"
+          test -n "$METADATA"
 
   publish-web-preview:
     if: >-

@@ -96,13 +96,13 @@ class TestRouting(TestCase):
         code = """
 const assert = require('node:assert/strict')
 const expression = process.argv[1]
-const run = new Function('github','vars','inputs','startsWith','needs','return !!('+expression+')')
+const run = new Function('github','vars','inputs','startsWith','needs','cancelled','return !!('+expression+')')
 const base = {repository:'Mostorm-Labs/axiom',actor:'luckievan',triggering_actor:'luckievan',sha:'abc',
               event:{inputs:{},repository:{private:false},pull_request:{user:{login:'luckievan'},
                      head:{repo:{full_name:'Mostorm-Labs/axiom'}}}},base_ref:'main',
               ref:'refs/heads/ci/reviewed',event_name:'pull_request'}
 function check(changes, inputs, expected) {
-  assert.equal(run({...base,...changes},{},inputs,(s,p)=>s.startsWith(p),{credentials:{outputs:{admission:'proof'}}}),expected)
+  assert.equal(run({...base,...changes},{},inputs,(s,p)=>s.startsWith(p),{credentials:{result:'success',outputs:{admission:'proof'}}},()=>false),expected)
 }
 if(process.argv[2]==='runner') {
   check({}, {}, false)

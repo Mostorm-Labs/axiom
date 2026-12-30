@@ -47,6 +47,11 @@ class EvidenceFixture(unittest.TestCase):
 class VersionPR(EvidenceFixture):
     def setUp(self):
         super().setUp()
+        # This exercises the historical version-specific handoff, not the
+        # current fixed-environment candidate path.
+        self.version = '2.12.2'
+        self.pr['title'] = 'Axiom SDK v' + self.version
+        self.pr['head']['ref'] = 'release/v' + self.version
         self.run.update(event="pull_request", updated_at="2026-01-01T00:00:00Z")
         self.pr.update(merged_by=dict(login="luckievan", type="User", id=gate.OWNER_ID),
                        merged_at="2026-01-02T00:00:00Z")
@@ -58,6 +63,19 @@ class VersionPR(EvidenceFixture):
         self.jobs.append(dict(name="sdk / SDK web", run_id=42, head_sha=self.head, conclusion="success",
                               steps=[dict(name="Build, test and verify package consumer", conclusion="success")]))
         self.responses["actions/runs/42/attempts/1/jobs?per_page=100"]["total_count"] = 3
+
+
+    def check(self):
+        from types import SimpleNamespace
+        original_path = Path
+        def fixture_path(value):
+            if value == 'sdk/version.json':
+                return SimpleNamespace(read_text=lambda: json.dumps(dict(version=self.version, buildNumber=0)))
+            return original_path(value)
+        packages = {gate.registry.WEB:self.version, gate.registry.PROTOCOL:self.version}
+        with patch.object(gate, 'Path', side_effect=fixture_path), \
+             patch.object(gate.registry, 'coordinates', return_value=packages):
+            gate.trusted(self.main, self.merge, 42)
 
     def test_web_evidence_accepts_no_approval(self):
         self.responses["pulls/18/reviews?per_page=100"] = []
