@@ -357,7 +357,7 @@ def control_check(base=None):
 
 
 CONTROL_MERGE = "340440587b54c15fae6a0aafc1df28f914bdcc9c"
-EXTENSION = {"tools/release/version_pr.py", "tools/release/tests/test_version_pr.py",
+EXTENSION = {"tools/bootstrap_deps.py", "tools/release/version_pr.py", "tools/release/tests/test_version_pr.py",
              "docs/sdk-version-pr.md", ROTATION[0]}
 ADDITIONS = {"tools/release/mosapi_preflight.py", "tools/release/tests/test_mosapi_preflight.py",
              ".github/workflows/mosapi-preflight.yml"}

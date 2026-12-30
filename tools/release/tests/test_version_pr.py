@@ -127,7 +127,7 @@ class VersionPR(EvidenceFixture):
                            "&per_page=100"] = dict(total_count=1, workflow_runs=[run])
             self.responses[f"actions/runs/{checks}/attempts/1/jobs?per_page=100"] = dict(
                 total_count=2, jobs=[dict(j, head_sha=tip, run_id=checks) for j in self.jobs])
-        paths = gate.CONTROL | set(gate.ROTATION) | {"sdk/version.json"}
+        paths = gate.CONTROL | gate.EXTENSION | set(gate.ROTATION) | {"sdk/version.json"}
         for ref in (gate.SOURCE, gate.CONTROL_MERGE, policy, head):
             if ref == policy:
                 paths |= gate.ADDITIONS
@@ -471,6 +471,45 @@ class OwnerEvidence(EvidenceFixture):
         self.reviews.append(dict(self.review, state="CHANGES_REQUESTED"))
         with self.assertRaises(ValueError):
             verify()
+
+
+class HostedMacCore(unittest.TestCase):
+    def test_lock_transport_and_failure_cleanup(self):
+        import os
+        import subprocess
+        import tempfile
+        from tools import bootstrap_deps as deps
+
+        lock = json.loads(deps.LOCK_PATH.read_text())
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(deps, "DEPS", root))
+        self.enterContext(patch.dict(os.environ, dict(AXIOM_PR_APPLE_BUILD="1", MAC_EXECUTION="single-sdk")))
+        with patch.object(deps, "mac_pr_core") as fetch:
+            deps.bootstrap_core(lock, False, False)
+            self.assertEqual(fetch.call_count, 3)
+            for call in fetch.call_args_list:
+                directory, url, revision = call.args
+                repo = url.removeprefix("https://github.com/").removesuffix(".git")
+                self.assertIn((directory, repo, revision), deps.MAC_PR_ARCHIVES)
+
+        def corrupt(args, **kwargs):
+            self.assertEqual(args[:4], ["curl", "-q", "--proto", "=https"])
+            self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+            self.assertTrue(kwargs["check"])
+            Path(args[args.index("--output") + 1]).write_bytes(b"wrong archive")
+
+        with patch.object(deps.subprocess, "run", side_effect=corrupt) as run:
+            with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+                deps.bootstrap_core(lock, False, False)
+            self.assertEqual(list(root.iterdir()), [])
+            run.side_effect = subprocess.CalledProcessError(22, "curl")
+            with self.assertRaises(subprocess.CalledProcessError):
+                deps.bootstrap_core(lock, False, False)
+            self.assertEqual(list(root.iterdir()), [])
+            for change in (dict(commit="0"*40), dict(url="https://example.org/google/googletest.git")):
+                with patch.dict(lock["dependencies"]["googletest"], change), self.assertRaises(RuntimeError):
+                    deps.bootstrap_core(lock, False, False)
+            self.assertEqual(run.call_count, 2)
 
 
 class OperatorPreflight(unittest.TestCase):

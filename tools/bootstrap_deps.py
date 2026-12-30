@@ -400,6 +400,47 @@ def download(url: str, path: Path, sha256: str | None = None) -> None:
         verify_sha256(path, sha256)
 
 
+# Hosted PR Macs can receive a credential challenge during anonymous Git
+# ref discovery. Bind the alternative transport to the exact lock tuple.
+MAC_PR_ARCHIVES = {
+    ("googletest", "google/googletest", "063de7e9578f82b369302001269680b4b1553359"):
+        "623fe05d283020f37a579a8985ba338091ac7229da62b5591ff40acdf05b95e2",
+    ("nlohmann-json", "nlohmann/json", "55f93686c01528224f448c19128836e7df245f72"):
+        "67f4cdd9ca930c9c1e130af4a437c7fc98fab77a2846fc2d2a14b4943831f8ef",
+    ("xxhash", "Cyan4973/xxHash", "e626a72bc2321cd320e953a0ccf1584cad60f363"):
+        "34e71c085636fbc1726482996d92719d0a16e6a6097970ecf2990a27b3821162",
+}
+
+
+def mac_pr_core(directory: str, url: str, revision: str) -> None:
+    repository = url.removeprefix("https://github.com/").removesuffix(".git")
+    digest = MAC_PR_ARCHIVES.get((directory, repository, revision))
+    if not digest or url != f"https://github.com/{repository}.git":
+        raise RuntimeError("Missing reviewed Mac PR archive for locked source")
+    destination = DEPS / directory
+    marker = ".canvas-poc-revision"
+    if (destination / marker).is_file():
+        if (destination / marker).read_text().strip() != revision:
+            raise RuntimeError("Unexpected Mac PR core revision")
+        return
+    DEPS.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=DEPS) as temp:
+        archive = Path(temp) / "source.tar.gz"
+        subprocess.run(["curl", "-q", "--proto", "=https", "--fail", "--silent", "--show-error",
+                        "--retry", "2", "--max-time", "120", "--output", str(archive),
+                        f"https://codeload.github.com/{repository}/tar.gz/{revision}"],
+                       stdin=subprocess.DEVNULL, check=True)
+        verify_sha256(archive, digest)
+        root = Path(temp) / "unpack"
+        with tarfile.open(archive, "r:gz") as source:
+            source.extractall(root, filter="data")
+        folder, = root.iterdir()
+        if folder.name != repository.split("/")[1] + "-" + revision or not folder.is_dir():
+            raise RuntimeError("Unexpected Mac PR archive root")
+        (folder / marker).write_text(revision + "\n")
+        folder.rename(destination)
+
+
 def bootstrap_core(lock: dict, use_archives: bool, use_raw: bool) -> None:
     for key, directory in (
         ("googletest", "googletest"),
@@ -411,6 +452,8 @@ def bootstrap_core(lock: dict, use_archives: bool, use_raw: bool) -> None:
             raw_core_sources(directory, dependency["url"], dependency["commit"])
         elif use_archives:
             github_archive(directory, dependency["url"], dependency["commit"])
+        elif os.getenv("AXIOM_PR_APPLE_BUILD") == "1" and os.getenv("MAC_EXECUTION") == "single-sdk":
+            mac_pr_core(directory, dependency["url"], dependency["commit"])
         else:
             clone_pinned(directory, dependency["url"], dependency["commit"])
 
