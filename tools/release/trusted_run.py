@@ -30,6 +30,7 @@ HOSTED = {
     'handoff': ('sdk / Check release delivery', 'sdk-execute.yml'),
     'verify': ('sdk / verify-release', 'sdk-execute.yml'),
     'publisher': ('sdk / Publish verified GitHub release', 'sdk-execute.yml'),
+    'notify': ('sdk / Notify verified release', 'sdk-execute.yml'),
 }
 
 

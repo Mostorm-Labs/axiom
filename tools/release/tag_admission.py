@@ -15,7 +15,7 @@ REPOSITORY = "Mostorm-Labs/axiom"
 REPOSITORY_ID = 1306396623
 ENVIRONMENT = "axiom-release-publish"
 FIXED_ENVIRONMENTS = ("axiom-release-preflight", "axiom-release-producer",
-                      "axiom-release-verify", ENVIRONMENT)
+                      "axiom-release-verify", ENVIRONMENT, "axiom-release-notify")
 SEMVER = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 SHA = r"[0-9a-f]{40}"
 

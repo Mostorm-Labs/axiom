@@ -172,7 +172,7 @@ and PRs cannot run either tag-only check.
   automatic path rechecks the annotated tag immediately before and after a
   create, but cannot make those checks atomic with the API call.
 - Configure the fixed `axiom-release-preflight`, `axiom-release-producer`,
-  `axiom-release-verify` and `axiom-release-publish` environments with no
+  `axiom-release-verify`, `axiom-release-publish` and `axiom-release-notify` environments with no
   administrator bypass and exactly one custom tag deployment policy named
   `v*`; provision a separately scoped read-only `AXIOM_REGISTRY_READ_TOKEN`.
   Verify environment, branch, tag, and token restrictions through the live API.
@@ -180,7 +180,14 @@ and PRs cannot run either tag-only check.
   identically in preflight and the control job's environment) and its
   matching private identity as `AXIOM_RELEASE_IDENTITY` only in the receiving
   and publishing environments; do not expose
-  that identity to builders.
+  that identity to builders. Configure the scoped `AXIOM_NPM_TOKEN` only in
+  the publisher environment, separate from the preflight read token.
+- Configure the notification environment with only its WeCom webhook key and
+  grant the isolated notification job commit-status write permission. A durable
+  pending status is claimed before the webhook call, and a success status is
+  appended only after WeCom accepts it. An interrupted or ambiguous webhook
+  call remains pending and is never automatically resent; an operator must
+  inspect that exceptional case, since the webhook has no idempotency key.
 - Establish fixed protected signing and publisher environments, narrow GitHub
   permissions, approved signing identities and independent registry readback.
   No publication token may be given to the admission or untrusted build jobs.

@@ -79,6 +79,7 @@ jobs:
       actions: write
       checks: read
       contents: write
+      statuses: write
     uses: Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@main
     # Only verify and release environments supply the handoff identity. Never forward it to RN.
     secrets:
