@@ -7,7 +7,7 @@ identity, not arbitrary PR or repository input. No credentials are returned.
 import re
 import time
 
-from tools.release import recovery_state, tag_admission, version_release
+from tools.release import recovery_state, retry_event, tag_admission, version_release
 
 HOSTS = {'windows': (464, 'windows-ci-01', 'windows-build-signing',
                      {'self-hosted', 'Windows', 'X64', 'build', 'windows-ci-01'},
@@ -44,6 +44,7 @@ def ancestor(api, sha, main):
 def admit(event, role, *, api, sleep=time.sleep):
     try:
         sha, ref, actor = event['sha'], event['ref'], event['actor']
+        retry_event.validate(event['event'], sha, event.get('dispatch_inputs'))
         control = event['control_sha']
         if (role not in HOSTS and role not in HOSTED or event['repository'] != tag_admission.REPOSITORY
                 or type(event['repository_id']) is not int or event['repository_id'] != tag_admission.REPOSITORY_ID
@@ -135,7 +136,8 @@ def event_from_environment(environ):
     payload = json.loads(Path(environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8'))
     if environ['GITHUB_EVENT_NAME'] == 'push' and ('deleted' not in payload or 'forced' not in payload):
         raise ValueError('Incomplete push event')
-    return dict(repository=environ['GITHUB_REPOSITORY'], repository_id=int(environ['GITHUB_REPOSITORY_ID']),
+    retry_event.validate(environ['GITHUB_EVENT_NAME'], environ['GITHUB_SHA'], payload.get('inputs'))
+    event = dict(repository=environ['GITHUB_REPOSITORY'], repository_id=int(environ['GITHUB_REPOSITORY_ID']),
                 event=environ['GITHUB_EVENT_NAME'], deleted=payload.get('deleted', False),
                 forced=payload.get('forced', False), sha=environ['GITHUB_SHA'], ref=environ['GITHUB_REF'],
                 workflow_sha=environ['GITHUB_WORKFLOW_SHA'], workflow_ref=environ['GITHUB_WORKFLOW_REF'],
@@ -145,6 +147,9 @@ def event_from_environment(environ):
                 attempt=int(environ['GITHUB_RUN_ATTEMPT']), build=int(environ['GITHUB_RUN_NUMBER']),
                 runner_name=environ['RUNNER_NAME'], runner_environment=environ['RUNNER_ENVIRONMENT'],
                 runner_os=environ['RUNNER_OS'], runner_arch=environ['RUNNER_ARCH'])
+    if environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch':
+        event['dispatch_inputs'] = payload['inputs']
+    return event
 
 
 def main(role, environ):

@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 
-from tools.release import fixed_config, pagination, registry_preflight, tag_admission, version_pr
+from tools.release import fixed_config, pagination, registry_preflight, retry_event, tag_admission, version_pr
 
 
 
@@ -28,6 +28,7 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
         context = dict(repository=event["repository"], repository_id=event["repository_id"],
                        event=event["event"], ref=event["ref"],
                        attempt=event["attempt"], sha=event["sha"], deleted=event["deleted"], forced=event["forced"])
+        retry_event.validate(context['event'], context['sha'], event.get('dispatch_inputs'))
         tag = context["ref"].removeprefix("refs/tags/")
         if not re.fullmatch("v" + tag_admission.SEMVER, tag):
             raise ValueError("Invalid version tag")
@@ -119,7 +120,8 @@ def event_from_environment(environ):
     payload = json.loads(Path(environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     if environ["GITHUB_EVENT_NAME"] == "push" and ("deleted" not in payload or "forced" not in payload):
         raise ValueError("Incomplete push event")
-    return dict(repository=environ["GITHUB_REPOSITORY"], repository_id=int(environ["GITHUB_REPOSITORY_ID"]),
+    retry_event.validate(environ['GITHUB_EVENT_NAME'], environ['GITHUB_SHA'], payload.get('inputs'))
+    event = dict(repository=environ["GITHUB_REPOSITORY"], repository_id=int(environ["GITHUB_REPOSITORY_ID"]),
                 event=environ["GITHUB_EVENT_NAME"], ref=environ["GITHUB_REF"],
                 attempt=int(environ["GITHUB_RUN_ATTEMPT"]),
                 sha=environ["GITHUB_SHA"], deleted=payload.get("deleted", False), forced=payload.get("forced", False),
@@ -129,6 +131,9 @@ def event_from_environment(environ):
                 workflow_ref=environ["GITHUB_WORKFLOW_REF"],
                 workflow_sha=environ["GITHUB_WORKFLOW_SHA"], control_sha=environ["CONTROL_SHA"],
                 control_ref=environ["CONTROL_REF"])
+    if environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch':
+        event['dispatch_inputs'] = payload['inputs']
+    return event
 
 
 def write_proof(event, result, output):

@@ -116,7 +116,8 @@ class TrustedRun(unittest.TestCase):
 
     def test_authorized_manual_fresh_build_on_same_tag(self):
         self.paths['actions/runs/42']['event'] = 'workflow_dispatch'
-        self.assertEqual(self.admit(self.event | {'event':'workflow_dispatch'})['build'], 17)
+        self.assertEqual(self.admit(self.event | {'event':'workflow_dispatch', 'dispatch_inputs': {
+            'publish_release':'true', 'reviewed_sha':self.event['sha']}})['build'], 17)
 
     def test_queued_run_and_missing_assignment_get_bounded_rechecks(self):
         counts = {'run':0, 'jobs':0}
