@@ -796,6 +796,25 @@ jobs:
       - if: always() && steps.mac_identity.outcome == 'success'
         run: /usr/bin/python3 -c 'import os,shutil; shutil.rmtree("probe"+os.environ["GITHUB_RUN_ID"],ignore_errors=True)'
 
+  # Read-only opt-in rehearsal. Existing producers continue to use mac-owner.
+  mac-owner-early:
+    needs: identity
+    if: >-
+      !cancelled() && needs.identity.result == 'success' && github.event_name == 'push' &&
+      vars.AXIOM_RELEASE_SHADOW == 'true' && github.ref_protected &&
+      needs.identity.outputs.recipient != '' && needs.identity.outputs.target == 'hosted'
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/sdk-route.yml
+    with:
+      role: owner-preflight
+      evidence: ''
+      cadence: RELEASE
+      policy: hosted
+      formal: true
+      build: ${{ needs.identity.outputs.build_number }}
+
   # Select once for all producers and publishers.
   mac-owner:
     needs: [identity, regression-proof]
