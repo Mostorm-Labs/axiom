@@ -86,3 +86,43 @@ def admit(event, role, *, api):
         return dict(run=event['run_id'], attempt=event['attempt'], sha=sha, ref=ref, build=event['build'])
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError('Missing release producer evidence') from error
+
+
+def event_from_environment(environ):
+    import json
+    from pathlib import Path
+    payload = json.loads(Path(environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8'))
+    if environ['GITHUB_EVENT_NAME'] == 'push' and ('deleted' not in payload or 'forced' not in payload):
+        raise ValueError('Incomplete push event')
+    return dict(repository=environ['GITHUB_REPOSITORY'], repository_id=int(environ['GITHUB_REPOSITORY_ID']),
+                event=environ['GITHUB_EVENT_NAME'], deleted=payload.get('deleted', False),
+                forced=payload.get('forced', False), sha=environ['GITHUB_SHA'], ref=environ['GITHUB_REF'],
+                workflow_sha=environ['GITHUB_WORKFLOW_SHA'], workflow_ref=environ['GITHUB_WORKFLOW_REF'],
+                control_sha=environ['CONTROL_SHA'], control_ref=environ['CONTROL_REF'],
+                actor=environ['GITHUB_ACTOR'], actor_id=int(environ['GITHUB_ACTOR_ID']),
+                triggering_actor=environ['GITHUB_TRIGGERING_ACTOR'], run_id=int(environ['GITHUB_RUN_ID']),
+                attempt=int(environ['GITHUB_RUN_ATTEMPT']), build=int(environ['GITHUB_RUN_NUMBER']),
+                runner_name=environ['RUNNER_NAME'])
+
+
+def main(role, environ):
+    import json
+    from tools.release.github_read import GitHubRead
+    event = event_from_environment(environ)
+    reader = GitHubRead(environ['GH_TOKEN'])
+    proof = admit(event, role, api=reader.api)
+    if environ.get('GITHUB_OUTPUT'):
+        with open(environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+            print('producer_proof=' + json.dumps(proof, sort_keys=True, separators=(',', ':')), file=stream)
+    print('Verified release producer and assignment')
+
+
+if __name__ == '__main__':
+    import os
+    import sys
+    if len(sys.argv) != 2 or sys.argv[1] not in HOSTS:
+        sys.exit('Expected windows or apple producer')
+    try:
+        main(sys.argv[1], os.environ)
+    except Exception:
+        sys.exit('Release producer admission failed')

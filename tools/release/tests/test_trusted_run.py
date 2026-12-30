@@ -76,6 +76,34 @@ class TrustedRun(unittest.TestCase):
                 self.admit()
             self.paths[path] = old
 
+    def test_entrypoint_binds_environment_and_outputs_only_proof(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            event_path = Path(directory)/'event.json'
+            output = Path(directory)/'output'
+            event_path.write_text(json.dumps({'deleted':False, 'forced':False}))
+            e = self.event
+            env = dict(GITHUB_EVENT_PATH=str(event_path), GITHUB_EVENT_NAME=e['event'],
+                       GITHUB_REPOSITORY=e['repository'], GITHUB_REPOSITORY_ID=str(e['repository_id']),
+                       GITHUB_SHA=e['sha'], GITHUB_REF=e['ref'], GITHUB_WORKFLOW_SHA=e['workflow_sha'],
+                       GITHUB_WORKFLOW_REF=e['workflow_ref'], CONTROL_SHA=e['control_sha'], CONTROL_REF=e['control_ref'],
+                       GITHUB_ACTOR=e['actor'], GITHUB_ACTOR_ID=str(e['actor_id']), GITHUB_TRIGGERING_ACTOR=e['triggering_actor'],
+                       GITHUB_RUN_ID=str(e['run_id']), GITHUB_RUN_ATTEMPT=str(e['attempt']),
+                       GITHUB_RUN_NUMBER=str(e['build']), RUNNER_NAME=e['runner_name'], GH_TOKEN='synthetic',
+                       GITHUB_OUTPUT=str(output))
+            with patch('tools.release.github_read.GitHubRead') as reader:
+                reader.return_value.api.side_effect = lambda path: copy.deepcopy(self.paths[path])
+                trusted_run.main('windows', env)
+            proof = json.loads(output.read_text().removeprefix('producer_proof='))
+            self.assertEqual((proof['run'], proof['build']), (42,17))
+            self.assertNotIn('synthetic', output.read_text())
+            event_path.write_text('{}')
+            with self.assertRaises(ValueError):
+                trusted_run.event_from_environment(env)
+
     def test_apple_assignment_requires_exact_host_and_control(self):
         event = self.event | {'runner_name':'mac-ci-arm64-03-Gin',
                               'control_ref':'Mostorm-Labs/axiom/.github/workflows/rn-execute.yml@refs/heads/main'}
