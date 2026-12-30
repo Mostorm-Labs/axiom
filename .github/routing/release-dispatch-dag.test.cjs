@@ -10,10 +10,12 @@ function job(file, name) {
   assert.ok(match, 'missing job predicate '+name)
   return match[1].trim().replace(/needs\.([\w-]+)/g, "needs['$1']")
 }
-function evaluate(expression, {github, inputs, vars, needs}) {
+function evaluate(expression, {github, inputs, vars, needs, cancelled: isCancelled=false, skippedAncestor=false}) {
+  // GitHub applies an implicit success() when no status-check function appears.
+  if (skippedAncestor && !/\b(?:always|cancelled|success|failure)\(\)/.test(expression)) return false
   const run=new Function('github','inputs','vars','needs','cancelled','always','startsWith','contains','fromJSON',
     'format','return !!('+expression+')')
-  return run(github,inputs,vars,needs,()=>false,()=>true,(a,b)=>a.startsWith(b),(a,b)=>a.includes(b),JSON.parse, (v,...args)=>v.replace(/\{(\d+)\}/g,(_,i)=>String(args[Number(i)])))
+  return run(github,inputs,vars,needs,()=>isCancelled,()=>true,(a,b)=>a.startsWith(b),(a,b)=>a.includes(b),JSON.parse, (v,...args)=>v.replace(/\{(\d+)\}/g,(_,i)=>String(args[Number(i)])))
 }
 const sha='a'.repeat(40)
 const ref='refs/tags/v3.1.0'
@@ -52,9 +54,36 @@ test('read admission only accepts the trusted tag route',()=>{
     assert.equal(run(bad),false)
 })
 
+test('push and manual tag survive only the intended optional source skip',()=>{
+  for (const [event_name,releaseInputs] of [['push',{}],['workflow_dispatch',inputs]]) {
+    const event={...github,event_name}
+    const context={github:event,inputs:{browser_probe_only:false,web_preview:'off',...releaseInputs},vars,needs,skippedAncestor:true}
+    for (const name of ['identity','full-regression','release-conformance','protocol-candidate'])
+      assert.equal(evaluate(job('sdk-execute',name),context),true,event_name+' '+name)
+    for (const [name,dependency] of [['identity','credentials'],['full-regression','identity'],
+        ['release-conformance','regression-proof'],['protocol-candidate','mac-owner']]) {
+      for (const result of ['failure','cancelled','skipped'])
+        assert.equal(evaluate(job('sdk-execute',name),{...context,needs:{...needs,[dependency]:{result,outputs:{}}}}),false,name+' '+result)
+      assert.equal(evaluate(job('sdk-execute',name),{...context,cancelled:true}),false,name+' cancelled')
+    }
+    assert.equal(evaluate(job('sdk-execute','identity'),{...context,needs:{...needs,credentials:{result:'success',outputs:{admission:''}}},github:{...event,actor:'luckievan'}}),false)
+  }
+})
+
+test('formal completion guards run for skipped jobs but never on cancellation',()=>{
+  for(const [file,name] of [['sdk-execute','auto-release-sentinel'],['sdk-preview-release','release-complete']]) {
+    const context={github:{...github,event_name:'push'},inputs:{},vars,needs,skippedAncestor:true}
+    assert.equal(evaluate(job(file,name),context),true,name)
+    assert.equal(evaluate(job(file,name),{...context,cancelled:true}),false,name+' cancelled')
+    assert.equal(evaluate(job(file,name),{...context,github:{...github,ref:'refs/heads/main'}}),false,name+' branch')
+  }
+})
+
 test('failed source, cancelled regression or missing same-run handoff stop dependent jobs',()=>{
   const failed={...needs,'source-auto':{result:'failure'}}
   assert.equal(evaluate(job('sdk-execute','credentials'),{github,inputs,vars,needs:failed}),false)
+  assert.equal(evaluate(job('sdk-execute','credentials'),{github,inputs,vars,needs:{...needs,source:{result:'failure'}}}),false)
+  assert.equal(evaluate(job('sdk-execute','credentials'),{github,inputs,vars,needs:{...needs,source:{result:'cancelled'}}}),false)
   const stopped={...needs,'regression-proof':{result:'cancelled'}}
   assert.equal(evaluate(job('sdk-execute','handoff'),{github,inputs,vars,needs:stopped}),false)
   const missing={...needs,handoff:{result:'failure',outputs:{}}}
