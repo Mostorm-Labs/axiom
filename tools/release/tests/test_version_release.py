@@ -47,6 +47,34 @@ class GenericVersionEvidence(unittest.TestCase):
         self.paths['pulls/12']['head']['ref'] = 'release/next-sdk'
         self.assertEqual(self.verify()[0], self.base)
 
+    def test_later_metadata_and_other_pr_do_not_replace_verification(self):
+        history = self.paths['actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha='+self.head+'&per_page=100']
+        original = history['workflow_runs'][0]
+        history['workflow_runs'] += [
+            original | {'id': 8, 'run_number': 4, 'display_title': original['display_title'].replace('verify', 'metadata', 1)},
+            original | {'id': 9, 'run_number': 5, 'display_title': original['display_title'].replace('#12', '#13', 1)},
+        ]
+        history['total_count'] = 3
+        self.assertEqual(self.verify(), (self.base, self.pr))
+        history['workflow_runs'].append(original | {'id': 10, 'run_number': 6, 'conclusion': 'failure'})
+        history['total_count'] = 4
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_ambiguous_or_incomplete_verification_history_is_rejected(self):
+        history = self.paths['actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha='+self.head+'&per_page=100']
+        original = history['workflow_runs'][0]
+        for extra in ({'run_number': original['run_number'], 'display_title': 'metadata'},
+                      {'run_number': 4}, {'run_number': True, 'display_title': 'metadata'}):
+            history['workflow_runs'].append(extra)
+            history['total_count'] = 2
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.verify()
+            history['workflow_runs'].pop()
+        history['total_count'] = 2
+        with self.assertRaises(ValueError):
+            self.verify()
+
     def test_invalid_evidence_rejected(self):
         for path, mutate in [
             ('collaborators/alice/permission', lambda p: p.update(permission='write')),

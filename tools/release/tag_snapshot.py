@@ -86,9 +86,7 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
         pr = api("pulls/" + str(pulls[0]["number"]))
         head = pr["head"]["sha"]
         runs = api("actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + head + "&per_page=100")
-        if runs["total_count"] != len(runs["workflow_runs"]) or not runs["workflow_runs"]:
-            raise ValueError("Incomplete PR validation history")
-        run = max(runs["workflow_runs"], key=lambda item: item["run_number"])
+        run = version_release.latest_verification(runs, pr["number"], pr["base"]["sha"])
         parts = run["display_title"].split()
         if (len(parts) != 7 or parts[:3] != ["verify", "#" + str(pr["number"]), "main"]
                 or parts[3] != pr["base"]["sha"] or not re.fullmatch(tag_admission.SHA, parts[4])

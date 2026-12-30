@@ -34,6 +34,27 @@ def maintainer(api, user):
     return True
 
 
+def latest_verification(history, number, base):
+    """Select the latest verification of this PR/base, excluding metadata runs."""
+    try:
+        runs = history['workflow_runs']
+        version_pr.require(isinstance(runs, list) and runs and len(runs) < 100
+                           and type(history['total_count']) is int
+                           and history['total_count'] == len(runs)
+                           and type(number) is int and number > 0
+                           and isinstance(base, str) and re.fullmatch('[0-9a-f]{40}', base))
+        for run in runs:
+            version_pr.require(isinstance(run, dict) and isinstance(run['display_title'], str)
+                               and type(run['run_number']) is int and run['run_number'] > 0)
+        version_pr.require(len({run['run_number'] for run in runs}) == len(runs))
+        prefix = f'verify #{number} main {base} '
+        candidates = [run for run in runs if run['display_title'].startswith(prefix)]
+        version_pr.require(bool(candidates))
+        return max(candidates, key=lambda run: run['run_number'])
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError('Incomplete version PR verification history') from error
+
+
 def evidence(sha, tested, checks, version, *, api=None):
     if api is None:
         api = version_pr.api
@@ -63,9 +84,7 @@ def evidence(sha, tested, checks, version, *, api=None):
         version_pr.require(isinstance(reviews, list) and len(reviews) < 100)
         version_pr.independent(pr, head, reviews)  # Unresolved changes veto.
         history = api('actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=' + head + '&per_page=100')
-        runs = history['workflow_runs']
-        version_pr.require(isinstance(runs, list) and runs and history['total_count'] == len(runs) and len(runs) < 100)
-        run = max(runs, key=lambda item: item['run_number'])
+        run = latest_verification(history, number, base)
         attempt = run['run_attempt']
         parts = run['display_title'].split()
         version_pr.require(len(parts) == 7 and parts[:5] == ['verify', '#' + str(number), 'main', base, tested]

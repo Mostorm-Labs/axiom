@@ -13,7 +13,7 @@ unpublished package coordinates and the existing version PR verifier. The
 snapshot collector obtains these facts through authenticated read-only API
 calls and rejects incomplete listings. It requires a successful Web PR gate for the exact tested merge and delegates the PR lineage and review
 checks to `version_release.evidence`. It rejects concurrent or incompletely listed
-tag runs while permitting completed earlier runs for a fresh Build and rechecks main and the tag ref after collecting evidence. A registry
+tag runs while permitting completed earlier runs for a fresh Build and rechecks main and the tag ref after collecting evidence. Later metadata-only PR runs do not replace the latest verification for the same PR and base; a later failed verification still blocks admission. A registry
 result that cannot prove a package
 version is available, including a first publication, is rejected.
 
