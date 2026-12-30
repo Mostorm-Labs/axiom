@@ -276,11 +276,23 @@ def classify_request(parent):
 
 
 def prepare(parent):
-    # workflow_run requested can arrive before the source has started.
+    # The early event need not carry the final title or the expanded PR.
+    # No role is emitted until snapshot verifies the exact live merge and title.
     for _ in range(180):
-        if api(f'runs/{parent}')['status'] == 'in_progress':
+        source = api(f'runs/{parent}')
+        if (source['id'] != parent or source['repository']['id'] != 1306396623
+                or source['workflow_id'] != 464187055 or source['event'] != 'pull_request'
+                or source['run_attempt'] != 1 or source['head_repository']['id'] != 1306396623
+                or source['actor']['id'] != 136231429 or source['triggering_actor']['id'] != 136231429
+                or os.environ['REVIEW'] != os.environ['GITHUB_SHA'] + ':' + source['head_sha']):
+            raise ValueError('Unreviewed parent run')
+        if source['status'] == 'in_progress':
             break
+        if source['status'] not in ('queued', 'waiting', 'pending', 'requested'):
+            raise ValueError('Inactive parent run')
         time.sleep(10)
+    else:
+        raise RuntimeError('Parent did not start')
     merge = snapshot(parent)
     roles = classify_request(parent)
     # Only a live, approved request can dispatch a sandboxed worker.
