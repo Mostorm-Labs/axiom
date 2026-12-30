@@ -95,6 +95,8 @@ class TrustedRun(unittest.TestCase):
         job['runner_group_name'] = 'Default'
         with self.assertRaises(ValueError):
             self.admit(event, 'config')
+        job.update(name='sdk / identity', runner_group_name='GitHub Actions')
+        self.assertEqual(self.admit(event, 'identity')['run'], 42)
 
     def test_authorized_manual_fresh_build_on_same_tag(self):
         self.paths['actions/runs/42']['event'] = 'workflow_dispatch'

@@ -75,3 +75,20 @@ class AdmissionConsumer(unittest.TestCase):
         self.assertIn('python3 -m tools.release.admission_consumer', guard)
         self.assertIn('Control cleanup failed', guard)
         self.assertNotIn('secrets.', guard)
+        identity = workflow.split('  identity:\n', 1)[1].split('  browser-probe:\n', 1)[0]
+        self.assertIn('python3 -m tools.release.admission_consumer identity', identity)
+        self.assertIn('ADMISSION_PROOF: ${{ needs.credentials.outputs.admission }}', identity)
+        self.assertLess(identity.index('Verify same-run automatic identity (shadow)'),
+                        identity.index('Check release identity, notification routing and worker rules'))
+
+    def test_identity_job_checks_its_own_assignment(self):
+        with patch.object(trusted_run, 'admit') as admit, \
+                patch.object(registry_preflight, 'coordinates_at', return_value=self.packages), \
+                patch.object(version_release, 'evidence', return_value=('b'*40, {'head':{'sha':'d'*40}})), \
+                patch.object(tag_admission, 'version_scope_verified', return_value=True):
+            admission_consumer.consume(self.event, json.dumps(self.proof), api=lambda _: None,
+                                       recipient=self.proof['recipient'], role='identity')
+            self.assertEqual(admit.call_args.args[1], 'identity')
+            with self.assertRaises(ValueError):
+                admission_consumer.consume(self.event, json.dumps(self.proof), api=lambda _: None,
+                                           recipient=self.proof['recipient'], role='publisher')

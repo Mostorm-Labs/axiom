@@ -599,12 +599,13 @@ jobs:
       actions: read
       pull-requests: read
     timeout-minutes: 5
-    environment: ${{ github.event_name == 'push' && 'axiom-release-2122' || (inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && 'axiom-release' || 'axiom-validation' }}
+    environment: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-producer' || github.event_name == 'push' && 'axiom-release-2122' || (inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && 'axiom-release' || 'axiom-validation' }}
     outputs:
-      fallback: ${{ steps.policy.outputs.fallback }}
-      target: ${{ steps.policy.outputs.target }}
-      apple: ${{ steps.policy.outputs.apple }}
-      validation: ${{ steps.policy.outputs.validation }}
+      fallback: ${{ steps.automatic_admission.outputs.fallback || steps.policy.outputs.fallback }}
+      target: ${{ steps.automatic_admission.outputs.target || steps.policy.outputs.target }}
+      apple: ${{ steps.automatic_admission.outputs.apple || steps.policy.outputs.apple }}
+      validation: ${{ steps.automatic_admission.outputs.validation || steps.policy.outputs.validation }}
+      admission: ${{ steps.automatic_admission.outputs.verified }}
       signer: ${{ steps.policy.outputs.signer }}
       pin: ${{ steps.policy.outputs.pin }}
       control315: ${{ steps.policy.outputs.control315 }}
@@ -628,7 +629,7 @@ jobs:
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           ADMISSION_PROOF: ${{ inputs.admission_proof }}
           AXIOM_RELEASE_RECIPIENT: ${{ vars.AXIOM_RELEASE_RECIPIENT }}
-        run: python3 -m tools.release.admission_consumer
+        run: python3 -m tools.release.admission_consumer config
       - name: Remove admission control checkout (shadow)
         if: always() && github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
         shell: bash
@@ -648,12 +649,13 @@ jobs:
           sparse-checkout: .github/routing
           persist-credentials: false
       - name: Require the formal MosAPI route before production
-        if: github.event_name == 'push' || inputs.publish_release
+        if: (github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW != 'true') || inputs.publish_release
         env:
           ROUTED: ${{ vars.MOSAPI_ENABLED == 'true' && vars.MOSAPI_PRODUCT_ID == '659' && github.ref_protected }}
         run: test "$ROUTED" = true
       - id: policy
         name: Freeze the approved Mac candidates before any publication
+        if: github.event_name != 'push' || vars.AXIOM_RELEASE_SHADOW != 'true'
         env:
           PUBLISH: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') }}
           PROTECTED: ${{ github.ref_protected }}
@@ -691,12 +693,13 @@ jobs:
     if: >-
       github.event_name == 'pull_request' ||
       (github.repository == 'Mostorm-Labs/axiom' && github.triggering_actor == github.actor &&
-       ((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
-        (!github.event.repository.private && github.actor == 'luckievan')) &&
-       ((github.event_name == 'workflow_dispatch' &&
-         (inputs.reviewed_sha == github.sha || (github.ref == 'refs/heads/main' && !inputs.reviewed_sha))) ||
-        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))) &&
-       (!inputs.browser_probe_only || inputs.web_preview != 'off'))
+       (!inputs.browser_probe_only || inputs.web_preview != 'off') &&
+       ((github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && needs.credentials.outputs.admission != '') ||
+        (((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
+          (!github.event.repository.private && github.actor == 'luckievan')) &&
+         ((github.event_name == 'workflow_dispatch' &&
+           (inputs.reviewed_sha == github.sha || (github.ref == 'refs/heads/main' && !inputs.reviewed_sha))) ||
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))))))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -704,9 +707,9 @@ jobs:
       actions: read
       contents: read
     outputs:
-      include_mcp: ${{ steps.signed.outputs.include_mcp || steps.manual_plan.outputs.include_mcp }}
+      include_mcp: ${{ steps.automatic_identity.outputs.include_mcp || steps.signed.outputs.include_mcp || steps.manual_plan.outputs.include_mcp }}
       first_publish: ${{ steps.signed.outputs.first || steps.registry.outputs.result }}
-      recipient: ${{ steps.signed.outputs.recipient }}
+      recipient: ${{ steps.automatic_identity.outputs.recipient || steps.signed.outputs.recipient }}
       fallback: ${{ needs.credentials.outputs.fallback }}
       target: ${{ needs.credentials.outputs.target }}
       apple: ${{ needs.credentials.outputs.apple }}
@@ -714,8 +717,41 @@ jobs:
       direct: ${{ steps.identity.outputs.direct }}
       build_number: ${{ steps.identity.outputs.build_number }}
     steps:
+      - name: Checkout trusted identity control (shadow)
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: g${{ github.run_id }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Verify same-run automatic identity (shadow)
+        id: automatic_identity
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        working-directory: g${{ github.run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+          ADMISSION_PROOF: ${{ needs.credentials.outputs.admission }}
+          AXIOM_RELEASE_RECIPIENT: ${{ vars.AXIOM_RELEASE_RECIPIENT }}
+        run: python3 -m tools.release.admission_consumer identity
+      - name: Remove identity control checkout (shadow)
+        if: always() && github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import os, pathlib, re, shutil
+          run = os.environ['GITHUB_RUN_ID']
+          if not re.fullmatch('[1-9][0-9]*', run): raise SystemExit('Invalid run')
+          path = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / ('g' + run)
+          if path.is_symlink(): raise SystemExit('Unexpected control link')
+          if path.exists(): shutil.rmtree(path)
+          if path.exists() or path.is_symlink(): raise SystemExit('Control cleanup failed')
+          PYTHON
       - name: Require a trusted main commit for publication
-        if: github.event_name == 'push' || inputs.publish_release
+        if: (github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW != 'true') || inputs.publish_release
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
@@ -817,14 +853,14 @@ jobs:
           PYTHON
       - name: Verify signed pre-tag registry receipt and tested merge
         id: signed
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNER: ${{ needs.credentials.outputs.signer }}
           TOOL_PIN: ${{ needs.credentials.outputs.pin }}
         run: python3 -I -B tools/release/registry_receipt.py --verify-push
       - name: Require version PR and latest successful Web validation
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTROL_315: ${{ needs.credentials.outputs.control315 }}

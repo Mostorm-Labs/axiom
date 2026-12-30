@@ -12,8 +12,8 @@ from tools.release import registry_preflight, tag_admission, trusted_run, versio
 from tools.release.github_read import GitHubRead
 
 
-def consume(event, raw, *, api, recipient):
-    if not isinstance(raw, str) or len(raw) > 8192:
+def consume(event, raw, *, api, recipient, role='config'):
+    if role not in ('config', 'identity') or not isinstance(raw, str) or len(raw) > 8192:
         raise ValueError('Invalid admission proof')
     try:
         proof = json.loads(raw)
@@ -31,7 +31,7 @@ def consume(event, raw, *, api, recipient):
                 or proof['run'] != event['run_id'] or proof['attempt'] != event['attempt']
                 or proof['build'] != event['build']):
             raise ValueError('Admission output does not match this run')
-        trusted_run.admit(event, 'config', api=api)
+        trusted_run.admit(event, role, api=api)
         base, pr = version_release.evidence(proof['sha'], proof['tested'], proof['checks'], proof['version'], api=api)
         if not tag_admission.version_scope_verified(base, pr['head']['sha']):
             raise ValueError('Admission does not have the verified version-only source')
@@ -45,19 +45,25 @@ def consume(event, raw, *, api, recipient):
         raise ValueError('Malformed admission proof') from error
 
 
-def main(environ):
+def main(environ, role):
     event = trusted_run.event_from_environment(environ)
     reader = GitHubRead(environ['GH_TOKEN'])
     proof = consume(event, environ['ADMISSION_PROOF'], api=reader.api,
-                    recipient=environ['AXIOM_RELEASE_RECIPIENT'])
+                    recipient=environ['AXIOM_RELEASE_RECIPIENT'], role=role)
     if environ.get('GITHUB_OUTPUT'):
         with open(environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
             print('verified=' + json.dumps(proof, sort_keys=True, separators=(',', ':')), file=stream)
+            print('recipient=' + proof['recipient'], file=stream)
+            print('include_mcp=' + str(proof['include_mcp']).lower(), file=stream)
+            if role == 'config':
+                print('target=hosted\napple=03\nvalidation=hosted\nfallback=false', file=stream)
     print('Verified same-run admission output')
 
 
 if __name__ == '__main__':
     try:
-        main(os.environ)
+        if len(sys.argv) != 2:
+            raise ValueError('Missing admission consumer role')
+        main(os.environ, sys.argv[1])
     except Exception:
         sys.exit('Cannot verify admission output')

@@ -24,6 +24,7 @@ HOSTED = {
     'owner': ('sdk / mac-owner / hosted', 'sdk-route.yml'),
     'g0': ('sdk / release-conformance / hosted', 'sdk-route.yml'),
     'config': ('sdk / credentials', 'sdk-execute.yml'),
+    'identity': ('sdk / identity', 'sdk-execute.yml'),
 }
 
 
