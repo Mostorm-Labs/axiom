@@ -1666,7 +1666,7 @@ jobs:
       needs.mac-owner.outputs.owner == 'hosted' &&
       (github.event_name != 'push' || needs.identity.outputs.apple == '03') &&
       (needs.identity.outputs.apple == 'hosted' || needs.mac-owner.outputs.selector == '"ubuntu-24.04"') &&
-      (github.event_name != 'push' || (github.ref_protected && needs.identity.outputs.recipient != '')) &&
+      (github.event_name != 'push' || ((github.ref_protected || vars.AXIOM_RELEASE_SHADOW == 'true') && needs.identity.outputs.recipient != '')) &&
       github.event_name != 'pull_request' && !inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
     needs: [identity, mac-owner]
     permissions: *queue-permissions

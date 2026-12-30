@@ -103,7 +103,8 @@ def transform(binary, source, dest, recipient=None):
 def automatic_producer(e, role):
     """Recheck the read-only admitted producer before using a fixed recipient."""
     if (e.get('AXIOM_AUTO_PRODUCER') != 'true' or e.get('GITHUB_EVENT_NAME') != 'push'
-            or {'web': 'build', 'protocol': 'protocol-candidate', 'windows': 'build-windows'}.get(role) != e.get('GITHUB_JOB')):
+            or {'web': 'build', 'protocol': 'protocol-candidate', 'windows': 'build-windows',
+                'apple': 'native'}.get(role) != e.get('GITHUB_JOB')):
         return False
     from tools.release import trusted_run
     from tools.release.github_read import GitHubRead

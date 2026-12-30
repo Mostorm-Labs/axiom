@@ -27,11 +27,12 @@ class AutomaticExchange(unittest.TestCase):
         self.assertTrue(self.check())
         self.assertTrue(self.check(self.env | {'GITHUB_JOB':'protocol-candidate'}, role='protocol'))
         self.assertTrue(self.check(self.env | {'GITHUB_JOB':'build-windows'}, role='windows'))
+        self.assertTrue(self.check(self.env | {'GITHUB_JOB':'native'}, role='apple'))
         for change in ({'GITHUB_JOB':'publish'}, {'GITHUB_EVENT_NAME':'pull_request'},
                        {'AXIOM_AUTO_PRODUCER':'false'}, {'GITHUB_RUN_NUMBER':'124'}):
             with self.subTest(change=change):
                 self.assertFalse(self.check(self.env | change))
-        for role in ('apple', 'metadata'):
+        for role in ('metadata',):
             self.assertFalse(self.check(role=role))
         for change in ({'run':43}, {'attempt':2}, {'attempt':True}, {'sha':'f'*40},
                        {'ref':'refs/tags/v9.9.9'}, {'build':124}):

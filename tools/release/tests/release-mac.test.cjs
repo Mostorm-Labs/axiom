@@ -305,6 +305,8 @@ test('the protected tag writes Web first and only advances from verified results
   }
   for (const apple of ['hosted','pool','02',''])
     assert.ok(!run('native-sdk',{identity:{result:'success',outputs:{apple,recipient:'release'}}}))
+  assert.ok(run('native-sdk',{}, {ref_protected:false}, {}, {AXIOM_RELEASE_SHADOW:'true'}))
+  assert.ok(!run('native-sdk',{identity:{result:'failure',outputs:{}}}, {ref_protected:false}, {}, {AXIOM_RELEASE_SHADOW:'true'}))
   for (const stage of ['publish-web-first','publish','handoff'])
     for (const result of ['failure','cancelled','success'])
       assert.ok(!run(stage,{'release-semantic':{result}}))
@@ -733,6 +735,34 @@ test('protected Apple admission binds the live main, tag, control, tree and uniq
     for (const change of [{runner_group_id:2},{runner_id:123},{status:'completed'},{labels:base.labels},
       {head_sha:'other'},{run_id:9},{head_branch:'main'}]) await assert.rejects(check({},change))
   }
+})
+
+test('automatic Apple admission binds CI-03 and accepts only unchanged tag and main ancestry',async()=>{
+  const native = new AsyncFunction('github','context','core','process','setTimeout',verifier(rn))
+  const sha='a'.repeat(40), control='b'.repeat(40), main='c'.repeat(40), tree='d'.repeat(40)
+  const ctx={runId:77,sha,ref:'refs/tags/v1.2.3',actor:'alice',eventName:'push'}
+  const job={...base,...gin,run_id:77,head_branch:'v1.2.3',head_sha:sha,
+    labels:[...base.labels,'mac-ci-arm64-03'],name:'sdk / native-sdk / native (apple)'}
+  const env={GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@'+ctx.ref,
+    GITHUB_REPOSITORY:'Mostorm-Labs/axiom',GITHUB_REPOSITORY_ID:'1306396623',GITHUB_RUN_ATTEMPT:'1',
+    GITHUB_REF_NAME:'v1.2.3',MAC_JOB:'native-sdk / native (apple)',MAC_SCOPE:'03',AXIOM_AUTO_APPLE:'true',
+    GITHUB_REF_PROTECTED:'false',GITHUB_WORKFLOW_SHA:sha,CONTROL_SHA:control,
+    CONTROL_REF:'Mostorm-Labs/axiom/.github/workflows/rn-execute.yml@refs/heads/main',
+    RUNNER_NAME:gin.runner_name,RUNNER_ENVIRONMENT:'self-hosted',RUNNER_OS:'macOS',RUNNER_ARCH:'ARM64'}
+  async function check({tag=sha, status='ahead', jobChange={}, envChange={}}={}) {
+    const out={}
+    const github={rest:{repos:{getCommit:async({ref})=>({data:{sha:ref===ctx.ref?tag:main,commit:{tree:{sha:tree}}}}),
+      compareCommitsWithBasehead:async({basehead})=>({data:{status,base_commit:{sha:basehead.split('...')[0]},
+        merge_base_commit:{sha:basehead.split('...')[0]}}})}},
+      request:async()=>({data:{total_count:1,jobs:[{...job,...jobChange}]}})}
+    await native(github,ctx,{info(){},exportVariable:(k,v)=>{out[k]=v}},{env:{...env,...envChange}},fn=>fn())
+    return out
+  }
+  const out=await check()
+  assert.equal(out.AXIOM_NATIVE_TREE,tree)
+  assert.equal(out.AXIOM_RELEASE_MAC_ID,'666')
+  for (const change of [{tag:main},{status:'diverged'},{jobChange:{runner_id:490}},
+    {envChange:{CONTROL_REF:'other'}},{envChange:{GITHUB_WORKFLOW_SHA:main}}]) await assert.rejects(check(change))
 })
 
 test('all self-hosted RN validation and owner jobs reject non-main or drifted refs before checkout', async()=>{

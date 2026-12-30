@@ -89,9 +89,11 @@ recheck their authenticated same-run assignments before sealing with the public
 recipient; this does not grant a signing or publication credential. In shadow
 mode CI-01 also rechecks its authenticated assignment before each sensitive
 stage, waits for the same-run regression before signing, and uses the same
-original-host cleanup. These changes have only local fixture coverage; live
-CI-01 signing and cleanup remain unverified. The Apple producer and delivery
-verifier still need equivalent integration.
+original-host cleanup. The shadow Apple producer authenticates CI-03 before
+unsigned compilation, rechecks source after regression and before staging, and
+retains its original cleanup. These changes have only local fixture coverage;
+live platform signing and cleanup remain unverified. The delivery verifier and
+publisher still need equivalent integration.
 
 The prospective `parallel_policy.py` models read-only Web and Protocol work,
 unsigned CI-01 work and Apple/Android work on `mac-ci-arm64-03-Gin` alongside

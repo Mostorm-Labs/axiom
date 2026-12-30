@@ -1,5 +1,10 @@
 """Synthetic CI-03 identity checks, with no Apple runner or signing access."""
 import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from tools.release import apple_source
@@ -37,6 +42,24 @@ class AppleAutomaticSource(unittest.TestCase):
         for change in ({'run':43}, {'attempt':True}, {'sha':'b'*40}, {'ref':'refs/tags/v4.0.0'}, {'build':18}):
             with self.subTest(change=change):
                 self.assertFalse(apple_source.release(self.env | {'AXIOM_ADMISSION_PROOF':json.dumps(proof | change)}))
+
+    def test_workflow_exports_only_the_matching_same_run_proof(self):
+        root = Path(__file__).resolve().parents[3]
+        workflow = (root/'.github/workflows/rn-execute.yml').read_text()
+        body = workflow.split('      - name: Bind automatic Apple producer identity\n', 1)[1]
+        body = body.split('        run: |\n', 1)[1].split('\n      - ', 1)[0]
+        script = '\n'.join(line[10:] for line in body.splitlines())
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)/'env'
+            env = os.environ | self.env | {'AXIOM_MAIN_PYTHON':sys.executable, 'GITHUB_ENV':str(output),
+                                            'PROOF':self.env['AXIOM_ADMISSION_PROOF']}
+            self.assertEqual(subprocess.run(['bash','-e','-c',script], env=env, capture_output=True).returncode, 0)
+            self.assertEqual(json.loads(output.read_text().removeprefix('AXIOM_ADMISSION_PROOF=')),
+                             json.loads(self.env['AXIOM_ADMISSION_PROOF']))
+            output.unlink()
+            env['PROOF'] = json.dumps(json.loads(env['PROOF']) | {'run':43})
+            self.assertNotEqual(subprocess.run(['bash','-e','-c',script], env=env, capture_output=True).returncode, 0)
+            self.assertFalse(output.exists())
 
 
 if __name__ == '__main__':
