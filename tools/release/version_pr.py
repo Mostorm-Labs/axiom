@@ -103,21 +103,31 @@ def validation(number, base, head, tested, checks):
             and run["display_title"].startswith(f"verify #{number} main {base} {tested} "))
     jobs = api(f"actions/runs/{checks}/attempts/1/jobs?per_page=100")
     require(jobs["total_count"] == len(jobs["jobs"]))
-    if number in (318, 319, 320, 321):
-        # Only these pinned controller and worker plans lack a release lane.
+    if number in (318, 319, 320, 321, 322, 324, 325):
+        # Pinned CI-only and scheduler plans lack a release lane.
         expected = {
             318: (CONTROL_MERGE, ROUTE_HEAD, ROUTE_TESTED, ROUTE_RUN, 343, 3, 163110395143),
             319: (ROUTE_MERGE, DETAIL_HEAD, DETAIL_TESTED, DETAIL_RUN, 345, 2, 163119659145),
             320: (DETAIL_MERGE, DECISION_HEAD, DECISION_TESTED, DECISION_RUN, 347, 2, 163133103378),
+            322: (PERF_MERGE, SCHED_HEAD, SCHED_TESTED, SCHED_RUN, 359, 2, 163231097544),
+            324: (SCHED_MERGE, ROTATION_HEAD, ROTATION_TESTED, ROTATION_RUN, 360, 2, 163233007112),
+            325: (ROTATION_MERGE, HOST_HEAD, HOST_TESTED, HOST_RUN, 361, 2, 163239526137),
             321: (DECISION_MERGE, CA_HEAD, CA_TESTED, CA_RUN, 349, 2, 163155794531),
         }
         prior, tip, merge, run_id, sequence, count, gate = expected[number]
         require((base, head, tested, checks) == (prior, tip, merge, run_id)
                 and runs["total_count"] == 1 and run["run_number"] == sequence
                 and run["display_title"] == f"verify #{number} main {base} {tested} {count} hosted"
-                and jobs["total_count"] == (60 if number == 321 else 37))
+                and jobs["total_count"] == {321: 60, 322: 83}.get(number, 37))
         passed = [j for j in jobs["jobs"] if j["conclusion"] != "skipped"]
-        if number == 321:
+        if number in (322, 324, 325):
+            artifact, digest, expected_jobs = NEW_PLANS[number]
+            plan = api(f"actions/artifacts/{artifact}")
+            require(plan["id"] == artifact and plan["name"] == "pr-plan-1" and not plan["expired"]
+                    and plan["workflow_run"]["id"] == checks and plan["workflow_run"]["head_sha"] == head
+                    and plan["digest"] == digest)
+            require(len(passed) == len(expected_jobs) and {j["name"]: j["id"] for j in passed} == expected_jobs)
+        elif number == 321:
             plan = api("actions/artifacts/18225492412")
             require(plan["id"] == 18225492412 and plan["name"] == "pr-plan-1" and not plan["expired"]
                     and plan["workflow_run"]["id"] == checks and plan["workflow_run"]["head_sha"] == head
@@ -387,7 +397,6 @@ def control_check(base=None):
 
 CONTROL_MERGE = "340440587b54c15fae6a0aafc1df28f914bdcc9c"
 EXTENSION = {"tools/bootstrap_deps.py", "tools/release/version_pr.py", "tools/release/tests/test_version_pr.py",
-             "tools/ci/mac_schedule.py", "tools/ci/test_mac_schedule.py",
              "docs/sdk-version-pr.md", ROTATION[0]}
 ADDITIONS = {"tools/release/mosapi_preflight.py", "tools/release/tests/test_mosapi_preflight.py",
              ".github/workflows/mosapi-preflight.yml"}
@@ -421,16 +430,121 @@ CA_JOBS = {
     "apple (ios-simulator-arm64) / required": 163155738705,
     "apple (ios-arm64) / required": 163155738728, "macos / required": 163155738732,
 }
-OLD_HEAD = "b4615ad6f5db04062c863266133f446ebf75d0b3"
-OLD_TREE = "99c5f539e35884b24018586f979472558fc3ac1f"
-SYNC_HEAD = "b4177b9757bbba02d6e8c64eb2df8f1e35f6f188"
-SYNC = "2c35d7a4b923b8236c094acc03829a7a660fda60"
-SYNC_TREE = "ee05dfadb284944e4d4167eb470320b91c8834a8"
+SCHED_HEAD = "6f71ec107758dbd32b7d583656a2e4771a35c0d1"
+SCHED_TESTED = "a8e93d91c93dc18974df47d25334e64ea948c80c"
+SCHED_MERGE = "5c979ef2f99981676d2ade991921cf554392c2fd"
+SCHED_TREE = "b2b17c1d924a369e8857baaee971595976392ed0"
+SCHED_RUN = 52734513558
+ROTATION_HEAD = "c1c3fd923c42a68a608a3d6f9258529b382f2509"
+ROTATION_TESTED = "e35abdb12554b8b78ca7ba9768cf1d105e8b2aa7"
+ROTATION_MERGE = "3af6de0235247a0f81d4a5c9d1b8c1d1f7de1780"
+ROTATION_TREE = "48c8667a7230a2a2ed92a379f1976ef102154284"
+ROTATION_RUN = 52740527148
+HOST_HEAD = "dd1799e2237ac77d7b446963be42db9942822f3e"
+HOST_TESTED = "2d223817fc26abedd9ab0b57dedd1e8e5dff71b0"
+HOST_MERGE = "ef3c7c5d79c0704c63ac22990eeb92d07e3b256b"
+HOST_TREE = "81f5922f5fc7c6fa286753afd8abf0ea01679878"
+HOST_RUN = 52742259677
+NEW_PLANS = {
+    322: (18233991469, "sha256:3871b09b51cfaa66dc680e9a039fe469c465fd2c4667bc2afb490e2e4e017023", {
+        "android / Native android-arm64-v8a": 163212601387,
+        "android / Native android-x86_64": 163212601227,
+        "android_adapter / GT-G0-12 Android instrumentation (emulator)": 163216400769,
+        "apple (ios-arm64) / required": 163231028212,
+        "apple (ios-simulator-arm64) / required": 163231028240,
+        "apple_adapter / required": 163231027729,
+        "ci": 163212601014,
+        "classify": 163212097559,
+        "cli (windows-2025)": 163212600793,
+        "core / conformance/pr-seed": 163214820537,
+        "core / platform/pr-contract (android)": 163215159819,
+        "core / platform/pr-contract (apple)": 163215159947,
+        "core / platform/pr-contract (web)": 163215159895,
+        "core / platform/pr-contract (windows)": 163215159835,
+        "core / platform/pr-decision": 163215849873,
+        "core / platform/protocol-seed": 163214820369,
+        "core / verification/schema-validate": 163214507445,
+        "headless / Hosted Mac verification": 163212602206,
+        "infrastructure / sdk-infrastructure / ubuntu-24.04": 163217997426,
+        "infrastructure / sdk-infrastructure / windows-2025": 163217997391,
+        "infrastructure / semantic-consumer": 163217997524,
+        "infrastructure / semantic-v2-validation / cross / android-arm64-v8a": 163218130314,
+        "infrastructure / semantic-v2-validation / cross / android-x86_64": 163218130363,
+        "infrastructure / semantic-v2-validation / cross / web-wasm32": 163218130401,
+        "infrastructure / semantic-v2-validation / native / windows-x64-msvc-static": 163218130253,
+        "infrastructure / semantic-v2-validation / preflight": 163217997646,
+        "infrastructure / semantic-v2-validation / result": 163222065179,
+        "infrastructure / skia-historical-consumer": 163217997506,
+        "live": 163212600588,
+        "macos / required": 163231028158,
+        "mcp": 163216617681,
+        "plugin": 163212600880,
+        "pr-gate": 163231097544,
+        "protocol_package": 163212600807,
+        "release_contract / contracts (ubuntu-24.04)": 163212601071,
+        "release_contract / contracts (windows-2025)": 163212601134,
+        "sdk / SDK web": 163212601325,
+        "semantic / semantic-codec / hosted-linux": 163212601368,
+        "skill": 163212600516,
+        "target_linux": 163212600755,
+        "windows_adapter / GT-G0-11 Win32/D3D12 WARP": 163212601813,
+        "windows_native / windows-native": 163212601190
+    }),
+    324: (18236716233, "sha256:c083e5ec84b777adcdc3a0522c9300b4a671828167fe35e9828577b3308c111b", {
+        "ci": 163232479141,
+        "classify": 163232338841,
+        "pr-gate": 163233007112
+    }),
+    325: (18237381373, "sha256:11f38648803fd6b8b2c66823b180bc50217efb6fe3294c10bc800aa6dc57375e", {
+        "ci": 163238987382, "classify": 163238169920, "pr-gate": 163239526137
+    }),
+}
+SYNC = "0f686e192d11c56e9d00114ae24483b811587dea"
+OLD_HEAD = "8f3b208f2620ea0492214a8efcf57cfd108b9cce"
+OLD_TREE = "eeac789caceb3b56b865f8269d47b96f84ee5ead"
+SYNC_TREE = "ebfee1ab6150483cd3bbf2a44b553f153df435e1"
 
 
 def sync_topology(tip, read):
-    require(read(tip)[0] == [OLD_HEAD] and read(OLD_HEAD) == ([SYNC], OLD_TREE)
-            and read(SYNC) == ([SYNC_HEAD, CA_MERGE], SYNC_TREE))
+    require(read(tip)[0] == [SYNC] and read(SYNC) == ([OLD_HEAD, HOST_MERGE], SYNC_TREE)
+            and read(OLD_HEAD) == (["b4615ad6f5db04062c863266133f446ebf75d0b3"], OLD_TREE))
+
+
+PERF_HEAD = "504166a3022a3a508a41719e8723f31143eccc88"
+PERF_TESTED = "8a5fe6b7a41ebee156c9e1500374598373c512df"
+PERF_MERGE = "81401418b533ae289ac5d5fc2857c1954ee99840"
+PERF_TREE = "3214e4074bed3554f43b713d07aa899aa8cda819"
+
+
+def product_source():
+    # #323 is an explicitly selected product input, not successful CI evidence.
+    # Its first verification lost the live PR refs after merge. Pin that fact;
+    # the subsequent full checks must validate the resulting product afresh.
+    pr = api("pulls/323")
+    require(pr["number"] == 323 and pr["merged"] and pr["merge_commit_sha"] == PERF_MERGE
+            and owner(pr["merged_by"]) and owner(pr["user"]) and not pr["draft"]
+            and pr["base"]["repo"]["id"] == pr["head"]["repo"]["id"] == RID
+            and pr["base"]["ref"] == "main" and pr["base"]["sha"] == CA_MERGE
+            and pr["head"]["ref"] == "luckievan/axiom-web-fullscreen"
+            and pr["head"]["sha"] == PERF_HEAD and pr["changed_files"] == 64)
+    require(api("git/commits/" + PERF_HEAD)["tree"]["sha"] == PERF_TREE)
+    for ref in (PERF_TESTED, PERF_MERGE):
+        commit = api("git/commits/" + ref)
+        require(commit["sha"] == ref and commit["verification"]["verified"]
+                and [p["sha"] for p in commit["parents"]] == [CA_MERGE, PERF_HEAD]
+                and commit["tree"]["sha"] == PERF_TREE)
+    reviews = api("pulls/323/reviews?per_page=100")
+    require(len(reviews) < 100)
+    no_objections(reviews)
+    for checks, sequence, kind in ((52730875175, 357, "verify"), (52730897578, 358, "metadata")):
+        run = api(f"actions/runs/{checks}/attempts/1")
+        require(run["id"] == checks and run["run_number"] == sequence and run["run_attempt"] == 1
+                and run["repository"]["id"] == run["head_repository"]["id"] == RID
+                and run["workflow_id"] == 464187055 and run["path"] == ".github/workflows/pr-gate.yml"
+                and run["event"] == "pull_request" and run["head_sha"] == PERF_HEAD
+                and run["display_title"] == f"{kind} #323 main {CA_MERGE} {PERF_TESTED} 64 hosted"
+                and run["status"] == "completed" and run["conclusion"] == "failure"
+                and utc(run["created_at"]) < utc(pr["merged_at"]) < utc(run["updated_at"]))
 
 
 def route_source():
@@ -470,17 +584,36 @@ def route_source():
     no_objections(reviews)
     delta(files_at(DECISION_MERGE), files_at(CA_MERGE),
           {".github/workflows/pr-apple-local.yml", "tools/ci/test_pr_apple.py"})
+    product_source()
+    for number, branch, prior, tip, tested, result, expected, checks, paths in (
+            (322, "fix-reviewed-node-groups", PERF_MERGE, SCHED_HEAD, SCHED_TESTED, SCHED_MERGE,
+             SCHED_TREE, SCHED_RUN, {"tools/ci/mac_schedule.py", "tools/ci/test_mac_schedule.py"}),
+            (324, "fix-apple-rotation", SCHED_MERGE, ROTATION_HEAD, ROTATION_TESTED, ROTATION_MERGE,
+             ROTATION_TREE, ROTATION_RUN, {".github/routing/pr_apple.py", "tools/ci/test_pr_apple.py"}),
+            (325, "fix-rotation-apple-host", ROTATION_MERGE, HOST_HEAD, HOST_TESTED, HOST_MERGE,
+             HOST_TREE, HOST_RUN, {"tools/ci/impact.py", "tools/ci/test_impact.py"})):
+        pr = api(f"pulls/{number}")
+        require(owner(pr["merged_by"]) and pr["head"]["ref"] == branch and pr["changed_files"] == 2)
+        _, tree = lineage(pr, number, result, prior, tip, tested, checks)
+        require(tree == expected)
+        reviews = api(f"pulls/{number}/reviews?per_page=100")
+        require(len(reviews) < 100)
+        no_objections(reviews)
+        delta(files_at(prior), files_at(result), paths)
 
 
 def apple_admission(pr, head, variables):
+    # Before synchronize GitHub still exposes the previous base, with a
+    # conflicted merge ref. The live refs are verified separately below.
     require(pr["number"] == 317 and pr["state"] == "open" and not pr["draft"] and owner(pr["user"])
             and pr["base"]["repo"]["id"] == pr["head"]["repo"]["id"] == RID
             and pr["base"]["ref"] == "main" and pr["base"]["sha"] == CA_MERGE
             and pr["head"]["ref"] == "ci-126-mosapi-readonly" and pr["head"]["sha"] == OLD_HEAD != head
-            and pr.get("merge_commit_sha") == "6718d23ee4a85bd874866c8b1d361d2265d106bd")
+            and "merge_commit_sha" in pr and pr["merge_commit_sha"] is None and pr["mergeable"] is False
+            and pr["mergeable_state"] == "dirty" and pr["changed_files"] == 10)
     require(variables.get("AXIOM_APPLE_POOL") == "reviewed-existing-v1"
             and variables.get("AXIOM_PR_MAC_POLICY") == "03"
-            and variables.get("AXIOM_APPLE_REVIEW") == CA_MERGE + ":" + head)
+            and variables.get("AXIOM_APPLE_REVIEW") == HOST_MERGE + ":" + head)
 
 
 def apple_check():
@@ -492,34 +625,34 @@ def apple_check():
     maintainer("luckievan")
     control_check(CONTROL_MERGE)
     route_source()
-    require(api("branches/main")["commit"]["sha"] == CA_MERGE)
+    require(api("branches/main")["commit"]["sha"] == HOST_MERGE)
     pr = api("pulls/317")
     require(pr["head"]["sha"] == OLD_HEAD)
     sync_topology(head, lambda ref: (git("show", "-s", "--format=%P", ref).decode().split(),
                                      git("rev-parse", ref + "^{tree}").decode().strip()))
-    require(set(git("diff", "--name-only", CA_MERGE, head).decode().splitlines()) == EXTENSION | ADDITIONS)
+    require(set(git("diff", "--name-only", HOST_MERGE, head).decode().splitlines()) == EXTENSION | ADDITIONS)
     require(api("actions/workflows/pr-gate.yml/runs?head_sha=" + head)["total_count"] == 0)
     names = ("AXIOM_APPLE_POOL", "AXIOM_PR_MAC_POLICY", "AXIOM_APPLE_REVIEW")
     apple_admission(pr, head, {name: api("actions/variables/" + name)["value"] for name in names})
     require(api("git/ref/heads/ci-126-mosapi-readonly")["object"]["sha"] == OLD_HEAD
-            and api("git/ref/heads/main")["object"]["sha"] == CA_MERGE)
-    print(CA_MERGE + ":" + head)
+            and api("git/ref/heads/main")["object"]["sha"] == HOST_MERGE)
+    print(HOST_MERGE + ":" + head)
 
 
-def apple_receipt(parent, tested):
-    path = "actions/workflows/pr-apple-local.yml/runs?event=workflow_dispatch&head_sha=" + CA_MERGE
+def apple_receipt(parent, tested, base):
+    path = "actions/workflows/pr-apple-local.yml/runs?event=workflow_dispatch&head_sha=" + base
     page = api(path + "&per_page=100")
     require(page["total_count"] == len(page["workflow_runs"]))
     title = f"Apple worker {parent} bundle {tested}"
     child, = [r for r in page["workflow_runs"] if r["display_title"] == title]
     require(child["repository"]["id"] == child["head_repository"]["id"] == RID
-            and child["head_sha"] == CA_MERGE and child["head_branch"] == "main"
+            and child["head_sha"] == base and child["head_branch"] == "main"
             and child["actor"]["login"] == child["triggering_actor"]["login"] == "github-actions[bot]"
             and child["run_attempt"] == 1 and child["conclusion"] == "success")
     jobs = api(f"actions/runs/{child['id']}/attempts/1/jobs?per_page=100")
     job, = jobs["jobs"]
     require(jobs["total_count"] == 1 and job["run_id"] == child["id"] and job["run_attempt"] == 1
-            and job["name"] == "local bundle" and job["head_sha"] == CA_MERGE
+            and job["name"] == "local bundle" and job["head_sha"] == base
             and job["conclusion"] == "success" and job["runner_id"] == 666
             and job["runner_group_id"] == 1 and job["runner_group_name"] == "default"
             and job["runner_name"] == "mac-ci-arm64-03-Gin"
@@ -548,13 +681,13 @@ def verify_extension(base):
     run, = runs["workflow_runs"]
     tested = run["display_title"].split()[4]
     require(re.fullmatch("[0-9a-f]{40}", tested))
-    require(run["display_title"].endswith(" 10 review"))
-    lineage(pr, number, base, CA_MERGE, tip, tested, run["id"])
-    apple_receipt(run["id"], tested)
+    require(run["display_title"].endswith(" 8 review"))
+    lineage(pr, number, base, HOST_MERGE, tip, tested, run["id"])
+    apple_receipt(run["id"], tested, HOST_MERGE)
     reviews = api(f"pulls/{number}/reviews?per_page=100")
     require(len(reviews) < 100)
     no_objections(reviews)
-    before, after = files_at(CA_MERGE), files_at(base)
+    before, after = files_at(HOST_MERGE), files_at(base)
     require(after.keys() - before.keys() == ADDITIONS)
     require(all(after[path][0] == "100644" for path in ADDITIONS))
     delta(before, {p: v for p, v in after.items() if p not in ADDITIONS}, EXTENSION)
@@ -600,7 +733,11 @@ def authorize(pr, version, merge, checks, mode=None, merger=None):
     # Review and merge eligibility grant no publication authority. The trusted
     # operator must separately authorize this exact tag and sign its receipt.
     owner_validation(pr, version, run, jobs)
-    source = original_source(base, head, version) if renewal(pr) else ""
+    source = ""
+    if renewal(pr):
+        source = original_source(base, head, version)
+        require(run["display_title"] == f"verify #{number} main {base} {merge['sha']} 3 review")
+        apple_receipt(run["id"], merge["sha"], base)
     print(f"Verified PR #{number} head={head} tested={merge['sha']} run={run['id']} "
           f"maintainer={merger['login']}/{merger['id']}{source}", file=sys.stderr)
 
@@ -723,6 +860,8 @@ def query_source(sha):
         tested = run["display_title"].split()[4]
         require(re.fullmatch("[0-9a-f]{40}", tested))
         lineage(pr, link["number"], sha, base, head, tested, run["id"])
+        require(runs["total_count"] == 1 and run["display_title"].endswith(" 3 review"))
+        apple_receipt(run["id"], tested, base)
         reviews = api(f"pulls/{link['number']}/reviews?per_page=100")
         require(len(reviews) < 100)
         no_objections(reviews)
