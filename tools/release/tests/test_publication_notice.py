@@ -44,8 +44,8 @@ class PublicationNoticeTests(unittest.TestCase):
 
     def test_notification_job_has_isolated_permissions_and_publication_gate(self):
         root = Path(publication_notice.__file__).resolve().parents[2]
-        workflow = (root/'.github/workflows/sdk-execute.yml').read_text()
-        job = workflow.split('  notify-auto:\n',1)[1].split('  publish-web-preview:\n',1)[0]
+        workflow = (root/'.github/workflows/sdk-preview-release.yml').read_text()
+        job = workflow.split('  notify-auto:\n',1)[1].split('  preview-source:\n',1)[0]
         for part in ("github.event_name == 'push'", "needs.publish-auto.result == 'success'",
                      'environment: axiom-release-notify', 'statuses: write', 'contents: read',
                      'python3 -m tools.release.publication_notice'):

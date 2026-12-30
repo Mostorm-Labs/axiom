@@ -188,7 +188,10 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
   for (const text of [rn,yaml('rn-sdk-release')]) assert.doesNotMatch(text,/AXIOM_HANDOFF_KEY|AXIOM_XFER_|AXIOM_SEALED_IDENTITY/)
   const wrapper=yaml('sdk-preview-release')
   assert.equal((wrapper.match(/AXIOM_XFER_/g)||[]).length,2)
-  assert.doesNotMatch(wrapper,/AXIOM_HANDOFF_KEY|AXIOM_SEALED_IDENTITY|secrets\s*\[|secrets:\s*inherit/)
+  assert.doesNotMatch(wrapper,/AXIOM_HANDOFF_KEY|secrets\s*\[|secrets:\s*inherit/)
+  const outerPublish=wrapper.split('\n  publish-auto:\n')[1].split('\n  notify-auto:\n')[0]
+  assert.match(outerPublish,/AXIOM_SEALED_IDENTITY: \$\{\{ secrets\.AXIOM_RELEASE_IDENTITY \}\}/)
+  assert.doesNotMatch(wrapper.split('\n  sdk:\n')[1].split('\n  publish-auto:\n')[0],/AXIOM_SEALED_IDENTITY/)
   const jobBody = name => sdk.split('\n  '+name+':\n')[1].split(/\n  \S/)[0]
   const credentials = jobBody('credentials')
   assert.match(credentials,/environment: .*github.event_name == 'push' && 'axiom-release-2122'/)

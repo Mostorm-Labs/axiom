@@ -32,14 +32,15 @@ const needs={source:{result:'skipped'},'source-auto':success,credentials:{...suc
   'protocol-candidate':success, 'protocol-check':{result:'skipped'}, 'release-semantic':{result:'skipped'},
   'windows-relay':{result:'skipped'},'apple-relay':{result:'skipped'},'validate-windows':{result:'skipped'},
   handoff:{...success,outputs:{proof:'proof'}},'verify-release':{...success,outputs:{metadata:'4:abc'}},
-  'cleanup-delivery':success,'round-shadow':success}
+  'cleanup-delivery':success,'round-shadow':success, sdk:{...success,outputs:{release_ready:'true',release_metadata:'4:abc'}}}
 
 test('authorized new Build follows the automatic tag DAG without protected-ref flag',()=>{
   const context={github,inputs,vars,needs}
   for (const name of ['credentials','identity','mac-owner','build','build-windows','native-sdk','handoff',
-                      'verify-release','cleanup-delivery','round-shadow','publish-auto']) {
+                      'verify-release','cleanup-delivery','round-shadow','auto-ready']) {
     assert.equal(evaluate(job('sdk-execute',name),context),true,name)
   }
+  assert.equal(evaluate(job('sdk-preview-release','publish-auto'),context),true)
 })
 test('failed source, cancelled regression or missing same-run handoff stop dependent jobs',()=>{
   const failed={...needs,'source-auto':{result:'failure'}}
@@ -60,17 +61,32 @@ test('tag push and retry reach publication only after all required proofs',()=>{
     for (const event_name of ['push','workflow_dispatch']) {
       const candidate={...github,event_name,ref:'refs/tags/v'+version}
       const context={github:candidate,inputs,vars:{},needs}
-      assert.equal(evaluate(job('sdk-execute','publish-auto'),context),true,version+' '+event_name)
+      assert.equal(evaluate(job('sdk-execute','auto-ready'),context),true,version+' '+event_name)
+      assert.equal(evaluate(job('sdk-preview-release','publish-auto'),context),true,version+' '+event_name)
       for (const missing of ['identity','verify-release','cleanup-delivery','round-shadow']) {
-        assert.equal(evaluate(job('sdk-execute','publish-auto'),{...context,needs:{...needs,[missing]:{result:'failure',outputs:{}}}}),false,missing)
+        assert.equal(evaluate(job('sdk-execute','auto-ready'),{...context,needs:{...needs,[missing]:{result:'failure',outputs:{}}}}),false,missing)
       }
     }
   }
+  for (const failure of [{result:'failure',outputs:{}},{result:'success',outputs:{release_ready:'false',release_metadata:'4:abc'}},{result:'success',outputs:{release_ready:'true',release_metadata:''}}])
+    assert.equal(evaluate(job('sdk-preview-release','publish-auto'),{github,inputs,vars,needs:{...needs,sdk:failure}}),false)
   assert.equal(evaluate(job('sdk-execute','build-windows'),{github:{...github,triggering_actor:'bob'},inputs,vars:{},needs}),true)
   const wrong={...github,ref:'refs/heads/evil'}
-  assert.equal(evaluate(job('sdk-execute','publish-auto'),{github:wrong,inputs,vars:{},needs}),false)
+  assert.equal(evaluate(job('sdk-preview-release','publish-auto'),{github:wrong,inputs,vars:{},needs}),false)
   const wrongSha={...github,event:{...github.event,inputs:{...github.event.inputs,reviewed_sha:'b'.repeat(40)}}}
-  assert.equal(evaluate(job('sdk-execute','publish-auto'),{github:wrongSha,inputs,vars:{},needs}),false)
+  assert.equal(evaluate(job('sdk-preview-release','publish-auto'),{github:wrongSha,inputs,vars:{},needs}),false)
+})
+
+test('notification requires the same verified build and a completed publisher',()=>{
+  const publisher={result:'success',outputs:{release_id:'17',manifest_digest:'d'.repeat(64)}}
+  const ready={...needs,'publish-auto':publisher}
+  const run=patch=>evaluate(job('sdk-preview-release','notify-auto'),{github,inputs,vars,needs:{...ready,...patch}})
+  assert.equal(run({}),true)
+  for(const bad of [{result:'failure',outputs:{}},{result:'success',outputs:{release_id:'',manifest_digest:'d'.repeat(64)}},
+                    {result:'success',outputs:{release_id:'17',manifest_digest:''}}])
+    assert.equal(run({'publish-auto':bad}),false)
+  assert.equal(run({sdk:{result:'failure',outputs:{}}}),false)
+  assert.equal(run({sdk:{result:'success',outputs:{release_ready:'false'}}}),false)
 })
 
 test('native retry reaches only the intended 03 producer and rejects wrong identity',()=>{

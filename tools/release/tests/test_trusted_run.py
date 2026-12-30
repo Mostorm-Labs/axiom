@@ -128,6 +128,22 @@ class TrustedRun(unittest.TestCase):
         job.update(name='sdk / Publish verified GitHub release')
         self.assertEqual(self.admit(event, 'publisher')['run'], 42)
 
+    def test_top_level_publication_control_requires_exact_tagged_source(self):
+        job = self.jobs['jobs'][1]
+        job.update(name='sdk / Publish verified GitHub release', runner_name='hosted', runner_id=9,
+                   runner_group_name='GitHub Actions', labels=['ubuntu-24.04'])
+        event = self.event | {'runner_name':'hosted', 'runner_environment':'github-hosted',
+                              'runner_os':'Linux', 'runner_arch':'X64',
+                              'control_ref':self.event['workflow_ref']}
+        self.assertEqual(self.admit(event, 'publisher')['run'], 42)
+        for change in ({'control_sha':'c'*40}, {'control_ref':event['workflow_ref']+'-other'}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.admit(event | change, 'publisher')
+        with self.assertRaises(ValueError):
+            self.admit(event, 'web')
+        job['name'] = 'sdk / Notify verified release'
+        self.assertEqual(self.admit(event, 'notify')['run'], 42)
+
     def test_authorized_manual_fresh_build_on_same_tag(self):
         self.paths['actions/runs/42']['event'] = 'workflow_dispatch'
         self.assertEqual(self.admit(self.event | {'event':'workflow_dispatch', 'dispatch_inputs': {

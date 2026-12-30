@@ -37,8 +37,12 @@ controlled local certificate file and does not require a separately configured
 fingerprint; protecting that directory and certificate is part of machine
 administration. Apple packaging and verification retain the existing path. The current Apple
 SDK code does not establish a Developer ID signature or notarization; this
-change does not claim to add either. No publication token is forwarded to compilation jobs. The isolated
-publisher alone gets the private age identity and scoped npm token; notification
+change does not claim to add either. No publication token is forwarded to compilation jobs. The top-level
+publisher and notification jobs run only after the reusable SDK build reports the
+verified same-run batch and cleanup as successful. Each independently rechecks
+the exact tagged control source and same-run evidence before receiving its own
+repository credential. Environment secrets with the same name take precedence.
+The publisher alone receives the private age identity and npm token; notification
 uses a separate job and key.
 
 The preflight reads only the package coordinates selected in the tagged
@@ -129,9 +133,9 @@ environment are:
 | `axiom-release-preflight` | tag `v*` | Read-only `AXIOM_REGISTRY_READ_TOKEN`; source and registry admission |
 | `axiom-release-producer` | tag `v*` | Build and seal with the public recipient; no publisher credentials |
 | `axiom-release-verify` | tag `v*` | `AXIOM_RELEASE_IDENTITY` for isolated artifact verification |
-| `axiom-release-publish` | tag `v*`, branch `main` | `AXIOM_RELEASE_IDENTITY` and scoped `AXIOM_NPM_TOKEN`; release and authenticated same-batch recovery |
-| `axiom-release-notify` | tag `v*`, branch `main` | `WECOM_ROBOTS_KEY`; normal and recovery notification only |
-| `axiom-release-mosapi` (only when enabled) | branch `main` | `MOSAPI_TOKEN`; verified optional MosAPI mirroring and a fixed deployment journal |
+| `axiom-release-publish` | tag `v*`, branch `main` | `AXIOM_RELEASE_IDENTITY`; release and authenticated same-batch recovery using repository `AXIOM_NPM_TOKEN` |
+| `axiom-release-notify` | tag `v*`, branch `main` | Normal and recovery notification using repository `WECOM_ROBOTS_KEY` |
+| `axiom-release-mosapi` (only when enabled) | branch `main` | Verified optional MosAPI mirroring using repository `MOSAPI_TOKEN` and a fixed deployment journal |
 
 Each applicable environment must use custom deployment policies, have administrator bypass
 disabled, and have no additional reviewers or protection rules; admission
@@ -150,7 +154,7 @@ registry token's scope, the WeCom destination, CI-01 signing certificate and
 platform signing identities without exposing them to build jobs.
 
 When `MOSAPI_ENABLED=true`, also configure `MOSAPI_PRODUCT_ID=659`, the fixed
-main-only `axiom-release-mosapi` environment and its scoped `MOSAPI_TOKEN`.
+main-only `axiom-release-mosapi` environment and a suitably scoped repository `MOSAPI_TOKEN`.
 The admission validates this optional environment only when enabled; a disabled
 mirror never receives credentials or performs writes. The listener accepts the
 new completed publisher or exact successful recovery, rechecks the original PR,
@@ -165,7 +169,7 @@ keeps its old journal and rules. See [MosAPI operations](../../sdk-mosapi.md).
 The existing environments `axiom-release`, `axiom-transfer` and `axiom-verify`
 were observed to allow only `v2.10.1`, while `axiom-registry-read` allowed only
 `main`; they cannot be assumed to satisfy these policies. An administrator must
-compare and deliberately configure the applicable exact names above, migrate only
+compare and deliberately configure the applicable exact names above, configure only
 the required scoped credentials, and verify policies before merging or using
 the new path. Old environments and historical controls may remain for old
 workflows. Do not create an automatically unprotected environment or give

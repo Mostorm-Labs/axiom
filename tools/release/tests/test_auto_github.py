@@ -88,9 +88,12 @@ class AutoGitHub(unittest.TestCase):
     def test_workflow_has_full_gate_and_is_enabled_without_feature_flags(self):
         root = Path(__file__).resolve().parents[3]
         workflow = (root/'.github/workflows/sdk-execute.yml').read_text()
-        job = workflow.split('  publish-auto:\n', 1)[1].split('  publish-web-preview:\n', 1)[0]
-        for text in ("github.event_name == 'push'", "github.event_name == 'workflow_dispatch'", "needs.round-shadow.result == 'success'",
-                     "needs.cleanup-delivery.result == 'success'", 'environment: axiom-release-publish',
+        caller = (root/'.github/workflows/sdk-preview-release.yml').read_text()
+        job = caller.split('  publish-auto:\n', 1)[1].split('  notify-auto:\n', 1)[0]
+        ready = workflow.split('  auto-ready:\n', 1)[1].split('  publish-web-preview:\n', 1)[0]
+        for text in ("needs.round-shadow.result == 'success'", "needs.cleanup-delivery.result == 'success'"):
+            self.assertIn(text, ready)
+        for text in ("github.event_name == 'push'", "github.event_name == 'workflow_dispatch'", "needs.sdk.outputs.release_ready == 'true'", 'environment: axiom-release-publish',
                      'contents: write', 'checks: read', 'python3 -m tools.release.auto_release', 'if: always()'):
             self.assertIn(text, job)
         self.assertNotIn('false &&', job)
