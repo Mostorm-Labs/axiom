@@ -102,7 +102,7 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
         releases = api("releases?per_page=100")
         if not isinstance(releases, list) or len(releases) >= 100:
             raise ValueError("Incomplete release listing")
-        packages = registry_preflight.coordinates()
+        packages = registry_preflight.coordinates_at(context['sha'])
         statuses = registry_check(packages, "")
         result = tag_admission.admit(context=context, tag_object=tag_object, main_sha=main, main_contains_sha=True, version=tag[1:],
                                      tested=parts[4], checks=run["id"], environment=environment,

@@ -15,13 +15,23 @@ class FixedConfig(unittest.TestCase):
         self.recipient = 'age1' + 'a' * 58
 
     def resolve(self, event=None, admission=None, recipient=None):
-        with patch.object(fixed_config.registry_preflight, 'release_plan', return_value={'mcp'}):
+        with patch.object(fixed_config.registry_preflight, 'coordinates_at', return_value={
+                fixed_config.registry_preflight.WEB: '3.1.0', fixed_config.registry_preflight.PROTOCOL: '3.1.0',
+                fixed_config.registry_preflight.MCP: '3.1.0'}):
             return fixed_config.resolve(self.event if event is None else event,
                                         self.admission if admission is None else admission,
                                         self.recipient if recipient is None else recipient)
 
     def test_accepted_public_config(self):
         self.assertEqual(self.resolve(), {'recipient': self.recipient, 'include_mcp': True})
+
+    def test_source_coordinates_must_match_the_admitted_version(self):
+        with patch.object(fixed_config.registry_preflight, 'coordinates_at', return_value={
+                fixed_config.registry_preflight.WEB: '3.2.0',
+                fixed_config.registry_preflight.PROTOCOL: '3.2.0'}) as coordinates:
+            with self.assertRaises(ValueError):
+                fixed_config.resolve(self.event, self.admission, self.recipient)
+            coordinates.assert_called_once_with(self.admission['sha'])
 
     def test_rejects_wrong_event_or_absent_recipient(self):
         for key, value in [('event', 'pull_request'), ('repository', 'other/repo'),

@@ -44,7 +44,7 @@ class TagSnapshot(unittest.TestCase):
     def run_snapshot(self, event=None):
         def read(path):
             return copy.deepcopy(self.paths[path])
-        with patch.object(registry_preflight, "coordinates", return_value=self.fixture.coordinates), \
+        with patch.object(registry_preflight, "coordinates_at", return_value=self.fixture.coordinates), \
                 patch.object(tag_admission.version_release, "evidence", return_value=(self.fixture.base, self.fixture.pr)), \
                 patch.object(tag_admission, "version_scope_verified", return_value=True):
             return tag_snapshot.collect(event=event or self.event, api=read,
@@ -141,7 +141,7 @@ class TagSnapshot(unittest.TestCase):
                 if key == 'git/ref/tags/v3.1.0' and calls[key] == 2 and scenario == 'tag':
                     value['object']['sha'] = 'f'*40
                 return value
-            with self.subTest(scenario=scenario), patch.object(registry_preflight, "coordinates", return_value=self.fixture.coordinates), \
+            with self.subTest(scenario=scenario), patch.object(registry_preflight, "coordinates_at", return_value=self.fixture.coordinates), \
                     patch.object(tag_admission.version_release, "evidence", return_value=(self.fixture.base, self.fixture.pr)), \
                     patch.object(tag_admission, "version_scope_verified", return_value=True):
                 if scenario == 'advance':

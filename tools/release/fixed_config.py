@@ -25,6 +25,10 @@ def resolve(event, admission, recipient):
                 or event['triggering_actor'] != event['actor']
                 or not isinstance(recipient, str) or not re.fullmatch(r'age1[a-z0-9]{58}', recipient)):
             raise ValueError('Invalid fixed release configuration')
-        return {'recipient': recipient, 'include_mcp': 'mcp' in registry_preflight.release_plan()}
+        packages = registry_preflight.coordinates_at(admission['sha'])
+        if (packages.get(registry_preflight.WEB) != version
+                or packages.get(registry_preflight.PROTOCOL) != version):
+            raise ValueError('Release configuration does not match tagged source')
+        return {'recipient': recipient, 'include_mcp': registry_preflight.MCP in packages}
     except (KeyError, TypeError) as error:
         raise ValueError('Missing fixed release configuration') from error

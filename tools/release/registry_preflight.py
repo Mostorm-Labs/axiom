@@ -4,12 +4,16 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = '@mostorm/axiom'
 PROTOCOL, MCP = WEB + '-protocol', WEB + '-mcp'
 CONTROL = '2.3.0'
+SOURCE_FILES = ('sdk/version.json', 'sdk/release-plan.json', 'sdk/web/package.json',
+                'sdk/protocol/package.json', 'packages/axiom-mcp/package.json')
 
 
 def release_plan(root=ROOT):
@@ -49,6 +53,44 @@ def coordinates(root=ROOT):
                 or (name != PROTOCOL and manifest['version'] != expected)):
             raise ValueError('Inconsistent package identity')
     return packages
+
+
+def coordinates_at(revision, *, repository=ROOT):
+    """Read release coordinates from the exact commit, independently of main."""
+    if not isinstance(revision, str) or not re.fullmatch('[0-9a-f]{40}', revision):
+        raise ValueError('Invalid release source revision')
+    env = os.environ | {'GIT_NO_REPLACE_OBJECTS': '1'}
+    try:
+        raw = subprocess.check_output(['git', 'ls-tree', '-r', '-z', revision, '--', *SOURCE_FILES],
+                                      cwd=repository, env=env)
+        entries = {}
+        for item in raw.split(b'\0'):
+            if not item:
+                continue
+            header, name = item.split(b'\t', 1)
+            mode, kind, blob = header.split(b' ')
+            path = name.decode('utf-8')
+            if (mode != b'100644' or kind != b'blob' or path not in SOURCE_FILES or path in entries
+                    or not re.fullmatch(b'[0-9a-f]{40}', blob)):
+                raise ValueError('Invalid release source file')
+            entries[path] = blob.decode('ascii')
+        if set(entries) != set(SOURCE_FILES):
+            raise ValueError('Incomplete release source')
+        with tempfile.TemporaryDirectory(prefix='axiom-release-source-') as directory:
+            root = Path(directory)
+            for path, blob in entries.items():
+                size = subprocess.check_output(['git', 'cat-file', '-s', blob], cwd=repository, env=env)
+                if not re.fullmatch(b'[1-9][0-9]*\n', size) or int(size) > 1024 * 1024:
+                    raise ValueError('Invalid release source size')
+                data = subprocess.check_output(['git', 'cat-file', 'blob', blob], cwd=repository, env=env)
+                if len(data) != int(size):
+                    raise ValueError('Incomplete release source file')
+                target = root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            return coordinates(root)
+    except (OSError, subprocess.CalledProcessError, UnicodeError) as error:
+        raise ValueError('Cannot read release source') from error
 
 
 def get(path):

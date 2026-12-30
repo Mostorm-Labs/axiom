@@ -71,7 +71,7 @@ def admit(*, context, tag_object, main_sha, main_contains_sha, version, tested, 
                 and tag_object["object"]["sha"] == sha)
         protected_environment(environment, policies)
         require(isinstance(releases, list) and not any(r["tag_name"] == tag for r in releases))
-        coordinates = registry_preflight.coordinates()
+        coordinates = registry_preflight.coordinates_at(sha)
         require(coordinates[registry_preflight.WEB] == version
                 and coordinates[registry_preflight.PROTOCOL] == version)
         require(package_status == {name + "@" + value: "available" for name, value in coordinates.items()})

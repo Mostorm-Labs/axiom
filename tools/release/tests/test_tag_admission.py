@@ -23,13 +23,13 @@ class TagAdmission(unittest.TestCase):
             releases=[], package_status={key + "@" + value: "available" for key, value in self.coordinates.items()})
 
     def admit(self, args=None):
-        with patch.object(registry_preflight, "coordinates", return_value=self.coordinates), \
+        with patch.object(registry_preflight, "coordinates_at", return_value=self.coordinates), \
                 patch.object(tag_admission.version_release, "evidence", return_value=(self.base, self.pr)), \
                 patch.object(tag_admission, "version_scope_verified", return_value=True):
             return tag_admission.admit(**(args or self.args))
 
     def test_success_uses_exact_version_pr_evidence(self):
-        with patch.object(registry_preflight, "coordinates", return_value=self.coordinates), \
+        with patch.object(registry_preflight, "coordinates_at", return_value=self.coordinates), \
                 patch.object(tag_admission.version_release, "evidence", return_value=(self.base, self.pr)) as evidence, \
                 patch.object(tag_admission, "version_scope_verified", return_value=True):
             self.assertEqual(tag_admission.admit(**self.args)["sha"], self.sha)
@@ -76,14 +76,14 @@ class TagAdmission(unittest.TestCase):
     def test_pr_verifier_failure_and_unrelated_merge_rejected(self):
         def reject(*_):
             raise ValueError("PR verification failed")
-        with patch.object(registry_preflight, "coordinates", return_value=self.coordinates):
+        with patch.object(registry_preflight, "coordinates_at", return_value=self.coordinates):
             with patch.object(tag_admission.version_release, "evidence", side_effect=reject), self.assertRaises(ValueError):
                 tag_admission.admit(**self.args)
             with patch.object(tag_admission.version_release, "evidence", return_value=(self.base, {**self.pr, "merge_commit_sha": "d" * 40})), self.assertRaises(ValueError):
                 tag_admission.admit(**self.args)
 
     def test_rejects_mixed_version_source(self):
-        with patch.object(registry_preflight, "coordinates", return_value=self.coordinates), \
+        with patch.object(registry_preflight, "coordinates_at", return_value=self.coordinates), \
                 patch.object(tag_admission.version_release, "evidence", return_value=(self.base, self.pr)), \
                 patch.object(tag_admission, "version_scope_verified", return_value=False), self.assertRaises(ValueError):
             tag_admission.admit(**self.args)
