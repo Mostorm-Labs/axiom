@@ -35,8 +35,9 @@ checking validity and code-signing use. Every signed output must have a valid
 Authenticode signature by that certificate and a timestamp. This trusts the
 controlled local certificate file and does not require a separately configured
 fingerprint; protecting that directory and certificate is part of machine
-administration. Apple signing, verification and credential protections remain
-in force. No publication token is forwarded to compilation jobs. The isolated
+administration. Apple packaging and verification retain the existing path. The current Apple
+SDK code does not establish a Developer ID signature or notarization; this
+change does not claim to add either. No publication token is forwarded to compilation jobs. The isolated
 publisher alone gets the private age identity and scoped npm token; notification
 uses a separate job and key.
 
