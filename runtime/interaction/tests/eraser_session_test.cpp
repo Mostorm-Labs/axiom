@@ -1,4 +1,4 @@
-#include "../src/erase_sweep_projection.hpp"
+#include "../src/partial_erase_geometry.hpp"
 #include "canvas/interaction/eraser_session.hpp"
 #include <array>
 #include <cassert>
@@ -43,36 +43,4 @@ void independent_sweep_history(){
  std::get<semantic::SweptCircleMask>(b.masks.front().geometry).segments.clear();
  assert(a.masks.front().geometry==*interaction::partialEraseGeometry(trace,{},9));
 }
-void oversized_sweep_keeps_independent_contacts(){
- using namespace interaction;
- std::vector<foundation::WorldPoint> trace;
- for(unsigned i=0;i<600;i++) trace.push_back({float(i%2),float(10*(i%20))});
- const auto full=partialEraseGeometry(trace,{},3);
- assert(full);
- RuntimeSceneRecord r;
- r.objectId=id(7);
- r.kind=semantic::ObjectKind::kVectorStroke;
- semantic::CompactStrokeContent stroke;
- stroke.stroke.config.algorithmVersion=6;
- r.content=stroke;
- r.worldBounds={-3,48,4,52};
- EraseSweepProjection projection(trace,3,2000);
- const auto item=projection.hit(r,*full);
- const auto& retained=std::get<semantic::SweptCircleMask>(item.masks.front().geometry).segments;
- const auto& all=std::get<semantic::SweptCircleMask>(*full).segments;
- assert(item.object_id==r.objectId && retained.size()==projection.count(r));
- assert(retained.size()==2*30+29);
- // Keep both sides of each shared cap and each separate return sweep.
- for (unsigned i=0;i<30;i++){
-   assert(retained[3*i]==all[20*i+4]);
-   assert(retained[3*i+1]==all[20*i+5]);
-   if(i<29)assert(retained[3*i+2]==all[20*i+19]);
- }
- assert(EraseSweepProjection(trace,3,1).hit(r,*full).masks.front().geometry==*full);
- r.transform.tx=9;
- assert(projection.hit(r,*full).masks.front().geometry==*full);
- r.transform={};
- r.worldBounds={100,10,110,15};
- assert(projection.count(r)==599);
-}
-int main(){oversized_sweep_keeps_independent_contacts();independent_sweep_history();preserve_sweep_turns();mixed_candidates_only_delete_ink();cancel_and_empty_submit_nothing();}
+int main(){independent_sweep_history();preserve_sweep_turns();mixed_candidates_only_delete_ink();cancel_and_empty_submit_nothing();}

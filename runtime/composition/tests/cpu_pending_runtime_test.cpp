@@ -58,6 +58,7 @@ class InkPlaygroundHistoryTestAccess {public:
 };}
 #include "../../interaction/src/pending_scene_preparation.hpp"
 #include "../../render/src/cpu_worker_protocol.hpp"
+#include "../../interaction/src/erase_sweep_projection.hpp"
 #include "../../interaction/src/partial_erase_geometry.hpp"
 #include "../../render/src/cpu_exact_path_kernel.hpp"
 class PostPublicationFaultSink final:public interaction::LocalOperationSink {
@@ -128,12 +129,49 @@ static void verifyDefaultGrants(const canvas::render::RenderCacheOptions& profil
  const auto first=renderer.reserveCpuWorkerGrant(1,1);
  require(first && first!=grants.front() && renderer.releaseCpuWorkerGrant(1,first),"capacity cannot be reused");
 }
+// Projection needs a real scene record. Keep the leaf interaction tests
+// independent of Scene and exercise it alongside the long pending sweep.
+static void verifyOversizedSweepProjection() {
+ std::vector<foundation::WorldPoint> trace;
+ for (unsigned i = 0; i < 600; ++i)
+  trace.push_back({float(i % 2), float(10 * (i % 20))});
+ const auto full = interaction::partialEraseGeometry(trace, {}, 3);
+ require(full.has_value(), "long sweep geometry");
+ RuntimeSceneRecord record;
+ record.objectId = foundation::ObjectId::fromUint64(7);
+ record.kind = semantic::ObjectKind::kVectorStroke;
+ semantic::CompactStrokeContent stroke;
+ stroke.stroke.config.algorithmVersion = 6;
+ record.content = stroke;
+ record.worldBounds = {-3, 48, 4, 52};
+ const interaction::EraseSweepProjection projection(trace, 3, 2000);
+ const auto item = projection.hit(record, *full);
+ require(item.object_id == record.objectId && item.masks.size() == 1, "projection identity");
+ const auto& retained = std::get<semantic::SweptCircleMask>(item.masks.front().geometry).segments;
+ const auto& all = std::get<semantic::SweptCircleMask>(*full).segments;
+ require(all.size() == 599 && retained.size() == 2 * 30 + 29 &&
+         retained.size() == projection.count(record), "projected sweep accounting");
+ // Keep both sides of each shared cap and each separate return sweep.
+ for (unsigned i = 0; i < 30; ++i) {
+  require(retained[3 * i] == all[20 * i + 4] &&
+          retained[3 * i + 1] == all[20 * i + 5], "projected sweep cap");
+  if (i < 29) require(retained[3 * i + 2] == all[20 * i + 19], "projected return sweep");
+ }
+ require(interaction::EraseSweepProjection(trace, 3, 1).hit(record, *full).masks.front().geometry == *full,
+         "small sweep must remain whole");
+ record.transform.tx = 9;
+ require(projection.hit(record, *full).masks.front().geometry == *full, "transformed target");
+ record.transform = {};
+ record.worldBounds = {100, 10, 110, 15};
+ require(projection.count(record) == 599, "conservative no-overlap fallback");
+}
 #ifndef AXIOM_CPU_PENDING_FIXTURE_MAIN
 #define AXIOM_CPU_PENDING_FIXTURE_MAIN main
 #endif
 int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
  require(argc>=3,"fixed40 output [mode]");const bool oversizedBrush = argc > 3 && std::string_view(argv[3]) == "mixedbrushlarge";
  const std::string mode=oversizedBrush?"mixedbrush":argc>3?argv[3]:"twocommit";const unsigned length=(mode=="long"||mode=="continuation")?7200:((mode.starts_with("postcommit")||mode.starts_with("progress")||mode.starts_with("mixedmaterial")||mode=="mixedcommit"||mode=="mixedframe"||mode=="activecancel"||mode=="mixedsticky"||mode=="mixedtable"||mode=="mixedbrush"||mode=="historybarrier"||mode=="mixedimage"||mode=="timeline"||mode=="failedcreate"||mode=="dependencychain"||mode=="failuremixed"||mode=="quota8"||mode=="metadatapressure"||mode=="postpublishfault"||mode=="activebasis")?24:1600);std::ifstream file(argv[1],std::ios::binary);std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file),{}};
+ if (mode == "long") verifyOversizedSweepProjection();
  auto decoded=semantic::SnapshotCodec::decode(bytes,semantic::SnapshotCapability::kAllWithCompactStrokeV1);require(decoded.ok(),"fixture");auto s=*decoded.snapshot;
  if (mode.starts_with("mixedmaterial")) {
   const auto baseline = std::find_if(s.objects.begin(), s.objects.end(), [](const auto& object) {
