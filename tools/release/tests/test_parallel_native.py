@@ -75,3 +75,19 @@ class ParallelNative(unittest.TestCase):
             with self.assertRaises(ValueError):
                 producer.stage_compiled(directory, identity["revision"], proof, {})
             stage.assert_not_called()
+
+    def test_install_snapshot_catches_apple_byte_changes(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(producer.native, "validate_install"):
+            repo = Path(directory)
+            for targets in producer.FAMILIES.values():
+                for target in targets:
+                    install = repo / "out" / ("install-" + target)
+                    install.mkdir(parents=True)
+                    (install / "native-manifest.json").write_text("{}")
+                    (install / "binary").write_bytes(b"original")
+            identity = {"version": "3.1.0", "revision": "a" * 40}
+            before = producer.install_digests(repo, identity)
+            (repo / "out/install-macos-arm64/binary").write_bytes(b"modified")
+            after = producer.install_digests(repo, identity)
+            self.assertNotEqual(before["macos-arm64"], after["macos-arm64"])
+            self.assertEqual(before["ios-arm64"], after["ios-arm64"])

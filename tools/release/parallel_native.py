@@ -6,6 +6,7 @@ import os
 import re
 from pathlib import Path
 import subprocess
+import stat
 import sys
 import tempfile
 
@@ -89,9 +90,27 @@ def install_digests(repo, identity):
         install = repo / "out" / ("install-" + target)
         native.validate_install(install, target, identity["version"], identity["revision"])
         manifest = install / "native-manifest.json"
-        if manifest.is_symlink() or not manifest.is_file():
+        if install.is_symlink() or manifest.is_symlink() or not manifest.is_file():
             raise ValueError("Missing native install manifest")
-        result[target] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+        entries = {}
+        root = install.resolve(strict=True)
+        for current, directories, files in os.walk(root, followlinks=False):
+            for name in sorted(directories + files):
+                path = Path(current) / name
+                relative = path.relative_to(root).as_posix()
+                mode = path.lstat().st_mode
+                if stat.S_ISLNK(mode):
+                    if not path.resolve(strict=True).is_relative_to(root):
+                        raise ValueError("External native install symlink")
+                    entries[relative] = ["symlink", os.readlink(path)]
+                elif stat.S_ISDIR(mode):
+                    entries[relative] = ["directory"]
+                elif stat.S_ISREG(mode):
+                    with path.open("rb") as stream:
+                        entries[relative] = ["file", hashlib.file_digest(stream, "sha256").hexdigest()]
+                else:
+                    raise ValueError("Unexpected native install entry")
+        result[target] = hashlib.sha256(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return result
 
 
