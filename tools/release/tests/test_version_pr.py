@@ -174,13 +174,14 @@ class VersionPR(EvidenceFixture):
             self.assertEqual(gate.control_check(), tip)
 
         self.responses["deployments?environment=sdk-mosapi-v2.12.1&per_page=1"] = []
-        deliveries = dict(total_count=1, workflow_runs=[dict(status="completed")])
+        deliveries = dict(total_count=1, workflow_runs=[dict(status="completed", id=9)])
         self.responses["actions/workflows/sdk-mosapi.yml/runs?per_page=100"] = deliveries
+        now = gate.datetime.now(gate.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         receipt = dict(self.run, id=500, head_sha=self.main, path=".github/workflows/mosapi-preflight.yml",
                        event="workflow_dispatch", head_branch="main", actor=user, triggering_actor=user,
-                       created_at=self.pr["merged_at"], updated_at=self.pr["merged_at"])
+                       created_at=now, updated_at=now)
         steps = [dict(name=label, conclusion="success") for label in (
-            "Verify signed main control merge and its tested source", "Collect counts only and stop for reconciliation")]
+            "Verify signed main control merge and its tested source", "Collect counts only and stop for reconciliation", "Recheck delivery journal and writers")]
         self.responses["actions/workflows/mosapi-preflight.yml/runs?head_sha=" + self.main + "&per_page=100"] = dict(
             total_count=1, workflow_runs=[receipt])
         self.responses["actions/runs/500/attempts/1/jobs?per_page=100"] = dict(total_count=1, jobs=[
@@ -192,6 +193,13 @@ class VersionPR(EvidenceFixture):
         self.assertEqual(source()[0], policy)
         self.run.update(workflow_id=464187055, path=".github/workflows/pr-gate.yml")
         gate.query_source(self.main)
+        with patch.dict(self.responses, {"deployments?environment=sdk-mosapi-v2.12.1&per_page=1": [{}]}), self.assertRaises(ValueError):
+            source()
+        with patch.dict(receipt, created_at=self.pr["merged_at"], updated_at=self.pr["merged_at"]):
+            with self.assertRaises(ValueError):
+                source()
+            gate.require_cms_check(self.main, self.pr["merged_at"], int(gate.utc(self.pr["merged_at"]).timestamp()))
+
         with patch.dict(self.responses, {f"commits/{policy}/pulls": [dict(number=800)]}), self.assertRaises(ValueError):
             source()
         for obj, values in [(deliveries["workflow_runs"][0], dict(status="queued")), (receipt, dict(head_sha=policy)), (receipt, dict(run_attempt=2)),

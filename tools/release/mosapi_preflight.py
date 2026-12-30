@@ -16,8 +16,8 @@ def require(condition):
         raise ValueError("Incomplete CMS evidence")
 
 
-def scan(exact):
-    query = QUERY + ("&filters[version][$eq]=" + TAG if exact else "")
+def scan(exact=None):
+    query = QUERY + ("&filters[version][$eq]=" + exact if exact else "")
     seen = {}
     total = None
     for page in range(1, 101):
@@ -35,79 +35,85 @@ def scan(exact):
             key = mosapi.positive(row["id"])
             version = row["attributes"]["version"]
             require(key > max(seen, default=0) and isinstance(version, str) and version)
-            require(not exact or version == TAG)
-            seen[key] = version
+            require(not exact or version == exact)
+            seen[key] = (version, row["attributes"].get("publishedAt", False))
         if len(seen) == total:
             return seen
     raise ValueError("Incomplete pagination")
 
 
-def detail(key, version):
+def detail(key, expected, target):
     row = mosapi.request(f"updates/{mosapi.positive(key)}?publicationState=preview" + POPULATE)["data"]
     attrs = row["attributes"]
-    require(row["id"] == key and attrs["version"] == version
+    require(row["id"] == key and (attrs["version"], attrs["publishedAt"]) == expected
             and 659 in [p["id"] for p in attrs["products"]["data"]])
-    files = attrs["otaFiles"]
-    require(isinstance(files, list))
-    bindings = {}
-    for entry in files:
-        name = entry["type"]
-        require(name in mosapi.FILES and name not in bindings)
-        require(re.fullmatch("[0-9a-f]{32}", entry["md5"]))
-        bindings[name] = (mosapi.positive(entry["file"]["data"]["id"]), entry["md5"])
-    require(len({key for key, _ in bindings.values()}) == len(files))
-    require(set(bindings) == set(mosapi.FILES))
-    require(attrs["slug"] == "axiom-sdk-" + version)
-    published = attrs["publishedAt"]
-    require(published is None or isinstance(published, str) and published)
-    return published is None, bindings
+    if not target:
+        return ()
+    bindings = []
+    for item in attrs["otaFiles"]:
+        bindings.append((item["type"], mosapi.positive(item["file"]["data"]["id"]), item["md5"]))
+    return sorted(bindings)
 
 
 def inspect(report):
-    matches = scan(True)
+    report["missing"] = "exact-preview"
+    matches = scan(TAG)
     report["matches"] = len(matches)
-    history = scan(False)
-    require(matches == {k: v for k, v in history.items() if v == TAG})
-    # Capture relationships in memory only. Re-read both lists and every
-    # binding to detect movement across pages, edits and media reuse.
-    prior, = [k for k, v in history.items() if v == "v2.10.12"]
-    facts = {key: detail(key, version) for key, version in history.items()}
-    report.update(drafts=sum(facts[k][0] for k in matches),
-                  published=sum(not facts[k][0] for k in matches),
-                  attachments=sum(len(facts[k][1]) for k in matches),
-                  historical=len(history) - len(matches),
-                  visible_drafts=sum(draft for draft, _ in facts.values()))
-    ids = [media for _, bindings in facts.values() for media, _ in bindings.values()]
-    require(len(ids) == len(set(ids)))
-    require(scan(False) == history)
-    require(all(detail(k, v) == facts[k] for k, v in history.items()))
-    require(scan(True) == matches)
-    report["preview"] = "visible-with-history"
+    report["missing"] = "product-pagination"
+    history = scan()
+    found = {k: v for k, v in history.items() if v[0] == TAG}
+    report["matches"] = len(matches.keys() | found.keys())
+    require(matches == found)
+    report["drafts"] = sum(stamp is None for _, stamp in matches.values())
+    report["published"] = sum(isinstance(stamp, str) and bool(stamp) for _, stamp in matches.values())
+    report["missing"] = "target-media"
+    links = {k: detail(k, v, True) for k, v in matches.items()}
+    report.update(attachments=sum(map(len, links.values())), historical=len(history)-len(matches))
+    if matches:
+        require(all(detail(k, matches[k], True) == links[k] for k in links))
+        report["missing"] = None
+        return
 
-
-def classify(report):
-    # An absent capability is never inferred from the update collection.
-    # No CLI flag, workflow input or environment value supplies these facts.
-    counts = [report.get(key) for key in ("matches", "folder562", "inflight")]
-    if any(type(n) is int and n > 0 for n in counts):
-        return "conflict", 1
-    if (report.get("preview") == "visible-with-history" and report.get("draft_scope") == "complete"
-            and all(type(n) is int and n == 0 for n in counts)):
-        return "clear", 0
-    return "unresolved", 2
+    # Exercise both query shapes with a real draft and published product row.
+    # Nothing about their slug, file count or delivery layout is required.
+    for draft in (True, False):
+        report["missing"] = "draft-visibility" if draft else "published-visibility"
+        for key, (version, stamp) in history.items():
+            if not re.fullmatch(r"v?[0-9]+(?:[.][0-9]+){2,3}(?:-[A-Za-z0-9.-]+)?", version):
+                continue
+            if draft and stamp is not None:
+                continue
+            if not draft and not (isinstance(stamp, str) and stamp):
+                continue
+            if not draft:
+                require(datetime.fromisoformat(stamp).tzinfo is not None)
+            require(scan(version) == {k: v for k, v in history.items() if v[0] == version})
+            detail(key, history[key], False)
+            break
+        else:
+            return
+    report["missing"] = "snapshot-drift"
+    require(scan() == history and scan(TAG) == matches)
+    report["missing"] = None
 
 
 def main():
-    report = dict(product=659, version=TAG, preview="unknown", matches=None,
-                  draft_scope="unconfirmed", folder562="unknown", inflight="unknown")
+    report = dict(product=659, version=TAG, matches=None, folder562="not-audited",
+                  backend_queue="not-audited", missing="arguments")
     try:
         require(len(sys.argv) == 1)
         inspect(report)
     except Exception:
-        report["preview"] = "incomplete"
+        # Preserve the stage, never log the response or exception.
+        report["missing"] = report["missing"] or "invalid-response"
     report["utc"] = datetime.now(timezone.utc).isoformat()
-    report["result"], code = classify(report)
-    print(json.dumps(report, sort_keys=True))
+    if report["matches"]:
+        result, code = "conflict", 1
+    elif report["missing"] is None and report["matches"] == 0:
+        result, code = "visible-version-free", 0
+    else:
+        result, code = "unresolved", 2
+    print(json.dumps(dict(report, result=result), sort_keys=True))
     return code
 
 

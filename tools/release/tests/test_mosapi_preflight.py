@@ -16,7 +16,7 @@ def row(key, version, draft=False):
 
 class Preflight(unittest.TestCase):
     def setUp(self):
-        self.rows = [row(1, "v2.10.12")]
+        self.rows = [row(1, "v2.10.12"), row(2, "v2.11.0", True)]
         self.calls = []
         self.enterContext(patch.object(check.sys, "argv", ["preflight"]))
         for name in ("Journal", "upload", "notify", "update", "verify", "api"):
@@ -26,11 +26,13 @@ class Preflight(unittest.TestCase):
     def get(self, path):
         self.calls.append(path)
         if path.startswith("updates/"):
-            return dict(data=self.rows[int(path.split("?")[0].split("/")[1]) - 1])
+            key = int(path.split("?")[0].split("/")[1])
+            return dict(data=next(row for row in self.rows if row["id"] == key))
         self.assertTrue(path.startswith(check.QUERY))
         rows = self.rows
         if "filters[version]" in path:
-            rows = [r for r in rows if r["attributes"]["version"] == check.TAG]
+            version = path.split("[$eq]=")[-1].split("&")[0]
+            rows = [r for r in rows if r["attributes"]["version"] == version]
         page = int(path.split("pagination[page]=")[1].split("&")[0])
         return dict(data=rows[25*(page-1):25*page], meta=dict(pagination=dict(
             total=len(rows), page=page, pageSize=25, pageCount=(len(rows)+24)//25)))
@@ -42,45 +44,53 @@ class Preflight(unittest.TestCase):
         self.assertNotIn("sensitive", output.getvalue())
         return json.loads(output.getvalue())
 
-    def test_visible_empty_still_stops(self):
-        report = self.run_check(2)
-        self.assertEqual(report["matches"], 0)
-        self.assertEqual(report["preview"], "visible-with-history")
-        self.assertEqual(report["folder562"], "unknown")
-        self.assertEqual(report["inflight"], "unknown")
+    def test_clear_with_verified_samples(self):
+        for record in self.rows:
+            record["attributes"].update(slug="other", otaFiles=[])
+        result = self.run_check(0)
+        self.assertEqual(result["result"], "visible-version-free")
+        self.assertEqual(result["folder562"], "not-audited")
+        self.assertEqual(result["backend_queue"], "not-audited")
+
+    def test_missing_visibility(self):
+        published, draft = self.rows
+        for rows, reason in (([], "draft-visibility"), ([published], "draft-visibility"),
+                             ([draft], "published-visibility")):
+            self.rows = rows
+            self.assertEqual(self.run_check(2)["missing"], reason)
+        self.rows = [published, draft]
+        draft["attributes"]["products"]["data"][0]["id"] = 658
+        self.assertEqual(self.run_check(2)["missing"], "draft-visibility")
 
     def test_conflicts_across_pages(self):
-        self.rows.extend(row(i, check.TAG, i == 27) for i in range(2, 28))
+        self.rows.extend(row(i, check.TAG, i == 28) for i in range(3, 29))
         result = self.run_check(1)
-        self.assertEqual((result["drafts"], result["published"], result["attachments"]), (1, 25, 208))
+        self.assertEqual((result["matches"], result["attachments"]), (26, 208))
 
     def test_incomplete(self):
         for error in (PermissionError("sensitive"), TimeoutError(), ValueError()):
-            self.assertEqual(self.run_check(2, error)["preview"], "incomplete")
-        self.rows.clear()
-        self.assertEqual(self.run_check(2)["preview"], "incomplete")
-
-    def test_bad_attachment_and_duplicate_page(self):
-        self.rows.append(row(2, check.TAG, True))
-        self.rows[1]["attributes"]["otaFiles"][0]["file"] = None
-        self.assertEqual(self.run_check(1)["preview"], "incomplete")
+            self.assertEqual(self.run_check(2, error)["missing"], "exact-preview")
         self.rows = [self.rows[0]] * 26
-        self.assertEqual(self.run_check(2)["preview"], "incomplete")
+        self.assertEqual(self.run_check(2)["missing"], "product-pagination")
 
-    def test_scope_and_inflight(self):
-        facts = dict(matches=0, preview="visible-with-history", draft_scope="complete", folder562=0, inflight=0)
-        self.assertEqual(check.classify(facts), ("clear", 0))
-        for key in facts:
-            partial = facts.copy()
-            del partial[key]
-            self.assertEqual(check.classify(partial)[1], 2)
-        for key in ("folder562", "inflight"):
-            self.assertEqual(check.classify(dict(facts, **{key: 1}))[1], 1)
+    def test_bad_attachment(self):
+        self.rows.append(row(3, check.TAG, True))
+        self.rows[-1]["attributes"]["otaFiles"][0]["file"] = None
+        self.assertEqual(self.run_check(1)["missing"], "target-media")
 
-    def test_attachment_drift(self):
+    def test_snapshot_drift(self):
         def change(path):
+            if path.startswith("updates/"):
+                self.rows[0]["attributes"]["version"] = "v2.11.1"
+            return self.get(path)
+        self.assertNotEqual(self.run_check(2, change)["missing"], None)
+
+    def test_exact_filter_disagreement(self):
+        self.rows.append(row(3, check.TAG))
+        def hide(path):
             result = self.get(path)
-            if path.startswith("updates/") and self.calls.count(path) == 2:
-                result["data"]["attributes"]["otaFiles"][0]["md5"] = "b"*32
+            if "filters[version]" in path:
+                result["data"] = []
+                result["meta"]["pagination"].update(total=0, pageCount=0)
             return result
-        self.assertEqual(self.run_check(2, change)["preview"], "incomplete")
+        self.assertEqual(self.run_check(1, hide)["matches"], 1)

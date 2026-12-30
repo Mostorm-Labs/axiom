@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from tools.release import registry_preflight as registry
-from tools.release.registry_receipt import RID, api
+from tools.release.registry_receipt import RID, TTL, api
 
 
 def require(ok):
@@ -485,13 +485,30 @@ def merged_candidate(sha, tested, checks, version):
     return base, pr, merge
 
 
-def require_cms_check(sha, merged_at):
-    # Only the independent main workflow on this signed candidate merge counts.
-    if not os.getenv("GITHUB_ACTIONS"):
-        require(not api("deployments?environment=sdk-mosapi-v2.12.1&per_page=1"))
-        deliveries = api("actions/workflows/sdk-mosapi.yml/runs?per_page=100")
-        require(deliveries["total_count"] == len(deliveries["workflow_runs"])
-                and all(r["status"] == "completed" for r in deliveries["workflow_runs"]))
+def delivery_idle():
+    # The journal creates this deployment before any media POST. No status
+    # (even failure) authorizes starting over with the same release.
+    require(not api("deployments?environment=sdk-mosapi-v2.12.1&per_page=1"))
+    first = "actions/workflows/sdk-mosapi.yml/runs?per_page=100"
+    deliveries = api(first)
+    total = deliveries["total_count"]
+    require(0 <= total <= 1000)
+    seen = set()
+    for page in range(1, (total + 99) // 100 + 1):
+        if page > 1:
+            deliveries = api(first + "&page=" + str(page))
+        require(deliveries["total_count"] == total)
+        for run in deliveries["workflow_runs"]:
+            # workflow_run and manual recovery both execute on main. Without
+            # a proven tag, an active writer may belong to this version.
+            require(run["status"] == "completed" and run["id"] not in seen)
+            seen.add(run["id"])
+    require(len(seen) == total)
+
+
+def require_cms_check(sha, merged_at, issued=None):
+    if issued is None:
+        delivery_idle()
     path = "actions/workflows/mosapi-preflight.yml/runs?head_sha=" + sha + "&per_page=100"
     page = api(path)
     require(0 < page["total_count"] == len(page["workflow_runs"]))
@@ -504,12 +521,15 @@ def require_cms_check(sha, merged_at):
             and run["status"] == "completed" and run["conclusion"] == "success"
             and utc(merged_at) <= utc(run["created_at"]) <= utc(run["updated_at"])
             <= datetime.now(timezone.utc))
+    # Reconstruct the same window at tag verification using signed time.
+    reference = datetime.now(timezone.utc) if issued is None else datetime.fromtimestamp(issued, timezone.utc)
+    require(utc(run["updated_at"]) <= reference <= utc(run["created_at"]) + timedelta(seconds=TTL))
     jobs = api(f"actions/runs/{run['id']}/attempts/1/jobs?per_page=100")
     job, = jobs["jobs"]
     require(jobs["total_count"] == 1 and job["run_id"] == run["id"] and job["run_attempt"] == 1
             and job["head_sha"] == sha and job["name"] == "inspect" and job["conclusion"] == "success")
     for label in ("Verify signed main control merge and its tested source",
-                  "Collect counts only and stop for reconciliation"):
+                  "Collect counts only and stop for reconciliation", "Recheck delivery journal and writers"):
         step, = [s for s in job["steps"] if s["name"] == label]
         require(step["conclusion"] == "success")
 
@@ -538,16 +558,16 @@ def query_source(sha):
     require(api("branches/main")["commit"]["sha"] == sha)
 
 
-def evidence(sha, tested, checks, version):
+def evidence(sha, tested, checks, version, issued=None):
     base, pr, merge = merged_candidate(sha, tested, checks, version)
     authorize(pr, version, merge, checks, merger=pr["merged_by"])
     if renewal(pr):
-        require_cms_check(sha, pr["merged_at"])
+        require_cms_check(sha, pr["merged_at"], issued)
     return base, pr
 
 
-def trusted(sha, tested, checks):
-    base, pr = evidence(sha, tested, checks, registry.coordinates()[registry.WEB])
+def trusted(sha, tested, checks, issued=None):
+    base, pr = evidence(sha, tested, checks, registry.coordinates()[registry.WEB], issued)
     previous = api("contents/sdk/version.json?ref=" + base)
     candidate(json.loads(base64.b64decode(previous["content"])), json.loads(Path("sdk/version.json").read_text()), pr)
 
@@ -556,6 +576,10 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["extension-check"]:
         sha = os.environ["GITHUB_SHA"]
         query_source(sha)
+        delivery_idle()
+    elif sys.argv[1:] == ["delivery-check"]:
+        delivery_idle()
+        require(api("branches/main")["commit"]["sha"] == os.environ["GITHUB_SHA"])
     elif sys.argv[1:] == ["control-check"]:
         print(control_check())
     elif len(sys.argv) == 4 and sys.argv[1] == "review-check":
@@ -574,6 +598,6 @@ if __name__ == "__main__":
         tag = api("git/tags/" + ref["sha"])
         require(tag["object"]["sha"] == os.environ["GITHUB_SHA"])
         doc = json.loads(base64.b64decode(tag["message"].split(".")[1], validate=True))
-        trusted(os.environ["GITHUB_SHA"], doc["tested"], doc["checks"])
+        trusted(os.environ["GITHUB_SHA"], doc["tested"], doc["checks"], doc["issued"])
     else:
         sys.exit("Expected preflight, review-check PR LOGIN, owner-text, owner-check, check-294 or verify")

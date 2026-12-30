@@ -3,6 +3,7 @@ on: workflow_dispatch
 permissions:
   contents: read
   actions: read
+  deployments: read
   pull-requests: read
 jobs:
   inspect:
@@ -33,3 +34,7 @@ jobs:
         env:
           MOSAPI_TOKEN: ${{ secrets.MOSAPI_TOKEN }}
         run: python3 -B -m tools.release.mosapi_preflight
+      - name: Recheck delivery journal and writers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B -m tools.release.version_pr delivery-check
