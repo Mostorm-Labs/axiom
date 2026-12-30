@@ -140,12 +140,29 @@ public:
   return surface_ && windowSurface_ && !presentationFailed_ && !completion_->abandoned.load();
  }
  SkSurface* acquire() noexcept {return ready() && makeCurrent(window_)?surface_.get():nullptr;}
- bool present(bool drawContent) noexcept {
+ bool present(bool drawContent, bool overlay) noexcept {
   if(!acquire())return false;
-  auto* canvas=windowSurface_->getCanvas();
-  canvas->clear(SK_ColorTRANSPARENT);
-  if(drawContent)canvas->drawImage(surface_->makeImageSnapshot(),0,0);
-  context_->flushAndSubmit(windowSurface_.get(),GrSyncCpu::kNo);
+  if(overlay && drawContent){
+   // The retained preview and the EGL back buffer have identical dimensions
+   // and bottom-left origins. Copy RGBA directly. Sampling the retained image
+   // can turn transparent texels into opaque black on Mali after navigation.
+   const auto target=SkSurfaces::GetBackendRenderTarget(
+       surface_.get(),SkSurface::BackendHandleAccess::kFlushRead);
+   GrGLFramebufferInfo info{};
+   if(!GrBackendRenderTargets::GetGLFramebufferInfo(target,&info) || !info.fFBOID)return false;
+   const auto w=surface_->width(),h=surface_->height();
+   glBindFramebuffer(GL_READ_FRAMEBUFFER,info.fFBOID);
+   glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
+   glDisable(GL_SCISSOR_TEST);
+   glBlitFramebuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+   context_->resetContext(kRenderTarget_GrGLBackendState|kView_GrGLBackendState);
+   if(glGetError()!=GL_NO_ERROR)return false;
+  }else{
+   auto* canvas=windowSurface_->getCanvas();
+   canvas->clear(SK_ColorTRANSPARENT);
+   if(drawContent)canvas->drawImage(surface_->makeImageSnapshot(),0,0);
+   context_->flushAndSubmit(windowSurface_.get(),GrSyncCpu::kNo);
+  }
   if(eglSwapBuffers(display_,window_)==EGL_TRUE)return true;
   presentationFailed_=true;
   checkEglLoss();
@@ -165,7 +182,7 @@ class Surface final : public render::SkiaSurfaceProvider {
  const std::thread::id thread_=std::this_thread::get_id();
 
  bool composite() noexcept {
-  if(!gpu_ || !gpu_->present(!overlay_ || visible_))return false;
+  if(!gpu_ || !gpu_->present(!overlay_ || visible_,overlay_))return false;
   ++presents_;
   return true;
  }
