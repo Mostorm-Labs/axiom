@@ -294,6 +294,15 @@ void checkCommittedEraseHandoff() {
     shape.properties.entries.push_back({0x100U,semantic::FillStyleValue{semantic::SolidFill{{0,0,1,1}}}});
     const auto projection = projectRuntimeScene({&shape,1},semantic::SemanticGeneration{2});
     entries.push_back({projection.records.front(),true,ShapeReferenceCommand{std::get<semantic::ShapeContent>(shape.content)}});
+    // The host inserts an image below the existing ink. A colored shape
+    // exercises the same traversal without a platform image provider.
+    shape.id = ObjectId::fromUint64(6);
+    shape.content = semantic::ShapeContent{0,150,100};
+    shape.properties.entries.clear();
+    shape.properties.entries.push_back({0x100U,semantic::FillStyleValue{semantic::SolidFill{{0,1,0,1}}}});
+    const auto under = projectRuntimeScene({&shape,1},semantic::SemanticGeneration{2});
+    entries.insert(entries.begin(),ReferenceTraversalEntry{under.records.front(),true,
+        ShapeReferenceCommand{std::get<semantic::ShapeContent>(shape.content)}});
     entries.push_back(stroke(5,100));
     const auto demand = make(6);
     const auto submitted = renderer.submissionCount();

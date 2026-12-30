@@ -414,6 +414,13 @@ struct SkiaRenderer::NavigationCache final {
                               SkCanvas& canvas, SkiaRenderer& owner, internal::SkiaGpuLifetime& gpu) {
         if (!preview.backdropObjects && !hasBackgroundPattern(background)) return true;
         if (eraseBackdrop) return eraseBackdropPixels.markGpuUse();
+        return buildEraseBackdrop(preview, plan, canvas, owner, gpu, sources->entries.size(),
+                                  eraseBackdropPixels, eraseBackdrop);
+    }
+
+    bool buildEraseBackdrop(const ErasePreview& preview, const FramePlan& plan, SkCanvas& canvas,
+                            SkiaRenderer& owner, internal::SkiaGpuLifetime& gpu, std::size_t end,
+                            resources::ResourceLease& pixels, sk_sp<SkShader>& result) const {
         const auto bytes = image->imageInfo().computeMinByteSize();
         if (bytes > owner.renderCacheOptions_.maxBytes) return false;
         const auto token = owner.resourceBudget_->reserve(resources::ResourceClass::kNavigation, bytes, true);
@@ -425,7 +432,7 @@ struct SkiaRenderer::NavigationCache final {
         auto& dst = *paper->getCanvas();
         internal::drawReferenceBackgroundToSkCanvas(dst, plan);
         if (preview.backdropObjects)
-            internal::drawValidatedReferenceRangeToSkCanvas(dst, plan, 0, sources->entries.size(),
+            internal::drawValidatedReferenceRangeToSkCanvas(dst, plan, 0, end,
                 owner.images_, &owner.textResources_, false, nullptr, nullptr);
         // Cancel the sweep's world-to-device transform for 1:1 sampling.
         setInkTransform(dst);
@@ -435,8 +442,8 @@ struct SkiaRenderer::NavigationCache final {
         if (!snapshot) return false;
         auto shader = snapshot->makeShader(SkSamplingOptions{}, inverse);
         if (!shader) return false;
-        eraseBackdropPixels = std::move(backdropLease);
-        eraseBackdrop = std::move(shader);
+        pixels = std::move(backdropLease);
+        result = std::move(shader);
         return true;
     }
 
@@ -486,9 +493,10 @@ struct SkiaRenderer::NavigationCache final {
         return bool(tail.image);
     }
 
-    // The saved plane can predate an ordered suffix of non-ink objects.
-    // Reconstruct the prefix at full sweep coverage, then paint that suffix
-    // once, above the cuts. The post-cut stroke stays on its preview surface.
+    // New pictures can be *below* the saved strokes in painter order.
+    // Prove the old sources as an ordered subsequence, then reconstruct the
+    // current non-ink scene inside the sweeps. Only objects strictly above
+    // the entire retained plane can be painted over it outside the cuts.
     bool drawCommittedErase(const CommittedErase& proof, const FramePlan& plan,
                             SkCanvas& canvas, SkiaRenderer& owner, internal::SkiaGpuLifetime& gpu) {
         const auto& entries = plan.referenceDrawList.entries;
@@ -503,27 +511,40 @@ struct SkiaRenderer::NavigationCache final {
         }
         if (end < capturedEntries || end - capturedEntries > 64) return false;
         ErasePreview preview;
-        std::size_t added = 0;
+        std::size_t added = 0, prior = 0, suffix = 0;
         for (std::size_t i = 0; i < end; ++i) {
             const auto& entry = entries[i];
             if (entry.presentationOpacity != 1 || entry.presentationEraseActive ||
                 !entry.presentationEraseMasks.empty() || entry.record.placement.parent_id) return false;
-            if (i >= capturedEntries) {
+            if (prior == capturedEntries || sources->entries[prior].record.objectId != entry.record.objectId) {
                 if (!entry.record.eraseMasks.empty() || entry.geometryChunked ||
                     !(std::holds_alternative<ImageReferenceCommand>(entry.command) ||
                       std::holds_alternative<ShapeReferenceCommand>(entry.command) ||
                       std::holds_alternative<RichTextReferenceCommand>(entry.command))) return false;
+                if (prior < capturedEntries && ++preview.backdropObjects > 64) return false;
                 continue;
             }
-            const auto& old = sources->entries[i];
+            const auto& old = sources->entries[prior++];
+            suffix = i + 1;
             if (!preview.include(old, entry, true)) return false;
             added += entry.record.eraseMasks.size() - old.record.eraseMasks.size();
         }
-        if (added != proof.targets || !preview.count || preview.count > proof.cuts ||
-            !prepareEraseBackdrop(preview, plan, canvas, owner, gpu)) return false;
+        if (prior != capturedEntries || added != proof.targets || !preview.count ||
+            preview.count > proof.cuts) return false;
+        // The source's live backdrop can predate these inserted resources.
+        // Keep the current one local to this submission and its GPU fence.
+        resources::ResourceLease pixels;
+        sk_sp<SkShader> paper;
+        if ((preview.backdropObjects || hasBackgroundPattern(background)) &&
+            !buildEraseBackdrop(preview, plan, canvas, owner, gpu, suffix, pixels, paper)) return false;
         gpu.touch();
-        drawErasePreview(canvas, preview);
-        internal::drawValidatedReferenceRangeToSkCanvas(canvas, plan, capturedEntries, end,
+        drawScenePixels(canvas);
+        {
+            SkAutoCanvasRestore restore(&canvas, true);
+            setInkTransform(canvas);
+            preview.draw(canvas, backgroundColor(background), paper);
+        }
+        internal::drawValidatedReferenceRangeToSkCanvas(canvas, plan, suffix, end,
             owner.images_, &owner.textResources_);
         return true;
     }
