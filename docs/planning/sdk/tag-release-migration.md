@@ -70,55 +70,15 @@ edge to the existing publisher: a rehearsal failure does **not** stop that
 publisher. Keep the flag unset until the migration is explicitly ready for an
 authorized rehearsal; no branch, PR or manual event can run the shadow job.
 
-## Independent tag protection policy service (not deployed)
-
-GitHub's ruleset history and version APIs require repository Administration
-write permission, and the read-only current ruleset response does not disclose
-its bypass actors. A ruleset ID or timestamp alone therefore cannot prove that
-an administrator-reviewed no-bypass policy remains in force. The current
-admission fails closed when that evidence is unavailable.
-
-`policy_attestation.py` implements only the consumer side of an alternative:
-a separate, controlled service checks the current ruleset with an isolated
-GitHub App identity, then signs a short-lived conclusion. The service needs
-repository Administration write permission to read the complete GitHub response;
-that is real write authority even when its implementation only performs GETs.
-The App credential and signing key must remain inside the service, never in
-candidate code, producer jobs, publishers, or GitHub Actions secrets. Restrict
-its installation to this repository, protect and audit its deployment and
-access, and revoke it when no longer needed.
-
-Before issuing an allow, the service must independently authenticate the exact
-trusted release workflow invocation, verify the live repository, tag target,
-main SHA, run, first attempt and Build, and fetch the complete active repository
-ruleset including an explicitly empty bypass list, exact tag coverage, and
-update/deletion restrictions. It must not sign on unknown, missing, partial or
-stale evidence. It must bind those identities and the caller's fresh random
-challenge to a signed allow, and expire it within 120 seconds. The caller
-verifies the signature against a separately pinned public key from protected,
-reviewed configuration; it never trusts a key delivered with the response. A
-fresh request is required immediately before any external publication, alongside
-all existing same-run, tag, package, regression and cleanup gates. Short-lived
-claims do not lock settings or eliminate a concurrent administrator change.
-
-A one-time setup must deploy and independently review the service, restrict its
-App installation and network access, establish a reviewed public-key pin and key
-rotation/revocation procedure, and verify its live failure modes. The local
-module has no service transport, no OIDC authorization implementation, no
-production key, and no publication integration. Until those exist and are
-verified, the new release path must reject admission; the existing publisher
-has not been replaced. Do not provision these resources as part of local tests.
-
 ## One-time configuration to plan and verify before cutover
 
 - Protect `v*` tags with an active repository ruleset that restricts updates
   and deletions without bypass actors, and restrict tag creation to maintainers.
   The rehearsal accepts the exact `refs/tags/v*` rule with no exclusions.
-- Configure the fixed `axiom-release-preflight`, `axiom-release-producer`,
-  `axiom-release-verify` and `axiom-release-publish` environments with no
-  administrator bypass and exactly one custom tag deployment policy named
-  `v*`; provision a separately scoped read-only `AXIOM_REGISTRY_READ_TOKEN`.
-  Verify environment, branch, tag, and token restrictions through the live API.
+- Configure the fixed `axiom-release` environment with no administrator bypass
+  and one custom tag deployment policy named `v*`; provision a separately
+  scoped read-only `AXIOM_REGISTRY_READ_TOKEN`. Verify environment, branch,
+  tag, and token restrictions through the live API before using them.
 - Establish fixed protected signing and publisher environments, narrow GitHub
   permissions, approved signing identities and independent registry readback.
   No publication token may be given to the admission or untrusted build jobs.
