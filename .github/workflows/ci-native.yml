@@ -69,9 +69,8 @@ jobs:
         run: |
           set -euo pipefail
           build="out/ci-native-build-$TARGET"
-          # The scene oracle is a host-executed POST_BUILD dependency; this
-          # graph cross-compiles for Android and runs only the preview on-device.
-          cmake -S . -B "$build" -DBUILD_TESTING=ON -DCANVAS_RF01_BUILD_TESTS=OFF
+          # Keep host test graphs disabled while opting into this device test.
+          cmake -S . -B "$build" -DAXIOM_BUILD_ANDROID_PREVIEW_TEST=ON
           cmake --build "$build" --target axiom_android_preview_tests --parallel 6
           python -m tools.ci.android_preview record "$build/sdk/native/axiom_android_preview_tests" out/ci-android-preview
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
