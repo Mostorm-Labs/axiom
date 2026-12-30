@@ -28,16 +28,17 @@ class NotificationStatus:
         for status in selected:
             if (status.get('creator', {}).get('id') != 41898282
                     or status.get('creator', {}).get('login') != 'github-actions[bot]'
-                    or status.get('target_url') != self.url or status.get('state') not in ('pending', 'success')):
+                    or status.get('target_url') != self.url or status.get('state') not in ('pending', 'success', 'failure')):
                 raise ValueError('Untrusted notification status')
         return [status['state'] for status in selected]
 
     def write(self, context, state):
         self.validate_context(context)
-        if state not in ('pending', 'success'):
+        if state not in ('pending', 'success', 'failure'):
             raise ValueError('Invalid notification status state')
         payload = {'state':state, 'context':context, 'target_url':self.url,
-                   'description':'Axiom release notification ' + ('claimed' if state == 'pending' else 'accepted')}
+                   'description':'Axiom release notification ' + {'pending':'claimed','success':'accepted',
+                                                                    'failure':'reconciled not delivered'}[state]}
         body = json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()
         client = self.connection('api.github.com', timeout=30)
         try:

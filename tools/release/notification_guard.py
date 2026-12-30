@@ -21,6 +21,24 @@ def context(identity, manifest_digest):
     return 'axiom-release-notification/' + digest
 
 
+def state(history):
+    """Validate an append-only sequence of claimed and reconciled sends."""
+    if not isinstance(history, list):
+        raise ValueError('Untrusted notification claim')
+    expected = 'pending'
+    for index, item in enumerate(history):
+        if expected == 'pending':
+            if item != 'pending': raise ValueError('Ambiguous notification claim')
+            expected = 'outcome'
+        elif item == 'failure':
+            expected = 'pending'
+        elif item == 'success' and index == len(history)-1:
+            return 'sent'
+        else:
+            raise ValueError('Ambiguous notification claim')
+    return 'unknown' if expected == 'outcome' else 'clear'
+
+
 def send_once(*, identity, facts, manifest_digest, release_id, verify_published, claims, claim, send, complete):
     if (not parallel_policy.ready('publish', identity, facts)
             or type(release_id) is not int or release_id < 1):
@@ -30,20 +48,35 @@ def send_once(*, identity, facts, manifest_digest, release_id, verify_published,
     if verify_published(identity, release_id, manifest_digest) is not True:
         raise ValueError('Publication readback failed')
     history = claims(name)
-    if not isinstance(history, list) or any(item not in ('pending', 'success') for item in history):
-        raise ValueError('Untrusted notification claim')
-    if history == ['pending', 'success']:
+    current = state(history)
+    if current == 'sent':
         return 'already-sent'
-    if history == ['pending']:
+    if current == 'unknown':
         return 'delivery-unknown'
-    if history:
-        raise ValueError('Ambiguous notification claim')
     # Claim creation must be durable and globally serialized per release.
     claim(name)
-    if claims(name) != ['pending']:
+    if claims(name) != history + ['pending']:
         raise ValueError('Notification claim not established')
     send()
     complete(name)
-    if claims(name) != ['pending', 'success']:
+    if claims(name) != history + ['pending', 'success']:
         raise ValueError('Notification completion not established')
     return 'sent'
+
+
+def reconcile(*, identity, facts, manifest_digest, release_id, verify_published, claims, record, decision):
+    """Record an authorized operator's observation without sending a webhook."""
+    if (not parallel_policy.ready('publish', identity, facts) or type(release_id) is not int or release_id < 1
+            or decision not in ('delivered', 'not-delivered')):
+        raise ValueError('Unverified notification reconciliation')
+    name = context(identity, manifest_digest)
+    if verify_published(identity, release_id, manifest_digest) is not True:
+        raise ValueError('Publication readback failed')
+    history = claims(name)
+    if state(history) != 'unknown':
+        raise ValueError('No ambiguous notification to reconcile')
+    outcome = 'success' if decision == 'delivered' else 'failure'
+    record(name, outcome)
+    if claims(name) != history + [outcome]:
+        raise ValueError('Notification reconciliation was not recorded')
+    return decision

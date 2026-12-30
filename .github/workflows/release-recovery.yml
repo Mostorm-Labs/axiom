@@ -18,6 +18,20 @@ on:
         description: Original unchanged vX.Y.Z tag
         required: true
         type: string
+      operation:
+        description: Resume a batch, retry a notification, or record a confirmed delivery observation
+        required: true
+        type: choice
+        default: resume
+        options: [resume, notify, delivered, not-delivered]
+      publication_run:
+        description: Successful publisher run ID, required for notification operations
+        required: false
+        type: string
+      publication_attempt:
+        description: Exact successful publisher attempt, required for notification operations
+        required: false
+        type: string
 
 permissions: {}
 concurrency:
@@ -28,11 +42,11 @@ jobs:
   resume:
     name: Resume same-batch publication
     if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && github.event.inputs.operation == 'resume' && github.ref == 'refs/heads/main' &&
       github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
       github.run_attempt > 0 && github.triggering_actor == github.actor
     runs-on: ubuntu-24.04
-    environment: axiom-release-recovery
+    environment: axiom-release-publish
     timeout-minutes: 45
     permissions:
       contents: write
@@ -121,7 +135,7 @@ jobs:
       github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
       github.run_attempt > 0 && github.triggering_actor == github.actor && needs.resume.result == 'success'
     runs-on: ubuntu-24.04
-    environment: axiom-release-recovery-notify
+    environment: axiom-release-notify
     timeout-minutes: 10
     permissions:
       contents: read
@@ -163,6 +177,69 @@ jobs:
           MANIFEST_DIGEST: ${{ needs.resume.outputs.manifest_digest }}
         run: python3 -m tools.release.publication_notice
       - name: Remove recovery notification staging
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import os, pathlib, re, shutil
+          run = os.environ['GITHUB_RUN_ID']
+          workspace = pathlib.Path(os.environ['GITHUB_WORKSPACE'])
+          if not re.fullmatch('[1-9][0-9]*', run) or not workspace.is_absolute():
+              raise SystemExit('Invalid notification cleanup scope')
+          for path in (workspace/('w'+run), workspace/('g'+run)):
+              if path.is_symlink(): raise SystemExit('Unexpected notification cleanup link')
+              if path.exists(): shutil.rmtree(path)
+              if path.exists() or path.is_symlink(): raise SystemExit('Notification cleanup failed')
+          PYTHON
+
+  notify-only:
+    name: Reconcile or retry release notification
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      contains(fromJSON('["notify","delivered","not-delivered"]'), github.event.inputs.operation) &&
+      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
+      github.run_attempt > 0 && github.triggering_actor == github.actor
+    runs-on: ubuntu-24.04
+    environment: axiom-release-notify
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      statuses: write
+    steps:
+      - name: Checkout trusted notification recovery control
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: g${{ github.run_id }}
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Authenticate original release for notification recovery
+        id: admission
+        working-directory: g${{ github.run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m tools.release.recovery_admission notify-only
+      - name: Checkout authenticated original history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ steps.admission.outputs.sha }}
+          path: w${{ github.run_id }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            sdk
+            packages/axiom-mcp
+      - name: Reconcile or retry only the notification
+        working-directory: w${{ github.run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WECOM_ROBOTS_KEY: ${{ github.event.inputs.operation == 'notify' && secrets.WECOM_ROBOTS_KEY || '' }}
+          AXIOM_AUTO_NOTIFY: 'true'
+        run: python3 -m tools.release.notification_recovery
+      - name: Remove notification recovery staging
         if: always()
         shell: bash
         run: |

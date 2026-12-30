@@ -52,7 +52,7 @@ class RecoverReleaseTests(unittest.TestCase):
     def test_main_only_workflow_guards_before_source_and_secrets(self):
         root = Path(recover_release.__file__).resolve().parents[2]
         workflow = (root/'.github/workflows/release-recovery.yml').read_text()
-        for text in ("github.ref == 'refs/heads/main'", 'environment: axiom-release-recovery',
+        for text in ("github.ref == 'refs/heads/main'", 'environment: axiom-release-publish',
                      'group: axiom-formal-publication', 'python3 -m tools.release.recover_release',
                      'checks: read', 'contents: write'):
             self.assertIn(text, workflow)

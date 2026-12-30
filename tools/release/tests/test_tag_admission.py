@@ -19,7 +19,7 @@ class TagAdmission(unittest.TestCase):
             environment={"name": tag_admission.ENVIRONMENT, "can_admins_bypass": False,
                          "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
                          "protection_rules": [{"type": "branch_policy"}]},
-            policies={"total_count": 1, "branch_policies": [{"type": "tag", "name": "v*"}]},
+            policies={"total_count": 2, "branch_policies": [{"type": "tag", "name": "v*"}, {"type": "branch", "name": "main"}]},
             releases=[], package_status={key + "@" + value: "available" for key, value in self.coordinates.items()})
 
     def admit(self, args=None):
@@ -73,6 +73,20 @@ class TagAdmission(unittest.TestCase):
         for args in variants:
             with self.subTest(args=args), self.assertRaises(ValueError):
                 self.admit(args)
+
+    def test_fixed_environments_allow_only_tag_and_required_main_recovery(self):
+        base = copy.deepcopy(self.args['environment'])
+        tag_only = {'total_count':1,'branch_policies':[{'type':'tag','name':'v*'}]}
+        both = copy.deepcopy(self.args['policies'])
+        for name in tag_admission.FIXED_ENVIRONMENTS:
+            env = base | {'name':name}
+            expected = both if name in ('axiom-release-publish','axiom-release-notify') else tag_only
+            tag_admission.protected_environment(env, expected, name)
+            with self.assertRaises(ValueError):
+                tag_admission.protected_environment(env, tag_only if expected is both else both, name)
+        bad = copy.deepcopy(both)
+        bad['branch_policies'][1]['name'] = '*'
+        with self.assertRaises(ValueError): tag_admission.protected_environment(base,bad)
 
     def test_unrelated_draft_does_not_block_a_new_release(self):
         args = copy.deepcopy(self.args)

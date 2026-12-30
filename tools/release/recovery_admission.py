@@ -13,7 +13,7 @@ from tools.release import recovery_state, round_evidence, tag_admission, trusted
 
 def collect(event, *, api, role='resume'):
     try:
-        if role not in ('resume', 'notify'):
+        if role not in ('resume', 'notify', 'notify-only'):
             raise ValueError('Invalid recovery role')
         repo = tag_admission.REPOSITORY
         control, sha, ref = event['control_sha'], event['sha'], event['tag_ref']
@@ -45,7 +45,8 @@ def collect(event, *, api, role='resume'):
                 or current['actor']['login'] != event['actor'] or current['triggering_actor']['login'] != event['actor']):
             raise ValueError('Untrusted recovery run')
         jobs = recovery_state.items(api, f"actions/runs/{event['run_id']}/attempts/{event['attempt']}/jobs", 'jobs')
-        name = 'Resume same-batch publication' if role == 'resume' else 'Notify recovered release'
+        name = {'resume':'Resume same-batch publication', 'notify':'Notify recovered release',
+                'notify-only':'Reconcile or retry release notification'}[role]
         current_jobs = [job for job in jobs if job['name'] == name]
         if len(current_jobs) != 1:
             raise ValueError('Missing or ambiguous recovery job')
@@ -78,7 +79,8 @@ def collect(event, *, api, role='resume'):
 def event_from_environment(environ):
     payload = json.loads(Path(environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8'))
     inputs = payload.get('inputs')
-    if (not isinstance(inputs, dict) or set(inputs) != {'source_run', 'source_attempt', 'reviewed_sha', 'tag'}
+    if (not isinstance(inputs, dict) or not {'source_run', 'source_attempt', 'reviewed_sha', 'tag'} <= set(inputs)
+            or set(inputs) - {'source_run', 'source_attempt', 'reviewed_sha', 'tag', 'operation', 'publication_run', 'publication_attempt'}
             or not isinstance(inputs['source_run'], str) or not re.fullmatch('[1-9][0-9]*', inputs['source_run'])
             or not isinstance(inputs['source_attempt'], str) or not re.fullmatch('[1-9][0-9]*', inputs['source_attempt'])
             or not isinstance(inputs['reviewed_sha'], str) or not re.fullmatch(tag_admission.SHA, inputs['reviewed_sha'])

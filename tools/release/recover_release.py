@@ -49,6 +49,8 @@ def main(environ):
             print('release_id=' + str(release_id), file=stream)
             print('manifest_digest=' + digest, file=stream)
             print('delivery_files=' + json.dumps(payload, separators=(',', ':')), file=stream)
+    print('::notice::Verified recovered batch ' + str(identity['run']) + '/' + str(identity['attempt']) +
+          '/' + identity['sha'] + '/' + digest + '/' + str(release_id))
     print('Verified original registry and GitHub batch recovery')
 
 

@@ -40,8 +40,8 @@ class TagSnapshot(unittest.TestCase):
         for name in tag_admission.FIXED_ENVIRONMENTS:
             self.paths["environments/" + name] = fixture.args["environment"] | {"name": name}
             self.paths["environments/" + name + "/deployment-branch-policies?per_page=100"] = (
-                {"total_count": 1, "branch_policies":[{"name":"main", "type":"branch"}]}
-                if name in ('axiom-release-recovery', 'axiom-release-recovery-notify') else fixture.args["policies"])
+                fixture.args["policies"] if name in ('axiom-release-publish', 'axiom-release-notify') else
+                {"total_count": 1, "branch_policies":[{"name":"v*", "type":"tag"}]})
 
     def run_snapshot(self, event=None):
         def read(path):
@@ -117,7 +117,7 @@ class TagSnapshot(unittest.TestCase):
         sdk = wrapper.split('  sdk:', 1)[1].split('  preview-source:', 1)[0]
         self.assertIn('needs: shadow-admission', sdk)
         self.assertIn("needs.shadow-admission.result == 'success'", sdk)
-        self.assertIn("vars.AXIOM_RELEASE_SHADOW != 'true'", sdk)
+        self.assertNotIn("vars.AXIOM_RELEASE_SHADOW", sdk)
         self.assertIn('!cancelled()', sdk)
 
     def test_untrusted_event_cannot_reach_api(self):

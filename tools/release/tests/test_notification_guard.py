@@ -45,3 +45,29 @@ class NotificationGuardTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.invoke(**changes)
         self.assertEqual(self.sends, 0)
+
+    def test_pending_observation_requires_exact_evidence_and_never_sends(self):
+        self.history.append('pending')
+        args = dict(identity=self.world.identity, facts=self.world.facts, manifest_digest='a'*64,
+                    release_id=10, verify_published=lambda *_:True, claims=lambda _:list(self.history),
+                    record=lambda _, value:self.history.append(value))
+        with self.assertRaises(ValueError):
+            notification_guard.reconcile(**(args | {'verify_published':lambda *_:False}), decision='delivered')
+        self.assertEqual(self.history, ['pending'])
+        self.assertEqual(notification_guard.reconcile(**args, decision='delivered'), 'delivered')
+        self.assertEqual(self.invoke(), 'already-sent')
+        self.assertEqual(self.sends, 0)
+        with self.assertRaises(ValueError): notification_guard.reconcile(**args, decision='not-delivered')
+
+    def test_confirmed_not_delivered_allows_one_independent_retry(self):
+        self.history.append('pending')
+        args = dict(identity=self.world.identity, facts=self.world.facts, manifest_digest='a'*64,
+                    release_id=10, verify_published=lambda *_:True, claims=lambda _:list(self.history),
+                    record=lambda _, value:self.history.append(value))
+        self.assertEqual(notification_guard.reconcile(**args, decision='not-delivered'), 'not-delivered')
+        self.assertEqual(self.invoke(), 'sent')
+        self.assertEqual(self.invoke(), 'already-sent')
+        self.assertEqual((self.history, self.sends), (['pending','failure','pending','success'], 1))
+        for invalid in (['failure'], ['pending','success','pending'], ['pending','failure','failure']):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                notification_guard.state(invalid)
