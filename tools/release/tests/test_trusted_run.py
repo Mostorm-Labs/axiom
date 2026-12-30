@@ -13,7 +13,7 @@ class TrustedRun(unittest.TestCase):
                           workflow_sha=self.sha, workflow_ref='Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@refs/tags/v3.1.0',
                           control_sha=self.sha, control_ref='Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@refs/heads/main',
                           actor='alice', triggering_actor='alice', actor_id=55, run_id=42, attempt=1, build=17,
-                          runner_name='windows-ci-01')
+                          runner_name='windows-ci-01', runner_environment='self-hosted', runner_os='Windows', runner_arch='X64')
         run = dict(id=42, run_attempt=1, run_number=17, head_sha=self.sha, head_branch='v3.1.0', event='push',
                    path='.github/workflows/sdk-preview-release.yml', status='in_progress',
                    repository={'id': 1306396623}, head_repository={'id': 1306396623},
@@ -110,7 +110,8 @@ class TrustedRun(unittest.TestCase):
                        GITHUB_WORKFLOW_REF=e['workflow_ref'], CONTROL_SHA=e['control_sha'], CONTROL_REF=e['control_ref'],
                        GITHUB_ACTOR=e['actor'], GITHUB_ACTOR_ID=str(e['actor_id']), GITHUB_TRIGGERING_ACTOR=e['triggering_actor'],
                        GITHUB_RUN_ID=str(e['run_id']), GITHUB_RUN_ATTEMPT=str(e['attempt']),
-                       GITHUB_RUN_NUMBER=str(e['build']), RUNNER_NAME=e['runner_name'], GH_TOKEN='synthetic',
+                       GITHUB_RUN_NUMBER=str(e['build']), RUNNER_NAME=e['runner_name'], RUNNER_ENVIRONMENT=e['runner_environment'],
+                       RUNNER_OS=e['runner_os'], RUNNER_ARCH=e['runner_arch'], GH_TOKEN='synthetic',
                        GITHUB_OUTPUT=str(output))
             with patch('tools.release.github_read.GitHubRead') as reader:
                 reader.return_value.api.side_effect = lambda path: copy.deepcopy(self.paths[path])
@@ -121,6 +122,20 @@ class TrustedRun(unittest.TestCase):
             event_path.write_text('{}')
             with self.assertRaises(ValueError):
                 trusted_run.event_from_environment(env)
+
+    def test_hosted_roles_require_github_linux_assignment(self):
+        for role, (name, control) in trusted_run.HOSTED.items():
+            event = self.event | {'runner_name':'GitHub Actions 23', 'runner_environment':'github-hosted',
+                                  'runner_os':'Linux', 'runner_arch':'X64',
+                                  'control_ref':'Mostorm-Labs/axiom/.github/workflows/'+control+'@refs/heads/main'}
+            self.jobs['jobs'][1].update(name=name, runner_id=1001, runner_name='GitHub Actions 23',
+                                        runner_group_name='GitHub Actions', labels=['ubuntu-24.04'])
+            with self.subTest(role=role):
+                self.assertEqual(self.admit(event, role)['run'], 42)
+                with self.assertRaises(ValueError):
+                    self.admit(event | {'runner_environment':'self-hosted'}, role)
+                with self.assertRaises(ValueError):
+                    self.admit(event | {'runner_name':'other'}, role)
 
     def test_apple_assignment_requires_exact_host_and_control(self):
         event = self.event | {'runner_name':'mac-ci-arm64-03-Gin',

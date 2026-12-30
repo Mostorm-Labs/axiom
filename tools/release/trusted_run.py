@@ -16,6 +16,15 @@ HOSTS = {'windows': (464, 'windows-ci-01', 'windows-build-signing',
                    'sdk / native-sdk / native (apple)')}
 
 
+HOSTED = {
+    'web': ('sdk / Build and verify web', 'sdk-execute.yml'),
+    'protocol': ('sdk / protocol-candidate', 'sdk-execute.yml'),
+    'regression': ('sdk / full-regression / admit', 'main-regression.yml'),
+    'owner': ('sdk / mac-owner / hosted', 'sdk-route.yml'),
+    'g0': ('sdk / release-conformance / hosted', 'sdk-route.yml'),
+}
+
+
 def ancestor(api, sha, main):
     if sha == main:
         return True
@@ -28,7 +37,7 @@ def admit(event, role, *, api):
     try:
         sha, ref, actor = event['sha'], event['ref'], event['actor']
         control = event['control_sha']
-        if (role not in HOSTS or event['repository'] != tag_admission.REPOSITORY
+        if (role not in HOSTS and role not in HOSTED or event['repository'] != tag_admission.REPOSITORY
                 or type(event['repository_id']) is not int or event['repository_id'] != tag_admission.REPOSITORY_ID
                 or event['event'] not in ('push', 'workflow_dispatch') or event['deleted'] is not False
                 or event['forced'] is not False or not isinstance(sha, str) or not re.fullmatch(tag_admission.SHA, sha)
@@ -37,7 +46,8 @@ def admit(event, role, *, api):
                 or event['workflow_sha'] != sha
                 or event['workflow_ref'] != tag_admission.REPOSITORY + '/.github/workflows/sdk-preview-release.yml@' + ref
                 or event['control_ref'] != tag_admission.REPOSITORY + '/.github/workflows/' +
-                   ('sdk-execute.yml' if role == 'windows' else 'rn-execute.yml') + '@refs/heads/main'
+                   ('sdk-execute.yml' if role == 'windows' else 'rn-execute.yml' if role == 'apple'
+                    else HOSTED[role][1]) + '@refs/heads/main'
                 or event['triggering_actor'] != actor or type(event['actor_id']) is not int
                 or type(event['run_id']) is not int or event['run_id'] < 1
                 or type(event['attempt']) is not int or event['attempt'] != 1
@@ -73,16 +83,22 @@ def admit(event, role, *, api):
         step = [item for item in admission[0]['steps'] if item['name'] == 'Verify read-only tag admission']
         if len(step) != 1 or step[0]['status'] != 'completed' or step[0]['conclusion'] != 'success':
             raise ValueError('Missing trusted tag admission step')
-        runner_id, runner_name, group, labels, job_name = HOSTS[role]
+        job_name = HOSTS[role][4] if role in HOSTS else HOSTED[role][0]
         assigned = [job for job in jobs if job['name'] == job_name and job['status'] == 'in_progress']
         if (len(assigned) != 1 or assigned[0]['run_id'] != event['run_id']
                 or assigned[0]['run_attempt'] != event['attempt'] or assigned[0]['head_sha'] != sha
-                or (assigned[0]['runner_id'], assigned[0]['runner_name'], assigned[0]['runner_group_name'])
-                   != (runner_id, runner_name, group)
-                or not labels <= set(assigned[0]['labels'])):
+                or assigned[0]['runner_name'] != event['runner_name']):
             raise ValueError('Untrusted producer assignment')
-        if event['runner_name'] != runner_name:
-            raise ValueError('Unexpected local runner')
+        if role in HOSTS:
+            runner_id, runner_name, group, labels, _ = HOSTS[role]
+            if ((assigned[0]['runner_id'], assigned[0]['runner_name'], assigned[0]['runner_group_name'])
+                    != (runner_id, runner_name, group) or not labels <= set(assigned[0]['labels'])):
+                raise ValueError('Unexpected local runner')
+        elif (event['runner_environment'] != 'github-hosted' or event['runner_os'] != 'Linux'
+                or event['runner_arch'] != 'X64' or assigned[0]['runner_group_name'] != 'GitHub Actions'
+                or type(assigned[0]['runner_id']) is not int or assigned[0]['runner_id'] < 1
+                or 'ubuntu-24.04' not in assigned[0]['labels']):
+            raise ValueError('Unexpected hosted runner')
         return dict(run=event['run_id'], attempt=event['attempt'], sha=sha, ref=ref, build=event['build'])
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError('Missing release producer evidence') from error
@@ -102,7 +118,8 @@ def event_from_environment(environ):
                 actor=environ['GITHUB_ACTOR'], actor_id=int(environ['GITHUB_ACTOR_ID']),
                 triggering_actor=environ['GITHUB_TRIGGERING_ACTOR'], run_id=int(environ['GITHUB_RUN_ID']),
                 attempt=int(environ['GITHUB_RUN_ATTEMPT']), build=int(environ['GITHUB_RUN_NUMBER']),
-                runner_name=environ['RUNNER_NAME'])
+                runner_name=environ['RUNNER_NAME'], runner_environment=environ['RUNNER_ENVIRONMENT'],
+                runner_os=environ['RUNNER_OS'], runner_arch=environ['RUNNER_ARCH'])
 
 
 def main(role, environ):
@@ -120,8 +137,8 @@ def main(role, environ):
 if __name__ == '__main__':
     import os
     import sys
-    if len(sys.argv) != 2 or sys.argv[1] not in HOSTS:
-        sys.exit('Expected windows or apple producer')
+    if len(sys.argv) != 2 or sys.argv[1] not in (HOSTS | HOSTED):
+        sys.exit('Expected a release producer role')
     try:
         main(sys.argv[1], os.environ)
     except Exception:
