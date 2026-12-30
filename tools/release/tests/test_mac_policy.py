@@ -67,9 +67,13 @@ class MacPolicy(TestCase):
                 policy.plan(env | change)
 
     def test_linux_storage_modes_pin_hosted_ubuntu_while_keeping_protection(self):
-        # protocol_publish and web_preview=publish keep formal protection/storage checks and pin hosted.
+        # protocol_publish and web_preview=publish keep formal protection/storage checks, pin Ubuntu coordinator,
+        # and preserve local Mac validation target (02/03/pool) for G0/G1 instead of forcing macos-15.
+        for mode, allowed, expected_val in [('02', '02', '02'), ('03', '03', '03'), ('local-first', '02,03', 'pool')]:
+            pub = dict(self.env, MODE=mode, CAPABLE=allowed, LINUX_STORAGE='true')
+            self.assertEqual(policy.plan(pub), 'hosted')
+            self.assertEqual(policy.validation_target(pub), expected_val)
         pub = dict(self.env, MODE='02', CAPABLE='02', LINUX_STORAGE='true')
-        self.assertEqual(policy.plan(pub), 'hosted')
         for key in ('PROTECTED', 'STORAGE', 'NPM', 'NOTIFY', 'STORE_URL'):
             with self.assertRaises(ValueError):
                 policy.plan(pub | {key: ''})

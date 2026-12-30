@@ -162,10 +162,11 @@ jobs:
             const e = process.env
             const policy = new Map([['linux-pool','local-first'],['linux-02','02'],['linux-03','03'],['linux-hosted','hosted']]).get(e.POLICY)
             const i = context.payload.inputs || {}
-            const mainStorage = e.POLICY === 'linux-hosted' && context.ref === 'refs/heads/main' && !i.reviewed_sha &&
-              (i.protocol_validate === 'true' || i.protocol_validate === true ||
-               i.protocol_publish === 'true' || i.protocol_publish === true ||
-               i.web_preview === 'publish')
+            const isTrue = v => v === 'true' || v === true
+            const mainStorage = context.ref === 'refs/heads/main' && !i.reviewed_sha && (
+              (i.web_preview === 'publish' && !isTrue(i.publish_release) && !isTrue(i.protocol_validate) && !isTrue(i.protocol_publish)) ||
+              (e.POLICY === 'linux-hosted' && (isTrue(i.protocol_validate) || isTrue(i.protocol_publish)) && !isTrue(i.publish_release) && (!i.web_preview || i.web_preview === 'off'))
+            )
             if (!policy || context.actor !== 'luckievan' || e.GITHUB_REPOSITORY_ID !== '1306396623' ||
                 e.GITHUB_REF_PROTECTED !== 'true' || e.GITHUB_WORKFLOW_SHA !== context.sha ||
                 e.CONTROL_SHA !== context.sha || (!mainStorage && i.reviewed_sha !== context.sha) ||

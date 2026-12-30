@@ -430,36 +430,124 @@ test('protected non-Apple work requires a hosted Linux x64 assignment before che
     GITHUB_RUN_ATTEMPT:'1', MAC_JOB:'Build and verify web'}
   const check = patch => run({rest:{repos:{getCommit:async()=>({data:{sha:base.head_sha}})}}},
     {eventName:'push',ref:'refs/tags/'+base.head_branch,sha:base.head_sha},{},{env:{...env,...patch}})
-  for (const MAC_JOB of ['protocol-candidate','Build and verify web','verify-release','publish','publish-web-preview',
+  for (const MAC_JOB of ['protocol-candidate','Build and verify web','verify-release','publish',
     'publish-web-first','publish-mcp','publish-protocol','Notify WeCom of the SDK publication']) await check({MAC_JOB})
   for (const patch of [{RUNNER_OS:'macOS'},{RUNNER_ARCH:'ARM64'},{MAC_JOB:'native'},{GITHUB_RUN_ATTEMPT:'2'},
     {GITHUB_REF_PROTECTED:'false'},{RUNNER_ENVIRONMENT:'self-hosted'},{MAC_SCOPE:'pool'}])
     await assert.rejects(check(patch), /Unexpected protected Linux/)
-  // Manual protected Linux jobs require exact live main, CONTROL_SHA, GITHUB_WORKFLOW_SHA and tree.
+  // Manual protected Linux jobs require exact live main, CONTROL_SHA, CONTROL_REF, GITHUB_WORKFLOW_SHA, per-job mode and tree.
   const tree = 'e'.repeat(40)
-  const manualCheck = (patch={}, inputs={reviewed_sha:base.head_sha}, mainSha=base.head_sha, treeSha=tree) => {
+  const controlRef = 'Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@refs/heads/main'
+  const manualCheck = (patch={}, inputs={reviewed_sha:base.head_sha}, mainSha=base.head_sha, treeSha=tree, ref='refs/heads/main') => {
     const exported = {}
     return run(
       {rest:{repos:{getCommit:async()=>({data:{sha:mainSha, commit:{tree:{sha:treeSha}}}})}}},
-      {eventName:'workflow_dispatch', ref:'refs/heads/main', sha:base.head_sha, actor:'luckievan', payload:{inputs}},
+      {eventName:'workflow_dispatch', ref, sha:base.head_sha, actor:'luckievan', payload:{inputs}},
       {exportVariable:(k,v)=>{exported[k]=v}},
-      {env:{...env, GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@refs/heads/main',
-            GITHUB_WORKFLOW_SHA:base.head_sha, CONTROL_SHA:base.head_sha, MAC_JOB:'protocol-candidate', ...patch}}
+      {env:{...env, GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@' + ref,
+            GITHUB_WORKFLOW_SHA:base.head_sha, CONTROL_SHA:base.head_sha, CONTROL_REF:controlRef,
+            MAC_JOB:'protocol-candidate', ...patch}}
     ).then(() => exported)
   }
-  for (const MAC_JOB of ['protocol-candidate','Build and verify web','publish-web-preview','publish-protocol']) {
-    assert.deepEqual(await manualCheck({MAC_JOB}, {}), {AXIOM_EXPECTED_TREE: tree})
-    assert.deepEqual(await manualCheck({MAC_JOB}, {reviewed_sha:base.head_sha}), {AXIOM_EXPECTED_TREE: tree})
+  const webPub = {web_preview:'publish'}
+  const protoVal = {protocol_validate:'true'}
+  const protoPub = {protocol_publish:'true'}
+  const pubTag = {publish_release:'true', reviewed_sha:base.head_sha}
+  const tagRef = 'refs/tags/v2.11.0'
+  for (const [MAC_JOB, inputs, ref] of [
+    ['protocol-candidate', protoVal, 'refs/heads/main'],
+    ['protocol-candidate', {...protoVal, reviewed_sha:base.head_sha}, 'refs/heads/main'],
+    ['protocol-candidate', webPub, 'refs/heads/main'],
+    ['protocol-candidate', pubTag, tagRef],
+    ['Build and verify web', webPub, 'refs/heads/main'],
+    ['Build and verify web', {reviewed_sha:base.head_sha, web_preview:'off'}, 'refs/heads/main'],
+    ['Build and verify web', pubTag, tagRef],
+    ['verify-release', {reviewed_sha:base.head_sha, web_preview:'off'}, 'refs/heads/main'],
+    ['verify-release', pubTag, tagRef],
+    ['publish-web-preview', webPub, 'refs/heads/main'],
+    ['publish-protocol', protoPub, 'refs/heads/main'],
+    ['publish-protocol', webPub, 'refs/heads/main'],
+    ['publish-protocol', pubTag, tagRef],
+    ['Notify WeCom of the SDK publication', webPub, 'refs/heads/main'],
+    ['Notify WeCom of the SDK publication', {...webPub, reviewed_sha:base.head_sha}, 'refs/heads/main'],
+    ['publish', pubTag, tagRef],
+    ['publish-npm', pubTag, tagRef],
+    ['publish-mcp', pubTag, tagRef],
+  ]) {
+    assert.deepEqual(await manualCheck({MAC_JOB}, inputs, base.head_sha, tree, ref), {AXIOM_EXPECTED_TREE: tree})
   }
-  await assert.rejects(manualCheck({MAC_JOB:'verify-release'}, {}), /Unreviewed Linux coordinator/)
-  for (const bad of [{CONTROL_SHA:'other'},{GITHUB_WORKFLOW_SHA:'other'},{GITHUB_REF_PROTECTED:'false'}])
-    await assert.rejects(manualCheck(bad))
-  await assert.rejects(manualCheck({}, {}, 'moved'), /Unreviewed Linux coordinator/)
-  await assert.rejects(manualCheck({}, {}, base.head_sha, ''), /Missing main tree/)
+  // Strict per-caller rejections: publish-npm never on main/push/web_preview; notify-wecom never on push/tag/protocol_validate; single never admitted.
+  await assert.rejects(check({MAC_JOB:'publish-npm'}), /Unexpected protected Linux/)
+  await assert.rejects(check({MAC_JOB:'publish-web-preview'}), /Unexpected protected Linux/)
+  for (const [MAC_JOB, inputs, ref] of [
+    ['publish-npm', {publish_release:'true', reviewed_sha:base.head_sha}, 'refs/heads/main'],
+    ['publish-npm', {publish_release:'true'}, tagRef],
+    ['publish-npm', webPub, 'refs/heads/main'],
+    ['publish-web-first', pubTag, tagRef],
+    ['Notify WeCom of the SDK publication', protoVal, 'refs/heads/main'],
+    ['Notify WeCom of the SDK publication', pubTag, tagRef],
+    ['protocol-candidate', {web_preview:'single'}, 'refs/heads/main'],
+    ['Build and verify web', {web_preview:'single'}, 'refs/heads/main'],
+    ['verify-release', {}, 'refs/heads/main'],
+  ]) {
+    await assert.rejects(manualCheck({MAC_JOB}, inputs, base.head_sha, tree, ref), /Unreviewed Linux coordinator/)
+  }
+  for (const bad of [{CONTROL_SHA:'other'},{CONTROL_SHA:''},{CONTROL_REF:'other'},{GITHUB_WORKFLOW_SHA:'other'},{GITHUB_REF_PROTECTED:'false'}])
+    await assert.rejects(manualCheck(bad, protoVal))
+  await assert.rejects(manualCheck({}, protoVal, 'moved'), /Unreviewed Linux coordinator/)
+  await assert.rejects(manualCheck({}, protoVal, base.head_sha, ''), /Missing main tree/)
   const protoJob = sdk.split('\n  protocol-candidate:\n')[1].split('\n  credentials:\n')[0]
   assert.match(protoJob, /runs-on: ubuntu-24\.04\n/)
   assert.match(protoJob, /git rev-parse 'HEAD\^\{tree\}'/)
   assert.match(protoJob, /test "\$GITHUB_REF_PROTECTED" = true[\s\S]*test -n "\$AXIOM_STORE_TOKEN"[\s\S]*portable_delivery PUT protocol/)
+  const unprotJob = sdk.split('\n  protocol-validate-check:\n')[1].split('\n  protocol-candidate:\n')[0]
+  assert.match(unprotJob, /runs-on: ubuntu-24\.04\n/)
+  assert.doesNotMatch(unprotJob, /secrets\.|environment:|AXIOM_STORE_TOKEN|portable_delivery|Verified protocol SHA256|upload-artifact/)
+  // Replay the credential-free protocol-validate-check pre-checkout script on unprotected main and feature branches.
+  const unprotScript = unprotJob.split('          script: |\n')[1].split('\n      - uses: actions/setup-python')[0]
+  const unprotCheck = new AsyncFunction('github','context','core','process',unprotScript)
+  const runUnprot = async (patch={}, inputs={protocol_validate:'true'}, ref='refs/heads/main', mainSha=base.head_sha, refSha=base.head_sha) => {
+    const exported = {}
+    await unprotCheck(
+      {rest:{repos:{getCommit:async({ref:r})=>({data:{sha:r==='refs/heads/main'?mainSha:refSha, commit:{tree:{sha:tree}}}})}}},
+      {eventName:'workflow_dispatch', ref, sha:base.head_sha, actor:'luckievan', payload:{inputs}},
+      {exportVariable:(k,v)=>{exported[k]=v}},
+      {env:{RUNNER_ENVIRONMENT:'github-hosted', RUNNER_OS:'Linux', RUNNER_ARCH:'X64',
+            GITHUB_REPOSITORY:'Mostorm-Labs/axiom', GITHUB_REPOSITORY_ID:'1306396623',
+            GITHUB_RUN_ATTEMPT:'1', GITHUB_REF_PROTECTED:'false',
+            GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@'+ref,
+            GITHUB_WORKFLOW_SHA:base.head_sha, CONTROL_SHA:mainSha, CONTROL_REF:controlRef, ...patch}}
+    )
+    return exported
+  }
+  assert.deepEqual(await runUnprot(), {AXIOM_EXPECTED_TREE: tree})
+  assert.deepEqual(await runUnprot({}, {protocol_validate:'true', reviewed_sha:base.head_sha}), {AXIOM_EXPECTED_TREE: tree})
+  assert.deepEqual(await runUnprot({}, {protocol_validate:'true', reviewed_sha:base.head_sha}, 'refs/heads/feature', '1'.repeat(40), base.head_sha), {AXIOM_EXPECTED_TREE: tree})
+  for (const bad of [
+    [{GITHUB_REF_PROTECTED:'true'}], [{CONTROL_SHA:'other'}], [{CONTROL_REF:'other'}], [{GITHUB_WORKFLOW_SHA:'other'}],
+    [{}, {protocol_validate:'false'}], [{}, {protocol_validate:'true', web_preview:'single'}],
+    [{}, {protocol_validate:'true', publish_release:'true'}],
+    [{}, {protocol_validate:'true'}, 'refs/heads/feature'],
+    [{}, {protocol_validate:'true'}, 'refs/heads/main', 'moved', base.head_sha],
+  ]) await assert.rejects(runUnprot(...bad))
+  // Verify hosted-linux.sh allows only DELIVER=false protocol-validate-check when unprotected, rejecting all other unprotected jobs.
+  const hostedGuard = fs.readFileSync(path.join(root,'routing/hosted-linux.sh'),'utf8').split('test "$(git rev-parse HEAD)"')[0]
+  const checkHostedGuard = extra => spawnSync('/bin/bash',['-ec',hostedGuard],{env:{
+    RUNNER_ENVIRONMENT:'github-hosted', RUNNER_OS:'Linux', RUNNER_ARCH:'X64',
+    GITHUB_EVENT_NAME:'workflow_dispatch', GITHUB_ACTOR:'luckievan', GITHUB_TRIGGERING_ACTOR:'luckievan',
+    GITHUB_RUN_ATTEMPT:'1', GITHUB_REF:'refs/heads/main', GITHUB_REF_PROTECTED:'false',
+    GITHUB_SHA:base.head_sha, GITHUB_WORKFLOW_SHA:base.head_sha,
+    GITHUB_WORKFLOW_REF:'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@refs/heads/main',
+    GITHUB_JOB:'protocol-validate-check', DELIVER:'false', ...extra}}).status === 0
+  assert.equal(checkHostedGuard({}), true)
+  assert.equal(checkHostedGuard({DELIVER:'true'}), false)
+  assert.equal(checkHostedGuard({GITHUB_JOB:'protocol-candidate'}), false)
+  assert.equal(checkHostedGuard({GITHUB_JOB:'protocol-candidate', GITHUB_REF_PROTECTED:'true'}), true)
+  const wecomJob = sdk.split('\n  notify-wecom:\n')[1].split('\n  recover-246:\n')[0]
+  assert.match(wecomJob, /CONTROL_SHA: \$\{\{ fromJSON\(toJSON\(job\)\)\.workflow_sha \}\}/)
+  assert.match(wecomJob, /CONTROL_REF: \$\{\{ fromJSON\(toJSON\(job\)\)\.workflow_ref \}\}/)
+  assert.match(wecomJob, /- \*verify-manual-tree/)
+  assert.match(wecomJob, /sdk \/ Notify WeCom of the SDK publication/)
 })
 
 test('always clean on the same hosted machine and never certify a failed removal', async t => {
@@ -635,11 +723,14 @@ test('reviewed manual coordinator binds current main and never dispatches a Mac 
       {setOutput:(k,v)=>result[k]=v},{env:{...env,POLICY:'linux-pool',...overrides}})
     return result
   }
-  for (const [target,policy] of [['pool','local-first'],['02','02'],['03','03'],['hosted','hosted']])
+  for (const [target,policy] of [['pool','local-first'],['02','02'],['03','03'],['hosted','hosted']]) {
     assert.deepEqual(await check({POLICY:'linux-'+target}),{owner:'hosted',selector:'"ubuntu-24.04"',policy})
+    assert.deepEqual(await check({POLICY:'linux-'+target},'',sha,{web_preview:'publish'}),{owner:'hosted',selector:'"ubuntu-24.04"',policy})
+  }
   for (const extra of [{protocol_validate:'true'},{protocol_publish:'true'},{web_preview:'publish'}])
     assert.deepEqual(await check({POLICY:'linux-hosted'},'',sha,extra),{owner:'hosted',selector:'"ubuntu-24.04"',policy:'hosted'})
   await assert.rejects(check({POLICY:'linux-hosted'},'',sha,{web_preview:'single'}))
+  await assert.rejects(check({POLICY:'linux-03'},'',sha,{web_preview:'single'}))
   await assert.rejects(check({POLICY:'linux-pool'},'',sha,{protocol_validate:'true'}))
   for (const bad of [{CONTROL_SHA:'other'},{GITHUB_REF_PROTECTED:'false'},{POLICY:'linux-any'}])
     await assert.rejects(check(bad))

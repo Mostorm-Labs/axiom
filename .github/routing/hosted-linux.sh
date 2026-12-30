@@ -2,10 +2,15 @@
 set -euo pipefail
 test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = github-hosted/Linux/X64
 if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-  test "$GITHUB_ACTOR/$GITHUB_TRIGGERING_ACTOR/$GITHUB_REF_PROTECTED/$GITHUB_RUN_ATTEMPT" = luckievan/luckievan/true/1
+  if [[ "${GITHUB_JOB:-}" == protocol-validate-check ]]; then
+    test "$GITHUB_ACTOR/$GITHUB_TRIGGERING_ACTOR/$GITHUB_RUN_ATTEMPT" = luckievan/luckievan/1
+    test "${DELIVER:-false}" = false
+  else
+    test "$GITHUB_ACTOR/$GITHUB_TRIGGERING_ACTOR/$GITHUB_REF_PROTECTED/$GITHUB_RUN_ATTEMPT" = luckievan/luckievan/true/1
+    [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/tags/v* ]]
+  fi
   test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
   test "$GITHUB_WORKFLOW_REF" = "Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@$GITHUB_REF"
-  [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/tags/v* ]]
 else
   test "$GITHUB_EVENT_NAME/$GITHUB_RUN_ATTEMPT" = push/1
 fi

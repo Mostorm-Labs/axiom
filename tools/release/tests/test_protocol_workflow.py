@@ -3,14 +3,14 @@ import json,re,subprocess,unittest
 from pathlib import Path
 WORKFLOW=Path(__file__).resolve().parents[3]/'.github/workflows/sdk-execute.yml'
 def predicate(job,github,inputs,needs):
- text=WORKFLOW.read_text();block=re.split(r'\n  (?=\S)',text.split('\n  '+job+':\n',1)[1],maxsplit=1)[0];condition=block.split('    if: >-\n',1)[1].split('\n    needs:',1)[0]
+ text=WORKFLOW.read_text();block=re.split(r'\n  (?=\S)',text.split('\n  '+job+':\n',1)[1],maxsplit=1)[0];condition=re.split(r'\n    [a-z-]+:',block.split('    if: >-\n',1)[1],maxsplit=1)[0]
  expression=' '.join(line.strip() for line in condition.splitlines())
  expression=re.sub(r'needs\.([\w-]+)',lambda m:'needs['+json.dumps(m[1])+']',expression)
  code='const [github,inputs,needs]=JSON.parse(process.argv[1]); const cancelled=()=>false, startsWith=(a,b)=>a.startsWith(b); console.log(Boolean('+expression+'));'
  return subprocess.check_output(['node','-e',code,json.dumps([github,inputs,needs])],text=True).strip()=='true'
 class WorkflowPublicationTests(unittest.TestCase):
  def setUp(self):
-  self.github={'event_name':'workflow_dispatch','repository':'Mostorm-Labs/axiom','ref':'refs/heads/main'};self.inputs={'protocol_publish':False,'protocol_validate':False,'web_preview':'off','publish_release':False,'browser_probe_only':False};self.needs={k:{'result':'skipped'} for k in ['identity','protocol-candidate','publish-web-preview','publish-npm']};self.needs['identity']['result']='success'
+  self.github={'event_name':'workflow_dispatch','repository':'Mostorm-Labs/axiom','repository_id':'1306396623','ref':'refs/heads/main','ref_protected':True,'run_attempt':1,'actor':'luckievan','triggering_actor':'luckievan'};self.inputs={'protocol_publish':False,'protocol_validate':False,'web_preview':'off','publish_release':False,'browser_probe_only':False};self.needs={k:{'result':'skipped'} for k in ['identity','protocol-candidate','publish-web-preview','publish-npm']};self.needs['identity']['result']='success'
   for name in ('mac-owner','regression-proof'):self.needs[name]={'result':'success'}
  def run_case(self,expected,*,github=None,inputs=None,needs=None):
   statuses={k:dict(v) for k,v in self.needs.items()};statuses.update({k:{'result':v} for k,v in (needs or {}).items()});self.assertEqual(predicate('publish-protocol',{**self.github,**(github or {})},{**self.inputs,**(inputs or {})},statuses),expected)
@@ -48,6 +48,18 @@ class WorkflowPublicationTests(unittest.TestCase):
     disposable=predicate('protocol-check',*args)
     self.assertEqual(int(retained)+int(disposable),int(expected))
     self.assertEqual(disposable,not gh and inputs in ({},{'web_preview':'validate'}))
+  # Unprotected main protocol_validate runs only credential-free protocol-validate-check, never protocol-candidate or mac-owner.
+  unprot=({**self.github,'ref_protected':False},{**self.inputs,'protocol_validate':True},self.needs)
+  self.assertFalse(predicate('protocol-candidate',*unprot))
+  self.assertFalse(predicate('protocol-check',*unprot))
+  self.assertFalse(predicate('mac-owner',*unprot))
+  self.assertTrue(predicate('protocol-validate-check',*unprot))
+  self.assertFalse(predicate('protocol-validate-check',self.github,{**self.inputs,'protocol_validate':True},self.needs))
+  # PR 310 web_preview=single must never trigger protocol-candidate, protocol-validate-check, or publish-protocol.
+  single=(self.github,{**self.inputs,'web_preview':'single'},self.needs)
+  self.assertFalse(predicate('protocol-candidate',*single))
+  self.assertFalse(predicate('protocol-validate-check',*single))
+  self.assertFalse(predicate('publish-protocol',*single))
  def test_nonpublishing_and_failure_paths(self):
   self.run_case(False,github={'event_name':'pull_request'},needs={'protocol-candidate':'success','publish-web-preview':'success','publish-npm':'success'})
   self.run_case(False,inputs={'protocol_validate':True},needs={'protocol-candidate':'success'})

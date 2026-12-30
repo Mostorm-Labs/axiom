@@ -66,10 +66,18 @@ def apple_target(env):
     return approved[key]
 
 
+def validation_target(env):
+    formal = env['PUBLISH'] == 'true'
+    allowed = set(env['CAPABLE'].split(',')) if formal else {'02', '03', 'hosted'}
+    mode = env['MODE'] or ('02' if formal else 'local-first')
+    return choose(mode, allowed, int(env['GITHUB_RUN_ID']))
+
+
 if __name__ == '__main__':
     target = plan(os.environ)
     allowed = os.environ['CAPABLE'].split(',') if os.environ['PUBLISH'] == 'true' else ['02','03','hosted']
     fallback = os.environ['MODE'] in ('', 'auto', 'local-first') and 'hosted' in allowed
     print('apple=' + apple_target(os.environ))
+    print('validation=' + validation_target(os.environ))
     print('fallback=' + str(fallback).lower())
     print('target=' + target)
