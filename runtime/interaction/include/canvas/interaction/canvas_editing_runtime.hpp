@@ -1119,6 +1119,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     std::uint64_t serial=0,session=0;
     DisplayKind kind=DisplayKind::kErase;
     bool sealed=false,covered=false;
+    // Nonzero only for a synchronous partial cut with no protected candidates.
+    std::size_t sweepTargets=0;
     input::PointerKey key{};
     semantic::DocumentId document{};
     semantic::OperationId operation{};
@@ -1148,6 +1150,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   input::PointerKey displayInputKey_{};
   bool platformPresentedInk_ = false;
   struct DisplayRoster final {
+    render::SkiaRenderer::CommittedErase erase{};
     std::array<std::uint64_t,displayCapacity_> serials{};
     std::array<std::uint8_t,displayCapacity_> outcomes{};
     std::size_t count=0;

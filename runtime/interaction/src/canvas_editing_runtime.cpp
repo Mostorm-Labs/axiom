@@ -792,7 +792,7 @@ bool CanvasEditingRuntime::refreshResourceDerivedState(bool restoredResourcesRea
   // ResourceProvider generations are external to the semantic Scene. Refresh
   // the renderer-owned resource epoch as well, so retained navigation image
   // tiles cannot outlive a replaced image/font payload.
-  skiaRenderer_.setImageResolver(imageResolver_);
+  skiaRenderer_.refreshImageAndFontResources();
   previewRenderer_.setImageResolver(imageResolver_);
   if (sceneCoordinator_ != nullptr && textLayoutService_ != nullptr) {
     const auto refreshed = sceneCoordinator_->refreshTextResources();
@@ -2524,6 +2524,29 @@ void CanvasEditingRuntime::freezeDisplayRoster(const render::FramePlan& plan) no
     roster.serials[roster.count]=r.serial;
     const bool own=r.semantic==plan.frame.sceneGeneration&&r.surface==plan.frame.surfaceGeneration.value()&&r.metrics==plan.frame.metricsGeneration.value()&&r.resource==roster.resource;
     roster.outcomes[roster.count++]=own&&r.kind==DisplayKind::kErase?0:r.kind==DisplayKind::kBrush&&!sceneCoordinator_->runtimeScene().find(r.object)?2:1;
+  }
+  // Walk backwards by semantic generation, never by recycled slot order.
+  // A history action, foreign commit or unqualified cut breaks the chain.
+  if (std::any_of(displayRecords_.begin(), displayRecords_.end(),
+                  [](const auto& r) { return r.sealed && r.sweepTargets; })) {
+    auto generation = plan.frame.sceneGeneration.value();
+    auto& proof = roster.erase;
+    while (generation) {
+      const auto it = std::find_if(displayRecords_.begin(), displayRecords_.end(), [&](const auto& r) {
+        return r.sealed && r.semantic.value() == generation && r.document == documentId_ &&
+            r.commit.runtime_epoch == canonicalCommitClock_.runtimeEpoch() && r.view == viewId_.value() &&
+            r.surface == surface_.generation && r.metrics == surface_.metricsGeneration &&
+            r.resource == roster.resource && r.camera == roster.camera;
+      });
+      if (it == displayRecords_.end()) break;
+      if (it->kind == DisplayKind::kBrush && generation == plan.frame.sceneGeneration.value() &&
+          previewProvider_ && !platformPresentedInk_) proof.continuation = it->object;
+      else if (it->kind == DisplayKind::kErase && it->sweepTargets) {
+        ++proof.cuts;
+        proof.targets += it->sweepTargets;
+      } else break;
+      --generation;
+    }
   }
   roster.frozen=true;
   G5_OBSERVE(g5::Kind::Basis,g5::Tag::display_roster,true,identity.frameId.value(),identity.documentRevision,identity.sceneGeneration,identity.surfaceGeneration.value(),identity.metricsGeneration.value(),roster.count,roster.resource,roster.camera);
@@ -4433,11 +4456,15 @@ bool CanvasEditingRuntime::eraserFinish(std::uint64_t pointerId) noexcept {
   if(!objectEraser) {
     G5_SCOPE(g5Exact,g5::Tag::exact_prepare,g5::Purpose::none);
     UR2D_PHASE(upExact,exact);
-    partial=partialEraseTargets(it->second, eraserDiameterLogicalPx_ * .5, true);
+    bool skippedProtected = false;
+    partial=partialEraseTargets(it->second, eraserDiameterLogicalPx_ * .5, true, false, &skippedProtected);
     UR2D_END(upExact);
     G5_SCOPE_END(g5Exact);
     if(!partial){AXIOM_ERASE_REJECT("exact_targets");(void)eraserCancel(pointerId);return false;}
     for(const auto& item:*partial)hit.insert(item.object_id);
+    if (!skippedProtected && platformPresentationDeferred_)
+      if (auto* record = findDisplay(pointerId, DisplayKind::kErase))
+        record->sweepTargets = partial->size();
   } else {
     for (const auto& point : it->second) {
       if (!sceneCoordinator_ ||
@@ -6694,7 +6721,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
     if(previewLock)skiaRenderer_.takePreviewCoverage(previewRenderer_);
   }
   const auto rendered = platformPresentationDeferred_ && exactDemand_ == plan
-      ? skiaRenderer_.renderRetainedFrame(*activeSurfaceProvider(), plan, selectionOverlay(), &preparation)
+      ? skiaRenderer_.renderRetainedFrame(*activeSurfaceProvider(), plan, selectionOverlay(), &preparation, &exactDisplayRoster_.erase)
       : skiaRenderer_.renderFrame(*activeSurfaceProvider(), *plan, selectionOverlay(),
                                   platformPresentationDeferred_ ? &preparation : nullptr);
   AXIOM_IF_EVENT("nc_render role=canonical semantic=%llu scene=%llu camera=%llu frame=%llu code=%u max_groups=%llu reason=%s",(unsigned long long)semanticGeneration.value(),(unsigned long long)sceneRevision(),(unsigned long long)cameraGeneration(),(unsigned long long)plan->frame.frameId.value(),unsigned(rendered.code),(unsigned long long)preparation.maxGroups,rendered.message.c_str());
