@@ -16,7 +16,7 @@ class RecoveryAdmissionTests(unittest.TestCase):
         self.event = dict(repository=repo, repository_id=1306396623, event='workflow_dispatch',
             ref='refs/heads/main', workflow_ref=repo+'/.github/workflows/release-recovery.yml@refs/heads/main',
             workflow_sha=sha, control_sha=sha, sha=sha, tag_ref='refs/tags/v3.1.0',
-            run_id=43, source_run=42, attempt=1, actor='alice', triggering_actor='alice', actor_id=555,
+            run_id=43, source_run=42, source_attempt=1, attempt=1, actor='alice', triggering_actor='alice', actor_id=555,
             runner_name='Hosted runner', runner_environment='github-hosted', runner_os='Linux', runner_arch='X64')
         user = {'id':555, 'login':'alice', 'type':'User'}
         current = dict(id=43, path='.github/workflows/release-recovery.yml', event='workflow_dispatch',
@@ -26,7 +26,7 @@ class RecoveryAdmissionTests(unittest.TestCase):
             run_attempt=1, head_sha=sha, runner_name='Hosted runner', runner_id=20,
             runner_group_name='GitHub Actions', labels=['ubuntu-24.04'])
         self.paths = {'collaborators/alice/permission': {'permission':'maintain','user':user},
-            'branches/main':{'commit':{'sha':sha}}, 'actions/runs/43':current, 'actions/runs/42':fixture.run,
+            'branches/main':{'commit':{'sha':sha}}, 'actions/runs/43':current, 'actions/runs/42/attempts/1':fixture.run,
             'actions/runs/43/attempts/1/jobs?per_page=100&page=1':{'total_count':1, 'jobs':[assigned]},
             'actions/runs/42/attempts/1/jobs?per_page=100&page=1':{'total_count':len(fixture.jobs), 'jobs':fixture.jobs},
             'git/ref/tags/v3.1.0':{'object':{'type':'tag','sha':'e'*40}},
@@ -64,6 +64,19 @@ class RecoveryAdmissionTests(unittest.TestCase):
         jobs['jobs'][0]['run_attempt'] = 1
         with self.assertRaises(ValueError): self.collect(self.event | {'attempt':2})
 
+    def test_original_attempt_is_selected_independently_of_recovery_attempt(self):
+        original = copy.deepcopy(self.paths['actions/runs/42/attempts/1'])
+        original['run_attempt'] = 2
+        self.paths['actions/runs/42/attempts/2'] = original
+        jobs = copy.deepcopy(self.paths['actions/runs/42/attempts/1/jobs?per_page=100&page=1'])
+        for job in jobs['jobs']:
+            job['run_attempt'] = 2
+        self.paths['actions/runs/42/attempts/2/jobs?per_page=100&page=1'] = jobs
+        identity, _ = self.collect(self.event | {'source_attempt':2})
+        self.assertEqual(identity['attempt'], 2)
+        jobs['jobs'][0]['run_attempt'] = 1
+        with self.assertRaises(ValueError): self.collect(self.event | {'source_attempt':2})
+
     def test_notification_role_requires_its_own_live_assignment(self):
         jobs = self.paths['actions/runs/43/attempts/1/jobs?per_page=100&page=1']['jobs']
         jobs[0]['name'] = 'Notify recovered release'
@@ -75,7 +88,7 @@ class RecoveryAdmissionTests(unittest.TestCase):
     def test_dispatch_inputs_require_explicit_source_tag_and_sha(self):
         with tempfile.TemporaryDirectory() as directory:
             event = Path(directory)/'event.json'
-            event.write_text(json.dumps({'inputs':{'source_run':'42', 'reviewed_sha':'a'*40, 'tag':'v3.1.0'}}))
+            event.write_text(json.dumps({'inputs':{'source_run':'42', 'source_attempt':'1', 'reviewed_sha':'a'*40, 'tag':'v3.1.0'}}))
             values = dict(GITHUB_EVENT_PATH=str(event), GITHUB_REPOSITORY='Mostorm-Labs/axiom',
                 GITHUB_REPOSITORY_ID='1306396623', GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/main',
                 GITHUB_WORKFLOW_REF=self.event['workflow_ref'], GITHUB_WORKFLOW_SHA='a'*40, GITHUB_SHA='a'*40,
@@ -83,14 +96,14 @@ class RecoveryAdmissionTests(unittest.TestCase):
                 GITHUB_TRIGGERING_ACTOR='alice', RUNNER_NAME='Hosted runner', RUNNER_ENVIRONMENT='github-hosted',
                 RUNNER_OS='Linux', RUNNER_ARCH='X64')
             self.assertEqual(recovery_admission.event_from_environment(values), self.event)
-            event.write_text(json.dumps({'inputs':{'source_run':'42', 'reviewed_sha':'main', 'tag':'v3.1.0'}}))
+            event.write_text(json.dumps({'inputs':{'source_run':'42', 'source_attempt':'1', 'reviewed_sha':'main', 'tag':'v3.1.0'}}))
             with self.assertRaises(ValueError): recovery_admission.event_from_environment(values)
 
     def test_rejects_failed_original_evidence_or_changed_tag(self):
         for path, mutate in [
             ('collaborators/alice/permission', lambda value: value.update(permission='write')),
             ('git/tags/'+'e'*40, lambda value: value['object'].update(sha='f'*40)),
-            ('actions/runs/42', lambda value: value.update(status='in_progress')),
+            ('actions/runs/42/attempts/1', lambda value: value.update(status='in_progress')),
             ('actions/runs/42/attempts/1/jobs?per_page=100&page=1',
              lambda value: value['jobs'][0].update(conclusion='cancelled')),
             ('actions/runs/43/attempts/1/jobs?per_page=100&page=1',

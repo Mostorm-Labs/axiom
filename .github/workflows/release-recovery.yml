@@ -6,6 +6,10 @@ on:
         description: Original completed release workflow run ID
         required: true
         type: string
+      source_attempt:
+        description: Exact attempt containing the verified original batch
+        required: true
+        type: string
       reviewed_sha:
         description: Exact original tagged commit SHA
         required: true

@@ -25,6 +25,7 @@ def collect(event, *, api, role='resume'):
                 or not re.fullmatch('refs/tags/v' + tag_admission.SEMVER, ref)
                 or type(event['run_id']) is not int or event['run_id'] < 1
                 or type(event['source_run']) is not int or event['source_run'] < 1
+                or type(event['source_attempt']) is not int or event['source_attempt'] < 1
                 or event['run_id'] == event['source_run'] or type(event['attempt']) is not int
                 or event['attempt'] < 1 or event['actor'] != event['triggering_actor']
                 or type(event['actor_id']) is not int or event['actor_id'] < 1):
@@ -56,10 +57,11 @@ def collect(event, *, api, role='resume'):
                 or event['runner_environment'] != 'github-hosted' or event['runner_os'] != 'Linux'
                 or event['runner_arch'] != 'X64'):
             raise ValueError('Untrusted recovery runner')
-        original = api('actions/runs/' + str(event['source_run']))
+        original = api(f"actions/runs/{event['source_run']}/attempts/{event['source_attempt']}")
         actor = original['actor']
         version_release.maintainer(api, {'login':actor['login'], 'id':actor['id'], 'type':'User'})
-        if original['status'] != 'completed':
+        if (original['id'] != event['source_run'] or original['run_attempt'] != event['source_attempt']
+                or original['status'] != 'completed'):
             raise ValueError('Original run is not complete')
         identity = dict(repository_id=tag_admission.REPOSITORY_ID, event=original['event'],
                         actor=actor['login'], actor_id=actor['id'], triggering_actor=original['triggering_actor']['login'],
@@ -76,8 +78,9 @@ def collect(event, *, api, role='resume'):
 def event_from_environment(environ):
     payload = json.loads(Path(environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8'))
     inputs = payload.get('inputs')
-    if (not isinstance(inputs, dict) or set(inputs) != {'source_run', 'reviewed_sha', 'tag'}
+    if (not isinstance(inputs, dict) or set(inputs) != {'source_run', 'source_attempt', 'reviewed_sha', 'tag'}
             or not isinstance(inputs['source_run'], str) or not re.fullmatch('[1-9][0-9]*', inputs['source_run'])
+            or not isinstance(inputs['source_attempt'], str) or not re.fullmatch('[1-9][0-9]*', inputs['source_attempt'])
             or not isinstance(inputs['reviewed_sha'], str) or not re.fullmatch(tag_admission.SHA, inputs['reviewed_sha'])
             or not isinstance(inputs['tag'], str) or not re.fullmatch('v' + tag_admission.SEMVER, inputs['tag'])):
         raise ValueError('Invalid recovery request')
@@ -86,6 +89,7 @@ def event_from_environment(environ):
                 workflow_ref=environ['GITHUB_WORKFLOW_REF'], workflow_sha=environ['GITHUB_WORKFLOW_SHA'],
                 control_sha=environ['GITHUB_SHA'], sha=inputs['reviewed_sha'], tag_ref='refs/tags/'+inputs['tag'],
                 run_id=int(environ['GITHUB_RUN_ID']), source_run=int(inputs['source_run']),
+                source_attempt=int(inputs['source_attempt']),
                 attempt=int(environ['GITHUB_RUN_ATTEMPT']), actor=environ['GITHUB_ACTOR'],
                 actor_id=int(environ['GITHUB_ACTOR_ID']), triggering_actor=environ['GITHUB_TRIGGERING_ACTOR'],
                 runner_name=environ['RUNNER_NAME'], runner_environment=environ['RUNNER_ENVIRONMENT'],
