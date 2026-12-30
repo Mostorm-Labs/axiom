@@ -239,6 +239,93 @@ std::vector<std::uint8_t> pixels(SkiaSurfaceProvider& provider) {
     require(provider.readbackRgba(output).code==BackendSubmissionCode::kAccepted,"readback");
     return output;
 }
+void checkCommittedEraseHandoff() {
+    RasterSkiaSurfaceProvider target;
+    require(target.resize(256,128).code == BackendSubmissionCode::kAccepted, "cut target");
+    SkiaRenderer renderer;
+    RenderCacheOptions options;
+    options.maxEntries = 2;
+    require(renderer.setRenderCacheOptions(options), "cut cache setup");
+    RenderPreparationBudget budget;
+    budget.maxGroups = 1;
+    const auto draw = [&](const auto& demand, const SkiaRenderer::CommittedErase* proof = nullptr) {
+        return renderer.renderRetainedFrame(target, demand, nullptr, &budget, proof).code;
+    };
+    const auto settle = [&](const auto& demand) {
+        for (unsigned i = 0; i < 100; ++i) {
+            const auto code = draw(demand);
+            if (code == BackendSubmissionCode::kAccepted) return;
+            require(code == BackendSubmissionCode::kRetry, "cut preparation failed");
+        }
+        require(false, "cut did not converge");
+    };
+    std::vector<ReferenceTraversalEntry> entries{stroke(1),stroke(2),stroke(3)};
+    foundation::DocumentBackground paper;
+    paper.color = {.7f,.8f,.9f,1};
+    const auto make = [&](unsigned n) {
+        return std::make_shared<const FramePlan>(plan(n,entries,1,{}, {0,0,256,128},paper));
+    };
+    semantic::SweptCircleMask previous;
+    previous.segments.push_back({{{210,20},8},{{210,90},8},{210,30},{210,70}});
+    unsigned priorId = 200;
+    for (auto& entry : entries)
+        entry.record.eraseMasks.push_back({ObjectId::fromUint64(++priorId),previous});
+    settle(make(1));
+    const auto before = pixels(target);
+    // Manifest commit and resource availability both invalidate render caches.
+    renderer.refreshImageAndFontResources();
+    renderer.refreshImageAndFontResources();
+    unsigned maskId = 100;
+    for (unsigned x : {60,120,180}) {
+        semantic::SweptCircleMask mask;
+        mask.segments.push_back({{{double(x),20},8},{{double(x),90},8},{double(x),30},{double(x),70}});
+        for (auto& e : entries)
+            e.record.eraseMasks.push_back({ObjectId::fromUint64(++maskId),mask});
+    }
+    // New IDs deliberately sort ahead of the retained history.
+    for (auto& entry : entries)
+        std::sort(entry.record.eraseMasks.begin(),entry.record.eraseMasks.end(),
+                  [](const auto& a,const auto& b) { return a.id < b.id; });
+    semantic::ObjectRecord shape;
+    shape.id = ObjectId::fromUint64(4);
+    shape.kind = semantic::ObjectKind::kShape;
+    shape.kind_version = 1;
+    shape.content = semantic::ShapeContent{0,80,100};
+    shape.properties.entries.push_back({0x100U,semantic::FillStyleValue{semantic::SolidFill{{0,0,1,1}}}});
+    const auto projection = projectRuntimeScene({&shape,1},semantic::SemanticGeneration{2});
+    entries.push_back({projection.records.front(),true,ShapeReferenceCommand{std::get<semantic::ShapeContent>(shape.content)}});
+    // The host inserts an image below the existing ink. A colored shape
+    // exercises the same traversal without a platform image provider.
+    shape.id = ObjectId::fromUint64(6);
+    shape.content = semantic::ShapeContent{0,150,100};
+    shape.properties.entries.clear();
+    shape.properties.entries.push_back({0x100U,semantic::FillStyleValue{semantic::SolidFill{{0,1,0,1}}}});
+    const auto under = projectRuntimeScene({&shape,1},semantic::SemanticGeneration{2});
+    entries.insert(entries.begin(),ReferenceTraversalEntry{under.records.front(),true,
+        ShapeReferenceCommand{std::get<semantic::ShapeContent>(shape.content)}});
+    entries.push_back(stroke(5,100));
+    const auto demand = make(6);
+    const auto submitted = renderer.submissionCount();
+    const SkiaRenderer::CommittedErase proof{3,9,entries.back().record.objectId};
+    require(draw(demand,&proof) == BackendSubmissionCode::kRetry &&
+            renderer.submissionCount() == submitted, "feedback became a canonical receipt");
+    const auto early = pixels(target);
+    for (unsigned i = 0; i < 100; ++i) {
+        const auto code = draw(demand,&proof);
+        if (code == BackendSubmissionCode::kAccepted) break;
+        require(i < 99 && code == BackendSubmissionCode::kRetry && pixels(target) == early,
+                "cut reverted or repeatedly preempted canonical work");
+    }
+    const auto final = pixels(target);
+    for (unsigned x : {60,120,180}) {
+        const auto offset = 4*(50*256+x);
+        require(!std::equal(before.begin()+offset,before.begin()+offset+4,final.begin()+offset),
+                "cut sample did not change");
+        require(std::equal(early.begin()+offset,early.begin()+offset+4,final.begin()+offset),
+                "committed cut or occluder missing before catch-up");
+    }
+}
+
 void checkStagedGroupRetry() {
     RasterSkiaSurfaceProvider target;
     require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"group target");
@@ -5555,7 +5642,7 @@ int main(int argc,char** argv) {
             checkBodyMaskBudgetFailure();
 #endif
             if(argc>1)return finishNative(0);}
-        if(argc==1||(argc>1&&std::string_view(argv[1])=="--regional-mask-only")){checkRegionalWitnessAdmission();checkRegionalMaskProof();checkRegionalMaskFeedback();checkRegionalMaskFeedback(true);checkRegionalMaskTiles();if(argc>1){TestSurface unused;checkSharedCanonicalNavigation(unused);return finishNative(0);}}
+        if(argc==1||(argc>1&&std::string_view(argv[1])=="--regional-mask-only")){checkCommittedEraseHandoff();checkRegionalWitnessAdmission();checkRegionalMaskProof();checkRegionalMaskFeedback();checkRegionalMaskFeedback(true);checkRegionalMaskTiles();if(argc>1){TestSurface unused;checkSharedCanonicalNavigation(unused);return finishNative(0);}}
         if(argc==1||(argc>1&&std::string_view(argv[1])=="--masked-progress-only")){checkMaskedNavigationLevelProgress();checkMaskedNavigationGpuCoverage();if(argc>1)return finishNative(0);}
         if(argc==1||(argc>1&&std::string_view(argv[1])=="--live-erase-only")){checkLiveEraseSourceReuse();if(argc>1)return finishNative(0);}
         if(argc>1&&std::string_view(argv[1])=="--masked-mixed-only"){checkErasedInkOverShapeNavigation();return finishNative(0);}

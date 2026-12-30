@@ -30,7 +30,10 @@ std::optional<std::vector<semantic::EraseMaskAddItem>> CanvasEditingRuntime::par
         const auto& record=*found;
         if(record.kind!=semantic::ObjectKind::kVectorStroke && record.kind!=semantic::ObjectKind::kDabStroke)continue;
         const bool writable=textWritable(record.objectId);
-        if(!writable && !rejectReadOnly)continue;
+        if(!writable && !rejectReadOnly) {
+            if (locked) *locked = true;
+            continue;
+        }
         const auto& b=record.worldBounds;
         if(b.right<left-radius||b.left>right+radius||b.bottom<top-radius||b.top>bottom+radius)continue;
         G5_SCOPE(g5MaskConstruct,g5::Tag::wa_mask_construct,g5::Purpose::none);
