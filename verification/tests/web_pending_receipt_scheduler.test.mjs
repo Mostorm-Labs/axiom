@@ -65,3 +65,91 @@ test('new demand, closure or missing browser idle support leave erase retries on
   c.offerEraseIdle();
   assert.equal(c.renders,0);assert.equal(c.scheduled,13);
 });
+
+// Run the actual Web frame pump and pointer submit hooks. Only the browser
+// queues and private transport are simulated, including the GPU fence.
+function replayPump({idleAvailable=true}={}) {
+  let next=0;
+  const frames=new Map(),idles=new Map(),events=[],reports=[];
+  const context={
+    scheduled:0,pendingReceiptTimer:0,pendingTask:null,pendingRestart:null,pendingReplacement:null,
+    pendingWorker:null,pendingFailed:'0',retainedActive:false,pendingResize:false,openingRestore:false,
+    closed:false,closing:false,closeBarrier:false,lastPresented:'0',terminalWaiters:new Map(),
+    canonical:{},boundWidth:100,boundHeight:100,text:{idle:true,snapshot(){},sync(){}},document:{},
+    requestAnimationFrame(fn){frames.set(++next,fn);return next;},
+    cancelAnimationFrame(id){frames.delete(id);},clearTimeout(){},
+    installPointerInput(options){context.input=options;},
+    call(op,fact){
+      if(op==='pointer'){events.push(fact.kind);return {};}
+      assert.equal(op,'frame');
+      const result=reports.shift();
+      assert.ok(result,'unexpected extra render');
+      events.push(result.presented??'retry');
+      return result;
+    },
+    emitError(error){throw error;},resolveTerminals(){},dispatch(){},deferErase(){},
+    updateAnchorViewport(){},queueMicrotask(fn){fn();},onFrame(info){events.push('show-'+info.presented);}
+  };
+  if(idleAvailable){
+    context.requestIdleCallback=fn=>{idles.set(++next,fn);return next;};
+    context.cancelIdleCallback=id=>idles.delete(id);
+  }
+  const pump=root.slice(root.indexOf('  let eraseIdle ='),root.indexOf('  const terminalWaiters='));
+  const input=root.slice(root.indexOf('    disposeInput=installPointerInput('),root.indexOf('    const listen=(name,fn,options)'));
+  const changed=root.match(/  const changed=.*?;/)[0];
+  vm.createContext(context);
+  vm.runInContext([pump,changed,input,'schedule();'].join('\n'),context);
+  return {context,events,frames,idles,reports,step(result){
+    reports.push(result);
+    assert.equal(frames.size,1);
+    const [[id,fn]]=frames;frames.delete(id);fn();
+  }};
+}
+
+for(const kind of ['ink','partialEraser']){
+  test('queued erase replay yields to a new '+kind+' contact and ignores stale idle work',()=>{
+    const {context,events,frames,idles,step}=replayPump();
+    step({eraseReplay:true,retry:true});
+    const [old]=idles.values();
+    context.input.submit({phase:0,kind});
+    assert.equal(idles.size,0);
+    old({timeRemaining:()=>12});
+    step({pending:true});
+    assert.equal(idles.size,0);
+    step({retry:true,eraseReplay:true});
+    old({timeRemaining:()=>12});
+    assert.equal(idles.size,1);
+    step({presented:'3'});
+    assert.deepEqual(events,['retry',kind,'retry','retry','3','show-3']);
+    assert.equal(frames.size+idles.size,0);
+  });
+}
+
+for(const idleAvailable of [true,false]){
+  test('regular frames finish through insufficient idle time and GPU wait, idle support '+idleAvailable,()=>{
+    const {events,frames,idles,step}=replayPump({idleAvailable});
+    step({eraseReplay:true,retry:true});
+    if(idleAvailable){
+      const [[id,fn]]=idles;idles.delete(id);fn({timeRemaining:()=>2});
+    }
+    step({pending:true});
+    assert.equal(idles.size,0);
+    step({presented:'4'});
+    assert.deepEqual(events,['retry','retry','4','show-4']);
+    assert.equal(frames.size+idles.size,0);
+  });
+}
+
+test('idle progress goes through the same frame pump and retains the completion fence',()=>{
+  const {events,frames,idles,reports,step}=replayPump();
+  step({eraseReplay:true,retry:true});
+  const [[id,fn]]=idles;
+  idles.delete(id);
+  reports.push({pending:true});
+  fn({timeRemaining:()=>10});
+  assert.equal(idles.size,0);
+  assert.equal(frames.size,1);
+  step({presented:'5'});
+  assert.deepEqual(events,['retry','retry','5','show-5']);
+  assert.equal(frames.size,0);
+});
