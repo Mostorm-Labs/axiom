@@ -109,6 +109,31 @@ int main(){
     };
     assert(navigate(frame, backdrop) == BackendSubmissionCode::kAccepted);
     assert(retained.navigationWork().presented);
+    // Compare the same camera and selection with and without a fresh plan.
+    // The overlay belongs to the current pose, outside the cached pixels.
+    const FrameState zoomed{frame.viewId, {{128,64},2,0,CameraGeneration{3}}, {64,32,192,96},
+        frame.metrics, frame.sceneGeneration, frame.sceneReadToken, frame.surfaceGeneration,
+        frame.metricsGeneration, FrameId{3}, frame.viewportClip};
+    EditingOverlay overlay(zoomed);
+    EditingOverlayInput selected{};
+    selected.selectedObject = fixture.ids.front();
+    selected.worldBounds = {90,50,140,82};
+    selected.selected = true;
+    assert(overlay.update(selected));
+    const auto zoomPlan = FramePlanBuilder::build(zoomed, fixture.references(zoomed), background);
+    assert(zoomPlan);
+    const auto pixels = [&](bool reuse) {
+        SkiaRenderer other;
+        assert(other.renderFrame(provider, plan.value()).code == BackendSubmissionCode::kAccepted);
+        const auto status = other.renderNavigation(provider, {2,-128,-64}, zoomed, query, false,
+            &overlay, {}, reuse ? nullptr : &zoomPlan.value(), false, nullptr, {}, nullptr,
+            reuse ? &backdrop : nullptr);
+        assert(status.code == BackendSubmissionCode::kAccepted && other.navigationWork().presented);
+        std::vector<std::uint8_t> rgba(256*dpr*128*dpr*4);
+        assert(provider.readbackRgba(rgba).code == BackendSubmissionCode::kAccepted);
+        return rgba;
+    };
+    assert(pixels(false) == pixels(true));
     const auto count = provider.presentCount();
     auto changed = backdrop;
     changed.background.color[1] = .2F;
