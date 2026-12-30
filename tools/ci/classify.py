@@ -440,8 +440,11 @@ def plan(base, head, count=None):
         selected = set()
         rotation = {SDK_RELEASE, ".github/workflows/sdk-execute.yml",
                     "tools/release/tests/release-entry.test.cjs"}
+        # Only the exact three-file rotation can pass the renewal validator.
+        # A broader workflow edit keeps its ordinary per-file obligations.
+        renewal = rotation == set(paths)
         for path in paths:
-            if path == SDK_RELEASE and rotation <= set(paths):
+            if path == SDK_RELEASE and renewal:
                 lanes, rule = classify([path]) | VERSION_CHECKS, "reviewed handoff rotation"
             elif path in version:
                 lanes, rule = {"identity"}, "reproduced patch metadata"

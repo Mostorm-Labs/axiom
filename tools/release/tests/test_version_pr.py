@@ -51,12 +51,12 @@ class VersionPR(EvidenceFixture):
         self.review.update(submitted_at="2026-01-01T00:00:00Z")
         self.responses["collaborators/admin/permission"] = dict(permission="admin", user=self.pr["merged_by"])
         self.responses["git/commits/" + self.head] = dict(tree=dict(sha="e"*40))
-        self.confirm = self.enterContext(patch.object(gate, "owner_confirmation"))
+        self.validate = self.enterContext(patch.object(gate, "owner_validation"))
 
     def test_maintainer_is_not_an_approval(self):
         permission = self.responses["collaborators/admin/permission"]
         self.check()
-        self.assertEqual(self.confirm.call_args.kwargs["binding"], " maintainer=admin/10")
+        self.validate.assert_called_once()
         for obj, changes in [(permission, dict(permission="write")),
                              (permission, dict(user=dict(login="admin", type="User", id=11))),
                              (self.review, dict(submitted_at=self.pr["merged_at"])),
@@ -154,31 +154,26 @@ class OwnerEvidence(EvidenceFixture):
             gate.trusted(self.main, self.merge, 42)
             candidate.assert_called_once()
 
-    def test_new_review_binds_real_approval_and_nominated_admin(self):
+    def test_review_requires_real_approval_and_live_admin_without_legacy_comment(self):
         number = 801
         admin = dict(login="delegate", id=123, type="User")
-        self.pr.update(number=number, merged_by=admin)
+        self.pr.update(number=number, merged_by=admin, user=dict(id=45, type="User"))
         self.review["submitted_at"] = self.run["updated_at"]
         self.reviews.append(self.review)
         self.run["display_title"] = self.run["display_title"].replace("#278", "#801")
         self.responses.update({
             "pulls/801": self.pr, "pulls/801/reviews?per_page=100": self.reviews,
-            "issues/801/comments?per_page=100": self.comments,
             "collaborators/delegate/permission": dict(permission="admin", user=admin),
             "git/commits/" + self.head: dict(tree=dict(sha="e"*40)),
             "git/matching-refs/tags/v2.10.12": [], "git/matching-refs/heads/v2.10.12": [],
             "releases?per_page=100": [], "actions/runs?branch=v2.10.12": dict(total_count=0)})
         with patch.dict(self.pr, merged=False, state="open", mergeable=True, merge_commit_sha=self.merge), \
              patch.dict(self.responses, {"branches/main": dict(commit=dict(sha=self.base))}):
-            self.comment["body"] = gate.before_merge("review-text", number, "delegate")
-            self.assertIn("maintainer=delegate/123", self.comment["body"])
             gate.before_merge("review-check", number, "delegate")
             with patch.dict(self.responses, {"git/matching-refs/tags/v2.10.12": [{}]}), self.assertRaises(ValueError):
                 gate.before_merge("review-check", number, "delegate")
         self.check()
-        with patch.dict(self.pr, merged_by=self.user), self.assertRaises(ValueError):
-            self.check()
-        with patch.dict(self.comment, body="release approved"), self.assertRaises(ValueError):
+        with patch.dict(self.permission, permission="write"), self.assertRaises(ValueError):
             self.check()
         self.reviews.clear()
         with self.assertRaises(ValueError):
@@ -339,6 +334,17 @@ class Renewal(EvidenceFixture):
             paths.append("sdk/version.json")
             with self.assertRaises(ValueError):
                 continuation.check_workflows("base", "target", "v1.2.3")
+
+    def test_mixed_workflow_edit_preserves_ordinary_checks(self):
+        from tools.ci import classify as planner
+        paths = (*gate.ROTATION, "docs/other.md")
+        with patch.object(planner, "find_merge_base", return_value="base"), \
+             patch.object(planner, "diff_paths", return_value=paths), \
+             patch.object(planner, "routing_changes", return_value=set()), \
+             patch.object(planner, "server_checks_only", return_value=set()):
+            result = planner.plan("base", "head")
+        self.assertEqual(set(result["selected"]), planner.classify(paths))
+        self.assertNotIn("identity", result["selected"])
 
     def test_rotation_requires_all_version_checks(self):
         from tools.ci import classify as planner

@@ -130,8 +130,10 @@ def unedited(comment):
 
 def owner_validation(pr, version, run, jobs):
     require(RID == 1306396623
-            and owner(pr["user"]) and run["workflow_id"] == 464187055
+            and run["workflow_id"] == 464187055
             and run["event"] == "pull_request" and run["path"] == ".github/workflows/pr-gate.yml")
+    if pr["number"] in (OWNER_PR, 294):
+        require(owner(pr["user"]))
     permission = api("collaborators/luckievan/permission")
     require(permission["permission"] == "admin" and owner(permission["user"]))
     base, head = pr["base"]["sha"], pr["head"]["sha"]
@@ -157,22 +159,20 @@ def owner_validation(pr, version, run, jobs):
     return completed, now
 
 
-def owner_confirmation(pr, version, merge, run, jobs, preview, *, binding=""):
-    number = pr["number"]
-    if not binding:
-        require(version == OWNER_VERSION and number == OWNER_PR)
+def owner_confirmation(pr, version, merge, run, jobs, preview):
+    require(version == OWNER_VERSION and pr["number"] == OWNER_PR)
     completed, now = owner_validation(pr, version, run, jobs)
     base, head = pr["base"]["sha"], pr["head"]["sha"]
     message = (f"Axiom owner authorization: I personally confirm release v{version} "
-               f"Mostorm-Labs/axiom@{RID} PR #{number} base={base} head={head} "
+               f"Mostorm-Labs/axiom@{RID} PR #{OWNER_PR} base={base} head={head} "
                f"merge={merge['sha']} tree={merge['tree']['sha']} run={run['id']} "
-               f"attempt=1 success={run['updated_at']}" + binding)
+               f"attempt=1 success={run['updated_at']}")
     if preview:
         print(f"Verified release / Validate version PR and pr-gate / Validate selected jobs: "
               f"https://github.com/Mostorm-Labs/axiom/actions/runs/{run['id']}/attempts/1",
               file=sys.stderr)
         return message
-    comments = api(f"issues/{number}/comments?per_page=100")
+    comments = api(f"issues/{OWNER_PR}/comments?per_page=100")
     require(len(comments) < 100)
     matches = [c for c in comments if c["body"] == message and owner(c["user"])]
     require(len(matches) == 1)
@@ -181,11 +181,9 @@ def owner_confirmation(pr, version, merge, run, jobs, preview, *, binding=""):
     require(completed < created <= now and comment["updated_at"] == comment["created_at"]
             and comment["performed_via_github_app"] is None)
     if pr["merged"]:
-        require(created < utc(pr["merged_at"]))
-        if not binding:
-            require(owner(pr["merged_by"]))
+        require(owner(pr["merged_by"]) and created < utc(pr["merged_at"]))
     unedited(comment)
-    print(f"Owner authorization v{version} PR #{number} comment={comment['id']} "
+    print(f"Owner authorization v{version} PR #{OWNER_PR} comment={comment['id']} "
           f"actor={OWNER_ID} created={comment['created_at']} run={run['id']}", file=sys.stderr)
 
 
@@ -310,10 +308,12 @@ def authorize(pr, version, merge, checks, mode=None, merger=None):
         require(utc(run["updated_at"]) < utc(pr["merged_at"]))
     require(merge["verification"]["verified"] and run["event"] == "pull_request")
     require(merge["tree"]["sha"] == api("git/commits/" + head)["tree"]["sha"])
-    binding = f" maintainer={merger['login']}/{merger['id']}"
-    if renewal(pr):
-        binding += original_source(base, head, version)
-    return owner_confirmation(pr, version, merge, run, jobs, mode == "review-text", binding=binding)
+    # Review and merge eligibility grant no publication authority. The trusted
+    # operator must separately authorize this exact tag and sign its receipt.
+    owner_validation(pr, version, run, jobs)
+    source = original_source(base, head, version) if renewal(pr) else ""
+    print(f"Verified PR #{number} head={head} tested={merge['sha']} run={run['id']} "
+          f"maintainer={merger['login']}/{merger['id']}{source}", file=sys.stderr)
 
 
 def unpublished(version):
@@ -327,7 +327,7 @@ def unpublished(version):
 
 def before_merge(mode, number=None, login=None):
     merger = None
-    if mode in ("review-text", "review-check"):
+    if mode == "review-check":
         require(type(number) is int and number > 0 and number not in (294, OWNER_PR))
         merger = maintainer(login)
         version = api(f"pulls/{number}")["title"].removeprefix("Axiom SDK v")
@@ -388,10 +388,8 @@ def trusted(sha, tested, checks):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] in ("review-text", "review-check"):
-        message = before_merge(sys.argv[1], int(sys.argv[2]), sys.argv[3])
-        if message:
-            print(message)
+    if len(sys.argv) == 4 and sys.argv[1] == "review-check":
+        before_merge(sys.argv[1], int(sys.argv[2]), sys.argv[3])
     elif sys.argv[1:] == ["preflight"]:
         preflight()
     elif sys.argv[1:] == ["owner-text"]:
@@ -408,4 +406,4 @@ if __name__ == "__main__":
         doc = json.loads(base64.b64decode(tag["message"].split(".")[1], validate=True))
         trusted(os.environ["GITHUB_SHA"], doc["tested"], doc["checks"])
     else:
-        sys.exit("Expected preflight, review-text/check PR LOGIN, owner-text, owner-check, check-294 or verify")
+        sys.exit("Expected preflight, review-check PR LOGIN, owner-text, owner-check, check-294 or verify")
