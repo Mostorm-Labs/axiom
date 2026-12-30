@@ -330,6 +330,17 @@ class BundleTests(TestCase):
             import pr_bundle
             cls.bundle = pr_bundle
 
+    def test_worker_uses_probed_ca_before_sandbox(self):
+        root = Path(route.__file__).resolve().parents[1]
+        workflow = (root / 'workflows/pr-apple-local.yml').read_text()
+        step = workflow.split('      - id: bundle\n', 1)[1].split('\n      - ', 1)[0]
+        self.assertIn('          SSL_CERT_FILE: /etc/ssl/cert.pem\n', step)
+        self.assertEqual(step.count('SSL_CERT_FILE'), 1)
+        self.assertIn('"$AXIOM_MAIN_PYTHON" -I guard/.github/routing/pr_bundle.py', step)
+        self.assertIn('ssl.create_default_context(cafile="/etc/ssl/cert.pem")',
+                      (root / 'routing/main-mac-python.cjs').read_text())
+        self.assertIn('SSL_CERT_FILE=/etc/ssl/cert.pem ', (root / 'routing/pr-sandbox.sh').read_text())
+
     def test_packet_is_bound_to_single_child_and_both_digests(self):
         import hashlib
         import io

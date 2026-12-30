@@ -76,6 +76,7 @@ jobs:
           REVIEW: ${{ vars.AXIOM_APPLE_REVIEW }}
           BASE: ${{ inputs.base }}
           PARENT: ${{ inputs.parent }}
+          SSL_CERT_FILE: /etc/ssl/cert.pem
           MODE: worker
         run: HEAD="${REVIEW#*:}" "$AXIOM_MAIN_PYTHON" -I guard/.github/routing/pr_bundle.py
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
