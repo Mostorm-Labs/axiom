@@ -5570,6 +5570,7 @@ void CanvasEditingRuntime::publishSurfaceBinding() noexcept {
   exactDisplayRoster_={};submittedDisplayRoster_={};
   ++previewDisplayRevision_;previewDisplayDirty_=previewActive();
   for(auto& r:displayRecords_)if(r.serial){G5_OBSERVE(g5::Kind::Terminal,g5::Tag::display_record,true,r.serial,3,surface_.generation,surface_.metricsGeneration);}
+  frozenEraseRetry_ = {};
   exactDemand_.reset();
   lastPresentedCanonicalFrame_.reset();
   lastPresentedCanonicalFrameState_.reset();
@@ -5711,6 +5712,7 @@ bool CanvasEditingRuntime::loseSurface() noexcept {
   exactDisplayRoster_={};submittedDisplayRoster_={};
   ++previewDisplayRevision_;previewDisplayDirty_=previewActive();
   for(auto& r:displayRecords_)if(r.serial){G5_OBSERVE(g5::Kind::Terminal,g5::Tag::display_record,true,r.serial,3,surface_.generation,surface_.metricsGeneration);}
+  frozenEraseRetry_ = {};
   exactDemand_.reset();
   clearAppearancePreview();
   resetTextTap();
