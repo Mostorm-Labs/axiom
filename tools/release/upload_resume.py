@@ -40,3 +40,69 @@ def plan(*, identity, facts, digests, expected, release, assets, tag_sha):
         return missing
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError('Malformed upload recovery evidence') from error
+
+
+def execute(*, directory, identity, facts, digests, expected, read_state, upload, publish):
+    """Upload missing verified files, then publish a complete draft and read back.
+
+    `read_state` must authenticate the live tag, complete asset listing and
+    original same-run batch manifest each time. `upload` must create a named
+    asset without replacing an existing one. `publish` may only finalize the
+    checked draft. Transport errors stop the operation unless authenticated
+    readback proves that the exact attempted operation already succeeded.
+    """
+    import hashlib
+    import os
+    from pathlib import Path
+    import stat
+
+    root = Path(directory)
+    if not root.is_dir() or root.is_symlink():
+        raise ValueError('Invalid upload staging directory')
+
+    def snapshot():
+        state = read_state()
+        missing = plan(identity=identity, facts=facts, digests=digests, expected=expected,
+                       release=state['release'], assets=state['assets'], tag_sha=state['tag_sha'])
+        return state, missing
+
+    state, missing = snapshot()
+    for name in missing:
+        state, remaining = snapshot()
+        if name not in remaining:
+            continue
+        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+        try:
+            fd = os.open(root / name, flags)
+        except OSError:
+            raise ValueError('Cannot read verified upload file') from None
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError('Unsafe upload file')
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != digests[name]:
+                raise ValueError('Upload file differs from verified batch')
+            stream.seek(0)
+            try:
+                upload(name, stream)
+            except Exception:
+                _, after = snapshot()
+                if name in after:
+                    raise
+            _, after = snapshot()
+            if name in after:
+                raise ValueError('Uploaded asset missing on readback')
+    state, remaining = snapshot()
+    if remaining:
+        raise ValueError('Incomplete upload')
+    if state['release']['draft']:
+        try:
+            publish()
+        except Exception:
+            state, remaining = snapshot()
+            if remaining or state['release']['draft']:
+                raise
+        state, remaining = snapshot()
+        if remaining or state['release']['draft']:
+            raise ValueError('Published release missing on readback')
+    return True
