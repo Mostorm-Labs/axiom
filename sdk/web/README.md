@@ -265,6 +265,41 @@ the bytes currently charged to the canonical and preview renderer budgets as
 decimal strings. The Controller methods are asynchronous.
 See the [cross-platform diagnostics contract](../../docs/planning/sdk/diagnostic-cache-profiles.md)
 for limits and startup semantics.
+
+### Windows large displays
+
+At startup, the Web adapter checks the Windows platform hint, a reported
+`navigator.deviceMemory` of at least 8 GiB and physical screen dimensions
+of at least 1920 by 1024 pixels in either orientation. It estimates physical
+dimensions from the browser screen size and device pixel ratio. Missing hints,
+smaller displays, other platforms and custom build budgets keep their existing
+policy. An explicit diagnostic profile takes precedence. Resizing a canvas
+does not replace a live resource manager.
+
+For the standard desktop build, each renderer in a qualifying session uses
+the following limits. The readback profile remains `default`.
+
+| Resource | Limit |
+| --- | ---: |
+| Shared managed resources | 1536 MiB |
+| Reclaim unused derived data at owner service | 1024 MiB |
+| Optional cache | 512 MiB |
+| Single optional entry | 64 MiB |
+| Pending local intents | 32 |
+| Ordered eraser contributions in a transient frame | 32 |
+| Concurrent work grants | 48 |
+| One work grant | 80 MiB |
+| Main WebAssembly linear memory | 2048 MiB |
+
+The renderer charges work on demand. Reclamation can release cached validation
+proofs and unpinned geometry. Queued inputs, document history and in-flight GPU
+resources retain their owners. Actual allocation can fail before a limit is
+reached. The main module, the 64 MiB CPU worker, the host and the graphics
+driver account for memory separately. An accepted input can still be waiting
+for ordered commit or presentation.
+
+### Demo sizing
+
 The demo canvas fills the viewport; tools, properties and status float above it
 and do not change its metrics. A mount resize reveals/clips the current pixels
 at their existing logical scale and origin. The SDK coalesces continuous resize

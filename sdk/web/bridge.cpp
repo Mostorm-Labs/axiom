@@ -15,6 +15,18 @@ EM_JS(void, notifyOperation, (const std::uint8_t* bytes, std::size_t size), {
 });
 EM_JS(int, hasLegacyOperationListener, (), { return typeof Module.onLocalOperation === "function"; });
 EM_JS(void, notifyDeliveryFailure, (), { Module.onDeliveryError ?.(); });
+// Select once at startup. Keep small devices and unknown capabilities on
+// the ordinary policy. Screen dimensions are physical pixels, not CSS area.
+EM_JS(int, largeWindowsDisplay, (), {
+    const nav = globalThis.navigator;
+    const display = globalThis.screen;
+    if (!nav || !display || !(nav.deviceMemory >= 8)) return 0;
+    const platform = nav.userAgentData?.platform || nav.platform;
+    if (platform !== 'Windows' && platform !== 'Win32' && platform !== 'Win64') return 0;
+    const scale = globalThis.devicePixelRatio;
+    return +(Math.round(Math.max(display.width, display.height) * scale) >= 1920 &&
+             Math.round(Math.min(display.width, display.height) * scale) >= 1024);
+});
 EM_JS(void, notifyPreview, (int visible), { Module.onPreview ?.(!!visible); });
 namespace {
 using namespace canvas;
@@ -24,6 +36,7 @@ class WebPlatform final : public sdk::SessionPlatform {
     std::uint64_t resizePresented_ = 0;
 
   public:
+    bool largeWindowsWebSurface() const noexcept override { return largeWindowsDisplay() != 0; }
     ~WebPlatform() override {
         release();
     }

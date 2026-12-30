@@ -105,8 +105,55 @@ std::shared_ptr<LocalMaskIndex> LocalExactCache::request(const semantic::EraseMa
     if(!count){entry->ready=true;entry->pieces[0].ready=true;}
     entries_.push_back(entry);return entry;
 }
-void LocalExactCache::clear()noexcept{entries_.clear();}
-void LocalExactCache::reclaimUnused()noexcept{std::erase_if(entries_,[](const auto& p){return p.use_count()==1;});}
+// Many objects may render the same contour, with different IDs, placements
+// and masks. Share only the unmasked intersection in local coordinates.
+// A cache hit must still run that object's complete mask subtraction below.
+struct LocalExactCache::Intersections {
+    struct Slot { SkPath part, overlap; };
+    static constexpr std::size_t count = 128, maxBytes = 2048;
+    resources::ResourceLease lease;
+    SkPath region;
+    std::array<Slot,count> entries;
+    // PreparedBodyJob uses only config and knots for the deterministic
+    // algorithm-4 round and marker contours. Never share painted pixels,
+    // seeds, validation for a different shape, or an erasure verdict.
+    struct Contour {
+        std::weak_ptr<const semantic::CompactStrokeContent> source;
+        std::weak_ptr<const PreparedNavigationGeometry> body;
+    };
+    std::array<Contour,512> contours;
+};
+
+std::optional<SkPath> LocalExactCache::intersect(const SkPath& part,const SkPath& region,
+    const std::shared_ptr<resources::ResourceBudgetManager>& budget,LocalExactStatistics& work) {
+    if (part.isEmpty() || region.isEmpty() || region.approximateBytesUsed() > 65536)
+        return Op(part,region,kIntersect_SkPathOp);
+    if (!intersections_) {
+        constexpr auto bytes=sizeof(Intersections)+65536+Intersections::count*Intersections::maxBytes+256;
+        const auto token=budget->reserve(resources::ResourceClass::kRecorded,bytes,false);
+        if (!token) return Op(part,region,kIntersect_SkPathOp);
+        resources::ResourceLease lease(budget,*token);
+        intersections_=std::make_shared<Intersections>();
+        intersections_->lease=std::move(lease);
+    }
+    auto& memo=*intersections_;
+    if (memo.region!=region) {
+        for (auto& e:memo.entries) e={};
+        memo.region=region;
+    }
+    const auto b=part.getBounds();
+    const auto h=std::bit_cast<std::uint32_t>(b.left()) ^
+                 std::rotl(std::bit_cast<std::uint32_t>(b.top()),13);
+    auto& slot=memo.entries[(h*2654435761U)>>25];
+    if (slot.part==part) { ++work.pieceHits;return slot.overlap; }
+    auto overlap=Op(part,region,kIntersect_SkPathOp);
+    if (overlap && part.approximateBytesUsed()+overlap->approximateBytesUsed()<=Intersections::maxBytes)
+        slot={part,*overlap};
+    return overlap;
+}
+
+void LocalExactCache::clear()noexcept{intersections_.reset();entries_.clear();}
+void LocalExactCache::reclaimUnused()noexcept{intersections_.reset();std::erase_if(entries_,[](const auto& p){return p.use_count()==1;});}
 
 LocalExactJob::LocalExactJob(const RuntimeSceneRecord& basis,std::shared_ptr<LocalMaskIndex> query,
     LocalExactCache& cache,PreparedGeometryCache& bodies,const RenderCacheOptions& limits,
@@ -194,6 +241,26 @@ LocalExactStatus LocalExactJob::advance(PreparationAllowance& allowance){
         if(!p->ready){++allowance.steps;(void)p->advance();work_.validated+=pieceSize;if(p->invalid)return status_=LocalExactStatus::kInvalid;}
         if(p->ready)++validating_;
     }
+    const auto& source=std::get<CompactStrokeReferenceCommand>(bodyEntry_.command).content;
+    const auto& stroke=source.get().stroke;
+    const auto& config=stroke.config;
+    auto memo=cache_.intersections_;
+    LocalExactCache::Intersections::Contour* contour=nullptr;
+    if(!selection_ && memo && config.algorithmVersion==4 &&
+       (config.family==foundation::InkFamily::kRound||config.family==foundation::InkFamily::kMarker) &&
+       !stroke.knots.empty() && stroke.knots.size()<=64) {
+        const auto& first=stroke.knots.front();
+        // Crossing strokes can start at exactly the same point. Distinguish
+        // marker, round and fountain buckets before full config/knot equality.
+        const auto key=std::hash<double>{}(first.x) ^ std::rotl(std::hash<double>{}(first.y),13) ^
+                       (std::size_t(config.family)<<8) ^ std::size_t(config.signalVersion);
+        contour=&memo->contours[(key*2654435761U)>>(sizeof(key)*8-9)];
+        if(!body_){
+            const auto previous=contour->source.lock();
+            if(previous && previous->stroke.config==config && previous->stroke.knots==stroke.knots)
+                body_=contour->body.lock();
+        }
+    }
     if(!body_)body_=bodies_.request(bodyEntry_,limits_,budget_);
     if(!body_)return LocalExactStatus::kPending;
     while(!body_->ready()){
@@ -202,7 +269,7 @@ LocalExactStatus LocalExactJob::advance(PreparationAllowance& allowance){
         if(!selection_ && body_->failed())return status_=LocalExactStatus::kNeedFull;
     }
     if(!body_->exactValidated())return status_=LocalExactStatus::kInvalid;
-    const auto& config=std::get<semantic::CompactStrokeContent>(basis_.content.get()).stroke.config;
+    if(contour)*contour={source.shared(),body_};
     if(config.algorithmVersion!=4||(config.family!=foundation::InkFamily::kRound&&config.family!=foundation::InkFamily::kMarker))return status_=LocalExactStatus::kInvalid;
     if(config.opacity*config.color[3]<=0)return status_=LocalExactStatus::kMiss;
     if (selection_ && !history_.empty() && probeVisibleSelection(allowance))
@@ -221,7 +288,7 @@ LocalExactStatus LocalExactJob::advance(PreparationAllowance& allowance){
             if(!body_->nextExact(demand,component_,part,local)){++queryPiece_;component_=0;continue;}
             ++allowance.steps;
             if(selection_)overlap_=part;
-            else{auto overlap=Op(part,q.path,kIntersect_SkPathOp);if(!overlap){++work_.fullFallbacks;return status_=LocalExactStatus::kNeedFull;}overlap_=*overlap;}
+            else{auto overlap=cache_.intersect(part,q.path,budget_,work_);if(!overlap){++work_.fullFallbacks;return status_=LocalExactStatus::kNeedFull;}overlap_=*overlap;}
             haveOverlap_=true;historyMask_=0;historyPiece_=0;
         }
         while(historyMask_<history_.size()&&!overlap_.isEmpty()){

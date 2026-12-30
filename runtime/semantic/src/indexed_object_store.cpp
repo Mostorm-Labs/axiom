@@ -27,6 +27,16 @@ class IndexedObjectStore::Storage final {
   public:
     std::map<ObjectId, ObjectRecord> records;
     std::size_t inkCount = 0;
+    std::size_t richTextCount = 0;
+
+    void added(const ObjectRecord& record) noexcept {
+        inkCount += isInk(record);
+        richTextCount += std::holds_alternative<RichTextContent>(record.content);
+    }
+    void removed(const ObjectRecord& record) noexcept {
+        inkCount -= isInk(record);
+        richTextCount -= std::holds_alternative<RichTextContent>(record.content);
+    }
 };
 
 IndexedObjectStore::IndexedObjectStore()
@@ -62,6 +72,8 @@ const ObjectRecord* IndexedObjectStore::find(const ObjectId& id) const noexcept 
 }
 
 bool IndexedObjectStore::containsRichTextParagraph(const ObjectId& id) const noexcept {
+    // Allocating one mask per stroke should not scan a text-free board per ID.
+    if (storage_->richTextCount == 0) return false;
     for (const auto& [objectId, record] : storage_->records) {
         const auto* rich = std::get_if<RichTextContent>(&record.content);
         if (!rich) continue;
@@ -119,7 +131,7 @@ bool IndexedObjectStore::insertFreshInternal(ObjectRecord record) {
     if (!inserted) {
         return false;
     }
-    storage_->inkCount += isInk(record_it->second);
+    storage_->added(record_it->second);
     object_index_->insert(record_it->second);
     return true;
 }
@@ -132,8 +144,8 @@ bool IndexedObjectStore::replaceExistingInternal(ObjectRecord record) {
     }
 
     object_index_->erase(record_it->second);
-    storage_->inkCount -= isInk(record_it->second);
-    storage_->inkCount += isInk(record);
+    storage_->removed(record_it->second);
+    storage_->added(record);
     record_it->second = std::move(record);
     object_index_->insert(record_it->second);
     return true;
@@ -147,7 +159,7 @@ bool IndexedObjectStore::eraseExistingInternal(const ObjectId& id) {
     }
 
     object_index_->erase(record_it->second);
-    storage_->inkCount -= isInk(record_it->second);
+    storage_->removed(record_it->second);
     storage_->records.erase(record_it);
     return true;
 }
@@ -183,22 +195,24 @@ PreparedIndexedContainerApply::~PreparedIndexedContainerApply() = default;
 
 void PreparedIndexedContainerApply::publish() noexcept {
     static_assert(std::is_nothrow_move_assignable_v<ObjectRecord>);
-    auto& records = state_->store.storage_->records;
+    auto& storage = *state_->store.storage_;
+    auto& records = storage.records;
     for (const auto& id : state_->replacements) {
         auto prepared = state_->reserved_records.find(id);
-        records.find(id)->second = std::move(prepared->second);
+        auto& current = records.find(id)->second;
+        storage.removed(current);
+        storage.added(prepared->second);
+        current = std::move(prepared->second);
         state_->reserved_records.erase(prepared);
     }
-    // Prepared replacements preserve kind. Only inserts and removals change the count.
-    auto& inkCount = state_->store.storage_->inkCount;
     while (!state_->reserved_records.empty()) {
         auto inserted = records.insert(state_->reserved_records.extract(state_->reserved_records.begin()));
-        if (inserted.inserted) inkCount += isInk(inserted.position->second);
+        if (inserted.inserted) storage.added(inserted.position->second);
     }
     for (const auto& id : state_->deletes) {
         const auto it = records.find(id);
         if (it == records.end()) continue;
-        inkCount -= isInk(it->second);
+        storage.removed(it->second);
         records.erase(it);
     }
     if (state_->stagedIndex) {
@@ -207,6 +221,26 @@ void PreparedIndexedContainerApply::publish() noexcept {
         state_->store.object_index_->publishParentChanges(std::move(state_->parents));
         state_->store.object_index_->publishConnectorChanges(std::move(state_->connectors));
     }
+}
+
+std::unique_ptr<PreparedIndexedContainerApply> ObjectStoreMutator::takeEraseReplacement(
+    IndexedObjectStore& store, PreparedApplyPlan& plan) {
+    const auto* add = std::get_if<AddEraseMasksOp>(&plan.operation.payload);
+    if (!add || add->items.size() != 1 || plan.replacements.size() != 1 || plan.manifest ||
+        !plan.creates.empty() || !plan.deletes.empty()) return {};
+    auto& record = plan.replacements.front();
+    const auto id = record.id;
+    const auto* current = store.find(id);
+    // Stateful validation has already copied the stroke and its prior masks.
+    // An erase cannot edit parent or connector indexes. Keep the existing
+    // atomic publish path, moving only the validated, unpublished copy.
+    if (id != add->items.front().object_id || !current || !isInk(record) ||
+        current->kind != record.kind || current->placement != record.placement) return {};
+    auto state = std::make_unique<PreparedIndexedContainerApply::State>(store);
+    state->replacements.push_back(id);
+    state->reserved_records.emplace(id, std::move(record));
+    plan.replacements.clear();
+    return std::unique_ptr<PreparedIndexedContainerApply>(new PreparedIndexedContainerApply(std::move(state)));
 }
 
 std::unique_ptr<PreparedIndexedContainerApply> ObjectStoreMutator::prepareContainerPlan(

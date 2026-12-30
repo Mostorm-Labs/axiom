@@ -133,6 +133,9 @@ bool RuntimePlatformAccess::queueCpuPendingCompletion(RuntimeComposition& o,std:
 std::array<std::uint64_t,4> RuntimePlatformAccess::cpuWorkerBasis(RuntimeComposition& o)noexcept{return o.impl_->core.cpuWorkerBasis();}
 interaction::PendingLocalValue RuntimePlatformAccess::pendingLocalValue(RuntimeComposition& o){return o.impl_->core.pendingLocalValue();}
 interaction::CpuPendingEraseFacts RuntimePlatformAccess::cpuPendingFacts(RuntimeComposition& o)noexcept{return o.impl_->core.cpuPendingFacts();}
+bool RuntimePlatformAccess::servicePendingOwner(RuntimeComposition& o) noexcept {
+  return o.impl_->core.headlessOwnerPump();
+}
 interaction::CpuPendingEraseStatus RuntimePlatformAccess::cpuPendingStatus(RuntimeComposition& o)noexcept{return o.impl_->core.cpuPendingStatus();}
 std::optional<interaction::CpuPendingEraseTerminal> RuntimePlatformAccess::cpuPendingTerminal(RuntimeComposition& o,std::uint64_t serial)noexcept{return o.impl_->core.cpuPendingTerminal(serial);}
 std::uint64_t RuntimePlatformAccess::reserveCpuWorkerGrant(RuntimeComposition& o,std::uint64_t e,std::size_t b)noexcept{return o.impl_->core.reserveCpuWorkerGrant(e,b);}
@@ -140,6 +143,11 @@ bool RuntimePlatformAccess::releaseCpuWorkerGrant(RuntimeComposition& o,std::uin
 std::size_t RuntimePlatformAccess::cpuWorkerGrantBytes(RuntimeComposition& o)noexcept{return o.impl_->core.cpuWorkerGrantBytes();}
 
 RuntimeComposition::RuntimeComposition(std::uint64_t viewId) : impl_(std::make_unique<Impl>(viewId)) {}
+bool RuntimePlatformAccess::configureLargeWindowsWebSurface(RuntimeComposition& owner) noexcept {
+  auto options = owner.impl_->core.renderCacheOptions();
+  if (!options.selectLargeWindowsWebSurface()) return true;
+  return owner.impl_->core.configureDiagnosticCache(options);
+}
 bool RuntimePlatformAccess::configureDiagnosticCache(
     RuntimeComposition& owner, DiagnosticCacheProfile profile) noexcept {
   constexpr std::size_t mib = 1024U * 1024U;

@@ -489,6 +489,19 @@ export async function createRuntime({mount, documentId, restore, initialResource
       }catch(error){s.paused=true;emitError(error instanceof AxiomError?error:listenerError(error));}
     }
   };
+  // Run at most one sealed erase slice between animation frames. The
+  // regular frame still owns rendering, publication and GPU receipts.
+  let eraseTurn = 0;
+  const deferErase = serial => {
+    if (!serial || eraseTurn || pendingTask || pendingRestart || closeBarrier) return;
+    eraseTurn = setTimeout(() => {
+      eraseTurn = 0;
+      if (closed || closing || closeBarrier || openingRestore || pendingTask || pendingRestart) return;
+      try {
+        if (call('cpuPending', {action:'eraseTurn', serial}).workerPoll) pumpPending();
+      } catch (error) { emitError(error); }
+    }, 0);
+  };
   let checkPointerEditor = false;
   const render = () => {
     scheduled = 0; clearTimeout(pendingReceiptTimer); pendingReceiptTimer=0; if (closed || closing) return;
@@ -522,7 +535,10 @@ export async function createRuntime({mount, documentId, restore, initialResource
         checkPointerEditor = checkPointerEditor && moreWork && !editor?.phase &&
           document.activeElement === canonical;
       }
-      if (moreWork) schedule();
+      if (moreWork) {
+        schedule();
+        deferErase(frame.eraseTurn);
+      }
     } catch(error) { emitError(error); }
   };
   // A queued Runtime receipt must progress even when a host suspends animation

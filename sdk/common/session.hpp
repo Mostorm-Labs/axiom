@@ -25,6 +25,7 @@ class SessionPlatform {
     virtual bool shutdown() = 0;
     virtual void release() noexcept = 0;
     virtual std::uint64_t nowNs() const noexcept = 0;
+    virtual bool largeWindowsWebSurface() const noexcept { return false; }
     virtual std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile() const noexcept {
         return std::nullopt;
     }

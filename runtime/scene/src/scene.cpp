@@ -521,7 +521,10 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
                 requiresFullProjectionForLocalUpdate(*after)) {maskOnly=false;break;}
             const auto* a=std::get_if<semantic::CompactStrokeContent>(&before->content.get());
             const auto* b=std::get_if<semantic::CompactStrokeContent>(&after->content);
-            if(!a||!b||a->stroke.config.algorithmVersion!=4||a->stroke.config!=b->stroke.config||
+            // A self-contained compact texture changes paint, not geometry, on a mask edit.
+            // Require the same full brush configuration, seed and knots for every family.
+            if(!a||!b||a->stroke.config.algorithmVersion<4||a->stroke.config.algorithmVersion>6||
+                a->stroke.config!=b->stroke.config||
                 a->stroke.seed!=b->stroke.seed||a->stroke.knots.size()!=b->stroke.knots.size()||
                 !std::equal(a->stroke.knots.begin(),a->stroke.knots.end(),b->stroke.knots.begin(),
                     [&](const auto& x,const auto& y){++_work.bodyComparisonKnots;return x==y;})) {maskOnly=false;break;}

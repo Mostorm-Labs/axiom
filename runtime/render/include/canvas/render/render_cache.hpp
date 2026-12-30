@@ -44,6 +44,30 @@ struct RenderCacheOptions final {
     // owner retains textures. The preview renderer keeps CPU sources only.
     std::size_t roundTextureBytes=0;
 
+    // Private session policy. An explicit diagnostic profile or a smaller
+    // build budget always wins over automatic platform selection.
+    static constexpr std::size_t maxPendingIntents = 32;
+    static constexpr std::size_t maxWorkerGrantBytes = 80U * 1024U * 1024U;
+    bool largeWindowsWebSurface = false;
+    [[nodiscard]] std::size_t pendingLimit() const noexcept {
+        return largeWindowsWebSurface ? maxPendingIntents : 8;
+    }
+    [[nodiscard]] std::size_t workerGrantLimit() const noexcept {
+        return largeWindowsWebSurface ? 48 : 16;
+    }
+    [[nodiscard]] bool underPressure(std::size_t used) const noexcept {
+        return largeWindowsWebSurface && used >= 1024U * 1024U * 1024U;
+    }
+    bool selectLargeWindowsWebSurface() noexcept {
+        constexpr std::size_t mib = 1024U * 1024U;
+        if (!enabled || maxBytes != 256*mib || sharedMaxBytes != 512*mib ||
+            maxEntryBytes != 64*mib) return false;
+        maxBytes = 512*mib;
+        sharedMaxBytes = 1536*mib;
+        largeWindowsWebSurface = true;
+        return true;
+    }
+
     [[nodiscard]] std::size_t maskHistoryMaxBytes() const noexcept {
         return maxBytes == kUnboundedCacheBytes ? maxEntryBytes : std::min(maxEntryBytes, maxBytes / 4);
     }

@@ -33,7 +33,7 @@ bool CanvasEditingRuntime::reservePendingLocal(input::PointerKey key,std::string
  if(!pendingLocalEnabled())return true;
  if(!canonicalWriteAdmission()||pendingHistoryBarrier()||cpuPending_->unavailable||cpuPending_->nextActive==UINT64_MAX||cpuPending_->nextSerial>=(std::uint64_t{1}<<63)-1)return false;
  for(const auto& p:cpuPending_->slots)if(p&&!p->serial&&p->key==key)return true;
- auto slot=std::find_if(cpuPending_->slots.begin(),cpuPending_->slots.end(),[](const auto& p){return !p;});if(slot==cpuPending_->slots.end())return false;
+ auto slot=cpuPending_->vacantSlot();if(slot==cpuPending_->slots.end())return false;
  const auto grant=reserveCpuWorkerGrant(cpuPending_->executor,CpuPendingEraseState::localIntentGrantBytes);if(!grant)return false;
  try{auto p=std::make_unique<CpuPendingEraseState::Intent>();p->activeSerial=++cpuPending_->nextActive;p->kind=kind=="transform"?CpuPendingEraseState::Kind::Transform:kind=="brush"?CpuPendingEraseState::Kind::Brush:CpuPendingEraseState::Kind::Create;p->key=key;p->traceGrant=grant;p->grantExecutor=cpuPending_->executor;*slot=std::move(p);++cpuPending_->revision;return true;}catch(...){(void)releaseCpuWorkerGrant(cpuPending_->executor,grant);return false;}
 }
@@ -255,7 +255,7 @@ bool CanvasEditingRuntime::servicePendingLocalHead()noexcept{
  return true;
 }
 void CanvasEditingRuntime::failPendingDependents(std::uint64_t serial)noexcept{
- if(!cpuPending_)return;std::array<std::uint64_t,9> failed{};failed[0]=serial;std::size_t count=1;
+ if(!cpuPending_)return;std::array<std::uint64_t,CpuPendingEraseState::capacity+1> failed{};failed[0]=serial;std::size_t count=1;
  for(std::size_t next=0;next<count;++next)for(auto& p:cpuPending_->slots)if(p&&std::find(p->dependencies.begin(),p->dependencies.end(),failed[next])!=p->dependencies.end()){
   if(count<failed.size())failed[count++]=p->serial;
   cancelDisplay(p->session,p->kind==CpuPendingEraseState::Kind::Brush?DisplayKind::kBrush:p->kind==CpuPendingEraseState::Kind::Erase?DisplayKind::kErase:DisplayKind::kLocal);

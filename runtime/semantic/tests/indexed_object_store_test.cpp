@@ -33,6 +33,25 @@ ObjectRecord makeRecord(
 
 } // namespace
 
+TEST(IndexedObjectStore, ParagraphIdentitySurvivesRecordChanges) {
+    IndexedObjectStore store;
+    const auto paragraph = ObjectId::fromUint64(98);
+    auto text = makeRecord(1, ObjectKind::kRichText, std::nullopt, {0x10});
+    RichTextContent rich{};
+    rich.document.paragraphs.push_back(Paragraph{paragraph, {}, {}});
+    text.content = rich;
+    const auto shape = makeRecord(1, ObjectKind::kShape, std::nullopt, {0x10});
+    EXPECT_FALSE(store.containsRichTextParagraph(paragraph));
+    ASSERT_TRUE(internal::ObjectStoreMutator::insertFresh(store, text));
+    EXPECT_TRUE(store.containsRichTextParagraph(paragraph));
+    ASSERT_TRUE(internal::ObjectStoreMutator::replaceExisting(store, shape));
+    EXPECT_FALSE(store.containsRichTextParagraph(paragraph));
+    ASSERT_TRUE(internal::ObjectStoreMutator::replaceExisting(store, text));
+    EXPECT_TRUE(store.containsRichTextParagraph(paragraph));
+    ASSERT_TRUE(internal::ObjectStoreMutator::eraseExisting(store, text.id));
+    EXPECT_FALSE(store.containsRichTextParagraph(paragraph));
+}
+
 TEST(IndexedObjectStore, KeepsPrivateParentChildrenIndexSynchronizedWithRecords) {
     IndexedObjectStore store;
     const ObjectRecord first_parent = makeRecord(1U, ObjectKind::kGroup, std::nullopt, {0x10U});
