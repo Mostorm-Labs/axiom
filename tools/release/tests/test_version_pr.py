@@ -1,6 +1,8 @@
 import base64
 import json
+import os
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -88,6 +90,34 @@ class VersionPR(EvidenceFixture):
                 patch.object(version_scope, "synchronized", return_value=False), \
                 patch.object(gate.registry, "coordinates", return_value=coords), self.assertRaises(ValueError):
             gate.fixed_candidate(base, current, pr, ["sdk/version.json", "engine.cpp"])
+
+    def test_preflight_preserves_legacy_path_for_non_version_changes(self):
+        from tools.ci import version_scope
+        from tools.release import continuation
+        def git(args, **kwargs):
+            if args[1] == "rev-parse":
+                return f"{self.merge} {self.base} {self.head}"
+            if "show" in args:
+                return b'{"version":"0.0.1"}'
+            if "diff" in args:
+                return b"sdk/version.json\0"
+            raise AssertionError(args)
+        with tempfile.TemporaryDirectory() as directory:
+            event = Path(directory) / "event.json"
+            event.write_text(json.dumps({"pull_request": self.pr}))
+            with patch.dict(os.environ, {"GITHUB_EVENT_PATH": str(event), "GITHUB_SHA": self.merge}), \
+                    patch.object(gate.subprocess, "check_output", side_effect=git), \
+                    patch.object(gate, "fixed_candidate") as fixed, patch.object(gate, "candidate") as legacy, \
+                    patch.object(continuation, "check_workflows") as workflows:
+                with patch.object(version_scope, "synchronized", return_value=True):
+                    gate.preflight()
+                fixed.assert_called_once()
+                legacy.assert_not_called()
+                workflows.assert_not_called()
+                with patch.object(version_scope, "synchronized", return_value=False):
+                    gate.preflight()
+                legacy.assert_called_once()
+                workflows.assert_called_once()
 
     def test_maintainer_is_not_an_approval(self):
         permission = self.responses["collaborators/luckievan/permission"]

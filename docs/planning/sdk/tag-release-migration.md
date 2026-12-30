@@ -2,9 +2,10 @@
 
 The new admission and artifact checks are an incomplete, read-only rehearsal.
 They are not a publication gate and do not replace the existing SDK release
-path, signing, sealed handoff, registry preflight or release receipt. The
-current version PR still requires the existing version-specific rotation.
-Do not retire those controls or use this rehearsal as release authorization.
+path, signing, sealed handoff, registry preflight or release receipt. Pure
+version metadata PRs can now pass preflight without a version-specific slot,
+but the current production tag path still requires one. Do not retire those
+controls or use this rehearsal as release authorization.
 
 `tag_admission.py` verifies the exact protected tag event, current main,
 annotated tag target, a fixed environment policy, a repository tag ruleset,
