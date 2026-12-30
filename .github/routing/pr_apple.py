@@ -146,12 +146,13 @@ def validate(source, pr, parents, base, review):
         raise ValueError('Unreviewed or superseded PR')
 
 
-def snapshot(parent):
+def snapshot(parent, source=None):
     branch = api('branches/main', actions=False)
     if (branch['commit']['sha'] != os.environ['GITHUB_SHA'] or
             not os.environ['REVIEW'].startswith(os.environ['GITHUB_SHA'] + ':')):
         raise ValueError('Unapproved or changed main')
-    source = api(f'runs/{parent}')
+    if source is None:
+        source = api(f'runs/{parent}')
     link, = source['pull_requests']
     number = int(link['number'])
     pr = api(f'pulls/{number}', actions=False)
@@ -246,12 +247,13 @@ def dispatch(parent, role, merge):
         print('merge=' + merge, file=out)
 
 
-def classify_request(parent):
+def classify_request(parent, source=None):
     # The trusted classifier reads metadata only. No checkout of the PR here.
     import sys
     sys.path.insert(0, os.environ['GITHUB_WORKSPACE'])
     from tools.ci.classify import classify, mac_mode, needs_simulator
-    source = api(f'runs/{parent}')
+    if source is None:
+        source = api(f'runs/{parent}')
     number = int(source['pull_requests'][0]['number'])
     count = api(f'pulls/{number}', actions=False)['changed_files']
     files = []
@@ -275,26 +277,49 @@ def classify_request(parent):
     return roles
 
 
-def prepare(parent):
-    # The early event need not carry the final title or the expanded PR.
-    # No role is emitted until snapshot verifies the exact live merge and title.
+def ready_parent(parent):
+    # requested can precede both startup and expansion of REST metadata.
+    # Share one bounded GET budget. Never retry an identity conflict or a write.
+    deadline = time.monotonic() + 1800
+    base = os.environ['GITHUB_SHA']
     for _ in range(180):
+        if time.monotonic() >= deadline:
+            break
         source = api(f'runs/{parent}')
+        trigger = source.get('triggering_actor')
+        links = source.get('pull_requests')
+        title = source.get('display_title')
         if (source['id'] != parent or source['repository']['id'] != 1306396623
                 or source['workflow_id'] != 464187055 or source['event'] != 'pull_request'
+                or source['path'] != '.github/workflows/pr-gate.yml'
                 or source['run_attempt'] != 1 or source['head_repository']['id'] != 1306396623
-                or source['actor']['id'] != 136231429 or source['triggering_actor']['id'] != 136231429
-                or os.environ['REVIEW'] != os.environ['GITHUB_SHA'] + ':' + source['head_sha']):
+                or source['head_repository']['full_name'] != REPO
+                or any(user.get('id') != 136231429 or user.get('login') != 'luckievan'
+                       for user in ([source['actor'], trigger] if trigger else [source['actor']]))
+                or os.environ['REVIEW'] != base + ':' + source['head_sha']):
             raise ValueError('Unreviewed parent run')
-        if source['status'] == 'in_progress':
-            break
-        if source['status'] not in ('queued', 'waiting', 'pending', 'requested'):
+        if source['status'] not in ('in_progress', 'queued', 'waiting', 'pending', 'requested'):
             raise ValueError('Inactive parent run')
-        time.sleep(10)
-    else:
-        raise RuntimeError('Parent did not start')
-    merge = snapshot(parent)
-    roles = classify_request(parent)
+        if title and (not title.startswith('verify #') or not title.endswith(' review')):
+            raise ValueError('Wrong parent title')
+        if links:
+            link, = links
+            if link['head']['sha'] != source['head_sha'] or link['base']['sha'] != base:
+                raise ValueError('Wrong parent association')
+            if title and not title.startswith(f"verify #{link['number']} main {base} "):
+                raise ValueError('Wrong parent title')
+        if source['status'] == 'in_progress' and trigger and links and title:
+            if time.monotonic() < deadline:
+                return source
+            break
+        time.sleep(min(10, max(0, deadline - time.monotonic())))
+    raise RuntimeError('Parent metadata did not become ready')
+
+
+def prepare(parent):
+    source = ready_parent(parent)
+    merge = snapshot(parent, source)
+    roles = classify_request(parent, source)
     # Only a live, approved request can dispatch a sandboxed worker.
     # Wait for the trusted routing decision before expanding the legacy matrix.
     for _ in range(120):

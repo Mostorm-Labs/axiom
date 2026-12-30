@@ -551,9 +551,9 @@ class RequestedEventTests(TestCase):
                      'runs/11/attempts/1/jobs?per_page=100': dict(jobs=[
                          dict(name='headless / Apple request bundle merge adapter', status='in_progress')])}
 
-        def run(**changes):
-            reads = iter([dict(source, status='queued', display_title=''), dict(source, **changes),
-                          dict(source, **changes)])
+        def run(*pending, **changes):
+            reads = iter([dict(source, status='queued', display_title=''),
+                          *(dict(source, **item) for item in pending), dict(source, **changes)])
 
             def get(path, *, actions=True):
                 return next(reads) if path == 'runs/11' else responses[path]
@@ -565,7 +565,13 @@ class RequestedEventTests(TestCase):
                 self.assertEqual(out.read(), b'roles=["bundle"]\nmerge=merge\n')
 
         run()
-        for change in [dict(id=12), dict(run_attempt=2), dict(head_sha='other'), dict(event='push'),
+        for late in [dict(pull_requests=[]), dict(display_title=''), dict(triggering_actor=None)]:
+            with self.subTest(late=late):
+                run(late)
+                with self.assertRaisesRegex(RuntimeError, 'metadata'):
+                    run(*([late] * 179))
+        for change in [dict(pull_requests=[pr, pr]), dict(pull_requests=[dict(pr, base=dict(sha='wrong'))]),
+                       dict(id=12), dict(run_attempt=2), dict(head_sha='other'), dict(event='push'),
                        dict(path='other'), dict(workflow_id=1), dict(status='completed'),
                        dict(display_title='verify #7 main base merge 8 hosted'), dict(actor=dict(id=1)),
                        dict(triggering_actor=dict(id=1)), dict(head_repository=dict(id=1))]:
