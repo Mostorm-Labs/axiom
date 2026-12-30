@@ -33,6 +33,11 @@ void checkWindowsCanvasResolution() {
   return result.at("value");
  };
  const auto readResolution = [&] { return request({{"command", "windowsCanvasResolution"}, {"action", "read"}}); };
+ const auto policy = request({{"command", "diagnostics"}, {"action", "readCacheProfile"}});
+ constexpr auto mib = 1024U * 1024U;
+ expect(policy.at("profile") == "default" && policy.at("limits") ==
+        Json{{"optionalBytes", 512*mib}, {"sharedBytes", 1536*mib}, {"entryBytes", 64*mib}},
+        "Windows must use the shared renderer policy");
  const auto resolution = readResolution();
  expect(resolution.at("limit") == 1080 && resolution.at("renderWidth") == 1920 && resolution.at("renderHeight") == 1010,
         "default to a 1920x1010 render target");
@@ -89,9 +94,6 @@ void checkWindowsCanvasResolution() {
 class Platform final: public NativeSessionPlatform {
  runtime::RuntimeComposition* owner_=nullptr;
 public:
- std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile() const noexcept override {
-  return runtime::DiagnosticCacheProfile::kMedium;
- }
  Json open(runtime::RuntimeComposition& owner,const Json&)override{owner_=&owner;return {{"ok",owner.bindSurface(256,256)}};}
  bool attach(const NativeView&)override{return owner_&&runtime::RuntimePlatformAccess::core(*owner_).rebindSurface();}
  bool detach()override{return owner_&&runtime::RuntimePlatformAccess::core(*owner_).loseSurface();}
@@ -166,8 +168,31 @@ int main(){
  const auto first=sessions.attach(token,NativeView{reinterpret_cast<void*>(1),reinterpret_cast<void*>(3),256,256,1});
  expect(first!=0,"initial native attachment");
  const auto defaults=Json::parse(sessions.call(token,readCache,{})).at("value");
- expect(defaults.at("profile")=="default"&&defaults.at("limits")==expected.at("medium"),
-        "omitted profile uses the platform's cache limits");
+ expect(defaults.at("profile")=="default"&&defaults.at("limits")==limits(512,1536,64),
+        "native sessions must use the shared defaults");
+ {
+  const auto state=Json::parse(sessions.call(token,R"({"command":"state"})",{})).at("value");
+  Json metadata={{"documentRevision","1"},{"recoveryFrontier",{8,1,16,1,24,1}}};
+  auto command=metadata;
+  command["command"]="snapshot";
+  command["generation"]=state.at("generation");
+  std::string bytes;
+  const auto captured=Json::parse(sessions.call(token,command.dump(),{},&bytes));
+  expect(captured.value("ok",false)&&!bytes.empty(),"capture native cache fixture");
+  metadata["checkpointDigest"]=captured.at("checkpointDigest");
+  metadata["resourceBinding"]="1";
+  Json restore={{"documentId",state.at("documentId")},{"restore",metadata},{"builtinFonts",false}};
+  const std::span<const std::uint8_t> snapshot{reinterpret_cast<const std::uint8_t*>(bytes.data()),bytes.size()};
+  for (const bool explicitlyLow : {false,true}) {
+   if (explicitlyLow) restore["diagnostics"]={{"cacheProfile","low"}};
+   const auto restored=sessions.createHeadless(restore.dump(),snapshot,120,80);
+   const auto cache=Json::parse(sessions.call(restored,readCache,{})).at("value");
+   expect(cache.at("profile")== (explicitlyLow?"low":"default") &&
+          cache.at("limits")== (explicitlyLow?expected.at("low"):defaults.at("limits")),
+          "headless snapshot restore must honor the destination policy");
+   expect(sessions.close(restored),"close restored session");
+  }
+ }
  expect(Json::parse(sessions.call(token,R"({"command":"state"})",{})).at("value").at("documentId")==std::string(32,'a'),"real document owner");
  expect(sessions.attach(token,NativeView{reinterpret_cast<void*>(2),reinterpret_cast<void*>(4),256,256,1})==0,"single view binding");
  input::PlatformPointerBatch down;input::PlatformPointerSample sample;

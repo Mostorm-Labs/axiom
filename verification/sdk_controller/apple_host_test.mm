@@ -47,6 +47,11 @@ int main(){@autoreleasepool{
  NSWindow* window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,512,512) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
  TrackingCanvasHost* view=[[TrackingCanvasHost alloc]initWithFrame:NSMakeRect(0,0,512,512)];window.contentView=view;[window orderFront:nil];view.sessionToken=@(token.c_str());[view layout];
  const auto state=nlohmann::json::parse(call(R"({"command":"state"})"));if(!state.value("ok",false)||!state.at("value").at("surface").at("available"))throw std::runtime_error(state.dump());
+ const auto policy=nlohmann::json::parse(call(R"({"command":"diagnostics","action":"readCacheProfile"})")).at("value");
+ constexpr auto mib=1024U*1024U;
+ if(policy.at("profile")!="default" || policy.at("limits")!=
+    nlohmann::json{{"optionalBytes",512*mib},{"sharedBytes",1536*mib},{"entryBytes",64*mib}})
+  throw std::runtime_error("unexpected Metal session budget");
  for(unsigned i=0;i<3;++i){const float x=30+40*i,y=80;
  // AppKit collection exercised below by real NSEvent, not JS pointer command.
  NSEventType type=i==0?NSEventTypeLeftMouseDown:i==2?NSEventTypeLeftMouseUp:NSEventTypeLeftMouseDragged;

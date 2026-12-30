@@ -1,6 +1,49 @@
 #include "canvas/ink/laser_trail.hpp"
 #include <stdexcept>
+
+namespace {
+void checkShortLaserContacts() {
+    canvas::ink::LaserTrail trails;
+    canvas::foundation::InkBrushConfig config;
+    config.family = canvas::foundation::InkFamily::kLaser;
+    config.laserFadeMs = 4000;
+    for (unsigned id = 1; id <= 16; ++id)
+        if (!trails.begin(id, config)) throw std::runtime_error("held laser contact rejected");
+    if (trails.begin(17, config)) throw std::runtime_error("too many concurrent contacts");
+    trails.clear();
+
+    // Five short gestures per second overlap in the four-second fade.
+    for (unsigned id = 1; id <= 20; ++id) {
+        const auto t = 200'000'000ULL * id;
+        if (!trails.begin(id, config) || !trails.append(id, id, 10, t) ||
+            !trails.append(id, id, 20, t + 10'000'000) || !trails.end(id))
+            throw std::runtime_error("a fading trail blocked the next short contact");
+    }
+    if (trails.sample(1, 4'100'000'000ULL).points.size() != 2 ||
+        trails.sample(20, 4'100'000'000ULL).points.size() != 2)
+        throw std::runtime_error("reused a visible trail");
+    trails.tick(4'210'000'000ULL);
+    if (trails.trails().contains(1) || !trails.trails().contains(2))
+        throw std::runtime_error("short trail lost its individual fade time");
+    trails.tick(8'010'000'000ULL);
+    if (!trails.trails().empty()) throw std::runtime_error("expired short trails retained");
+
+    // Fading contacts are still charged. They cannot grow without bound
+    // even when no animation tick arrives between gestures.
+    unsigned n = 0;
+    while (n < 1024 && trails.begin(n + 1, config)) {
+        ++n;
+        for (unsigned p = 0; p < 32; ++p)
+            if (!trails.append(n, p, n, p)) throw std::runtime_error("accepted contact lost points");
+        trails.end(n);
+    }
+    if (n <= 16 || n > 512 || trails.retainedCount() > 16 * 1024)
+        throw std::runtime_error("short trails exceeded the retained point budget");
+}
+}
+
 int main(){
+    checkShortLaserContacts();
     canvas::ink::LaserTrail trail;
     canvas::foundation::InkBrushConfig config;config.family=canvas::foundation::InkFamily::kLaser;
     if(!trail.begin(1,config)||!trail.append(1,10,20,1'000'000)||trail.activeCount()!=1)throw std::runtime_error("laser begin");

@@ -61,7 +61,19 @@ struct CanvasRuntimeFacade::Binding final : public CanvasControlPort {
     if (!isTargetCurrent(request.target)) return {CanvasControlError::kStaleTarget, "stale target"};
     auto& runtime = runtime_;
     const auto& p = request.payload;
-    if(runtime_.cpuPendingBusy() && p.kind!=CanvasControlPayloadKind::kPanConstraint &&
+    // A sealed erase owns its path and diameter. A brush choice for
+    // the next contact cannot mutate it. Keep active contacts, history
+    // barriers and every other pending command under the existing guard.
+    const auto brushAfterErase = [&] {
+      if (p.kind != CanvasControlPayloadKind::kSelectPreset &&
+          p.kind != CanvasControlPayloadKind::kInkBrushConfig) return false;
+      const auto pending = runtime.pendingLocalValue();
+      return !pending.intents.empty() &&
+          std::all_of(pending.intents.begin(), pending.intents.end(), [](const auto& intent) {
+            return intent.kind == "erase" && intent.phase != "active";
+          });
+    };
+    if(runtime_.cpuPendingBusy() && !brushAfterErase() && p.kind!=CanvasControlPayloadKind::kPanConstraint &&
        p.kind!=CanvasControlPayloadKind::kCanvasBounds && p.kind!=CanvasControlPayloadKind::kPanBy &&
        p.kind!=CanvasControlPayloadKind::kZoomAt && p.kind!=CanvasControlPayloadKind::kSetZoom &&
        p.kind!=CanvasControlPayloadKind::kEraserOptions && p.kind!=CanvasControlPayloadKind::kSelectTool &&

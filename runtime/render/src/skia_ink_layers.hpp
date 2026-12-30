@@ -25,9 +25,11 @@ class SkiaInkLayers final {
     void rememberNavigationBody(const std::shared_ptr<const PreparedNavigationGeometry>&,SkCanvas&,SkIRect bodyClip,sk_sp<SkImage>,
         const RenderCacheOptions&,const std::shared_ptr<resources::ResourceBudgetManager>&);
     enum class BodyPreparation {kReady,kPending,kUnavailable};
+    sk_sp<SkImage> exactLiveCoverage(const std::shared_ptr<const PreparedNavigationGeometry>&,
+        const SkMatrix&,SkCanvas&,SkMatrix& basis);
     BodyPreparation prepareNavigationBody(const ReferenceTraversalEntry&,const std::shared_ptr<const PreparedNavigationGeometry>&,
         const SkMatrix&,SkCanvas&,const RenderCacheOptions&,const std::shared_ptr<resources::ResourceBudgetManager>&,
-        CompactCoverageTargets&,RenderCacheWork&,PreparationAllowance&,sk_sp<SkImage>&,SkMatrix&);
+        CompactCoverageTargets&,RenderCacheWork&,PreparationAllowance&,sk_sp<SkImage>&,SkMatrix&,bool liveOnly=false);
     bool projectNavigationBody(const std::shared_ptr<const PreparedNavigationGeometry>&,SkCanvas&,
         const RenderCacheOptions&,const std::shared_ptr<resources::ResourceBudgetManager>&);
     void bindSurfaceBasis(const void*,std::uint64_t resource,std::uint64_t surface,std::uint64_t view,std::uint64_t metrics);

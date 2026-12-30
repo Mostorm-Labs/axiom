@@ -267,22 +267,24 @@ void run(const std::shared_ptr<NativeMetalCompletion>& metal, std::string_view m
  // begin must leave all accepted contacts intact and allow pointer reuse.
  const auto beforeBurst = core.cpuPendingFacts();
  const auto beforeGeneration = editor.semanticGeneration();
- for (unsigned i = 0; i < 8; ++i) {
+ const auto capacity = renderer.renderCacheOptions().pendingLimit();
+ require(capacity == (lowMemory ? 8u : 32u), "unexpected native queue capacity");
+ for (std::size_t i = 0; i < capacity; ++i) {
   send(input::PointerPhase::kDown,5,5);
   send(input::PointerPhase::kMove,6,6);
   send(input::PointerPhase::kUp,6,6);
  }
- require(core.cpuPendingStatus().pending == 8 && !submit(input::PointerPhase::kDown,128,48),
-         "native queue must reject the ninth contact");
+ require(core.cpuPendingStatus().pending == capacity && !submit(input::PointerPhase::kDown,128,48),
+         "native queue must reject the first contact past capacity");
  // Mirror RuntimePlatformAccess::beginContact's generation-specific cleanup.
  if (const auto key = core.platformKey(7,1))
   (void)core.cancelPlatformPointer(*key,sequence,sequence*8000000);
- require(!core.platformKey(7,1) && core.cpuPendingStatus().reserved == 8,
+ require(!core.platformKey(7,1) && core.cpuPendingStatus().reserved == capacity,
          "rejected begin stranded the pointer or displaced an accepted erase");
  settle();
  const auto burst = core.cpuPendingFacts();
- require(!burst.reserved && burst.noops == beforeBurst.noops + 8 &&
-         burst.terminals.size() == beforeBurst.terminals.size() + 8 && !burst.failed,
+ require(!burst.reserved && burst.noops == beforeBurst.noops + capacity &&
+         burst.terminals.size() == beforeBurst.terminals.size() + capacity && !burst.failed,
          "accepted burst did not drain exactly once");
  send(input::PointerPhase::kDown,128,48);
  send(input::PointerPhase::kCancel,128,48);

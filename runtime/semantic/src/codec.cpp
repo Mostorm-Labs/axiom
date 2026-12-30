@@ -1439,14 +1439,64 @@ CodecResult internal::canonicalEncodeProto(const google::protobuf::Message& mess
     return {SemanticError::kNone,std::move(bytes)};
 }
 
+// Only called for v1 messages just populated by toProtobufOperation. Every
+// knot, coordinate and radius is present, including zero-valued fields.
+// Reuse the scalar encoder and scratch buffers instead of walking descriptors
+// and allocating an intermediate vector at each node of every cubic.
+static CodecResult encodePreparedSweep(const auditoryworks::axiom::v1::EraseMaskAddItem& item) {
+    const auto& mask = item.masks(0);
+    const auto& sweep = mask.geometry().swept_circle();
+    std::vector<std::uint8_t> vertex, knot, cubic, path;
+    const auto point = [&](const auto& vec, unsigned field, auto& output) {
+        vertex.clear();
+        appendFixed64(vertex, 1, vec.x());
+        appendFixed64(vertex, 2, vec.y());
+        appendMessage(output, field, vertex);
+    };
+    const auto cap = [&](const auto& pos, unsigned field) {
+        knot.clear();
+        point(pos.position(), 1, knot);
+        appendFixed64(knot, 2, pos.radius());
+        appendMessage(cubic, field, knot);
+    };
+    // Two knots and two controls with their length-delimited headers.
+    path.reserve(static_cast<std::size_t>(sweep.segments_size()) * 104U);
+    for (const auto& s : sweep.segments()) {
+        cubic.clear();
+        cap(s.p0(), 1);
+        cap(s.p1(), 2);
+        point(s.control1(), 3, cubic);
+        point(s.control2(), 4, cubic);
+        appendMessage(path, 1, cubic);
+    }
+    std::vector<std::uint8_t> geometry, key, record, value;
+    appendMessage(geometry, 1, path);
+    appendBytes(key, 1, mask.mask_id().value());
+    appendMessage(record, 1, key);
+    appendMessage(record, 2, geometry);
+    key.clear();
+    appendBytes(key, 1, item.object_id().value());
+    appendMessage(value, 1, key);
+    appendMessage(value, 2, record);
+    return {SemanticError::kNone, std::move(value)};
+}
+
 CodecResult internal::encodePreparedEraseItem(const Operation& operation,std::size_t index){
  if(operation.kind()!=OperationKind::kAddEraseMasks)return {SemanticError::kInvalidSemanticValue,{}};
  const auto& items=std::get<AddEraseMasksOp>(operation.payload).items;if(index>=items.size())return {SemanticError::kInvalidSemanticValue,{}};
- Operation item{operation.id,operation.document_id,operation.schema_version,operation.payload_version,AddEraseMasksOp{{items[index]}}};
  google::protobuf::Arena arena;
  auto& wire=*google::protobuf::Arena::Create<auditoryworks::axiom::v1::Operation>(&arena);
- if(!toProtobufOperation(item,wire))return {SemanticError::kInvalidSemanticValue,{}};
- return canonicalEncodeProto(wire.payload().add_erase_masks().items(0));
+ if(items.size()==1){
+  if(!toProtobufOperation(operation,wire))return {SemanticError::kInvalidSemanticValue,{}};
+ }else{
+  Operation item{operation.id,operation.document_id,operation.schema_version,operation.payload_version,AddEraseMasksOp{}};
+  std::get<AddEraseMasksOp>(item.payload).items.push_back(items[index]);
+  if(!toProtobufOperation(item,wire))return {SemanticError::kInvalidSemanticValue,{}};
+ }
+ const auto& item = wire.payload().add_erase_masks().items(0);
+ if (item.masks_size() == 1 && item.masks(0).geometry().has_swept_circle())
+     return encodePreparedSweep(item);
+ return canonicalEncodeProto(item);
 }
 CodecResult internal::framePreparedEraseOperation(
     const Operation& operation,

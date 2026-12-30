@@ -43,6 +43,7 @@ class InkPlaygroundHistoryTestAccess {public:
   }
   return {};
  }
+ static auto pendingDisplay(const interaction::CanvasEditingRuntime& r){return r.eraseDisplayIdentity();}
  static auto cameraChangedAt(const interaction::CanvasEditingRuntime& r){return r.navigationChangedAt_;}
  static auto* sink(interaction::CanvasEditingRuntime& r){return r.localOperationSink_;}
  static auto* head(interaction::CanvasEditingRuntime& r){return r.cpuPending_->head();}
@@ -57,6 +58,7 @@ class InkPlaygroundHistoryTestAccess {public:
 };}
 #include "../../interaction/src/pending_scene_preparation.hpp"
 #include "../../render/src/cpu_worker_protocol.hpp"
+#include "../../interaction/src/erase_sweep_projection.hpp"
 #include "../../interaction/src/partial_erase_geometry.hpp"
 #include "../../render/src/cpu_exact_path_kernel.hpp"
 class PostPublicationFaultSink final:public interaction::LocalOperationSink {
@@ -95,12 +97,81 @@ public:
  }
  interaction::AxisOperationStatus status(const semantic::OperationId&, const semantic::CanonicalCommitStamp&) const noexcept override { return {}; }
 };
+// Exercise real budget tokens without allocating backing pixel buffers.
+static void verifyDefaultGrants(const canvas::render::RenderCacheOptions& profile) {
+ using namespace canvas::render;
+ constexpr std::size_t mib = 1024U * 1024U;
+ RenderCacheOptions low;
+ require(low.pendingLimit()==8 &&
+         low.workerGrantLimit()==16 && !low.underPressure(1024*mib), "low-resource policy changed");
+ require(profile.maxBytes==512*mib && profile.sharedMaxBytes==1536*mib &&
+         profile.maxEntryBytes==64*mib && profile.pendingLimit()==32 &&
+         profile.workerGrantLimit()==48 && !profile.underPressure(1024*mib-1) &&
+         profile.underPressure(1024*mib), "default resource limits");
+ SkiaRenderer renderer;
+ require(renderer.setRenderCacheOptions(profile) && !renderer.managedResourceBytes(), "eager allocation");
+ require(!renderer.reserveCpuWorkerGrant(1,80*mib+1), "oversized grant");
+ std::vector<std::uint64_t> grants;
+ for (int i=0;i<48;++i) {
+  const auto id=renderer.reserveCpuWorkerGrant(1,i==0?80*mib:1);
+  require(id!=0,"capacity denied early");
+  grants.push_back(id);
+ }
+ require(!renderer.reserveCpuWorkerGrant(1,1) &&
+         !renderer.releaseCpuWorkerGrant(2,grants.front()),"grant overflow or wrong owner");
+ auto held=renderer.reserveCpuPendingMetadata(1536*mib-renderer.managedResourceBytes());
+ require(held.has_value() && !renderer.reserveCpuPendingMetadata(1),"shared cap");
+ renderer.serviceResourceRetirements();
+ require(renderer.managedResourceBytes()==1536*mib,"pressure released active owner");
+ held.reset();
+ for (auto id:grants) require(renderer.releaseCpuWorkerGrant(1,id),"lost grant on retirement");
+ require(!renderer.managedResourceBytes(),"leaked capacity");
+ const auto first=renderer.reserveCpuWorkerGrant(1,1);
+ require(first && first!=grants.front() && renderer.releaseCpuWorkerGrant(1,first),"capacity cannot be reused");
+}
+// Projection needs a real scene record. Keep the leaf interaction tests
+// independent of Scene and exercise it alongside the long pending sweep.
+static void verifyOversizedSweepProjection() {
+ std::vector<foundation::WorldPoint> trace;
+ for (unsigned i = 0; i < 600; ++i)
+  trace.push_back({float(i % 2), float(10 * (i % 20))});
+ const auto full = interaction::partialEraseGeometry(trace, {}, 3);
+ require(full.has_value(), "long sweep geometry");
+ RuntimeSceneRecord record;
+ record.objectId = foundation::ObjectId::fromUint64(7);
+ record.kind = semantic::ObjectKind::kVectorStroke;
+ semantic::CompactStrokeContent stroke;
+ stroke.stroke.config.algorithmVersion = 6;
+ record.content = stroke;
+ record.worldBounds = {-3, 48, 4, 52};
+ const interaction::EraseSweepProjection projection(trace, 3, 2000);
+ const auto item = projection.hit(record, *full);
+ require(item.object_id == record.objectId && item.masks.size() == 1, "projection identity");
+ const auto& retained = std::get<semantic::SweptCircleMask>(item.masks.front().geometry).segments;
+ const auto& all = std::get<semantic::SweptCircleMask>(*full).segments;
+ require(all.size() == 599 && retained.size() == 2 * 30 + 29 &&
+         retained.size() == projection.count(record), "projected sweep accounting");
+ // Keep both sides of each shared cap and each separate return sweep.
+ for (unsigned i = 0; i < 30; ++i) {
+  require(retained[3 * i] == all[20 * i + 4] &&
+          retained[3 * i + 1] == all[20 * i + 5], "projected sweep cap");
+  if (i < 29) require(retained[3 * i + 2] == all[20 * i + 19], "projected return sweep");
+ }
+ require(interaction::EraseSweepProjection(trace, 3, 1).hit(record, *full).masks.front().geometry == *full,
+         "small sweep must remain whole");
+ record.transform.tx = 9;
+ require(projection.hit(record, *full).masks.front().geometry == *full, "transformed target");
+ record.transform = {};
+ record.worldBounds = {100, 10, 110, 15};
+ require(projection.count(record) == 599, "conservative no-overlap fallback");
+}
 #ifndef AXIOM_CPU_PENDING_FIXTURE_MAIN
 #define AXIOM_CPU_PENDING_FIXTURE_MAIN main
 #endif
 int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
  require(argc>=3,"fixed40 output [mode]");const bool oversizedBrush = argc > 3 && std::string_view(argv[3]) == "mixedbrushlarge";
  const std::string mode=oversizedBrush?"mixedbrush":argc>3?argv[3]:"twocommit";const unsigned length=(mode=="long"||mode=="continuation")?7200:((mode.starts_with("postcommit")||mode.starts_with("progress")||mode.starts_with("mixedmaterial")||mode=="mixedcommit"||mode=="mixedframe"||mode=="activecancel"||mode=="mixedsticky"||mode=="mixedtable"||mode=="mixedbrush"||mode=="historybarrier"||mode=="mixedimage"||mode=="timeline"||mode=="failedcreate"||mode=="dependencychain"||mode=="failuremixed"||mode=="quota8"||mode=="metadatapressure"||mode=="postpublishfault"||mode=="activebasis")?24:1600);std::ifstream file(argv[1],std::ios::binary);std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file),{}};
+ if (mode == "long") verifyOversizedSweepProjection();
  auto decoded=semantic::SnapshotCodec::decode(bytes,semantic::SnapshotCapability::kAllWithCompactStrokeV1);require(decoded.ok(),"fixture");auto s=*decoded.snapshot;
  if (mode.starts_with("mixedmaterial")) {
   const auto baseline = std::find_if(s.objects.begin(), s.objects.end(), [](const auto& object) {
@@ -154,7 +225,15 @@ int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
 
  BrushPublicationProbe brushPublication;
  runtime::RuntimeCompositionCore core;require(core.openDocument(s.document_id),"open");require(core.restoreSnapshotBeforeSurface(s,{s.document_id,s.document_revision,s.recovery_frontier,s.checkpoint_digest},1)==runtime::DocumentRestoreStatus::kRestored,"restore");
- auto& editor=core.qualificationRuntime();ink_playground::InkPlaygroundHistoryTestAccess::profile(editor);
+ auto& editor=core.qualificationRuntime();
+ if (mode == "quota32") {
+  verifyDefaultGrants(editor.renderCacheOptions());
+ } else {
+  // The original fixtures exercise a deliberately constrained 256/512 MiB budget.
+  ink_playground::InkPlaygroundHistoryTestAccess::profile(editor);
+ }
+ if (mode == "ienreuse")
+  require(editor.selectBrushProfile("round-handdrawn", 7), "select V7 for the erase handoff");
  if (mode == "mixedbrush") {
   editor.setLocalOperationSink(&brushPublication);
   require(editor.selectBrushProfile("round-handdrawn", 4), "select compact v4 input");
@@ -210,6 +289,30 @@ int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
  auto control=[&](runtime::CanvasControlPayload p){runtime::CanvasControlRequest q{};q.clientId=72;q.requestId=++req;q.target=f.mountedCanvasTargets().front();q.payload=p;require(f.submitCanvasControl(q).state==runtime::ProductControlState::kQueued&&core.ownerPump(),"control");};
  runtime::CanvasControlPayload c{};c.kind=runtime::CanvasControlPayloadKind::kSelectTool;c.tool=runtime::CanvasToolKind::kEraser;control(c);c={};c.kind=runtime::CanvasControlPayloadKind::kEraserOptions;c.eraser.mode=runtime::OptionPatch<std::uint32_t>::set(2);c.eraser.diameterLogicalPx=runtime::OptionPatch<float>::set(32);control(c);
  auto pointer=[&](input::PointerPhase phase,float x,float y){input::PlatformPointerSample p{};p.source=71;p.pointer=1;p.sequence=++sequence;p.timestampNs=90000000000+sequence*8000000;p.x=x;p.y=y;p.pressure=.5;p.phase=phase;require(core.submit({{p}}),"input");};
+ if(mode=="quota32"){
+  using Access=ink_playground::InkPlaygroundHistoryTestAccess;
+  for(unsigned n=1;n<=32;++n){
+   pointer(input::PointerPhase::kDown,420+n,160);
+   pointer(input::PointerPhase::kMove,420+n,230);
+   pointer(input::PointerPhase::kUp,420+n,230);
+   const auto id=Access::pendingDisplay(editor);
+   require(core.cpuPendingFacts().pending==n && id.contributionCount==n, "truncated pending display");
+   for(unsigned k=1;k<n;++k)
+    require(id.contributions[k-1].session<id.contributions[k].session,"display order");
+  }
+  const auto all=Access::pendingDisplay(editor);
+  input::PlatformPointerSample extra{};
+  extra.source=71;extra.pointer=1;extra.sequence=++sequence;
+  extra.timestampNs=90000000000+sequence*8000000;extra.x=450;extra.y=160;
+  extra.phase=input::PointerPhase::kDown;
+  require(!core.submit({{extra}}) && !core.platformKey(71,1) && core.cpuPendingFacts().reserved==32 &&
+          Access::pendingDisplay(editor).matches(all),"overflow displaced an accepted contact");
+  editor.failCpuPendingExecutor();
+  for(unsigned i=0;i<64 && editor.cpuPendingStatus().pending;++i) editor.serviceCpuPendingErases();
+  require(!editor.cpuPendingStatus().reserved && editor.cpuWorkerGrantBytes()==64U*1024U*1024U &&
+          editor.releaseCpuWorkerGrant(1,workerFloor) && !editor.cpuWorkerGrantBytes(),"pending leases leaked");
+  return 0;
+ }
  if (mode == "mixedmaterialbudget") {
   // Occupy every grant with small leases so the original on-owner erase can
   // still allocate its normal geometry. No timing or allocation mocks.
@@ -368,7 +471,57 @@ int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
   render::ReferenceDrawList list;for(const auto& object:s.objects){auto record=editor.pendingSceneRecord(object.id);auto command=render::DirectReferenceSource::presentationCommand(*record);require(bool(command),"reuse command");list.entries.push_back({*record,true,std::move(command.value())});}
   require(ink_playground::InkPlaygroundHistoryTestAccess::feedback(editor,list),"reuse first feedback");const auto first=ink_playground::InkPlaygroundHistoryTestAccess::reuse(editor);require(first.first>0,"nonvacuous frozen build");const auto expected=list.entries;
   for(unsigned n=0;n<8;++n){auto next=list;for(auto& entry:next.entries){entry.presentationEraseActive=false;entry.presentationEraseMasks.clear();}require(editor.applyViewportNavigation({interaction::ViewportNavigationKind::kWheelPan,1,0}),"reuse camera");require(ink_playground::InkPlaygroundHistoryTestAccess::feedback(editor,next),"reuse repeated feedback");require(next.entries==expected,"frozen mask value/order changed");}
-  const auto last=ink_playground::InkPlaygroundHistoryTestAccess::reuse(editor);require(last.first==first.first&&last.second>first.second,"FROZEN_TRACE_RECONVERTED_ON_CAMERA_ONLY");std::ofstream(argv[2])<<json{{"builds",last.first},{"hits",last.second},{"camera_changes",8},{"exact_values",true}}.dump(2)<<'\n';return 0;
+  const auto last=ink_playground::InkPlaygroundHistoryTestAccess::reuse(editor);require(last.first==first.first&&last.second>first.second,"FROZEN_TRACE_RECONVERTED_ON_CAMERA_ONLY");
+  // A second erase must share the complete ordered prefix, including
+  // while it is still live. Make equivalent sources explicit in this fixture.
+  const auto checkPair=[&](std::size_t brushCount=0){
+   auto pair=list;
+   const auto source=std::find_if(expected.begin(),expected.end(),[](const auto& e){
+    return e.presentationEraseMasks.size()==1;
+   });
+   require(source!=expected.end(),"missing preview source");
+   pair.entries.clear();
+   pair.entries.push_back(*source);
+   auto& entry=pair.entries.front();
+   entry.presentationEraseActive=false;
+   entry.presentationEraseMasks.clear();
+   auto duplicate=entry;
+   pair.entries.push_back(std::move(duplicate));
+   require(ink_playground::InkPlaygroundHistoryTestAccess::feedback(editor,pair),"two-contact feedback");
+   require(pair.entries.size()==2U+brushCount,"pending brush missing or duplicated");
+   const auto& a=pair.entries[0].presentationEraseMasks;
+   const auto& b=pair.entries[1].presentationEraseMasks;
+   require(a.size()==2 && a.identity()==b.identity(),"repeated per-object ordered mask copy");
+   require(a.front()==source->presentationEraseMasks.front(),"earlier erase changed");
+   for(std::size_t i=2;i<pair.entries.size();++i) {
+    const auto& tail=pair.entries[i];
+    require(tail.record.objectId!=source->record.objectId && tail.presentationEraseMasks.empty(),
+            "older erase incorrectly applied to the trailing brush");
+    for(std::size_t j=2;j<i;++j)
+     require(tail.record.objectId!=pair.entries[j].record.objectId,"duplicate trailing stroke");
+   }
+  };
+  pointer(input::PointerPhase::kDown,450,160);
+  checkPair();
+  pointer(input::PointerPhase::kUp,450,330);
+  checkPair();
+  c={};c.kind=runtime::CanvasControlPayloadKind::kSelectTool;c.tool=runtime::CanvasToolKind::kInk;control(c);
+  pointer(input::PointerPhase::kDown,400,220);
+  pointer(input::PointerPhase::kMove,450,220);
+  pointer(input::PointerPhase::kUp,500,220);
+  require(core.cpuPendingFacts().pending==3 && editor.semanticGeneration().value()==generation,
+          "continuation overtook the two frozen erases");
+  checkPair(1);
+  for(int i=2;i<=4;++i) {
+   const auto y=(i%2 ? 220 : 50)+10*i;
+   pointer(input::PointerPhase::kDown,400,y);
+   pointer(input::PointerPhase::kMove,450,y);
+   pointer(input::PointerPhase::kUp,500,y);
+   require(core.cpuPendingFacts().pending==2U+i && editor.semanticGeneration().value()==generation,
+           "a trailing stroke was lost or passed a sealed erase");
+   checkPair(i);
+  }
+  std::ofstream(argv[2])<<json{{"builds",last.first},{"hits",last.second},{"camera_changes",8},{"exact_values",true}}.dump(2)<<'\n';return 0;
  }
  if(mode.starts_with("camera")){
   // Hold the actual encoded kernel job, never synthesize a pending flag. The

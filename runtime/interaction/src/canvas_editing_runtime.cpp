@@ -26,6 +26,8 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/scene/bounds_system.hpp"
 #include "canvas/scene/hierarchy_geometry.hpp"
 #include "canvas/scene/derived_geometry.hpp"
+#include "canvas/render/selection_region_geometry.hpp"
+#include "canvas/render/material_erase_hit.hpp"
 #include "canvas/render/visibility_resolver.hpp"
 #include "canvas/render/direct_reference_source.hpp"
 #include "canvas/render/frame_plan.hpp"
@@ -203,6 +205,7 @@ struct SceneMaskStamp {
 
 template<class Record>
 std::string sceneContentBody(const Record& record) {
+  if (record.properties.entries.empty()) return record.referenceGeometryDigest + '|';
   std::ostringstream out;
   out.precision(17);
   out << record.referenceGeometryDigest << '|';
@@ -315,8 +318,8 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
     canvas::CompiledSceneSnapshot result{canvas::SceneRevision(generation.value()), {}};
     result.records.reserve(records.size());
     std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash> activeIds;
-    activeIds.reserve(records.size());
-    for (const auto& record : records) activeIds.insert(record.objectId);
+    if (prune) activeIds.reserve(records.size());
+    if (prune) for (const auto& record : records) activeIds.insert(record.objectId);
     if(prune)for(auto it=stampMetadata_.begin();it!=stampMetadata_.end();)
       it=activeIds.contains(it->first)?std::next(it):stampMetadata_.erase(it);
     if (prune) for (auto it = renderSlots_.begin(); it != renderSlots_.end();) {
@@ -391,11 +394,17 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
     if (!compiled) return foundation::Result<canvas::CompiledSceneDelta>::failure(compiled.error());
     canvas::CompiledSceneDelta delta{before.revision(),
       canvas::SceneRevision(std::max(before.revision().value()+1,view.generation().value())),{},std::nullopt};
+    const auto& records = compiled.value().records;
+    auto next = records.begin();
+    delta.mutations.reserve(changes.objects().size());
     for (const auto& change : changes.objects()) {
       const auto* old = before.find(change.object_id);
-      const auto found = std::find_if(compiled.value().records.begin(),compiled.value().records.end(),
-        [&](const auto& r){return r.objectId==change.object_id;});
-      const bool haveNew = found!=compiled.value().records.end();
+      // Mask-only projection emits the records in change order. Other
+      // deltas can remove or reorder records, so verify the ID at each step.
+      const auto found = next != records.end() && next->objectId == change.object_id
+          ? next++ : std::find_if(records.begin(), records.end(),
+                [&](const auto& r){return r.objectId==change.object_id;});
+      const bool haveNew = found != records.end();
       if (old && haveNew) {
         if (*old != *found) delta.mutations.push_back({canvas::SceneMutationKind::kUpdate,change.object_id,*old,*found});
       } else if (haveNew) delta.mutations.push_back({canvas::SceneMutationKind::kInsert,change.object_id,std::nullopt,*found});
@@ -411,13 +420,23 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
   }
   bool prepareMaskStamp(const RuntimeSceneRecord& before,
       std::shared_ptr<const semantic::Operation> operation,std::size_t itemIndex,
-      PendingSceneStampPreparation::Job& job,std::size_t maxSteps,std::uint64_t micros){
+      PendingSceneStampPreparation::Job& job,std::size_t& steps,std::chrono::steady_clock::time_point deadline){
     const auto& item=std::get<semantic::AddEraseMasksOp>(operation->payload).items[itemIndex];
     if(!job.operation){
       job.operation=operation;job.before=before;job.body=sceneContentBody(before);
+      job.masks.reserve(before.eraseMasks.size()+item.masks.size());
       for(const auto& mask:before.eraseMasks)job.masks.push_back(&mask);
       for(const auto& mask:item.masks)job.masks.push_back(&mask);
-      std::sort(job.masks.begin(),job.masks.end(),[](auto a,auto b){return a->id<b->id;});
+      const auto byId=[](auto a,auto b){return a->id<b->id;};
+      // A normal gesture adds one mask to an already sorted immutable list.
+      // Preserve canonical order for other writers and recovered documents.
+      if (item.masks.size()==1 && std::is_sorted(job.masks.begin(),job.masks.end()-1,byId)) {
+        const auto end=job.masks.end()-1;
+        const auto pos=std::lower_bound(job.masks.begin(),end,*end,byId);
+        std::rotate(pos,end,job.masks.end());
+      } else {
+        std::sort(job.masks.begin(),job.masks.end(),byId);
+      }
       job.hashes.reserve(job.masks.size());
       // Only a shared, immutable before-image can supply a prefix without
       // another walk over its geometry. A new ID can sort before an old one.
@@ -441,12 +460,20 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
     if(job.before.content.shared()!=before.content.shared()||
        job.before.eraseMasks.storage()!=before.eraseMasks.storage()||
        job.before.properties!=before.properties||job.before.referenceGeometryDigest!=before.referenceGeometryDigest)return false;
-    const auto began=std::chrono::steady_clock::now();
-    for(std::size_t step=0;job.mask<job.masks.size()&&step<maxSteps;++step){
-      if(std::chrono::steady_clock::now()-began>=std::chrono::microseconds(micros))return false;
+    // Reading the platform clock crosses into JS on Wasm. Check once
+    // per 32 primitives (the original maximum quantum for a long mask)
+    // even when the same work is split among many short prior sweeps.
+    std::size_t remaining = 0;
+    while (job.mask < job.masks.size() && steps) {
+      if (!remaining) {
+        if (std::chrono::steady_clock::now() >= deadline) return false;
+        remaining = 32;
+      }
+      --steps;
       SceneMaskStamp stamp{job.hash};
       [[maybe_unused]] const auto previous = job.primitive;
-      const bool done = stamp.advance(*job.masks[job.mask], job.primitive, 32);
+      const bool done = stamp.advance(*job.masks[job.mask], job.primitive, remaining);
+      remaining -= job.primitive - previous;
       AXIOM_FRAME_TIMING_ADD(stamp_primitives, job.primitive - previous);
       AXIOM_FRAME_TIMING_ADD(stamp_calls, 1);
       AXIOM_FRAME_TIMING_ADD(stamp_bytes, stamp.bytes);
@@ -571,12 +598,23 @@ bool preparePendingMaskStamps(canvas::ISemanticSceneCompiler& base,
  if(!state.operation||state.operation.get()!=operation.get()||state.operation.owner_before(operation)||operation.owner_before(state.operation))state=PendingSceneStampPreparation{};
  if(!state.operation)state.operation=operation;
  const auto& items=std::get<semantic::AddEraseMasksOp>(operation->payload).items;
- if(state.target>=items.size())return true;
- const auto proof=std::find_if(proofs.begin(),proofs.end(),[&](const auto& p){return p.objectId==items[state.target].object_id;});
- if(proof==proofs.end()){state.failed=true;return false;}
- if(state.jobs.size()==state.target)state.jobs.push_back(std::make_shared<PendingSceneStampPreparation::Job>());
- auto& job=state.jobs[state.target];
- if(compiler->prepareMaskStamp(*proof,operation,state.target,*job,steps,micros)){compiler->retainPreparedStamp(proof->objectId,job);++state.target;}
+ // Share the owner deadline across a batch of dense targets. Keep the
+ // existing one-target cursor for small edits and qualification steps.
+ const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(micros);
+ const auto batch = items.size() >= 32 ? 32U : 1U;
+ for (unsigned n = 0; n < batch && steps && state.target < items.size(); ++n) {
+   if (std::chrono::steady_clock::now() >= deadline) break;
+   const auto targetId=items[state.target].object_id;
+   const auto proof=state.target<proofs.size() && proofs[state.target].objectId==targetId
+       ? proofs.begin()+state.target
+       : std::find_if(proofs.begin(),proofs.end(),[&](const auto& p){return p.objectId==targetId;});
+   if(proof==proofs.end()){state.failed=true;return false;}
+   if(state.jobs.size()==state.target)state.jobs.push_back(std::make_shared<PendingSceneStampPreparation::Job>());
+   auto& job=state.jobs[state.target];
+   if (!compiler->prepareMaskStamp(*proof,operation,state.target,*job,steps,deadline)) break;
+   compiler->retainPreparedStamp(proof->objectId,job);
+   ++state.target;
+ }
  return state.target==items.size();
 }
 }  // namespace canvas::interaction
@@ -4224,6 +4262,63 @@ bool CanvasEditingRuntime::eraserBegin(std::uint64_t pointerId) noexcept {
   return true;
 }
 
+namespace {
+// Scene keeps the visibility, locking and paint-order filters, but its ink
+// candidates may only intersect the bounds. A frontmost row of misses must
+// not hide strokes behind it. Feedback and commit use the same disc query.
+bool accumulateStrokeHits(
+    const Scene& scene, const RuntimeScene& records, const render::SkiaRenderer& renderer,
+    [[maybe_unused]] const SurfaceBinding& surface,
+    [[maybe_unused]] const ViewportInteractionController* viewport,
+    foundation::WorldPoint point, float radius,
+    std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>& hits) noexcept {
+  try {
+    constexpr auto kinds = static_cast<HitTestKindMask>(
+        static_cast<std::uint32_t>(HitTestKindMask::kVectorStroke) |
+        static_cast<std::uint32_t>(HitTestKindMask::kDabStroke));
+    const auto tested = scene.hitTest(HitTestRequest{
+        point, radius, {kinds, false}, std::max<std::size_t>(1, records.records().size())});
+    if (!tested) return false;
+    const auto cohort = renderer.exactQueryCohort();
+    const auto& ordered = tested.value().frontToBack;
+    for (std::size_t i = 0; i < ordered.size(); ++i) {
+      const auto id = ordered[i];
+      if (hits.contains(id)) continue;
+      const auto* record = records.find(id);
+      if (!record) return false;
+      const auto* compact = std::get_if<semantic::CompactStrokeContent>(&record->content.get());
+      auto result = render::SelectionGeometryHit::kUnsupported;
+      if (compact && compact->stroke.config.algorithmVersion == 4) {
+        const auto mask = partialEraseGeometry(std::span(&point, 1), record->transform, radius);
+        if (!mask) return false;
+        result = renderer.intersectEraseGeometry(*record, *mask);
+      }
+#if defined(CANVAS_RENDER_HAS_SKIA)
+      if (compact && (compact->stroke.config.algorithmVersion == 5 ||
+                           compact->stroke.config.algorithmVersion == 6)) {
+        if (!viewport || !(surface.logicalWidth > 0 && surface.logicalHeight > 0)) return false;
+        const auto& camera = viewport->state();
+        const double sx = static_cast<double>(surface.width) / surface.logicalWidth;
+        const double sy = static_cast<double>(surface.height) / surface.logicalHeight;
+        result = render::internal::materialEraseHit(*record, point, radius,
+            {camera.scale*sx, 0, 0, camera.scale*sy, camera.translationX*sx, camera.translationY*sy});
+      }
+#endif
+      if (result == render::SelectionGeometryHit::kInvalid) return false;
+      // Keep the previous bounded fallback for materials/backends without
+      // an exact ink oracle. Never extend a bounds-only deletion to deeper rows.
+      constexpr std::size_t previousLimit = 64;
+      if (result == render::SelectionGeometryHit::kHit ||
+          (result == render::SelectionGeometryHit::kUnsupported && i < previousLimit))
+        hits.insert(id);
+    }
+    return true;
+  } catch (const std::bad_alloc&) {
+    return false;
+  }
+}
+}  // namespace
+
 bool CanvasEditingRuntime::eraserSample(std::uint64_t pointerId, double x, double y,
                                      bool renderPreview) noexcept {
   std::lock_guard lock(previewStateMutex_);
@@ -4238,13 +4333,12 @@ bool CanvasEditingRuntime::eraserSample(std::uint64_t pointerId, double x, doubl
   G5_OBSERVE(g5::Kind::Stage,g5::Tag::eraser_revision,true,pointerId,it->second.size(),cameraGeneration(),semanticGeneration_.current().value(),sceneRevision(),surface_.generation,surface_.metricsGeneration);
   if(toolMode_==ToolMode::kObjectEraser){
     auto& candidates=objectEraseCandidates_[pointerId];const auto count=candidates.size();
-    if(runtimeSceneHost_){
-      const auto tested=runtimeSceneHost_->hitTest(canvas::HitTestRequest{
-          {float(x),float(y)},eraserDiameterLogicalPx_*.5F,
-          canvas::HitTestFilter{static_cast<canvas::HitTestKindMask>(
-              static_cast<std::uint32_t>(canvas::HitTestKindMask::kVectorStroke)|
-              static_cast<std::uint32_t>(canvas::HitTestKindMask::kDabStroke)),false},64U});
-      if(tested)for(const auto id:tested.value().frontToBack)candidates.insert(id);
+    if (!runtimeSceneHost_ || !sceneCoordinator_ ||
+        !accumulateStrokeHits(*runtimeSceneHost_, sceneCoordinator_->runtimeScene(),
+                              skiaRenderer_, surface_, viewportController_.get(),
+                              it->second.back(), eraserDiameterLogicalPx_ * .5F, candidates)) {
+      (void)eraserCancel(pointerId);
+      return false;
     }
     const auto now=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
     if(!transientTrails_.append(pointerId,x,y,now))return false;
@@ -4334,18 +4428,15 @@ bool CanvasEditingRuntime::eraserFinish(std::uint64_t pointerId) noexcept {
     if(!partial){AXIOM_ERASE_REJECT("exact_targets");(void)eraserCancel(pointerId);return false;}
     for(const auto& item:*partial)hit.insert(item.object_id);
   } else {
-  for (const auto& point : it->second) {
-    const auto tested = runtimeSceneHost_->hitTest(canvas::HitTestRequest{
-        point, eraserDiameterLogicalPx_ * 0.5F, canvas::HitTestFilter{static_cast<canvas::HitTestKindMask>(
-            static_cast<std::uint32_t>(canvas::HitTestKindMask::kVectorStroke) |
-            static_cast<std::uint32_t>(canvas::HitTestKindMask::kDabStroke)), false}, 64U});
-    if (!tested) {
-      eraserTraces_.erase(it);
-      eraserPreviewRevisions_.erase(pointerId);
-      return false;
+    for (const auto& point : it->second) {
+      if (!sceneCoordinator_ ||
+          !accumulateStrokeHits(*runtimeSceneHost_, sceneCoordinator_->runtimeScene(),
+                                skiaRenderer_, surface_, viewportController_.get(),
+                                point, eraserDiameterLogicalPx_ * .5F, hit)) {
+        (void)eraserCancel(pointerId);
+        return false;
+      }
     }
-    for (const auto id : tested.value().frontToBack) hit.insert(id);
-  }
   }
   return applyEraserCommit(pointerId,std::move(hit),std::move(partial),objectEraser);
   } catch(const std::bad_alloc&) {
@@ -6192,7 +6283,14 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   const bool replacesLabel = placeholder &&
       std::holds_alternative<semantic::ShapeContent>(placeholder->content.get()) &&
       std::find(ordered.begin(), ordered.end(), placeholderTarget) != ordered.end();
-  auto references = replacesLabel
+  // The retained WebGL plan is consumed directly as a draw list. Encoding
+  // and hashing all historical masks here would block the first frame after
+  // an erase. Keep the complete command stream and validation in both paths.
+  // Raster observations and other consumers still receive canonical bytes.
+  const auto* target = activeSurfaceProvider();
+  const bool retainedWebPlan = retainDemand && target &&
+      target->describe().backend == render::RenderTargetBackend::kWebGL2;
+  auto references = replacesLabel || retainedWebPlan
       ? render::DirectReferenceSource::buildTransient(frame, visibility.value(), scene)
       : render::DirectReferenceSource::build(frame, visibility.value(), scene);
   AXIOM_FRAME_TIMING_END(referenceTiming);
@@ -6564,8 +6662,10 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
     std::unique_lock previewLock(previewRenderMutex_,std::try_to_lock);
     if(previewLock)skiaRenderer_.takePreviewCoverage(previewRenderer_);
   }
-  const auto rendered = skiaRenderer_.renderFrame(*activeSurfaceProvider(), *plan,
-      selectionOverlay(), platformPresentationDeferred_ ? &preparation : nullptr);
+  const auto rendered = platformPresentationDeferred_ && exactDemand_ == plan
+      ? skiaRenderer_.renderRetainedFrame(*activeSurfaceProvider(), plan, selectionOverlay(), &preparation)
+      : skiaRenderer_.renderFrame(*activeSurfaceProvider(), *plan, selectionOverlay(),
+                                  platformPresentationDeferred_ ? &preparation : nullptr);
   AXIOM_IF_EVENT("nc_render role=canonical semantic=%llu scene=%llu camera=%llu frame=%llu code=%u max_groups=%llu reason=%s",(unsigned long long)semanticGeneration.value(),(unsigned long long)sceneRevision(),(unsigned long long)cameraGeneration(),(unsigned long long)plan->frame.frameId.value(),unsigned(rendered.code),(unsigned long long)preparation.maxGroups,rendered.message.c_str());
   if (rendered.code != render::BackendSubmissionCode::kAccepted) {
     canonicalPresentationRetryable_ = rendered.code == render::BackendSubmissionCode::kRetry;
@@ -6836,6 +6936,52 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
     return true;
   };
   const auto eraseIdentity = eraseDisplayIdentity();
+  // After one complete traversal proves an editable ink-only plane, moves
+  // in the same scene can supply just the current ordered world sweeps.
+  if (drawsToCanvas && target->describe().backend == render::RenderTargetBackend::kWebGL2 &&
+      eraseIdentity.contributionCount && !creationActive() && !selectionTransformActive() &&
+      !regionSelectionActive() && !previewActive() &&
+      !validCreationHover() && !textCreation_ &&
+      !connectorHover_ && transformOverrides_.empty() && !appearanceSession_ && !endpointDrag_ &&
+      !navigationActive_ && readOnlyObjects_.empty() && selection_.selected().empty() &&
+      semanticObjects_.inkStrokeCount() == semanticObjects_.size()) {
+    struct Sweep {
+      std::span<const foundation::WorldPoint> trace;
+      double radius = 0;
+    };
+    std::array<Sweep, std::tuple_size_v<decltype(eraseIdentity.contributions)>> ordered{};
+    if (eraseIdentity.contributionCount > ordered.size()) return false;
+    bool complete = true;
+    for (std::size_t i = 0; i < eraseIdentity.contributionCount; ++i) {
+      const auto& contact = eraseIdentity.contributions[i];
+      for (const auto& slot : cpuPending_->slots) {
+        if (!slot || slot->activeSerial != contact.session) continue;
+        ordered[i] = {slot->trace, slot->radius};
+        if (!slot->serial) {
+          const auto it = eraserTraces_.find(slot->session);
+          if (it != eraserTraces_.end()) ordered[i].trace = it->second;
+        }
+        break;
+      }
+      complete &= !ordered[i].trace.empty() && ordered[i].trace.size() == contact.samples;
+    }
+    const auto segment = [&](std::size_t index) {
+      for (const auto& [trace, radius] : ordered) {
+        if (trace.empty()) break;
+        const auto count = std::max<std::size_t>(1, trace.size()-1);
+        if (index < count)
+          return partialEraseWorldSegment(trace[index], trace[std::min(index+1, trace.size()-1)], radius);
+        index -= count;
+      }
+      return semantic::EraseCubicSegment{};
+    };
+    if (complete && skiaRenderer_.presentLiveEraseOverview(*target, frame,
+        {zoom, viewport.translationX, viewport.translationY}, foundation::boardBackground(boardColorMode_, documentBackground()),
+        eraseIdentity, selectionOverlay(), {}, segment, nullptr)) {
+      recordSubmittedViewport({zoom, 0, 0, zoom, viewport.translationX, viewport.translationY});
+      return completePreview();
+    }
+  }
   // Reproject the warm Metal overview before expanding a shared sweep into
   // per-object preview masks. Only a single erase can use this path because
   // other queued edits can change object placement, paint order or overlays.
@@ -6938,7 +7084,19 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
   applyAppearancePreview(references.value());
   applyEndpointPreview(references.value());
   {AXIOM_FRAME_TIMING_SCOPE(adaptTiming,presentation_adapt);
-  if(!applyPendingPresentation(references.value()))return false;
+  // DirectReferenceSource already traversed the root ink in paint order.
+  // An erase-only base needs neither a second sort nor a duplicate copy of
+  // the acknowledged trailing brush on the transparent preview surface.
+  const auto& entries = references.value().entries;
+  const bool eraseBase = eraseIdentity.owner && eraseIdentity.contributionCount &&
+      transformOverrides_.empty() && !appearanceSession_ && !endpointDrag_ &&
+      !selectionTransformActive() && !creationActive() && !regionSelectionActive() &&
+      std::all_of(entries.begin(), entries.end(), [](const auto& e) {
+        return !e.record.placement.parent_id &&
+            (e.record.kind == semantic::ObjectKind::kVectorStroke ||
+             e.record.kind == semantic::ObjectKind::kDabStroke);
+      });
+  if (!eraseBase && !applyPendingPresentation(references.value())) return false;
   if(!applyPartialErasePreview(references.value()))return false;}
   const auto composeTransform = [](const semantic::Transform2D& parent,
                                    const semantic::Transform2D& child) {

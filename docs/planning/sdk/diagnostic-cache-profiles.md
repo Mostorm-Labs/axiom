@@ -2,8 +2,14 @@
 
 Cache profiles select the derived memory budgets of a Runtime instance. Pass
 the option when creating an empty document or restoring a Snapshot. Omit the
-option to use the platform policy. Native iPad sessions use the `high` limits
-by default. This is session configuration.
+option for the common Web and native SDK defaults. Each renderer has a
+512 MiB optional cache within a 1536 MiB shared budget and a 64 MiB entry
+limit. At 1024 MiB, owner service can reclaim unused derived data. The default
+session allows 32 pending local intents, 32 ordered display contributions and
+48 concurrent work grants of up to 80 MiB each. These allocations share the
+managed budget. The 2 GiB main WebAssembly memory ceiling applies only to Web.
+The policy is independent of device type, RAM hints, display size and zoom.
+Explicit diagnostic profiles retain their own limits.
 Snapshot and Operation bytes retain their existing schema and identity.
 
 | `diagnostics.cacheProfile` | Optional cache | Shared budget | Per-entry budget |
@@ -49,7 +55,8 @@ admission.
   to apply the requested profile rejects startup.
 
 The returned record has `profile`, `supportedProfiles` and `limits`.
-`profile` is `default` when the platform policy was selected implicitly.
+`profile` is `default` when no diagnostic profile was supplied. Use the numeric
+limits to distinguish the standard SDK from builds with explicit budgets.
 `supportedProfiles` is the list of explicit values in the table.
 `limits.optionalBytes`, `limits.sharedBytes` and `limits.entryBytes` are exact
 byte counts for the applied policy, or `null` for an unbounded limit. The record
