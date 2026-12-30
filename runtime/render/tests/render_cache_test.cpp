@@ -49,6 +49,18 @@
 
 using namespace canvas;
 using namespace canvas::render;
+namespace canvas::render {
+struct HidpiPreviewQualification {
+    static auto submit(SkiaRenderer& renderer, SkiaSurfaceProvider& target,
+                       const std::shared_ptr<const FramePlan>& demand) {
+        EditingOverlay overlay(demand->frame);
+        return renderer.prepareTransientFrame(target,*demand,&overlay,{},true,false,demand);
+    }
+    static auto validated(const SkiaRenderer& renderer) {
+        return renderer.validatedFrozenErase_.lock();
+    }
+};
+}
 namespace canvas::render::internal {
 struct ContinuousZoomProbe {
     static void primeCosts(SkiaNavigationTiles& tiles, double displayUs, double setupUs) {
@@ -227,6 +239,34 @@ std::vector<std::uint8_t> pixels(SkiaSurfaceProvider& provider) {
     require(provider.readbackRgba(output).code==BackendSubmissionCode::kAccepted,"readback");
     return output;
 }
+void checkFrozenComposite() {
+    TestSurface target;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"frozen target");
+    SkiaRenderer renderer;
+    const auto draw=[&](const std::shared_ptr<const FramePlan>& demand) {
+        for (unsigned attempt=0;attempt<128;++attempt) {
+            const auto result=HidpiPreviewQualification::submit(renderer,target,demand);
+            require(HidpiPreviewQualification::validated(renderer)==demand,"frozen validation owner");
+            if (result.code==BackendSubmissionCode::kAccepted) return pixels(target);
+            require(result.code==BackendSubmissionCode::kRetry,"frozen composite rejected");
+        }
+        throw std::runtime_error("frozen composite never submitted");
+    };
+    auto original=std::make_shared<const FramePlan>(plan(1,{stroke(72)}));
+    const auto first=draw(original);
+    require(first==draw(original),"same frozen composite changed pixels");
+    auto changed=stroke(72);
+    semantic::SweptCircleMask mask;
+    mask.segments.push_back({{{100,10},12},{{100,90},12},{100,40},{100,60}});
+    changed.presentationEraseActive=true;
+    changed.presentationEraseMasks.push_back({{},std::move(mask)});
+    auto cut=std::make_shared<const FramePlan>(plan(1,{changed}));
+    require(first!=draw(cut),"same generation replacement lost the cut");
+    require(first==draw(original),"cancel retained old mask pixels");
+    original.reset();
+    require(!HidpiPreviewQualification::validated(renderer),"validation retained the plan");
+}
+
 void checkBodyDemandAdmission() {
     // One frame opportunity per four inputs. Resident and texture-only
     // entries do not require new contour bodies.
@@ -5330,6 +5370,10 @@ int main(int argc,char** argv) {
     const bool gpuCandidate=argc>1&&std::string_view(argv[1])=="--gpu-candidate";
     try {
         checkBodyDemandAdmission();
+        if (argc==1 || (argc>1 && std::string_view(argv[1])=="--frozen-composite")) {
+            checkFrozenComposite();
+            if (argc>1) return finishNative(0);
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--background-batching") {
             checkBackgroundBatching();
             return finishNative(0);
