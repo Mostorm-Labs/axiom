@@ -56,5 +56,9 @@ if __name__ == '__main__':
     import sys
     try:
         main(os.environ)
+    except recovery_payload.RecoveryUnavailable:
+        sys.exit('Original batch artifacts are unavailable or expired. Inspect the original run and registry; '
+                 'do not move the tag or overwrite a published version. Start a fresh Build only when all '
+                 'publication coordinates are still unoccupied.')
     except Exception:
         sys.exit('Same-batch recovery stopped; reconcile the original batch')

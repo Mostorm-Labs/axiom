@@ -17,7 +17,7 @@ class RecoveryPayloadTests(unittest.TestCase):
         source = dict(id=42, head_sha=self.world.identity['sha'], repository_id=1306396623,
                       head_repository_id=1306396623)
         self.artifacts = {}
-        for number, role in enumerate(('web','windows','apple','metadata'), 100):
+        for number, role in enumerate(('web','windows','apple','metadata','protocol'), 100):
             self.artifacts[number] = dict(id=number, name=f'axiom-42-1-{role}', expired=False,
                                           digest='sha256:'+'d'*64, workflow_run=source)
         self.artifacts[7] = self.world.artifact | {'name':batch_manifest.artifact_name(1)}
@@ -53,3 +53,9 @@ class RecoveryPayloadTests(unittest.TestCase):
             self.artifacts[number] = saved
         self.notes.append(dict(self.notes[0]))
         with self.assertRaises(ValueError): self.collect(include_mcp=True)
+
+    def test_expired_protocol_or_manifest_reports_original_batch_unavailable(self):
+        for number in (7, 104):
+            self.artifacts[number]['expired'] = True
+            with self.subTest(number=number), self.assertRaises(recovery_payload.RecoveryUnavailable): self.collect()
+            self.artifacts[number]['expired'] = False

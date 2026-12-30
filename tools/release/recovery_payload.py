@@ -8,20 +8,28 @@ import zipfile
 from tools.release import batch_manifest, package_inventory, pagination, parallel_policy, recovery_state
 
 
+class RecoveryUnavailable(ValueError):
+    pass
+
+
 def collect(*, identity, facts, include_mcp, api, artifact_bytes):
     if not parallel_policy.ready('publish', identity, facts) or type(include_mcp) is not bool:
         raise ValueError('Unverified recovery batch')
     run, attempt = identity['run'], identity['attempt']
     artifacts = recovery_state.items(api, f'actions/runs/{run}/artifacts', 'artifacts')
-    names = {role:f'axiom-{run}-{attempt}-{role}' for role in ('web', 'windows', 'apple', 'metadata')}
+    names = {role:f'axiom-{run}-{attempt}-{role}' for role in ('web', 'windows', 'apple', 'metadata', 'protocol')}
     names['manifest'] = batch_manifest.artifact_name(attempt)
     selected = {}
     for role, name in names.items():
         matches = [item for item in artifacts if item['name'] == name]
+        if not matches:
+            raise RecoveryUnavailable('Original batch artifacts are unavailable or expired')
         if len(matches) != 1:
             raise ValueError('Missing or ambiguous recovery artifact')
         selected[role] = api('actions/artifacts/' + str(matches[0]['id']))
         item = selected[role]
+        if item['expired'] is True:
+            raise RecoveryUnavailable('Original batch artifacts are unavailable or expired')
         if (item['id'] != matches[0]['id'] or item['name'] != name or item['expired'] is not False
                 or not re.fullmatch('sha256:[0-9a-f]{64}', item['digest'])
                 or item['workflow_run']['id'] != run or item['workflow_run']['head_sha'] != identity['sha']
