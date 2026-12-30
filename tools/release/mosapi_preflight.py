@@ -1,6 +1,7 @@
 """Read-only evidence for 659/v2.12.1. Never grants publication authority."""
 from datetime import datetime, timezone
 import json
+import re
 import sys
 
 from tools.release import mosapi
@@ -48,13 +49,18 @@ def detail(key, version):
             and 659 in [p["id"] for p in attrs["products"]["data"]])
     files = attrs["otaFiles"]
     require(isinstance(files, list))
-    ids = [mosapi.positive(f["file"]["data"]["id"]) for f in files]
-    require(len(set(ids)) == len(files))
-    if version != TAG:
-        require(sorted(f["type"] for f in files) == sorted(mosapi.FILES))
+    bindings = {}
+    for entry in files:
+        name = entry["type"]
+        require(name in mosapi.FILES and name not in bindings)
+        require(re.fullmatch("[0-9a-f]{32}", entry["md5"]))
+        bindings[name] = (mosapi.positive(entry["file"]["data"]["id"]), entry["md5"])
+    require(len({key for key, _ in bindings.values()}) == len(files))
+    require(set(bindings) == set(mosapi.FILES))
+    require(attrs["slug"] == "axiom-sdk-" + version)
     published = attrs["publishedAt"]
     require(published is None or isinstance(published, str) and published)
-    return published is None, len(ids)
+    return published is None, bindings
 
 
 def inspect(report):
@@ -62,15 +68,33 @@ def inspect(report):
     report["matches"] = len(matches)
     history = scan(False)
     require(matches == {k: v for k, v in history.items() if v == TAG})
-    facts = [detail(key, TAG) for key in matches]
-    report.update(drafts=sum(draft for draft, _ in facts),
-                  published=sum(not draft for draft, _ in facts),
-                  attachments=sum(count for _, count in facts))
-    # A known delivery tests visibility, not completeness of the token's scope.
+    # Capture relationships in memory only. Re-read both lists and every
+    # binding to detect movement across pages, edits and media reuse.
     prior, = [k for k, v in history.items() if v == "v2.10.12"]
-    detail(prior, "v2.10.12")
+    facts = {key: detail(key, version) for key, version in history.items()}
+    report.update(drafts=sum(facts[k][0] for k in matches),
+                  published=sum(not facts[k][0] for k in matches),
+                  attachments=sum(len(facts[k][1]) for k in matches),
+                  historical=len(history) - len(matches),
+                  visible_drafts=sum(draft for draft, _ in facts.values()))
+    ids = [media for _, bindings in facts.values() for media, _ in bindings.values()]
+    require(len(ids) == len(set(ids)))
+    require(scan(False) == history)
+    require(all(detail(k, v) == facts[k] for k, v in history.items()))
     require(scan(True) == matches)
     report["preview"] = "visible-with-history"
+
+
+def classify(report):
+    # An absent capability is never inferred from the update collection.
+    # No CLI flag, workflow input or environment value supplies these facts.
+    counts = [report.get(key) for key in ("matches", "folder562", "inflight")]
+    if any(type(n) is int and n > 0 for n in counts):
+        return "conflict", 1
+    if (report.get("preview") == "visible-with-history" and report.get("draft_scope") == "complete"
+            and all(type(n) is int and n == 0 for n in counts)):
+        return "clear", 0
+    return "unresolved", 2
 
 
 def main():
@@ -82,9 +106,9 @@ def main():
     except Exception:
         report["preview"] = "incomplete"
     report["utc"] = datetime.now(timezone.utc).isoformat()
-    report["result"] = "conflict" if report["matches"] else "unresolved"
+    report["result"], code = classify(report)
     print(json.dumps(report, sort_keys=True))
-    return 1 if report["matches"] else 2
+    return code
 
 
 if __name__ == "__main__":

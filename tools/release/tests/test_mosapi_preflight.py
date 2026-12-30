@@ -8,9 +8,9 @@ from tools.release import mosapi_preflight as check
 
 def row(key, version, draft=False):
     return dict(id=key, attributes=dict(
-        version=version, publishedAt=None if draft else "2026-12-01T00:00:00Z",
+        slug="axiom-sdk-" + version, version=version, publishedAt=None if draft else "2026-12-01T00:00:00Z",
         products=dict(data=[dict(id=659)]),
-        otaFiles=[dict(type=name, file=dict(data=dict(id=i + 1)))
+        otaFiles=[dict(type=name, md5="a"*32, file=dict(data=dict(id=key*10+i)))
                   for i, name in enumerate(check.mosapi.FILES)]))
 
 
@@ -66,3 +66,21 @@ class Preflight(unittest.TestCase):
         self.assertEqual(self.run_check(1)["preview"], "incomplete")
         self.rows = [self.rows[0]] * 26
         self.assertEqual(self.run_check(2)["preview"], "incomplete")
+
+    def test_scope_and_inflight(self):
+        facts = dict(matches=0, preview="visible-with-history", draft_scope="complete", folder562=0, inflight=0)
+        self.assertEqual(check.classify(facts), ("clear", 0))
+        for key in facts:
+            partial = facts.copy()
+            del partial[key]
+            self.assertEqual(check.classify(partial)[1], 2)
+        for key in ("folder562", "inflight"):
+            self.assertEqual(check.classify(dict(facts, **{key: 1}))[1], 1)
+
+    def test_attachment_drift(self):
+        def change(path):
+            result = self.get(path)
+            if path.startswith("updates/") and self.calls.count(path) == 2:
+                result["data"]["attributes"]["otaFiles"][0]["md5"] = "b"*32
+            return result
+        self.assertEqual(self.run_check(2, change)["preview"], "incomplete")

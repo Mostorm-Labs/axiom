@@ -366,7 +366,9 @@ ADDITIONS = {"tools/release/mosapi_preflight.py", "tools/release/tests/test_mosa
 def verify_extension(base):
     # Resolve the signed control merge from GitHub, never from candidate input.
     link, = api(f"commits/{base}/pulls")
-    number = link["number"]
+    require(RID == 1306396623 and link["number"] == 317)
+    number = 317
+    maintainer("luckievan")
     pr = api(f"pulls/{number}")
     require(pr["head"]["ref"] == "ci-126-mosapi-readonly" and owner(pr["merged_by"]))
     tip = pr["head"]["sha"]
@@ -483,9 +485,64 @@ def merged_candidate(sha, tested, checks, version):
     return base, pr, merge
 
 
+def require_cms_check(sha, merged_at):
+    # Only the independent main workflow on this signed candidate merge counts.
+    if not os.getenv("GITHUB_ACTIONS"):
+        require(not api("deployments?environment=sdk-mosapi-v2.12.1&per_page=1"))
+        deliveries = api("actions/workflows/sdk-mosapi.yml/runs?per_page=100")
+        require(deliveries["total_count"] == len(deliveries["workflow_runs"])
+                and all(r["status"] == "completed" for r in deliveries["workflow_runs"]))
+    path = "actions/workflows/mosapi-preflight.yml/runs?head_sha=" + sha + "&per_page=100"
+    page = api(path)
+    require(0 < page["total_count"] == len(page["workflow_runs"]))
+    run = max(page["workflow_runs"], key=lambda entry: entry["run_number"])
+    require(run["path"] == ".github/workflows/mosapi-preflight.yml"
+            and run["event"] == "workflow_dispatch" and run["head_branch"] == "main"
+            and run["repository"]["id"] == run["head_repository"]["id"] == RID
+            and run["head_sha"] == sha and run["run_attempt"] == 1
+            and owner(run["actor"]) and owner(run["triggering_actor"])
+            and run["status"] == "completed" and run["conclusion"] == "success"
+            and utc(merged_at) <= utc(run["created_at"]) <= utc(run["updated_at"])
+            <= datetime.now(timezone.utc))
+    jobs = api(f"actions/runs/{run['id']}/attempts/1/jobs?per_page=100")
+    job, = jobs["jobs"]
+    require(jobs["total_count"] == 1 and job["run_id"] == run["id"] and job["run_attempt"] == 1
+            and job["head_sha"] == sha and job["name"] == "inspect" and job["conclusion"] == "success")
+    for label in ("Verify signed main control merge and its tested source",
+                  "Collect counts only and stop for reconciliation"):
+        step, = [s for s in job["steps"] if s["name"] == label]
+        require(step["conclusion"] == "success")
+
+
+def query_source(sha):
+    require(api("branches/main")["commit"]["sha"] == sha)
+    link, = api(f"commits/{sha}/pulls")
+    if link["number"] == 317:
+        verify_extension(sha)
+    else:
+        pr = api(f"pulls/{link['number']}")
+        identity(pr, "2.12.1")
+        require(renewal(pr) and owner(pr["merged_by"]))
+        base, head = pr["base"]["sha"], pr["head"]["sha"]
+        verify_extension(base)
+        runs = api("actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + head + "&per_page=100")
+        run, = runs["workflow_runs"]
+        tested = run["display_title"].split()[4]
+        require(re.fullmatch("[0-9a-f]{40}", tested))
+        lineage(pr, link["number"], sha, base, head, tested, run["id"])
+        reviews = api(f"pulls/{link['number']}/reviews?per_page=100")
+        require(len(reviews) < 100)
+        no_objections(reviews)
+        delta(files_at(base), files_at(head), ROTATION)
+        rotation("2.12.1", *({p: contents(ref, p) for p in ROTATION} for ref in (base, head)))
+    require(api("branches/main")["commit"]["sha"] == sha)
+
+
 def evidence(sha, tested, checks, version):
     base, pr, merge = merged_candidate(sha, tested, checks, version)
     authorize(pr, version, merge, checks, merger=pr["merged_by"])
+    if renewal(pr):
+        require_cms_check(sha, pr["merged_at"])
     return base, pr
 
 
@@ -498,8 +555,7 @@ def trusted(sha, tested, checks):
 if __name__ == "__main__":
     if sys.argv[1:] == ["extension-check"]:
         sha = os.environ["GITHUB_SHA"]
-        require(api("branches/main")["commit"]["sha"] == sha)
-        verify_extension(sha)
+        query_source(sha)
     elif sys.argv[1:] == ["control-check"]:
         print(control_check())
     elif len(sys.argv) == 4 and sys.argv[1] == "review-check":

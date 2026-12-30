@@ -98,19 +98,19 @@ class VersionPR(EvidenceFixture):
         self.pr.update(user=user, title="Axiom SDK v2.12.1")
         self.pr["head"]["ref"] = "release-review/v2.12.1-verified"
         self.responses["pulls/18/reviews?per_page=100"] = []
-        self.responses[f"commits/{policy}/pulls"] = [dict(number=800)]
+        self.responses[f"commits/{policy}/pulls"] = [dict(number=317)]
         self.responses["contents/sdk/version.json?ref=" + gate.SOURCE] = dict(
             content=base64.b64encode(b'{"version":"2.12.1","buildNumber":0}'))
         self.responses["contents/sdk/version.json?ref=" + gate.PREVIOUS] = dict(
             content=base64.b64encode(b'{"version":"2.12.0"}'))
         for n, base, tip, tested, result, tree, checks, date in (
                 (312, gate.PREVIOUS, gate.ORIGINAL, gate.TESTED, gate.SOURCE, gate.TREE, 52664409119, "01"),
-                (800, gate.CONTROL_MERGE, "7"*40, "8"*40, policy, "9"*40, 124, "03"),
+                (317, gate.CONTROL_MERGE, "7"*40, "8"*40, policy, "9"*40, 124, "03"),
                 (315, gate.SOURCE, "3"*40, "4"*40, gate.CONTROL_MERGE, "5"*40, 123, "02")):
             control = n != 312
             actor = user if control else dict(id=27603449, login="Liar0320", type="User")
             ref = "luckievan/ci-115-reviewed-renewal" if control else "release/v2.12.1"
-            if n == 800:
+            if n == 317:
                 ref = "ci-126-mosapi-readonly"
             self.responses[f"pulls/{n}"] = dict(
                 self.pr, number=n, base=dict(self.pr["base"], sha=base), head=dict(self.pr["head"], sha=tip, ref=ref),
@@ -173,10 +173,31 @@ class VersionPR(EvidenceFixture):
                 gate.subprocess, "check_output", side_effect=[tip, b""]):
             self.assertEqual(gate.control_check(), tip)
 
+        self.responses["deployments?environment=sdk-mosapi-v2.12.1&per_page=1"] = []
+        deliveries = dict(total_count=1, workflow_runs=[dict(status="completed")])
+        self.responses["actions/workflows/sdk-mosapi.yml/runs?per_page=100"] = deliveries
+        receipt = dict(self.run, id=500, head_sha=self.main, path=".github/workflows/mosapi-preflight.yml",
+                       event="workflow_dispatch", head_branch="main", actor=user, triggering_actor=user,
+                       created_at=self.pr["merged_at"], updated_at=self.pr["merged_at"])
+        steps = [dict(name=label, conclusion="success") for label in (
+            "Verify signed main control merge and its tested source", "Collect counts only and stop for reconciliation")]
+        self.responses["actions/workflows/mosapi-preflight.yml/runs?head_sha=" + self.main + "&per_page=100"] = dict(
+            total_count=1, workflow_runs=[receipt])
+        self.responses["actions/runs/500/attempts/1/jobs?per_page=100"] = dict(total_count=1, jobs=[
+            dict(name="inspect", conclusion="success", head_sha=self.main, run_id=500, run_attempt=1, steps=steps)])
+
         def source():
             return gate.evidence(self.main, self.merge, 42, self.version)
 
         self.assertEqual(source()[0], policy)
+        self.run.update(workflow_id=464187055, path=".github/workflows/pr-gate.yml")
+        gate.query_source(self.main)
+        with patch.dict(self.responses, {f"commits/{policy}/pulls": [dict(number=800)]}), self.assertRaises(ValueError):
+            source()
+        for obj, values in [(deliveries["workflow_runs"][0], dict(status="queued")), (receipt, dict(head_sha=policy)), (receipt, dict(run_attempt=2)),
+                            (steps[1], dict(conclusion="skipped")), (receipt, dict(conclusion="failure"))]:
+            with patch.dict(obj, values), self.assertRaises(ValueError):
+                source()
         with patch.dict(self.pr["head"], ref="release-review/v2.12.1"), self.assertRaises(ValueError):
             source()
         with patch.dict(self.responses["git/commits/" + policy]["verification"], verified=False), self.assertRaises(ValueError):
@@ -196,13 +217,13 @@ class VersionPR(EvidenceFixture):
                     source()
             with patch.dict(os.environ, CONTROL_315=""), self.assertRaises(ValueError):
                 source()
-        for n in (312, 315, 800, 18):
+        for n in (312, 315, 317, 18):
             with patch.dict(self.responses, {f"pulls/{n}/reviews?per_page=100":
                                              [dict(self.review, state="CHANGES_REQUESTED")]}), self.assertRaises(ValueError):
                 source()
         for obj, change in [(item, dict(value=encode(dict(record, review="ctx_aaaaaaaaaaaa")))),
                             (item, dict(updated_at="2025-12-02T11:01:00Z")),
-                            (run, dict(run_attempt=2)), (self.responses["pulls/800"]["head"], dict(ref="other")),
+                            (run, dict(run_attempt=2)), (self.responses["pulls/317"]["head"], dict(ref="other")),
                             (self.responses["git/commits/" + "8"*40]["tree"], dict(sha="bad")),
                             (self.responses["pulls/312"]["merged_by"], dict(id=1)),
                             (self.responses["pulls/315"], dict(merge_commit_sha=self.main)),
