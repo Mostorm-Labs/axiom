@@ -71,6 +71,18 @@ class AutomaticExchange(unittest.TestCase):
             with patch.object(trusted_run, 'admit', side_effect=ValueError('foreign verifier')):
                 self.assertFalse(exchange.automatic_verifier(env))
 
+    def test_publisher_requires_its_own_live_same_run_assignment(self):
+        env = self.env | {'GITHUB_JOB':'publish-auto', 'AXIOM_AUTO_PUBLISH':'true'}
+        with patch.object(trusted_run, 'event_from_environment', return_value=self.event), \
+                patch.object(trusted_run, 'admit', return_value=self.proof) as admit, \
+                patch('tools.release.github_read.GitHubRead'):
+            self.assertTrue(exchange.automatic_publisher(env))
+            self.assertEqual(admit.call_args.args[:2], (self.event, 'publisher'))
+            for change in ({'GITHUB_JOB':'publish'}, {'GITHUB_EVENT_NAME':'pull_request'}, {'AXIOM_AUTO_PUBLISH':'false'}):
+                self.assertFalse(exchange.automatic_publisher(env | change))
+            with patch.object(trusted_run, 'admit', return_value=self.proof | {'run':99}):
+                self.assertFalse(exchange.automatic_publisher(env))
+
 
 if __name__ == '__main__':
     unittest.main()

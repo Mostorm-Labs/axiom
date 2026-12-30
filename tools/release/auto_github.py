@@ -2,11 +2,14 @@
 
 Callers must derive identity and facts from live same-run job evidence. The
 restore callback must authenticate and decrypt the exact producer packets.
-This module is not yet wired into the production workflow.
+The workflow entry is disabled until the complete multi-registry cutover.
 """
 import hashlib
+import json
+import os
 from pathlib import Path
 import re
+import sys
 
 from tools.release import batch_manifest, draft_start, package_inventory, parallel_policy, recovery_state, upload_resume
 
@@ -55,3 +58,30 @@ def publish(*, identity, facts, payload, directory, api, artifact_bytes, asset_b
         return release_id
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError('Malformed automatic GitHub delivery') from error
+
+
+def main(environ):
+    from tools.release import github_draft, github_read, github_upload, local_delivery, round_evidence, trusted_run
+    if environ.get('AXIOM_AUTO_PUBLISH') != 'true' or environ.get('GITHUB_JOB') != 'publish-auto':
+        raise ValueError('Untrusted publication entry')
+    token = environ['GH_TOKEN']
+    reader = github_read.GitHubRead(token)
+    event = trusted_run.event_from_environment(environ)
+    trusted_run.admit(event, 'publisher', api=reader.api)
+    identity, facts = round_evidence.collect(event, api=reader.api)
+    release_id = publish(identity=identity, facts=facts, payload=json.loads(environ['DELIVERY_FILES']),
+                         directory=Path('release-assets'), api=reader.api,
+                         artifact_bytes=reader.artifact, asset_bytes=reader.asset,
+                         restore=local_delivery.unpack_delivery, create=github_draft.GitHubDraft(token).create,
+                         transport=lambda item:github_upload.GitHubUpload(item, token))
+    if environ.get('GITHUB_OUTPUT'):
+        with open(environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            print('release_id=' + str(release_id), file=output)
+    print('Verified same-batch GitHub release and readback')
+
+
+if __name__ == '__main__':
+    try:
+        main(os.environ)
+    except Exception:
+        sys.exit('Automatic GitHub delivery stopped; reconcile the exact batch before retry')

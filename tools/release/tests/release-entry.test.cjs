@@ -128,9 +128,9 @@ test('only the SDK wrapper forwards named secrets and RN receives zero secrets',
   assert.deepEqual(refs.map(m=>m[1]),Array(6).fill(handoff))
   assert.doesNotMatch(sdkExecution,/secrets\s*\[|AXIOM_HANDOFF_KEY/)
   for (const line of normal.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
-    assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.12\.2' && github.ref_protected/)
+    assert.match(line,/github.event_name == 'push' && (?:vars.AXIOM_RELEASE_SHADOW != 'true' && )?github.ref == 'refs\/tags\/v2\.12\.2' && github.ref_protected/)
   }
-  for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff,'AXIOM_WINDOWS_RELAY_IDENTITY','AXIOM_APPLE_RELAY_IDENTITY']]]) {
+  for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff,'AXIOM_WINDOWS_RELAY_IDENTITY','AXIOM_APPLE_RELAY_IDENTITY','AXIOM_RELEASE_IDENTITY']]]) {
     const declarations = bindings(file,'workflow_call',keys)
     for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff].includes(key)))
   }

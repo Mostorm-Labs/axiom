@@ -3,8 +3,10 @@ import copy
 import hashlib
 import io
 from pathlib import Path
+import re
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from tools.release import auto_github, batch_manifest, github_draft, github_upload, package_inventory
@@ -82,3 +84,36 @@ class AutoGitHub(unittest.TestCase):
             self.publish(api=drift)
         self.assertTrue(self.world.draft)
         self.assertNotIn('PATCH', [operation[1] for operation in self.world.operations])
+
+    def test_workflow_has_full_gate_and_is_disabled_until_cutover(self):
+        root = Path(__file__).resolve().parents[3]
+        workflow = (root/'.github/workflows/sdk-execute.yml').read_text()
+        job = workflow.split('  publish-auto:\n', 1)[1].split('  publish-web-preview:\n', 1)[0]
+        for text in ("github.event_name == 'push'", "vars.AXIOM_RELEASE_SHADOW == 'true'",
+                     "vars.AXIOM_AUTO_RELEASE_ENABLE == 'true'", "needs.round-shadow.result == 'success'",
+                     "needs.cleanup-delivery.result == 'success'", 'environment: axiom-release-publish',
+                     'contents: write', 'python3 -m tools.release.auto_github', 'if: always()'):
+            self.assertIn(text, job)
+        self.assertIn('false && !cancelled()', job)
+        self.assertLess(job.index('Recheck publication source and same-run results'), job.index('secrets.AXIOM_RELEASE_IDENTITY'))
+        self.assertNotIn('AXIOM_NPM_TOKEN', job)
+        for name in ('publish', 'publish-npm', 'publish-web-first', 'publish-mcp', 'publish-protocol'):
+            old = re.split(r'\n  [a-zA-Z][\w-]*:\n', workflow.split(f'  {name}:\n', 1)[1], maxsplit=1)[0]
+            self.assertIn("vars.AXIOM_RELEASE_SHADOW != 'true'", old)
+
+    def test_entry_rechecks_source_and_round_before_any_delivery(self):
+        from tools.release import github_read, round_evidence, trusted_run
+        env = {'AXIOM_AUTO_PUBLISH':'true', 'GITHUB_JOB':'publish-auto', 'GH_TOKEN':'synthetic',
+               'DELIVERY_FILES':'{"files":{}}', 'GITHUB_OUTPUT':str(self.root/'output')}
+        event = {'fixture':True}
+        with patch.object(trusted_run, 'event_from_environment', return_value=event), \
+                patch.object(trusted_run, 'admit') as admit, \
+                patch.object(round_evidence, 'collect', return_value=(self.world.identity,self.world.facts)) as facts, \
+                patch.object(github_read, 'GitHubRead'), patch.object(auto_github, 'publish', return_value=10) as publish:
+            auto_github.main(env)
+            self.assertEqual(admit.call_args.args[:2], (event, 'publisher'))
+            facts.assert_called_once()
+            publish.assert_called_once()
+            self.assertEqual((self.root/'output').read_text(), 'release_id=10\n')
+            with self.assertRaises(ValueError):
+                auto_github.main(env | {'AXIOM_AUTO_PUBLISH':'false'})

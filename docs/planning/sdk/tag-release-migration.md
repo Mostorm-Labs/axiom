@@ -18,8 +18,8 @@ result that cannot prove a package
 version is available, including a first publication, is rejected.
 The read-only admission token cannot establish that no draft exists: GitHub's
 [release-list API](https://docs.github.com/en/rest/releases/releases#list-releases)
-only lists drafts for a caller with push access. The future publisher must
-repeat duplicate detection with its scoped write token before any creation.
+only lists drafts for a caller with push access. The prospective publisher
+repeats duplicate detection with its scoped write token before any creation.
 
 `artifact_inventory.py` checks same-run artifact identities, exact expected
 names, producer receipts and downloaded bytes against GitHub's artifact digest.
@@ -55,8 +55,10 @@ Recovery uses the complete release list, not the by-tag endpoint, which GitHub
 documents for published releases. It must run with a token able to see drafts.
 `auto_github.py` joins restored byte verification, same-run manifest
 authentication, draft creation, upload and final readback using injected
-transport. Its tests use an in-memory API and synthetic files; it is not yet
-connected to the publisher and does not exercise a live registry or signatures.
+transport. Its tests use an in-memory API and synthetic files. A prospective
+workflow job connects it to the authenticated same-run checks, but has a
+literal `false` condition until all registry publication, recovery and
+notification are integrated. It does not exercise a live registry or signatures.
 
 `round_evidence.py` derives recovery facts from the exact run, actor and
 completed producer, regression, G0, protocol, package verification, manifest
@@ -107,8 +109,11 @@ unsigned compilation, rechecks source after regression and before staging, and
 retains its original cleanup. These changes have only local fixture coverage;
 live platform signing and cleanup remain unverified. The shadow delivery
 verifier now authenticates the same-run handoff before using the fixed
-receiving environment and retains the verified batch manifest. The publisher
-and upload recovery still need equivalent integration.
+receiving environment and retains the verified batch manifest. The prospective
+GitHub publisher reauthenticates this evidence and the batch; its job remains
+disabled while registry publishing and recovery are incomplete. With shadow
+mode enabled, legacy push publishers are also disabled to prevent competing
+publication paths. Keep shadow mode unset in production until cutover.
 
 The prospective `parallel_policy.py` models read-only Web and Protocol work,
 unsigned CI-01 work and Apple/Android work on `mac-ci-arm64-03-Gin` alongside
@@ -165,7 +170,7 @@ and PRs cannot run either tag-only check.
   Configure the fixed public `AXIOM_RELEASE_RECIPIENT` at repository scope (or
   identically in preflight and the control job's environment) and its
   matching private identity as `AXIOM_RELEASE_IDENTITY` only in the receiving
-  environment; do not expose
+  and publishing environments; do not expose
   that identity to builders.
 - Establish fixed protected signing and publisher environments, narrow GitHub
   permissions, approved signing identities and independent registry readback.

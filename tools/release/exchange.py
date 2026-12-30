@@ -137,6 +137,23 @@ def automatic_verifier(e):
         return False
 
 
+def automatic_publisher(e):
+    if (e.get('AXIOM_AUTO_PUBLISH') != 'true' or e.get('GITHUB_EVENT_NAME') != 'push'
+            or e.get('GITHUB_JOB') != 'publish-auto'):
+        return False
+    from tools.release import trusted_run
+    from tools.release.github_read import GitHubRead
+    try:
+        event = trusted_run.event_from_environment(e)
+        proof = trusted_run.admit(event, 'publisher', api=GitHubRead(e['GH_TOKEN']).api)
+        return (isinstance(proof, dict)
+                and all(type(proof.get(key)) is int for key in ('run', 'attempt', 'build'))
+                and proof == dict(run=int(e['GITHUB_RUN_ID']), attempt=1, sha=e['GITHUB_SHA'],
+                                  ref=e['GITHUB_REF'], build=int(e['GITHUB_RUN_NUMBER'])))
+    except (KeyError, ValueError, TypeError, OSError):
+        return False
+
+
 def binding(role, files):
     e = os.environ
     run, sha, tag = e['GITHUB_RUN_ID'], e['GITHUB_SHA'], e['GITHUB_REF']
@@ -146,7 +163,8 @@ def binding(role, files):
                       and e['GITHUB_JOB'] in ('build-windows', 'windows-relay'))
     require(e['GITHUB_REPOSITORY_ID'] == '1306396623' and e['GITHUB_REPOSITORY'] == REPO
             and e['GITHUB_RUN_ATTEMPT'] == '1'
-            and (e.get('GITHUB_REF_PROTECTED') == 'true' or automatic_producer(e, role) or automatic_verifier(e))
+            and (e.get('GITHUB_REF_PROTECTED') == 'true' or automatic_producer(e, role)
+                 or automatic_verifier(e) or automatic_publisher(e))
             and (e['GITHUB_EVENT_NAME'] == 'push' or manual_windows or manual_apple)
             and (re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', tag)
                  or (manual_apple and tag == 'refs/heads/main'))
@@ -212,6 +230,7 @@ def restore(entries, directory):
             and e.get('RUNNER_ARCH') == 'X64'
             and ((e.get('GITHUB_JOB') in ('verify-release', 'publish-web-first', 'publish',
                                           'publish-mcp', 'publish-protocol') and e['GITHUB_EVENT_NAME'] == 'push')
+                 or (automatic_publisher(e) and e['GITHUB_EVENT_NAME'] == 'push')
                  or (e.get('GITHUB_JOB') == 'windows-relay' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
                      and set(entries) == {'windows'})
                  or (e.get('GITHUB_JOB') == 'apple-relay' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'

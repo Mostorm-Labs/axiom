@@ -29,6 +29,7 @@ HOSTED = {
     'native-source': ('sdk / native-sdk / source-auto / verify', 'release-native-source-auto.yml'),
     'handoff': ('sdk / Check release delivery', 'sdk-execute.yml'),
     'verify': ('sdk / verify-release', 'sdk-execute.yml'),
+    'publisher': ('sdk / Publish verified GitHub release', 'sdk-execute.yml'),
 }
 
 

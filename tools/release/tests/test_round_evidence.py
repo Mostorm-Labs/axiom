@@ -33,7 +33,7 @@ class RoundEvidence(unittest.TestCase):
         from pathlib import Path
         root = Path(round_evidence.__file__).resolve().parents[2]
         text = (root/'.github/workflows/sdk-execute.yml').read_text()
-        job = text.split('  round-shadow:\n', 1)[1].split('  publish-web-preview:\n', 1)[0]
+        job = text.split('  round-shadow:\n', 1)[1].split('  publish-auto:\n', 1)[0]
         self.assertIn('cleanup-delivery', job)
         self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true'", job)
         self.assertIn('python3 -m tools.release.round_evidence', job)
