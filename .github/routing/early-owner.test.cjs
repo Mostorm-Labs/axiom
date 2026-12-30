@@ -54,11 +54,13 @@ test('admitted shadow route requires the same-run regression for conformance',as
             yaml.indexOf('Bind admitted route and regression (shadow)'))
   const outputs={}
   const core={setOutput:(key,value)=>outputs[key]=value}
-  const values={ROLE:'owner-preflight',CADENCE:'RELEASE',FORMAL:'true',POLICY:'hosted',PROOF:''}
+  const values={ROLE:'owner-preflight',CADENCE:'RELEASE',FORMAL:'true',POLICY:'hosted',PROOF:'',GITHUB_RUN_ATTEMPT:'1'}
   await evaluateShadow(context,core,{env:values})
   assert.deepEqual(outputs,{owner:'hosted',policy:'hosted',selector:'"ubuntu-24.04"'})
   const proof=['common',42,1,sha,ref].join(':')
   await evaluateShadow(context,core,{env:{...values,ROLE:'g0',PROOF:proof}})
+  await evaluateShadow(context,core,{env:{...values,ROLE:'g0',GITHUB_RUN_ATTEMPT:'2',PROOF:proof.replace(':1:',':2:')}})
+  await assert.rejects(evaluateShadow(context,core,{env:{...values,ROLE:'g0',GITHUB_RUN_ATTEMPT:'2',PROOF:proof}}))
   for (const change of [{ROLE:'g0'}, {ROLE:'g0',PROOF:proof.replace(':1:',':2:')},
     {FORMAL:'false'}, {POLICY:'02'}, {ROLE:'unsupported'}])
     await assert.rejects(evaluateShadow(context,core,{env:{...values,...change}}))

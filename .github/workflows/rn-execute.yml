@@ -132,7 +132,7 @@ jobs:
       (inputs.lane == 'hosted' || inputs.lane == 'local' || (inputs.lane == 'blocked' && inputs.role == 'queue-test')) &&
        inputs.role == 'apple' && (inputs.lane == 'hosted' || github.ref == 'refs/heads/main')) ||
       (github.repository == 'Mostorm-Labs/axiom' && github.triggering_actor == github.actor &&
-      github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && github.run_attempt == 1 &&
+      github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && github.run_attempt > 0 &&
       inputs.owner == 'hosted' && inputs.target == '03' && inputs.recipient != '' &&
       inputs.reviewed_sha == github.sha && inputs.release_build_number == format('{0}', github.run_number) &&
       startsWith(github.ref, 'refs/tags/v')) ||
@@ -335,7 +335,9 @@ jobs:
             const ids = new Map([['mac-ci-arm64-02', 490], ['mac-ci-arm64-03-Gin', 666]])
             const attempt = Number(GITHUB_RUN_ATTEMPT)
             if (GITHUB_REPOSITORY !== 'Mostorm-Labs/axiom' || GITHUB_REPOSITORY_ID !== '1306396623' ||
-                attempt !== 1 || !MAC_JOB || RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64')
+                !Number.isSafeInteger(attempt) || attempt < 1 ||
+                (attempt !== 1 && !(process.env.AXIOM_AUTO_APPLE === 'true' && context.eventName === 'push' && MAC_JOB === 'native-sdk / native (apple)')) ||
+                !MAC_JOB || RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64')
               throw Error('Unexpected release Mac context')
             if (MAC_SCOPE === 'hosted') {
               if (RUNNER_ENVIRONMENT !== 'github-hosted') throw Error('Unexpected hosted Mac')
@@ -459,7 +461,7 @@ jobs:
           "$AXIOM_MAIN_PYTHON" - <<'PYTHON'
           import json, os
           proof = json.loads(os.environ['PROOF'])
-          expected = dict(run=int(os.environ['GITHUB_RUN_ID']), attempt=1, sha=os.environ['GITHUB_SHA'],
+          expected = dict(run=int(os.environ['GITHUB_RUN_ID']), attempt=int(os.environ['GITHUB_RUN_ATTEMPT']), sha=os.environ['GITHUB_SHA'],
                           ref=os.environ['GITHUB_REF'], build=int(os.environ['GITHUB_RUN_NUMBER']))
           if (not isinstance(proof, dict) or proof != expected or
               any(type(proof.get(k)) is not int for k in ('run','attempt','build'))):
@@ -707,7 +709,7 @@ jobs:
             const {join, isAbsolute} = require('node:path')
             const fs = require('node:fs')
             if (!isAbsolute(RUNNER_TEMP) || !isAbsolute(GITHUB_WORKSPACE) ||
-                !/^[1-9][0-9]*$/.test(String(context.runId)) || GITHUB_RUN_ATTEMPT !== '1')
+                !/^[1-9][0-9]*$/.test(String(context.runId)) || !/^[1-9][0-9]*$/.test(GITHUB_RUN_ATTEMPT))
               throw Error('Invalid cleanup scope')
             const targets = ['axiom-delivery-', 'sealed-', 'sdk-', 'mirror-', 'axiom-protocol-', 'axiom-tools-']
               .map(prefix => join(RUNNER_TEMP, prefix + context.runId))
@@ -721,7 +723,7 @@ jobs:
                 if (fs.lstatSync(target,{throwIfNoEntry:false})) failed.push(target)
               } catch { failed.push(target) }
             }
-            const proof = [context.runId,1,context.sha,GITHUB_JOB].join(':')
+            const proof = [context.runId,GITHUB_RUN_ATTEMPT,context.sha,GITHUB_JOB].join(':')
             await core.summary.addRaw('Local cleanup ' + proof + ' on ' + process.env.RUNNER_NAME +
               ' removed or confirmed absent ' + (targets.length-failed.length) + '/' + targets.length + ' paths.').write()
             if (failed.length) throw Error('Incomplete local cleanup: ' + failed.join(', '))

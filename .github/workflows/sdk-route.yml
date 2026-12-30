@@ -131,7 +131,8 @@ jobs:
             const early = ROLE === 'owner-preflight'
             if (!['owner-preflight', 'owner', 'g0'].includes(ROLE) || FORMAL !== 'true' ||
                 POLICY !== 'hosted' || CADENCE !== 'RELEASE' ||
-                (early ? PROOF !== '' : PROOF !== ['common', context.runId, 1, context.sha, context.ref].join(':')))
+                !/^[1-9][0-9]*$/.test(process.env.GITHUB_RUN_ATTEMPT) ||
+                (early ? PROOF !== '' : PROOF !== ['common', context.runId, process.env.GITHUB_RUN_ATTEMPT, context.sha, context.ref].join(':')))
               throw Error('Invalid admitted route or regression proof')
             if (ROLE !== 'g0') {
               core.setOutput('owner', 'hosted')

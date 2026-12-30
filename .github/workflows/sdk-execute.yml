@@ -97,8 +97,9 @@ jobs:
           script: |
             const {FORMAL, RESULT, PROOF, GITHUB_RUN_ATTEMPT, SHADOW} = process.env
             if (FORMAL === 'false' && RESULT === 'skipped' && !PROOF) return
-            if (FORMAL !== 'true' || RESULT !== 'success' || GITHUB_RUN_ATTEMPT !== '1' ||
-                PROOF !== (context.eventName === 'push' ? 'common:' : '') + [context.runId, 1, context.sha, context.ref].join(':'))
+            if (FORMAL !== 'true' || RESULT !== 'success' || !/^[1-9][0-9]*$/.test(GITHUB_RUN_ATTEMPT) ||
+                (SHADOW !== 'true' && GITHUB_RUN_ATTEMPT !== '1') ||
+                PROOF !== (context.eventName === 'push' ? 'common:' : '') + [context.runId, GITHUB_RUN_ATTEMPT, context.sha, context.ref].join(':'))
               throw Error('Missing or invalid SDK regression')
             const {data:tag} = await github.rest.repos.getCommit({...context.repo, ref:context.ref})
             const {data:main} = await github.rest.repos.getCommit({...context.repo, ref:'refs/heads/main'})
@@ -335,7 +336,8 @@ jobs:
               const tagRef = /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref)
               const mainRef = context.ref === 'refs/heads/main'
               if (MAC_SCOPE !== 'hosted' || RUNNER_ENVIRONMENT !== 'github-hosted' ||
-                  RUNNER_OS !== 'Linux' || RUNNER_ARCH !== 'X64' || attempt !== 1 ||
+                  RUNNER_OS !== 'Linux' || RUNNER_ARCH !== 'X64' || !Number.isSafeInteger(attempt) || attempt < 1 ||
+                  (attempt !== 1 && process.env.AUTOMATIC_PRODUCER !== 'true') ||
                   GITHUB_REPOSITORY !== repoName || GITHUB_REPOSITORY_ID !== '1306396623' ||
                   (process.env.GITHUB_REF_PROTECTED !== 'true' &&
                    !(process.env.AUTOMATIC_PRODUCER === 'true' && ['protocol-candidate','Build and verify web','verify-release'].includes(MAC_JOB))) ||
@@ -380,7 +382,9 @@ jobs:
               return
             }
             if (GITHUB_REPOSITORY !== 'Mostorm-Labs/axiom' || GITHUB_REPOSITORY_ID !== '1306396623' ||
-                attempt !== 1 || !MAC_JOB || RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64')
+                !Number.isSafeInteger(attempt) || attempt < 1 ||
+                (attempt !== 1 && !(process.env.AXIOM_AUTO_APPLE === 'true' && context.eventName === 'push' && MAC_JOB === 'native-sdk / native (apple)')) ||
+                !MAC_JOB || RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64')
               throw Error('Unexpected release Mac context')
             if (MAC_SCOPE === 'hosted') {
               if (RUNNER_ENVIRONMENT !== 'github-hosted') throw Error('Unexpected hosted Mac')
@@ -589,7 +593,7 @@ jobs:
             const {join, isAbsolute} = require('node:path')
             const fs = require('node:fs')
             if (!isAbsolute(RUNNER_TEMP) || !isAbsolute(GITHUB_WORKSPACE) ||
-                !/^[1-9][0-9]*$/.test(String(context.runId)) || GITHUB_RUN_ATTEMPT !== '1')
+                !/^[1-9][0-9]*$/.test(String(context.runId)) || !/^[1-9][0-9]*$/.test(GITHUB_RUN_ATTEMPT))
               throw Error('Invalid cleanup scope')
             const targets = ['axiom-delivery-', 'sealed-', 'sdk-', 'mirror-', 'axiom-protocol-', 'axiom-tools-']
               .map(prefix => join(RUNNER_TEMP, prefix + context.runId))
@@ -603,7 +607,7 @@ jobs:
                 if (fs.lstatSync(target,{throwIfNoEntry:false})) failed.push(target)
               } catch { failed.push(target) }
             }
-            const proof = [context.runId,1,context.sha,GITHUB_JOB].join(':')
+            const proof = [context.runId,GITHUB_RUN_ATTEMPT,context.sha,GITHUB_JOB].join(':')
             await core.summary.addRaw('Local cleanup ' + proof + ' on ' + process.env.RUNNER_NAME +
               ' removed or confirmed absent ' + (targets.length-failed.length) + '/' + targets.length + ' paths.').write()
             if (failed.length) throw Error('Incomplete local cleanup: ' + failed.join(', '))
@@ -1328,7 +1332,7 @@ jobs:
       needs.mac-owner.outputs.owner == 'hosted' && startsWith(github.ref, 'refs/tags/v') &&
       github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
       github.triggering_actor == github.actor &&
-      github.run_attempt == 1 && github.workflow_sha == github.sha &&
+      (github.run_attempt == 1 || (github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true')) && github.workflow_sha == github.sha &&
       ((github.event_name == 'push' && needs.identity.outputs.recipient != '' &&
         (vars.AXIOM_RELEASE_SHADOW == 'true' || (github.ref_protected && github.actor == 'luckievan' && github.actor_id == '136231429'))) ||
        (github.event_name == 'workflow_dispatch' && github.ref_protected && github.actor == 'luckievan' && github.actor_id == '136231429' &&
@@ -1387,7 +1391,7 @@ jobs:
               do {
                 const {data} = await github.request(
                   'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
-                  {...context.repo, run_id:context.runId, attempt_number:1, per_page:100, page:1 + all.length / 100})
+                  {...context.repo, run_id:context.runId, attempt_number:Number(process.env.GITHUB_RUN_ATTEMPT), per_page:100, page:1 + all.length / 100})
                 total ??= data.total_count
                 if (!Number.isInteger(total) || total < 0 || data.total_count !== total ||
                     data.jobs.length !== Math.min(100,total-all.length)) { complete = false; break }
@@ -1400,7 +1404,7 @@ jobs:
             if (!jobs) throw Error('Incomplete CI-01 job listing')
             const active = jobs.filter(j => j.status === 'in_progress' && j.name === 'sdk / Build and verify windows')
             if (active.length !== 1 ||
-                active[0].run_id !== context.runId || active[0].run_attempt !== 1 ||
+                active[0].run_id !== context.runId || active[0].run_attempt !== Number(process.env.GITHUB_RUN_ATTEMPT) ||
                 active[0].runner_id !== 464 || active[0].runner_name !== 'windows-ci-01' ||
                 active[0].runner_group_name !== 'windows-build-signing' || active[0].head_sha !== context.sha ||
                 !['self-hosted','Windows','X64','build','windows-ci-01'].every(label=>active[0].labels?.includes(label)))
@@ -1483,7 +1487,7 @@ jobs:
                 if ($LASTEXITCODE) { throw 'Automatic producer admission failed' }
               } finally { Pop-Location }
             } finally { Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue }
-            $proof = @{run=[long]$env:GITHUB_RUN_ID; attempt=1; sha=$env:GITHUB_SHA;
+            $proof = @{run=[long]$env:GITHUB_RUN_ID; attempt=[long]$env:GITHUB_RUN_ATTEMPT; sha=$env:GITHUB_SHA;
                        ref=$env:GITHUB_REF; build=[long]$env:GITHUB_RUN_NUMBER} | ConvertTo-Json -Compress
             "AXIOM_ADMISSION_PROOF=$proof" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           } else {
@@ -1637,7 +1641,7 @@ jobs:
             if (Test-Path -LiteralPath $p) { Remove-AxiomRunPath (Get-Item -Force -LiteralPath $p) }
             if (Test-Path -LiteralPath $p) { throw 'Incomplete Windows cleanup' }
           }
-          "proof=$($env:GITHUB_RUN_ID):1:$($env:GITHUB_SHA):build-windows" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "proof=$($env:GITHUB_RUN_ID):$($env:GITHUB_RUN_ATTEMPT):$($env:GITHUB_SHA):build-windows" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
   windows-relay:
     needs: [identity, build-windows]
@@ -1997,7 +2001,7 @@ jobs:
                       continue
               else:
                   job = "native" if name == "native-sdk" else name
-                  proof = ":".join((os.environ["GITHUB_RUN_ID"], "1", os.environ["GITHUB_SHA"], job))
+                  proof = ":".join((os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"], os.environ["GITHUB_SHA"], job))
                   if needs[name].get("outputs", {}).get("cleanup") != proof:
                       raise SystemExit("Missing local cleanup proof for " + name)
               if needs[name]["result"] != "success":

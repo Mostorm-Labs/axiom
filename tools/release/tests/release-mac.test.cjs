@@ -665,12 +665,17 @@ test('cleanup aggregation rejects another attempt, missing receipts and cancella
     .replace(/^          /gm,'')
   const sha='c'.repeat(40)
   const aggregate = needs => spawnSync('python3',['-c',script],{env:{...process.env,RESULTS:JSON.stringify(needs),
-    GITHUB_EVENT_NAME:'push',GITHUB_RUN_ID:'42',GITHUB_SHA:sha}})
+    GITHUB_EVENT_NAME:'push',GITHUB_RUN_ID:'42',GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:sha}})
   const run = needs => aggregate(needs).status
   const jobs = ['build','build-windows','native-sdk','protocol-candidate','verify-release']
   const needs = Object.fromEntries(jobs.map(name=>[name,{result:'success',
     outputs:{cleanup:'42:1:'+sha+':'+(name==='native-sdk'?'native':name)}}]))
   assert.equal(run(needs),0)
+  const later = Object.fromEntries(jobs.map(name=>[name,{result:'success',
+    outputs:{cleanup:'42:2:'+sha+':'+(name==='native-sdk'?'native':name)}}]))
+  const laterResult=spawnSync('python3',['-c',script],{env:{...process.env,RESULTS:JSON.stringify(later),
+    GITHUB_EVENT_NAME:'push',GITHUB_RUN_ID:'42',GITHUB_RUN_ATTEMPT:'2',GITHUB_SHA:sha}})
+  assert.equal(laterResult.status,0)
   // A producer can clean its own files successfully and still fail G1.
   const failed = {...needs, 'native-sdk':{...needs['native-sdk'],result:'failure'},
     'verify-release':{result:'skipped',outputs:{}}}
@@ -696,7 +701,7 @@ test('CI-01 requires a single live assignment and an unchanged main ancestor bef
     request:async()=>({data:{total_count:jobs.length,jobs}}),
     rest:{repos:{getCommit:async({ref})=>({data:{sha:ref===stale?'old':ctx.sha}}),
       compareCommitsWithBasehead:async()=>({data:{status:comparison,base_commit:{sha:ctx.sha},merge_base_commit:{sha:ctx.sha}}})}}
-  },ctx,{env:{AXIOM_AUTO_WINDOWS:auto?'true':'false'}})
+  },ctx,{env:{AXIOM_AUTO_WINDOWS:auto?'true':'false',GITHUB_RUN_ATTEMPT:'1'}})
   await check([job])
   for (const rows of [[],[job,job],...Object.keys(job).map(key=>[{...job,[key]:'wrong'}])])
     await assert.rejects(check(rows))
