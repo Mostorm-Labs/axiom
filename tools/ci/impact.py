@@ -210,6 +210,12 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False, f
                 if route["rollout"] == "compare":
                     held.update(item["lanes"])
                     fallback.append("comparison only: " + route["owner"])
+            if not frozen and path in ("CMakeLists.txt", "sdk/native/CMakeLists.txt",
+                                       "sdk/native/tests/android_preview_test.cpp"):
+                # The preview executable is an Android CI obligation even when
+                # these paths keep their conservative owner and broader floor.
+                checks.add("android")
+                additions.add("jni")
             if not frozen and item["rule"] == "reviewed handoff rotation":
                 # Run SDKAppleHost on the actual handoff tree in both planners.
                 additions.update(targets.expand_tasks({"metal", "apple-host"}))
