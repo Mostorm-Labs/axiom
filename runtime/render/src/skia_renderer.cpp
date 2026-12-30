@@ -3510,12 +3510,12 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     }
     AXIOM_FRAME_TIMING_SCOPE(feedbackValidationTiming,feedback_validation);
     const auto prior = validatedFrozenErase_.lock();
-    const bool retained = frozen.get() == &plan;
-    const bool validated = retained && prior == frozen &&
+    const bool ownsFrozenPlan = frozen.get() == &plan;
+    const bool validated = ownsFrozenPlan && prior == frozen &&
         !prior.owner_before(frozen) && !frozen.owner_before(prior);
     const auto validation = validated ? BackendSubmissionResult::accepted() :
         internal::validateReferencePlan(plan,validationService(),internal::HistoryValidationPolicy::kPublishedImmutable);
-    if (retained && validation.code == BackendSubmissionCode::kAccepted) validatedFrozenErase_ = frozen;
+    if (ownsFrozenPlan && validation.code == BackendSubmissionCode::kAccepted) validatedFrozenErase_ = frozen;
     AXIOM_FRAME_TIMING_END(feedbackValidationTiming);
     if(validation.code!=BackendSubmissionCode::kAccepted){provider.release();return validation;}
     if(!identity.owner&&pendingNavigation_)pendingNavigation_.reset();
