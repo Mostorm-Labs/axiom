@@ -97,6 +97,8 @@ class AutoGitHub(unittest.TestCase):
         self.assertIn('false && !cancelled()', job)
         self.assertLess(job.index('Recheck publication source and same-run results'), job.index('secrets.AXIOM_RELEASE_IDENTITY'))
         self.assertNotIn('AXIOM_NPM_TOKEN', job)
+        manifest = workflow.split('      - name: Retain immutable verified batch manifest', 1)[1].split('      - name:', 1)[0]
+        self.assertIn('retention-days: 1', manifest)
         for name in ('publish', 'publish-npm', 'publish-web-first', 'publish-mcp', 'publish-protocol'):
             old = re.split(r'\n  [a-zA-Z][\w-]*:\n', workflow.split(f'  {name}:\n', 1)[1], maxsplit=1)[0]
             self.assertIn("vars.AXIOM_RELEASE_SHADOW != 'true'", old)

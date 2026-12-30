@@ -1931,7 +1931,7 @@ jobs:
           path: ${{ steps.batch_manifest.outputs.manifest }}
           if-no-files-found: error
           overwrite: false
-          retention-days: 7
+          retention-days: 1
       - name: Retain only the sealed release packet
         if: needs.identity.outputs.recipient != ''
         id: sealed
