@@ -25,6 +25,8 @@ class TagSnapshot(unittest.TestCase):
                 run_attempt=1, run_number=71, repository={"id": tag_admission.REPOSITORY_ID},
                 head_repository={"id": tag_admission.REPOSITORY_ID},
                 actor={"login": "luckievan"}, triggering_actor={"login": "luckievan"}),
+            "actions/workflows/sdk-preview-release.yml/runs?event=push&head_sha=" + sha + "&per_page=100":
+                {"total_count": 1, "workflow_runs": [{"id": 8, "head_branch": "v3.1.0"}]},
             "git/ref/tags/v3.1.0": {"object": {"type": "tag", "sha": "e" * 40}},
             "git/tags/" + "e" * 40: fixture.args["tag_object"],
             "branches/main": {"commit": {"sha": sha}},
@@ -80,6 +82,40 @@ class TagSnapshot(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.run_snapshot()
             self.paths[path] = previous
+
+    def test_detects_main_or_tag_movement_during_admission(self):
+        for path in ("branches/main", "git/ref/tags/v3.1.0"):
+            calls = 0
+            def read(key):
+                nonlocal calls
+                value = copy.deepcopy(self.paths[key])
+                if key == path:
+                    calls += 1
+                    if calls == 2:
+                        if key == "branches/main":
+                            value["commit"]["sha"] = "f" * 40
+                        else:
+                            value["object"]["sha"] = "f" * 40
+                return value
+            with self.subTest(path=path), patch.object(registry_preflight, "coordinates", return_value=self.fixture.coordinates), \
+                    patch.object(tag_admission.version_pr, "evidence", return_value=(self.fixture.base, self.fixture.pr)), \
+                    patch.object(tag_admission, "version_scope_verified", return_value=True), self.assertRaisesRegex(ValueError, 'changed during'):
+                tag_snapshot.collect(event=self.event, api=read,
+                                     registry_check=lambda *_: self.fixture.args["package_status"])
+
+    def test_duplicate_or_incomplete_tag_run_history_rejected(self):
+        path = "actions/workflows/sdk-preview-release.yml/runs?event=push&head_sha=" + self.fixture.sha + "&per_page=100"
+        for history in ({"total_count": 0, "workflow_runs": []},
+                        {"total_count": 2, "workflow_runs": [{"id": 8, "head_branch": "v3.1.0"}]},
+                        {"total_count": 2, "workflow_runs": [{"id": 8, "head_branch": "v3.1.0"},
+                                                               {"id": 9, "head_branch": "v3.1.0"}]},
+                        {"total_count": 1, "workflow_runs": [{"id": 9, "head_branch": "v3.1.0"}]}):
+            self.paths[path] = history
+            with self.subTest(history=history), self.assertRaises(ValueError):
+                self.run_snapshot()
+        self.paths[path] = {"total_count": 2, "workflow_runs": [{"id": 8, "head_branch": "v3.1.0"},
+                                                                 {"id": 9, "head_branch": "other"}]}
+        self.assertEqual(self.run_snapshot()["checks"], 17)
 
     def test_event_parser_and_shadow_boundary(self):
         with tempfile.TemporaryDirectory() as directory:

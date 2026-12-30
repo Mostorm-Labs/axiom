@@ -42,6 +42,18 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
                 or run["head_repository"]["id"] != tag_admission.REPOSITORY_ID
                 or run["actor"]["login"] != event["actor"] or run["triggering_actor"]["login"] != event["actor"]):
             raise ValueError("Untrusted release run")
+        # A failed, cancelled or completed prior tag run still consumes the
+        # candidate: a new run must not race or silently republish its output.
+        history = api("actions/workflows/sdk-preview-release.yml/runs?event=push&head_sha="
+                      + context["sha"] + "&per_page=100")
+        runs = history["workflow_runs"]
+        if (not isinstance(runs, list) or type(history["total_count"]) is not int
+                or history["total_count"] != len(runs) or len(runs) >= 100):
+            raise ValueError("Incomplete release run history")
+        matches = [entry for entry in runs if entry.get("head_branch") == tag]
+        if (len(matches) != 1 or type(matches[0].get("id")) is not int
+                or matches[0]["id"] != event["run_id"]):
+            raise ValueError("Duplicate or missing tag release run")
         # Require a single annotated tag object bound to this event's revision.
         ref = api("git/ref/tags/" + tag)["object"]
         if ref["type"] != "tag" or not re.fullmatch(tag_admission.SHA, ref["sha"]):
@@ -76,9 +88,13 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
             raise ValueError("Incomplete release listing")
         packages = registry_preflight.coordinates()
         statuses = registry_check(packages, "")
-        return tag_admission.admit(context=context, tag_object=tag_object, main_sha=main, version=tag[1:],
-                                   tested=parts[4], checks=run["id"], environment=environment,
-                                   policies=policy, releases=releases, package_status=statuses)
+        result = tag_admission.admit(context=context, tag_object=tag_object, main_sha=main, version=tag[1:],
+                                     tested=parts[4], checks=run["id"], environment=environment,
+                                     policies=policy, releases=releases, package_status=statuses)
+        if (api("branches/main")["commit"]["sha"] != main
+                or api("git/ref/tags/" + tag)["object"] != ref):
+            raise ValueError("Tag or main changed during admission")
+        return result
     except (KeyError, TypeError, IndexError, AttributeError) as error:
         raise ValueError("Missing or malformed release snapshot") from error
 

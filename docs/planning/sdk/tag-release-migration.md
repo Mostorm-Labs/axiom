@@ -13,7 +13,9 @@ unpublished package coordinates and the existing version PR verifier. The
 snapshot collector obtains these facts through authenticated read-only API
 calls and rejects incomplete listings. It requires a successful first-attempt
 Web PR gate for the exact tested merge and delegates the PR lineage and review
-checks to `version_pr.evidence`. A registry result that cannot prove a package
+checks to `version_pr.evidence`. It rejects duplicate or incompletely listed
+tag runs and rechecks main and the tag ref after collecting evidence. A registry
+result that cannot prove a package
 version is available, including a first publication, is rejected.
 
 `artifact_inventory.py` checks same-run artifact identities, exact expected
