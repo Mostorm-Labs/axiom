@@ -18,7 +18,10 @@ class ShadowBundle(unittest.TestCase):
         version = json.loads((REPO / "sdk/version.json").read_text())["version"]
         event = {"run_id": 42, "run_number": 71, "attempt": 1}
         jobs = [dict(id=index, name=name, run_id=42, run_attempt=1, head_sha=REVISION,
-                     status="completed", conclusion="success", runner_id=index,
+                     status="completed", conclusion="success",
+                     runner_id=producer_evidence.FIXED_RUNNERS.get(name, (index, '', ''))[0],
+                     runner_name=producer_evidence.FIXED_RUNNERS.get(name, (index, '', ''))[1],
+                     runner_group_name=producer_evidence.FIXED_RUNNERS.get(name, (index, '', ''))[2],
                      steps=[dict(name=step, status="completed", conclusion="success") for step in sorted(steps)])
                 for index, (name, steps) in enumerate(producer_evidence.REQUIRED.items(), 1)]
         with tempfile.TemporaryDirectory() as directory:

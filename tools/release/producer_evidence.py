@@ -8,12 +8,25 @@ import re
 
 
 REQUIRED = {
-    "sdk / Build and verify web": {"Build, test and package"},
-    "sdk / Build and verify windows": {"Locked SDK and Windows tests", "Sign only the accepted desktop batch",
-                                       "Verify timestamped archives and signed desktop consumers"},
-    "sdk / native-sdk / native (apple)": {"Build native SDKs and verify native payloads",
+    "sdk / Build and verify web": {"Web SDK, browser, package and consumer tests"},
+    "sdk / Build and verify windows": {"Locked SDK and Windows tests", "Recheck same-run regression before product signing",
+                                       "Sign only the accepted desktop batch",
+                                       "Verify timestamped archives and signed desktop consumers",
+                                       "Check tools, active console, dedicated UI identity and signing certificate",
+                                       "Remove CI-01 working files"},
+    "sdk / native-sdk / native (apple)": {"Compile unsigned native SDKs",
+                                          "Require same-run regression before native staging",
+                                          "Build native SDKs and verify native payloads",
                                           "Run RELEASE semantic checks on macOS",
-                                          "GT-G0-13 Apple host/reference (iPhone + iPadOS)"},
+                                          "GT-G0-13 Apple host/reference (iPhone + iPadOS)",
+                                          "Check native capacity, tree and interpreter before staging",
+                                          "Check removal on this hosted producer even on cancellation"},
+}
+
+
+FIXED_RUNNERS = {
+    "sdk / Build and verify windows": (464, "windows-ci-01", "windows-build-signing"),
+    "sdk / native-sdk / native (apple)": (666, "mac-ci-arm64-03-Gin", "Default"),
 }
 
 
@@ -36,6 +49,8 @@ def validate(*, run_id, revision, attempt, total_count, jobs):
                     or job["status"] != "completed" or job["conclusion"] != "success"
                     or type(job["runner_id"]) is not int or job["runner_id"] < 1):
                 raise ValueError("Untrusted producer identity or result")
+            if name in FIXED_RUNNERS and (job['runner_id'], job['runner_name'], job['runner_group_name']) != FIXED_RUNNERS[name]:
+                raise ValueError("Unexpected producer runner")
             steps = job["steps"]
             for step_name in required_steps:
                 matches = [step for step in steps if step["name"] == step_name]

@@ -8,7 +8,10 @@ class ProducerEvidence(unittest.TestCase):
     def setUp(self):
         self.sha = "a" * 40
         self.jobs = [dict(id=i, name=name, run_id=42, run_attempt=1, head_sha=self.sha,
-                          status="completed", conclusion="success", runner_id=i,
+                          status="completed", conclusion="success",
+                          runner_id=producer_evidence.FIXED_RUNNERS.get(name, (i, '', ''))[0],
+                          runner_name=producer_evidence.FIXED_RUNNERS.get(name, (i, '', ''))[1],
+                          runner_group_name=producer_evidence.FIXED_RUNNERS.get(name, (i, '', ''))[2],
                           steps=[dict(name=step, status="completed", conclusion="success")
                                  for step in sorted(steps)])
                      for i, (name, steps) in enumerate(producer_evidence.REQUIRED.items(), 1)]
@@ -29,6 +32,12 @@ class ProducerEvidence(unittest.TestCase):
             jobs[0][field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
                 self.validate(jobs)
+        for name in producer_evidence.FIXED_RUNNERS:
+            for field, value in (('runner_id', 999), ('runner_name', 'other'), ('runner_group_name', 'other')):
+                jobs = copy.deepcopy(self.jobs)
+                next(job for job in jobs if job['name'] == name)[field] = value
+                with self.subTest(name=name, field=field), self.assertRaises(ValueError):
+                    self.validate(jobs)
         for jobs in (self.jobs[:-1], self.jobs + [copy.deepcopy(self.jobs[0])]):
             with self.assertRaises(ValueError):
                 self.validate(jobs)
