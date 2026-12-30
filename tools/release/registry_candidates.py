@@ -1,5 +1,6 @@
 """Derive private registry archives from verified same-attempt release packets."""
 import hashlib
+import os
 from pathlib import Path
 
 from tools.release import (exchange, mcp_package, npm_publish, protocol_package, protocol_packet,
@@ -42,8 +43,13 @@ def prepare(*, identity, facts, delivery, payload, directory, api):
     protocol_tar = protocol_dir/'candidate.tgz'
     if digest(protocol_tar) != protocol_files['candidate.tgz']:
         raise ValueError('Protocol packet changed')
-    version, tag = protocol_package.validate_archive(protocol_tar, str(identity['run']), identity['build'],
-                                                       identity['version'], workspace)
+    token = os.environ.pop('GH_TOKEN', None)
+    try:
+        version, tag = protocol_package.validate_archive(protocol_tar, str(identity['run']), identity['build'],
+                                                           identity['version'], workspace)
+    finally:
+        if token is not None:
+            os.environ['GH_TOKEN'] = token
     if version != identity['version'] or tag != 'latest':
         raise ValueError('Protocol package identity differs from release')
     result = {

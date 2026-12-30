@@ -1,4 +1,5 @@
 import hashlib
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -21,7 +22,7 @@ class RegistryCandidatesTests(unittest.TestCase):
         self.protocol = b'protocol packet'
         self.coordinates = {registry_preflight.WEB:'3.1.0', registry_preflight.PROTOCOL:'3.1.0'}
 
-    def prepare(self, *, output='registry'):
+    def prepare(self, *, output='registry', protocol_validator=None):
         def pack(root, *args):
             (root/'mostorm-axiom-3.1.0.tgz').write_bytes(b'web tarball')
         def restore(entries, folder):
@@ -33,7 +34,8 @@ class RegistryCandidatesTests(unittest.TestCase):
                 patch.object(registry_candidates.web_first, 'consume') as consume, \
                 patch.object(registry_candidates.protocol_packet, 'collect', return_value=packet), \
                 patch.object(registry_candidates.exchange, 'restore', side_effect=restore), \
-                patch.object(registry_candidates.protocol_package, 'validate_archive', return_value=('3.1.0','latest')):
+                patch.object(registry_candidates.protocol_package, 'validate_archive',
+                             side_effect=protocol_validator or (lambda *_:('3.1.0','latest'))):
             result = registry_candidates.prepare(identity=self.world.identity, facts=self.world.facts,
                 delivery=self.delivery, payload=self.payload, directory=self.root/output, api=lambda _:None)
             consume.assert_called_once()
@@ -50,3 +52,11 @@ class RegistryCandidatesTests(unittest.TestCase):
         (self.delivery/'axiom-sdk-js.zip').write_bytes(b'web zip')
         self.coordinates[registry_preflight.MCP] = '3.1.0'
         with self.assertRaises(ValueError): self.prepare(output='retry')
+
+    def test_github_token_is_not_passed_to_protocol_validation(self):
+        def validate(*_):
+            self.assertNotIn('GH_TOKEN', os.environ)
+            return '3.1.0', 'latest'
+        with patch.dict(os.environ, {'GH_TOKEN':'synthetic'}):
+            self.prepare(protocol_validator=validate)
+            self.assertEqual(os.environ['GH_TOKEN'], 'synthetic')
