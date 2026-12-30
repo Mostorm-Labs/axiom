@@ -29,6 +29,11 @@ class AppleAutomaticSource(unittest.TestCase):
     def test_exact_automatic_job_accepts_non_tip_control(self):
         self.assertTrue(apple_source.release(self.env))
 
+    def test_later_attempt_requires_matching_proof(self):
+        proof = json.loads(self.env['AXIOM_ADMISSION_PROOF']) | {'attempt':2}
+        self.assertTrue(apple_source.release(self.env | {'GITHUB_RUN_ATTEMPT':'2',
+                                                         'AXIOM_ADMISSION_PROOF':json.dumps(proof)}))
+
     def test_untrusted_source_host_or_round_is_rejected(self):
         for key, value in (('GITHUB_EVENT_NAME','pull_request'), ('GITHUB_ACTOR_ID','0'),
                            ('GITHUB_TRIGGERING_ACTOR','bob'), ('GITHUB_REF','refs/heads/main'),

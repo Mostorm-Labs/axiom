@@ -25,6 +25,11 @@ class WindowsAutomaticSource(unittest.TestCase):
     def test_exact_automatic_job_allows_non_tip_control_and_an_authorized_actor(self):
         self.assertTrue(windows_source.release(self.env))
 
+    def test_later_attempt_requires_matching_proof(self):
+        proof = json.loads(self.env['AXIOM_ADMISSION_PROOF']) | {'attempt':2}
+        self.assertTrue(windows_source.release(self.env | {'GITHUB_RUN_ATTEMPT':'2',
+                                                           'AXIOM_ADMISSION_PROOF':json.dumps(proof)}))
+
     def test_wrong_source_runner_and_cross_round_proof_are_rejected(self):
         for key, value in (('GITHUB_EVENT_NAME','pull_request'), ('GITHUB_ACTOR_ID','0'),
                            ('GITHUB_TRIGGERING_ACTOR','bob'), ('GITHUB_REF','refs/heads/main'),

@@ -57,6 +57,18 @@ class AutomaticExchange(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     exchange.binding('web', files)
 
+    def test_later_attempt_binds_receipt_to_exact_attempt(self):
+        env = self.env | {'GITHUB_RUN_ATTEMPT':'2'}
+        proof = self.proof | {'attempt':2}
+        self.assertTrue(self.check(env, proof=proof))
+        self.assertFalse(self.check(env, proof=self.proof))
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(trusted_run, 'event_from_environment', return_value=self.event), \
+                patch.object(trusted_run, 'admit', return_value=proof), \
+                patch('tools.release.github_read.GitHubRead'), \
+                patch('tools.release.candidate.contract', return_value='fixture'):
+            self.assertEqual(exchange.binding('web', {'x.zip':'d'*64})['attempt'], 2)
+
     def test_verifier_requires_a_live_same_run_hosted_assignment(self):
         env = self.env | {'GITHUB_JOB':'verify-release', 'AXIOM_AUTO_VERIFY':'true'}
         with patch.object(trusted_run, 'event_from_environment', return_value=self.event), \

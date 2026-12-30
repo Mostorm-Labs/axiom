@@ -113,7 +113,7 @@ def automatic_producer(e, role):
         proof = trusted_run.admit(event, role, api=GitHubRead(e['GH_TOKEN']).api)
         return (isinstance(proof, dict)
                 and all(type(proof.get(key)) is int for key in ('run', 'attempt', 'build'))
-                and proof == dict(run=int(e['GITHUB_RUN_ID']), attempt=1, sha=e['GITHUB_SHA'],
+                and proof == dict(run=int(e['GITHUB_RUN_ID']), attempt=int(e['GITHUB_RUN_ATTEMPT']), sha=e['GITHUB_SHA'],
                                   ref=e['GITHUB_REF'], build=int(e['GITHUB_RUN_NUMBER'])))
     except (KeyError, ValueError, TypeError, OSError):
         return False
@@ -131,7 +131,7 @@ def automatic_verifier(e):
         proof = trusted_run.admit(event, 'verify', api=GitHubRead(e['GH_TOKEN']).api)
         return (isinstance(proof, dict)
                 and all(type(proof.get(key)) is int for key in ('run', 'attempt', 'build'))
-                and proof == dict(run=int(e['GITHUB_RUN_ID']), attempt=1, sha=e['GITHUB_SHA'],
+                and proof == dict(run=int(e['GITHUB_RUN_ID']), attempt=int(e['GITHUB_RUN_ATTEMPT']), sha=e['GITHUB_SHA'],
                                   ref=e['GITHUB_REF'], build=int(e['GITHUB_RUN_NUMBER'])))
     except (KeyError, ValueError, TypeError, OSError):
         return False
@@ -148,7 +148,7 @@ def automatic_publisher(e):
         proof = trusted_run.admit(event, 'publisher', api=GitHubRead(e['GH_TOKEN']).api)
         return (isinstance(proof, dict)
                 and all(type(proof.get(key)) is int for key in ('run', 'attempt', 'build'))
-                and proof == dict(run=int(e['GITHUB_RUN_ID']), attempt=1, sha=e['GITHUB_SHA'],
+                and proof == dict(run=int(e['GITHUB_RUN_ID']), attempt=int(e['GITHUB_RUN_ATTEMPT']), sha=e['GITHUB_SHA'],
                                   ref=e['GITHUB_REF'], build=int(e['GITHUB_RUN_NUMBER'])))
     except (KeyError, ValueError, TypeError, OSError):
         return False
@@ -157,14 +157,15 @@ def automatic_publisher(e):
 def binding(role, files):
     e = os.environ
     run, sha, tag = e['GITHUB_RUN_ID'], e['GITHUB_SHA'], e['GITHUB_REF']
+    attempt = e['GITHUB_RUN_ATTEMPT']
+    auto = automatic_producer(e, role) or automatic_verifier(e) or automatic_publisher(e)
     manual_apple = (role == 'apple' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
                     and e['GITHUB_JOB'] in ('native', 'apple-relay'))
     manual_windows = (role == 'windows' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
                       and e['GITHUB_JOB'] in ('build-windows', 'windows-relay'))
     require(e['GITHUB_REPOSITORY_ID'] == '1306396623' and e['GITHUB_REPOSITORY'] == REPO
-            and e['GITHUB_RUN_ATTEMPT'] == '1'
-            and (e.get('GITHUB_REF_PROTECTED') == 'true' or automatic_producer(e, role)
-                 or automatic_verifier(e) or automatic_publisher(e))
+            and re.fullmatch('[1-9][0-9]*', attempt) and (attempt == '1' or auto)
+            and (e.get('GITHUB_REF_PROTECTED') == 'true' or auto)
             and (e['GITHUB_EVENT_NAME'] == 'push' or manual_windows or manual_apple)
             and (re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', tag)
                  or (manual_apple and tag == 'refs/heads/main'))
@@ -175,7 +176,7 @@ def binding(role, files):
             and files and all(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_.-]*', n)
                               and re.fullmatch('[0-9a-f]{64}', d) for n, d in files.items()))
     from tools.release.candidate import contract
-    context = dict(repository=1306396623, run=run, tag=tag, attempt=1, sha=sha, contract=contract(role),
+    context = dict(repository=1306396623, run=run, tag=tag, attempt=int(attempt), sha=sha, contract=contract(role),
                    build=e['GITHUB_RUN_NUMBER'], role=role, digests=files)
     if manual_apple:
         tree = e.get('EXPECTED_TREE', '') if e['GITHUB_JOB'] == 'apple-relay' else e.get('AXIOM_NATIVE_TREE', '')
@@ -216,7 +217,7 @@ def fetch(context, receipt, dest):
     meta = request('api.github.com', path, token=token)
     run = meta['workflow_run']
     require(meta['id'] == int(artifact_id) and meta['expired'] is False
-            and meta['name'] == f"axiom-{context['run']}-1-{context['role']}"
+            and meta['name'] == f"axiom-{context['run']}-{context['attempt']}-{context['role']}"
             and meta['digest'] == 'sha256:' + checksum and 0 < meta['size_in_bytes'] <= LIMIT
             and run['id'] == int(context['run']) and run['repository_id'] == run['head_repository_id'] == 1306396623
             and run['head_sha'] == context['sha'])
