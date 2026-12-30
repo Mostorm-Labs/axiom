@@ -2,7 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const yaml = fs.readFileSync(require.resolve('../workflows/sdk-route.yml'),'utf8')
-const script = yaml.split('          script: |\n')[1].split('\n      - if: inputs.role')[0]
+const script = yaml.split('          script: |\n')[1].split(/\n      - /)[0]
 const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor
 const evaluate = new AsyncFunction('github','context','core','process',script)
 const sha = 'a'.repeat(40), ref = 'refs/tags/v3.1.0'

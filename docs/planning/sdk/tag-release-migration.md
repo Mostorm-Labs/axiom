@@ -55,9 +55,10 @@ shadow flag is enabled. Neither shadow job is a publication gate. Package signat
 `trusted_run.py` supplies a read-only, prospective producer admission check:
 it verifies the permitted actor, original run, source and control ancestry,
 annotated tag, successful admission job and exact CI-01/03 assignment. It does
-not allocate a runner or prove capacity. CI-01 and 03 run it from a separate
-main-control checkout before private input staging only when the shadow flag is
-enabled; their existing host, capacity and concurrency checks remain. This is
+not allocate a runner or prove capacity. CI-01, 03 and the hosted Web, Protocol,
+regression and routing jobs run it from a separate main-control checkout only
+when the shadow flag is enabled. Existing host, capacity and concurrency checks
+remain. This is
 an additional check on the old path, not yet the new production routing.
 
 ## Parallel execution design

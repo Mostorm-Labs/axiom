@@ -56,6 +56,24 @@ class TrustedRun(unittest.TestCase):
         self.assertIn("trusted_run apple", native)
         self.assertIn("join(GITHUB_WORKSPACE,'g' + context.runId)", native)
 
+    def test_shadow_guards_cover_hosted_parallel_work_and_cleanup(self):
+        from pathlib import Path
+        root = Path(trusted_run.__file__).resolve().parents[2]/'.github/workflows'
+        sdk = (root/'sdk-execute.yml').read_text()
+        protocol = sdk.split('  protocol-candidate:\n', 1)[1].split('  credentials:\n', 1)[0]
+        web = sdk.split('  build:\n', 1)[1].split('  validate-windows:\n', 1)[0]
+        self.assertLess(protocol.index('&shadow-hosted-admission'), protocol.index('Stage locked Semantic inputs'))
+        self.assertLess(web.index('*shadow-hosted-admission'), web.index('Stage private Web inputs'))
+        self.assertIn("join(GITHUB_WORKSPACE,'g' + context.runId)", protocol)
+        for workflow, start, stop, role in (('main-regression.yml', '  admit:\n', '  route_mac:\n', 'regression'),
+                                            ('sdk-route.yml', '  hosted:\n', '  controller:\n', '$PRODUCER_ROLE')):
+            body = (root/workflow).read_text().split(start,1)[1].split(stop,1)[0]
+            self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true'", body)
+            self.assertIn('trusted_run', body)
+            self.assertIn(role, body)
+            self.assertIn('Control cleanup failed', body)
+            self.assertNotIn('secrets.', body)
+
     def test_exact_admitted_source_and_host(self):
         self.assertEqual(self.admit()['run'], 42)
         self.assertEqual(self.admit()['build'], 17)

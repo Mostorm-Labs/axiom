@@ -459,6 +459,26 @@ jobs:
         timeout-minutes: 5
         working-directory: w${{ github.run_id }}
         run: python -I -B tools/release/age_tool.py prepare
+      - &shadow-hosted-control
+        name: Checkout trusted hosted admission control
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: g${{ github.run_id }}
+          persist-credentials: false
+          sparse-checkout: tools
+      - &shadow-hosted-admission
+        name: Verify hosted source and admission (shadow)
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        working-directory: g${{ github.run_id }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+          PRODUCER_ROLE: ${{ github.job == 'protocol-candidate' && 'protocol' || 'web' }}
+        run: python3 -m tools.release.trusted_run "$PRODUCER_ROLE"
       - name: Stage locked Semantic inputs
         working-directory: w${{ github.run_id }}
         env:
@@ -544,6 +564,7 @@ jobs:
             const targets = ['axiom-delivery-', 'sealed-', 'sdk-', 'mirror-', 'axiom-protocol-', 'axiom-tools-']
               .map(prefix => join(RUNNER_TEMP, prefix + context.runId))
             targets.push(join(GITHUB_WORKSPACE,'w' + context.runId),join(GITHUB_WORKSPACE,'a' + context.runId),
+                         join(GITHUB_WORKSPACE,'g' + context.runId),
                          join(GITHUB_WORKSPACE,'out','sdk-store'),join(RUNNER_TEMP,'axiom-age'))
             const failed = []
             for (const target of targets) {
@@ -1039,6 +1060,8 @@ jobs:
         env:
           READ_TOKEN: ${{ github.token }}
         run: python tools/release/stage_locked_assets.py windows-x64-msvc-static windows-x64-d3d12
+      - *shadow-hosted-control
+      - *shadow-hosted-admission
       - name: Stage private Web inputs
         if: env.DIRECT == 'true' && matrix.platform == 'web'
         shell: bash
