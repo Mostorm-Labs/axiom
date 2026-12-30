@@ -1,0 +1,47 @@
+import copy
+import tempfile
+from pathlib import Path
+import unittest
+
+from tools.release import notification_guard
+from tools.release.tests.test_release_recovery_e2e import InMemoryGitHub
+
+
+class NotificationGuardTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.world = InMemoryGitHub(Path(temp.name))
+        self.history, self.sends = [], 0
+
+    def invoke(self, **changes):
+        def send():
+            self.sends += 1
+        args = dict(identity=self.world.identity, facts=self.world.facts, manifest_digest='a'*64,
+                    release_id=10, verify_published=lambda *_:True,
+                    claims=lambda _:list(self.history), claim=lambda _:self.history.append('pending'),
+                    send=send, complete=lambda _:self.history.append('success'))
+        return notification_guard.send_once(**(args | changes))
+
+    def test_single_send_and_repeat_readback(self):
+        self.assertEqual(self.invoke(), 'sent')
+        self.assertEqual(self.invoke(), 'already-sent')
+        self.assertEqual(self.sends, 1)
+
+    def test_lost_webhook_ack_is_never_resent(self):
+        def lost():
+            self.sends += 1
+            raise TimeoutError('synthetic lost acknowledgement')
+        with self.assertRaises(TimeoutError):
+            self.invoke(send=lost)
+        self.assertEqual(self.invoke(), 'delivery-unknown')
+        self.assertEqual(self.sends, 1)
+
+    def test_bad_evidence_or_ambiguous_claim_never_sends(self):
+        facts = copy.deepcopy(self.world.facts)
+        facts['regression']['attempt'] = 2
+        for changes in ({'facts':facts}, {'verify_published':lambda *_:False}, {'release_id':True},
+                        {'claims':lambda _:['pending','pending']}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.invoke(**changes)
+        self.assertEqual(self.sends, 0)
