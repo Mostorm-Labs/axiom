@@ -82,6 +82,27 @@ class TrustedRun(unittest.TestCase):
         self.paths['actions/runs/42']['event'] = 'workflow_dispatch'
         self.assertEqual(self.admit(self.event | {'event':'workflow_dispatch'})['build'], 17)
 
+    def test_queued_run_and_missing_assignment_get_bounded_rechecks(self):
+        counts = {'run':0, 'jobs':0}
+        def api(path):
+            value = copy.deepcopy(self.paths[path])
+            if path == 'actions/runs/42':
+                counts['run'] += 1
+                if counts['run'] == 1: value['status'] = 'queued'
+            if path == 'actions/runs/42/attempts/1/jobs?per_page=100&page=1':
+                counts['jobs'] += 1
+                if counts['jobs'] == 1:
+                    value['jobs'][1]['runner_id'] = None
+            return value
+        pauses = []
+        self.assertEqual(trusted_run.admit(self.event, 'windows', api=api, sleep=pauses.append)['run'], 42)
+        self.assertEqual((counts['run'], counts['jobs'], pauses), (2, 2, [1, 1]))
+        self.jobs['jobs'][1]['runner_id'] = None
+        pauses = []
+        with self.assertRaises(ValueError):
+            trusted_run.admit(self.event, 'windows', api=lambda path: copy.deepcopy(self.paths[path]), sleep=pauses.append)
+        self.assertEqual(pauses, [1, 1])
+
     def test_main_can_advance_when_source_and_control_are_ancestors(self):
         main = 'f'*40
         self.paths['branches/main']['commit']['sha'] = main

@@ -5,6 +5,7 @@ The caller supplies authenticated GitHub API responses and the actual runner
 identity, not arbitrary PR or repository input. No credentials are returned.
 """
 import re
+import time
 
 from tools.release import recovery_state, tag_admission, version_release
 
@@ -33,7 +34,7 @@ def ancestor(api, sha, main):
             and comparison['merge_base_commit']['sha'] == sha)
 
 
-def admit(event, role, *, api):
+def admit(event, role, *, api, sleep=time.sleep):
     try:
         sha, ref, actor = event['sha'], event['ref'], event['actor']
         control = event['control_sha']
@@ -54,7 +55,11 @@ def admit(event, role, *, api):
                 or type(event['build']) is not int or event['build'] < 1):
             raise ValueError('Untrusted release producer context')
         version_release.maintainer(api, {'login': actor, 'id': event['actor_id'], 'type': 'User'})
-        run = api('actions/runs/' + str(event['run_id']))
+        for poll in range(3):
+            run = api('actions/runs/' + str(event['run_id']))
+            if run.get('status') != 'queued' or poll == 2:
+                break
+            sleep(1)
         if (run['id'] != event['run_id'] or run['run_attempt'] != event['attempt']
                 or run['run_number'] != event['build'] or run['head_sha'] != sha
                 or run['head_branch'] != ref.removeprefix('refs/tags/') or run['event'] != event['event']
@@ -74,7 +79,21 @@ def admit(event, role, *, api):
         target = api('git/tags/' + obj['sha'])
         if target['tag'] != tag or target['object']['type'] != 'commit' or target['object']['sha'] != sha:
             raise ValueError('Release tag changed')
-        jobs = recovery_state.items(api, f"actions/runs/{event['run_id']}/attempts/{event['attempt']}/jobs", 'jobs')
+        job_name = HOSTS[role][4] if role in HOSTS else HOSTED[role][0]
+        for poll in range(3):
+            try:
+                jobs = recovery_state.items(api, f"actions/runs/{event['run_id']}/attempts/{event['attempt']}/jobs", 'jobs')
+            except ValueError:
+                if poll == 2:
+                    raise
+                sleep(1)
+                continue
+            matching = [job for job in jobs if job.get('name') == job_name and job.get('status') == 'in_progress']
+            if (len(matching) == 1 and matching[0].get('runner_id')) or poll == 2:
+                break
+            if len(matching) > 1:
+                raise ValueError('Ambiguous producer assignment')
+            sleep(1)
         admission = [job for job in jobs if job['name'] == 'shadow-admission / admission']
         if (len(admission) != 1 or admission[0]['status'] != 'completed' or admission[0]['conclusion'] != 'success'
                 or admission[0]['run_id'] != event['run_id'] or admission[0]['run_attempt'] != event['attempt']
@@ -83,7 +102,6 @@ def admit(event, role, *, api):
         step = [item for item in admission[0]['steps'] if item['name'] == 'Verify read-only tag admission']
         if len(step) != 1 or step[0]['status'] != 'completed' or step[0]['conclusion'] != 'success':
             raise ValueError('Missing trusted tag admission step')
-        job_name = HOSTS[role][4] if role in HOSTS else HOSTED[role][0]
         assigned = [job for job in jobs if job['name'] == job_name and job['status'] == 'in_progress']
         if (len(assigned) != 1 or assigned[0]['run_id'] != event['run_id']
                 or assigned[0]['run_attempt'] != event['attempt'] or assigned[0]['head_sha'] != sha
