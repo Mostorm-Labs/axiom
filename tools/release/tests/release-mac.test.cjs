@@ -497,6 +497,10 @@ test('protected non-Apple work requires a hosted Linux x64 assignment before che
   for (const patch of [{RUNNER_OS:'macOS'},{RUNNER_ARCH:'ARM64'},{MAC_JOB:'native'},{GITHUB_RUN_ATTEMPT:'2'},
     {GITHUB_REF_PROTECTED:'false'},{RUNNER_ENVIRONMENT:'self-hosted'},{MAC_SCOPE:'pool'}])
     await assert.rejects(check(patch), /Unexpected protected Linux/)
+  for (const MAC_JOB of ['protocol-candidate','Build and verify web'])
+    await check({MAC_JOB,GITHUB_REF_PROTECTED:'false',AUTOMATIC_PRODUCER:'true'})
+  for (const MAC_JOB of ['verify-release','publish','publish-mcp'])
+    await assert.rejects(check({MAC_JOB,GITHUB_REF_PROTECTED:'false',AUTOMATIC_PRODUCER:'true'}), /Unexpected protected Linux/)
   // Manual protected Linux jobs require exact live main, CONTROL_SHA, CONTROL_REF, GITHUB_WORKFLOW_SHA, per-job mode and tree.
   const tree = 'e'.repeat(40)
   const controlRef = 'Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@refs/heads/main'

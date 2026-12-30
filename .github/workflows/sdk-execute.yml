@@ -291,12 +291,12 @@ jobs:
 
   protocol-candidate:
     if: >-
-      (github.event_name == 'push' && github.ref_protected && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'push' && (github.ref_protected || vars.AXIOM_RELEASE_SHADOW == 'true') && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && github.ref_protected &&
        (inputs.publish_release || inputs.protocol_validate || inputs.web_preview == 'publish'))
     needs: [identity, mac-owner]
     runs-on: ubuntu-24.04
-    environment: ${{ github.event_name == 'push' && 'axiom-transfer-2122' || 'axiom-transfer' }}
+    environment: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-producer' || github.event_name == 'push' && 'axiom-transfer-2122' || 'axiom-transfer' }}
     timeout-minutes: 100
     outputs:
       cleanup: ${{ steps.cleanup.outputs.proof }}
@@ -314,6 +314,7 @@ jobs:
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           MAC_JOB: ${{ github.job }}
           MAC_SCOPE: ${{ github.job == 'protocol-candidate' && 'hosted' || needs.mac-owner.outputs.owner }}
+          AUTOMATIC_PRODUCER: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && github.job == 'protocol-candidate' }}
         with: &mac-assignment
           retries: 2
           script: |
@@ -334,7 +335,8 @@ jobs:
               if (MAC_SCOPE !== 'hosted' || RUNNER_ENVIRONMENT !== 'github-hosted' ||
                   RUNNER_OS !== 'Linux' || RUNNER_ARCH !== 'X64' || attempt !== 1 ||
                   GITHUB_REPOSITORY !== repoName || GITHUB_REPOSITORY_ID !== '1306396623' ||
-                  process.env.GITHUB_REF_PROTECTED !== 'true' ||
+                  (process.env.GITHUB_REF_PROTECTED !== 'true' &&
+                   !(process.env.AUTOMATIC_PRODUCER === 'true' && ['protocol-candidate','Build and verify web'].includes(MAC_JOB))) ||
                   (process.env.CONTROL_REF && process.env.CONTROL_REF !== repoName + '/.github/workflows/sdk-execute.yml@refs/heads/main'))
                 throw Error('Unexpected protected Linux release job')
               if (!manual) {
@@ -520,6 +522,10 @@ jobs:
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
           AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
           GITHUB_REF_PROTECTED: ${{ github.ref_protected }}
+          AXIOM_AUTO_PRODUCER: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
         working-directory: w${{ github.run_id }}
         shell: bash
         run: |
@@ -949,7 +955,7 @@ jobs:
       build: ${{ needs.identity.outputs.build_number }}
 
   build:
-    environment: ${{ github.event_name == 'push' && 'axiom-transfer-2122' || 'axiom-transfer' }}
+    environment: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-producer' || github.event_name == 'push' && 'axiom-transfer-2122' || 'axiom-transfer' }}
     needs: [identity, mac-owner]
     permissions: *mac-read
     outputs:
@@ -1009,6 +1015,7 @@ jobs:
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           MAC_JOB: Build and verify web
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
+          AUTOMATIC_PRODUCER: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
         with: *mac-assignment
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         if: env.DIRECT != 'true'
@@ -1237,6 +1244,10 @@ jobs:
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
           AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
           RECEIPT: ${{ steps.web.outputs.web || steps.windows.outputs.windows }}
+          AXIOM_AUTO_PRODUCER: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && matrix.platform == 'web' }}
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
         run: python -m tools.release.local_delivery upload
       - name: Retain only the sealed release packet
         if: env.AXIOM_RECIPIENT && env.PORTABLE == 'true' && env.DELIVER == 'true'

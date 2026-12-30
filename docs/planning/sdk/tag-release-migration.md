@@ -84,6 +84,10 @@ its runner identity, reserved marker and capacity before compilation.
 The shadow owner and G0 route first authenticate the same-run source and assigned
 host; owner selection is independent of regression, while G0 requires the
 matching common regression proof. The legacy route remains in use otherwise.
+The shadow Web and Protocol producers use the fixed producer environment and
+recheck their authenticated same-run assignments before sealing with the public
+recipient; this does not grant a signing or publication credential. Native
+producers and the delivery verifier still need equivalent integration.
 
 The prospective `parallel_policy.py` models read-only Web and Protocol work,
 unsigned CI-01 work and Apple/Android work on `mac-ci-arm64-03-Gin` alongside
