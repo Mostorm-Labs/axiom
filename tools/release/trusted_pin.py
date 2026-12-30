@@ -5,6 +5,10 @@ import json
 import os
 import re
 import subprocess
+import shutil
+import sys
+import tempfile
+from pathlib import Path
 
 REPO = "Mostorm-Labs/axiom"
 KEY = "AXIOM_REGISTRY_TOOL_SHA256"
@@ -49,6 +53,41 @@ def restricted(env, tag):
     require(policies["total_count"] == 1 and policy["name"] == tag and policy["type"] == "tag")
 
 
+def stage_reviewed(root, reviewed, target):
+    for name in FILES:
+        path = "tools/release/" + name
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(git("cat-file", "blob", reviewed + ":" + path))
+    for path in ("sdk/version.json", "sdk/release-plan.json", "sdk/web/package.json",
+                 "sdk/protocol/package.json", ".github/workflows/sdk-preview-release.yml",
+                 ".github/workflows/sdk-execute.yml"):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(git("cat-file", "blob", target + ":" + path))
+
+
+def read_only_preflight(base, reviewed, target, tag):
+    require(Path(git("rev-parse", "--show-toplevel").decode().strip()).resolve()
+            == Path(__file__).resolve().parents[2])
+    require(git("rev-parse", "HEAD").decode().strip() == base and not git("status", "--porcelain"))
+    npm = shutil.which("npm")
+    if not npm or Path(npm).resolve().name != "npm-cli.js" or not shutil.which("node") or not os.getenv("HOME"):
+        raise ValueError("Expected trusted Node, HOME and npm resolving to npm-cli.js before registry access")
+    with tempfile.TemporaryDirectory() as temp:
+        stage_reviewed(Path(temp), reviewed, target)
+        code = """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path('tools/release').resolve()))
+import registry_receipt as r
+r.require(r.registry.coordinates() == {r.registry.WEB: sys.argv[1], r.registry.PROTOCOL: sys.argv[1]})
+r.local_check('')
+"""
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", code, tag[1:]], cwd=temp,
+                                env={k: os.environ[k] for k in ("HOME", "PATH")}, stderr=subprocess.DEVNULL)
+        if result.returncode:
+            raise ValueError("Read-only registry preflight failed before tool registration")
+
+
 def configure(reviewed, target, tag, create_for, tested, checks):
     from tools.release.version_pr import evidence, renewal, unpublished
     require(not os.getenv("GITHUB_ACTIONS") and not os.getenv("CI"))
@@ -79,12 +118,12 @@ def configure(reviewed, target, tag, create_for, tested, checks):
     page = api(variables + "?per_page=100")
     require(page["total_count"] == len(page["variables"]))
     found = [v for v in page["variables"] if v["name"] == KEY]
+    require((not found and create_for == tag) or (len(found) == 1 and found[0]["value"] == pin))
+    read_only_preflight(base, reviewed, target, tag)
     if not found:
         # Create-only. A race or lost response must stop here. Never PATCH.
-        require(create_for == tag and api("branches/main")["commit"]["sha"] == target)
+        require(api("branches/main")["commit"]["sha"] == target and not api("git/matching-refs/tags/" + tag))
         api(variables, dict(name=KEY, value=pin))
-    else:
-        require(len(found) == 1 and found[0]["value"] == pin)
     restricted(env, tag)
     receipt = api(variables + "/" + KEY)
     require(receipt["name"] == KEY and receipt["value"] == pin

@@ -351,12 +351,36 @@ class Renewal(EvidenceFixture):
         self.assertEqual(len(result["reasons"]), 3)
 
 
+class OperatorPreflight(unittest.TestCase):
+    def test_staging_uses_only_reviewed_code_and_target_data(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory, patch.object(pin, "git") as git:
+            git.side_effect = lambda op, kind, spec: spec.encode()
+            root = Path(directory)
+            pin.stage_reviewed(root, "reviewed", "target")
+            files = [p for p in root.rglob("*") if p.is_file()]
+            self.assertEqual(len(files), 9)
+            for path in files:
+                origin = "reviewed" if path.name in pin.FILES else "target"
+                self.assertEqual(path.read_text(), origin + ":" + path.relative_to(root).as_posix())
+
+    def test_shim_and_wrong_checkout_fail_before_network(self):
+        root = str(Path(pin.__file__).resolve().parents[2]).encode()
+        with patch.object(pin.shutil, "which", return_value="npm.cmd"), \
+             patch.object(pin.subprocess, "run") as run:
+            for state in ([root, b"target"], [root, b"base", b"dirty"], [root, b"base", b""]):
+                with patch.object(pin, "git", side_effect=state), self.assertRaises(ValueError):
+                    pin.read_only_preflight("base", "tools", "target", "v1.2.3")
+            run.assert_not_called()
+
+
 class TrustedPin(unittest.TestCase):
     def setUp(self):
         self.tag = "v9.8.7"
         self.authority = "a"*40
         self.target = "b"*40
         self.enterContext(patch.object(gate, "evidence", return_value=("base", {})))
+        self.prepare = self.enterContext(patch.object(pin, "read_only_preflight"))
         self.values = []
         self.writes = 0
         self.enterContext(patch.dict("os.environ", {}, clear=True))
@@ -407,6 +431,12 @@ class TrustedPin(unittest.TestCase):
             free.side_effect = None
             check()
             self.assertEqual(self.writes, 1)
+
+    def test_failed_registry_probe_cannot_create_pin(self):
+        self.prepare.side_effect = ValueError
+        with self.assertRaises(ValueError):
+            pin.configure(self.authority, self.target, self.tag, self.tag, "c"*40, 42)
+        self.assertEqual(self.writes, 0)
 
     def test_first_create_only_then_readback(self):
         with self.assertRaises(ValueError):

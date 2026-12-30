@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from tools.release.trusted_pin import FILES, REPO, api, configure, git, require
+from tools.release.trusted_pin import REPO, api, configure, git, require, stage_reviewed
 from tools.release.version_pr import ROTATION, evidence, identity, rotation
 
 
@@ -99,16 +99,7 @@ def signed_message(args, target):
     # Import only the three tools from the independently reviewed commit. All
     # version-specific files are read as data. No checkout, hooks or PR imports.
     with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
-        for name in FILES:
-            path = 'tools/release/' + name
-            (root / path).parent.mkdir(parents=True, exist_ok=True)
-            (root / path).write_bytes(git('cat-file', 'blob', args.reviewed + ':' + path))
-        for path in ('sdk/version.json', 'sdk/release-plan.json', 'sdk/web/package.json',
-                     'sdk/protocol/package.json', '.github/workflows/sdk-preview-release.yml',
-                     '.github/workflows/sdk-execute.yml'):
-            (root / path).parent.mkdir(parents=True, exist_ok=True)
-            (root / path).write_bytes(git('cat-file', 'blob', target + ':' + path))
+        stage_reviewed(Path(temp), args.reviewed, target)
         # Keep the signing agent and npm client on the trusted host.
         code = """
 import sys, time, base64
@@ -128,7 +119,7 @@ print('.'.join([r.DOMAIN, base64.b64encode(data).decode(), base64.b64encode(r.si
 """
         return subprocess.check_output([sys.executable, '-I', '-B', '-c', code, target, args.tested,
                                         str(args.checks), args.recipient, str(args.public_key.resolve()), args.tag],
-                                       cwd=root, text=True, stderr=subprocess.DEVNULL).strip()
+                                       cwd=temp, text=True, stderr=subprocess.DEVNULL).strip()
 
 
 def resume(args):
