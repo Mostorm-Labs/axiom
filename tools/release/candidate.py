@@ -166,7 +166,8 @@ def validate_receipts(needs, env):
     """A common-only proof never authorizes the first write on its own."""
     run, sha, tag = (env["GITHUB_" + k] for k in ("RUN_ID", "SHA", "REF"))
     build = read_identity(ROOT, env)
-    require((trusted(env) or automatic_handoff(env)) and tag == "refs/tags/v" + build["version"]
+    automatic = automatic_handoff(env)
+    require((trusted(env) or automatic) and tag == "refs/tags/v" + build["version"]
             and env["GITHUB_RUN_NUMBER"] == str(build["buildNumber"]) and build["buildNumber"] > 0
             and re.fullmatch("[1-9][0-9]*", run) and re.fullmatch("[a-f0-9]{40}", sha), "Wrong candidate")
     attempt = env['GITHUB_RUN_ATTEMPT']
@@ -210,6 +211,10 @@ def validate_receipts(needs, env):
         value = apple[key]
         require(re.fullmatch("[1-9][0-9]*", value) and value not in ids, "Missing or duplicate platform evidence")
         ids.add(value)
+    if automatic:
+        from tools.release import native_evidence
+        from tools.release.github_read import GitHubRead
+        native_evidence.verify(apple, run=run, attempt=attempt, sha=sha, api=GitHubRead(env['GH_TOKEN']).api)
     return proof
 
 

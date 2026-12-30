@@ -69,6 +69,8 @@ class VersionIdentityTest(unittest.TestCase):
         auto = {'GITHUB_RUN_ATTEMPT':'2', 'GITHUB_EVENT_NAME':'push', 'GITHUB_REPOSITORY':'Mostorm-Labs/axiom',
                 'GITHUB_REPOSITORY_ID':'1306396623', 'GITHUB_REF':'refs/tags/v3.1.0', 'AXIOM_AUTO_PRODUCER':'true'}
         require_fresh_build(auto)
+        for tag in ('refs/tags/v2.12.3', 'refs/tags/v3.0.0'):
+            require_fresh_build(auto | {'GITHUB_REF':tag})
         for changed in ({'GITHUB_EVENT_NAME':'pull_request'}, {'GITHUB_REF':'refs/heads/main'},
                         {'GITHUB_RUN_ATTEMPT':'0'}, {'GITHUB_REPOSITORY':'other/repo'}):
             with self.assertRaises(ValueError):

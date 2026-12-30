@@ -103,7 +103,7 @@ class AutoGitHub(unittest.TestCase):
         self.assertIn('github.retention_days', manifest)
         for name in ('publish', 'publish-npm', 'publish-web-first', 'publish-mcp', 'publish-protocol'):
             old = re.split(r'\n  [a-zA-Z][\w-]*:\n', workflow.split(f'  {name}:\n', 1)[1], maxsplit=1)[0]
-            self.assertIn("vars.AXIOM_RELEASE_SHADOW != 'true'", old)
+            self.assertIn('vars.AXIOM_RELEASE_SHADOW', old)
 
     def test_entry_rechecks_source_and_round_before_any_delivery(self):
         from tools.release import github_read, round_evidence, trusted_run

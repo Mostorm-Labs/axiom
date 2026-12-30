@@ -18,7 +18,7 @@ jobs:
       source_proof: ${{ steps.trusted_source.outputs.producer_proof }}
     steps:
       - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        if: github.event_name != 'push' || vars.AXIOM_RELEASE_SHADOW != 'true'
+        if: ${{ !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true') }}
         env:
           CONTROL: ${{ fromJSON(toJSON(job)).workflow_sha }}
         with:
@@ -40,7 +40,7 @@ jobs:
             for await (const {data} of github.paginate.iterator(github.rest.repos.listReleases, {...repo, per_page:100}))
               if (data.some(r => r.tag_name === ref.slice(10))) throw Error('Release already exists')
       - name: Checkout trusted regression admission control
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
@@ -49,7 +49,7 @@ jobs:
           sparse-checkout: tools
       - name: Verify regression source and admission (shadow)
         id: trusted_source
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         working-directory: g${{ github.run_id }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,7 +64,7 @@ jobs:
             tools/ci
       - run: python3 -m unittest tools.ci.test_release_entry
       - name: Remove regression admission control checkout
-        if: always() && github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: always() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         shell: bash
         run: |
           python3 - <<'PYTHON'
@@ -112,13 +112,13 @@ jobs:
   # The partial receipt below cannot satisfy the subsequent candidate gate.
   web:
     needs: route_mac
-    if: &mac-hosted ${{ !cancelled() && github.event_name != 'push' && (needs.route_mac.result == 'success' && needs.route_mac.outputs.target == 'hosted') }}
+    if: &mac-hosted ${{ !cancelled() && !inputs.hosted && (needs.route_mac.result == 'success' && needs.route_mac.outputs.target == 'hosted') }}
     uses: ./.github/workflows/ci-sdk.yml
     with:
       regression_sha: ${{ github.sha }}
       platforms: '["web"]'
   windows:
-    if: github.event_name != 'push'
+    if: ${{ !inputs.hosted }}
     needs: admit
     uses: ./.github/workflows/ci-sdk.yml
     with:
@@ -132,7 +132,7 @@ jobs:
       regression_sha: ${{ github.sha }}
       simulator: ${{ 'true' }}
   native:
-    if: github.event_name != 'push'
+    if: ${{ !inputs.hosted }}
     needs: admit
     uses: ./.github/workflows/ci-native.yml
     with:
@@ -158,7 +158,7 @@ jobs:
     with:
       platform: android
   gate:
-    name: ${{ github.event_name == 'push' && 'common-regression' || 'main-regression' }}
+    name: ${{ inputs.hosted && 'common-regression' || 'main-regression' }}
     if: ${{ always() }}
     outputs:
       evidence: ${{ steps.proof.outputs.evidence }}
@@ -173,9 +173,9 @@ jobs:
           sparse-checkout: /tools/ci/check_regression.py
       - id: proof
         env:
-          STAGED: ${{ github.event_name == 'push' }}
+          STAGED: ${{ inputs.hosted }}
           RESULTS: ${{ toJSON(needs) }}
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           SOURCE_PROOF: ${{ needs.admit.outputs.source_proof }}
-          SHADOW: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
+          SHADOW: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' }}
         run: python3 -I tools/ci/check_regression.py

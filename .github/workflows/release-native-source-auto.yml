@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+    if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

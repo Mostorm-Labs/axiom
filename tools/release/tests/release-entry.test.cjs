@@ -165,7 +165,7 @@ test('age is staged before every sealed operation, outside identity and token st
   isolated(appleRelay, /python3 -I -B guard\/tools\/release\/age_tool\.py prepare/)
   assert.ok(appleRelay.indexOf('age_tool.py prepare') < appleRelay.indexOf('AXIOM_SEALED_IDENTITY:'))
   const native = job('rn-execute','native')
-  isolated(native, /if: \(github.event_name == 'push' \|\| env.DELIVER == 'true'\) && inputs.recipient != ''/)
+  isolated(native, /if: .*github.event_name == 'push'.*env.DELIVER == 'true'.*inputs.recipient != ''/)
   assert.ok(native.indexOf('age_tool.py prepare') < native.indexOf('tools.release.local_delivery apple'))
   const pr = job('p1-windows-native','windows-native')
   assert.match(pr, /age_tool\.py prepare\n[\s\S]+age_tool\.py offline\n/)
@@ -300,7 +300,7 @@ test('only the same operator and SHA can carry a completed pre-tag check forward
 test('one formal regression must bind the current tag, main tip, run and attempt',async()=>{
   const execution=read('sdk-execute')
   assert.equal(execution.split('uses: ./.github/workflows/main-regression.yml').length-1,1)
-  assert.match(execution,/main-regression\.yml\n +with:\n +hosted: \$\{\{ github.event_name == 'push' \}\}/)
+  assert.match(execution,/main-regression\.yml\n +with:\n +hosted: .*github.event_name == 'push'/)
   const proof = execution.split('  regression-proof:\n')[1].split('          script: |\n')[1].split('\n  release-conformance:')[0]
   const run = new (Object.getPrototypeOf(async function(){}).constructor)('github','context','process',proof)
   const context = {repo,runId:43,sha:version,ref:tag}

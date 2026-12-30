@@ -80,7 +80,8 @@ class Candidate(TestCase):
     def test_automatic_handoff_still_requires_every_current_round_receipt(self):
         needs = self.fixtures()
         env = ENV | {'GITHUB_JOB':'handoff', 'AXIOM_AUTO_HANDOFF':'true', 'GITHUB_REF_PROTECTED':'false'}
-        with patch.object(candidate, 'automatic_handoff', return_value=True):
+        with patch.object(candidate, 'automatic_handoff', return_value=True), \
+                patch('tools.release.native_evidence.verify'), patch('tools.release.github_read.GitHubRead'):
             self.assertEqual(candidate.validate_receipts(needs, env), PROOF)
             for name in needs:
                 for status in ('failure', 'cancelled', 'skipped'):
@@ -113,7 +114,8 @@ class Candidate(TestCase):
         needs['native-sdk']['outputs']['validation'] = proof
         env = ENV | {'GITHUB_JOB':'handoff', 'AXIOM_AUTO_HANDOFF':'true',
                      'GITHUB_REF_PROTECTED':'false', 'GITHUB_RUN_ATTEMPT':'2'}
-        with patch.object(candidate, 'automatic_handoff', return_value=True):
+        with patch.object(candidate, 'automatic_handoff', return_value=True), \
+                patch('tools.release.native_evidence.verify'), patch('tools.release.github_read.GitHubRead'):
             self.assertEqual(candidate.validate_receipts(needs, env), proof)
             needs['regression-proof']['outputs']['evidence'] = 'common:' + PROOF
             with self.assertRaises(ValueError):

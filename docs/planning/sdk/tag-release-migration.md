@@ -188,9 +188,13 @@ and PRs cannot run either tag-only check.
   matching age private identity; its separate notification environment needs
   only the WeCom webhook key.
   The main-only manual recovery entry requires the original run ID, unchanged
-  tag and exact source SHA, authenticates all original job evidence, and
+  tag, original attempt and exact source SHA, authenticates all original job evidence, and
   reconstructs the original encrypted packet references. Missing or expired
-  packets stop recovery; never replace an existing different package or asset.
+  packets stop recovery; inspect the original run and registry and never move
+  the tag or replace an existing different package or asset. Start a fresh
+  Build only when all publication coordinates remain unoccupied.
+  If `latest` has advanced, exact existing packages are verified without moving
+  it; a missing older package uses a run-and-attempt-specific recovery tag.
 - Configure the notification environment with only its WeCom webhook key and
   grant the isolated notification job commit-status write permission. A durable
   pending status is claimed before the webhook call, and a success status is

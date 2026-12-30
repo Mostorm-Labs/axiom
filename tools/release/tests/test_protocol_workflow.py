@@ -10,7 +10,7 @@ def predicate(job,github,inputs,needs,variables=None):
  return subprocess.check_output(['node','-e',code,json.dumps([github,inputs,needs,variables or {}])],text=True).strip()=='true'
 class WorkflowPublicationTests(unittest.TestCase):
  def setUp(self):
-  self.github={'event_name':'workflow_dispatch','repository':'Mostorm-Labs/axiom','repository_id':'1306396623','ref':'refs/heads/main','ref_protected':True,'run_attempt':1,'actor':'luckievan','triggering_actor':'luckievan'};self.inputs={'protocol_publish':False,'protocol_validate':False,'web_preview':'off','publish_release':False,'browser_probe_only':False};self.needs={k:{'result':'skipped'} for k in ['identity','protocol-candidate','publish-web-preview','publish-npm']};self.needs['identity']['result']='success'
+  self.github={'event_name':'workflow_dispatch','event':{'inputs':{}},'repository':'Mostorm-Labs/axiom','repository_id':'1306396623','ref':'refs/heads/main','ref_protected':True,'run_attempt':1,'actor':'luckievan','triggering_actor':'luckievan'};self.inputs={'protocol_publish':False,'protocol_validate':False,'web_preview':'off','publish_release':False,'browser_probe_only':False};self.needs={k:{'result':'skipped'} for k in ['identity','protocol-candidate','publish-web-preview','publish-npm']};self.needs['identity']['result']='success'
   for name in ('mac-owner','regression-proof'):self.needs[name]={'result':'success'}
  def run_case(self,expected,*,github=None,inputs=None,needs=None):
   statuses={k:dict(v) for k,v in self.needs.items()};statuses.update({k:{'result':v} for k,v in (needs or {}).items()});self.assertEqual(predicate('publish-protocol',{**self.github,**(github or {})},{**self.inputs,**(inputs or {})},statuses),expected)

@@ -59,7 +59,7 @@ concurrency:
 jobs:
   source:
     if: >-
-      !(github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true') &&
+      !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true') &&
       (github.event_name != 'workflow_dispatch' || github.ref != 'refs/tags/v2.10.12')
     permissions:
       contents: read
@@ -69,7 +69,7 @@ jobs:
       entry: sdk
       revision: ${{ inputs.reviewed_sha }}
   source-auto:
-    if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+    if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
     permissions:
       contents: read
       actions: read
@@ -92,14 +92,14 @@ jobs:
           FORMAL: ${{ github.event_name == 'push' || inputs.publish_release }}
           RESULT: ${{ needs.full-regression.result }}
           PROOF: ${{ needs.full-regression.outputs.evidence }}
-          SHADOW: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
+          SHADOW: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' }}
         with:
           script: |
             const {FORMAL, RESULT, PROOF, GITHUB_RUN_ATTEMPT, SHADOW} = process.env
             if (FORMAL === 'false' && RESULT === 'skipped' && !PROOF) return
             if (FORMAL !== 'true' || RESULT !== 'success' || !/^[1-9][0-9]*$/.test(GITHUB_RUN_ATTEMPT) ||
                 (SHADOW !== 'true' && GITHUB_RUN_ATTEMPT !== '1') ||
-                PROOF !== (context.eventName === 'push' ? 'common:' : '') + [context.runId, GITHUB_RUN_ATTEMPT, context.sha, context.ref].join(':'))
+                PROOF !== (context.eventName === 'push' || SHADOW === 'true' ? 'common:' : '') + [context.runId, GITHUB_RUN_ATTEMPT, context.sha, context.ref].join(':'))
               throw Error('Missing or invalid SDK regression')
             const {data:tag} = await github.rest.repos.getCommit({...context.repo, ref:context.ref})
             const {data:main} = await github.rest.repos.getCommit({...context.repo, ref:'refs/heads/main'})
@@ -135,12 +135,12 @@ jobs:
     permissions: *queue-permissions
     uses: ./.github/workflows/main-regression.yml
     with:
-      hosted: ${{ github.event_name == 'push' }}
+      hosted: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v') && vars.AXIOM_RELEASE_SHADOW == 'true') }}
 
   release-semantic:
     needs: [identity, mac-owner, regression-proof]
     # The protected Apple producer also runs the full macOS G1 suite.
-    if: ${{ github.event_name != 'push' && !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate }}
+    if: ${{ github.event_name != 'push' && !(vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v')) && !inputs.browser_probe_only && !inputs.protocol_publish && !inputs.protocol_validate }}
     permissions: *queue-permissions
     uses: ./.github/workflows/sdk-route.yml
     with:
@@ -295,11 +295,12 @@ jobs:
   protocol-candidate:
     if: >-
       (github.event_name == 'push' && (github.ref_protected || vars.AXIOM_RELEASE_SHADOW == 'true') && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && github.ref_protected &&
        (inputs.publish_release || inputs.protocol_validate || inputs.web_preview == 'publish'))
     needs: [identity, mac-owner]
     runs-on: ubuntu-24.04
-    environment: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-producer' || github.event_name == 'push' && 'axiom-transfer-2122' || 'axiom-transfer' }}
+    environment: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-producer' || github.event_name == 'push' && 'axiom-transfer-2122' || 'axiom-transfer' }}
     timeout-minutes: 100
     outputs:
       cleanup: ${{ steps.cleanup.outputs.proof }}
@@ -317,7 +318,7 @@ jobs:
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           MAC_JOB: ${{ github.job }}
           MAC_SCOPE: ${{ github.job == 'protocol-candidate' && 'hosted' || needs.mac-owner.outputs.owner }}
-          AUTOMATIC_PRODUCER: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && github.job == 'protocol-candidate' }}
+          AUTOMATIC_PRODUCER: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' && github.job == 'protocol-candidate' }}
         with: &mac-assignment
           retries: 2
           script: |
@@ -331,7 +332,7 @@ jobs:
             const ids = new Map([['mac-ci-arm64-02', 490], ['mac-ci-arm64-03-Gin', 666]])
             const attempt = Number(GITHUB_RUN_ATTEMPT)
             if (context.eventName === 'push' || RUNNER_OS === 'Linux') {
-              const manual = context.eventName === 'workflow_dispatch'
+              const manual = context.eventName === 'workflow_dispatch' && process.env.AUTOMATIC_PRODUCER !== 'true'
               const repoName = 'Mostorm-Labs/axiom'
               const tagRef = /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref)
               const mainRef = context.ref === 'refs/heads/main'
@@ -344,7 +345,7 @@ jobs:
                   (process.env.CONTROL_REF && process.env.CONTROL_REF !== repoName + '/.github/workflows/sdk-execute.yml@refs/heads/main'))
                 throw Error('Unexpected protected Linux release job')
               if (!manual) {
-                if (context.eventName !== 'push' || !tagRef ||
+                if (!['push','workflow_dispatch'].includes(context.eventName) || !tagRef ||
                     !['protocol-candidate','Build and verify web','verify-release','publish',
                       'publish-web-first','publish-mcp','publish-protocol','Notify WeCom of the SDK publication'].includes(MAC_JOB))
                   throw Error('Unexpected protected Linux release job')
@@ -383,7 +384,7 @@ jobs:
             }
             if (GITHUB_REPOSITORY !== 'Mostorm-Labs/axiom' || GITHUB_REPOSITORY_ID !== '1306396623' ||
                 !Number.isSafeInteger(attempt) || attempt < 1 ||
-                (attempt !== 1 && !(process.env.AXIOM_AUTO_APPLE === 'true' && context.eventName === 'push' && MAC_JOB === 'native-sdk / native (apple)')) ||
+                (attempt !== 1 && !(process.env.AXIOM_AUTO_APPLE === 'true' && ['push','workflow_dispatch'].includes(context.eventName) && MAC_JOB === 'native-sdk / native (apple)')) ||
                 !MAC_JOB || RUNNER_OS !== 'macOS' || RUNNER_ARCH !== 'ARM64')
               throw Error('Unexpected release Mac context')
             if (MAC_SCOPE === 'hosted') {
@@ -485,13 +486,13 @@ jobs:
           echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
       - &stage-age
         name: Stage and verify pinned age without credentials
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))
         timeout-minutes: 5
         working-directory: w${{ github.run_id }}
         run: python -I -B tools/release/age_tool.py prepare
       - &shadow-hosted-control
         name: Checkout trusted hosted admission control
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
@@ -500,7 +501,7 @@ jobs:
           sparse-checkout: tools
       - &shadow-hosted-admission
         name: Verify hosted source and admission (shadow)
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         working-directory: g${{ github.run_id }}
         shell: bash
         env:
@@ -528,7 +529,7 @@ jobs:
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
           AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
           GITHUB_REF_PROTECTED: ${{ github.ref_protected }}
-          AXIOM_AUTO_PRODUCER: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
+          AXIOM_AUTO_PRODUCER: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' }}
           GH_TOKEN: ${{ github.token }}
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
@@ -540,7 +541,7 @@ jobs:
           dest="$RUNNER_TEMP/axiom-protocol-$GITHUB_RUN_ID"
           mkdir "$dest"
           cp out/protocol-candidate/*.tgz "$dest/candidate.tgz"
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push || "$AXIOM_AUTO_PRODUCER" == true ]]; then
             test -n "$AXIOM_RECIPIENT"
             python3 -m tools.release.exchange seal "$dest"
           else
@@ -585,7 +586,7 @@ jobs:
       - &local-cleanup
         name: Check removal on this hosted producer even on cancellation
         id: cleanup
-        if: always() && github.event_name == 'push' && runner.environment == 'github-hosted'
+        if: always() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v'))) && runner.environment == 'github-hosted'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
@@ -618,15 +619,15 @@ jobs:
     if: >-
       !cancelled() &&
       !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/tags/v2.10.8' && inputs.publish_release && inputs.protocol_publish) &&
-      ((github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && needs.source-auto.result == 'success') ||
-       ((github.event_name != 'push' || vars.AXIOM_RELEASE_SHADOW != 'true') && needs.source.result == 'success'))
+      (((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' && needs.source-auto.result == 'success') ||
+       ((!((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true')) && needs.source.result == 'success'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       actions: read
       pull-requests: read
     timeout-minutes: 5
-    environment: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-producer' || github.event_name == 'push' && 'axiom-release-2122' || (inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && 'axiom-release' || 'axiom-validation' }}
+    environment: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-producer' || github.event_name == 'push' && 'axiom-release-2122' || (inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && 'axiom-release' || 'axiom-validation' }}
     outputs:
       fallback: ${{ steps.automatic_admission.outputs.fallback || steps.policy.outputs.fallback }}
       target: ${{ steps.automatic_admission.outputs.target || steps.policy.outputs.target }}
@@ -638,7 +639,7 @@ jobs:
       control315: ${{ steps.policy.outputs.control315 }}
     steps:
       - name: Checkout trusted admission consumer (shadow)
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
@@ -648,7 +649,7 @@ jobs:
           sparse-checkout: tools
       - name: Verify same-run tag admission output (shadow)
         id: automatic_admission
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         working-directory: g${{ github.run_id }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -658,7 +659,7 @@ jobs:
           AXIOM_RELEASE_RECIPIENT: ${{ vars.AXIOM_RELEASE_RECIPIENT }}
         run: python3 -m tools.release.admission_consumer config
       - name: Remove admission control checkout (shadow)
-        if: always() && github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: always() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         shell: bash
         run: |
           python3 - <<'PYTHON'
@@ -676,13 +677,13 @@ jobs:
           sparse-checkout: .github/routing
           persist-credentials: false
       - name: Require the formal MosAPI route before production
-        if: (github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW != 'true') || inputs.publish_release
+        if: vars.AXIOM_RELEASE_SHADOW != 'true' && (github.event_name == 'push' || inputs.publish_release)
         env:
           ROUTED: ${{ vars.MOSAPI_ENABLED == 'true' && vars.MOSAPI_PRODUCT_ID == '659' && github.ref_protected }}
         run: test "$ROUTED" = true
       - id: policy
         name: Freeze the approved Mac candidates before any publication
-        if: github.event_name != 'push' || vars.AXIOM_RELEASE_SHADOW != 'true'
+        if: ${{ !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true') }}
         env:
           PUBLISH: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') }}
           PROTECTED: ${{ github.ref_protected }}
@@ -721,7 +722,7 @@ jobs:
       github.event_name == 'pull_request' ||
       (github.repository == 'Mostorm-Labs/axiom' && github.triggering_actor == github.actor &&
        (!inputs.browser_probe_only || inputs.web_preview != 'off') &&
-       ((github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && needs.credentials.outputs.admission != '') ||
+       (((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' && needs.credentials.outputs.admission != '') ||
         (((github.event.repository.private && github.actor == (vars.AXIOM_LOCAL_ACTOR || 'luckievan')) ||
           (!github.event.repository.private && github.actor == 'luckievan')) &&
          ((github.event_name == 'workflow_dispatch' &&
@@ -745,7 +746,7 @@ jobs:
       build_number: ${{ steps.identity.outputs.build_number }}
     steps:
       - name: Checkout trusted identity control (shadow)
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
@@ -755,7 +756,7 @@ jobs:
           sparse-checkout: tools
       - name: Verify same-run automatic identity (shadow)
         id: automatic_identity
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         working-directory: g${{ github.run_id }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -765,7 +766,7 @@ jobs:
           AXIOM_RELEASE_RECIPIENT: ${{ vars.AXIOM_RELEASE_RECIPIENT }}
         run: python3 -m tools.release.admission_consumer identity
       - name: Remove identity control checkout (shadow)
-        if: always() && github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: always() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         shell: bash
         run: |
           python3 - <<'PYTHON'
@@ -778,7 +779,7 @@ jobs:
           if path.exists() or path.is_symlink(): raise SystemExit('Control cleanup failed')
           PYTHON
       - name: Require a trusted main commit for publication
-        if: (github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW != 'true') || inputs.publish_release
+        if: vars.AXIOM_RELEASE_SHADOW != 'true' && (github.event_name == 'push' || inputs.publish_release)
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
@@ -857,9 +858,11 @@ jobs:
       - id: identity
         name: Check release identity, notification routing and worker rules
         shell: bash
+        env:
+          AXIOM_AUTO_PRODUCER: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' }}
         run: |
           # This release must use the signed push, never a manual rebuild.
-          if [[ "$GITHUB_REF" == refs/tags/v2.12.2 ]]; then test "$GITHUB_EVENT_NAME" = push; fi
+          if [[ "$GITHUB_REF" == refs/tags/v2.12.2 && "$AXIOM_AUTO_PRODUCER" != true ]]; then test "$GITHUB_EVENT_NAME" = push; fi
           # Only the trusted dispatch/tag paths above may request local delivery.
           echo "direct=${{ github.event_name != 'pull_request' }}" >> "$GITHUB_OUTPUT"
           python3 -m unittest tools.release.tests.test_sdk_routing -v
@@ -894,7 +897,7 @@ jobs:
         run: python3 -m tools.release.version_pr verify
       - name: Require the authorized pre-tag registry check for this SHA
         id: registry
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release && vars.AXIOM_RELEASE_SHADOW != 'true'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           result-encoding: string
@@ -945,7 +948,7 @@ jobs:
     if: >-
       !cancelled() && needs.identity.result == 'success' &&
       github.event_name != 'pull_request' &&
-      !(github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish')) &&
+      !(github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && !(vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) &&
       !(github.event_name == 'workflow_dispatch' && inputs.protocol_validate && !github.ref_protected) &&
       (github.event_name != 'push' ||
       (needs.identity.outputs.recipient != '' && needs.identity.outputs.target == 'hosted' &&
@@ -953,15 +956,15 @@ jobs:
     permissions: *queue-permissions
     uses: ./.github/workflows/sdk-route.yml
     with:
-      role: ${{ github.event_name == 'push' && 'owner-preflight' || 'owner' }}
+      role: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v'))) && 'owner-preflight' || 'owner' }}
       evidence: ''
       cadence: RELEASE
-      policy: ${{ github.event_name == 'workflow_dispatch' && github.ref_protected && ((inputs.web_preview == 'publish' && contains(fromJSON('["pool","02","03","hosted"]'), needs.identity.outputs.validation) && format('linux-{0}', needs.identity.outputs.validation)) || ((inputs.protocol_validate || inputs.protocol_publish) && 'linux-hosted') || (!inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off' && inputs.reviewed_sha == github.sha && contains(fromJSON('["pool","02","03","hosted"]'), needs.identity.outputs.apple) && format('linux-{0}', needs.identity.outputs.apple))) || needs.identity.outputs.target }}
+      policy: ${{ vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v') && 'hosted' || github.event_name == 'workflow_dispatch' && github.ref_protected && ((inputs.web_preview == 'publish' && contains(fromJSON('["pool","02","03","hosted"]'), needs.identity.outputs.validation) && format('linux-{0}', needs.identity.outputs.validation)) || ((inputs.protocol_validate || inputs.protocol_publish) && 'linux-hosted') || (!inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off' && inputs.reviewed_sha == github.sha && contains(fromJSON('["pool","02","03","hosted"]'), needs.identity.outputs.apple) && format('linux-{0}', needs.identity.outputs.apple))) || needs.identity.outputs.target }}
       formal: ${{ needs.identity.outputs.fallback != 'true' }}
       build: ${{ needs.identity.outputs.build_number }}
 
   build:
-    environment: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-producer' || github.event_name == 'push' && 'axiom-transfer-2122' || 'axiom-transfer' }}
+    environment: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-producer' || github.event_name == 'push' && 'axiom-transfer-2122' || 'axiom-transfer' }}
     needs: [identity, mac-owner]
     permissions: *mac-read
     outputs:
@@ -1021,7 +1024,7 @@ jobs:
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           MAC_JOB: Build and verify web
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
-          AUTOMATIC_PRODUCER: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
+          AUTOMATIC_PRODUCER: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' }}
         with: *mac-assignment
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         if: env.DIRECT != 'true'
@@ -1058,7 +1061,7 @@ jobs:
         with: *pr-source
       - &verify-manual-tree
         name: Verify manual Linux checkout commit and tree
-        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
+        if: github.event_name == 'workflow_dispatch' && !(vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v')) && runner.os == 'Linux'
         working-directory: w${{ github.run_id }}
         shell: bash
         run: |
@@ -1188,7 +1191,7 @@ jobs:
         shell: bash
         working-directory: w${{ github.run_id }}
         env:
-          AXIOM_AUTO_PRODUCER: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
+          AXIOM_AUTO_PRODUCER: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' }}
           GH_TOKEN: ${{ github.token }}
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
@@ -1255,7 +1258,7 @@ jobs:
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
           AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
           RECEIPT: ${{ steps.web.outputs.web || steps.windows.outputs.windows }}
-          AXIOM_AUTO_PRODUCER: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && matrix.platform == 'web' }}
+          AXIOM_AUTO_PRODUCER: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' && matrix.platform == 'web' }}
           GH_TOKEN: ${{ github.token }}
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
@@ -1332,9 +1335,12 @@ jobs:
       needs.mac-owner.outputs.owner == 'hosted' && startsWith(github.ref, 'refs/tags/v') &&
       github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
       github.triggering_actor == github.actor &&
-      (github.run_attempt == 1 || (github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true')) && github.workflow_sha == github.sha &&
+      (github.run_attempt == 1 || ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true')) && github.workflow_sha == github.sha &&
       ((github.event_name == 'push' && needs.identity.outputs.recipient != '' &&
         (vars.AXIOM_RELEASE_SHADOW == 'true' || (github.ref_protected && github.actor == 'luckievan' && github.actor_id == '136231429'))) ||
+       (github.event_name == 'workflow_dispatch' && vars.AXIOM_RELEASE_SHADOW == 'true' &&
+        needs.identity.outputs.recipient != '' && inputs.publish_release && inputs.reviewed_sha == github.sha &&
+        !inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off') ||
        (github.event_name == 'workflow_dispatch' && github.ref_protected && github.actor == 'luckievan' && github.actor_id == '136231429' &&
         inputs.publish_release && inputs.reviewed_sha == github.sha &&
         !inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off'))
@@ -1356,7 +1362,7 @@ jobs:
       AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
       DIRECT: 'true'
       PARENT_RUN: ${{ github.run_id }}
-      AXIOM_AUTO_WINDOWS: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
+      AXIOM_AUTO_WINDOWS: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' }}
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.longpaths
       GIT_CONFIG_VALUE_0: 'true'
@@ -1447,12 +1453,12 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *ci01-source
       - name: Prepare isolated Windows tools (shadow)
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         shell: powershell
         run: |
           & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
       - name: Checkout trusted producer admission control
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
@@ -1460,7 +1466,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: tools
       - name: Verify CI-01 source and admission (shadow)
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         working-directory: g${{ github.run_id }}
         shell: powershell
         env:
@@ -1516,7 +1522,7 @@ jobs:
             const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
             await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
       - name: Prepare isolated Windows tools
-        if: github.event_name != 'push' || vars.AXIOM_RELEASE_SHADOW != 'true'
+        if: ${{ !((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true') }}
         shell: powershell
         run: |
           & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
@@ -1645,7 +1651,7 @@ jobs:
 
   windows-relay:
     needs: [identity, build-windows]
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref_protected && needs.build-windows.outputs.windows_packet != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && vars.AXIOM_RELEASE_SHADOW != 'true' && github.ref_protected && needs.build-windows.outputs.windows_packet != ''
     runs-on: ubuntu-24.04
     environment: axiom-windows-relay
     permissions: *mac-read
@@ -1692,7 +1698,7 @@ jobs:
   apple-relay:
     needs: [identity, native-sdk]
     if: >-
-      !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_protected &&
+      !cancelled() && github.event_name == 'workflow_dispatch' && !(vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v')) && github.ref_protected &&
       needs.identity.result == 'success' && needs.native-sdk.result == 'success' &&
       needs.native-sdk.outputs.apple_packet != ''
     runs-on: ubuntu-24.04
@@ -1762,14 +1768,14 @@ jobs:
       !cancelled() && needs.identity.result == 'success' &&
       needs.regression-proof.result == 'success' && needs.build.result == 'success' &&
       needs.native-sdk.result == 'success' && needs.native-sdk.outputs.apple_packet != '' &&
-      (github.event_name == 'push' || needs.apple-relay.result == 'success') &&
+      (github.event_name == 'push' || (vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v')) || needs.apple-relay.result == 'success') &&
       needs.mac-owner.result == 'success' && needs.mac-owner.outputs.owner == 'hosted' &&
       (((github.event_name == 'push' || inputs.publish_release) && needs.build-windows.result == 'success' &&
-        needs.build-windows.outputs.windows_packet != '' && (github.event_name == 'push' || needs.windows-relay.result == 'success')) ||
+        needs.build-windows.outputs.windows_packet != '' && (github.event_name == 'push' || (vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v')) || needs.windows-relay.result == 'success')) ||
        (github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.validate-windows.result == 'success')) &&
       needs.release-conformance.result == 'success' &&
-      ((github.event_name == 'push' && needs.release-semantic.result == 'skipped') ||
-       (github.event_name != 'push' && needs.release-semantic.result == 'success')) &&
+      (((github.event_name == 'push' || (vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v'))) && needs.release-semantic.result == 'skipped') ||
+       (github.event_name != 'push' && !(vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v')) && needs.release-semantic.result == 'success')) &&
       (((github.event_name == 'push' || inputs.publish_release) && needs.protocol-candidate.result == 'success' && needs.protocol-check.result == 'skipped') ||
        (github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.protocol-check.result == 'success' && needs.protocol-candidate.result == 'skipped')) &&
       (github.event_name != 'push' || (needs.build.outputs.web_packet != '' &&
@@ -1781,7 +1787,7 @@ jobs:
       - name: Require hosted Linux
         run: test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = github-hosted/Linux/X64
       - name: Checkout trusted handoff admission control
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
@@ -1789,7 +1795,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: tools
       - name: Verify same-run handoff source (shadow)
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         working-directory: g${{ github.run_id }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1806,7 +1812,7 @@ jobs:
           persist-credentials: false
       - name: Require the actual SDK regression, platform evidence and sealed producer receipts
         id: verified
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || (vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v'))
         env:
           RESULTS: ${{ toJSON(needs) }}
           AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
@@ -1816,7 +1822,7 @@ jobs:
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
         run: python3 -m tools.release.candidate
       - name: Remove handoff admission control
-        if: always() && github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: always() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         shell: bash
         run: |
           python3 - <<'PYTHON'
@@ -1835,7 +1841,7 @@ jobs:
     if: >-
       !cancelled() && needs.handoff.result == 'success' &&
       (github.event_name != 'push' || needs.handoff.outputs.proof != '')
-    environment: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-verify' || needs.identity.outputs.recipient && 'axiom-verify-2122' || 'axiom-transfer' }}
+    environment: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-verify' || needs.identity.outputs.recipient && 'axiom-verify-2122' || 'axiom-transfer' }}
     needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, apple-relay, handoff]
     runs-on: >-
       ${{ fromJSON(needs.mac-owner.outputs.selector) }}
@@ -1856,11 +1862,11 @@ jobs:
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           MAC_JOB: verify-release
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
-          AUTOMATIC_PRODUCER: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
+          AUTOMATIC_PRODUCER: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' }}
         with: *mac-assignment
       - *host-python
       - name: Checkout trusted verifier admission control
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
@@ -1868,7 +1874,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: tools
       - name: Verify same-run verifier source (shadow)
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         working-directory: g${{ github.run_id }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1904,9 +1910,9 @@ jobs:
           WINDOWS_RECEIPT: ${{ needs.build-windows.outputs.windows || (github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.validate-windows.outputs.windows) || '' }}
           AXIOM_RECIPIENT: ${{ needs.identity.outputs.recipient }}
           AXIOM_EXPECTED_RECIPIENT: ${{ needs.identity.outputs.recipient }}
-          AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && secrets.AXIOM_RELEASE_IDENTITY || github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW != 'true' && github.ref == 'refs/tags/v2.12.2' && github.ref_protected && needs.identity.outputs.recipient && secrets.AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E || '' }}
+          AXIOM_SEALED_IDENTITY: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' && secrets.AXIOM_RELEASE_IDENTITY || github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW != 'true' && github.ref == 'refs/tags/v2.12.2' && github.ref_protected && needs.identity.outputs.recipient && secrets.AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E || '' }}
           GH_TOKEN: ${{ github.token }}
-          AXIOM_AUTO_VERIFY: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
+          AXIOM_AUTO_VERIFY: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' }}
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           ARTIFACTS: >-
@@ -1921,14 +1927,14 @@ jobs:
         run: ${{ runner.environment == 'github-hosted' && 'python3' || '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3' }} -m tools.release.local_delivery collect
       - name: Record verified batch manifest
         id: batch_manifest
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         working-directory: w${{ github.run_id }}
         env:
           AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
           DELIVERY_FILES: ${{ steps.collect.outputs.files }}
         run: python3 -m tools.release.stage_manifest
       - name: Retain immutable verified batch manifest
-        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: axiom-release-batch-${{ github.run_attempt }}.json
@@ -1963,7 +1969,7 @@ jobs:
           exit 1
       - *local-cleanup
       - name: Remove batch manifest staging
-        if: always() && github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && runner.environment == 'github-hosted'
+        if: always() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' && runner.environment == 'github-hosted'
         shell: bash
         run: |
           python3 - <<'PYTHON'
@@ -1990,13 +1996,14 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
           VALIDATION: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish_release }}
+          AUTO_RELEASE: ${{ vars.AXIOM_RELEASE_SHADOW == 'true' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v') }}
         run: |
           python3 - <<'PYTHON'
           import json, os
           needs = json.loads(os.environ["RESULTS"])
           windows = "validate-windows" if os.getenv("VALIDATION") == "true" else "build-windows"
           for name in ("build",windows,"native-sdk","protocol-candidate","verify-release"):
-              if os.environ["GITHUB_EVENT_NAME"] != "push" and name != "build-windows":
+              if os.environ["GITHUB_EVENT_NAME"] != "push" and os.getenv("AUTO_RELEASE") != "true" and name != "build-windows":
                   if name == "protocol-candidate" and needs[name]["result"] == "skipped":
                       continue
               else:
@@ -2012,7 +2019,7 @@ jobs:
     name: Verify same-run release evidence (shadow)
     needs: [identity, regression-proof, release-conformance, build, build-windows, native-sdk, protocol-candidate, handoff, verify-release, cleanup-delivery]
     if: >-
-      !cancelled() && github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' &&
+      !cancelled() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' &&
       needs.cleanup-delivery.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -2062,7 +2069,7 @@ jobs:
     name: Publish verified GitHub release
     needs: [identity, verify-release, cleanup-delivery, round-shadow]
     if: >-
-      false && !cancelled() && github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' &&
+      false && !cancelled() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' &&
       vars.AXIOM_AUTO_RELEASE_ENABLE == 'true' && needs.identity.result == 'success' &&
       needs.verify-release.result == 'success' && needs.verify-release.outputs.metadata != '' &&
       needs.cleanup-delivery.result == 'success' && needs.round-shadow.result == 'success'
@@ -2158,7 +2165,7 @@ jobs:
     name: Notify verified release
     needs: [verify-release, publish-auto]
     if: >-
-      !cancelled() && github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' &&
+      !cancelled() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true' &&
       needs.verify-release.result == 'success' && needs.publish-auto.result == 'success' &&
       needs.publish-auto.outputs.release_id != '' && needs.publish-auto.outputs.manifest_digest != ''
     runs-on: ubuntu-24.04
@@ -2355,7 +2362,7 @@ jobs:
 
   publish:
     if: >-
-      !cancelled() && (github.event_name != 'push' || vars.AXIOM_RELEASE_SHADOW != 'true') &&
+      !cancelled() && (!((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true')) &&
       (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v') &&
       needs.mac-owner.result == 'success' && needs.identity.result == 'success' && needs.build.result == 'success' &&
       needs.verify-release.result == 'success' && needs.cleanup-delivery.result == 'success' &&
@@ -2497,7 +2504,7 @@ jobs:
 
   publish-npm:
     if: >-
-      !cancelled() && (github.event_name != 'push' || vars.AXIOM_RELEASE_SHADOW != 'true') &&
+      !cancelled() && (!((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true')) &&
       needs.mac-owner.result == 'success' && needs.publish.result == 'success' &&
       needs.verify-release.result == 'success' &&
       (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')
@@ -2701,7 +2708,7 @@ jobs:
 
   publish-mcp:
     if: >-
-      !cancelled() && (github.event_name != 'push' || vars.AXIOM_RELEASE_SHADOW != 'true') &&
+      !cancelled() && (!((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true')) &&
       needs.mac-owner.result == 'success' && needs.publish-npm.result == 'success' &&
       needs.verify-release.result == 'success' &&
       (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v') &&
@@ -2740,7 +2747,7 @@ jobs:
 
   publish-protocol:
     if: >-
-      !cancelled() && (github.event_name != 'push' || vars.AXIOM_RELEASE_SHADOW != 'true') &&
+      !cancelled() && (!((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))) && vars.AXIOM_RELEASE_SHADOW == 'true')) &&
       github.repository == 'Mostorm-Labs/axiom' &&
       needs.mac-owner.result == 'success' && needs.regression-proof.result == 'success' &&
       ((github.event_name == 'workflow_dispatch' && inputs.protocol_publish && github.ref == 'refs/heads/main' && needs.identity.result == 'success') ||

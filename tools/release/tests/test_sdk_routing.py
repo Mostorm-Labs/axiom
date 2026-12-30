@@ -35,7 +35,8 @@ class TestRouting(TestCase):
         self.assertIn('github.triggering_actor == github.actor', rn)
         self.assertEqual(rn.count('secrets.'), 0)
         self.assertNotIn('AXIOM_STORE_TOKEN', rn)
-        self.assertIn("inputs.release_build_number && (github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-producer'", rn)
+        self.assertIn("inputs.release_build_number && ((github.event_name == 'push'", rn)
+        self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-producer'", rn)
         self.assertIn("github.event_name == 'push' && 'axiom-transfer-2122' || 'axiom-transfer'", rn)
         self.assertNotIn('contents: write', rn)
 
@@ -97,7 +98,7 @@ const assert = require('node:assert/strict')
 const expression = process.argv[1]
 const run = new Function('github','vars','inputs','startsWith','return !!('+expression+')')
 const base = {repository:'Mostorm-Labs/axiom',actor:'luckievan',triggering_actor:'luckievan',sha:'abc',
-              event:{repository:{private:false},pull_request:{user:{login:'luckievan'},
+              event:{inputs:{},repository:{private:false},pull_request:{user:{login:'luckievan'},
                      head:{repo:{full_name:'Mostorm-Labs/axiom'}}}},base_ref:'main',
               ref:'refs/heads/ci/reviewed',event_name:'pull_request'}
 function check(changes, inputs, expected) {

@@ -163,7 +163,7 @@ test('hosted release routes never request a local regression child or remote cle
   const main=yaml('main-regression')
   assert.match(main,/MAC_POLICY: .*inputs.hosted && 'hosted'/)
   assert.doesNotMatch(main, /route_win|main-local-win|platform:'win'/)
-  assert.match(main, /windows:\n    if: github.event_name != 'push'\n    needs: admit\n    uses: .*ci-sdk.yml[\s\S]*platforms: '\["windows"\]'/)
+  assert.match(main, /windows:\n    if: \$\{\{ !inputs.hosted \}\}\n    needs: admit\n    uses: .*ci-sdk.yml[\s\S]*platforms: '\["windows"\]'/)
   assert.match(sdk, /uses: .*main-regression.yml\n    with:\n      hosted: .*github.event_name == 'push'/)
   for (const text of [sdk,rn]) {
     if (text === sdk) {
@@ -635,7 +635,7 @@ test('always clean on the same hosted machine and never certify a failed removal
     .split('          script: |\n')[1].split('core.setOutput(\'proof\',proof)')[0] + "core.setOutput('proof',proof)"
   assert.match(extract(rn),/if \(process.env.RUNNER_ENVIRONMENT === 'github-hosted'\)/)
   for (const text of [rn,sdk])
-    assert.match(text,/id: cleanup\n +if: always\(\) && github.event_name == 'push' && \(?runner.environment == 'github-hosted'/)
+    assert.match(text,/id: cleanup\n +if: always\(\) && .*github.event_name == 'push'.*runner.environment == 'github-hosted'/)
   assert.equal((sdk.match(/- \*local-cleanup/g)||[]).length,2)
   const execute = new AsyncFunction('process','context','core','require',extract(rn))
   const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'cleanup-'))

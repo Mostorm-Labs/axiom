@@ -55,7 +55,9 @@ def candidate(base, current, pr):
     route = (workflows / "sdk-route.yml").read_text()
     generic_tag_guard = r"!/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(ref)"
     slot, = re.findall(r"^      (AXIOM_XFER_" + suffix + r"_[0-9A-F]{32}):$", execute, re.M)
-    require(wrapper.count("      " + slot + ": ${{ secrets." + slot + " }}") == 1
+    original = "      " + slot + ": ${{ secrets." + slot + " }}"
+    isolated = "      " + slot + ": ${{ vars.AXIOM_RELEASE_SHADOW != 'true' && secrets." + slot + " || '' }}"
+    require((wrapper.count(original) == 1 or wrapper.count(isolated) == 1)
             and all("axiom-" + role + "-" + suffix in execute for role in ("verify", "release", "transfer"))
             and ("refs/tags/v" + version in route or generic_tag_guard in route))
 
