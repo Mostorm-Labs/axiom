@@ -53,6 +53,10 @@ manifest is uploaded before any package. Any other unbound or altered draft
 requires investigation, not automatic overwrite.
 Recovery uses the complete release list, not the by-tag endpoint, which GitHub
 documents for published releases. It must run with a token able to see drafts.
+`auto_github.py` joins restored byte verification, same-run manifest
+authentication, draft creation, upload and final readback using injected
+transport. Its tests use an in-memory API and synthetic files; it is not yet
+connected to the publisher and does not exercise a live registry or signatures.
 
 `round_evidence.py` derives recovery facts from the exact run, actor and
 completed producer, regression, G0, protocol, package verification, manifest
