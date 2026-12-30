@@ -127,7 +127,8 @@ and PRs cannot run either tag-only check.
   administrator bypass and exactly one custom tag deployment policy named
   `v*`; provision a separately scoped read-only `AXIOM_REGISTRY_READ_TOKEN`.
   Verify environment, branch, tag, and token restrictions through the live API.
-  Configure the fixed public `AXIOM_RELEASE_RECIPIENT` in preflight and its
+  Configure the fixed public `AXIOM_RELEASE_RECIPIENT` at repository scope (or
+  identically in preflight and the control job's environment) and its
   matching private identity only in the receiving environment; do not expose
   that identity to builders.
 - Establish fixed protected signing and publisher environments, narrow GitHub

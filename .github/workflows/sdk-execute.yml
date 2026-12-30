@@ -597,6 +597,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     timeout-minutes: 5
     environment: ${{ github.event_name == 'push' && 'axiom-release-2122' || (inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && 'axiom-release' || 'axiom-validation' }}
     outputs:
@@ -626,6 +627,7 @@ jobs:
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           ADMISSION_PROOF: ${{ inputs.admission_proof }}
+          AXIOM_RELEASE_RECIPIENT: ${{ vars.AXIOM_RELEASE_RECIPIENT }}
         run: python3 -m tools.release.admission_consumer
       - name: Remove admission control checkout (shadow)
         if: always() && github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'

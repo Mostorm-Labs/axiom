@@ -8,11 +8,11 @@ import os
 import re
 import sys
 
-from tools.release import registry_preflight, tag_admission, trusted_run
+from tools.release import registry_preflight, tag_admission, trusted_run, version_release
 from tools.release.github_read import GitHubRead
 
 
-def consume(event, raw, *, api):
+def consume(event, raw, *, api, recipient):
     if not isinstance(raw, str) or len(raw) > 8192:
         raise ValueError('Invalid admission proof')
     try:
@@ -23,6 +23,7 @@ def consume(event, raw, *, api):
                 or type(proof['run']) is not int or type(proof['attempt']) is not int or type(proof['build']) is not int
                 or type(proof['include_mcp']) is not bool
                 or not isinstance(proof['recipient'], str) or not re.fullmatch(r'age1[a-z0-9]{58}', proof['recipient'])
+                or proof['recipient'] != recipient
                 or not isinstance(proof['tested'], str) or not re.fullmatch(tag_admission.SHA, proof['tested'])
                 or not isinstance(proof['version'], str) or not re.fullmatch(tag_admission.SEMVER, proof['version'])
                 or proof['sha'] != event['sha'] or proof['ref'] != event['ref']
@@ -31,6 +32,9 @@ def consume(event, raw, *, api):
                 or proof['build'] != event['build']):
             raise ValueError('Admission output does not match this run')
         trusted_run.admit(event, 'config', api=api)
+        base, pr = version_release.evidence(proof['sha'], proof['tested'], proof['checks'], proof['version'], api=api)
+        if not tag_admission.version_scope_verified(base, pr['head']['sha']):
+            raise ValueError('Admission does not have the verified version-only source')
         coordinates = registry_preflight.coordinates_at(event['sha'])
         if (coordinates.get(registry_preflight.WEB) != proof['version']
                 or coordinates.get(registry_preflight.PROTOCOL) != proof['version']
@@ -44,7 +48,8 @@ def consume(event, raw, *, api):
 def main(environ):
     event = trusted_run.event_from_environment(environ)
     reader = GitHubRead(environ['GH_TOKEN'])
-    proof = consume(event, environ['ADMISSION_PROOF'], api=reader.api)
+    proof = consume(event, environ['ADMISSION_PROOF'], api=reader.api,
+                    recipient=environ['AXIOM_RELEASE_RECIPIENT'])
     if environ.get('GITHUB_OUTPUT'):
         with open(environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
             print('verified=' + json.dumps(proof, sort_keys=True, separators=(',', ':')), file=stream)

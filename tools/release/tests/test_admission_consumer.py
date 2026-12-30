@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from tools.release import admission_consumer, registry_preflight, trusted_run
+from tools.release import admission_consumer, registry_preflight, tag_admission, trusted_run, version_release
 from tools.release.tests.test_trusted_run import TrustedRun
 
 
@@ -21,8 +21,11 @@ class AdmissionConsumer(unittest.TestCase):
 
     def run_consumer(self, proof=None, packages=None):
         with patch.object(trusted_run, 'admit', return_value={}) as admit, \
-                patch.object(registry_preflight, 'coordinates_at', return_value=packages or self.packages) as source:
-            result = admission_consumer.consume(self.event, json.dumps(self.proof if proof is None else proof), api=lambda _: None)
+                patch.object(registry_preflight, 'coordinates_at', return_value=packages or self.packages) as source, \
+                patch.object(version_release, 'evidence', return_value=('b'*40, {'head':{'sha':'d'*40}})), \
+                patch.object(tag_admission, 'version_scope_verified', return_value=True):
+            result = admission_consumer.consume(self.event, json.dumps(self.proof if proof is None else proof),
+                                                api=lambda _: None, recipient=self.proof['recipient'])
             admit.assert_called_once_with(self.event, 'config', api=unittest.mock.ANY)
             source.assert_called_once_with(self.event['sha'])
             return result
@@ -47,8 +50,19 @@ class AdmissionConsumer(unittest.TestCase):
     def test_untrusted_job_cannot_use_a_valid_output(self):
         with patch.object(trusted_run, 'admit', side_effect=ValueError('not authorized')), \
                 patch.object(registry_preflight, 'coordinates_at') as source, self.assertRaises(ValueError):
-            admission_consumer.consume(self.event, json.dumps(self.proof), api=lambda _: None)
+            admission_consumer.consume(self.event, json.dumps(self.proof), api=lambda _: None,
+                                       recipient=self.proof['recipient'])
         source.assert_not_called()
+
+    def test_foreign_recipient_or_pr_evidence_cannot_be_adopted(self):
+        with self.assertRaises(ValueError):
+            admission_consumer.consume(self.event, json.dumps(self.proof), api=lambda _: None,
+                                       recipient='age1'+'b'*58)
+        with patch.object(trusted_run, 'admit', return_value={}), \
+                patch.object(version_release, 'evidence', side_effect=ValueError('unverified PR')), \
+                self.assertRaises(ValueError):
+            admission_consumer.consume(self.event, json.dumps(self.proof), api=lambda _: None,
+                                       recipient=self.proof['recipient'])
 
     def test_shadow_workflow_connects_output_before_legacy_credentials(self):
         root = Path(__file__).resolve().parents[3]/'.github/workflows'
