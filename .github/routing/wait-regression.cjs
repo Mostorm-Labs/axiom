@@ -21,15 +21,22 @@ module.exports = async function waitRegression({github, context, build, sleep, r
     const {data: run} = await actions.getWorkflowRun({...repo, run_id:runId})
     checkRun(run)
     const jobs = []
-    let total
+    let total, incomplete = false
     do {
       const {data} = await actions.listJobsForWorkflowRunAttempt({...repo, run_id:runId, attempt_number:1,
         per_page:100, page:1 + jobs.length/100})
       total ??= data.total_count
       if (!Number.isInteger(total) || total < 0 || data.total_count !== total ||
-          data.jobs.length !== Math.min(100,total-jobs.length)) throw Error('Incomplete jobs response')
+          data.jobs.length !== Math.min(100,total-jobs.length)) {
+        incomplete = true
+        break
+      }
       jobs.push(...data.jobs)
     } while (jobs.length < total)
+    if (incomplete) {
+      if (retry+1 < rounds) await sleep(30000)
+      continue
+    }
     if (new Set(jobs.map(job=>job.id)).size !== jobs.length) throw Error('Duplicate job identity')
     const matches = jobs.filter(job=>job.name === 'sdk / regression-proof')
     if (matches.length > 1) throw Error('Ambiguous regression proof')

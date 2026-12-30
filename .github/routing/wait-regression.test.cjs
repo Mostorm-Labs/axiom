@@ -38,6 +38,14 @@ test('cancellation or a new attempt before return blocks signing',async()=>{
     await assert.rejects(wait(args))
   }
 })
+test('an incomplete changing jobs list is retried without granting approval',async()=>{
+  const args=fixture()
+  let calls=0
+  args.github.rest.actions.listJobsForWorkflowRunAttempt=async()=>({data:++calls === 1
+    ? {total_count:2,jobs:[job]} : {total_count:1,jobs:[job]}})
+  assert.equal(await wait(args),['common',42,1,sha,ref].join(':'))
+  assert.equal(args.waits(),1)
+})
 test('the Windows signing step requires the regression guard first',()=>{
   const yaml=require('node:fs').readFileSync(require.resolve('../workflows/sdk-execute.yml'),'utf8')
   const job=yaml.split('\n  build-windows:\n')[1].split('\n  windows-relay:\n')[0]
