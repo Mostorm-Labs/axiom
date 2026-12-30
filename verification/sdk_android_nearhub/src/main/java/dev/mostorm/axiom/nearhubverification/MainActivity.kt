@@ -31,7 +31,16 @@ class MainActivity : Activity() {
    afterAttach { importPage() }
   }catch(e:Throwable){fail(e)}
  }
+ private fun verifyDefaultBudget(){
+  val policy=JSONObject(session.request("""{"command":"diagnostics","action":"readCacheProfile"}""")).getJSONObject("value")
+  check(policy.getString("profile")=="default")
+  val limits=policy.getJSONObject("limits")
+  val mib=1024L*1024
+  check(limits.getLong("optionalBytes")==512*mib && limits.getLong("sharedBytes")==1536*mib &&
+      limits.getLong("entryBytes")==64*mib)
+ }
  private fun importPage(){try{
+  verifyDefaultBudget()
   session.importLegacyJson(page,completion={ result ->
    result.fold(onSuccess={report -> try {check(report.getInt("converted")==1); verifySnapshot()}catch(e:Throwable){fail(e)}},onFailure={fail(it)})
   })
@@ -46,6 +55,7 @@ class MainActivity : Activity() {
   val restore=JSONObject().put("documentRevision","1").put("recoveryFrontier",frontier).put("checkpointDigest",meta.getJSONArray("checkpointDigest")).put("resourceBinding","1")
   session.close();session=AxiomAndroidSession.create(this,options(restore),direct.bytes);canvas.setSession(session)
   afterAttach { try{val restored=JSONObject(session.request("""{"command":"state"}""")).getJSONObject("value");check(restored.getInt("objects")==1)
+    verifyDefaultBudget()
     var rejected=false;try{session.beginLegacyImport()}catch(_:IllegalStateException){rejected=true};check(rejected)
     session.close();verifyCancel()
    }catch(e:Throwable){fail(e)} }

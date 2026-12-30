@@ -177,8 +177,7 @@ void SkiaRenderer::serviceResourceRetirements(ResourceServiceMode mode)noexcept 
     if(mode==ResourceServiceMode::kEndSurfaceTransition)preserveWorldPreparation_=false;
     serviceCompactRetirements();
     pollGpuRetirements();
-    if (renderCacheOptions_.largeWindowsWebSurface && resourceBudget_ &&
-        renderCacheOptions_.underPressure(resourceBudget_->used())) {
+    if (resourceBudget_ && renderCacheOptions_.underPressure(resourceBudget_->used())) {
         // Only drop recreatable proof/index caches at the owner boundary.
         // Active grants and in-flight GPU leases retain their original fences.
         if (validationProofs_) validationProofs_->reclaimFor(resourceBudget_);
@@ -348,7 +347,7 @@ struct SkiaRenderer::NavigationCache final {
                 suffix * sizeof(ReferenceTraversalEntry);
             const auto meta = owner.resourceBudget_->reserve(resources::ResourceClass::kRecorded, bytes, true);
             if (!meta) return false;
-            resources::ResourceLease lease(owner.resourceBudget_, *meta);
+            resources::ResourceLease metadataLease(owner.resourceBudget_, *meta);
             std::vector<ReferenceTraversalEntry> added;
             added.reserve(suffix);
             for (auto i = first; i < entries.size(); ++i) {
@@ -368,7 +367,7 @@ struct SkiaRenderer::NavigationCache final {
             tail->witness = internal::NavigationSourceSnapshot::capture(
                 added, owner.renderCacheOptions_, owner.resourceBudget_, owner.sourceRetention_);
             if (!tail->witness) return false;
-            tail->metadata = std::move(lease);
+            tail->metadata = std::move(metadataLease);
             eraseTail = std::move(tail);
             eraseSemantic = generation;
             eraseScene = scene;
@@ -406,9 +405,9 @@ struct SkiaRenderer::NavigationCache final {
         if (bytes > owner.renderCacheOptions_.maxBytes) return false;
         const auto token = owner.resourceBudget_->reserve(resources::ResourceClass::kNavigation, bytes, true);
         if (!token) return false;
-        resources::ResourceLease lease(owner.resourceBudget_, *token);
+        resources::ResourceLease backdropLease(owner.resourceBudget_, *token);
         auto paper = canvas.makeSurface(image->imageInfo());
-        if (!paper || !lease.markGpuUse()) return false;
+        if (!paper || !backdropLease.markGpuUse()) return false;
         gpu.touch();
         auto& dst = *paper->getCanvas();
         internal::drawReferenceBackgroundToSkCanvas(dst, plan);
@@ -423,7 +422,7 @@ struct SkiaRenderer::NavigationCache final {
         if (!snapshot) return false;
         auto shader = snapshot->makeShader(SkSamplingOptions{}, inverse);
         if (!shader) return false;
-        eraseBackdropPixels = std::move(lease);
+        eraseBackdropPixels = std::move(backdropLease);
         eraseBackdrop = std::move(shader);
         return true;
     }
@@ -440,13 +439,13 @@ struct SkiaRenderer::NavigationCache final {
             if (bytes > owner.renderCacheOptions_.maxBytes) return false;
             auto token = owner.resourceBudget_->reserve(resources::ResourceClass::kNavigation, bytes, true);
             if (!token) return false;
-            resources::ResourceLease lease(owner.resourceBudget_, *token);
+            resources::ResourceLease pixelLease(owner.resourceBudget_, *token);
             auto surface = canvas.makeSurface(image->imageInfo());
-            if (!surface || !lease.markGpuUse()) return false;
+            if (!surface || !pixelLease.markGpuUse()) return false;
             gpu.touch();
             drawScenePixels(*surface->getCanvas());
             tail.plane = std::move(surface);
-            tail.pixels = std::move(lease);
+            tail.pixels = std::move(pixelLease);
         } else if (!tail.pixels.markGpuUse()) return false;
         gpu.touch();
         auto* dst = tail.plane->getCanvas();
@@ -1945,10 +1944,10 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
     // A long canonical draw may need hundreds of slices. Only the immutable
     // FramePlan itself (same address and shared owner) proves the traversal,
     // identities and masks identical. Keep checking the target on every call.
-    const auto previous = validatedDemand_.lock();
+    const auto priorDemand = validatedDemand_.lock();
     const bool retained = preparation && demand && renderCacheOptions_.enabled;
-    const bool reuse = retained && previous == demand &&
-        !previous.owner_before(demand) && !demand.owner_before(previous);
+    const bool reuse = retained && priorDemand == demand &&
+        !priorDemand.owner_before(demand) && !demand.owner_before(priorDemand);
     if (!reuse) {
         validatedDemand_.reset();
         std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash> uniqueSources;

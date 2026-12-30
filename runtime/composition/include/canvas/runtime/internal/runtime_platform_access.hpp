@@ -82,7 +82,6 @@ class RuntimePlatformAccess final {
   // A complete stroke whose platform presentation is already owned by the host.
   [[nodiscard]] static bool submitCompletedInk(RuntimeComposition&,
                                                const input::PlatformPointerBatch&) noexcept;
-  [[nodiscard]] static bool configureLargeWindowsWebSurface(RuntimeComposition&) noexcept;
   [[nodiscard]] static bool configureDiagnosticCache(
       RuntimeComposition&, DiagnosticCacheProfile) noexcept;
   [[nodiscard]] static DiagnosticCacheLimits readDiagnosticCacheLimits(

@@ -143,11 +143,6 @@ bool RuntimePlatformAccess::releaseCpuWorkerGrant(RuntimeComposition& o,std::uin
 std::size_t RuntimePlatformAccess::cpuWorkerGrantBytes(RuntimeComposition& o)noexcept{return o.impl_->core.cpuWorkerGrantBytes();}
 
 RuntimeComposition::RuntimeComposition(std::uint64_t viewId) : impl_(std::make_unique<Impl>(viewId)) {}
-bool RuntimePlatformAccess::configureLargeWindowsWebSurface(RuntimeComposition& owner) noexcept {
-  auto options = owner.impl_->core.renderCacheOptions();
-  if (!options.selectLargeWindowsWebSurface()) return true;
-  return owner.impl_->core.configureDiagnosticCache(options);
-}
 bool RuntimePlatformAccess::configureDiagnosticCache(
     RuntimeComposition& owner, DiagnosticCacheProfile profile) noexcept {
   constexpr std::size_t mib = 1024U * 1024U;
@@ -166,6 +161,7 @@ bool RuntimePlatformAccess::configureDiagnosticCache(
   if (index >= limits.size()) return false;
   auto options = owner.impl_->core.renderCacheOptions();
   const auto [optional, shared, entry] = limits[index];
+  options.standardPolicy = false;
   options.maxBytes = optional;
   options.sharedMaxBytes = shared;
   options.maxEntryBytes = entry;

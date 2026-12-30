@@ -3,10 +3,6 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <TargetConditionals.h>
-#if TARGET_OS_IOS
-#import <UIKit/UIDevice.h>
-#include <canvas/runtime/internal/runtime_platform_access.hpp>
-#endif
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkSurface.h"
 #include "include/core/SkImage.h"
@@ -185,11 +181,6 @@ NativeSurfacePair makeMetalSurfaces(const NativeView& view){
 
 std::unique_ptr<NativeSessionPlatform> makeMetalNativePlatform(
     const NativeView& view, const std::filesystem::path& assets) {
- std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile;
-#if TARGET_OS_IOS
- if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad)
-  defaultCacheProfile = runtime::DiagnosticCacheProfile::kHigh;
-#endif
- return makeSkiaNativePlatform(view, makeMetalSurfaces, assets, defaultCacheProfile);
+ return makeSkiaNativePlatform(view, makeMetalSurfaces, assets);
 }
 }

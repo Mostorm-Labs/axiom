@@ -11,7 +11,6 @@ class Platform final:public NativeSessionPlatform {
  runtime::RuntimeComposition* owner_=nullptr;
  NativeView initial_;
  NativeSurfaceFactory factory_;
- std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile_;
  render::SkiaSurfaceProvider* canonical_=nullptr;
  render::SkiaSurfaceProvider* preview_=nullptr;
  decltype(NativeSurfacePair::latestCanonicalPresentation) latestCanonicalPresentation_;
@@ -43,13 +42,8 @@ class Platform final:public NativeSessionPlatform {
       shown ? std::optional{time} : std::nullopt});
  }
 public:
- Platform(NativeView view, NativeSurfaceFactory factory,
-          std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile)
-     : initial_(view), factory_(std::move(factory)),
-       defaultCacheProfile_(defaultCacheProfile) {}
- std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile() const noexcept override {
-  return defaultCacheProfile_;
- }
+ Platform(NativeView view, NativeSurfaceFactory factory)
+     : initial_(view), factory_(std::move(factory)) {}
  Json open(runtime::RuntimeComposition& owner,const Json& options)override{
   owner_=&owner;
 #if defined(__ANDROID__)
@@ -157,8 +151,7 @@ public:
 };
 }
 std::unique_ptr<NativeSessionPlatform> makeSkiaNativePlatform(
-    const NativeView& view, NativeSurfaceFactory factory, const std::filesystem::path&,
-    std::optional<runtime::DiagnosticCacheProfile> defaultCacheProfile) {
- return std::make_unique<Platform>(view, std::move(factory), defaultCacheProfile);
+    const NativeView& view, NativeSurfaceFactory factory, const std::filesystem::path&) {
+ return std::make_unique<Platform>(view, std::move(factory));
 }
 }

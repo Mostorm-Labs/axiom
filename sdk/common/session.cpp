@@ -712,12 +712,8 @@ class Session::Impl {
                 owner.reset();
                 return error("OPEN_REJECTED");
             }
-            const auto effectiveCacheProfile = cacheProfile ? cacheProfile : adapter->defaultCacheProfile();
-            const bool configured = effectiveCacheProfile
-                ? runtime::RuntimePlatformAccess::configureDiagnosticCache(*owner, *effectiveCacheProfile)
-                : !adapter->largeWindowsWebSurface() ||
-                  runtime::RuntimePlatformAccess::configureLargeWindowsWebSurface(*owner);
-            if (!configured) {
+            if (cacheProfile &&
+                !runtime::RuntimePlatformAccess::configureDiagnosticCache(*owner, *cacheProfile)) {
                 owner.reset();
                 return error("DIAGNOSTIC_CACHE_REJECTED");
             }

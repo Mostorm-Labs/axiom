@@ -95,15 +95,17 @@ nlohmann::json validationPressure(){
  require(validateReferencePlan(plan,&cache,HistoryValidationPolicy::kPublishedImmutable).code==BackendSubmissionCode::kAccepted&&!validationFailAllocation,"optionalallocationfailurechangedvalidation");cache.clear();require(budget->used()==0,"allocationfailureleakedquota");
  return {{"churn_twice_entries",true},{"retained_sources_charged",true},{"optional_quota_denial_fullcheck_accepted",true},{"optional_allocation_failure_fullcheck_accepted",true},{"budget_owner_switch_release",true},{"cacheoff_fullparity",true},{"resident_peak",used}};
 }
-void verifyLargeSurfaceReclamation(){
+void verifyStandardReclamation(){
  constexpr std::size_t mib = 1024U*1024U;
  constexpr std::size_t waterline = 1024U*mib;
+ // Also exercise this threshold in deliberately constrained fixture builds.
  RenderCacheOptions limits;
- limits.maxBytes=256*mib;
- limits.sharedMaxBytes=512*mib;
+ limits.maxBytes=512*mib;
+ limits.sharedMaxBytes=1536*mib;
  limits.maxEntryBytes=64*mib;
+ limits.standardPolicy=true;
  SkiaRenderer renderer;
- require(limits.selectLargeWindowsWebSurface() && renderer.setRenderCacheOptions(limits),"large web policy");
+ require(renderer.setRenderCacheOptions(limits),"standard renderer policy");
  auto plan=validationPlan(1);
  ValidationTarget target;
  target.resize(256,128);
@@ -128,7 +130,7 @@ void verifyLargeSurfaceReclamation(){
          validationPixels(target.surface)==original,"rebuild after reclamation changed pixels");
 }
 nlohmann::json validationRaster(){
- verifyLargeSurfaceReclamation();
+ verifyStandardReclamation();
  auto base=validationPlan(2);auto list=base.referenceDrawList;for(auto& e:list.entries){e.presentationEraseMasks={e.record.eraseMasks[0]};e.presentationOpacity=.6F;}
  nlohmann::json rows=nlohmann::json::array();
  for(unsigned dpr:{1,2,4}){FrameState f{base.frame.viewId,base.frame.camera,base.frame.worldViewport,{256,128,256*dpr,128*dpr,float(dpr),1},base.frame.sceneGeneration,base.frame.sceneReadToken,base.frame.surfaceGeneration,base.frame.metricsGeneration,base.frame.frameId,base.frame.viewportClip};

@@ -119,6 +119,8 @@ if(BUILD_TESTING)
     add_test(NAME G46TransformHandleDrag COMMAND axiom_transform_handle_drag_tests)
     add_executable(axiom_eraser_session_tests tests/eraser_session_test.cpp)
     target_link_libraries(axiom_eraser_session_tests PRIVATE canvas_runtime_interaction)
+    target_include_directories(axiom_eraser_session_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/runtime/scene/include)
     target_compile_features(axiom_eraser_session_tests PRIVATE cxx_std_20)
     if(MSVC)
         target_compile_options(axiom_eraser_session_tests PRIVATE /W4 /permissive- /WX /EHsc /UNDEBUG)

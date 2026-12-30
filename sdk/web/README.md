@@ -266,18 +266,14 @@ decimal strings. The Controller methods are asynchronous.
 See the [cross-platform diagnostics contract](../../docs/planning/sdk/diagnostic-cache-profiles.md)
 for limits and startup semantics.
 
-### Windows large displays
+### Default resource limits
 
-At startup, the Web adapter checks the Windows platform hint, a reported
-`navigator.deviceMemory` of at least 8 GiB and physical screen dimensions
-of at least 1920 by 1024 pixels in either orientation. It estimates physical
-dimensions from the browser screen size and device pixel ratio. Missing hints,
-smaller displays, other platforms and custom build budgets keep their existing
-policy. An explicit diagnostic profile takes precedence. Resizing a canvas
-does not replace a live resource manager.
-
-For the standard desktop build, each renderer in a qualifying session uses
-the following limits. The readback profile remains `default`.
+The standard Web and native SDKs use the same resource policy for new
+documents and snapshot restores. This includes Web SDKs embedded in Electron
+and WebView. Platform hints, reported memory, screen size and zoom have no
+effect on policy selection. An explicit diagnostic profile takes precedence.
+For the implicit policy, `readCacheProfile()` reports `default` and the three
+effective cache limits in bytes.
 
 | Resource | Limit |
 | --- | ---: |
@@ -291,7 +287,7 @@ the following limits. The readback profile remains `default`.
 | One work grant | 80 MiB |
 | Main WebAssembly linear memory | 2048 MiB |
 
-The renderer charges work on demand. Reclamation can release cached validation
+Each renderer charges work on demand. Reclamation can release cached validation
 proofs and unpinned geometry. Queued inputs, document history and in-flight GPU
 resources retain their owners. Actual allocation can fail before a limit is
 reached. The main module, the 64 MiB CPU worker, the host and the graphics

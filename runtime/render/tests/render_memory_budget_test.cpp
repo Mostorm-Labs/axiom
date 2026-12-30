@@ -12,6 +12,12 @@ int main(){try{
  require(configured.maxBytes==std::size_t(AXIOM_RENDER_CACHE_MIB)*mib&&
      configured.sharedMaxBytes==std::size_t(AXIOM_RENDER_SHARED_MIB)*mib&&
      configured.maxEntryBytes==std::size_t(AXIOM_RENDER_ENTRY_MIB)*mib,"configured limits");
+ const bool standard=configured.maxBytes==512*mib && configured.sharedMaxBytes==1536*mib &&
+     configured.maxEntryBytes==64*mib;
+ require(configured.standardPolicy==standard && configured.pendingLimit()==(standard?32u:8u) &&
+     configured.workerGrantLimit()==(standard?48u:16u) &&
+     !configured.underPressure(1024*mib-1) && configured.underPressure(1024*mib)==standard &&
+     RenderCacheOptions::maxWorkerGrantBytes==80*mib,"configured work limits");
  const RenderCacheOptions conservative;
  require(conservative.maxBytes==32*mib&&conservative.sharedMaxBytes==96*mib&&conservative.maxEntryBytes==8*mib,"explicit conservative profile changed");
  RenderCacheOptions unbounded;

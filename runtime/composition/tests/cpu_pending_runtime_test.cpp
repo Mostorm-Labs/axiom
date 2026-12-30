@@ -97,16 +97,16 @@ public:
  interaction::AxisOperationStatus status(const semantic::OperationId&, const semantic::CanonicalCommitStamp&) const noexcept override { return {}; }
 };
 // Exercise real budget tokens without allocating backing pixel buffers.
-static void verifyWindowsWebGrants(const canvas::render::RenderCacheOptions& profile) {
+static void verifyDefaultGrants(const canvas::render::RenderCacheOptions& profile) {
  using namespace canvas::render;
  constexpr std::size_t mib = 1024U * 1024U;
  RenderCacheOptions low;
- require(!low.selectLargeWindowsWebSurface() && low.pendingLimit()==8 &&
+ require(low.pendingLimit()==8 &&
          low.workerGrantLimit()==16 && !low.underPressure(1024*mib), "low-resource policy changed");
  require(profile.maxBytes==512*mib && profile.sharedMaxBytes==1536*mib &&
          profile.maxEntryBytes==64*mib && profile.pendingLimit()==32 &&
          profile.workerGrantLimit()==48 && !profile.underPressure(1024*mib-1) &&
-         profile.underPressure(1024*mib), "large surface limits");
+         profile.underPressure(1024*mib), "default resource limits");
  SkiaRenderer renderer;
  require(renderer.setRenderCacheOptions(profile) && !renderer.managedResourceBytes(), "eager allocation");
  require(!renderer.reserveCpuWorkerGrant(1,80*mib+1), "oversized grant");
@@ -187,11 +187,12 @@ int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
 
  BrushPublicationProbe brushPublication;
  runtime::RuntimeCompositionCore core;require(core.openDocument(s.document_id),"open");require(core.restoreSnapshotBeforeSurface(s,{s.document_id,s.document_revision,s.recovery_frontier,s.checkpoint_digest},1)==runtime::DocumentRestoreStatus::kRestored,"restore");
- auto& editor=core.qualificationRuntime();ink_playground::InkPlaygroundHistoryTestAccess::profile(editor);
+ auto& editor=core.qualificationRuntime();
  if (mode == "quota32") {
-  auto profile=editor.renderCacheOptions();
-  require(profile.selectLargeWindowsWebSurface() && core.configureDiagnosticCache(profile), "set large profile");
-  verifyWindowsWebGrants(editor.renderCacheOptions());
+  verifyDefaultGrants(editor.renderCacheOptions());
+ } else {
+  // The original fixtures exercise a deliberately constrained 256/512 MiB budget.
+  ink_playground::InkPlaygroundHistoryTestAccess::profile(editor);
  }
  if (mode == "ienreuse")
   require(editor.selectBrushProfile("round-handdrawn", 7), "select V7 for the erase handoff");
