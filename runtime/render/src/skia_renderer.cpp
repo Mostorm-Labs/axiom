@@ -1214,6 +1214,7 @@ bool SkiaRenderer::retireOptionalEraseWork(std::size_t bytes) noexcept {
     if (preparedGeometry_) while (preparedGeometry_->reclaimUnused()) {}
     pollGpuRetirements();
     if (available()!=Availability::kUnavailable) return true;
+    eraseInkSource_.reset();
     navigationCache_.reset();
     navigationTiles_.reset();
     return available()!=Availability::kUnavailable;
@@ -2141,7 +2142,7 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
     // One optional display per immutable demand. Never complete a
     // canonical receipt or advance the working-set cursor with it.
     const auto feedbackSource = retained && !reuse && erase && erase->cuts &&
-        entryCount > renderCacheOptions_.maxEntries ? navigationCache_ : nullptr;
+        entryCount > renderCacheOptions_.maxEntries ? (navigationCache_ ? navigationCache_ : eraseInkSource_) : nullptr;
     if (feedbackSource && !retainedAcquisition &&
         (!selectionOverlay || feedbackBare(selectionOverlay)) &&
         feedbackSource->context == gpuContext &&
@@ -2199,6 +2200,7 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
                 // Wait for their real completion before sacrificing feedback.
                 if(internal::releasedQuotaSatisfies(*resourceBudget_,renderCacheOptions_.sharedMaxBytes,bytes))return;
                 overviewPreparation_.reset();
+                eraseInkSource_.reset();
                 navigationFallback_.reset();
                 if(internal::releasedQuotaSatisfies(*resourceBudget_,renderCacheOptions_.sharedMaxBytes,bytes))return;
                 navigationCache_.reset();
@@ -2243,6 +2245,7 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
         provider.release();return execution.rejected()?BackendSubmissionResult::rejected("execution target rejected"):BackendSubmissionResult::retry("coverage target pending");
     }
     if(result.code==BackendSubmissionCode::kAccepted && !retainedAcquisition){
+        eraseInkSource_.reset();
         AXIOM_FRAME_TIMING_SCOPE(snapshotTiming,navigation_snapshot);
         try {
             const auto bytes=std::uint64_t(metrics.physicalWidth)*metrics.physicalHeight*4;
@@ -2807,7 +2810,28 @@ bool SkiaRenderer::setRenderCacheOptions(RenderCacheOptions options) {
     feedbackMisses_.clear();feedbackMissMetadata_.reset();localSelection_.clear();localExact_.reset();cpuPathHandoffs_.clear();eraseQueries_.reset();clearRenderCache();if(resourceBudget_)resourceBudget_->close();gpuRetirements_.reset();resourceBudget_.reset();sourceRetention_.reset();preparedGeometry_.reset();renderCacheOptions_=options;
     return true;
 }
+void SkiaRenderer::refreshImageAndFontResources() noexcept {
+    // Adding an image invalidates all resource-dependent pixels. The last
+    // presented dense ink-only frame has no external image/font inputs.
+    // Transfer its existing leases, without allocating or promoting it to
+    // a valid navigation plane in the new epoch.
+    auto ink = std::move(eraseInkSource_);
+    if (navigationCache_ && navigationCache_->sceneCacheFrame && navigationCache_->sources &&
+        navigationCache_->capturedEntries > renderCacheOptions_.maxEntries &&
+        !navigationCache_->eraseTail && !navigationCache_->eraseBackdrop &&
+        std::all_of(navigationCache_->sources->entries.begin(), navigationCache_->sources->entries.end(),
+            [](const auto& entry) {
+                return std::holds_alternative<CompactStrokeReferenceCommand>(entry.command) &&
+                       entry.record.directDependencies.empty() && !entry.record.textLayout;
+            }))
+        ink = std::move(navigationCache_);
+    invalidatePresentationResources();
+    if (ink) ink->resource = resourceEpoch_;
+    eraseInkSource_ = std::move(ink);
+}
+
 void SkiaRenderer::clearRenderCache() noexcept {
+    eraseInkSource_.reset();
     validatedDemand_.reset();
     overviewPreparation_.reset();
     discardEraseOverview();
@@ -2836,7 +2860,7 @@ std::uint64_t SkiaRenderer::reserveCpuWorkerGrant(std::uint64_t executor,std::si
             // leases stay charged until their existing completion callbacks.
             if(renderCache_)renderCache_->releaseMaterialSources();
             overviewPreparation_.reset();
-            navigationFallback_.reset();navigationCache_.reset();
+            eraseInkSource_.reset();navigationFallback_.reset();navigationCache_.reset();
             if(preparedGeometry_)while(preparedGeometry_->reclaimUnused()){}
             if(gpuRetirements_)gpuRetirements_->service();
             token=resourceBudget_->reserve(resources::ResourceClass::kRecorded,bytes,true);
@@ -3721,6 +3745,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
                 if(internal::releasedQuotaSatisfies(*resourceBudget_,renderCacheOptions_.sharedMaxBytes,bytes))return;
                 // Live feedback reclaims only after a real admission denial.
                 // Prefer disposable tiles to qualified wide-view planes.
+                eraseInkSource_.reset();
                 if(const auto tiles=navigation.lock())tiles->reclaimForExact(resourceBudget_,
                     renderCacheOptions_.sharedMaxBytes,bytes,frame,providerIdentity,resourceEpoch_,true);
                 if(internal::releasedQuotaSatisfies(*resourceBudget_,renderCacheOptions_.sharedMaxBytes,bytes))return;

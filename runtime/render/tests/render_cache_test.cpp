@@ -272,6 +272,9 @@ void checkCommittedEraseHandoff() {
         entry.record.eraseMasks.push_back({ObjectId::fromUint64(++priorId),previous});
     settle(make(1));
     const auto before = pixels(target);
+    // Manifest commit and resource availability both invalidate render caches.
+    renderer.refreshImageAndFontResources();
+    renderer.refreshImageAndFontResources();
     unsigned maskId = 100;
     for (unsigned x : {60,120,180}) {
         semantic::SweptCircleMask mask;

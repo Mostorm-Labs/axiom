@@ -792,7 +792,7 @@ bool CanvasEditingRuntime::refreshResourceDerivedState(bool restoredResourcesRea
   // ResourceProvider generations are external to the semantic Scene. Refresh
   // the renderer-owned resource epoch as well, so retained navigation image
   // tiles cannot outlive a replaced image/font payload.
-  skiaRenderer_.setImageResolver(imageResolver_);
+  skiaRenderer_.refreshImageAndFontResources();
   previewRenderer_.setImageResolver(imageResolver_);
   if (sceneCoordinator_ != nullptr && textLayoutService_ != nullptr) {
     const auto refreshed = sceneCoordinator_->refreshTextResources();

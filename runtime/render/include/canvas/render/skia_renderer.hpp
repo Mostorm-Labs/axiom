@@ -70,6 +70,7 @@ class SkiaRenderer final {
     explicit SkiaRenderer(ImageResourceResolver* images) : SkiaRenderer() { images_ = images; }
     void invalidatePresentationResources() noexcept { ++resourceEpoch_; clearRenderCache(); }
     void setImageResolver(ImageResourceResolver* images) noexcept { images_ = images; invalidatePresentationResources(); }
+    void refreshImageAndFontResources() noexcept;
     [[nodiscard]] BackendSubmissionResult renderFrame(
         SkiaSurfaceProvider& provider, const FramePlan& plan,
         const EditingOverlay* selectionOverlay = nullptr,
@@ -260,6 +261,9 @@ class SkiaRenderer final {
     std::shared_ptr<NavigationCache> pendingNavigation_;
     bool presentPendingNavigation(SkiaSurfaceProvider&,const CanonicalViewportTransform&,const FrameState&,const NavigationBackgroundQuery&,const FramePlan&,const TransientDisplayIdentity&,bool canonical);
     std::shared_ptr<NavigationCache> navigationCache_;
+    // Only the already charged ink plane may survive an image/font refresh.
+    // Never eligible for navigation, canonical replay or receipts.
+    std::shared_ptr<NavigationCache> eraseInkSource_;
     std::shared_ptr<NavigationCache> navigationFallback_;
     mutable std::shared_ptr<resources::ResourceBudgetManager> resourceBudget_;
     struct CpuGrant {std::uint64_t executor;resources::ResourceLease lease;std::size_t bytes;};
