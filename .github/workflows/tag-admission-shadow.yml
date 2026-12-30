@@ -15,7 +15,7 @@ jobs:
       github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
       github.run_attempt == 1 && github.actor == 'luckievan' && github.triggering_actor == github.actor
     runs-on: ubuntu-24.04
-    environment: axiom-release
+    environment: axiom-release-preflight
     outputs:
       read_only_proof: ${{ steps.verify.outputs.read_only_proof }}
     steps:

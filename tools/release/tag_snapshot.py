@@ -68,10 +68,14 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
         if not isinstance(rules, list) or len(rules) >= 100:
             raise ValueError("Incomplete ruleset listing")
         rulesets = [api("rulesets/" + str(item["id"])) for item in rules]
-        environment = api("environments/" + tag_admission.ENVIRONMENT)
-        policy = api("environments/" + tag_admission.ENVIRONMENT + "/deployment-branch-policies?per_page=100")
         tag_admission.immutable_tags(rulesets)
-        tag_admission.protected_environment(environment, policy)
+        environments = {}
+        for name in tag_admission.FIXED_ENVIRONMENTS:
+            info = api("environments/" + name)
+            policies = api("environments/" + name + "/deployment-branch-policies?per_page=100")
+            tag_admission.protected_environment(info, policies, name)
+            environments[name] = (info, policies)
+        environment, policy = environments[tag_admission.ENVIRONMENT]
         releases = api("releases?per_page=100")
         if not isinstance(releases, list) or len(releases) >= 100:
             raise ValueError("Incomplete release listing")

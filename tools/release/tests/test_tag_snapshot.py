@@ -35,10 +35,11 @@ class TagSnapshot(unittest.TestCase):
                     "display_title": f"verify #18 main {base} {tested} 6 linux"}]},
             "rulesets?includes_parents=false&per_page=100": [{"id": 3}],
             "rulesets/3": fixture.args["rulesets"][0],
-            "environments/axiom-release": fixture.args["environment"],
-            "environments/axiom-release/deployment-branch-policies?per_page=100": fixture.args["policies"],
             "releases?per_page=100": [],
         }
+        for name in tag_admission.FIXED_ENVIRONMENTS:
+            self.paths["environments/" + name] = fixture.args["environment"] | {"name": name}
+            self.paths["environments/" + name + "/deployment-branch-policies?per_page=100"] = fixture.args["policies"]
 
     def run_snapshot(self, event=None):
         def read(path):
@@ -61,7 +62,7 @@ class TagSnapshot(unittest.TestCase):
         for path, value in (("branches/main", {"commit": {"sha": "f" * 40}}),
                             ("commits/" + self.fixture.sha + "/pulls", []),
                             ("rulesets?includes_parents=false&per_page=100", [{}] * 100),
-                            ("environments/axiom-release", {}),
+                            ("environments/axiom-release-producer", {}),
                             ("releases?per_page=100", [{}] * 100)):
             previous = self.paths[path]
             self.paths[path] = value

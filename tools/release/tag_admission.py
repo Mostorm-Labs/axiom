@@ -13,7 +13,9 @@ from tools.ci import version_scope
 
 REPOSITORY = "Mostorm-Labs/axiom"
 REPOSITORY_ID = 1306396623
-ENVIRONMENT = "axiom-release"
+ENVIRONMENT = "axiom-release-publish"
+FIXED_ENVIRONMENTS = ("axiom-release-preflight", "axiom-release-producer",
+                      "axiom-release-verify", ENVIRONMENT)
 SEMVER = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 SHA = r"[0-9a-f]{40}"
 
@@ -23,8 +25,8 @@ def require(condition):
         raise ValueError("Release admission rejected")
 
 
-def protected_environment(info, policies):
-    require(info["name"] == ENVIRONMENT and info["can_admins_bypass"] is False)
+def protected_environment(info, policies, name=ENVIRONMENT):
+    require(name in FIXED_ENVIRONMENTS and info["name"] == name and info["can_admins_bypass"] is False)
     require(info["deployment_branch_policy"] == {"protected_branches": False, "custom_branch_policies": True})
     require({r["type"] for r in info["protection_rules"]} == {"branch_policy"})
     entries = policies["branch_policies"]

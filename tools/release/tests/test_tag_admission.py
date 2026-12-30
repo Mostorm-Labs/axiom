@@ -16,7 +16,7 @@ class TagAdmission(unittest.TestCase):
                          sha=self.sha, deleted=False, forced=False),
             tag_object={"tag": "v3.1.0", "object": {"type": "commit", "sha": self.sha}},
             main_sha=self.sha, version="3.1.0", tested=self.tested, checks=17,
-            environment={"name": "axiom-release", "can_admins_bypass": False,
+            environment={"name": tag_admission.ENVIRONMENT, "can_admins_bypass": False,
                          "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
                          "protection_rules": [{"type": "branch_policy"}]},
             policies={"total_count": 1, "branch_policies": [{"type": "tag", "name": "v*"}]},
