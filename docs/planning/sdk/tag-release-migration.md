@@ -87,6 +87,13 @@ artifact belongs to that attempt. A partially successful publication must not
 be replaced with a new Build: use same-batch recovery instead. No path moves a
 tag, overwrites different published bytes or combines attempts.
 
+The SDK reusable workflow fails closed when a formal build lacks its verified
+production, cleanup or ready proof; new tag callers also require successful
+publication and notification. A retry on an existing immutable tag loads the
+caller workflow from that tag, so it does not gain a caller-level assertion
+added later on main. Operators must inspect the exact publisher and notification
+jobs and their receipts even if that older caller reports success.
+
 ## Same-batch recovery and notification
 
 The manual **Recover verified release batch** workflow runs from `main`. For

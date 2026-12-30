@@ -511,7 +511,8 @@ class SignedReceipt(TestCase):
 
     def test_pre_tag_policy_and_isolation_on_the_checked_workflows(self):
         import re
-        target = 'v' + delivery.read_identity(delivery.REPO)['version']
+        # Historical protected-slot contract remains pinned to its actual release.
+        target = 'v2.12.2'
         suffix = target[1:].replace('.', '')
         execute = (delivery.REPO / '.github/workflows/sdk-execute.yml').read_text()
         wrapper = (delivery.REPO / '.github/workflows/sdk-preview-release.yml').read_text()
@@ -554,7 +555,9 @@ class SignedReceipt(TestCase):
             'variables', [dict(name=k, value=v) for k, v in variables.items()])
         def check():
             receipt.check_controls('luckievan', ENV['AXIOM_RECIPIENT'], public)
-        with patch.object(receipt, 'api', side_effect=paths.__getitem__):
+        legacy_packages = {receipt.registry.WEB: '2.12.2', receipt.registry.PROTOCOL: '2.12.2'}
+        with patch.object(receipt, 'api', side_effect=paths.__getitem__), \
+                patch.object(receipt.registry, 'coordinates', return_value=legacy_packages):
             check()
             key = 'environments/axiom-release-' + suffix + '/variables?per_page=100'
             for mode, targets in [('02','02'),('03','03'),('local-first','02,03'),('03','02')]:
