@@ -55,7 +55,7 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
         matches = [entry for entry in runs if entry.get("head_branch") == tag]
         if (sum(type(entry.get("id")) is int and entry["id"] == event["run_id"] for entry in matches) != 1
                 or any(type(entry.get("id")) is not int or entry.get("status") not in
-                       ("queued", "in_progress", "waiting", "pending", "completed") for entry in matches)
+                       ("queued", "in_progress", "waiting", "pending", "requested", "completed") for entry in matches)
                 or any(entry["id"] != event["run_id"] and entry["status"] != "completed" for entry in matches)):
             raise ValueError("Concurrent or missing tag release run")
         # Require a single annotated tag object bound to this event's revision.

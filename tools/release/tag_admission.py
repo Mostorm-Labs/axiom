@@ -70,7 +70,7 @@ def admit(*, context, tag_object, main_sha, main_contains_sha, version, tested, 
         require(tag_object["tag"] == tag and tag_object["object"]["type"] == "commit"
                 and tag_object["object"]["sha"] == sha)
         protected_environment(environment, policies)
-        require(isinstance(releases, list) and not any(r["draft"] or r["tag_name"] == tag for r in releases))
+        require(isinstance(releases, list) and not any(r["tag_name"] == tag for r in releases))
         coordinates = registry_preflight.coordinates()
         require(coordinates[registry_preflight.WEB] == version
                 and coordinates[registry_preflight.PROTOCOL] == version)

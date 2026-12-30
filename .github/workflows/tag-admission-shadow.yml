@@ -28,10 +28,18 @@ jobs:
           script: |
             const {data: main} = await github.rest.repos.getCommit({...context.repo, ref:'refs/heads/main'})
             const {data: tag} = await github.rest.repos.getCommit({...context.repo, ref:context.ref})
-            if (context.payload.deleted || context.payload.forced || main.sha !== context.sha || tag.sha !== context.sha ||
+            if (context.payload.deleted || context.payload.forced || tag.sha !== context.sha ||
                 process.env.CONTROL_SHA !== main.sha || process.env.CONTROL_REF !==
                 'Mostorm-Labs/axiom/.github/workflows/tag-admission-shadow.yml@refs/heads/main')
               throw Error('Untrusted tag or control revision')
+            if (main.sha !== context.sha) {
+              const {data: comparison} = await github.rest.repos.compareCommitsWithBasehead({
+                ...context.repo, basehead: `${context.sha}...${main.sha}`, per_page: 1
+              })
+              if (comparison.status !== 'ahead' || comparison.base_commit.sha !== context.sha ||
+                  comparison.merge_base_commit.sha !== context.sha)
+                throw Error('Tagged commit is not an ancestor of main')
+            }
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}

@@ -54,7 +54,7 @@ class TagAdmission(unittest.TestCase):
         variants = []
         for key, value in (("policies", {}), ("environment", {}),
                            ("package_status", {}), ("releases", [{"draft": False, "tag_name": "v3.1.0"}]),
-                           ("releases", [{"draft": True, "tag_name": "v2.0.0"}])):
+                           ("releases", [{"draft": True, "tag_name": "v3.1.0"}])):
             args = copy.deepcopy(self.args)
             args[key] = value
             variants.append(args)
@@ -67,6 +67,11 @@ class TagAdmission(unittest.TestCase):
         for args in variants:
             with self.subTest(args=args), self.assertRaises(ValueError):
                 self.admit(args)
+
+    def test_unrelated_draft_does_not_block_a_new_release(self):
+        args = copy.deepcopy(self.args)
+        args['releases'] = [{'draft': True, 'tag_name': 'v2.0.0'}]
+        self.assertEqual(self.admit(args)['version'], '3.1.0')
 
     def test_pr_verifier_failure_and_unrelated_merge_rejected(self):
         def reject(*_):
