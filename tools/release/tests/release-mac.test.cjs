@@ -671,8 +671,9 @@ test('CI-01 requires a single live assignment and exact tag and main before chec
     .split('          script: |\n')[1].split('      - id: source')[0]
   const verify = new AsyncFunction('github','context',body)
   const ctx = {runId:77,sha:'abc',ref:'refs/tags/v9.8.7'}
-  const job = {run_id:77,run_attempt:1,runner_id:464,runner_name:'windows-ci-01',
-    runner_group_name:'windows-build-signing',head_sha:'abc',status:'in_progress',name:'sdk / Build and verify windows'}
+  const job = {id:9,run_id:77,run_attempt:1,runner_id:464,runner_name:'windows-ci-01',
+    runner_group_name:'windows-build-signing',head_sha:'abc',status:'in_progress',name:'sdk / Build and verify windows',
+    labels:['self-hosted','Windows','X64','build','windows-ci-01']}
   const check = (jobs,stale) => verify({
     request:async()=>({data:{total_count:jobs.length,jobs}}),
     rest:{repos:{getCommit:async({ref})=>({data:{sha:ref===stale?'old':ctx.sha}})}}

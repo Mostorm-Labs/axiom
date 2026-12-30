@@ -1227,14 +1227,30 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
-            const {data} = await github.request(
-              'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
-              {...context.repo, run_id:context.runId, attempt_number:1, per_page:100})
-            const active = data.jobs.filter(j => j.status === 'in_progress' && j.name === 'sdk / Build and verify windows')
-            if (data.total_count !== data.jobs.length || active.length !== 1 ||
+            let jobs
+            for (let retry=0; retry<3 && !jobs; retry++) {
+              const all = []
+              let total, complete = true
+              do {
+                const {data} = await github.request(
+                  'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
+                  {...context.repo, run_id:context.runId, attempt_number:1, per_page:100, page:1 + all.length / 100})
+                total ??= data.total_count
+                if (!Number.isInteger(total) || total < 0 || data.total_count !== total ||
+                    data.jobs.length !== Math.min(100,total-all.length)) { complete = false; break }
+                all.push(...data.jobs)
+              } while (all.length < total)
+              if (complete && all.every(j=>Number.isSafeInteger(j.id) && j.id > 0) &&
+                  new Set(all.map(j=>j.id)).size === all.length) jobs = all
+              else if (retry < 2) await new Promise(resolve=>setTimeout(resolve,500))
+            }
+            if (!jobs) throw Error('Incomplete CI-01 job listing')
+            const active = jobs.filter(j => j.status === 'in_progress' && j.name === 'sdk / Build and verify windows')
+            if (active.length !== 1 ||
                 active[0].run_id !== context.runId || active[0].run_attempt !== 1 ||
                 active[0].runner_id !== 464 || active[0].runner_name !== 'windows-ci-01' ||
-                active[0].runner_group_name !== 'windows-build-signing' || active[0].head_sha !== context.sha)
+                active[0].runner_group_name !== 'windows-build-signing' || active[0].head_sha !== context.sha ||
+                !['self-hosted','Windows','X64','build','windows-ci-01'].every(label=>active[0].labels?.includes(label)))
               throw Error('Unverified CI-01 assignment')
             for (const ref of ['refs/heads/main', context.ref]) {
               const {data} = await github.rest.repos.getCommit({...context.repo, ref})
