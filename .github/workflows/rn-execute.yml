@@ -661,6 +661,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: &validation-source
           ref: ${{ github.sha }}
+          fetch-depth: ${{ inputs.role == 'g1' && 0 || 1 }}
           persist-credentials: false
           path: w${{ github.run_id }}
           sparse-checkout-cone-mode: false
@@ -716,6 +717,18 @@ jobs:
             const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
             await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
 
+      - name: Verify G1 commit history and pinned baseline descriptor
+        if: inputs.role == 'g1'
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          git cat-file -e e7a0581706b4e4370fd397ccffef81aa84e48a27^{commit}
+          git merge-base --is-ancestor e7a0581706b4e4370fd397ccffef81aa84e48a27 HEAD
+          git show e7a0581706b4e4370fd397ccffef81aa84e48a27:schema/axiom/v1/descriptor/descriptor.lock.pb \
+            | shasum -a 256 | grep -q '^ca3d93f126d32f22d4972e8c019f16e7e6b41068a69db9cd09f9dbf2d5547239  -'
       - name: Stage pinned consumer inputs
         if: inputs.role == 'g1' || inputs.role == 'protocol' || inputs.role == 'web'
         working-directory: w${{ github.run_id }}

@@ -223,8 +223,10 @@ test('publication references require protected publication, validation gets at m
   }
   for (const inputs of [{},{protocol_validate:true}]) {
     assert.deepEqual(forward(entry,main,inputs),markers([store]))
-    assert.deepEqual(forward(entry,{...main,ref_protected:false},inputs),markers([store]))
   }
+  assert.deepEqual(forward(entry,{...main,ref_protected:false},{}),markers([store]))
+  // Unprotected protocol_validate never receives private store credentials.
+  assert.deepEqual(forward(entry,{...main,ref_protected:false},{protocol_validate:true}),{})
   for (const inputs of [{publish_release:true},{protocol_publish:true},{web_preview:'publish'}])
     assert.deepEqual(forward(entry,{...main,ref:'refs/heads/topic'},inputs),{})
   for (const inputs of [{browser_probe_only:true},{web_preview:'validate'}])

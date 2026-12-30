@@ -421,6 +421,20 @@ test('isolated RELEASE G1 requires the pinned commit and full history before res
   assert.equal(check('full', head), 0)
   assert.notEqual(check('full', git('-C','full','rev-parse','HEAD^')), 0)
   assert.notEqual(check('shallow', head), 0)
+  // Standalone G1 validation checkout (including retries) must also fetch full history and verify the pinned baseline descriptor.
+  const valJob = rn.split('\n  validation:\n')[1]
+  assert.match(valJob, /with: &validation-source\n          ref: \$\{\{ github\.sha \}\}\n          fetch-depth: \$\{\{ inputs\.role == 'g1' && 0 \|\| 1 \}\}/)
+  assert.equal((valJob.match(/with: \*validation-source/g) || []).length, 2)
+  assert.match(valJob, /Verify G1 commit history and pinned baseline descriptor[\s\S]*git rev-parse --is-shallow-repository[\s\S]*git cat-file -e e7a0581706b4e4370fd397ccffef81aa84e48a27\^\{commit\}[\s\S]*git merge-base --is-ancestor e7a0581706b4e4370fd397ccffef81aa84e48a27 HEAD[\s\S]*ca3d93f126d32f22d4972e8c019f16e7e6b41068a69db9cd09f9dbf2d5547239/)
+  const valGuard = valJob.split('name: Verify G1 commit history and pinned baseline descriptor\n')[1].split('        run: |\n')[1].split('\n      - name: Stage pinned consumer inputs')[0]
+  const g1Check = (dir, sha) => spawnSync('bash',['-ec',valGuard],{cwd:path.join(root,dir), env:{...process.env, GITHUB_SHA:sha}}).status
+  // Both full and shallow synthetic repos lack the pinned e7a05817 baseline commit and must fail closed.
+  assert.notEqual(g1Check('full', head), 0)
+  assert.notEqual(g1Check('shallow', head), 0)
+  // Real repository checkout has e7a05817 as an ancestor of HEAD with the exact pinned descriptor SHA-256.
+  const repoRoot = path.resolve(root, '..')
+  const realHead = spawnSync('git',['rev-parse','HEAD'],{cwd:path.resolve(__dirname,'../../..'),encoding:'utf8'}).stdout.trim()
+  assert.equal(spawnSync('bash',['-ec',valGuard],{cwd:path.resolve(__dirname,'../../..'), env:{...process.env, GITHUB_SHA:realHead}}).status, 0)
 })
 
 test('protected non-Apple work requires a hosted Linux x64 assignment before checkout', async () => {
@@ -502,7 +516,13 @@ test('protected non-Apple work requires a hosted Linux x64 assignment before che
   assert.match(protoJob, /test "\$GITHUB_REF_PROTECTED" = true[\s\S]*test -n "\$AXIOM_STORE_TOKEN"[\s\S]*portable_delivery PUT protocol/)
   const unprotJob = sdk.split('\n  protocol-validate-check:\n')[1].split('\n  protocol-candidate:\n')[0]
   assert.match(unprotJob, /runs-on: ubuntu-24\.04\n/)
-  assert.doesNotMatch(unprotJob, /secrets\.|environment:|AXIOM_STORE_TOKEN|portable_delivery|Verified protocol SHA256|upload-artifact/)
+  assert.doesNotMatch(unprotJob, /secrets\.|environment:|AXIOM_STORE_TOKEN:|portable_delivery|Verified protocol SHA256|upload-artifact/)
+  // Trusted control staging must happen from guard/ BEFORE target checkout, and target execution must never receive github.token.
+  assert.ok(unprotJob.indexOf('guard/tools/release/stage_locked_assets.py') > 0)
+  assert.ok(unprotJob.indexOf('guard/tools/release/stage_locked_assets.py') < unprotJob.indexOf('path: w${{ github.run_id }}'))
+  assert.match(unprotJob, /python3 -I -B guard\/tools\/release\/stage_locked_assets\.py --semantic-only linux-x86_64[\s\S]*rm -rf guard/)
+  assert.doesNotMatch(unprotJob.split('path: w${{ github.run_id }}')[1], /github\.token|READ_TOKEN:/)
+  assert.match(unprotJob.split('path: w${{ github.run_id }}')[1], /unset GH_TOKEN GITHUB_TOKEN READ_TOKEN AXIOM_STORE_TOKEN/)
   // Replay the credential-free protocol-validate-check pre-checkout script on unprotected main and feature branches.
   const unprotScript = unprotJob.split('          script: |\n')[1].split('\n      - uses: actions/setup-python')[0]
   const unprotCheck = new AsyncFunction('github','context','core','process',unprotScript)

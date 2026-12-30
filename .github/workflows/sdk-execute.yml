@@ -206,6 +206,21 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
+      - name: Checkout trusted staging tool from main
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools/release
+          path: guard
+      - name: Stage locked Semantic inputs from trusted control revision
+        env:
+          READ_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C guard rev-parse HEAD)" = "${{ fromJSON(toJSON(job)).workflow_sha }}"
+          python3 -I -B guard/tools/release/stage_locked_assets.py --semantic-only linux-x86_64
+          rm -rf guard
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
@@ -232,26 +247,25 @@ jobs:
         working-directory: w${{ github.run_id }}
         shell: bash
         run: |
+          unset GH_TOKEN GITHUB_TOKEN READ_TOKEN AXIOM_STORE_TOKEN AXIOM_NPM_TOKEN WECOM_ROBOTS_KEY NODE_AUTH_TOKEN NPM_TOKEN
           source .github/routing/hosted-linux.sh
           for key in HOME TMPDIR SSL_CERT_FILE NPM_CONFIG_USERCONFIG NPM_CONFIG_CACHE AXIOM_SDK_STORE; do
             echo "$key=${!key}" >> "$GITHUB_ENV"
           done
           echo "$root/v/bin" >> "$GITHUB_PATH"
           echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
-      - name: Stage locked Semantic inputs
-        working-directory: w${{ github.run_id }}
-        env:
-          READ_TOKEN: ${{ github.token }}
-        run: python tools/release/stage_locked_assets.py --semantic-only linux-x86_64
       - name: Build fixtures and test the packed protocol without retaining a candidate
         working-directory: w${{ github.run_id }}
         env:
           AXIOM_PROTOCOL_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
           PROTOCOL_WEB_PREVIEW: 'false'
-        run: python tools/ci/protocol_package.py
+        shell: bash
+        run: |
+          unset GH_TOKEN GITHUB_TOKEN READ_TOKEN AXIOM_STORE_TOKEN AXIOM_NPM_TOKEN WECOM_ROBOTS_KEY NODE_AUTH_TOKEN NPM_TOKEN
+          python tools/ci/protocol_package.py
       - name: Remove isolated protocol validation checkout
         if: always()
-        run: rm -rf "w$GITHUB_RUN_ID" "$RUNNER_TEMP/axiom-tools-$GITHUB_RUN_ID"
+        run: rm -rf guard "w$GITHUB_RUN_ID" "$RUNNER_TEMP/axiom-tools-$GITHUB_RUN_ID" "$RUNNER_TEMP/mirror-$GITHUB_RUN_ID"
 
   protocol-candidate:
     if: >-
@@ -578,7 +592,7 @@ jobs:
           HANDOFF: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.0' && github.ref_protected && secrets.AXIOM_XFER_2120_36A5098CA5FD4E8CA9BF347A342A2760 != '' }}
           SIGNER: ${{ vars.AXIOM_REGISTRY_SIGNER }}
           PIN: ${{ vars.AXIOM_REGISTRY_TOOL_SHA256 }}
-          STORAGE: ${{ secrets.AXIOM_STORE_TOKEN != '' }}
+          STORAGE: ${{ !(inputs.protocol_validate && !github.ref_protected) && secrets.AXIOM_STORE_TOKEN != '' }}
           NPM: ${{ secrets.AXIOM_NPM_TOKEN != '' }}
           NOTIFY: ${{ secrets.WECOM_ROBOTS_KEY != '' }}
         run: |
