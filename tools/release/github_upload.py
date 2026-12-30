@@ -20,6 +20,16 @@ class GitHubUpload:
         self.connection = connection
 
     def request(self, host, method, path, body, headers, expected_status):
+        upload_path = '/repos/Mostorm-Labs/axiom/releases/' + str(self.release_id) + '/assets?name='
+        publish_path = '/repos/Mostorm-Labs/axiom/releases/' + str(self.release_id)
+        upload_request = (host == 'uploads.github.com' and method == 'POST' and path.startswith(upload_path)
+                          and bool(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', path[len(upload_path):]))
+                          and expected_status == 201)
+        publish_request = (host == 'api.github.com' and method == 'PATCH' and path == publish_path
+                           and body == b'{"draft":false}' and expected_status == 200)
+        if (not (upload_request or publish_request) or not isinstance(headers, dict)
+                or any(key.lower() in ('authorization', 'host') for key in headers)):
+            raise ValueError('Invalid GitHub release operation')
         connection = self.connection(host, timeout=240)
         try:
             connection.request(method, path, body=body, headers={

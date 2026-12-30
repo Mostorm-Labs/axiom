@@ -57,6 +57,11 @@ class Upload(unittest.TestCase):
         self.assertEqual((connection.host, method, path, body),
                          ('api.github.com', 'PATCH', '/repos/Mostorm-Labs/axiom/releases/42', b'{"draft":false}'))
 
+    def test_request_cannot_forward_token_to_an_arbitrary_host(self):
+        with self.assertRaises(ValueError):
+            self.transport.request('evil.example', 'POST', '/assets?name=sdk.zip', b'bytes', {}, 201)
+        self.assertFalse(self.instances)
+
     def test_bad_names_empty_payload_and_untrusted_response_fail(self):
         for name in ('../sdk.zip', '', 'x?y', 'x/y'):
             with self.subTest(name=name), self.assertRaises(ValueError):

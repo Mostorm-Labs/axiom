@@ -13,6 +13,14 @@ class GitHubRead:
         self.connection = connection
 
     def request(self, host, path, *, token, accept, limit):
+        storage = (r'productionresults[a-z0-9]+\.blob\.core\.windows\.net|'
+                   r'results-receiver\.actions\.githubusercontent\.com|'
+                   r'release-assets\.githubusercontent\.com|objects\.githubusercontent\.com')
+        if (not isinstance(path, str) or not re.fullmatch(r'/[!-~]*', path)
+                or (token and (host != 'api.github.com' or token != self.token))
+                or (not token and not re.fullmatch(storage, host))
+                or type(limit) is not int or not 1 <= limit <= 16*1024**2):
+            raise ValueError('Invalid GitHub read operation')
         connection = self.connection(host, timeout=30)
         try:
             headers = {'User-Agent': 'axiom-release', 'Accept': accept}

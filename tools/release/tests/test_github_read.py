@@ -59,6 +59,11 @@ class Read(unittest.TestCase):
             self.reader.artifact(7)
         self.assertNotIn('Authorization', self.calls[-1][3])
 
+    def test_request_cannot_forward_token_to_untrusted_host(self):
+        with self.assertRaises(ValueError):
+            self.reader.request('evil.example', '/x', token='synthetic-token', accept='application/json', limit=100)
+        self.assertFalse(self.calls)
+
     def test_no_arbitrary_api_or_bad_identity(self):
         for path in ('../other', 'releases/x#bad', 'https://evil'):
             with self.subTest(path=path), self.assertRaises(ValueError):
