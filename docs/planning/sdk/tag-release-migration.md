@@ -47,7 +47,9 @@ selected. A private registry 404 alone cannot distinguish a nonexistent package
 from lack of permission: ambiguous responses stop admission. An administrator
 must establish visibility and create/provision an actually new selected package
 once under the registry's normal controlled process, after independently
-confirming both nonexistence and creation permission. There is no per-version
+confirming both nonexistence and creation permission. Provision a legitimate
+earlier version without occupying the candidate version, and verify that the
+scoped publisher can read and write the package. There is no per-version
 first-publication acknowledgement or hardcoded `2.3.0` sample. Inaccessible or
 unknown packages must never be treated as free. Verify this procedure with the
 actual registry before cutover.
