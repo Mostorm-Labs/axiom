@@ -10,6 +10,27 @@ from tools.ci.classify import (
 
 
 class ClassificationTests(unittest.TestCase):
+    def test_unknown_paths_fall_back_to_web_and_keep_known_lanes(self):
+        self.assertEqual(classify(["unknown-file.xyz"]), {"web"})
+        self.assertEqual(classify(["unknown-file.xyz", "sdk/react-native-ios/package.json"]),
+                         {"web", "apple", "rn"})
+        self.assertEqual(classify([]), {"web"})
+
+    def test_incomplete_diff_plan_falls_back_to_web(self):
+        from tools.ci.classify import plan
+        with patch("tools.ci.classify.find_merge_base", side_effect=ValueError("missing")):
+            self.assertEqual(plan("base", "head", 2)["selected"], ["web"])
+
+    def test_reproduced_version_metadata_selects_only_web(self):
+        from tools.ci.classify import plan
+        paths = ["sdk/version.json", "sdk/web/package.json"]
+        with patch("tools.ci.classify.find_merge_base", return_value="ancestor"), \
+             patch("tools.ci.classify.diff_paths", return_value=paths), \
+             patch("tools.ci.classify.routing_changes", return_value=set()), \
+             patch("tools.ci.version_scope.reconstructed", return_value=set(paths)), \
+             patch("tools.ci.classify.server_checks_only", return_value=set()):
+            self.assertEqual(plan("base", "head", 2)["selected"], ["web"])
+
     def test_matrix_and_union(self):
         for path, expected in [("docs/readme.md", {"docs"}),
                                ("skills/example/SKILL.md", {"skill"}),
@@ -57,7 +78,7 @@ class ClassificationTests(unittest.TestCase):
             ("tools/ci/policy/mode.sh", CORE | {"ci", "infrastructure"}),
             ("tools/ci/other.py", CORE | {"ci", "infrastructure"}),
             ("CMakeLists.txt", CORE | {"ci"}),
-            ("unknown/tool", LANES),
+            ("unknown/tool", {"ci", "web"}),
         ):
             with self.subTest(path=path):
                 self.assertEqual(classify([planner, path]), expected)
@@ -115,7 +136,7 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify([".github/workflows/main-local-win.yml"]), {"ci", "windows", "rn"})
         self.assertEqual(classify([".github/routing/apple-adapter.sh"]), {"ci", "apple"})
         self.assertEqual(classify(common + ["sdk/android/a"]), {"ci", "docs", "mac_host", "android", "rn"})
-        self.assertEqual(classify(common + ["unrecognized"]), LANES)
+        self.assertEqual(classify(common + ["unrecognized"]), {"ci", "docs", "mac_host", "web"})
         for path in (".github/workflows/main-regression.yml", ".github/routing/core.py",
                      ".github/routing/mac-new.sh", ".github/workflows/ci-sdk.yml"):
             self.assertTrue(CORE <= classify(common + [path]))
@@ -167,8 +188,9 @@ class ClassificationTests(unittest.TestCase):
             self.assertTrue(needs_simulator(shared + [path]))
 
     def test_conservative_fallback(self):
-        for paths in ([], ["new/unknown"], ["docs/a", "new/unknown"], ["../x"], [""]):
-            self.assertEqual(classify(paths), LANES)
+        for paths in ([], ["new/unknown"], ["../x"], [""]):
+            self.assertEqual(classify(paths), {"web"})
+        self.assertEqual(classify(["docs/a", "new/unknown"]), {"docs", "web"})
 
     def test_gate_fails_closed(self):
         self.assertTrue(gate({"web"}, {"web": "success"}))

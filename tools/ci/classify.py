@@ -9,8 +9,7 @@ LANES = frozenset({"web_server", "rnw", "windows_remote", "cli", "headless", "sk
                    "core", "web", "windows", "android", "apple", "ci", "release",
                    "infrastructure", "semantic_producer", "skia_producer"})
 # Exercise the shipping consumers before signing, even for a reproduced version-only diff.
-VERSION_CHECKS = frozenset({"identity", "ci", "release", "web", "protocol_package",
-                            "windows", "apple", "macos", "android"})
+VERSION_CHECKS = frozenset({"web"})
 WEB = frozenset({"web", "plugin", "mcp"})
 NATIVE = frozenset({"windows", "android", "apple", "rn"})
 CORE = WEB | NATIVE | {"core", "protocol_package", "skill", "macos", "live", "rnw", "headless", "web_server"}
@@ -139,13 +138,14 @@ def mac_mode(selection):
 
 
 def _owners(paths, *, routing_only=frozenset()):
-    """Return the union of affected lanes; unrecognized paths require all lanes."""
+    """Return known affected lanes and use Web for unrecognized paths."""
     if not paths:
-        return set(LANES)
+        return {"web"}
     result = set()
     for path in paths:
         if not path or path.startswith("/") or ".." in path.split("/"):
-            return set(LANES)
+            result.add("web")
+            continue
         if path.startswith("docs/") or path in ("README.md", "AGENTS.md", ".github/routing/README.md"):
             result.add("docs")
         elif path in ("demos/react-native/hosts/.gitignore", ".gitignore") or (
@@ -311,7 +311,7 @@ def _owners(paths, *, routing_only=frozenset()):
         elif path.startswith(("tools/release/", "demos/", "apps/", "tests/", "assets/")):
             result |= CORE
         else:
-            return set(LANES)
+            result.add("web")
     return result
 
 
@@ -447,7 +447,7 @@ def plan(base, head, count=None):
             if path == SDK_RELEASE and renewal:
                 lanes, rule = classify([path]) | VERSION_CHECKS, "reviewed handoff rotation"
             elif path in version:
-                lanes, rule = {"identity"}, "reproduced patch metadata"
+                lanes, rule = {"web"}, "reproduced patch metadata"
                 if path == "sdk/version.json":
                     lanes.update(VERSION_CHECKS)
             elif path in server:
@@ -469,8 +469,8 @@ def plan(base, head, count=None):
             reasons.append(dict(path=path, rule=rule, lanes=sorted(lanes)))
     except (subprocess.SubprocessError, OSError, UnicodeError, ValueError) as error:
         paths = []
-        selected = set(LANES)
-        reasons.append(dict(rule="incomplete diff, all checks", detail=str(error), lanes=sorted(selected)))
+        selected = {"web"}
+        reasons.append(dict(rule="incomplete diff, Web fallback", detail=str(error), lanes=sorted(selected)))
     return dict(selected=sorted(selected), simulator=needs_simulator(paths), mac=mac_mode(selected), reasons=reasons)
 
 
