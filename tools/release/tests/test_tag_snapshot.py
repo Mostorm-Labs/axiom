@@ -95,6 +95,11 @@ class TagSnapshot(unittest.TestCase):
         wrapper = (root / '.github/workflows/sdk-preview-release.yml').read_text()
         condition = wrapper.split('  shadow-admission:', 1)[1].split('  sdk:', 1)[0]
         self.assertNotIn('github.ref_protected', condition)
+        sdk = wrapper.split('  sdk:', 1)[1].split('  preview-source:', 1)[0]
+        self.assertIn('needs: shadow-admission', sdk)
+        self.assertIn("needs.shadow-admission.result == 'success'", sdk)
+        self.assertIn("vars.AXIOM_RELEASE_SHADOW != 'true'", sdk)
+        self.assertIn('!cancelled()', sdk)
 
     def test_untrusted_event_cannot_reach_api(self):
         event = self.event | {"event": "pull_request"}

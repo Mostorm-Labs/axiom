@@ -98,13 +98,13 @@ in the fixed receiving environment; the existing offline restore compares the
 identity-derived recipient with the admitted public value. This fixed-key
 configuration is not yet used by the production tag path.
 
-The optional `tag-admission-shadow.yml` is called from a tag push
+The optional `tag-admission-shadow.yml` is called from a tag push or tag retry
 only when `AXIOM_RELEASE_SHADOW` is `true`. It checks the trusted main control
 revision before checkout, holds read-only GitHub permissions, and receives only
-`AXIOM_REGISTRY_READ_TOKEN` at the read-only check step. It has no dependency
-edge to the existing publisher: a rehearsal failure does **not** stop that
-publisher. Keep the flag unset until the migration is explicitly ready for an
-authorized rehearsal; no branch, PR or manual event can run the shadow job.
+`AXIOM_REGISTRY_READ_TOKEN` at the read-only check step. With the flag enabled, the SDK workflow waits for this admission and stops if it
+fails. The later round-shadow evidence remains non-gating. Keep the flag unset
+until the migration is explicitly ready for an authorized rehearsal; branches
+and PRs cannot run either tag-only check.
 
 ## One-time configuration to plan and verify before cutover
 
