@@ -1757,6 +1757,55 @@ jobs:
                   raise SystemExit("Unsuccessful producer or verifier " + name)
           PYTHON
 
+  round-shadow:
+    name: Verify same-run release evidence (shadow)
+    needs: [identity, regression-proof, release-conformance, build, build-windows, native-sdk, protocol-candidate, handoff, verify-release, cleanup-delivery]
+    if: >-
+      !cancelled() && github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' &&
+      needs.cleanup-delivery.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Verify trusted control before checkout
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+        with:
+          script: |
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref:'refs/heads/main'})
+            const {data: tag} = await github.rest.repos.getCommit({...context.repo, ref:context.ref})
+            if (context.repo.owner !== 'Mostorm-Labs' || context.repo.repo !== 'axiom' ||
+                context.payload.repository.id !== 1306396623 || context.payload.deleted || context.payload.forced ||
+                !/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(context.ref) ||
+                tag.sha !== context.sha || !/^[0-9a-f]{40}$/.test(process.env.CONTROL_SHA) ||
+                process.env.CONTROL_REF !== 'Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@refs/heads/main')
+              throw Error('Untrusted source or control')
+            for (const source of new Set([context.sha, process.env.CONTROL_SHA])) {
+              if (main.sha === source) continue
+              const {data: comparison} = await github.rest.repos.compareCommitsWithBasehead({
+                ...context.repo, basehead:`${source}...${main.sha}`, per_page:1
+              })
+              if (comparison.status !== 'ahead' || comparison.base_commit.sha !== source ||
+                  comparison.merge_base_commit.sha !== source) throw Error('Source or control outside main')
+            }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: guard
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Verify same-run results without publication credentials
+        working-directory: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+        run: python3 -m tools.release.round_evidence
+
   publish-web-preview:
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.web_preview == 'publish' &&

@@ -29,10 +29,51 @@ class RoundEvidence(unittest.TestCase):
         args = dict(identity=self.identity, run=self.run, jobs=self.jobs, total_count=len(self.jobs))
         return round_evidence.validate(**(args | changes))
 
+    def test_shadow_workflow_is_read_only_and_waits_for_cleanup(self):
+        from pathlib import Path
+        root = Path(round_evidence.__file__).resolve().parents[2]
+        text = (root/'.github/workflows/sdk-execute.yml').read_text()
+        job = text.split('  round-shadow:\n', 1)[1].split('  publish-web-preview:\n', 1)[0]
+        self.assertIn('cleanup-delivery', job)
+        self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true'", job)
+        self.assertIn('python3 -m tools.release.round_evidence', job)
+        self.assertIn('contents: read', job)
+        self.assertIn('actions: read', job)
+        for forbidden in ('secrets.', 'contents: write', 'actions: write'):
+            self.assertNotIn(forbidden, job)
+        self.assertLess(job.index('Verify trusted control before checkout'), job.index('actions/checkout'))
+
     def test_full_success_and_original_failed_upload_run(self):
         facts = self.verify()
         self.assertEqual(facts['regression']['run'], 42)
         self.assertEqual(facts['package_verification']['build'], 250)
+
+    def test_live_source_and_control_are_independently_authenticated(self):
+        sha, ref = 'a'*40, 'refs/tags/v3.1.0'
+        event = dict(repository='Mostorm-Labs/axiom', repository_id=1306396623, event='push',
+                     deleted=False, forced=False, sha=sha, ref=ref, workflow_sha=sha,
+                     workflow_ref='Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@'+ref,
+                     control_sha=sha, control_ref='Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@refs/heads/main',
+                     actor='alice', actor_id=555, triggering_actor='alice', run_id=42, attempt=1, build=250)
+        values = {
+            'collaborators/alice/permission': {'permission':'maintain', 'user':{'id':555,'login':'alice','type':'User'}},
+            'branches/main': {'commit':{'sha':sha}},
+            'git/ref/tags/v3.1.0': {'object':{'type':'tag','sha':'e'*40}},
+            'git/tags/'+'e'*40: {'tag':'v3.1.0','object':{'type':'commit','sha':sha}},
+            'actions/runs/42':self.run,
+            'actions/runs/42/attempts/1/jobs?per_page=100&page=1': {'total_count':len(self.jobs),'jobs':self.jobs},
+        }
+        def api(path): return copy.deepcopy(values[path])
+        identity, facts = round_evidence.collect(event, api=api)
+        self.assertEqual(identity['run'], 42)
+        self.assertEqual(facts['g0']['build'], 250)
+        values['collaborators/alice/permission']['permission'] = 'write'
+        with self.assertRaises(ValueError):
+            round_evidence.collect(event, api=api)
+        values['collaborators/alice/permission']['permission'] = 'maintain'
+        values['git/tags/'+'e'*40]['object']['sha'] = 'f'*40
+        with self.assertRaises(ValueError):
+            round_evidence.collect(event, api=api)
 
     def test_each_job_failure_cancellation_or_cross_round_rejected(self):
         for name in round_evidence.EXTRA:

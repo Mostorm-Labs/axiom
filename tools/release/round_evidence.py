@@ -61,3 +61,66 @@ def validate(*, identity, run, jobs, total_count):
                            sha=identity['sha'], ref=identity['ref'], build=identity['build']) for name in names}
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError('Malformed release job evidence') from error
+
+
+def collect(event, *, api):
+    """Authenticate a live tag run and derive facts from its complete job list."""
+    import re
+    from tools.release import recovery_state, tag_admission, trusted_run, version_release
+    try:
+        sha, ref, control = event['sha'], event['ref'], event['control_sha']
+        if (event['repository'] != tag_admission.REPOSITORY or event['repository_id'] != 1306396623
+                or event['event'] != 'push' or event['deleted'] is not False or event['forced'] is not False
+                or not isinstance(sha, str) or not re.fullmatch(tag_admission.SHA, sha)
+                or not isinstance(control, str) or not re.fullmatch(tag_admission.SHA, control)
+                or not isinstance(ref, str) or not re.fullmatch('refs/tags/v' + tag_admission.SEMVER, ref)
+                or event['workflow_sha'] != sha
+                or event['workflow_ref'] != tag_admission.REPOSITORY + '/.github/workflows/sdk-preview-release.yml@' + ref
+                or event['control_ref'] != tag_admission.REPOSITORY + '/.github/workflows/sdk-execute.yml@refs/heads/main'
+                or event['triggering_actor'] != event['actor'] or type(event['actor_id']) is not int
+                or type(event['run_id']) is not int or type(event['attempt']) is not int
+                or type(event['build']) is not int):
+            raise ValueError('Untrusted release evidence context')
+        version_release.maintainer(api, {'id':event['actor_id'], 'login':event['actor'], 'type':'User'})
+        main = api('branches/main')['commit']['sha']
+        if not re.fullmatch(tag_admission.SHA, main) or not trusted_run.ancestor(api, sha, main) or not trusted_run.ancestor(api, control, main):
+            raise ValueError('Source or control is outside main')
+        tag = ref.removeprefix('refs/tags/')
+        obj = api('git/ref/tags/' + tag)['object']
+        if obj['type'] != 'tag' or not re.fullmatch(tag_admission.SHA, obj['sha']):
+            raise ValueError('Annotated tag required')
+        tag_object = api('git/tags/' + obj['sha'])
+        if tag_object['tag'] != tag or tag_object['object']['type'] != 'commit' or tag_object['object']['sha'] != sha:
+            raise ValueError('Release tag changed')
+        identity = dict(repository_id=1306396623, event=event['event'], actor=event['actor'],
+                        actor_id=event['actor_id'], triggering_actor=event['triggering_actor'], authorized=True,
+                        attempt=event['attempt'], run=event['run_id'], build=event['build'], sha=sha,
+                        main_contains_sha=True, tag_sha=sha, ref=ref, version=tag[1:])
+        run = api('actions/runs/' + str(identity['run']))
+        jobs = recovery_state.items(api, f"actions/runs/{identity['run']}/attempts/{identity['attempt']}/jobs", 'jobs')
+        return identity, validate(identity=identity, run=run, jobs=jobs, total_count=len(jobs))
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError('Missing release evidence') from error
+
+
+def main(environ):
+    import json
+    from tools.release import trusted_run
+    from tools.release.github_read import GitHubRead
+    event = trusted_run.event_from_environment(environ)
+    reader = GitHubRead(environ['GH_TOKEN'])
+    identity, facts = collect(event, api=reader.api)
+    if environ.get('GITHUB_OUTPUT'):
+        proof = {'identity': identity, 'facts': facts}
+        with open(environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+            print('round_evidence=' + json.dumps(proof, sort_keys=True, separators=(',', ':')), file=stream)
+    print('Verified same-run release job evidence')
+
+
+if __name__ == '__main__':
+    import os
+    import sys
+    try:
+        main(os.environ)
+    except Exception:
+        sys.exit('Cannot verify same-run release evidence')
