@@ -38,6 +38,20 @@ test('cancellation or a new attempt before return blocks signing',async()=>{
     await assert.rejects(wait(args))
   }
 })
+test('automatic wait accepts only an unchanged tag on current main ancestry',async()=>{
+  const args=fixture()
+  args.auto=true
+  args.context={...context,actor:'alice'}
+  args.github.rest.actions.getWorkflowRun=async()=>({data:{...run,actor:{login:'alice'},triggering_actor:{login:'alice'}}})
+  const advanced='b'.repeat(40)
+  args.github.rest.repos.getCommit=async({ref:which})=>({data:{sha:which === ref ? sha : advanced}})
+  args.github.rest.repos.compareCommitsWithBasehead=async()=>({data:{status:'ahead',base_commit:{sha},merge_base_commit:{sha}}})
+  assert.equal(await wait(args),['common',42,1,sha,ref].join(':'))
+  args.github.rest.repos.compareCommitsWithBasehead=async()=>({data:{status:'diverged',base_commit:{sha},merge_base_commit:{sha}}})
+  await assert.rejects(wait(args))
+  args.github.rest.repos.getCommit=async()=>({data:{sha:advanced}})
+  await assert.rejects(wait(args))
+})
 test('an incomplete changing jobs list is retried without granting approval',async()=>{
   const args=fixture()
   let calls=0
@@ -54,6 +68,11 @@ test('the Windows signing step requires the regression guard first',()=>{
   const signing=job.indexOf('name: Sign only the accepted desktop batch')
   assert.ok(unsigned >= 0 && unsigned < guard && guard < signing)
   assert.match(job.slice(guard,signing),/wait-regression\.cjs/)
+  assert.match(job.slice(guard,signing),/\*admit/)
+  assert.match(job,/AXIOM_AUTO_WINDOWS: .*AXIOM_RELEASE_SHADOW/)
+  assert.ok(job.indexOf('Verify CI-01 source and admission (shadow)') < job.indexOf('Stage private Windows inputs'))
+  assert.ok(job.indexOf('Verify CI-01 source and admission (shadow)') < job.indexOf('Verify unsigned desktop'))
+  assert.match(job,/python -m tools\.release\.trusted_run windows/)
   assert.match(job,/name: Remove CI-01 working files[\s\S]*?if: always\(\)/)
 })
 test('the native producer compiles before waiting and stages after proof',()=>{

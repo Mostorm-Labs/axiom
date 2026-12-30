@@ -1,10 +1,12 @@
 // Read-only prospective guard for a producer waiting on its sibling regression.
 // Caller must already have validated the protected main control workflow.
-module.exports = async function waitRegression({github, context, build, sleep, rounds=120}) {
+module.exports = async function waitRegression({github, context, build, sleep, rounds=120, auto=false}) {
   const repo = context.repo
   const {ref, sha, runId, actor, eventName} = context
   if (repo.owner !== 'Mostorm-Labs' || repo.repo !== 'axiom' || eventName !== 'push' ||
-      actor !== 'luckievan' || !/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(ref) ||
+      typeof auto !== 'boolean' || (!auto && actor !== 'luckievan') ||
+      (auto && !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(actor || '')) ||
+      !/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(ref) ||
       !/^[a-f0-9]{40}$/.test(sha) || !Number.isSafeInteger(runId) || runId < 1 ||
       !Number.isSafeInteger(build) || build < 1 || !Number.isInteger(rounds) || rounds < 1 || rounds > 120)
     throw Error('Untrusted regression request')
@@ -48,9 +50,16 @@ module.exports = async function waitRegression({github, context, build, sleep, r
         if (job.conclusion !== 'success' || !job.runner_id || steps.length !== 1 ||
             steps[0].status !== 'completed' || steps[0].conclusion !== 'success')
           throw Error('Regression failed or was cancelled')
-        for (const source of [ref, 'refs/heads/main']) {
-          const {data: commit} = await github.rest.repos.getCommit({...repo, ref:source})
-          if (commit.sha !== sha) throw Error('Tag or main changed')
+        const {data:tag} = await github.rest.repos.getCommit({...repo, ref})
+        const {data:main} = await github.rest.repos.getCommit({...repo, ref:'refs/heads/main'})
+        if (tag.sha !== sha) throw Error('Tag changed')
+        if (main.sha !== sha) {
+          if (!auto) throw Error('Main changed')
+          const {data:comparison} = await github.rest.repos.compareCommitsWithBasehead({
+            ...repo, basehead:`${sha}...${main.sha}`, per_page:1
+          })
+          if (comparison.status !== 'ahead' || comparison.base_commit.sha !== sha ||
+              comparison.merge_base_commit.sha !== sha) throw Error('Candidate left main')
         }
         const {data: current} = await actions.getWorkflowRun({...repo, run_id:runId})
         checkRun(current)

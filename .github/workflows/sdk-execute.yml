@@ -1318,12 +1318,14 @@ jobs:
     needs: [identity, mac-owner]
     if: >-
       !cancelled() && needs.identity.result == 'success' && needs.mac-owner.result == 'success' &&
-      needs.mac-owner.outputs.owner == 'hosted' && github.ref_protected && startsWith(github.ref, 'refs/tags/v') &&
+      needs.mac-owner.outputs.owner == 'hosted' && startsWith(github.ref, 'refs/tags/v') &&
       github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
-      github.actor == 'luckievan' && github.actor_id == '136231429' && github.triggering_actor == github.actor &&
+      github.triggering_actor == github.actor &&
       github.run_attempt == 1 && github.workflow_sha == github.sha &&
-      ((github.event_name == 'push' && needs.identity.outputs.recipient != '') ||
-       (github.event_name == 'workflow_dispatch' && inputs.publish_release && inputs.reviewed_sha == github.sha &&
+      ((github.event_name == 'push' && needs.identity.outputs.recipient != '' &&
+        (vars.AXIOM_RELEASE_SHADOW == 'true' || (github.ref_protected && github.actor == 'luckievan' && github.actor_id == '136231429'))) ||
+       (github.event_name == 'workflow_dispatch' && github.ref_protected && github.actor == 'luckievan' && github.actor_id == '136231429' &&
+        inputs.publish_release && inputs.reviewed_sha == github.sha &&
         !inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off'))
     concurrency:
       group: axiom-ci01
@@ -1343,6 +1345,7 @@ jobs:
       AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
       DIRECT: 'true'
       PARENT_RUN: ${{ github.run_id }}
+      AXIOM_AUTO_WINDOWS: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.longpaths
       GIT_CONFIG_VALUE_0: 'true'
@@ -1356,7 +1359,8 @@ jobs:
         run: |
           if ("$env:RUNNER_NAME/$env:RUNNER_ENVIRONMENT/$env:RUNNER_OS/$env:RUNNER_ARCH" -cne 'windows-ci-01/self-hosted/Windows/X64' -or
               $env:CONTROL_REF -cne 'Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@refs/heads/main' -or
-              $env:CONTROL_SHA -cne $env:GITHUB_SHA -or $env:GITHUB_WORKFLOW_SHA -cne $env:GITHUB_SHA -or
+              ($env:AXIOM_AUTO_WINDOWS -cne 'true' -and $env:CONTROL_SHA -cne $env:GITHUB_SHA) -or
+              $env:CONTROL_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:GITHUB_WORKFLOW_SHA -cne $env:GITHUB_SHA -or
               $env:GITHUB_WORKFLOW_REF -cne "Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@$env:GITHUB_REF" -or
               $env:GITHUB_JOB -cne 'build-windows' -or $env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$' -or
               $env:AXIOM_BUILD_NUMBER -cnotmatch '^[1-9][0-9]*$' -or $env:AXIOM_BUILD_NUMBER -cne $env:GITHUB_RUN_NUMBER -or
@@ -1364,7 +1368,7 @@ jobs:
           foreach ($p in "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sealed-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/axiom-delivery-$env:GITHUB_RUN_ID") {
             if (Test-Path -LiteralPath $p) { throw 'Stale run path' }
           }
-          "CONTROL_SHA=$env:CONTROL_SHA" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "CONTROL_SHA=$env:CONTROL_SHA","CONTROL_REF=$env:CONTROL_REF" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Require live main and tag before checkout
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
@@ -1394,9 +1398,16 @@ jobs:
                 active[0].runner_group_name !== 'windows-build-signing' || active[0].head_sha !== context.sha ||
                 !['self-hosted','Windows','X64','build','windows-ci-01'].every(label=>active[0].labels?.includes(label)))
               throw Error('Unverified CI-01 assignment')
-            for (const ref of ['refs/heads/main', context.ref]) {
-              const {data} = await github.rest.repos.getCommit({...context.repo, ref})
-              if (data.sha !== context.sha) throw Error('Release source changed')
+            const {data:tag} = await github.rest.repos.getCommit({...context.repo, ref:context.ref})
+            const {data:main} = await github.rest.repos.getCommit({...context.repo, ref:'refs/heads/main'})
+            if (tag.sha !== context.sha) throw Error('Release tag changed')
+            if (main.sha !== context.sha) {
+              if (process.env.AXIOM_AUTO_WINDOWS !== 'true') throw Error('Release main changed')
+              const {data:comparison} = await github.rest.repos.compareCommitsWithBasehead({
+                ...context.repo, basehead:`${context.sha}...${main.sha}`, per_page:1
+              })
+              if (comparison.status !== 'ahead' || comparison.base_commit.sha !== context.sha ||
+                  comparison.merge_base_commit.sha !== context.sha) throw Error('Release left main')
             }
       - id: source
         continue-on-error: true
@@ -1424,37 +1435,8 @@ jobs:
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *ci01-source
-      - &admit
-        name: Verify live run, checkout and authorized source
-        working-directory: w${{ github.run_id }}
-        shell: powershell
-        env:
-          ADMISSION_TOKEN: ${{ github.token }}
-        run: |
-          try { & ./.github/desktop/admission.ps1 } catch {
-            $message = $_.Exception.Message
-            if ($message -cnotmatch '\ACI-01 admission failed: (context|checkout|release-context|(run|main|tag)-(read|match))\z') {
-              $message = 'CI-01 admission failed: invocation'
-            }
-            Write-Host "::error::$message"
-            exit 1
-          }
-          "CI01_ADMITTED=$env:GITHUB_RUN_ID/$env:GITHUB_SHA" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Check tools, active console, dedicated UI identity and signing certificate
-        shell: powershell
-        working-directory: w${{ github.run_id }}
-        env:
-          AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
-        run: ./.github/desktop/readiness.ps1
-      - name: Verify and restore the reviewed public font blobs
-        if: env.DIRECT == 'true' && !github.event.repository.private
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
-        with:
-          script: |
-            const root = require('node:path').resolve('w' + context.runId)
-            const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
-            await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
-      - name: Prepare isolated Windows tools
+      - name: Prepare isolated Windows tools (shadow)
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
         shell: powershell
         run: |
           & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
@@ -1477,6 +1459,56 @@ jobs:
         run: |
           python -m tools.release.trusted_run windows
           if ($LASTEXITCODE) { throw 'Producer admission failed' }
+      - &admit
+        name: Verify live run, checkout and authorized source
+        working-directory: w${{ github.run_id }}
+        shell: powershell
+        env:
+          ADMISSION_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:AXIOM_AUTO_WINDOWS -ceq 'true') {
+            $env:GH_TOKEN = $env:ADMISSION_TOKEN
+            Remove-Item Env:ADMISSION_TOKEN
+            try {
+              Push-Location "$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID"
+              try {
+                python -m tools.release.trusted_run windows
+                if ($LASTEXITCODE) { throw 'Automatic producer admission failed' }
+              } finally { Pop-Location }
+            } finally { Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue }
+            $proof = @{run=[long]$env:GITHUB_RUN_ID; attempt=1; sha=$env:GITHUB_SHA;
+                       ref=$env:GITHUB_REF; build=[long]$env:GITHUB_RUN_NUMBER} | ConvertTo-Json -Compress
+            "AXIOM_ADMISSION_PROOF=$proof" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          } else {
+            try { & ./.github/desktop/admission.ps1 } catch {
+              $message = $_.Exception.Message
+              if ($message -cnotmatch '\ACI-01 admission failed: (context|checkout|release-context|(run|main|tag)-(read|match))\z') {
+                $message = 'CI-01 admission failed: invocation'
+              }
+              Write-Host "::error::$message"
+              exit 1
+            }
+          }
+          "CI01_ADMITTED=$env:GITHUB_RUN_ID/$env:GITHUB_SHA" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Check tools, active console, dedicated UI identity and signing certificate
+        shell: powershell
+        working-directory: w${{ github.run_id }}
+        env:
+          AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
+        run: ./.github/desktop/readiness.ps1
+      - name: Verify and restore the reviewed public font blobs
+        if: env.DIRECT == 'true' && !github.event.repository.private
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const root = require('node:path').resolve('w' + context.runId)
+            const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
+            await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
+      - name: Prepare isolated Windows tools
+        if: github.event_name != 'push' || vars.AXIOM_RELEASE_SHADOW != 'true'
+        shell: powershell
+        run: |
+          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
       - name: Stage private Windows inputs
         shell: powershell
         working-directory: w${{ github.run_id }}
@@ -1514,6 +1546,7 @@ jobs:
             const root = require('node:path').resolve('w' + context.runId)
             await require(root + '/.github/routing/wait-regression.cjs')({
               github, context, build:Number(process.env.AXIOM_BUILD_NUMBER),
+              auto:process.env.AXIOM_AUTO_WINDOWS === 'true',
               sleep:ms=>new Promise(resolve=>setTimeout(resolve,ms))
             })
       - *admit
@@ -1563,6 +1596,8 @@ jobs:
         env:
           AXIOM_RECIPIENT: ${{ env.WINDOWS_RECIPIENT }}
           RECEIPT: ${{ steps.windows.outputs.windows }}
+          AXIOM_AUTO_PRODUCER: ${{ env.AXIOM_AUTO_WINDOWS }}
+          GH_TOKEN: ${{ github.token }}
         run: python -m tools.release.local_delivery upload
       - name: Retain only the sealed release packet
         id: sealed

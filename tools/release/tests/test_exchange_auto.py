@@ -26,11 +26,12 @@ class AutomaticExchange(unittest.TestCase):
     def test_only_admitted_same_run_web_and_protocol_producers_are_accepted(self):
         self.assertTrue(self.check())
         self.assertTrue(self.check(self.env | {'GITHUB_JOB':'protocol-candidate'}, role='protocol'))
+        self.assertTrue(self.check(self.env | {'GITHUB_JOB':'build-windows'}, role='windows'))
         for change in ({'GITHUB_JOB':'publish'}, {'GITHUB_EVENT_NAME':'pull_request'},
                        {'AXIOM_AUTO_PRODUCER':'false'}, {'GITHUB_RUN_NUMBER':'124'}):
             with self.subTest(change=change):
                 self.assertFalse(self.check(self.env | change))
-        for role in ('windows', 'apple', 'metadata'):
+        for role in ('apple', 'metadata'):
             self.assertFalse(self.check(role=role))
         for change in ({'run':43}, {'attempt':2}, {'attempt':True}, {'sha':'f'*40},
                        {'ref':'refs/tags/v9.9.9'}, {'build':124}):

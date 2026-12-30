@@ -238,7 +238,7 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
 
 test('the protected tag writes Web first and only advances from verified results',()=>{
   const job = name => sdk.split('\n  '+name+':\n')[1].split(/\n  \S/)[0]
-  const run = (name, overrides={}, event={}, inputs={}) => {
+  const run = (name, overrides={}, event={}, inputs={}, vars={}) => {
     const source = job(name).split('    if: >-\n')[1].split(/\n    \S/)[0]
       .replace(/needs\.([\w-]+)/g,"needs['$1']")
     const success = {result:'success',outputs:{recipient:'release',owner:'hosted',apple:'03',selector:'"ubuntu-24.04"',proof:'proof',metadata:'metadata',
@@ -247,9 +247,9 @@ test('the protected tag writes Web first and only advances from verified results
     if ('protocol-check' in needs) needs['protocol-check']={result:'skipped'}
     if ('release-semantic' in needs) needs['release-semantic']={result:'skipped'}
     Object.assign(needs, overrides)
-    return new Function('github','needs','inputs','cancelled','startsWith','return ('+source+')')(
+    return new Function('github','needs','inputs','vars','cancelled','startsWith','return ('+source+')')(
       {event_name:'push',repository:'Mostorm-Labs/axiom',repository_id:'1306396623',actor:'luckievan',actor_id:'136231429',
-       triggering_actor:'luckievan',run_attempt:1,workflow_sha:'abc',sha:'abc',ref:'refs/tags/v2.12.2',ref_protected:true,...event},needs,inputs,()=>false,(s,p)=>s.startsWith(p))
+       triggering_actor:'luckievan',run_attempt:1,workflow_sha:'abc',sha:'abc',ref:'refs/tags/v2.12.2',ref_protected:true,...event},needs,inputs,vars,()=>false,(s,p)=>s.startsWith(p))
   }
   for (const scope of ['true','false','']) {
     assert.equal(run('publish-mcp',{'verify-release':{result:'success',outputs:{include_mcp:scope}}}),scope==='true')
@@ -280,6 +280,12 @@ test('the protected tag writes Web first and only advances from verified results
   for (const event of [{actor_id:'1'}, {event_name:'pull_request'}, {ref_protected:false},
                        {ref:'refs/heads/main'}, {run_attempt:2}, {workflow_sha:'other'}])
     assert.ok(!run('build-windows',{},event))
+  const auto = {AXIOM_RELEASE_SHADOW:'true'}
+  const autoEvent = {actor:'alice',actor_id:'55',triggering_actor:'alice',ref_protected:false}
+  assert.ok(run('build-windows',{},autoEvent,{},auto))
+  assert.ok(!run('build-windows',{identity:{result:'failure',outputs:{}}},autoEvent,{},auto))
+  assert.ok(!run('build-windows',{}, {...autoEvent,event_name:'pull_request'}, {}, auto))
+  assert.ok(!run('build-windows',{}, {...autoEvent,triggering_actor:'bob'}, {}, auto))
   assert.ok(!run('validate-windows'))
   const manual = {event_name:'workflow_dispatch'}
   const publish = {publish_release:true, reviewed_sha:'abc', web_preview:'off'}
@@ -676,22 +682,26 @@ test('cleanup aggregation rejects another attempt, missing receipts and cancella
   }
 })
 
-test('CI-01 requires a single live assignment and exact tag and main before checkout', async()=>{
+test('CI-01 requires a single live assignment and an unchanged main ancestor before checkout', async()=>{
   const body = sdk.split('      - name: Require live main and tag before checkout')[1]
     .split('          script: |\n')[1].split('      - id: source')[0]
-  const verify = new AsyncFunction('github','context',body)
+  const verify = new AsyncFunction('github','context','process',body)
   const ctx = {runId:77,sha:'abc',ref:'refs/tags/v9.8.7'}
   const job = {id:9,run_id:77,run_attempt:1,runner_id:464,runner_name:'windows-ci-01',
     runner_group_name:'windows-build-signing',head_sha:'abc',status:'in_progress',name:'sdk / Build and verify windows',
     labels:['self-hosted','Windows','X64','build','windows-ci-01']}
-  const check = (jobs,stale) => verify({
+  const check = (jobs,stale,auto=false,comparison='ahead') => verify({
     request:async()=>({data:{total_count:jobs.length,jobs}}),
-    rest:{repos:{getCommit:async({ref})=>({data:{sha:ref===stale?'old':ctx.sha}})}}
-  },ctx)
+    rest:{repos:{getCommit:async({ref})=>({data:{sha:ref===stale?'old':ctx.sha}}),
+      compareCommitsWithBasehead:async()=>({data:{status:comparison,base_commit:{sha:ctx.sha},merge_base_commit:{sha:ctx.sha}}})}}
+  },ctx,{env:{AXIOM_AUTO_WINDOWS:auto?'true':'false'}})
   await check([job])
   for (const rows of [[],[job,job],...Object.keys(job).map(key=>[{...job,[key]:'wrong'}])])
     await assert.rejects(check(rows))
   for (const ref of ['refs/heads/main',ctx.ref]) await assert.rejects(check([job],ref))
+  await check([job], 'refs/heads/main', true)
+  await assert.rejects(check([job], 'refs/heads/main', true, 'diverged'))
+  await assert.rejects(check([job], ctx.ref, true))
 })
 
 test('protected Apple admission binds the live main, tag, control, tree and unique job',async()=>{

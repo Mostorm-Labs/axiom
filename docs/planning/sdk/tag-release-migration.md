@@ -86,10 +86,12 @@ host; owner selection is independent of regression, while G0 requires the
 matching common regression proof. The legacy route remains in use otherwise.
 The shadow Web and Protocol producers use the fixed producer environment and
 recheck their authenticated same-run assignments before sealing with the public
-recipient; this does not grant a signing or publication credential. Native
-producers and the delivery verifier still need equivalent integration. The
-automatic CI-01 context validator is currently fixture-only; it must be fed
-only by a fresh authenticated producer check before it can be used for signing.
+recipient; this does not grant a signing or publication credential. In shadow
+mode CI-01 also rechecks its authenticated assignment before each sensitive
+stage, waits for the same-run regression before signing, and uses the same
+original-host cleanup. These changes have only local fixture coverage; live
+CI-01 signing and cleanup remain unverified. The Apple producer and delivery
+verifier still need equivalent integration.
 
 The prospective `parallel_policy.py` models read-only Web and Protocol work,
 unsigned CI-01 work and Apple/Android work on `mac-ci-arm64-03-Gin` alongside
