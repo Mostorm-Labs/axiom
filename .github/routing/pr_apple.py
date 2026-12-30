@@ -2,6 +2,7 @@
 from datetime import datetime
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -15,10 +16,14 @@ QUEUE_SECONDS = 300
 
 
 def api(path, body=None, *, actions=True):
+    # The 2026 PR detail response omits merge_commit_sha. Dispatch still
+    # requires the newer response contract with workflow_run_id.
+    detail = not actions and body is None and re.fullmatch(r'pulls/[1-9][0-9]*', path)
+    version = '2022-11-28' if detail else '2026-03-10'
     request = urllib.request.Request(
         f'https://api.github.com/repos/{REPO}/' + ('actions/' if actions else '') + path,
         data=None if body is None else json.dumps(body).encode(),
-        headers={'Content-Type': 'application/json', 'X-GitHub-Api-Version': '2026-03-10'})
+        headers={'Content-Type': 'application/json', 'X-GitHub-Api-Version': version})
     request.add_unredirected_header('Authorization', 'Bearer ' + os.environ['GH_TOKEN'])
     with urllib.request.urlopen(request, timeout=20) as response:
         return json.loads(response.read() or b'{}')
@@ -166,6 +171,8 @@ def snapshot(parent, source=None):
             or link['head']['sha'] != pr['head']['sha'] or source['workflow_id'] != 464187055
             or source['display_title'] != f"verify #{number} main {pr['base']['sha']} {merge['sha']} {pr['changed_files']} review"):
         raise ValueError('Wrong request identity')
+    if not pr.get('merge_commit_sha'):
+        raise ValueError('Missing PR merge SHA')
     if (source['id'] != parent or merge['sha'] != pr['merge_commit_sha']
             or source['head_branch'] != pr['head']['ref']
             or api('git/ref/heads/' + urllib.parse.quote(pr['head']['ref'], safe='/'),

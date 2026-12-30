@@ -524,6 +524,23 @@ class BundleTests(TestCase):
 
 
 class RequestedEventTests(TestCase):
+    def test_only_pr_detail_get_uses_merge_contract(self):
+        with patch.dict(route.os.environ, GH_TOKEN='fixture'), patch.object(route.urllib.request, 'urlopen') as send:
+            send.return_value.__enter__.return_value.read.return_value = b'{}'
+            for path, body, actions, expected in [
+                    ('pulls/317', None, False, '2022-11-28'),
+                    ('pulls/317/files?per_page=100&page=1', None, False, '2026-03-10'),
+                    ('pulls/317', {}, False, '2026-03-10'),
+                    ('commits/refs/pull/317/merge', None, False, '2026-03-10'),
+                    ('runs/123', None, True, '2026-03-10'),
+                    ('workflows/pr-apple-local.yml/dispatches', {}, True, '2026-03-10')]:
+                send.reset_mock()
+                route.api(path, body, actions=actions)
+                self.assertEqual(send.call_count, 1)
+                request = send.call_args.args[0]
+                self.assertEqual(request.get_header('X-github-api-version'), expected)
+                self.assertEqual(request.get_method(), 'GET' if body is None else 'POST')
+
     def test_requested_only_wakes_read_only_planner(self):
         import re
         text = (Path(route.__file__).parents[1] / 'workflows/pr-apple-controller.yml').read_text()
@@ -565,6 +582,12 @@ class RequestedEventTests(TestCase):
                 self.assertEqual(out.read(), b'roles=["bundle"]\nmerge=merge\n')
 
         run()
+        for value in (None, '', 'wrong'):
+            with patch.dict(pr, merge_commit_sha=value), self.assertRaises(ValueError):
+                run()
+        with patch.dict(pr), self.assertRaisesRegex(ValueError, 'Missing PR merge SHA'):
+            del pr['merge_commit_sha']
+            run()
         for late in [dict(pull_requests=[]), dict(display_title=''), dict(triggering_actor=None)]:
             with self.subTest(late=late):
                 run(late)
