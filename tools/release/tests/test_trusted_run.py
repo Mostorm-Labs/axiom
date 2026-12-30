@@ -264,6 +264,27 @@ class TrustedRun(unittest.TestCase):
         with patch.dict(jobs['jobs'][1], {'run_attempt':2}), self.assertRaises(ValueError):
             admit()
 
+    def test_manual_ci01_recheck_loads_same_main_control_and_accepts_exact_queued_run(self):
+        from pathlib import Path
+        workflow = (Path(__file__).resolve().parents[3] / '.github/workflows/sdk-execute.yml').read_text()
+        windows = workflow.split('  build-windows:\n', 1)[1].split('  windows-relay:\n', 1)[0]
+        self.assertIn('ref: ${{ fromJSON(toJSON(job)).workflow_sha }}', windows)
+        self.assertIn('CONTROL_SHA=$env:CONTROL_SHA', windows)
+        admission = windows.split('      - &admit\n', 1)[1].split('      - name:', 1)[0]
+        self.assertIn('Push-Location "$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID"', admission)
+        self.assertIn('python -m tools.release.trusted_run windows', admission)
+        self.assertGreaterEqual(windows.count('- *admit'), 3)
+        self.paths['actions/runs/42']['status'] = 'queued'
+        self.paths['actions/runs/42']['event'] = 'workflow_dispatch'
+        event = self.event | {'event':'workflow_dispatch',
+                'dispatch_inputs':{'publish_release':'true','reviewed_sha':self.sha}}
+        run = lambda e: trusted_run.admit(e, 'windows', api=lambda path:copy.deepcopy(self.paths[path]), sleep=lambda _:None)
+        self.assertEqual(run(event)['run'], 42)
+        with self.assertRaises(ValueError):
+            run(event | {'dispatch_inputs':{'publish_release':'true','reviewed_sha':'f'*40}})
+        with patch.dict(self.jobs['jobs'][1], {'runner_id':465}), self.assertRaises(ValueError):
+            run(event)
+
     def test_main_can_advance_when_source_and_control_are_ancestors(self):
         main = 'f'*40
         self.paths['branches/main']['commit']['sha'] = main
