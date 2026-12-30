@@ -27,7 +27,7 @@ class EvidenceFixture(unittest.TestCase):
                           steps=[dict(name="Validate version PR", conclusion="success")])
                      for name in ("release", "pr-gate")]
         self.responses = {
-            "git/commits/" + sha: dict(sha=sha, parents=parents, tree=dict(sha="e"*40))
+            "git/commits/" + sha: dict(sha=sha, parents=parents, tree=dict(sha="e"*40), verification=dict(verified=True))
             for sha in (self.main, self.merge)}
         self.responses.update({
             "branches/main": dict(commit=dict(sha=self.main)), "commits/" + self.main + "/pulls": [self.pr],
@@ -43,6 +43,30 @@ class EvidenceFixture(unittest.TestCase):
 
 
 class VersionPR(EvidenceFixture):
+    def setUp(self):
+        super().setUp()
+        self.run.update(event="pull_request", updated_at="2026-01-01T00:00:00Z")
+        self.pr.update(merged_by=dict(login="admin", type="User", id=10),
+                       merged_at="2026-01-02T00:00:00Z")
+        self.review.update(submitted_at="2026-01-01T00:00:00Z")
+        self.responses["collaborators/admin/permission"] = dict(permission="admin", user=self.pr["merged_by"])
+        self.responses["git/commits/" + self.head] = dict(tree=dict(sha="e"*40))
+        self.confirm = self.enterContext(patch.object(gate, "owner_confirmation"))
+
+    def test_maintainer_is_not_an_approval(self):
+        permission = self.responses["collaborators/admin/permission"]
+        self.check()
+        self.assertEqual(self.confirm.call_args.kwargs["binding"], " maintainer=admin/10")
+        for obj, changes in [(permission, dict(permission="write")),
+                             (permission, dict(user=dict(login="admin", type="User", id=11))),
+                             (self.review, dict(submitted_at=self.pr["merged_at"])),
+                             (self.responses["git/commits/" + self.main]["verification"], dict(verified=False))]:
+            with patch.dict(obj, changes), self.assertRaises(ValueError):
+                self.check()
+        self.responses["pulls/18/reviews?per_page=100"].clear()
+        with self.assertRaises(ValueError):
+            self.check()
+
     def test_repair_on_same_pr_and_repeated_read(self):
         with patch.dict(self.run, conclusion="failure"), self.assertRaises(ValueError):
             self.check()
@@ -129,6 +153,36 @@ class OwnerEvidence(EvidenceFixture):
              patch.object(gate, "candidate") as candidate:
             gate.trusted(self.main, self.merge, 42)
             candidate.assert_called_once()
+
+    def test_new_review_binds_real_approval_and_nominated_admin(self):
+        number = 801
+        admin = dict(login="delegate", id=123, type="User")
+        self.pr.update(number=number, merged_by=admin)
+        self.review["submitted_at"] = self.run["updated_at"]
+        self.reviews.append(self.review)
+        self.run["display_title"] = self.run["display_title"].replace("#278", "#801")
+        self.responses.update({
+            "pulls/801": self.pr, "pulls/801/reviews?per_page=100": self.reviews,
+            "issues/801/comments?per_page=100": self.comments,
+            "collaborators/delegate/permission": dict(permission="admin", user=admin),
+            "git/commits/" + self.head: dict(tree=dict(sha="e"*40)),
+            "git/matching-refs/tags/v2.10.12": [], "git/matching-refs/heads/v2.10.12": [],
+            "releases?per_page=100": [], "actions/runs?branch=v2.10.12": dict(total_count=0)})
+        with patch.dict(self.pr, merged=False, state="open", mergeable=True, merge_commit_sha=self.merge), \
+             patch.dict(self.responses, {"branches/main": dict(commit=dict(sha=self.base))}):
+            self.comment["body"] = gate.before_merge("review-text", number, "delegate")
+            self.assertIn("maintainer=delegate/123", self.comment["body"])
+            gate.before_merge("review-check", number, "delegate")
+            with patch.dict(self.responses, {"git/matching-refs/tags/v2.10.12": [{}]}), self.assertRaises(ValueError):
+                gate.before_merge("review-check", number, "delegate")
+        self.check()
+        with patch.dict(self.pr, merged_by=self.user), self.assertRaises(ValueError):
+            self.check()
+        with patch.dict(self.comment, body="release approved"), self.assertRaises(ValueError):
+            self.check()
+        self.reviews.clear()
+        with self.assertRaises(ValueError):
+            self.check()
 
     def test_invalid_confirmation(self):
         early = self.run["updated_at"]
@@ -226,6 +280,77 @@ class OwnerEvidence(EvidenceFixture):
             verify()
 
 
+class Renewal(EvidenceFixture):
+    def test_source_and_rotation(self):
+        policy, head = "1"*40, "2"*40
+        self.responses["git/commits/" + policy] = dict(
+            sha=policy, parents=[dict(sha=self.main), dict(sha="3"*40)], verification=dict(verified=True))
+        self.responses["contents/sdk/version.json?ref=" + self.main] = dict(
+            content=base64.b64encode(json.dumps(dict(version=self.version, buildNumber=0)).encode()))
+        self.responses["pulls/18/reviews?per_page=100"] = []
+        paths = gate.CONTROL | set(gate.ROTATION) | {"sdk/version.json"}
+        for ref in (self.main, policy, head):
+            files = []
+            for path in paths:
+                value = "initial"
+                if ref != self.main and path in gate.CONTROL:
+                    value = "policy"
+                if ref == head and path in gate.ROTATION:
+                    value = "changed"
+                files.append(dict(mode="100644", type="blob", path=path, sha=value))
+            self.responses[f"git/trees/{ref}?recursive=1"] = dict(truncated=False, tree=files)
+        for ref, suffix in ((policy, "A"), (head, "B")):
+            for path in gate.ROTATION:
+                slot = "      AXIOM_XFER_" + self.version.replace(".", "") + "_" + suffix*32 + ":"
+                self.responses[f"contents/{path}?ref={ref}"] = dict(content=base64.b64encode(slot.encode()))
+
+        def source():
+            return gate.original_source(policy, head, self.version)
+
+        self.assertIn("tested=" + self.merge, source())
+        sdk = next(x for x in files if x["path"] == "sdk/version.json")
+        for obj, change in [(sdk, dict(sha="extra")), (self.run, dict(run_attempt=2)),
+                            (self.responses["git/commits/" + self.merge]["tree"], dict(sha="other")),
+                            (self.responses[f"git/trees/{policy}?recursive=1"], dict(truncated=True)),
+                            (self.responses[f"contents/{gate.ROTATION[1]}?ref={head}"],
+                             self.responses[f"contents/{gate.ROTATION[1]}?ref={policy}"])]:
+            with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(ValueError):
+                source()
+
+    def test_control_checkout_rejects_extra_file_or_reused_slot(self):
+        from tools.release import continuation
+        paths = list(gate.ROTATION)
+        slots = dict(base="A", target="B")
+
+        def git(command, *args):
+            if command == "diff":
+                return b"" if "--" in args else "\n".join(paths).encode()
+            if command == "ls-tree":
+                return b"100644 blob fixture"
+            ref, path = args[-1].split(":")
+            if path == "sdk/version.json":
+                return b'{"version":"1.2.3"}'
+            return ("      AXIOM_XFER_123_" + slots[ref]*32 + ":").encode()
+
+        with patch.object(continuation, "git", side_effect=git):
+            continuation.check_workflows("base", "target", "v1.2.3")
+            with patch.dict(slots, target="A"), self.assertRaises(ValueError):
+                continuation.check_workflows("base", "target", "v1.2.3")
+            paths.append("sdk/version.json")
+            with self.assertRaises(ValueError):
+                continuation.check_workflows("base", "target", "v1.2.3")
+
+    def test_rotation_requires_all_version_checks(self):
+        from tools.ci import classify as planner
+        with patch.object(planner, "find_merge_base", return_value="base"), \
+             patch.object(planner, "diff_paths", return_value=gate.ROTATION), \
+             patch.object(planner, "routing_changes", return_value=set()), \
+             patch.object(planner, "server_checks_only", return_value=set()):
+            result = planner.plan("base", "head")
+        self.assertTrue(planner.VERSION_CHECKS <= set(result["selected"]))
+        self.assertEqual(len(result["reasons"]), 3)
+
+
 class TrustedPin(unittest.TestCase):
     def setUp(self):
         self.tag = "v9.8.7"
@@ -258,6 +383,30 @@ class TrustedPin(unittest.TestCase):
                 "environments/axiom-release-987/variables?per_page=100":
                     dict(total_count=len(self.values), variables=self.values),
                 "environments/axiom-release-987/variables/" + pin.KEY: (self.values or [None])[0]}[path]
+
+    def test_equal_version_rechecks_rotation_and_occupancy_before_write(self):
+        from tools.release import continuation
+        pr = dict(head=dict(ref="release/v9.8.7"))
+        same = b'{"version":"9.8.7"}'
+
+        def check():
+            with patch.object(gate, "evidence", return_value=("base", pr)), \
+                 patch.object(pin, "git", side_effect=[b"base head", b"", same, same]):
+                pin.configure(self.authority, self.target, self.tag, self.tag, "c"*40, 42)
+
+        with self.assertRaises(ValueError):
+            check()
+        pr["head"]["ref"] = "release-review/v9.8.7"
+        with patch.object(continuation, "check_workflows", side_effect=ValueError), self.assertRaises(ValueError):
+            check()
+        with patch.object(continuation, "check_workflows"), patch.object(gate, "unpublished") as free:
+            free.side_effect = ValueError
+            with self.assertRaises(ValueError):
+                check()
+            self.assertEqual(self.writes, 0)
+            free.side_effect = None
+            check()
+            self.assertEqual(self.writes, 1)
 
     def test_first_create_only_then_readback(self):
         with self.assertRaises(ValueError):

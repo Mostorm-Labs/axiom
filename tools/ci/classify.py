@@ -438,8 +438,12 @@ def plan(base, head, count=None):
         version = reconstructed(paths, ancestor, head)
         server = server_checks_only(paths, ancestor, head)
         selected = set()
+        rotation = {SDK_RELEASE, ".github/workflows/sdk-execute.yml",
+                    "tools/release/tests/release-entry.test.cjs"}
         for path in paths:
-            if path in version:
+            if path == SDK_RELEASE and rotation <= set(paths):
+                lanes, rule = classify([path]) | VERSION_CHECKS, "reviewed handoff rotation"
+            elif path in version:
                 lanes, rule = {"identity"}, "reproduced patch metadata"
                 if path == "sdk/version.json":
                     lanes.update(VERSION_CHECKS)

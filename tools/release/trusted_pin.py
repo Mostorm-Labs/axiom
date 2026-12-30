@@ -50,18 +50,26 @@ def restricted(env, tag):
 
 
 def configure(reviewed, target, tag, create_for, tested, checks):
-    from tools.release.version_pr import evidence
+    from tools.release.version_pr import evidence, renewal, unpublished
     require(not os.getenv("GITHUB_ACTIONS") and not os.getenv("CI"))
     require(re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", tag))
     pin = digest(reviewed)
     require(digest(target) == pin)
     base, head = git("show", "-s", "--format=%P", target).decode().split()
-    require(evidence(target, tested, checks, tag[1:])[0] == base)
+    verified_base, pr = evidence(target, tested, checks, tag[1:])
+    require(verified_base == base)
     git("merge-base", "--is-ancestor", reviewed, base)
     require(digest(base) == pin and digest(head) == pin)
     version = lambda rev: json.loads(git("cat-file", "blob", rev + ":sdk/version.json"))["version"]
-    require("v" + version(target) == tag and tuple(map(int, version(base).split("."))) <
-            tuple(map(int, tag[1:].split("."))))
+    require("v" + version(target) == tag)
+    prior = version(base)
+    if prior == tag[1:]:
+        require(renewal(pr))
+        from tools.release.continuation import check_workflows
+        check_workflows(base, target, tag)
+        unpublished(prior)
+    else:
+        require(tuple(map(int, prior.split("."))) < tuple(map(int, tag[1:].split("."))))
     actor = subprocess.check_output(["gh", "api", "user", "--jq", ".login"], text=True).strip()
     require(actor == "luckievan" and api("collaborators/" + actor + "/permission")["permission"] == "admin")
     require(api("branches/main")["commit"]["sha"] == target and not api("git/matching-refs/tags/" + tag))

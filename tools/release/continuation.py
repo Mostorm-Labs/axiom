@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from tools.release.trusted_pin import FILES, REPO, api, configure, git, require
-from tools.release.version_pr import evidence, identity
+from tools.release.version_pr import ROTATION, evidence, identity, rotation
 
 
 def check_workflows(base, target, tag):
@@ -19,6 +19,17 @@ def check_workflows(base, target, tag):
     require(not git('diff', '--name-only', base, target, '--', 'tools/release', ':!tools/release/tests'))
     old = json.loads(git('cat-file', 'blob', base + ':sdk/version.json'))['version']
     new = tag[1:]
+    if old == new:
+        changed = git('diff', '--no-renames', '--name-only', base, target).decode().splitlines()
+        require(set(changed) == set(ROTATION))
+
+        def snapshot(ref):
+            for path in ROTATION:
+                require(git('ls-tree', ref, '--', path).startswith(b'100644 blob '))
+            return {path: git('cat-file', 'blob', ref + ':' + path).decode() for path in ROTATION}
+
+        rotation(new, snapshot(base), snapshot(target))
+        return
     before, after = old.replace('.', ''), new.replace('.', '')
     require(before != after)
     paths = {'.github/workflows/' + name + '.yml' for name in
