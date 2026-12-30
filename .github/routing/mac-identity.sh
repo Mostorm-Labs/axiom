@@ -24,16 +24,37 @@ elif [[ "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/sdk-p
   test "$RUNNER_ENVIRONMENT" = self-hosted
   test "$GITHUB_REPOSITORY/$GITHUB_REPOSITORY_ID" = Mostorm-Labs/axiom/1306396623
   test "$GITHUB_ACTOR" = "$GITHUB_TRIGGERING_ACTOR"
+  test "${CONTROL_SHA:-}" = "$GITHUB_SHA"
   case "$GITHUB_EVENT_NAME/$GITHUB_REF" in
-    push/refs/tags/v*|workflow_dispatch/refs/heads/*|workflow_dispatch/refs/tags/*) ;;
+    push/refs/tags/v*|workflow_dispatch/refs/tags/v*)
+      test "$GITHUB_REF_PROTECTED" = true
+      ;;
+    workflow_dispatch/refs/heads/main)
+      if [[ "${DELIVER:-false}" == true ]]; then
+        test "$GITHUB_REF_PROTECTED" = true
+      fi
+      ;;
     *) exit 1 ;;
   esac
+  test "$GITHUB_RUN_ATTEMPT" = 1
+  if [[ "$GITHUB_JOB" == native && "$DELIVER" == true ]]; then
+    test "$GITHUB_REF_PROTECTED/$PORTABLE" = true/true
+    test "$CONTROL_SHA" = "$GITHUB_SHA"
+    test "$GITHUB_ACTOR" = luckievan
+    test "$GITHUB_WORKFLOW_REF" = "Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@$GITHUB_REF"
+    if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+      test "$AXIOM_MANUAL_REVIEW" = "$GITHUB_SHA"
+      [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/tags/v* ]]
+    else
+      [[ "$GITHUB_EVENT_NAME/$GITHUB_REF" == push/refs/tags/v* ]]
+    fi
+  fi
   case "$RUNNER_NAME/${AXIOM_RELEASE_MAC_ID:-}" in
     mac-ci-arm64-02/490) ;;
     mac-ci-arm64-03-Gin/666)
-      test "$GITHUB_RUN_ATTEMPT" = 1
       case "${AXIOM_MAC_SCOPE:-}/$GITHUB_JOB" in
-        pool/native|pool/validation|03/native|03/validation) test "$DELIVER" = false ;;
+        pool/native|03/native) ;;
+        pool/validation|03/validation) test "$DELIVER" = false ;;
         666/build|666/native|666/protocol-candidate|666/validation) ;;
         *) exit 1 ;;
       esac

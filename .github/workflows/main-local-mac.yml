@@ -24,7 +24,7 @@ jobs:
     runs-on:
       group: Default
       labels: ${{ fromJSON(vars.AXIOM_MAC_POLICY == '02' && '["self-hosted","macOS","ARM64","axiom-delivery-490"]' ||
-        vars.AXIOM_MAC_POLICY == '03' && '["self-hosted","macOS","ARM64","axiom-check-666"]' ||
+        vars.AXIOM_MAC_POLICY == '03' && '["self-hosted","macOS","ARM64","mac-ci-arm64-03"]' ||
         '["self-hosted","macOS","ARM64"]') }}
     timeout-minutes: 165
     env:
@@ -59,7 +59,8 @@ jobs:
                 !jobs.some(j => j.name === 'sdk / full-regression / route_mac' && j.status === 'in_progress'))
               throw Error('Missing SDK route')
             const {data} = await github.rest.repos.getCommit({...context.repo, ref:'refs/tags/'+tag})
-            if (data.sha !== revision) throw Error('Tag changed')
+            const {data:main} = await github.rest.repos.getCommit({...context.repo, ref:'refs/heads/main'})
+            if (data.sha !== revision || main.sha !== revision) throw Error('Tag or main changed')
       - name: Verify Mac before checkout
         id: identity
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -83,8 +84,9 @@ jobs:
                 if (data.total_count !== 1 || job.run_id !== context.runId || job.run_attempt !== 1 ||
                     job.name !== 'verify' || job.head_sha !== context.sha || job.head_branch !== 'main' ||
                     job.runner_group_id !== 1 || job.runner_group_name?.toLowerCase() !== 'default' ||
+                    !['self-hosted','macOS','ARM64'].every(label => job.labels?.includes(label)) ||
                     (job.labels?.includes('axiom-delivery-490') && job.runner_id !== 490) ||
-                    (job.labels?.includes('axiom-check-666') && job.runner_id !== 666) ||
+                    (job.labels?.includes('mac-ci-arm64-03') && job.runner_id !== 666) ||
                     job.runner_name !== RUNNER_NAME || job.runner_id !== expected.get(RUNNER_NAME))
                   throw Error('Unexpected Mac assignment')
                 core.info('Verified main Mac ' + RUNNER_NAME + ' (' + job.runner_id + ')')
@@ -116,6 +118,7 @@ jobs:
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *pr-source
+      - run: bash "w$GITHUB_RUN_ID/.github/routing/mac-capacity.sh"
       - name: Expand trusted Mac checkout
         if: runner.os == 'macOS' && !github.event.repository.private && env.DIRECT == 'true'
         working-directory: w${{ github.run_id }}
@@ -177,6 +180,7 @@ jobs:
         if: always() && steps.identity.outcome == 'success' && runner.environment == 'self-hosted'
         shell: bash
         run: |
+          rm -rf -- "$RUNNER_TEMP/mirror-$GITHUB_RUN_ID"
           # Finder can recreate .DS_Store between directory enumeration and removal.
           for attempt in 1 2 3; do
             if /usr/bin/python3 -c 'import os,shutil,pathlib; d=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/("w"+os.environ["GITHUB_RUN_ID"]); d.exists() and shutil.rmtree(d)'; then exit 0; fi

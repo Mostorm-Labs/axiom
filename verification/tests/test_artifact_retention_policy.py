@@ -57,6 +57,7 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
         for text, count, evidence in ((preview, len(roles), 0), ((WORKFLOWS / 'rn-execute.yml').read_text(), 1, 5)):
             self.assertEqual(text.count('actions/upload-artifact@'), count + evidence)
             self.assertEqual(text.count('path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age'), count)
+            self.assertNotIn('manual-apple.tar', text)
             self.assertEqual(text.count('overwrite: false'), count)
         rn = (WORKFLOWS / 'rn-execute.yml').read_text()
         self.assertIn('inputs.publish && 14 || 1', (WORKFLOWS / 'semantic-toolchain-producer.yml').read_text())

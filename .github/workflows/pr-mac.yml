@@ -24,8 +24,10 @@ on:
         required: true
         type: string
     outputs:
+      browser_proof:
+        value: ${{ jobs.browser_reopen.outputs.browser_proof }}
       web_identity:
-        value: ${{ jobs.verify.outputs.web_identity }}
+        value: ${{ jobs.proxy.outputs.web_identity || jobs.verify.outputs.web_identity }}
       target_proof:
         value: ${{ jobs.proxy.outputs.target_proof || jobs.verify.outputs.target_proof }}
       evidence:
@@ -46,11 +48,12 @@ permissions:
 jobs:
   proxy:
     name: Apple request bundle ${{ github.sha }} ${{ join(fromJSON(inputs.bundle_roles || '[]'), ',') }}
-    if: inputs.local_bundle && !contains(fromJSON(inputs.selected), 'headless')
+    if: inputs.local_bundle
     runs-on: ubuntu-24.04
     timeout-minutes: 270
     outputs:
       target_proof: ${{ steps.check.outputs.target_proof }}
+      web_identity: ${{ steps.check.outputs.web_identity }}
       route: ${{ steps.check.outputs.route }}
       evidence: ${{ steps.check.outputs.evidence }}
       darwin: ${{ steps.check.outputs.darwin }}
@@ -87,6 +90,52 @@ jobs:
           REVIEW: ${{ vars.AXIOM_APPLE_REVIEW }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -I .github/routing/pr_bundle.py
+  browser_reopen:
+    name: Linux Chrome reopen
+    needs: proxy
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      inputs.local_bundle && needs.proxy.result == 'success' &&
+      needs.proxy.outputs.route == 'local' && contains(fromJSON(inputs.selected), 'headless')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      browser_proof: ${{ steps.reopen.outputs.browser_proof }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: guard
+          persist-credentials: false
+          sparse-checkout: |
+            .github/routing
+            tools/ci
+            tools/release
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: work
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Probe Linux Chrome with full sandbox
+        run: node work/tools/release/chrome_probe.mjs "/usr/bin/google-chrome" work/out/chrome-probe.json
+      - id: reopen
+        name: Reopen Mac native checkpoint in real Linux Chrome
+        env:
+          MODE: reopen
+          PARENT: ${{ github.run_id }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          MERGE: ${{ github.sha }}
+          EVIDENCE: ${{ needs.proxy.outputs.evidence }}
+          WORKSPACE: ${{ github.workspace }}/work
+          AXIOM_W5_CHROME: /usr/bin/google-chrome
+          REVIEW: ${{ vars.AXIOM_APPLE_REVIEW }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I guard/.github/routing/pr_bundle.py
   verify:
     needs: proxy
     name: Hosted Mac verification

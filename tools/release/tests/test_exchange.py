@@ -260,6 +260,193 @@ class Exchange(TestCase):
                     delivery.relay()
             self.assertFalse(uploads)
 
+    def test_isolated_guard_entry_ignores_poisoned_cwd_and_pythonpath(self):
+        poison = self.root / 'poison'
+        (poison / 'tools' / 'release').mkdir(parents=True)
+        (poison / 'tools' / '__init__.py').write_text('')
+        (poison / 'tools' / 'release' / '__init__.py').write_text('')
+        (poison / 'tools' / 'release' / 'exchange.py').write_text(
+            'raise AssertionError("poisoned workspace module imported")\n')
+        (poison / 'tools' / 'release' / 'consumer_package.py').write_text(
+            'raise AssertionError("poisoned consumer_package imported")\n')
+        env = dict(PATH=os.environ.get('PATH', ''), PYTHONPATH=str(poison))
+        result = subprocess.run(
+            [os.sys.executable, '-I', '-B', str(delivery.REPO / 'tools/release/local_delivery.py'), 'relay-apple'],
+            cwd=poison, env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('No module named', result.stderr)
+        self.assertNotIn('poisoned', result.stderr)
+        self.assertIn('KeyError', result.stderr)
+
+    def test_manual_apple_sealed_upload_and_linux_relay_verify_all_zips_before_write(self):
+        from tools.release import candidate
+        from tools.release.consumer_package import package_native
+        from tools.release.tests import test_consumer_package
+
+        tree = 'c' * 40
+        build = delivery.read_identity(delivery.REPO)
+        with patch.object(test_consumer_package, 'REVISION', SHA):
+            test_consumer_package.rn_package_fixtures(self.root / 'native-src', build['version'], int(ENV['GITHUB_RUN_NUMBER']))
+        stage_dir = self.root / ('axiom-delivery-' + RUN)
+        package_native(self.root / 'native-src', stage_dir, delivery.REPO, SHA)
+        files = {name: x.digest(stage_dir / name) for name in sorted(delivery.ROLES['apple'])}
+        graphs = dict.fromkeys(candidate.NATIVE, 'e' * 64)
+        receipt = dict(delivery.identity(), role='apple', digests=files,
+                       contract=candidate.contract('apple'), graphs=graphs)
+        mac_env = dict(ENV, RUNNER_TEMP=str(self.root), GITHUB_EVENT_NAME='workflow_dispatch',
+                       GITHUB_REF='refs/heads/main', GITHUB_ACTOR='luckievan', GITHUB_ACTOR_ID='136231429',
+                       GITHUB_TRIGGERING_ACTOR='luckievan', GITHUB_WORKFLOW_SHA=SHA, CONTROL_SHA=SHA,
+                       GITHUB_WORKFLOW_REF=x.REPO + '/.github/workflows/sdk-preview-release.yml@refs/heads/main',
+                       GITHUB_JOB='native', RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='macOS',
+                       RUNNER_ARCH='ARM64', RUNNER_NAME='mac-ci-arm64-03-Gin',
+                       AXIOM_RELEASE_MAC_ID='666', AXIOM_MAC_SCOPE='03', AXIOM_MANUAL_REVIEW=SHA,
+                       AXIOM_NATIVE_TREE=tree, AXIOM_RECIPIENT=self.recipient, DELIVER='true', PORTABLE='true')
+
+        # Refuse manual upload if recipient is missing (no plaintext upload) or store token is present.
+        for bad_mac in (dict(AXIOM_RECIPIENT=''), dict(AXIOM_STORE_TOKEN='leaked'),
+                        dict(GITHUB_REF_PROTECTED='false'), dict(AXIOM_NATIVE_TREE='')):
+            res = subprocess.run(
+                [os.sys.executable, '-I', '-B', str(delivery.REPO / 'tools/release/local_delivery.py'), 'upload'],
+                cwd=delivery.REPO,
+                env=mac_env | bad_mac | {'RECEIPT': json.dumps(receipt), 'PATH': os.environ.get('PATH', '')},
+                capture_output=True, text=True)
+            self.assertNotEqual(res.returncode, 0, bad_mac)
+            self.assertFalse((self.root / ('sealed-' + RUN) / 'sealed.age').exists())
+
+        # Seal on local Mac using reviewed exchange.seal (produces sealed.age, never manual-apple.tar).
+        with patch.dict(os.environ, mac_env, clear=True), \
+                patch.object(x.subprocess, 'check_output', return_value=tree + '\n'):
+            x.seal('apple', files, stage_dir)
+        sealed_dir = self.root / ('sealed-' + RUN)
+        self.assertTrue((sealed_dir / 'sealed.age').is_file())
+        self.assertFalse((sealed_dir / 'manual-apple.tar').exists())
+        packet_ref = self.upload('apple')
+        artifact_id = packet_ref.split(':')[0]
+
+        job_03 = dict(name='sdk / native-sdk / native (apple)', run_id=int(RUN), run_attempt=1,
+                      head_sha=SHA, status='completed', conclusion='success',
+                      runner_id=666, runner_name='mac-ci-arm64-03-Gin',
+                      runner_group_id=1, runner_group_name='Default',
+                      labels=['self-hosted', 'macOS', 'ARM64', 'mac-ci-arm64-03'])
+        job_hosted = dict(name='sdk / native-sdk / native (apple)', run_id=int(RUN), run_attempt=1,
+                          head_sha=SHA, status='completed', conclusion='success',
+                          runner_id=999, runner_name='GitHub Actions 1',
+                          runner_group_id=2, runner_group_name='GitHub Actions',
+                          labels=['macos-15'])
+        active_job = [job_03]
+
+        def relay_request(host, path, dest=None, token=None):
+            if path.endswith('/jobs?per_page=100'):
+                return dict(total_count=len(active_job), jobs=list(active_job))
+            return self.request(host, path, dest, token)
+
+        linux_env = dict(ENV, RUNNER_TEMP=str(self.root), GITHUB_EVENT_NAME='workflow_dispatch',
+                         GITHUB_REF='refs/heads/main',
+                         GITHUB_WORKFLOW_REF=x.REPO + '/.github/workflows/sdk-preview-release.yml@refs/heads/main',
+                         GITHUB_JOB='apple-relay', RUNNER_ENVIRONMENT='github-hosted',
+                         RUNNER_OS='Linux', RUNNER_ARCH='X64',
+                         AXIOM_EXPECTED_RECIPIENT=self.recipient,
+                         AXIOM_SEALED_IDENTITY=os.environ.get('AXIOM_SEALED_IDENTITY', ''),
+                         APPLE_PACKET=packet_ref, APPLE_RECEIPT=json.dumps(receipt),
+                         APPLE_TARGET='03', EXPECTED_TREE=tree)
+        uploads = {}
+
+        def put(method, path, kind):
+            self.assertEqual((method, kind), ('PUT', 'delivery'))
+            uploads[path.name] = x.digest(path)
+
+        with patch.dict(os.environ, linux_env, clear=True), \
+                patch.object(x, 'request', side_effect=relay_request), \
+                patch('tools.release.portable_delivery.current', side_effect=put):
+            delivery.relay_apple()
+            self.assertEqual(uploads, files)
+            # Hosted Apple producer must also pass full tree + protected checks with zero exemption.
+            uploads.clear()
+            active_job[:] = [job_hosted]
+            with patch.dict(os.environ, linux_env | {'APPLE_TARGET': 'hosted'}, clear=True):
+                delivery.relay_apple()
+                self.assertEqual(uploads, files)
+                uploads.clear()
+                for hosted_bad in (dict(GITHUB_REF_PROTECTED='false'), dict(EXPECTED_TREE=''),
+                                   dict(EXPECTED_TREE='d' * 40), dict(GITHUB_REF='refs/heads/feature')):
+                    with patch.dict(os.environ, linux_env | {'APPLE_TARGET': 'hosted'} | hosted_bad, clear=True), \
+                            self.assertRaises(ValueError):
+                        delivery.relay_apple()
+            # Negative cases on local 03 target: wrong platform, job, tree, target, receipt, job status, expiry.
+            active_job[:] = [job_03]
+            for bad_env in (dict(RUNNER_ENVIRONMENT='self-hosted'), dict(RUNNER_OS='macOS'),
+                            dict(GITHUB_JOB='verify-release'), dict(EXPECTED_TREE='d' * 40),
+                            dict(APPLE_TARGET='02'), dict(APPLE_TARGET='hosted'),
+                            dict(APPLE_PACKET=artifact_id + ':' + '0' * 64), dict(GITHUB_REF_PROTECTED='false'),
+                            dict(APPLE_RECEIPT=json.dumps(receipt | {'revision': 'f' * 40})),
+                            dict(APPLE_RECEIPT=json.dumps(receipt | {'contract': {}}))):
+                with patch.dict(os.environ, linux_env | bad_env, clear=True), self.assertRaises(ValueError):
+                    delivery.relay_apple()
+            job_03['conclusion'] = 'failure'
+            with self.assertRaises(ValueError):
+                delivery.relay_apple()
+            job_03['conclusion'] = 'success'
+            active_job[:] = [job_03, job_03]
+            with self.assertRaises(ValueError):
+                delivery.relay_apple()
+            active_job[:] = [job_03]
+            self.meta[artifact_id]['expired'] = True
+            with self.assertRaises(ValueError):
+                delivery.relay_apple()
+            self.meta[artifact_id]['expired'] = False
+            self.assertFalse(uploads)
+
+        # Tamper the 4th archive (alphabetically last: axiom-sdk-macos.zip) with an extra unmanifested file
+        # and verify ZERO files are written (all 4 ZIPs must pass full manifest+digest checks before any PUT).
+        tampered_dir = self.root / 'tampered'
+        tampered_dir.mkdir()
+        for name in sorted(delivery.ROLES['apple']):
+            shutil.copyfile(stage_dir / name, tampered_dir / name)
+        with zipfile.ZipFile(tampered_dir / 'axiom-sdk-macos.zip', 'a') as z:
+            z.writestr('include/evil.h', b'extra')
+        tampered_files = {name: x.digest(tampered_dir / name) for name in sorted(delivery.ROLES['apple'])}
+        tampered_receipt = receipt | {'digests': tampered_files}
+        with patch.dict(os.environ, mac_env, clear=True), \
+                patch.object(x.subprocess, 'check_output', return_value=tree + '\n'):
+            x.seal('apple', tampered_files, tampered_dir)
+        tampered_packet = self.upload('apple')
+        uploads.clear()
+        with patch.dict(os.environ, linux_env | {'APPLE_PACKET': tampered_packet,
+                                                 'APPLE_RECEIPT': json.dumps(tampered_receipt)}, clear=True), \
+                patch.object(x, 'request', side_effect=relay_request), \
+                patch('tools.release.portable_delivery.current', side_effect=put):
+            with self.assertRaisesRegex(ValueError, 'manifest file set mismatch'):
+                delivery.relay_apple()
+            self.assertFalse(uploads)
+
+        # Also tamper a member's content inside the 4th archive without changing its file list
+        # and verify member hash mismatch rejects before any PUT.
+        bad_hash_dir = self.root / 'bad-hash'
+        bad_hash_dir.mkdir()
+        for name in sorted(delivery.ROLES['apple']):
+            shutil.copyfile(stage_dir / name, bad_hash_dir / name)
+        with zipfile.ZipFile(stage_dir / 'axiom-sdk-macos.zip', 'r') as src, \
+                zipfile.ZipFile(bad_hash_dir / 'axiom-sdk-macos.zip', 'w') as dst:
+            for item in src.infolist():
+                data = src.read(item.filename)
+                if item.filename != 'manifest.json':
+                    data = data + b'tampered'
+                dst.writestr(item.filename, data)
+        bad_hash_files = {name: x.digest(bad_hash_dir / name) for name in sorted(delivery.ROLES['apple'])}
+        bad_hash_receipt = receipt | {'digests': bad_hash_files}
+        with patch.dict(os.environ, mac_env, clear=True), \
+                patch.object(x.subprocess, 'check_output', return_value=tree + '\n'):
+            x.seal('apple', bad_hash_files, bad_hash_dir)
+        bad_hash_packet = self.upload('apple')
+        uploads.clear()
+        with patch.dict(os.environ, linux_env | {'APPLE_PACKET': bad_hash_packet,
+                                                 'APPLE_RECEIPT': json.dumps(bad_hash_receipt)}, clear=True), \
+                patch.object(x, 'request', side_effect=relay_request), \
+                patch('tools.release.portable_delivery.current', side_effect=put):
+            with self.assertRaisesRegex(ValueError, 'member hash mismatch'):
+                delivery.relay_apple()
+            self.assertFalse(uploads)
+
     def test_only_dedicated_windows_signing_context(self):
         payload = self.root / 'axiom.dll'
         payload.touch()
@@ -369,6 +556,15 @@ class SignedReceipt(TestCase):
             receipt.check_controls('luckievan', ENV['AXIOM_RECIPIENT'], public)
         with patch.object(receipt, 'api', side_effect=paths.__getitem__):
             check()
+            key = 'environments/axiom-release-' + suffix + '/variables?per_page=100'
+            for mode, targets in [('02','02'),('03','03'),('local-first','02,03'),('03','02')]:
+                selected = dict(variables, AXIOM_RELEASE_MAC_POLICY=mode, AXIOM_RELEASE_MAC_TARGETS=targets)
+                with patch.dict(paths, {key: entries('variables', [dict(name=k, value=v) for k,v in selected.items()])}):
+                    if mode == '03' and targets == '02':
+                        with self.assertRaises(ValueError):
+                            check()
+                    else:
+                        check()
             for name, value in [('rulesets/2', dict(bypass_actors=[{}])),
                                 ('actions/runs?branch=' + target, dict(total_count=1)),
                                 ('actions/organization-secrets?per_page=100', entries('secrets', [dict(name=slot)])),

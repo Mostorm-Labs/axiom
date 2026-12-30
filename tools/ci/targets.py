@@ -452,7 +452,11 @@ LOCAL_MAC = {"apple-build", "apple-runtime", "apple-host", "metal", "ink-work", 
 
 def bundle_roles(plan):
     tasks = subset("mac", plan["targets"])
-    if plan["mac"] == "headless" or not set(tasks) <= LOCAL_MAC:
+    if plan["mac"] == "headless":
+        if not set(tasks) <= LOCAL_MAC | mac_consumers.ALL or "macos-arm64" not in plan.get("apple_targets", []):
+            return []
+        mac_consumers.validate(tasks, plan["selected"])
+    elif not set(tasks) <= LOCAL_MAC:
         return []
     roles = list(plan["apple_targets"])
     if "mac_host" in plan["selected"]:
@@ -505,7 +509,7 @@ def check_receipts(selection, needs, source):
         if group == "mac" and "parent" in proof:
             # Preserve the actual child identity. Never rewrite an attempt.
             bundle = json.loads(result["outputs"]["evidence"])
-            if (outputs.get("local_bundle") != "true" or job != "mac_bundle"
+            if (outputs.get("local_bundle") != "true" or job not in ("mac_bundle", "headless")
                     or bundle["roles"] != bundle_roles(dict(plan, targets=tasks))
                     or proof != dict(run=str(bundle["child"]), parent=int(source["run"]),
                                      merge=source["merge"], tree=source["tree"], attempt=1,

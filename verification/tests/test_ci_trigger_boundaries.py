@@ -220,7 +220,7 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         rn = (WORKFLOWS / "rn-execute.yml").read_text(encoding="utf-8")
         github_job = release.split("\n  publish:\n", 1)[1].split("\n  publish-npm:\n", 1)[0]
         collector = release.split("  verify-release:\n", 1)[1].split("\n  cleanup-delivery:", 1)[0]
-        self.assertIn("needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, handoff]", collector)
+        self.assertIn("needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, apple-relay, handoff]", collector)
         handoff = release.split("\n  handoff:\n", 1)[1].split("\n  verify-release:", 1)[0]
         for job in ("build", "build-windows", "native-sdk", "release-conformance", "release-semantic",
                     "protocol-candidate", "protocol-check"):
@@ -237,10 +237,10 @@ class CiTriggerBoundaryTest(unittest.TestCase):
             self.assertLess(create.index(required), create.index("'--method', 'POST'"))
         self.assertIn("item = read(release_id)", assets)
         self.assertNotIn("--clobber", assets)
-        for forbidden in ("gh release", "npm publish", "contents: write", "secrets.AXIOM_NPM_TOKEN"):
+        for forbidden in ("gh release", "npm publish", "contents: write", "secrets.AXIOM_NPM_TOKEN", "AXIOM_STORE_TOKEN"):
             self.assertNotIn(forbidden, rn)
-        # Transfer has separate credentials. The native job has no publication token.
-        self.assertEqual(rn.count('secrets.'), rn.count('secrets.AXIOM_STORE_TOKEN'))
+        # Native production has zero secrets; private store relay runs only on hosted Linux.
+        self.assertEqual(rn.count('secrets.'), 0)
         for workflow in (release, rn):
             self.assertNotIn("actions/cache", workflow)
             self.assertEqual(workflow.count("actions: write"), 1)
@@ -250,6 +250,7 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertEqual(rn.count("actions/upload-artifact"), 6)
         self.assertEqual(rn.count("/native-manifest.json"), 4)
         self.assertEqual(rn.count("/sealed.age"), 1)
+        self.assertNotIn("manual-apple.tar", rn)
         self.assertIn("/sealed.age", rn)
         self.assertNotIn("actions/download-artifact", rn)
         owners = [name for name, body in re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', release, re.M | re.S)
@@ -258,10 +259,14 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertEqual(release.count("actions/upload-artifact"), len(owners))
         windows, rest = release.split("\n  build-windows:\n")[1].split("\n  windows-relay:\n")
         relay = rest.split("\n  native-sdk:\n")[0]
+        apple_relay = release.split("\n  apple-relay:\n")[1].split("\n  handoff:\n")[0]
         self.assertIn("permissions: &mac-read\n      contents: read\n      actions: read", release)
-        for job in (windows, relay):
+        for job in (windows, relay, apple_relay):
             self.assertIn("permissions: *mac-read", job)
             self.assertNotIn(": write", job)
+        self.assertIn("runs-on: ubuntu-24.04", apple_relay)
+        self.assertIn("environment: axiom-apple-relay", apple_relay)
+        self.assertIn("python3 -I -B guard/tools/release/local_delivery.py relay-apple", apple_relay)
         self.assertNotIn("secrets.", windows)
         self.assertNotIn("environment:", windows)
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref_protected", relay)

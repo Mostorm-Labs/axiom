@@ -21,7 +21,7 @@ def entry(workflow):
     marker = "          bash .github/routing/apple-adapter.sh\n          python - <<'PYTHON'\n"
     before, rest = workflow.split(marker)
     step = before.rsplit("      - name:", 1)[1]
-    if "        id: adapter\n" not in step or "        if: github.event_name == 'push'\n" not in step:
+    if "        id: adapter\n" not in step or "        if: github.event_name == 'push' || (inputs.role == 'apple' && inputs.lane == 'local')\n" not in step:
         raise ValueError("Missing formal Apple adapter")
     body, _ = rest.split("\n          PYTHON\n      - id: adapter_upload", 1)
     code = textwrap.dedent(body)

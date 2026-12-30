@@ -10,6 +10,8 @@ on:
         required: false
       AXIOM_WINDOWS_RELAY_IDENTITY:
         required: false
+      AXIOM_APPLE_RELAY_IDENTITY:
+        required: false
       AXIOM_STORE_TOKEN:
         required: false
       AXIOM_NPM_TOKEN:
@@ -96,7 +98,7 @@ jobs:
     with:
       role: g0
       evidence: ${{ needs.regression-proof.outputs.evidence }}
-      policy: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && needs.mac-owner.outputs.policy || github.event_name != 'push' && vars.AXIOM_MAC_POLICY || '' }}
+      policy: ${{ (inputs.web_preview == 'off' || github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && needs.mac-owner.outputs.policy || (github.event_name != 'push' && github.ref == 'refs/heads/main' && vars.AXIOM_MAC_POLICY) || 'hosted' }}
       formal: ${{ github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish' }}
       build: ${{ needs.identity.outputs.build_number }}
       cadence: RELEASE
@@ -108,7 +110,7 @@ jobs:
     permissions: *queue-permissions
     uses: ./.github/workflows/main-regression.yml
     with:
-      hosted: true
+      hosted: ${{ github.event_name == 'push' }}
 
   release-semantic:
     needs: [identity, mac-owner, regression-proof]
@@ -119,7 +121,7 @@ jobs:
     with:
       role: g1
       evidence: ${{ needs.regression-proof.outputs.evidence }}
-      policy: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && needs.mac-owner.outputs.policy || github.event_name != 'push' && vars.AXIOM_MAC_POLICY || '' }}
+      policy: ${{ (inputs.web_preview == 'off' || github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && needs.mac-owner.outputs.policy || (github.event_name != 'push' && github.ref == 'refs/heads/main' && vars.AXIOM_MAC_POLICY) || 'hosted' }}
       formal: ${{ github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish' }}
       build: ${{ needs.identity.outputs.build_number }}
       cadence: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 'RELEASE' || 'NIGHTLY' }}
@@ -134,6 +136,7 @@ jobs:
     uses: ./.github/workflows/sdk-route.yml
     with:
       role: protocol
+      policy: ${{ github.ref == 'refs/heads/main' && vars.AXIOM_MAC_POLICY || 'hosted' }}
       build: ${{ needs.identity.outputs.build_number }}
       cadence: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 'RELEASE' || 'NIGHTLY' }}
       preview: ${{ inputs.web_preview == 'validate' }}
@@ -145,16 +148,132 @@ jobs:
     uses: ./.github/workflows/sdk-route.yml
     with:
       role: web
+      policy: ${{ github.ref == 'refs/heads/main' && vars.AXIOM_MAC_POLICY || 'hosted' }}
       build: ${{ needs.identity.outputs.build_number }}
       cadence: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.web_preview == 'publish') && 'RELEASE' || 'NIGHTLY' }}
       preview: ${{ inputs.web_preview == 'validate' }}
 
+  protocol-validate-check:
+    name: Verify protocol without retention
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.protocol_validate &&
+      !github.ref_protected && !inputs.publish_release && !inputs.protocol_publish &&
+      !inputs.browser_probe_only && inputs.web_preview == 'off' &&
+      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
+      github.run_attempt == 1 && github.actor == 'luckievan' && github.triggering_actor == github.actor
+    needs: [identity]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    env:
+      DELIVER: 'false'
+    steps:
+      - name: Verify non-publishing protocol validation source before checkout
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        timeout-minutes: 2
+        env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+        with:
+          retries: 2
+          script: |
+            const e = process.env
+            const repo = 'Mostorm-Labs/axiom'
+            const i = context.payload?.inputs || {}
+            const isTrue = v => v === true || v === 'true'
+            const mainRef = context.ref === 'refs/heads/main'
+            const headRef = context.ref.startsWith('refs/heads/')
+            const reviewed = i.reviewed_sha || ''
+            if (e.RUNNER_ENVIRONMENT !== 'github-hosted' || e.RUNNER_OS !== 'Linux' || e.RUNNER_ARCH !== 'X64' ||
+                e.GITHUB_REPOSITORY !== repo || e.GITHUB_REPOSITORY_ID !== '1306396623' ||
+                e.GITHUB_RUN_ATTEMPT !== '1' || e.GITHUB_REF_PROTECTED === 'true' ||
+                context.eventName !== 'workflow_dispatch' || context.actor !== 'luckievan' ||
+                !isTrue(i.protocol_validate) || isTrue(i.publish_release) || isTrue(i.protocol_publish) ||
+                isTrue(i.browser_probe_only) || (i.web_preview && i.web_preview !== 'off') ||
+                !headRef || (mainRef ? (reviewed && reviewed !== context.sha) : reviewed !== context.sha) ||
+                e.GITHUB_WORKFLOW_REF !== repo + '/.github/workflows/sdk-preview-release.yml@' + context.ref ||
+                e.CONTROL_REF !== repo + '/.github/workflows/sdk-execute.yml@refs/heads/main' ||
+                e.GITHUB_WORKFLOW_SHA !== context.sha)
+              throw Error('Untrusted protocol validation source')
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'refs/heads/main'})
+            if (e.CONTROL_SHA !== main.sha) throw Error('Protocol validation control mismatch')
+            const {data: target} = mainRef ? {data: main} : await github.rest.repos.getCommit({...context.repo, ref: context.ref})
+            if (target.sha !== context.sha || !/^[0-9a-f]{40}$/.test(target.commit?.tree?.sha || ''))
+              throw Error('Protocol validation source changed')
+            core.exportVariable('AXIOM_EXPECTED_TREE', target.commit.tree.sha)
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Checkout trusted staging tool from main
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools/release
+          path: guard
+      - name: Stage locked Semantic inputs from trusted control revision
+        env:
+          READ_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C guard rev-parse HEAD)" = "${{ fromJSON(toJSON(job)).workflow_sha }}"
+          python3 -I -B guard/tools/release/stage_locked_assets.py --semantic-only linux-x86_64
+          rm -rf guard
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: w${{ github.run_id }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/verification/fixtures/g5/
+            !/docs/
+            !/verification/corpus/
+            !/verification/evidence/
+            !/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf
+            !/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf
+      - name: Verify protocol validation commit and tree
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = github-hosted/Linux/X64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "${AXIOM_EXPECTED_TREE:-}" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse 'HEAD^{tree}')" = "$AXIOM_EXPECTED_TREE"
+      - name: Prepare isolated Linux checks without credentials
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        run: |
+          unset GH_TOKEN GITHUB_TOKEN READ_TOKEN AXIOM_STORE_TOKEN AXIOM_NPM_TOKEN WECOM_ROBOTS_KEY NODE_AUTH_TOKEN NPM_TOKEN
+          source .github/routing/hosted-linux.sh
+          for key in HOME TMPDIR SSL_CERT_FILE NPM_CONFIG_USERCONFIG NPM_CONFIG_CACHE AXIOM_SDK_STORE; do
+            echo "$key=${!key}" >> "$GITHUB_ENV"
+          done
+          echo "$root/v/bin" >> "$GITHUB_PATH"
+          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+      - name: Build fixtures and test the packed protocol without retaining a candidate
+        working-directory: w${{ github.run_id }}
+        env:
+          AXIOM_PROTOCOL_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
+          PROTOCOL_WEB_PREVIEW: 'false'
+        shell: bash
+        run: |
+          unset GH_TOKEN GITHUB_TOKEN READ_TOKEN AXIOM_STORE_TOKEN AXIOM_NPM_TOKEN WECOM_ROBOTS_KEY NODE_AUTH_TOKEN NPM_TOKEN
+          python tools/ci/protocol_package.py
+      - name: Remove isolated protocol validation checkout
+        if: always()
+        run: rm -rf guard "w$GITHUB_RUN_ID" "$RUNNER_TEMP/axiom-tools-$GITHUB_RUN_ID" "$RUNNER_TEMP/mirror-$GITHUB_RUN_ID"
+
   protocol-candidate:
     if: >-
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.protocol_validate || inputs.web_preview == 'publish'))
+      (github.event_name == 'push' && github.ref_protected && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref_protected &&
+       (inputs.publish_release || inputs.protocol_validate || inputs.web_preview == 'publish'))
     needs: [identity, mac-owner]
-    runs-on: ${{ fromJSON(needs.mac-owner.outputs.selector) }}
+    runs-on: ubuntu-24.04
     environment: ${{ github.event_name == 'push' && 'axiom-transfer-2120' || 'axiom-transfer' }}
     timeout-minutes: 100
     outputs:
@@ -169,8 +288,10 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         timeout-minutes: 2
         env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           MAC_JOB: ${{ github.job }}
-          MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
+          MAC_SCOPE: ${{ github.job == 'protocol-candidate' && 'hosted' || needs.mac-owner.outputs.owner }}
         with: &mac-assignment
           retries: 2
           script: |
@@ -183,14 +304,53 @@ jobs:
             }
             const ids = new Map([['mac-ci-arm64-02', 490], ['mac-ci-arm64-03-Gin', 666]])
             const attempt = Number(GITHUB_RUN_ATTEMPT)
-            if (context.eventName === 'push') {
+            if (context.eventName === 'push' || RUNNER_OS === 'Linux') {
+              const manual = context.eventName === 'workflow_dispatch'
+              const repoName = 'Mostorm-Labs/axiom'
+              const tagRef = /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref)
+              const mainRef = context.ref === 'refs/heads/main'
               if (MAC_SCOPE !== 'hosted' || RUNNER_ENVIRONMENT !== 'github-hosted' ||
                   RUNNER_OS !== 'Linux' || RUNNER_ARCH !== 'X64' || attempt !== 1 ||
-                  GITHUB_REPOSITORY !== 'Mostorm-Labs/axiom' || GITHUB_REPOSITORY_ID !== '1306396623' ||
-                  process.env.GITHUB_REF_PROTECTED !== 'true' || !context.ref.startsWith('refs/tags/v') ||
-                  !['protocol-candidate','Build and verify web','verify-release','publish',
-                    'publish-web-first','publish-mcp','publish-protocol','Notify WeCom of the SDK publication'].includes(MAC_JOB))
+                  GITHUB_REPOSITORY !== repoName || GITHUB_REPOSITORY_ID !== '1306396623' ||
+                  process.env.GITHUB_REF_PROTECTED !== 'true' ||
+                  (process.env.CONTROL_REF && process.env.CONTROL_REF !== repoName + '/.github/workflows/sdk-execute.yml@refs/heads/main'))
                 throw Error('Unexpected protected Linux release job')
+              if (!manual) {
+                if (context.eventName !== 'push' || !tagRef ||
+                    !['protocol-candidate','Build and verify web','verify-release','publish',
+                      'publish-web-first','publish-mcp','publish-protocol','Notify WeCom of the SDK publication'].includes(MAC_JOB))
+                  throw Error('Unexpected protected Linux release job')
+                return
+              }
+              const i = context.payload?.inputs || {}
+              const isTrue = v => v === true || v === 'true'
+              const pubRel = isTrue(i.publish_release)
+              const protoVal = isTrue(i.protocol_validate)
+              const protoPub = isTrue(i.protocol_publish)
+              const webPub = i.web_preview === 'publish'
+              const webOff = !i.web_preview || i.web_preview === 'off'
+              const reviewed = i.reviewed_sha || ''
+              const hasReviewed = reviewed === context.sha
+              const mainAllowed = mainRef && (hasReviewed || !reviewed)
+              const manualRule =
+                MAC_JOB === 'protocol-candidate' ? ((tagRef && pubRel && hasReviewed) || (mainAllowed && (protoVal || webPub) && !pubRel && !protoPub)) :
+                MAC_JOB === 'Build and verify web' ? ((tagRef && pubRel && hasReviewed) || (mainRef && hasReviewed && !pubRel && !protoVal && !protoPub && webOff) || (mainAllowed && webPub && !pubRel && !protoVal && !protoPub)) :
+                MAC_JOB === 'verify-release' ? (((tagRef && pubRel) || (mainRef && !pubRel && !protoVal && !protoPub && webOff)) && hasReviewed) :
+                MAC_JOB === 'publish-web-preview' ? (mainAllowed && webPub && !pubRel && !protoVal && !protoPub) :
+                MAC_JOB === 'publish-protocol' ? ((tagRef && pubRel && hasReviewed) || (mainAllowed && (protoPub || webPub) && !pubRel && !protoVal)) :
+                MAC_JOB === 'Notify WeCom of the SDK publication' ? (mainAllowed && webPub && !pubRel && !protoVal && !protoPub) :
+                ['publish','publish-npm','publish-mcp'].includes(MAC_JOB) ? (tagRef && pubRel && hasReviewed) :
+                false
+              if (!manualRule || context.actor !== 'luckievan' ||
+                  process.env.GITHUB_WORKFLOW_REF !== repoName + '/.github/workflows/sdk-preview-release.yml@' + context.ref ||
+                  process.env.GITHUB_WORKFLOW_SHA !== context.sha ||
+                  process.env.CONTROL_SHA !== context.sha ||
+                  process.env.CONTROL_REF !== repoName + '/.github/workflows/sdk-execute.yml@refs/heads/main')
+                throw Error('Unreviewed Linux coordinator')
+              const {data} = await github.rest.repos.getCommit({...context.repo,ref:'refs/heads/main'})
+              if (data.sha !== context.sha) throw Error('Unreviewed Linux coordinator')
+              if (!/^[0-9a-f]{40}$/.test(data.commit?.tree?.sha || '')) throw Error('Missing main tree')
+              core.exportVariable('AXIOM_EXPECTED_TREE', data.commit.tree.sha)
               return
             }
             if (GITHUB_REPOSITORY !== 'Mostorm-Labs/axiom' || GITHUB_REPOSITORY_ID !== '1306396623' ||
@@ -219,8 +379,9 @@ jobs:
                     job.runner_name !== RUNNER_NAME || job.runner_id !== ids.get(RUNNER_NAME))
                   throw Error('Unexpected release Mac assignment')
                 const expected = {'02':490,'03':666,'490':490,'666':666}[MAC_SCOPE]
-                const label = job.runner_id===490 ? 'axiom-delivery-490' : 'axiom-check-666'
-                if (expected && (job.runner_id!==expected || !job.labels.includes(label)))
+                const label = job.runner_id===490 ? 'axiom-delivery-490' : 'mac-ci-arm64-03'
+                if (job.status !== 'in_progress' || job.labels.length !== (expected ? 4 : 3) ||
+                    (expected && (job.runner_id!==expected || !job.labels.includes(label))))
                   throw Error('Unexpected pinned release owner')
                 core.exportVariable('AXIOM_MAC_SCOPE', MAC_SCOPE)
                 core.info('Verified ' + MAC_JOB + ' on ' + RUNNER_NAME + ' (' + job.runner_id + ')')
@@ -260,18 +421,22 @@ jobs:
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *validation-source
+      - name: Verify protocol candidate commit and tree
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = github-hosted/Linux/X64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "${AXIOM_EXPECTED_TREE:-}" =~ ^[0-9a-f]{40}$ ]]
+            test "$(git rev-parse 'HEAD^{tree}')" = "$AXIOM_EXPECTED_TREE"
+          fi
       - name: Prepare isolated release checks
         working-directory: w${{ github.run_id }}
         shell: bash
         run: |
-          if [[ "$RUNNER_ENVIRONMENT" == self-hosted && '${{ github.event.repository.private }}' == false ]]; then
-            bash .github/routing/mac-checkout.sh
-          fi
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            source .github/routing/hosted-linux.sh
-          else
-            source .github/routing/mac-tools.sh
-          fi
+          test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = github-hosted/Linux/X64
+          source .github/routing/hosted-linux.sh
           for key in HOME TMPDIR SSL_CERT_FILE NPM_CONFIG_USERCONFIG NPM_CONFIG_CACHE AXIOM_SDK_STORE; do
             echo "$key=${!key}" >> "$GITHUB_ENV"
           done
@@ -300,7 +465,8 @@ jobs:
         env:
           AXIOM_RECIPIENT: ${{ needs.identity.outputs.recipient }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
+          GITHUB_REF_PROTECTED: ${{ github.ref_protected }}
         working-directory: w${{ github.run_id }}
         shell: bash
         run: |
@@ -313,6 +479,9 @@ jobs:
             test -n "$AXIOM_RECIPIENT"
             python3 -m tools.release.exchange seal "$dest"
           else
+            test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = github-hosted/Linux/X64
+            test "$GITHUB_REF_PROTECTED" = true
+            test -n "$AXIOM_STORE_TOKEN"
             python3 -m tools.release.portable_delivery PUT protocol "$dest/candidate.tgz"
           fi
           echo "::notice::Verified protocol SHA256 $(shasum -a 256 "$dest/candidate.tgz" | cut -d' ' -f1)"
@@ -387,6 +556,8 @@ jobs:
     outputs:
       fallback: ${{ steps.policy.outputs.fallback }}
       target: ${{ steps.policy.outputs.target }}
+      apple: ${{ steps.policy.outputs.apple }}
+      validation: ${{ steps.policy.outputs.validation }}
       signer: ${{ steps.policy.outputs.signer }}
       pin: ${{ steps.policy.outputs.pin }}
     steps:
@@ -405,7 +576,15 @@ jobs:
         env:
           PUBLISH: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') }}
           PROTECTED: ${{ github.ref_protected }}
-          MODE: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && (vars.AXIOM_RELEASE_MAC_POLICY || '02') || (!inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview == 'off' && 'hosted') || vars.AXIOM_MAC_POLICY }}
+          MODE: ${{ (github.event_name == 'push' || inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && (vars.AXIOM_RELEASE_MAC_POLICY || '02') || (inputs.protocol_validate && 'hosted') || (!inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview == 'off' && 'hosted') || (github.ref != 'refs/heads/main' && 'hosted') || vars.AXIOM_MAC_POLICY }}
+          LINUX_STORAGE: ${{ github.event_name == 'workflow_dispatch' && github.ref_protected && (inputs.protocol_validate || inputs.protocol_publish || inputs.web_preview == 'publish') }}
+          CHECK_POLICY: ${{ vars.AXIOM_MAC_POLICY }}
+          REVIEWED_FULL: >-
+            ${{ github.event_name == 'workflow_dispatch' && github.actor == 'luckievan' &&
+            github.actor == github.triggering_actor && github.run_attempt == 1 && github.ref_protected &&
+            inputs.reviewed_sha == github.sha && github.sha == fromJSON(toJSON(job)).workflow_sha &&
+            (github.ref == 'refs/heads/main' || (inputs.publish_release && startsWith(github.ref, 'refs/tags/v'))) &&
+            !inputs.protocol_validate && !inputs.protocol_publish && !inputs.browser_probe_only && inputs.web_preview == 'off' }}
           FULL_RELEASE: ${{ github.event_name == 'push' || inputs.publish_release }}
           STORE_URL: ${{ vars.AXIOM_STORE_URL }}
           CAPABLE: ${{ vars.AXIOM_RELEASE_MAC_TARGETS }}
@@ -413,7 +592,7 @@ jobs:
           HANDOFF: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.0' && github.ref_protected && secrets.AXIOM_XFER_2120_36A5098CA5FD4E8CA9BF347A342A2760 != '' }}
           SIGNER: ${{ vars.AXIOM_REGISTRY_SIGNER }}
           PIN: ${{ vars.AXIOM_REGISTRY_TOOL_SHA256 }}
-          STORAGE: ${{ secrets.AXIOM_STORE_TOKEN != '' }}
+          STORAGE: ${{ !(inputs.protocol_validate && !github.ref_protected) && secrets.AXIOM_STORE_TOKEN != '' }}
           NPM: ${{ secrets.AXIOM_NPM_TOKEN != '' }}
           NOTIFY: ${{ secrets.WECOM_ROBOTS_KEY != '' }}
         run: |
@@ -446,6 +625,8 @@ jobs:
       recipient: ${{ steps.signed.outputs.recipient }}
       fallback: ${{ needs.credentials.outputs.fallback }}
       target: ${{ needs.credentials.outputs.target }}
+      apple: ${{ needs.credentials.outputs.apple }}
+      validation: ${{ needs.credentials.outputs.validation }}
       direct: ${{ steps.identity.outputs.direct }}
       build_number: ${{ steps.identity.outputs.build_number }}
     steps:
@@ -588,6 +769,8 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         timeout-minutes: 2
         env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           MAC_JOB: browser-probe
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
         with: *mac-assignment
@@ -613,7 +796,9 @@ jobs:
     needs: [identity, regression-proof]
     if: >-
       !cancelled() && needs.identity.result == 'success' && needs.regression-proof.result == 'success' &&
-      github.event_name != 'pull_request' && (github.event_name != 'push' ||
+      github.event_name != 'pull_request' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.protocol_validate && !github.ref_protected) &&
+      (github.event_name != 'push' ||
       (needs.identity.outputs.recipient != '' && needs.identity.outputs.target == 'hosted' &&
        contains(fromJSON('["true","false"]'), needs.identity.outputs.include_mcp)))
     permissions: *queue-permissions
@@ -622,7 +807,7 @@ jobs:
       role: owner
       evidence: ${{ needs.regression-proof.outputs.evidence }}
       cadence: RELEASE
-      policy: ${{ needs.identity.outputs.target }}
+      policy: ${{ github.event_name == 'workflow_dispatch' && github.ref_protected && ((inputs.web_preview == 'publish' && contains(fromJSON('["pool","02","03","hosted"]'), needs.identity.outputs.validation) && format('linux-{0}', needs.identity.outputs.validation)) || ((inputs.protocol_validate || inputs.protocol_publish) && 'linux-hosted') || (!inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview == 'off' && inputs.reviewed_sha == github.sha && contains(fromJSON('["pool","02","03","hosted"]'), needs.identity.outputs.apple) && format('linux-{0}', needs.identity.outputs.apple))) || needs.identity.outputs.target }}
       formal: ${{ needs.identity.outputs.fallback != 'true' }}
       build: ${{ needs.identity.outputs.build_number }}
 
@@ -683,6 +868,8 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         timeout-minutes: 2
         env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           MAC_JOB: Build and verify web
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
         with: *mac-assignment
@@ -719,6 +906,16 @@ jobs:
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *pr-source
+      - &verify-manual-tree
+        name: Verify manual Linux checkout commit and tree
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = github-hosted/Linux/X64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "${AXIOM_EXPECTED_TREE:-}" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse 'HEAD^{tree}')" = "$AXIOM_EXPECTED_TREE"
       - name: Expand trusted Mac checkout
         if: runner.environment == 'self-hosted' && runner.os == 'macOS' && !github.event.repository.private && env.DIRECT == 'true'
         working-directory: w${{ github.run_id }}
@@ -884,7 +1081,7 @@ jobs:
         env:
           KEEP: ${{ inputs.web_preview == 'publish' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
         run: |
           ${{ runner.environment == 'github-hosted' && 'python3' || '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3' }} - <<'PYTHON'
           import json, os, pathlib, shutil
@@ -901,7 +1098,7 @@ jobs:
         working-directory: w${{ github.run_id }}
         env:
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
           RECEIPT: ${{ steps.web.outputs.web || steps.windows.outputs.windows }}
         run: python -m tools.release.local_delivery upload
       - name: Retain only the sealed release packet
@@ -1243,25 +1440,93 @@ jobs:
     if: >-
       !cancelled() && needs.identity.result == 'success' && needs.mac-owner.result == 'success' &&
       needs.mac-owner.outputs.owner == 'hosted' &&
+      (needs.identity.outputs.apple == 'hosted' || needs.mac-owner.outputs.selector == '"ubuntu-24.04"') &&
       (github.event_name != 'push' || (github.ref_protected && needs.identity.outputs.recipient != '')) &&
       github.event_name != 'pull_request' && !inputs.browser_probe_only && !inputs.protocol_validate && !inputs.protocol_publish && inputs.web_preview != 'validate' && inputs.web_preview != 'publish'
     needs: [identity, mac-owner]
     permissions: *queue-permissions
     uses: ./.github/workflows/rn-execute.yml
-    secrets:
-      AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && needs.mac-owner.outputs.owner == 'hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
     with:
       owner: ${{ needs.mac-owner.outputs.owner }}
-      recipient: ${{ needs.identity.outputs.recipient }}
+      target: ${{ needs.identity.outputs.apple }}
+      recipient: ${{ needs.identity.outputs.recipient || (github.event_name == 'workflow_dispatch' && github.ref_protected && inputs.reviewed_sha == github.sha && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && vars.AXIOM_APPLE_RELAY_RECIPIENT) || '' }}
       release_build_number: ${{ needs.identity.outputs.build_number }}
       reviewed_sha: ${{ github.sha }}
 
+  apple-relay:
+    needs: [identity, native-sdk]
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_protected &&
+      needs.identity.result == 'success' && needs.native-sdk.result == 'success' &&
+      needs.native-sdk.outputs.apple_packet != ''
+    runs-on: ubuntu-24.04
+    environment: axiom-apple-relay
+    permissions: *mac-read
+    timeout-minutes: 15
+    steps:
+      - name: Require protected hosted Linux and live main before checkout
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+        with:
+          script: |
+            const e = process.env
+            const repo = 'Mostorm-Labs/axiom'
+            if (e.RUNNER_ENVIRONMENT !== 'github-hosted' || e.RUNNER_OS !== 'Linux' || e.RUNNER_ARCH !== 'X64' ||
+                e.GITHUB_REPOSITORY !== repo || e.GITHUB_REPOSITORY_ID !== '1306396623' ||
+                e.GITHUB_RUN_ATTEMPT !== '1' || e.GITHUB_REF_PROTECTED !== 'true' ||
+                context.eventName !== 'workflow_dispatch' || context.actor !== 'luckievan' ||
+                e.GITHUB_WORKFLOW_REF !== repo + '/.github/workflows/sdk-preview-release.yml@' + context.ref ||
+                e.CONTROL_REF !== repo + '/.github/workflows/sdk-execute.yml@refs/heads/main' ||
+                e.CONTROL_SHA !== context.sha || e.GITHUB_WORKFLOW_SHA !== context.sha ||
+                context.payload.inputs.reviewed_sha !== context.sha ||
+                (context.ref !== 'refs/heads/main' && !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref)))
+              throw Error('Untrusted manual Apple relay')
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'refs/heads/main'})
+            if (main.sha !== context.sha || !/^[0-9a-f]{40}$/.test(main.commit?.tree?.sha || ''))
+              throw Error('Manual Apple source changed')
+            if (context.ref !== 'refs/heads/main') {
+              const {data: tag} = await github.rest.repos.getCommit({...context.repo, ref: context.ref})
+              if (tag.sha !== context.sha) throw Error('Release tag changed')
+            }
+            core.exportVariable('AXIOM_EXPECTED_TREE', main.commit.tree.sha)
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            sdk
+          path: guard
+      - name: Stage and verify pinned age without credentials
+        timeout-minutes: 5
+        run: python3 -I -B guard/tools/release/age_tool.py prepare
+      - name: Unseal, verify and privately relay manual Apple archives on hosted Linux
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
+          AXIOM_EXPECTED_RECIPIENT: ${{ vars.AXIOM_APPLE_RELAY_RECIPIENT }}
+          AXIOM_SEALED_IDENTITY: ${{ secrets.AXIOM_APPLE_RELAY_IDENTITY }}
+          AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
+          AXIOM_STORE_TOKEN: ${{ secrets.AXIOM_STORE_TOKEN }}
+          APPLE_PACKET: ${{ needs.native-sdk.outputs.apple_packet }}
+          APPLE_RECEIPT: ${{ needs.native-sdk.outputs.apple }}
+          APPLE_TARGET: ${{ needs.identity.outputs.apple }}
+          EXPECTED_TREE: ${{ env.AXIOM_EXPECTED_TREE }}
+        run: python3 -I -B guard/tools/release/local_delivery.py relay-apple
+      - name: Clean up relay staging on hosted Linux
+        if: always()
+        run: rm -rf guard "$RUNNER_TEMP/axiom-age" "$RUNNER_TEMP/sealed-$GITHUB_RUN_ID" "$RUNNER_TEMP/axiom-delivery-$GITHUB_RUN_ID"
+
   handoff:
     name: Check release delivery
-    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, release-conformance, release-semantic, protocol-candidate, protocol-check, regression-proof]
+    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, apple-relay, release-conformance, release-semantic, protocol-candidate, protocol-check, regression-proof]
     if: >-
       !cancelled() && needs.identity.result == 'success' &&
-      needs.regression-proof.result == 'success' && needs.build.result == 'success' && needs.native-sdk.result == 'success' &&
+      needs.regression-proof.result == 'success' && needs.build.result == 'success' &&
+      needs.native-sdk.result == 'success' && needs.native-sdk.outputs.apple_packet != '' &&
+      (github.event_name == 'push' || needs.apple-relay.result == 'success') &&
       needs.mac-owner.result == 'success' && needs.mac-owner.outputs.owner == 'hosted' &&
       (((github.event_name == 'push' || inputs.publish_release) && needs.build-windows.result == 'success' &&
         needs.build-windows.outputs.windows_packet != '' && (github.event_name == 'push' || needs.windows-relay.result == 'success')) ||
@@ -1302,7 +1567,7 @@ jobs:
       !cancelled() && needs.handoff.result == 'success' &&
       (github.event_name != 'push' || needs.handoff.outputs.proof != '')
     environment: ${{ needs.identity.outputs.recipient && 'axiom-verify-2120' || 'axiom-transfer' }}
-    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, handoff]
+    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, apple-relay, handoff]
     runs-on: >-
       ${{ fromJSON(needs.mac-owner.outputs.selector) }}
     timeout-minutes: 15
@@ -1318,6 +1583,8 @@ jobs:
         id: mac_identity
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           MAC_JOB: verify-release
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
         with: *mac-assignment
@@ -1341,6 +1608,7 @@ jobs:
         if: steps.retry_source.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *verify-release-source
+      - *verify-manual-tree
       - *stage-age
       - id: collect
         name: Verify release identity, SDK and demo pairs, shared fonts and native receipts
@@ -1358,7 +1626,7 @@ jobs:
           WEB_RECEIPT: ${{ needs.build.outputs.web }}
           PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
           INCLUDE_MCP: ${{ needs.identity.outputs.include_mcp }}
           APPLE_RECEIPT: ${{ needs.native-sdk.outputs.apple }}
         run: ${{ runner.environment == 'github-hosted' && 'python3' || '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3' }} -m tools.release.local_delivery collect
@@ -1390,7 +1658,7 @@ jobs:
       - *local-cleanup
 
   cleanup-delivery:
-    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, protocol-candidate, handoff, verify-release]
+    needs: [identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, apple-relay, protocol-candidate, handoff, verify-release]
     if: >-
       always() && needs.mac-owner.result == 'success' && needs.identity.outputs.direct == 'true' &&
       needs.mac-owner.outputs.owner == 'hosted' && !inputs.browser_probe_only && !inputs.protocol_validate &&
@@ -1466,6 +1734,7 @@ jobs:
           sparse-checkout: |
             tools
             sdk
+      - *verify-manual-tree
       - name: Load locked Node and isolate npm credentials
         working-directory: w${{ github.run_id }}
         run: |
@@ -1477,7 +1746,7 @@ jobs:
         id: verify
         env:
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
         shell: bash
         working-directory: w${{ github.run_id }}
         run: |
@@ -1498,7 +1767,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.protocol_publish && inputs.protocol_source_revision || github.sha }}
           AXIOM_SEALED_IDENTITY: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v2.12.0' && github.ref_protected && secrets.AXIOM_XFER_2120_36A5098CA5FD4E8CA9BF347A342A2760 || '' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1600,6 +1869,7 @@ jobs:
             tools
             sdk
             packages/axiom-mcp
+      - *verify-manual-tree
       - *stage-age
       - name: Restore exactly the approved bytes from the private handoff
         env:
@@ -1610,7 +1880,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
         working-directory: w${{ github.run_id }}
         run: python3 -m tools.release.local_delivery restore release-assets
       - name: Recheck the exact archives before publication
@@ -1715,6 +1985,8 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         timeout-minutes: 2
         env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           MAC_JOB: ${{ github.job }}
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
         with: *mac-assignment
@@ -1743,6 +2015,7 @@ jobs:
           sparse-checkout: |
             tools
             sdk
+      - *verify-manual-tree
       - name: Restore exactly the approved bytes from the private handoff
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -1751,7 +2024,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
         working-directory: w${{ github.run_id }}
         run: python3 -m tools.release.local_delivery restore release-assets
       - name: Load locked Node and isolate npm credentials
@@ -1906,6 +2179,7 @@ jobs:
       - *host-python
       - *npm-home
       - *npm-checkout
+      - *verify-manual-tree
       - *stage-age
       - name: Restore exactly the approved bytes from the private handoff
         env:
@@ -1916,7 +2190,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PORTABLE: ${{ needs.mac-owner.outputs.owner == 'hosted' }}
           AXIOM_STORE_URL: ${{ vars.AXIOM_STORE_URL }}
-          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && secrets.AXIOM_STORE_TOKEN || '' }}
+          AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
         working-directory: w${{ github.run_id }}
         run: python3 -m tools.release.local_delivery restore release-assets
       - *npm-tools
@@ -1970,6 +2244,7 @@ jobs:
             tools
             sdk
             schema/axiom/v1/proto
+      - *verify-manual-tree
       - name: Require main ancestry for protocol-only retry
         if: inputs.protocol_publish
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -2067,6 +2342,8 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         timeout-minutes: 2
         env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           MAC_JOB: Notify WeCom of the SDK publication
           MAC_SCOPE: ${{ needs.mac-owner.outputs.owner }}
         with: *mac-assignment
@@ -2093,6 +2370,7 @@ jobs:
           sparse-checkout: |
             tools
             sdk
+      - *verify-manual-tree
       - name: Check for an accepted notification from this run
         id: prior
         if: github.run_attempt > 1
@@ -2102,7 +2380,7 @@ jobs:
         run: |
           # A skipped or failed send has no receipt. A successful send step is the receipt.
           sent=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
-            --jq '.jobs[] | select(.name == "Notify WeCom of the SDK publication") | .steps[]? | select(.name == "Send WeCom notification" and .conclusion == "success") | .name')
+            --jq '.jobs[] | select(.name == "Notify WeCom of the SDK publication" or .name == "sdk / Notify WeCom of the SDK publication") | .steps[]? | select(.name == "Send WeCom notification" and .conclusion == "success") | .name')
           if [[ -n "$sent" ]]; then
             echo "accepted=true" >> "$GITHUB_OUTPUT"
             echo "WeCom already accepted this release notification in a prior attempt."

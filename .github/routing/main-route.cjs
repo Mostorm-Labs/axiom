@@ -40,17 +40,21 @@ module.exports = async function route({github, context, core, platform, policy =
   let deadline = now() + (platform === 'mac' ? 300000 : 180000)
   core.info(run.html_url)
   const request = {...repo, run_id:run.id}
+  let candidate
   let assigned = null
   let cancelling = false
   while (true) {
-    const {data:{jobs}} = await read(() => api.listJobsForWorkflowRun(request))
-    if (jobs.length > 1) throw Error('Unexpected local job count')
+    const {data:{jobs,total_count}} = await read(() => api.listJobsForWorkflowRun(request))
+    if (total_count !== jobs.length || jobs.length > 1) throw Error('Unexpected local job count')
     const job = jobs[0]
     if (job) {
+      if (!Number.isSafeInteger(job.id) || job.id <= 0 || (candidate && candidate !== job.id))
+        throw Error('Unexpected job replacement')
+      candidate = job.id
       if (job.run_id !== id || job.run_attempt !== 1 || job.name !== 'verify' ||
           job.head_sha !== context.sha || job.head_branch !== 'main') throw Error('Unexpected child job')
       if (job.created_at) deadline = Date.parse(job.created_at) + (platform === 'mac' ? 300000 : 180000)
-      if (!job.runner_id && (job.runner_id !== 0 || !Array.isArray(job.steps) || job.steps.length || job.runner_name || job.status === 'in_progress'))
+      if (!job.runner_id && (job.runner_id !== 0 || !Array.isArray(job.steps) || job.steps.length || job.runner_name || job.runner_group_id || job.runner_group_name || job.status === 'in_progress'))
         throw Error('Unexpected partial assignment')
     }
     if (job?.runner_id) {
@@ -59,13 +63,21 @@ module.exports = async function route({github, context, core, platform, policy =
       if (platform === 'mac' && (job.runner_group_id !== 1 ||
           job.runner_group_name?.toLowerCase() !== 'default' ||
           (policy === '02' && job.runner_id !== 490) || (policy === '03' && job.runner_id !== 666) ||
+          (policy === '02' && !job.labels?.includes('axiom-delivery-490')) ||
+          (policy === '03' && !job.labels?.includes('mac-ci-arm64-03')) ||
           !['self-hosted','macOS','ARM64'].every(label => job.labels?.includes(label))))
         throw Error('Unexpected main Mac job')
       assigned = job.runner_id
     }
     if (job?.status === 'completed') {
       if (assigned && job.runner_id === assigned && job.conclusion === 'success') return 'local'
-      if (cancelling && !assigned && job.conclusion === 'cancelled') return 'hosted'
+      if (cancelling && !assigned && job.conclusion === 'cancelled') {
+        const {data:end} = await read(() => api.getWorkflowRun(request))
+        if (end.id !== id || end.run_attempt !== 1 || end.head_sha !== context.sha ||
+            end.path !== run.path || end.status !== 'completed' || end.conclusion !== 'cancelled')
+          throw Error('Unable to confirm unassigned cancellation')
+        return 'hosted'
+      }
       throw Error('Local check did not pass: '+job.conclusion)
     }
     if (!assigned && now() >= deadline) {

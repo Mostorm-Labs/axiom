@@ -189,7 +189,8 @@ def check_controls(actor, recipient, public_key):
         require(policy['type'] == 'tag' and policy['name'] == tag)
         require({x['name'] for x in entries(path + '/secrets', 'secrets')} == expected)
     variables = {x['name']: x['value'] for x in entries('environments/axiom-release-' + suffix + '/variables', 'variables')}
-    require(variables['AXIOM_RELEASE_MAC_POLICY'] == variables['AXIOM_RELEASE_MAC_TARGETS'] == 'hosted'
+    require((variables['AXIOM_RELEASE_MAC_POLICY'], variables['AXIOM_RELEASE_MAC_TARGETS']) in {
+                ('local-first', '02,03'), ('02', '02'), ('03', '03'), ('hosted', 'hosted')}
             and variables['AXIOM_REGISTRY_TOOL_SHA256'] == tool_digest()
             and public_key.name.endswith('.pub') and
             variables['AXIOM_REGISTRY_SIGNER'] == ' '.join(public_key.read_text().split()[:2]))

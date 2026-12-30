@@ -17,7 +17,11 @@ def check(jobs, env):
         if env.get('GITHUB_EVENT_NAME') != 'push':
             return None
         expected.update(dict.fromkeys(('web', 'windows', 'apple', 'native'), 'skipped'))
-    if jobs['route_mac'].get('outputs', {}).get('target') != 'hosted':
+    target = jobs['route_mac'].get('outputs', {}).get('target')
+    local = target == 'local' and not staged and env.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+    if local:
+        expected.update(web='skipped', apple='skipped')
+    elif target != 'hosted':
         return None
     if any(jobs[k].get('result') != v for k, v in expected.items()):
         return None
@@ -28,6 +32,8 @@ def check(jobs, env):
     proof = ':'.join((run, attempt, sha, ref))
     if staged:
         return 'common:' + proof
+    if local:
+        return proof
     outputs = jobs['apple'].get('outputs')
     if not isinstance(outputs, dict) or outputs.get('evidence') != proof or any(
             outputs.get(role) != 'success' for role in ('device', 'simulator', 'adapter')):

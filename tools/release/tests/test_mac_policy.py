@@ -35,21 +35,51 @@ class MacPolicy(TestCase):
         for host in ['02','03']:
             self.assertIn(policy.LABELS[host], policy.selector(host)['labels'])
 
-    def test_sealed_tag_is_hosted_only_without_storage_service(self):
+    def test_sealed_tag_keeps_linux_coordinator_without_storage_service(self):
         env = dict(self.env, SEALED='true', MODE='hosted', CAPABLE='hosted', HANDOFF='true',
                    STORE_URL='', STORAGE='false')
         self.assertEqual(policy.plan(env), 'hosted')
-        for change in (dict(MODE='auto'), dict(CAPABLE='hosted,02'), dict(PROTECTED='false'),
+        for mode, allowed, target in [('02','02','02'),('03','03','03'),('local-first','02,03','pool')]:
+            chosen = env | dict(MODE=mode, CAPABLE=allowed)
+            self.assertEqual(policy.plan(chosen), 'hosted')
+            self.assertEqual(policy.apple_target(chosen), target)
+        for change in (dict(MODE='auto'), dict(CAPABLE='hosted,02'), dict(MODE='03', CAPABLE='02'),
+                       dict(MODE='local-first', CAPABLE='02,03,hosted'), dict(PROTECTED='false'),
                        dict(HANDOFF='false'), dict(NPM='false'), dict(GITHUB_RUN_ATTEMPT='2')):
             with self.assertRaises(ValueError):
                 policy.plan(env | change)
 
-    def test_full_manual_publication_cannot_select_local(self):
+    def test_reviewed_manual_preserves_transfer_and_separate_producer(self):
+        for mode, allowed, target in [('02','02','02'),('03','03','03'),('local-first','02,03','pool')]:
+            env = dict(self.env, FULL_RELEASE='true', REVIEWED_FULL='true', MODE=mode, CAPABLE=allowed)
+            self.assertEqual(policy.plan(env), 'hosted')
+            self.assertEqual(policy.apple_target(env), target)
+            self.assertEqual(policy.apple_target(dict(env, PUBLISH='false', CHECK_POLICY=mode)), target)
+            for key in ('PROTECTED','STORAGE','NPM','NOTIFY','REVIEWED_FULL'):
+                with self.assertRaises(ValueError):
+                    policy.plan(dict(env, **{key:'false'}))
+
+    def test_unreviewed_full_manual_publication_cannot_select_local(self):
         env = dict(self.env, FULL_RELEASE='true', MODE='hosted', CAPABLE='hosted')
         self.assertEqual(policy.plan(env), 'hosted')
         for change in (dict(MODE='auto'), dict(CAPABLE='02,hosted'), dict(MODE='02', CAPABLE='02')):
             with self.assertRaises(ValueError):
                 policy.plan(env | change)
+
+    def test_linux_storage_modes_pin_hosted_ubuntu_while_keeping_protection(self):
+        # protocol_publish and web_preview=publish keep formal protection/storage checks, pin Ubuntu coordinator,
+        # and preserve local Mac validation target (02/03/pool) for G0/G1 instead of forcing macos-15.
+        for mode, allowed, expected_val in [('02', '02', '02'), ('03', '03', '03'), ('local-first', '02,03', 'pool')]:
+            pub = dict(self.env, MODE=mode, CAPABLE=allowed, LINUX_STORAGE='true')
+            self.assertEqual(policy.plan(pub), 'hosted')
+            self.assertEqual(policy.validation_target(pub), expected_val)
+        pub = dict(self.env, MODE='02', CAPABLE='02', LINUX_STORAGE='true')
+        for key in ('PROTECTED', 'STORAGE', 'NPM', 'NOTIFY', 'STORE_URL'):
+            with self.assertRaises(ValueError):
+                policy.plan(pub | {key: ''})
+        # protocol_validate (PUBLISH=false) also resolves to hosted when LINUX_STORAGE=true.
+        val = dict(self.env, PUBLISH='false', MODE='03', LINUX_STORAGE='true')
+        self.assertEqual(policy.plan(val), 'hosted')
 
     def test_fail_before_publication(self):
         for key in ['CAPABLE','PROTECTED','NPM','STORAGE','NOTIFY','STORE_URL']:
@@ -60,11 +90,15 @@ class MacPolicy(TestCase):
                 policy.plan(self.env | change)
 
     def exercise(self, policy_name, results, strict='false'):
+        sha = 'a'*40
         env = dict(GITHUB_RUN_ID='12', GITHUB_REPOSITORY=queue.REPO, GITHUB_RUN_ATTEMPT='1',
-                   GITHUB_SHA='a'*40, GITHUB_REF_NAME='main', ROLE='owner', BUILD='4',
-                   CADENCE='NIGHTLY', PREVIEW='false', POLICY=policy_name, FORMAL=strict)
+                   GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA=sha, GITHUB_REF='refs/heads/main',
+                   GITHUB_REF_NAME='main', GITHUB_REF_PROTECTED='true', GITHUB_WORKFLOW_SHA=sha,
+                   CONTROL_SHA=sha, CONTROL_REF=f'{queue.REPO}/.github/workflows/sdk-route.yml@refs/heads/main',
+                   GITHUB_WORKFLOW_REF=f'{queue.REPO}/.github/workflows/sdk-preview-release.yml@refs/heads/main',
+                   ROLE='owner', BUILD='4', CADENCE='NIGHTLY', PREVIEW='false', POLICY=policy_name, FORMAL=strict)
         with TemporaryDirectory() as temp, patch.dict(sys.modules, mac_policy=policy), \
-                patch.object(queue,'api',return_value={'workflow_run_id':1}), \
+                patch.object(queue,'api',return_value={'workflow_run_id':1,'status':'completed','conclusion':'cancelled','sha':sha}), \
                 patch.object(queue,'verify_source'), patch.object(queue,'watch',side_effect=results) as watch:
             output = Path(temp)/'route'
             queue.route(env | dict(GITHUB_OUTPUT=str(output)))
@@ -81,12 +115,16 @@ class MacPolicy(TestCase):
             self.exercise('pool',[RuntimeError('assigned failure')])
 
     def test_explicit_hosted_owner_and_release_checks_never_dispatch_local(self):
+        sha = 'a'*40
         for role in ('owner', 'g0', 'g1'):
             env = dict(GITHUB_RUN_ID='12', GITHUB_REPOSITORY=queue.REPO, GITHUB_RUN_ATTEMPT='1',
-                       GITHUB_SHA='a'*40, GITHUB_REF_NAME='v1.2.3', ROLE=role, BUILD='4',
-                       CADENCE='RELEASE', PREVIEW='false', POLICY='hosted', FORMAL='true')
+                       GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA=sha, GITHUB_REF='refs/tags/v1.2.3',
+                       GITHUB_REF_NAME='v1.2.3', GITHUB_REF_PROTECTED='true', GITHUB_WORKFLOW_SHA=sha,
+                       CONTROL_SHA=sha, CONTROL_REF=f'{queue.REPO}/.github/workflows/sdk-route.yml@refs/heads/main',
+                       GITHUB_WORKFLOW_REF=f'{queue.REPO}/.github/workflows/sdk-preview-release.yml@refs/tags/v1.2.3',
+                       ROLE=role, BUILD='4', CADENCE='RELEASE', PREVIEW='false', POLICY='hosted', FORMAL='true')
             with self.subTest(role=role), patch.dict(sys.modules, mac_policy=policy), \
-                    patch.object(queue,'api',return_value={'workflow_run_id':1}) as api, \
+                    patch.object(queue,'api',return_value={'workflow_run_id':1,'sha':sha}) as api, \
                     patch.object(queue,'verify_source'), patch.object(queue,'watch',return_value=False):
                 with self.assertRaisesRegex(RuntimeError, 'No successful'):
                     queue.route(env)

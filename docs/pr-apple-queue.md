@@ -2,10 +2,11 @@
 
 The default is GitHub-hosted macos-15. Forks, other authors, other operators and unreviewed revisions stay there. No PR job has Actions write access. The classifier selects iOS ARM64, its optional ARM64 simulator, GT-G0-13,
 native macOS and the Darwin shell checks independently. A single explicitly reviewed lane can still use its
-existing route. Every combination of lanes and every headless selection
-stays hosted. Metadata edits can reuse an equivalent completed PR gate.
+existing route. Reviewed combinations with a complete supported role set share one
+sandboxed worker and a digest-bound evidence packet. Reviewed Headless bundles require the ARM64 SDK and every selected installed
+suite, including the browser. Real Chrome capture and reopen run in trusted hosted Linux (`ubuntu-24.04`) jobs with full Chrome sandboxing, while the local Mac worker runs all native Headless suites and the native handoff phase inside `pr-sandbox.sh` without Chrome or `launchservicesd`. The worker joins the parent Linux Web receipt and Chrome capture artifact through its live Ubuntu proxy, binds its native evidence and return checkpoint to the child run and the same merge tree, and `pr-gate` requires the matched Linux Chrome reopen proof. Unsupported selections stay hosted. Metadata edits can reuse an equivalent completed PR gate.
 
-## One hosted Mac per PR selection
+## Hosted path for isolated selections
 
 The two mutually exclusive callers in `pr-gate.yml` use the same single
 `macos-15` job in `pr-mac.yml` with a six-hour ceiling. Only the headless
@@ -47,21 +48,21 @@ The formal regression keeps its own iOS workflow.
    Mostorm-Labs/axiom/.github/workflows/pr-apple-local.yml@refs/heads/main
    alongside existing trusted workflows. If this cannot be enforced, keep
    hosted execution. The guard cannot constrain a different workflow.
-3. Verify both machines have sandbox-exec, Xcode, Python 3.12, Node 22
-   under /opt/axiom/node22/bin for native roles and HTTPS access for locked
+3. Verify both machines have sandbox-exec, an approved Xcode installation,
+   native CPython 3.12 and HTTPS access for locked
    SDKs, wheels and Node 24.18.0. Verify denied access to signing services,
    host state and private destinations with host controls. Check cleanup after
    cancellation and crashes before reuse. Do not leave release keys accessible.
 4. Set repository Actions variable AXIOM_PR_MAC_POLICY to local-first.
    GitHub assigns either free matching runner. Optional 02 and 03 require
-   the unique labels axiom-delivery-490 and axiom-check-666 respectively.
+   the unique labels axiom-delivery-490 and mac-ci-arm64-03 respectively.
    Choose hosted for direct hosted execution or auto to distribute a share
    directly to hosted. Set AXIOM_APPLE_POOL to reviewed-existing-v1 after
    qualification. No new runner registrations or ID variables are used.
 
 After reviewing all code, scripts and dependencies, a trusted administrator records the two full lowercase commit IDs as repository Actions variable AXIOM_APPLE_REVIEW in the form BASE_SHA:HEAD_SHA. This is a public approval, never a secret. Open the reviewed same-repository PR as luckievan or generate a fresh PR event as that operator. Do not rerun a reviewed attempt. Clear the approval after completion. Changes to either revision invalidate approval. The controller validates the PR path, author, triggering actor, repository, base, head, current synthetic merge and both ordered parents. The worker checks them again before fetching reviewed code. Only trusted main code receives a controller token. No PR artifacts or caches are loaded by the controller.
 
-Each reviewed role has a separate Ubuntu controller and read-only child run. The 300 seconds begin at local job creation. Assignment or execution evidence permanently prevents fallback. After a confirmed unassigned cancellation the read-only PR observer calls the existing hosted workflow for the same merge. Any ambiguity, timeout, real failure or missing result blocks the required check. Initial GET visibility failures retry at most six times. Dispatch and cancellation are never retried. Only one route may succeed. Local evidence is checked on disk and removed, with no SDK delivery, signing or artifact transfer. Existing hosted evidence rules remain unchanged.
+Each reviewed role has a separate Ubuntu controller and read-only child run. The 300 seconds begin at local job creation. Assignment or execution evidence permanently prevents fallback. After a confirmed unassigned cancellation the read-only PR observer calls the existing hosted workflow for the same merge. Any ambiguity, timeout, real failure or missing result blocks the required check. Initial GET visibility failures retry at most six times. Dispatch and cancellation are never retried. Only one route may succeed. Individual roles check evidence on disk. Bundles upload only the one-day evidence packet. Neither path delivers an SDK. Existing hosted evidence rules remain unchanged.
 
 ## Validation
 

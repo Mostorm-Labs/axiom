@@ -48,12 +48,12 @@ def seal(directory):
     return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 
-def installed(env, source):
+def installed(env, source, *, producer=None):
     proof = f"{source['run']}:{source['merge']}:{source['attempt']}"
     check(env["NATIVE_PROOF"] == proof and env["NATIVE_SEAL"] == seal(NATIVE),
           "Signed consumer differs from this attempt")
     receipt = env["WEB_RECEIPT"]
-    web_receipt.verify(ARCHIVE, receipt, source["run"], source["merge"], source["attempt"])
+    web_receipt.verify(ARCHIVE, receipt, producer or source["run"], source["merge"], source["attempt"])
     with zipfile.ZipFile(ARCHIVE) as archive:
         manifest = archive.read("manifest.json")
     metadata = json.loads(manifest)
@@ -514,8 +514,54 @@ def run(env):
             print(role, "|", elapsed, file=output)
 
 
+def reviewed_plan(identity, env):
+    source = targets.identity(env)
+    check(source == dict(run=str(identity["child"]), attempt=1, merge=identity["merge"], tree=identity["tree"])
+          and identity["attempt"] == 1 and identity["parent"] != identity["child"],
+          "Wrong reviewed consumer")
+    chosen = mac_consumers.validate(identity["roles"], ["headless"])
+    inputs = installed(env, source, producer=str(identity["parent"]))
+    return dict(source=source, devices=[k for k,v in IOS.items() if v in identity["roles"]],
+                suites=chosen, inputs=inputs, parent=identity["parent"])
+
+
+def run_reviewed(identity, env):
+    # Apple slices have already run in their own isolated homes. Never rebuild them here.
+    from tools.ci import headless_native, test_mcp_sdk
+    check(not REPORT.exists(), "Stale reviewed schedule")
+    browser_in = OUT / "mcp-sdk/w5-browser-in.json"
+    browser_out = OUT / "w5-browser-out.json"
+    check(not browser_in.is_symlink() and browser_in.is_file()
+          and 20 < browser_in.stat().st_size <= 8 * 1024 * 1024
+          and re.fullmatch(r"[1-9][0-9]*:sha256:[a-f0-9]{64}:[a-f0-9]{64}", env.get("W5_BROWSER_IN", ""))
+          and digest(browser_in) == env["W5_BROWSER_IN"].rsplit(":", 1)[1]
+          and not browser_out.exists() and not browser_out.is_symlink(),
+          "Missing or mismatched w5-browser capture")
+    env["NATIVE_PROOF"] = headless_native.prepare(OUT, env)
+    env["NATIVE_SEAL"] = seal(NATIVE)
+    test_mcp_sdk.install_headless(ARCHIVE, producer=str(identity["parent"]))
+    subprocess.run(["npm", "run", "build"], cwd="packages/axiom-mcp", check=True)
+    schedule = reviewed_plan(identity, env)
+    for role, paths in (("headless", suites(schedule["suites"])), ("browser", {BROWSER: 1})):
+        check(paths and not any((OUT / (role + suffix)).exists() for suffix in (".tap", ".counts")),
+              "Missing suites or stale result")
+        entry = tests(role, paths, 1, schedule["source"])
+        if role == "browser":
+            entry = (entry[0], entry[1], dict(entry[2], AXIOM_W5_BROWSER_STAGE="native",
+                                              AXIOM_W5_BROWSER_IN=str(browser_in.resolve()),
+                                              AXIOM_W5_BROWSER_OUT=str(browser_out.resolve())))
+        supervise([[entry]], False)
+        counts(role, paths)
+    check(not browser_out.is_symlink() and browser_out.is_file()
+          and 20 < browser_out.stat().st_size <= 4 * 1024 * 1024,
+          "Missing w5-browser native handoff")
+    with REPORT.open("x") as output:
+        json.dump(dict(plan=schedule, results=evidence(schedule)), output)
+
+
 def verify_schedule(env):
-    expected = plan(env)
+    expected = (reviewed_plan(json.loads(env["BUNDLE_IDENTITY"]), env)
+                if env.get("BUNDLE_IDENTITY") else plan(env))
     results = evidence(expected)
     check(json.loads(REPORT.read_text()) == dict(plan=expected, results=results), "Wrong Mac schedule receipt")
     return expected["suites"], set(results)

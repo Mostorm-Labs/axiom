@@ -5,9 +5,9 @@ Dispatch **Axiom SDK and demo release** on main with all defaults for a full ver
 | Machine | Local verification roles |
 | --- | --- |
 | mac-ci-arm64-02 (490) | Web and Chrome, Apple device and simulator, Android arm64 and x86_64, native SDK packaging and reviewed PR checks |
-| mac-ci-arm64-03-Gin (666) | Manual validation, standalone native and reviewed PR checks |
+| mac-ci-arm64-03-Gin (666) | Manual validation, standalone native, reviewed PR checks and protected native packaging |
 
-The local pool is for separate verification workflows. Run physical-device
+Both Macs can also produce the sealed native packet for an approved tag. Run physical-device
 qualification and ink soak independently when needed. A formal Windows SDK release requires an interactive
 CI-01 session. The desktop tests cover the adapter and Demo. Physical IME
 and touch qualification remain separate.
@@ -38,7 +38,7 @@ Main Mac regression selects Python once before staging inputs. It checks `/Libra
 
 Identity and common regression run on hosted Ubuntu. Protected pushes bind
 the approved execution to the entry, tag, main tip, Build and first attempt.
-RELEASE G0 runs on Linux. One macOS 15 ARM64 job builds the native packages,
+RELEASE G0 runs on Linux. One macOS ARM64 job builds the native packages,
 seals the approved bytes and runs RELEASE G1 and the Apple reference suite
 in a separate checkout of the same commit. This checkout needs full history
 because G1 reads the pinned descriptor from before the schema refreeze.
@@ -51,16 +51,39 @@ On manual runs, separate Ubuntu controllers dispatch one read-only child per por
 
 The manual controller waits up to 120 seconds for incomplete job listings while the bound child is active. An incomplete listing cannot authorize success, cancellation or fallback. Duplicate candidates, wrong identities and terminal children without proof fail closed. The controller uses the child job creation time, including time before the first poll. After 300 seconds queued it requests cancellation of that isolated child run only. Only confirmed unassigned cancellation permits one matching hosted run. A runner assignment, in-progress status or recorded steps latch the local execution. Failed checks, unexpected identities, missing or ambiguous children and cancellation uncertainty block the gate. Controller logs include the job URL, elapsed seconds, host and active step. Assigned jobs retain execution timeouts. Dispatch Native SDK verification queue with the exact SHA as tag and probe enabled for a nonpublishing G0 queue drill on normal and deliberately unmatchable labels.
 
+## Native validation before enabling local release builds
+
+After merge, use **Native SDK verification queue** on main twice, sequentially.
+Set `tag` to the full current main SHA, `target` to `02` then `03`, leave
+`probe` false and leave the controller fields blank. Use a fresh run each time.
+The pinned checks cannot fall back. Confirm the parent and child run IDs,
+first attempt, main SHA and tree, the exact group and runner ID, five locked
+native builds, consumer, ZIP digests, G1, logical Apple reference and cleanup.
+These Build 0 runs use the production packaging path without credentials,
+delivery, signing service or publication. They do not prove sealed transfer.
+Review the new registry tool pin before a separately authorized tag rollout.
+Existing version-specific environment and tag restrictions remain in force.
+
+Check free space on the workspace, runner temp and /private/tmp before scheduling.
+12 GiB is the rehearsal floor. Allow additional space for NDK, full history and
+native staging. An operator can reserve a host with `~/.axiom-mac-reserved`.
+Pin the other host before queueing during maintenance or night sampling.
+A reservation or insufficient space after assignment fails the job. Never
+interrupt ADB, delete another run's files or retry the same attempt.
+Protected producer jobs stay in one run. If both machines are busy they queue.
+Cancel a stalled candidate as a whole and inspect its jobs before any new run.
+
 ## Mac selection and rollout
 
 Use administrator-controlled Actions variables. No controller polls the
 organization runner inventory. GitHub distributes a single local request
 among matching free registrations. Before rollout verify the two ARM64 Macs
 are the only eligible members in Default, including offline workers. Add
-`axiom-delivery-490` only to 02 and `axiom-check-666` only to 03. A missing
+`axiom-delivery-490` only to 02 and `mac-ci-arm64-03` only to 03. A missing
 pin can strand later jobs. Test both labels before enabling a full build.
-A protected SDK tag push requires hosted regression. Full SDK production uses
-GitHub-hosted Ubuntu 24.04 x64 and macOS 15 ARM64 plus windows-ci-01 for
+A protected push runs common regression on hosted Ubuntu. The single native
+producer runs the Apple checks against the candidate. Full SDK production uses
+Ubuntu 24.04 x64, the approved Apple runner and windows-ci-01 for
 the signed Windows SDK and Demo. Windows 2025 remains available for
 nonpublishing validation and the separate regression workflows.
 A failure cannot fall back to a different machine.
@@ -77,8 +100,8 @@ directly to hosted (leading SHA nibble 0–3 for main and reviewed PRs, run ID
 modulo eligible target count for SDK). The local pool has no machine order.
 Local-first uses hosted only after 300 seconds queued and confirmed
 unassigned cancellation if hosted is approved. Explicit release choices
-never fail over. Full SDK builds require a hosted owner. Only standalone
-validation and preview paths can use a local owner. Failures after
+never fail over. The hosted coordinator owns protected Linux work. The sealed Apple selector
+is frozen separately. Manual publication with private storage retains its hosted owner. Failures after
 assignment never select a second publisher. The hosted lane uses fresh
 macOS 15 ARM64 and Windows 2025 x64 instances for regression. Only its ordered jobs can
 advance the run.
@@ -118,9 +141,12 @@ approval or main protection change is required for this path.
   `python3 -I -B tools/release/registry_receipt.py --pin` from that clean tree.
   Check the pin before invoking the reader. Confirm the existing publishing
   and notification inputs and HTTPS registry access. Only after qualification,
-  set `AXIOM_RELEASE_MAC_POLICY` and `AXIOM_RELEASE_MAC_TARGETS` to exactly
-  `hosted`. Clear the allowlist to block new releases. Pinning a local
-  target also blocks this tag path.
+  set `AXIOM_RELEASE_MAC_POLICY` to `local-first` and `AXIOM_RELEASE_MAC_TARGETS`
+  to `02,03` for a single Default group assignment. To reserve one machine for
+  Android observation, set both values to the other machine (`02` or `03`).
+  Two `hosted` values retain the previous route. Clearing the allowlist blocks
+  new releases. Never change the policy mid-run. The native producer receives
+  the public recipient only. It cannot decrypt the packet or publish.
 
 Before tagging, compare the tested synthetic PR merge and its ordered parents to
 the current main merge. Use a clean checkout outside the credential store.
@@ -351,7 +377,28 @@ subsequent delivery. Cleanup still uses the selected owner and original run.
 API reads and publication cannot be atomic. Keep tag mutations locked during
 delivery. Inspect existing drafts and package receipts after any interruption.
 
-Before rollout verify 02 has axiom-delivery-490 and 03 has axiom-check-666.
+For a local full manual build use protected main or the protected publication
+tag at the current main SHA. Supply that exact reviewed_sha on attempt 1.
+The operator and control workflow must match the reviewed source. Ubuntu owns
+the private transfer and publication steps. Neither `rn-execute.yml` nor any
+self-hosted Mac receives `AXIOM_STORE_TOKEN`; manual native builds seal the
+four native SDK ZIPs with pinned `age` (`vars.AXIOM_APPLE_RELAY_RECIPIENT`) into
+`sealed.age`, and the dedicated hosted Ubuntu `apple-relay` job (`environment:
+axiom-apple-relay`, `secrets.AXIOM_APPLE_RELAY_IDENTITY`) verifies the live
+source, unique successful producer job, attempt, SHA, tree, artifact digest,
+inner `binding.json`, and all four ZIP manifests, file lists and member SHA-256
+digests via isolated `python3 -I -B guard/tools/release/local_delivery.py relay-apple`
+before any create-only private upload. AXIOM_MAC_POLICY selects
+validation and the approved AXIOM_RELEASE_MAC_POLICY / AXIOM_RELEASE_MAC_TARGETS
+pair selects publication (02 / 02, 03 / 03 or local-first / 02,03). The native
+producer checks the live repository job, Default group 1, runner ID, labels,
+commit and tree before building. Organization inventory access is unnecessary.
+Manual staging never authorizes encrypted tag inspection. The standalone
+Apple queue child has 315 minutes within its 355-minute controller, leaving
+time for admission, unassigned cancellation and cleanup. Direct native
+production keeps its independent 360-minute limit.
+
+Before rollout verify 02 has axiom-delivery-490 and 03 has mac-ci-arm64-03.
 The shared labels alone cannot return later jobs to 03. Until qualified,
 select a qualified pinned owner or hosted lane. Keep the PR pool unchanged.
 First deploy the workers on main. In an authorized nonpublishing drill verify

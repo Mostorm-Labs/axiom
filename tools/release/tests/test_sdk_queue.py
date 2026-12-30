@@ -191,3 +191,83 @@ class QueueTests(TestCase):
             replay([queued | dict(id=4)], done)
         with self.assertRaisesRegex(RuntimeError, 'Incomplete'):
             replay(*([[queued]] * 26), done)
+
+    def test_controller_blocks_non_main_local_dispatch_and_allows_targeted_03_and_hosted(self):
+        sha = 'a' * 40
+        other = 'b' * 40
+        base_env = dict(
+            GITHUB_REPOSITORY=route.REPO, GITHUB_RUN_ATTEMPT='1', GITHUB_EVENT_NAME='workflow_dispatch',
+            GITHUB_SHA=sha, GITHUB_REF='refs/heads/main', GITHUB_REF_NAME='main',
+            GITHUB_REF_PROTECTED='true', GITHUB_WORKFLOW_SHA=sha, CONTROL_SHA=sha,
+            CONTROL_REF=f'{route.REPO}/.github/workflows/sdk-route.yml@refs/heads/main',
+            GITHUB_WORKFLOW_REF=f'{route.REPO}/.github/workflows/sdk-preview-release.yml@refs/heads/main',
+            GITHUB_RUN_ID='99', ROLE='protocol', POLICY='03', BUILD='12', CADENCE='NIGHTLY', PREVIEW='false',
+        )
+
+        def commits(main_sha=sha, ref_sha=sha):
+            def req(path, body=None, *, actions=True):
+                self.assertFalse(actions)
+                if path == 'commits/refs/heads/main':
+                    return {'sha': main_sha}
+                return {'sha': ref_sha}
+            return req
+
+        route.verify_controller(base_env, 'protocol', '03', request=commits())
+        # Non-publish main validation works even while main has protected=false, as long as live main == sha == control.
+        route.verify_controller(base_env | dict(GITHUB_REF_PROTECTED='false'), 'protocol', '03', request=commits())
+        route.verify_controller(base_env | dict(GITHUB_REF_PROTECTED='false'), 'web', '02', request=commits())
+        # Non-main branch is allowed ONLY when target is hosted.
+        feature_env = base_env | dict(
+            GITHUB_REF='refs/heads/feature', GITHUB_REF_NAME='feature', GITHUB_REF_PROTECTED='false',
+            GITHUB_WORKFLOW_REF=f'{route.REPO}/.github/workflows/sdk-preview-release.yml@refs/heads/feature')
+        route.verify_controller(feature_env, 'protocol', 'hosted', request=commits(main_sha=other, ref_sha=sha))
+        # Non-main, unprotected tag, drifted main, wrong control SHA, or wrong workflow ref must fail closed for local.
+        tag_env = base_env | dict(
+            GITHUB_REF='refs/tags/v2.11.0', GITHUB_REF_NAME='v2.11.0',
+            GITHUB_WORKFLOW_REF=f'{route.REPO}/.github/workflows/sdk-preview-release.yml@refs/tags/v2.11.0')
+        for bad_env, m_sha, r_sha in (
+            (feature_env, other, sha),
+            (feature_env, sha, sha),
+            (tag_env | dict(GITHUB_REF_PROTECTED='false'), sha, sha),
+            (base_env | dict(GITHUB_REF_PROTECTED='false', CONTROL_SHA=other), sha, sha),
+            (base_env | dict(GITHUB_REF_PROTECTED='false', GITHUB_WORKFLOW_SHA=other), sha, sha),
+            (base_env | dict(GITHUB_REF_PROTECTED='false'), other, sha),
+            (base_env | dict(CONTROL_SHA=other), sha, sha),
+            (base_env | dict(GITHUB_WORKFLOW_SHA=other), sha, sha),
+            (base_env, other, sha),
+            (tag_env, sha, other),
+            (base_env | dict(GITHUB_WORKFLOW_REF=f'{route.REPO}/.github/workflows/rn-sdk-release.yml@refs/heads/main'), sha, sha),
+        ):
+            with self.assertRaises(ValueError):
+                route.verify_controller(bad_env, 'protocol', '03', request=commits(main_sha=m_sha, ref_sha=r_sha))
+
+        # 03 targeted selection accepts runner 666 with mac-ci-arm64-03 and rejects runner 490.
+        gin03 = self.gin | dict(labels=[*self.gin['labels'], 'mac-ci-arm64-03'])
+        mac02 = self.mac | dict(labels=[*self.mac['labels'], 'axiom-delivery-490'])
+        self.assertEqual(route.assigned_runner(gin03, 'local', 'protocol', '03')[0], 666)
+        with self.assertRaisesRegex(RuntimeError, 'Wrong runner'):
+            route.assigned_runner(mac02, 'local', 'protocol', '03')
+        # Failure after assignment (e.g. 02 failing 12 GiB capacity) never cancels or re-dispatches.
+        dispatches = []
+        def fail_after_assign(path, body=None, *, actions=True):
+            if not actions:
+                return {'sha': sha}
+            if path.endswith('/dispatches'):
+                dispatches.append(body)
+                return {'workflow_run_id': 77}
+            if path == 'runs/77':
+                return dict(id=77, run_attempt=1, event='workflow_dispatch', status='in_progress',
+                            path='.github/workflows/rn-sdk-release.yml', head_sha=sha, head_branch='main',
+                            head_repository=dict(full_name=route.REPO, id=1306396623),
+                            repository=dict(id=1306396623),
+                            triggering_actor=dict(login='github-actions[bot]'),
+                            actor=dict(login='github-actions[bot]'))
+            guard = dict(id=9, name='rn / source / verify', run_id=77, run_attempt=1, head_sha=sha,
+                         status='completed', conclusion='success')
+            failed = dict(self.mac, id=10, name='rn / local protocol', run_id=77, run_attempt=1,
+                          head_sha=sha, html_url='job', created_at='1970-01-01T00:00:00Z',
+                          status='completed', conclusion='failure', steps=[{'name': 'capacity', 'status': 'completed'}])
+            return dict(total_count=2, jobs=[guard, failed])
+        with redirect_stdout(StringIO()), self.assertRaisesRegex(RuntimeError, 'Candidate failed: failure'):
+            route.route(base_env | dict(POLICY='local-first'), request=fail_after_assign)
+        self.assertEqual(len(dispatches), 1)

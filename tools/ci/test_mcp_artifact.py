@@ -64,6 +64,53 @@ class McpSdkArtifactTest(unittest.TestCase):
 
     @patch('tools.ci.test_mcp_sdk.validate_js_features')
     @patch('tools.ci.test_mcp_sdk.read_identity', return_value=identity('2.6.0', 0))
+    def test_install_sdk_strips_github_actions_and_axiom_credentials(self, _identity, _features):
+        from tools.ci.test_mcp_sdk import install_sdk
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            temp = root / 'tmp'
+            sdk = root / 'sdk'
+            consumer = root / 'mcp'
+            for folder in (temp, sdk, consumer):
+                folder.mkdir()
+            metadata = {'name': '@mostorm/axiom', 'version': '2.6.0', 'buildNumber': 0}
+            package = {'name': 'consumer', 'version': '1.0.0', 'dependencies': {'@mostorm/axiom': '^2.6.0'}}
+            lock = {'lockfileVersion': 3, 'packages': {'': package, 'node_modules/@mostorm/axiom': {'version': '2.6.0'}}}
+            (consumer / 'package.json').write_text(json.dumps(package))
+            (consumer / 'package-lock.json').write_text(json.dumps(lock))
+            poison = {
+                'GH_TOKEN': 'ghp_leaked', 'GITHUB_TOKEN': 'ghs_leaked', 'READ_TOKEN': 'read_leaked',
+                'NODE_AUTH_TOKEN': 'npm_leaked', 'NPM_TOKEN': 'npm_leaked2',
+                'ACTIONS_RUNTIME_TOKEN': 'rt_leaked', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN': 'oidc_leaked',
+                'GITHUB_ENV': '/tmp/env', 'GITHUB_OUTPUT': '/tmp/out', 'GITHUB_PATH': '/tmp/path',
+                'GITHUB_STEP_SUMMARY': '/tmp/sum', 'GITHUB_STATE': '/tmp/state',
+                'AXIOM_STORE_TOKEN': 'store_leaked', 'AXIOM_NPM_TOKEN': 'axiom_npm',
+                'AXIOM_SEALED_IDENTITY': 'AGE-SECRET-KEY-1TEST', 'AXIOM_XFER_2110_TEST': 'xfer',
+                'WECOM_ROBOTS_KEY': 'wecom_leaked', 'NPM_CONFIG_ALWAYS_AUTH': 'true',
+                'GITHUB_EVENT_NAME': 'pull_request',
+            }
+            seen_envs = []
+
+            def fake_run(cmd, *, cwd, env, check):
+                seen_envs.append((cmd[:2], dict(env)))
+                if cmd[:2] == ['npm', 'pack']:
+                    (temp / 'mostorm-axiom-2.6.0.tgz').write_bytes(b'tgz')
+                elif cmd[:2] == ['npm', 'ci']:
+                    target = consumer / 'node_modules/@mostorm/axiom'
+                    target.mkdir(parents=True)
+                    (target / 'package.json').write_text(json.dumps(metadata))
+
+            with patch.dict(os.environ, poison), patch('tools.ci.test_mcp_sdk.subprocess.run', side_effect=fake_run):
+                returned_env = install_sdk(temp, sdk, metadata, consumer)
+            self.assertEqual(len(seen_envs), 3)
+            for label, sub_env in [*seen_envs, ('returned', returned_env)]:
+                for secret in (k for k in poison if k != 'GITHUB_EVENT_NAME'):
+                    self.assertNotIn(secret, sub_env, f'{secret} leaked to {label}')
+                self.assertEqual(sub_env.get('GITHUB_EVENT_NAME'), 'pull_request')
+                self.assertEqual(sub_env.get('npm_config_registry'), 'https://registry.npmjs.org/')
+
+    @patch('tools.ci.test_mcp_sdk.validate_js_features')
+    @patch('tools.ci.test_mcp_sdk.read_identity', return_value=identity('2.6.0', 0))
     def test_headless_installs_only_the_verified_sdk_without_editing_the_checkout(self, _identity, _features):
         from tools.ci.web_receipt import receipt
         with tempfile.TemporaryDirectory() as directory:

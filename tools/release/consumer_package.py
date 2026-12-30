@@ -208,6 +208,45 @@ def verify_demo_pairs(payloads, js_required=JS_REQUIRED):
             raise ValueError(f'Demo and shared font assets differ: {name}')
 
 
+def verify_native_release_archives(directory, revision, expected_build):
+    """Verify all four native SDK ZIPs, their manifests, exact file sets and member hashes."""
+    native_targets = {f'axiom-sdk-{target}.zip': target for target in NATIVE_SDK_PAYLOADS}
+    actual = {path.name: path for path in directory.iterdir()}
+    if set(actual) != set(native_targets):
+        raise ValueError(f'wrong native release assets: {sorted(actual)}')
+    for name, target in sorted(native_targets.items()):
+        path = actual[name]
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f'unsafe native archive path: {name}')
+        with zipfile.ZipFile(path) as archive:
+            members = archive.namelist()
+            if len(set(members)) != len(members) or any(
+                    entry.filename.startswith('/') or '..' in Path(entry.filename).parts or
+                    '\\' in entry.filename or stat.S_ISLNK(entry.external_attr >> 16)
+                    for entry in archive.infolist()):
+                raise ValueError(f'unsafe archive: {name}')
+            if 'manifest.json' not in members:
+                raise ValueError(f'missing manifest: {name}')
+            manifest = json.loads(archive.read('manifest.json'))
+            asset_build = validate_manifest(manifest)
+            if manifest.get('source_revision') != revision or manifest.get('kind') != f'{target}-sdk':
+                raise ValueError(f'release source or package kind mismatch: {name}')
+            if asset_build != expected_build:
+                raise ValueError(f'SDK release identity differs from the current build: {name}')
+            files = manifest.get('files')
+            if not isinstance(files, dict) or set(files) != set(members) - {'manifest.json'}:
+                raise ValueError(f'manifest file set mismatch: {name}')
+            validate_native_sdk_files(target, set(files))
+            require_font_free_payload(files)
+            require_sdk_only(files)
+            for member, digest in sorted(files.items()):
+                if not isinstance(digest, str) or len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest):
+                    raise ValueError(f'invalid member digest: {name}/{member}')
+                with archive.open(member) as contents:
+                    if hashlib.file_digest(contents, 'sha256').hexdigest() != digest:
+                        raise ValueError(f'member hash mismatch: {name}/{member}')
+
+
 def verify_release(directory, revision, expected_build=None):
     expected = {
         'axiom-sdk-windows.zip': 'windows-sdk',

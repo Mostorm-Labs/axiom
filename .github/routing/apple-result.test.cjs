@@ -55,7 +55,10 @@ test('only a reviewed same-repository pair splits the bundle',()=>{
   for (const g of [{run_attempt:2},{actor:'other'},{triggering_actor:'other'},
       {event:{action:'opened',pull_request:{...pr,head:{repo:{full_name:'fork'},sha:'h'}}}}])
     assert.equal(bundle(g),false)
-  for (const o of [{mac:'headless'},{bundle_roles:'[]'},{bundle_ready:''}])
+  assert.equal(bundle({},{},{mac:'headless'}),true)
+  assert.equal(bundle({actor:'other'},{},{mac:'headless'}),false)
+  assert.equal(bundle({},{AXIOM_APPLE_REVIEW:'stale:h'},{mac:'headless'}),false)
+  for (const o of [{bundle_roles:'[]'},{bundle_ready:''}])
     assert.equal(bundle({},{},o),false)
   assert.equal(check(),true)
   assert.equal(check({}, {}, 'single', ['target_linux']),true)

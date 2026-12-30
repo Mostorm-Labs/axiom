@@ -103,12 +103,15 @@ def transform(binary, source, dest, recipient=None):
 def binding(role, files):
     e = os.environ
     run, sha, tag = e['GITHUB_RUN_ID'], e['GITHUB_SHA'], e['GITHUB_REF']
+    manual_apple = (role == 'apple' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
+                    and e['GITHUB_JOB'] in ('native', 'apple-relay'))
+    manual_windows = (role == 'windows' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
+                      and e['GITHUB_JOB'] in ('build-windows', 'windows-relay'))
     require(e['GITHUB_REPOSITORY_ID'] == '1306396623' and e['GITHUB_REPOSITORY'] == REPO
             and e['GITHUB_RUN_ATTEMPT'] == '1' and e['GITHUB_REF_PROTECTED'] == 'true'
-            and (e['GITHUB_EVENT_NAME'] == 'push' or
-                 (role == 'windows' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
-                  and e['GITHUB_JOB'] in ('build-windows', 'windows-relay')))
-            and re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', tag)
+            and (e['GITHUB_EVENT_NAME'] == 'push' or manual_windows or manual_apple)
+            and (re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', tag)
+                 or (manual_apple and tag == 'refs/heads/main'))
             and e['GITHUB_WORKFLOW_REF'] == REPO + '/.github/workflows/sdk-preview-release.yml@' + tag
             and re.fullmatch('[1-9][0-9]*', run) and re.fullmatch('[0-9a-f]{40}', sha)
             and re.fullmatch('[1-9][0-9]*', e['GITHUB_RUN_NUMBER'])
@@ -116,8 +119,17 @@ def binding(role, files):
             and files and all(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_.-]*', n)
                               and re.fullmatch('[0-9a-f]{64}', d) for n, d in files.items()))
     from tools.release.candidate import contract
-    return dict(repository=1306396623, run=run, tag=tag, attempt=1, sha=sha, contract=contract(role),
-                build=e['GITHUB_RUN_NUMBER'], role=role, digests=files)
+    context = dict(repository=1306396623, run=run, tag=tag, attempt=1, sha=sha, contract=contract(role),
+                   build=e['GITHUB_RUN_NUMBER'], role=role, digests=files)
+    if manual_apple:
+        tree = e.get('EXPECTED_TREE', '') if e['GITHUB_JOB'] == 'apple-relay' else e.get('AXIOM_NATIVE_TREE', '')
+        require(re.fullmatch('[0-9a-f]{40}', tree))
+        if e['GITHUB_JOB'] == 'native':
+            actual_tree = subprocess.check_output(
+                ['git', 'rev-parse', 'HEAD^{tree}'], cwd=Path(__file__).resolve().parents[2], text=True).strip()
+            require(actual_tree == tree)
+        context['tree'] = tree
+    return context
 
 
 def seal(role, files, directory):
@@ -163,7 +175,9 @@ def restore(entries, directory):
             and ((e.get('GITHUB_JOB') in ('verify-release', 'publish-web-first', 'publish',
                                           'publish-mcp', 'publish-protocol') and e['GITHUB_EVENT_NAME'] == 'push')
                  or (e.get('GITHUB_JOB') == 'windows-relay' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
-                     and set(entries) == {'windows'})))
+                     and set(entries) == {'windows'})
+                 or (e.get('GITHUB_JOB') == 'apple-relay' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
+                     and set(entries) == {'apple'})))
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         binary = install(tmp)

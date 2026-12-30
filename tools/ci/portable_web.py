@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
 from tools.ci.target_checks import node_tests
@@ -14,6 +15,7 @@ from verification.sdk_js.test_server import running_server, verify_entry
 
 SAMPLE = Path('verification/w6-project/fixtures/axis-web.axiom')
 RACES = 'packages/axiom-mcp/test/managed-web-races.test.mjs'
+BROWSER = 'packages/axiom-mcp/test/headless-browser.test.mjs'
 
 
 def main():
@@ -30,6 +32,26 @@ def main():
         node_tests(RACES, env=env)
         with open(os.environ['GITHUB_OUTPUT'], 'a') as result:
             print('races=success', file=result)
+    if 'w5-browser' in tasks:
+        chrome = shutil.which('google-chrome')
+        if not chrome:
+            raise ValueError('Missing Chrome')
+        subprocess.run(['npm', 'run', 'build'], cwd='packages/axiom-mcp', check=True)
+        packet = Path('out/w5-browser-in.json').resolve()
+        if packet.exists() or packet.is_symlink():
+            raise ValueError('Stale browser handoff packet')
+        node_tests(BROWSER, env=dict(
+            env, AXIOM_W5_WEB_SDK=str(sdk), AXIOM_W5_CHROME=chrome,
+            AXIOM_W5_BROWSER_STAGE='capture', AXIOM_W5_BROWSER_PACKET=str(packet),
+            AXIOM_W5_PR_NATIVE_REVISION=os.environ['GITHUB_SHA']))
+        if packet.is_symlink() or not 20 < packet.stat().st_size <= 8 * 1024 * 1024:
+            raise ValueError('Invalid w5-browser handoff packet')
+        raw = packet.read_bytes()
+        parsed = json.loads(raw)
+        if parsed.get('format') != 'axiom-w5-browser-capture-v1' or parsed.get('revision') != os.environ['GITHUB_SHA']:
+            raise ValueError('Wrong w5-browser capture identity')
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as result:
+            print('w5_browser_digest=' + hashlib.sha256(raw).hexdigest(), file=result)
     if 'project-roundtrip' in tasks:
         chrome = shutil.which('google-chrome')
         if not chrome:

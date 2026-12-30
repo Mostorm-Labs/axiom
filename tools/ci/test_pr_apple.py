@@ -18,7 +18,17 @@ class QueueTests(TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def test_multi_lane_and_headless_stay_hosted_for_reviewed_pairs(self):
+    def test_reviewed_headless_bundle(self):
+        from tools.ci import targets
+        suites = targets.mac_consumers.ALL
+        roles = ['macos-arm64','ios-arm64','ios-simulator-arm64','adapter']
+        plan = dict(mac='headless', selected=['headless','mac_host'], targets=sorted(suites), apple_targets=roles)
+        self.assertEqual(targets.bundle_roles(plan), sorted(roles + ['mac_host'] + list(suites)))
+        self.assertFalse(targets.bundle_roles(dict(plan, apple_targets=roles[1:])))
+        with self.assertRaises(ValueError):
+            targets.bundle_roles(dict(plan, targets=sorted(suites - {'w5-browser'})))
+
+    def test_legacy_single_role_classifier_excludes_bundles(self):
         mac = 'sdk/macos/impl.mm'
         headless = 'verification/w5-headless/owner.test.mjs'
         for paths, roles in [([mac], ['macos-arm64']), ([headless], []), ([mac, headless], []),
@@ -47,7 +57,7 @@ class QueueTests(TestCase):
             state = states.pop(0)
             if isinstance(state, int):
                 raise HTTPError(path, state, 'API error', {}, None)
-            return {'jobs': [{**base, **state}]}
+            return {'total_count': 1, 'jobs': [{**base, **state}]}
         with redirect_stdout(StringIO()):
             return route.watch(12, role, lane, 'abc', request, lambda: clock[0],
                                lambda delay: clock.__setitem__(0, clock[0] + delay))
@@ -119,7 +129,7 @@ class QueueTests(TestCase):
                    name='local mac_host', status='in_progress')
         for change in [{}, dict(runner_id=490), dict(runner_id=999), dict(runner_id=None),
                        dict(runner_group_name='Default'), dict(runner_group_id=2), dict(labels=['self-hosted','macOS','ARM64','axiom-delivery-490']), dict(status='queued'), dict(run_attempt=2)]:
-            with patch.object(route, 'api', return_value={'jobs': [job | change]}):
+            with patch.object(route, 'api', return_value={'total_count': 1, 'jobs': [job | change]}):
                 if change:
                     with self.assertRaises(ValueError):
                         route.verify_assignment(12, 'mac_host', 'abc')
@@ -178,7 +188,7 @@ class QueueTests(TestCase):
             self.assertTrue(route.expected_mac(other | dict(labels=[*route.PR_LABELS, "axiom-delivery-490"])))
             self.assertFalse(route.expected_mac(self.mac))
         with patch.dict(route.os.environ, PR_POLICY='03'):
-            self.assertTrue(route.expected_mac(self.mac | dict(labels=[*route.PR_LABELS, 'axiom-check-666'])))
+            self.assertTrue(route.expected_mac(self.mac | dict(labels=[*route.PR_LABELS, 'mac-ci-arm64-03'])))
             self.assertFalse(route.expected_mac(other))
         with patch.dict(route.os.environ, PR_POLICY='hosted'):
             self.assertFalse(route.expected_mac(self.mac))
@@ -195,7 +205,8 @@ class QueueTests(TestCase):
         env = dict(GITHUB_SHA='abc', GITHUB_REF_NAME='main')
         data = dict(id=12, run_attempt=1, event='workflow_dispatch',
                     path='.github/workflows/pr-apple-local.yml', head_sha='abc',
-                    head_repository=dict(full_name=route.REPO), head_branch='main',
+                    repository=dict(id=1306396623), head_repository=dict(id=1306396623, full_name=route.REPO), head_branch='main',
+                    triggering_actor=dict(login='github-actions[bot]'),
                     actor=dict(login='github-actions[bot]'))
         route.verify_source(data, 12, env)
         for key in data:
@@ -203,8 +214,8 @@ class QueueTests(TestCase):
                 route.verify_source(data | {key: dict(full_name='fork', login='other')}, 12, env)
 
     def test_authorization(self):
-        repo = dict(full_name=route.REPO)
-        actor = dict(login='luckievan')
+        repo = dict(id=1306396623, full_name=route.REPO)
+        actor = dict(id=136231429, login='luckievan')
         source = dict(head_sha='h', path='.github/workflows/pr-gate.yml', event='pull_request',
                       status='in_progress', run_attempt=1, head_repository=repo,
                       actor=actor, triggering_actor=actor)
@@ -239,16 +250,20 @@ class MacSandboxTests(TestCase):
             root = Path(directory)
             tree = root / 'tree'
             tree.mkdir()
-            for name in ('pr-build.sb', 'pr-sandbox.sh'):
+            for name in ('pr-build.sb', 'pr-sandbox.sh', 'apple-tools.sh'):
                 shutil.copyfile(routing / name, root / name)
             (root / 'mock-key').write_text('canary')
             (root / 'pr-build.sh').write_text('''set -eu
 test -z "${GH_TOKEN-}${GITHUB_ENV-}${SSH_AUTH_SOCK-}"
 echo "$HOME" > home
 touch "$TMPDIR/ok"
+test "$(command -v git)" = "$HOME/bin/git"
+git --version
+mkdir "$HOME/role"
+test -d "$(HOME="$HOME/role" xcrun --sdk macosx --show-sdk-path)"
 if cat ../mock-key >/dev/null 2>&1 || touch ../escape 2>/dev/null; then exit 1; fi
 ''')
-            env = dict(os.environ, GH_TOKEN='mock', GITHUB_ENV='mock', SSH_AUTH_SOCK='mock')
+            env = dict(os.environ, AXIOM_MAIN_PYTHON=sys.executable, GH_TOKEN='mock', GITHUB_ENV='mock', SSH_AUTH_SOCK='mock')
             for key in ('GITHUB_ACTIONS GITHUB_EVENT_NAME GITHUB_WORKFLOW_REF GITHUB_RUN_ID '
                         'GITHUB_RUN_ATTEMPT RUNNER_NAME ROLE MERGE AXIOM_BUILD_NUMBER '
                         'AXIOM_APPLE_PHYSICAL_EXECUTION AXIOM_EVIDENCE_SOURCE_COMMIT').split():
@@ -256,6 +271,55 @@ if cat ../mock-key >/dev/null 2>&1 || touch ../escape 2>/dev/null; then exit 1; 
             subprocess.run(['/bin/bash', root / 'pr-sandbox.sh'], cwd=tree, env=env, check=True)
             self.assertFalse(Path((tree / 'home').read_text().strip()).exists())
             self.assertFalse((root / 'escape').exists())
+
+    def test_headless_sandbox_allows_loopback_and_denies_chrome_and_launchservices(self):
+        import os
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+
+        if sys.platform != 'darwin':
+            self.skipTest('macOS sandbox required')
+        routing = Path(__file__).resolve().parents[2] / '.github/routing'
+        sandbox_text = (routing / 'pr-sandbox.sh').read_text()
+        self.assertNotIn('Google Chrome.app', sandbox_text)
+        self.assertIn('com.apple.coreservices.launchservicesd', (routing / 'pr-build.sb').read_text())
+        with tempfile.TemporaryDirectory(dir='/private/tmp') as directory:
+            root = Path(directory)
+            tree = root / 'tree'
+            tree.mkdir()
+            web_stage = root / 'web99'
+            web_stage.mkdir()
+            (web_stage / 'w5-browser-in.json').write_text('{"format":"axiom-w5-browser-capture-v1"}')
+            for name in ('pr-build.sb', 'pr-sandbox.sh', 'apple-tools.sh'):
+                shutil.copyfile(routing / name, root / name)
+            (root / 'pr-build.sh').write_text('''set -eu
+test -f out/mcp-sdk/w5-browser-in.json
+test "$W5_BROWSER_IN" = "1:sha256:a:b"
+python3 - <<'PY'
+import socket
+s = socket.socket()
+s.bind(('127.0.0.1', 0))
+s.listen(1)
+c = socket.create_connection(('127.0.0.1', s.getsockname()[1]), timeout=5)
+a, _ = s.accept()
+c.sendall(b'ok')
+assert a.recv(2) == b'ok'
+c.close(); a.close(); s.close()
+PY
+if [ -e "/Applications/Google Chrome.app/Contents/Info.plist" ]; then
+  if cat "/Applications/Google Chrome.app/Contents/Info.plist" >/dev/null 2>&1; then exit 1; fi
+fi
+''')
+            env = dict(os.environ, AXIOM_MAIN_PYTHON=sys.executable, GITHUB_WORKSPACE=str(root),
+                       WEB_RECEIPT='1:merge:1:' + 'a' * 64, WEB_IDENTITY='2:' + 'b' * 64 + ':' + 'c' * 40,
+                       W5_BROWSER_IN='1:sha256:a:b', BUNDLE_IDENTITY='{}')
+            for key in ('GITHUB_ACTIONS GITHUB_EVENT_NAME GITHUB_WORKFLOW_REF GITHUB_RUN_ID '
+                        'GITHUB_RUN_ATTEMPT RUNNER_NAME ROLE MERGE AXIOM_BUILD_NUMBER '
+                        'AXIOM_APPLE_PHYSICAL_EXECUTION AXIOM_EVIDENCE_SOURCE_COMMIT').split():
+                env[key] = '99' if key == 'GITHUB_RUN_ID' else ('bundle' if key == 'ROLE' else 'test')
+            subprocess.run(['/bin/bash', root / 'pr-sandbox.sh'], cwd=tree, env=env, check=True)
 
 
 class BundleTests(TestCase):
@@ -330,3 +394,130 @@ class BundleTests(TestCase):
         for task in ["w5-browser","cli-mac","project-cli","managed-session","rn-apple"]:
             self.assertFalse(targets.bundle_roles(dict(mac="hosted", targets=[task])))
         self.assertFalse(targets.bundle_roles(dict(mac="headless",targets=[])))
+
+    def test_headless_bundle_packet_and_linux_reopen_proof(self):
+        import hashlib
+        import io
+        import json
+        import subprocess
+        import tempfile
+        import zipfile
+
+        merge = 'm' * 40
+        base = 'b' * 40
+        head = 'h' * 40
+        web_bytes = b'verified-web-sdk-zip'
+        web_digest = hashlib.sha256(web_bytes).hexdigest()
+        web_stream = io.BytesIO()
+        with zipfile.ZipFile(web_stream, 'w') as z:
+            z.writestr('axiom-sdk-js.zip', web_bytes)
+        web_raw = web_stream.getvalue()
+        web_outer = hashlib.sha256(web_raw).hexdigest()
+        browser_in_inner = 'e' * 64
+        browser_in = f"71:sha256:{'f'*64}:{browser_in_inner}"
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(['git', '-C', str(workspace), *args], text=True).strip()
+            git('init', '-q')
+            (workspace / 'f').write_text('ok')
+            git('add', 'f')
+            git('-c', 'user.name=t', '-c', 'user.email=t@e', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'init')
+            actual_sha = git('rev-parse', 'HEAD')
+            tree = git('rev-parse', 'HEAD^{tree}')
+            merge = actual_sha
+            web_receipt = f"1:{merge}:1:{web_digest}"
+            web_identity = f"55:{web_outer}:{tree}"
+            roles = sorted(['macos-arm64', *self.bundle.mac_consumers.ALL])
+            identity = dict(child=31, job=32, parent=1, proxy=2, attempt=1, runner=666,
+                            base=base, head=head, merge=merge, tree=tree, roles=roles)
+            browser_out_obj = dict(format='axiom-w5-browser-native-v1', parent=1, child=31,
+                                   merge=merge, tree=tree, webReceipt=web_receipt,
+                                   inputSha256=browser_in_inner, checkpoint={'ok': True})
+            browser_out_json = json.dumps(browser_out_obj, sort_keys=True)
+            browser_out_sha = hashlib.sha256(browser_out_json.encode('utf-8')).hexdigest()
+            handoff = dict(web=web_receipt, web_identity=web_identity, browser_in=browser_in,
+                           browser_out_sha256=browser_out_sha, browser_out_json=browser_out_json)
+            receipt = dict(run='31', parent=1, merge=merge, attempt=1, tree=tree, executor='mac',
+                           passed=sorted(self.bundle.mac_consumers.ALL))
+            native = dict(format='axiom-ci-native-verification-v1', target='macos-arm64',
+                          source_revision=merge, tree=tree, run_id='31', qualification='NOT_QUALIFIED',
+                          run_attempt='1', files={'lib/axiom': 'a' * 64},
+                          apple=dict(arch='arm64', configuration='Release'))
+            payload = dict(identity=identity, handoff=handoff, **{'macos-arm64': native},
+                           **{r: receipt for r in self.bundle.mac_consumers.ALL})
+            body = json.dumps(payload).encode()
+            stream = io.BytesIO()
+            with zipfile.ZipFile(stream, 'w') as archive:
+                archive.writestr('bundle.json', body)
+            raw = stream.getvalue()
+            item = dict(id=8, expired=False, size_in_bytes=len(raw), workflow_run=dict(id=31, head_sha=base),
+                        name='apple-proof-31-' + hashlib.sha256(body).hexdigest(),
+                        digest='sha256:' + hashlib.sha256(raw).hexdigest())
+            proof = self.bundle.packet(item, raw, identity)
+            self.assertEqual(proof['browser_out_sha256'], browser_out_sha)
+            self.assertNotIn('browser_out_json', proof)
+            # Tampered browser_out digest must fail closed.
+            bad_handoff = handoff | {'browser_out_sha256': '0' * 64}
+            bad_body = json.dumps(payload | {'handoff': bad_handoff}).encode()
+            bad_stream = io.BytesIO()
+            with zipfile.ZipFile(bad_stream, 'w') as archive:
+                archive.writestr('bundle.json', bad_body)
+            bad_raw = bad_stream.getvalue()
+            bad_item = dict(item, size_in_bytes=len(bad_raw),
+                            name='apple-proof-31-' + hashlib.sha256(bad_body).hexdigest(),
+                            digest='sha256:' + hashlib.sha256(bad_raw).hexdigest())
+            with self.assertRaises(ValueError):
+                self.bundle.packet(bad_item, bad_raw, identity)
+
+            web_item = dict(id=55, expired=False, size_in_bytes=len(web_raw),
+                            workflow_run=dict(id=1, head_sha=head),
+                            name=f"ci-sdk-web-mcp-1-1-{merge}-{tree}-{web_digest}",
+                            digest='sha256:' + web_outer)
+            def fake_get(path):
+                if path == 'runs/1':
+                    return dict(status='in_progress', run_attempt=1, head_sha=head, event='pull_request',
+                                path='.github/workflows/pr-gate.yml', head_repository=dict(full_name=route.REPO))
+                if path == 'git/ref/heads/main':
+                    return dict(object=dict(sha=base))
+                if path == 'git/ref/pull/9/merge':
+                    return dict(object=dict(sha=merge))
+                if path == 'runs/1/artifacts?per_page=100':
+                    return dict(total_count=1, artifacts=[web_item])
+                if path == 'artifacts/55/zip':
+                    return web_raw
+                if path == 'runs/31/artifacts?per_page=100':
+                    return dict(total_count=1, artifacts=[item])
+                if path == 'artifacts/8/zip':
+                    return raw
+                raise AssertionError(path)
+
+            def fake_install(archive, producer, root):
+                self.assertEqual(producer, '1')
+                self.assertEqual(archive.read_bytes(), web_bytes)
+                (root / 'packages/axiom-mcp/node_modules/@mostorm/axiom').mkdir(parents=True, exist_ok=True)
+
+            def fake_node(argv, cwd, env):
+                self.assertEqual(env['AXIOM_W5_BROWSER_STAGE'], 'reopen')
+                self.assertEqual(Path(env['AXIOM_W5_BROWSER_OUT']).read_text(), browser_out_json)
+                for secret_key in ('GH_TOKEN', 'GITHUB_TOKEN', 'GITHUB_OUTPUT', 'GITHUB_ENV',
+                                   'GITHUB_PATH', 'GITHUB_STEP_SUMMARY', 'ACTIONS_RUNTIME_TOKEN'):
+                    self.assertNotIn(secret_key, env)
+                (cwd / 'out/reopen.tap').write_text('# pass 1\n# fail 0\n# skipped 0\n# cancelled 0\n# todo 0\n')
+                (cwd / 'out/reopen.counts').write_text(json.dumps({'packages/axiom-mcp/test/headless-browser.test.mjs': 1}))
+
+            reopen_env = dict(RUNNER_ENVIRONMENT='github-hosted', RUNNER_OS='Linux', RUNNER_ARCH='X64',
+                              GITHUB_EVENT_NAME='pull_request', GITHUB_RUN_ATTEMPT='1', GITHUB_RUN_ID='1',
+                              GITHUB_SHA=merge, GITHUB_REF='refs/pull/9/merge',
+                              PARENT='1', BASE=base, HEAD=head, MERGE=merge,
+                              EVIDENCE=json.dumps(proof), WORKSPACE=str(workspace),
+                              AXIOM_W5_CHROME='/usr/bin/google-chrome', REVIEW=f'{base}:{head}',
+                              GH_TOKEN='secret-gh', GITHUB_TOKEN='secret-gt', GITHUB_OUTPUT='/tmp/out',
+                              GITHUB_ENV='/tmp/env', GITHUB_PATH='/tmp/path',
+                              GITHUB_STEP_SUMMARY='/tmp/sum', ACTIONS_RUNTIME_TOKEN='secret-art')
+            bp = self.bundle.reopen(reopen_env, get=fake_get, run_node=fake_node, install_fn=fake_install)
+            self.assertEqual(bp, ':'.join(('1', '31', merge, tree, web_digest, browser_in_inner, browser_out_sha, 'linux-chrome')))
+            # Wrong host / tampered evidence / failed TAP must reject.
+            for bad_env in (dict(RUNNER_OS='macOS'), dict(EVIDENCE=json.dumps(proof | {'browser_out_sha256': '0'*64}))):
+                with self.assertRaises(ValueError):
+                    self.bundle.reopen(reopen_env | bad_env, get=fake_get, run_node=fake_node, install_fn=fake_install)

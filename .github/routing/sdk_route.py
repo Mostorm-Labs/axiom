@@ -2,6 +2,7 @@
 from datetime import datetime
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -10,11 +11,13 @@ REPO = 'Mostorm-Labs/axiom'
 WORKFLOW = 'rn-sdk-release.yml'
 MACS = {490: 'mac-ci-arm64-02', 666: 'mac-ci-arm64-03-Gin'}
 QUEUE_SECONDS = 300
+RN_ROLES = {'apple', 'local-test', 'queue-test'}
+SDK_ROLES = {'owner', 'web', 'protocol', 'g0', 'g1'}
 
 
-def api(path, body=None):
+def api(path, body=None, *, actions=True):
     request = urllib.request.Request(
-        f'https://api.github.com/repos/{REPO}/actions/{path}',
+        f'https://api.github.com/repos/{REPO}/' + ('actions/' if actions else '') + path,
         data=None if body is None else json.dumps(body).encode(),
         headers={'Content-Type': 'application/json', 'X-GitHub-Api-Version': '2026-03-10'})
     request.add_unredirected_header('Authorization', 'Bearer ' + os.environ['GH_TOKEN'])
@@ -67,7 +70,8 @@ def assigned_runner(job, lane, role, target):
                  and job.get('runner_group_id') == 1 and actual[2] == 'default'
                  and {'self-hosted', 'macOS', 'ARM64'} <= set(job.get('labels') or []))
         if target in ('02', '03'):
-            valid = valid and actual[0] == {'02': 490, '03': 666}[target]
+            label = {'02': 'axiom-delivery-490', '03': 'mac-ci-arm64-03'}[target]
+            valid = valid and actual[0] == {'02': 490, '03': 666}[target] and label in job['labels']
     if not valid:
         raise RuntimeError('Wrong runner')
     return actual
@@ -117,7 +121,8 @@ def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep, ta
                         raise RuntimeError('Wrong runner')
                     runner = actual
                     assigned = True
-                elif j['status'] == 'in_progress' or j.get('steps') or j.get('runner_name'):
+                elif (j['status'] == 'in_progress' or j.get('steps') or j.get('runner_name')
+                      or j.get('runner_group_id') or j.get('runner_group_name')):
                     assigned = True
                 active.append(j)
             elif j['conclusion'] != 'skipped':
@@ -148,8 +153,8 @@ def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep, ta
             print(job['html_url'], job['runner_name'], job['runner_id'], state, int(elapsed), flush=True)
         if status == 'completed':
             if (cancelling is not None and not assigned and job['conclusion'] == 'cancelled'
-                    and (role != 'owner' or (job['runner_id'] == 0 and job.get('steps') == []
-                         and not job.get('runner_group_id') and not job.get('runner_group_name')))):
+                    and job['runner_id'] == 0 and job.get('steps') == []
+                    and not job.get('runner_group_id') and not job.get('runner_group_name')):
                 return False
             if assigned and job['runner_id'] and job['conclusion'] == 'success':
                 return ('hosted' if lane == 'hosted' else str(job['runner_id'])) if role == 'owner' else True
@@ -161,19 +166,46 @@ def watch(run, role, lane, sha, request=api, now=time.time, sleep=time.sleep, ta
         sleep(15 if assigned else 5)
 
 
-def route(env):
+def verify_controller(env, role, target, *, request=None):
+    request = request or api
+    sha = env['GITHUB_SHA']
+    ref = env.get('GITHUB_REF', '')
+    entry = WORKFLOW if role in RN_ROLES else 'sdk-preview-release.yml'
+    if (env.get('GITHUB_REPOSITORY') != REPO or env.get('GITHUB_RUN_ATTEMPT') != '1'
+            or env.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'
+            or env.get('CONTROL_REF') != f'{REPO}/.github/workflows/sdk-route.yml@refs/heads/main'
+            or env.get('GITHUB_WORKFLOW_REF') != f'{REPO}/.github/workflows/{entry}@{ref}'
+            or env.get('GITHUB_WORKFLOW_SHA') != sha
+            or not re.fullmatch('[0-9a-f]{40}', sha)
+            or not (ref.startswith('refs/heads/') or re.fullmatch(r'refs/tags/v[0-9]+\.[0-9]+\.[0-9]+', ref))):
+        raise ValueError('Untrusted controller context')
+    if request(f'commits/{ref}', actions=False)['sha'] != sha:
+        raise ValueError('Controller revision drifted')
+    if target != 'hosted':
+        tag = bool(re.fullmatch(r'refs/tags/v[0-9]+\.[0-9]+\.[0-9]+', ref))
+        if ref != 'refs/heads/main':
+            if role in RN_ROLES or not tag or env.get('GITHUB_REF_PROTECTED') != 'true':
+                raise ValueError('Local Mac validation requires exact main or protected release tag')
+        main = request('commits/refs/heads/main', actions=False)['sha']
+        if main != sha or env.get('CONTROL_SHA') != main or env.get('GITHUB_WORKFLOW_SHA') != main:
+            raise ValueError('Local Mac dispatch requires exact current main')
+
+
+def route(env, *, request=None):
+    request = request or api
     role, sha = env['ROLE'], env['GITHUB_SHA']
-    if role not in {'apple', 'owner', 'local-test', 'queue-test', 'web', 'protocol', 'g0', 'g1'}:
+    if role not in RN_ROLES | SDK_ROLES:
         raise ValueError('Unexpected validation role')
     if env['GITHUB_REPOSITORY'] != REPO or env['GITHUB_RUN_ATTEMPT'] != '1':
         raise ValueError('Unexpected controller')
     from mac_policy import choose, selector
-    mode = env.get('POLICY') or 'local-first'
+    mode = env.get('POLICY') or 'hosted'
     target = 'pool' if role in ('queue-test', 'owner') else choose(mode, {'02','03','hosted'}, int(env['GITHUB_RUN_ID']))
     if role == 'owner':
         if mode not in {'pool', '02', '03', 'hosted'}:
             raise ValueError('Invalid owner policy')
         target = mode
+    verify_controller(env, role, target, request=request)
     lanes = ('blocked' if role == 'queue-test' else 'local', 'hosted')
     if target == 'hosted':
         lanes = ('hosted',)
@@ -182,12 +214,17 @@ def route(env):
     for lane in lanes:
         inputs = dict(target=target, tag=sha, role=role, lane=lane, parent=env['GITHUB_RUN_ID'],
                       build=env['BUILD'], cadence=env['CADENCE'], preview=env['PREVIEW'])
-        response = api(f'workflows/{WORKFLOW}/dispatches',
-                       {'ref': env['GITHUB_REF_NAME'], 'inputs': inputs})
+        response = request(f'workflows/{WORKFLOW}/dispatches',
+                           {'ref': env['GITHUB_REF_NAME'], 'inputs': inputs})
         run = int(response['workflow_run_id'])
         print(f'{role} {lane} https://github.com/{REPO}/actions/runs/{run}', flush=True)
-        verify_source(first_read(api, f'runs/{run}', time.sleep), run, env)
-        result = watch(run, role, lane, sha, target=target, ref=env['GITHUB_REF_NAME'])
+        verify_source(first_read(request, f'runs/{run}', time.sleep), run, env)
+        result = watch(run, role, lane, sha, request=request, target=target, ref=env['GITHUB_REF_NAME'])
+        if not result and lane != lanes[-1]:
+            terminal = request(f'runs/{run}')
+            verify_source(terminal, run, env)
+            if terminal['status'] != 'completed' or terminal['conclusion'] != 'cancelled':
+                raise RuntimeError('Unconfirmed child cancellation')
         if result:
             if role == 'owner':
                 policy = {'490': '02', '666': '03', 'hosted': 'hosted'}[result]
