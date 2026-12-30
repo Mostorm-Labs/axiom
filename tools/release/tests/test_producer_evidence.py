@@ -12,8 +12,8 @@ class ProducerEvidence(unittest.TestCase):
                           runner_id=producer_evidence.FIXED_RUNNERS.get(name, (i, '', ''))[0],
                           runner_name=producer_evidence.FIXED_RUNNERS.get(name, (i, '', ''))[1],
                           runner_group_name=producer_evidence.FIXED_RUNNERS.get(name, (i, '', ''))[2],
-                          steps=[dict(name=step, status="completed", conclusion="success")
-                                 for step in sorted(steps)])
+                          steps=[dict(name=step, status="completed", conclusion="success", number=number)
+                                 for number, step in enumerate(producer_evidence.ORDER[name], 1)])
                      for i, (name, steps) in enumerate(producer_evidence.REQUIRED.items(), 1)]
 
     def validate(self, jobs=None, **kwargs):
@@ -38,6 +38,12 @@ class ProducerEvidence(unittest.TestCase):
                 next(job for job in jobs if job['name'] == name)[field] = value
                 with self.subTest(name=name, field=field), self.assertRaises(ValueError):
                     self.validate(jobs)
+        for name in producer_evidence.FIXED_RUNNERS:
+            jobs = copy.deepcopy(self.jobs)
+            steps = next(job for job in jobs if job['name'] == name)['steps']
+            steps[0]['number'], steps[-1]['number'] = steps[-1]['number'], steps[0]['number']
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'out of order'):
+                self.validate(jobs)
         for jobs in (self.jobs[:-1], self.jobs + [copy.deepcopy(self.jobs[0])]):
             with self.assertRaises(ValueError):
                 self.validate(jobs)

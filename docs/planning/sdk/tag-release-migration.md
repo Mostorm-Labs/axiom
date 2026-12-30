@@ -45,6 +45,14 @@ manifest checks are not connected to the production workflow yet. The reader
 never forwards its GitHub token to redirected artifact storage. An
 unbound draft requires investigation, not automatic overwrite.
 
+`round_evidence.py` derives recovery facts from the exact run, actor and
+completed producer, regression, G0, protocol, package verification, manifest
+and cleanup jobs. It checks actual CI-01/03 assignments and producer step order,
+including the regression wait before signing or native staging. This verifier
+is still prospective: the current verify job does not emit its expected
+manifest steps, and package signatures and artifact bytes remain independent
+requirements.
+
 `trusted_run.py` supplies a read-only, prospective producer admission check:
 it verifies the permitted actor, original run, source and control ancestry,
 annotated tag, successful admission job and exact CI-01/03 assignment. It does

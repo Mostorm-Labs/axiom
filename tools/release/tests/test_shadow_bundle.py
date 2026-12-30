@@ -22,7 +22,8 @@ class ShadowBundle(unittest.TestCase):
                      runner_id=producer_evidence.FIXED_RUNNERS.get(name, (index, '', ''))[0],
                      runner_name=producer_evidence.FIXED_RUNNERS.get(name, (index, '', ''))[1],
                      runner_group_name=producer_evidence.FIXED_RUNNERS.get(name, (index, '', ''))[2],
-                     steps=[dict(name=step, status="completed", conclusion="success") for step in sorted(steps)])
+                     steps=[dict(name=step, status="completed", conclusion="success", number=number)
+                            for number, step in enumerate(producer_evidence.ORDER[name], 1)])
                 for index, (name, steps) in enumerate(producer_evidence.REQUIRED.items(), 1)]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

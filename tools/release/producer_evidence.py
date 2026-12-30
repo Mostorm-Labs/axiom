@@ -7,21 +7,21 @@ independent validation before publication.
 import re
 
 
-REQUIRED = {
-    "sdk / Build and verify web": {"Web SDK, browser, package and consumer tests"},
-    "sdk / Build and verify windows": {"Locked SDK and Windows tests", "Recheck same-run regression before product signing",
-                                       "Sign only the accepted desktop batch",
-                                       "Verify timestamped archives and signed desktop consumers",
-                                       "Check tools, active console, dedicated UI identity and signing certificate",
-                                       "Remove CI-01 working files"},
-    "sdk / native-sdk / native (apple)": {"Compile unsigned native SDKs",
-                                          "Require same-run regression before native staging",
-                                          "Build native SDKs and verify native payloads",
-                                          "Run RELEASE semantic checks on macOS",
-                                          "GT-G0-13 Apple host/reference (iPhone + iPadOS)",
-                                          "Check native capacity, tree and interpreter before staging",
-                                          "Check removal on this hosted producer even on cancellation"},
+ORDER = {
+    "sdk / Build and verify web": ("Web SDK, browser, package and consumer tests",
+                                   "Check removal on this hosted producer even on cancellation"),
+    "sdk / Build and verify windows": (
+        "Check tools, active console, dedicated UI identity and signing certificate",
+        "Locked SDK and Windows tests", "Verify unsigned desktop",
+        "Recheck same-run regression before product signing", "Sign only the accepted desktop batch",
+        "Verify timestamped archives and signed desktop consumers", "Remove CI-01 working files"),
+    "sdk / native-sdk / native (apple)": (
+        "Check native capacity, tree and interpreter before staging", "Compile unsigned native SDKs",
+        "Require same-run regression before native staging", "Build native SDKs and verify native payloads",
+        "Run RELEASE semantic checks on macOS", "GT-G0-13 Apple host/reference (iPhone + iPadOS)",
+        "Check removal on this hosted producer even on cancellation"),
 }
+REQUIRED = {name: set(steps) for name, steps in ORDER.items()}
 
 
 FIXED_RUNNERS = {
@@ -52,11 +52,17 @@ def validate(*, run_id, revision, attempt, total_count, jobs):
             if name in FIXED_RUNNERS and (job['runner_id'], job['runner_name'], job['runner_group_name']) != FIXED_RUNNERS[name]:
                 raise ValueError("Unexpected producer runner")
             steps = job["steps"]
+            numbers = {}
             for step_name in required_steps:
                 matches = [step for step in steps if step["name"] == step_name]
                 if (len(matches) != 1 or matches[0]["status"] != "completed"
-                        or matches[0]["conclusion"] != "success"):
+                        or matches[0]["conclusion"] != "success"
+                        or type(matches[0]["number"]) is not int or matches[0]["number"] < 1):
                     raise ValueError("Missing or unsuccessful producer step")
+                numbers[step_name] = matches[0]["number"]
+            ordered = [numbers[step_name] for step_name in ORDER[name]]
+            if ordered != sorted(set(ordered)):
+                raise ValueError("Producer steps are out of order")
         return True
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("Malformed producer evidence") from error
