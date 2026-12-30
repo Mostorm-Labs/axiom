@@ -291,12 +291,23 @@ jobs:
             }
             if (!['pool','490','666','02','03'].includes(MAC_SCOPE) || !ids.has(RUNNER_NAME) ||
                 RUNNER_ENVIRONMENT !== 'self-hosted') throw Error('Unexpected release Mac')
+            let incompleteListing = false
             for (let poll = 0; poll < 6; poll++) {
-              const {data} = await github.request(
-                'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
-                {...context.repo, run_id:context.runId, attempt_number:attempt, per_page:100})
-              const matches = data.jobs.filter(job => job.name === prefix + MAC_JOB)
-              if (data.total_count !== data.jobs.length || matches.length > 1)
+              const jobs = []
+              let total, complete = true
+              do {
+                const {data} = await github.request(
+                  'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
+                  {...context.repo, run_id:context.runId, attempt_number:attempt, per_page:100, page:1 + jobs.length / 100})
+                total ??= data.total_count
+                if (!Number.isInteger(total) || total < 0 || data.total_count !== total ||
+                    data.jobs.length !== Math.min(100,total-jobs.length)) { complete = false; break }
+                jobs.push(...data.jobs)
+              } while (jobs.length < total)
+              if (!complete) { incompleteListing = true; await new Promise(resolve => setTimeout(resolve, 3000)); continue }
+              const matches = jobs.filter(job => job.name === prefix + MAC_JOB)
+              if (jobs.some(job=>!Number.isSafeInteger(job.id) || job.id < 1) ||
+                  new Set(jobs.map(job=>job.id)).size !== jobs.length || matches.length > 1)
                 throw Error('Ambiguous release Mac assignment')
               const [job] = matches
               if (job?.runner_id) {
@@ -318,7 +329,7 @@ jobs:
               }
               await new Promise(resolve => setTimeout(resolve, 3000))
             }
-            throw Error('Missing release Mac assignment')
+            throw Error(incompleteListing ? 'Ambiguous release Mac assignment' : 'Missing release Mac assignment')
       - &python
         if: runner.environment == 'github-hosted' && runner.os == 'macOS'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1

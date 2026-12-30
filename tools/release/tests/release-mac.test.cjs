@@ -13,7 +13,7 @@ const run = new AsyncFunction('github','context','core','process','setTimeout',v
 const mac = {runner_id:490,runner_name:'mac-ci-arm64-02'}
 const gin = {runner_id:666,runner_name:'mac-ci-arm64-03-Gin'}
 // Build 232 Jobs API fields. Only assignment metadata is replayed, not the failed result.
-const base = {status:'in_progress',head_sha:'4ad1c761594aa4ad81512c4049b4dfeea328829b',head_branch:'v2.9.0',
+const base = {id:100,status:'in_progress',head_sha:'4ad1c761594aa4ad81512c4049b4dfeea328829b',head_branch:'v2.9.0',
   runner_group_id:1, runner_group_name:'default', labels:['self-hosted','macOS','ARM64'],run_attempt:1}
 const historical = [
   [51541154810,159290173934,'local g0'],[51541152462,159290171022,'local g1'],
