@@ -235,7 +235,7 @@ test('the protected tag writes Web first and only advances from verified results
   const run = (name, overrides={}, event={}, inputs={}) => {
     const source = job(name).split('    if: >-\n')[1].split(/\n    \S/)[0]
       .replace(/needs\.([\w-]+)/g,"needs['$1']")
-    const success = {result:'success',outputs:{recipient:'release',owner:'hosted',apple:'pool',selector:'"ubuntu-24.04"',proof:'proof',metadata:'metadata',
+    const success = {result:'success',outputs:{recipient:'release',owner:'hosted',apple:'03',selector:'"ubuntu-24.04"',proof:'proof',metadata:'metadata',
       web_packet:'web',windows_packet:'windows',apple_packet:'apple'}}
     const needs = Object.fromEntries(job(name).match(/needs: \[([^\]]+)\]/)[1].split(', ').map(key=>[key,success]))
     if ('protocol-check' in needs) needs['protocol-check']={result:'skipped'}
@@ -291,6 +291,8 @@ test('the protected tag writes Web first and only advances from verified results
     assert.ok(run(name))
     assert.doesNotMatch(job(name),/publish-web-first/)
   }
+  for (const apple of ['hosted','pool','02',''])
+    assert.ok(!run('native-sdk',{identity:{result:'success',outputs:{apple,recipient:'release'}}}))
   for (const stage of ['publish-web-first','publish','handoff'])
     for (const result of ['failure','cancelled','success'])
       assert.ok(!run(stage,{'release-semantic':{result}}))
@@ -364,27 +366,28 @@ test('protected SDK push selects one hosted lane and runs RELEASE checks in that
     return new Function('github','needs','inputs','vars','return '+source)(
       {event_name:'push'},needs,{web_preview:'off'},{AXIOM_MAC_POLICY:'02'})
   }
-  for (const [name,role] of [['mac-owner','owner'],['release-conformance','g0']]) {
+  for (const [name,role] of [['mac-owner','owner-preflight'],['release-conformance','g0']]) {
     const call=job(name)
-    assert.match(call,/needs: .*regression-proof/)
+    assert.match(call,role==='g0' ? /needs: .*regression-proof/ : /needs: identity/)
     const args=Object.fromEntries(call.split('    with:\n')[1].trimEnd().split('\n').map(line=>{
       const [,key,value]=line.match(/^      (\w+): (.+)$/)
-      return [key,evaluate(value)]
+      return [key,value === "''" ? '' : evaluate(value)]
     }))
-    assert.deepEqual(args,{role,evidence:proof,policy:'hosted',build:'42',formal:true,cadence:'RELEASE',
-      ...(role==='owner'?{}:{preview:false})})
+    assert.deepEqual(args,{role,evidence:role==='g0'?proof:'',policy:'hosted',build:'42',formal:true,cadence:'RELEASE',
+      ...(role==='owner-preflight'?{}:{preview:false})})
     assert.match(direct,/runs-on: ubuntu-24.04/)
-    needs[name]={outputs:await simulate(role)}
-    assert.deepEqual(needs[name].outputs,role==='owner'?{owner:'hosted',policy:'hosted',selector:'"ubuntu-24.04"'}:{})
+    needs[name]={outputs:await simulate(role,role==='g0'?{}:{PROOF:''})}
+    assert.deepEqual(needs[name].outputs,role==='owner-preflight'?{owner:'hosted',policy:'hosted',selector:'"ubuntu-24.04"'}:{})
     for (const bad of [{PROTECTED:'false'},{FORMAL:'false'},{POLICY:'02'},{ROLE:'web'},{CADENCE:'NIGHTLY'},
       {CONTROL_SHA:'other'},{CONTROL_REF:ref},{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_WORKFLOW_REF:'foreign'},
-      {RUNNER_ENVIRONMENT:'self-hosted'},{RUNNER_OS:'Windows'},{RUNNER_ARCH:'ARM64'},{PROOF:''},{PROOF:proof.replace(':1:',':2:')},
+      {RUNNER_ENVIRONMENT:'self-hosted'},{RUNNER_OS:'Windows'},{RUNNER_ARCH:'ARM64'},
+      {PROOF:role==='g0'?'':proof},{PROOF:proof.replace(':1:',':2:')},
       {PROOF:proof.replace('190','191')},{PROOF:proof.replace(ref,'other')},{PROOF:proof.replace(sha,'other')}])
-      await assert.rejects(simulate(role,bad))
+      await assert.rejects(simulate(role,role==='g0'?bad:{PROOF:'',...bad}))
     for (const bad of [{id:2},{run_attempt:2},{run_number:43},{head_sha:'other'},{head_branch:'main'},
       {event:'workflow_dispatch'},{path:'other'},{actor:{}},{triggering_actor:{}},{status:'completed'},
-      {repository:{}},{head_repository:{}}]) await assert.rejects(simulate(role,{},bad))
-    for (const stale of [ref,'refs/heads/main']) await assert.rejects(simulate(role,{},{},stale))
+      {repository:{}},{head_repository:{}}]) await assert.rejects(simulate(role,role==='g0'?{}:{PROOF:''},bad))
+    for (const stale of [ref,'refs/heads/main']) await assert.rejects(simulate(role,role==='g0'?{}:{PROOF:''},{},stale))
   }
   await assert.rejects(simulate('g1'))
   assert.match(direct,/inputs.role == 'g0'[\s\S]*run: bash .github\/routing\/release-conformance.sh/)

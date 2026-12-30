@@ -30,34 +30,36 @@ It does not prove product signatures, registry access or live runner behavior.
 
 ## Parallel execution design
 
-The current production graph still waits for `regression-proof` before
-`mac-owner`; Web, CI-01 Windows, Apple/Android and Protocol therefore do not
-yet start in parallel with the full regression. `sdk-route.yml` independently
-requires the same completed regression proof for the hosted owner. CI-01's
-unsigned validation and signing currently run in the same job and staging
-directory. A cutover needs a trusted selection phase and a safe continuation
-that keeps CI-01 exclusive, verifies the exact unsigned batch, and runs cleanup
-and recovery even if the regression fails or is cancelled.
+After source and release identity checks, the protected push owner now selects
+the hosted coordinator without waiting for `regression-proof`. Web, Protocol,
+CI-01 unsigned Windows and 03 Apple/Android compilation can therefore overlap
+the full regression. A push selects the Apple producer only when the existing
+approved policy returns `03`; another selection leaves the producer skipped and
+blocks the delivery gate. CI-01 keeps its existing exclusive job and verifies
+the unsigned batch before waiting for the same-run regression, while 03 checks
+its runner identity, reserved marker and capacity before compilation.
 
 The prospective `parallel_policy.py` models read-only Web and Protocol work,
 unsigned CI-01 work and Apple/Android work on `mac-ci-arm64-03-Gin` alongside
 regression. It requires a same-run regression and unsigned batch before signing,
 then G0, all producer results, package verification and cleanup before publish.
 `wait-regression.cjs` tests a read-only same-attempt regression-proof wait,
-including failures, cancellation, stale identities and main/tag movement. Neither
-is wired into a production job: runner exclusivity, capacity, OS signatures,
-safe state transfer, failure cleanup and actual Actions job names still require
-implementation and verification. Publication and signing must remain serial
-until those requirements are met.
+including failures, cancellation, stale identities and main/tag movement. The
+Python policy remains a fixture model. The actual Windows and Apple producer
+jobs call the regression wait before signing or
+staging, and retain their original failure cleanup. G0 still waits for the full
+regression; release handoff, package verification, cleanup and publication stay
+after their existing success gates. Local simulations do not establish live
+runner exclusivity, capacity, platform signatures or failure cleanup.
 
-The existing CI-01 signing step now repeats the same-run regression check
-immediately before signing; its original upstream dependency remains in place.
-`parallel_native.compile_only` and `stage_compiled` split native compilation
+The existing CI-01 signing step repeats the same-run regression check immediately
+before signing. `parallel_native.compile_only` and `stage_compiled` split native compilation
 from staging and compare the full install tree before staging. The protected
-push producer now calls them around the authenticated regression wait, but
-still starts only after the original owner dependency completes. The proof string
-alone is not an authorization mechanism. The early owner remains a read-only,
-opt-in rehearsal; it does not yet start the real producer jobs or select 03.
+push producer calls them around the authenticated regression wait. The proof
+string alone is not an authorization mechanism. These changes have only been
+validated with local fixtures and have not been run on 03 or CI-01.
+Manual publication modes no longer select the release owner; manual validation
+remains available.
 
 The optional `tag-admission-shadow.yml` is called from a protected tag push
 only when `AXIOM_RELEASE_SHADOW` is `true`. It checks the trusted main control

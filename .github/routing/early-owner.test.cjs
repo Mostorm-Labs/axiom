@@ -23,6 +23,7 @@ async function execute(changes={}, runChanges={}, commit=sha) {
 }
 test('early owner selects only a read-only hosted coordinator',async()=>{
   assert.deepEqual(await execute(),{owner:'hosted',policy:'hosted',selector:'"ubuntu-24.04"'})
+  assert.equal((yaml.match(/inputs\.role != 'owner' && inputs\.role != 'owner-preflight'/g)||[]).length,3)
 })
 test('invalid source, protection, proof or run cannot route',async()=>{
   for (const change of [{PROOF:'forged'},{PROTECTED:'false'},{CONTROL_SHA:'b'.repeat(40)},
@@ -31,11 +32,12 @@ test('invalid source, protection, proof or run cannot route',async()=>{
   await assert.rejects(execute({}, {}, 'b'.repeat(40)))
   await assert.rejects(execute({}, {status:'completed'}))
 })
-test('early route remains opt-in and cannot authorize producers',()=>{
+test('trusted owner routing is independent of regression and cannot authorize signing',()=>{
   const workflow=fs.readFileSync(require.resolve('../workflows/sdk-execute.yml'),'utf8')
-  const early=workflow.split('\n  mac-owner-early:\n')[1].split('\n  # Select once')[0]
-  assert.match(early,/AXIOM_RELEASE_SHADOW == 'true'/)
-  assert.match(early,/needs: identity/)
-  assert.doesNotMatch(early,/actions: write|contents: write|secrets\./)
-  assert.match(workflow,/mac-owner:\n    needs: \[identity, regression-proof\]/)
+  const owner=workflow.split('\n  mac-owner:\n')[1].split('\n  build:\n')[0]
+  assert.match(owner,/needs: identity/)
+  assert.match(owner,/owner-preflight/)
+  assert.doesNotMatch(owner,/needs\.regression-proof/)
+  assert.match(workflow,/\(github.event_name != 'push' \|\| needs.identity.outputs.apple == '03'\)/)
+  assert.match(workflow,/needs: \[identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, apple-relay, release-conformance, release-semantic, protocol-candidate, protocol-check, regression-proof\]/)
 })
