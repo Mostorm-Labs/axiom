@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.ci import apple_targets, classify, impact, target_checks as checks, targets
+from tools.ci import android_preview, apple_targets, classify, impact, target_checks as checks, targets
 from tools.ci.test_impact import Repository
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,6 +19,52 @@ ANDROID = "sdk/native/src/android_surface.cpp"
 RNW = "sdk/react-native/windows/AxiomModule.h"
 PROJECT = "sdk/native/node/project-bundle.mjs"
 SPEC = "sdk/react-native/src/specs/NativeAxiom.ts"
+
+
+class AndroidPreviewArtifact(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        executable = self.root / "test-executable"
+        executable.write_bytes(b"preview binary")
+        self.stage = self.root / "stage"
+        self.identity = {"run": "123", "attempt": 1, "merge": "a" * 40, "tree": "b" * 40}
+        android_preview.record(executable, self.stage, self.identity)
+
+    def test_rejects_wrong_attempt_corrupt_binary_and_extra_files(self):
+        with self.assertRaises(ValueError):
+            android_preview.verify(self.stage, dict(self.identity, attempt=2))
+        binary = self.stage / "axiom_android_preview_tests"
+        binary.write_bytes(b"tampered")
+        with self.assertRaises(ValueError):
+            android_preview.verify(self.stage, self.identity)
+        binary.write_bytes(b"preview binary")
+        (self.stage / "extra").write_text("unexpected")
+        with self.assertRaises(ValueError):
+            android_preview.verify(self.stage, self.identity)
+
+    def test_execution_requires_success_marker_and_cleans_up_on_failure(self):
+        calls = []
+        def runner(args, **kwargs):
+            calls.append(args)
+            return SimpleNamespace(stdout="AXIOM_ANDROID_PREVIEW_OK\n")
+        android_preview.execute(self.stage, self.identity, runner)
+        self.assertEqual(calls[-1][1:4], ["shell", "rm", "-f"])
+        def missing_marker(args, **kwargs):
+            calls.append(args)
+            return SimpleNamespace(stdout="")
+        with self.assertRaises(ValueError):
+            android_preview.execute(self.stage, self.identity, missing_marker)
+        self.assertEqual(calls[-1][1:4], ["shell", "rm", "-f"])
+        def failed_test(args, **kwargs):
+            calls.append(args)
+            if len(args) == 3 and args[1] == "shell":
+                raise subprocess.CalledProcessError(1, args)
+            return SimpleNamespace(stdout="")
+        with self.assertRaises(subprocess.CalledProcessError):
+            android_preview.execute(self.stage, self.identity, failed_test)
+        self.assertEqual(calls[-1][1:4], ["shell", "rm", "-f"])
 
 
 class Selection(Repository):
@@ -142,6 +188,19 @@ class Selection(Repository):
                 self.assertEqual(plan["reasons"][0]["target_rule"]["decision"],
                                  "verified private implementation")
 
+    def test_android_preview_inputs_require_android_emulator(self):
+        for path in (ANDROID, 'sdk/native/src/android_surface.hpp', 'CMakeLists.txt',
+                     'sdk/native/CMakeLists.txt', 'sdk/native/tests/android_preview_test.cpp'):
+            with self.subTest(path=path):
+                self.start = self.git('rev-parse', 'HEAD')
+                plan = self.edit(path, count=1, current=True)
+                self.assertIn('android', plan['selected'])
+                self.assertIn('jni', plan['targets'])
+        self.start = self.git('rev-parse', 'HEAD')
+        unrelated = self.edit('docs/guide.md', count=1, current=True)
+        self.assertNotIn('jni', unrelated['targets'])
+        self.assertNotIn('android', unrelated['selected'])
+
     def test_two_platforms_and_shared_producers(self):
         plan = self.edit(METAL, RNW)
         self.assertEqual(plan["selected"], ["apple", "macos", "rn", "rnw"])
@@ -214,6 +273,16 @@ class Selection(Repository):
         plan = self.edit("new-unknown-root/input.xyz")
         self.assertIn("web", plan["selected"])
         self.assertIn("new-unknown-root/input.xyz", plan["unknown"])
+
+    def test_android_build_drift_preserves_conservative_fallback(self):
+        path = "sdk/native/CMakeLists.txt"
+        self.write(path, "# unexpected declaration\n" + Path(path).read_text())
+        self.start = self.commit()
+        plan = self.edit(ANDROID, count=1)
+        self.assertTrue({"android", "apple", "macos", "windows"} <= set(plan["selected"]))
+        self.assertIn("jni", plan["targets"])
+        self.assertEqual(plan["reasons"][0]["target_rule"]["decision"],
+                         "consumer or build declaration changed")
 
     def test_module_rollbacks_preserve_obligations(self):
         modes = targets.configuration()

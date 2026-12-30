@@ -76,6 +76,7 @@ int main(int argc, char** argv) try {
     require(pair.canonical->present().code == canvas::render::BackendSubmissionCode::kAccepted, "present board");
     preview.setOverlayVisible(true);
     overlay.check(true);
+    std::puts("AXIOM_ANDROID_PREVIEW_OK");
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());
