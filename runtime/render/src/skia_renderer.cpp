@@ -262,14 +262,16 @@ struct SkiaRenderer::NavigationCache final {
             return true;
         }
 
-        bool include(const ReferenceTraversalEntry& old, const ReferenceTraversalEntry& entry) {
+        bool include(const ReferenceTraversalEntry& old, const ReferenceTraversalEntry& entry,
+                     bool committedOnly = false) {
             // Only these immutable, non-ink entries can be replayed into
             // the paper. Never let an ineligible stroke become a backdrop.
             // Sticky labels are drawn by their parent. The matching child
             // stays in the ordered traversal as a non-painting group.
             const bool embeddedLabel = std::holds_alternative<GroupReferenceCommand>(entry.command) &&
                 entry.record.kind == semantic::ObjectKind::kRichText && entry.record.placement.parent_id;
-            if (embeddedLabel || std::holds_alternative<ShapeReferenceCommand>(entry.command) ||
+            if (embeddedLabel || (committedOnly && std::holds_alternative<ImageReferenceCommand>(entry.command)) ||
+                std::holds_alternative<ShapeReferenceCommand>(entry.command) ||
                 std::holds_alternative<ConnectorReferenceCommand>(entry.command) ||
                 std::holds_alternative<StickyReferenceCommand>(entry.command) ||
                 std::holds_alternative<RichTextReferenceCommand>(entry.command) ||
@@ -280,7 +282,7 @@ struct SkiaRenderer::NavigationCache final {
                     old.colorMode == entry.colorMode && feedbackBodyEqual(old, entry, true);
             }
             const auto& t = entry.record.transform;
-            if (!entry.presentationEraseActive || entry.geometryChunked || old.geometryChunked ||
+            if ((!committedOnly && !entry.presentationEraseActive) || entry.geometryChunked || old.geometryChunked ||
                 t.a != 1 || t.b || t.c || t.d != 1 || t.tx || t.ty ||
                 !std::holds_alternative<CompactStrokeReferenceCommand>(entry.command) ||
                 old.colorMode != entry.colorMode || !feedbackBodyEqual(old, entry)) return false;
@@ -473,6 +475,48 @@ struct SkiaRenderer::NavigationCache final {
         return bool(tail.image);
     }
 
+    // The saved plane can predate an ordered suffix of non-ink objects.
+    // Reconstruct the prefix at full sweep coverage, then paint that suffix
+    // once, above the cuts. The post-cut stroke stays on its preview surface.
+    bool drawCommittedErase(const CommittedErase& proof, const FramePlan& plan,
+                            SkCanvas& canvas, SkiaRenderer& owner, internal::SkiaGpuLifetime& gpu) {
+        const auto& entries = plan.referenceDrawList.entries;
+        if (!sources || sources->entries.size() != capturedEntries || !capturedEntries ||
+            entries.size() < capturedEntries || eraseTail || background.color[3] != 1) return false;
+        auto end = entries.size();
+        if (!proof.continuation.isZero()) {
+            const auto& last = entries.back();
+            if (last.record.objectId != proof.continuation || !last.record.eraseMasks.empty() ||
+                !std::holds_alternative<CompactStrokeReferenceCommand>(last.command)) return false;
+            --end;
+        }
+        if (end < capturedEntries || end - capturedEntries > 64) return false;
+        ErasePreview preview;
+        std::size_t added = 0;
+        for (std::size_t i = 0; i < end; ++i) {
+            const auto& entry = entries[i];
+            if (entry.presentationOpacity != 1 || entry.presentationEraseActive ||
+                !entry.presentationEraseMasks.empty() || entry.record.placement.parent_id) return false;
+            if (i >= capturedEntries) {
+                if (!entry.record.eraseMasks.empty() || entry.geometryChunked ||
+                    !(std::holds_alternative<ImageReferenceCommand>(entry.command) ||
+                      std::holds_alternative<ShapeReferenceCommand>(entry.command) ||
+                      std::holds_alternative<RichTextReferenceCommand>(entry.command))) return false;
+                continue;
+            }
+            const auto& old = sources->entries[i];
+            if (!preview.include(old, entry, true)) return false;
+            added += entry.record.eraseMasks.size() - old.record.eraseMasks.size();
+        }
+        if (added != proof.targets || !preview.count || preview.count > proof.cuts ||
+            !prepareEraseBackdrop(preview, plan, canvas, owner, gpu)) return false;
+        gpu.touch();
+        drawErasePreview(canvas, preview);
+        internal::drawValidatedReferenceRangeToSkCanvas(canvas, plan, capturedEntries, end,
+            owner.images_, &owner.textResources_);
+        return true;
+    }
+
     void drawErasePreview(SkCanvas& canvas, const ErasePreview& preview) const {
         if (eraseTail) {
             SkPaint copy;
@@ -662,12 +706,26 @@ struct SkiaRenderer::NavigationCache final {
     // A preserved canonical plane is a seed, never evidence of a new
     // presentation. Only an exact device mapping can avoid resampling it.
     bool inkReplayBasis(const SkiaSurfaceProvider& target,const FramePlan& plan,
-                        const SkCanvas& canvas,std::uint64_t epoch) const {
+                        const SkCanvas& canvas,std::uint64_t epoch, bool feedback = false) const {
         const auto& m=plan.frame.metrics;
         const auto& list=plan.referenceDrawList;
+        // Reversing a float zoom/pan sequence can leave a subpixel residue.
+        // Only disposable feedback may tolerate it. Bound both endpoints of
+        // each axis on the physical grid, including accumulated scale error.
+        const auto aligned = [&] {
+            const auto& next = list.worldToView;
+            if (transform == next) return true;
+            if (!feedback || next.b || next.c || next.a != next.d || !(next.a > 0)) return false;
+            const auto close = [&](double offset, double extent, double pixels) {
+                const auto delta = (next.a - transform.a) / transform.a;
+                return std::max(std::abs(offset), std::abs(offset + delta * extent)) * pixels / extent < 1.0 / 64;
+            };
+            return close(next.tx - transform.tx * next.a / transform.a, m.logicalWidth, m.physicalWidth) &&
+                   close(next.ty - transform.ty * next.d / transform.d, m.logicalHeight, m.physicalHeight);
+        };
         return sceneCacheFrame&&capturedFullViewport&&inkPlaneColor==plan.colorMode&&
             sameTarget(&target,plan.frame)&&resource==epoch&&
-            !needsEditProof&&transform==list.worldToView&&
+            !needsEditProof&&aligned()&&
             background==plan.background&&!plan.transparentBackground&&isolate==plan.isolateEraseMasks&&
             list.viewportClip==foundation::WorldRect{0,0,m.logicalWidth,m.logicalHeight}&&
             canvas.getTotalMatrix().isIdentity()&&canvas.isClipRect()&&
@@ -1887,15 +1945,15 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
 
 BackendSubmissionResult SkiaRenderer::renderRetainedFrame(
     SkiaSurfaceProvider& provider, const std::shared_ptr<const FramePlan>& demand,
-    const EditingOverlay* selectionOverlay, const RenderPreparationBudget* preparation) {
+    const EditingOverlay* selectionOverlay, const RenderPreparationBudget* preparation, const CommittedErase* erase) {
     if (!demand) return BackendSubmissionResult::rejected("missing retained frame");
-    return renderCanonical(provider,*demand,selectionOverlay,preparation,demand);
+    return renderCanonical(provider,*demand,selectionOverlay,preparation,demand,erase);
 }
 
 BackendSubmissionResult SkiaRenderer::renderCanonical(
     SkiaSurfaceProvider& provider, const FramePlan& plan,
     const EditingOverlay* selectionOverlay, const RenderPreparationBudget* preparation,
-    const std::shared_ptr<const FramePlan>& demand) {
+    const std::shared_ptr<const FramePlan>& demand, const CommittedErase* erase) {
     G5_SCOPE(g5Render,g5::Tag::material,g5::Purpose::none);
 #if defined(AXIOM_G5_UR0_DIAGNOSTICS)
     ObservationCounters observationCounters{*this};
@@ -2069,6 +2127,29 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
     internal::PreparationAllowance allowance(preparation?*preparation:RenderPreparationBudget{});
     if (cpuPendingOpportunity_ && cpuPendingOpportunity_->sharesCanonicalBudget)
         allowance.start = cpuPendingOpportunity_->start;
+    // One optional display per immutable demand. Never complete a
+    // canonical receipt or advance the working-set cursor with it.
+    const auto feedbackSource = retained && !reuse && erase && erase->cuts &&
+        entryCount > renderCacheOptions_.maxEntries ? navigationCache_ : nullptr;
+    if (feedbackSource && !retainedAcquisition &&
+        (!selectionOverlay || feedbackBare(selectionOverlay)) &&
+        feedbackSource->context == gpuContext &&
+        feedbackSource->inkReplayBasis(provider, plan, *acquired.frame.surface->getCanvas(), resourceEpoch_, true)) {
+        bool drawn = false;
+        try {
+            drawn = feedbackSource->drawCommittedErase(*erase, plan,
+                *acquired.frame.surface->getCanvas(), *this, gpu);
+        } catch (const std::bad_alloc&) {
+            // Optional feedback must not reject an accepted operation.
+        }
+        if (drawn && !execution.pending() && !execution.rejected()) {
+            provider.release();
+            if (!gpu.finish()) return BackendSubmissionResult::rejected("erase feedback GPU submission failed");
+            const auto result = provider.present();
+            if (result.code != BackendSubmissionCode::kAccepted) return result;
+            return BackendSubmissionResult::retry("committed erase displayed, canonical working set pending");
+        }
+    }
     if(cache&&!retainedAcquisition){
         const auto bodies=cache->prepareBodies(*acquired.frame.surface->getCanvas(),plan,allowance);
         AXIOM_IF_EVENT("nc_prepare role=canonical phase=bodies code=%u steps=%llu max_groups=%llu elapsed_us=%llu",unsigned(bodies),(unsigned long long)allowance.steps,(unsigned long long)allowance.limits.maxGroups,(unsigned long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-allowance.start).count());

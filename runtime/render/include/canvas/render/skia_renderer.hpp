@@ -74,10 +74,16 @@ class SkiaRenderer final {
         SkiaSurfaceProvider& provider, const FramePlan& plan,
         const EditingOverlay* selectionOverlay = nullptr,
         const RenderPreparationBudget* preparation = nullptr);
+    // Borrowed proof for an uninterrupted run of local partial cuts. The
+    // continuation remains on the independent ink preview until receipt.
+    struct CommittedErase {
+        std::size_t cuts = 0, targets = 0;
+        foundation::ObjectId continuation{};
+    };
     // Deferred canonical slices only. A borrowed plan is never a retry proof.
     [[nodiscard]] BackendSubmissionResult renderRetainedFrame(
         SkiaSurfaceProvider&, const std::shared_ptr<const FramePlan>&,
-        const EditingOverlay*, const RenderPreparationBudget*);
+        const EditingOverlay*, const RenderPreparationBudget*, const CommittedErase* = nullptr);
     // Approximate navigation feedback only; never a canonical coverage receipt.
     [[nodiscard]] BackendSubmissionResult renderNavigation(
         SkiaSurfaceProvider&, const CanonicalViewportTransform&, const FrameState&,
@@ -214,7 +220,7 @@ class SkiaRenderer final {
                             const PreviewStyleOverride&, bool soleV4, const internal::MaterialPreviewFrame&);
     [[nodiscard]] BackendSubmissionResult renderCanonical(
         SkiaSurfaceProvider&, const FramePlan&, const EditingOverlay*,
-        const RenderPreparationBudget*, const std::shared_ptr<const FramePlan>&);
+        const RenderPreparationBudget*, const std::shared_ptr<const FramePlan>&, const CommittedErase* = nullptr);
     std::weak_ptr<const FramePlan> validatedDemand_, validatedFrozenErase_;
     internal::ReferenceValidationCache* validationService() const noexcept;
     mutable std::shared_ptr<internal::ReferenceValidationCache> validationProofs_;
