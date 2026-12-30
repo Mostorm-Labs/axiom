@@ -30,3 +30,11 @@ test('failure, cancellation, stale results and drift never authorize',async()=>{
   await assert.rejects(wait(pending),/deadline/)
   assert.equal(pending.waits(),1)
 })
+test('cancellation or a new attempt before return blocks signing',async()=>{
+  for (const change of [{status:'completed'}, {run_attempt:2}]) {
+    const args=fixture()
+    let calls=0
+    args.github.rest.actions.getWorkflowRun=async()=>({data:++calls === 1 ? run : {...run,...change}})
+    await assert.rejects(wait(args))
+  }
+})

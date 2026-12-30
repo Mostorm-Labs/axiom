@@ -9,14 +9,17 @@ module.exports = async function waitRegression({github, context, build, sleep, r
       !Number.isSafeInteger(build) || build < 1 || !Number.isInteger(rounds) || rounds < 1 || rounds > 120)
     throw Error('Untrusted regression request')
   const actions = github.rest.actions
-  for (let retry=0; retry<rounds; ++retry) {
-    const {data: run} = await actions.getWorkflowRun({...repo, run_id:runId})
+  function checkRun(run) {
     if (run.id !== runId || run.path !== '.github/workflows/sdk-preview-release.yml' || run.event !== 'push' ||
         run.run_attempt !== 1 || run.run_number !== build || run.head_sha !== sha || run.head_branch !== ref.slice(10) ||
         run.repository?.id !== 1306396623 || run.head_repository?.id !== 1306396623 ||
         run.actor?.login !== actor || run.triggering_actor?.login !== actor ||
         !['queued','in_progress'].includes(run.status))
       throw Error('Release run no longer matches')
+  }
+  for (let retry=0; retry<rounds; ++retry) {
+    const {data: run} = await actions.getWorkflowRun({...repo, run_id:runId})
+    checkRun(run)
     const jobs = []
     let total
     do {
@@ -42,6 +45,8 @@ module.exports = async function waitRegression({github, context, build, sleep, r
           const {data: commit} = await github.rest.repos.getCommit({...repo, ref:source})
           if (commit.sha !== sha) throw Error('Tag or main changed')
         }
+        const {data: current} = await actions.getWorkflowRun({...repo, run_id:runId})
+        checkRun(current)
         return ['common', runId, 1, sha, ref].join(':')
       }
       if (!['queued','in_progress','waiting','requested','pending'].includes(job.status))
