@@ -154,8 +154,32 @@ def automatic_publisher(e):
         return False
 
 
+def automatic_recovery(e):
+    """Authenticate the live recovery job and return its original batch identity."""
+    if (e.get('AXIOM_AUTO_RECOVERY') != 'true' or e.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'
+            or e.get('GITHUB_JOB') != 'resume'):
+        return None
+    from tools.release import recovery_admission
+    from tools.release.github_read import GitHubRead
+    try:
+        event = recovery_admission.event_from_environment(e)
+        identity, _ = recovery_admission.collect(event, api=GitHubRead(e['GH_TOKEN']).api)
+        return identity
+    except (KeyError, ValueError, TypeError, OSError):
+        return None
+
+
 def binding(role, files):
     e = os.environ
+    recovery = automatic_recovery(e)
+    if recovery is not None:
+        require(role in ('protocol', 'web', 'windows', 'apple', 'metadata') and files
+                and all(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_.-]*', n)
+                        and re.fullmatch('[0-9a-f]{64}', d) for n, d in files.items()))
+        from tools.release.candidate import contract
+        return dict(repository=1306396623, run=str(recovery['run']), tag=recovery['ref'],
+                    attempt=recovery['attempt'], sha=recovery['sha'], contract=contract(role),
+                    build=str(recovery['build']), role=role, digests=files)
     run, sha, tag = e['GITHUB_RUN_ID'], e['GITHUB_SHA'], e['GITHUB_REF']
     attempt = e['GITHUB_RUN_ATTEMPT']
     auto = automatic_producer(e, role) or automatic_verifier(e) or automatic_publisher(e)
@@ -232,6 +256,7 @@ def restore(entries, directory):
             and ((e.get('GITHUB_JOB') in ('verify-release', 'publish-web-first', 'publish',
                                           'publish-mcp', 'publish-protocol') and e['GITHUB_EVENT_NAME'] == 'push')
                  or (automatic_publisher(e) and e['GITHUB_EVENT_NAME'] == 'push')
+                 or automatic_recovery(e) is not None
                  or (e.get('GITHUB_JOB') == 'windows-relay' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
                      and set(entries) == {'windows'})
                  or (e.get('GITHUB_JOB') == 'apple-relay' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'

@@ -95,6 +95,22 @@ class AutomaticExchange(unittest.TestCase):
             with patch.object(trusted_run, 'admit', return_value=self.proof | {'run':99}):
                 self.assertFalse(exchange.automatic_publisher(env))
 
+    def test_recovery_binding_uses_authenticated_original_not_new_run(self):
+        from tools.release import recovery_admission
+        identity = {'run':42, 'attempt':2, 'sha':SHA, 'ref':TAG, 'build':123}
+        env = self.env | {'GITHUB_JOB':'resume', 'GITHUB_EVENT_NAME':'workflow_dispatch',
+                          'AXIOM_AUTO_RECOVERY':'true', 'GITHUB_RUN_ID':'99'}
+        files = {'axiom-sdk-js.zip':'d'*64}
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(recovery_admission, 'event_from_environment', return_value={'fixture':True}), \
+                patch.object(recovery_admission, 'collect', return_value=(identity, {})), \
+                patch('tools.release.github_read.GitHubRead'), \
+                patch('tools.release.candidate.contract', return_value='fixture'):
+            result = exchange.binding('web', files)
+            self.assertEqual((result['run'], result['attempt'], result['sha']), ('42', 2, SHA))
+            with patch.object(recovery_admission, 'collect', side_effect=ValueError('untrusted')):
+                with self.assertRaises(ValueError): exchange.binding('web', files)
+
 
 if __name__ == '__main__':
     unittest.main()
