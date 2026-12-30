@@ -130,7 +130,7 @@ environment are:
 
 | Environment | Allowed custom deployment policies | Secret or purpose |
 | --- | --- | --- |
-| `axiom-release-preflight` | tag `v*` | Read-only `AXIOM_REGISTRY_READ_TOKEN`; source and registry admission |
+| `axiom-release-preflight` | tag `v*` | Source and registry admission using repository `AXIOM_NPM_TOKEN` for authenticated reads |
 | `axiom-release-producer` | tag `v*` | Build and seal with the public recipient; no publisher credentials |
 | `axiom-release-verify` | tag `v*` | `AXIOM_RELEASE_IDENTITY` for isolated artifact verification |
 | `axiom-release-publish` | tag `v*`, branch `main` | `AXIOM_RELEASE_IDENTITY`; release and authenticated same-batch recovery using repository `AXIOM_NPM_TOKEN` |
@@ -148,9 +148,12 @@ contents/Actions/checks; the optional MosAPI job alone needs deployments write
 for its fixed journal. The
 public `AXIOM_RELEASE_RECIPIENT` repository variable must match the age private
 identity supplied to the verification and publishing environments. Set the
-optional retention variable and check the effective repository cap. The read
-registry identity must be separate from the publication identity. Verify the
-registry token's scope, the WeCom destination, CI-01 signing certificate and
+optional retention variable and check the effective repository cap. The
+registry query uses the existing publication identity, which may have write
+permission; the verified admission step performs only authenticated reads. It is
+passed by name only to the eligible tag admission job and injected into the
+registry query only after source verification. It is never forwarded to builds.
+Verify the registry token's scope, the WeCom destination, CI-01 signing certificate and
 platform signing identities without exposing them to build jobs.
 
 When `MOSAPI_ENABLED=true`, also configure `MOSAPI_PRODUCT_ID=659`, the fixed

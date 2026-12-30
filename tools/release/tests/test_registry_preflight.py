@@ -30,6 +30,31 @@ class RegistryTests(unittest.TestCase):
     def check(self):
         return registry.check(self.packages, self.first, self.responses.__getitem__)
 
+    def test_reused_publisher_token_is_used_only_for_fixed_host_get(self):
+        calls = []
+        class Response:
+            status = 200
+            def read(self, limit):
+                return b'{}'
+        class Connection:
+            def __init__(self, host, timeout):
+                calls.append(('connect', host, timeout))
+            def request(self, method, path, headers):
+                calls.append(('request', method, path, headers.get('Authorization')))
+            def getresponse(self):
+                return Response()
+            def close(self):
+                calls.append(('close',))
+        with patch.dict(os.environ, {'NODE_AUTH_TOKEN':'synthetic'}, clear=True), \
+             patch.object(registry.http.client, 'HTTPSConnection', Connection):
+            self.assertEqual(registry.get('/-/whoami'), (200, {}))
+        self.assertEqual(calls, [('connect', 'npm.nearhub.cc', 15),
+                                 ('request', 'GET', '/-/whoami', 'Bearer synthetic'), ('close',)])
+        with patch.dict(os.environ, {'NODE_AUTH_TOKEN':''}, clear=True), \
+             patch.object(registry.http.client, 'HTTPSConnection', side_effect=AssertionError('must not connect')):
+            with self.assertRaises(ValueError):
+                registry.get('/-/whoami')
+
     def test_automatic_scope_uses_visible_package_not_fixed_version(self):
         path = '/@mostorm%2faxiom'
         self.responses[path] = (200, {'name': registry.WEB, 'versions': {'4.5.6': {}}})

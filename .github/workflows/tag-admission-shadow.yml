@@ -1,6 +1,9 @@
 name: Read-only tag admission
 on:
   workflow_call:
+    secrets:
+      AXIOM_NPM_TOKEN:
+        required: true
     outputs:
       read_only_proof:
         value: ${{ jobs.admission.outputs.read_only_proof }}
@@ -51,7 +54,7 @@ jobs:
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
-          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_REGISTRY_READ_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
           AXIOM_RELEASE_RECIPIENT: ${{ vars.AXIOM_RELEASE_RECIPIENT }}
           AXIOM_RELEASE_RETENTION_DAYS: ${{ vars.AXIOM_RELEASE_RETENTION_DAYS }}
           MOSAPI_ENABLED: ${{ vars.MOSAPI_ENABLED }}

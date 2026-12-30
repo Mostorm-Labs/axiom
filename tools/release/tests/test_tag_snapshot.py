@@ -225,8 +225,10 @@ class TagSnapshot(unittest.TestCase):
         shadow = (root / ".github/workflows/tag-admission-shadow.yml").read_text()
         wrapper = (root / ".github/workflows/sdk-preview-release.yml").read_text()
         self.assertLess(shadow.index("Verify main control and candidate before checkout"), shadow.index("actions/checkout"))
-        self.assertIn("secrets.AXIOM_REGISTRY_READ_TOKEN", shadow)
-        self.assertNotIn("AXIOM_NPM_TOKEN", shadow)
+        self.assertIn("secrets.AXIOM_NPM_TOKEN", shadow)
+        self.assertNotIn("AXIOM_REGISTRY_READ_TOKEN", shadow)
+        self.assertLess(shadow.index("Verify main control and candidate before checkout"), shadow.index("secrets.AXIOM_NPM_TOKEN"))
+        self.assertEqual(shadow.count("secrets.AXIOM_NPM_TOKEN"), 1)
         self.assertNotIn("contents: write", shadow)
         self.assertIn("tag-admission-shadow.yml@main", wrapper)
 

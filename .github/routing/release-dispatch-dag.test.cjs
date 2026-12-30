@@ -42,6 +42,16 @@ test('authorized new Build follows the automatic tag DAG without protected-ref f
   }
   assert.equal(evaluate(job('sdk-preview-release','publish-auto'),context),true)
 })
+test('read admission only accepts the trusted tag route',()=>{
+  const run=patch=>evaluate(job('sdk-preview-release','shadow-admission'),{github:{...github,...patch},inputs,vars,needs})
+  assert.equal(run({}),true)
+  assert.equal(run({event_name:'push'}),true)
+  for (const bad of [{event_name:'pull_request'},{ref:'refs/heads/main'},{repository:'fork/axiom'},
+                     {repository_id:'1'},{run_attempt:0},
+                     {event:{...github.event,inputs:{publish_release:'true',reviewed_sha:'b'.repeat(40)}}}])
+    assert.equal(run(bad),false)
+})
+
 test('failed source, cancelled regression or missing same-run handoff stop dependent jobs',()=>{
   const failed={...needs,'source-auto':{result:'failure'}}
   assert.equal(evaluate(job('sdk-execute','credentials'),{github,inputs,vars,needs:failed}),false)

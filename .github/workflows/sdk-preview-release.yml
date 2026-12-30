@@ -52,7 +52,7 @@ permissions:
   contents: read
 
 jobs:
-  # Read-only admission gates the automatic tag path and holds only a registry read identity.
+  # Read-only admission receives the registry identity only on the automatic tag path.
   shadow-admission:
     if: >-
       contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) &&
@@ -65,6 +65,9 @@ jobs:
       pull-requests: read
       deployments: read
     uses: Mostorm-Labs/axiom/.github/workflows/tag-admission-shadow.yml@main
+    secrets:
+      AXIOM_NPM_TOKEN: >-
+        ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)) && secrets.AXIOM_NPM_TOKEN || '' }}
 
   sdk:
     name: sdk
