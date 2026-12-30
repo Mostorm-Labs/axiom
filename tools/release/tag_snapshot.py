@@ -12,6 +12,17 @@ from pathlib import Path
 from tools.release import fixed_config, registry_preflight, tag_admission, version_pr
 
 
+
+def require_ancestor(api, sha, main):
+    if not isinstance(main, str) or not re.fullmatch(tag_admission.SHA, main):
+        raise ValueError("Invalid main identity")
+    if sha != main:
+        comparison = api("compare/" + sha + "..." + main + "?per_page=1")
+        if (comparison["status"] != "ahead" or comparison["base_commit"]["sha"] != sha
+                or comparison["merge_base_commit"]["sha"] != sha):
+            raise ValueError("Release or control is not an ancestor of main")
+
+
 def collect(*, event, api=version_pr.api, registry_check=registry_preflight.check):
     try:
         context = dict(repository=event["repository"], repository_id=event["repository_id"],
@@ -29,7 +40,9 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
                 or type(event["actor_id"]) is not int or event["actor_id"] < 1
                 or event["triggering_actor"] != event["actor"]
                 or event["workflow_ref"] != tag_admission.REPOSITORY + "/.github/workflows/sdk-preview-release.yml@" + context["ref"]
-                or event["workflow_sha"] != context["sha"]):
+                or event["workflow_sha"] != context["sha"]
+                or not isinstance(event["control_sha"], str) or not re.fullmatch(tag_admission.SHA, event["control_sha"])
+                or event["control_ref"] != tag_admission.REPOSITORY + '/.github/workflows/tag-admission-shadow.yml@refs/heads/main'):
             raise ValueError("Untrusted release invocation")
         from tools.release import version_release
         version_release.maintainer(api, {'id': event['actor_id'], 'login': event['actor'], 'type': 'User'})
@@ -65,11 +78,8 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
             raise ValueError("Annotated tag required")
         tag_object = api("git/tags/" + ref["sha"])
         main = api("branches/main")["commit"]["sha"]
-        if main != context["sha"]:
-            comparison = api("compare/" + context["sha"] + "..." + main + "?per_page=1")
-            if (comparison["status"] != "ahead" or comparison["base_commit"]["sha"] != context["sha"]
-                    or comparison["merge_base_commit"]["sha"] != context["sha"]):
-                raise ValueError("Tag commit is not an ancestor of main")
+        for source in {context["sha"], event["control_sha"]}:
+            require_ancestor(api, source, main)
         pulls = api("commits/" + context["sha"] + "/pulls")
         if len(pulls) != 1:
             raise ValueError("Expected one associated version PR")
@@ -101,9 +111,11 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
                                      policies=policy, releases=releases, package_status=statuses,
                                      evidence_fn=lambda sha, tested, checks, version: version_release.evidence(
                                          sha, tested, checks, version, api=api))
-        if (api("branches/main")["commit"]["sha"] != main
-                or api("git/ref/tags/" + tag)["object"] != ref):
-            raise ValueError("Tag or main changed during admission")
+        current_main = api("branches/main")["commit"]["sha"]
+        for source in {context["sha"], event["control_sha"]}:
+            require_ancestor(api, source, current_main)
+        if api("git/ref/tags/" + tag)["object"] != ref:
+            raise ValueError("Tag changed during admission")
         return result
     except (KeyError, TypeError, IndexError, AttributeError) as error:
         raise ValueError("Missing or malformed release snapshot") from error
@@ -121,7 +133,8 @@ def event_from_environment(environ):
                 triggering_actor=environ["GITHUB_TRIGGERING_ACTOR"],
                 run_id=int(environ["GITHUB_RUN_ID"]), run_number=int(environ["GITHUB_RUN_NUMBER"]),
                 workflow_ref=environ["GITHUB_WORKFLOW_REF"],
-                workflow_sha=environ["GITHUB_WORKFLOW_SHA"])
+                workflow_sha=environ["GITHUB_WORKFLOW_SHA"], control_sha=environ["CONTROL_SHA"],
+                control_ref=environ["CONTROL_REF"])
 
 
 def write_proof(event, result, output):

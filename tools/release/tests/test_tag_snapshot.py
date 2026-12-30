@@ -17,7 +17,7 @@ class TagSnapshot(unittest.TestCase):
         sha, head, base, tested = fixture.sha, "d" * 40, fixture.base, fixture.tested
         self.event = fixture.args["context"] | dict(actor="luckievan", actor_id=136231429, triggering_actor="luckievan", run_id=8, run_number=71,
             workflow_ref=tag_admission.REPOSITORY + "/.github/workflows/sdk-preview-release.yml@refs/tags/v3.1.0",
-            workflow_sha=sha)
+            workflow_sha=sha, control_sha=sha, control_ref=tag_admission.REPOSITORY + '/.github/workflows/tag-admission-shadow.yml@refs/heads/main')
         self.paths = {
             "collaborators/luckievan/permission": {"permission": "admin", "user":
                 {"id": 136231429, "login": "luckievan", "type": "User"}},
@@ -112,25 +112,32 @@ class TagSnapshot(unittest.TestCase):
                 self.run_snapshot()
             self.paths[path] = previous
 
-    def test_detects_main_or_tag_movement_during_admission(self):
-        for path in ("branches/main", "git/ref/tags/v3.1.0"):
-            calls = 0
+    def test_main_advance_is_allowed_but_divergence_or_tag_move_is_rejected(self):
+        for scenario in ('advance', 'diverge', 'tag'):
+            calls = {}
             def read(key):
-                nonlocal calls
+                calls[key] = calls.get(key, 0) + 1
+                if key.startswith('compare/'):
+                    return {'status': 'ahead' if scenario == 'advance' else 'diverged',
+                            'base_commit': {'sha': self.fixture.sha},
+                            'merge_base_commit': {'sha': self.fixture.sha}}
                 value = copy.deepcopy(self.paths[key])
-                if key == path:
-                    calls += 1
-                    if calls == 2:
-                        if key == "branches/main":
-                            value["commit"]["sha"] = "f" * 40
-                        else:
-                            value["object"]["sha"] = "f" * 40
+                if key == 'branches/main' and calls[key] == 2 and scenario != 'tag':
+                    value['commit']['sha'] = 'f'*40
+                if key == 'git/ref/tags/v3.1.0' and calls[key] == 2 and scenario == 'tag':
+                    value['object']['sha'] = 'f'*40
                 return value
-            with self.subTest(path=path), patch.object(registry_preflight, "coordinates", return_value=self.fixture.coordinates), \
+            with self.subTest(scenario=scenario), patch.object(registry_preflight, "coordinates", return_value=self.fixture.coordinates), \
                     patch.object(tag_admission.version_release, "evidence", return_value=(self.fixture.base, self.fixture.pr)), \
-                    patch.object(tag_admission, "version_scope_verified", return_value=True), self.assertRaisesRegex(ValueError, 'changed during'):
-                tag_snapshot.collect(event=self.event, api=read,
-                                     registry_check=lambda *_: self.fixture.args["package_status"])
+                    patch.object(tag_admission, "version_scope_verified", return_value=True):
+                if scenario == 'advance':
+                    result = tag_snapshot.collect(event=self.event, api=read,
+                                                  registry_check=lambda *_: self.fixture.args["package_status"])
+                    self.assertEqual(result['sha'], self.fixture.sha)
+                else:
+                    with self.assertRaises(ValueError):
+                        tag_snapshot.collect(event=self.event, api=read,
+                                             registry_check=lambda *_: self.fixture.args["package_status"])
 
     def test_duplicate_or_incomplete_tag_run_history_rejected(self):
         path = "actions/workflows/sdk-preview-release.yml/runs?head_sha=" + self.fixture.sha + "&per_page=100"
@@ -158,7 +165,8 @@ class TagSnapshot(unittest.TestCase):
                    "GITHUB_REF": self.event["ref"], "GITHUB_RUN_ATTEMPT": "1",
                    "GITHUB_SHA": self.fixture.sha, "GITHUB_ACTOR": "luckievan", "GITHUB_ACTOR_ID": "136231429", "GITHUB_TRIGGERING_ACTOR": "luckievan",
                    "GITHUB_RUN_ID": "8", "GITHUB_RUN_NUMBER": "71", "GITHUB_WORKFLOW_REF": self.event["workflow_ref"],
-                   "GITHUB_WORKFLOW_SHA": self.fixture.sha}
+                   "GITHUB_WORKFLOW_SHA": self.fixture.sha, "CONTROL_SHA": self.event["control_sha"],
+                   "CONTROL_REF": self.event["control_ref"]}
             self.assertEqual(tag_snapshot.event_from_environment(env), self.event)
             output = Path(directory) / "output"
             tag_snapshot.write_proof(self.event, {"sha": self.fixture.sha, "version": "3.1.0"}, output)

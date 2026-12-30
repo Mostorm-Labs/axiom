@@ -29,16 +29,17 @@ jobs:
             const {data: main} = await github.rest.repos.getCommit({...context.repo, ref:'refs/heads/main'})
             const {data: tag} = await github.rest.repos.getCommit({...context.repo, ref:context.ref})
             if (context.payload.deleted || context.payload.forced || tag.sha !== context.sha ||
-                process.env.CONTROL_SHA !== main.sha || process.env.CONTROL_REF !==
+                !/^[0-9a-f]{40}$/.test(process.env.CONTROL_SHA) || process.env.CONTROL_REF !==
                 'Mostorm-Labs/axiom/.github/workflows/tag-admission-shadow.yml@refs/heads/main')
               throw Error('Untrusted tag or control revision')
-            if (main.sha !== context.sha) {
+            for (const source of new Set([context.sha, process.env.CONTROL_SHA])) {
+              if (main.sha === source) continue
               const {data: comparison} = await github.rest.repos.compareCommitsWithBasehead({
-                ...context.repo, basehead: `${context.sha}...${main.sha}`, per_page: 1
+                ...context.repo, basehead: `${source}...${main.sha}`, per_page: 1
               })
-              if (comparison.status !== 'ahead' || comparison.base_commit.sha !== context.sha ||
-                  comparison.merge_base_commit.sha !== context.sha)
-                throw Error('Tagged commit is not an ancestor of main')
+              if (comparison.status !== 'ahead' || comparison.base_commit.sha !== source ||
+                  comparison.merge_base_commit.sha !== source)
+                throw Error('Tagged commit or control is not an ancestor of main')
             }
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -51,4 +52,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_REGISTRY_READ_TOKEN }}
           AXIOM_RELEASE_RECIPIENT: ${{ vars.AXIOM_RELEASE_RECIPIENT }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
         run: python3 -m tools.release.tag_snapshot
