@@ -283,6 +283,33 @@ jobs:
               if path.exists() or path.is_symlink(): raise SystemExit('Notification cleanup failed')
           PYTHON
 
+  release-complete:
+    name: Require completed release delivery
+    needs: [sdk, publish-auto, notify-auto]
+    if: >-
+      always() && !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))
+    runs-on: ubuntu-24.04
+    permissions: {}
+    env:
+      BUILD: ${{ needs.sdk.result }}
+      READY: ${{ needs.sdk.outputs.release_ready }}
+      PUBLISH: ${{ needs.publish-auto.result }}
+      NOTIFY: ${{ needs.notify-auto.result }}
+      RELEASE_ID: ${{ needs.publish-auto.outputs.release_id }}
+      MANIFEST: ${{ needs.publish-auto.outputs.manifest_digest }}
+    steps:
+      - name: Require verified publication and notification
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$BUILD" = success
+          test "$READY" = true
+          test "$PUBLISH" = success
+          test "$NOTIFY" = success
+          test -n "$RELEASE_ID"
+          test -n "$MANIFEST"
+
   preview-source:
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.web_preview == 'single' &&

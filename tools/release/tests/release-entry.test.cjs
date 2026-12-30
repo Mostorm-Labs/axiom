@@ -80,11 +80,11 @@ test('only main workers own local jobs, outer workflows keep stable run identity
     assert.ok(wrapper.includes('uses: Mostorm-Labs/axiom/.github/workflows/'+kind+'-execute.yml@main'))
     assert.doesNotMatch(wrapper,/secrets: inherit/)
     const runnerJobs = wrapper.match(/^    runs-on: .+$/gm) || []
-    assert.equal(runnerJobs.length, kind === 'sdk' ? 2 : 0)
-    if (kind === 'sdk') for (const job of ['publish-auto','notify-auto']) {
+    assert.equal(runnerJobs.length, kind === 'sdk' ? 3 : 0)
+    if (kind === 'sdk') for (const job of ['publish-auto','notify-auto','release-complete']) {
       const body = wrapper.split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
       assert.match(body,/runs-on: ubuntu-24\.04/)
-      assert.match(body,/environment: axiom-release-(publish|notify)/)
+      if (job !== 'release-complete') assert.match(body,/environment: axiom-release-(publish|notify)/)
     }
     assert.match(body,/  workflow_call:/)
     assert.doesNotMatch(body,/^  (push|workflow_dispatch):/m)
