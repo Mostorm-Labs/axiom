@@ -19,6 +19,9 @@ on:
       WECOM_ROBOTS_KEY:
         required: false
     inputs:
+      admission_proof:
+        type: string
+        required: false
       reviewed_sha:
         type: string
         required: false
@@ -591,6 +594,9 @@ jobs:
     needs: source
     if: ${{ !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/tags/v2.10.8' && inputs.publish_release && inputs.protocol_publish) }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 5
     environment: ${{ github.event_name == 'push' && 'axiom-release-2122' || (inputs.publish_release || inputs.protocol_publish || inputs.web_preview == 'publish') && 'axiom-release' || 'axiom-validation' }}
     outputs:
@@ -602,6 +608,38 @@ jobs:
       pin: ${{ steps.policy.outputs.pin }}
       control315: ${{ steps.policy.outputs.control315 }}
     steps:
+      - name: Checkout trusted admission consumer (shadow)
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: g${{ github.run_id }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Verify same-run tag admission output (shadow)
+        id: automatic_admission
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        working-directory: g${{ github.run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+          ADMISSION_PROOF: ${{ inputs.admission_proof }}
+        run: python3 -m tools.release.admission_consumer
+      - name: Remove admission control checkout (shadow)
+        if: always() && github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import os, pathlib, re, shutil
+          run = os.environ['GITHUB_RUN_ID']
+          if not re.fullmatch('[1-9][0-9]*', run): raise SystemExit('Invalid run')
+          path = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / ('g' + run)
+          if path.is_symlink(): raise SystemExit('Unexpected control link')
+          if path.exists(): shutil.rmtree(path)
+          if path.exists() or path.is_symlink(): raise SystemExit('Control cleanup failed')
+          PYTHON
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}

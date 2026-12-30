@@ -1,0 +1,58 @@
+"""Authenticate the automatic tag admission output at the release boundary.
+
+This read-only bridge independently checks the current control job and tag;
+it never handles signing or publication credentials.
+"""
+import json
+import os
+import re
+import sys
+
+from tools.release import registry_preflight, tag_admission, trusted_run
+from tools.release.github_read import GitHubRead
+
+
+def consume(event, raw, *, api):
+    if not isinstance(raw, str) or len(raw) > 8192:
+        raise ValueError('Invalid admission proof')
+    try:
+        proof = json.loads(raw)
+        if (not isinstance(proof, dict) or set(proof) != {'version', 'sha', 'tested', 'checks', 'recipient',
+                                                          'include_mcp', 'run', 'attempt', 'ref', 'build'}
+                or type(proof['checks']) is not int or proof['checks'] < 1
+                or type(proof['run']) is not int or type(proof['attempt']) is not int or type(proof['build']) is not int
+                or type(proof['include_mcp']) is not bool
+                or not isinstance(proof['recipient'], str) or not re.fullmatch(r'age1[a-z0-9]{58}', proof['recipient'])
+                or not isinstance(proof['tested'], str) or not re.fullmatch(tag_admission.SHA, proof['tested'])
+                or not isinstance(proof['version'], str) or not re.fullmatch(tag_admission.SEMVER, proof['version'])
+                or proof['sha'] != event['sha'] or proof['ref'] != event['ref']
+                or proof['ref'] != 'refs/tags/v' + proof['version']
+                or proof['run'] != event['run_id'] or proof['attempt'] != event['attempt']
+                or proof['build'] != event['build']):
+            raise ValueError('Admission output does not match this run')
+        trusted_run.admit(event, 'config', api=api)
+        coordinates = registry_preflight.coordinates_at(event['sha'])
+        if (coordinates.get(registry_preflight.WEB) != proof['version']
+                or coordinates.get(registry_preflight.PROTOCOL) != proof['version']
+                or (registry_preflight.MCP in coordinates) != proof['include_mcp']):
+            raise ValueError('Admission output differs from tagged source')
+        return proof
+    except (KeyError, TypeError, json.JSONDecodeError) as error:
+        raise ValueError('Malformed admission proof') from error
+
+
+def main(environ):
+    event = trusted_run.event_from_environment(environ)
+    reader = GitHubRead(environ['GH_TOKEN'])
+    proof = consume(event, environ['ADMISSION_PROOF'], api=reader.api)
+    if environ.get('GITHUB_OUTPUT'):
+        with open(environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+            print('verified=' + json.dumps(proof, sort_keys=True, separators=(',', ':')), file=stream)
+    print('Verified same-run admission output')
+
+
+if __name__ == '__main__':
+    try:
+        main(os.environ)
+    except Exception:
+        sys.exit('Cannot verify admission output')

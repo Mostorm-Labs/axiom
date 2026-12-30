@@ -101,6 +101,7 @@ jobs:
              (github.ref == 'refs/heads/main' && (inputs.protocol_publish || inputs.web_preview == 'publish'))) &&
             secrets.WECOM_ROBOTS_KEY || '' }}
     with:
+      admission_proof: ${{ needs.shadow-admission.outputs.read_only_proof || '' }}
       reviewed_sha: ${{ inputs.reviewed_sha }}
       protocol_validate: ${{ inputs.protocol_validate || false }}
       protocol_publish: ${{ inputs.protocol_publish || false }}

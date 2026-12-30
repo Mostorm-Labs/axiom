@@ -58,7 +58,10 @@ annotated tag, successful admission job and exact CI-01/03 assignment. It does
 not allocate a runner or prove capacity. CI-01, 03 and the hosted Web, Protocol,
 regression and routing jobs run it from a separate main-control checkout only
 when the shadow flag is enabled. Existing host, capacity and concurrency checks
-remain. This is
+remain. The credentials job also checks the admission output against its own
+same-run hosted assignment and tagged source; it receives no publication
+credential in this check, and does not yet use that output for production
+identity or publication. This is
 an additional check on the old path, not yet the new production routing. In
 shadow mode the regression gate accepts a later main only after the trusted
 source job binds the exact tag, run, attempt and Build; it still rejects moved

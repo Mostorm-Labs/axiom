@@ -85,6 +85,17 @@ class TrustedRun(unittest.TestCase):
         self.assertEqual(self.admit()['run'], 42)
         self.assertEqual(self.admit()['build'], 17)
 
+    def test_config_consumer_requires_the_expected_hosted_assignment(self):
+        job = self.jobs['jobs'][1]
+        job.update(name='sdk / credentials', runner_id=777, runner_name='Hosted runner',
+                   runner_group_name='GitHub Actions', labels=['ubuntu-24.04'])
+        event = self.event | {'runner_name':'Hosted runner', 'runner_environment':'github-hosted',
+                              'runner_os':'Linux', 'runner_arch':'X64'}
+        self.assertEqual(self.admit(event, 'config')['run'], 42)
+        job['runner_group_name'] = 'Default'
+        with self.assertRaises(ValueError):
+            self.admit(event, 'config')
+
     def test_authorized_manual_fresh_build_on_same_tag(self):
         self.paths['actions/runs/42']['event'] = 'workflow_dispatch'
         self.assertEqual(self.admit(self.event | {'event':'workflow_dispatch'})['build'], 17)
