@@ -26,7 +26,8 @@ def check(jobs, env):
     if any(jobs[k].get('result') != v for k, v in expected.items()):
         return None
     run, attempt, sha, ref = (env.get('GITHUB_' + key, '') for key in ('RUN_ID', 'RUN_ATTEMPT', 'SHA', 'REF'))
-    if (not re.fullmatch('[1-9][0-9]*', run) or attempt != '1'
+    if (not re.fullmatch('[1-9][0-9]*', run) or not re.fullmatch('[1-9][0-9]*', attempt)
+            or (env.get('SHADOW') != 'true' and attempt != '1')
             or not re.fullmatch('[0-9a-f]{40}', sha) or not re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', ref)):
         return None
     if env.get('SHADOW') == 'true':

@@ -19,6 +19,14 @@ test('accepts exact successful same-run proof',async()=>{
   const args=fixture()
   assert.equal(await wait(args),['common',42,1,sha,ref].join(':'))
 })
+test('later automatic attempt requires regression from the same attempt',async()=>{
+  const args=fixture({runChange:{run_attempt:2}, jobs:[{...job,run_attempt:2}]})
+  args.attempt=2
+  args.auto=true
+  assert.equal(await wait(args),['common',42,2,sha,ref].join(':'))
+  args.github.rest.actions.listJobsForWorkflowRunAttempt=async()=>({data:{total_count:1,jobs:[job]}})
+  await assert.rejects(wait(args),/Unrelated regression proof/)
+})
 test('failure, cancellation, stale results and drift never authorize',async()=>{
   for (const change of [{conclusion:'failure'},{conclusion:'cancelled'},{run_attempt:2},{head_sha:'b'.repeat(40)},
     {runner_id:0},{steps:[]},{steps:[{...job.steps[0],conclusion:'skipped'}]}])

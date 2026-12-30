@@ -72,7 +72,9 @@ def split_identity(repo, revision, env):
     automatic = env.get("AXIOM_AUTO_APPLE") == "true"
     if ((automatic and not apple_release(env))
             or (not automatic and (not regression_check(env) or env.get("GITHUB_REF_PROTECTED") != "true"))
-            or env.get("GITHUB_EVENT_NAME") != "push" or env.get("GITHUB_RUN_ATTEMPT") != "1"
+            or env.get("GITHUB_EVENT_NAME") != "push"
+            or not re.fullmatch(r"[1-9][0-9]*", env.get("GITHUB_RUN_ATTEMPT", ""))
+            or (not automatic and env.get("GITHUB_RUN_ATTEMPT") != "1")
             or env.get("AXIOM_REGRESSION_SHA") != revision
             or env.get("GITHUB_SHA") != revision or env.get("AXIOM_BUILD_NUMBER") != env.get("GITHUB_RUN_NUMBER")):
         raise ValueError("Untrusted native build identity")
@@ -84,7 +86,7 @@ def split_identity(repo, revision, env):
     tree = subprocess.check_output(["git", "--no-replace-objects", "rev-parse", "HEAD^{tree}"], cwd=repo).decode().strip()
     if not re.fullmatch(r"[0-9a-f]{40}", tree):
         raise ValueError("Invalid native source tree")
-    return dict(run=env["GITHUB_RUN_ID"], attempt=1, revision=revision, ref=env["GITHUB_REF"],
+    return dict(run=env["GITHUB_RUN_ID"], attempt=int(env["GITHUB_RUN_ATTEMPT"]), revision=revision, ref=env["GITHUB_REF"],
                 build=build["buildNumber"], version=build["version"], tree=tree)
 
 

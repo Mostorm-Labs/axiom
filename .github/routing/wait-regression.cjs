@@ -1,6 +1,6 @@
 // Read-only prospective guard for a producer waiting on its sibling regression.
 // Caller must already have validated the protected main control workflow.
-module.exports = async function waitRegression({github, context, build, sleep, rounds=120, auto=false}) {
+module.exports = async function waitRegression({github, context, build, sleep, rounds=120, auto=false, attempt=1}) {
   const repo = context.repo
   const {ref, sha, runId, actor, eventName} = context
   if (repo.owner !== 'Mostorm-Labs' || repo.repo !== 'axiom' || eventName !== 'push' ||
@@ -8,12 +8,13 @@ module.exports = async function waitRegression({github, context, build, sleep, r
       (auto && !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(actor || '')) ||
       !/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(ref) ||
       !/^[a-f0-9]{40}$/.test(sha) || !Number.isSafeInteger(runId) || runId < 1 ||
-      !Number.isSafeInteger(build) || build < 1 || !Number.isInteger(rounds) || rounds < 1 || rounds > 120)
+      !Number.isSafeInteger(build) || build < 1 || !Number.isSafeInteger(attempt) || attempt < 1 ||
+      (!auto && attempt !== 1) || !Number.isInteger(rounds) || rounds < 1 || rounds > 120)
     throw Error('Untrusted regression request')
   const actions = github.rest.actions
   function checkRun(run) {
     if (run.id !== runId || run.path !== '.github/workflows/sdk-preview-release.yml' || run.event !== 'push' ||
-        run.run_attempt !== 1 || run.run_number !== build || run.head_sha !== sha || run.head_branch !== ref.slice(10) ||
+        run.run_attempt !== attempt || run.run_number !== build || run.head_sha !== sha || run.head_branch !== ref.slice(10) ||
         run.repository?.id !== 1306396623 || run.head_repository?.id !== 1306396623 ||
         run.actor?.login !== actor || run.triggering_actor?.login !== actor ||
         !['queued','in_progress'].includes(run.status))
@@ -25,7 +26,7 @@ module.exports = async function waitRegression({github, context, build, sleep, r
     const jobs = []
     let total, incomplete = false
     do {
-      const {data} = await actions.listJobsForWorkflowRunAttempt({...repo, run_id:runId, attempt_number:1,
+      const {data} = await actions.listJobsForWorkflowRunAttempt({...repo, run_id:runId, attempt_number:attempt,
         per_page:100, page:1 + jobs.length/100})
       total ??= data.total_count
       if (!Number.isInteger(total) || total < 0 || data.total_count !== total ||
@@ -44,7 +45,7 @@ module.exports = async function waitRegression({github, context, build, sleep, r
     if (matches.length > 1) throw Error('Ambiguous regression proof')
     if (matches.length) {
       const job = matches[0]
-      if (job.run_id !== runId || job.run_attempt !== 1 || job.head_sha !== sha) throw Error('Unrelated regression proof')
+      if (job.run_id !== runId || job.run_attempt !== attempt || job.head_sha !== sha) throw Error('Unrelated regression proof')
       if (job.status === 'completed') {
         const steps = job.steps.filter(step=>step.name === 'Bind regression to this SDK candidate')
         if (job.conclusion !== 'success' || !job.runner_id || steps.length !== 1 ||
@@ -63,7 +64,7 @@ module.exports = async function waitRegression({github, context, build, sleep, r
         }
         const {data: current} = await actions.getWorkflowRun({...repo, run_id:runId})
         checkRun(current)
-        return ['common', runId, 1, sha, ref].join(':')
+        return ['common', runId, attempt, sha, ref].join(':')
       }
       if (!['queued','in_progress','waiting','requested','pending'].includes(job.status))
         throw Error('Unexpected regression state')

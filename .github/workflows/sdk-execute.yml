@@ -1552,7 +1552,7 @@ jobs:
           script: |
             const root = require('node:path').resolve('w' + context.runId)
             await require(root + '/.github/routing/wait-regression.cjs')({
-              github, context, build:Number(process.env.AXIOM_BUILD_NUMBER),
+              github, context, build:Number(process.env.AXIOM_BUILD_NUMBER), attempt:Number(process.env.GITHUB_RUN_ATTEMPT),
               auto:process.env.AXIOM_AUTO_WINDOWS === 'true',
               sleep:ms=>new Promise(resolve=>setTimeout(resolve,ms))
             })

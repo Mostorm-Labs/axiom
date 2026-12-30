@@ -52,6 +52,19 @@ class Candidate(TestCase):
         self.assertIsNone(check_regression.check(jobs, env | {'SHADOW': 'false'}))
         self.assertIsNone(check_regression.check(jobs | {'admit': {'result':'failure'}}, env))
 
+    def test_later_common_regression_requires_same_attempt_source(self):
+        env = dict(ENV, STAGED='true', SHADOW='true', CONTROL_SHA='b'*40,
+                   GITHUB_RUN_NUMBER='71', GITHUB_RUN_ATTEMPT='2')
+        jobs = {job: dict(result='success') for job in check_regression.REQUIRED}
+        for job in ('apple', 'native', 'web', 'windows'):
+            jobs[job]['result'] = 'skipped'
+        jobs['route_mac']['outputs'] = {'target':'hosted'}
+        source = dict(run=int(RUN), attempt=2, sha=SHA, ref=TAG, build=71)
+        env['SOURCE_PROOF'] = json.dumps(source)
+        self.assertEqual(check_regression.check(jobs, env), 'common:' + PROOF.replace(':1:', ':2:'))
+        env['SOURCE_PROOF'] = json.dumps(source | {'attempt':1})
+        self.assertIsNone(check_regression.check(jobs, env))
+
     def test_automatic_web_receipt_requires_live_assigned_producer(self):
         from tools.release import exchange
         env = dict(ENV, GITHUB_JOB='build', AXIOM_AUTO_PRODUCER='true', GITHUB_REF_PROTECTED='false')
