@@ -101,7 +101,8 @@ def main(environ):
     if not message or len(message.encode('utf-8')) > wecom_release.MAX_MARKDOWN_BYTES:
         raise ValueError('Invalid notification content')
     result = notification_guard.send_once(**common, claim=lambda name:store.write(name, 'pending'),
-        send=lambda:wecom_release.send_message(key, message), complete=lambda name:store.write(name, 'success'))
+        send=lambda:wecom_release.send_message(key, message), complete=lambda name:store.write(name, 'success'),
+        reject=lambda name:store.write(name, 'failure'))
     if result == 'delivery-unknown':
         raise ValueError('Notification delivery is unknown; verify before reconciliation')
     print('Notification accepted or already recorded')

@@ -101,7 +101,7 @@ def main(environ):
     outcome = notification_guard.send_once(identity=identity, facts=facts, manifest_digest=digest,
         release_id=release_id, verify_published=published, claims=store.claims,
         claim=lambda context:store.write(context, 'pending'), send=lambda:wecom_release.send_message(key, message),
-        complete=lambda context:store.write(context, 'success'))
+        complete=lambda context:store.write(context, 'success'), reject=lambda context:store.write(context, 'failure'))
     if outcome == 'delivery-unknown':
         raise ValueError('Previous notification delivery is unknown')
     print('Release notification accepted or already recorded')

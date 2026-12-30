@@ -38,7 +38,7 @@ class NotificationStatus:
             raise ValueError('Invalid notification status state')
         payload = {'state':state, 'context':context, 'target_url':self.url,
                    'description':'Axiom release notification ' + {'pending':'claimed','success':'accepted',
-                                                                    'failure':'reconciled not delivered'}[state]}
+                                                                    'failure':'confirmed not delivered'}[state]}
         body = json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()
         client = self.connection('api.github.com', timeout=30)
         try:

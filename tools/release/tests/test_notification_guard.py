@@ -37,6 +37,23 @@ class NotificationGuardTests(unittest.TestCase):
         self.assertEqual(self.invoke(), 'delivery-unknown')
         self.assertEqual(self.sends, 1)
 
+    def test_explicit_rejection_is_retryable_but_lost_response_is_unknown(self):
+        from tools.release import wecom_release
+        def rejected():
+            self.sends += 1
+            raise wecom_release.WeComRejected('synthetic rejection')
+        with self.assertRaises(wecom_release.WeComRejected):
+            self.invoke(send=rejected, reject=lambda _:self.history.append('failure'))
+        self.assertEqual(self.history,['pending','failure'])
+        self.assertEqual(self.invoke(),'sent')
+        self.assertEqual(self.sends,2)
+        self.history.clear()
+        def unknown(): raise TimeoutError('lost response')
+        with self.assertRaises(TimeoutError):
+            self.invoke(send=unknown, reject=lambda _:self.history.append('failure'))
+        self.assertEqual(self.history,['pending'])
+        self.assertEqual(self.invoke(),'delivery-unknown')
+
     def test_bad_evidence_or_ambiguous_claim_never_sends(self):
         facts = copy.deepcopy(self.world.facts)
         facts['regression']['attempt'] = 2

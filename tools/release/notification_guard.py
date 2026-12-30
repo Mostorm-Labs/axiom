@@ -8,7 +8,7 @@ import hashlib
 import json
 import re
 
-from tools.release import parallel_policy
+from tools.release import parallel_policy, wecom_release
 
 
 def context(identity, manifest_digest):
@@ -39,7 +39,7 @@ def state(history):
     return 'unknown' if expected == 'outcome' else 'clear'
 
 
-def send_once(*, identity, facts, manifest_digest, release_id, verify_published, claims, claim, send, complete):
+def send_once(*, identity, facts, manifest_digest, release_id, verify_published, claims, claim, send, complete, reject=None):
     if (not parallel_policy.ready('publish', identity, facts)
             or type(release_id) is not int or release_id < 1):
         raise ValueError('Unverified notification source')
@@ -57,7 +57,14 @@ def send_once(*, identity, facts, manifest_digest, release_id, verify_published,
     claim(name)
     if claims(name) != history + ['pending']:
         raise ValueError('Notification claim not established')
-    send()
+    try:
+        send()
+    except wecom_release.WeComRejected:
+        if reject is not None:
+            reject(name)
+            if claims(name) != history + ['pending', 'failure']:
+                raise ValueError('Notification rejection was not recorded')
+        raise
     complete(name)
     if claims(name) != history + ['pending', 'success']:
         raise ValueError('Notification completion not established')
