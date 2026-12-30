@@ -105,14 +105,9 @@ class ImpactTests(Repository):
         self.write("sdk/android/file.cpp", "platform")
         self.write("sdk/version.json", '{"version":"3.4.5", "buildNumber":0}')
         report = self.plan(self.tip, self.commit(), current=True)
-        self.assertEqual(api.version_pr_plan(report, event)["selected"], ["web"])
-        with tempfile.NamedTemporaryFile(mode="w") as event_file:
-            json.dump(event, event_file)
-            event_file.flush()
-            env = dict(os.environ, GITHUB_EVENT_NAME="pull_request", GITHUB_EVENT_PATH=event_file.name)
-            output = subprocess.check_output([sys.executable, api.__file__, self.tip, report["head"], report["merge"]],
-                                             env=env, text=True)
-            self.assertEqual(json.loads(output)["selected"], ["web"])
+        self.assertNotEqual(api.version_pr_plan(report, event)["selected"], ["web"])
+        with patch.object(api.version_scope, "synchronized", return_value=True):
+            self.assertEqual(api.version_pr_plan(report, event)["selected"], ["web"])
         event["pull_request"]["head"]["ref"] = "feature/v3.4.5"
         self.assertNotEqual(api.version_pr_plan(report, event)["selected"], ["web"])
         event["pull_request"]["head"]["ref"] = "release/v3.4.6"

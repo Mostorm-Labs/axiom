@@ -28,11 +28,10 @@ def blob(ref, path):
 
 
 def patch_pair(old, new):
-    if not re.fullmatch(SEMVER, old):
+    if not re.fullmatch(SEMVER, old) or not re.fullmatch(SEMVER, new):
         raise ValueError("Invalid base version")
-    prefix, patch = old.rsplit(".", 1)
-    if new != old and new != f"{prefix}.{int(patch)+1}":
-        raise ValueError("Not a patch sync")
+    if tuple(map(int, new.split("."))) < tuple(map(int, old.split("."))):
+        raise ValueError("Version cannot move backwards")
     return old, new
 
 

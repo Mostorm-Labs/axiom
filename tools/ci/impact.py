@@ -335,6 +335,9 @@ def version_pr_plan(plan, event):
         identity = json.loads(git("show", plan["head"] + ":sdk/version.json"))
         if identity.get("version") != title[1] or identity.get("buildNumber") != 0:
             return plan
+        paths = {item["path"] for item in plan["reasons"]}
+        if not version_scope.synchronized(paths, plan["ancestor"], plan["head"]):
+            return plan
     except (KeyError, TypeError, ValueError, subprocess.SubprocessError):
         return plan
     result = dict(plan)

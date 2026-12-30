@@ -33,13 +33,15 @@ class PRNoMac(unittest.TestCase):
     def test_trusted_non_mac_executor_and_version_exception(self):
         plan = {"selected": ["apple", "web"], "targets": ["webgl", "apple-build"],
                 "execution": {"webgl": ["original", "web"], "apple-build": ["mac", "apple macos"]},
-                "baseline": ["apple", "web"], "head": "head"}
+                "baseline": ["apple", "web"], "head": "head", "ancestor": "base",
+                "reasons": [{"path": "sdk/version.json"}]}
         projected = impact.pr_dispatch(plan)
         self.assertEqual(projected["execution"]["webgl"], ["original", "web"])
         event = {"repository": {"full_name": "Mostorm-Labs/axiom"}, "pull_request": {
             "title": "Axiom SDK v1.2.3", "base": {"ref": "main"},
             "head": {"repo": {"full_name": "Mostorm-Labs/axiom"}, "ref": "release/v1.2.3"}}}
-        with patch.object(impact, "git", return_value=b'{"version":"1.2.3","buildNumber":0}'):
+        with patch.object(impact, "git", return_value=b'{"version":"1.2.3","buildNumber":0}'), \
+                patch.object(impact.version_scope, "synchronized", return_value=True):
             result = impact.pr_dispatch(impact.version_pr_plan(plan, event))
             self.assertEqual(result["selected"], ["web"])
             self.assertEqual(result["targets"], [])

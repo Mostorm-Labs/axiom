@@ -113,6 +113,7 @@ jobs:
           trusted = pathlib.Path(sys.argv[1])
           sys.path.insert(0, str(trusted / "tools/ci"))
           from classify import LANES
+          import version_scope as trusted_version_scope
           try:
               import impact as trusted_impact
           except ModuleNotFoundError as error:
@@ -134,6 +135,8 @@ jobs:
               if plan.get("version_pr"):
                   if trusted_impact is None:
                       raise SystemExit("version PR requires trusted policy")
+                  if not trusted_version_scope.synchronized({item["path"] for item in floor["reasons"]}, floor["ancestor"], floor["head"]):
+                      raise SystemExit("version PR contains non-version changes")
                   with open(os.environ["GITHUB_EVENT_PATH"]) as event_file:
                       floor = trusted_impact.version_pr_plan(floor, json.load(event_file))
                   if not floor.get("version_pr") or plan["selected"] != ["web"] or plan["targets"]:
