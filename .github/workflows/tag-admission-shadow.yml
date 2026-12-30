@@ -1,0 +1,38 @@
+name: Read-only tag admission rehearsal
+on:
+  workflow_call:
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  admission:
+    if: >-
+      github.event_name == 'push' && github.ref_protected && startsWith(github.ref, 'refs/tags/v') &&
+      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
+      github.run_attempt == 1 && github.actor == 'luckievan' && github.triggering_actor == github.actor
+    runs-on: ubuntu-24.04
+    environment: axiom-release
+    steps:
+      - name: Verify main control and candidate before checkout
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+        with:
+          script: |
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref:'refs/heads/main'})
+            const {data: tag} = await github.rest.repos.getCommit({...context.repo, ref:context.ref})
+            if (context.payload.deleted || context.payload.forced || main.sha !== context.sha || tag.sha !== context.sha ||
+                process.env.CONTROL_SHA !== main.sha || process.env.CONTROL_REF !==
+                'Mostorm-Labs/axiom/.github/workflows/tag-admission-shadow.yml@refs/heads/main')
+              throw Error('Untrusted tag or control revision')
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          persist-credentials: false
+      - name: Verify read-only tag admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_REGISTRY_READ_TOKEN }}
+        run: python3 -m tools.release.tag_snapshot

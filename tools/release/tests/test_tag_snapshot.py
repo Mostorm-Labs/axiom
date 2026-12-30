@@ -1,5 +1,8 @@
 import copy
 import unittest
+import json
+from pathlib import Path
+import tempfile
 from unittest.mock import patch
 
 from tools.release import registry_preflight, tag_admission, tag_snapshot
@@ -64,6 +67,26 @@ class TagSnapshot(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.run_snapshot()
             self.paths[path] = previous
+
+    def test_event_parser_and_shadow_boundary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "event.json"
+            path.write_text(json.dumps({"deleted": False, "forced": False}))
+            env = {"GITHUB_EVENT_PATH": str(path), "GITHUB_REPOSITORY": tag_admission.REPOSITORY,
+                   "GITHUB_REPOSITORY_ID": str(tag_admission.REPOSITORY_ID), "GITHUB_EVENT_NAME": "push",
+                   "GITHUB_REF": self.event["ref"], "GITHUB_REF_PROTECTED": "true", "GITHUB_RUN_ATTEMPT": "1",
+                   "GITHUB_SHA": self.fixture.sha, "GITHUB_ACTOR": "luckievan", "GITHUB_TRIGGERING_ACTOR": "luckievan",
+                   "GITHUB_RUN_ID": "8", "GITHUB_WORKFLOW_REF": self.event["workflow_ref"],
+                   "GITHUB_WORKFLOW_SHA": self.fixture.sha}
+            self.assertEqual(tag_snapshot.event_from_environment(env), self.event)
+        root = Path(__file__).resolve().parents[3]
+        shadow = (root / ".github/workflows/tag-admission-shadow.yml").read_text()
+        wrapper = (root / ".github/workflows/sdk-preview-release.yml").read_text()
+        self.assertLess(shadow.index("Verify main control and candidate before checkout"), shadow.index("actions/checkout"))
+        self.assertIn("secrets.AXIOM_REGISTRY_READ_TOKEN", shadow)
+        self.assertNotIn("AXIOM_NPM_TOKEN", shadow)
+        self.assertNotIn("contents: write", shadow)
+        self.assertIn("tag-admission-shadow.yml@main", wrapper)
 
 
 if __name__ == "__main__":

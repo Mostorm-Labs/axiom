@@ -52,6 +52,20 @@ permissions:
   contents: read
 
 jobs:
+  # Optional read-only rehearsal. It is not yet a publication gate and holds
+  # only a registry read identity. The existing formal path remains authoritative.
+  shadow-admission:
+    if: >-
+      github.event_name == 'push' && github.ref_protected &&
+      startsWith(github.ref, 'refs/tags/v') && vars.AXIOM_RELEASE_SHADOW == 'true' &&
+      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.run_attempt == 1 && github.actor == 'luckievan' && github.triggering_actor == github.actor
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: Mostorm-Labs/axiom/.github/workflows/tag-admission-shadow.yml@main
+
   sdk:
     name: sdk
     if: inputs.web_preview != 'single' && github.ref != 'refs/heads/web-release/2.12.0' && !inputs.web_only && github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1

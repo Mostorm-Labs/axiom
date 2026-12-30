@@ -5,6 +5,9 @@ It makes GET requests via the established release API and performs no writes.
 This module is not connected to any production workflow.
 """
 import re
+import json
+import os
+from pathlib import Path
 
 from tools.release import registry_preflight, tag_admission, version_pr
 
@@ -79,3 +82,19 @@ def collect(*, event, api=version_pr.api, evidence=version_pr.evidence,
                                    package_status=statuses, evidence=evidence)
     except (KeyError, TypeError, IndexError, AttributeError) as error:
         raise ValueError("Missing or malformed release snapshot") from error
+
+
+def event_from_environment(environ):
+    payload = json.loads(Path(environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    return dict(repository=environ["GITHUB_REPOSITORY"], repository_id=int(environ["GITHUB_REPOSITORY_ID"]),
+                event=environ["GITHUB_EVENT_NAME"], ref=environ["GITHUB_REF"],
+                ref_protected=environ["GITHUB_REF_PROTECTED"] == "true", attempt=int(environ["GITHUB_RUN_ATTEMPT"]),
+                sha=environ["GITHUB_SHA"], deleted=payload["deleted"], forced=payload["forced"],
+                actor=environ["GITHUB_ACTOR"], triggering_actor=environ["GITHUB_TRIGGERING_ACTOR"],
+                run_id=int(environ["GITHUB_RUN_ID"]), workflow_ref=environ["GITHUB_WORKFLOW_REF"],
+                workflow_sha=environ["GITHUB_WORKFLOW_SHA"])
+
+
+if __name__ == "__main__":
+    result = collect(event=event_from_environment(os.environ))
+    print("Read-only admission passed for", result["version"], result["sha"])
