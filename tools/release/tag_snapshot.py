@@ -15,14 +15,14 @@ from tools.release import registry_preflight, tag_admission, version_pr
 def collect(*, event, api=version_pr.api, registry_check=registry_preflight.check):
     try:
         context = dict(repository=event["repository"], repository_id=event["repository_id"],
-                       event=event["event"], ref=event["ref"], ref_protected=event["ref_protected"],
+                       event=event["event"], ref=event["ref"],
                        attempt=event["attempt"], sha=event["sha"], deleted=event["deleted"], forced=event["forced"])
         tag = context["ref"].removeprefix("refs/tags/")
         if not re.fullmatch("v" + tag_admission.SEMVER, tag):
             raise ValueError("Invalid version tag")
         if (context["event"] != "push" or context["repository"] != tag_admission.REPOSITORY
                 or context["repository_id"] != tag_admission.REPOSITORY_ID
-                or context["ref"] != "refs/tags/" + tag or context["ref_protected"] is not True
+                or context["ref"] != "refs/tags/" + tag
                 or context["attempt"] != 1 or context["deleted"] is not False or context["forced"] is not False
                 or event["actor"] != "luckievan" or event["triggering_actor"] != event["actor"]
                 or event["workflow_ref"] != tag_admission.REPOSITORY + "/.github/workflows/sdk-preview-release.yml@" + context["ref"]
@@ -64,11 +64,6 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
                 or parts[3] != pr["base"]["sha"] or not re.fullmatch(tag_admission.SHA, parts[4])
                 or not parts[5].isdigit() or parts[6] != "linux"):
             raise ValueError("Invalid PR validation identity")
-        rules = api("rulesets?includes_parents=false&per_page=100")
-        if not isinstance(rules, list) or len(rules) >= 100:
-            raise ValueError("Incomplete ruleset listing")
-        rulesets = [api("rulesets/" + str(item["id"])) for item in rules]
-        tag_admission.immutable_tags(rulesets)
         environments = {}
         for name in tag_admission.FIXED_ENVIRONMENTS:
             info = api("environments/" + name)
@@ -83,7 +78,7 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
         statuses = registry_check(packages, "")
         return tag_admission.admit(context=context, tag_object=tag_object, main_sha=main, version=tag[1:],
                                    tested=parts[4], checks=run["id"], environment=environment,
-                                   policies=policy, rulesets=rulesets, releases=releases, package_status=statuses)
+                                   policies=policy, releases=releases, package_status=statuses)
     except (KeyError, TypeError, IndexError, AttributeError) as error:
         raise ValueError("Missing or malformed release snapshot") from error
 
@@ -92,7 +87,7 @@ def event_from_environment(environ):
     payload = json.loads(Path(environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     return dict(repository=environ["GITHUB_REPOSITORY"], repository_id=int(environ["GITHUB_REPOSITORY_ID"]),
                 event=environ["GITHUB_EVENT_NAME"], ref=environ["GITHUB_REF"],
-                ref_protected=environ["GITHUB_REF_PROTECTED"] == "true", attempt=int(environ["GITHUB_RUN_ATTEMPT"]),
+                attempt=int(environ["GITHUB_RUN_ATTEMPT"]),
                 sha=environ["GITHUB_SHA"], deleted=payload["deleted"], forced=payload["forced"],
                 actor=environ["GITHUB_ACTOR"], triggering_actor=environ["GITHUB_TRIGGERING_ACTOR"],
                 run_id=int(environ["GITHUB_RUN_ID"]), run_number=int(environ["GITHUB_RUN_NUMBER"]),

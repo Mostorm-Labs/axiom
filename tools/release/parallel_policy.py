@@ -19,7 +19,7 @@ def valid_identity(identity):
         sha = identity["sha"]
         ref = identity["ref"]
         return (identity["repository_id"] == 1306396623 and identity["event"] == "push"
-                and identity["protected"] is True and identity["actor"] == "luckievan"
+                and identity["actor"] == "luckievan"
                 and identity["triggering_actor"] == identity["actor"] and identity["attempt"] == 1
                 and type(identity["attempt"]) is int and type(identity["run"]) is int and identity["run"] > 0
                 and type(identity["build"]) is int and identity["build"] > 0

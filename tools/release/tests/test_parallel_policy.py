@@ -6,7 +6,7 @@ from tools.release import parallel_policy as policy
 
 class ParallelPolicy(unittest.TestCase):
     def setUp(self):
-        self.identity = dict(repository_id=1306396623, event="push", protected=True, actor="luckievan",
+        self.identity = dict(repository_id=1306396623, event="push", actor="luckievan",
                              triggering_actor="luckievan", attempt=1, run=42, build=250, sha="a" * 40,
                              main_sha="a" * 40, tag_sha="a" * 40, ref="refs/tags/v3.1.0", version="3.1.0")
         names = set(policy.PUBLICATION) | {"admission", "windows_unsigned", "windows_signing_capacity"} | {
@@ -36,7 +36,7 @@ class ParallelPolicy(unittest.TestCase):
                 self.assertTrue(policy.ready("windows_cleanup", self.identity, facts))
 
     def test_untrusted_event_or_wrong_tag_rejected(self):
-        for field, value in (("event", "pull_request"), ("protected", False), ("attempt", 2),
+        for field, value in (("event", "pull_request"), ("attempt", 2),
                              ("sha", "b" * 40), ("version", "3.1.1"), ("actor", "other")):
             identity = self.identity | {field: value}
             self.assertFalse(policy.ready("web", identity, self.facts, runner="ubuntu-24.04"))

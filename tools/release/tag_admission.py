@@ -34,19 +34,6 @@ def protected_environment(info, policies, name=ENVIRONMENT):
     require(entries[0]["type"] == "tag" and entries[0]["name"] == "v*")
 
 
-def immutable_tags(rulesets):
-    """Require one active repository ruleset with no bypass for all version tags."""
-    require(isinstance(rulesets, list))
-    for rule in rulesets:
-        if (rule.get("target") == "tag" and rule.get("enforcement") == "active"
-                and rule.get("source_type") == "Repository" and rule.get("source") == REPOSITORY
-                and rule.get("bypass_actors") == []
-                and rule.get("conditions", {}).get("ref_name") == {"include": ["refs/tags/v*"], "exclude": []}
-                and {item.get("type") for item in rule.get("rules", [])} >= {"update", "deletion"}):
-            return
-    raise ValueError("Missing immutable version tag protection")
-
-
 def version_scope_verified(base, head):
     """Independently reject non-metadata changes in the reviewed version PR."""
     if not re.fullmatch(SHA, base) or not re.fullmatch(SHA, head):
@@ -61,7 +48,7 @@ def version_scope_verified(base, head):
 
 
 def admit(*, context, tag_object, main_sha, version, tested, checks, environment,
-          policies, rulesets, releases, package_status):
+          policies, releases, package_status):
     """Validate an exact tag, reviewed PR, environment, and unpublished coordinates.
 
     ``releases`` must be a complete list; ``package_status`` maps every package
@@ -77,11 +64,10 @@ def admit(*, context, tag_object, main_sha, version, tested, checks, environment
         require(type(checks) is int and checks > 0 and main_sha == sha)
         require(context["repository"] == REPOSITORY and context["repository_id"] == REPOSITORY_ID
                 and context["event"] == "push" and context["ref"] == "refs/tags/" + tag
-                and context["ref_protected"] is True and type(context["attempt"]) is int and context["attempt"] == 1
+                and type(context["attempt"]) is int and context["attempt"] == 1
                 and context["deleted"] is False and context["forced"] is False)
         require(tag_object["tag"] == tag and tag_object["object"]["type"] == "commit"
                 and tag_object["object"]["sha"] == sha)
-        immutable_tags(rulesets)
         protected_environment(environment, policies)
         require(isinstance(releases, list) and not any(r["draft"] or r["tag_name"] == tag for r in releases))
         coordinates = registry_preflight.coordinates()

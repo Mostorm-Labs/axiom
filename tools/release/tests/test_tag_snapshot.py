@@ -33,8 +33,6 @@ class TagSnapshot(unittest.TestCase):
             "actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + head + "&per_page=100":
                 {"total_count": 1, "workflow_runs": [{"run_number": 1, "id": 17,
                     "display_title": f"verify #18 main {base} {tested} 6 linux"}]},
-            "rulesets?includes_parents=false&per_page=100": [{"id": 3}],
-            "rulesets/3": fixture.args["rulesets"][0],
             "releases?per_page=100": [],
         }
         for name in tag_admission.FIXED_ENVIRONMENTS:
@@ -53,6 +51,20 @@ class TagSnapshot(unittest.TestCase):
     def test_complete_snapshot(self):
         self.assertEqual(self.run_snapshot()["checks"], 17)
 
+    def test_no_tag_policy_or_ref_protected_dependency(self):
+        event = self.event | {'ref_protected': False}
+        self.assertEqual(self.run_snapshot(event)['checks'], 17)
+        self.assertNotIn('ref_protected', self.event)
+        # The fixture API permits only the paths explicitly listed in self.paths.
+        self.assertFalse(any('ruleset' in path for path in self.paths))
+        root = Path(__file__).resolve().parents[3]
+        shadow = (root / '.github/workflows/tag-admission-shadow.yml').read_text()
+        condition = shadow.split('    runs-on:', 1)[0]
+        self.assertNotIn('github.ref_protected', condition)
+        wrapper = (root / '.github/workflows/sdk-preview-release.yml').read_text()
+        condition = wrapper.split('  shadow-admission:', 1)[1].split('  sdk:', 1)[0]
+        self.assertNotIn('github.ref_protected', condition)
+
     def test_untrusted_event_cannot_reach_api(self):
         event = self.event | {"event": "pull_request"}
         with self.assertRaises(ValueError):
@@ -61,7 +73,6 @@ class TagSnapshot(unittest.TestCase):
     def test_rejects_incomplete_or_forged_snapshots(self):
         for path, value in (("branches/main", {"commit": {"sha": "f" * 40}}),
                             ("commits/" + self.fixture.sha + "/pulls", []),
-                            ("rulesets?includes_parents=false&per_page=100", [{}] * 100),
                             ("environments/axiom-release-producer", {}),
                             ("releases?per_page=100", [{}] * 100)):
             previous = self.paths[path]
@@ -76,7 +87,7 @@ class TagSnapshot(unittest.TestCase):
             path.write_text(json.dumps({"deleted": False, "forced": False}))
             env = {"GITHUB_EVENT_PATH": str(path), "GITHUB_REPOSITORY": tag_admission.REPOSITORY,
                    "GITHUB_REPOSITORY_ID": str(tag_admission.REPOSITORY_ID), "GITHUB_EVENT_NAME": "push",
-                   "GITHUB_REF": self.event["ref"], "GITHUB_REF_PROTECTED": "true", "GITHUB_RUN_ATTEMPT": "1",
+                   "GITHUB_REF": self.event["ref"], "GITHUB_RUN_ATTEMPT": "1",
                    "GITHUB_SHA": self.fixture.sha, "GITHUB_ACTOR": "luckievan", "GITHUB_TRIGGERING_ACTOR": "luckievan",
                    "GITHUB_RUN_ID": "8", "GITHUB_RUN_NUMBER": "71", "GITHUB_WORKFLOW_REF": self.event["workflow_ref"],
                    "GITHUB_WORKFLOW_SHA": self.fixture.sha}

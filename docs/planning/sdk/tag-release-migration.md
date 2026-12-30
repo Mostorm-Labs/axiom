@@ -7,8 +7,8 @@ version metadata PRs can now pass preflight without a version-specific slot,
 but the current production tag path still requires one. Do not retire those
 controls or use this rehearsal as release authorization.
 
-`tag_admission.py` verifies the exact protected tag event, current main,
-annotated tag target, a fixed environment policy, a repository tag ruleset,
+`tag_admission.py` verifies the exact tag push event, current main,
+annotated tag target, a fixed environment policy,
 unpublished package coordinates and the existing version PR verifier. The
 snapshot collector obtains these facts through authenticated read-only API
 calls and rejects incomplete listings. It requires a successful first-attempt
@@ -62,7 +62,7 @@ validated with local fixtures and have not been run on 03 or CI-01.
 Manual publication modes no longer select the release owner; manual validation
 remains available.
 
-The optional `tag-admission-shadow.yml` is called from a protected tag push
+The optional `tag-admission-shadow.yml` is called from a tag push
 only when `AXIOM_RELEASE_SHADOW` is `true`. It checks the trusted main control
 revision before checkout, holds read-only GitHub permissions, and receives only
 `AXIOM_REGISTRY_READ_TOKEN` at the read-only check step. It has no dependency
@@ -72,13 +72,16 @@ authorized rehearsal; no branch, PR or manual event can run the shadow job.
 
 ## One-time configuration to plan and verify before cutover
 
-- Protect `v*` tags with an active repository ruleset that restricts updates
-  and deletions without bypass actors, and restrict tag creation to maintainers.
-  The rehearsal accepts the exact `refs/tags/v*` rule with no exclusions.
-- Configure the fixed `axiom-release` environment with no administrator bypass
-  and one custom tag deployment policy named `v*`; provision a separately
-  scoped read-only `AXIOM_REGISTRY_READ_TOKEN`. Verify environment, branch,
-  tag, and token restrictions through the live API before using them.
+- Keep the existing GitHub tag protections and environment restrictions in
+  place. The new admission does not query rulesets, bypass actors or
+  `github.ref_protected`; those settings are an external trust boundary and
+  policy drift is not detected by this check. No administrator API identity,
+  external policy service or per-release policy approval is needed.
+- Configure the fixed `axiom-release-preflight`, `axiom-release-producer`,
+  `axiom-release-verify` and `axiom-release-publish` environments with no
+  administrator bypass and exactly one custom tag deployment policy named
+  `v*`; provision a separately scoped read-only `AXIOM_REGISTRY_READ_TOKEN`.
+  Verify environment, branch, tag, and token restrictions through the live API.
 - Establish fixed protected signing and publisher environments, narrow GitHub
   permissions, approved signing identities and independent registry readback.
   No publication token may be given to the admission or untrusted build jobs.

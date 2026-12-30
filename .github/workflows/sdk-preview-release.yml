@@ -56,7 +56,7 @@ jobs:
   # only a registry read identity. The existing formal path remains authoritative.
   shadow-admission:
     if: >-
-      github.event_name == 'push' && github.ref_protected &&
+      github.event_name == 'push' &&
       startsWith(github.ref, 'refs/tags/v') && vars.AXIOM_RELEASE_SHADOW == 'true' &&
       github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
       github.run_attempt == 1 && github.actor == 'luckievan' && github.triggering_actor == github.actor

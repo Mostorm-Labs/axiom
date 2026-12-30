@@ -12,7 +12,7 @@ class TagAdmission(unittest.TestCase):
         self.coordinates = {registry_preflight.WEB: "3.1.0", registry_preflight.PROTOCOL: "3.1.0"}
         self.args = dict(
             context=dict(repository=tag_admission.REPOSITORY, repository_id=tag_admission.REPOSITORY_ID,
-                         event="push", ref="refs/tags/v3.1.0", ref_protected=True, attempt=1,
+                         event="push", ref="refs/tags/v3.1.0", attempt=1,
                          sha=self.sha, deleted=False, forced=False),
             tag_object={"tag": "v3.1.0", "object": {"type": "commit", "sha": self.sha}},
             main_sha=self.sha, version="3.1.0", tested=self.tested, checks=17,
@@ -20,10 +20,6 @@ class TagAdmission(unittest.TestCase):
                          "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
                          "protection_rules": [{"type": "branch_policy"}]},
             policies={"total_count": 1, "branch_policies": [{"type": "tag", "name": "v*"}]},
-            rulesets=[{"target": "tag", "enforcement": "active", "source_type": "Repository",
-                       "source": tag_admission.REPOSITORY, "bypass_actors": [],
-                       "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
-                       "rules": [{"type": "update"}, {"type": "deletion"}]}],
             releases=[], package_status={key + "@" + value: "available" for key, value in self.coordinates.items()})
 
     def admit(self, args=None):
@@ -41,7 +37,7 @@ class TagAdmission(unittest.TestCase):
 
     def test_rejects_untrusted_invocations_and_identity(self):
         for key, value in (("event", "workflow_dispatch"), ("ref", "refs/heads/main"),
-                           ("ref_protected", False), ("repository_id", 1), ("attempt", 2), ("attempt", True),
+                           ("repository_id", 1), ("attempt", 2), ("attempt", True),
                            ("deleted", True), ("forced", True), ("sha", "d" * 40)):
             args = copy.deepcopy(self.args)
             args["context"][key] = value
@@ -56,16 +52,11 @@ class TagAdmission(unittest.TestCase):
 
     def test_missing_or_weak_guards_fail_closed(self):
         variants = []
-        for key, value in (("rulesets", []), ("policies", {}), ("environment", {}),
+        for key, value in (("policies", {}), ("environment", {}),
                            ("package_status", {}), ("releases", [{"draft": False, "tag_name": "v3.1.0"}]),
                            ("releases", [{"draft": True, "tag_name": "v2.0.0"}])):
             args = copy.deepcopy(self.args)
             args[key] = value
-            variants.append(args)
-        for field, value in (("bypass_actors", [{"actor_id": 1}]), ("enforcement", "disabled"),
-                             ("rules", [{"type": "deletion"}])):
-            args = copy.deepcopy(self.args)
-            args["rulesets"][0][field] = value
             variants.append(args)
         args = copy.deepcopy(self.args)
         args["environment"]["can_admins_bypass"] = True
