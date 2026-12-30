@@ -122,6 +122,57 @@ bool hasRedInk(int x, int y) {
            GetRValue(pixel) > GetBValue(pixel) + 55;
 }
 
+void checkQueuedCuts(const Fixture& host, POINT origin) {
+    const auto settled = [&](unsigned objects) {
+        const auto state = host.state();
+        return state.at("pending").at("intents").empty() && state.at("objects") == objects &&
+               state.at("lastCommit").at("presentedGeneration") == state.at("generation");
+    };
+    std::uint64_t time = GetTickCount64() * 1000000ULL;
+    const auto stroke = [&](int x, int y, int dx, int dy) {
+        for (int i = 0; i < 9; ++i) {
+            time += 8000000;
+            const axiom_native_sample sample{2, 1, time, float(x + i * dx), float(y + i * dy),
+                .5F, 0, 0, i == 0 ? 0U : i == 8 ? 2U : 1U, 2, 1, 0};
+            require(axiom_native_input(host.token, host.generation, &sample, 1) == AXIOM_NATIVE_OK,
+                    "accept every sample without an intervening frame");
+        }
+    };
+    const auto red = [&](int x, int y) { return hasRedInk(origin.x + x, origin.y + y); };
+    host.request({{"command", "control"}, {"kind", "preset"}, {"profileId", "round-handdrawn"}, {"revision", 7}});
+    host.request({{"command", "control"}, {"kind", "ink"}, {"color", {1, 0, 0, 1}}, {"size", 14}});
+    stroke(40, 100, 40, 0);
+    host.waitFor([&] { return settled(1) && red(120, 100) && red(200, 100) && red(280, 100); },
+                 "establish visible round ink before cutting");
+    const auto before = host.state().at("generation").get<std::string>();
+    host.request({{"command", "control"}, {"kind", "tool"}, {"value", 2}});
+    host.request({{"command", "control"}, {"kind", "eraser"}, {"mode", 2}, {"diameter", 24}});
+    for (int i = 0; i < 3; ++i) {
+        stroke(120 + 80 * i, 60, 0, 10);
+        const auto state = host.state();
+        require(state.at("generation") == before && state.at("pending").at("intents").size() == unsigned(i + 1),
+                "queue three cuts in order without publishing on Up");
+    }
+    host.request({{"command", "control"}, {"kind", "tool"}, {"value", 0}});
+    stroke(40, 180, 40, 0);
+    require(host.state().at("pending").at("intents").size() == 4, "queue writing immediately behind cuts");
+    host.waitFor([&] {
+        return settled(2) && !red(120, 100) && !red(200, 100) && !red(280, 100) &&
+               red(160, 100) && red(200, 180);
+    }, "present all cuts, the surviving ink and the next stroke");
+    require(host.state().at("generation") == std::to_string(std::stoull(before) + 4),
+            "publish one operation per contact");
+    const auto history = [&](const char* kind) { host.request({{"command", "control"}, {"kind", kind}}); };
+    history("undo");
+    host.waitFor([&] { return settled(1) && !red(200, 180); }, "undo writing first");
+    history("undo");
+    host.waitFor([&] { return settled(1) && red(280, 100) && !red(200, 100); }, "undo only the last cut");
+    history("redo");
+    host.waitFor([&] { return settled(1) && !red(280, 100); }, "redo the last cut");
+    for (int i = 0; i < 4; ++i) history("undo");
+    host.waitFor([&] { return settled(0) && !red(160, 100); }, "restore the empty fixture");
+}
+
 void checkNativeStroke(const Fixture& host, const Pen& pen, int x, int y) {
     require(WindowFromPoint({x, y}) == host.canvas, "pen input targets the SDK child HWND");
     constexpr auto contact = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
@@ -493,6 +544,9 @@ int main(int argc, char** argv) {
                 "the Skia targets use the lower resolution on the same HWND");
         require(host.request({{"command", "version"}}).at("features").value("windowsRoundInk", 0) == 1,
                 "the resolution switch keeps Windows Ink available");
+        POINT cutOrigin{};
+        ClientToScreen(host.canvas, &cutOrigin);
+        checkQueuedCuts(host, cutOrigin);
         host.request({{"command", "control"}, {"kind", "preset"}, {"profileId", "round-regular"}, {"revision", 2}});
         host.request({{"command", "control"}, {"kind", "ink"}, {"color", {1, 0, 0, 1}}, {"size", 14}});
         host.pump();
