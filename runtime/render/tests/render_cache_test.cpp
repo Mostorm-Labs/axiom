@@ -265,6 +265,11 @@ void checkCommittedEraseHandoff() {
     const auto make = [&](unsigned n) {
         return std::make_shared<const FramePlan>(plan(n,entries,1,{}, {0,0,256,128},paper));
     };
+    semantic::SweptCircleMask previous;
+    previous.segments.push_back({{{210,20},8},{{210,90},8},{210,30},{210,70}});
+    unsigned priorId = 200;
+    for (auto& entry : entries)
+        entry.record.eraseMasks.push_back({ObjectId::fromUint64(++priorId),previous});
     settle(make(1));
     const auto before = pixels(target);
     unsigned maskId = 100;
@@ -274,6 +279,10 @@ void checkCommittedEraseHandoff() {
         for (auto& e : entries)
             e.record.eraseMasks.push_back({ObjectId::fromUint64(++maskId),mask});
     }
+    // New IDs deliberately sort ahead of the retained history.
+    for (auto& entry : entries)
+        std::sort(entry.record.eraseMasks.begin(),entry.record.eraseMasks.end(),
+                  [](const auto& a,const auto& b) { return a.id < b.id; });
     semantic::ObjectRecord shape;
     shape.id = ObjectId::fromUint64(4);
     shape.kind = semantic::ObjectKind::kShape;

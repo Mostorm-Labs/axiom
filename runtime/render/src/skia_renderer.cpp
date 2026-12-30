@@ -289,9 +289,20 @@ struct SkiaRenderer::NavigationCache final {
             const auto& before = old.record.eraseMasks;
             const auto& now = entry.record.eraseMasks;
             if (before.storage() != now.storage()) {
-                if (now.size() < before.size() || !std::equal(before.begin(), before.end(), now.begin())) return false;
-                for (auto n = before.size(); n < now.size(); ++n)
-                    if (!add(now[n])) return false;
+                if (now.size() < before.size()) return false;
+                // Canonical history is ordered by mask ID, not commit time.
+                // The next local ID can sort before an earlier cut. Require
+                // every prior record unchanged, including its geometry.
+                auto prior = before.begin();
+                for (const auto& mask : now) {
+                    if (prior != before.end() && prior->id == mask.id) {
+                        if (*prior != mask) return false;
+                        ++prior;
+                    } else if ((!committedOnly && prior != before.end()) || !add(mask)) {
+                        return false;
+                    }
+                }
+                if (prior != before.end()) return false;
             }
             return true;
         }
