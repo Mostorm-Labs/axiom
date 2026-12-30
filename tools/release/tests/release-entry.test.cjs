@@ -78,7 +78,14 @@ test('only main workers own local jobs, outer workflows keep stable run identity
   for(const [name,kind] of [['sdk-preview-release','sdk'],['rn-sdk-release','rn']]){
     const wrapper=read(name), body=read(kind+'-execute')
     assert.ok(wrapper.includes('uses: Mostorm-Labs/axiom/.github/workflows/'+kind+'-execute.yml@main'))
-    assert.doesNotMatch(wrapper,/runs-on:|secrets: inherit/)
+    assert.doesNotMatch(wrapper,/secrets: inherit/)
+    const runnerJobs = wrapper.match(/^    runs-on: .+$/gm) || []
+    assert.equal(runnerJobs.length, kind === 'sdk' ? 2 : 0)
+    if (kind === 'sdk') for (const job of ['publish-auto','notify-auto']) {
+      const body = wrapper.split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
+      assert.match(body,/runs-on: ubuntu-24\.04/)
+      assert.match(body,/environment: axiom-release-(publish|notify)/)
+    }
     assert.match(body,/  workflow_call:/)
     assert.doesNotMatch(body,/^  (push|workflow_dispatch):/m)
     assert.match(body,/uses: .\/.github\/workflows\/release-source.yml/)
@@ -108,7 +115,7 @@ function bindings(file, job, keys) {
 }
 
 test('only the SDK wrapper forwards named secrets and RN receives zero secrets',()=>{
-  for (const [name,count] of [['sdk-preview-release',3],['sdk-execute',1],['rn-execute',0],['rn-sdk-release',0]]) {
+  for (const [name,count] of [['sdk-preview-release',4],['sdk-execute',1],['rn-execute',0],['rn-sdk-release',0]]) {
     const text = read(name)
     assert.doesNotMatch(text,/secrets:\s*inherit/)
     assert.equal((text.match(/^    secrets:/gm)||[]).length,count)
@@ -128,11 +135,11 @@ test('only the SDK wrapper forwards named secrets and RN receives zero secrets',
   assert.deepEqual(refs.map(m=>m[1]),Array(6).fill(handoff))
   assert.doesNotMatch(sdkExecution,/secrets\s*\[|AXIOM_HANDOFF_KEY/)
   for (const line of normal.split('\n').filter(line=>line.includes('secrets.'+handoff))) {
-    assert.match(line,/github.event_name == 'push' && github.ref == 'refs\/tags\/v2\.12\.2' && github.ref_protected/)
+    assert.match(line,/github.event_name == 'push'.*github.ref == 'refs\/tags\/v2\.12\.2' && github.ref_protected/)
   }
-  for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff,'AXIOM_WINDOWS_RELAY_IDENTITY','AXIOM_APPLE_RELAY_IDENTITY']]]) {
+  for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff,'AXIOM_WINDOWS_RELAY_IDENTITY','AXIOM_APPLE_RELAY_IDENTITY','AXIOM_RELEASE_IDENTITY']]]) {
     const declarations = bindings(file,'workflow_call',keys)
-    for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff].includes(key)))
+    for (const value of Object.values(declarations)) assert.equal(value,'required: false')
   }
 })
 
@@ -165,23 +172,42 @@ test('age is staged before every sealed operation, outside identity and token st
   isolated(appleRelay, /python3 -I -B guard\/tools\/release\/age_tool\.py prepare/)
   assert.ok(appleRelay.indexOf('age_tool.py prepare') < appleRelay.indexOf('AXIOM_SEALED_IDENTITY:'))
   const native = job('rn-execute','native')
-  isolated(native, /if: \(github.event_name == 'push' \|\| env.DELIVER == 'true'\) && inputs.recipient != ''/)
+  isolated(native, /if: .*github.event_name == 'push'.*env.DELIVER == 'true'.*inputs.recipient != ''/)
   assert.ok(native.indexOf('age_tool.py prepare') < native.indexOf('tools.release.local_delivery apple'))
   const pr = job('p1-windows-native','windows-native')
   assert.match(pr, /age_tool\.py prepare\n[\s\S]+age_tool\.py offline\n/)
   assert.doesNotMatch(pr, /secrets\.|AXIOM_SEALED_IDENTITY/)
 })
 
-function forward(bindings, github, inputs, owner, secrets=markers(publication)) {
+function forward(bindings, github, inputs, owner, secrets=markers(publication), vars={}) {
   const result = {}
   for (const [key,value] of Object.entries(bindings)) {
     const expression = value.match(/^(?:>-\s*)?\$\{\{([\s\S]+)\}\}$/)[1].replaceAll('needs.mac-owner','needs.owner')
-    const evaluate = new Function('github','inputs','needs','secrets','startsWith','return ('+expression+')')
-    const passed = evaluate(github,inputs,{owner:{outputs:{owner}}},secrets,(a,b)=>a.startsWith(b))
+    const evaluate = new Function('github','inputs','needs','secrets','vars','startsWith','return ('+expression+')')
+    const context={sha:'abc',...github,event:{inputs:{publish_release:String(!!inputs.publish_release),reviewed_sha:inputs.reviewed_sha || ''}}}
+    const passed = evaluate(context,inputs,{owner:{outputs:{owner}}},secrets,vars,(a,b)=>a.startsWith(b))
     if (passed) result[key] = passed
   }
   return result
 }
+
+test('registry credential is named only for eligible trusted tag admission',()=>{
+  const entry = bindings('sdk-preview-release','shadow-admission',['AXIOM_NPM_TOKEN'])
+  const secret = {AXIOM_NPM_TOKEN:'synthetic'}
+  const push = {event_name:'push',ref:'refs/tags/v2.12.3',sha:'abc'}
+  assert.deepEqual(forward(entry,push,{},null,secret),secret)
+  const manual = {...push,event_name:'workflow_dispatch'}
+  assert.deepEqual(forward(entry,manual,{publish_release:true,reviewed_sha:'abc'},null,secret),secret)
+  for (const [event,inputs] of [[{...push,event_name:'pull_request'},{}],
+      [{...push,ref:'refs/heads/main'},{}], [manual,{}],
+      [manual,{publish_release:true,reviewed_sha:'wrong'}]])
+    assert.deepEqual(forward(entry,event,inputs,null,secret),{})
+  const shadow=read('tag-admission-shadow')
+  assert.match(shadow,/environment: axiom-release-preflight/)
+  assert.equal((shadow.match(/secrets\.AXIOM_NPM_TOKEN/g)||[]).length,1)
+  assert.ok(shadow.indexOf('Verify main control and candidate before checkout') < shadow.indexOf('secrets.AXIOM_NPM_TOKEN'))
+  assert.doesNotMatch(shadow,/secrets:\s*inherit|contents:\s*write/)
+})
 
 // A job-scoped environment supplies the value only for a name passed by the caller.
 // Reproduce Build 234 with an available environment slot but no wrapper mapping.
@@ -190,13 +216,12 @@ test('the sealed release requires an exact caller binding and a nonempty, tag-sc
   assert.doesNotMatch(read('sdk-preview-release') + read('sdk-execute'), /AXIOM_DESKTOP_|axiom-desktop-|desktop-(ready|accept|preflight)|desktop_packet/)
   const expression = read('sdk-execute').match(/^ +HANDOFF: (.+)$/m)[1]
   const push = {event_name:'push',ref:tag,ref_protected:true}
-  const sameName = '${{ secrets.'+handoff+' }}'
   const admitted = (mapping,value,event=push) => {
-    const resolved = mapping[handoff]===sameName ? value : ''
+    const resolved = mapping[handoff] ? (forward({[handoff]:mapping[handoff]},event,{},null,{[handoff]:value})[handoff] || '') : ''
     return forward({HANDOFF:expression},event,{},null,{[handoff]:resolved}).HANDOFF===true
   }
-  assert.equal(entry[handoff],sameName)
-  assert.equal(admitted(entry,'fixture'),true)
+  assert.match(entry[handoff],/!\(startsWith\(github.ref, 'refs\/tags\/v'\)/)
+  assert.equal(admitted(entry,'fixture'),false)
   const missing = {...entry}
   delete missing[handoff]
   assert.equal(admitted(missing,'fixture'),false)
@@ -211,9 +236,8 @@ test('publication references require protected publication, validation gets at m
   const entry = bindings('sdk-preview-release','sdk',[...publication,handoff])
   const main = {event_name:'workflow_dispatch',ref:'refs/heads/main',ref_protected:true}
   const push = {...main,event_name:'push',ref:tag}
-  for (const [event,inputs] of [[push,{}],[{...main,ref:tag},{publish_release:true}],
-      [main,{web_preview:'publish'}],[main,{protocol_publish:true}]]) {
-    const permitted = event===push ? publication.slice(1) : publication
+  for (const [event,inputs] of [[main,{web_preview:'publish'}],[main,{protocol_publish:true}]]) {
+    const permitted = publication
     assert.deepEqual(forward(entry,event,inputs),markers(permitted))
     assert.deepEqual(forward(entry,{...event,ref_protected:false},inputs),{})
     for (const key of publication) {
@@ -221,6 +245,8 @@ test('publication references require protected publication, validation gets at m
       assert.deepEqual(forward(entry,event,inputs,null,rest),rest)
     }
   }
+  assert.deepEqual(forward(entry,push,{},null,markers([...publication,handoff])),{})
+  assert.deepEqual(forward(entry,{...main,ref:tag,sha:'abc'},{publish_release:true,reviewed_sha:'abc'},null,markers([...publication,handoff])),{})
   for (const inputs of [{},{protocol_validate:true}]) {
     assert.deepEqual(forward(entry,main,inputs),markers([store]))
   }
@@ -300,7 +326,7 @@ test('only the same operator and SHA can carry a completed pre-tag check forward
 test('one formal regression must bind the current tag, main tip, run and attempt',async()=>{
   const execution=read('sdk-execute')
   assert.equal(execution.split('uses: ./.github/workflows/main-regression.yml').length-1,1)
-  assert.match(execution,/main-regression\.yml\n +with:\n +hosted: \$\{\{ github.event_name == 'push' \}\}/)
+  assert.match(execution,/main-regression\.yml\n +with:\n +hosted: .*github.event_name == 'push'/)
   const proof = execution.split('  regression-proof:\n')[1].split('          script: |\n')[1].split('\n  release-conformance:')[0]
   const run = new (Object.getPrototypeOf(async function(){}).constructor)('github','context','process',proof)
   const context = {repo,runId:43,sha:version,ref:tag}

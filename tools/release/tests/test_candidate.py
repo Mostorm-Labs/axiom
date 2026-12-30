@@ -34,6 +34,93 @@ class Candidate(TestCase):
                 if state != jobs[name]["result"]:
                     self.assertIsNone(check_regression.check(jobs | {name: jobs[name] | {"result": state}}, env))
 
+    def test_shadow_regression_uses_verified_source_after_main_advances(self):
+        env = dict(ENV, STAGED='true', SHADOW='true', CONTROL_SHA='b'*40, GITHUB_RUN_NUMBER='71')
+        jobs = {job: dict(result='success') for job in check_regression.REQUIRED}
+        for job in ('apple', 'native', 'web', 'windows'):
+            jobs[job]['result'] = 'skipped'
+        jobs['route_mac']['outputs'] = dict(target='hosted')
+        source = dict(run=int(RUN), attempt=1, sha=SHA, ref=TAG, build=71)
+        env['SOURCE_PROOF'] = json.dumps(source)
+        self.assertEqual(check_regression.check(jobs, env), 'common:' + PROOF)
+        for change in ({'run': int(RUN)+1}, {'attempt': 2}, {'attempt': True}, {'sha':'c'*40},
+                       {'ref':'refs/tags/v9.9.9'}, {'build': 72}):
+            with self.subTest(change=change):
+                self.assertIsNone(check_regression.check(jobs, env | {'SOURCE_PROOF': json.dumps(source | change)}))
+        for invalid in ('', '{}', 'not json'):
+            self.assertIsNone(check_regression.check(jobs, env | {'SOURCE_PROOF': invalid}))
+        self.assertIsNone(check_regression.check(jobs, env | {'SHADOW': 'false'}))
+        self.assertIsNone(check_regression.check(jobs | {'admit': {'result':'failure'}}, env))
+
+    def test_later_common_regression_requires_same_attempt_source(self):
+        env = dict(ENV, STAGED='true', SHADOW='true', CONTROL_SHA='b'*40,
+                   GITHUB_RUN_NUMBER='71', GITHUB_RUN_ATTEMPT='2')
+        jobs = {job: dict(result='success') for job in check_regression.REQUIRED}
+        for job in ('apple', 'native', 'web', 'windows'):
+            jobs[job]['result'] = 'skipped'
+        jobs['route_mac']['outputs'] = {'target':'hosted'}
+        source = dict(run=int(RUN), attempt=2, sha=SHA, ref=TAG, build=71)
+        env['SOURCE_PROOF'] = json.dumps(source)
+        self.assertEqual(check_regression.check(jobs, env), 'common:' + PROOF.replace(':1:', ':2:'))
+        self.assertEqual(check_regression.check(jobs, env | {'GITHUB_EVENT_NAME':'workflow_dispatch'}),
+                         'common:' + PROOF.replace(':1:', ':2:'))
+        env['SOURCE_PROOF'] = json.dumps(source | {'attempt':1})
+        self.assertIsNone(check_regression.check(jobs, env))
+
+    def test_automatic_web_receipt_requires_live_assigned_producer(self):
+        from tools.release import exchange
+        env = dict(ENV, GITHUB_JOB='build', AXIOM_AUTO_PRODUCER='true', GITHUB_REF_PROTECTED='false')
+        with patch.object(exchange, 'automatic_producer', return_value=True) as verify:
+            self.assertTrue(candidate.automatic_web(env))
+            verify.assert_called_once_with(env, 'web')
+        with patch.object(exchange, 'automatic_producer', return_value=False):
+            self.assertFalse(candidate.automatic_web(env))
+        self.assertFalse(candidate.automatic_web(env | {'GITHUB_JOB':'publish'}))
+
+    def test_automatic_handoff_still_requires_every_current_round_receipt(self):
+        needs = self.fixtures()
+        env = ENV | {'GITHUB_JOB':'handoff', 'AXIOM_AUTO_HANDOFF':'true', 'GITHUB_REF_PROTECTED':'false'}
+        with patch.object(candidate, 'automatic_handoff', return_value=True), \
+                patch('tools.release.native_evidence.verify'), patch('tools.release.github_read.GitHubRead'):
+            self.assertEqual(candidate.validate_receipts(needs, env), PROOF)
+            for name in needs:
+                for status in ('failure', 'cancelled', 'skipped'):
+                    with self.subTest(name=name, status=status), self.assertRaises(ValueError):
+                        candidate.validate_receipts(needs | {name:{'result':status}}, env)
+            bad = deepcopy(needs)
+            bad['regression-proof']['outputs']['evidence'] = 'common:' + PROOF.replace(':1:', ':2:')
+            with self.assertRaises(ValueError):
+                candidate.validate_receipts(bad, env)
+
+    def test_handoff_requires_live_assigned_trusted_job(self):
+        from tools.release import trusted_run
+        env = ENV | {'GITHUB_JOB':'handoff', 'AXIOM_AUTO_HANDOFF':'true'}
+        event = {'fixture':True}
+        proof = dict(run=int(RUN), attempt=1, sha=SHA, ref=TAG, build=int(ENV['GITHUB_RUN_NUMBER']))
+        with patch.object(trusted_run, 'event_from_environment', return_value=event), \
+                patch.object(trusted_run, 'admit', return_value=proof) as admit, \
+                patch('tools.release.github_read.GitHubRead'):
+            self.assertTrue(candidate.automatic_handoff(env))
+            self.assertEqual(admit.call_args.args[:2], (event, 'handoff'))
+            with patch.object(trusted_run, 'admit', side_effect=ValueError('foreign run')):
+                self.assertFalse(candidate.automatic_handoff(env))
+            with patch.object(trusted_run, 'admit', return_value=proof | {'attempt':2}):
+                self.assertFalse(candidate.automatic_handoff(env))
+
+    def test_later_handoff_attempt_rejects_prior_regression(self):
+        needs = self.fixtures()
+        proof = PROOF.replace(':1:', ':2:')
+        needs['regression-proof']['outputs']['evidence'] = 'common:' + proof
+        needs['native-sdk']['outputs']['validation'] = proof
+        env = ENV | {'GITHUB_JOB':'handoff', 'AXIOM_AUTO_HANDOFF':'true',
+                     'GITHUB_REF_PROTECTED':'false', 'GITHUB_RUN_ATTEMPT':'2'}
+        with patch.object(candidate, 'automatic_handoff', return_value=True), \
+                patch('tools.release.native_evidence.verify'), patch('tools.release.github_read.GitHubRead'):
+            self.assertEqual(candidate.validate_receipts(needs, env), proof)
+            needs['regression-proof']['outputs']['evidence'] = 'common:' + PROOF
+            with self.assertRaises(ValueError):
+                candidate.validate_receipts(needs, env)
+
     def test_local_apple_identity_only_grants_producer_staging(self):
         from tools.release import age_tool, apple_source
         for identity, scope, name in [('490','02','mac-ci-arm64-02'), ('666','03','mac-ci-arm64-03-Gin')]:

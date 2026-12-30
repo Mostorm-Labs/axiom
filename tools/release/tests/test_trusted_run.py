@@ -1,0 +1,269 @@
+import copy
+import unittest
+
+from tools.release import trusted_run
+
+
+class TrustedRun(unittest.TestCase):
+    def setUp(self):
+        self.sha, self.tag_id = 'a'*40, 'b'*40
+        self.actor = {'id': 55, 'login': 'alice', 'type': 'User'}
+        self.event = dict(repository='Mostorm-Labs/axiom', repository_id=1306396623, event='push',
+                          deleted=False, forced=False, sha=self.sha, ref='refs/tags/v3.1.0',
+                          workflow_sha=self.sha, workflow_ref='Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@refs/tags/v3.1.0',
+                          control_sha=self.sha, control_ref='Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@refs/heads/main',
+                          actor='alice', triggering_actor='alice', actor_id=55, run_id=42, attempt=1, build=17,
+                          runner_name='windows-ci-01', runner_environment='self-hosted', runner_os='Windows', runner_arch='X64')
+        run = dict(id=42, run_attempt=1, run_number=17, head_sha=self.sha, head_branch='v3.1.0', event='push',
+                   path='.github/workflows/sdk-preview-release.yml', status='in_progress',
+                   repository={'id': 1306396623}, head_repository={'id': 1306396623},
+                   actor=self.actor, triggering_actor=self.actor)
+        proof = dict(id=5, name='shadow-admission / admission', status='completed', conclusion='success',
+                     run_id=42, run_attempt=1, head_sha=self.sha,
+                     steps=[dict(name='Verify read-only tag admission', status='completed', conclusion='success')])
+        producer = dict(id=6, name='sdk / Build and verify windows', status='in_progress', run_id=42, run_attempt=1,
+                        head_sha=self.sha, runner_id=464, runner_name='windows-ci-01',
+                        runner_group_name='windows-build-signing',
+                        labels=['self-hosted', 'Windows', 'X64', 'build', 'windows-ci-01'])
+        self.jobs = {'total_count': 2, 'jobs': [proof, producer]}
+        self.paths = {
+            'collaborators/alice/permission': {'permission': 'maintain', 'user': self.actor},
+            'actions/runs/42': run, 'branches/main': {'commit': {'sha': self.sha}},
+            'git/ref/tags/v3.1.0': {'object': {'type': 'tag', 'sha': self.tag_id}},
+            'git/tags/'+self.tag_id: {'tag': 'v3.1.0', 'object': {'type': 'commit', 'sha': self.sha}},
+            'actions/runs/42/attempts/1/jobs?per_page=100&page=1': self.jobs,
+        }
+
+    def admit(self, event=None, role='windows'):
+        return trusted_run.admit(self.event if event is None else event, role,
+                                 api=lambda path: copy.deepcopy(self.paths[path]))
+
+    def test_shadow_producer_guards_precede_private_inputs_and_are_cleaned(self):
+        from pathlib import Path
+        root = Path(trusted_run.__file__).resolve().parents[2]
+        sdk = (root/'.github/workflows/sdk-execute.yml').read_text()
+        windows = sdk.split('  build-windows:\n', 1)[1].split('  windows-relay:\n', 1)[0]
+        self.assertLess(windows.index('Verify CI-01 source and admission (shadow)'), windows.index('Stage private Windows inputs'))
+        guard = windows.split('      - name: Checkout trusted producer admission control', 1)[1].split('      - name: Stage private Windows inputs', 1)[0]
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", guard)
+        self.assertIn('python -m tools.release.trusted_run windows', guard)
+        self.assertNotIn('secrets.', guard)
+        self.assertIn('$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID', windows)
+        rn = (root/'.github/workflows/rn-execute.yml').read_text()
+        native = rn.split('  native:\n', 1)[1].split('  owner:\n', 1)[0]
+        self.assertLess(native.index('Check native capacity'), native.index('Verify Apple source and admission (shadow)'))
+        self.assertLess(native.index('Verify Apple source and admission (shadow)'), native.index('Stage and verify pinned age'))
+        self.assertIn("trusted_run apple", native)
+        self.assertIn("join(GITHUB_WORKSPACE,'g' + context.runId)", native)
+
+    def test_shadow_guards_cover_hosted_parallel_work_and_cleanup(self):
+        from pathlib import Path
+        root = Path(trusted_run.__file__).resolve().parents[2]/'.github/workflows'
+        sdk = (root/'sdk-execute.yml').read_text()
+        protocol = sdk.split('  protocol-candidate:\n', 1)[1].split('  credentials:\n', 1)[0]
+        web = sdk.split('  build:\n', 1)[1].split('  validate-windows:\n', 1)[0]
+        self.assertLess(protocol.index('&shadow-hosted-admission'), protocol.index('Stage locked Semantic inputs'))
+        self.assertLess(web.index('*shadow-hosted-admission'), web.index('Stage private Web inputs'))
+        self.assertIn("join(GITHUB_WORKSPACE,'g' + context.runId)", protocol)
+        for workflow, start, stop, role in (('main-regression.yml', '  admit:\n', '  route_mac:\n', 'regression'),
+                                            ('sdk-route.yml', '  hosted:\n', '  controller:\n', '$PRODUCER_ROLE')):
+            body = (root/workflow).read_text().split(start,1)[1].split(stop,1)[0]
+            self.assertIn("startsWith(github.ref, 'refs/tags/v')", body)
+            self.assertIn('trusted_run', body)
+            self.assertIn(role, body)
+            self.assertIn('Control cleanup failed', body)
+            self.assertNotIn('secrets.', body)
+        regression = (root/'main-regression.yml').read_text()
+        admit = regression.split('  admit:\n', 1)[1].split('  route_mac:\n', 1)[0]
+        gate = regression.split('  gate:\n', 1)[1]
+        self.assertIn('source_proof: ${{ steps.trusted_source.outputs.producer_proof }}', admit)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", admit)
+        self.assertIn("github.event.inputs.publish_release == 'true'", admit)
+        self.assertLess(admit.index('id: trusted_source'), admit.index('python3 -m tools.release.trusted_run regression'))
+        self.assertIn('SOURCE_PROOF: ${{ needs.admit.outputs.source_proof }}', gate)
+
+    def test_exact_admitted_source_and_host(self):
+        self.assertEqual(self.admit()['run'], 42)
+        self.assertEqual(self.admit()['build'], 17)
+
+    def test_different_authorized_maintainer_can_retry_without_impersonation(self):
+        bob = {'id':88, 'login':'bob', 'type':'User'}
+        self.paths['collaborators/bob/permission'] = {'permission':'maintain','user':bob}
+        self.paths['actions/runs/42']['triggering_actor'] = dict(bob)
+        event = self.event | {'triggering_actor':'bob'}
+        self.assertEqual(self.admit(event)['run'],42)
+        self.paths['collaborators/bob/permission']['permission'] = 'write'
+        with self.assertRaises(ValueError): self.admit(event)
+        self.paths['collaborators/bob/permission']['permission'] = 'maintain'
+        with self.assertRaises(ValueError): self.admit(self.event | {'triggering_actor':'carol'})
+        self.paths['collaborators/bob/permission']['user']['id'] = 89
+        with self.assertRaises(ValueError): self.admit(event)
+
+    def test_config_consumer_requires_the_expected_hosted_assignment(self):
+        job = self.jobs['jobs'][1]
+        job.update(name='sdk / credentials', runner_id=777, runner_name='Hosted runner',
+                   runner_group_name='GitHub Actions', labels=['ubuntu-24.04'])
+        event = self.event | {'runner_name':'Hosted runner', 'runner_environment':'github-hosted',
+                              'runner_os':'Linux', 'runner_arch':'X64'}
+        self.assertEqual(self.admit(event, 'config')['run'], 42)
+        job['runner_group_name'] = 'Default'
+        with self.assertRaises(ValueError):
+            self.admit(event, 'config')
+        job.update(name='sdk / identity', runner_group_name='GitHub Actions')
+        self.assertEqual(self.admit(event, 'identity')['run'], 42)
+        job.update(name='sdk / source-auto / verify')
+        source = event | {'control_ref':'Mostorm-Labs/axiom/.github/workflows/release-source-auto.yml@refs/heads/main'}
+        self.assertEqual(self.admit(source, 'source')['run'], 42)
+        with self.assertRaises(ValueError):
+            self.admit(event, 'source')
+        job.update(name='sdk / native-sdk / source-auto / verify')
+        source = event | {'control_ref':'Mostorm-Labs/axiom/.github/workflows/release-native-source-auto.yml@refs/heads/main'}
+        self.assertEqual(self.admit(source, 'native-source')['run'], 42)
+        with self.assertRaises(ValueError):
+            self.admit(event, 'native-source')
+        job.update(name='sdk / Check release delivery')
+        self.assertEqual(self.admit(event, 'handoff')['run'], 42)
+        job.update(name='sdk / verify-release')
+        self.assertEqual(self.admit(event, 'verify')['run'], 42)
+        job.update(name='sdk / Publish verified GitHub release')
+        self.assertEqual(self.admit(event, 'publisher')['run'], 42)
+
+    def test_top_level_publication_control_requires_exact_tagged_source(self):
+        job = self.jobs['jobs'][1]
+        job.update(name='sdk / Publish verified GitHub release', runner_name='hosted', runner_id=9,
+                   runner_group_name='GitHub Actions', labels=['ubuntu-24.04'])
+        event = self.event | {'runner_name':'hosted', 'runner_environment':'github-hosted',
+                              'runner_os':'Linux', 'runner_arch':'X64',
+                              'control_ref':self.event['workflow_ref']}
+        self.assertEqual(self.admit(event, 'publisher')['run'], 42)
+        for change in ({'control_sha':'c'*40}, {'control_ref':event['workflow_ref']+'-other'}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.admit(event | change, 'publisher')
+        with self.assertRaises(ValueError):
+            self.admit(event, 'web')
+        job['name'] = 'sdk / Notify verified release'
+        self.assertEqual(self.admit(event, 'notify')['run'], 42)
+
+    def test_authorized_manual_fresh_build_on_same_tag(self):
+        self.paths['actions/runs/42']['event'] = 'workflow_dispatch'
+        self.assertEqual(self.admit(self.event | {'event':'workflow_dispatch', 'dispatch_inputs': {
+            'publish_release':'true', 'reviewed_sha':self.event['sha']}})['build'], 17)
+
+    def test_later_attempt_requires_same_attempt_admission_and_assignment(self):
+        self.paths['actions/runs/42']['run_attempt'] = 2
+        jobs = copy.deepcopy(self.jobs)
+        for job in jobs['jobs']:
+            job['run_attempt'] = 2
+        self.paths['actions/runs/42/attempts/2/jobs?per_page=100&page=1'] = jobs
+        self.assertEqual(self.admit(self.event | {'attempt':2})['attempt'], 2)
+        jobs['jobs'][0]['run_attempt'] = 1
+        with self.assertRaises(ValueError):
+            self.admit(self.event | {'attempt':2})
+
+    def test_queued_run_and_missing_assignment_get_bounded_rechecks(self):
+        counts = {'run':0, 'jobs':0}
+        def api(path):
+            value = copy.deepcopy(self.paths[path])
+            if path == 'actions/runs/42':
+                counts['run'] += 1
+                if counts['run'] == 1: value['status'] = 'queued'
+            if path == 'actions/runs/42/attempts/1/jobs?per_page=100&page=1':
+                counts['jobs'] += 1
+                if counts['jobs'] == 1:
+                    value['jobs'][1]['runner_id'] = None
+            return value
+        pauses = []
+        self.assertEqual(trusted_run.admit(self.event, 'windows', api=api, sleep=pauses.append)['run'], 42)
+        self.assertEqual((counts['run'], counts['jobs'], pauses), (2, 2, [1, 1]))
+        self.jobs['jobs'][1]['runner_id'] = None
+        pauses = []
+        with self.assertRaises(ValueError):
+            trusted_run.admit(self.event, 'windows', api=lambda path: copy.deepcopy(self.paths[path]), sleep=pauses.append)
+        self.assertEqual(pauses, [1, 1])
+
+    def test_main_can_advance_when_source_and_control_are_ancestors(self):
+        main = 'f'*40
+        self.paths['branches/main']['commit']['sha'] = main
+        key = 'compare/'+self.sha+'...'+main+'?per_page=1'
+        self.paths[key] = {'status':'ahead', 'base_commit':{'sha':self.sha}, 'merge_base_commit':{'sha':self.sha}}
+        self.assertEqual(self.admit()['sha'], self.sha)
+        self.paths[key]['merge_base_commit']['sha'] = 'c'*40
+        with self.assertRaises(ValueError):
+            self.admit()
+
+    def test_unauthorized_source_missing_proof_and_wrong_host_fail(self):
+        for key, value in [('event','pull_request'), ('actor_id', False), ('triggering_actor','other'),
+                           ('ref','refs/heads/main'), ('attempt',2), ('control_sha','bad'),
+                           ('runner_name','windows-ci-02')]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.admit(self.event | {key:value})
+        for path, mutate in [
+            ('collaborators/alice/permission', lambda p: p.update(permission='write')),
+            ('actions/runs/42', lambda p: p.update(status='completed')),
+            ('git/tags/'+self.tag_id, lambda p: p['object'].update(sha='f'*40)),
+            ('actions/runs/42/attempts/1/jobs?per_page=100&page=1', lambda p: p['jobs'][0].update(conclusion='failure')),
+            ('actions/runs/42/attempts/1/jobs?per_page=100&page=1', lambda p: p['jobs'][1].update(runner_id=465)),
+            ('actions/runs/42/attempts/1/jobs?per_page=100&page=1', lambda p: p.update(total_count=3)),
+        ]:
+            old = copy.deepcopy(self.paths[path])
+            mutate(self.paths[path])
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                self.admit()
+            self.paths[path] = old
+
+    def test_entrypoint_binds_environment_and_outputs_only_proof(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            event_path = Path(directory)/'event.json'
+            output = Path(directory)/'output'
+            event_path.write_text(json.dumps({'deleted':False, 'forced':False}))
+            e = self.event
+            env = dict(GITHUB_EVENT_PATH=str(event_path), GITHUB_EVENT_NAME=e['event'],
+                       GITHUB_REPOSITORY=e['repository'], GITHUB_REPOSITORY_ID=str(e['repository_id']),
+                       GITHUB_SHA=e['sha'], GITHUB_REF=e['ref'], GITHUB_WORKFLOW_SHA=e['workflow_sha'],
+                       GITHUB_WORKFLOW_REF=e['workflow_ref'], CONTROL_SHA=e['control_sha'], CONTROL_REF=e['control_ref'],
+                       GITHUB_ACTOR=e['actor'], GITHUB_ACTOR_ID=str(e['actor_id']), GITHUB_TRIGGERING_ACTOR=e['triggering_actor'],
+                       GITHUB_RUN_ID=str(e['run_id']), GITHUB_RUN_ATTEMPT=str(e['attempt']),
+                       GITHUB_RUN_NUMBER=str(e['build']), RUNNER_NAME=e['runner_name'], RUNNER_ENVIRONMENT=e['runner_environment'],
+                       RUNNER_OS=e['runner_os'], RUNNER_ARCH=e['runner_arch'], GH_TOKEN='synthetic',
+                       GITHUB_OUTPUT=str(output))
+            with patch('tools.release.github_read.GitHubRead') as reader:
+                reader.return_value.api.side_effect = lambda path: copy.deepcopy(self.paths[path])
+                trusted_run.main('windows', env)
+            proof = json.loads(output.read_text().removeprefix('producer_proof='))
+            self.assertEqual((proof['run'], proof['build']), (42,17))
+            self.assertNotIn('synthetic', output.read_text())
+            event_path.write_text('{}')
+            with self.assertRaises(ValueError):
+                trusted_run.event_from_environment(env)
+
+    def test_hosted_roles_require_github_linux_assignment(self):
+        for role, (name, control) in trusted_run.HOSTED.items():
+            event = self.event | {'runner_name':'GitHub Actions 23', 'runner_environment':'github-hosted',
+                                  'runner_os':'Linux', 'runner_arch':'X64',
+                                  'control_ref':'Mostorm-Labs/axiom/.github/workflows/'+control+'@refs/heads/main'}
+            self.jobs['jobs'][1].update(name=name, runner_id=1001, runner_name='GitHub Actions 23',
+                                        runner_group_name='GitHub Actions', labels=['ubuntu-24.04'])
+            with self.subTest(role=role):
+                self.assertEqual(self.admit(event, role)['run'], 42)
+                with self.assertRaises(ValueError):
+                    self.admit(event | {'runner_environment':'self-hosted'}, role)
+                with self.assertRaises(ValueError):
+                    self.admit(event | {'runner_name':'other'}, role)
+
+    def test_apple_assignment_requires_exact_host_and_control(self):
+        event = self.event | {'runner_name':'mac-ci-arm64-03-Gin',
+                              'control_ref':'Mostorm-Labs/axiom/.github/workflows/rn-execute.yml@refs/heads/main'}
+        self.jobs['jobs'][1].update(name='sdk / native-sdk / native (apple)', runner_id=666,
+                                    runner_name='mac-ci-arm64-03-Gin', runner_group_name='Default',
+                                    labels=['self-hosted','macOS','ARM64','mac-ci-arm64-03'])
+        self.assertEqual(self.admit(event, 'apple')['run'], 42)
+        with self.assertRaises(ValueError):
+            self.admit(event | {'runner_name':'mac-ci-arm64-02'}, 'apple')
+
+
+if __name__ == '__main__':
+    unittest.main()

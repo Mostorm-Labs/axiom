@@ -1,9 +1,7 @@
 name: PR hosted capacity recovery
 run-name: Capacity ${{ github.event.workflow_run.id }} attempt ${{ github.event.workflow_run.run_attempt }}
 on:
-  workflow_run:
-    workflows: [PR checks]
-    types: [completed]
+  workflow_dispatch:
 permissions: {}
 concurrency:
   group: pr-capacity-${{ github.event.workflow_run.id }}

@@ -93,13 +93,13 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def verify_files(folder, release, tag, sha, build):
+def verify_files(folder, release, tag, sha, build, *, verified_tag=False):
     manifest = json.loads((folder / 'release.json').read_bytes())
     identity = wc.validate_manifest(manifest)
     require(manifest['format'] == 'axiom-consumer-release-v1' and manifest['source_revision'] == sha
             and identity['buildNumber'] == build and 'v' + identity['version'] == tag
             and wc.stable_version(release) == identity['displayVersion']
-            and release['tag_name'] == tag and release['target_commitish'] == sha
+            and release['tag_name'] == tag and (verified_tag or release['target_commitish'] == sha)
             and release['author']['login'] == 'github-actions[bot]', 'Release identity mismatch')
     sums = {}
     for line in (folder / 'SHA256SUMS').read_text().splitlines():
@@ -115,8 +115,8 @@ def verify_files(folder, release, tag, sha, build):
                 and (not name.endswith('.zip') or sums[name] == digest(data)), 'Asset mismatch: ' + name)
 
 
-def require_new_tag(tag):
-    require(re.fullmatch('v' + wc.SEMVER, tag) and tag != 'v2.10.8', 'Expected a new formal SDK tag')
+def require_new_tag(tag, *, legacy=True):
+    require(re.fullmatch('v' + wc.SEMVER, tag) and (not legacy or tag != 'v2.10.8'), 'Expected a new formal SDK tag')
 
 
 def verify(folder, tag):
@@ -168,18 +168,22 @@ def output(name):
 class Journal:
     """One GitHub deployment per tag. Serialize writers via workflow concurrency."""
 
-    def __init__(self, folder, tag):
-        require_new_tag(tag)
+    def __init__(self, folder, tag, *, fixed=False):
+        require_new_tag(tag, legacy=not fixed)
         sha = (folder / 'sha').read_text()
-        environment = 'sdk-mosapi-' + tag
+        environment = 'axiom-release-mosapi' if fixed else 'sdk-mosapi-' + tag
         fingerprint = digest((folder / 'release.json').read_bytes() + (folder / 'SHA256SUMS').read_bytes())
+        self.fixed = fixed
+        self.prefix = 'axiom-mosapi:' + tag + ':' if fixed else ''
+        fingerprint = self.prefix + fingerprint
         self.index = 'deployments?environment=' + environment + '&per_page=100'
-        entries = pages(self.index)
+        entries = self.select(pages(self.index))
         if not entries:
             entries = [api('deployments', dict(ref=sha, environment=environment, description=fingerprint,
                                                auto_merge=False, required_contexts=[], production_environment=False))]
         entry, = entries
         require(entry['sha'] == sha and entry['description'] == fingerprint, 'Changed publication or deployment')
+        if fixed: self.require_automation(entry)
         self.identity = entry['id'], sha, fingerprint
         self.path = f"deployments/{entry['id']}/statuses"
         self.records = {}
@@ -195,16 +199,38 @@ class Journal:
                     'Conflicting deployment receipts')
             self.records[key] = state, int(value)
 
+    def select(self, entries):
+        if not self.prefix:
+            return entries
+        selected = [item for item in entries if isinstance(item.get('description'), str)
+                    and item['description'].startswith(self.prefix)]
+        require(len(selected) <= 1, 'Ambiguous fixed delivery journal')
+        return selected
+
+    @staticmethod
+    def require_automation(item):
+        creator = item.get('creator')
+        require(isinstance(creator, dict) and creator.get('id') == 41898282
+                and creator.get('login') == 'github-actions[bot]', 'Untrusted delivery journal writer')
+
     def snapshot(self):
-        entry, = pages(self.index)
+        entry, = self.select(pages(self.index))
         require((entry['id'], entry['sha'], entry['description']) == self.identity, 'Deployment replaced')
-        return sorted(pages(self.path + '?per_page=100'), key=lambda s: s['id'])
+        records = pages(self.path + '?per_page=100')
+        if self.fixed:
+            self.require_automation(entry)
+            ids = [status.get('id') for status in records]
+            require(all(type(value) is int and value > 0 for value in ids) and len(ids) == len(set(ids)),
+                    'Ambiguous delivery journal')
+            for status in records: self.require_automation(status)
+        return sorted(records, key=lambda s: s['id'])
 
     def record(self, key, state, value=0):
         require(self.snapshot() == self.history, 'Stale delivery journal')
         label = f'{key}={value}'
         result = api(self.path, dict(state=state, description=label, auto_inactive=False))
         require(result['state'] == state and result['description'] == label, 'Receipt not confirmed')
+        if self.fixed: self.require_automation(result)
         self.history = self.history + [result]
         require(self.snapshot() == self.history, 'Concurrent or unconfirmed delivery')
         self.records[key] = state, value
@@ -262,8 +288,22 @@ def existing_update(tag):
     return positive(result['data'][0]['id']) if result['data'] else None
 
 
-def update(folder, tag, journal):
-    require_new_tag(tag)
+def recheck_automatic(folder, tag):
+    from tools.release import github_read, recovery_state
+    sha = (folder/'sha').read_text()
+    if not re.fullmatch('[0-9a-f]{40}', sha): raise DeliveryError('Invalid verified source')
+    reader = github_read.GitHubRead(os.environ['GH_TOKEN'])
+    identity = {'ref':'refs/tags/'+tag, 'sha':sha}
+    recovery_state.tag_ref(identity, reader.api)
+    release = reader.api('releases/tags/'+tag)
+    release['assets'] = recovery_state.items(reader.api, 'releases/'+str(release['id'])+'/assets')
+    manifest = json.loads((folder/'release.json').read_text())
+    verify_files(folder, release, tag, sha, manifest['buildNumber'], verified_tag=True)
+
+
+def update(folder, tag, journal, *, fixed=False):
+    require_new_tag(tag, legacy=not fixed)
+    if fixed: recheck_automatic(folder, tag)
     bearer(os.getenv('MOSAPI_TOKEN', ''))
     product = os.getenv('MOSAPI_PRODUCT_ID')
     require(product == '659', 'Expected MOSAPI_PRODUCT_ID=659')
@@ -295,7 +335,8 @@ def update(folder, tag, journal):
             and sorted((f['type'], f['file']['data']['id'], f['md5']) for f in attrs['otaFiles'])
             == sorted((f['type'], f['file']['id'], f['md5']) for f in files), 'Update readback mismatch')
     require(existing_update(tag) == record, 'CMS update is not unique')
-    if journal.records.get('wecom', (None,))[0] != 'success':
+    if fixed: recheck_automatic(folder, tag)
+    if not fixed and journal.records.get('wecom', (None,))[0] != 'success':
         # Pass only the verified readback to the notification step. A stale
         # workspace or a changed deployment cannot authorize another send.
         (folder / 'verified-update').write_text(notification_binding(folder, journal))
@@ -329,13 +370,15 @@ def notify(folder, journal):
 
 def main(command):
     folder = Path(os.environ['RUNNER_TEMP']) / 'mosapi'
-    tag = os.environ['TAG']
-    require_new_tag(tag)
+    fixed = os.environ.get('AXIOM_MOSAPI_FIXED') == 'true'
+    tag = (folder/'tag').read_text() if fixed else os.environ['TAG']
+    require_new_tag(tag, legacy=not fixed)
     if command == 'verify':
         verify(folder, tag)
     elif command == 'update':
-        update(folder, tag, Journal(folder, tag))
+        update(folder, tag, Journal(folder, tag, fixed=fixed), fixed=fixed)
     elif command == 'notify':
+        require(not fixed, 'Automatic delivery is notified by the release workflow')
         journal = Journal(folder, tag)
         require((folder / 'verified-update').read_text() == notification_binding(folder, journal),
                 'Stale update confirmation')

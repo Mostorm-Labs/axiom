@@ -18,23 +18,30 @@ constexpr std::size_t cacheBytesPerLane = 8U << 20;
 constexpr std::size_t scratchBytesPerLane = 3U << 20;
 constexpr std::size_t laneBytes = cacheBytesPerLane + scratchBytesPerLane;
 
-struct Task {
-    RuntimeSceneRecord target;
-    semantic::EraseMaskGeometry query;
+struct Target {
+    RuntimeSceneRecord record;
     std::shared_ptr<CpuCandidateDecision> decision;
-    std::size_t bytes;
     CpuCandidateExecutor::Evaluation evaluation;
 };
 
-std::size_t taskBytes(const semantic::EraseMaskGeometry& query) {
-    return std::visit([](const auto& g) {
+struct Task {
+    semantic::EraseMaskGeometry query;
+    std::vector<Target> targets;
+    std::size_t bytes;
+};
+
+std::size_t taskBytes(std::size_t count, const semantic::EraseMaskGeometry& query) {
+    // Charge the entire frozen range and decision allocations, including
+    // running tasks, until the lane has released its last target.
+    const auto fixed = sizeof(Task) + 256 + count * (sizeof(Target) + sizeof(CpuCandidateDecision) + 64);
+    return std::visit([fixed](const auto& g) {
         const auto& values = [&]() -> const auto& {
             if constexpr (requires { g.segments; }) return g.segments;
             else return g.path.commands;
         }();
         using Value = typename std::decay_t<decltype(values)>::value_type;
-        if (values.size() > (queueBytes-sizeof(Task)-256)/sizeof(Value)) return queueBytes+1;
-        return sizeof(Task) + 256 + values.size()*sizeof(Value);
+        if (values.size() > (queueBytes-fixed)/sizeof(Value)) return queueBytes+1;
+        return fixed + values.size()*sizeof(Value);
     }, query);
 }
 
@@ -68,11 +75,11 @@ struct CandidateWorkspace {
     PreparedGeometryCache bodies;
 };
 
-LocalExactStatus evaluateLocal(const Task& task, const RenderCacheOptions& options,
+LocalExactStatus evaluateLocal(const Task& task, const Target& target, const RenderCacheOptions& options,
                               const std::atomic<bool>& stopping, CandidateWorkspace& workspace) {
     auto query = workspace.masks.request(task.query, workspace.budget, options.maxEntryBytes);
     if (!query) return LocalExactStatus::kNeedFull;
-    LocalExactJob job(task.target, std::move(query), workspace.masks, workspace.bodies,
+    LocalExactJob job(target.record, std::move(query), workspace.masks, workspace.bodies,
                       options, workspace.budget);
     std::uint64_t serial = 0;
     while (!stopping.load(std::memory_order_relaxed)) {
@@ -91,8 +98,8 @@ LocalExactStatus evaluateLocal(const Task& task, const RenderCacheOptions& optio
     return LocalExactStatus::kNeedFull;
 }
 
-LocalExactStatus evaluateFull(const Task& task) {
-    switch (intersectEraseGeometry(task.target, task.query)) {
+LocalExactStatus evaluateFull(const Task& task, const Target& target) {
+    switch (intersectEraseGeometry(target.record, task.query)) {
     case SelectionGeometryHit::kMiss: return LocalExactStatus::kMiss;
     case SelectionGeometryHit::kInvalid: return LocalExactStatus::kInvalid;
     // The immediate eraser also admits a conservative mask for ink with no
@@ -124,6 +131,33 @@ struct CpuCandidateExecutor::State {
         }
     }
 
+    LocalExactStatus evaluate(const Task& task, const Target& target,
+                              std::optional<CandidateWorkspace>& workspace) {
+        auto status = LocalExactStatus::kNeedFull;
+        try {
+            using Evaluation = CpuCandidateExecutor::Evaluation;
+            if (target.evaluation != Evaluation::kFull) {
+                const bool warm = workspace.has_value();
+                if (!warm) workspace.emplace();
+                status = evaluateLocal(task, target, options, stopping, *workspace);
+                // Optional reuse must not displace a feasible cold query.
+                if (warm && status == LocalExactStatus::kNeedFull && !stopping.load())
+                    status = evaluateLocal(task, target, options, stopping, workspace.emplace());
+                if (target.evaluation == Evaluation::kLocal ||
+                    (status != LocalExactStatus::kHit && status != LocalExactStatus::kMiss))
+                    workspace.reset();
+            }
+            if (status == LocalExactStatus::kNeedFull && target.evaluation != Evaluation::kLocal &&
+                !stopping.load(std::memory_order_relaxed))
+                status = evaluateFull(task, target);
+        }
+        catch (...) {
+            workspace.reset();
+            status = LocalExactStatus::kNeedFull;
+        }
+        return status;
+    }
+
     void service() {
         std::optional<CandidateWorkspace> workspace;
         for (;;) {
@@ -135,35 +169,20 @@ struct CpuCandidateExecutor::State {
                 task.emplace(std::move(queue.front()));
                 queue.pop_front();
             }
-            auto status = LocalExactStatus::kNeedFull;
-            try {
-                using Evaluation = CpuCandidateExecutor::Evaluation;
-                if (task->evaluation != Evaluation::kFull) {
-                    const bool warm = workspace.has_value();
-                    if (!warm) workspace.emplace();
-                    status = evaluateLocal(*task, options, stopping, *workspace);
-                    // Optional reuse must not displace a feasible cold query.
-                    if (warm && status == LocalExactStatus::kNeedFull && !stopping.load())
-                        status = evaluateLocal(*task, options, stopping, workspace.emplace());
-                    if (task->evaluation == Evaluation::kLocal ||
-                        (status != LocalExactStatus::kHit && status != LocalExactStatus::kMiss))
-                        workspace.reset();
-                }
-                if (status == LocalExactStatus::kNeedFull && task->evaluation != Evaluation::kLocal &&
-                    !stopping.load(std::memory_order_relaxed))
-                    status = evaluateFull(*task);
-            }
-            catch (...) {
-                workspace.reset();
-                status = LocalExactStatus::kNeedFull;
+            LocalExactStatus status = LocalExactStatus::kNeedFull;
+            for (auto& target : task->targets) {
+                status = stopping.load() ? LocalExactStatus::kNeedFull : evaluate(*task, target, workspace);
+                if (&target == &task->targets.back()) break;
+                target.decision->status_.store(status, std::memory_order_release);
             }
             std::lock_guard lock(mutex);
             const auto bytes = task->bytes;
-            auto decision = std::move(task->decision);
+            // Publish the final verdict only when the owner can reuse the slot.
+            auto last = std::move(task->targets.back().decision);
             task.reset();
             occupiedBytes -= bytes;
             --outstanding;
-            decision->status_.store(status, std::memory_order_release);
+            last->status_.store(status, std::memory_order_release);
         }
     }
 
@@ -171,7 +190,9 @@ struct CpuCandidateExecutor::State {
         {
             std::lock_guard lock(mutex);
             stopping.store(true);
-            for (const auto& t : queue) t.decision->status_.store(LocalExactStatus::kNeedFull);
+            for (const auto& task : queue)
+                for (const auto& target : task.targets)
+                    target.decision->status_.store(LocalExactStatus::kNeedFull);
             queue.clear();
         }
         ready.notify_all();
@@ -220,31 +241,51 @@ std::size_t CpuCandidateExecutor::reservationBytes(bool native) noexcept {
 
 std::shared_ptr<CpuCandidateDecision> CpuCandidateExecutor::submit(
     const RuntimeSceneRecord& record, const semantic::EraseMaskGeometry& query, Evaluation evaluation) noexcept {
+    Candidate single{&record, evaluation, {}};
+    submitQuery({&single, 1}, query);
+    return single.decision;
+}
+
+bool CpuCandidateExecutor::submitQuery(std::span<Candidate> candidates,
+                                       const semantic::EraseMaskGeometry& query) noexcept {
+    if (candidates.empty() || candidates.size() > maxTargetsPerQuery) return false;
+    for (const auto& candidate : candidates) {
+        if (!candidate.record || candidate.decision ||
+            (candidate.evaluation != Evaluation::kFull &&
+             !std::holds_alternative<semantic::CompactStrokeContent>(candidate.record->content.get())))
+            return false;
+    }
     try {
-        const auto bytes = taskBytes(query);
+        const auto bytes = taskBytes(candidates.size(), query);
         std::unique_lock lock(state_->mutex);
-        if (state_->outstanding >= maxOutstanding || bytes > queueBytes - state_->occupiedBytes ||
-            (evaluation != Evaluation::kFull &&
-             !std::holds_alternative<semantic::CompactStrokeContent>(record.content.get()))) return {};
-        auto decision = std::make_shared<CpuCandidateDecision>();
-        // These two source values stay immutable even if the owner replaces
-        // the object while the worker runs. No scene or mutable cache crosses.
-        RuntimeSceneRecord target;
-        target.objectId = record.objectId;
-        target.kind = record.kind;
-        target.kindVersion = record.kindVersion;
-        target.transform = record.transform;
-        target.content = record.content;
-        target.eraseMasks = record.eraseMasks;
-        state_->queue.push_back({std::move(target), query, decision, bytes, evaluation});
+        if (state_->outstanding >= maxOutstanding || bytes > queueBytes - state_->occupiedBytes)
+            return false;
+        Task task{query, {}, bytes};
+        task.targets.reserve(candidates.size());
+        for (const auto& candidate : candidates) {
+            const auto& record = *candidate.record;
+            RuntimeSceneRecord target;
+            target.objectId = record.objectId;
+            target.kind = record.kind;
+            target.kindVersion = record.kindVersion;
+            target.transform = record.transform;
+            target.content = record.content;
+            target.eraseMasks = record.eraseMasks;
+            task.targets.push_back({std::move(target), std::make_shared<CpuCandidateDecision>(),
+                                    candidate.evaluation});
+        }
+        state_->queue.push_back(std::move(task));
+        // Publish handles only after the whole query has been admitted.
+        for (std::size_t i = 0; i < candidates.size(); ++i)
+            candidates[i].decision = state_->queue.back().targets[i].decision;
         state_->occupiedBytes += bytes;
         ++state_->outstanding;
         auto spare = state_->outstanding > 1 ? std::move(state_->spareLaneBudget) : nullptr;
         lock.unlock();
         state_->ready.notify_one();
         if (spare) State::tryStartSpareLane(state_, spare);
-        return decision;
-    } catch (...) { return {}; }
+        return true;
+    } catch (...) { return false; }
 }
 
 CpuCandidateExecutor::~CpuCandidateExecutor() {
@@ -253,6 +294,9 @@ CpuCandidateExecutor::~CpuCandidateExecutor() {
 #else
 namespace canvas::render::internal {
 struct CpuCandidateExecutor::State {};
+bool CpuCandidateExecutor::submitQuery(std::span<Candidate>, const semantic::EraseMaskGeometry&) noexcept {
+    return false;
+}
 std::size_t CpuCandidateExecutor::reservationBytes(bool) noexcept { return 0; }
 std::shared_ptr<CpuCandidateExecutor> CpuCandidateExecutor::create(
     const std::shared_ptr<resources::ResourceBudgetManager>&, const RenderCacheOptions&, bool) noexcept { return {}; }

@@ -30,51 +30,10 @@ test('reject stale, wrong, missing, failed or skipped results',async()=>{
 })
 
 const fs = require('node:fs')
-test('only a reviewed same-repository pair splits the bundle',()=>{
+test('automatic PR graph does not call the reviewed Apple path',()=>{
   const gate=fs.readFileSync(require.resolve('../workflows/pr-gate.yml'),'utf8')
-  const expression=gate.split('      reviewed: >-')[1].split('      prior:')[0].trim().slice(3,-2)
-  const reviewed=new Function('github','vars','steps','format','startsWith','contains','fromJSON','return !!('+expression+')')
-  const repository='Mostorm-Labs/axiom'
-  const pr={head:{repo:{full_name:repository},sha:'h'},base:{sha:'b'},user:{login:'luckievan'}}
-  const github={repository,sha:'abc',event:{action:'opened',pull_request:pr},actor:'luckievan',
-    triggering_actor:'luckievan',base_ref:'main'}
-  const vars={AXIOM_APPLE_POOL:'reviewed-existing-v1',AXIOM_APPLE_REVIEW:'b:h'}
-  const check=(g={},v={},mac='single',groups=[])=>reviewed({...github,...g},{...vars,...v},
-    {select:{outputs:{mac,groups:JSON.stringify(groups)}}},(_,b,h)=>b+':'+h,(s,p)=>s.startsWith(p),
-    (list,value)=>list.includes(value),JSON.parse)
-  const bundleExpr=gate.split('      local_bundle: >-')[1].split('      reviewed:')[0].trim().slice(3,-2)
-  const eligible=new Function('github','vars','steps','format','startsWith','contains','fromJSON','return !!('+bundleExpr+')')
-  function bundle(g={},v={},overrides={}) {
-    return eligible({...github,run_attempt:1,...g},{...vars,...v},
-      {select:{outputs:{mac:'hosted',groups:'[]',bundle_roles:'["macos-arm64"]',bundle_ready:'true',...overrides}}},
-      (_,b,h)=>b+':'+h,(s,p)=>s.startsWith(p),(list,value)=>list.includes(value),JSON.parse)
-  }
-  assert.equal(bundle(),true)
-  for (const v of [{AXIOM_PR_MAC_POLICY:'hosted'},{AXIOM_APPLE_POOL:''},{AXIOM_APPLE_REVIEW:'stale:h'}])
-    assert.equal(bundle({},v),false)
-  for (const g of [{run_attempt:2},{actor:'other'},{triggering_actor:'other'},
-      {event:{action:'opened',pull_request:{...pr,head:{repo:{full_name:'fork'},sha:'h'}}}}])
-    assert.equal(bundle(g),false)
-  assert.equal(bundle({},{},{mac:'headless'}),true)
-  assert.equal(bundle({actor:'other'},{},{mac:'headless'}),false)
-  assert.equal(bundle({},{AXIOM_APPLE_REVIEW:'stale:h'},{mac:'headless'}),false)
-  for (const o of [{bundle_roles:'[]'},{bundle_ready:''}])
-    assert.equal(bundle({},{},o),false)
-  assert.equal(check(),true)
-  assert.equal(check({}, {}, 'single', ['target_linux']),true)
-  assert.equal(check({}, {}, 'single', ['target_linux','mac']),false)
-  for (const mac of ['none','hosted','headless','']) assert.equal(check({}, {}, mac), false)
-  assert.equal(check({},{AXIOM_MAC_POLICY:'hosted'}),false)
-  assert.equal(check({sha:'1abc'},{AXIOM_MAC_POLICY:'auto'}),false)
-  assert.equal(check({},{AXIOM_MAC_POLICY:'auto'}),true)
-  assert.equal(check({},{AXIOM_PR_MAC_POLICY:'03'}),true)
-  assert.equal(check({},{AXIOM_PR_MAC_POLICY:'bad'}),false)
-  assert.equal(check({},{AXIOM_APPLE_POOL:''}),false)
-  assert.equal(check({},{AXIOM_APPLE_REVIEW:'old:h'}),false)
-  assert.equal(check({triggering_actor:'other'}),false)
-  assert.equal(check({event:{action:'opened',pull_request:{...pr,head:{repo:{full_name:'fork'},sha:'h'}}}}),false)
-  assert.equal(check({event:{action:'edited',changes:{},pull_request:pr}}),false)
-  assert.equal((gate.match(/bundled: .*needs.classify.outputs.reviewed != 'true'/g)||[]).length,4)
+  assert.doesNotMatch(gate,/uses: \.\/\.github\/workflows\/pr-(mac|apple-check)\.yml/)
+  assert.doesNotMatch(gate,/^  (apple|apple_adapter|macos|mac_host|mac_bundle|headless):$/m)
 })
 
 test('actual hosted Mac conditions isolate each lane and stop dependent steps',()=>{
@@ -153,24 +112,7 @@ test('actual hosted Mac conditions isolate each lane and stop dependent steps',(
     failedDevice.includes('tests'))
 })
 
-test('summary jobs expand exactly the requested iOS slices and adapter',()=>{
-  const yaml=fs.readFileSync(require.resolve('../workflows/pr-gate.yml'),'utf8')
-  const apple=yaml.split('\n  apple:\n')[1].split('\n  apple_adapter:\n')[0]
-  const adapter=yaml.split('\n  apple_adapter:\n')[1].split('\n  macos:\n')[0]
-  const enabled=job=>job.split('    if: ')[1].split('\n    permissions:')[0].replace(/^>-/,'').trim()
-  const matrix=apple.split('        role: >-')[1].split('\n    uses:')[0].trim().slice(3,-2)
-  const roles=['ios-arm64','ios-simulator-arm64','adapter','macos-arm64']
-  for(let mask=0;mask<16;++mask){
-    const targets=roles.filter((_,i)=>mask & (1<<i))
-    const outputs={apple_targets:JSON.stringify(targets),simulator:String(!!(mask & 2))}
-    const evaluate=(expr,result='success')=>new Function('needs','always','cancelled','contains','fromJSON','return ('+expr+')')(
-      {classify:{outputs,result}},()=>true,()=>false,(list,value)=>list.includes(value),JSON.parse)
-    for (const result of ['failure','cancelled']) {
-      assert.equal(evaluate(enabled(apple),result),false)
-      assert.equal(evaluate(enabled(adapter),result),false)
-    }
-    const scheduled=evaluate(enabled(apple)) ? evaluate(matrix) : []
-    assert.deepEqual(scheduled,targets.filter(target=>target.startsWith('ios-')))
-    assert.equal(evaluate(enabled(adapter)),targets.includes('adapter'))
-  }
+test('automatic Apple controller trigger is removed',()=>{
+  const yaml=fs.readFileSync(require.resolve('../workflows/pr-apple-controller.yml'),'utf8')
+  assert.doesNotMatch(yaml.split('permissions:')[0],/workflow_run:/)
 })

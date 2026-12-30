@@ -52,3 +52,13 @@ class ProvenanceTests(unittest.TestCase):
                 (partial,live,dict(jobs=[dict(self.jobs[0],id=111)],total_count=1)),
                 (dict(jobs=self.jobs*2,total_count=3),),(partial,live)*5+(partial,)]:
    with self.assertRaises(ValueError): replay(*steps)
+
+ def test_current_later_attempt_requires_complete_paged_jobs(self):
+  prefix=[{'id':i,'name':'other'} for i in range(1,101)]
+  candidate=dict(self.jobs[0],id=501,run_attempt=2)
+  pages=[dict(jobs=prefix,total_count=101),dict(jobs=[candidate],total_count=101)]
+  with patch.object(protocol_run,'gh',side_effect=pages) as gh:
+   self.assertEqual(protocol_run.retained_jobs('attempt','12',self.rev,True,2),prefix+[candidate])
+  self.assertTrue(gh.call_args_list[1].args[0].endswith('&page=2'))
+  with self.assertRaises(ValueError):
+   protocol_run.candidate([candidate], '12', self.rev, 1)

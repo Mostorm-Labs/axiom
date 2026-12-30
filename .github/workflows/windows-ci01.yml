@@ -102,7 +102,6 @@ jobs:
         working-directory: w${{ github.run_id }}
         env:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
-          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
         run: ./.github/desktop/readiness.ps1
       - name: Verify and restore the reviewed public font blobs
         if: env.DIRECT == 'true' && !github.event.repository.private
@@ -143,7 +142,6 @@ jobs:
         working-directory: w${{ github.run_id }}
         env:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
-          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
         run: ./.github/desktop/round.ps1 unsigned
       - *admit
       - name: Sign only the accepted desktop batch
@@ -152,7 +150,6 @@ jobs:
         timeout-minutes: 15
         env:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
-          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
         run: ./.github/desktop/round.ps1 unsigned -SignAfterAdmission
       - *admit
       - name: Verify timestamped archives and signed desktop consumers
@@ -161,7 +158,6 @@ jobs:
         working-directory: w${{ github.run_id }}
         env:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
-          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
         run: ./.github/desktop/round.ps1 signed
       - name: Recover interrupted Axiom handoff
         if: always() && steps.unsigned.outcome != 'skipped' && steps.unsigned.outcome != '' && steps.host.outcome == 'success'
@@ -293,7 +289,6 @@ jobs:
         shell: powershell
         env:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
-          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
         run: |
           & ./.github/desktop/readiness.ps1 -Recheck
           & ./.github/desktop/diagnostic.ps1 -Kind EXE
@@ -304,7 +299,6 @@ jobs:
         shell: powershell
         env:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
-          WINDOWS_SIGNER_SHA256: ${{ vars.AXIOM_WINDOWS_SIGNER_SHA256 }}
         run: |
           & ./.github/desktop/readiness.ps1 -Recheck
           & ./.github/desktop/diagnostic.ps1 -Kind DLL

@@ -56,7 +56,7 @@ RELEASE = frozenset({
 PR_PLAN_INPUTS = frozenset({
     "tools/ci/classify.py", "tools/ci/test_classify.py",
     "tools/ci/version_scope.py", "tools/ci/test_scope.py",
-    "tools/ci/pr_gate.py", "tools/ci/test_pr_gate.py",
+    "tools/ci/pr_gate.py", "tools/ci/test_pr_gate.py", "tools/ci/test_pr_no_mac.py",
     "tools/ci/impact.py", "tools/ci/test_impact.py",
     "tools/ci/targets.py", "tools/ci/test_targets.py", "tools/ci/policy/targets.json",
     "tools/ci/render_routes.py", "tools/ci/test_render_routes.py",

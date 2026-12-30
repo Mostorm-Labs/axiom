@@ -15,6 +15,21 @@ WORKFLOWS = ROOT / ".github/workflows"
 
 
 class ScopeTests(unittest.TestCase):
+    def test_version_sync_allows_monotonic_semver_only(self):
+        for candidate in ("2.12.3", "2.13.0", "3.0.0", "2.12.2"):
+            self.assertEqual(version.patch_pair("2.12.2", candidate), ("2.12.2", candidate))
+        for candidate in ("2.12.1", "02.13.0", "3.0.0-rc1"):
+            with self.assertRaises(ValueError):
+                version.patch_pair("2.12.2", candidate)
+
+    def test_historical_scope_preserves_original_patch_only_rule(self):
+        for candidate in ('2.12.2', '2.12.3'):
+            self.assertEqual(version.patch_pair('2.12.2', candidate, patch_only=True), ('2.12.2', candidate))
+        for candidate in ('2.13.0', '3.0.0', '2.12.4', '2.12.1'):
+            with self.subTest(candidate=candidate), self.assertRaises(ValueError):
+                version.patch_pair('2.12.2', candidate, patch_only=True)
+        self.assertEqual(version.patch_pair('2.12.2', '3.0.0'), ('2.12.2', '3.0.0'))
+
     def test_routing_union(self):
         remote = ["tools/windows-remote/build_rnw.ps1", "tools/release/tests/test_windows_remote_package.py"]
         self.assertEqual(classify(remote), {"windows_remote", "rn", "rnw"})

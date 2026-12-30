@@ -48,7 +48,7 @@ class Rehearsal(unittest.TestCase):
         for line in (checks + helper).splitlines():
             if 'Write-' in line or 'Out-File' in line or 'throw ' in line:
                 self.assertNotIn('$env:AXIOM_UI_SID', line)
-                self.assertNotIn('$env:WINDOWS_SIGNER_SHA256', line)
+                self.assertNotIn('$env:AXIOM_RUN_SIGNER_DIGEST', line)
         self.assertIn("if ($env:GITHUB_JOB -eq 'preflight') { return }", checks)
         self.assertIn('NOT RUN', checks)
         self.assertNotIn('autosign.ps1', checks.lower())

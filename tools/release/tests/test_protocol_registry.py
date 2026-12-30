@@ -22,6 +22,25 @@ class RegistryTests(unittest.TestCase):
   responses=iter([self.result('user'),self.result({'error':{'code':'E404'}},1),self.result({'name':r.NAME,'versions':['2.2.0'],'dist-tags':{'latest':'2.2.0'}}),self.result({}),self.result(self.value),self.result({'latest':'2.3.0'})])
   with patch.object(r,'npm',side_effect=lambda *args:next(responses)) as calls:self.assertEqual(r.publish_exact(self.p,'2.3.0','latest'),'published-and-verified');self.assertEqual(calls.call_count,6)
  @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
+ def test_empty_initialized_namespace_publishes_first_candidate_only_when_authorized(self):
+  missing=self.result({'error':{'code':'E404'}},1)
+  parent=self.result({'name':r.NAME,'versions':[],'dist-tags':{}})
+  with patch.object(r,'npm',side_effect=[self.result('user'),missing,parent]) as calls,self.assertRaises(RuntimeError):
+   r.publish_exact(self.p,'2.3.0','latest',allow_first=False)
+  self.assertEqual(calls.call_count,3)
+  responses=[self.result('user'),missing,parent,self.result({}),self.result(self.value),self.result({'latest':'2.3.0'})]
+  with patch.object(r,'npm',side_effect=responses) as calls:
+   self.assertEqual(r.publish_exact(self.p,'2.3.0','latest',allow_first=False,allow_empty=True,allow_newer_latest=True),'published-and-verified')
+   self.assertIn('--tag=latest',calls.call_args_list[3].args)
+  forbidden=self.result({'error':{'code':'E403'}},1)
+  with patch.object(r,'npm',side_effect=[self.result('user'),missing,parent,forbidden,missing]) as calls,self.assertRaises(RuntimeError):
+   r.publish_exact(self.p,'2.3.0','latest',allow_first=False,allow_empty=True)
+  self.assertEqual(calls.call_count,5)
+  hidden=self.result({'error':{'code':'E404'}},1)
+  with patch.object(r,'npm',side_effect=[self.result('user'),missing,hidden]) as calls,self.assertRaises(RuntimeError):
+   r.publish_exact(self.p,'2.3.0','latest',allow_first=False,allow_empty=True)
+  self.assertEqual(calls.call_count,3)
+ @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
  def test_identical_never_republishes(self):
   responses=iter([self.result('user'),self.result(self.value),self.result({'latest':'2.3.0'})])
   with patch.object(r,'npm',side_effect=lambda *args:next(responses)) as calls:self.assertEqual(r.publish_exact(self.p,'2.3.0','latest'),'already-published-identical');self.assertEqual(calls.call_count,3)
@@ -50,3 +69,34 @@ class RegistryTests(unittest.TestCase):
    with patch.object(r,'npm',side_effect=[self.result('user'),missing,parent]) as calls,self.assertRaises(RuntimeError):
     r.publish_exact(self.p,'2.3.0','latest')
    self.assertEqual(calls.call_count,3)
+ @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy','FIRST_PUBLISH':'@mostorm/axiom-protocol@2.3.0'})
+ def test_automatic_mode_rejects_unconfirmed_first_creation_even_with_legacy_override(self):
+  missing=self.result({'error':{'code':'E404'}},1)
+  with patch.object(r,'npm',side_effect=[self.result('user'),missing,missing]) as calls,self.assertRaises(RuntimeError):
+   r.publish_exact(self.p,'2.3.0','latest',allow_first=False)
+  self.assertEqual(calls.call_count,3)
+ @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
+ def test_identical_older_version_does_not_move_latest(self):
+  responses=iter([self.result('user'),self.result(self.value),self.result({'latest':'3.2.0'})])
+  with patch.object(r,'npm',side_effect=lambda *args:next(responses)) as calls:
+   self.assertEqual(r.publish_exact(self.p,'2.3.0','latest',allow_newer_latest=True),'already-published-identical')
+   self.assertEqual(calls.call_count,3)
+ @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
+ def test_missing_older_version_uses_unique_recovery_tag_without_moving_latest(self):
+  missing=self.result({'error':{'code':'E404'}},1)
+  parent=self.result({'name':r.NAME,'versions':['2.2.0','3.2.0'],'dist-tags':{'latest':'3.2.0'}})
+  responses=iter([self.result('user'),missing,parent,self.result({}),self.result(self.value),
+                  self.result({'latest':'3.2.0','axiom-recovery-42-1':'2.3.0'})])
+  with patch.object(r,'npm',side_effect=lambda *args:next(responses)) as calls:
+   self.assertEqual(r.publish_exact(self.p,'2.3.0','latest',allow_first=False,
+       recovery_tag='axiom-recovery-42-1',allow_newer_latest=True),'published-and-verified')
+  publish=calls.call_args_list[3].args
+  self.assertIn('--tag=axiom-recovery-42-1',publish)
+  self.assertNotIn('--tag=latest',publish)
+ @patch.dict(os.environ,{'NODE_AUTH_TOKEN':'dummy'})
+ def test_older_recovery_rejects_occupied_auxiliary_tag(self):
+  missing=self.result({'error':{'code':'E404'}},1)
+  parent=self.result({'name':r.NAME,'versions':['3.2.0'],'dist-tags':{'latest':'3.2.0','axiom-recovery-42-1':'1.0.0'}})
+  with patch.object(r,'npm',side_effect=[self.result('user'),missing,parent]) as calls,self.assertRaises(RuntimeError):
+   r.publish_exact(self.p,'2.3.0','latest',allow_first=False,recovery_tag='axiom-recovery-42-1',allow_newer_latest=True)
+  self.assertEqual(calls.call_count,3)

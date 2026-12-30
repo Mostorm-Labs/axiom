@@ -47,7 +47,7 @@ def powershell(args, directory):
     system = Path(e['SystemRoot'])/'System32'
     env = {k:e[k] for k in ('SystemRoot','USERPROFILE','APPDATA','LOCALAPPDATA','RUNNER_TEMP',
                             'GITHUB_RUN_ID','GITHUB_JOB','GITHUB_REF','RUNNER_NAME','COMPUTERNAME',
-                            'WINDOWS_SIGNER_SHA256')}
+                            'AXIOM_RUN_SIGNER_DIGEST')}
     env.update(TEMP=str(directory), TMP=str(directory), PATH=str(system), ComSpec=str(system/'cmd.exe'))
     label = 'batch' if args[0] == '-File' else ('DLL' if 'axiom.dll' in args[1] else 'EXE')
     try:
@@ -79,14 +79,14 @@ $ErrorActionPreference = 'Stop'
 try { $s = Get-AuthenticodeSignature -LiteralPath (Join-Path $PWD.Path 'TARGET') } catch { exit 51 }
 if ($s.Status -ne 'Valid' -or $s.SignatureType -ne 'Authenticode') { exit 52 }
 $hash = [Security.Cryptography.SHA256]::Create().ComputeHash($s.SignerCertificate.RawData)
-if ([BitConverter]::ToString($hash).Replace('-', '') -ine $env:WINDOWS_SIGNER_SHA256) { exit 54 }
+if ([BitConverter]::ToString($hash).Replace('-', '') -ine $env:AXIOM_RUN_SIGNER_DIGEST) { exit 54 }
 if (!$s.TimeStamperCertificate) { exit 53 }
 """.replace('TARGET', path.name)], path.parent)
 
 
 def sign_pair(root, repo, expected):
     e = os.environ
-    if (not qualified(e) or not re.fullmatch('[a-fA-F0-9]{64}', e.get('WINDOWS_SIGNER_SHA256',''))
+    if (not qualified(e) or not re.fullmatch('[a-fA-F0-9]{64}', e.get('AXIOM_RUN_SIGNER_DIGEST',''))
             or root != Path(e['RUNNER_TEMP'])/('sdk-'+e['GITHUB_RUN_ID'])
             or repo != Path(e['GITHUB_WORKSPACE'])/('w'+e['GITHUB_RUN_ID'])
             or any(p.resolve() != p for p in (root, repo))):

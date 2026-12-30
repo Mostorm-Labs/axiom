@@ -9,7 +9,7 @@ that release remain under its original owner.
 `tools/ci/classify.py` walks the merge-base diff including deletions and both
 sides of renames. It checks completeness against the event count and emits
 per-file reasons. Unknown paths select Web, while known files retain their existing lanes. An incomplete diff uses Web plus the known paths that can still be enumerated; a missing commit or unverifiable merge identity remains an error. Shared Runtime and SDK inputs select their consumers.
-Version PRs select Web only; ordinary PRs retain the per-file union.
+Version PRs select Web only; ordinary PRs retain the per-file union after projecting Mac work out. Apple changes run the Linux logical Apple contract, not native Apple builds. Manual verification and protected release Apple builds remain available.
 The gate rejects failed or cancelled dependencies, skipped required checks,
 and missing, stale or mismatched receipts. PR outputs cannot enter a release.
 
@@ -17,7 +17,7 @@ and missing, stale or mismatched receipts. PR outputs cannot enter a release.
 | --- | --- |
 | Web Demo server or process tests | Linux Web package, browser and external consumers, installed Web startup and HTTP responses on hosted Ubuntu |
 | Web SDK | Web package, consumers, plugin and MCP integration |
-| Native Headless service or ownership tests | Same-run Web archive, macOS Native SDK and real Headless tests, with installed Demo startup verified on Ubuntu |
+| Native Headless service or ownership tests | Web SDK checks; native Headless execution is outside PR automation |
 | MCP implementation | MCP against the same-run Web SDK. Live transport and wire inputs additionally exercise RNW |
 | Platform code | Owning platform, relevant RN adapter and platform checks. Windows DLL plus RNW uses one graph with two components |
 | Documentation | Documentation and whitespace checks |

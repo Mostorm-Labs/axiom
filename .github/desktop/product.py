@@ -14,7 +14,7 @@ def digest(data):
 
 def products(root, repo):
     e = os.environ
-    if (not qualified(e) or not re.fullmatch('[a-fA-F0-9]{64}', e.get('WINDOWS_SIGNER_SHA256', ''))
+    if (not qualified(e) or not re.fullmatch('[a-fA-F0-9]{64}', e.get('AXIOM_RUN_SIGNER_DIGEST', ''))
             or root != Path(e['RUNNER_TEMP'])/('sdk-'+e['GITHUB_RUN_ID'])
             or repo != Path(e['GITHUB_WORKSPACE'])/('w'+e['GITHUB_RUN_ID'])
             or any(p.resolve() != p for p in (root, repo, root/'product'))):

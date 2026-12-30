@@ -316,7 +316,7 @@ class Graph(unittest.TestCase):
     def test_policy_and_executor_boundaries(self):
         workflow = (ROOT / ".github/workflows/pr-gate.yml").read_text()
         self.assertEqual(workflow.count("name: Validate selected jobs"), 1)
-        self.assertIn('floor.get("targets", [])', workflow)
+        self.assertIn('set(floor["targets"]) <= set(plan["targets"])', workflow)
         self.assertIn("trusted executor or prerequisite changed", workflow)
         self.assertIn("target_linux", workflow.split("  pr-gate:")[-1].split("runs-on:")[0])
         for job, file in (("rnw", "p1-windows-native"), ("sdk", "ci-sdk"), ("mac", "pr-mac"),

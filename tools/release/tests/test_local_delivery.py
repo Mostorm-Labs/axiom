@@ -51,13 +51,14 @@ class DeliveryTest(TestCase):
             with self.assertRaises(ValueError):
                 delivery.verify_authenticode(io.BytesIO(b'unsigned'), '.exe')
             run.assert_not_called()
-            os.environ['WINDOWS_SIGNER_SHA256'] = 'a' * 64
+            os.environ['AXIOM_RUN_SIGNER_DIGEST'] = 'a' * 64
             run.side_effect = subprocess.CalledProcessError(1, 'powershell')
             with self.assertRaises(subprocess.CalledProcessError):
                 delivery.verify_authenticode(io.BytesIO(b'untrusted'), '.dll')
             script = run.call_args.args[0][-1]
             self.assertIn("Status -ne 'Valid'", script)
             self.assertIn('SignerCertificate.RawData', script)
+            self.assertIn('TimeStamperCertificate', script)
             self.assertTrue(run.call_args.kwargs['check'])
             self.assertNotIn('AXIOM_STORE_TOKEN', run.call_args.kwargs['env'])
             self.assertFalse(Path(run.call_args.kwargs['env']['PAYLOAD']).exists())

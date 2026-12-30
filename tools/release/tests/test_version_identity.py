@@ -64,8 +64,17 @@ class VersionIdentityTest(unittest.TestCase):
         from tools.release.version_identity import ci_build_number, require_fresh_build
         self.assertEqual(ci_build_number({'GITHUB_RUN_NUMBER': '71'}), 71)
         require_fresh_build({'GITHUB_RUN_ATTEMPT': '1'})
-        with self.assertRaisesRegex(ValueError, 'new workflow run'):
+        with self.assertRaisesRegex(ValueError, 'admitted automatic release attempt'):
             require_fresh_build({'GITHUB_RUN_ATTEMPT': '2'})
+        auto = {'GITHUB_RUN_ATTEMPT':'2', 'GITHUB_EVENT_NAME':'push', 'GITHUB_REPOSITORY':'Mostorm-Labs/axiom',
+                'GITHUB_REPOSITORY_ID':'1306396623', 'GITHUB_REF':'refs/tags/v3.1.0', 'AXIOM_AUTO_PRODUCER':'true'}
+        require_fresh_build(auto)
+        for tag in ('refs/tags/v2.12.3', 'refs/tags/v3.0.0'):
+            require_fresh_build(auto | {'GITHUB_REF':tag})
+        for changed in ({'GITHUB_EVENT_NAME':'pull_request'}, {'GITHUB_REF':'refs/heads/main'},
+                        {'GITHUB_RUN_ATTEMPT':'0'}, {'GITHUB_REPOSITORY':'other/repo'}):
+            with self.assertRaises(ValueError):
+                require_fresh_build(auto | changed)
         with self.assertRaises(ValueError):
             ci_build_number({'GITHUB_RUN_NUMBER': '0'})
 

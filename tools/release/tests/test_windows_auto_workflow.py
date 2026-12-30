@@ -1,0 +1,59 @@
+"""Run the automatic CI-01 admission wrapper against a fake local Python command."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[3]
+PWSH = shutil.which('pwsh')
+
+
+@unittest.skipUnless(PWSH, 'PowerShell is required for the CI-01 wrapper fixture')
+class AutomaticWindowsWorkflow(unittest.TestCase):
+    def run_step(self, succeed):
+        text = (ROOT/'.github/workflows/sdk-execute.yml').read_text()
+        body = text.split('      - &admit\n', 1)[1].split('        run: |\n', 1)[1].split('\n      - ', 1)[0]
+        script = '\n'.join(line[10:] for line in body.splitlines())+'\n'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'g42').mkdir()
+            step = root/'step.ps1'
+            step.write_text(script)
+            wrapper = root/'wrapper.ps1'
+            wrapper.write_text(r'''
+function global:python {
+    if ($env:GH_TOKEN -cne 'synthetic-token' -or $env:ADMISSION_TOKEN -or
+        (Get-Location).Path -cne (Join-Path $env:GITHUB_WORKSPACE 'g42')) { throw 'wrong scope' }
+    $global:LASTEXITCODE = if ($env:FAKE_SUCCEED -ceq 'true') { 0 } else { 1 }
+}
+$ok = $false
+try { . $env:TEST_STEP; $ok = $true } catch {}
+if (Test-Path Env:GH_TOKEN) { exit 11 }
+if (($env:FAKE_SUCCEED -ceq 'true') -ne $ok) { exit 12 }
+''')
+            output = root/'github-env'
+            env = os.environ | dict(GITHUB_WORKSPACE=str(root), GITHUB_RUN_ID='42', GITHUB_RUN_NUMBER='17',
+                GITHUB_SHA='a'*40, GITHUB_REF='refs/tags/v3.1.0', GITHUB_ENV=str(output),
+                AXIOM_AUTO_WINDOWS='true', ADMISSION_TOKEN='synthetic-token', TEST_STEP=str(step),
+                FAKE_SUCCEED=str(succeed).lower())
+            subprocess.run([PWSH, '-NoProfile', '-NonInteractive', '-File', str(wrapper)],
+                           check=True, env=env, capture_output=True, text=True, timeout=15)
+            return output.read_text(encoding='utf-8-sig') if output.exists() else ''
+
+    def test_success_writes_bound_proof_and_discards_token(self):
+        lines = self.run_step(True).splitlines()
+        values = dict(line.lstrip('\ufeff').split('=', 1) for line in lines)
+        self.assertEqual(values['CI01_ADMITTED'], '42/'+'a'*40)
+        self.assertEqual(json.loads(values['AXIOM_ADMISSION_PROOF']),
+                         dict(run=42, attempt=1, sha='a'*40, ref='refs/tags/v3.1.0', build=17))
+
+    def test_failed_admission_emits_no_proof(self):
+        self.assertEqual(self.run_step(False), '')
+
+
+if __name__ == '__main__':
+    unittest.main()

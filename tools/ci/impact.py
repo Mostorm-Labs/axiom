@@ -139,7 +139,7 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False, f
             fallback.append("no reviewed notification transition")
     # A concurrent base update can invalidate a previously clean version sync.
     versions = {r["path"] for r in old["reasons"] if r["rule"] == "reproduced patch metadata"}
-    if versions and versions != version_scope.reconstructed(paths, base, merge):
+    if versions and versions != version_scope.reconstructed(paths, base, merge, patch_only=frozen):
         fallback.append("merged metadata differs from deterministic reconstruction")
     else:
         versions.clear()
@@ -326,14 +326,20 @@ def version_pr_plan(plan, event):
     """A same-repository version PR uses only the Web SDK verification lane."""
     try:
         pr = event["pull_request"]
-        title = re.fullmatch(r"Axiom SDK v((?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2})", pr["title"])
         repo = event["repository"]["full_name"]
-        if (not title or repo != "Mostorm-Labs/axiom" or pr["base"]["ref"] != "main"
-                or pr["head"]["repo"]["full_name"] != repo
-                or pr["head"]["ref"] not in ("release/v" + title[1], "release-review/v" + title[1])):
+        if (repo != "Mostorm-Labs/axiom" or pr["base"]["ref"] != "main"
+                or pr["head"]["repo"]["full_name"] != repo):
             return plan
         identity = json.loads(git("show", plan["head"] + ":sdk/version.json"))
-        if identity.get("version") != title[1] or identity.get("buildNumber") != 0:
+        previous = json.loads(git("show", plan["ancestor"] + ":sdk/version.json"))
+        version, old = identity.get("version"), previous.get("version")
+        if (not isinstance(version, str) or not re.fullmatch(version_scope.SEMVER, version)
+                or not isinstance(old, str) or not re.fullmatch(version_scope.SEMVER, old)
+                or type(identity.get("buildNumber")) is not int or identity["buildNumber"] != 0
+                or tuple(map(int, version.split("."))) <= tuple(map(int, old.split(".")))):
+            return plan
+        paths = {item["path"] for item in plan["reasons"]}
+        if version_scope.VERSION not in paths or not version_scope.synchronized(paths, plan["ancestor"], plan["head"]):
             return plan
     except (KeyError, TypeError, ValueError, subprocess.SubprocessError):
         return plan
@@ -387,6 +393,25 @@ def apply_floor(result, floor):
     apple_targets.validate(result["apple_targets"], result["selected"], result["simulator"], result["targets"])
     result["mac"] = classify.mac_mode(set(result["selected"]))
     result["fallback"].append("bootstrap or policy change: union with trusted base")
+    return result
+
+
+
+def pr_dispatch(plan):
+    # Project historical obligations to the supported PR executors.
+    result = dict(plan)
+    selected = set(plan["selected"])
+    if selected & {"apple", "macos", "mac_host"}:
+        selected.add("core")
+    if "headless" in selected:
+        selected.add("web")
+    selected -= {"apple", "macos", "mac_host", "headless"}
+    tasks = {t for t in plan.get("targets", []) if targets.TASKS[t][0] != "mac" and t != "cli-posix"}
+    result.update(selected=sorted(selected or {"ci"}), targets=targets.validate(sorted(tasks), selected),
+                  simulator=False, apple_targets=[], mac="none")
+    result["groups"] = targets.groups(result["targets"])
+    result["execution"] = {t: plan.get("execution", {}).get(t, list(targets.TASKS[t]))
+                           for t in result["targets"]}
     return result
 
 
@@ -446,9 +471,9 @@ if __name__ == "__main__":
         replay(args.trusted_history)
     else:
         result = compare(*args.refs, mode=args.mode)
-        if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-            with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event_file:
-                result = version_pr_plan(result, json.load(event_file))
         if args.floor:
             apply_floor(result, json.loads(args.floor.read_text()))
+        if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+            with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event_file:
+                result = pr_dispatch(version_pr_plan(result, json.load(event_file)))
         print(json.dumps(result))
