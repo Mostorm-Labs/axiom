@@ -449,6 +449,10 @@ test('protected non-Apple work requires a hosted Linux x64 assignment before che
   const protoPub = {protocol_publish:'true'}
   const pubTag = {publish_release:'true', reviewed_sha:base.head_sha}
   const tagRef = 'refs/tags/v2.11.0'
+  const retry={AUTOMATIC_PRODUCER:'true',GITHUB_REF_PROTECTED:'false',MAC_JOB:'protocol-candidate'}
+  assert.deepEqual(await manualCheck(retry,pubTag,base.head_sha,tree,tagRef), {AXIOM_EXPECTED_TREE:tree})
+  await assert.rejects(manualCheck(retry,pubTag,base.head_sha,'bad',tagRef), /Untrusted protocol tag tree/)
+  await assert.rejects(manualCheck(retry,pubTag,'1'.repeat(40),tree,tagRef), /Release tag changed/)
   for (const [MAC_JOB, inputs, ref] of [
     ['protocol-candidate', protoVal, 'refs/heads/main'],
     ['protocol-candidate', {...protoVal, reviewed_sha:base.head_sha}, 'refs/heads/main'],

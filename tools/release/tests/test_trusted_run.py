@@ -1,5 +1,6 @@
 import copy
 import unittest
+from unittest.mock import patch
 
 from tools.release import trusted_run
 
@@ -180,6 +181,88 @@ class TrustedRun(unittest.TestCase):
         with self.assertRaises(ValueError):
             trusted_run.admit(self.event, 'windows', api=lambda path: copy.deepcopy(self.paths[path]), sleep=pauses.append)
         self.assertEqual(pauses, [1, 1])
+
+    def test_queued_run_requires_exact_running_assigned_job_and_safe_diagnostics(self):
+        self.paths['actions/runs/42']['status'] = 'queued'
+        run = lambda: trusted_run.admit(self.event, 'windows', api=lambda path: copy.deepcopy(self.paths[path]), sleep=lambda _:None)
+        self.assertEqual(run()['run'], 42)
+        for field, value in [('status', 'completed'), ('head_sha', 'f'*40), ('run_attempt', 2),
+                             ('runner_id', 465), ('runner_name', 'other')]:
+            job = self.jobs['jobs'][1]
+            with self.subTest(field=field), patch.dict(job, {field:value}), self.assertRaises(ValueError):
+                run()
+        for status in ('completed', 'cancelled', 'waiting'):
+            with patch.dict(self.paths['actions/runs/42'], {'status':status}), self.assertRaises(ValueError):
+                run()
+        self.assertEqual(trusted_run.safe_failure(ValueError('Untrusted release run')),
+                         'Release producer admission failed at run-metadata')
+        self.assertEqual(trusted_run.safe_failure(ValueError('sensitive fixture')),
+                         'Release producer admission failed at source-or-api')
+
+    def test_same_tag_retry_with_new_main_control_accepts_only_exact_active_source(self):
+        main = 'f' * 40
+        self.paths['branches/main']['commit']['sha'] = main
+        self.paths['actions/runs/42']['status'] = 'queued'
+        self.paths['actions/runs/42']['event'] = 'workflow_dispatch'
+        self.paths['compare/'+self.sha+'...'+main+'?per_page=1'] = {
+            'status':'ahead', 'base_commit':{'sha':self.sha}, 'merge_base_commit':{'sha':self.sha}}
+        event = self.event | {'event':'workflow_dispatch', 'control_sha':main,
+                 'dispatch_inputs':{'publish_release':'true', 'reviewed_sha':self.sha},
+                 'runner_name':'hosted', 'runner_environment':'github-hosted',
+                 'runner_os':'Linux', 'runner_arch':'X64'}
+        job = self.jobs['jobs'][1]
+        job.update(name='sdk / Build and verify web', runner_name='hosted', runner_id=9,
+                   runner_group_name='GitHub Actions', labels=['ubuntu-24.04'])
+        run = lambda ev, role: trusted_run.admit(ev, role, api=lambda path:copy.deepcopy(self.paths[path]), sleep=lambda _:None)
+        self.assertEqual(run(event, 'web')['sha'], self.sha)
+        for change in ({'sha':'e'*40}, {'control_sha':'e'*40},
+                       {'dispatch_inputs':{'publish_release':'true','reviewed_sha':'e'*40}},
+                       {'runner_name':'other'}):
+            with self.subTest(change=change), self.assertRaises((ValueError, KeyError)):
+                run(event | change, 'web')
+        job['name'] = 'sdk / native-sdk / source-auto / verify'
+        native = event | {'control_ref':'Mostorm-Labs/axiom/.github/workflows/release-native-source-auto.yml@refs/heads/main'}
+        self.assertEqual(run(native, 'native-source')['sha'], self.sha)
+
+    def test_recorded_252_same_tag_with_new_control_is_isolated_and_fail_closed(self):
+        # Public run identity from Build 252; API responses below are synthetic.
+        sha = '089070f23af15765d5c68cb00df914ecc040537e'
+        control = '416eac74562d42c0f3ee5cb02bb8fdc66d7bad46'
+        ref = 'refs/tags/v2.12.3'
+        run_id = 52806796455
+        run = copy.deepcopy(self.paths['actions/runs/42'])
+        run.update(id=run_id, run_number=252, head_sha=sha, head_branch='v2.12.3',
+                   event='workflow_dispatch', status='queued')
+        jobs = copy.deepcopy(self.jobs)
+        for job in jobs['jobs']:
+            job.update(run_id=run_id, head_sha=sha)
+        jobs['jobs'][1].update(name='sdk / Build and verify web', runner_name='hosted', runner_id=9,
+                               runner_group_name='GitHub Actions', labels=['ubuntu-24.04'])
+        paths = {
+            'actions/runs/'+str(run_id):run,
+            'branches/main':{'commit':{'sha':control}},
+            'compare/'+sha+'...'+control+'?per_page=1':{'status':'ahead','base_commit':{'sha':sha},
+                                                       'merge_base_commit':{'sha':sha}},
+            'git/ref/tags/v2.12.3':{'object':{'type':'tag','sha':self.tag_id}},
+            'git/tags/'+self.tag_id:{'tag':'v2.12.3','object':{'type':'commit','sha':sha}},
+            'collaborators/alice/permission':self.paths['collaborators/alice/permission'],
+            f'actions/runs/{run_id}/attempts/1/jobs?per_page=100&page=1':jobs,
+        }
+        event = self.event | dict(sha=sha, ref=ref, workflow_sha=sha,
+            workflow_ref='Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@'+ref,
+            control_sha=control, event='workflow_dispatch', run_id=run_id, build=252,
+            runner_name='hosted', runner_environment='github-hosted', runner_os='Linux', runner_arch='X64',
+            dispatch_inputs={'publish_release':'true','reviewed_sha':sha})
+        def admit(change=None):
+            return trusted_run.admit(event | (change or {}), 'web',
+                api=lambda path:copy.deepcopy(paths[path]), sleep=lambda _:None)
+        self.assertEqual(admit()['sha'], sha)
+        for change in ({'sha':'e'*40}, {'workflow_sha':'e'*40}, {'control_sha':'e'*40},
+                       {'dispatch_inputs':{'publish_release':'true','reviewed_sha':'e'*40}}):
+            with self.subTest(change=change), self.assertRaises((ValueError, KeyError)):
+                admit(change)
+        with patch.dict(jobs['jobs'][1], {'run_attempt':2}), self.assertRaises(ValueError):
+            admit()
 
     def test_main_can_advance_when_source_and_control_are_ancestors(self):
         main = 'f'*40
