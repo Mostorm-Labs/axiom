@@ -52,10 +52,25 @@ def candidate(base, current, pr):
     workflows = Path(".github/workflows")
     execute = (workflows / "sdk-execute.yml").read_text()
     wrapper = (workflows / "sdk-preview-release.yml").read_text()
+    route = (workflows / "sdk-route.yml").read_text()
+    generic_tag_guard = r"!/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(ref)"
     slot, = re.findall(r"^      (AXIOM_XFER_" + suffix + r"_[0-9A-F]{32}):$", execute, re.M)
     require(wrapper.count("      " + slot + ": ${{ secrets." + slot + " }}") == 1
             and all("axiom-" + role + "-" + suffix in execute for role in ("verify", "release", "transfer"))
-            and "refs/tags/v" + version in (workflows / "sdk-route.yml").read_text())
+            and ("refs/tags/v" + version in route or generic_tag_guard in route))
+
+
+def fixed_candidate(base, current, pr, paths):
+    """Validate a pure version sync without a version-specific transfer slot."""
+    from tools.ci.version_scope import synchronized, validate_checkout
+    validate_checkout()
+    version = current["version"]
+    require(current["buildNumber"] == 0 and not renewal(pr))
+    require(tuple(map(int, version.split("."))) > tuple(map(int, base["version"].split("."))))
+    identity(pr, version)
+    require(synchronized(paths, pr["base"]["sha"], pr["head"]["sha"]))
+    coordinates = registry.coordinates()
+    require(coordinates[registry.WEB] == version and coordinates[registry.PROTOCOL] == version)
 
 
 def preflight():
@@ -66,9 +81,17 @@ def preflight():
     previous = json.loads(subprocess.check_output(["git", "show", base + ":sdk/version.json"]))
     current = json.loads(Path("sdk/version.json").read_text())
     if renewal(pr) or previous["version"] != current["version"] or pr["head"]["ref"].startswith("release/v"):
-        candidate(previous, current, pr)
-        from tools.release.continuation import check_workflows
-        check_workflows(base, parents[0], 'v' + current['version'])
+        from tools.ci.version_scope import synchronized
+        raw = subprocess.check_output(["git", "--no-replace-objects", "diff", "--name-only", "-z",
+                                       "--no-ext-diff", "--no-textconv", "--no-renames", base, parents[2]])
+        require(raw and raw.endswith(b"\0"))
+        paths = [part.decode("utf-8") for part in raw[:-1].split(b"\0")]
+        if synchronized(paths, base, parents[2]):
+            fixed_candidate(previous, current, pr, paths)
+        else:
+            candidate(previous, current, pr)
+            from tools.release.continuation import check_workflows
+            check_workflows(base, parents[0], 'v' + current['version'])
 
 
 def independent(pr, head, reviews):

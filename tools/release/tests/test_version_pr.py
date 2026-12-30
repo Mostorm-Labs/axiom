@@ -72,6 +72,23 @@ class VersionPR(EvidenceFixture):
         with patch.dict(self.jobs[1], conclusion="failure"), self.assertRaises(ValueError):
             self.check()
 
+    def test_fixed_candidate_needs_only_exact_version_sync(self):
+        from tools.ci import version_scope
+        base = {"version": "1.2.2"}
+        current = {"version": "1.3.0", "buildNumber": 0}
+        pr = dict(self.pr, title="Axiom SDK v1.3.0", merged=False)
+        pr["head"] = dict(pr["head"], ref="release/v1.3.0")
+        coords = {gate.registry.WEB: "1.3.0", gate.registry.PROTOCOL: "1.3.0"}
+        with patch.object(version_scope, "validate_checkout"), \
+                patch.object(version_scope, "synchronized", return_value=True) as scope, \
+                patch.object(gate.registry, "coordinates", return_value=coords):
+            gate.fixed_candidate(base, current, pr, ["sdk/version.json"])
+            scope.assert_called_once_with(["sdk/version.json"], self.base, self.head)
+        with patch.object(version_scope, "validate_checkout"), \
+                patch.object(version_scope, "synchronized", return_value=False), \
+                patch.object(gate.registry, "coordinates", return_value=coords), self.assertRaises(ValueError):
+            gate.fixed_candidate(base, current, pr, ["sdk/version.json", "engine.cpp"])
+
     def test_maintainer_is_not_an_approval(self):
         permission = self.responses["collaborators/luckievan/permission"]
         self.check()
