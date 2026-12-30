@@ -8,8 +8,8 @@ that release remain under its original owner.
 
 `tools/ci/classify.py` walks the merge-base diff including deletions and both
 sides of renames. It checks completeness against the event count and emits
-per-file reasons. Unknown paths, missing commits and inconsistent or empty
-diffs select all lanes. Shared Runtime and SDK inputs select their consumers.
+per-file reasons. Unknown paths select Web, while known files retain their existing lanes. An incomplete diff uses Web plus the known paths that can still be enumerated; a missing commit or unverifiable merge identity remains an error. Shared Runtime and SDK inputs select their consumers.
+Version PRs select Web only; ordinary PRs retain the per-file union.
 The gate rejects failed or cancelled dependencies, skipped required checks,
 and missing, stale or mismatched receipts. PR outputs cannot enter a release.
 

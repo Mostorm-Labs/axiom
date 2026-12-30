@@ -3,6 +3,7 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -84,6 +85,17 @@ def notice(old, new, paths):
 
 
 def _historical(base, head, merge, count=None, mode="enabled", *, local=False, frozen=False):
+    # Frozen corpus checks must continue to use the policy that recorded it.
+    if frozen:
+        if __package__:
+            from . import legacy_classify as classify
+        else:
+            import legacy_classify as classify
+    else:
+        if __package__:
+            from . import classify
+        else:
+            import classify
     if mode not in {"legacy", "compare", "enabled"}:
         raise ValueError("unknown rollout mode")
     base, head, merge = map(revision, (base, head, merge))
@@ -91,15 +103,23 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False, f
         raise ValueError("tested merge parents do not match event")
     ancestor = classify.find_merge_base(base, head)
     old = classify.plan(base, head, count)
-    paths = [r["path"] for r in old["reasons"] if "path" in r]
-    if not paths or any("path" not in r for r in old["reasons"]):
-        raise ValueError("incomplete diff; refusing selection")
+    incomplete = not old["reasons"] or any("path" not in r for r in old["reasons"])
+    if incomplete:
+        # Recover whatever Git can enumerate, retaining its known owners and
+        # adding Web for the part the event count could not establish.
+        recovered = classify.plan(base, head, None)
+        if any("path" not in r for r in recovered["reasons"]):
+            recovered["reasons"] = []
+        old = recovered
+        old["selected"] = sorted(set(old["selected"]) | {"web"})
+    paths = [r["path"] for r in old["reasons"]]
+
     policy = sorted(p for p in paths if p.startswith("tools/ci/") or p in targets.EXECUTORS)
     modes = targets.configuration()
     tasks = set()
     replay_inputs = sorted(classify.PR_PLAN_INPUTS.intersection(paths))
     mode_changes = changed_planner_modes((ancestor, head, base, merge), replay_inputs)
-    fallback = []
+    fallback = ["incomplete diff: Web fallback"] if incomplete else []
     if policy:
         fallback.append("policy change: baseline floor")
     unknown = [r["path"] for r in old["reasons"] if set(r["lanes"]) == classify.LANES]
@@ -123,7 +143,7 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False, f
         versions.clear()
     required = set()
     held = set()
-    candidate = set()
+    candidate = {"web"} if incomplete else set()
     status = git("diff", "--name-status", "-M", "-z", ancestor, head, "--").decode().split("\0")
     reductions = (mode == "enabled" and not policy and not unknown and
                   len(status) == 2 * len(paths) + 1 and all(s == "M" for s in status[:-1:2])
@@ -300,6 +320,29 @@ def compare(base, head, merge, count=None, mode="enabled"):
     return plan
 
 
+def version_pr_plan(plan, event):
+    """A same-repository version PR uses only the Web SDK verification lane."""
+    try:
+        pr = event["pull_request"]
+        title = re.fullmatch(r"Axiom SDK v((?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2})", pr["title"])
+        repo = event["repository"]["full_name"]
+        if (not title or repo != "Mostorm-Labs/axiom" or pr["base"]["ref"] != "main"
+                or pr["head"]["repo"]["full_name"] != repo
+                or pr["head"]["ref"] not in ("release/v" + title[1], "release-review/v" + title[1])):
+            return plan
+        identity = json.loads(git("show", plan["head"] + ":sdk/version.json"))
+        if identity.get("version") != title[1] or identity.get("buildNumber") != 0:
+            return plan
+    except (KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        return plan
+    result = dict(plan)
+    result.update(selected=["web"], candidate=["web"], targets=[], groups=[], execution={},
+                  simulator=False, apple_targets=[], mac="none", version_pr=True)
+    result["added"] = sorted({"web"} - set(plan["baseline"]))
+    result["removed"] = sorted(set(plan["baseline"]) - {"web"})
+    return result
+
+
 def apply_floor(result, floor):
     """Use the trusted plan for the same diff, including pre-planner bases."""
     for key in ("base", "head", "ancestor", "merge", "tree"):
@@ -401,6 +444,9 @@ if __name__ == "__main__":
         replay(args.trusted_history)
     else:
         result = compare(*args.refs, mode=args.mode)
+        if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+            with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event_file:
+                result = version_pr_plan(result, json.load(event_file))
         if args.floor:
             apply_floor(result, json.loads(args.floor.read_text()))
         print(json.dumps(result))

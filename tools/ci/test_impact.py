@@ -81,6 +81,34 @@ class Repository(unittest.TestCase):
 
 
 class ImpactTests(Repository):
+    def test_incomplete_count_keeps_known_routes_and_adds_web(self):
+        self.write("docs/guide.md", "updated")
+        tip = self.commit()
+        plan = self.plan(self.tip, tip, count=2, current=True)
+        self.assertEqual(set(plan["selected"]), {"docs", "web"})
+
+    def test_unknown_path_preserves_known_routes(self):
+        self.write("mystery/thing.xyz", "new")
+        self.write("docs/guide.md", "updated")
+        tip = self.commit()
+        plan = self.plan(self.tip, tip, current=True)
+        self.assertEqual(set(plan["selected"]), {"docs", "web"})
+
+    def test_version_pr_projection_uses_web_and_rejects_other_metadata(self):
+        event = {"repository": {"full_name": "Mostorm-Labs/axiom"},
+                 "pull_request": {"title": "Axiom SDK v3.4.5", "draft": False,
+                                  "base": {"ref": "main"},
+                                  "head": {"ref": "release/v3.4.5", "repo": {"full_name": "Mostorm-Labs/axiom"}}}}
+        self.write("sdk/android/file.cpp", "platform")
+        self.write("sdk/version.json", '{"version":"3.4.5", "buildNumber":0}')
+        report = self.plan(self.tip, self.commit(), current=True)
+        self.assertEqual(api.version_pr_plan(report, event)["selected"], ["web"])
+        event["pull_request"]["head"]["ref"] = "feature/v3.4.5"
+        self.assertNotEqual(api.version_pr_plan(report, event)["selected"], ["web"])
+        event["pull_request"]["head"]["ref"] = "release/v3.4.6"
+        event["pull_request"]["title"] = "Axiom SDK v3.4.6"
+        self.assertNotEqual(api.version_pr_plan(report, event)["selected"], ["web"])
+
     def test_rotation_runs_apple_host_in_floor_and_candidate(self):
         paths = [api.classify.SDK_RELEASE, ".github/workflows/sdk-execute.yml",
                  "tools/release/tests/release-entry.test.cjs"]
@@ -132,11 +160,10 @@ class ImpactTests(Repository):
         result = self.plan(tip=self.commit())
         self.assertTrue(set(result["baseline"]) <= set(result["selected"]))
         self.write("mystery/run.py", "pass")
-        self.assertEqual(set(self.plan(tip=self.commit())["selected"]), api.classify.LANES)
+        self.assertTrue({"ci", "release", "web", "windows"} <= set(self.plan(tip=self.commit())["selected"]))
 
     def test_truncation_and_stale_merge(self):
-        with self.assertRaises(ValueError):
-            self.plan(count=2)
+        self.assertIn("web", self.plan(count=2)["selected"])
         with self.assertRaises(ValueError):
             api.compare(self.base, self.tip, self.tip)
 
@@ -270,7 +297,7 @@ class ImpactTests(Repository):
             ("sdk/react-native/windows/AxiomModule.h", {"ci", "rn", "rnw", "windows"}),
             ("sdk/native/src/metal_surface.mm", {"ci", "rn", "rnw", "windows", "apple", "macos", "android"}),
             ("tools/ci/policy/unknown.py", api.classify.CORE | {"ci", "infrastructure"}),
-            ("unregistered/new.py", api.classify.LANES),
+            ("unregistered/new.py", {"ci", "web"}),
         ):
             with self.subTest(path=path):
                 self.write(path, "consumer")

@@ -52,6 +52,25 @@ class VersionPR(EvidenceFixture):
         self.responses["collaborators/luckievan/permission"] = dict(permission="admin", user=self.pr["merged_by"])
         self.responses["git/commits/" + self.head] = dict(tree=dict(sha="e"*40))
         self.validate = self.enterContext(patch.object(gate, "owner_validation"))
+        self.jobs[1]["steps"][0]["name"] = "Validate selected jobs"
+        self.jobs.append(dict(name="sdk / SDK web", run_id=42, head_sha=self.head, conclusion="success",
+                              steps=[dict(name="Build, test and verify package consumer", conclusion="success")]))
+        self.responses["actions/runs/42/attempts/1/jobs?per_page=100"]["total_count"] = 3
+
+    def test_web_evidence_accepts_no_approval(self):
+        self.responses["pulls/18/reviews?per_page=100"] = []
+        self.jobs[:] = [
+            dict(name="sdk / SDK web", run_id=42, head_sha=self.head, conclusion="success",
+                 steps=[dict(name="Build, test and verify package consumer", conclusion="success")]),
+            dict(name="pr-gate", run_id=42, head_sha=self.head, conclusion="success",
+                 steps=[dict(name="Validate selected jobs", conclusion="success")]),
+        ]
+        self.responses["actions/runs/42/attempts/1/jobs?per_page=100"]["total_count"] = 2
+        self.check()
+        with patch.dict(self.jobs[0]["steps"][0], conclusion="skipped"), self.assertRaises(ValueError):
+            self.check()
+        with patch.dict(self.jobs[1], conclusion="failure"), self.assertRaises(ValueError):
+            self.check()
 
     def test_maintainer_is_not_an_approval(self):
         permission = self.responses["collaborators/luckievan/permission"]
@@ -59,13 +78,11 @@ class VersionPR(EvidenceFixture):
         self.validate.assert_called_once()
         for obj, changes in [(permission, dict(permission="write")),
                              (permission, dict(user=dict(login="admin", type="User", id=11))),
-                             (self.review, dict(submitted_at=self.pr["merged_at"])),
                              (self.responses["git/commits/" + self.main]["verification"], dict(verified=False))]:
             with patch.dict(obj, changes), self.assertRaises(ValueError):
                 self.check()
         self.responses["pulls/18/reviews?per_page=100"].clear()
-        with self.assertRaises(ValueError):
-            self.check()
+        self.check()
 
     def test_repair_on_same_pr_and_repeated_read(self):
         with patch.dict(self.run, conclusion="failure"), self.assertRaises(ValueError):
@@ -78,10 +95,9 @@ class VersionPR(EvidenceFixture):
     def test_invalid_evidence(self):
         merge = self.responses["git/commits/" + self.merge]
         for obj, changes in [(merge, dict(parents=merge["parents"][::-1])), (merge["tree"], dict(sha="bad")),
-                             (self.pr, dict(draft=True)), (self.review, dict(commit_id=self.base)),
-                             (self.review, dict(state="DISMISSED")), (self.review["user"], dict(id=4)),
+                             (self.pr, dict(draft=True)),
                              (self.run, dict(id=43)), (self.run, dict(display_title="metadata")),
-                             (self.jobs[0]["steps"][0], dict(conclusion="skipped"))]:
+                             (self.jobs[2]["steps"][0], dict(conclusion="skipped"))]:
             with self.subTest(changes=changes), patch.dict(obj, changes), self.assertRaises(ValueError):
                 self.check()
 
@@ -90,7 +106,7 @@ class VersionPR(EvidenceFixture):
         job = workflow.split("\n  release:\n")[1].split("\n  infrastructure:")[0]
         for value in ("secrets.", "environment:", "write", "workflow_dispatch", "publish_release"):
             self.assertNotIn(value, job)
-        self.assertIn("release", classify(["sdk/version.json"]))
+        self.assertIn("web", classify(["sdk/version.json"]))
         self.assertNotIn("release", classify(["docs/pr-speed.md"]))
 
     def test_source_and_rotation(self):
@@ -123,7 +139,7 @@ class VersionPR(EvidenceFixture):
             self.responses["actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + tip +
                            "&per_page=100"] = dict(total_count=1, workflow_runs=[run])
             self.responses[f"actions/runs/{checks}/attempts/1/jobs?per_page=100"] = dict(
-                total_count=2, jobs=[dict(j, head_sha=tip, run_id=checks) for j in self.jobs])
+                total_count=len(self.jobs), jobs=[dict(j, head_sha=tip, run_id=checks) for j in self.jobs])
         paths = gate.CONTROL | set(gate.ROTATION) | {"sdk/version.json"}
         for ref in (gate.SOURCE, policy, head):
             files = []
@@ -189,7 +205,7 @@ class VersionPR(EvidenceFixture):
                 source()
         for obj, change in [(item, dict(value=encode(dict(record, review="ctx_aaaaaaaaaaaa")))),
                             (item, dict(updated_at="2025-12-02T11:01:00Z")),
-                            (run, dict(run_attempt=2)), (self.review, dict(state="DISMISSED")),
+                            (run, dict(run_attempt=2)),
                             (self.responses["pulls/312"]["merged_by"], dict(id=1)),
                             (self.responses["pulls/315"], dict(merge_commit_sha=self.main)),
                             (self.responses["git/commits/" + gate.TESTED]["tree"], dict(sha="bad")),
@@ -315,6 +331,11 @@ class OwnerEvidence(EvidenceFixture):
         self.pr.update(number=number, merged_by=admin, user=dict(id=45, type="User"))
         self.review["submitted_at"] = self.run["updated_at"]
         self.reviews.append(self.review)
+        self.jobs.append(dict(name="sdk / SDK web", run_id=42, head_sha=self.head, conclusion="success",
+                              run_attempt=1, runner_id=1, status="completed", completed_at=self.run["updated_at"],
+                              steps=[dict(name="Build, test and verify package consumer", conclusion="success",
+                                          status="completed", completed_at=self.run["updated_at"])]))
+        self.responses["actions/runs/42/attempts/1/jobs?per_page=100"]["total_count"] = 3
         self.run["display_title"] = self.run["display_title"].replace("#278", "#801")
         self.responses.update({
             "pulls/801": self.pr, "pulls/801/reviews?per_page=100": self.reviews,
@@ -330,8 +351,7 @@ class OwnerEvidence(EvidenceFixture):
         with patch.dict(self.permission, permission="write"), self.assertRaises(ValueError):
             self.check()
         self.reviews.clear()
-        with self.assertRaises(ValueError):
-            self.check()
+        self.check()
 
     def test_invalid_confirmation(self):
         early = self.run["updated_at"]

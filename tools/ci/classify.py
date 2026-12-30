@@ -8,7 +8,7 @@ import sys
 LANES = frozenset({"web_server", "rnw", "windows_remote", "cli", "headless", "skia_tests", "identity", "mac_host", "rn", "macos", "live", "docs", "skill", "plugin", "mcp", "protocol_package",
                    "core", "web", "windows", "android", "apple", "ci", "release",
                    "infrastructure", "semantic_producer", "skia_producer"})
-# Exercise the shipping consumers before signing, even for a reproduced version-only diff.
+# PR verification for reproduced version metadata; formal release has separate gates.
 VERSION_CHECKS = frozenset({"web"})
 WEB = frozenset({"web", "plugin", "mcp"})
 NATIVE = frozenset({"windows", "android", "apple", "rn"})
