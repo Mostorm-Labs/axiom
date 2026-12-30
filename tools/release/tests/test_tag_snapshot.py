@@ -39,7 +39,9 @@ class TagSnapshot(unittest.TestCase):
         }
         for name in tag_admission.FIXED_ENVIRONMENTS:
             self.paths["environments/" + name] = fixture.args["environment"] | {"name": name}
-            self.paths["environments/" + name + "/deployment-branch-policies?per_page=100"] = fixture.args["policies"]
+            self.paths["environments/" + name + "/deployment-branch-policies?per_page=100"] = (
+                {"total_count": 1, "branch_policies":[{"name":"main", "type":"branch"}]}
+                if name == 'axiom-release-recovery' else fixture.args["policies"])
 
     def run_snapshot(self, event=None):
         def read(path):

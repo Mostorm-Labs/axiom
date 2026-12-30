@@ -23,8 +23,8 @@ def collect(event, *, api):
                 or not re.fullmatch('refs/tags/v' + tag_admission.SEMVER, ref)
                 or type(event['run_id']) is not int or event['run_id'] < 1
                 or type(event['source_run']) is not int or event['source_run'] < 1
-                or event['run_id'] == event['source_run'] or event['attempt'] != 1
-                or type(event['attempt']) is not int or event['actor'] != event['triggering_actor']
+                or event['run_id'] == event['source_run'] or type(event['attempt']) is not int
+                or event['attempt'] < 1 or event['actor'] != event['triggering_actor']
                 or type(event['actor_id']) is not int or event['actor_id'] < 1):
             raise ValueError('Untrusted recovery invocation')
         version_release.maintainer(api, {'login':event['actor'], 'id':event['actor_id'], 'type':'User'})
@@ -35,18 +35,18 @@ def collect(event, *, api):
         current = api('actions/runs/' + str(event['run_id']))
         if (current['id'] != event['run_id'] or current['path'] != '.github/workflows/release-recovery.yml'
                 or current['event'] != 'workflow_dispatch' or current['head_branch'] != 'main'
-                or current['head_sha'] != control or current['run_attempt'] != 1 or current['status'] != 'in_progress'
+                or current['head_sha'] != control or current['run_attempt'] != event['attempt'] or current['status'] != 'in_progress'
                 or current['repository']['id'] != tag_admission.REPOSITORY_ID
                 or current['head_repository']['id'] != tag_admission.REPOSITORY_ID
                 or current['actor']['id'] != event['actor_id'] or current['triggering_actor']['id'] != event['actor_id']
                 or current['actor']['login'] != event['actor'] or current['triggering_actor']['login'] != event['actor']):
             raise ValueError('Untrusted recovery run')
-        jobs = recovery_state.items(api, f"actions/runs/{event['run_id']}/attempts/1/jobs", 'jobs')
+        jobs = recovery_state.items(api, f"actions/runs/{event['run_id']}/attempts/{event['attempt']}/jobs", 'jobs')
         current_jobs = [job for job in jobs if job['name'] == 'Resume same-batch publication']
         if len(current_jobs) != 1:
             raise ValueError('Missing or ambiguous recovery job')
         job = current_jobs[0]
-        if (job['status'] != 'in_progress' or job['run_id'] != event['run_id'] or job['run_attempt'] != 1
+        if (job['status'] != 'in_progress' or job['run_id'] != event['run_id'] or job['run_attempt'] != event['attempt']
                 or job['head_sha'] != control or job['runner_name'] != event['runner_name']
                 or type(job['runner_id']) is not int or job['runner_id'] < 1
                 or job['runner_group_name'] != 'GitHub Actions' or 'ubuntu-24.04' not in job['labels']

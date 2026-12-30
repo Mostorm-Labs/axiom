@@ -55,6 +55,15 @@ class RecoveryAdmissionTests(unittest.TestCase):
         self.paths['compare/'+'a'*40+'...'+'b'*40+'?per_page=1']['status'] = 'diverged'
         with self.assertRaises(ValueError): self.collect()
 
+    def test_recovery_job_can_retry_with_same_original_batch(self):
+        self.paths['actions/runs/43']['run_attempt'] = 2
+        jobs = copy.deepcopy(self.paths['actions/runs/43/attempts/1/jobs?per_page=100&page=1'])
+        jobs['jobs'][0]['run_attempt'] = 2
+        self.paths['actions/runs/43/attempts/2/jobs?per_page=100&page=1'] = jobs
+        self.assertEqual(self.collect(self.event | {'attempt':2})[0]['run'], 42)
+        jobs['jobs'][0]['run_attempt'] = 1
+        with self.assertRaises(ValueError): self.collect(self.event | {'attempt':2})
+
     def test_dispatch_inputs_require_explicit_source_tag_and_sha(self):
         with tempfile.TemporaryDirectory() as directory:
             event = Path(directory)/'event.json'
