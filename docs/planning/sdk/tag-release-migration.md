@@ -81,6 +81,9 @@ approved policy returns `03`; another selection leaves the producer skipped and
 blocks the delivery gate. CI-01 keeps its existing exclusive job and verifies
 the unsigned batch before waiting for the same-run regression, while 03 checks
 its runner identity, reserved marker and capacity before compilation.
+The shadow owner and G0 route first authenticate the same-run source and assigned
+host; owner selection is independent of regression, while G0 requires the
+matching common regression proof. The legacy route remains in use otherwise.
 
 The prospective `parallel_policy.py` models read-only Web and Protocol work,
 unsigned CI-01 work and Apple/Android work on `mac-ci-arm64-03-Gin` alongside

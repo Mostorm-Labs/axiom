@@ -40,9 +40,9 @@ jobs:
       contents: read
     timeout-minutes: 120
     outputs:
-      owner: ${{ steps.bind.outputs.owner }}
-      selector: ${{ steps.bind.outputs.selector }}
-      policy: ${{ steps.bind.outputs.policy }}
+      owner: ${{ steps.bind_auto.outputs.owner || steps.bind.outputs.owner }}
+      selector: ${{ steps.bind_auto.outputs.selector || steps.bind.outputs.selector }}
+      policy: ${{ steps.bind_auto.outputs.policy || steps.bind.outputs.policy }}
     env:
       ROLE: ${{ inputs.role }}
       CADENCE: ${{ inputs.cadence }}
@@ -57,6 +57,7 @@ jobs:
     steps:
       - id: bind
         name: Require this release and its completed regression before checkout
+        if: vars.AXIOM_RELEASE_SHADOW != 'true'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         env:
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
@@ -116,6 +117,27 @@ jobs:
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
           PRODUCER_ROLE: ${{ inputs.role == 'g0' && 'g0' || 'owner' }}
         run: python3 -m tools.release.trusted_run "$PRODUCER_ROLE"
+      - id: bind_auto
+        name: Bind admitted route and regression (shadow)
+        if: vars.AXIOM_RELEASE_SHADOW == 'true'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          FORMAL: ${{ inputs.formal && !inputs.preview }}
+          POLICY: ${{ inputs.policy }}
+          PROOF: ${{ inputs.evidence }}
+        with:
+          script: |
+            const {ROLE, CADENCE, FORMAL, POLICY, PROOF} = process.env
+            const early = ROLE === 'owner-preflight'
+            if (!['owner-preflight', 'owner', 'g0'].includes(ROLE) || FORMAL !== 'true' ||
+                POLICY !== 'hosted' || CADENCE !== 'RELEASE' ||
+                (early ? PROOF !== '' : PROOF !== ['common', context.runId, 1, context.sha, context.ref].join(':')))
+              throw Error('Invalid admitted route or regression proof')
+            if (ROLE !== 'g0') {
+              core.setOutput('owner', 'hosted')
+              core.setOutput('policy', 'hosted')
+              core.setOutput('selector', JSON.stringify('ubuntu-24.04'))
+            }
       - if: inputs.role != 'owner' && inputs.role != 'owner-preflight'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:

@@ -5,6 +5,9 @@ const yaml = fs.readFileSync(require.resolve('../workflows/sdk-route.yml'),'utf8
 const script = yaml.split('          script: |\n')[1].split(/\n      - /)[0]
 const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor
 const evaluate = new AsyncFunction('github','context','core','process',script)
+const shadowJob = yaml.split('name: Bind admitted route and regression (shadow)')[1]
+const shadowScript = shadowJob.split('          script: |\n')[1].split(/\n      - /)[0]
+const evaluateShadow = new AsyncFunction('context','core','process',shadowScript)
 const sha = 'a'.repeat(40), ref = 'refs/tags/v3.1.0'
 const context = {repo:{owner:'Mostorm-Labs',repo:'axiom'},ref,sha,runId:42,actor:'luckievan',eventName:'push'}
 const env = {ROLE:'owner-preflight', PROTECTED:'true', FORMAL:'true', POLICY:'hosted', CADENCE:'RELEASE',
@@ -45,4 +48,18 @@ test('trusted owner routing is independent of regression and cannot authorize si
   assert.doesNotMatch(owner,/needs\.regression-proof/)
   assert.match(workflow,/\(github.event_name != 'push' \|\| needs.identity.outputs.apple == '03'\)/)
   assert.match(workflow,/needs: \[identity, mac-owner, build, build-windows, validate-windows, windows-relay, native-sdk, apple-relay, release-conformance, release-semantic, protocol-candidate, protocol-check, regression-proof\]/)
+})
+test('admitted shadow route requires the same-run regression for conformance',async()=>{
+  assert.ok(yaml.indexOf('Verify hosted route source and admission (shadow)') <
+            yaml.indexOf('Bind admitted route and regression (shadow)'))
+  const outputs={}
+  const core={setOutput:(key,value)=>outputs[key]=value}
+  const values={ROLE:'owner-preflight',CADENCE:'RELEASE',FORMAL:'true',POLICY:'hosted',PROOF:''}
+  await evaluateShadow(context,core,{env:values})
+  assert.deepEqual(outputs,{owner:'hosted',policy:'hosted',selector:'"ubuntu-24.04"'})
+  const proof=['common',42,1,sha,ref].join(':')
+  await evaluateShadow(context,core,{env:{...values,ROLE:'g0',PROOF:proof}})
+  for (const change of [{ROLE:'g0'}, {ROLE:'g0',PROOF:proof.replace(':1:',':2:')},
+    {FORMAL:'false'}, {POLICY:'02'}, {ROLE:'unsupported'}])
+    await assert.rejects(evaluateShadow(context,core,{env:{...values,...change}}))
 })
