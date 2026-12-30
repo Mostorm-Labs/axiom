@@ -18,7 +18,12 @@ class TestRouting(TestCase):
             self.assertNotIn('self-hosted', block)
         self.assertEqual(workflow.count('actions: write'), 1)
         self.assertIn('permissions: &queue-permissions\n      actions: write\n      contents: read\n    uses: ./.github/workflows/sdk-route.yml', workflow)
-        self.assertEqual(workflow.count('actions/upload-artifact'), 4)
+        self.assertEqual(workflow.count('actions/upload-artifact'), 5)
+        manifest = workflow.split('      - name: Retain immutable verified batch manifest', 1)[1].split('      - name:', 1)[0]
+        self.assertIn("github.event_name == 'push'", manifest)
+        self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true'", manifest)
+        self.assertIn('name: axiom-release-batch.json', manifest)
+        self.assertNotIn('secrets.', manifest)
         self.assertEqual(workflow.count('actions/download-artifact'), 0)
         self.assertIn('Verified protocol SHA256', workflow)
         for job in ['publish', 'publish-npm', 'publish-mcp']:
