@@ -23,6 +23,10 @@ class PackageInventory(unittest.TestCase):
             package_inventory.verify(release, digests, REVISION, version, 71)
             self.assertTrue((release / "release.json").is_file())
             with self.assertRaises(ValueError):
+                package_inventory.verify(release, digests, REVISION, version, 71)
+            (release / "release.json").unlink()
+            (release / "SHA256SUMS").unlink()
+            with self.assertRaises(ValueError):
                 package_inventory.verify(release, digests, "e" * 40, version, 71)
             with self.assertRaises(ValueError):
                 package_inventory.verify(release, digests, REVISION, version, 72)

@@ -22,6 +22,10 @@ def verify(directory, digests, revision, version, build_number):
             or set(digests) != EXPECTED):
         raise ValueError("Invalid package scope or source")
     build = identity(version, build_number)
+    for name in ("SHA256SUMS", "release.json"):
+        path = root / name
+        if path.exists() or path.is_symlink():
+            raise ValueError("Release metadata path already exists")
 
     def check():
         if {p.name for p in root.glob("*.zip")} != EXPECTED:
