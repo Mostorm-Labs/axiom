@@ -139,7 +139,7 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False, f
             fallback.append("no reviewed notification transition")
     # A concurrent base update can invalidate a previously clean version sync.
     versions = {r["path"] for r in old["reasons"] if r["rule"] == "reproduced patch metadata"}
-    if versions and versions != version_scope.reconstructed(paths, base, merge):
+    if versions and versions != version_scope.reconstructed(paths, base, merge, patch_only=frozen):
         fallback.append("merged metadata differs from deterministic reconstruction")
     else:
         versions.clear()

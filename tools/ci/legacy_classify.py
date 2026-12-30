@@ -435,7 +435,7 @@ def plan(base, head, count=None):
             from .version_scope import CANDIDATES, reconstructed
         else:
             from version_scope import CANDIDATES, reconstructed
-        version = reconstructed(paths, ancestor, head)
+        version = reconstructed(paths, ancestor, head, patch_only=True)
         server = server_checks_only(paths, ancestor, head)
         selected = set()
         rotation = {SDK_RELEASE, ".github/workflows/sdk-execute.yml",
