@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 
-from tools.release import fixed_config, registry_preflight, tag_admission, version_pr
+from tools.release import fixed_config, pagination, registry_preflight, tag_admission, version_pr
 
 
 
@@ -60,12 +60,8 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
             raise ValueError("Untrusted release run")
         # Old completed attempts do not forbid a fresh Build. Another live run
         # for the same tag would race external publication, so reject it.
-        history = api("actions/workflows/sdk-preview-release.yml/runs?head_sha="
-                      + context["sha"] + "&per_page=100")
-        runs = history["workflow_runs"]
-        if (not isinstance(runs, list) or type(history["total_count"]) is not int
-                or history["total_count"] != len(runs) or len(runs) >= 100):
-            raise ValueError("Incomplete release run history")
+        runs = pagination.collect(api, "actions/workflows/sdk-preview-release.yml/runs?head_sha="
+                                  + context["sha"] + "&per_page=100", "workflow_runs")
         matches = [entry for entry in runs if entry.get("head_branch") == tag]
         if (sum(type(entry.get("id")) is int and entry["id"] == event["run_id"] for entry in matches) != 1
                 or any(type(entry.get("id")) is not int or entry.get("status") not in
@@ -80,13 +76,15 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
         main = api("branches/main")["commit"]["sha"]
         for source in {context["sha"], event["control_sha"]}:
             require_ancestor(api, source, main)
-        pulls = api("commits/" + context["sha"] + "/pulls")
+        pulls = pagination.collect(api, "commits/" + context["sha"] + "/pulls?per_page=100")
         if len(pulls) != 1:
             raise ValueError("Expected one associated version PR")
         pr = api("pulls/" + str(pulls[0]["number"]))
         head = pr["head"]["sha"]
-        runs = api("actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + head + "&per_page=100")
-        run = version_release.latest_verification(runs, pr["number"], pr["base"]["sha"])
+        runs = pagination.collect(api, "actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha="
+                                  + head + "&per_page=100", "workflow_runs")
+        run = version_release.latest_verification({"workflow_runs": runs, "total_count": len(runs)},
+                                                  pr["number"], pr["base"]["sha"])
         parts = run["display_title"].split()
         if (len(parts) != 7 or parts[:3] != ["verify", "#" + str(pr["number"]), "main"]
                 or parts[3] != pr["base"]["sha"] or not re.fullmatch(tag_admission.SHA, parts[4])
@@ -99,9 +97,7 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
             tag_admission.protected_environment(info, policies, name)
             environments[name] = (info, policies)
         environment, policy = environments[tag_admission.ENVIRONMENT]
-        releases = api("releases?per_page=100")
-        if not isinstance(releases, list) or len(releases) >= 100:
-            raise ValueError("Incomplete release listing")
+        releases = pagination.collect(api, "releases?per_page=100")
         packages = registry_preflight.coordinates_at(context['sha'])
         statuses = registry_check(packages, "")
         result = tag_admission.admit(context=context, tag_object=tag_object, main_sha=main, main_contains_sha=True, version=tag[1:],

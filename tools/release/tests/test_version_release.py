@@ -24,7 +24,7 @@ class GenericVersionEvidence(unittest.TestCase):
                                           tree={'sha': 'e'*40}, verification={'verified': True}),
             'git/commits/'+self.tested: dict(sha=self.tested, parents=[{'sha': self.base}, {'sha': self.head}],
                                              tree={'sha': 'e'*40}),
-            'commits/'+self.sha+'/pulls': [{'number': 12}], 'pulls/12': self.pr,
+            'commits/'+self.sha+'/pulls?per_page=100': [{'number': 12}], 'pulls/12': self.pr,
             'collaborators/alice/permission': {'user': self.user, 'permission': 'maintain'},
             'pulls/12/reviews?per_page=100': [],
             'actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha='+self.head+'&per_page=100':

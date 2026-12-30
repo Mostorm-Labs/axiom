@@ -30,7 +30,7 @@ class TagSnapshot(unittest.TestCase):
             "git/ref/tags/v3.1.0": {"object": {"type": "tag", "sha": "e" * 40}},
             "git/tags/" + "e" * 40: fixture.args["tag_object"],
             "branches/main": {"commit": {"sha": sha}},
-            "commits/" + sha + "/pulls": [{"number": 18}],
+            "commits/" + sha + "/pulls?per_page=100": [{"number": 18}],
             "pulls/18": {"number": 18, "head": {"sha": head}, "base": {"sha": base}},
             "actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + head + "&per_page=100":
                 {"total_count": 1, "workflow_runs": [{"run_number": 1, "id": 17,
@@ -117,7 +117,7 @@ class TagSnapshot(unittest.TestCase):
 
     def test_rejects_incomplete_or_forged_snapshots(self):
         for path, value in (("branches/main", {"commit": {"sha": "f" * 40}}),
-                            ("commits/" + self.fixture.sha + "/pulls", []),
+                            ("commits/" + self.fixture.sha + "/pulls?per_page=100", []),
                             ("environments/axiom-release-producer", {}),
                             ("releases?per_page=100", [{}] * 100)):
             previous = self.paths[path]

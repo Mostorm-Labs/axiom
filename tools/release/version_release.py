@@ -6,7 +6,7 @@ while binding the tested merge and source tree to the exact tagged commit.
 """
 import re
 
-from tools.release import version_pr
+from tools.release import pagination, version_pr
 
 
 
@@ -38,7 +38,7 @@ def latest_verification(history, number, base):
     """Select the latest verification of this PR/base, excluding metadata runs."""
     try:
         runs = history['workflow_runs']
-        version_pr.require(isinstance(runs, list) and runs and len(runs) < 100
+        version_pr.require(isinstance(runs, list) and runs
                            and type(history['total_count']) is int
                            and history['total_count'] == len(runs)
                            and type(number) is int and number > 0
@@ -70,7 +70,7 @@ def evidence(sha, tested, checks, version, *, api=None):
                            and tested_commit['sha'] == tested
                            and [item['sha'] for item in tested_commit['parents']] == [base, head]
                            and tested_commit['tree']['sha'] == commit['tree']['sha'])
-        pulls = api('commits/' + sha + '/pulls')
+        pulls = pagination.collect(api, 'commits/' + sha + '/pulls?per_page=100')
         version_pr.require(isinstance(pulls, list) and len(pulls) == 1)
         number = pulls[0]['number']
         version_pr.require(type(number) is int and number > 0)
@@ -80,10 +80,11 @@ def evidence(sha, tested, checks, version, *, api=None):
         version_pr.require(pr['merged'] is True and pr['merge_commit_sha'] == sha
                            and pr['base']['sha'] == base and pr['head']['sha'] == head)
         maintainer(api, pr['merged_by'])
-        reviews = api('pulls/' + str(pr['number']) + '/reviews?per_page=100')
-        version_pr.require(isinstance(reviews, list) and len(reviews) < 100)
+        reviews = pagination.collect(api, 'pulls/' + str(pr['number']) + '/reviews?per_page=100')
         version_pr.independent(pr, head, reviews)  # Unresolved changes veto.
-        history = api('actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=' + head + '&per_page=100')
+        history_path = 'actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=' + head + '&per_page=100'
+        all_runs = pagination.collect(api, history_path, 'workflow_runs')
+        history = {'workflow_runs': all_runs, 'total_count': len(all_runs)}
         run = latest_verification(history, number, base)
         attempt = run['run_attempt']
         parts = run['display_title'].split()
@@ -96,9 +97,7 @@ def evidence(sha, tested, checks, version, *, api=None):
                            and run['status'] == 'completed' and run['conclusion'] == 'success'
                            and run['display_title'].startswith(f"verify #{pr['number']} main {base} {tested} ")
                            and version_pr.utc(run['updated_at']) < version_pr.utc(pr['merged_at']))
-        listing = api(f'actions/runs/{checks}/attempts/{attempt}/jobs?per_page=100')
-        jobs = listing['jobs']
-        version_pr.require(isinstance(jobs, list) and len(jobs) < 100 and listing['total_count'] == len(jobs))
+        jobs = pagination.collect(api, f'actions/runs/{checks}/attempts/{attempt}/jobs?per_page=100', 'jobs')
         for name, step_name in (('sdk / SDK web', 'Build, test and verify package consumer'),
                                 ('pr-gate', 'Validate selected jobs')):
             matches = [job for job in jobs if job['name'] == name]
