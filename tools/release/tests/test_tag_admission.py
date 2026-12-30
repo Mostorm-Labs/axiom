@@ -24,18 +24,18 @@ class TagAdmission(unittest.TestCase):
                        "source": tag_admission.REPOSITORY, "bypass_actors": [],
                        "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
                        "rules": [{"type": "update"}, {"type": "deletion"}]}],
-            releases=[], package_status={key + "@" + value: "available" for key, value in self.coordinates.items()},
-            evidence=lambda sha, tested, checks, version: (self.base, self.pr))
+            releases=[], package_status={key + "@" + value: "available" for key, value in self.coordinates.items()})
 
     def admit(self, args=None):
-        with patch.object(registry_preflight, "coordinates", return_value=self.coordinates):
+        with patch.object(registry_preflight, "coordinates", return_value=self.coordinates), \
+                patch.object(tag_admission.version_pr, "evidence", return_value=(self.base, self.pr)):
             return tag_admission.admit(**(args or self.args))
 
     def test_success_uses_exact_version_pr_evidence(self):
-        observed = []
-        self.args["evidence"] = lambda *args: (observed.append(args) or (self.base, self.pr))
-        self.assertEqual(self.admit()["sha"], self.sha)
-        self.assertEqual(observed, [(self.sha, self.tested, 17, "3.1.0")])
+        with patch.object(registry_preflight, "coordinates", return_value=self.coordinates), \
+                patch.object(tag_admission.version_pr, "evidence", return_value=(self.base, self.pr)) as evidence:
+            self.assertEqual(tag_admission.admit(**self.args)["sha"], self.sha)
+            evidence.assert_called_once_with(self.sha, self.tested, 17, "3.1.0")
 
     def test_rejects_untrusted_invocations_and_identity(self):
         for key, value in (("event", "workflow_dispatch"), ("ref", "refs/heads/main"),
@@ -78,12 +78,11 @@ class TagAdmission(unittest.TestCase):
     def test_pr_verifier_failure_and_unrelated_merge_rejected(self):
         def reject(*_):
             raise ValueError("PR verification failed")
-        self.args["evidence"] = reject
-        with self.assertRaises(ValueError):
-            self.admit()
-        self.args["evidence"] = lambda *_: (self.base, {**self.pr, "merge_commit_sha": "d" * 40})
-        with self.assertRaises(ValueError):
-            self.admit()
+        with patch.object(registry_preflight, "coordinates", return_value=self.coordinates):
+            with patch.object(tag_admission.version_pr, "evidence", side_effect=reject), self.assertRaises(ValueError):
+                tag_admission.admit(**self.args)
+            with patch.object(tag_admission.version_pr, "evidence", return_value=(self.base, {**self.pr, "merge_commit_sha": "d" * 40})), self.assertRaises(ValueError):
+                tag_admission.admit(**self.args)
 
 
 if __name__ == "__main__":

@@ -12,8 +12,7 @@ from pathlib import Path
 from tools.release import registry_preflight, tag_admission, version_pr
 
 
-def collect(*, event, api=version_pr.api, evidence=version_pr.evidence,
-            registry_check=registry_preflight.check):
+def collect(*, event, api=version_pr.api, registry_check=registry_preflight.check):
     try:
         context = dict(repository=event["repository"], repository_id=event["repository_id"],
                        event=event["event"], ref=event["ref"], ref_protected=event["ref_protected"],
@@ -78,8 +77,7 @@ def collect(*, event, api=version_pr.api, evidence=version_pr.evidence,
         statuses = registry_check(packages, "")
         return tag_admission.admit(context=context, tag_object=tag_object, main_sha=main, version=tag[1:],
                                    tested=parts[4], checks=run["id"], environment=environment,
-                                   policies=policy, rulesets=rulesets, releases=releases,
-                                   package_status=statuses, evidence=evidence)
+                                   policies=policy, rulesets=rulesets, releases=releases, package_status=statuses)
     except (KeyError, TypeError, IndexError, AttributeError) as error:
         raise ValueError("Missing or malformed release snapshot") from error
 

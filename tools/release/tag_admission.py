@@ -1,7 +1,7 @@
 """Read-only admission for a future protected tag release.
 
-Callers must fetch complete, authenticated API snapshots and pass the existing
-version PR evidence verifier. This module never creates a release or tag.
+Callers must fetch complete, authenticated API snapshots. The existing version
+PR evidence verifier is always invoked. This module never creates a release or tag.
 It is not connected to the production workflow yet.
 """
 import re
@@ -43,7 +43,7 @@ def immutable_tags(rulesets):
 
 
 def admit(*, context, tag_object, main_sha, version, tested, checks, environment,
-          policies, rulesets, releases, package_status, evidence=version_pr.evidence):
+          policies, rulesets, releases, package_status):
     """Validate an exact tag, reviewed PR, environment, and unpublished coordinates.
 
     ``releases`` must be a complete list; ``package_status`` maps every package
@@ -70,7 +70,7 @@ def admit(*, context, tag_object, main_sha, version, tested, checks, environment
         require(coordinates[registry_preflight.WEB] == version
                 and coordinates[registry_preflight.PROTOCOL] == version)
         require(package_status == {name + "@" + value: "available" for name, value in coordinates.items()})
-        base, pr = evidence(sha, tested, checks, version)
+        base, pr = version_pr.evidence(sha, tested, checks, version)
         require(re.fullmatch(SHA, base) is not None and pr["merged"] is True
                 and pr["merge_commit_sha"] == sha and pr["base"]["ref"] == "main")
         return {"version": version, "sha": sha, "tested": tested, "checks": checks}
