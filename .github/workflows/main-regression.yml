@@ -14,8 +14,11 @@ permissions:
 jobs:
   admit:
     runs-on: ubuntu-24.04
+    outputs:
+      source_proof: ${{ steps.trusted_source.outputs.producer_proof }}
     steps:
       - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        if: github.event_name != 'push' || vars.AXIOM_RELEASE_SHADOW != 'true'
         env:
           CONTROL: ${{ fromJSON(toJSON(job)).workflow_sha }}
         with:
@@ -45,6 +48,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: tools
       - name: Verify regression source and admission (shadow)
+        id: trusted_source
         if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
         working-directory: g${{ github.run_id }}
         env:
@@ -172,4 +176,6 @@ jobs:
           STAGED: ${{ github.event_name == 'push' }}
           RESULTS: ${{ toJSON(needs) }}
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          SOURCE_PROOF: ${{ needs.admit.outputs.source_proof }}
+          SHADOW: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
         run: python3 -I tools/ci/check_regression.py

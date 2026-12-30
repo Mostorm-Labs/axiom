@@ -59,7 +59,11 @@ not allocate a runner or prove capacity. CI-01, 03 and the hosted Web, Protocol,
 regression and routing jobs run it from a separate main-control checkout only
 when the shadow flag is enabled. Existing host, capacity and concurrency checks
 remain. This is
-an additional check on the old path, not yet the new production routing.
+an additional check on the old path, not yet the new production routing. In
+shadow mode the regression gate accepts a later main only after the trusted
+source job binds the exact tag, run, attempt and Build; it still rejects moved
+tags, failed regression and mismatched evidence. The remaining production
+identity and routing gates have not yet been converted.
 
 ## Parallel execution design
 

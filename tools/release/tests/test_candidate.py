@@ -34,6 +34,24 @@ class Candidate(TestCase):
                 if state != jobs[name]["result"]:
                     self.assertIsNone(check_regression.check(jobs | {name: jobs[name] | {"result": state}}, env))
 
+    def test_shadow_regression_uses_verified_source_after_main_advances(self):
+        env = dict(ENV, STAGED='true', SHADOW='true', CONTROL_SHA='b'*40, GITHUB_RUN_NUMBER='71')
+        jobs = {job: dict(result='success') for job in check_regression.REQUIRED}
+        for job in ('apple', 'native', 'web', 'windows'):
+            jobs[job]['result'] = 'skipped'
+        jobs['route_mac']['outputs'] = dict(target='hosted')
+        source = dict(run=int(RUN), attempt=1, sha=SHA, ref=TAG, build=71)
+        env['SOURCE_PROOF'] = json.dumps(source)
+        self.assertEqual(check_regression.check(jobs, env), 'common:' + PROOF)
+        for change in ({'run': int(RUN)+1}, {'attempt': 2}, {'attempt': True}, {'sha':'c'*40},
+                       {'ref':'refs/tags/v9.9.9'}, {'build': 72}):
+            with self.subTest(change=change):
+                self.assertIsNone(check_regression.check(jobs, env | {'SOURCE_PROOF': json.dumps(source | change)}))
+        for invalid in ('', '{}', 'not json'):
+            self.assertIsNone(check_regression.check(jobs, env | {'SOURCE_PROOF': invalid}))
+        self.assertIsNone(check_regression.check(jobs, env | {'SHADOW': 'false'}))
+        self.assertIsNone(check_regression.check(jobs | {'admit': {'result':'failure'}}, env))
+
     def test_local_apple_identity_only_grants_producer_staging(self):
         from tools.release import age_tool, apple_source
         for identity, scope, name in [('490','02','mac-ci-arm64-02'), ('666','03','mac-ci-arm64-03-Gin')]:

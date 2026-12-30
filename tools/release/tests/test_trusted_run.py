@@ -73,6 +73,13 @@ class TrustedRun(unittest.TestCase):
             self.assertIn(role, body)
             self.assertIn('Control cleanup failed', body)
             self.assertNotIn('secrets.', body)
+        regression = (root/'main-regression.yml').read_text()
+        admit = regression.split('  admit:\n', 1)[1].split('  route_mac:\n', 1)[0]
+        gate = regression.split('  gate:\n', 1)[1]
+        self.assertIn('source_proof: ${{ steps.trusted_source.outputs.producer_proof }}', admit)
+        self.assertIn("if: github.event_name != 'push' || vars.AXIOM_RELEASE_SHADOW != 'true'", admit)
+        self.assertLess(admit.index('id: trusted_source'), admit.index('python3 -m tools.release.trusted_run regression'))
+        self.assertIn('SOURCE_PROOF: ${{ needs.admit.outputs.source_proof }}', gate)
 
     def test_exact_admitted_source_and_host(self):
         self.assertEqual(self.admit()['run'], 42)

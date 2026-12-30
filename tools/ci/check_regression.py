@@ -26,8 +26,21 @@ def check(jobs, env):
     if any(jobs[k].get('result') != v for k, v in expected.items()):
         return None
     run, attempt, sha, ref = (env.get('GITHUB_' + key, '') for key in ('RUN_ID', 'RUN_ATTEMPT', 'SHA', 'REF'))
-    if (not re.fullmatch('[1-9][0-9]*', run) or attempt != '1' or sha != env.get('CONTROL_SHA')
+    if (not re.fullmatch('[1-9][0-9]*', run) or attempt != '1'
             or not re.fullmatch('[0-9a-f]{40}', sha) or not re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', ref)):
+        return None
+    if env.get('SHADOW') == 'true':
+        try:
+            build = env['GITHUB_RUN_NUMBER']
+            source = json.loads(env['SOURCE_PROOF'])
+            if (not staged or not re.fullmatch('[1-9][0-9]*', build)
+                    or not isinstance(source, dict)
+                    or any(type(source.get(key)) is not int for key in ('run', 'attempt', 'build'))
+                    or source != dict(run=int(run), attempt=int(attempt), sha=sha, ref=ref, build=int(build))):
+                return None
+        except (KeyError, TypeError, ValueError):
+            return None
+    elif sha != env.get('CONTROL_SHA'):
         return None
     proof = ':'.join((run, attempt, sha, ref))
     if staged:
