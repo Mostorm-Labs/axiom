@@ -1,4 +1,5 @@
 """Read-only automatic producer admission; no network or signing material."""
+import os
 import unittest
 from unittest.mock import patch
 
@@ -41,6 +42,18 @@ class AutomaticExchange(unittest.TestCase):
                 patch.object(trusted_run, 'admit', side_effect=ValueError('not admitted')), \
                 patch('tools.release.github_read.GitHubRead'):
             self.assertFalse(exchange.automatic_producer(self.env, 'web'))
+
+    def test_packet_binding_requires_live_automatic_admission(self):
+        files = {'axiom-sdk-js.zip':'d'*64}
+        with patch.dict(os.environ, self.env, clear=True), \
+                patch.object(trusted_run, 'event_from_environment', return_value=self.event), \
+                patch.object(trusted_run, 'admit', return_value=self.proof), \
+                patch('tools.release.github_read.GitHubRead'), \
+                patch('tools.release.candidate.contract', return_value='fixture'):
+            self.assertEqual(exchange.binding('web', files)['digests'], files)
+            with patch.object(trusted_run, 'admit', side_effect=ValueError('wrong job')):
+                with self.assertRaises(ValueError):
+                    exchange.binding('web', files)
 
 
 if __name__ == '__main__':
