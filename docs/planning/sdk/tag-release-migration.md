@@ -64,6 +64,12 @@ validated with local fixtures and have not been run on 03 or CI-01.
 Manual publication modes no longer select the release owner; manual validation
 remains available.
 
+`fixed_config.py` resolves the public age recipient and optional MCP scope only
+after source admission. The private age identity must be provisioned separately
+in the fixed receiving environment; the existing offline restore compares the
+identity-derived recipient with the admitted public value. This fixed-key
+configuration is not yet used by the production tag path.
+
 The optional `tag-admission-shadow.yml` is called from a tag push
 only when `AXIOM_RELEASE_SHADOW` is `true`. It checks the trusted main control
 revision before checkout, holds read-only GitHub permissions, and receives only
@@ -84,6 +90,9 @@ authorized rehearsal; no branch, PR or manual event can run the shadow job.
   administrator bypass and exactly one custom tag deployment policy named
   `v*`; provision a separately scoped read-only `AXIOM_REGISTRY_READ_TOKEN`.
   Verify environment, branch, tag, and token restrictions through the live API.
+  Configure the fixed public `AXIOM_RELEASE_RECIPIENT` in preflight and its
+  matching private identity only in the receiving environment; do not expose
+  that identity to builders.
 - Establish fixed protected signing and publisher environments, narrow GitHub
   permissions, approved signing identities and independent registry readback.
   No publication token may be given to the admission or untrusted build jobs.

@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 
-from tools.release import registry_preflight, tag_admission, version_pr
+from tools.release import fixed_config, registry_preflight, tag_admission, version_pr
 
 
 def collect(*, event, api=version_pr.api, registry_check=registry_preflight.check):
@@ -121,6 +121,7 @@ def write_proof(event, result, output):
 if __name__ == "__main__":
     event = event_from_environment(os.environ)
     result = collect(event=event)
+    result.update(fixed_config.resolve(event, result, os.environ.get("AXIOM_RELEASE_RECIPIENT", "")))
     if os.environ.get("GITHUB_OUTPUT"):
         write_proof(event, result, os.environ["GITHUB_OUTPUT"])
     print("Read-only admission passed for", result["version"], result["sha"])
