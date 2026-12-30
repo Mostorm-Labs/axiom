@@ -218,6 +218,12 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
     for (const upload of text.split('uses: actions/upload-artifact@').slice(1)) {
       const step=upload.split('\n      - ')[0]
       assert.match(step,/^[a-f0-9]{40}\n/)
+      if (text === sdk && step.includes('name: axiom-release-batch.json')) {
+        assert.match(step,/path: \$\{\{ steps\.batch_manifest\.outputs\.manifest \}\}/)
+        assert.match(step,/if-no-files-found: error[\s\S]*overwrite: false[\s\S]*retention-days: 7/)
+        assert.doesNotMatch(step,/secrets\.|sealed\.age/)
+        continue
+      }
       if (text === rn && !step.includes('sealed.age')) {
         assert.match(step,/path: (w\$\{\{ github.run_id \}\}\/out\/install-(ios-(simulator-)?arm64|android-(x86_64|arm64-v8a))\/native-manifest.json|a\$\{\{ github.run_id \}\}\/verification\/evidence\/g0\/gt-g0-13)\n/)
         assert.match(step,/retention-days: 1(?:\n|$)/)

@@ -48,10 +48,9 @@ unbound draft requires investigation, not automatic overwrite.
 `round_evidence.py` derives recovery facts from the exact run, actor and
 completed producer, regression, G0, protocol, package verification, manifest
 and cleanup jobs. It checks actual CI-01/03 assignments and producer step order,
-including the regression wait before signing or native staging. This verifier
-is still prospective: the current verify job does not emit its expected
-manifest steps, and package signatures and artifact bytes remain independent
-requirements.
+including the regression wait before signing or native staging. This verifier is still prospective. The current verify job emits the
+manifest only when the shadow flag is enabled; that output is not a publication
+gate. Package signatures and artifact bytes remain independent requirements.
 
 `trusted_run.py` supplies a read-only, prospective producer admission check:
 it verifies the permitted actor, original run, source and control ancestry,

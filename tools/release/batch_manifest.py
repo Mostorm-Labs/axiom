@@ -63,3 +63,31 @@ def verify(*, identity, digests, expected, job, artifact, receipt, download, rel
         return {key: identity[key] for key in ('run', 'attempt', 'sha', 'ref', 'build')}
     except (KeyError, TypeError, AttributeError, zipfile.BadZipFile) as error:
         raise ValueError('Malformed manifest evidence') from error
+
+
+def write_verified(directory, output, *, identity, digests, expected):
+    """Create the manifest only after re-reading every already verified asset."""
+    import hashlib
+    import os
+    from pathlib import Path
+    root, target = Path(directory), Path(output)
+    if not root.is_dir() or root.is_symlink() or target.exists() or target.is_symlink():
+        raise ValueError('Invalid manifest staging path')
+    data = contents(identity, digests, expected)
+    for name in sorted(expected):
+        path = root/name
+        if path.is_symlink():
+            raise ValueError('Unsafe verified asset')
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+        except OSError:
+            raise ValueError('Cannot open verified asset') from None
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError('Unsafe verified asset')
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != digests[name]:
+                raise ValueError('Verified asset changed before manifest')
+    with target.open('xb') as stream:
+        stream.write(data)
+    return data

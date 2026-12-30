@@ -38,6 +38,29 @@ class BatchManifest(unittest.TestCase):
         self.assertEqual(result['run'], 42)
         self.assertEqual(result['build'], 250)
 
+    def test_write_requires_exact_unchanged_assets_and_never_overwrites(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            payload = {'sdk.zip':b'sdk', 'demo.zip':b'demo'}
+            digests = {name:hashlib.sha256(data).hexdigest() for name,data in payload.items()}
+            for name, data in payload.items():
+                (root/name).write_bytes(data)
+            output = root/'batch.json'
+            data = manifest.write_verified(root, output, identity=self.identity,
+                                           digests=digests, expected=set(digests))
+            self.assertEqual(output.read_bytes(), data)
+            with self.assertRaises(ValueError):
+                manifest.write_verified(root, output, identity=self.identity,
+                                        digests=digests, expected=set(digests))
+            output.unlink()
+            (root/'sdk.zip').write_bytes(b'changed')
+            with self.assertRaises(ValueError):
+                manifest.write_verified(root, output, identity=self.identity,
+                                        digests=digests, expected=set(digests))
+            self.assertFalse(output.exists())
+
     def test_untrusted_manifest_source_and_release_content_rejected(self):
         for change in ({'release_asset': b'forged'}, {'download': lambda _: b'forged'},
                        {'job': self.job | {'run_id': 43}}, {'job': self.job | {'run_attempt': 2}},
