@@ -30,6 +30,16 @@ reuses the existing SDK, Demo and native package verification. The local
 digests and fixture packages, and deliberately never authorizes publication.
 It does not prove product signatures, registry access or live runner behavior.
 
+`upload_resume.py` is a local, read-only recovery planner. It accepts only a
+verified original run/attempt/SHA/tag/Build and exact package digest set, then
+selects missing assets in a draft. A foreign batch, mismatched existing bytes,
+missing authenticated batch binding, incomplete listing or any attempted change
+to a published release fails closed. The caller must authenticate the draft's
+batch binding against the original same-run manifest and retrieve those original
+artifacts; a plain caller-supplied JSON field is not evidence. The actual
+uploader, manifest binding and external readback are not connected yet. An
+unbound draft requires investigation, not automatic overwrite.
+
 ## Parallel execution design
 
 After source and release identity checks, the protected push owner now selects
