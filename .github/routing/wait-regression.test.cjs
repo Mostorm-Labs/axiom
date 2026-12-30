@@ -1,0 +1,32 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const wait = require('./wait-regression.cjs')
+const sha = 'a'.repeat(40), ref = 'refs/tags/v3.1.0'
+const context = {repo:{owner:'Mostorm-Labs',repo:'axiom'}, ref, sha, runId:42, actor:'luckievan', eventName:'push'}
+const run = {id:42,path:'.github/workflows/sdk-preview-release.yml',event:'push',run_attempt:1,run_number:250,
+  head_sha:sha,head_branch:'v3.1.0',repository:{id:1306396623},head_repository:{id:1306396623},
+  actor:{login:'luckievan'},triggering_actor:{login:'luckievan'},status:'in_progress'}
+const job = {id:7,name:'sdk / regression-proof',run_id:42,run_attempt:1,head_sha:sha,status:'completed',
+  conclusion:'success',runner_id:1,steps:[{name:'Bind regression to this SDK candidate',status:'completed',conclusion:'success'}]}
+function fixture({runChange={}, jobs=[job], commit=sha}={}) {
+  let waits=0
+  const github={rest:{actions:{getWorkflowRun:async()=>({data:{...run,...runChange}}),
+    listJobsForWorkflowRunAttempt:async()=>({data:{total_count:jobs.length,jobs}})},
+    repos:{getCommit:async()=>({data:{sha:commit}})}}}
+  return {github,context,build:250,rounds:2,sleep:async ms=>{assert.equal(ms,30000);++waits},waits:()=>waits}
+}
+test('accepts exact successful same-run proof',async()=>{
+  const args=fixture()
+  assert.equal(await wait(args),['common',42,1,sha,ref].join(':'))
+})
+test('failure, cancellation, stale results and drift never authorize',async()=>{
+  for (const change of [{conclusion:'failure'},{conclusion:'cancelled'},{run_attempt:2},{head_sha:'b'.repeat(40)},
+    {runner_id:0},{steps:[]},{steps:[{...job.steps[0],conclusion:'skipped'}]}])
+    await assert.rejects(wait(fixture({jobs:[{...job,...change}]})))
+  await assert.rejects(wait(fixture({commit:'b'.repeat(40)})))
+  await assert.rejects(wait(fixture({runChange:{run_number:251}})))
+  await assert.rejects(wait(fixture({jobs:[job,{...job,id:8}]})))
+  const pending=fixture({jobs:[]})
+  await assert.rejects(wait(pending),/deadline/)
+  assert.equal(pending.waits(),1)
+})
