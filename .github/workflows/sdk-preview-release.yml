@@ -35,6 +35,7 @@ on:
           - 'off'
           - validate
           - publish
+          - single
       publish_release:
         description: 'Publish an unpublished vX.Y.Z candidate using this new run/build number (tag ref required)'
         type: boolean
@@ -53,7 +54,7 @@ permissions:
 jobs:
   sdk:
     name: sdk
-    if: github.ref != 'refs/heads/web-release/2.12.0' && !inputs.web_only && github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
+    if: inputs.web_preview != 'single' && github.ref != 'refs/heads/web-release/2.12.0' && !inputs.web_only && github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1
     permissions:
       pull-requests: read
       actions: write
@@ -88,6 +89,37 @@ jobs:
       web_preview: ${{ inputs.web_preview || 'off' }}
       publish_release: ${{ inputs.publish_release || false }}
       browser_probe_only: ${{ inputs.browser_probe_only || false }}
+
+  preview-source:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.web_preview == 'single' &&
+      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
+      github.ref == 'refs/heads/web-release/2.12.0' && github.ref_protected &&
+      github.actor == 'luckievan' && github.triggering_actor == github.actor &&
+      github.run_attempt == 1 && inputs.reviewed_sha == github.sha &&
+      !inputs.web_only && !inputs.publish_release && !inputs.browser_probe_only &&
+      !inputs.protocol_validate && !inputs.protocol_publish &&
+      !inputs.protocol_source_run && !inputs.protocol_source_revision
+    permissions:
+      contents: read
+      actions: read
+    uses: Mostorm-Labs/axiom/.github/workflows/release-source.yml@main
+    with:
+      entry: sdk
+      revision: ${{ inputs.reviewed_sha }}
+
+  single-preview:
+    needs: preview-source
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      deployments: read
+    uses: Mostorm-Labs/axiom/.github/workflows/single-preview.yml@main
+    secrets:
+      AXIOM_NPM_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+    with:
+      revision: ${{ inputs.reviewed_sha }}
 
   web-only:
     if: >-
