@@ -48,21 +48,40 @@ def collect(*, identity, facts, digests, expected, api, artifact_bytes, asset_by
         if (tag_object['tag'] != tag or tag_object['object']['type'] != 'commit'
                 or tag_object['object']['sha'] != identity['sha']):
             raise ValueError('Release tag changed')
-        release = api('releases/tags/' + tag)
-        if type(release['id']) is not int or release['id'] < 1 or release['tag_name'] != tag:
+        # The by-tag endpoint documents published releases only. A token with
+        # push access must list releases to see drafts before recovery.
+        releases = items(api, 'releases')
+        matches = [item for item in releases if item['tag_name'] == tag]
+        if len(matches) != 1:
+            raise ValueError('Missing or ambiguous release')
+        release = matches[0]
+        data = batch_manifest.contents(identity, digests, expected)
+        body = release['body']
+        if (type(release['id']) is not int or release['id'] < 1 or release['tag_name'] != tag
+                or release['name'] != f"Axiom SDK {identity['version']}.{identity['build']}"
+                or release['target_commitish'] != identity['sha'] or release['prerelease'] is not False
+                or release['author']['login'] != 'github-actions[bot]' or release['author']['id'] != 41898282
+                or not isinstance(body, str) or body != batch_manifest.release_body(identity, data)):
             raise ValueError('Invalid release identity')
         assets = items(api, 'releases/' + str(release['id']) + '/assets')
         names = [item['name'] for item in assets]
         if len(names) != len(set(names)):
             raise ValueError('Duplicate release asset')
         matches = [item for item in assets if item['name'] == batch_manifest.NAME]
-        if (len(matches) != 1 or matches[0]['state'] != 'uploaded' or type(matches[0]['size']) is not int
-                or not 0 < matches[0]['size'] <= 65536):
-            raise ValueError('Missing release batch manifest')
-        remote = asset_bytes(matches[0]['id'])
-        if (not isinstance(remote, bytes) or len(remote) != matches[0]['size']
-                or matches[0]['digest'] != 'sha256:' + hashlib.sha256(remote).hexdigest()):
-            raise ValueError('Release manifest digest mismatch')
+        if not matches:
+            if release['draft'] is not True or assets:
+                raise ValueError('Missing release batch manifest')
+            # The marker is accepted only for an empty draft and only after the
+            # immutable same-run Actions artifact is authenticated below.
+            remote = data
+        else:
+            if (len(matches) != 1 or matches[0]['state'] != 'uploaded' or type(matches[0]['size']) is not int
+                    or not 0 < matches[0]['size'] <= 65536):
+                raise ValueError('Missing release batch manifest')
+            remote = asset_bytes(matches[0]['id'])
+            if (not isinstance(remote, bytes) or len(remote) != matches[0]['size']
+                    or matches[0]['digest'] != 'sha256:' + hashlib.sha256(remote).hexdigest()):
+                raise ValueError('Release manifest digest mismatch')
         jobs = items(api, f"actions/runs/{identity['run']}/attempts/{identity['attempt']}/jobs", 'jobs')
         verify_jobs = [job for job in jobs if job['name'] == 'sdk / verify-release']
         if len(verify_jobs) != 1:

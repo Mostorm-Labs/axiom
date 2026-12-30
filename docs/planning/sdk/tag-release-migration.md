@@ -16,6 +16,10 @@ checks to `version_release.evidence`. It rejects concurrent or incompletely list
 tag runs while permitting completed earlier runs for a fresh Build and rechecks main and the tag ref after collecting evidence. Registry coordinates and optional package scope are read from the exact tagged commit, even if main advances. Later metadata-only PR runs do not replace the latest verification for the same PR and base; a later failed verification still blocks admission. A registry
 result that cannot prove a package
 version is available, including a first publication, is rejected.
+The read-only admission token cannot establish that no draft exists: GitHub's
+[release-list API](https://docs.github.com/en/rest/releases/releases#list-releases)
+only lists drafts for a caller with push access. The future publisher must
+repeat duplicate detection with its scoped write token before any creation.
 
 `artifact_inventory.py` checks same-run artifact identities, exact expected
 names, producer receipts and downloaded bytes against GitHub's artifact digest.
@@ -42,8 +46,13 @@ artifact and successful verify-job steps. The workflow must guarantee the
 verify job is its only successful uploader, with overwrite disabled. A narrow
 GitHub upload/finalize transport and authenticated state reader exist; their
 manifest checks are not connected to the production workflow yet. The reader
-never forwards its GitHub token to redirected artifact storage. An
-unbound draft requires investigation, not automatic overwrite.
+never forwards its GitHub token to redirected artifact storage. An empty draft
+can be bound by an automatically generated manifest digest in its body, but
+only after the immutable same-run Actions manifest is authenticated; the
+manifest is uploaded before any package. Any other unbound or altered draft
+requires investigation, not automatic overwrite.
+Recovery uses the complete release list, not the by-tag endpoint, which GitHub
+documents for published releases. It must run with a token able to see drafts.
 
 `round_evidence.py` derives recovery facts from the exact run, actor and
 completed producer, regression, G0, protocol, package verification, manifest

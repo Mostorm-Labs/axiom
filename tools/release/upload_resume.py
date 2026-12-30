@@ -34,7 +34,10 @@ def plan(*, identity, facts, digests, expected, release, assets, tag_sha):
                     or asset['digest'] != 'sha256:' + digests[name]):
                 raise ValueError('Unexpected or changed release asset')
             found[name] = asset['digest']
-        missing = sorted(expected - set(found))
+        from tools.release.batch_manifest import NAME as manifest_name
+        if manifest_name in expected and manifest_name not in found and found:
+            raise ValueError('Unbound release assets')
+        missing = sorted(expected - set(found), key=lambda name: (name != manifest_name, name))
         if missing and not release['draft']:
             raise ValueError('Published release is immutable')
         return missing

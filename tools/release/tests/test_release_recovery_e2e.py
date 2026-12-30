@@ -25,6 +25,7 @@ class InMemoryGitHub:
         for name, data in self.files.items():
             (root/name).write_bytes(data)
         self.manifest = batch_manifest.contents(self.identity, self.digests, set(self.digests))
+        (root/batch_manifest.NAME).write_bytes(self.manifest)
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, 'w') as archive:
             archive.writestr(batch_manifest.NAME, self.manifest)
@@ -46,7 +47,11 @@ class InMemoryGitHub:
         values = {
             'git/ref/tags/v3.1.0': {'object': {'type':'tag', 'sha':'e'*40}},
             'git/tags/'+'e'*40: {'tag':'v3.1.0', 'object':{'type':'commit', 'sha':self.tag_sha}},
-            'releases/tags/v3.1.0': {'id':10, 'tag_name':'v3.1.0', 'draft':self.draft},
+            'releases?per_page=100&page=1': [{'id':10, 'tag_name':'v3.1.0', 'draft':self.draft,
+                'name':'Axiom SDK 3.1.0.250',
+                'target_commitish':'a'*40, 'prerelease':False,
+                'author':{'login':'github-actions[bot]','id':41898282},
+                'body':batch_manifest.release_body(self.identity, self.manifest)}],
             'releases/10/assets?per_page=100&page=1': self.assets,
             'actions/runs/42/attempts/1/jobs?per_page=100&page=1': {'total_count':1, 'jobs':[job]},
             'actions/runs/42/artifacts?per_page=100&page=1': {'total_count':1, 'artifacts':[{'id':7, 'name':batch_manifest.NAME}]},
@@ -104,6 +109,15 @@ class InMemoryGitHub:
 
 
 class EndToEndRecovery(unittest.TestCase):
+    def test_empty_draft_gets_immutable_batch_manifest_before_packages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            github = InMemoryGitHub(Path(directory))
+            github.assets = []
+            self.assertTrue(github.recover())
+            self.assertIn('?name='+batch_manifest.NAME, github.operations[0][2])
+            self.assertFalse(github.draft)
+            self.assertEqual(len(github.operations), 4)
+
     def test_idempotent_timeout_and_complete_readback(self):
         with tempfile.TemporaryDirectory() as directory:
             github = InMemoryGitHub(Path(directory))

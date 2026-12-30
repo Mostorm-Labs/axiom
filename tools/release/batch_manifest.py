@@ -6,6 +6,7 @@ caller must obtain the release asset bytes from the matching live release.
 This module is not connected to a production workflow.
 """
 import io
+import hashlib
 import json
 import re
 import stat
@@ -16,6 +17,22 @@ from tools.release import artifact_inventory, parallel_policy
 NAME = 'axiom-release-batch.json'
 WRITE_STEP = 'Record verified batch manifest'
 UPLOAD_STEP = 'Retain immutable verified batch manifest'
+
+
+def marker(data):
+    """Bind an initially empty draft to an authenticated same-run manifest."""
+    if not isinstance(data, bytes) or not 0 < len(data) <= 65536:
+        raise ValueError('Invalid batch manifest')
+    return '<!-- axiom-batch-sha256:' + hashlib.sha256(data).hexdigest() + ' -->'
+
+
+def release_body(identity, data):
+    if not parallel_policy.valid_identity(identity):
+        raise ValueError('Invalid release identity')
+    return (f"Axiom SDK {identity['version']}.{identity['build']}\n\n"
+            f"Source commit: `{identity['sha']}`\n\n"
+            f"[Verified workflow run](https://github.com/Mostorm-Labs/axiom/actions/runs/{identity['run']})\n\n"
+            + marker(data) + '\n')
 
 
 def contents(identity, digests, expected):
