@@ -96,6 +96,16 @@ def event_from_environment(environ):
                 workflow_sha=environ["GITHUB_WORKFLOW_SHA"])
 
 
+def write_proof(event, result, output):
+    proof = dict(result, run=event["run_id"], attempt=event["attempt"],
+                 ref=event["ref"], build=event["run_number"])
+    with open(output, "a", encoding="utf-8") as stream:
+        print("read_only_proof=" + json.dumps(proof, sort_keys=True, separators=(",", ":")), file=stream)
+
+
 if __name__ == "__main__":
-    result = collect(event=event_from_environment(os.environ))
+    event = event_from_environment(os.environ)
+    result = collect(event=event)
+    if os.environ.get("GITHUB_OUTPUT"):
+        write_proof(event, result, os.environ["GITHUB_OUTPUT"])
     print("Read-only admission passed for", result["version"], result["sha"])

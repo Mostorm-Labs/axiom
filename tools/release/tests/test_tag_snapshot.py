@@ -80,6 +80,11 @@ class TagSnapshot(unittest.TestCase):
                    "GITHUB_RUN_ID": "8", "GITHUB_RUN_NUMBER": "71", "GITHUB_WORKFLOW_REF": self.event["workflow_ref"],
                    "GITHUB_WORKFLOW_SHA": self.fixture.sha}
             self.assertEqual(tag_snapshot.event_from_environment(env), self.event)
+            output = Path(directory) / "output"
+            tag_snapshot.write_proof(self.event, {"sha": self.fixture.sha, "version": "3.1.0"}, output)
+            proof = json.loads(output.read_text().removeprefix("read_only_proof="))
+            self.assertEqual((proof["run"], proof["attempt"], proof["build"], proof["ref"]),
+                             (8, 1, 71, "refs/tags/v3.1.0"))
         root = Path(__file__).resolve().parents[3]
         shadow = (root / ".github/workflows/tag-admission-shadow.yml").read_text()
         wrapper = (root / ".github/workflows/sdk-preview-release.yml").read_text()

@@ -1,6 +1,9 @@
 name: Read-only tag admission rehearsal
 on:
   workflow_call:
+    outputs:
+      read_only_proof:
+        value: ${{ jobs.admission.outputs.read_only_proof }}
 permissions:
   contents: read
   actions: read
@@ -13,6 +16,8 @@ jobs:
       github.run_attempt == 1 && github.actor == 'luckievan' && github.triggering_actor == github.actor
     runs-on: ubuntu-24.04
     environment: axiom-release
+    outputs:
+      read_only_proof: ${{ steps.verify.outputs.read_only_proof }}
     steps:
       - name: Verify main control and candidate before checkout
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -33,6 +38,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify read-only tag admission
+        id: verify
         env:
           GH_TOKEN: ${{ github.token }}
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_REGISTRY_READ_TOKEN }}
