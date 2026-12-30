@@ -144,7 +144,7 @@ def stage_compiled(repo, revision, proof, env=os.environ):
     """Revalidate unsigned installs before staging; a workflow must verify proof."""
     repo = Path(repo)
     source = split_identity(repo, revision, env)
-    if proof != ":".join(("common", source["run"], "1", revision, source["ref"])):
+    if proof != ":".join(("common", source["run"], str(source["attempt"]), revision, source["ref"])):
         raise ValueError("Missing same-run regression proof")
     marker = repo / "out" / "native-unsigned-compilation.json"
     if marker.is_symlink() or not marker.is_file():

@@ -38,6 +38,10 @@ class StageManifest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             stage_manifest.stage(self.env)
 
+    def test_later_attempt_is_recorded_in_manifest(self):
+        output = stage_manifest.stage(self.env | {'GITHUB_RUN_ATTEMPT':'2'})
+        self.assertEqual(json.loads(output.read_text())['attempt'], 2)
+
     def test_shadow_workflow_places_manifest_after_verification_without_secrets(self):
         workflow = Path(stage_manifest.__file__).resolve().parents[2] / '.github/workflows/sdk-execute.yml'
         job = workflow.read_text().split('  verify-release:\n', 1)[1].split('  cleanup-delivery:\n', 1)[0]
@@ -56,7 +60,7 @@ class StageManifest(unittest.TestCase):
 
     def test_bad_source_and_changed_asset_leave_no_staging(self):
         for change in ({'GITHUB_EVENT_NAME':'pull_request'}, {'RUNNER_ENVIRONMENT':'self-hosted'},
-                       {'AXIOM_BUILD_NUMBER':'18'}, {'GITHUB_RUN_ATTEMPT':'2'}, {'GITHUB_REF':'refs/heads/main'}):
+                       {'AXIOM_BUILD_NUMBER':'18'}, {'GITHUB_RUN_ATTEMPT':'0'}, {'GITHUB_REF':'refs/heads/main'}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 stage_manifest.stage(self.env | change)
             self.assertFalse((self.root/'axiom-batch-42').exists())

@@ -76,6 +76,21 @@ class ParallelNative(unittest.TestCase):
                 producer.stage_compiled(directory, identity["revision"], proof, {})
             stage.assert_not_called()
 
+    def test_later_attempt_native_staging_rejects_old_regression(self):
+        identity = dict(run='42', attempt=2, revision='a'*40, ref='refs/tags/v3.1.0',
+                        build=71, version='3.1.0', tree='b'*40)
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(producer, 'split_identity', return_value=identity), \
+                patch.object(producer, 'compile_family'), \
+                patch.object(producer, 'install_digests', return_value={'fixture':'c'*64}), \
+                patch.object(producer, 'stage') as stage:
+            producer.compile_only(directory, identity['revision'], {})
+            with self.assertRaises(ValueError):
+                producer.stage_compiled(directory, identity['revision'], 'common:42:1:'+identity['revision']+':'+identity['ref'], {})
+            stage.assert_not_called()
+            producer.stage_compiled(directory, identity['revision'], 'common:42:2:'+identity['revision']+':'+identity['ref'], {})
+            self.assertEqual(stage.call_count, 3)
+
     def test_install_snapshot_catches_apple_byte_changes(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(producer.native, "validate_install"):
             repo = Path(directory)

@@ -21,7 +21,7 @@ def stage(environ):
     if (environ['GITHUB_EVENT_NAME'] != 'push' or environ['GITHUB_JOB'] != 'verify-release'
             or environ['GITHUB_REPOSITORY'] != 'Mostorm-Labs/axiom'
             or environ['GITHUB_REPOSITORY_ID'] != '1306396623'
-            or environ['AXIOM_BUILD_NUMBER'] != str(build) or attempt != 1
+            or environ['AXIOM_BUILD_NUMBER'] != str(build) or attempt < 1
             or environ['RUNNER_ENVIRONMENT'] != 'github-hosted' or environ['RUNNER_OS'] != 'Linux'
             or not re.fullmatch(r'[1-9][0-9]*', environ['GITHUB_RUN_ID'])):
         raise ValueError('Invalid manifest staging context')
