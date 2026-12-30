@@ -36,7 +36,7 @@ FIXED_RUNNERS = {
 
 def validate(*, run_id, revision, attempt, total_count, jobs):
     try:
-        if (type(run_id) is not int or run_id < 1 or attempt != 1 or type(attempt) is not int
+        if (type(run_id) is not int or run_id < 1 or type(attempt) is not int or attempt < 1
                 or not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{40}", revision)
                 or type(total_count) is not int or not isinstance(jobs, list) or total_count != len(jobs)):
             raise ValueError("Incomplete job response")

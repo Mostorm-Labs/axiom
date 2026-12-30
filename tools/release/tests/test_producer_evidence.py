@@ -25,6 +25,13 @@ class ProducerEvidence(unittest.TestCase):
     def test_exact_jobs_and_steps(self):
         self.assertTrue(self.validate())
 
+    def test_later_attempt_requires_every_producer_from_that_attempt(self):
+        jobs = [job | {'run_attempt': 2} for job in self.jobs]
+        self.assertTrue(self.validate(jobs, attempt=2))
+        jobs[0]['run_attempt'] = 1
+        with self.assertRaises(ValueError):
+            self.validate(jobs, attempt=2)
+
     def test_missing_stale_ambiguous_or_failed_evidence(self):
         for field, value in (("run_id", 43), ("run_attempt", 2), ("run_attempt", True), ("head_sha", "b" * 40),
                              ("status", "in_progress"), ("conclusion", "failure"), ("runner_id", 0)):

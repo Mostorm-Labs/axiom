@@ -43,6 +43,13 @@ class ParallelPolicy(unittest.TestCase):
             self.assertFalse(policy.ready("web", identity, self.facts, runner="ubuntu-24.04"))
             self.assertFalse(policy.ready("publish", identity, self.facts))
 
+    def test_complete_later_attempt_works_but_mixed_attempts_fail(self):
+        identity = self.identity | {'attempt': 2}
+        facts = {name: fact | {'attempt': 2} for name, fact in self.facts.items()}
+        self.assertTrue(policy.ready('publish', identity, facts))
+        facts['regression']['attempt'] = 1
+        self.assertFalse(policy.ready('publish', identity, facts))
+
 
 if __name__ == "__main__":
     unittest.main()

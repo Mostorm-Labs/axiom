@@ -21,8 +21,8 @@ def valid_identity(identity):
         return (identity["repository_id"] == 1306396623 and identity["event"] in ("push", "workflow_dispatch")
                 and identity["authorized"] is True and isinstance(identity["actor"], str) and bool(identity["actor"])
                 and type(identity["actor_id"]) is int and identity["actor_id"] > 0
-                and identity["triggering_actor"] == identity["actor"] and identity["attempt"] == 1
-                and type(identity["attempt"]) is int and type(identity["run"]) is int and identity["run"] > 0
+                and identity["triggering_actor"] == identity["actor"] and type(identity["attempt"]) is int
+                and identity["attempt"] > 0 and type(identity["run"]) is int and identity["run"] > 0
                 and type(identity["build"]) is int and identity["build"] > 0
                 and isinstance(sha, str) and bool(re.fullmatch("[0-9a-f]{40}", sha))
                 and identity["main_contains_sha"] is True and identity["tag_sha"] == sha
