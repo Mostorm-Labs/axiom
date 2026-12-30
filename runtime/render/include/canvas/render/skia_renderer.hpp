@@ -70,14 +70,21 @@ class SkiaRenderer final {
     explicit SkiaRenderer(ImageResourceResolver* images) : SkiaRenderer() { images_ = images; }
     void invalidatePresentationResources() noexcept { ++resourceEpoch_; clearRenderCache(); }
     void setImageResolver(ImageResourceResolver* images) noexcept { images_ = images; invalidatePresentationResources(); }
+    void refreshImageAndFontResources() noexcept;
     [[nodiscard]] BackendSubmissionResult renderFrame(
         SkiaSurfaceProvider& provider, const FramePlan& plan,
         const EditingOverlay* selectionOverlay = nullptr,
         const RenderPreparationBudget* preparation = nullptr);
+    // Borrowed proof for an uninterrupted run of local partial cuts. The
+    // continuation remains on the independent ink preview until receipt.
+    struct CommittedErase {
+        std::size_t cuts = 0, targets = 0;
+        foundation::ObjectId continuation{};
+    };
     // Deferred canonical slices only. A borrowed plan is never a retry proof.
     [[nodiscard]] BackendSubmissionResult renderRetainedFrame(
         SkiaSurfaceProvider&, const std::shared_ptr<const FramePlan>&,
-        const EditingOverlay*, const RenderPreparationBudget*);
+        const EditingOverlay*, const RenderPreparationBudget*, const CommittedErase* = nullptr);
     // Approximate navigation feedback only; never a canonical coverage receipt.
     [[nodiscard]] BackendSubmissionResult renderNavigation(
         SkiaSurfaceProvider&, const CanonicalViewportTransform&, const FrameState&,
@@ -214,7 +221,7 @@ class SkiaRenderer final {
                             const PreviewStyleOverride&, bool soleV4, const internal::MaterialPreviewFrame&);
     [[nodiscard]] BackendSubmissionResult renderCanonical(
         SkiaSurfaceProvider&, const FramePlan&, const EditingOverlay*,
-        const RenderPreparationBudget*, const std::shared_ptr<const FramePlan>&);
+        const RenderPreparationBudget*, const std::shared_ptr<const FramePlan>&, const CommittedErase* = nullptr);
     std::weak_ptr<const FramePlan> validatedDemand_, validatedFrozenErase_;
     internal::ReferenceValidationCache* validationService() const noexcept;
     mutable std::shared_ptr<internal::ReferenceValidationCache> validationProofs_;
@@ -254,6 +261,9 @@ class SkiaRenderer final {
     std::shared_ptr<NavigationCache> pendingNavigation_;
     bool presentPendingNavigation(SkiaSurfaceProvider&,const CanonicalViewportTransform&,const FrameState&,const NavigationBackgroundQuery&,const FramePlan&,const TransientDisplayIdentity&,bool canonical);
     std::shared_ptr<NavigationCache> navigationCache_;
+    // Only the already charged ink plane may survive an image/font refresh.
+    // Never eligible for navigation, canonical replay or receipts.
+    std::shared_ptr<NavigationCache> eraseInkSource_;
     std::shared_ptr<NavigationCache> navigationFallback_;
     mutable std::shared_ptr<resources::ResourceBudgetManager> resourceBudget_;
     struct CpuGrant {std::uint64_t executor;resources::ResourceLease lease;std::size_t bytes;};
