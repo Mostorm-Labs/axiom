@@ -239,6 +239,30 @@ std::vector<std::uint8_t> pixels(SkiaSurfaceProvider& provider) {
     require(provider.readbackRgba(output).code==BackendSubmissionCode::kAccepted,"readback");
     return output;
 }
+void checkStagedGroupRetry() {
+    RasterSkiaSurfaceProvider target;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"group target");
+    auto acquired=target.acquire();
+    auto storage=std::make_unique<internal::SkiaRenderCache>();
+    auto& cache=*storage;
+    cache.budget=std::make_shared<resources::ResourceBudgetManager>(
+        resources::BudgetLimits{64*1024*1024,128*1024*1024});
+    auto original=std::make_shared<const FramePlan>(plan(1,{stroke(72)}));
+    auto replacement=std::make_shared<const FramePlan>(plan(1,{stroke(73)}));
+    const auto admit=[&](const auto& owner,unsigned epoch) {
+        cache.begin(*owner,&target,*acquired.frame.surface,epoch,{},false,
+                    RenderTargetBackend::kRaster,owner);
+        cache.stageInkAppend(*owner);
+        return cache.scenePixelsUnchanged();
+    };
+    require(!admit(original,1) && admit(original,1),"immutable retry lost its groups");
+    require(!admit(replacement,1),"replacement inherited prior groups");
+    require(!admit(original,1),"restoration missed group change");
+    require(!admit(original,2),"resource epoch inherited old pixels");
+    cache.clear();
+    require(!admit(original,2) && admit(original,2),"group rebuild after clear");
+}
+
 void checkFrozenComposite() {
     TestSurface target;
     require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"frozen target");
@@ -5371,6 +5395,7 @@ int main(int argc,char** argv) {
     try {
         checkBodyDemandAdmission();
         if (argc==1 || (argc>1 && std::string_view(argv[1])=="--frozen-composite")) {
+            checkStagedGroupRetry();
             checkFrozenComposite();
             if (argc>1) return finishNative(0);
         }

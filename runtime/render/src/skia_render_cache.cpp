@@ -299,9 +299,10 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
     const auto admitted=admittedPlan_.lock();
     admittedPlan_.reset();
     const bool owned=retainedPlan.get()==&plan;
-    bool reuseMetadata=retryingFrame && owned && admitted==retainedPlan &&
+    const bool sameOwnedPlan=retryingFrame && owned && admitted==retainedPlan &&
         !admitted.owner_before(retainedPlan) && !retainedPlan.owner_before(admitted) &&
         !groupSourceLeases_.empty() && groupSourceLeases_.front()->usage.get()==&sourcePool->statistics();
+    bool reuseMetadata=sameOwnedPlan;
     const auto retain=[&]()->bool{
         SourceRetentions holds;std::size_t bytes=0;
         for(const auto& source:plan.referenceDrawList.entries){
@@ -390,7 +391,22 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
         options.roundTextureBytes && ordered.size()==admissions_.size() && !plan.transparentBackground;
     const bool trackLocal = sameBasis && !transient && !options.tileCandidate && options.enabled &&
         (firstRound || plan.referenceDrawList.entries.size() > options.maxEntries);
-    auto updates=groups_.update(plan.referenceDrawList.entries,plan.referenceDrawList.viewportClip,resourceEpoch,trackLocal);
+    // Only a completed begin publishes admittedPlan_. The group's source
+    // list and leases are still bound to that immutable plan. A fresh lease
+    // lookup that happens to return equal sources is insufficient. Keep all
+    // damage tracking for live feedback and continue staging on every retry.
+    RenderGroupManager::Update updates;
+    if (sameOwnedPlan && sameBasis && !transient && stagedBodies_ && !ordered.empty() &&
+        std::none_of(ordered.begin(),ordered.end(),[](const auto& entry) {
+            return entry.presentationOpacity!=1 || entry.presentationEraseActive ||
+                   !entry.presentationEraseMasks.empty();
+        })) {
+        updates.unchangedPrefix=true;
+        updates.erase.continuous=true;
+        updates.local.bounded=trackLocal;
+    } else {
+        updates=groups_.update(ordered,plan.referenceDrawList.viewportClip,resourceEpoch,trackLocal);
+    }
     // Recreated groups restart their revision counters. Drop stale
     // stamps here, including on frames presented via another fast path.
     pruneObjectRuns();
