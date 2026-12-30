@@ -27,10 +27,9 @@ def collect(event, *, api, role='resume'):
                 or type(event['source_run']) is not int or event['source_run'] < 1
                 or type(event['source_attempt']) is not int or event['source_attempt'] < 1
                 or event['run_id'] == event['source_run'] or type(event['attempt']) is not int
-                or event['attempt'] < 1 or event['actor'] != event['triggering_actor']
+                or event['attempt'] < 1
                 or type(event['actor_id']) is not int or event['actor_id'] < 1):
             raise ValueError('Untrusted recovery invocation')
-        version_release.maintainer(api, {'login':event['actor'], 'id':event['actor_id'], 'type':'User'})
         main = api('branches/main')['commit']['sha']
         if (not isinstance(main, str) or not re.fullmatch(tag_admission.SHA, main)
                 or not trusted_run.ancestor(api, control, main) or not trusted_run.ancestor(api, sha, main)):
@@ -41,9 +40,10 @@ def collect(event, *, api, role='resume'):
                 or current['head_sha'] != control or current['run_attempt'] != event['attempt'] or current['status'] != 'in_progress'
                 or current['repository']['id'] != tag_admission.REPOSITORY_ID
                 or current['head_repository']['id'] != tag_admission.REPOSITORY_ID
-                or current['actor']['id'] != event['actor_id'] or current['triggering_actor']['id'] != event['actor_id']
-                or current['actor']['login'] != event['actor'] or current['triggering_actor']['login'] != event['actor']):
+                or current['actor']['id'] != event['actor_id']
+                or current['actor']['login'] != event['actor'] or current['triggering_actor']['login'] != event['triggering_actor']):
             raise ValueError('Untrusted recovery run')
+        version_release.run_actors(api, event, current)
         jobs = recovery_state.items(api, f"actions/runs/{event['run_id']}/attempts/{event['attempt']}/jobs", 'jobs')
         name = {'resume':'Resume same-batch publication', 'notify':'Notify recovered release',
                 'notify-only':'Reconcile or retry release notification'}[role]
@@ -60,7 +60,8 @@ def collect(event, *, api, role='resume'):
             raise ValueError('Untrusted recovery runner')
         original = api(f"actions/runs/{event['source_run']}/attempts/{event['source_attempt']}")
         actor = original['actor']
-        version_release.maintainer(api, {'login':actor['login'], 'id':actor['id'], 'type':'User'})
+        version_release.run_actors(api, {'actor':actor['login'], 'actor_id':actor['id'],
+                                         'triggering_actor':original['triggering_actor']['login']}, original)
         if (original['id'] != event['source_run'] or original['run_attempt'] != event['source_attempt']
                 or original['status'] != 'completed'):
             raise ValueError('Original run is not complete')

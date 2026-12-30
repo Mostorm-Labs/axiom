@@ -53,7 +53,7 @@ class StageManifest(unittest.TestCase):
         self.assertLess(recorded, retained)
         self.assertLess(retained, cleanup)
         steps = job[recorded:job.index('Retain only the sealed release packet', retained)]
-        self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true'", steps)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", steps)
         self.assertIn('overwrite: false', steps)
         self.assertNotIn('secrets.', steps)
         self.assertNotIn('AXIOM_SEALED_IDENTITY', steps)

@@ -21,7 +21,7 @@ class TestRouting(TestCase):
         self.assertEqual(workflow.count('actions/upload-artifact'), 5)
         manifest = workflow.split('      - name: Retain immutable verified batch manifest', 1)[1].split('      - name:', 1)[0]
         self.assertIn("github.event_name == 'push'", manifest)
-        self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true'", manifest)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", manifest)
         self.assertIn('name: axiom-release-batch-${{ github.run_attempt }}.json', manifest)
         self.assertNotIn('secrets.', manifest)
         self.assertEqual(workflow.count('actions/download-artifact'), 0)
@@ -35,8 +35,8 @@ class TestRouting(TestCase):
         self.assertIn('github.triggering_actor == github.actor', rn)
         self.assertEqual(rn.count('secrets.'), 0)
         self.assertNotIn('AXIOM_STORE_TOKEN', rn)
-        self.assertIn("inputs.release_build_number && ((github.event_name == 'push'", rn)
-        self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true' && 'axiom-release-producer'", rn)
+        self.assertIn("inputs.release_build_number && ((startsWith(github.ref, 'refs/tags/v')", rn)
+        self.assertIn("&& 'axiom-release-producer'", rn)
         self.assertIn("github.event_name == 'push' && 'axiom-transfer-2122' || 'axiom-transfer'", rn)
         self.assertNotIn('contents: write', rn)
 
@@ -96,13 +96,13 @@ class TestRouting(TestCase):
         code = """
 const assert = require('node:assert/strict')
 const expression = process.argv[1]
-const run = new Function('github','vars','inputs','startsWith','return !!('+expression+')')
+const run = new Function('github','vars','inputs','startsWith','needs','return !!('+expression+')')
 const base = {repository:'Mostorm-Labs/axiom',actor:'luckievan',triggering_actor:'luckievan',sha:'abc',
               event:{inputs:{},repository:{private:false},pull_request:{user:{login:'luckievan'},
                      head:{repo:{full_name:'Mostorm-Labs/axiom'}}}},base_ref:'main',
               ref:'refs/heads/ci/reviewed',event_name:'pull_request'}
 function check(changes, inputs, expected) {
-  assert.equal(run({...base,...changes},{},inputs,(s,p)=>s.startsWith(p)),expected)
+  assert.equal(run({...base,...changes},{},inputs,(s,p)=>s.startsWith(p),{credentials:{outputs:{admission:'proof'}}}),expected)
 }
 if(process.argv[2]==='runner') {
   check({}, {}, false)

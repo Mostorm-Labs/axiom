@@ -40,14 +40,12 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
                 or context["deleted"] is not False or context["forced"] is not False
                 or not isinstance(event["actor"], str) or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", event["actor"])
                 or type(event["actor_id"]) is not int or event["actor_id"] < 1
-                or event["triggering_actor"] != event["actor"]
                 or event["workflow_ref"] != tag_admission.REPOSITORY + "/.github/workflows/sdk-preview-release.yml@" + context["ref"]
                 or event["workflow_sha"] != context["sha"]
                 or not isinstance(event["control_sha"], str) or not re.fullmatch(tag_admission.SHA, event["control_sha"])
                 or event["control_ref"] != tag_admission.REPOSITORY + '/.github/workflows/tag-admission-shadow.yml@refs/heads/main'):
             raise ValueError("Untrusted release invocation")
         from tools.release import version_release
-        version_release.maintainer(api, {'id': event['actor_id'], 'login': event['actor'], 'type': 'User'})
         if (type(event["run_id"]) is not int or event["run_id"] < 1 or
                 type(event["run_number"]) is not int or event["run_number"] < 1):
             raise ValueError("Missing release run identity")
@@ -57,9 +55,10 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
                 or run["run_number"] != event["run_number"]
                 or run["repository"]["id"] != tag_admission.REPOSITORY_ID
                 or run["head_repository"]["id"] != tag_admission.REPOSITORY_ID
-                or run["actor"]["login"] != event["actor"] or run["triggering_actor"]["login"] != event["actor"]
-                or run["actor"]["id"] != event["actor_id"] or run["triggering_actor"]["id"] != event["actor_id"]):
+                or run["actor"]["login"] != event["actor"] or run["triggering_actor"]["login"] != event["triggering_actor"]
+                or run["actor"]["id"] != event["actor_id"]):
             raise ValueError("Untrusted release run")
+        version_release.run_actors(api, event, run)
         # Old completed attempts do not forbid a fresh Build. Another live run
         # for the same tag would race external publication, so reject it.
         runs = pagination.collect(api, "actions/workflows/sdk-preview-release.yml/runs?head_sha="

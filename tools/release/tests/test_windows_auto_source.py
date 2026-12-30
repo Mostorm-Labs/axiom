@@ -30,12 +30,15 @@ class WindowsAutomaticSource(unittest.TestCase):
         self.assertTrue(windows_source.release(self.env | {'GITHUB_RUN_ATTEMPT':'2',
                                                            'AXIOM_ADMISSION_PROOF':json.dumps(proof)}))
 
+    def test_admitted_retry_may_have_another_maintainer(self):
+        self.assertTrue(windows_source.release(self.env | {'GITHUB_TRIGGERING_ACTOR':'bob'}))
+
     def test_dispatch_preserves_exact_automatic_identity(self):
         self.assertTrue(windows_source.release(self.env | {'GITHUB_EVENT_NAME':'workflow_dispatch', 'MANUAL_RELEASE':'true'}))
 
     def test_wrong_source_runner_and_cross_round_proof_are_rejected(self):
         for key, value in (('GITHUB_EVENT_NAME','pull_request'), ('GITHUB_ACTOR_ID','0'),
-                           ('GITHUB_TRIGGERING_ACTOR','bob'), ('GITHUB_REF','refs/heads/main'),
+                           ('GITHUB_TRIGGERING_ACTOR','bad name'), ('GITHUB_REF','refs/heads/main'),
                            ('GITHUB_JOB','publish'), ('GITHUB_RUN_ATTEMPT','2'),
                            ('CONTROL_REF','other'), ('CONTROL_SHA','bad'),
                            ('RUNNER_NAME','windows-ci-02'), ('RUNNER_ENVIRONMENT','github-hosted'),

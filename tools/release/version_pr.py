@@ -57,7 +57,8 @@ def candidate(base, current, pr):
     slot, = re.findall(r"^      (AXIOM_XFER_" + suffix + r"_[0-9A-F]{32}):$", execute, re.M)
     original = "      " + slot + ": ${{ secrets." + slot + " }}"
     isolated = "      " + slot + ": ${{ vars.AXIOM_RELEASE_SHADOW != 'true' && secrets." + slot + " || '' }}"
-    require((wrapper.count(original) == 1 or wrapper.count(isolated) == 1)
+    automatic = "      " + slot + ": ${{ !(startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && secrets." + slot + " || '' }}"
+    require((wrapper.count(original) == 1 or wrapper.count(isolated) == 1 or wrapper.count(automatic) == 1)
             and all("axiom-" + role + "-" + suffix in execute for role in ("verify", "release", "transfer"))
             and ("refs/tags/v" + version in route or generic_tag_guard in route))
 

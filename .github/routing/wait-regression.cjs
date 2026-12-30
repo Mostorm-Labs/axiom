@@ -1,6 +1,6 @@
 // Read-only prospective guard for a producer waiting on its sibling regression.
 // Caller must already have validated the protected main control workflow.
-module.exports = async function waitRegression({github, context, build, sleep, rounds=120, auto=false, attempt=1}) {
+module.exports = async function waitRegression({github, context, build, sleep, rounds=120, auto=false, attempt=1, triggeringActor=context.actor}) {
   const repo = context.repo
   const {ref, sha, runId, actor, eventName} = context
   if (repo.owner !== 'Mostorm-Labs' || repo.repo !== 'axiom' ||
@@ -10,14 +10,15 @@ module.exports = async function waitRegression({github, context, build, sleep, r
       !/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(ref) ||
       !/^[a-f0-9]{40}$/.test(sha) || !Number.isSafeInteger(runId) || runId < 1 ||
       !Number.isSafeInteger(build) || build < 1 || !Number.isSafeInteger(attempt) || attempt < 1 ||
-      (!auto && attempt !== 1) || !Number.isInteger(rounds) || rounds < 1 || rounds > 120)
+      (!auto && (attempt !== 1 || triggeringActor !== actor)) ||
+      !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(triggeringActor || '') || !Number.isInteger(rounds) || rounds < 1 || rounds > 120)
     throw Error('Untrusted regression request')
   const actions = github.rest.actions
   function checkRun(run) {
     if (run.id !== runId || run.path !== '.github/workflows/sdk-preview-release.yml' || run.event !== eventName ||
         run.run_attempt !== attempt || run.run_number !== build || run.head_sha !== sha || run.head_branch !== ref.slice(10) ||
         run.repository?.id !== 1306396623 || run.head_repository?.id !== 1306396623 ||
-        run.actor?.login !== actor || run.triggering_actor?.login !== actor ||
+        run.actor?.login !== actor || run.triggering_actor?.login !== triggeringActor ||
         !['queued','in_progress'].includes(run.status))
       throw Error('Release run no longer matches')
   }

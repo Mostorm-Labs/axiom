@@ -155,7 +155,7 @@ class NativeVerificationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, \
                 patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}), \
                 patch.object(build_native_sdk, '_compile_install') as compile_install:
-            with self.assertRaisesRegex(ValueError, 'new workflow run'):
+            with self.assertRaisesRegex(ValueError, 'admitted automatic release attempt'):
                 build_native_sdk.build('ios-arm64', Path(temp) / 'build', Path(temp) / 'install')
             compile_install.assert_not_called()
 

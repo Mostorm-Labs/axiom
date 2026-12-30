@@ -85,16 +85,17 @@ class AutoGitHub(unittest.TestCase):
         self.assertTrue(self.world.draft)
         self.assertNotIn('PATCH', [operation[1] for operation in self.world.operations])
 
-    def test_workflow_has_full_gate_and_is_disabled_until_cutover(self):
+    def test_workflow_has_full_gate_and_is_enabled_without_feature_flags(self):
         root = Path(__file__).resolve().parents[3]
         workflow = (root/'.github/workflows/sdk-execute.yml').read_text()
         job = workflow.split('  publish-auto:\n', 1)[1].split('  publish-web-preview:\n', 1)[0]
-        for text in ("github.event_name == 'push'", "vars.AXIOM_RELEASE_SHADOW == 'true'",
-                     "vars.AXIOM_AUTO_RELEASE_ENABLE == 'true'", "needs.round-shadow.result == 'success'",
+        for text in ("github.event_name == 'push'", "github.event_name == 'workflow_dispatch'", "needs.round-shadow.result == 'success'",
                      "needs.cleanup-delivery.result == 'success'", 'environment: axiom-release-publish',
                      'contents: write', 'checks: read', 'python3 -m tools.release.auto_release', 'if: always()'):
             self.assertIn(text, job)
-        self.assertIn('false && !cancelled()', job)
+        self.assertNotIn('false &&', job)
+        self.assertNotIn('AXIOM_RELEASE_SHADOW', job)
+        self.assertNotIn('AXIOM_AUTO_RELEASE_ENABLE', job)
         self.assertLess(job.index('Recheck publication source and same-run results'), job.index('secrets.AXIOM_RELEASE_IDENTITY'))
         self.assertLess(job.index('Recheck publication source and same-run results'), job.index('secrets.AXIOM_NPM_TOKEN'))
         self.assertIn('temp/(\'axiom-publication-\'+run)', job)
@@ -103,7 +104,8 @@ class AutoGitHub(unittest.TestCase):
         self.assertIn('github.retention_days', manifest)
         for name in ('publish', 'publish-npm', 'publish-web-first', 'publish-mcp', 'publish-protocol'):
             old = re.split(r'\n  [a-zA-Z][\w-]*:\n', workflow.split(f'  {name}:\n', 1)[1], maxsplit=1)[0]
-            self.assertIn('vars.AXIOM_RELEASE_SHADOW', old)
+            self.assertIn("github.event_name == 'push'", old)
+            self.assertIn("startsWith(github.ref, 'refs/tags/v')", old)
 
     def test_entry_rechecks_source_and_round_before_any_delivery(self):
         from tools.release import github_read, round_evidence, trusted_run

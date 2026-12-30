@@ -34,6 +34,20 @@ def maintainer(api, user):
     return True
 
 
+
+def run_actors(api, event, run):
+    """Authenticate the original actor and the maintainer initiating this attempt."""
+    actor, trigger = run['actor'], run['triggering_actor']
+    if (actor['login'] != event['actor'] or actor['id'] != event['actor_id']
+            or trigger['login'] != event['triggering_actor']
+            or type(trigger['id']) is not int or trigger['id'] < 1):
+        raise ValueError('Release actors do not match the workflow run')
+    maintainer(api, {'login':actor['login'], 'id':actor['id'], 'type':'User'})
+    if trigger['login'] != actor['login'] or trigger['id'] != actor['id']:
+        maintainer(api, {'login':trigger['login'], 'id':trigger['id'], 'type':'User'})
+    return True
+
+
 def latest_verification(history, number, base):
     """Select the latest verification of this PR/base, excluding metadata runs."""
     try:

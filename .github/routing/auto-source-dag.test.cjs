@@ -18,7 +18,7 @@ test('automatic identity waits for admitted source and rejects failure or cancel
   assert.equal(check(true, 'skipped', 'success','push',true),false)
 })
 test('legacy source and manual paths stay independent of the shadow source',()=>{
-  assert.equal(check(false,'success','skipped'),true)
+  assert.equal(check(false,'success','skipped'),false)
   assert.equal(check(true,'success','skipped','workflow_dispatch'),true)
-  for (const result of ['failure','cancelled','skipped']) assert.equal(check(false,result,'success'),false)
+  for (const result of ['failure','cancelled','skipped']) assert.equal(check(false,result,'success','workflow_dispatch'),false)
 })

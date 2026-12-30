@@ -35,8 +35,9 @@ def validate(*, identity, run, jobs, total_count):
                 or run['event'] != identity['event'] or run['path'] != '.github/workflows/sdk-preview-release.yml'
                 or run['status'] not in ('in_progress', 'completed')
                 or run['repository']['id'] != 1306396623 or run['head_repository']['id'] != 1306396623
-                or run['actor']['id'] != identity['actor_id'] or run['triggering_actor']['id'] != identity['actor_id']
-                or run['actor']['login'] != identity['actor'] or run['triggering_actor']['login'] != identity['actor']):
+                or run['actor']['id'] != identity['actor_id'] or type(run['triggering_actor']['id']) is not int
+                or run['triggering_actor']['id'] < 1 or run['actor']['login'] != identity['actor']
+                or run['triggering_actor']['login'] != identity['triggering_actor']):
             raise ValueError('Untrusted original run')
         producer_evidence.validate(run_id=identity['run'], revision=identity['sha'], attempt=identity['attempt'],
                                    total_count=total_count, jobs=jobs)
@@ -82,11 +83,10 @@ def collect(event, *, api):
                 or event['workflow_sha'] != sha
                 or event['workflow_ref'] != tag_admission.REPOSITORY + '/.github/workflows/sdk-preview-release.yml@' + ref
                 or event['control_ref'] != tag_admission.REPOSITORY + '/.github/workflows/sdk-execute.yml@refs/heads/main'
-                or event['triggering_actor'] != event['actor'] or type(event['actor_id']) is not int
+                or type(event['actor_id']) is not int
                 or type(event['run_id']) is not int or type(event['attempt']) is not int
                 or type(event['build']) is not int):
             raise ValueError('Untrusted release evidence context')
-        version_release.maintainer(api, {'id':event['actor_id'], 'login':event['actor'], 'type':'User'})
         main = api('branches/main')['commit']['sha']
         if not re.fullmatch(tag_admission.SHA, main) or not trusted_run.ancestor(api, sha, main) or not trusted_run.ancestor(api, control, main):
             raise ValueError('Source or control is outside main')
@@ -102,6 +102,7 @@ def collect(event, *, api):
                         attempt=event['attempt'], run=event['run_id'], build=event['build'], sha=sha,
                         main_contains_sha=True, tag_sha=sha, ref=ref, version=tag[1:])
         run = api('actions/runs/' + str(identity['run']))
+        version_release.run_actors(api, event, run)
         jobs = recovery_state.items(api, f"actions/runs/{identity['run']}/attempts/{identity['attempt']}/jobs", 'jobs')
         return identity, validate(identity=identity, run=run, jobs=jobs, total_count=len(jobs))
     except (KeyError, TypeError, AttributeError) as error:

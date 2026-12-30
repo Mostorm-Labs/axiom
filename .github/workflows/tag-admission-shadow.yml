@@ -1,4 +1,4 @@
-name: Read-only tag admission rehearsal
+name: Read-only tag admission
 on:
   workflow_call:
     outputs:
@@ -13,7 +13,7 @@ jobs:
     if: >-
       contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && startsWith(github.ref, 'refs/tags/v') &&
       github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
-      github.run_attempt > 0 && github.triggering_actor == github.actor
+      github.run_attempt > 0
     runs-on: ubuntu-24.04
     environment: axiom-release-preflight
     outputs:

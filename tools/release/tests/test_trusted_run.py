@@ -45,7 +45,7 @@ class TrustedRun(unittest.TestCase):
         windows = sdk.split('  build-windows:\n', 1)[1].split('  windows-relay:\n', 1)[0]
         self.assertLess(windows.index('Verify CI-01 source and admission (shadow)'), windows.index('Stage private Windows inputs'))
         guard = windows.split('      - name: Checkout trusted producer admission control', 1)[1].split('      - name: Stage private Windows inputs', 1)[0]
-        self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true'", guard)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", guard)
         self.assertIn('python -m tools.release.trusted_run windows', guard)
         self.assertNotIn('secrets.', guard)
         self.assertIn('$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID', windows)
@@ -68,7 +68,7 @@ class TrustedRun(unittest.TestCase):
         for workflow, start, stop, role in (('main-regression.yml', '  admit:\n', '  route_mac:\n', 'regression'),
                                             ('sdk-route.yml', '  hosted:\n', '  controller:\n', '$PRODUCER_ROLE')):
             body = (root/workflow).read_text().split(start,1)[1].split(stop,1)[0]
-            self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true'", body)
+            self.assertIn("startsWith(github.ref, 'refs/tags/v')", body)
             self.assertIn('trusted_run', body)
             self.assertIn(role, body)
             self.assertIn('Control cleanup failed', body)
@@ -77,7 +77,7 @@ class TrustedRun(unittest.TestCase):
         admit = regression.split('  admit:\n', 1)[1].split('  route_mac:\n', 1)[0]
         gate = regression.split('  gate:\n', 1)[1]
         self.assertIn('source_proof: ${{ steps.trusted_source.outputs.producer_proof }}', admit)
-        self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true'", admit)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", admit)
         self.assertIn("github.event.inputs.publish_release == 'true'", admit)
         self.assertLess(admit.index('id: trusted_source'), admit.index('python3 -m tools.release.trusted_run regression'))
         self.assertIn('SOURCE_PROOF: ${{ needs.admit.outputs.source_proof }}', gate)
@@ -85,6 +85,19 @@ class TrustedRun(unittest.TestCase):
     def test_exact_admitted_source_and_host(self):
         self.assertEqual(self.admit()['run'], 42)
         self.assertEqual(self.admit()['build'], 17)
+
+    def test_different_authorized_maintainer_can_retry_without_impersonation(self):
+        bob = {'id':88, 'login':'bob', 'type':'User'}
+        self.paths['collaborators/bob/permission'] = {'permission':'maintain','user':bob}
+        self.paths['actions/runs/42']['triggering_actor'] = dict(bob)
+        event = self.event | {'triggering_actor':'bob'}
+        self.assertEqual(self.admit(event)['run'],42)
+        self.paths['collaborators/bob/permission']['permission'] = 'write'
+        with self.assertRaises(ValueError): self.admit(event)
+        self.paths['collaborators/bob/permission']['permission'] = 'maintain'
+        with self.assertRaises(ValueError): self.admit(self.event | {'triggering_actor':'carol'})
+        self.paths['collaborators/bob/permission']['user']['id'] = 89
+        with self.assertRaises(ValueError): self.admit(event)
 
     def test_config_consumer_requires_the_expected_hosted_assignment(self):
         job = self.jobs['jobs'][1]

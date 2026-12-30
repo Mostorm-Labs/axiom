@@ -12,8 +12,8 @@ function job(file, name) {
 }
 function evaluate(expression, {github, inputs, vars, needs}) {
   const run=new Function('github','inputs','vars','needs','cancelled','always','startsWith','contains','fromJSON',
-    'return !!('+expression+')')
-  return run(github,inputs,vars,needs,()=>false,()=>true,(a,b)=>a.startsWith(b),(a,b)=>a.includes(b),JSON.parse)
+    'format','return !!('+expression+')')
+  return run(github,inputs,vars,needs,()=>false,()=>true,(a,b)=>a.startsWith(b),(a,b)=>a.includes(b),JSON.parse, (v,...args)=>v.replace(/\{(\d+)\}/g,(_,i)=>String(args[Number(i)])))
 }
 const sha='a'.repeat(40)
 const ref='refs/tags/v3.1.0'
@@ -22,7 +22,7 @@ const github={event_name:'workflow_dispatch',event:{inputs:{publish_release:'tru
   triggering_actor:'alice',ref_protected:false,run_attempt:2}
 const inputs={publish_release:true,reviewed_sha:sha,protocol_validate:false,protocol_publish:false,
   browser_probe_only:false,web_preview:'off'}
-const vars={AXIOM_RELEASE_SHADOW:'true',AXIOM_AUTO_RELEASE_ENABLE:'true'}
+const vars={}
 const success={result:'success',outputs:{}}
 const needs={source:{result:'skipped'},'source-auto':success,credentials:{...success,outputs:{admission:'proof'}},
   identity:{...success,outputs:{recipient:'public',target:'hosted',apple:'03',include_mcp:'false',direct:'true'}},
@@ -37,7 +37,7 @@ const needs={source:{result:'skipped'},'source-auto':success,credentials:{...suc
 test('authorized new Build follows the automatic tag DAG without protected-ref flag',()=>{
   const context={github,inputs,vars,needs}
   for (const name of ['credentials','identity','mac-owner','build','build-windows','native-sdk','handoff',
-                      'verify-release','cleanup-delivery','round-shadow']) {
+                      'verify-release','cleanup-delivery','round-shadow','publish-auto']) {
     assert.equal(evaluate(job('sdk-execute',name),context),true,name)
   }
 })
@@ -48,4 +48,47 @@ test('failed source, cancelled regression or missing same-run handoff stop depen
   assert.equal(evaluate(job('sdk-execute','handoff'),{github,inputs,vars,needs:stopped}),false)
   const missing={...needs,handoff:{result:'failure',outputs:{}}}
   assert.equal(evaluate(job('sdk-execute','verify-release'),{github,inputs,vars,needs:missing}),false)
+  assert.equal(evaluate(job('sdk-execute','verify-release'),{github,inputs,vars,needs:{...needs,handoff:{result:'success',outputs:{proof:''}}}}),false)
+  for (const dependency of ['identity','regression-proof','build','native-sdk','mac-owner','build-windows','release-conformance','protocol-candidate']) {
+    for (const result of ['failure','cancelled','skipped'])
+      assert.equal(evaluate(job('sdk-execute','handoff'),{github,inputs,vars,needs:{...needs,[dependency]:{result,outputs:{}}}}),false,dependency+' '+result)
+  }
+})
+
+test('tag push and retry reach publication only after all required proofs',()=>{
+  for (const version of ['2.12.3','3.0.0','3.1.0']) {
+    for (const event_name of ['push','workflow_dispatch']) {
+      const candidate={...github,event_name,ref:'refs/tags/v'+version}
+      const context={github:candidate,inputs,vars:{},needs}
+      assert.equal(evaluate(job('sdk-execute','publish-auto'),context),true,version+' '+event_name)
+      for (const missing of ['identity','verify-release','cleanup-delivery','round-shadow']) {
+        assert.equal(evaluate(job('sdk-execute','publish-auto'),{...context,needs:{...needs,[missing]:{result:'failure',outputs:{}}}}),false,missing)
+      }
+    }
+  }
+  assert.equal(evaluate(job('sdk-execute','build-windows'),{github:{...github,triggering_actor:'bob'},inputs,vars:{},needs}),true)
+  const wrong={...github,ref:'refs/heads/evil'}
+  assert.equal(evaluate(job('sdk-execute','publish-auto'),{github:wrong,inputs,vars:{},needs}),false)
+  const wrongSha={...github,event:{...github.event,inputs:{...github.event.inputs,reviewed_sha:'b'.repeat(40)}}}
+  assert.equal(evaluate(job('sdk-execute','publish-auto'),{github:wrongSha,inputs,vars:{},needs}),false)
+})
+
+test('native retry reaches only the intended 03 producer and rejects wrong identity',()=>{
+  const context={github:{...github,run_number:17,triggering_actor:'bob'},
+    inputs:{owner:'hosted',target:'03',recipient:'public',reviewed_sha:sha,release_build_number:'17',role:'',lane:''},vars:{},needs}
+  assert.equal(evaluate(job('rn-execute','native'),context),true)
+  for (const patch of [{target:'02'},{recipient:''},{reviewed_sha:'b'.repeat(40)},{release_build_number:'18'}])
+    assert.equal(evaluate(job('rn-execute','native'),{...context,inputs:{...context.inputs,...patch}}),false)
+  assert.equal(evaluate(job('rn-execute','native'),{...context,github:{...context.github,event_name:'pull_request'}}),false)
+})
+
+test('retry checks out the exact candidate before validating handoff receipts',()=>{
+  const text=fs.readFileSync(require.resolve('../workflows/sdk-execute.yml'),'utf8')
+  const handoff=text.split('\n  handoff:\n')[1].split('\n  verify-release:\n')[0]
+  const candidate=handoff.indexOf('python3 -m tools.release.candidate')
+  const checkout=handoff.indexOf('      - if: github.event_name == \'push\' || (startsWith')
+  assert.ok(checkout > 0 && checkout < candidate)
+  const block=handoff.slice(checkout,candidate)
+  assert.match(block,/ref: \$\{\{ github.sha \}\}/)
+  assert.match(block,/github.event.inputs.reviewed_sha == github.sha/)
 })

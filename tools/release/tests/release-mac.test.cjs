@@ -236,102 +236,20 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
   }
 })
 
-test('the protected tag writes Web first and only advances from verified results',()=>{
+test('automatic tags leave legacy publishers disabled and retain gated producers',()=>{
   const job = name => sdk.split('\n  '+name+':\n')[1].split(/\n  \S/)[0]
-  const run = (name, overrides={}, event={}, inputs={}, vars={}) => {
-    const source = job(name).split('    if: >-\n')[1].split(/\n    \S/)[0]
+  const run = name => {
+    const block=job(name), source=block.split('    if: >-\n')[1].split(/\n    \S/)[0]
       .replace(/needs\.([\w-]+)/g,"needs['$1']")
-    const success = {result:'success',outputs:{recipient:'release',owner:'hosted',apple:'03',selector:'"ubuntu-24.04"',proof:'proof',metadata:'metadata',
-      web_packet:'web',windows_packet:'windows',apple_packet:'apple'}}
-    const needs = Object.fromEntries(job(name).match(/needs: \[([^\]]+)\]/)[1].split(', ').map(key=>[key,success]))
-    if ('protocol-check' in needs) needs['protocol-check']={result:'skipped'}
-    if ('release-semantic' in needs) needs['release-semantic']={result:'skipped'}
-    Object.assign(needs, overrides)
-    return new Function('github','needs','inputs','vars','cancelled','startsWith','return ('+source+')')(
-      {event_name:'push',repository:'Mostorm-Labs/axiom',repository_id:'1306396623',actor:'luckievan',actor_id:'136231429',
-       triggering_actor:'luckievan',run_attempt:1,workflow_sha:'abc',sha:'abc',ref:'refs/tags/v2.12.2',ref_protected:true,...event},needs,inputs,vars,()=>false,(s,p)=>s.startsWith(p))
+    const success={result:'success',outputs:{recipient:'release',owner:'hosted',apple:'03',selector:'"ubuntu-24.04"',proof:'proof',metadata:'metadata',web_packet:'web',windows_packet:'windows',apple_packet:'apple'}}
+    const needs=Object.fromEntries(block.match(/needs: \[([^\]]+)\]/)[1].split(', ').map(key=>[key,success]))
+    const github={event_name:'push',event:{inputs:{}},repository:'Mostorm-Labs/axiom',repository_id:'1306396623',actor:'alice',actor_id:'55',triggering_actor:'alice',run_attempt:2,workflow_sha:'abc',sha:'abc',ref:'refs/tags/v3.0.0',ref_protected:false}
+    return new Function('github','needs','inputs','vars','cancelled','startsWith','return ('+source+')')(github,needs,{}, {},()=>false,(a,b)=>a.startsWith(b))
   }
-  for (const scope of ['true','false','']) {
-    assert.equal(run('publish-mcp',{'verify-release':{result:'success',outputs:{include_mcp:scope}}}),scope==='true')
-  }
-  for (const include_mcp of ['true','false']) {
-    const decisions = {identity:{result:'success',outputs:{include_mcp}},
-      'publish-mcp':{result:include_mcp==='true'?'success':'skipped'}}
-    assert.ok(!run('notify-wecom',decisions,{ref:'refs/tags/v2.10.8'}))
-    assert.ok(!run('notify-wecom',{...decisions,publish:{result:'success',outputs:{mosapi:'success'}}}))
-    assert.ok(!run('notify-wecom',decisions,{ref:'refs/tags/v2.12.2'}))
-    for (const key of ['publish-mcp','publish-npm','publish-protocol','publish'])
-      for (const result of ['failure','cancelled'])
-        assert.ok(!run('notify-wecom',{...decisions,[key]:{result}},{ref:'refs/tags/v2.12.2'}))
-  }
-  const first=job('publish-web-first')
-  assert.match(first,/runs-on: ubuntu-24.04[\s\S]*environment: axiom-release-2122/)
-  assert.doesNotMatch(first,/: write|gh release|npm publish/)
-  assert.match(first,/\*protocol-proof[\s\S]*web_first restore[\s\S]*Recheck main and tag[\s\S]*web_first publish/)
-  assert.ok(run('publish-web-first'))
-  for(const key of ['identity','regression-proof','build','release-conformance','handoff','verify-release','cleanup-delivery','protocol-candidate']) {
-    for(const result of ['skipped','cancelled','failure']) {
-      assert.ok(!run('publish-web-first',{[key]:{result,outputs:{}}}))
-    }
-  }
-  for(const event of [{ref_protected:false},{ref:'refs/tags/v2.10.2'},{event_name:'workflow_dispatch'}])
-    assert.ok(!run('publish-web-first',{},event))
-  assert.ok(!run('publish-web-first',{identity:{result:'success',outputs:{recipient:''}}}))
-  for (const event of [{actor_id:'1'}, {event_name:'pull_request'}, {ref_protected:false},
-                       {ref:'refs/heads/main'}, {run_attempt:2}, {workflow_sha:'other'}])
-    assert.ok(!run('build-windows',{},event))
-  const auto = {AXIOM_RELEASE_SHADOW:'true'}
-  const autoEvent = {actor:'alice',actor_id:'55',triggering_actor:'alice',ref_protected:false}
-  assert.ok(run('build-windows',{},autoEvent,{},auto))
-  assert.ok(!run('build-windows',{identity:{result:'failure',outputs:{}}},autoEvent,{},auto))
-  assert.ok(!run('build-windows',{}, {...autoEvent,event_name:'pull_request'}, {}, auto))
-  assert.ok(!run('build-windows',{}, {...autoEvent,triggering_actor:'bob'}, {}, auto))
-  assert.ok(!run('validate-windows'))
-  const manual = {event_name:'workflow_dispatch'}
-  const publish = {publish_release:true, reviewed_sha:'abc', web_preview:'off'}
-  assert.ok(run('build-windows',{},manual,publish))
-  assert.ok(!run('validate-windows',{},manual,publish))
-  assert.ok(!run('build-windows',{},manual,{...publish,reviewed_sha:'other'}))
-  assert.ok(!run('build-windows',{},manual,{...publish,publish_release:false}))
-  assert.ok(run('validate-windows',{},manual,{...publish,publish_release:false}))
-  const gates = {'release-semantic':{result:'success'}}
-  assert.ok(run('handoff',gates,manual,publish))
-  for (const predecessor of ['build-windows','windows-relay','apple-relay'])
-    for (const result of ['failure','skipped','cancelled'])
-      assert.ok(!run('handoff',{...gates,[predecessor]:{result}},manual,publish))
-  for(const name of ['build-windows','native-sdk']) {
-    assert.ok(run(name))
-    assert.doesNotMatch(job(name),/publish-web-first/)
-  }
-  for (const apple of ['hosted','pool','02',''])
-    assert.ok(!run('native-sdk',{identity:{result:'success',outputs:{apple,recipient:'release'}}}))
-  assert.ok(run('native-sdk',{}, {ref_protected:false}, {}, {AXIOM_RELEASE_SHADOW:'true'}))
-  assert.ok(!run('native-sdk',{identity:{result:'failure',outputs:{}}}, {ref_protected:false}, {}, {AXIOM_RELEASE_SHADOW:'true'}))
-  for (const stage of ['publish-web-first','publish','handoff'])
-    for (const result of ['failure','cancelled','success'])
-      assert.ok(!run(stage,{'release-semantic':{result}}))
-  for (const stage of ['handoff','verify-release'])
-    assert.ok(!run('publish-web-first',{[stage]:{result:'success',outputs:{proof:'',metadata:''}}}))
-  for(const name of ['publish']) {
-    assert.ok(run(name))
-    for(const predecessor of [{result:'failure'},{result:'success',outputs:{proof:''}}])
-      assert.ok(!run(name,{'publish-web-first':predecessor}))
-  }
-  for (const stage of ['build','build-windows','native-sdk','handoff'])
-    assert.ok(!run(stage,{'mac-owner':{result:'success',outputs:{owner:'490'}}}))
-  assert.ok(run('handoff'))
-  for (const stage of ['build','build-windows','native-sdk','release-conformance']) {
-    for (const result of ['cancelled','skipped','failure'])
-      assert.ok(!run('handoff',{[stage]:{result,outputs:{}}}))
-  }
-  assert.ok(!run('handoff',{'build-windows':{result:'success',outputs:{windows_packet:''}}}))
-  for (const stage of ['verify-release','cleanup-delivery','regression-proof']) {
-    for (const result of ['failure','cancelled','skipped'])
-      assert.ok(!run('publish',{[stage]:{result}}))
-  }
-  assert.match(job('publish'),/WEB_PROOF: .*needs\.publish-web-first\.outputs\.proof[\s\S]*web_first verify[\s\S]*python3 -m tools.release.release_assets/)
-  assert.match(job('publish-npm'),/if: github\.event_name == 'workflow_dispatch'[\s\S]*npm publish/)
-  assert.match(job('identity'),/refs\/tags\/v2\.12\.2.*test "\$GITHUB_EVENT_NAME" = push/)
+  for (const name of ['publish','publish-npm','publish-mcp','publish-protocol']) assert.equal(run(name),false,name)
+  for (const name of ['build-windows','native-sdk']) assert.equal(run(name),true,name)
+  assert.match(job('build-windows'),/Recheck same-run regression before product signing/)
+  assert.match(yaml('rn-execute'),/Require same-run regression before native staging/)
 })
 
 test('the first registry write still rechecks both source refs',()=>{
@@ -377,8 +295,8 @@ test('protected SDK push selects one hosted lane and runs RELEASE checks in that
     const expression=raw.match(/^\$\{\{ (.+) \}\}$/)
     if (!expression) return raw
     const source=expression[1].replace(/needs\.([\w-]+)/g,"needs['$1']")
-    return new Function('github','needs','inputs','vars','return '+source)(
-      {event_name:'push'},needs,{web_preview:'off'},{AXIOM_MAC_POLICY:'02'})
+    return new Function('github','needs','inputs','vars','startsWith','return '+source)(
+      {event_name:'push',ref:'refs/tags/v2.12.2',event:{inputs:{}}},needs,{web_preview:'off'},{AXIOM_MAC_POLICY:'02'},(a,b)=>a.startsWith(b))
   }
   for (const [name,role] of [['mac-owner','owner-preflight'],['release-conformance','g0']]) {
     const call=job(name)

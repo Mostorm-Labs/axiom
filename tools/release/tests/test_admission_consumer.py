@@ -71,7 +71,7 @@ class AdmissionConsumer(unittest.TestCase):
         workflow = (root/'sdk-execute.yml').read_text()
         job = workflow.split('  credentials:\n', 1)[1].split('  identity:\n', 1)[0]
         guard = job.split('      - name: Checkout trusted admission consumer (shadow)', 1)[1].split('      - uses: actions/checkout@', 1)[0]
-        self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true'", guard)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", guard)
         self.assertIn('python3 -m tools.release.admission_consumer', guard)
         self.assertIn('Control cleanup failed', guard)
         self.assertNotIn('secrets.', guard)
@@ -105,7 +105,7 @@ class AdmissionConsumer(unittest.TestCase):
         self.assertIn("needs.source.result == 'success'", credentials)
         auto = (root/'release-source-auto.yml').read_text()
         self.assertIn('python3 -m tools.release.admission_consumer source', auto)
-        self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true'", auto)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", auto)
         self.assertNotIn('secrets.', auto)
         legacy = (root/'release-source.yml').read_text()
         self.assertNotIn('admission_consumer', legacy)

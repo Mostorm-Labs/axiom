@@ -37,7 +37,7 @@ class ParallelPolicy(unittest.TestCase):
 
     def test_untrusted_event_or_wrong_tag_rejected(self):
         for field, value in (("event", "pull_request"), ("attempt", 2),
-                             ("sha", "b" * 40), ("version", "3.1.1"), ("actor", "other"),
+                             ("sha", "b" * 40), ("version", "3.1.1"), ("actor", ""), ("triggering_actor", ""),
                              ("authorized", False), ("main_contains_sha", False)):
             identity = self.identity | {field: value}
             self.assertFalse(policy.ready("web", identity, self.facts, runner="ubuntu-24.04"))

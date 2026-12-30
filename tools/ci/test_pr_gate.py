@@ -344,7 +344,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(sdk.count('uses: ./.github/workflows/main-regression.yml'), 1)
         self.assertIn("full-regression:\n    needs: identity\n    if: (github.event_name == 'push' || inputs.publish_release) && startsWith(github.ref, 'refs/tags/v')", sdk)
         self.assertIn('mac-owner:\n    needs: identity', sdk)
-        self.assertIn("role: ${{ github.event_name == 'push' && 'owner-preflight' || 'owner' }}", sdk)
+        self.assertIn("'owner-preflight' || 'owner'", sdk)
         self.assertIn("needs.regression-proof.result == 'success'", sdk)
         self.assertNotIn('listWorkflowRuns', sdk)
         names = main.split('  gate:\n')[1].split('needs: [')[1].split(']')[0].split(', ')
@@ -352,7 +352,7 @@ class GateTests(unittest.TestCase):
         env = dict(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_RUN_ID='42', GITHUB_RUN_ATTEMPT='1', GITHUB_SHA=sha,
                    GITHUB_REF='refs/tags/v1.2.3', CONTROL_SHA=sha)
         self.assertNotIn('route_win', main)
-        self.assertIn('  windows:\n    if: github.event_name != \'push\'\n    needs: admit\n    uses: ./.github/workflows/ci-sdk.yml', main)
+        self.assertIn('  windows:\n    if: ${{ !inputs.hosted }}\n    needs: admit\n    uses: ./.github/workflows/ci-sdk.yml', main)
         proof = f'42:1:{sha}:refs/tags/v1.2.3'
         jobs = {k: dict(result='success') for k in names}
         jobs['route_mac']['outputs'] = dict(target='hosted')

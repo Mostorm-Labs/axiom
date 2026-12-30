@@ -41,6 +41,18 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             registry.check_auto(self.packages, self.first, self.responses.__getitem__)
 
+    def test_unselected_mcp_is_never_queried(self):
+        packages = {name:version for name,version in self.packages.items() if name != registry.MCP}
+        seen = []
+        def read(path):
+            seen.append(path)
+            if 'axiom-mcp' in path: raise AssertionError('unselected package queried')
+            return self.responses[path]
+        result = registry.check_auto(packages, '', read)
+        self.assertEqual(set(result), {name+'@'+version for name,version in packages.items()})
+        self.assertFalse(any('axiom-mcp' in path for path in seen))
+        self.assertEqual(result[registry.PROTOCOL+'@'+packages[registry.PROTOCOL]], 'unknown')
+
     def test_automatic_scope_requires_authentication_and_exact_visible_sample(self):
         for path, response in [('/-/whoami', (403, {})),
                                ('/@mostorm%2faxiom', (404, {'error': 'hidden'})),

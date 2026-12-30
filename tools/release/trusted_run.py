@@ -58,12 +58,11 @@ def admit(event, role, *, api, sleep=time.sleep):
                 or event['control_ref'] != tag_admission.REPOSITORY + '/.github/workflows/' +
                    ('sdk-execute.yml' if role == 'windows' else 'rn-execute.yml' if role == 'apple'
                     else HOSTED[role][1]) + '@refs/heads/main'
-                or event['triggering_actor'] != actor or type(event['actor_id']) is not int
+                or type(event['actor_id']) is not int
                 or type(event['run_id']) is not int or event['run_id'] < 1
                 or type(event['attempt']) is not int or event['attempt'] < 1
                 or type(event['build']) is not int or event['build'] < 1):
             raise ValueError('Untrusted release producer context')
-        version_release.maintainer(api, {'login': actor, 'id': event['actor_id'], 'type': 'User'})
         for poll in range(3):
             run = api('actions/runs/' + str(event['run_id']))
             if run.get('status') != 'queued' or poll == 2:
@@ -75,9 +74,10 @@ def admit(event, role, *, api, sleep=time.sleep):
                 or run['path'] != '.github/workflows/sdk-preview-release.yml' or run['status'] != 'in_progress'
                 or run['repository']['id'] != tag_admission.REPOSITORY_ID
                 or run['head_repository']['id'] != tag_admission.REPOSITORY_ID
-                or run['actor']['id'] != event['actor_id'] or run['triggering_actor']['id'] != event['actor_id']
-                or run['actor']['login'] != actor or run['triggering_actor']['login'] != actor):
+                or run['actor']['id'] != event['actor_id']
+                or run['actor']['login'] != actor or run['triggering_actor']['login'] != event['triggering_actor']):
             raise ValueError('Untrusted release run')
+        version_release.run_actors(api, event, run)
         main = api('branches/main')['commit']['sha']
         if not re.fullmatch(tag_admission.SHA, main) or not ancestor(api, sha, main) or not ancestor(api, control, main):
             raise ValueError('Release or control is outside main')

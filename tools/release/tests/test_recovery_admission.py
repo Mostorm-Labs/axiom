@@ -47,6 +47,17 @@ class RecoveryAdmissionTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.collect(self.event | changes)
 
+    def test_recovery_retry_requires_both_actors_to_be_authorized(self):
+        bob = {'id':777,'login':'bob','type':'User'}
+        self.paths['collaborators/bob/permission'] = {'permission':'maintain','user':copy.deepcopy(bob)}
+        self.paths['actions/runs/43']['triggering_actor'] = dict(bob)
+        event = self.event | {'triggering_actor':'bob'}
+        self.assertEqual(self.collect(event)[0]['run'],42)
+        self.paths['collaborators/bob/permission']['permission'] = 'write'
+        with self.assertRaises(ValueError): self.collect(event)
+        self.paths['collaborators/bob/permission']['permission'] = 'maintain'
+        with self.assertRaises(ValueError): self.collect(self.event | {'triggering_actor':'mallory'})
+
     def test_current_main_may_advance_while_both_sources_remain_ancestors(self):
         self.paths['branches/main']['commit']['sha'] = 'b'*40
         self.paths['compare/'+'a'*40+'...'+'b'*40+'?per_page=1'] = {

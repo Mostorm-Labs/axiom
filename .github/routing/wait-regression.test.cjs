@@ -27,6 +27,13 @@ test('later automatic attempt requires regression from the same attempt',async()
   args.github.rest.actions.listJobsForWorkflowRunAttempt=async()=>({data:{total_count:1,jobs:[job]}})
   await assert.rejects(wait(args),/Unrelated regression proof/)
 })
+test('different admitted retrying maintainer stays bound to the live run',async()=>{
+  const args=fixture({runChange:{run_attempt:2,triggering_actor:{login:'bob'}},jobs:[{...job,run_attempt:2}]})
+  args.attempt=2; args.auto=true; args.triggeringActor='bob'
+  assert.equal(await wait(args),['common',42,2,sha,ref].join(':'))
+  args.triggeringActor='carol'
+  await assert.rejects(wait(args),/Release run no longer matches/)
+})
 test('admitted tag dispatch waits on its own regression',async()=>{
   const args=fixture({runChange:{event:'workflow_dispatch'}})
   args.context={...context,eventName:'workflow_dispatch'}
@@ -84,8 +91,9 @@ test('the Windows signing step requires the regression guard first',()=>{
   const signing=job.indexOf('name: Sign only the accepted desktop batch')
   assert.ok(unsigned >= 0 && unsigned < guard && guard < signing)
   assert.match(job.slice(guard,signing),/wait-regression\.cjs/)
+  assert.match(job.slice(guard,signing),/if: github.event_name == 'push' \|\| env.AXIOM_AUTO_WINDOWS == 'true'/)
   assert.match(job.slice(guard,signing),/\*admit/)
-  assert.match(job,/AXIOM_AUTO_WINDOWS: .*AXIOM_RELEASE_SHADOW/)
+  assert.match(job,/AXIOM_AUTO_WINDOWS: .*startsWith/)
   assert.ok(job.indexOf('Verify CI-01 source and admission (shadow)') < job.indexOf('Stage private Windows inputs'))
   assert.ok(job.indexOf('Verify CI-01 source and admission (shadow)') < job.indexOf('Verify unsigned desktop'))
   assert.match(job,/python -m tools\.release\.trusted_run windows/)
@@ -102,7 +110,7 @@ test('the native producer compiles before waiting and stages after proof',()=>{
   assert.match(job.slice(guard,stage),/Recheck Apple source after regression[\s\S]*trusted_run apple/)
   assert.ok(job.indexOf('Verify Apple source and admission (shadow)') < compile)
   assert.ok(job.indexOf('Bind automatic Apple producer identity') < compile)
-  assert.match(job,/AXIOM_AUTO_APPLE: .*AXIOM_RELEASE_SHADOW/)
+  assert.match(job,/AXIOM_AUTO_APPLE: .*startsWith/)
   assert.match(job.slice(stage),/AXIOM_REGRESSION_PROOF: \$\{\{ steps.native_regression.outputs.result \}\}/)
   assert.match(job,/name: Check removal on this hosted producer even on cancellation[\s\S]*?if: always\(\)/)
 })

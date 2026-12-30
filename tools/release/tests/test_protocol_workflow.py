@@ -31,7 +31,7 @@ class WorkflowPublicationTests(unittest.TestCase):
  def test_actual_paths(self):
   self.run_case(True,inputs={'protocol_publish':True})
   self.run_case(True,inputs={'web_preview':'publish'},needs={'protocol-candidate':'success','publish-web-preview':'success'})
-  self.run_case(True,github={'event_name':'push','ref':'refs/tags/v2.3.0'},needs={'protocol-candidate':'success','publish-npm':'success'})
+  self.run_case(False,github={'event_name':'push','ref':'refs/tags/v2.3.0'},needs={'protocol-candidate':'success','publish-npm':'success'})
   statuses={**self.needs, 'protocol-candidate':{'result':'success'}, 'publish-npm':{'result':'success'}}
   self.assertFalse(predicate('publish-protocol', {**self.github,'event_name':'push','ref':'refs/tags/v2.3.0'},
                              self.inputs, statuses, {'AXIOM_RELEASE_SHADOW':'true'}))

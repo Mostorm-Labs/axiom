@@ -34,7 +34,7 @@ def resolve(event, admission, recipient):
                 or type(event['run_number']) is not int or event['run_number'] < 1
                 or not isinstance(event['actor'], str) or not event['actor']
                 or type(event['actor_id']) is not int or event['actor_id'] < 1
-                or event['triggering_actor'] != event['actor']
+                or not isinstance(event['triggering_actor'], str) or not event['triggering_actor']
                 or not isinstance(recipient, str) or not re.fullmatch(r'age1[a-z0-9]{58}', recipient)):
             raise ValueError('Invalid fixed release configuration')
         packages = registry_preflight.coordinates_at(admission['sha'])
