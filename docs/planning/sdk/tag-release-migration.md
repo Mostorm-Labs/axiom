@@ -53,12 +53,14 @@ manifest is uploaded before any package. Any other unbound or altered draft
 requires investigation, not automatic overwrite.
 Recovery uses the complete release list, not the by-tag endpoint, which GitHub
 documents for published releases. It must run with a token able to see drafts.
-`auto_github.py` joins restored byte verification, same-run manifest
-authentication, draft creation, upload and final readback using injected
-transport. Its tests use an in-memory API and synthetic files. A prospective
-workflow job connects it to the authenticated same-run checks, but has a
-literal `false` condition until all registry publication, recovery and
-notification are integrated. It does not exercise a live registry or signatures.
+`auto_release.py` authenticates the same-run manifest and checks for conflicting
+GitHub releases before preparing the Web, Protocol and optional MCP candidates.
+It publishes and reads back each private registry package before creating or
+completing the GitHub batch. GitHub and registry credentials are separated
+around the registry operation. In-memory tests cover partial registry success,
+same-batch retry and foreign GitHub releases. The prospective workflow job has a
+literal `false` condition until recovery and notification are fully integrated;
+no live registry, real signatures or publication were exercised.
 The encrypted producer packets and Actions batch manifest use the same
 `AXIOM_RELEASE_RETENTION_DAYS` setting, defaulting to seven days and capped at
 the repository's effective retention limit. Their creation times differ, so
@@ -117,8 +119,8 @@ retains its original cleanup. These changes have only local fixture coverage;
 live platform signing and cleanup remain unverified. The shadow delivery
 verifier now authenticates the same-run handoff before using the fixed
 receiving environment and retains the verified batch manifest. The prospective
-GitHub publisher reauthenticates this evidence and the batch; its job remains
-disabled while registry publishing and recovery are incomplete. With shadow
+GitHub and registry publisher reauthenticates this evidence and the batch; its
+job remains disabled while recovery and notification are incomplete. With shadow
 mode enabled, legacy push publishers are also disabled to prevent competing
 publication paths. Keep shadow mode unset in production until cutover.
 

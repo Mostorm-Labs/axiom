@@ -82,7 +82,7 @@ jobs:
     uses: Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@main
     # Only verify and release environments supply the handoff identity. Never forward it to RN.
     secrets:
-      AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E: ${{ secrets.AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E }}
+      AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E: ${{ vars.AXIOM_RELEASE_SHADOW != 'true' && secrets.AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E || '' }}
       AXIOM_STORE_TOKEN: >-
         ${{ github.event_name != 'push' && !inputs.browser_probe_only && inputs.web_preview != 'validate' &&
             ((github.event_name == 'workflow_dispatch' && !inputs.publish_release && !inputs.protocol_publish && inputs.web_preview != 'publish' &&
@@ -91,12 +91,12 @@ jobs:
               (github.ref == 'refs/heads/main' && (inputs.protocol_publish || inputs.web_preview == 'publish'))))) &&
             secrets.AXIOM_STORE_TOKEN || '' }}
       AXIOM_NPM_TOKEN: >-
-        ${{ github.ref_protected && !inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview != 'validate' &&
+        ${{ vars.AXIOM_RELEASE_SHADOW != 'true' && github.ref_protected && !inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview != 'validate' &&
             ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish_release)) ||
              (github.ref == 'refs/heads/main' && (inputs.protocol_publish || inputs.web_preview == 'publish'))) &&
             secrets.AXIOM_NPM_TOKEN || '' }}
       WECOM_ROBOTS_KEY: >-
-        ${{ github.ref_protected && !inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview != 'validate' &&
+        ${{ vars.AXIOM_RELEASE_SHADOW != 'true' && github.ref_protected && !inputs.browser_probe_only && !inputs.protocol_validate && inputs.web_preview != 'validate' &&
             ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish_release)) ||
              (github.ref == 'refs/heads/main' && (inputs.protocol_publish || inputs.web_preview == 'publish'))) &&
             secrets.WECOM_ROBOTS_KEY || '' }}

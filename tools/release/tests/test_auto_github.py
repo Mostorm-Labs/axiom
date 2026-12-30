@@ -92,11 +92,12 @@ class AutoGitHub(unittest.TestCase):
         for text in ("github.event_name == 'push'", "vars.AXIOM_RELEASE_SHADOW == 'true'",
                      "vars.AXIOM_AUTO_RELEASE_ENABLE == 'true'", "needs.round-shadow.result == 'success'",
                      "needs.cleanup-delivery.result == 'success'", 'environment: axiom-release-publish',
-                     'contents: write', 'python3 -m tools.release.auto_github', 'if: always()'):
+                     'contents: write', 'checks: read', 'python3 -m tools.release.auto_release', 'if: always()'):
             self.assertIn(text, job)
         self.assertIn('false && !cancelled()', job)
         self.assertLess(job.index('Recheck publication source and same-run results'), job.index('secrets.AXIOM_RELEASE_IDENTITY'))
-        self.assertNotIn('AXIOM_NPM_TOKEN', job)
+        self.assertLess(job.index('Recheck publication source and same-run results'), job.index('secrets.AXIOM_NPM_TOKEN'))
+        self.assertIn('temp/(\'axiom-publication-\'+run)', job)
         manifest = workflow.split('      - name: Retain immutable verified batch manifest', 1)[1].split('      - name:', 1)[0]
         self.assertIn('AXIOM_RELEASE_RETENTION_DAYS', manifest)
         self.assertIn('github.retention_days', manifest)

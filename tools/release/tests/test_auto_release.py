@@ -138,3 +138,19 @@ class AutoReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.invoke('first', move_tag=True)
         self.assertEqual(self.registry, {})
         self.assertEqual(self.world.operations, [])
+
+    def test_entry_rechecks_source_and_removes_staging(self):
+        from tools.release import github_read, round_evidence, trusted_run
+        output = self.root/'output'
+        env = {'AXIOM_AUTO_PUBLISH':'true', 'GITHUB_JOB':'publish-auto', 'GH_TOKEN':'synthetic',
+               'GITHUB_RUN_ID':'42', 'RUNNER_TEMP':str(self.root), 'DELIVERY_FILES':'{"files":{}}',
+               'GITHUB_OUTPUT':str(output)}
+        with patch.object(trusted_run, 'event_from_environment', return_value={'fixture':True}), \
+                patch.object(trusted_run, 'admit') as admit, \
+                patch.object(round_evidence, 'collect', return_value=(self.world.identity,self.world.facts)), \
+                patch.object(github_read, 'GitHubRead'), \
+                patch.object(auto_release, 'deliver', return_value=(10,'b'*64)):
+            auto_release.main(env)
+            self.assertEqual(admit.call_args.args[1], 'publisher')
+            self.assertFalse((self.root/'axiom-publication-42').exists())
+            self.assertEqual(output.read_text(), 'release_id=10\nmanifest_digest='+'b'*64+'\n')

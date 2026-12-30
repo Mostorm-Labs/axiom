@@ -132,7 +132,7 @@ test('only the SDK wrapper forwards named secrets and RN receives zero secrets',
   }
   for (const [file,keys] of [['sdk-execute',[...publication,handoff,recoveryHandoff,'AXIOM_WINDOWS_RELAY_IDENTITY','AXIOM_APPLE_RELAY_IDENTITY','AXIOM_RELEASE_IDENTITY']]]) {
     const declarations = bindings(file,'workflow_call',keys)
-    for (const [key,value] of Object.entries(declarations)) assert.equal(value,'required: '+([handoff].includes(key)))
+    for (const value of Object.values(declarations)) assert.equal(value,'required: false')
   }
 })
 
@@ -172,12 +172,12 @@ test('age is staged before every sealed operation, outside identity and token st
   assert.doesNotMatch(pr, /secrets\.|AXIOM_SEALED_IDENTITY/)
 })
 
-function forward(bindings, github, inputs, owner, secrets=markers(publication)) {
+function forward(bindings, github, inputs, owner, secrets=markers(publication), vars={}) {
   const result = {}
   for (const [key,value] of Object.entries(bindings)) {
     const expression = value.match(/^(?:>-\s*)?\$\{\{([\s\S]+)\}\}$/)[1].replaceAll('needs.mac-owner','needs.owner')
-    const evaluate = new Function('github','inputs','needs','secrets','startsWith','return ('+expression+')')
-    const passed = evaluate(github,inputs,{owner:{outputs:{owner}}},secrets,(a,b)=>a.startsWith(b))
+    const evaluate = new Function('github','inputs','needs','secrets','vars','startsWith','return ('+expression+')')
+    const passed = evaluate(github,inputs,{owner:{outputs:{owner}}},secrets,vars,(a,b)=>a.startsWith(b))
     if (passed) result[key] = passed
   }
   return result
@@ -190,12 +190,11 @@ test('the sealed release requires an exact caller binding and a nonempty, tag-sc
   assert.doesNotMatch(read('sdk-preview-release') + read('sdk-execute'), /AXIOM_DESKTOP_|axiom-desktop-|desktop-(ready|accept|preflight)|desktop_packet/)
   const expression = read('sdk-execute').match(/^ +HANDOFF: (.+)$/m)[1]
   const push = {event_name:'push',ref:tag,ref_protected:true}
-  const sameName = '${{ secrets.'+handoff+' }}'
   const admitted = (mapping,value,event=push) => {
-    const resolved = mapping[handoff]===sameName ? value : ''
+    const resolved = mapping[handoff] ? (forward({[handoff]:mapping[handoff]},event,{},null,{[handoff]:value})[handoff] || '') : ''
     return forward({HANDOFF:expression},event,{},null,{[handoff]:resolved}).HANDOFF===true
   }
-  assert.equal(entry[handoff],sameName)
+  assert.match(entry[handoff],/vars\.AXIOM_RELEASE_SHADOW != 'true'/)
   assert.equal(admitted(entry,'fixture'),true)
   const missing = {...entry}
   delete missing[handoff]
@@ -221,6 +220,7 @@ test('publication references require protected publication, validation gets at m
       assert.deepEqual(forward(entry,event,inputs,null,rest),rest)
     }
   }
+  assert.deepEqual(forward(entry,push,{},null,markers([...publication,handoff]),{AXIOM_RELEASE_SHADOW:'true'}),{})
   for (const inputs of [{},{protocol_validate:true}]) {
     assert.deepEqual(forward(entry,main,inputs),markers([store]))
   }

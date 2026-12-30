@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import tempfile
 
 from tools.release import (auto_github, auto_registry, batch_manifest, draft_start, package_inventory,
                            parallel_policy, recovery_state, registry_candidates, registry_preflight, trusted_run)
@@ -96,11 +95,21 @@ def main(environ):
     event = trusted_run.event_from_environment(environ)
     trusted_run.admit(event, 'publisher', api=reader.api)
     identity, facts = round_evidence.collect(event, api=reader.api)
-    with tempfile.TemporaryDirectory(prefix='axiom-publication-', dir=environ['RUNNER_TEMP']) as directory:
+    temp = Path(environ['RUNNER_TEMP'])
+    run = environ['GITHUB_RUN_ID']
+    if not temp.is_absolute() or not temp.is_dir() or temp.is_symlink() or not re.fullmatch('[1-9][0-9]*', run):
+        raise ValueError('Invalid publication staging scope')
+    directory = temp/('axiom-publication-' + run)
+    directory.mkdir(mode=0o700)
+    try:
         release_id, digest = deliver(identity=identity, facts=facts, payload=json.loads(environ['DELIVERY_FILES']),
             directory=directory, api=reader.api, artifact_bytes=reader.artifact, asset_bytes=reader.asset,
             restore=local_delivery.unpack_delivery, create=github_draft.GitHubDraft(token).create,
             transport=lambda item:github_upload.GitHubUpload(item, token))
+    finally:
+        if directory.is_symlink():
+            raise ValueError('Unexpected publication staging link')
+        shutil.rmtree(directory)
     if environ.get('GITHUB_OUTPUT'):
         with open(environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
             print('release_id=' + str(release_id), file=output)
