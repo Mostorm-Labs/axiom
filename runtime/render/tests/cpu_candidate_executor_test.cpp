@@ -76,6 +76,24 @@ void nativeBurst(bool spareCapacity) {
         require(waitFor(pending[i]) == (i % 2 ? LocalExactStatus::kHit : LocalExactStatus::kMiss),
                 "native decision crossed targets or histories");
     }
+    // A single owner submission must advance the full range without any
+    // intervening frame, preserving each target's mask history.
+    using Candidate = CpuCandidateExecutor::Candidate;
+    using Evaluation = CpuCandidateExecutor::Evaluation;
+    std::vector<Candidate> range;
+    for (std::size_t i = 0; i < CpuCandidateExecutor::maxTargetsPerQuery; ++i)
+        range.push_back({i % 2 ? &visible : &covered, Evaluation::kLocalWithFullFallback, {}});
+    range.push_back(range.front());
+    require(!executor->submitQuery(range, query), "reject oversized range");
+    range.pop_back();
+    range.back().record = nullptr;
+    require(!executor->submitQuery(range, query), "reject incomplete range atomically");
+    for (const auto& item : range) require(!item.decision, "rejected range published a handle");
+    range.back().record = &visible;
+    require(executor->submitQuery(range, query), "admit bounded native query");
+    for (std::size_t i = 0; i < range.size(); ++i)
+        require(waitFor(range[i].decision) == (i % 2 ? LocalExactStatus::kHit : LocalExactStatus::kMiss),
+                "batch crossed masked and unmasked targets");
     executor.reset();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (budget->used() && std::chrono::steady_clock::now() < deadline)
