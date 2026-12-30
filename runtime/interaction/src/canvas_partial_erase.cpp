@@ -3,6 +3,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/interaction/canvas_editing_runtime.hpp"
 #include "canvas/render/selection_region_geometry.hpp"
 #include "partial_erase_geometry.hpp"
+#include "erase_sweep_projection.hpp"
 #include "cpu_pending_erase_state.hpp"
 #include <algorithm>
 #include <bit>
@@ -23,6 +24,7 @@ std::optional<std::vector<semantic::EraseMaskAddItem>> CanvasEditingRuntime::par
     const auto candidates=runtimeSceneHost_->query(canvas::SceneQuery{{float(left-radius),float(top-radius),float(right+radius),float(bottom+radius)}});
     if(!candidates)return std::nullopt;
     const auto cohort=skiaRenderer_.exactQueryCohort(exactHit);
+    const EraseSweepProjection projection(trace, radius, exactHit ? candidates.value().backToFront.size() : 0);
     for(const auto id:candidates.value().backToFront) {
         const auto* found=sceneCoordinator_->runtimeScene().find(id);if(!found)return std::nullopt;
         const auto& record=*found;
@@ -53,7 +55,8 @@ std::optional<std::vector<semantic::EraseMaskAddItem>> CanvasEditingRuntime::par
         // Textured materials have no exact opaque-coverage hit oracle. Their
         // bounded broad-phase is conservative; Skia clips the identical mask
         // against actual pigment coverage, never against other object kinds.
-        result.push_back({record.objectId,{{{},std::move(*mask)}}});
+        result.push_back(projection.enabled() ? projection.hit(record, *mask) :
+                         singleEraseHit(record.objectId, std::move(*mask)));
     }
     return result;
 }
@@ -185,8 +188,19 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
     const auto appendTrace=[&](std::span<const foundation::WorldPoint> trace,double radius){
         // Pure presentation mask generation uses the captured world trace;
         // no new PathOps or semantic target decision is made here.
+        // An active trace extends a frozen prefix. Keep its shared storage
+        // alive while comparing identities so an allocator cannot recycle it.
+        const render::ReferenceTraversalEntry* previous=nullptr;
+        LiveErasePreview::Masks prefix;
         for(auto& entry:entries){
             if(!entry.presentationEraseActive)continue;
+            if(previous && previous->record.transform==entry.record.transform &&
+               entry.presentationEraseMasks.identity()==prefix.identity()){
+                entry.presentationEraseMasks=previous->presentationEraseMasks;
+                continue;
+            }
+            prefix=entry.presentationEraseMasks;
+            previous=&entry;
             auto mask=partialEraseGeometry(trace,entry.record.transform,radius);
             if(!mask)return false;
             entry.presentationEraseMasks.push_back({{},std::move(*mask)});
@@ -211,6 +225,13 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
             const auto scale=viewportController_ ? viewportController_->state().scale : 1.f;
             preview->advance(*runtimeSceneHost_,frozen->trace,3.0/scale);
         }
+        // Brush inserts cannot change existing poses. Only pre-existing ink
+        // shares the full list; each new brush must respect its own birth.
+        const bool stablePoses=std::all_of(ordered.begin(),ordered.end(),[](const auto* p){
+            return p->kind==CpuPendingEraseState::Kind::Erase || p->kind==CpuPendingEraseState::Kind::Brush;
+        });
+        const render::ReferenceTraversalEntry* representative=nullptr;
+        semantic::Transform2D sharedPose{};
         for(auto& entry:entries){
             if(!entry.presentationEraseActive)continue;
             if(retained && preview->filtered){
@@ -223,6 +244,14 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
             auto pose=entry.record.transform;
             if(const auto* canonical=sceneCoordinator_->runtimeScene().find(entry.record.objectId))pose=canonical->transform;
             else if(const auto* object=pendingObject(entry.record.objectId))pose=object->transform;
+            if(stablePoses && !born && entry.presentationEraseMasks.empty()){
+                if(representative && sharedPose==pose){
+                    entry.presentationEraseMasks=representative->presentationEraseMasks;
+                    continue;
+                }
+                representative=&entry;
+                sharedPose=pose;
+            }
             for(const auto* p:ordered){
                 if(p->kind==CpuPendingEraseState::Kind::Transform)for(const auto& item:p->transforms.items)if(item.object_id==entry.record.objectId)pose=item.transform;
                 if(p->kind!=CpuPendingEraseState::Kind::Erase||p->trace.empty()||p->serial<born)continue;

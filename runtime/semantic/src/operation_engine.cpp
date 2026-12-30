@@ -90,13 +90,19 @@ bool PreparedEraseOperation::advance(std::size_t maxTargets,std::uint64_t micros
  auto& items=std::get<AddEraseMasksOp>(s.input.payload).items;const auto began=std::chrono::steady_clock::now();
  for(std::size_t steps=0;s.cursor<items.size()&&steps<maxTargets;++steps){
   if(std::chrono::steady_clock::now()-began>=std::chrono::microseconds(micros))return true;
-  Operation one{s.input.id,s.input.document_id,s.input.schema_version,s.input.payload_version,AddEraseMasksOp{{std::move(items[s.cursor])}}};
+  // A braced vector initializer copies its const elements, including every
+  // segment. Transfer the item to validation and retain its normalized value.
+  Operation one{s.input.id,s.input.document_id,s.input.schema_version,s.input.payload_version,AddEraseMasksOp{}};
+  std::get<AddEraseMasksOp>(one.payload).items.push_back(std::move(items[s.cursor]));
   OperationEngine engine;auto plan=engine.prepare(one,{s.objects,s.applied});if(!plan.plan||plan.disposition!=PrepareDisposition::kPrepared){s.failed=true;return false;}
-  auto storage=internal::ObjectStoreMutator::prepareContainerPlan(s.objects,*plan.plan,true);if(!storage){s.failed=true;return false;}
-  auto normalized=std::get<AddEraseMasksOp>(std::move(plan.plan->operation.payload));items[s.cursor]=std::move(normalized.items.front());s.storage.push_back(std::move(storage));s.changes.push_back({items[s.cursor].object_id,SemanticChangeFlags::kEraseMasks,{}});
+  auto storage=internal::ObjectStoreMutator::takeEraseReplacement(s.objects,*plan.plan);if(!storage){s.failed=true;return false;}
 #if defined(CANVAS_SEMANTIC_PROTOBUF)
-  auto encoded=internal::encodePreparedEraseItem(s.input,s.cursor);if(!encoded.ok()){s.failed=true;return false;}s.encodedItems.push_back(std::move(encoded.bytes));
+  // Encode the same normalized item before moving it back to the aggregate.
+  auto encoded=internal::encodePreparedEraseItem(plan.plan->operation,0);
+  if(!encoded.ok()){s.failed=true;return false;}
+  s.encodedItems.push_back(std::move(encoded.bytes));
 #endif
+  auto normalized=std::get<AddEraseMasksOp>(std::move(plan.plan->operation.payload));items[s.cursor]=std::move(normalized.items.front());s.storage.push_back(std::move(storage));s.changes.push_back({items[s.cursor].object_id,SemanticChangeFlags::kEraseMasks,{}});
   ++s.cursor;
  }
  if(std::chrono::steady_clock::now()-began>=std::chrono::microseconds(micros))return true;

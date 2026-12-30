@@ -258,7 +258,7 @@ def classify_request(parent, source=None):
     # The trusted classifier reads metadata only. No checkout of the PR here.
     import sys
     sys.path.insert(0, os.environ['GITHUB_WORKSPACE'])
-    from tools.ci.classify import classify, mac_mode, needs_simulator
+    from tools.ci.classify import SDK_RELEASE, VERSION_CHECKS, classify, mac_mode, needs_simulator
     if source is None:
         source = api(f'runs/{parent}')
     number = int(source['pull_requests'][0]['number'])
@@ -270,6 +270,13 @@ def classify_request(parent, source=None):
     if len(files) != count:
         raise ValueError('Incomplete file list')
     lanes = classify(paths)
+    # Mirror classify.py's handoff rotation using only trusted REST metadata.
+    # Keep ordinary lanes for mixed edits. A rename contributes two paths.
+    rotation = {SDK_RELEASE, '.github/workflows/sdk-execute.yml',
+                'tools/release/tests/release-entry.test.cjs'}
+    if (count == len(paths) == len(rotation) and set(paths) == rotation
+            and all(f.get('status') == 'modified' for f in files)):
+        lanes |= VERSION_CHECKS
     if mac_mode(lanes) == 'none':
         return None
     if mac_mode(lanes) != 'single':

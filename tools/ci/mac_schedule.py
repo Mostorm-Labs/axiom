@@ -217,6 +217,7 @@ def supervise(chains, parallel, timeout=5400, *, reviewed_tests=False):
     def cancel(number, frame):
         signals.append(number)
 
+    primary = None
     with tempfile.TemporaryDirectory(prefix="pr-mac-") as temp:
         try:
             for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -229,14 +230,19 @@ def supervise(chains, parallel, timeout=5400, *, reviewed_tests=False):
                     expired = time.monotonic() - start >= timeout
                     if proc.poll() is None and not expired:
                         continue
-                    cleanup([proc])
                     if expired or proc.returncode:
                         failures.append(TimeoutError(role) if expired else
                                         subprocess.CalledProcessError(proc.returncode, proc.args))
                         print("Mac failed", role, failures[-1], flush=True)
+                        # A reviewed test owns the only chain. Reap it in finally
+                        # after recording its result, even if cleanup itself fails.
+                        if reviewed_tests:
+                            raise failures[-1]
+                        cleanup([proc])
                         queues[slot].clear()
                         del active[slot]
                         continue
+                    cleanup([proc])
                     elapsed[role] = round(time.monotonic() - start, 2)
                     print("Mac completed", role, elapsed[role], "seconds", flush=True)
                     del active[slot]
@@ -263,9 +269,16 @@ def supervise(chains, parallel, timeout=5400, *, reviewed_tests=False):
                         except (OSError, ValueError, subprocess.SubprocessError):
                             measure = False
                     time.sleep(.1)
+        except BaseException as error:
+            primary = error
+            raise
         finally:
             try:
                 cleanup([proc for _, proc, _ in active.values()])
+            except Exception as cleanup_error:
+                if reviewed_tests and primary is not None:
+                    raise primary from cleanup_error
+                raise
             finally:
                 for sig, handler in previous.items():
                     signal.signal(sig, handler)

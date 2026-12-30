@@ -2,25 +2,37 @@
 #include "canvas/runtime/ink_brush.hpp"
 #include "canvas/ink/transient_trail_geometry.hpp"
 #include <algorithm>
-#include <deque>
 #include <unordered_map>
+#include <vector>
 
 namespace canvas::ink {
 // One bounded temporal owner shared by laser and object-eraser presentation.
 // The trail captures paint, width and lifetime for its temporary presentation.
 class TransientTrails final {
+    static constexpr std::size_t kContactLimit = 16;
+    static constexpr std::size_t kPointLimit = 1024;
 public:
     struct Point final {double x,y;std::uint64_t time;};
     struct Trail final {
         foundation::InkBrushConfig config;
-        std::deque<Point> points;
+        std::vector<Point> points;
         double cornerReach = 0;
         bool taperedWidth = false;
         bool contactActive = true;
     };
     bool begin(std::uint64_t id,const foundation::InkBrushConfig& config,
                bool roundCorners=true,bool taperedWidth=true) {
-        if(!id||trails_.contains(id)||trails_.size()>=16||!foundation::validInkBrushConfig(config)||config.family!=foundation::InkFamily::kLaser)return false;
+        if(!id||trails_.contains(id)||!foundation::validInkBrushConfig(config)||config.family!=foundation::InkFamily::kLaser)return false;
+        // Keep the original 16 full contacts' point budget. Reserve a whole
+        // contact until Up, then charge only its retained storage while it
+        // fades. A minimum charge bounds even empty trails and their preview
+        // records when a burst arrives without an intervening animation tick.
+        std::size_t used = 0;
+        for (const auto& item : trails_) {
+            const auto& trail = item.second;
+            used += trail.contactActive ? kPointLimit : std::max<std::size_t>(32, trail.points.capacity());
+        }
+        if (used + kPointLimit > kContactLimit * kPointLimit) return false;
         // Use the configured width so the curve stays fixed as the trail fades.
         trails_.emplace(id,Trail{config,{},roundCorners ? config.size * 6.0 : 0.0,taperedWidth});return true;
     }
@@ -29,10 +41,11 @@ public:
         if(it==trails_.end()||!std::isfinite(x)||!std::isfinite(y)||!it->second.contactActive)return false;
         auto& t=it->second;
         if(!t.points.empty()&&time<t.points.back().time)return false;
+        if (t.points.size() == kPointLimit) t.points.erase(t.points.begin());
         t.points.push_back({x,y,time});
         double length=0;std::size_t keep=t.points.size();
         for(std::size_t i=t.points.size()-1;i>0;--i){length+=std::hypot(t.points[i].x-t.points[i-1].x,t.points[i].y-t.points[i-1].y);if(length>t.config.laserTailLength){keep=t.points.size()-i+1;break;}}
-        while(t.points.size()>std::min<std::size_t>(1024,keep))t.points.pop_front();
+        if (keep < t.points.size()) t.points.erase(t.points.begin(), t.points.end() - keep);
         return true;
     }
     bool end(std::uint64_t id) {
@@ -46,7 +59,9 @@ public:
             const auto cutoff=time>fade?time-fade:0;
             // Keep one boundary point for continuous interpolation as the old
             // end retreats. An idle held contact survives with no visible points.
-            while(t.points.size()>1&&t.points[1].time<=cutoff)t.points.pop_front();
+            std::size_t expired = 0;
+            while (expired + 1 < t.points.size() && t.points[expired + 1].time <= cutoff) ++expired;
+            if (expired) t.points.erase(t.points.begin(), t.points.begin() + expired);
             if(!t.points.empty()&&time>=t.points.back().time&&time-t.points.back().time>=fade)t.points.clear();
             if(t.points.empty()&&!t.contactActive)it=trails_.erase(it);else ++it;
         }return had;

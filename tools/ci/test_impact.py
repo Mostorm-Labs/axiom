@@ -81,6 +81,26 @@ class Repository(unittest.TestCase):
 
 
 class ImpactTests(Repository):
+    def test_rotation_runs_apple_host_in_floor_and_candidate(self):
+        paths = [api.classify.SDK_RELEASE, ".github/workflows/sdk-execute.yml",
+                 "tools/release/tests/release-entry.test.cjs"]
+        for path in paths:
+            self.write(path, "old")
+        base = self.commit()
+        for path in paths:
+            self.write(path, "renewed")
+        head = self.commit()
+        floor = self.plan(base, head, current=True, mode="legacy")
+        plan = self.plan(base, head, current=True)
+        api.apply_floor(plan, floor)
+        for report in (floor, plan):
+            self.assertEqual(api.targets.bundle_roles(report), [
+                "adapter", "apple-build", "apple-host", "ios-arm64",
+                "ios-simulator-arm64", "macos-arm64", "metal"])
+        self.write("docs/guide.md", "unrelated")
+        mixed = self.plan(base, self.commit(), current=True)
+        self.assertNotIn("apple-host", mixed["targets"])
+
     def test_reviewed_add_delete_and_shadow(self):
         self.assertEqual(self.plan()["selected"], ["ci", "release"])
         shadow = self.plan(mode="compare")

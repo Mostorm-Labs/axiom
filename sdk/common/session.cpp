@@ -68,6 +68,14 @@ namespace canvas::sdk {
 constexpr auto kMaxCreationPreset = static_cast<std::uint32_t>(runtime::CanvasCreationPreset::kParallelogram);
 
 namespace {
+#if defined(__EMSCRIPTEN__)
+bool runnableErase(const interaction::CpuPendingEraseStatus& cpu) noexcept {
+    // Contacts, waiting workers and other edits stay on their normal path.
+    return cpu.pending && cpu.enabled && !cpu.suspended && !cpu.requestReady && cpu.head &&
+           (cpu.state == "PreparingLocalQuery" || cpu.state == "OwnerExactConfirmation" ||
+            cpu.state == "OwnerExactReady" || cpu.state == "PreparingAtomicCommit");
+}
+#endif
 using CacheProfile = runtime::DiagnosticCacheProfile;
 constexpr std::pair<std::string_view, CacheProfile> kCacheProfiles[]{
     {"low", CacheProfile::kLow}, {"medium", CacheProfile::kMedium},
@@ -704,9 +712,8 @@ class Session::Impl {
                 owner.reset();
                 return error("OPEN_REJECTED");
             }
-            const auto effectiveCacheProfile = cacheProfile ? cacheProfile : adapter->defaultCacheProfile();
-            if (effectiveCacheProfile &&
-                !runtime::RuntimePlatformAccess::configureDiagnosticCache(*owner, *effectiveCacheProfile)) {
+            if (cacheProfile &&
+                !runtime::RuntimePlatformAccess::configureDiagnosticCache(*owner, *cacheProfile)) {
                 owner.reset();
                 return error("DIAGNOSTIC_CACHE_REJECTED");
             }
@@ -945,7 +952,10 @@ class Session::Impl {
             // manifest/bytes; Axis needs them while an unrelated local intent
             // is pending in order to make earlier commits durable.
             const bool resourceRead=command=="resource" && (action=="list" || action=="bytes" || action=="token" || action=="receipt");
-            const bool readOnlyAction=resourceRead||(command=="fonts" && (action=="list" || action=="plan"))||command=="readBoardOverview"||action=="read"||(command=="connector"&&action=="readDefaults")||action=="snapshot"||action=="fonts"||action=="fontStatus"||action=="status";
+            // The brush tray reads the tool snapshot when returning from an
+            // eraser. Pending strokes already own their input and style.
+            const bool readOnlyAction=resourceRead||command=="readInkBrush"||
+                (command=="fonts" && (action=="list" || action=="plan"))||command=="readBoardOverview"||action=="read"||(command=="connector"&&action=="readDefaults")||action=="snapshot"||action=="fonts"||action=="fontStatus"||action=="status";
             if(!readCommand&&command!="control"&&command!="pointer"&&!readOnlyAction)return error("BUSY");
         }
         if (command == "fonts") {
@@ -998,6 +1008,7 @@ class Session::Impl {
             // current, only new input, a completion or real frame work can
             // advance it. Preserve adapter retries, sealed intents and laser.
             if(facade().transientInkActive()||cpu.pending||cpu.requestReady)result["retry"]=true;
+            if (runnableErase(cpu)) result["eraseTurn"] = std::to_string(cpu.head);
             if(cpu.requestReady||cpu.suspended)result["workerPoll"]=true;
             if(cpu.failed)result["workerFailures"]=std::to_string(cpu.failed);
 #else
@@ -2686,6 +2697,17 @@ class Session::Impl {
         if(command=="cpuPending"){
             if(!owner)return error("NOT_OPEN");
             const auto action=j.value("action",std::string{"facts"});
+#if defined(__EMSCRIPTEN__)
+            if (action == "eraseTurn") {
+                const auto current = runtime::RuntimePlatformAccess::cpuPendingStatus(*owner);
+                if (lost || !runnableErase(current) || current.head != decimal(j.at("serial")))
+                    return {{"ok",true}};
+                if (!runtime::RuntimePlatformAccess::servicePendingOwner(*owner))
+                    return error("PENDING_OWNER_REJECTED");
+                const auto next = runtime::RuntimePlatformAccess::cpuPendingStatus(*owner);
+                return {{"ok",true},{"workerPoll",next.requestReady || next.suspended || next.failed != current.failed}};
+            }
+#endif
             if(action=="suspend"){runtime::RuntimePlatformAccess::suspendCpuPendingExecutor(*owner);return {{"ok",true}};}
             if(action=="unavailable"){runtime::RuntimePlatformAccess::failCpuPendingExecutor(*owner);return {{"ok",true}};}
             if(action=="bind")return {{"ok",runtime::RuntimePlatformAccess::bindCpuPendingExecutor(*owner,decimal(j.at("executor")))},{"code","CPU_PENDING_BIND_REJECTED"}};

@@ -3,6 +3,8 @@
 #include "canvas/foundation/world_geometry.hpp"
 #include "canvas/scene/scene_types.hpp"
 #include "canvas/semantic/operation.hpp"
+#include "canvas/render/render_cache.hpp"
+#include <algorithm>
 #include <array>
 #include <span>
 #include <tuple>
@@ -106,7 +108,14 @@ struct CpuPendingEraseState final {
   std::chrono::steady_clock::time_point requestedAt{};
  };
  static_assert(sizeof(Intent) <= localIntentGrantBytes);
- std::array<std::unique_ptr<Intent>,8> slots;
+ static constexpr std::size_t capacity = render::RenderCacheOptions::maxPendingIntents;
+ std::array<std::unique_ptr<Intent>,capacity> slots;
+ std::size_t limit = 8;
+ auto vacantSlot() noexcept {
+  const auto end = slots.begin() + std::min(limit, slots.size());
+  const auto it = std::find_if(slots.begin(),end,[](const auto& slot) { return !slot; });
+  return it == end ? slots.end() : it;
+ }
  std::array<std::uint64_t,4> basis{};
  std::uint64_t executor=0,nextSerial=0,nextJob=0,admitted=0,committed=0,noops=0,failed=0;
  std::uint64_t revision=1,lastAdmitted=0,nextActive=(std::uint64_t{1}<<63);
