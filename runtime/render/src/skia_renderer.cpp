@@ -2443,7 +2443,10 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     foundation::DocumentBackground background{};
     bool isolation=false;
     if (backdrop) {
-        if (currentComposition || frozenErasePreview || selectionOverlay || prepareOnly ||
+        // Selection geometry is rebuilt for this camera and drawn after
+        // composition. It never enters the retained canonical image.
+        if (currentComposition || frozenErasePreview || prepareOnly ||
+            (selectionOverlay && (selectionOverlay->creationPreview() || selectionOverlay->textCaret)) ||
             !canReuseNavigationBackdrop(provider, current, *backdrop) ||
             navigationCache_->context != preparedTarget.frame.surface->recordingContext())
             return BackendSubmissionResult::retry("navigation backdrop changed");

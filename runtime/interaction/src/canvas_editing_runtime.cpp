@@ -6018,7 +6018,8 @@ bool CanvasEditingRuntime::serviceNavigationPresentation(std::chrono::steady_clo
   const render::NavigationBackdrop backdrop{
       foundation::boardBackground(boardColorMode_, semanticObjects_.documentBackground()), boardColorMode_};
   const bool reuseBackdrop = !prepareRestoredView && !frozenErasePreview && !transparentCanvas_ &&
-      !selectionOverlay() && !previewActive() && pendingCanonicalIdentities_.empty() &&
+      !appearanceSession_ && !endpointDrag_ && transformOverrides_.empty() &&
+      !previewActive() && pendingCanonicalIdentities_.empty() &&
       std::none_of(displayRecords_.begin(), displayRecords_.end(), [](const auto& record) {
           return record.serial && record.sealed && !record.covered && record.kind == DisplayKind::kBrush;
       }) && skiaRenderer_.canReuseNavigationBackdrop(*target, compositionFrame, backdrop);
