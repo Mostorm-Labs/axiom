@@ -128,23 +128,36 @@ def signal_sessions(processes, sig):
     return bool(groups)
 
 
-def stop(processes):
+def signal_test_groups(processes, sig):
+    # Reviewed Node tests and their non-detached workers share the PGID
+    # created by start_new_session. Never enumerate other sandbox users.
+    found = False
+    for proc in processes:
+        try:
+            os.killpg(proc.pid, sig)
+            found = True
+        except ProcessLookupError:
+            continue
+    return found
+
+
+def stop(processes, send=signal_sessions):
     if not processes:
         return
     for proc in processes:
         proc.poll()
-    if signal_sessions(processes, signal.SIGTERM):
+    if send(processes, signal.SIGTERM):
         deadline = time.monotonic() + 2
         for proc in processes:
             try:
                 proc.wait(timeout=max(0, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
                 pass
-        signal_sessions(processes, signal.SIGKILL)
+        send(processes, signal.SIGKILL)
     for proc in processes:
         proc.wait(timeout=3)
     deadline = time.monotonic() + 2
-    while signal_sessions(processes, signal.SIGKILL):
+    while send(processes, signal.SIGKILL):
         if time.monotonic() >= deadline:
             raise RuntimeError("Could not terminate hosted Mac session")
         time.sleep(.05)
@@ -180,14 +193,25 @@ def started(role):
     return OUT / ("mac-started-" + IOS[role])
 
 
-def supervise(chains, parallel, timeout=5400):
+def supervise(chains, parallel, timeout=5400, *, reviewed_tests=False):
     """Each entry is a fixed argv + environment overrides. No background Actions steps."""
     queues = [deque(q) for q in chains if q]
     check(queues, "Empty Mac schedule")
     failures = []
     active, elapsed, signals = {}, {}, []
     previous = {}
-    measure = sys.platform == "darwin" and any(role in pr_mac.TARGETS for q in queues for role, _, _ in q)
+    if reviewed_tests:
+        check(not parallel and len(queues) == len(queues[0]) == 1 and
+              queues[0][0][0] in ("headless", "browser") and queues[0][0][1][:2] == ["node", "--test"],
+              "Only isolated Node tests may use group cleanup")
+
+    def cleanup(processes):
+        if reviewed_tests:
+            stop(processes, signal_test_groups)
+        else:
+            stop(processes)
+
+    measure = not reviewed_tests and sys.platform == "darwin" and any(role in pr_mac.TARGETS for q in queues for role, _, _ in q)
     sample_at = peak = 0
 
     def cancel(number, frame):
@@ -205,7 +229,7 @@ def supervise(chains, parallel, timeout=5400):
                     expired = time.monotonic() - start >= timeout
                     if proc.poll() is None and not expired:
                         continue
-                    stop([proc])
+                    cleanup([proc])
                     if expired or proc.returncode:
                         failures.append(TimeoutError(role) if expired else
                                         subprocess.CalledProcessError(proc.returncode, proc.args))
@@ -241,7 +265,7 @@ def supervise(chains, parallel, timeout=5400):
                     time.sleep(.1)
         finally:
             try:
-                stop([proc for _, proc, _ in active.values()])
+                cleanup([proc for _, proc, _ in active.values()])
             finally:
                 for sig, handler in previous.items():
                     signal.signal(sig, handler)
@@ -550,7 +574,7 @@ def run_reviewed(identity, env):
             entry = (entry[0], entry[1], dict(entry[2], AXIOM_W5_BROWSER_STAGE="native",
                                               AXIOM_W5_BROWSER_IN=str(browser_in.resolve()),
                                               AXIOM_W5_BROWSER_OUT=str(browser_out.resolve())))
-        supervise([[entry]], False)
+        supervise([[entry]], False, reviewed_tests=True)
         counts(role, paths)
     check(not browser_out.is_symlink() and browser_out.is_file()
           and 20 < browser_out.stat().st_size <= 4 * 1024 * 1024,

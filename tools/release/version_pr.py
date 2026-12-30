@@ -387,6 +387,7 @@ def control_check(base=None):
 
 CONTROL_MERGE = "340440587b54c15fae6a0aafc1df28f914bdcc9c"
 EXTENSION = {"tools/bootstrap_deps.py", "tools/release/version_pr.py", "tools/release/tests/test_version_pr.py",
+             "tools/ci/mac_schedule.py", "tools/ci/test_mac_schedule.py",
              "docs/sdk-version-pr.md", ROTATION[0]}
 ADDITIONS = {"tools/release/mosapi_preflight.py", "tools/release/tests/test_mosapi_preflight.py",
              ".github/workflows/mosapi-preflight.yml"}
@@ -420,13 +421,16 @@ CA_JOBS = {
     "apple (ios-simulator-arm64) / required": 163155738705,
     "apple (ios-arm64) / required": 163155738728, "macos / required": 163155738732,
 }
-OLD_HEAD = "b4177b9757bbba02d6e8c64eb2df8f1e35f6f188"
+OLD_HEAD = "b4615ad6f5db04062c863266133f446ebf75d0b3"
+OLD_TREE = "99c5f539e35884b24018586f979472558fc3ac1f"
+SYNC_HEAD = "b4177b9757bbba02d6e8c64eb2df8f1e35f6f188"
 SYNC = "2c35d7a4b923b8236c094acc03829a7a660fda60"
 SYNC_TREE = "ee05dfadb284944e4d4167eb470320b91c8834a8"
 
 
 def sync_topology(tip, read):
-    require(read(tip)[0] == [SYNC] and read(SYNC) == ([OLD_HEAD, CA_MERGE], SYNC_TREE))
+    require(read(tip)[0] == [OLD_HEAD] and read(OLD_HEAD) == ([SYNC], OLD_TREE)
+            and read(SYNC) == ([SYNC_HEAD, CA_MERGE], SYNC_TREE))
 
 
 def route_source():
@@ -469,14 +473,11 @@ def route_source():
 
 
 def apple_admission(pr, head, variables):
-    # Before synchronize GitHub can still expose the previous tested PR snapshot.
-    # apple_check independently pins both live refs. Never use this for post-push evidence.
-    previous = (pr["base"]["sha"] == DECISION_MERGE and pr["head"]["sha"] == OLD_HEAD
-                and pr.get("merge_commit_sha") == "de3eb3d969e0f65b29053f6bc6cdc8b6bdbb734e")
     require(pr["number"] == 317 and pr["state"] == "open" and not pr["draft"] and owner(pr["user"])
             and pr["base"]["repo"]["id"] == pr["head"]["repo"]["id"] == RID
-            and pr["base"]["ref"] == "main" and (pr["base"]["sha"] == CA_MERGE or previous)
-            and pr["head"]["ref"] == "ci-126-mosapi-readonly" and pr["head"]["sha"] != head)
+            and pr["base"]["ref"] == "main" and pr["base"]["sha"] == CA_MERGE
+            and pr["head"]["ref"] == "ci-126-mosapi-readonly" and pr["head"]["sha"] == OLD_HEAD != head
+            and pr.get("merge_commit_sha") == "6718d23ee4a85bd874866c8b1d361d2265d106bd")
     require(variables.get("AXIOM_APPLE_POOL") == "reviewed-existing-v1"
             and variables.get("AXIOM_PR_MAC_POLICY") == "03"
             and variables.get("AXIOM_APPLE_REVIEW") == CA_MERGE + ":" + head)
@@ -547,7 +548,7 @@ def verify_extension(base):
     run, = runs["workflow_runs"]
     tested = run["display_title"].split()[4]
     require(re.fullmatch("[0-9a-f]{40}", tested))
-    require(run["display_title"].endswith(" 8 review"))
+    require(run["display_title"].endswith(" 10 review"))
     lineage(pr, number, base, CA_MERGE, tip, tested, run["id"])
     apple_receipt(run["id"], tested)
     reviews = api(f"pulls/{number}/reviews?per_page=100")

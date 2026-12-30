@@ -140,7 +140,7 @@ class VersionPR(EvidenceFixture):
                        path=".github/workflows/pr-gate.yml", updated_at=f"2025-12-{date}T10:00:00Z",
                        display_title=f"verify #{n} main {base} {tested} 6 hosted")
             if n == 317:
-                run["display_title"] = f"verify #317 main {base} {tested} 8 review"
+                run["display_title"] = f"verify #317 main {base} {tested} 10 review"
                 parent = run
             if n == 318:
                 self.responses["pulls/318"]["changed_files"] = 3
@@ -181,7 +181,9 @@ class VersionPR(EvidenceFixture):
             run_attempt=1, head_sha=gate.DECISION_HEAD, id=163133103378 if name == "pr-gate" else i,
             steps=[dict(name="Validate selected jobs", conclusion="success")])
             for i, name in enumerate(("classify", "ci", "pr-gate"))] + [dict(conclusion="skipped") for _ in range(34)])
-        self.responses["git/commits/" + "7"*40]["parents"] = [dict(sha=gate.SYNC)]
+        self.responses["git/commits/" + "7"*40]["parents"] = [dict(sha=gate.OLD_HEAD)]
+        self.responses["git/commits/" + gate.OLD_HEAD] = dict(sha=gate.OLD_HEAD,
+            parents=[dict(sha=gate.SYNC)], tree=dict(sha=gate.OLD_TREE))
         ca_jobs = self.responses[f"actions/runs/{gate.CA_RUN}/attempts/1/jobs?per_page=100"]
         ca_jobs.update(total_count=60, jobs=[dict(name=name, conclusion="success", run_id=gate.CA_RUN,
             run_attempt=1, head_sha=gate.CA_HEAD, id=job_id,
@@ -190,7 +192,7 @@ class VersionPR(EvidenceFixture):
         plan = dict(id=18225492412, name="pr-plan-1", expired=False, digest=gate.CA_PLAN_DIGEST,
                     workflow_run=dict(id=gate.CA_RUN, head_sha=gate.CA_HEAD))
         self.responses["actions/artifacts/18225492412"] = plan
-        sync = dict(sha=gate.SYNC, parents=[dict(sha=gate.OLD_HEAD), dict(sha=gate.CA_MERGE)],
+        sync = dict(sha=gate.SYNC, parents=[dict(sha=gate.SYNC_HEAD), dict(sha=gate.CA_MERGE)],
                     tree=dict(sha=gate.SYNC_TREE))
         self.responses["git/commits/" + gate.SYNC] = sync
         route_paths = {".github/workflows/pr-apple-controller.yml", ".github/routing/pr_apple.py",
@@ -263,13 +265,11 @@ class VersionPR(EvidenceFixture):
         current = dict(self.responses["pulls/317"], state="open", merged=False)
         variables = dict(AXIOM_APPLE_POOL="reviewed-existing-v1", AXIOM_PR_MAC_POLICY="03",
                          AXIOM_APPLE_REVIEW=gate.CA_MERGE + ":" + head)
+        current.update(head=dict(current["head"], sha=gate.OLD_HEAD),
+                       merge_commit_sha="6718d23ee4a85bd874866c8b1d361d2265d106bd")
         gate.apple_admission(current, head, variables)
-        previous = dict(current, base=dict(current["base"], sha=gate.DECISION_MERGE),
-                        head=dict(current["head"], sha=gate.OLD_HEAD),
-                        merge_commit_sha="de3eb3d969e0f65b29053f6bc6cdc8b6bdbb734e")
-        gate.apple_admission(previous, head, variables)
         with self.assertRaises(ValueError):
-            gate.apple_admission(dict(previous, merge_commit_sha="bad"), head, variables)
+            gate.apple_admission(dict(current, merge_commit_sha="bad"), head, variables)
         for change in (dict(AXIOM_APPLE_REVIEW=""), dict(AXIOM_APPLE_REVIEW="stale:" + head),
                        dict(AXIOM_PR_MAC_POLICY="02"), dict(AXIOM_APPLE_POOL="")):
             with self.assertRaises(ValueError):
@@ -303,6 +303,7 @@ class VersionPR(EvidenceFixture):
                             (self.responses["git/commits/" + gate.DETAIL_MERGE]["verification"], dict(verified=False)),
                             (route_run, dict(run_attempt=2)), (route_run, dict(run_number=344)),
                             (route_jobs["jobs"][2], dict(id=1)), (route_jobs["jobs"][1], dict(conclusion="failure")),
+                            (self.responses["git/commits/" + gate.OLD_HEAD]["tree"], dict(sha="bad")),
                             (sync, dict(parents=sync["parents"][::-1])), (sync["tree"], dict(sha="bad")),
                             (self.responses["git/commits/" + "7"*40], dict(parents=sync["parents"])),
                             (self.responses["git/commits/" + gate.ROUTE_MERGE]["verification"], dict(verified=False)),
