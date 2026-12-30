@@ -102,6 +102,11 @@ class TrustedRun(unittest.TestCase):
         self.assertEqual(self.admit(source, 'source')['run'], 42)
         with self.assertRaises(ValueError):
             self.admit(event, 'source')
+        job.update(name='sdk / native-sdk / source-auto / verify')
+        source = event | {'control_ref':'Mostorm-Labs/axiom/.github/workflows/release-native-source-auto.yml@refs/heads/main'}
+        self.assertEqual(self.admit(source, 'native-source')['run'], 42)
+        with self.assertRaises(ValueError):
+            self.admit(event, 'native-source')
 
     def test_authorized_manual_fresh_build_on_same_tag(self):
         self.paths['actions/runs/42']['event'] = 'workflow_dispatch'

@@ -26,6 +26,7 @@ HOSTED = {
     'config': ('sdk / credentials', 'sdk-execute.yml'),
     'identity': ('sdk / identity', 'sdk-execute.yml'),
     'source': ('sdk / source-auto / verify', 'release-source-auto.yml'),
+    'native-source': ('sdk / native-sdk / source-auto / verify', 'release-native-source-auto.yml'),
 }
 
 
