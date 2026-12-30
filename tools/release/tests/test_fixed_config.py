@@ -7,6 +7,15 @@ from tools.release.tests.test_tag_snapshot import TagSnapshot
 
 
 class FixedConfig(unittest.TestCase):
+    def test_retention_defaults_to_seven_and_respects_repository_limit(self):
+        for requested, limit, expected in (('', '90', 7), ('14', '90', 14),
+                                           ('14', '5', 5), ('7', '7', 7)):
+            self.assertEqual(fixed_config.retention(requested, limit), expected)
+        for requested, limit in (('0', '90'), ('01', '90'), ('-1', '90'), ('366', '90'),
+                                 ('nan', '90'), ('7', ''), ('7', '0')):
+            with self.subTest(requested=requested, limit=limit), self.assertRaises(ValueError):
+                fixed_config.retention(requested, limit)
+
     def setUp(self):
         fixture = TagSnapshot()
         fixture.setUp()

@@ -146,6 +146,7 @@ def write_proof(event, result, output):
 if __name__ == "__main__":
     event = event_from_environment(os.environ)
     result = collect(event=event)
+    fixed_config.retention(os.environ.get('AXIOM_RELEASE_RETENTION_DAYS', ''), os.environ['GITHUB_RETENTION_DAYS'])
     result.update(fixed_config.resolve(event, result, os.environ.get("AXIOM_RELEASE_RECIPIENT", "")))
     if os.environ.get("GITHUB_OUTPUT"):
         write_proof(event, result, os.environ["GITHUB_OUTPUT"])

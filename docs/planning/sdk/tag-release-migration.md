@@ -59,11 +59,13 @@ transport. Its tests use an in-memory API and synthetic files. A prospective
 workflow job connects it to the authenticated same-run checks, but has a
 literal `false` condition until all registry publication, recovery and
 notification are integrated. It does not exercise a live registry or signatures.
-Both the encrypted producer packets and the Actions batch manifest request
-one day of retention. Their creation times differ, so the actual recovery
-window ends when the earliest required packet or manifest expires; it can be
-shorter than one day after verification. Missing or expired artifacts stop
-recovery, and their retention is not extended for this change.
+The encrypted producer packets and Actions batch manifest use the same
+`AXIOM_RELEASE_RETENTION_DAYS` setting, defaulting to seven days and capped at
+the repository's effective retention limit. Their creation times differ, so
+the recovery window ends when the earliest required packet or manifest
+expires. Missing or expired artifacts stop recovery. Only encrypted producer
+packets and the public batch manifest are retained, never private keys or
+plaintext credentials.
 
 `round_evidence.py` derives recovery facts from the exact run, actor and
 completed producer, regression, G0, protocol, package verification, manifest

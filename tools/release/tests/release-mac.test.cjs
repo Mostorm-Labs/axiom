@@ -220,7 +220,7 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
       assert.match(step,/^[a-f0-9]{40}\n/)
       if (text === sdk && step.includes('name: axiom-release-batch.json')) {
         assert.match(step,/path: \$\{\{ steps\.batch_manifest\.outputs\.manifest \}\}/)
-        assert.match(step,/if-no-files-found: error[\s\S]*overwrite: false[\s\S]*retention-days: 7/)
+        assert.match(step,/if-no-files-found: error[\s\S]*overwrite: false[\s\S]*retention-days: .*AXIOM_RELEASE_RETENTION_DAYS/)
         assert.doesNotMatch(step,/secrets\.|sealed\.age/)
         continue
       }
@@ -230,7 +230,7 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
         assert.match(step,/if-no-files-found: error/)
         continue
       }
-      assert.match(step,/path: .*sealed\.age\n +retention-days: 1[\s\S]*if-no-files-found: error\n +overwrite: false/)
+      assert.match(step,/path: .*sealed\.age\n +retention-days: .*AXIOM_RELEASE_RETENTION_DAYS[\s\S]*if-no-files-found: error\n +overwrite: false/)
     }
     assert.match(text,/always\(\).*runner.environment == 'github-hosted'[\s\S]*'sealed-'/)
   }

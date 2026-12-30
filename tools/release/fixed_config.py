@@ -9,6 +9,18 @@ import re
 from tools.release import registry_preflight, tag_admission
 
 
+def retention(requested, policy_limit):
+    """Resolve one bounded retention value for every encrypted recovery artifact."""
+    if not isinstance(requested, str) or not isinstance(policy_limit, str):
+        raise ValueError('Invalid recovery retention')
+    desired = requested or '7'
+    if (not re.fullmatch(r'[1-9][0-9]{0,2}', desired)
+            or not re.fullmatch(r'[1-9][0-9]{0,2}', policy_limit)
+            or int(desired) > 365 or int(policy_limit) > 365):
+        raise ValueError('Invalid recovery retention')
+    return min(int(desired), int(policy_limit))
+
+
 def resolve(event, admission, recipient):
     try:
         version = admission['version']
