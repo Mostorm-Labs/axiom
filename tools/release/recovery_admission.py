@@ -1,0 +1,66 @@
+"""Authenticate a main-only recovery job and its original verified batch.
+
+This read-only module does not transfer credentials, download artifacts or
+publish. A caller must still restore and verify the original immutable bytes.
+"""
+import re
+
+from tools.release import recovery_state, round_evidence, tag_admission, trusted_run, version_release
+
+
+def collect(event, *, api):
+    try:
+        repo = tag_admission.REPOSITORY
+        control, sha, ref = event['control_sha'], event['sha'], event['tag_ref']
+        if (event['repository'] != repo or event['repository_id'] != tag_admission.REPOSITORY_ID
+                or event['event'] != 'workflow_dispatch' or event['ref'] != 'refs/heads/main'
+                or event['workflow_ref'] != repo + '/.github/workflows/release-recovery.yml@refs/heads/main'
+                or event['workflow_sha'] != control or not re.fullmatch(tag_admission.SHA, control)
+                or not re.fullmatch(tag_admission.SHA, sha)
+                or not re.fullmatch('refs/tags/v' + tag_admission.SEMVER, ref)
+                or type(event['run_id']) is not int or event['run_id'] < 1
+                or type(event['source_run']) is not int or event['source_run'] < 1
+                or event['run_id'] == event['source_run'] or event['attempt'] != 1
+                or type(event['attempt']) is not int or event['actor'] != event['triggering_actor']
+                or type(event['actor_id']) is not int or event['actor_id'] < 1):
+            raise ValueError('Untrusted recovery invocation')
+        version_release.maintainer(api, {'login':event['actor'], 'id':event['actor_id'], 'type':'User'})
+        main = api('branches/main')['commit']['sha']
+        if main != control or not trusted_run.ancestor(api, sha, main):
+            raise ValueError('Untrusted recovery control or source')
+        current = api('actions/runs/' + str(event['run_id']))
+        if (current['id'] != event['run_id'] or current['path'] != '.github/workflows/release-recovery.yml'
+                or current['event'] != 'workflow_dispatch' or current['head_branch'] != 'main'
+                or current['head_sha'] != control or current['run_attempt'] != 1 or current['status'] != 'in_progress'
+                or current['repository']['id'] != tag_admission.REPOSITORY_ID
+                or current['head_repository']['id'] != tag_admission.REPOSITORY_ID
+                or current['actor']['id'] != event['actor_id'] or current['triggering_actor']['id'] != event['actor_id']
+                or current['actor']['login'] != event['actor'] or current['triggering_actor']['login'] != event['actor']):
+            raise ValueError('Untrusted recovery run')
+        jobs = recovery_state.items(api, f"actions/runs/{event['run_id']}/attempts/1/jobs", 'jobs')
+        current_jobs = [job for job in jobs if job['name'] == 'Resume same-batch publication']
+        if len(current_jobs) != 1:
+            raise ValueError('Missing or ambiguous recovery job')
+        job = current_jobs[0]
+        if (job['status'] != 'in_progress' or job['run_id'] != event['run_id'] or job['run_attempt'] != 1
+                or job['head_sha'] != control or job['runner_name'] != event['runner_name']
+                or type(job['runner_id']) is not int or job['runner_id'] < 1
+                or job['runner_group_name'] != 'GitHub Actions' or 'ubuntu-24.04' not in job['labels']
+                or event['runner_environment'] != 'github-hosted' or event['runner_os'] != 'Linux'
+                or event['runner_arch'] != 'X64'):
+            raise ValueError('Untrusted recovery runner')
+        original = api('actions/runs/' + str(event['source_run']))
+        actor = original['actor']
+        version_release.maintainer(api, {'login':actor['login'], 'id':actor['id'], 'type':'User'})
+        if original['status'] != 'completed':
+            raise ValueError('Original run is not complete')
+        identity = dict(repository_id=tag_admission.REPOSITORY_ID, event=original['event'],
+                        actor=actor['login'], actor_id=actor['id'], triggering_actor=original['triggering_actor']['login'],
+                        authorized=True, attempt=original['run_attempt'], run=original['id'], build=original['run_number'],
+                        sha=sha, main_contains_sha=True, tag_sha=sha, ref=ref, version=ref.removeprefix('refs/tags/v'))
+        recovery_state.tag_ref(identity, api)
+        source_jobs = recovery_state.items(api, f"actions/runs/{identity['run']}/attempts/{identity['attempt']}/jobs", 'jobs')
+        facts = round_evidence.validate(identity=identity, run=original, jobs=source_jobs, total_count=len(source_jobs))
+        return identity, facts
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError('Incomplete recovery evidence') from error
