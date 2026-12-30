@@ -3,10 +3,70 @@
 #undef main
 #include "../src/skia_mask_history.hpp"
 
+namespace {
+void checkSharedHistoryPressure() {
+    constexpr auto capacity = 8U * 1024U * 1024U;
+    auto budget = std::make_shared<resources::ResourceBudgetManager>();
+    PreparedGeometryCache bodies;
+    EraseMaskPathCache cache;
+    RenderCacheOptions options;
+    const auto sweep = [](double x) {
+        semantic::SweptCircleMask mask;
+        mask.segments.push_back({{{x,200},5},{{x,420},5},{x,270},{x,350}});
+        return mask;
+    };
+    cache.beginCohort();
+    // Distinct bodies fill the 512 slots. The two historical paths and the
+    // query stay identical even though each object owns distinct mask IDs.
+    for (unsigned i=0; i<600; ++i) {
+        auto r=source(9,0);
+        r.objectId=ObjectId::fromUint64(1000+i);
+        r.content.update([&](auto& value) {
+            auto& stroke=std::get<semantic::CompactStrokeContent>(value).stroke;
+            stroke.seed=i+1;
+            for(auto& knot:stroke.knots) knot.y+=i*.01;
+        });
+        r.eraseMasks.push_back({ObjectId::fromUint64(2000+i),sweep(270)});
+        r.eraseMasks.push_back({ObjectId::fromUint64(3000+i),sweep(280)});
+        const auto query=sweep(295);
+        const auto result=cache.query(r,query,budget,capacity,&bodies,&options);
+        require(result==SelectionGeometryHit::kHit,"shared history changed hit");
+        if(i==599) {
+            const auto history=cache.work().history;
+            require(history.historyPathBuilds==2 && history.exactPathHits>=1198,
+                    "optional results displaced shared paths");
+            for(const auto& replacement:{sweep(270),sweep(299),sweep(450)})
+                require(cache.query(r,replacement,budget,capacity,&bodies,&options)==
+                        intersectEraseGeometryComponentOracle(r,replacement),"query switch changed result");
+        }
+    }
+    cache.endCohort();
+    // Pin all available paths. Optional admission must stop, while the
+    // uncached oracle still decides a new query. Releasing pins allows progress.
+    std::vector<std::shared_ptr<const EraseMaskPathCache::Entry>> pins;
+    for(unsigned i=0; i<512; ++i) {
+        auto path=cache.get(sweep(500+i));
+        if(!path)break;
+        pins.push_back(std::move(path));
+    }
+    const auto fresh=sweep(292);
+    require(!pins.empty() && !cache.get(fresh),"full path cache admitted another entry");
+    const auto r=source(9,0);
+    require(cache.query(r,fresh,budget,capacity,&bodies,&options)==
+            intersectEraseGeometryComponentOracle(r,fresh),"pinned fallback changed result");
+    pins.clear();
+    require(bool(cache.get(fresh)),"released paths not evictable");
+    cache.clear();
+    bodies.clear();
+    require(!budget->used(),"query leases survived clear");
+}
+}
+
 int main(int argc,char**argv){try{
  const bool verify=argc>1&&std::string_view(argv[1])=="--verify";
  const auto out=std::filesystem::path(argc>2?argv[2]:"out/erase-exact-canonical");std::filesystem::create_directories(out);
  if(verify){
+  checkSharedHistoryPressure();
   auto budget=std::make_shared<resources::ResourceBudgetManager>();EraseMaskPathCache cache;
   semantic::SweptCircleMask sweep;
   for(unsigned i=0;i<160;++i)sweep.segments.push_back({{{double(i),100},5},{{double(i+1),100},5},{i+.3,100},{i+.6,100}});

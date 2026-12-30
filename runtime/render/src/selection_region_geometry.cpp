@@ -544,7 +544,7 @@ struct EraseMaskPathCache::Impl {
         std::size_t(lastQuery&&std::find(cohortQueries.begin(),cohortQueries.end(),lastQuery)==cohortQueries.end())+queryPrefixes.size()+
         std::count_if(finished->entries.begin(),finished->entries.end(),[&](const auto& v){auto p=v.second.lock();return p&&p->usage==usage&&std::find(entries.begin(),entries.end(),p)==entries.end();});}
     std::size_t pathBytes()const noexcept{auto bytes=usage->bytes;for(const auto& r:refusals)bytes-=r->bytes;return bytes;}
-    bool evict(bool drawPreparation=false, const semantic::EraseMaskGeometry* activeQuery=nullptr){
+    bool evict(bool drawPreparation=false, bool optionalCohortResult=false){
         observeState();
         if(cohortDepth&&!cohortPressureAttempted&&cohortPressure){
             HP_OBSERVE(HistoryPathEvent::kPressure,nullptr,nullptr,usage->bytes,capacity,0,size(),false,this);
@@ -564,9 +564,12 @@ struct EraseMaskPathCache::Impl {
         // Optional per-segment draw flattening must not displace completed
         // sequential PathOps histories. It can decline to the existing draw
         // path; the next exact Up cannot avoid compiling a lost history.
-        auto victim=entries.end();if(!drawPreparation)for(auto it=entries.begin();it!=entries.end();++it)
-            if(it->use_count()==1&&(victim==entries.end()||(*it)->used<(*victim)->used)&&
-               (!activeQuery||(*it)->geometry!=*activeQuery))victim=it;
+        // A sweep and its history paths can serve many different bodies.
+        // A miss may not have visited those paths at all. Protect the path
+        // cache from optional per-body results, even after such a miss.
+        auto victim=entries.end();
+        if(!drawPreparation && !optionalCohortResult)for(auto it=entries.begin();it!=entries.end();++it)
+            if(it->use_count()==1&&(victim==entries.end()||(*it)->used<(*victim)->used))victim=it;
         auto plan=histories.end();for(auto it=histories.begin();it!=histories.end();++it)
             if(it->use_count()==1&&(plan==histories.end()||(*it)->used<(*plan)->used))plan=it;
         auto exact=exactHistories.end();for(auto it=exactHistories.begin();it!=exactHistories.end();++it)
@@ -1228,10 +1231,7 @@ SelectionGeometryHit EraseMaskPathCache::query(const RuntimeSceneRecord& record,
                 for(;;){
                     if(impl_->size()<512&&bytes<=impl_->capacity&&impl_->usage->bytes<=impl_->capacity-bytes)
                         token=impl_->budget->reserve(resources::ResourceClass::kRecorded,bytes,true);
-                    // The query path is shared by the remaining bodies. Do not
-                    // trade it for a single optional per-body result when the
-                    // cohort fills its budget. Real demand can still evict it.
-                    if(token||!impl_->evict(false,impl_->cohortDepth?&mask:nullptr))break;
+                    if(token||!impl_->evict(false,impl_->cohortDepth!=0))break;
                 }
                 if(token){
                     resources::ResourceLease lease(impl_->budget,*token);
