@@ -65,7 +65,7 @@ def admit(*, context, tag_object, main_sha, main_contains_sha, version, tested, 
                 and main_contains_sha is True)
         require(context["repository"] == REPOSITORY and context["repository_id"] == REPOSITORY_ID
                 and context["event"] in ("push", "workflow_dispatch") and context["ref"] == "refs/tags/" + tag
-                and type(context["attempt"]) is int and context["attempt"] == 1
+                and type(context["attempt"]) is int and context["attempt"] > 0
                 and context["deleted"] is False and context["forced"] is False)
         require(tag_object["tag"] == tag and tag_object["object"]["type"] == "commit"
                 and tag_object["object"]["sha"] == sha)

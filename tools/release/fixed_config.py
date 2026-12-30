@@ -29,7 +29,7 @@ def resolve(event, admission, recipient):
                 or not isinstance(version, str) or not re.fullmatch(tag_admission.SEMVER, version)
                 or event['ref'] != 'refs/tags/v' + version or event['sha'] != admission['sha']
                 or not re.fullmatch(tag_admission.SHA, admission['sha'])
-                or type(event['attempt']) is not int or event['attempt'] != 1
+                or type(event['attempt']) is not int or event['attempt'] < 1
                 or type(event['run_id']) is not int or event['run_id'] < 1
                 or type(event['run_number']) is not int or event['run_number'] < 1
                 or not isinstance(event['actor'], str) or not event['actor']

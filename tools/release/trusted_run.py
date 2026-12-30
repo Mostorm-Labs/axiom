@@ -59,7 +59,7 @@ def admit(event, role, *, api, sleep=time.sleep):
                     else HOSTED[role][1]) + '@refs/heads/main'
                 or event['triggering_actor'] != actor or type(event['actor_id']) is not int
                 or type(event['run_id']) is not int or event['run_id'] < 1
-                or type(event['attempt']) is not int or event['attempt'] != 1
+                or type(event['attempt']) is not int or event['attempt'] < 1
                 or type(event['build']) is not int or event['build'] < 1):
             raise ValueError('Untrusted release producer context')
         version_release.maintainer(api, {'login': actor, 'id': event['actor_id'], 'type': 'User'})

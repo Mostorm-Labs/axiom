@@ -119,6 +119,17 @@ class TrustedRun(unittest.TestCase):
         self.assertEqual(self.admit(self.event | {'event':'workflow_dispatch', 'dispatch_inputs': {
             'publish_release':'true', 'reviewed_sha':self.event['sha']}})['build'], 17)
 
+    def test_later_attempt_requires_same_attempt_admission_and_assignment(self):
+        self.paths['actions/runs/42']['run_attempt'] = 2
+        jobs = copy.deepcopy(self.jobs)
+        for job in jobs['jobs']:
+            job['run_attempt'] = 2
+        self.paths['actions/runs/42/attempts/2/jobs?per_page=100&page=1'] = jobs
+        self.assertEqual(self.admit(self.event | {'attempt':2})['attempt'], 2)
+        jobs['jobs'][0]['run_attempt'] = 1
+        with self.assertRaises(ValueError):
+            self.admit(self.event | {'attempt':2})
+
     def test_queued_run_and_missing_assignment_get_bounded_rechecks(self):
         counts = {'run':0, 'jobs':0}
         def api(path):

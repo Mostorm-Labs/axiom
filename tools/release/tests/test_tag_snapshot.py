@@ -53,6 +53,13 @@ class TagSnapshot(unittest.TestCase):
     def test_complete_snapshot(self):
         self.assertEqual(self.run_snapshot()["checks"], 17)
 
+    def test_later_attempt_must_match_live_run(self):
+        event = self.event | {'attempt': 2}
+        with self.assertRaises(ValueError):
+            self.run_snapshot(event)
+        self.paths['actions/runs/8']['run_attempt'] = 2
+        self.assertEqual(self.run_snapshot(event)['sha'], self.fixture.sha)
+
     def test_metadata_run_does_not_replace_the_verified_pr_run(self):
         head = self.paths['pulls/18']['head']['sha']
         history = self.paths['actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=' + head + '&per_page=100']

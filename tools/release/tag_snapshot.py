@@ -36,7 +36,8 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
                 or context["repository_id"] != tag_admission.REPOSITORY_ID
                 or context["ref"] != "refs/tags/" + tag
                 or not isinstance(context["sha"], str) or not re.fullmatch(tag_admission.SHA, context["sha"])
-                or context["attempt"] != 1 or context["deleted"] is not False or context["forced"] is not False
+                or type(context["attempt"]) is not int or context["attempt"] < 1
+                or context["deleted"] is not False or context["forced"] is not False
                 or not isinstance(event["actor"], str) or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", event["actor"])
                 or type(event["actor_id"]) is not int or event["actor_id"] < 1
                 or event["triggering_actor"] != event["actor"]
@@ -52,7 +53,7 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
             raise ValueError("Missing release run identity")
         run = api("actions/runs/" + str(event["run_id"]))
         if (run["id"] != event["run_id"] or run["path"] != ".github/workflows/sdk-preview-release.yml"
-                or run["event"] != context["event"] or run["head_sha"] != context["sha"] or run["run_attempt"] != 1
+                or run["event"] != context["event"] or run["head_sha"] != context["sha"] or run["run_attempt"] != context["attempt"]
                 or run["run_number"] != event["run_number"]
                 or run["repository"]["id"] != tag_admission.REPOSITORY_ID
                 or run["head_repository"]["id"] != tag_admission.REPOSITORY_ID

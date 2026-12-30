@@ -45,7 +45,7 @@ class FixedConfig(unittest.TestCase):
     def test_rejects_wrong_event_or_absent_recipient(self):
         for key, value in [('event', 'pull_request'), ('repository', 'other/repo'),
                            ('repository_id', True), ('ref', 'refs/heads/main'), ('sha', 'b'*40),
-                           ('attempt', 2), ('run_id', 0), ('run_number', True), ('actor', 'other')]:
+                           ('attempt', 0), ('run_id', 0), ('run_number', True), ('actor', 'other')]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.resolve(event=self.event | {key:value})
         for admission in ({}, {'version': '3.1.1', 'sha': 'a'*40},

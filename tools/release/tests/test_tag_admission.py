@@ -37,18 +37,24 @@ class TagAdmission(unittest.TestCase):
 
     def test_rejects_untrusted_invocations_and_identity(self):
         for key, value in (("event", "pull_request"), ("ref", "refs/heads/main"),
-                           ("repository_id", 1), ("attempt", 2), ("attempt", True),
+                           ("repository_id", 1), ("attempt", 0), ("attempt", True),
                            ("deleted", True), ("forced", True), ("sha", "d" * 40)):
             args = copy.deepcopy(self.args)
             args["context"][key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.admit(args)
+
         for key, value in (("version", "3.1.1"), ("main_contains_sha", False),
                            ("tested", "bad"), ("checks", 0), ("tag_object", {})):
             args = copy.deepcopy(self.args)
             args[key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.admit(args)
+
+    def test_later_attempt_is_admitted_with_other_evidence_unchanged(self):
+        args = copy.deepcopy(self.args)
+        args['context']['attempt'] = 2
+        self.assertEqual(self.admit(args)['version'], '3.1.0')
 
     def test_missing_or_weak_guards_fail_closed(self):
         variants = []
