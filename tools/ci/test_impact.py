@@ -232,6 +232,7 @@ class ImpactTests(Repository):
             self.assertIn(step, classify)
         self.assertNotIn("--replay", gate)
         self.assertNotIn("--trusted-history", gate)
+        self.assertNotIn("manual_replay_tests", gate)
         for step in ("ubuntu-24.04", "actionlint", "tools.ci.test_impact", "tools.ci.test_classify",
                      "tools.ci.test_scope", "tools.ci.test_pr_gate", "tools/check_docs.py",
                      "tools/check_runtime_abi_manifest.py", "tools/fc08/check_runtime_inputs.py"):
@@ -242,6 +243,13 @@ class ImpactTests(Repository):
             jobs["ci"] = {"result": status}
             self.assertEqual(check(["ci"], jobs), status == "success")
 
+    def test_ci_classification_does_not_read_or_replay_historical_corpus(self):
+        self.write(PLANNER[0], "changed planner")
+        end = self.commit()
+        with patch.object(api, "history", side_effect=AssertionError("history read")), \
+             patch.object(api, "replay", side_effect=AssertionError("history replay")):
+            self.assertIn("ci", self.plan(self.tip, end, current=True)["selected"])
+
     def test_historical_replay_is_a_manual_read_only_workflow(self):
         root = Path(__file__).resolve().parents[2]
         workflow = (root / ".github/workflows/pr-history-replay.yml").read_text()
@@ -250,7 +258,8 @@ class ImpactTests(Repository):
         for event in ("pull_request", "schedule", "push", "workflow_call"):
             self.assertNotIn(event + ":", trigger)
         for required in ("contents: read", "ubuntu-24.04", "ref: main", "fetch-depth: 0",
-                         "--replay", "--trusted-history", "tools/ci/policy/history.tsv"):
+                         "--replay", "--trusted-history", "tools/ci/policy/history.tsv",
+                         "tools.ci.manual_replay_tests"):
             self.assertIn(required, workflow)
         self.assertNotIn("continue-on-error", workflow)
         self.assertNotIn("self-hosted", workflow)
@@ -343,20 +352,3 @@ class ImpactTests(Repository):
         self.write(".github/workflows/pr-gate.yml", "permissions:\n  actions: write\n")
         result = self.plan(self.tip, self.commit())
         self.assertEqual(set(result["selected"]), api.classify.LANES)
-
-    def test_frozen_replay_must_not_be_emptied_or_weakened(self):
-        trusted = Path(__file__).with_name("policy") / "history.tsv"
-        rows = trusted.read_text().splitlines()
-        self.assertGreaterEqual(len(api.history(trusted)), 30)
-        candidate = api.POLICY / "history.tsv"
-        variants = [rows[:1], rows[:-1]]
-        variants.append([rows[0], *(row.rsplit("\t", 1)[0] + "\t-" for row in rows[1:])])
-        for field, value in ((2, ""), (7, "unverified")):
-            changed = rows[1].split("\t")
-            changed[field] = value
-            variants.append([rows[0], "\t".join(changed), *rows[2:]])
-        for lines in variants:
-            candidate.write_text("\n".join(lines))
-            with patch.object(api, "compare") as compare, self.assertRaises(ValueError):
-                api.replay(trusted)
-            compare.assert_not_called()

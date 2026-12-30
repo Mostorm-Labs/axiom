@@ -38,6 +38,7 @@ Mac 上传凭据由 pr_evidence.py 绑定作业、轮次、提交、树、随机
 ```bash
 trusted=$(mktemp -d)
 git archive origin/main tools/ci/policy/history.tsv | tar -x -C "$trusted"
+python3 -m unittest tools.ci.manual_replay_tests
 python3 tools/ci/impact.py --replay --trusted-history "$trusted/tools/ci/policy/history.tsv" > /tmp/axiom-pr-history.jsonl
 ```
 
