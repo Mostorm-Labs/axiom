@@ -52,6 +52,25 @@ class ParallelNative(unittest.TestCase):
                 self.assertNotIn("SECRET", call.kwargs["env"])
                 self.assertTrue(call.kwargs["check"])
 
+    def test_attempt_two_reaches_child_build_without_credentials(self):
+        from tools.release.version_identity import require_fresh_build
+        for version in ('2.12.3', '3.0.0'):
+            values = {'ANDROID_NDK_HOME':'/ndk','GITHUB_RUN_ATTEMPT':'2','GITHUB_EVENT_NAME':'push',
+                      'GITHUB_REF':'refs/tags/v'+version,'GITHUB_REPOSITORY':'Mostorm-Labs/axiom',
+                      'GITHUB_REPOSITORY_ID':'1306396623','AXIOM_AUTO_APPLE':'true',
+                      'NODE_AUTH_TOKEN':'must-not-cross','GH_TOKEN':'must-not-cross'}
+            def build(_, *, env, check):
+                require_fresh_build(env)
+                self.assertNotIn('GH_TOKEN',env)
+                self.assertNotIn('NODE_AUTH_TOKEN',env)
+            with self.subTest(version=version), patch.dict(producer.os.environ,values,clear=True), \
+                    patch.object(producer.subprocess,'run',side_effect=build) as run:
+                producer.compile_family('android',producer.FAMILIES['android'])
+                self.assertEqual(run.call_count,2)
+                del values['AXIOM_AUTO_APPLE']
+                with patch.dict(producer.os.environ,values,clear=True), self.assertRaises(ValueError):
+                    producer.compile_family('android',producer.FAMILIES['android'])
+
     def test_split_unsigned_then_proof_bound_staging(self):
         identity = dict(run="42", attempt=1, revision="a" * 40, ref="refs/tags/v3.1.0",
                         build=71, version="3.1.0", tree="b" * 40)

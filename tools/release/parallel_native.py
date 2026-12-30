@@ -22,7 +22,8 @@ def compile_family(family, targets):
     env = {key: os.environ[key] for key in (
         "PATH", "SSL_CERT_FILE", "AXIOM_SDK_MIRROR", "CANVAS_SKIA_SDK_BASE_URL",
         "ANDROID_NDK_HOME", "AXIOM_BUILD_NUMBER", "GITHUB_RUN_ATTEMPT", "GITHUB_ACTIONS",
-        "GITHUB_RUN_NUMBER", "GITHUB_RUN_ID", "GITHUB_SHA", "DEVELOPER_DIR",
+        "GITHUB_RUN_NUMBER", "GITHUB_RUN_ID", "GITHUB_SHA", "GITHUB_EVENT_NAME", "GITHUB_REF",
+        "GITHUB_REPOSITORY", "GITHUB_REPOSITORY_ID", "AXIOM_AUTO_APPLE", "DEVELOPER_DIR",
         "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT") if key in os.environ}
     with tempfile.TemporaryDirectory(prefix=family) as temp:
         env.update(HOME=temp, TMPDIR=temp, AXIOM_SDK_STORE=temp + "/store",
