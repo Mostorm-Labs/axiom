@@ -891,25 +891,60 @@ bool CanvasEditingRuntime::creation(const input::PointerSample& sample,
 bool CanvasEditingRuntime::pan(const input::PointerSample& sample,
                             std::uint64_t) noexcept {
   if (!sample.key.valid()) return false;
-  const auto session = sample.key;
-  if (sample.phase == input::PointerPhase::kDown) {
-    panPointers_[session] = {sample.x, sample.y};
+  if (sample.predicted) return true;
+
+  // The hand owns all of its contacts; drawing-intent arbitration cannot
+  // claim a second finger after the first has already started moving.
+  // Keep a stable pair and use the same viewport transform as other tools.
+  const auto updatePair = [&]() {
+    std::vector<input::PointerKey> keys;
+    keys.reserve(panPointers_.size());
+    for (const auto& [key, point] : panPointers_) {
+      (void)point;
+      keys.push_back(key);
+    }
+    std::sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) {
+      if (a.source != b.source) return a.source < b.source;
+      if (a.pointer != b.pointer) return a.pointer < b.pointer;
+      return a.generation < b.generation;
+    });
+    if (keys.size() < 2U) return true;
+    auto first = sample, second = sample;
+    first.key = keys[0];
+    second.key = keys[1];
+    const auto& a = panPointers_.at(first.key);
+    const auto& b = panPointers_.at(second.key);
+    first.x = a.first; first.y = a.second;
+    second.x = b.first; second.y = b.second;
+    const auto previousGeneration = cameraGeneration();
+    if (!viewportController_->updateGesture(first, second) ||
+        !invalidateViewportChange(previousGeneration)) return false;
+    if (previousGeneration != cameraGeneration()) canonicalPresentationDirty_ = true;
     return true;
+  };
+
+  if (sample.phase == input::PointerPhase::kDown) {
+    if (panPointers_.size() >= 2U) viewportController_->endGesture();
+    panPointers_[sample.key] = {sample.x, sample.y};
+    return updatePair();
   }
+  const auto it = panPointers_.find(sample.key);
+  if (it == panPointers_.end()) return true;
   if (sample.phase == input::PointerPhase::kMove) {
-    const auto it = panPointers_.find(session);
-    if (it == panPointers_.end()) return true;
     const float dx = sample.x - it->second.first;
     const float dy = sample.y - it->second.second;
+    it->second = {sample.x, sample.y};
+    if (panPointers_.size() >= 2U) return updatePair();
     if ((dx != 0.0F || dy != 0.0F) && !applyViewportNavigation(
             {interaction::ViewportNavigationKind::kWheelPan, -dx, -dy,
              sample.x, sample.y, 1.0F})) return false;
-    it->second = {sample.x, sample.y};
     return true;
   }
   if (sample.phase == input::PointerPhase::kUp ||
       sample.phase == input::PointerPhase::kCancel) {
-    panPointers_.erase(session);
+    if (panPointers_.size() >= 2U) viewportController_->endGesture();
+    panPointers_.erase(it);
+    return updatePair();
   }
   return true;
 }
@@ -1022,8 +1057,7 @@ bool CanvasEditingRuntime::cancel(interaction::DispatchMode mode,
       canonicalPresentationDirty_ = true;
       return true;
     case interaction::DispatchMode::kPan:
-      panPointers_.erase(sample.key);
-      return true;
+      return pan(sample, session);
   }
   return false;
 }
@@ -1272,30 +1306,6 @@ bool CanvasEditingRuntime::acceptPlatformBatch(const input::PlatformPointerBatch
   const auto viewportBefore = viewportController_->state();
   for (const auto& sample : routedSamples) {
     if (!sample.key.valid()) continue;
-    if (panTool_) {
-      if (sample.phase == input::PointerPhase::kDown) {
-        panPointers_[sample.key] = {sample.x, sample.y};
-      } else if (sample.phase == input::PointerPhase::kMove) {
-        const auto it = panPointers_.find(sample.key);
-        if (it != panPointers_.end()) {
-          const float dx = sample.x - it->second.first;
-          const float dy = sample.y - it->second.second;
-          if ((dx != 0.0F || dy != 0.0F) && !applyViewportNavigation(
-                  {interaction::ViewportNavigationKind::kWheelPan, -dx, -dy,
-                   sample.x, sample.y, 1.0F})) return false;
-          cameraBefore = cameraGeneration();
-          it->second = {sample.x, sample.y};
-        }
-      } else if (sample.phase == input::PointerPhase::kUp ||
-                 sample.phase == input::PointerPhase::kCancel) {
-        panPointers_.erase(sample.key);
-      }
-      baselineTrace_.push_back({sample.sequence, sample.timestampNs, sample.x, sample.y,
-                                sample.x, sample.y, sample.pressure, sample.key,
-                                sample.phase, interaction::ContactDisposition::kViewportGesture,
-                                true, 0U, 0U});
-      continue;
-    }
     if (!inkBatch.empty() && (sample.key != inkBatch.front().key ||
         sample.phase == input::PointerPhase::kDown ||
         sample.phase == input::PointerPhase::kCancel)) {
