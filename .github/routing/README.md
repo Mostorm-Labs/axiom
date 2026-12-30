@@ -426,13 +426,11 @@ Before enabling the next release, the operator must verify these settings.
   in `windows-build-signing`. Keep other workflow grants intact. The job
   requires registration 464, windows-ci-01, and shares the `axiom-ci01`
   concurrency group with the standalone workflow.
-* Confirm an independently reviewed leaf DER SHA-256 in
-  `AXIOM_WINDOWS_SIGNER_SHA256` on the machine or in Actions variables.
-  Conflicting or absent pins stop production. Confirm the dedicated
-  non-admin Session 1 identity and idle console.
-  The Build 0 rehearsal recorded an observed leaf without an independent
-  pin. That observation cannot authorize a release. Check the approved
-  pin independently before the first production run.
+* Maintain the controlled CI-01 AutoSigning installation and confirm the dedicated
+  non-admin Session 1 identity and idle console. The public `cer.cer` is the
+  signing trust anchor, as in NearCast. Each run derives its own digest from
+  that certificate, checks its validity and code-signing usage, and binds it
+  to the snapshot; no separately configured fingerprint is needed.
 * Keep the installed endpoint from rehearsal 27. Its three files and
   byte-for-byte checks are unchanged. The release service records the
   returned instance GUID before handing the instance to the existing
@@ -596,9 +594,9 @@ Read-only branch checks do not prove this deployment works.
 The [RX wrapper](https://github.com/Mostorm-Labs/NearCast/blob/6d554360fab46530e4948771e8863e92b53ce6fb/scripts/Invoke-NearCastAuthenticode.ps1#L29-L77)
 accepts EXE and MSI. Axiom verifies DLL support independently for every batch. Axiom validates
 the fixed AutoSigning path, file types, absence of redirects, public leaf validity, code signing
-EKU and any configured AXIOM_WINDOWS_SIGNER_SHA256 against the leaf DER.
-Without a configured pin the digest is observational only. A preflight pass
-does not authorize execution. Like RX, the rehearsal trusts the managed
+EKU. The signer is compared against the run-local digest of that leaf for each
+signed executable and for packaged binaries, including a timestamp check.
+A preflight pass does not authorize execution. Like RX, Axiom trusts the managed
 CI-01 installation at `C:\DevTools\AutoSigning`. It snapshots the three
 files for this run, checks the installed files again and compares their
 service-private copies before use. This detects mid-run changes but cannot

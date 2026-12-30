@@ -169,7 +169,7 @@ test('hosted release routes never request a local regression child or remote cle
     if (text === sdk) {
     assert.match(text,/github-hosted\/Windows\/X64/)
     assert.match(text,/install_msvc_14_51.ps1[\s\S]*windows-tools.ps1/)
-    assert.match(text,/WINDOWS_SIGNER_SHA256:[\s\S]*local_delivery upload[\s\S]*if: always\(\) && github.event_name != 'push' && env.PORTABLE == 'true'/)
+    assert.match(text,/local_delivery upload[\s\S]*if: always\(\) && github.event_name != 'push' && env.PORTABLE == 'true'/)
     }
     assert.match(text,/prefix \+ context.runId/)
   }

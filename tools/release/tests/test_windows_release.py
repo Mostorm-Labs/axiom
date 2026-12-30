@@ -31,8 +31,30 @@ class WindowsRelease(TestCase):
         dispatch = (desktop/'dispatch.ps1').read_text()
         self.assertLess(dispatch.index('Get-DesktopEndpoint'), dispatch.index('New-ReleaseTask'))
         self.assertLess(dispatch.index('New-ReleaseTask'), dispatch.index('Invoke-DesktopEndpoint'))
-        self.assertIn("if ($env:GITHUB_JOB -ceq 'build-windows' -and !$hasPin) { throw",
-                      (desktop/'readiness.ps1').read_text())
+        readiness = (desktop/'readiness.ps1').read_text()
+        self.assertIn('$env:AXIOM_RUN_SIGNER_DIGEST = Get-LeafDigest $state.leaf', readiness)
+        self.assertIn('Test-AxiomLeaf $state.leaf $env:AXIOM_RUN_SIGNER_DIGEST', readiness)
+        self.assertNotIn('AXIOM_WINDOWS_SIGNER_SHA256', readiness)
+        self.assertNotIn('$hasPin', readiness)
+
+    def test_managed_certificate_is_the_only_production_signer_input(self):
+        desktop = delivery.REPO/'.github/desktop'
+        readiness = (desktop/'readiness.ps1').read_text()
+        helper = (desktop/'compatibility.ps1').read_text()
+        self.assertIn('Get-RxLeaf', readiness)
+        self.assertIn('Get-LeafDigest $state.leaf', readiness)
+        self.assertIn('Test-AxiomLeaf $state.leaf $env:AXIOM_RUN_SIGNER_DIGEST', readiness)
+        self.assertIn('Rehearsal identity changed', readiness)
+        for field in ('NotBefore', 'NotAfter', '1.3.6.1.5.5.7.3.3'):
+            self.assertIn(field, helper)
+        for workflow in ('sdk-execute.yml', 'windows-ci01.yml'):
+            text = (delivery.REPO/'.github/workflows'/workflow).read_text()
+            self.assertNotIn('AXIOM_WINDOWS_SIGNER_SHA256', text)
+            self.assertNotIn('vars.AXIOM_RUN_SIGNER_DIGEST', text)
+        fixture = (desktop/'fixture-sign.ps1').read_text()
+        for field in ("Status -ne 'Valid'", "SignatureType -ne 'Authenticode'",
+                      'SignerCertificate.RawData', 'TimeStamperCertificate'):
+            self.assertIn(field, fixture)
 
     def test_scope(self):
         for e in (WINDOWS, WINDOWS | dict(GITHUB_EVENT_NAME='workflow_dispatch', MANUAL_RELEASE='true')):

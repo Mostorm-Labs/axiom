@@ -455,7 +455,7 @@ class Exchange(TestCase):
         with patch.dict(os.environ, env, GITHUB_REF=other,
                         GITHUB_WORKFLOW_REF=ENV['GITHUB_WORKFLOW_REF'].replace(TAG, other),
                         RUNNER_ENVIRONMENT='self-hosted', RUNNER_OS='Windows',
-                        RUNNER_NAME='windows-ci-02', RUNNER_ARCH='X64', WINDOWS_SIGNER_SHA256='a'*64), \
+                        RUNNER_NAME='windows-ci-02', RUNNER_ARCH='X64', AXIOM_RUN_SIGNER_DIGEST='a'*64), \
                 patch.object(subprocess, 'run') as sign:
             delivery.sign_windows('windows', payload)
             self.assertIn('Set-AuthenticodeSignature', sign.call_args.args[0][-1])
@@ -463,7 +463,7 @@ class Exchange(TestCase):
             with self.assertRaises(ValueError):
                 delivery.sign_windows('winrn', payload)
             for change in [dict(GITHUB_RUN_ATTEMPT='2'), dict(GITHUB_REF_PROTECTED='false'),
-                           dict(WINDOWS_SIGNER_SHA256=''), dict(GITHUB_EVENT_NAME='pull_request')]:
+                           dict(AXIOM_RUN_SIGNER_DIGEST=''), dict(GITHUB_EVENT_NAME='pull_request')]:
                 with patch.dict(os.environ, change), self.assertRaises(ValueError):
                     delivery.sign_windows('windows', payload)
             sign.assert_called_once()

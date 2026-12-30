@@ -13,7 +13,7 @@ exit 0
     function Invoke-FixtureFile($action) { return $expected }
     function Get-AuthenticodeSignature($LiteralPath) {
         if ($case -eq 'query') { throw 'mock' }
-        return [pscustomobject]@{Status='Valid'; SignatureType='Authenticode'
+        return [pscustomobject]@{Status=$(if ($case -eq 'invalid') {'UnknownError'} else {'Valid'}); SignatureType=$(if ($case -eq 'type') {'Catalog'} else {'Authenticode'})
             SignerCertificate=[pscustomobject]@{RawData=[byte[]](1,2,3)}
             TimeStamperCertificate=($case -notin 'wrong','timestamp')}
     }
@@ -26,14 +26,14 @@ exit 0
         Set-Content -LiteralPath "$item/autosign/$name" -Value 'inert text'
         Copy-Item "$item/autosign/$name" "$item/autosign/private/all_files"
         $expected = (Get-FileHash -LiteralPath "$item/autosign/$name").Hash.ToLowerInvariant()
-        foreach ($case in 'success','batch','query','wrong','timestamp') {
-            $env:WINDOWS_SIGNER_SHA256 = [BitConverter]::ToString($pin).Replace('-','')
-            if ($case -eq 'wrong') { $env:WINDOWS_SIGNER_SHA256 = 'a'*64 }
+        foreach ($case in 'success','batch','query','invalid','type','wrong','timestamp') {
+            $env:AXIOM_RUN_SIGNER_DIGEST = [BitConverter]::ToString($pin).Replace('-','')
+            if ($case -eq 'wrong') { $env:AXIOM_RUN_SIGNER_DIGEST = 'a'*64 }
             $phase = 'start'
             $before = $PWD.Path
             try { $actual = Invoke-FixtureSigning $item $kind $expected ([ref]$phase) }
             catch { $actual = $phase }
-            $wanted = @{success='verified';batch='wrapper-39';query='signature-query';wrong='signer';timestamp='item-failed'}
+            $wanted = @{success='verified';batch='wrapper-39';query='signature-query';invalid='authenticode';type='authenticode';wrong='signer';timestamp='item-failed'}
             if ($actual -cne $wanted[$case] -or $PWD.Path -ne $before) { throw "Fixture regression $case $phase" }
         }
     }

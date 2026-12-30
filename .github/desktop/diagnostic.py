@@ -86,7 +86,7 @@ def main():
     e = os.environ
     kind = e.get('AXIOM_FIXTURE')
     if (kind not in ('EXE','DLL') or len(sys.argv) != 1 or not diagnostic(e)
-            or not re.fullmatch('[a-fA-F0-9]{64}', e.get('WINDOWS_SIGNER_SHA256',''))):
+            or not re.fullmatch('[a-fA-F0-9]{64}', e.get('AXIOM_RUN_SIGNER_DIGEST',''))):
         print('Fixture admission failed')
         return 1
     try:

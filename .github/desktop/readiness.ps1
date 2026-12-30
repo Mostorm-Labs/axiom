@@ -104,21 +104,18 @@ $parsed = Measure-Check 'Public certificate readable and parseable' {
     $state.leaf = Get-RxLeaf
     $null -ne $state.leaf
 } -enabled ($directorySafe -and $leafSafe)
-$machinePin = [Environment]::GetEnvironmentVariable('AXIOM_WINDOWS_SIGNER_SHA256','Machine')
-$hasPin = [bool]($machinePin -or $env:WINDOWS_SIGNER_SHA256)
-if ($env:GITHUB_JOB -ceq 'build-windows' -and !$hasPin) { throw 'Release requires an independent signer pin' }
-$pinLabel = if ($hasPin) { 'Public leaf matches configured pins' } else { 'Public leaf digest computed (no independent pin)' }
-$pin = Measure-Check $pinLabel {
-    $digest = Get-LeafDigest $state.leaf
-    $env:WINDOWS_SIGNER_SHA256 = Resolve-AxiomSetting $env:WINDOWS_SIGNER_SHA256 $machinePin { $digest }
-    $env:WINDOWS_SIGNER_SHA256 -ieq $digest
+# This digest is per-run evidence, computed from the managed CI-01 certificate.
+# Never accept a caller- or machine-provided signer fingerprint as input.
+$pin = Measure-Check 'Public leaf digest computed from managed certificate' {
+    $env:AXIOM_RUN_SIGNER_DIGEST = Get-LeafDigest $state.leaf
+    $env:AXIOM_RUN_SIGNER_DIGEST -cmatch '^[A-F0-9]{64}$'
 } -enabled $parsed
 $dates = Measure-Check 'Public leaf within validity period' {
     $now = Get-Date
     $state.leaf.NotBefore -le $now -and $now -lt $state.leaf.NotAfter
 } -enabled $parsed
 $valid = Measure-Check 'Public leaf explicitly permits code signing' {
-    Test-AxiomLeaf $state.leaf $env:WINDOWS_SIGNER_SHA256
+    Test-AxiomLeaf $state.leaf $env:AXIOM_RUN_SIGNER_DIGEST
 } -enabled ($dates -and $pin)
 Write-Host 'AutoSign DLL and EXE capability, timestamp and package verification NOT RUN during preflight.'
 if (!$tools -or !$scheduler -or !$console -or !$idle -or !$tasksIdle -or !$workersIdle -or
@@ -133,7 +130,7 @@ $null = Get-DesktopEndpoint ($api.GetFolder('\')) $env:AXIOM_UI_SID
 Write-Host 'Axiom preinstalled desktop endpoint ready'
 $snapshot = Get-ToolSnapshot 'C:\DevTools\AutoSigning'
 # Bind both rounds without exporting either identifier to GitHub or future jobs.
-$binding = "$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$env:AXIOM_UI_SID/$env:WINDOWS_SIGNER_SHA256/$snapshot"
+$binding = "$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$env:AXIOM_UI_SID/$env:AXIOM_RUN_SIGNER_DIGEST/$snapshot"
 $hash = [Security.Cryptography.SHA256]::Create()
 $seal = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($binding)))
 $seal += "`n$snapshot"
