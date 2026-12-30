@@ -4,13 +4,16 @@ The legacy version-specific verifier remains available for historical releases.
 This path accepts an authorized maintainer and a successful PR gate attempt,
 while binding the tested merge and source tree to the exact tagged commit.
 """
+import re
+
 from tools.release import version_pr
 
 
 def maintainer(api, user):
     if (not isinstance(user, dict) or user.get('type') != 'User'
             or type(user.get('id')) is not int or user['id'] < 1
-            or not isinstance(user.get('login'), str) or not user['login']):
+            or not isinstance(user.get('login'), str)
+            or not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?', user['login'])):
         raise ValueError('Invalid maintainer identity')
     permission = api('collaborators/' + user['login'] + '/permission')
     account = permission['user']
@@ -24,7 +27,10 @@ def evidence(sha, tested, checks, version, *, api=None):
     if api is None:
         api = version_pr.api
     try:
-        version_pr.require(type(checks) is int and checks > 0)
+        version_pr.require(isinstance(sha, str) and re.fullmatch('[0-9a-f]{40}', sha)
+                           and isinstance(tested, str) and re.fullmatch('[0-9a-f]{40}', tested)
+                           and isinstance(version, str) and re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}', version)
+                           and type(checks) is int and checks > 0)
         commit = api('git/commits/' + sha)
         base, head = [item['sha'] for item in commit['parents']]
         tested_commit = api('git/commits/' + tested)
@@ -34,7 +40,10 @@ def evidence(sha, tested, checks, version, *, api=None):
                            and tested_commit['tree']['sha'] == commit['tree']['sha'])
         pulls = api('commits/' + sha + '/pulls')
         version_pr.require(isinstance(pulls, list) and len(pulls) == 1)
-        pr = api('pulls/' + str(pulls[0]['number']))
+        number = pulls[0]['number']
+        version_pr.require(type(number) is int and number > 0)
+        pr = api('pulls/' + str(number))
+        version_pr.require(pr['number'] == number)
         version_pr.identity(pr, version)
         version_pr.require(pr['merged'] is True and pr['merge_commit_sha'] == sha
                            and pr['base']['sha'] == base and pr['head']['sha'] == head)
@@ -47,6 +56,9 @@ def evidence(sha, tested, checks, version, *, api=None):
         version_pr.require(isinstance(runs, list) and runs and history['total_count'] == len(runs) and len(runs) < 100)
         run = max(runs, key=lambda item: item['run_number'])
         attempt = run['run_attempt']
+        parts = run['display_title'].split()
+        version_pr.require(len(parts) == 7 and parts[:5] == ['verify', '#' + str(number), 'main', base, tested]
+                           and parts[5].isdigit() and int(parts[5]) > 0 and parts[6] == 'linux')
         version_pr.require(type(attempt) is int and attempt > 0 and run['id'] == checks
                            and run['head_sha'] == head and run['event'] == 'pull_request'
                            and run['path'] == '.github/workflows/pr-gate.yml'

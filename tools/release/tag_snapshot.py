@@ -42,7 +42,8 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
                 or run["run_number"] != event["run_number"]
                 or run["repository"]["id"] != tag_admission.REPOSITORY_ID
                 or run["head_repository"]["id"] != tag_admission.REPOSITORY_ID
-                or run["actor"]["login"] != event["actor"] or run["triggering_actor"]["login"] != event["actor"]):
+                or run["actor"]["login"] != event["actor"] or run["triggering_actor"]["login"] != event["actor"]
+                or run["actor"]["id"] != event["actor_id"] or run["triggering_actor"]["id"] != event["actor_id"]):
             raise ValueError("Untrusted release run")
         # Old completed attempts do not forbid a fresh Build. Another live run
         # for the same tag would race external publication, so reject it.

@@ -24,7 +24,7 @@ class TagSnapshot(unittest.TestCase):
             "actions/runs/8": dict(id=8, path=".github/workflows/sdk-preview-release.yml", event="push", head_sha=sha,
                 run_attempt=1, run_number=71, repository={"id": tag_admission.REPOSITORY_ID},
                 head_repository={"id": tag_admission.REPOSITORY_ID},
-                actor={"login": "luckievan"}, triggering_actor={"login": "luckievan"}),
+                actor={"login": "luckievan", "id": 136231429}, triggering_actor={"login": "luckievan", "id": 136231429}),
             "actions/workflows/sdk-preview-release.yml/runs?head_sha=" + sha + "&per_page=100":
                 {"total_count": 1, "workflow_runs": [{"id": 8, "head_branch": "v3.1.0", "status": "in_progress"}]},
             "git/ref/tags/v3.1.0": {"object": {"type": "tag", "sha": "e" * 40}},
