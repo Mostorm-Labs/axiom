@@ -52,6 +52,16 @@ class Candidate(TestCase):
         self.assertIsNone(check_regression.check(jobs, env | {'SHADOW': 'false'}))
         self.assertIsNone(check_regression.check(jobs | {'admit': {'result':'failure'}}, env))
 
+    def test_automatic_web_receipt_requires_live_assigned_producer(self):
+        from tools.release import exchange
+        env = dict(ENV, GITHUB_JOB='build', AXIOM_AUTO_PRODUCER='true', GITHUB_REF_PROTECTED='false')
+        with patch.object(exchange, 'automatic_producer', return_value=True) as verify:
+            self.assertTrue(candidate.automatic_web(env))
+            verify.assert_called_once_with(env, 'web')
+        with patch.object(exchange, 'automatic_producer', return_value=False):
+            self.assertFalse(candidate.automatic_web(env))
+        self.assertFalse(candidate.automatic_web(env | {'GITHUB_JOB':'publish'}))
+
     def test_local_apple_identity_only_grants_producer_staging(self):
         from tools.release import age_tool, apple_source
         for identity, scope, name in [('490','02','mac-ci-arm64-02'), ('666','03','mac-ci-arm64-03-Gin')]:

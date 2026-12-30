@@ -99,6 +99,14 @@ def trusted(env):
             and env.get("GITHUB_REF_PROTECTED") == "true" and env.get("RUNNER_ENVIRONMENT") == "github-hosted")
 
 
+def automatic_web(env):
+    """Revalidate the assigned read-only Web producer before issuing a receipt."""
+    if env.get('AXIOM_AUTO_PRODUCER') != 'true' or env.get('GITHUB_JOB') != 'build':
+        return False
+    from tools.release.exchange import automatic_producer
+    return automatic_producer(env, 'web')
+
+
 def inspect(role, env=os.environ, root=ROOT):
     build = read_identity(root, env)
     manual_apple = (role == "apple" and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
@@ -114,7 +122,7 @@ def inspect(role, env=os.environ, root=ROOT):
                         and re.fullmatch("age1[a-z0-9]{58}", env.get("AXIOM_RECIPIENT", ""))
                         and not env.get("AXIOM_STORE_TOKEN"))))
     require(tuple(env[k] for k in ("RUNNER_OS", "RUNNER_ARCH", "GITHUB_JOB")) == HOSTS[role]
-            and (manual_apple or ((release(env) if role == "windows" else (trusted(env) or (role == "apple" and apple_release(env))))
+            and (manual_apple or ((release(env) if role == "windows" else (trusted(env) or (role == "web" and automatic_web(env)) or (role == "apple" and apple_release(env))))
                  and env["GITHUB_REF"] == "refs/tags/v" + build["version"]))
             and env["GITHUB_RUN_NUMBER"] == str(build["buildNumber"]) and build["buildNumber"] > 0,
             "Wrong protected producer or Build")

@@ -1181,6 +1181,11 @@ jobs:
         if: env.DIRECT == 'true' && matrix.platform == 'web'
         shell: bash
         working-directory: w${{ github.run_id }}
+        env:
+          AXIOM_AUTO_PRODUCER: ${{ github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' }}
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
         run: bash .github/routing/web-pr.sh
       - name: Windows packaging regression tests
         if: env.DIRECT == 'true' && matrix.platform == 'windows'
