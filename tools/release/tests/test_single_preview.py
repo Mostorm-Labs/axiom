@@ -86,7 +86,7 @@ class SinglePreview(unittest.TestCase):
         route, formal = route.split('\n  web-only:\n')
         self.assertIn('single-preview.yml@main', route)
         route = route.split('    secrets:')[0] + (p.w.web.ROOT / '.github/workflows/single-preview.yml').read_text()
-        self.assertIn("if: inputs.web_preview != 'single'", sdk)
+        self.assertIn("inputs.web_preview != 'single'", sdk)
         self.assertIn("inputs.web_preview == 'off'", formal)
         for guard in ("inputs.web_preview == 'single'", "github.ref == 'refs/heads/web-release/2.12.0'",
                       "github.ref_protected", "github.run_attempt == 1", "inputs.reviewed_sha == github.sha",

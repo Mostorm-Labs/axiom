@@ -17,7 +17,7 @@ try {
     $toolRoot = 'C:\DevTools\AutoSigning'
     $stageCode = 32
     $leaf = Get-RxLeaf
-    if (!(Test-AxiomLeaf $leaf $env:WINDOWS_SIGNER_SHA256)) { throw 'Unexpected AutoSign certificate' }
+    if (!(Test-AxiomLeaf $leaf $env:AXIOM_RUN_SIGNER_DIGEST)) { throw 'Unexpected AutoSign certificate' }
     $stageCode = 33
     $acl = [Security.AccessControl.DirectorySecurity]::new()
     $acl.SetAccessRuleProtection($true,$false)

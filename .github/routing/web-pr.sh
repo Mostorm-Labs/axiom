@@ -1,4 +1,7 @@
 set -euo pipefail
+# The read-only Actions token is used only for the final producer admission.
+axiom_read_token=${GH_TOKEN-}
+unset GH_TOKEN
 if [[ "$RUNNER_OS" == Linux ]]; then
   source .github/routing/hosted-linux.sh
   chrome=$(command -v google-chrome)
@@ -30,5 +33,10 @@ if [[ "$FULL_CI" == true ]]; then
   if [[ "$mcp" == true ]]; then
     python -m tools.ci.test_mcp_sdk out/preview-assets/axiom-sdk-js.zip "$GITHUB_SHA" out/preview-assets
   fi
-  python -m tools.release.local_delivery web
+  if [[ "${AXIOM_AUTO_PRODUCER:-false}" == true ]]; then
+    GH_TOKEN="$axiom_read_token" python -m tools.release.local_delivery web
+  else
+    python -m tools.release.local_delivery web
+  fi
 fi
+unset axiom_read_token

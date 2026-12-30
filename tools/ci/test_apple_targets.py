@@ -1,13 +1,12 @@
 """Static four-tree selection and actual hosted-result contracts."""
 from copy import deepcopy
-import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from tools.ci import apple_targets as apple, impact, pr_gate, target_checks
+from tools.ci import apple_targets as apple, impact, pr_gate, pr_mac, target_checks
 from tools.ci.test_impact import Repository
-from tools.ci.test_pr_gate import combined, ENV
+from tools.ci.test_pr_gate import combined, outcomes, ENV, TREE
 
 ROOT = Path(__file__).resolve().parents[2]
 IOS = 'demos/react-native/hosts/ios/'
@@ -129,25 +128,22 @@ class Receipts(unittest.TestCase):
             self.assertEqual(set(host.call_args_list[0].args[1]), apple.IOS)
             self.assertEqual(set(host.call_args_list[1].args[1]), {apple.DESKTOP})
 
-    def test_target_specific_steps_and_gate(self):
+    def test_target_specific_manual_receipts(self):
         for roles in ([apple.DEVICE], [apple.SIM], ['adapter'], sorted(apple.IOS), sorted(apple.ALL)):
             lanes = ['apple'] + (['macos'] if apple.DESKTOP in roles else [])
-            needs = combined(lanes, 'true' if apple.SIM in roles else 'false', roles=roles)
-            self.assertTrue(pr_gate.check(lanes, needs, ENV))
-            for job in ('apple', 'apple_adapter'):
-                bad = deepcopy(needs)
-                bad[job]['result'] = 'skipped' if needs[job]['result'] == 'success' else 'success'
-                self.assertFalse(pr_gate.check(lanes, bad, ENV))
+            simulator = 'true' if apple.SIM in roles else 'false'
+            steps = outcomes(lanes, simulator, roles)
+            receipt = pr_mac.collect(steps, lanes, simulator, '', ENV, roles, TREE)
+            pr_mac.validate(receipt, lanes, simulator, '', ENV, roles, TREE)
             for field, value in (('tree', 'e'*40), ('apple_targets', []), ('uploads', {}), ('steps', [])):
-                bad = deepcopy(needs)
-                out = bad['mac_bundle']['outputs']
-                out['evidence'] = json.dumps(dict(json.loads(out['evidence']), **{field: value}))
-                self.assertFalse(pr_gate.check(lanes, bad, ENV))
-            for step in ['device', 'simulator', 'native', 'adapter']:
-                bad = deepcopy(needs)
-                out = bad['mac_bundle']['outputs']
-                out[step] = 'skipped' if out[step] == 'success' else 'success'
-                self.assertFalse(pr_gate.check(lanes, bad, ENV))
+                bad = receipt | {field: value}
+                with self.subTest(roles=roles, field=field), self.assertRaises(ValueError):
+                    pr_mac.validate(bad, lanes, simulator, '', ENV, roles, TREE)
+            for step in ('device', 'simulator', 'native', 'adapter'):
+                bad = deepcopy(steps)
+                bad[step]['outcome'] = 'skipped' if bad[step]['outcome'] == 'success' else 'success'
+                with self.subTest(roles=roles, step=step), self.assertRaises(ValueError):
+                    pr_mac.collect(bad, lanes, simulator, '', ENV, roles, TREE)
 
     def test_missing_or_swapped_sdk_rejected(self):
         for roles in ([], ['invalid'], [apple.DESKTOP], [apple.SIM], [apple.DEVICE]*2):
@@ -156,12 +152,8 @@ class Receipts(unittest.TestCase):
         with self.assertRaises(ValueError):
             apple.validate([apple.DESKTOP, apple.DEVICE], ['apple','macos'], False, ['apple-build'])
 
-    def test_old_bundle_before_new_classification_does_not_qualify(self):
-        needs = combined(['apple'], 'false', roles=[apple.DEVICE])
-        dispatch = needs['classify']['outputs']
-        dispatch['plan'] = json.dumps(dict(json.loads(dispatch['plan']), attempt=2))
-        mac = needs['mac_bundle']['outputs']
-        proof = json.loads(mac['evidence'])
-        proof['source'] = proof['source'].rsplit(':', 1)[0] + ':1'
-        mac['evidence'] = json.dumps(proof)
+    def test_pr_gate_rejects_apple_lanes_even_with_mac_evidence(self):
+        needs = combined(['core'])
+        needs['mac_bundle'] = {'result': 'success', 'outputs': {'evidence': '{}'}}
         self.assertFalse(pr_gate.check(['apple'], needs, ENV))
+        self.assertFalse(pr_gate.check(['core', 'macos'], needs, ENV))

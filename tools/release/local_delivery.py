@@ -134,7 +134,7 @@ def sign_windows(role, path):
         raise ValueError('Unexpected Windows signing input')
     windows_signing_required(role)
     e = os.environ
-    pin = e.get('WINDOWS_SIGNER_SHA256', '')
+    pin = e.get('AXIOM_RUN_SIGNER_DIGEST', '')
     if not re.fullmatch('[a-fA-F0-9]{64}', pin):
         raise ValueError('Missing qualified Windows signer')
     system = Path(e['SystemRoot'])
@@ -157,7 +157,7 @@ if ($result.Status -ne 'Valid') { throw 'Signing failed' }
 
 def verify_authenticode(stream, suffix):
     """Verify the actual shipped binary, never a detached claim from a build step."""
-    pin = os.getenv('WINDOWS_SIGNER_SHA256', '')
+    pin = os.getenv('AXIOM_RUN_SIGNER_DIGEST', '')
     if not re.fullmatch('[0-9a-fA-F]{64}', pin):
         raise ValueError('Missing qualified Windows signer')
     with tempfile.TemporaryDirectory() as folder:
@@ -170,6 +170,7 @@ def verify_authenticode(stream, suffix):
 $ErrorActionPreference = 'Stop'
 $s = Get-AuthenticodeSignature -LiteralPath $env:PAYLOAD
 if ($s.Status -ne 'Valid' -or $s.SignatureType -ne 'Authenticode') { throw 'Invalid embedded signature' }
+if (!$s.TimeStamperCertificate) { throw 'Missing signature timestamp' }
 $hash = [Security.Cryptography.SHA256]::Create().ComputeHash($s.SignerCertificate.RawData)
 if ([BitConverter]::ToString($hash).Replace('-', '') -ine $env:PIN) { throw 'Unexpected Windows signer' }
 """

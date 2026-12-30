@@ -1,9 +1,10 @@
-"""Keep short CI evidence retention without changing release artifact lifetimes."""
+"""Keep CI evidence short-lived and recoverable release batches together."""
 from pathlib import Path
 import re
 import unittest
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / '.github' / 'workflows'
+RELEASE_RETENTION = "retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/v') && (fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') <= fromJSON(github.retention_days) && fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') || fromJSON(github.retention_days)) || 1 }}"
 
 class ArtifactRetentionPolicyTest(unittest.TestCase):
     def test_all_uploads_have_explicit_retention(self):
@@ -21,7 +22,11 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
                 block = '\n'.join(lines[i:end])
                 with self.subTest(workflow=path.name, line=i+1):
                     self.assertEqual(1, len(re.findall(r'^          retention-days:', block, re.M)))
-                    if path.name not in {'sdk-local.yml', 'sdk-preview-release.yml', 'semantic-sdk-producer.yml', 'semantic-sdk-consumer-validation.yml', 'semantic-sdk-release.yml', 'semantic-toolchain-producer.yml', 'skia-sdk-r1-full-producer.yml', 'rn-sdk-release.yml', 'g0-conformance.yml'}:
+                    is_recovery = path.name in {'sdk-execute.yml', 'rn-execute.yml'} and (
+                        '/sealed.age' in block or 'axiom-release-batch-' in block)
+                    if is_recovery:
+                        self.assertIn(RELEASE_RETENTION, block)
+                    elif path.name not in {'sdk-local.yml', 'sdk-preview-release.yml', 'semantic-sdk-producer.yml', 'semantic-sdk-consumer-validation.yml', 'semantic-sdk-release.yml', 'semantic-toolchain-producer.yml', 'skia-sdk-r1-full-producer.yml', 'rn-sdk-release.yml', 'g0-conformance.yml'}:
                         self.assertIn('retention-days: 1', block)
         # Require coverage of every live upload even as workflows are retired.
         uploads = {(path.name, i) for path in WORKFLOWS.glob('*.yml')
@@ -30,7 +35,7 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
         self.assertTrue(uploads)
         self.assertEqual(checked, uploads)
 
-    def test_reusable_release_callers_keep_original_lifetimes(self):
+    def test_reusable_release_callers_keep_bounded_recovery_lifetimes(self):
         semantic = (WORKFLOWS / 'semantic-sdk-release.yml').read_text()
         self.assertEqual(2, semantic.count('artifact_retention_days: 14'))
         for name in ('semantic-sdk-producer.yml', 'semantic-sdk-consumer-validation.yml'):
@@ -47,17 +52,23 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
                 if 'uses: actions/upload-artifact@' not in step:
                     continue
                 self.assertIn(name, roles)
+                if 'axiom-release-batch-' in step:
+                    self.assertEqual(name, 'verify-release')
+                    self.assertIn('name: axiom-release-batch-${{ github.run_attempt }}.json', step)
+                    self.assertIn(RELEASE_RETENTION, step)
+                    self.assertIn('overwrite: false', step)
+                    continue
                 self.assertNotIn(name, uploads)
                 uploads[name] = step.split('        with:\n')[1].strip().splitlines()
                 self.assertEqual([line.strip() for line in uploads[name]], [
-                    'name: axiom-${{ github.run_id }}-1-' + roles[name],
+                    'name: axiom-${{ github.run_id }}-${{ github.run_attempt }}-' + roles[name],
                     'path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age',
-                    'retention-days: 1', 'compression-level: 0', 'if-no-files-found: error', 'overwrite: false'])
+                    RELEASE_RETENTION, 'compression-level: 0', 'if-no-files-found: error', 'overwrite: false'])
         self.assertEqual(set(uploads), set(roles))
-        for text, count, evidence in ((preview, len(roles), 0), ((WORKFLOWS / 'rn-execute.yml').read_text(), 1, 5)):
+        for text, count, evidence in ((preview, len(roles), 1), ((WORKFLOWS / 'rn-execute.yml').read_text(), 1, 5)):
             self.assertEqual(text.count('actions/upload-artifact@'), count + evidence)
             self.assertEqual(text.count('path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age'), count)
             self.assertNotIn('manual-apple.tar', text)
-            self.assertEqual(text.count('overwrite: false'), count)
+            self.assertEqual(text.count('overwrite: false'), count + (1 if text == preview else 0))
         rn = (WORKFLOWS / 'rn-execute.yml').read_text()
         self.assertIn('inputs.publish && 14 || 1', (WORKFLOWS / 'semantic-toolchain-producer.yml').read_text())

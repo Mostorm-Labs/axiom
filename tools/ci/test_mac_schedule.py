@@ -46,8 +46,8 @@ class Workers(unittest.TestCase):
             Path("tools/ci").mkdir(parents=True)
             shutil.copyfile(Path(schedule.__file__).with_name("mac_report.mjs"), "tools/ci/mac_report.mjs")
             schedule.OUT.mkdir()
-            Path("probe.cjs").write_text("require('node:test')('ok', () => {})")
-            paths = {"probe.cjs": 1}
+            Path("probe.cjs").write_text("const {describe,it}=require('node:test'); describe('suite',()=>it('ok',()=>{}))")
+            paths = {"probe.cjs": 1}  # The enclosing suite must not count as a test.
             for role in ("headless", "browser"):
                 entry = schedule.tests(role, paths, 1, {"merge": "fixture"})
                 schedule.supervise([[entry]], False, reviewed_tests=True)

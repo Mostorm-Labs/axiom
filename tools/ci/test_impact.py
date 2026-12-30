@@ -102,22 +102,20 @@ class ImpactTests(Repository):
                  "pull_request": {"title": "Axiom SDK v3.4.5", "draft": False,
                                   "base": {"ref": "main"},
                                   "head": {"ref": "release/v3.4.5", "repo": {"full_name": "Mostorm-Labs/axiom"}}}}
+        self.write("sdk/version.json", '{"version":"3.4.4", "buildNumber":0}')
+        base = self.commit()
         self.write("sdk/android/file.cpp", "platform")
         self.write("sdk/version.json", '{"version":"3.4.5", "buildNumber":0}')
-        report = self.plan(self.tip, self.commit(), current=True)
-        self.assertEqual(api.version_pr_plan(report, event)["selected"], ["web"])
-        with tempfile.NamedTemporaryFile(mode="w") as event_file:
-            json.dump(event, event_file)
-            event_file.flush()
-            env = dict(os.environ, GITHUB_EVENT_NAME="pull_request", GITHUB_EVENT_PATH=event_file.name)
-            output = subprocess.check_output([sys.executable, api.__file__, self.tip, report["head"], report["merge"]],
-                                             env=env, text=True)
-            self.assertEqual(json.loads(output)["selected"], ["web"])
-        event["pull_request"]["head"]["ref"] = "feature/v3.4.5"
+        report = self.plan(base, self.commit(), current=True)
         self.assertNotEqual(api.version_pr_plan(report, event)["selected"], ["web"])
-        event["pull_request"]["head"]["ref"] = "release/v3.4.6"
-        event["pull_request"]["title"] = "Axiom SDK v3.4.6"
-        self.assertNotEqual(api.version_pr_plan(report, event)["selected"], ["web"])
+        with patch.object(api.version_scope, "synchronized", return_value=True):
+            self.assertEqual(api.version_pr_plan(report, event)["selected"], ["web"])
+        event["pull_request"]["head"]["ref"] = "feature/next-sdk"
+        event["pull_request"]["title"] = "Prepare next SDK"
+        with patch.object(api.version_scope, "synchronized", return_value=True):
+            self.assertEqual(api.version_pr_plan(report, event)["selected"], ["web"])
+            event["pull_request"]["head"]["repo"]["full_name"] = "other/fork"
+            self.assertNotEqual(api.version_pr_plan(report, event)["selected"], ["web"])
 
     def test_rotation_runs_apple_host_in_floor_and_candidate(self):
         paths = [api.classify.SDK_RELEASE, ".github/workflows/sdk-execute.yml",
@@ -226,13 +224,15 @@ class ImpactTests(Repository):
                     self.assertIn("Linux PR planning", result["reasons"][0]["rule"])
                     start = end
 
-    def test_linux_dispatch_replays_and_requires_ci(self):
+    def test_linux_dispatch_requires_ci_without_historical_replay(self):
         gate = (Path(__file__).resolve().parents[2] / ".github/workflows/pr-gate.yml").read_text()
         classify = gate.split("\n  classify:\n", 1)[1].split("\n  docs:\n", 1)[0]
         ci = gate.split("\n  ci:\n", 1)[1].split("\n  release:\n", 1)[0]
-        for step in ("replay_inputs", "--replay", "--trusted-history", "--floor",
-                     "selection below trusted base"):
+        for step in ("--floor", "selection below trusted base"):
             self.assertIn(step, classify)
+        self.assertNotIn("--replay", gate)
+        self.assertNotIn("--trusted-history", gate)
+        self.assertNotIn("manual_replay_tests", gate)
         for step in ("ubuntu-24.04", "actionlint", "tools.ci.test_impact", "tools.ci.test_classify",
                      "tools.ci.test_scope", "tools.ci.test_pr_gate", "tools/check_docs.py",
                      "tools/check_runtime_abi_manifest.py", "tools/fc08/check_runtime_inputs.py"):
@@ -242,6 +242,27 @@ class ImpactTests(Repository):
         for status in ("failure", "skipped", "cancelled", "success"):
             jobs["ci"] = {"result": status}
             self.assertEqual(check(["ci"], jobs), status == "success")
+
+    def test_ci_classification_does_not_read_or_replay_historical_corpus(self):
+        self.write(PLANNER[0], "changed planner")
+        end = self.commit()
+        with patch.object(api, "history", side_effect=AssertionError("history read")), \
+             patch.object(api, "replay", side_effect=AssertionError("history replay")):
+            self.assertIn("ci", self.plan(self.tip, end, current=True)["selected"])
+
+    def test_historical_replay_is_a_manual_read_only_workflow(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/pr-history-replay.yml").read_text()
+        trigger = workflow.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
+        self.assertIn("workflow_dispatch:", trigger)
+        for event in ("pull_request", "schedule", "push", "workflow_call"):
+            self.assertNotIn(event + ":", trigger)
+        for required in ("contents: read", "ubuntu-24.04", "ref: main", "fetch-depth: 0",
+                         "--replay", "--trusted-history", "tools/ci/policy/history.tsv",
+                         "tools.ci.manual_replay_tests"):
+            self.assertIn(required, workflow)
+        self.assertNotIn("continue-on-error", workflow)
+        self.assertNotIn("self-hosted", workflow)
 
     def test_trusted_bootstrap_and_next_policy_edit(self):
         for path in PLANNER:
@@ -331,20 +352,3 @@ class ImpactTests(Repository):
         self.write(".github/workflows/pr-gate.yml", "permissions:\n  actions: write\n")
         result = self.plan(self.tip, self.commit())
         self.assertEqual(set(result["selected"]), api.classify.LANES)
-
-    def test_frozen_replay_must_not_be_emptied_or_weakened(self):
-        trusted = Path(__file__).with_name("policy") / "history.tsv"
-        rows = trusted.read_text().splitlines()
-        self.assertGreaterEqual(len(api.history(trusted)), 30)
-        candidate = api.POLICY / "history.tsv"
-        variants = [rows[:1], rows[:-1]]
-        variants.append([rows[0], *(row.rsplit("\t", 1)[0] + "\t-" for row in rows[1:])])
-        for field, value in ((2, ""), (7, "unverified")):
-            changed = rows[1].split("\t")
-            changed[field] = value
-            variants.append([rows[0], "\t".join(changed), *rows[2:]])
-        for lines in variants:
-            candidate.write_text("\n".join(lines))
-            with patch.object(api, "compare") as compare, self.assertRaises(ValueError):
-                api.replay(trusted)
-            compare.assert_not_called()

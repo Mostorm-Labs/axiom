@@ -4,12 +4,23 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = '@mostorm/axiom'
 PROTOCOL, MCP = WEB + '-protocol', WEB + '-mcp'
 CONTROL = '2.3.0'
+SOURCE_FILES = ('sdk/version.json', 'sdk/release-plan.json', 'sdk/web/package.json',
+                'sdk/protocol/package.json', 'packages/axiom-mcp/package.json')
+
+
+def latest_at_least(latest, target):
+    pattern = r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}'
+    if not isinstance(latest, str) or not isinstance(target, str) or not re.fullmatch(pattern, latest) or not re.fullmatch(pattern, target):
+        return False
+    return tuple(map(int, latest.split('.'))) >= tuple(map(int, target.split('.')))
 
 
 def release_plan(root=ROOT):
@@ -51,6 +62,44 @@ def coordinates(root=ROOT):
     return packages
 
 
+def coordinates_at(revision, *, repository=ROOT):
+    """Read release coordinates from the exact commit, independently of main."""
+    if not isinstance(revision, str) or not re.fullmatch('[0-9a-f]{40}', revision):
+        raise ValueError('Invalid release source revision')
+    env = os.environ | {'GIT_NO_REPLACE_OBJECTS': '1'}
+    try:
+        raw = subprocess.check_output(['git', 'ls-tree', '-r', '-z', revision, '--', *SOURCE_FILES],
+                                      cwd=repository, env=env)
+        entries = {}
+        for item in raw.split(b'\0'):
+            if not item:
+                continue
+            header, name = item.split(b'\t', 1)
+            mode, kind, blob = header.split(b' ')
+            path = name.decode('utf-8')
+            if (mode != b'100644' or kind != b'blob' or path not in SOURCE_FILES or path in entries
+                    or not re.fullmatch(b'[0-9a-f]{40}', blob)):
+                raise ValueError('Invalid release source file')
+            entries[path] = blob.decode('ascii')
+        if set(entries) != set(SOURCE_FILES):
+            raise ValueError('Incomplete release source')
+        with tempfile.TemporaryDirectory(prefix='axiom-release-source-') as directory:
+            root = Path(directory)
+            for path, blob in entries.items():
+                size = subprocess.check_output(['git', 'cat-file', '-s', blob], cwd=repository, env=env)
+                if not re.fullmatch(b'[1-9][0-9]*\n', size) or int(size) > 1024 * 1024:
+                    raise ValueError('Invalid release source size')
+                data = subprocess.check_output(['git', 'cat-file', 'blob', blob], cwd=repository, env=env)
+                if len(data) != int(size):
+                    raise ValueError('Incomplete release source file')
+                target = root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            return coordinates(root)
+    except (OSError, subprocess.CalledProcessError, UnicodeError) as error:
+        raise ValueError('Cannot read release source') from error
+
+
 def get(path):
     token = os.environ.get('NODE_AUTH_TOKEN')
     if not token or not re.fullmatch(r'[!-~]+', token):
@@ -70,7 +119,7 @@ def get(path):
         connection.close()
 
 
-def inspect(name, version, first, read):
+def inspect(name, version, first, read, *, legacy_control=True, reserved_empty=False):
     path = '/' + name.replace('/', '%2f')
     status, package = read(path)
     code, exact = read(path + '/' + version)
@@ -88,18 +137,19 @@ def inspect(name, version, first, read):
             return 'first creation'
         return 'unknown'
     versions = package.get('versions')
-    if package.get('name') != name or not isinstance(versions, dict) or not versions:
+    if (package.get('name') != name or not isinstance(versions, dict)
+            or (not versions and (legacy_control or not reserved_empty or name not in (PROTOCOL, MCP)))):
         return 'unknown'
-    if name == WEB and CONTROL not in versions:
+    if legacy_control and name == WEB and CONTROL not in versions:
         return 'unknown'
     tags = package.get('dist-tags', {})
-    if not isinstance(tags, dict):
+    if not isinstance(tags, dict) or (not versions and ('dist-tags' not in package or tags)):
         return 'unknown'
     if version in versions or version in tags.values():
         return 'occupied'
     if first or exact['error'] != f"this version doesn't exist: {version}":
         return 'unknown'
-    return 'available'
+    return 'empty initialized' if not versions else 'available'
 
 
 def check(packages, confirmed, read=get):
@@ -118,6 +168,58 @@ def check(packages, confirmed, read=get):
         spec = name + '@' + version
         results[spec] = inspect(name, version, spec in entries, read)
     return results
+
+
+def reserved_namespaces(value):
+    """An administrator may attest pre-created, empty, access-controlled namespaces."""
+    if not isinstance(value, str): raise ValueError('Invalid initialized namespace configuration')
+    names = value.split(',') if value else []
+    if len(names) != len(set(names)) or not set(names) <= {PROTOCOL, MCP}:
+        raise ValueError('Invalid initialized namespace configuration')
+    return set(names)
+
+
+def verify_namespaces(api, environment, value):
+    """Require nonempty attestations to come from this protected environment."""
+    names = reserved_namespaces(value)
+    if not names:
+        return names
+    if environment not in ('axiom-release-preflight', 'axiom-release-publish'):
+        raise ValueError('Unexpected namespace attestation environment')
+    record = api('environments/'+environment+'/variables/AXIOM_EMPTY_NAMESPACES')
+    if not isinstance(record, dict) or record.get('name') != 'AXIOM_EMPTY_NAMESPACES' or record.get('value') != value:
+        raise ValueError('Namespace attestation is not environment-scoped')
+    return names
+
+
+def check_auto(packages, confirmed='', read=get, *, namespaces=None):
+    """Verify registry visibility without a per-version operator assertion.
+
+    A 404 alone never proves absence or permission. An administrator may
+    attest an initialized empty namespace only when current authenticated
+    metadata explicitly identifies it and shows no versions or tags.
+    """
+    if confirmed:
+        raise ValueError('Automatic admission cannot attest first creation')
+    reserved = reserved_namespaces(os.environ.get('AXIOM_EMPTY_NAMESPACES', '') if namespaces is None else namespaces)
+    status, user = read('/-/whoami')
+    if status != 200 or not isinstance(user.get('username'), str) or not user['username'].strip():
+        raise ValueError('Authentication failed')
+    path = '/' + WEB.replace('/', '%2f')
+    status, package = read(path)
+    versions = package.get('versions')
+    if status != 200 or package.get('name') != WEB or not isinstance(versions, dict) or not versions:
+        raise ValueError('Scope check failed')
+    candidates = sorted(version for version in versions if isinstance(version, str)
+                        and re.fullmatch(r'(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}', version))
+    if not candidates:
+        raise ValueError('Scope check failed')
+    sample = candidates[-1]
+    status, exact = read(path + '/' + sample)
+    if status != 200 or exact.get('name') != WEB or exact.get('version') != sample:
+        raise ValueError('Scope check failed')
+    return {name + '@' + version: inspect(name, version, False, read, legacy_control=False, reserved_empty=name in reserved)
+            for name, version in packages.items()}
 
 
 def main():

@@ -3,7 +3,6 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\require-runner.ps1"
 if (!$SignAfterAdmission) {
     $configuredSid = $env:AXIOM_UI_SID
-    $configuredPin = $env:WINDOWS_SIGNER_SHA256
     & "$PSScriptRoot/readiness.ps1" -Recheck
     . "$PSScriptRoot/identity.ps1"
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -30,7 +29,6 @@ if (!$SignAfterAdmission) {
     "- $Phase desktop adapter, Demo pixel checks, installed and ZIP consumers passed ($($timer.ElapsedMilliseconds) ms)" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
     if ($Phase -eq 'unsigned') { return }
     $env:AXIOM_UI_SID = $configuredSid
-    $env:WINDOWS_SIGNER_SHA256 = $configuredPin
 } else {
     if ($Phase -ne 'unsigned') { throw 'Invalid signing phase' }
     $packet = Get-Content 'out/b/unsigned/packet.txt' -Raw | ConvertFrom-StringData

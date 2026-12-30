@@ -5,12 +5,14 @@ import io
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
 
 from tools.release import age_tool as tool, exchange
+from tools.release.tests.test_exchange import ENV, SHA, RUN
 
 
 class PinnedAge(unittest.TestCase):
@@ -60,6 +62,119 @@ class PinnedAge(unittest.TestCase):
         self.assertFalse(out.exists())
         out.write_bytes(data)
         return subprocess.CompletedProcess(args, code, status + b'\n', b'private-fixture')
+
+    def producer_env(self, windows=False):
+        env = dict(ENV, GITHUB_ACTOR='luckievan', GITHUB_ACTOR_ID='136231429',
+                   GITHUB_TRIGGERING_ACTOR='luckievan', GITHUB_WORKFLOW_SHA=SHA,
+                   CONTROL_SHA=SHA, RUNNER_ENVIRONMENT='self-hosted', DELIVER='true',
+                   RUNNER_TEMP=os.environ['RUNNER_TEMP'])
+        env.pop('GH_TOKEN')
+        if windows:
+            env.update(GITHUB_JOB='build-windows', RUNNER_OS='Windows', RUNNER_ARCH='X64',
+                       RUNNER_NAME='windows-ci-01', WINDOWS_RECIPIENT='age1' + 'a'*58,
+                       CI01_ADMITTED=RUN+'/'+SHA, PARENT_RUN=RUN, MANUAL_RELEASE='false')
+        else:
+            env.update(GITHUB_JOB='native', RUNNER_OS='macOS', RUNNER_ARCH='ARM64',
+                       RUNNER_NAME='mac-ci-arm64-03-Gin', AXIOM_RELEASE_MAC_ID='666',
+                       AXIOM_MAC_SCOPE='03')
+        return env
+
+    def test_self_hosted_apple_and_windows_cold_then_offline(self):
+        windows_archive = self.good
+        for windows in (False, True):
+            with self.subTest(windows=windows), patch.dict(os.environ, self.producer_env(windows), clear=True):
+                system, machine = ('Windows', 'amd64') if windows else ('Darwin', 'arm64')
+                if windows:
+                    self.good = windows_archive
+                else:
+                    buf = io.BytesIO()
+                    with tarfile.open(fileobj=buf, mode='w:gz') as tar:
+                        for name in ('age', 'age-keygen'):
+                            data = name.encode()
+                            info = tarfile.TarInfo('age/' + name)
+                            info.size = len(data)
+                            tar.addfile(info, io.BytesIO(data))
+                    self.good = buf.getvalue()
+                pin = ('fixture.zip' if windows else 'fixture.tar.gz', len(self.good),
+                       hashlib.sha256(self.good).hexdigest())
+                with patch.object(tool.platform, 'system', return_value=system), \
+                        patch.object(tool.platform, 'machine', return_value=machine), \
+                        patch.dict(tool.PINS, {(system, machine): pin}):
+                    root = tool.cache_root()
+                    self.assertFalse(root.parent.exists())
+                    self.responses = [(0, b'200', self.good)]
+                    tool.stage('prepare')
+                    tool.stage('offline')
+                    self.assertEqual(root.stat().st_mode & 0o777, 0o700)
+                    self.assertEqual(root.parent.stat().st_mode & 0o777, 0o700)
+                    self.assertEqual(len(list(root.iterdir())), 1)
+                    self.assertEqual(len(self.calls), 2)
+                    import shutil
+                    shutil.rmtree(root.parent)
+                    self.calls.clear()
+        self.good = windows_archive
+
+    def test_self_hosted_existing_directories_and_unsafe_boundaries(self):
+        with patch.dict(os.environ, self.producer_env(), clear=True):
+            root = tool.cache_root()
+            root.parent.mkdir(mode=0o700)
+            root.mkdir(mode=0o700)
+            self.responses = [(0, b'200', self.good)]
+            self.assertEqual(tool.archive(True), self.good)
+            self.assertEqual(tool.archive(), self.good)
+            root.chmod(0o777)
+            with self.assertRaisesRegex(ValueError, 'unsafe.*permissions'):
+                tool.archive()
+            root.chmod(0o700)
+            root.parent.chmod(0o777)
+            with self.assertRaisesRegex(ValueError, 'unsafe.*permissions'):
+                tool.archive()
+            root.parent.chmod(0o700)
+            with patch.object(tool.os, 'geteuid', return_value=os.geteuid()+1):
+                with self.assertRaisesRegex(ValueError, 'unsafe.*ownership'):
+                    tool.archive()
+
+    def test_self_hosted_rejects_links_traversal_and_wrong_source(self):
+        with patch.dict(os.environ, self.producer_env(), clear=True):
+            root = tool.cache_root()
+            target = self.tmp / 'target'
+            target.mkdir(mode=0o700)
+            root.parent.symlink_to(target, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, 'unsafe'):
+                tool.archive(True)
+            self.assertEqual(list(target.iterdir()), [])
+            root.parent.unlink()
+            root.parent.mkdir(mode=0o700)
+            root.symlink_to(target, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, 'unsafe'):
+                tool.archive(True)
+            self.assertEqual(list(target.iterdir()), [])
+            with patch.dict(os.environ, RUNNER_TEMP=str(self.tmp / 'x' / '..' / '_temp')):
+                with self.assertRaisesRegex(ValueError, 'invalid runner temp'):
+                    tool.archive(True)
+            with patch.dict(os.environ, GITHUB_RUN_ID='../escape'):
+                with self.assertRaisesRegex(ValueError, 'unexpected age runner'):
+                    tool.archive(True)
+            self.assertFalse(self.calls)
+
+    def test_windows_acl_check_is_fail_closed_and_scrubs_environment(self):
+        root = self.tmp / 'safe'
+        root.mkdir(mode=0o700)
+        with patch.object(tool, 'windows_host', return_value=True), \
+                patch.dict(os.environ, {'SystemRoot': str(self.tmp), 'GH_TOKEN': 'secret'}), \
+                patch.object(tool.subprocess, 'run') as run:
+            run.return_value.returncode = 0
+            tool.check_directory(root)
+            args, kwargs = run.call_args
+            self.assertIn('-NonInteractive', args[0])
+            self.assertEqual(kwargs['env']['AXIOM_AGE_CACHE_DIRECTORY'], str(root))
+            self.assertNotIn('GH_TOKEN', kwargs['env'])
+            run.return_value.returncode = 1
+            with self.assertRaisesRegex(ValueError, 'unsafe.*ACL'):
+                tool.check_directory(root)
+            run.side_effect = subprocess.TimeoutExpired('powershell', 15)
+            with self.assertRaisesRegex(ValueError, 'cannot verify.*ACL'):
+                tool.check_directory(root)
 
     def test_cold_then_offline(self):
         self.responses = [(0, b'200', self.good)]

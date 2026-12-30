@@ -33,16 +33,16 @@ on:
 jobs:
   hosted:
     # Protected pushes have a single eligible lane. No child dispatch or queue fallback.
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: read
     timeout-minutes: 120
     outputs:
-      owner: ${{ steps.bind.outputs.owner }}
-      selector: ${{ steps.bind.outputs.selector }}
-      policy: ${{ steps.bind.outputs.policy }}
+      owner: ${{ steps.bind_auto.outputs.owner || steps.bind.outputs.owner }}
+      selector: ${{ steps.bind_auto.outputs.selector || steps.bind.outputs.selector }}
+      policy: ${{ steps.bind_auto.outputs.policy || steps.bind.outputs.policy }}
     env:
       ROLE: ${{ inputs.role }}
       CADENCE: ${{ inputs.cadence }}
@@ -57,6 +57,7 @@ jobs:
     steps:
       - id: bind
         name: Require this release and its completed regression before checkout
+        if: ${{ !(startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) }}
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         env:
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
@@ -71,14 +72,15 @@ jobs:
             const e = process.env
             const repository = 'Mostorm-Labs/axiom'
             const entry = '.github/workflows/sdk-preview-release.yml'
-            const owner = e.ROLE === 'owner'
-            if (eventName !== 'push' || ref !== 'refs/tags/v2.12.2' || e.PROTECTED !== 'true' ||
+            const early = e.ROLE === 'owner-preflight'
+            const owner = e.ROLE === 'owner' || early
+            if (eventName !== 'push' || !/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(ref) || e.PROTECTED !== 'true' ||
                 e.FORMAL !== 'true' || e.POLICY !== 'hosted' || e.CADENCE !== 'RELEASE' ||
-                !['owner','g0'].includes(e.ROLE) || actor !== 'luckievan' ||
+                !['owner','owner-preflight','g0'].includes(e.ROLE) || actor !== 'luckievan' ||
                 repo.owner + '/' + repo.repo !== repository || e.GITHUB_RUN_ATTEMPT !== '1' ||
                 e.GITHUB_WORKFLOW_REF !== repository + '/' + entry + '@' + ref ||
                 e.CONTROL_REF !== repository + '/.github/workflows/sdk-route.yml@refs/heads/main' ||
-                e.CONTROL_SHA !== sha || e.PROOF !== ['common', runId, 1, sha, ref].join(':') ||
+                e.CONTROL_SHA !== sha || (early ? e.PROOF !== '' : e.PROOF !== ['common', runId, 1, sha, ref].join(':')) ||
                 e.RUNNER_ENVIRONMENT !== 'github-hosted' ||
                 e.RUNNER_OS !== 'Linux' || e.RUNNER_ARCH !== 'X64')
               throw Error('Untrusted hosted release validation')
@@ -98,11 +100,50 @@ jobs:
               core.setOutput('policy','hosted')
               core.setOutput('selector',JSON.stringify('ubuntu-24.04'))
             }
-      - if: inputs.role != 'owner'
+      - name: Checkout trusted routing admission control
+        if: (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: g${{ github.run_id }}
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Verify hosted route source and admission (shadow)
+        if: (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))
+        working-directory: g${{ github.run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+          PRODUCER_ROLE: ${{ inputs.role == 'g0' && 'g0' || 'owner' }}
+        run: python3 -m tools.release.trusted_run "$PRODUCER_ROLE"
+      - id: bind_auto
+        name: Bind admitted route and regression (shadow)
+        if: (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          FORMAL: ${{ inputs.formal && !inputs.preview }}
+          POLICY: ${{ inputs.policy }}
+          PROOF: ${{ inputs.evidence }}
+        with:
+          script: |
+            const {ROLE, CADENCE, FORMAL, POLICY, PROOF} = process.env
+            const early = ROLE === 'owner-preflight'
+            if (!['owner-preflight', 'owner', 'g0'].includes(ROLE) || FORMAL !== 'true' ||
+                POLICY !== 'hosted' || CADENCE !== 'RELEASE' ||
+                !/^[1-9][0-9]*$/.test(process.env.GITHUB_RUN_ATTEMPT) ||
+                (early ? PROOF !== '' : PROOF !== ['common', context.runId, process.env.GITHUB_RUN_ATTEMPT, context.sha, context.ref].join(':')))
+              throw Error('Invalid admitted route or regression proof')
+            if (ROLE !== 'g0') {
+              core.setOutput('owner', 'hosted')
+              core.setOutput('policy', 'hosted')
+              core.setOutput('selector', JSON.stringify('ubuntu-24.04'))
+            }
+      - if: inputs.role != 'owner' && inputs.role != 'owner-preflight'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - if: inputs.role != 'owner'
+      - if: inputs.role != 'owner' && inputs.role != 'owner-preflight'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
@@ -114,7 +155,7 @@ jobs:
             !/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf
             !/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf
       - name: Prepare isolated release checks
-        if: inputs.role != 'owner'
+        if: inputs.role != 'owner' && inputs.role != 'owner-preflight'
         shell: bash
         run: |
           source .github/routing/hosted-linux.sh
@@ -131,9 +172,24 @@ jobs:
         if: always() && inputs.role == 'g0' && (steps.validation.outcome == 'success' || steps.validation.outcome == 'failure')
         run: python3 .github/routing/report-conformance.py
 
+      - name: Remove routing admission control checkout
+        if: always() && (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import os, pathlib, re, shutil
+          run = os.environ['GITHUB_RUN_ID']
+          if not re.fullmatch('[1-9][0-9]*', run): raise SystemExit('Invalid run')
+          path = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / ('g' + run)
+          if path.is_symlink(): raise SystemExit('Unexpected control link')
+          if path.exists(): shutil.rmtree(path)
+          if path.exists() or path.is_symlink(): raise SystemExit('Control cleanup failed')
+          PYTHON
+
   controller:
     if: >-
       github.repository == 'Mostorm-Labs/axiom' && github.run_attempt == 1 &&
+      !((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && github.event.inputs.publish_release == 'true' && startsWith(github.ref, 'refs/tags/v')) &&
       github.triggering_actor == github.actor && github.event_name == 'workflow_dispatch' &&
       github.actor == (github.event.repository.private && vars.AXIOM_LOCAL_ACTOR || 'luckievan')
     runs-on: ubuntu-24.04

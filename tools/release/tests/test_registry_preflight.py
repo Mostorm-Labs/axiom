@@ -30,6 +30,94 @@ class RegistryTests(unittest.TestCase):
     def check(self):
         return registry.check(self.packages, self.first, self.responses.__getitem__)
 
+    def test_reused_publisher_token_is_used_only_for_fixed_host_get(self):
+        calls = []
+        class Response:
+            status = 200
+            def read(self, limit):
+                return b'{}'
+        class Connection:
+            def __init__(self, host, timeout):
+                calls.append(('connect', host, timeout))
+            def request(self, method, path, headers):
+                calls.append(('request', method, path, headers.get('Authorization')))
+            def getresponse(self):
+                return Response()
+            def close(self):
+                calls.append(('close',))
+        with patch.dict(os.environ, {'NODE_AUTH_TOKEN':'synthetic'}, clear=True), \
+             patch.object(registry.http.client, 'HTTPSConnection', Connection):
+            self.assertEqual(registry.get('/-/whoami'), (200, {}))
+        self.assertEqual(calls, [('connect', 'npm.nearhub.cc', 15),
+                                 ('request', 'GET', '/-/whoami', 'Bearer synthetic'), ('close',)])
+        with patch.dict(os.environ, {'NODE_AUTH_TOKEN':''}, clear=True), \
+             patch.object(registry.http.client, 'HTTPSConnection', side_effect=AssertionError('must not connect')):
+            with self.assertRaises(ValueError):
+                registry.get('/-/whoami')
+
+    def test_automatic_scope_uses_visible_package_not_fixed_version(self):
+        path = '/@mostorm%2faxiom'
+        self.responses[path] = (200, {'name': registry.WEB, 'versions': {'4.5.6': {}}})
+        self.responses[path + '/4.5.6'] = (200, {'name': registry.WEB, 'version': '4.5.6'})
+        del self.responses[path + '/2.3.0']
+        result = registry.check_auto(self.packages, '', self.responses.__getitem__)
+        self.assertEqual(result[registry.WEB + '@' + self.packages[registry.WEB]], 'available')
+        self.assertEqual(result[registry.PROTOCOL + '@' + self.packages[registry.PROTOCOL]], 'unknown')
+        with self.assertRaises(ValueError):
+            registry.check_auto(self.packages, self.first, self.responses.__getitem__)
+
+    def test_unselected_mcp_is_never_queried(self):
+        packages = {name:version for name,version in self.packages.items() if name != registry.MCP}
+        seen = []
+        def read(path):
+            seen.append(path)
+            if 'axiom-mcp' in path: raise AssertionError('unselected package queried')
+            return self.responses[path]
+        result = registry.check_auto(packages, '', read)
+        self.assertEqual(set(result), {name+'@'+version for name,version in packages.items()})
+        self.assertFalse(any('axiom-mcp' in path for path in seen))
+        self.assertEqual(result[registry.PROTOCOL+'@'+packages[registry.PROTOCOL]], 'unknown')
+
+    def test_administrator_initialized_empty_namespaces_need_current_visible_metadata(self):
+        for name in (registry.PROTOCOL, registry.MCP):
+            path = '/'+name.replace('/','%2f')
+            version = self.packages[name]
+            self.responses[path] = (200, {'name':name,'versions':{},'dist-tags':{}})
+            self.responses[path+'/'+version] = (404, {'error':f"this version doesn't exist: {version}"})
+            packages = {registry.WEB:self.packages[registry.WEB],name:version}
+            spec = name+'@'+version
+            self.assertEqual(registry.check_auto(packages,read=self.responses.__getitem__,namespaces='')[spec],'unknown')
+            self.assertEqual(registry.check_auto(packages,read=self.responses.__getitem__,namespaces=name)[spec],'empty initialized')
+            self.responses[path] = (200, {'name':name,'versions':{}})
+            self.assertEqual(registry.check_auto(packages,read=self.responses.__getitem__,namespaces=name)[spec],'unknown')
+            self.responses[path] = (404, {'error':'no such package'})
+            self.assertEqual(registry.check_auto(packages,read=self.responses.__getitem__,namespaces=name)[spec],'unknown')
+            self.responses[path] = (200, {'name':name,'versions':{},'dist-tags':{'latest':'1.0.0'}})
+            self.assertEqual(registry.check_auto(packages,read=self.responses.__getitem__,namespaces=name)[spec],'unknown')
+        for invalid in (registry.WEB,registry.PROTOCOL+','+registry.PROTOCOL,'*'):
+            with self.assertRaises(ValueError): registry.check_auto(self.packages,read=self.responses.__getitem__,namespaces=invalid)
+
+    def test_namespace_attestation_must_be_read_from_exact_protected_environment(self):
+        value=registry.PROTOCOL+','+registry.MCP
+        path='environments/axiom-release-preflight/variables/AXIOM_EMPTY_NAMESPACES'
+        calls=[]
+        def read(request):
+            calls.append(request)
+            return {'name':'AXIOM_EMPTY_NAMESPACES','value':value}
+        self.assertEqual(registry.verify_namespaces(read,'axiom-release-preflight',value),{registry.PROTOCOL,registry.MCP})
+        self.assertEqual(calls,[path])
+        self.assertEqual(registry.verify_namespaces(lambda _:self.fail('unexpected API'),'axiom-release-preflight',''),set())
+        with self.assertRaises(ValueError): registry.verify_namespaces(lambda _: {'name':'AXIOM_EMPTY_NAMESPACES','value':registry.PROTOCOL},'axiom-release-preflight',value)
+        with self.assertRaises(ValueError): registry.verify_namespaces(read,'untrusted',value)
+
+    def test_automatic_scope_requires_authentication_and_exact_visible_sample(self):
+        for path, response in [('/-/whoami', (403, {})),
+                               ('/@mostorm%2faxiom', (404, {'error': 'hidden'})),
+                               ('/@mostorm%2faxiom', (200, {'name': registry.WEB, 'versions': {'bad': {}}})),
+                               ('/@mostorm%2faxiom/2.3.0', (200, {'name': registry.MCP, 'version': '2.3.0'}))]:
+            with self.subTest(path=path), patch.dict(self.responses, {path: response}), self.assertRaises(ValueError):
+                registry.check_auto(self.packages, '', self.responses.__getitem__)
+
     def test_expiring_rn_selection(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory

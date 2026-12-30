@@ -50,7 +50,7 @@ function Invoke-FixtureSigning($Item, $Kind, $Digest, [ref]$Phase, [ref]$Receipt
         if ($sig.Status -ne 'Valid' -or $sig.SignatureType -ne 'Authenticode') { throw 'invalid' }
         $Phase.Value = 'signer'
         $hash = [Security.Cryptography.SHA256]::Create().ComputeHash($sig.SignerCertificate.RawData)
-        if ([BitConverter]::ToString($hash).Replace('-', '') -ine $env:WINDOWS_SIGNER_SHA256) { throw 'pin' }
+        if ([BitConverter]::ToString($hash).Replace('-', '') -ine $env:AXIOM_RUN_SIGNER_DIGEST) { throw 'pin' }
         $Phase.Value = 'readback'
         if ((Get-FileHash -LiteralPath $path).Hash -ine $signed) { throw 'changed' }
         $Phase.Value = 'timestamp'

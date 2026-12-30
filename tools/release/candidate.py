@@ -99,6 +99,31 @@ def trusted(env):
             and env.get("GITHUB_REF_PROTECTED") == "true" and env.get("RUNNER_ENVIRONMENT") == "github-hosted")
 
 
+def automatic_web(env):
+    """Revalidate the assigned read-only Web producer before issuing a receipt."""
+    if env.get('AXIOM_AUTO_PRODUCER') != 'true' or env.get('GITHUB_JOB') != 'build':
+        return False
+    from tools.release.exchange import automatic_producer
+    return automatic_producer(env, 'web')
+
+
+def automatic_handoff(env):
+    """Authenticate the same-run hosted handoff before trusting job results."""
+    if env.get('AXIOM_AUTO_HANDOFF') != 'true' or env.get('GITHUB_JOB') != 'handoff':
+        return False
+    from tools.release import trusted_run
+    from tools.release.github_read import GitHubRead
+    try:
+        event = trusted_run.event_from_environment(env)
+        proof = trusted_run.admit(event, 'handoff', api=GitHubRead(env['GH_TOKEN']).api)
+        return (isinstance(proof, dict)
+                and all(type(proof.get(key)) is int for key in ('run', 'attempt', 'build'))
+                and proof == dict(run=int(env['GITHUB_RUN_ID']), attempt=int(env['GITHUB_RUN_ATTEMPT']), sha=env['GITHUB_SHA'],
+                                  ref=env['GITHUB_REF'], build=int(env['GITHUB_RUN_NUMBER'])))
+    except (KeyError, TypeError, ValueError, OSError):
+        return False
+
+
 def inspect(role, env=os.environ, root=ROOT):
     build = read_identity(root, env)
     manual_apple = (role == "apple" and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
@@ -114,7 +139,7 @@ def inspect(role, env=os.environ, root=ROOT):
                         and re.fullmatch("age1[a-z0-9]{58}", env.get("AXIOM_RECIPIENT", ""))
                         and not env.get("AXIOM_STORE_TOKEN"))))
     require(tuple(env[k] for k in ("RUNNER_OS", "RUNNER_ARCH", "GITHUB_JOB")) == HOSTS[role]
-            and (manual_apple or ((release(env) if role == "windows" else (trusted(env) or (role == "apple" and apple_release(env))))
+            and (manual_apple or ((release(env) if role == "windows" else (trusted(env) or (role == "web" and automatic_web(env)) or (role == "apple" and apple_release(env))))
                  and env["GITHUB_REF"] == "refs/tags/v" + build["version"]))
             and env["GITHUB_RUN_NUMBER"] == str(build["buildNumber"]) and build["buildNumber"] > 0,
             "Wrong protected producer or Build")
@@ -141,10 +166,13 @@ def validate_receipts(needs, env):
     """A common-only proof never authorizes the first write on its own."""
     run, sha, tag = (env["GITHUB_" + k] for k in ("RUN_ID", "SHA", "REF"))
     build = read_identity(ROOT, env)
-    require(trusted(env) and tag == "refs/tags/v" + build["version"]
+    automatic = automatic_handoff(env)
+    require((trusted(env) or automatic) and tag == "refs/tags/v" + build["version"]
             and env["GITHUB_RUN_NUMBER"] == str(build["buildNumber"]) and build["buildNumber"] > 0
             and re.fullmatch("[1-9][0-9]*", run) and re.fullmatch("[a-f0-9]{40}", sha), "Wrong candidate")
-    proof = f"{run}:1:{sha}:{tag}"
+    attempt = env['GITHUB_RUN_ATTEMPT']
+    require(re.fullmatch('[1-9][0-9]*', attempt), 'Wrong attempt')
+    proof = f"{run}:{attempt}:{sha}:{tag}"
     for name in ("identity", "mac-owner", "build", "build-windows", "native-sdk",
                  "regression-proof", "release-conformance", "protocol-candidate"):
         require(needs[name]["result"] == "success", f"Missing check for {name}")
@@ -183,6 +211,10 @@ def validate_receipts(needs, env):
         value = apple[key]
         require(re.fullmatch("[1-9][0-9]*", value) and value not in ids, "Missing or duplicate platform evidence")
         ids.add(value)
+    if automatic:
+        from tools.release import native_evidence
+        from tools.release.github_read import GitHubRead
+        native_evidence.verify(apple, run=run, attempt=attempt, sha=sha, api=GitHubRead(env['GH_TOKEN']).api)
     return proof
 
 
