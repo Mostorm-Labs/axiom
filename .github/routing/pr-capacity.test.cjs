@@ -28,6 +28,7 @@ test('metadata only reuses the same successful original gate', async () => {
   assert.equal(await run({}, {pull_request:{...pr,head:{sha:'sha',repo:{id:1}}}}),'')
   for (const action of ['ready_for_review','converted_to_draft']) assert.equal(await run({}, {action}),'')
   assert.equal(await run(),'3')
+  assert.equal(await run({display_title:'verify #1 main base merge 5 hosted'}),'')
   for (const change of [{id:5},{run_attempt:2},{head_sha:'wrong'},{event:'push'},{actor:{id:9}},
     {conclusion:'failure'},{status:'in_progress'},{display_title:'verify #1 main new merge 5 linux'}])
     assert.equal(await run(change),'')
