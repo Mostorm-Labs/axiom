@@ -1228,7 +1228,7 @@ jobs:
               $env:GITHUB_JOB -cne 'build-windows' -or $env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$' -or
               $env:AXIOM_BUILD_NUMBER -cnotmatch '^[1-9][0-9]*$' -or $env:AXIOM_BUILD_NUMBER -cne $env:GITHUB_RUN_NUMBER -or
               $env:WINDOWS_RECIPIENT -cnotmatch '^age1[a-z0-9]{58}$') { throw 'Unexpected Windows release' }
-          foreach ($p in "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sealed-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/axiom-delivery-$env:GITHUB_RUN_ID") {
+          foreach ($p in "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sealed-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/axiom-delivery-$env:GITHUB_RUN_ID") {
             if (Test-Path -LiteralPath $p) { throw 'Stale run path' }
           }
           "CONTROL_SHA=$env:CONTROL_SHA" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
@@ -1325,6 +1325,25 @@ jobs:
         shell: powershell
         run: |
           & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
+      - name: Checkout trusted producer admission control
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: g${{ github.run_id }}
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Verify CI-01 source and admission (shadow)
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        working-directory: g${{ github.run_id }}
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+        run: |
+          python -m tools.release.trusted_run windows
+          if ($LASTEXITCODE) { throw 'Producer admission failed' }
       - name: Stage private Windows inputs
         shell: powershell
         working-directory: w${{ github.run_id }}
@@ -1439,7 +1458,7 @@ jobs:
               Remove-Item -LiteralPath $item.FullName -Force
             }
           }
-          foreach ($p in "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sealed-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/axiom-delivery-$env:GITHUB_RUN_ID") {
+          foreach ($p in "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sealed-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/axiom-delivery-$env:GITHUB_RUN_ID") {
             if (Test-Path -LiteralPath $p) { Remove-AxiomRunPath (Get-Item -Force -LiteralPath $p) }
             if (Test-Path -LiteralPath $p) { throw 'Incomplete Windows cleanup' }
           }

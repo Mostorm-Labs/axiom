@@ -380,6 +380,23 @@ jobs:
             execFile('/bin/bash',['.github/routing/mac-capacity.sh'],{cwd,stdio:'inherit'})
             const {executable} = require(cwd+'/.github/routing/main-mac-python.cjs')()
             core.exportVariable('AXIOM_MAIN_PYTHON',executable)
+      - name: Checkout trusted producer admission control
+        if: github.event_name == 'push' && runner.environment == 'self-hosted' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: g${{ github.run_id }}
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Verify Apple source and admission (shadow)
+        if: github.event_name == 'push' && runner.environment == 'self-hosted' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        working-directory: g${{ github.run_id }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+        run: '"$AXIOM_MAIN_PYTHON" -m tools.release.trusted_run apple'
       - name: Expand trusted Mac checkout
         if: runner.environment == 'self-hosted' && runner.os == 'macOS' && !github.event.repository.private
         working-directory: w${{ github.run_id }}
@@ -613,7 +630,7 @@ jobs:
               throw Error('Invalid cleanup scope')
             const targets = ['axiom-delivery-', 'sealed-', 'sdk-', 'mirror-', 'axiom-protocol-', 'axiom-tools-']
               .map(prefix => join(RUNNER_TEMP, prefix + context.runId))
-            targets.push(join(GITHUB_WORKSPACE,'w' + context.runId),join(GITHUB_WORKSPACE,'a' + context.runId))
+            targets.push(join(GITHUB_WORKSPACE,'w' + context.runId),join(GITHUB_WORKSPACE,'a' + context.runId),join(GITHUB_WORKSPACE,'g' + context.runId))
             if (process.env.RUNNER_ENVIRONMENT === 'github-hosted')
               targets.push(join(GITHUB_WORKSPACE,'out','sdk-store'),join(RUNNER_TEMP,'axiom-age'))
             const failed = []

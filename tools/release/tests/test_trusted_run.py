@@ -38,6 +38,24 @@ class TrustedRun(unittest.TestCase):
         return trusted_run.admit(self.event if event is None else event, role,
                                  api=lambda path: copy.deepcopy(self.paths[path]))
 
+    def test_shadow_producer_guards_precede_private_inputs_and_are_cleaned(self):
+        from pathlib import Path
+        root = Path(trusted_run.__file__).resolve().parents[2]
+        sdk = (root/'.github/workflows/sdk-execute.yml').read_text()
+        windows = sdk.split('  build-windows:\n', 1)[1].split('  windows-relay:\n', 1)[0]
+        self.assertLess(windows.index('Verify CI-01 source and admission (shadow)'), windows.index('Stage private Windows inputs'))
+        guard = windows.split('      - name: Checkout trusted producer admission control', 1)[1].split('      - name: Stage private Windows inputs', 1)[0]
+        self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true'", guard)
+        self.assertIn('python -m tools.release.trusted_run windows', guard)
+        self.assertNotIn('secrets.', guard)
+        self.assertIn('$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID', windows)
+        rn = (root/'.github/workflows/rn-execute.yml').read_text()
+        native = rn.split('  native:\n', 1)[1].split('  owner:\n', 1)[0]
+        self.assertLess(native.index('Check native capacity'), native.index('Verify Apple source and admission (shadow)'))
+        self.assertLess(native.index('Verify Apple source and admission (shadow)'), native.index('Stage and verify pinned age'))
+        self.assertIn("trusted_run apple", native)
+        self.assertIn("join(GITHUB_WORKSPACE,'g' + context.runId)", native)
+
     def test_exact_admitted_source_and_host(self):
         self.assertEqual(self.admit()['run'], 42)
         self.assertEqual(self.admit()['build'], 17)
