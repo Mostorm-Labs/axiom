@@ -291,25 +291,20 @@ class Join(TestCase):
         self.assertFalse(self.dest.exists())
 
     def test_gate_requires_both_artifact_identities_and_checkout_tree(self):
-        for role in ('web_server', 'mcp', 'headless'):
+        for role in ('web_server', 'mcp'):
             needs = combined([role])
             needs['sdk']['outputs']['web_id'] = '999'
             self.assertFalse(check([role], needs, ENV))
-        for job in ('sdk', 'headless'):
-            needs = combined(MAC)
-            needs[job]['outputs']['web_identity'] = '111:' + 'd'*64 + ':' + 'a'*40
-            self.assertFalse(check(MAC, needs, ENV))
-        needs = combined(MAC)
+        needs = combined(['mcp'])
         needs['classify']['outputs']['plan'] = '{"tree":"different"}'
-        self.assertFalse(check(MAC, needs, ENV))
+        self.assertFalse(check(['mcp'], needs, ENV))
 
     def test_actual_workflow_orders_producers_and_pure_consumers(self):
         workflows = Path(__file__).resolve().parents[2] / '.github/workflows'
         gate = (workflows/'pr-gate.yml').read_text()
         mac = (workflows/'pr-mac.yml').read_text()
-        jobs = gate.split('  headless:\n', 1)[1].split('  mac_bundle:\n', 1)[0]
-        self.assertIn('    needs: classify\n', jobs)
-        self.assertNotIn('needs.sdk', jobs)
+        self.assertNotIn('  headless:\n', gate)
+        self.assertNotIn('  mac_bundle:\n', gate)
         self.assertEqual(mac.count('runs-on: macos-15'), 1)
         ids = ['native', 'consumer', 'download', 'install', 'server', 'build', 'tests']
         order = [mac.index(' id: ' + name + '\n') for name in ids]
@@ -318,8 +313,6 @@ class Join(TestCase):
             consumer = gate.split('  ' + role + ':\n', 1)[1].split('\n  ' + next_job + ':', 1)[0]
             self.assertIn('needs: [classify, sdk]', consumer)
             self.assertIn('artifact-ids: ${{ needs.sdk.outputs.web_id }}', consumer)
-            if role == 'web_server':
-                self.assertIn("needs.classify.outputs.mac != 'headless'", consumer)
 
 
 class Transport(TestCase):

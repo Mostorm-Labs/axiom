@@ -390,6 +390,25 @@ def apply_floor(result, floor):
     return result
 
 
+
+def pr_dispatch(plan):
+    # Project historical obligations to the supported PR executors.
+    result = dict(plan)
+    selected = set(plan["selected"])
+    if selected & {"apple", "macos", "mac_host"}:
+        selected.add("core")
+    if "headless" in selected:
+        selected.add("web")
+    selected -= {"apple", "macos", "mac_host", "headless"}
+    tasks = {t for t in plan.get("targets", []) if targets.TASKS[t][0] != "mac" and t != "cli-posix"}
+    result.update(selected=sorted(selected or {"ci"}), targets=targets.validate(sorted(tasks), selected),
+                  simulator=False, apple_targets=[], mac="none")
+    result["groups"] = targets.groups(result["targets"])
+    result["execution"] = {t: plan.get("execution", {}).get(t, list(targets.TASKS[t]))
+                           for t in result["targets"]}
+    return result
+
+
 def history(path):
     with path.open() as stream:
         rows = list(csv.DictReader(stream, delimiter="\t"))
@@ -446,9 +465,9 @@ if __name__ == "__main__":
         replay(args.trusted_history)
     else:
         result = compare(*args.refs, mode=args.mode)
-        if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-            with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event_file:
-                result = version_pr_plan(result, json.load(event_file))
         if args.floor:
             apply_floor(result, json.loads(args.floor.read_text()))
+        if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+            with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event_file:
+                result = pr_dispatch(version_pr_plan(result, json.load(event_file)))
         print(json.dumps(result))

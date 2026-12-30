@@ -1,4 +1,4 @@
-// Metadata may reference only a completed original hosted verification.
+// Metadata may reference only a completed original Linux-policy verification.
 // Serialisation is an optimisation. Recheck the live PR and attempt before use.
 module.exports = async function equivalent({github, context}) {
   const repo = context.repo
@@ -11,7 +11,7 @@ module.exports = async function equivalent({github, context}) {
       pr.head.repo?.id !== id || pr.base.repo?.id !== id || pr.draft !== false ||
       context.payload.repository.id !== id || pr.merge_commit_sha !== context.sha) return ''
   const {actions, pulls} = github.rest
-  const title = '#' + pr.number + ' ' + branch + ' ' + pr.base.sha + ' ' + context.sha + ' ' + pr.changed_files + ' hosted'
+  const title = '#' + pr.number + ' ' + branch + ' ' + pr.base.sha + ' ' + context.sha + ' ' + pr.changed_files + ' linux'
   const get = async run_id => (await actions.getWorkflowRun({...repo,run_id})).data
   const current = await get(context.runId)
   function valid(r) {
