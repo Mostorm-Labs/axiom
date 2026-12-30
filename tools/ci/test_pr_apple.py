@@ -521,3 +521,59 @@ class BundleTests(TestCase):
             for bad_env in (dict(RUNNER_OS='macOS'), dict(EVIDENCE=json.dumps(proof | {'browser_out_sha256': '0'*64}))):
                 with self.assertRaises(ValueError):
                     self.bundle.reopen(reopen_env | bad_env, get=fake_get, run_node=fake_node, install_fn=fake_install)
+
+
+class RequestedEventTests(TestCase):
+    def test_requested_only_wakes_read_only_planner(self):
+        import re
+        text = (Path(route.__file__).parents[1] / 'workflows/pr-apple-controller.yml').read_text()
+        plan, dispatch = text.split('\n  route:')
+        self.assertEqual(set(re.findall(r'github.event.workflow_run\.(\w+)', plan)), {'id'})
+        self.assertNotIn('actions: write', plan)
+        self.assertIn('ref: ${{ github.sha }}', plan)
+        self.assertIn("needs.plan.result == 'success'", dispatch)
+        self.assertIn("needs.plan.outputs.roles != ''", dispatch)
+
+    def test_live_parent(self):
+        import tempfile
+        repo = dict(id=1306396623, full_name=route.REPO)
+        actor = dict(id=136231429, login='luckievan')
+        base = dict(sha='base', ref='main', repo=repo)
+        head = dict(sha='head', ref='fix', repo=repo)
+        pr = dict(id=8, number=7, head=head, base=base, state='open', user=actor,
+                  merge_commit_sha='merge', changed_files=8)
+        source = dict(id=11, repository=repo, head_repository=repo, actor=actor, triggering_actor=actor,
+                      workflow_id=464187055, path='.github/workflows/pr-gate.yml', run_attempt=1,
+                      event='pull_request', status='in_progress', head_branch='fix', head_sha='head',
+                      pull_requests=[pr], display_title='verify #7 main base merge 8 review')
+        responses = {'branches/main': dict(commit=base), 'pulls/7': pr, 'git/ref/heads/fix': dict(object=head),
+                     'commits/refs/pull/7/merge': dict(sha='merge', parents=[base, head]),
+                     'runs/11/attempts/1/jobs?per_page=100': dict(jobs=[
+                         dict(name='headless / Apple request bundle merge adapter', status='in_progress')])}
+
+        def run(*pending, **changes):
+            reads = iter([dict(source, status='queued', display_title=''),
+                          *(dict(source, **item) for item in pending), dict(source, **changes)])
+
+            def get(path, *, actions=True):
+                return next(reads) if path == 'runs/11' else responses[path]
+
+            with tempfile.NamedTemporaryFile() as out, patch.object(route, 'api', get), patch.object(
+                    route.time, 'sleep'), patch.object(route, 'classify_request', return_value=[]), patch.dict(
+                    route.os.environ, PR_POLICY='03', GITHUB_SHA='base', REVIEW='base:head', GITHUB_OUTPUT=out.name):
+                route.prepare(11)
+                self.assertEqual(out.read(), b'roles=["bundle"]\nmerge=merge\n')
+
+        run()
+        for late in [dict(pull_requests=[]), dict(display_title=''), dict(triggering_actor=None)]:
+            with self.subTest(late=late):
+                run(late)
+                with self.assertRaisesRegex(RuntimeError, 'metadata'):
+                    run(*([late] * 179))
+        for change in [dict(pull_requests=[pr, pr]), dict(pull_requests=[dict(pr, base=dict(sha='wrong'))]),
+                       dict(id=12), dict(run_attempt=2), dict(head_sha='other'), dict(event='push'),
+                       dict(path='other'), dict(workflow_id=1), dict(status='completed'),
+                       dict(display_title='verify #7 main base merge 8 hosted'), dict(actor=dict(id=1)),
+                       dict(triggering_actor=dict(id=1)), dict(head_repository=dict(id=1))]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                run(**change)

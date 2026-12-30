@@ -14,17 +14,12 @@ env:
   REVIEW: ${{ vars.AXIOM_APPLE_REVIEW }}
 jobs:
   plan:
+    # requested is only a wake-up. Validate the live parent on trusted main before emitting roles.
     if: >-
       vars.AXIOM_APPLE_POOL == 'reviewed-existing-v1' &&
       github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main' &&
-      github.run_attempt == 1 && github.event.workflow_run.run_attempt == 1 &&
-      github.event.workflow_run.event == 'pull_request' &&
-      startsWith(github.event.workflow_run.display_title, 'verify #') &&
-      endsWith(github.event.workflow_run.display_title, ' review') &&
-      github.event.workflow_run.path == '.github/workflows/pr-gate.yml' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.actor.login == 'luckievan' &&
-      vars.AXIOM_APPLE_REVIEW == format('{0}:{1}', github.sha, github.event.workflow_run.head_sha)
+      github.run_attempt == 1 && github.event.workflow_run.id > 0 &&
+      startsWith(vars.AXIOM_APPLE_REVIEW, format('{0}:', github.sha))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
@@ -46,7 +41,7 @@ jobs:
         run: python3 .github/routing/pr_apple.py
   route:
     needs: plan
-    if: needs.plan.outputs.roles != '[]'
+    if: needs.plan.result == 'success' && needs.plan.outputs.roles != '' && needs.plan.outputs.roles != '[]'
     name: Route ${{ matrix.role }} ${{ needs.plan.outputs.merge }}
     runs-on: ubuntu-24.04
     timeout-minutes: 220
