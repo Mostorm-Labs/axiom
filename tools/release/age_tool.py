@@ -118,7 +118,7 @@ def fetch(path, suffix, size, digest):
 
 def cache_root():
     temp = Path(os.environ['RUNNER_TEMP'])
-    if not temp.is_absolute():
+    if not temp.is_absolute() or '..' in temp.parts:
         raise ValueError('invalid runner temp')
     if os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted':
         return temp / 'axiom-age'
@@ -134,16 +134,83 @@ def cache_root():
     raise ValueError('unexpected age runner')
 
 
+# On Windows chmod does not establish an ACL. Fail closed if any principal other
+# than the runner, SYSTEM or local administrators can modify a cache ancestor.
+WINDOWS_DIRECTORY_CHECK = r"""
+$ErrorActionPreference = 'Stop'
+$p = $env:AXIOM_AGE_CACHE_DIRECTORY
+$item = Get-Item -LiteralPath $p -Force
+if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit 1 }
+$acl = Get-Acl -LiteralPath $p
+$current = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$owner = ([Security.Principal.NTAccount]$acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value
+if ($owner -ne $current) { exit 1 }
+$trusted = @($current, 'S-1-5-18', 'S-1-5-32-544')
+$write = [Security.AccessControl.FileSystemRights]::Write -bor
+         [Security.AccessControl.FileSystemRights]::Delete -bor
+         [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+         [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+         [Security.AccessControl.FileSystemRights]::TakeOwnership
+foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+    if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $write) -and
+        $rule.IdentityReference.Value -notin $trusted) { exit 1 }
+}
+"""
+
+
+def windows_host():
+    return os.name == 'nt'
+
+
+def check_directory(path):
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or reparse(info):
+        raise ValueError('unsafe age cache directory')
+    if windows_host():
+        env = clean_env() | {'AXIOM_AGE_CACHE_DIRECTORY': str(path)}
+        shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        try:
+            result = subprocess.run([shell, '-NoProfile', '-NonInteractive', '-Command',
+                                     WINDOWS_DIRECTORY_CHECK], env=env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            raise ValueError('cannot verify age cache directory ACL') from None
+        if result.returncode:
+            raise ValueError('unsafe age cache directory ACL')
+    elif info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError('unsafe age cache directory ownership or permissions')
+
+
+def cache_directories(root, prepare):
+    temp = Path(os.environ['RUNNER_TEMP'])
+    self_hosted = os.environ['RUNNER_ENVIRONMENT'] == 'self-hosted'
+    # The runner temp is the boundary. Validate each component before creating
+    # the next; never recursively follow an attacker-controlled run directory.
+    if self_hosted:
+        check_directory(temp)
+        parents = (root.parent, root)
+    else:
+        parents = (root,)
+    for directory in parents:
+        if prepare:
+            try:
+                directory.mkdir(mode=0o700)
+            except FileExistsError:
+                pass
+        if self_hosted:
+            check_directory(directory)
+        else:
+            info = directory.lstat()
+            if not stat.S_ISDIR(info.st_mode) or reparse(info):
+                raise ValueError('unsafe age cache directory')
+
+
 def archive(prepare=False):
     suffix, size, digest = PINS[platform.system(), platform.machine().lower()]
     root = cache_root()
     path = root / (digest + '-' + suffix)
     try:
-        if prepare:
-            root.mkdir(mode=0o700, exist_ok=True)
-        info = root.lstat()
-        if not stat.S_ISDIR(info.st_mode) or reparse(info):
-            raise ValueError('unsafe age cache directory')
+        cache_directories(root, prepare)
         try:
             path.lstat()
         except FileNotFoundError:
