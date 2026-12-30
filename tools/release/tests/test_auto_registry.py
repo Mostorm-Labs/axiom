@@ -41,10 +41,17 @@ class AutoRegistryTests(unittest.TestCase):
         self.events.append(('readback', name))
         self.assertTrue(integrity.startswith('sha512-'))
         self.assertEqual(build, None if name == registry_preflight.MCP else self.world.identity['build'])
+        if self.uploaded.get(name) != self.candidates[name]['sha256']:
+            raise ValueError('Different published archive')
+
+    def preflight(self, packages):
+        return {name + '@' + version: 'occupied' if name in self.uploaded else 'available'
+                for name, version in packages.items()}
 
     def run_delivery(self, **overrides):
         args = dict(identity=self.world.identity, facts=self.world.facts, candidates=self.candidates,
-                    include_mcp=True, validate=self.validate, publish=self.publish, readback=self.readback)
+                    include_mcp=True, validate=self.validate, publish=self.publish, readback=self.readback,
+                    preflight=self.preflight)
         return auto_registry.deliver(**(args | overrides))
 
     def test_all_candidates_checked_before_write_and_identical_retry(self):
@@ -70,6 +77,13 @@ class AutoRegistryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_delivery()
         self.assertEqual(self.uploaded, {registry_preflight.WEB:'0' * 64})
+
+    def test_unknown_registry_state_stops_before_any_write(self):
+        def unknown(packages):
+            return {name + '@' + version: 'unknown' for name, version in packages.items()}
+        with self.assertRaises(ValueError):
+            self.run_delivery(preflight=unknown)
+        self.assertEqual(self.uploaded, {})
 
     def test_cancelled_cross_round_or_tampered_candidate_never_writes(self):
         facts = copy.deepcopy(self.world.facts)

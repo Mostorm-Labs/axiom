@@ -11,7 +11,7 @@ import re
 from tools.release import parallel_policy, protocol_registry, registry_preflight, registry_readback
 
 
-def deliver(*, identity, facts, candidates, include_mcp, validate, publish=None, readback=None):
+def deliver(*, identity, facts, candidates, include_mcp, validate, publish=None, readback=None, preflight=None):
     if not parallel_policy.ready('publish', identity, facts) or type(include_mcp) is not bool:
         raise ValueError('Unverified publication batch')
     expected = {registry_preflight.WEB, registry_preflight.PROTOCOL}
@@ -41,6 +41,16 @@ def deliver(*, identity, facts, candidates, include_mcp, validate, publish=None,
     # the same authenticated files; existing different registry bytes fail.
     publish = publish or protocol_registry.publish_exact
     readback = readback or registry_readback.verify
+    preflight = preflight or registry_preflight.check_auto
+    states = preflight({name:version for name, (_, version, _) in prepared.items()})
+    if (not isinstance(states, dict)
+            or set(states) != {name + '@' + version for name, (_, version, _) in prepared.items()}
+            or any(value not in ('available', 'occupied') for value in states.values())):
+        raise ValueError('Registry state is unknown')
+    for name, (_, version, integrity) in prepared.items():
+        if states[name + '@' + version] == 'occupied':
+            readback(name, version, integrity,
+                     build=identity['build'] if name != registry_preflight.MCP else None)
     results = {}
     for name in (registry_preflight.WEB, registry_preflight.PROTOCOL, registry_preflight.MCP):
         if name not in prepared:
