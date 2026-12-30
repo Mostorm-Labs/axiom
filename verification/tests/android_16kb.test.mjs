@@ -61,8 +61,9 @@ test("Android instrumentation build declares ELF and APK 16 KB gates", async () 
   assert.equal(executableLines.length, 1, "emulator action script must not depend on sh multiline continuation");
   assert.ok(executableLines[0].startsWith(
     "if [ \"${{ github.event_name == 'pull_request' && contains(fromJSON(env.PR_TARGETS), 'jni') }}\" = true ]; " +
-      "then python3 -m tools.ci.target_checks emulator; fi && python3 verification/tools/run_android_instrumentation.py ",
-  ), "a selected JNI probe must succeed before instrumentation can run");
+      'then python3 -m tools.ci.android_preview run "$RUNNER_TEMP/preview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" && ' +
+      "python3 -m tools.ci.target_checks emulator; fi && python3 verification/tools/run_android_instrumentation.py ",
+  ), "selected preview and JNI probes must succeed before instrumentation can run");
   assert.match(executableLines[0], /python3 verification\/tools\/run_android_instrumentation\.py --app-apk/);
   assert.match(executableLines[0], /&& env AXIOM_EVIDENCE_SOURCE_COMMIT=/);
   assert.equal(workflow.split("  apple-host:")[0].match(/npm run build\b/g)?.length, 1);
