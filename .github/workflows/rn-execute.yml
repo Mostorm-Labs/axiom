@@ -396,11 +396,45 @@ jobs:
         run: >-
           "${AXIOM_MAIN_PYTHON:-python3}" tools/release/stage_locked_assets.py
           --native macos-arm64 ios-arm64 ios-simulator-arm64 android-arm64-v8a android-x86_64
+      - name: Compile unsigned native SDKs
+        if: github.event_name == 'push' && runner.os == 'macOS'
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        env:
+          AXIOM_REGRESSION_SHA: ${{ github.sha }}
+        run: |
+          source .github/routing/mac-tools.sh
+          python tools/release/version_identity.py --require-fresh-build
+          source .github/routing/ndk.sh
+          python tools/setup_build_environment.py --core
+          python -m tools.release.parallel_native compile
+          echo "$root/v/bin" >> "$GITHUB_PATH"
+          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+          for key in HOME TMPDIR SSL_CERT_FILE NPM_CONFIG_USERCONFIG NPM_CONFIG_CACHE AXIOM_SDK_STORE ANDROID_NDK_HOME; do
+            echo "$key=${!key}" >> "$GITHUB_ENV"
+          done
+      - name: Require same-run regression before native staging
+        id: native_regression
+        if: github.event_name == 'push' && runner.os == 'macOS'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        timeout-minutes: 65
+        with:
+          result-encoding: string
+          script: |
+            const root = require('node:path').resolve('w' + context.runId)
+            return await require(root + '/.github/routing/wait-regression.cjs')({
+              github, context, build:Number(process.env.AXIOM_BUILD_NUMBER),
+              sleep:ms=>new Promise(resolve=>setTimeout(resolve,ms))
+            })
       - name: Build native SDKs and verify native payloads
         id: apple
         if: runner.os == 'macOS'
         working-directory: w${{ github.run_id }}
         shell: bash
+        env:
+          AXIOM_NATIVE_PRECOMPILED: ${{ github.event_name == 'push' }}
+          AXIOM_REGRESSION_SHA: ${{ github.sha }}
+          AXIOM_REGRESSION_PROOF: ${{ steps.native_regression.outputs.result }}
         run: |
           if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
             export CMAKE_BUILD_PARALLEL_LEVEL=3 AXIOM_NATIVE_PARALLEL=3

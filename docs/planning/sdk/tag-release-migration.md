@@ -50,6 +50,15 @@ safe state transfer, failure cleanup and actual Actions job names still require
 implementation and verification. Publication and signing must remain serial
 until those requirements are met.
 
+The existing CI-01 signing step now repeats the same-run regression check
+immediately before signing; its original upstream dependency remains in place.
+`parallel_native.compile_only` and `stage_compiled` split native compilation
+from staging and compare the full install tree before staging. The protected
+push producer now calls them around the authenticated regression wait, but
+still starts only after the original owner dependency completes. The proof string
+alone is not an authorization mechanism. The early owner remains a read-only,
+opt-in rehearsal; it does not yet start the real producer jobs or select 03.
+
 The optional `tag-admission-shadow.yml` is called from a protected tag push
 only when `AXIOM_RELEASE_SHADOW` is `true`. It checks the trusted main control
 revision before checkout, holds read-only GitHub permissions, and receives only

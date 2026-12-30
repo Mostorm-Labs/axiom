@@ -48,3 +48,14 @@ test('the Windows signing step requires the regression guard first',()=>{
   assert.match(job.slice(guard,signing),/wait-regression\.cjs/)
   assert.match(job,/name: Remove CI-01 working files[\s\S]*?if: always\(\)/)
 })
+test('the native producer compiles before waiting and stages after proof',()=>{
+  const yaml=require('node:fs').readFileSync(require.resolve('../workflows/rn-execute.yml'),'utf8')
+  const job=yaml.split('\n  native:\n')[1].split('\n  # An assignment probe')[0]
+  const compile=job.indexOf('name: Compile unsigned native SDKs')
+  const guard=job.indexOf('name: Require same-run regression before native staging')
+  const stage=job.indexOf('name: Build native SDKs and verify native payloads')
+  assert.ok(compile >= 0 && compile < guard && guard < stage)
+  assert.match(job.slice(guard,stage),/wait-regression\.cjs/)
+  assert.match(job.slice(stage),/AXIOM_REGRESSION_PROOF: \$\{\{ steps.native_regression.outputs.result \}\}/)
+  assert.match(job,/name: Check removal on this hosted producer even on cancellation[\s\S]*?if: always\(\)/)
+})

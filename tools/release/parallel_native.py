@@ -153,6 +153,10 @@ def stage_compiled(repo, revision, proof, env=os.environ):
 if __name__ == "__main__":
     if sys.argv[1:] == ["macos"]:
         stage("macos", Path.cwd(), os.environ["GITHUB_SHA"])
+    elif sys.argv[1:] == ["compile"]:
+        compile_only(Path.cwd(), os.environ["GITHUB_SHA"])
+    elif sys.argv[1:] == ["stage"]:
+        stage_compiled(Path.cwd(), os.environ["GITHUB_SHA"], os.environ["AXIOM_REGRESSION_PROOF"])
     elif len(sys.argv) == 1:
         produce(Path.cwd(), os.environ["GITHUB_SHA"])
     else:

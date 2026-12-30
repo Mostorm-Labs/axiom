@@ -91,3 +91,22 @@ class ParallelNative(unittest.TestCase):
             after = producer.install_digests(repo, identity)
             self.assertNotEqual(before["macos-arm64"], after["macos-arm64"])
             self.assertEqual(before["ios-arm64"], after["ios-arm64"])
+
+    def test_split_identity_rejects_untrusted_or_stale_runs(self):
+        sha = "a" * 40
+        ref = "refs/tags/v3.1.0"
+        env = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="push", GITHUB_REF=ref,
+                   GITHUB_REF_PROTECTED="true", GITHUB_REPOSITORY="Mostorm-Labs/axiom",
+                   GITHUB_REPOSITORY_ID="1306396623", GITHUB_ACTOR="luckievan",
+                   GITHUB_WORKFLOW_REF="Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@" + ref,
+                   GITHUB_RUN_ID="42", GITHUB_RUN_NUMBER="71", GITHUB_RUN_ATTEMPT="1", GITHUB_SHA=sha,
+                   AXIOM_REGRESSION_SHA=sha, AXIOM_BUILD_NUMBER="71")
+        with patch.object(producer, "read_identity", return_value={"version": "3.1.0", "buildNumber": 71}), \
+                patch.object(producer.native, "source_identity", return_value=(sha, False)), \
+                patch.object(producer.subprocess, "check_output", return_value=b"b" * 40):
+            self.assertEqual(producer.split_identity(Path.cwd(), sha, env)["run"], "42")
+            for field, value in (("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_RUN_ATTEMPT", "2"),
+                                 ("GITHUB_REF_PROTECTED", "false"), ("GITHUB_RUN_NUMBER", "72"),
+                                 ("GITHUB_REF", "refs/tags/v3.1.1")):
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    producer.split_identity(Path.cwd(), sha, env | {field: value})
