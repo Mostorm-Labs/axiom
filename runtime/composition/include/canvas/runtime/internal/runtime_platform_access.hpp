@@ -114,6 +114,7 @@ class RuntimePlatformAccess final {
   static std::array<std::uint64_t,4> cpuWorkerBasis(RuntimeComposition&)noexcept;
   static interaction::PendingLocalValue pendingLocalValue(RuntimeComposition&);
   static interaction::CpuPendingEraseFacts cpuPendingFacts(RuntimeComposition&)noexcept;
+  static bool servicePendingOwner(RuntimeComposition&) noexcept;
   static interaction::CpuPendingEraseStatus cpuPendingStatus(RuntimeComposition&)noexcept;
   static std::optional<interaction::CpuPendingEraseTerminal> cpuPendingTerminal(RuntimeComposition&,std::uint64_t)noexcept;
   static std::uint64_t reserveCpuWorkerGrant(RuntimeComposition&,std::uint64_t,std::size_t)noexcept;

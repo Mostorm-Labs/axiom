@@ -308,10 +308,30 @@ void SkiaInkLayers::rememberNavigationBody(const std::shared_ptr<const PreparedN
 }
 
 namespace canvas::render::internal {
+// Read only complete, exact-density coverage. No crop resumption, density
+// projection, replacement admission or uncharged image retained by callers.
+sk_sp<SkImage> SkiaInkLayers::exactLiveCoverage(const std::shared_ptr<const PreparedNavigationGeometry>& body,
+ const SkMatrix& matrix,SkCanvas& canvas,SkMatrix& basis){
+ if(!body||!body->ready()||!body->isContour()||!canvas.recordingContext()||matrix.hasPerspective())return {};
+ auto bounds=matrix.mapRect(body->support());bounds.outset(4,4);
+ if(!bounds.isFinite()||bounds.width()>16384||bounds.height()>16384||std::max({std::abs(bounds.left()),std::abs(bounds.top()),std::abs(bounds.right()),std::abs(bounds.bottom())})>1048576)return {};
+ SkIRect crop;bounds.roundOut(&crop);if(crop.isEmpty())return {};
+ SkMatrix normalized;
+ normalized.setConcat(SkMatrix::Translate(float(-crop.left()),float(-crop.top())),matrix);
+ const auto key=navigationKey(*body,SkImageInfo::MakeN32Premul(crop.width(),crop.height()),
+     canvas.recordingContext(),normalized,SkIRect::MakeWH(crop.width(),crop.height()));
+ auto it=fullBodies_.find(key);
+ if(it==fullBodies_.end()||it->second.geometry!=body||!it->second.completeSupport||
+    !it->second.pixels||!it->second.lease.markGpuUse())return {};
+ it->second.used=++tick_;
+ basis=it->second.matrix;
+ return it->second.pixels;
+}
+
 SkiaInkLayers::BodyPreparation SkiaInkLayers::prepareNavigationBody(const ReferenceTraversalEntry&entry,
  const std::shared_ptr<const PreparedNavigationGeometry>&body,const SkMatrix&matrix,SkCanvas&canvas,
  const RenderCacheOptions&options,const std::shared_ptr<resources::ResourceBudgetManager>&budget,
- CompactCoverageTargets&targets,RenderCacheWork&work,PreparationAllowance&allowance,sk_sp<SkImage>&out,SkMatrix&basis){
+ CompactCoverageTargets&targets,RenderCacheWork&work,PreparationAllowance&allowance,sk_sp<SkImage>&out,SkMatrix&basis,bool liveOnly){
  const auto*compact=std::get_if<CompactStrokeReferenceCommand>(&entry.command);
  if(!compact||compact->content.get().stroke.config.algorithmVersion!=4||!body||!body->ready()||!body->isContour()||!budget||!canvas.recordingContext()||matrix.hasPerspective())return BodyPreparation::kUnavailable;
  auto bounds=matrix.mapRect(body->support());bounds.outset(4,4);
@@ -327,7 +347,7 @@ SkiaInkLayers::BodyPreparation SkiaInkLayers::prepareNavigationBody(const Refere
  // matrix after restoring its integer origin, and require currentdemand+guard
  // still inside the same charged crop. No new job or replacement key.
  bool resumeCrop=false;
- for(auto&[pendingKey,item]:fullBodies_)if(item.geometry==body&&item.raster&&!item.completeSupport&&pendingKey.context==canvas.recordingContext()){
+ if(!liveOnly)for(auto&[pendingKey,item]:fullBodies_)if(item.geometry==body&&item.raster&&!item.completeSupport&&pendingKey.context==canvas.recordingContext()){
   const float dx=matrix.getTranslateX()-item.matrix.getTranslateX(),dy=matrix.getTranslateY()-item.matrix.getTranslateY();
   auto restored=item.matrix;restored.postTranslate(dx,dy);
   if(restored!=matrix||dx!=std::floor(dx)||dy!=std::floor(dy))continue;
@@ -336,7 +356,7 @@ SkiaInkLayers::BodyPreparation SkiaInkLayers::prepareNavigationBody(const Refere
   if(!range.contains(demand))continue;
   crop=range;resumeCrop=true;break;
  }
- const bool hasComplete=std::any_of(fullBodies_.begin(),fullBodies_.end(),[&](const auto&row){return row.second.geometry==body&&row.second.pixels&&row.second.completeSupport;});
+ const bool hasComplete=!liveOnly&&std::any_of(fullBodies_.begin(),fullBodies_.end(),[&](const auto&row){return row.second.geometry==body&&row.second.pixels&&row.second.completeSupport;});
  // An already complete exact basis wins before considering a smaller crop.
  // Otherwise the second equal copy would build a redundant cropped image.
  SkMatrix fullMatrix;fullMatrix.setConcat(SkMatrix::Translate(float(-crop.left()),float(-crop.top())),matrix);
@@ -378,7 +398,7 @@ SkiaInkLayers::BodyPreparation SkiaInkLayers::prepareNavigationBody(const Refere
     if(budget->reserveAvailability(resources::ResourceClass::kRaster,charge+coverageBytes,true)==Availability::kAfterPendingRelease)
      return BodyPreparation::kPending;
    }
-   if(!evictNavigationBody())return BodyPreparation::kUnavailable;
+   if(liveOnly||!evictNavigationBody())return BodyPreparation::kUnavailable;
   }
   FullBody item;item.geometry=body;item.completeSupport=completeSupport;item.matrix=normalized;
   item.lease=resources::ResourceLease(budget,(*reservation)[0]);
@@ -398,7 +418,7 @@ SkiaInkLayers::BodyPreparation SkiaInkLayers::prepareNavigationBody(const Refere
   if(item.raster->resourcePending()){
    if(budget->reserveAvailability(resources::ResourceClass::kScratch,coverageBytes,true)==Availability::kAfterPendingRelease)
     return BodyPreparation::kPending;
-   if(evictNavigationBody())continue;
+   if(!liveOnly&&evictNavigationBody())continue;
    navigationWork_.bytes-=item.bytes;
    fullBodies_.erase(found);navigationWork_.entries=fullBodies_.size()+navigationBodies_.size();
    return BodyPreparation::kUnavailable;

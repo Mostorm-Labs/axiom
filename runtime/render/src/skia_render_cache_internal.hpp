@@ -85,7 +85,8 @@ class SkiaRenderCache final {
                        const SkMatrix& world, ImageResourceResolver*, SkiaTextResources*);
     void begin(const FramePlan&, const void* target, SkSurface&, std::uint64_t resourceEpoch,
                foundation::ObjectId activeSource = {}, bool transient = false,
-               RenderTargetBackend backend = RenderTargetBackend::kPlatform);
+               RenderTargetBackend backend = RenderTargetBackend::kPlatform,
+               const std::shared_ptr<const FramePlan>& retainedPlan = {});
     CompactCoverageTargets& executionTargets() noexcept {coverageTargets_.budget=budget;return coverageTargets_;}
     void beginMaskLayer(SkCanvas&, const foundation::InkBrushConfig&);
     std::shared_ptr<V1CoverageCache> previewCoverage;
@@ -110,7 +111,7 @@ class SkiaRenderCache final {
                         bool changedView=false);
     Preparation prepareWorkingSet(SkCanvas&,const FramePlan&,PreparationAllowance&,ImageResourceResolver*,SkiaTextResources*,bool direct,
                                   const EditingOverlay* overlay=nullptr,const InkReplay* replay=nullptr);
-    bool stagedBodies()const noexcept{return stagedBodies_;}
+    bool stagedBodies()const noexcept{return stagedBodies_ || stagedTextureErase_;}
     bool needsPreparedBody(const ReferenceTraversalEntry&)const noexcept;
     Preparation prepareBody(const ReferenceTraversalEntry&,PreparationAllowance&);
     std::shared_ptr<const PreparedNavigationGeometry> readyBody(const ReferenceTraversalEntry& e,PreparedConsumer c){
@@ -282,9 +283,11 @@ class SkiaRenderCache final {
     void rememberSupport(const ReferenceTraversalEntry&,const SkRect&);
     bool outsideInkClip(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,const SkIRect&,bool sparse=false)const;
     bool stagedBodies_=false,stagedMaterial_=false;
+    bool stagedTextureErase_=false;
     // An active mask may reuse resident immutable bodies without inheriting
     // the previous whole-frame pixel working-set admission failure.
     bool movingEraseBodies_=false;
+    bool liveCoverageReady_=false; // current transient attempt only, never canonical admission
     std::size_t stagedDemand_=0;
     std::optional<semantic::ObjectRecord> stagedCreation_;
     std::optional<scene::ConnectorGeometry> stagedCreationRoute_;
@@ -293,6 +296,7 @@ class SkiaRenderCache final {
         const ImmutableSourceIdentityLess less;return !less(a,b)&&!less(b,a);
     }
     SourceRetentions groupSourceLeases_;
+    std::weak_ptr<const FramePlan> admittedPlan_;
     resources::ResourceLease groupMetadataLease_;
     std::weak_ptr<resources::ResourceBudgetManager> groupMetadataOwner_;
     std::size_t groupMetadataBytes_ = 0;

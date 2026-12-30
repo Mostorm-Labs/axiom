@@ -3,6 +3,7 @@
 #include <future>
 #endif
 #include "canvas/render/skia_renderer.hpp"
+#include "canvas/render/material_erase_hit.hpp"
 #include "canvas/render/skia_scene_renderer.hpp"
 #include "navigation_ink_scene.hpp"
 #include "canvas/scene/scene_types.hpp"
@@ -72,13 +73,19 @@ class TestSurface final : public SkiaSurfaceProvider {
     bool lost_=false;
     EMSCRIPTEN_WEBGL_CONTEXT_HANDLE nativeContext_=0;
   public:
+    sk_sp<SkSurface> alternate;
     void forgetAppContextForTest(){if(nativeContext_)emscripten_webgl_destroy_context(nativeContext_);nativeContext_=0;}
     bool completionSupported=true;
     std::shared_ptr<GpuCompletionService> gpuCompletionService()const noexcept override{return completionSupported&&provider_?provider_->gpuCompletionService():nullptr;}
     RenderTargetInfo describe()const noexcept override{return provider_->describe();}
     SkiaSurfaceAcquireResult acquire()noexcept override{
         if(lost_)return SkiaSurfaceAcquireResult::rejected(SkiaSurfaceAcquireCode::kLost,"lost");
-        auto r=provider_->acquire();if(r.code==SkiaSurfaceAcquireCode::kAcquired)r.frame.generation=generation_;return r;}
+        auto r=provider_->acquire();
+        if(r.code==SkiaSurfaceAcquireCode::kAcquired){
+            r.frame.generation=generation_;
+            if(alternate)r.frame.surface=alternate.get();
+        }
+        return r;}
     void release()noexcept override{provider_->release();}
     BackendSubmissionResult present()noexcept override{++presents_;return provider_->present();}
     BackendSubmissionResult lose()noexcept override{lost_=true;return BackendSubmissionResult::accepted();}
@@ -233,6 +240,11 @@ void checkStagedInkAppend(TestSurface& target) {
         body.stroke.config.version=2;
         body.stroke.config.algorithmVersion=4;
         body.stroke.config.signalVersion=3;
+        if(i==10 || i==11){
+            const auto texture=i==10 ? ink::BrushPackageCatalog{}.loadDefault("crayon-wax-v1",8)
+                                     : ink::BrushPackageCatalog{}.loadDefault("chalk-compact-v1",6);
+            body.stroke.config=*texture.package.compactConfig;
+        }
         entry.command=CompactStrokeReferenceCommand{body};
         entry.record.content=body;
         entries.push_back(std::move(entry));
@@ -251,6 +263,14 @@ void checkStagedInkAppend(TestSurface& target) {
         throw std::runtime_error("staged ink retry limit");
     };
     require(finish(100)>1,"staged ink fixture");
+    // The previous plane is independent of the current DXGI drawable.
+    // Simulate the swap on the same GPU context without resizing the view.
+    auto acquired=target.acquire();
+    require(acquired.code==SkiaSurfaceAcquireCode::kAcquired,"append rotation acquire");
+    auto* surface=acquired.frame.surface;
+    target.alternate=surface->makeSurface(surface->imageInfo());
+    target.release();
+    require(bool(target.alternate),"append rotation surface");
     for(unsigned i=8;i<12;i+=2){
         append(i);
         append(i+1);
@@ -267,11 +287,19 @@ void checkStagedInkAppend(TestSurface& target) {
                 pixels(target)==pixels(reference),"staged ink append bytes");
     };
     compare(112);
+    const auto last=entries.back();
+    entries.pop_back();
+    require(finish(113)==1,"undo rebuilt the preceding ink plane");
+    compare(113);
+    entries.push_back(last);
+    require(finish(114)==1,"redo rebuilt the preceding ink plane");
+    compare(114);
     entries.erase(entries.begin()+2);
     append(15);
     append(16);
-    require(finish(113)>1,"stale staged ink after deletion");
-    compare(113);
+    require(finish(115)>1,"stale staged ink after deletion");
+    compare(115);
+    target.alternate.reset();
 }
 #endif
 
@@ -314,6 +342,239 @@ void checkBoundCoverageDenial() {
                 "denied working set published partial pixels");
     }
     target.release();
+}
+
+// The centreline can be close and still have no visible material. In
+// particular, a prior partial erase must protect a whole-stroke neighbour.
+void checkMaterialEraseFootprint() {
+    using Hit = SelectionGeometryHit;
+    const semantic::Transform2D grid{1.5, 0, 0, 1.5, .25, -.375};
+    const foundation::WorldPoint centre{217, 150};
+    for (const auto& [profile, revision] : {
+             std::pair{"pencil-compact-v1", 4}, std::pair{"chalk-compact-v1", 6},
+             std::pair{"crayon-wax-v1", 8}, std::pair{"watercolor-lite-v1", 4}}) {
+        const auto brush = ink::BrushPackageCatalog{}.loadDefault(profile, revision);
+        require(brush && brush.package.compactConfig, "missing texture preset");
+        semantic::ObjectRecord object;
+        object.id = ObjectId::fromUint64(910);
+        object.kind = semantic::ObjectKind::kVectorStroke;
+        object.kind_version = 3;
+        object.transform.tx = 20;
+        auto query = [&](double y) {
+            const auto projection = projectRuntimeScene({&object, 1}, semantic::SemanticGeneration{1});
+            require(projection.records.size() == 1, "missing texture record");
+            return internal::materialEraseHit(projection.records.front(), {217, float(y)}, 9, grid);
+        };
+        object.content = semantic::CompactStrokeContent{
+            {*brush.package.compactConfig, 910, {{100,400,32768},{900,0,32768}}}};
+        require(query(150) == Hit::kMiss, "whole eraser selected transparent bounds");
+        object.content = semantic::CompactStrokeContent{
+            {*brush.package.compactConfig, 910, {{100,150,32768},{900,150,32768}}}};
+        require(query(150) == Hit::kHit, "whole eraser missed visible material");
+        require(query(159.5) == Hit::kHit, "whole eraser missed an edge-only contact");
+        const auto mask = interaction::partialEraseGeometry(std::span(&centre, 1), object.transform, 35);
+        require(bool(mask), "texture erase test mask");
+        object.erase_masks.push_back({ObjectId::fromUint64(920), *mask});
+        require(query(150) == Hit::kMiss, "whole eraser selected an old cut");
+    }
+}
+
+// A frozen eraser can precede a newly written stroke. The live mask must
+// not erase that stroke, and an oversized texture board must yield even
+// though it has no compact contour bodies to prepare.
+void checkCohortSweepReuse() {
+    SkiaRenderer renderer;
+    RenderCacheOptions options;
+    options.maxEntryBytes = 192 * 1024;
+    require(renderer.setRenderCacheOptions(options), "cohort cache budget");
+    const auto brush = ink::BrushPackageCatalog{}.loadDefault("round-handdrawn", 7);
+    semantic::SweptCircleMask sweep;
+    for (int j = 0; j != 16; ++j) {
+        const double y = 8 * j;
+        sweep.segments.push_back({{{96, y}, 9}, {{96, y + 8}, 9}, {96, y + 2}, {96, y + 6}});
+    }
+    const semantic::EraseMaskGeometry mask{sweep};
+    auto cohort = renderer.exactQueryCohort(true);
+    for (unsigned i = 0; i < 160; ++i) {
+        auto entry = stroke(910 + i, 20 + i * .35);
+        auto body = std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        body.stroke.config = *brush.package.compactConfig;
+        entry.record.content = body;
+        require(renderer.intersectEraseGeometry(entry.record, mask) == SelectionGeometryHit::kHit,
+                "churn in erase result memo changed shared sweep hit");
+    }
+    const auto work = renderer.renderCacheWork().maskHistory;
+    require(work.queryPathBuilds == 1, "cohort result memo displaced the active query path");
+
+    for (auto& segment : sweep.segments) {
+        segment.p0.position.x = segment.p1.position.x = 260;
+        segment.control1.x = segment.control2.x = 260;
+    }
+    auto entry = stroke(910, 20);
+    auto body = std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+    body.stroke.config = *brush.package.compactConfig;
+    entry.record.content = body;
+    require(renderer.intersectEraseGeometry(entry.record, sweep) == SelectionGeometryHit::kMiss,
+            "different sweep returned prior cohort result");
+}
+
+void checkTextureEraseHandoff(bool wholeStroke = false, const char* profile = "chalk-compact-v1",
+                              unsigned revision = 6) {
+    using Cache = internal::SkiaRenderCache;
+    const auto brush = ink::BrushPackageCatalog{}.loadDefault(profile, revision);
+    require(bool(brush) && brush.package.compactConfig.has_value(), "texture brush preset");
+    semantic::SweptCircleMask mask;
+    mask.segments.push_back({{{96, 10}, 12}, {{96, 115}, 12}, {96, 45}, {96, 80}});
+    std::vector<ReferenceTraversalEntry> entries;
+    for (unsigned i = 0; i < 5; ++i) {
+        auto entry = stroke(910 + i, 12 + 19 * i);
+        auto body = std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        body.stroke.config = *brush.package.compactConfig;
+        entry.command = CompactStrokeReferenceCommand{body};
+        entry.record.content = body;
+        entry.presentationEraseActive = !wholeStroke;
+        if (i < 4) {
+            if (wholeStroke) entry.presentationOpacity = .2F;
+            else entry.presentationEraseMasks = {{{}, mask}};
+        }
+        entries.push_back(std::move(entry));
+    }
+    const auto demand = plan(15, entries);
+    const auto info = SkImageInfo::MakeN32Premul(256, 128);
+    auto actual = SkSurfaces::Raster(info), expected = SkSurfaces::Raster(info);
+    Cache cache, oracle;
+    cache.options.maxEntries = 2;
+    cache.budget = std::make_shared<resources::ResourceBudgetManager>();
+    oracle.budget = std::make_shared<resources::ResourceBudgetManager>();
+    oracle.begin(demand, &oracle, *expected, 1, {}, true);
+    require(oracle.drawTransientScene(*expected->getCanvas(), demand, nullptr, nullptr, true),
+            "texture handoff reference");
+    auto advance = [&] {
+        cache.begin(demand, &cache, *actual, 1, {}, true, RenderTargetBackend::kWebGL2);
+        internal::PreparationAllowance allowance;
+        allowance.limits.maxGroups = 2;
+        allowance.limits.maxMicroseconds = 1000000;
+        require(cache.prepareBodies(*actual->getCanvas(), demand, allowance) == Cache::Preparation::kReady,
+                "texture handoff admission");
+        return cache.prepareWorkingSet(*actual->getCanvas(), demand, allowance, nullptr, nullptr, true);
+    };
+    require(advance() == Cache::Preparation::kPending && !cache.completedFrame(),
+            "texture handoff bypassed the slice or exposed a partial frame");
+    require(advance() == Cache::Preparation::kPending && advance() == Cache::Preparation::kReady &&
+            cache.compositePreparedFrame(*actual->getCanvas()), "texture handoff failed to resume");
+    std::vector<std::uint32_t> a(256 * 128), b(a.size());
+    require(actual->readPixels(info, a.data(), 256 * 4, 0, 0) &&
+            expected->readPixels(info, b.data(), 256 * 4, 0, 0) && a == b,
+            "texture handoff changed the cuts or erased the new stroke");
+    cache.begin(demand, &cache, *actual, 1, {}, true, RenderTargetBackend::kPlatform);
+    require(!cache.stagedBodies(), "texture handoff leaked to another backend");
+    cache.begin(demand, &cache, *actual, 1, {}, true, RenderTargetBackend::kWebGL2);
+    cache.begin(demand, &cache, *actual, 1, {}, false, RenderTargetBackend::kWebGL2);
+    require(!cache.stagedBodies(), "texture handoff leaked to canonical preparation");
+
+    if (wholeStroke) return;
+
+    // The head erase may commit one pump before the following brush. Its
+    // masks are then canonical, but the appended brush is still transient.
+    for (unsigned i = 0; i < 4; ++i) {
+        entries[i].presentationEraseMasks = {};
+        entries[i].record.eraseMasks.push_back({ObjectId::fromUint64(930 + i), mask});
+    }
+    const auto suffix = plan(16, entries);
+    cache.begin(suffix, &cache, *actual, 1, {}, true, RenderTargetBackend::kWebGL2);
+    internal::PreparationAllowance allowance;
+    allowance.limits.maxGroups = 2;
+    require(cache.prepareWorkingSet(*actual->getCanvas(), suffix, allowance, nullptr, nullptr, true) ==
+                Cache::Preparation::kPending && !cache.completedFrame(),
+            "pending brush bypassed the slice after erase commit");
+}
+
+void checkPendingPencilReplay() {
+    using Cache = internal::SkiaRenderCache;
+    const auto brush = ink::BrushPackageCatalog{}.loadDefault("pencil-compact-v1", 4);
+    require(bool(brush) && brush.package.compactConfig->algorithmVersion == 6 &&
+            brush.package.compactConfig->materialVersion == 8, "pencil revision");
+    semantic::SweptCircleMask mask;
+    mask.segments.push_back({{{96, 10}, 12}, {{96, 115}, 12}, {96, 45}, {96, 80}});
+    std::vector<ReferenceTraversalEntry> entries;
+    entries.reserve(2001);
+    for (unsigned i = 0; i <= 2000; ++i) {
+        auto entry = stroke(910 + i, 12 + i % 80);
+        auto body = std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        body.stroke.config = *brush.package.compactConfig;
+        entry.command = CompactStrokeReferenceCommand{body};
+        entry.record.content = body;
+        entry.presentationEraseActive = true;
+        if (i < 2000) {
+            entry.record.eraseMasks.push_back({ObjectId::fromUint64(4000 + i), mask});
+            entry.presentationEraseMasks = {{{}, mask}};
+        }
+        entries.push_back(std::move(entry));
+    }
+    const auto frame = plan(17, std::move(entries));
+    const auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(256, 128));
+    Cache cache;
+    cache.budget = std::make_shared<resources::ResourceBudgetManager>();
+    for (int turn = 0; turn != 2; ++turn) {
+        cache.begin(frame, &cache, *surface, 1, {}, true, RenderTargetBackend::kWebGL2);
+        internal::PreparationAllowance allowance;
+        allowance.limits.maxGroups = 2;
+        allowance.limits.maxMicroseconds = 1000000;
+        require(cache.prepareBodies(*surface->getCanvas(), frame, allowance) == Cache::Preparation::kReady,
+                "pencil admission");
+        require(cache.stagedBodies() &&
+                cache.prepareWorkingSet(*surface->getCanvas(), frame, allowance, nullptr, nullptr, true) ==
+                    Cache::Preparation::kPending && !cache.completedFrame() && allowance.steps == 2,
+                "pencil replay bypassed the slice or exposed an incomplete image");
+    }
+}
+
+void checkDenseTextureMaskBudget() {
+    using Cache = internal::SkiaRenderCache;
+    const auto brush = ink::BrushPackageCatalog{}.loadDefault("chalk-compact-v1", 6);
+    std::vector<ReferenceTraversalEntry> entries;
+    for (unsigned i = 0; i < 7; ++i) {
+        auto entry = stroke(920 + i, 12 + 15*i);
+        auto body = std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        body.stroke.config = *brush.package.compactConfig;
+        entry.command = CompactStrokeReferenceCommand{body};
+        entry.record.content = body;
+        for (unsigned k = 0; k < 20; ++k) {
+            const double x = 24 + k*10;
+            semantic::SweptCircleMask mask;
+            for (unsigned j = 0; j < 7; ++j) {
+                const double y = 5 + j*16;
+                mask.segments.push_back({{{x,y},3},{{x,y+16},3},{x,y+5},{x,y+11}});
+            }
+            entry.record.eraseMasks.push_back({ObjectId::fromUint64(1000 + i*20 + k), mask});
+        }
+        entries.push_back(std::move(entry));
+    }
+    const auto demand = plan(18, entries);
+    const auto info = SkImageInfo::MakeN32Premul(256, 128);
+    auto actual = SkSurfaces::Raster(info), reference = SkSurfaces::Raster(info);
+    Cache cache;
+    cache.budget = std::make_shared<resources::ResourceBudgetManager>();
+    RenderPreparationBudget slice;
+    slice.maxGroups = 64;
+    slice.maxMicroseconds = 1000000;
+    slice.maxCoverageSteps = 4096;
+    const auto advance = [&] {
+        cache.begin(demand,&cache,*actual,1,{},false,RenderTargetBackend::kWebGL2);
+        return cache.prepare(*actual->getCanvas(),demand,slice,nullptr,nullptr);
+    };
+    require(advance()==Cache::Preparation::kPending && !cache.completedFrame(),
+            "canonical direct texture history bypassed the WebGL mask budget");
+    require(advance()==Cache::Preparation::kReady && cache.compositePreparedFrame(*actual->getCanvas()),
+            "canonical texture mask slice lost its prefix");
+    Cache oracle;
+    oracle.budget = std::make_shared<resources::ResourceBudgetManager>();
+    oracle.begin(demand,&oracle,*reference,1,{},true);
+    require(oracle.drawTransientScene(*reference->getCanvas(),demand,nullptr,nullptr,true),
+            "texture reference draw");
+    std::vector<std::uint32_t> a(256*128), b(a.size());
+    require(actual->readPixels(info,a.data(),256*4,0,0) && reference->readPixels(info,b.data(),256*4,0,0)
+            && a==b,"canonical texture history changed ordered pixels");
 }
 
 void checkGrowingInkStream() {
@@ -5082,6 +5343,13 @@ int main(int argc,char** argv) {
         }
         if (argc > 1 && std::string_view(argv[1]) == "--appended-stroke-navigation") {
             checkBoundCoverageDenial();
+            checkMaterialEraseFootprint();
+            checkCohortSweepReuse();
+            checkTextureEraseHandoff();
+            checkTextureEraseHandoff(true);
+            checkPendingPencilReplay();
+            checkTextureEraseHandoff(false, "pencil-compact-v1", 4);
+            checkDenseTextureMaskBudget();
             checkGrowingInkStream();
             checkAppendedStrokeNavigation();
             return finishNative(0);

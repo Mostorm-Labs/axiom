@@ -20,6 +20,11 @@ class LocalExactCache final {
     std::optional<std::uint64_t> reserve(const std::shared_ptr<resources::ResourceBudgetManager>& budget,
         resources::ResourceClass kind,std::size_t bytes,bool critical=true){return reserveWithSourcePressure(budget,pressure_,kind,bytes,critical);}
  private:
+    friend class LocalExactJob;
+    struct Intersections;
+    std::shared_ptr<Intersections> intersections_;
+    std::optional<SkPath> intersect(const SkPath& part,const SkPath& region,
+        const std::shared_ptr<resources::ResourceBudgetManager>&,LocalExactStatistics&);
     std::vector<std::shared_ptr<LocalMaskIndex>> entries_;
     ValidationPressure pressure_;
 };

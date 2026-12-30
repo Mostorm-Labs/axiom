@@ -1,18 +1,15 @@
 # Internal build policy. Limits are ceilings, never preallocated memory.
-if(ANDROID OR IOS OR CMAKE_SYSTEM_NAME MATCHES "^(Android|iOS)$")
-    set(_axiom_render_default_profile CONSERVATIVE)
-else()
-    set(_axiom_render_default_profile DESKTOP)
-endif()
-set(AXIOM_RENDER_MEMORY_PROFILE "${_axiom_render_default_profile}" CACHE STRING
-    "Internal render working set: DESKTOP or CONSERVATIVE")
-set_property(CACHE AXIOM_RENDER_MEMORY_PROFILE PROPERTY STRINGS DESKTOP CONSERVATIVE)
-if(AXIOM_RENDER_MEMORY_PROFILE STREQUAL "DESKTOP")
+set(AXIOM_RENDER_MEMORY_PROFILE STANDARD CACHE STRING "Internal render working set")
+set_property(CACHE AXIOM_RENDER_MEMORY_PROFILE PROPERTY STRINGS STANDARD DESKTOP CONSERVATIVE)
+set(_axiom_render_standard 512 1536 64)
+if(AXIOM_RENDER_MEMORY_PROFILE STREQUAL "STANDARD")
+    set(_axiom_render_defaults ${_axiom_render_standard})
+elseif(AXIOM_RENDER_MEMORY_PROFILE STREQUAL "DESKTOP")
     set(_axiom_render_defaults 256 512 64)
 elseif(AXIOM_RENDER_MEMORY_PROFILE STREQUAL "CONSERVATIVE")
     set(_axiom_render_defaults 32 96 8)
 else()
-    message(FATAL_ERROR "AXIOM_RENDER_MEMORY_PROFILE must be DESKTOP or CONSERVATIVE")
+    message(FATAL_ERROR "AXIOM_RENDER_MEMORY_PROFILE must be STANDARD, DESKTOP or CONSERVATIVE")
 endif()
 list(GET _axiom_render_defaults 0 _axiom_render_cache)
 list(GET _axiom_render_defaults 1 _axiom_render_shared)
@@ -38,6 +35,11 @@ if(AXIOM_RENDER_ENTRY_MIB GREATER AXIOM_RENDER_CACHE_MIB OR
 endif()
 
 function(axiom_render_memory_compile_definitions target)
+    # Explicit builds with other ceilings keep their original admission bounds.
+    set(configured "${AXIOM_RENDER_CACHE_MIB};${AXIOM_RENDER_SHARED_MIB};${AXIOM_RENDER_ENTRY_MIB}")
+    if(configured STREQUAL _axiom_render_standard)
+        target_compile_definitions(${target} PRIVATE AXIOM_RENDER_STANDARD_POLICY=1)
+    endif()
     target_compile_definitions(${target} PRIVATE
         AXIOM_RENDER_CACHE_MIB=${AXIOM_RENDER_CACHE_MIB}
         AXIOM_RENDER_SHARED_MIB=${AXIOM_RENDER_SHARED_MIB}

@@ -5,7 +5,78 @@
 #include <gtest/gtest.h>
 #include <fstream>
 #include "protobuf_codec_internal.hpp"
+#include "object_store_mutator.hpp"
 using namespace canvas::semantic;
+TEST(CpuErasePreparation, SingleSweepAndMixedItemsPreserveCanonicalBytes) {
+    for (unsigned count : {1U, 7U, 128U, 599U}) {
+        SweptCircleMask sweep;
+        for (unsigned i = 0; i < count; ++i) {
+            const double x = i % 2 ? 42.125 : -0.0;
+            const double y = -3.125 * i;
+            sweep.segments.push_back({{{x, y}, 2.5}, {{42.125 - x, y - 3.125}, 2.5},
+                                      {x, y - 1}, {42.125 - x, y - 2}});
+        }
+        AddEraseMasksOp add;
+        add.items.push_back({ObjectId::fromUint64(7), {{ObjectId::fromUint64(31), sweep}}});
+        add.items.push_back({ObjectId::fromUint64(8), {{ObjectId::fromUint64(32), sweep},
+                                                      {ObjectId::fromUint64(33), sweep}}});
+        Operation op{OperationId{ObjectId::fromUint64(9)}, DocumentId{ObjectId::fromUint64(1)}, 1, 1, add};
+        std::vector<std::vector<std::uint8_t>> pieces;
+        for (std::size_t i = 0; i < add.items.size(); ++i) {
+            auto piece = internal::encodePreparedEraseItem(op, i);
+            ASSERT_TRUE(piece.ok());
+            pieces.push_back(std::move(piece.bytes));
+        }
+        const auto canonical = SemanticCodec::encodeProtobufOperation(op);
+        const auto framed = internal::framePreparedEraseOperation(op, pieces);
+        ASSERT_TRUE(canonical.ok());
+        ASSERT_TRUE(framed.ok());
+        EXPECT_EQ(framed.bytes, canonical.bytes);
+    }
+}
+
+TEST(CpuErasePreparation, ReservationTakesOnlyThePrivateValidatedReplacement) {
+    IndexedObjectStore store;
+    AppliedOperationLedger ledger;
+    SemanticGenerationState generation;
+    CanonicalCommitClock clock{RuntimeEpoch{1}};
+    OperationEngine engine;
+    ObjectRecord object;
+    object.id = ObjectId::fromUint64(8);
+    object.kind = ObjectKind::kVectorStroke;
+    object.kind_version = 3;
+    object.placement.order_key = OrderKey{{128}};
+    CompactStrokeContent compact;
+    compact.stroke.knots = {{1,1,32768}, {4,4,32768}};
+    object.content = compact;
+    Operation insert{OperationId{ObjectId::fromUint64(9)}, DocumentId{ObjectId::fromUint64(1)},
+                     1, 3, AddStrokeOp{object}};
+    ASSERT_EQ(engine.apply(insert, ApplySource::kLocalInteraction, store, ledger, generation, clock).disposition,
+              ApplyDisposition::kApplied);
+    SweptCircleMask sweep;
+    sweep.segments = {{{{1,1},2},{{4,4},2},{2,2},{3,3}}};
+    Operation erase{OperationId{ObjectId::fromUint64(10)}, insert.document_id, 1, 1,
+                    AddEraseMasksOp{{{object.id, {{ObjectId::fromUint64(11), sweep}}}}}};
+    auto prepared = engine.prepare(erase, {store, ledger});
+    ASSERT_TRUE(prepared.plan);
+    auto& plan = *prepared.plan;
+    ASSERT_EQ(plan.replacements.size(), 1U);
+    plan.replacements.front().placement.order_key = OrderKey{{129}};
+    EXPECT_FALSE(internal::ObjectStoreMutator::takeEraseReplacement(store, plan));
+    plan.replacements.front().placement = object.placement;
+    auto* storage = plan.replacements.front().erase_masks.data();
+    auto reserved = internal::ObjectStoreMutator::takeEraseReplacement(store, plan);
+    ASSERT_TRUE(reserved);
+    EXPECT_FALSE(internal::ObjectStoreMutator::takeEraseReplacement(store, plan));
+    EXPECT_TRUE(store.find(object.id)->erase_masks.empty());
+    const auto expected = SemanticCodec::encodeProtobufOperation(erase);
+    ASSERT_TRUE(expected.ok());
+    EXPECT_EQ(SemanticCodec::encodeProtobufOperation(plan.operation).bytes, expected.bytes);
+    reserved->publish();
+    EXPECT_EQ(store.find(object.id)->erase_masks.data(), storage);
+    EXPECT_TRUE(internal::ObjectStoreMutator::indexMatchesRebuild(store));
+}
+
 TEST(CpuErasePreparation, ProgressWitnessIsBoundedAndStagedBytesMatchSequentialApply){
  IndexedObjectStore stagedStore,referenceStore;AppliedOperationLedger stagedLedger,referenceLedger;
  SemanticGenerationState generation,referenceGeneration;CanonicalCommitClock clock{RuntimeEpoch{1}},referenceClock{RuntimeEpoch{1}};OperationEngine engine;
@@ -20,6 +91,24 @@ TEST(CpuErasePreparation, ProgressWitnessIsBoundedAndStagedBytesMatchSequentialA
   payload.items.push_back({object.id,{{ObjectId::fromUint64(30+i),sweep}}});
  }
  const Operation erase{OperationId{ObjectId::fromUint64(40)},document,1,1,payload};
+ for(std::size_t i=0;i<payload.items.size();++i){
+  Operation one{erase.id,document,1,1,AddEraseMasksOp{{payload.items[i]}}};
+  auto single=internal::encodePreparedEraseItem(one,0);
+  auto aggregate=internal::encodePreparedEraseItem(erase,i);
+  ASSERT_TRUE(single.ok());ASSERT_TRUE(aggregate.ok());
+  EXPECT_EQ(single.bytes,aggregate.bytes);
+  EXPECT_FALSE(internal::encodePreparedEraseItem(one,1).ok());
+ }
+ // A target batch is still a single uncommitted operation. Dropping it
+ // must leave every item eligible for the independent one-at-a-time run.
+ {
+  auto batch=engine.prepareErase(erase,stagedStore,stagedLedger,generation,clock);ASSERT_TRUE(batch);
+  ASSERT_TRUE(batch->advance(2,1000000));
+  EXPECT_EQ(batch->progress().target,2U);
+  EXPECT_FALSE(batch->ready());
+  for(const auto& item:payload.items)EXPECT_TRUE(stagedStore.find(item.object_id)->erase_masks.empty());
+  EXPECT_EQ(generation.current().value(),3U);
+ }
  auto prepared=engine.prepareErase(erase,stagedStore,stagedLedger,generation,clock);ASSERT_TRUE(prepared);
  const auto initial=prepared->progress();ASSERT_TRUE(prepared->advance(1,0));EXPECT_EQ(prepared->progress(),initial);
  ASSERT_TRUE(prepared->advance(0,8000));EXPECT_EQ(prepared->progress(),initial);

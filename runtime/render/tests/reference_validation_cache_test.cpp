@@ -3,6 +3,7 @@
 #undef main
 #include "canvas/foundation/internal/reference_validation_metrics.hpp"
 #include "../src/reference_validation_cache.hpp"
+#include "../src/skia_render_cache_internal.hpp"
 #include "../src/transient_display_state.hpp"
 #include "../src/cpu_worker_protocol.hpp"
 #include "../src/cpu_local_exact.hpp"
@@ -94,7 +95,42 @@ nlohmann::json validationPressure(){
  require(validateReferencePlan(plan,&cache,HistoryValidationPolicy::kPublishedImmutable).code==BackendSubmissionCode::kAccepted&&!validationFailAllocation,"optionalallocationfailurechangedvalidation");cache.clear();require(budget->used()==0,"allocationfailureleakedquota");
  return {{"churn_twice_entries",true},{"retained_sources_charged",true},{"optional_quota_denial_fullcheck_accepted",true},{"optional_allocation_failure_fullcheck_accepted",true},{"budget_owner_switch_release",true},{"cacheoff_fullparity",true},{"resident_peak",used}};
 }
+void verifyStandardReclamation(){
+ constexpr std::size_t mib = 1024U*1024U;
+ constexpr std::size_t waterline = 1024U*mib;
+ // Also exercise this threshold in deliberately constrained fixture builds.
+ RenderCacheOptions limits;
+ limits.maxBytes=512*mib;
+ limits.sharedMaxBytes=1536*mib;
+ limits.maxEntryBytes=64*mib;
+ limits.standardPolicy=true;
+ SkiaRenderer renderer;
+ require(renderer.setRenderCacheOptions(limits),"standard renderer policy");
+ auto plan=validationPlan(1);
+ ValidationTarget target;
+ target.resize(256,128);
+ require(renderer.renderFrame(target,plan).code==BackendSubmissionCode::kAccepted,"pressure setup");
+ const auto original=validationPixels(target.surface);
+ const auto resident=renderer.managedResourceBytes();
+ require(resident && resident<waterline-1,"no derived source to reclaim");
+ // Charge leases, never allocate a GiB of test memory.
+ const auto pinned=waterline-1-resident;
+ auto hold=renderer.reserveCpuPendingMetadata(pinned);
+ require(hold.has_value(),"could not pin pending work");
+ renderer.serviceResourceRetirements();
+ require(renderer.managedResourceBytes()==waterline-1,"premature pressure cleanup");
+ auto edge=renderer.reserveCpuPendingMetadata(1);
+ require(edge.has_value(),"pressure edge");
+ renderer.serviceResourceRetirements();
+ require(renderer.managedResourceBytes()>=pinned+1 && renderer.managedResourceBytes()<waterline,
+         "pressure must trim derived resources while retaining active leases");
+ hold.reset();edge.reset();
+ require(renderer.managedResourceBytes()<resident,"retained pressure leases");
+ require(renderer.renderFrame(target,plan).code==BackendSubmissionCode::kAccepted &&
+         validationPixels(target.surface)==original,"rebuild after reclamation changed pixels");
+}
 nlohmann::json validationRaster(){
+ verifyStandardReclamation();
  auto base=validationPlan(2);auto list=base.referenceDrawList;for(auto& e:list.entries){e.presentationEraseMasks={e.record.eraseMasks[0]};e.presentationOpacity=.6F;}
  nlohmann::json rows=nlohmann::json::array();
  for(unsigned dpr:{1,2,4}){FrameState f{base.frame.viewId,base.frame.camera,base.frame.worldViewport,{256,128,256*dpr,128*dpr,float(dpr),1},base.frame.sceneGeneration,base.frame.sceneReadToken,base.frame.surfaceGeneration,base.frame.metricsGeneration,base.frame.frameId,base.frame.viewportClip};
@@ -106,6 +142,74 @@ nlohmann::json validationRaster(){
    if(i)require(metrics::counts.bodyCalls==0&&metrics::counts.maskArrays==0&&metrics::counts.bodyHits>0&&metrics::counts.historyHits>0,"actual renderer failed proof reuse");}
   require(uncached.renderFrame(reference,plan).code==BackendSubmissionCode::kAccepted,"uncached realRasterframe");
   require(validationPixels(actual.surface)==validationPixels(reference.surface),"cached Raster pixels changed");
+  {
+   ValidationTarget isolated;isolated.resize(256*dpr,128*dpr);
+   ValidationTarget borrowed;borrowed.resize(256*dpr,128*dpr);
+   SkiaRenderer slicing,control;
+   // Only the exact retained, immutable plan may skip validation on a later slice.
+   const auto retained=std::make_shared<const FramePlan>(plan);
+   {
+    auto storage=std::make_unique<internal::SkiaRenderCache>();
+    auto& retainedCache=*storage;
+    retainedCache.budget=std::make_shared<resources::ResourceBudgetManager>(
+        resources::BudgetLimits{64*1024*1024,128*1024*1024});
+    auto admit=[&](const auto& owner) {
+     retainedCache.begin(*retained,&isolated,*isolated.surface,0,{},false,
+                         RenderTargetBackend::kRaster,owner);
+     return retainedCache.sourcePool->statistics();
+    };
+    const auto first=admit(retained);
+    require(first.admissions>0,"no source leases for the retained frame");
+    const auto retry=admit(retained);
+    require(retry.hits==first.hits && retry.admissions==first.admissions &&
+            retry.bytes==first.bytes,"immutable retry re-acquired sources");
+    // Same address under different ownership cannot inherit the proof.
+    const std::shared_ptr<const FramePlan> alias(retained.get(),[](const auto*){});
+    const auto foreign=admit(alias);
+    require(foreign.hits>retry.hits,"foreign plan owner inherited source proof");
+    const auto unowned=admit(std::shared_ptr<const FramePlan>{});
+    require(unowned.hits>foreign.hits,"borrowed frame inherited source proof");
+    admit(retained);
+    retainedCache.sourcePool=std::make_shared<internal::SourceRetentionPool>();
+    require(admit(retained).admissions>0,"changed pool inherited source proof");
+    retainedCache.clear();
+    const auto cleared=retainedCache.sourcePool->statistics();
+    require(admit(retained).admissions>cleared.admissions,"cleared frame inherited source proof");
+   }
+   RenderPreparationBudget allowance;
+   allowance.maxGroups=1000;allowance.maxMicroseconds=10000000;allowance.maxCoverageSteps=1000000;
+   auto retainedDraw=[&](const auto& owned){
+    return slicing.renderRetainedFrame(isolated,owned,nullptr,&allowance);
+   };
+   for(int i=0;i<2000;++i){
+    const auto r=retainedDraw(retained);
+    require(control.renderFrame(borrowed,*retained,nullptr,&allowance).code==r.code,"changed slice boundary");
+    if(r.code==BackendSubmissionCode::kAccepted)break;
+    require(i<1999&&r.code==BackendSubmissionCode::kRetry,"retained preparation failed");
+   }
+   const auto drawCount=retained->referenceDrawList.entries.size();
+   // The raster draw still validates once. Only the redundant prepass may disappear.
+   metrics::counts={};
+   require(retainedDraw(retained).code==BackendSubmissionCode::kAccepted&&
+           !metrics::counts.bodyCalls&&!metrics::counts.maskArrays&&
+           metrics::counts.bodyHits==drawCount&&metrics::counts.activeSegments==128*drawCount,"retained canonical validation repeated");
+   require(control.renderFrame(borrowed,*retained,nullptr,&allowance).code==BackendSubmissionCode::kAccepted,
+           "borrowed prepared reference did not finish");
+   require(validationPixels(isolated.surface)==validationPixels(borrowed.surface),"retained Raster pixels changed");
+   auto duplicate=plan.referenceDrawList;
+   duplicate.entries[1].record.objectId=duplicate.entries[0].record.objectId;
+   const auto other=std::make_shared<const FramePlan>(plan.frame,std::move(duplicate));
+   const auto count=isolated.presentCount();
+   require(retainedDraw(other).code==BackendSubmissionCode::kRejected&&isolated.presentCount()==count,
+           "different traversal with same frame stamps inherited proof");
+   require(retainedDraw(std::shared_ptr<const FramePlan>{}).code==BackendSubmissionCode::kRejected,
+           "missing immutable demand accepted");
+   slicing.clearRenderCache();metrics::counts={};
+   const auto fresh=retainedDraw(retained);
+   require(fresh.code==BackendSubmissionCode::kAccepted&&
+           validationPixels(isolated.surface)==validationPixels(borrowed.surface),"rebuilt retained Raster changed");
+   require(metrics::counts.bodyCalls>0,"cleared renderer reused validation proof");
+  }
   EditingOverlay overlay{plan.frame};require(renderer.renderTransientOverlay(actual,plan,&overlay).code==BackendSubmissionCode::kAccepted,"actual transientroute");
   require(uncached.renderTransientOverlay(reference,plan,&overlay).code==BackendSubmissionCode::kAccepted,"uncachedtransientroute");require(validationPixels(actual.surface)==validationPixels(reference.surface),"transient mask pixels changed");
   auto badEntry=plan.referenceDrawList.entries[0];std::get<semantic::SweptCircleMask>(badEntry.presentationEraseMasks[0].geometry).segments[0].p0.radius=0;auto bad=changedEntry(plan,badEntry);

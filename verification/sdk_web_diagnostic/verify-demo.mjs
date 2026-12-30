@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {chromium} from '../node_modules/playwright/index.mjs';
 import {readBoardFile} from './board-file.mjs';
+import {verifyWebResourcePolicy} from './web-resource-policy.mjs';
 
 const [url, output, mode] = process.argv.slice(2);
 const diagnosticsOnly = mode === '--diagnostics-only';
@@ -125,6 +126,16 @@ try {
 
   await page.goto(url);
   await waitForObjects(0);
+  // Keep the synthetic platform hints in a separate document, away from the Demo.
+  const policyPage = await browser.newPage({ignoreHTTPSErrors: true});
+  try {
+    const sandbox = new URL('./policy-check.html', page.url()).href;
+    await policyPage.route(sandbox, route => route.fulfill({contentType: 'text/html', body: '<!doctype html><body>'}));
+    await policyPage.goto(sandbox);
+    await policyPage.evaluate(verifyWebResourcePolicy, new URL('./axiom.mjs', page.url()).href);
+  } finally {
+    await policyPage.close();
+  }
   const profiles = await page.evaluate(async () => {
     const {createRuntime, createController} = await import('./axiom.mjs');
     const mount = document.createElement('div');

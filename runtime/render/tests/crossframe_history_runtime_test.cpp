@@ -66,8 +66,8 @@ int main(int argc,char**argv){try{
   frame();
  };
  for(roundNumber=0;roundNumber<rounds;++roundNumber){
-  // G5NativePendingErase separately verifies rejection at eight occupied
-  // slots. Only pace the producer between pairs, before either Down is sent.
+  // Preserve the eight-slot producer window of this historical workload.
+  // G5NativePendingErase separately exercises the full native queue.
   constexpr std::size_t capacity = 8, contactsPerPair = 2;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
   unsigned admissionFrames = 0;

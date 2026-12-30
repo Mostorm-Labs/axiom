@@ -45,7 +45,7 @@ struct TransientDisplayIdentity final {
     std::shared_ptr<const void> owner;
     std::uint64_t revision=0,inputRevision=0;
     struct Contribution {std::uint64_t session=0,samples=0;bool operator==(const Contribution&)const=default;};
-    std::array<Contribution,8> contributions{};
+    std::array<Contribution,RenderCacheOptions::maxPendingIntents> contributions{};
     std::size_t contributionCount=0;
     bool matches(const TransientDisplayIdentity& b)const noexcept {
         return owner&&owner.get()==b.owner.get()&&!owner.owner_before(b.owner)&&!b.owner.owner_before(owner)&&((contributionCount||b.contributionCount)?contributionCount==b.contributionCount&&contributions==b.contributions:revision==b.revision&&inputRevision==b.inputRevision);
@@ -67,6 +67,10 @@ class SkiaRenderer final {
         SkiaSurfaceProvider& provider, const FramePlan& plan,
         const EditingOverlay* selectionOverlay = nullptr,
         const RenderPreparationBudget* preparation = nullptr);
+    // Deferred canonical slices only. A borrowed plan is never a retry proof.
+    [[nodiscard]] BackendSubmissionResult renderRetainedFrame(
+        SkiaSurfaceProvider&, const std::shared_ptr<const FramePlan>&,
+        const EditingOverlay*, const RenderPreparationBudget*);
     // Approximate navigation feedback only; never a canonical coverage receipt.
     [[nodiscard]] BackendSubmissionResult renderNavigation(
         SkiaSurfaceProvider&, const CanonicalViewportTransform&, const FrameState&,
@@ -200,6 +204,10 @@ class SkiaRenderer final {
         bool native, bool& retry) noexcept;
     bool drawPreviewContours(SkiaSurfaceProvider&, SkSurface&, const PreviewGeometry&,
                             const PreviewStyleOverride&, bool soleV4, const internal::MaterialPreviewFrame&);
+    [[nodiscard]] BackendSubmissionResult renderCanonical(
+        SkiaSurfaceProvider&, const FramePlan&, const EditingOverlay*,
+        const RenderPreparationBudget*, const std::shared_ptr<const FramePlan>&);
+    std::weak_ptr<const FramePlan> validatedDemand_;
     internal::ReferenceValidationCache* validationService() const noexcept;
     mutable std::shared_ptr<internal::ReferenceValidationCache> validationProofs_;
     std::shared_ptr<internal::GpuResourceRetirement> gpuRetirements_;

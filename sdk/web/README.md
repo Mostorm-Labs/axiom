@@ -265,6 +265,37 @@ the bytes currently charged to the canonical and preview renderer budgets as
 decimal strings. The Controller methods are asynchronous.
 See the [cross-platform diagnostics contract](../../docs/planning/sdk/diagnostic-cache-profiles.md)
 for limits and startup semantics.
+
+### Default resource limits
+
+The standard Web and native SDKs use the same resource policy for new
+documents and snapshot restores. This includes Web SDKs embedded in Electron
+and WebView. Platform hints, reported memory, screen size and zoom have no
+effect on policy selection. An explicit diagnostic profile takes precedence.
+For the implicit policy, `readCacheProfile()` reports `default` and the three
+effective cache limits in bytes.
+
+| Resource | Limit |
+| --- | ---: |
+| Shared managed resources | 1536 MiB |
+| Reclaim unused derived data at owner service | 1024 MiB |
+| Optional cache | 512 MiB |
+| Single optional entry | 64 MiB |
+| Pending local intents | 32 |
+| Ordered eraser contributions in a transient frame | 32 |
+| Concurrent work grants | 48 |
+| One work grant | 80 MiB |
+| Main WebAssembly linear memory | 2048 MiB |
+
+Each renderer charges work on demand. Reclamation can release cached validation
+proofs and unpinned geometry. Queued inputs, document history and in-flight GPU
+resources retain their owners. Actual allocation can fail before a limit is
+reached. The main module, the 64 MiB CPU worker, the host and the graphics
+driver account for memory separately. An accepted input can still be waiting
+for ordered commit or presentation.
+
+### Demo sizing
+
 The demo canvas fills the viewport; tools, properties and status float above it
 and do not change its metrics. A mount resize reveals/clips the current pixels
 at their existing logical scale and origin. The SDK coalesces continuous resize

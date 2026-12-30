@@ -21,15 +21,17 @@ class MemoryProfileTests(unittest.TestCase):
             output = root / 'effective.json'
             return cp, json.loads(output.read_text()) if output.exists() else None
 
-    def test_desktop_default_and_native_mobile_conservative(self):
-        for system, expected in [(None, [256, 512, 64]), ('Emscripten', [256, 512, 64]),
-                                 ('Android', [32, 96, 8]), ('iOS', [32, 96, 8])]:
+    def test_same_default_for_all_targets(self):
+        for system in (None, 'Emscripten', 'Windows', 'Android', 'iOS', 'Darwin', 'Linux'):
             with self.subTest(system=system):
                 cp, actual = self.configure(system=system)
                 self.assertEqual(cp.returncode, 0, cp.stderr)
-                self.assertEqual(actual, expected)
+                self.assertEqual(actual, [512, 1536, 64])
 
     def test_explicit_conservative_and_legacy_cache_override(self):
+        cp, values = self.configure(['-DAXIOM_RENDER_MEMORY_PROFILE=DESKTOP'])
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+        self.assertEqual(values, [256, 512, 64])
         cp, values = self.configure(['-DAXIOM_RENDER_MEMORY_PROFILE=CONSERVATIVE'])
         self.assertEqual(cp.returncode, 0, cp.stderr)
         self.assertEqual(values, [32, 96, 8])
@@ -48,7 +50,7 @@ class MemoryProfileTests(unittest.TestCase):
                     self.assertNotEqual(cp.returncode, 0)
         for flags in [
             ['-DAXIOM_RENDER_MEMORY_PROFILE=unknown'],
-            ['-DAXIOM_RENDER_CACHE_MIB=513'],
+            ['-DAXIOM_RENDER_CACHE_MIB=1537'],
             ['-DAXIOM_RENDER_CACHE_MIB=32', '-DAXIOM_RENDER_ENTRY_MIB=64'],
             ['-DAXIOM_RENDER_SHARED_MIB=32'],
         ]:
