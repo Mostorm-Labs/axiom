@@ -13,7 +13,10 @@ Android, CI and infrastructure. Apple-related paths select the Linux G0 logical
 Apple contract; PRs do not build or run native Apple software. The planner
 projects historical and trusted-base Mac obligations out of the dispatch and
 keeps the other platform lanes and target receipts. It rejects Mac lanes and
-Mac target groups at the final gate. A qualifying version PR remains Web-only.
+Mac target groups at the final gate. A qualifying version PR remains Web-only
+only when all changed files can be reconstructed as version metadata from the
+trusted base. Other edits retain their ordinary checks even if the title and
+branch match the version PR convention.
 CLI uses Windows; Skia PR consumer smoke uses Windows, Web and Android. No PR
 starts the reviewed Apple controller or hosted capacity recovery workflow.
 
