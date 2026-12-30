@@ -25,6 +25,7 @@ HOSTED = {
     'g0': ('sdk / release-conformance / hosted', 'sdk-route.yml'),
     'config': ('sdk / credentials', 'sdk-execute.yml'),
     'identity': ('sdk / identity', 'sdk-execute.yml'),
+    'source': ('sdk / source-auto / verify', 'release-source-auto.yml'),
 }
 
 

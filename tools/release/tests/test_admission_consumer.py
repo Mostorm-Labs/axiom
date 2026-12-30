@@ -92,3 +92,20 @@ class AdmissionConsumer(unittest.TestCase):
             with self.assertRaises(ValueError):
                 admission_consumer.consume(self.event, json.dumps(self.proof), api=lambda _: None,
                                            recipient=self.proof['recipient'], role='publisher')
+
+    def test_automatic_source_is_isolated_from_legacy_callers(self):
+        root = Path(__file__).resolve().parents[3]/'.github/workflows'
+        sdk = (root/'sdk-execute.yml').read_text()
+        source = sdk.split('  source-auto:\n', 1)[1].split('  regression-proof:\n', 1)[0]
+        self.assertIn('uses: ./.github/workflows/release-source-auto.yml', source)
+        self.assertIn('admission_proof: ${{ inputs.admission_proof }}', source)
+        credentials = sdk.split('  credentials:\n', 1)[1].split('  identity:\n', 1)[0]
+        self.assertIn('needs: [source, source-auto]', credentials)
+        self.assertIn("needs.source-auto.result == 'success'", credentials)
+        self.assertIn("needs.source.result == 'success'", credentials)
+        auto = (root/'release-source-auto.yml').read_text()
+        self.assertIn('python3 -m tools.release.admission_consumer source', auto)
+        self.assertIn("vars.AXIOM_RELEASE_SHADOW == 'true'", auto)
+        self.assertNotIn('secrets.', auto)
+        legacy = (root/'release-source.yml').read_text()
+        self.assertNotIn('admission_consumer', legacy)

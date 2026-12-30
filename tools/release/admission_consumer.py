@@ -13,7 +13,7 @@ from tools.release.github_read import GitHubRead
 
 
 def consume(event, raw, *, api, recipient, role='config'):
-    if role not in ('config', 'identity') or not isinstance(raw, str) or len(raw) > 8192:
+    if role not in ('source', 'config', 'identity') or not isinstance(raw, str) or len(raw) > 8192:
         raise ValueError('Invalid admission proof')
     try:
         proof = json.loads(raw)

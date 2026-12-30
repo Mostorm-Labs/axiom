@@ -56,7 +56,9 @@ concurrency:
 
 jobs:
   source:
-    if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/tags/v2.10.12'
+    if: >-
+      !(github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true') &&
+      (github.event_name != 'workflow_dispatch' || github.ref != 'refs/tags/v2.10.12')
     permissions:
       contents: read
       actions: read
@@ -64,6 +66,15 @@ jobs:
     with:
       entry: sdk
       revision: ${{ inputs.reviewed_sha }}
+  source-auto:
+    if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/release-source-auto.yml
+    with:
+      admission_proof: ${{ inputs.admission_proof }}
   regression-proof:
     outputs:
       evidence: ${{ needs.full-regression.outputs.evidence }}
@@ -591,8 +602,12 @@ jobs:
             core.setOutput('proof',proof)
 
   credentials:
-    needs: source
-    if: ${{ !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/tags/v2.10.8' && inputs.publish_release && inputs.protocol_publish) }}
+    needs: [source, source-auto]
+    if: >-
+      !cancelled() &&
+      !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/tags/v2.10.8' && inputs.publish_release && inputs.protocol_publish) &&
+      ((github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true' && needs.source-auto.result == 'success') ||
+       ((github.event_name != 'push' || vars.AXIOM_RELEASE_SHADOW != 'true') && needs.source.result == 'success'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
