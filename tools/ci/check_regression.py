@@ -14,7 +14,8 @@ def check(jobs, env):
     expected = dict.fromkeys(REQUIRED, 'success')
     staged = env.get('STAGED') == 'true'
     if staged:
-        if env.get('GITHUB_EVENT_NAME') != 'push':
+        if (env.get('GITHUB_EVENT_NAME') != 'push'
+                and not (env.get('SHADOW') == 'true' and env.get('GITHUB_EVENT_NAME') == 'workflow_dispatch')):
             return None
         expected.update(dict.fromkeys(('web', 'windows', 'apple', 'native'), 'skipped'))
     target = jobs['route_mac'].get('outputs', {}).get('target')

@@ -27,6 +27,14 @@ test('later automatic attempt requires regression from the same attempt',async()
   args.github.rest.actions.listJobsForWorkflowRunAttempt=async()=>({data:{total_count:1,jobs:[job]}})
   await assert.rejects(wait(args),/Unrelated regression proof/)
 })
+test('admitted tag dispatch waits on its own regression',async()=>{
+  const args=fixture({runChange:{event:'workflow_dispatch'}})
+  args.context={...context,eventName:'workflow_dispatch'}
+  args.auto=true
+  assert.equal(await wait(args),['common',42,1,sha,ref].join(':'))
+  args.auto=false
+  await assert.rejects(wait(args))
+})
 test('failure, cancellation, stale results and drift never authorize',async()=>{
   for (const change of [{conclusion:'failure'},{conclusion:'cancelled'},{run_attempt:2},{head_sha:'b'.repeat(40)},
     {runner_id:0},{steps:[]},{steps:[{...job.steps[0],conclusion:'skipped'}]}])

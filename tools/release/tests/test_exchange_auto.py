@@ -69,6 +69,13 @@ class AutomaticExchange(unittest.TestCase):
                 patch('tools.release.candidate.contract', return_value='fixture'):
             self.assertEqual(exchange.binding('web', {'x.zip':'d'*64})['attempt'], 2)
 
+    def test_admitted_tag_dispatch_uses_automatic_producer(self):
+        self.assertTrue(self.check(self.env | {'GITHUB_EVENT_NAME':'workflow_dispatch'}))
+        with patch.object(trusted_run, 'event_from_environment', return_value=self.event), \
+                patch.object(trusted_run, 'admit', side_effect=ValueError('invalid dispatch inputs')), \
+                patch('tools.release.github_read.GitHubRead'):
+            self.assertFalse(exchange.automatic_producer(self.env | {'GITHUB_EVENT_NAME':'workflow_dispatch'}, 'web'))
+
     def test_verifier_requires_a_live_same_run_hosted_assignment(self):
         env = self.env | {'GITHUB_JOB':'verify-release', 'AXIOM_AUTO_VERIFY':'true'}
         with patch.object(trusted_run, 'event_from_environment', return_value=self.event), \

@@ -70,11 +70,12 @@ def validate(*, identity, run, jobs, total_count):
 def collect(event, *, api):
     """Authenticate a live tag run and derive facts from its complete job list."""
     import re
-    from tools.release import recovery_state, tag_admission, trusted_run, version_release
+    from tools.release import recovery_state, retry_event, tag_admission, trusted_run, version_release
     try:
         sha, ref, control = event['sha'], event['ref'], event['control_sha']
+        retry_event.validate(event['event'], sha, event.get('dispatch_inputs'))
         if (event['repository'] != tag_admission.REPOSITORY or event['repository_id'] != 1306396623
-                or event['event'] != 'push' or event['deleted'] is not False or event['forced'] is not False
+                or event['event'] not in ('push', 'workflow_dispatch') or event['deleted'] is not False or event['forced'] is not False
                 or not isinstance(sha, str) or not re.fullmatch(tag_admission.SHA, sha)
                 or not isinstance(control, str) or not re.fullmatch(tag_admission.SHA, control)
                 or not isinstance(ref, str) or not re.fullmatch('refs/tags/v' + tag_admission.SEMVER, ref)

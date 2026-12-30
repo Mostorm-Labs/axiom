@@ -12,7 +12,7 @@ def automatic(e):
     try:
         proof = json.loads(e.get('AXIOM_ADMISSION_PROOF', ''))
         return bool(
-            e.get('AXIOM_AUTO_APPLE') == 'true' and e.get('GITHUB_EVENT_NAME') == 'push'
+            e.get('AXIOM_AUTO_APPLE') == 'true' and e.get('GITHUB_EVENT_NAME') in ('push', 'workflow_dispatch')
             and re.fullmatch(r'refs/tags/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}', ref)
             and re.fullmatch('[0-9a-f]{40}', sha) and re.fullmatch('[0-9a-f]{40}', e.get('CONTROL_SHA', ''))
             and re.fullmatch('[0-9a-f]{40}', e.get('AXIOM_NATIVE_TREE', ''))

@@ -18,14 +18,14 @@ def stage(environ):
     version = ref.removeprefix('refs/tags/v')
     run, attempt, build = (int(environ[name]) for name in
                            ('GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_RUN_NUMBER'))
-    if (environ['GITHUB_EVENT_NAME'] != 'push' or environ['GITHUB_JOB'] != 'verify-release'
+    if (environ['GITHUB_EVENT_NAME'] not in ('push', 'workflow_dispatch') or environ['GITHUB_JOB'] != 'verify-release'
             or environ['GITHUB_REPOSITORY'] != 'Mostorm-Labs/axiom'
             or environ['GITHUB_REPOSITORY_ID'] != '1306396623'
             or environ['AXIOM_BUILD_NUMBER'] != str(build) or attempt < 1
             or environ['RUNNER_ENVIRONMENT'] != 'github-hosted' or environ['RUNNER_OS'] != 'Linux'
             or not re.fullmatch(r'[1-9][0-9]*', environ['GITHUB_RUN_ID'])):
         raise ValueError('Invalid manifest staging context')
-    identity = dict(repository_id=1306396623, event='push', actor=environ['GITHUB_ACTOR'],
+    identity = dict(repository_id=1306396623, event=environ['GITHUB_EVENT_NAME'], actor=environ['GITHUB_ACTOR'],
                     actor_id=int(environ['GITHUB_ACTOR_ID']), triggering_actor=environ['GITHUB_TRIGGERING_ACTOR'],
                     authorized=True, attempt=attempt, run=run, build=build, sha=sha,
                     main_contains_sha=True, tag_sha=sha, ref=ref, version=version)

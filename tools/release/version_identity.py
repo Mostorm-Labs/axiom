@@ -61,7 +61,7 @@ def require_fresh_build(env):
     # This is a build-only mode selector. Publication independently requires
     # authenticated same-attempt source, job, regression and artifact evidence.
     attempt = env.get('GITHUB_RUN_ATTEMPT', '1')
-    automatic = (env.get('GITHUB_EVENT_NAME') == 'push'
+    automatic = (env.get('GITHUB_EVENT_NAME') in ('push', 'workflow_dispatch')
                  and env.get('GITHUB_REPOSITORY') == 'Mostorm-Labs/axiom'
                  and env.get('GITHUB_REPOSITORY_ID') == '1306396623'
                  and bool(re.fullmatch('refs/tags/v' + SEMVER, env.get('GITHUB_REF', '')))

@@ -72,7 +72,7 @@ def split_identity(repo, revision, env):
     automatic = env.get("AXIOM_AUTO_APPLE") == "true"
     if ((automatic and not apple_release(env))
             or (not automatic and (not regression_check(env) or env.get("GITHUB_REF_PROTECTED") != "true"))
-            or env.get("GITHUB_EVENT_NAME") != "push"
+            or (env.get("GITHUB_EVENT_NAME") != "push" and not (automatic and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"))
             or not re.fullmatch(r"[1-9][0-9]*", env.get("GITHUB_RUN_ATTEMPT", ""))
             or (not automatic and env.get("GITHUB_RUN_ATTEMPT") != "1")
             or env.get("AXIOM_REGRESSION_SHA") != revision

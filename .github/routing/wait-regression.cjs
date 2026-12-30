@@ -3,7 +3,8 @@
 module.exports = async function waitRegression({github, context, build, sleep, rounds=120, auto=false, attempt=1}) {
   const repo = context.repo
   const {ref, sha, runId, actor, eventName} = context
-  if (repo.owner !== 'Mostorm-Labs' || repo.repo !== 'axiom' || eventName !== 'push' ||
+  if (repo.owner !== 'Mostorm-Labs' || repo.repo !== 'axiom' ||
+      !(eventName === 'push' || (auto && eventName === 'workflow_dispatch')) ||
       typeof auto !== 'boolean' || (!auto && actor !== 'luckievan') ||
       (auto && !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(actor || '')) ||
       !/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(ref) ||
@@ -13,7 +14,7 @@ module.exports = async function waitRegression({github, context, build, sleep, r
     throw Error('Untrusted regression request')
   const actions = github.rest.actions
   function checkRun(run) {
-    if (run.id !== runId || run.path !== '.github/workflows/sdk-preview-release.yml' || run.event !== 'push' ||
+    if (run.id !== runId || run.path !== '.github/workflows/sdk-preview-release.yml' || run.event !== eventName ||
         run.run_attempt !== attempt || run.run_number !== build || run.head_sha !== sha || run.head_branch !== ref.slice(10) ||
         run.repository?.id !== 1306396623 || run.head_repository?.id !== 1306396623 ||
         run.actor?.login !== actor || run.triggering_actor?.login !== actor ||

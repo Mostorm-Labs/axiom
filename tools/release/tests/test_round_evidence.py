@@ -79,6 +79,12 @@ class RoundEvidence(unittest.TestCase):
         identity, facts = round_evidence.collect(event, api=api)
         self.assertEqual(identity['run'], 42)
         self.assertEqual(facts['g0']['build'], 250)
+        dispatch = event | {'event':'workflow_dispatch', 'dispatch_inputs':{'publish_release':'true', 'reviewed_sha':sha}}
+        values['actions/runs/42']['event'] = 'workflow_dispatch'
+        self.assertEqual(round_evidence.collect(dispatch, api=api)[0]['event'], 'workflow_dispatch')
+        with self.assertRaises(ValueError):
+            round_evidence.collect(dispatch | {'dispatch_inputs':{'publish_release':'false', 'reviewed_sha':sha}}, api=api)
+        values['actions/runs/42']['event'] = 'push'
         values['collaborators/alice/permission']['permission'] = 'write'
         with self.assertRaises(ValueError):
             round_evidence.collect(event, api=api)

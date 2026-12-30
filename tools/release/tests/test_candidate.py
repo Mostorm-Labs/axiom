@@ -62,6 +62,8 @@ class Candidate(TestCase):
         source = dict(run=int(RUN), attempt=2, sha=SHA, ref=TAG, build=71)
         env['SOURCE_PROOF'] = json.dumps(source)
         self.assertEqual(check_regression.check(jobs, env), 'common:' + PROOF.replace(':1:', ':2:'))
+        self.assertEqual(check_regression.check(jobs, env | {'GITHUB_EVENT_NAME':'workflow_dispatch'}),
+                         'common:' + PROOF.replace(':1:', ':2:'))
         env['SOURCE_PROOF'] = json.dumps(source | {'attempt':1})
         self.assertIsNone(check_regression.check(jobs, env))
 
