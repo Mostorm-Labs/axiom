@@ -188,6 +188,10 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False, f
                 if route["rollout"] == "compare":
                     held.update(item["lanes"])
                     fallback.append("comparison only: " + route["owner"])
+            if not frozen and item["rule"] == "reviewed handoff rotation":
+                # Run SDKAppleHost on the actual handoff tree in both planners.
+                additions.update(targets.expand_tasks({"metal", "apple-host"}))
+                reason = "reviewed handoff rotation requires SDKAppleHost execution"
             suites = targets.mac_consumers.route(
                 git, (base, ancestor, head, merge), item, checks, additions, reductions)
             additions.update(suites)
