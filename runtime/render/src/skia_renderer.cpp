@@ -413,7 +413,7 @@ struct SkiaRenderer::NavigationCache final {
     bool prepareEraseBackdrop(const ErasePreview& preview, const FramePlan& plan,
                               SkCanvas& canvas, SkiaRenderer& owner, internal::SkiaGpuLifetime& gpu) {
         if (!preview.backdropObjects && !hasBackgroundPattern(background)) return true;
-        if (eraseBackdrop) return eraseBackdropPixels.markGpuUse();
+        if (eraseBackdrop) return !canvas.recordingContext() || eraseBackdropPixels.markGpuUse();
         return buildEraseBackdrop(preview, plan, canvas, owner, gpu, sources->entries.size(),
                                   eraseBackdropPixels, eraseBackdrop);
     }
@@ -427,7 +427,7 @@ struct SkiaRenderer::NavigationCache final {
         if (!token) return false;
         resources::ResourceLease backdropLease(owner.resourceBudget_, *token);
         auto paper = canvas.makeSurface(image->imageInfo());
-        if (!paper || !backdropLease.markGpuUse()) return false;
+        if (!paper || (canvas.recordingContext() && !backdropLease.markGpuUse())) return false;
         gpu.touch();
         auto& dst = *paper->getCanvas();
         internal::drawReferenceBackgroundToSkCanvas(dst, plan);
