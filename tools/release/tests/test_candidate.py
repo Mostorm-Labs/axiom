@@ -62,6 +62,35 @@ class Candidate(TestCase):
             self.assertFalse(candidate.automatic_web(env))
         self.assertFalse(candidate.automatic_web(env | {'GITHUB_JOB':'publish'}))
 
+    def test_automatic_handoff_still_requires_every_current_round_receipt(self):
+        needs = self.fixtures()
+        env = ENV | {'GITHUB_JOB':'handoff', 'AXIOM_AUTO_HANDOFF':'true', 'GITHUB_REF_PROTECTED':'false'}
+        with patch.object(candidate, 'automatic_handoff', return_value=True):
+            self.assertEqual(candidate.validate_receipts(needs, env), PROOF)
+            for name in needs:
+                for status in ('failure', 'cancelled', 'skipped'):
+                    with self.subTest(name=name, status=status), self.assertRaises(ValueError):
+                        candidate.validate_receipts(needs | {name:{'result':status}}, env)
+            bad = deepcopy(needs)
+            bad['regression-proof']['outputs']['evidence'] = 'common:' + PROOF.replace(':1:', ':2:')
+            with self.assertRaises(ValueError):
+                candidate.validate_receipts(bad, env)
+
+    def test_handoff_requires_live_assigned_trusted_job(self):
+        from tools.release import trusted_run
+        env = ENV | {'GITHUB_JOB':'handoff', 'AXIOM_AUTO_HANDOFF':'true'}
+        event = {'fixture':True}
+        proof = dict(run=int(RUN), attempt=1, sha=SHA, ref=TAG, build=int(ENV['GITHUB_RUN_NUMBER']))
+        with patch.object(trusted_run, 'event_from_environment', return_value=event), \
+                patch.object(trusted_run, 'admit', return_value=proof) as admit, \
+                patch('tools.release.github_read.GitHubRead'):
+            self.assertTrue(candidate.automatic_handoff(env))
+            self.assertEqual(admit.call_args.args[:2], (event, 'handoff'))
+            with patch.object(trusted_run, 'admit', side_effect=ValueError('foreign run')):
+                self.assertFalse(candidate.automatic_handoff(env))
+            with patch.object(trusted_run, 'admit', return_value=proof | {'attempt':2}):
+                self.assertFalse(candidate.automatic_handoff(env))
+
     def test_local_apple_identity_only_grants_producer_staging(self):
         from tools.release import age_tool, apple_source
         for identity, scope, name in [('490','02','mac-ci-arm64-02'), ('666','03','mac-ci-arm64-03-Gin')]:

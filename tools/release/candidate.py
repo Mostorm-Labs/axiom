@@ -107,6 +107,23 @@ def automatic_web(env):
     return automatic_producer(env, 'web')
 
 
+def automatic_handoff(env):
+    """Authenticate the same-run hosted handoff before trusting job results."""
+    if env.get('AXIOM_AUTO_HANDOFF') != 'true' or env.get('GITHUB_JOB') != 'handoff':
+        return False
+    from tools.release import trusted_run
+    from tools.release.github_read import GitHubRead
+    try:
+        event = trusted_run.event_from_environment(env)
+        proof = trusted_run.admit(event, 'handoff', api=GitHubRead(env['GH_TOKEN']).api)
+        return (isinstance(proof, dict)
+                and all(type(proof.get(key)) is int for key in ('run', 'attempt', 'build'))
+                and proof == dict(run=int(env['GITHUB_RUN_ID']), attempt=1, sha=env['GITHUB_SHA'],
+                                  ref=env['GITHUB_REF'], build=int(env['GITHUB_RUN_NUMBER'])))
+    except (KeyError, TypeError, ValueError, OSError):
+        return False
+
+
 def inspect(role, env=os.environ, root=ROOT):
     build = read_identity(root, env)
     manual_apple = (role == "apple" and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
@@ -149,7 +166,7 @@ def validate_receipts(needs, env):
     """A common-only proof never authorizes the first write on its own."""
     run, sha, tag = (env["GITHUB_" + k] for k in ("RUN_ID", "SHA", "REF"))
     build = read_identity(ROOT, env)
-    require(trusted(env) and tag == "refs/tags/v" + build["version"]
+    require((trusted(env) or automatic_handoff(env)) and tag == "refs/tags/v" + build["version"]
             and env["GITHUB_RUN_NUMBER"] == str(build["buildNumber"]) and build["buildNumber"] > 0
             and re.fullmatch("[1-9][0-9]*", run) and re.fullmatch("[a-f0-9]{40}", sha), "Wrong candidate")
     proof = f"{run}:1:{sha}:{tag}"

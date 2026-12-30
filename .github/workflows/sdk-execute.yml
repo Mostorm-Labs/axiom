@@ -1774,6 +1774,22 @@ jobs:
     steps:
       - name: Require hosted Linux
         run: test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = github-hosted/Linux/X64
+      - name: Checkout trusted handoff admission control
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: g${{ github.run_id }}
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Verify same-run handoff source (shadow)
+        if: github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        working-directory: g${{ github.run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+        run: python3 -m tools.release.trusted_run handoff
       - if: github.event_name == 'push'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -1788,7 +1804,24 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
           AXIOM_BUILD_NUMBER: ${{ needs.identity.outputs.build_number }}
+          AXIOM_AUTO_HANDOFF: ${{ vars.AXIOM_RELEASE_SHADOW == 'true' }}
+          GH_TOKEN: ${{ github.token }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
         run: python3 -m tools.release.candidate
+      - name: Remove handoff admission control
+        if: always() && github.event_name == 'push' && vars.AXIOM_RELEASE_SHADOW == 'true'
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import os, pathlib, re, shutil
+          run = os.environ['GITHUB_RUN_ID']
+          if not re.fullmatch('[1-9][0-9]*', run): raise SystemExit('Invalid run')
+          path = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / ('g' + run)
+          if path.is_symlink(): raise SystemExit('Unexpected control link')
+          if path.exists(): shutil.rmtree(path)
+          if path.exists() or path.is_symlink(): raise SystemExit('Control cleanup failed')
+          PYTHON
     outputs:
       proof: ${{ steps.verified.outputs.proof }}
 
