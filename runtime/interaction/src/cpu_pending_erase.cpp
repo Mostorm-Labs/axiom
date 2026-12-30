@@ -21,9 +21,11 @@ struct ThreadedEraseBatch {
   RuntimeSceneRecord basis;
   std::shared_ptr<semantic::EraseMaskGeometry> geometry;
   std::shared_ptr<render::internal::CpuCandidateDecision> decision;
+  bool lastInQuery;
  };
  std::shared_ptr<render::internal::CpuCandidateExecutor> executor;
  std::deque<Target> pending;
+ std::size_t queries = 0;
  std::size_t next = 0;
 };
 #endif
@@ -105,13 +107,14 @@ const char* advanceThreadedErase(CpuPendingEraseState& state, CpuPendingEraseSta
    ++state.pthreadExactCandidates;
    intent.processed[target.index] = 1;
   }
+  if (target.lastInQuery) --batch.queries;
   batch.pending.pop_front();
  }
 
  // A bounded window keeps the two lanes supplied across animation frames
  // without materializing the whole board's local queries on the input thread.
  while (batch.next < intent.candidates.size() &&
-        batch.pending.size() < render::internal::CpuCandidateExecutor::maxOutstanding &&
+        batch.queries < render::internal::CpuCandidateExecutor::maxOutstanding &&
         std::chrono::steady_clock::now() < deadline) {
   const auto index = batch.next++;
   const auto* current = scene.find(intent.candidates[index]);
@@ -134,9 +137,31 @@ const char* advanceThreadedErase(CpuPendingEraseState& state, CpuPendingEraseSta
   using Evaluation = render::internal::CpuCandidateExecutor::Evaluation;
   const auto evaluation = !state.native ? Evaluation::kLocal :
       local ? Evaluation::kLocalWithFullFallback : Evaluation::kFull;
-  if (auto decision = batch.executor->submit(*current, *geometry, evaluation)) {
-   if (geometry.use_count() > 1) ++state.geometryReuse;
-   batch.pending.push_back({index, *current, std::move(geometry), std::move(decision)});
+  // Adjacent records in the same pose use exactly the same frozen local
+  // query. Feed a bounded range per task instead of pacing each group of
+  // sixteen *objects* on a separate display tick. Keep Web's local-only
+  // scheduling and fallback path unchanged.
+  using Executor = render::internal::CpuCandidateExecutor;
+  std::array<Executor::Candidate, Executor::maxTargetsPerQuery> range{};
+  range[0] = {current, evaluation, {}};
+  std::size_t count = 1;
+  while (state.native && count < range.size() && index + count < intent.candidates.size() &&
+         std::chrono::steady_clock::now() < deadline) {
+   const auto* next = scene.find(intent.candidates[index + count]);
+   if (!next || next->transform != current->transform ||
+       (next->kind != semantic::ObjectKind::kVectorStroke &&
+        next->kind != semantic::ObjectKind::kDabStroke) || !writable(next->objectId)) break;
+   const bool exact = next->kind == semantic::ObjectKind::kVectorStroke && eligible(*next);
+   range[count++] = {next, exact ? Evaluation::kLocalWithFullFallback : Evaluation::kFull, {}};
+  }
+  if (batch.executor->submitQuery(std::span(range).first(count), *geometry)) {
+   for (std::size_t i = 0; i < count; ++i) {
+    if (geometry.use_count() > 1) ++state.geometryReuse;
+    batch.pending.push_back({index + i, *range[i].record, geometry,
+                             std::move(range[i].decision), i + 1 == count});
+   }
+   ++batch.queries;
+   batch.next = index + count;
   } else if (!batch.pending.empty()) {
    // A large query can fill the byte quota before the task-count limit.
    // Retry once space returns before sending this target down the serial path.
