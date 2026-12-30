@@ -4,6 +4,7 @@ API and download callbacks must use authenticated GitHub responses. This
 module performs no writes and is not yet connected to the publication workflow.
 """
 import hashlib
+import re
 
 from tools.release import batch_manifest, parallel_policy
 
@@ -35,19 +36,45 @@ def items(api, path, field=None):
     raise ValueError('GitHub listing exceeds safety limit')
 
 
+def tag_ref(identity, api):
+    tag = identity['ref'].removeprefix('refs/tags/')
+    ref = api('git/ref/tags/' + tag)['object']
+    if ref['type'] != 'tag' or not re.fullmatch('[0-9a-f]{40}', ref['sha']):
+        raise ValueError('Annotated tag required')
+    tag_object = api('git/tags/' + ref['sha'])
+    if (tag_object['tag'] != tag or tag_object['object']['type'] != 'commit'
+            or tag_object['object']['sha'] != identity['sha']):
+        raise ValueError('Release tag changed')
+    return ref
+
+
+def authenticate_manifest(identity, digests, expected, api, artifact_bytes, release_asset):
+    jobs = items(api, f"actions/runs/{identity['run']}/attempts/{identity['attempt']}/jobs", 'jobs')
+    verify_jobs = [job for job in jobs if job['name'] == 'sdk / verify-release']
+    if len(verify_jobs) != 1:
+        raise ValueError('Missing or ambiguous manifest producer')
+    artifacts = items(api, f"actions/runs/{identity['run']}/artifacts", 'artifacts')
+    entries = [item for item in artifacts if item['name'] == batch_manifest.NAME]
+    if len(entries) != 1:
+        raise ValueError('Missing or ambiguous manifest artifact')
+    artifact = api('actions/artifacts/' + str(entries[0]['id']))
+    if artifact['id'] != entries[0]['id']:
+        raise ValueError('Manifest artifact identity changed')
+    receipt = dict(name=batch_manifest.NAME, artifact_id=artifact['id'], run_id=identity['run'],
+                   attempt=identity['attempt'], revision=identity['sha'], version=identity['version'],
+                   digest=artifact['digest'])
+    return batch_manifest.verify(identity=identity, digests=digests, expected=expected,
+                                 job=verify_jobs[0], artifact=artifact, receipt=receipt,
+                                 download=artifact_bytes, release_asset=release_asset)
+
+
 def collect(*, identity, facts, digests, expected, api, artifact_bytes, asset_bytes):
     """Return live snapshot and full digest map after same-run manifest verification."""
     try:
         if not parallel_policy.ready('publish', identity, facts):
             raise ValueError('Unverified original release run')
         tag = identity['ref'].removeprefix('refs/tags/')
-        ref = api('git/ref/tags/' + tag)['object']
-        if ref['type'] != 'tag':
-            raise ValueError('Annotated tag required')
-        tag_object = api('git/tags/' + ref['sha'])
-        if (tag_object['tag'] != tag or tag_object['object']['type'] != 'commit'
-                or tag_object['object']['sha'] != identity['sha']):
-            raise ValueError('Release tag changed')
+        tag_ref(identity, api)
         # The by-tag endpoint documents published releases only. A token with
         # push access must list releases to see drafts before recovery.
         releases = items(api, 'releases')
@@ -59,7 +86,7 @@ def collect(*, identity, facts, digests, expected, api, artifact_bytes, asset_by
         body = release['body']
         if (type(release['id']) is not int or release['id'] < 1 or release['tag_name'] != tag
                 or release['name'] != f"Axiom SDK {identity['version']}.{identity['build']}"
-                or release['target_commitish'] != identity['sha'] or release['prerelease'] is not False
+                or release['prerelease'] is not False
                 or release['author']['login'] != 'github-actions[bot]' or release['author']['id'] != 41898282
                 or not isinstance(body, str) or body != batch_manifest.release_body(identity, data)):
             raise ValueError('Invalid release identity')
@@ -82,26 +109,10 @@ def collect(*, identity, facts, digests, expected, api, artifact_bytes, asset_by
             if (not isinstance(remote, bytes) or len(remote) != matches[0]['size']
                     or matches[0]['digest'] != 'sha256:' + hashlib.sha256(remote).hexdigest()):
                 raise ValueError('Release manifest digest mismatch')
-        jobs = items(api, f"actions/runs/{identity['run']}/attempts/{identity['attempt']}/jobs", 'jobs')
-        verify_jobs = [job for job in jobs if job['name'] == 'sdk / verify-release']
-        if len(verify_jobs) != 1:
-            raise ValueError('Missing or ambiguous manifest producer')
-        artifacts = items(api, f"actions/runs/{identity['run']}/artifacts", 'artifacts')
-        entries = [item for item in artifacts if item['name'] == batch_manifest.NAME]
-        if len(entries) != 1:
-            raise ValueError('Missing or ambiguous manifest artifact')
-        artifact = api('actions/artifacts/' + str(entries[0]['id']))
-        if artifact['id'] != entries[0]['id']:
-            raise ValueError('Manifest artifact identity changed')
-        receipt = dict(name=batch_manifest.NAME, artifact_id=artifact['id'], run_id=identity['run'],
-                       attempt=identity['attempt'], revision=identity['sha'], version=identity['version'],
-                       digest=artifact['digest'])
-        binding = batch_manifest.verify(identity=identity, digests=digests, expected=expected,
-                                        job=verify_jobs[0], artifact=artifact, receipt=receipt,
-                                        download=artifact_bytes, release_asset=remote)
+        binding = authenticate_manifest(identity, digests, expected, api, artifact_bytes, remote)
         full_digests = digests | {batch_manifest.NAME: hashlib.sha256(remote).hexdigest()}
         return {'release': dict(id=release['id'], tag_name=tag, draft=release['draft'],
                                 asset_count=len(assets), batch=binding),
-                'assets': assets, 'tag_sha': tag_object['object']['sha'], 'digests': full_digests}
+                'assets': assets, 'tag_sha': identity['sha'], 'digests': full_digests}
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError('Incomplete recovery state') from error

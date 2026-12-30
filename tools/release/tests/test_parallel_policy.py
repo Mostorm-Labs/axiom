@@ -27,7 +27,7 @@ class ParallelPolicy(unittest.TestCase):
     def test_failure_cancellation_and_cross_run_block_signing_and_publishing(self):
         for name in policy.PUBLICATION:
             for field, value in (("result", "failure"), ("result", "cancelled"), ("run", 43),
-                                 ("attempt", 2), ("sha", "b" * 40), ("build", 251)):
+                                 ("attempt", 2), ("attempt", True), ("sha", "b" * 40), ("build", 251)):
                 facts = copy.deepcopy(self.facts)
                 facts[name][field] = value
                 self.assertFalse(policy.ready("publish", self.identity, facts))

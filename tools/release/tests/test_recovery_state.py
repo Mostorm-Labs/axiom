@@ -45,6 +45,9 @@ class RecoveryState(unittest.TestCase):
         state = self.read()
         self.assertEqual(state['release']['batch']['run'], 42)
         self.assertEqual(state['digests'][batch_manifest.NAME], hashlib.sha256(self.batch.data).hexdigest())
+        # GitHub says target_commitish is unused when the tag already exists.
+        self.paths['releases?per_page=100&page=1'][0]['target_commitish'] = 'main'
+        self.assertEqual(self.read()['tag_sha'], self.batch.identity['sha'])
 
     def test_empty_draft_can_upload_its_authenticated_manifest_first(self):
         self.paths['releases/10/assets?per_page=100&page=1'] = []
@@ -52,7 +55,7 @@ class RecoveryState(unittest.TestCase):
         self.assertEqual(state['release']['batch']['run'], 42)
         self.assertEqual(state['release']['asset_count'], 0)
         for change in ({'body':'unbound'}, {'body':batch_manifest.marker(self.batch.data)*2},
-                       {'draft':False}, {'target_commitish':'f'*40}, {'author':{'login':'other','id':41898282}}):
+                       {'draft':False}, {'author':{'login':'other','id':41898282}}):
             release = self.paths['releases?per_page=100&page=1'][0]
             saved = copy.deepcopy(release)
             release.update(change)

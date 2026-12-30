@@ -8,7 +8,7 @@ import tempfile
 import unittest
 import zipfile
 
-from tools.release import batch_manifest, github_upload, recovery_state, round_evidence, upload_resume
+from tools.release import batch_manifest, draft_start, github_draft, github_upload, recovery_state, round_evidence, upload_resume
 from tools.release.tests.test_round_evidence import RoundEvidence
 
 
@@ -38,6 +38,7 @@ class InMemoryGitHub:
                             digest='sha256:' + hashlib.sha256(self.manifest).hexdigest())]
         self.tag_sha = 'a'*40
         self.draft = True
+        self.present = True
         self.operations = []
         self.timeout_once = False
         self.move_after_upload = False
@@ -47,11 +48,11 @@ class InMemoryGitHub:
         values = {
             'git/ref/tags/v3.1.0': {'object': {'type':'tag', 'sha':'e'*40}},
             'git/tags/'+'e'*40: {'tag':'v3.1.0', 'object':{'type':'commit', 'sha':self.tag_sha}},
-            'releases?per_page=100&page=1': [{'id':10, 'tag_name':'v3.1.0', 'draft':self.draft,
+            'releases?per_page=100&page=1': ([{'id':10, 'tag_name':'v3.1.0', 'draft':self.draft,
                 'name':'Axiom SDK 3.1.0.250',
                 'target_commitish':'a'*40, 'prerelease':False,
                 'author':{'login':'github-actions[bot]','id':41898282},
-                'body':batch_manifest.release_body(self.identity, self.manifest)}],
+                'body':batch_manifest.release_body(self.identity, self.manifest)}] if self.present else []),
             'releases/10/assets?per_page=100&page=1': self.assets,
             'actions/runs/42/attempts/1/jobs?per_page=100&page=1': {'total_count':1, 'jobs':[job]},
             'actions/runs/42/artifacts?per_page=100&page=1': {'total_count':1, 'artifacts':[{'id':7, 'name':batch_manifest.NAME}]},
@@ -83,6 +84,12 @@ class InMemoryGitHub:
                     if world.timeout_once:
                         world.timeout_once = False
                         raise TimeoutError('response lost')
+                elif host == 'api.github.com' and method == 'POST' and path == '/repos/Mostorm-Labs/axiom/releases':
+                    if world.present:
+                        self.status, self.payload = 422, {}
+                    else:
+                        world.present = True
+                        self.status, self.payload = 201, json.loads(body) | {'id':10}
                 elif host == 'api.github.com' and method == 'PATCH':
                     world.draft = False
                     self.status, self.payload = 200, {'id':10, 'draft':False}
@@ -107,8 +114,26 @@ class InMemoryGitHub:
             expected=set(self.digests) | {batch_manifest.NAME}, read_state=self.state,
             upload=transport.upload, publish=transport.publish)
 
+    def start(self):
+        transport = github_draft.GitHubDraft('synthetic-token', connection=self.connect)
+        return draft_start.establish(identity=self.identity, facts=self.facts, digests=self.digests,
+            expected=set(self.digests), api=self.api, artifact_bytes=lambda _:self.archive,
+            asset_bytes=lambda _:self.manifest, create=transport.create)
+
 
 class EndToEndRecovery(unittest.TestCase):
+    def test_full_synthetic_create_upload_publish_and_idempotent_readback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            github = InMemoryGitHub(Path(directory))
+            github.present = False
+            github.assets = []
+            self.assertEqual(github.start()['release']['id'], 10)
+            self.assertTrue(github.recover())
+            self.assertFalse(github.draft)
+            self.assertTrue(github.recover())
+            self.assertEqual([method for _, method, _ in github.operations], ['POST','POST','POST','POST','PATCH'])
+            self.assertTrue(github.operations[1][2].endswith('?name='+batch_manifest.NAME))
+
     def test_empty_draft_gets_immutable_batch_manifest_before_packages(self):
         with tempfile.TemporaryDirectory() as directory:
             github = InMemoryGitHub(Path(directory))

@@ -149,6 +149,10 @@ and PRs cannot run either tag-only check.
   `github.ref_protected`; those settings are an external trust boundary and
   policy drift is not detected by this check. No administrator API identity,
   external policy service or per-release policy approval is needed.
+  The release identity must not bypass tag creation, update or deletion
+  protections: GitHub's release-create API can create a missing tag. The
+  automatic path rechecks the annotated tag immediately before and after a
+  create, but cannot make those checks atomic with the API call.
 - Configure the fixed `axiom-release-preflight`, `axiom-release-producer`,
   `axiom-release-verify` and `axiom-release-publish` environments with no
   administrator bypass and exactly one custom tag deployment policy named

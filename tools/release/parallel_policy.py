@@ -40,6 +40,7 @@ def ready(operation, identity, facts, *, runner=None):
     def succeeded(name):
         item = facts.get(name)
         return (isinstance(item, dict) and item.get("result") == "success"
+                and all(type(item.get(key)) is int for key in ("run", "attempt", "build"))
                 and item.get("run") == identity["run"] and item.get("attempt") == identity["attempt"]
                 and item.get("sha") == identity["sha"] and item.get("ref") == identity["ref"]
                 and item.get("build") == identity["build"])
