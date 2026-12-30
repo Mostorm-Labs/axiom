@@ -1171,8 +1171,8 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
         const auto& entry=plan.referenceDrawList.entries[index];
         if(!entry.contributesPixels||(creation&&(isInkReference(entry)!=(preparationCursor_>entries))))continue;
         if(!needsPreparedBody(entry)){
-            drawValidatedReferenceRangeToSkCanvas(*composite_->getCanvas(),plan,index,index+1,images,text);
-            if (budgetGpuHistory || stagedTextureErase_) historicalPaths += historicalMaskPathCount(entry);
+            const auto culled = drawStreamedSource(*composite_->getCanvas(),plan,entry,images,text);
+            if (budgetGpuHistory || stagedTextureErase_) historicalPaths += historicalMaskPathCount(entry) - culled;
             ++built;++allowance.steps;continue;
         }
         const auto prepared=prepareBody(entry,allowance);
@@ -1578,6 +1578,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
             if(streamFrame_){
                 if(exhausted())return yield();
                 const auto* command=std::get_if<CompactStrokeReferenceCommand>(&entry.command);
+                std::size_t culled = 0;
                 if(options.roundTextureBytes && command && !entry.geometryChunked &&
                    !entry.presentationEraseActive && entry.presentationEraseMasks.empty() &&
                    !entry.record.placement.parent_id && entry.record.directDependencies.empty() &&
@@ -1585,9 +1586,8 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
                    command->content.get().stroke.config.algorithmVersion==1 &&
                    command->content.get().stroke.config.family==foundation::InkFamily::kRound)
                     drawStreamedRound(*composite_->getCanvas(),plan,entry,images,text);
-                else drawValidatedReferenceRangeToSkCanvas(*composite_->getCanvas(),plan,
-                    preparationCursor_,preparationCursor_+1,images,text);
-                historicalPaths += historicalMaskPathCount(entry);
+                else culled = drawStreamedSource(*composite_->getCanvas(),plan,entry,images,text);
+                historicalPaths += historicalMaskPathCount(entry) - culled;
                 noteDirect();++built;++allowance.steps;
             }
             continue;
