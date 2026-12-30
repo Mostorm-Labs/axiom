@@ -502,8 +502,31 @@ export async function createRuntime({mount, documentId, restore, initialResource
       } catch (error) { emitError(error); }
     }, 0);
   };
+  // Race the next animation frame only when the browser has an idle
+  // window for the full 8 ms preparation slice. Input or any other new
+  // demand keeps the frame and cancels the speculative callback.
+  let eraseIdle = null;
+  const cancelEraseIdle = () => {
+    if (eraseIdle === null) return;
+    cancelIdleCallback(eraseIdle);
+    eraseIdle = null;
+  };
+  const offerEraseIdle = () => {
+    if (!scheduled || eraseIdle !== null || typeof requestIdleCallback !== 'function' ||
+        typeof cancelIdleCallback !== 'function') return;
+    const id = requestIdleCallback(deadline => {
+      if (eraseIdle !== id) return;
+      eraseIdle = null;
+      if (deadline.timeRemaining() < 8 || !scheduled || pendingTask || pendingRestart ||
+          closed || closing || closeBarrier || pendingResize || openingRestore) return;
+      cancelAnimationFrame(scheduled);
+      render();
+    });
+    eraseIdle = id;
+  };
   let checkPointerEditor = false;
   const render = () => {
+    cancelEraseIdle();
     scheduled = 0; clearTimeout(pendingReceiptTimer); pendingReceiptTimer=0; if (closed || closing) return;
     try {
       continuations=4;
@@ -538,12 +561,14 @@ export async function createRuntime({mount, documentId, restore, initialResource
       if (moreWork) {
         schedule();
         deferErase(frame.eraseTurn);
+        if (frame.eraseReplay) offerEraseIdle();
       }
     } catch(error) { emitError(error); }
   };
   // A queued Runtime receipt must progress even when a host suspends animation
   // frames. This pump is armed only while callers await terminal receipts.
   const schedule = () => {
+    cancelEraseIdle();
     if(openingRestore || closed || closing)return;
     if(!scheduled)scheduled=requestAnimationFrame(render);
     if(terminalWaiters.size && !pendingReceiptTimer)pendingReceiptTimer=setTimeout(()=>{
@@ -572,6 +597,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
     clearTimeout(legacyPumpTimer); legacyPumpTimer=0;
     anchorLayer?.api.dispose();
     listeners.clear();
+    cancelEraseIdle();
     cancelAnimationFrame(scheduled); clearTimeout(resizeTimer); clearTimeout(pendingReceiptTimer); observer?.disconnect(); disposeInput?.(); text?.dispose();
     for(const [name,fn,options] of events)canonical.removeEventListener(name,fn,options);
     canonical.remove();preview.remove();retained.remove();if(positioned&&mount.style.position==='relative')mount.style.position=oldPosition;

@@ -149,6 +149,9 @@ class Session::Impl {
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> contactTimes;
     std::uint64_t sequence = 0;
     bool lost = false;
+#if defined(__EMSCRIPTEN__)
+    bool drainingErase = false;
+#endif
     bool openedFromSnapshot = false;
     bool initialBackgroundAllowed = false;
     static foundation::DocumentBackground parseDocumentBackground(const J& value) {
@@ -1007,7 +1010,18 @@ class Session::Impl {
             // Down reserves space for a possible erase. Once its preview is
             // current, only new input, a completion or real frame work can
             // advance it. Preserve adapter retries, sealed intents and laser.
-            if(facade().transientInkActive()||cpu.pending||cpu.requestReady)result["retry"]=true;
+            // Only offer an idle opportunity for an unfinished adapter retry
+            // after sealed erases drain. Never poll a fence or advance a
+            // contact, worker or laser on the idle path.
+            const bool laser = facade().transientInkActive();
+            if (cpu.pending) drainingErase = true;
+            else if (drainingErase && !result.value("pending", false)) {
+                if (!result.value("retry", false)) drainingErase = false;
+                else if (!laser && !cpu.reserved && !cpu.requestReady && !cpu.suspended &&
+                         contacts.empty() && !adapter->activeContacts())
+                    result["eraseReplay"] = true;
+            }
+            if(laser||cpu.pending||cpu.requestReady)result["retry"]=true;
             if (runnableErase(cpu)) result["eraseTurn"] = std::to_string(cpu.head);
             if(cpu.requestReady||cpu.suspended)result["workerPoll"]=true;
             if(cpu.failed)result["workerFailures"]=std::to_string(cpu.failed);
