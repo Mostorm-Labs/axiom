@@ -861,7 +861,16 @@ bool CanvasEditingRuntime::unregisterInputSource(input::InputSourceId source,
       appBinding_->unregisterInputSource(source, sequence, timestampNs);
 }
 
+bool CanvasEditingRuntime::configureInteractionMode(InteractionMode mode) noexcept {
+  if (interactionModeConfigured_ || (mode != InteractionMode::kView &&
+      mode != InteractionMode::kInspect && mode != InteractionMode::kEdit)) return false;
+  interactionMode_ = mode;
+  interactionModeConfigured_ = true;
+  return true;
+}
+
 interaction::DispatchMode CanvasEditingRuntime::dispatchMode() const noexcept {
+  if (interactionMode_ == InteractionMode::kView) return interaction::DispatchMode::kPan;
   if (selectionMode_) return interaction::DispatchMode::kSelection;
   if (creationMode_ || creationActive()) return interaction::DispatchMode::kCreation;
   if (panTool_) return interaction::DispatchMode::kPan;
@@ -2706,7 +2715,7 @@ bool CanvasEditingRuntime::initializeDocumentBackground(const foundation::Docume
 }
 
 bool CanvasEditingRuntime::canonicalWriteAdmission() const noexcept {
-  return !closed_ && !surfaceTransitionActive_ && surface_.available &&
+  return editingAllowed() && !closed_ && !surfaceTransitionActive_ && surface_.available &&
          std::this_thread::get_id() == ownerThread_ && !publicationCallbackActive_;
 }
 
@@ -3424,7 +3433,7 @@ bool CanvasEditingRuntime::renderSelectionOverlay() noexcept {
   if (regionSelection_.active()&&regionSelection_.context()!=regionContext()) {
     cancelRegionSelection();regionQueryStatus_=runtime::SelectionQueryStatus::kStale;
   }
-  if (regionSelectionActive()||selectedObjectCount()>1U||panTool_||
+  if (!editingAllowed()||regionSelectionActive()||selectedObjectCount()>1U||panTool_||
       (selectionMode_&&selection_.groupScope()&&selection_.primary().isZero())||
       (selectionMode_&&selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kPoint)) return renderAcquisitionOverlay();
   const bool connectorCreation = creationMode_ &&

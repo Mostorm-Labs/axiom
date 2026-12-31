@@ -323,8 +323,9 @@ function observeWasmStartup(wasmURL, artifact, notify) {
 let serial = 0;
 const newId=()=>{if(!globalThis.crypto?.randomUUID)throw new AxiomError('SECURE_CONTEXT_REQUIRED','Provide an Id128 or use HTTPS/localhost');return crypto.randomUUID().replaceAll('-','');};
 /** Create an isolated Runtime. Commands resolve after apply, not persistence. */
-export async function createRuntime({mount, documentId, restore, initialResources, permission = 'unconfigured',
+export async function createRuntime({mount, documentId, restore, initialResources, permission = 'unconfigured', interactionMode = 'edit',
   assetBaseURL = new URL('.', import.meta.url), diagnostics, onOperation, onError, onFrame, onChange, onStartupProgress} = {}) {
+  if(!['view','inspect','edit'].includes(interactionMode))throw new AxiomError('INVALID_ARGUMENT','Invalid interactionMode');
   if(typeof HTMLElement==='undefined')throw new AxiomError('UNSUPPORTED_ENVIRONMENT','A browser DOM and WebGL2 are required');
   if(onStartupProgress!==undefined && typeof onStartupProgress!=='function')
     throw new AxiomError('INVALID_ARGUMENT', 'onStartupProgress must be a function');
@@ -644,7 +645,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
     if(!(initial.width>0&&initial.height>0))throw new AxiomError('INVALID_SIZE');
     canonical.width=preview.width=Math.round(initial.width*dpr);canonical.height=preview.height=Math.round(initial.height*dpr);
     sizeDisplay(canonical,initial.width,initial.height);sizeDisplay(preview,initial.width,initial.height);
-    call('open',{documentId,diagnostics,width:initial.width,height:initial.height,dpr,canonical:`#${canonical.id}`,preview:`#${preview.id}`,...(restore?{restore:restore.metadata}:{}),...(initialResources?{initialResources}:{})},restore?.bytes);
+    call('open',{documentId,diagnostics,interactionMode,width:initial.width,height:initial.height,dpr,canonical:`#${canonical.id}`,preview:`#${preview.id}`,...(restore?{restore:restore.metadata}:{}),...(initialResources?{initialResources}:{})},restore?.bytes);
     boundWidth=initial.width;boundHeight=initial.height;boundDpr=dpr;
     call('multi',{action:'permission',mode:enumValue({unconfigured:0,localSingleUser:1,contextUnavailable:2},permission)});
     resize();

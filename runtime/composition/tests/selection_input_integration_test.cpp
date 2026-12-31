@@ -63,6 +63,33 @@ TEST_F(SelectionInput, BlankDownIsPendingUpClearsAndShiftEmptyPreserves) {
     ASSERT_TRUE(pointer(input::PointerPhase::kUp,20,20));EXPECT_TRUE(selected().empty());
     click(140,130);click(20,20,true);EXPECT_EQ(selected(),std::vector{a});
 }
+TEST_F(SelectionInput, InspectSelectsButNeverTransformsOrConsumesHistory) {
+    runtime::StickyCreateRequest create;create.objectId=foundation::ObjectId::fromUint64(9300);
+    create.transform.tx=580;create.transform.ty=350;
+    ASSERT_EQ(f.createSticky(create).state,runtime::ConnectorCommandState::kApplied);
+    auto& editor=c.qualificationRuntime();
+    ASSERT_TRUE(editor.configureInteractionMode(interaction::InteractionMode::kInspect));
+    const auto original=*editor.qualificationObjectRecord(a);
+    const auto before=snapshot();
+    const auto history=ink_playground::InkPlaygroundHistoryTestAccess::historySize(editor);
+    click(140,130);ASSERT_EQ(selected(),std::vector{a});
+    rectangle(140,130,200,190);
+    EXPECT_EQ(selected(),std::vector{a});
+    EXPECT_EQ(*editor.qualificationObjectRecord(a),original);
+    EXPECT_EQ(snapshot().semanticGeneration,before.semanticGeneration);
+    EXPECT_EQ(ink_playground::InkPlaygroundHistoryTestAccess::historySize(editor),history);
+    EXPECT_FALSE(snapshot().canUndo);EXPECT_FALSE(snapshot().canRedo);
+}
+TEST_F(SelectionInput, EditStillTransformsSelectedObject) {
+    auto& editor=c.qualificationRuntime();
+    ASSERT_TRUE(editor.configureInteractionMode(interaction::InteractionMode::kEdit));
+    const auto original=*editor.qualificationObjectRecord(a);
+    const auto before=snapshot();
+    click(140,130);ASSERT_EQ(selected(),std::vector{a});
+    rectangle(140,130,200,190);
+    EXPECT_NE(editor.qualificationObjectRecord(a)->transform,original.transform);
+    EXPECT_GT(snapshot().semanticGeneration,before.semanticGeneration);
+}
 TEST_F(SelectionInput, BlankDragUsesPreciseRegionAndShiftDownIsLatched) {
     rectangle(90,90,185,165);EXPECT_EQ(selected(),std::vector{a});
     rectangle(250,90,345,165,true);EXPECT_EQ(selected(),(std::vector{a,b}));

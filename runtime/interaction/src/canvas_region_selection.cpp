@@ -525,6 +525,26 @@ bool CanvasEditingRuntime::resolvedAcquisitionPointer(const input::PointerSample
         if (sample.phase==input::PointerPhase::kUp||sample.phase==input::PointerPhase::kCancel) acquisitionClickPointers_.erase(sample.key);
         return true;
     }
+    if (!editingAllowed()) {
+        if (regionSelection_.active()) return regionSelectionPointer(sample);
+        if (sample.phase != input::PointerPhase::kDown) return true;
+        if (selectionAcquisitionMode_ != runtime::CanvasSelectionMode::kPoint)
+            return regionSelectionPointer(sample);
+        const auto world = viewportController_->viewToContent(sample.x, sample.y);
+        const auto hit = selectionPointHits({world.first, world.second});
+        if (!hit) return true;
+        if (hit.value().frontToBack.empty()) return regionSelectionPointer(sample);
+        const auto root = resolveSelectionRoot(hit.value().frontToBack.front());
+        if (!root.isZero()) {
+            const std::array roots{root};
+            (void)publishSelectionAcquisition(roots, input::hasShift(sample.modifiers)
+                ? SelectionCombineMode::kAdd : SelectionCombineMode::kReplace, selection_.revision());
+        }
+        acquisitionClickPointers_.insert(sample.key);
+        canonicalPresentationDirty_=true;
+        (void)renderSelectionOverlay();
+        return true;
+    }
     if (connectorEndpointPointer(sample)) return true;
     if (regionSelection_.active()) return regionSelectionPointer(sample);
     if (sample.phase!=input::PointerPhase::kDown) {

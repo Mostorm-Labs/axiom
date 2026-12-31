@@ -591,7 +591,9 @@ class Session::Impl {
         const auto o = owner->hostObservation();
         const auto text = facade().readTextEditor();
         const auto table = facade().readTable();
+        static constexpr const char* modes[] = {"view", "inspect", "edit"};
         return {
+            {"interactionMode", modes[runtime::RuntimePlatformAccess::interactionMode(*owner)]},
             {"pending",pendingState()},
             {"documentId", hexId(*owner->documentId())},
             {"target", jsonTarget(s.target)},
@@ -688,6 +690,9 @@ class Session::Impl {
         if (command == "open") {
             if (owner)
                 return error("ALREADY_OPEN");
+            const auto mode = j.value("interactionMode", std::string{"edit"});
+            if (mode != "view" && mode != "inspect" && mode != "edit")
+                return error("INVALID_ARGUMENT");
             try {
                 cacheProfile = startupCacheProfile(j);
             } catch (const std::invalid_argument& e) {
@@ -709,6 +714,11 @@ class Session::Impl {
             } else
                 opened = owner->openDocument(rawId(j.at("documentId")));
             if (!opened) {
+                owner.reset();
+                return error("OPEN_REJECTED");
+            }
+            const auto modeValue = mode == "view" ? 0U : mode == "inspect" ? 1U : 2U;
+            if (!runtime::RuntimePlatformAccess::configureInteractionMode(*owner, modeValue)) {
                 owner.reset();
                 return error("OPEN_REJECTED");
             }

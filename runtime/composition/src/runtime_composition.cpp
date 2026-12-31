@@ -425,6 +425,12 @@ std::size_t RuntimeCompositionCore::semanticObjectCount() const noexcept {
   return std::this_thread::get_id() == ownerThread_ && runtime_
       ? runtime_->semanticObjectCount() : 0U;
 }
+bool RuntimeCompositionCore::configureInteractionMode(interaction::InteractionMode mode) noexcept {
+  return std::this_thread::get_id() == ownerThread_ && runtime_ && runtime_->configureInteractionMode(mode);
+}
+interaction::InteractionMode RuntimeCompositionCore::interactionMode() const noexcept {
+  return runtime_ ? runtime_->interactionMode() : interaction::InteractionMode::kEdit;
+}
 semantic::ApplyResult RuntimeCompositionCore::applyExternalOperation(
     const semantic::Operation& operation, semantic::ApplySource source) noexcept {
   if (runtime_->cpuPendingBusy() || !canMutate() || std::this_thread::get_id() != ownerThread_) return {};

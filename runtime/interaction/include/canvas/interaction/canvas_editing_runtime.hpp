@@ -154,6 +154,8 @@ struct DisplayWorkBasis final {
 // Shared editor composition. Existing Semantic/Session/Scene/History/Render
 // owners and their lifecycle are composed here; platform Hosts supply resources
 // and execution opportunities without implementing tool behavior.
+enum class InteractionMode : std::uint8_t { kView, kInspect, kEdit };
+
 class CanvasEditingRuntime : public interaction::SemanticReadPort,
                                 private interaction::TextEditPort,
                                 public interaction::SceneQueryPort,
@@ -215,6 +217,10 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   public:
   enum class ToolMode : std::uint8_t { kBrush = 0, kObjectEraser = 1, kPartialEraser = 2 };
   explicit CanvasEditingRuntime(render::ViewId viewId = render::ViewId{1});
+  // Internal creation-time policy; it is not a dynamic permission API.
+  [[nodiscard]] bool configureInteractionMode(InteractionMode mode) noexcept;
+  [[nodiscard]] InteractionMode interactionMode() const noexcept { return interactionMode_; }
+  [[nodiscard]] bool editingAllowed() const noexcept { return interactionMode_ == InteractionMode::kEdit; }
   virtual ~CanvasEditingRuntime() = default;
   void close() noexcept;
   [[nodiscard]] bool closed() const noexcept { return closed_; }
@@ -747,22 +753,24 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     return submittedOperationCount_;
   }
   [[nodiscard]] bool canUndo() const noexcept {
-    return !cpuPendingBusy() && !closed_ && surface_.available && historySceneReady() && !transformDrag_.active() && !coordinator_->viewportClaimed() &&
+    return editingAllowed() && !cpuPendingBusy() && !closed_ && surface_.available && historySceneReady() && !transformDrag_.active() && !coordinator_->viewportClaimed() &&
            brushSessions_.empty() && eraserTraces_.empty() &&
            keyedStrokeIds_.empty() && history_.canUndo();
   }
   [[nodiscard]] bool canRedo() const noexcept {
-    return !cpuPendingBusy() && !closed_ && surface_.available && historySceneReady() && !transformDrag_.active() && !coordinator_->viewportClaimed() &&
+    return editingAllowed() && !cpuPendingBusy() && !closed_ && surface_.available && historySceneReady() && !transformDrag_.active() && !coordinator_->viewportClaimed() &&
            brushSessions_.empty() && eraserTraces_.empty() &&
            keyedStrokeIds_.empty() && history_.canRedo();
   }
   [[nodiscard]] bool undo() noexcept {
+    if (!editingAllowed()) return false;
     if (pendingLocalEnabled() && cpuPendingBusy()) return queuePendingHistory(false);
     if (!recoverHistoryScene() || !canUndo() || !history_.undo()) return false;
     canonicalPresentationDirty_ = true;
     return true;
   }
   [[nodiscard]] bool redo() noexcept {
+    if (!editingAllowed()) return false;
     if (pendingLocalEnabled() && cpuPendingBusy()) return queuePendingHistory(true);
     if (!recoverHistoryScene() || !canRedo() || !history_.redo()) return false;
     canonicalPresentationDirty_ = true;
@@ -1292,6 +1300,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
         (!selectionMode_||selectionAcquisitionMode_==runtime::CanvasSelectionMode::kPoint);
   }
   bool selectionMode_ = false;
+  InteractionMode interactionMode_ = InteractionMode::kEdit;
+  bool interactionModeConfigured_ = false;
   // Explicit local permission is bound by the owning composition; unknown is denied.
   std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash> readOnlyObjects_;
   bool multiSelectionPermissionAllowed_ = false;
