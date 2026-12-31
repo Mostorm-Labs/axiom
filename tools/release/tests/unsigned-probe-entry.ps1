@@ -55,7 +55,7 @@ try {
                      'make_worker.py','Run-Axiom-SDK.cmd.in','endpoint.ps1') { Copy-Item ".github/desktop/$name" $scripts }
             Copy-Item "$PSScriptRoot/unsigned-probe-recipient.ps1" (Join-Path $scripts 'identity.ps1')
             Check-Entry 'real-runtime' ('script=entered workspace=created runtime=downloaded hash=verified runtime=extracted version=verified ' +
-                'request=packed launcher=ready endpoint=calling endpoint=started response=complete probe=complete result=zero created=yes cleanup=removed') 0
+                'request=packed launcher=ready endpoint=calling endpoint=started principal=unknown response=complete probe=complete result=zero created=yes cleanup=removed') 0
             if (Test-Path -LiteralPath "$temp/test-ticket") { throw 'ticket leak' }
         } else {
             # Redirect only the isolated test runtime lookup to an empty fixture.

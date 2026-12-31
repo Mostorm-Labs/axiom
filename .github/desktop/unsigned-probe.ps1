@@ -5,13 +5,37 @@ $Receipt.Entered = $true
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $WarningPreference = 'SilentlyContinue'
-function Watch-Launcher($instance, $state, $since) {
+function Get-ProbeOwner($entry,$expected) {
+    # Observation only. A missing owner, denied query or recycled PID is inconclusive.
+    try {
+        if (!$expected -or !$entry.ProcessId -or !$entry.CreationDate -or
+            $entry.SessionId -ne 1 -or $entry.Name -ine 'powershell.exe') { return 'unknown' }
+        $owner = Invoke-CimMethod -InputObject $entry -MethodName GetOwnerSid -OperationTimeoutSec 2
+        if ($owner.ReturnValue -ne 0 -or $owner.Sid -isnot [string] -or !$owner.Sid) { return 'unknown' }
+        $again = Get-CimInstance Win32_Process -Filter "ProcessId=$($entry.ProcessId) AND SessionId=1" -Property Name,ProcessId,CreationDate,SessionId -OperationTimeoutSec 2
+        if (!$again -or $again.ProcessId -ne $entry.ProcessId -or $again.SessionId -ne 1 -or
+            $again.CreationDate -ne $entry.CreationDate -or $again.Name -ine $entry.Name) { return 'unknown' }
+        if ($owner.Sid -ceq $expected) { return 'same' }
+        return 'different'
+    } catch { return 'unknown' }
+}
+function Get-EntryOutcome($code) {
+    if ($null -eq $code) { return 'unknown' }
+    if ($code -eq 0) { return 'zero' }
+    if ($code -eq 9) { return 'cleanup' }
+    $labels = 'arguments','session','installation','ticket-read','ticket-check','paths','stale-response',
+              'digest','template','zip','batch','directory','command-start','command-return'
+    if ($code -ge 10 -and $code -le 23) { return $labels[($code - 10)] }
+    return 'unknown'
+}
+function Watch-Launcher($instance, $state, $since, $expected) {
     # Best effort only. Do not attribute unrelated desktop processes or read command lines.
     $engine = [int]$instance.EnginePID
     if ($engine -le 0) { return }
-    $entry = Get-CimInstance Win32_Process -Filter "ProcessId=$engine AND SessionId=1" -Property Name,CreationDate -OperationTimeoutSec 2
-    if ($entry.Name -ine 'powershell.exe' -or $entry.CreationDate -lt $since) { return }
+    $entry = Get-CimInstance Win32_Process -Filter "ProcessId=$engine AND SessionId=1" -Property Name,ProcessId,CreationDate,SessionId -OperationTimeoutSec 2
+    if ($entry.ProcessId -ne $engine -or $entry.Name -ine 'powershell.exe' -or $entry.CreationDate -lt $since) { return }
     $state.Stage = 'entry'
+    $state.Owner = Get-ProbeOwner $entry $expected
     $watch = $engine
     for ($i=0; $i -lt 60 -and $instance.State -eq 4; $i++) {
         $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$watch AND SessionId=1" -Property Name,ProcessId,CreationDate -OperationTimeoutSec 2)
@@ -31,19 +55,25 @@ function Watch-Launcher($instance, $state, $since) {
     }
 }
 function Read-ProbeStage($file) {
-    Assert-EndpointPath $file $false
-    $length = (Get-Item -LiteralPath $file).Length
-    if ($length -le 0 -or $length -gt 512) { throw 'Missing response' }
-    $r = [IO.File]::ReadAllText($file) | ConvertFrom-Json
+    try {
+        $item = Get-Item -LiteralPath $file -Force -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return 'unsafe' }
+        if ($item.Length -eq 0) { return 'empty' }
+        if ($item.Length -gt 512) { return 'oversize' }
+        $text = [IO.File]::ReadAllText($file)
+    } catch { return 'unreadable' }
+    if (!$text.TrimStart().StartsWith('{')) { return 'format' }
+    try { $r = $text | ConvertFrom-Json -ErrorAction Stop } catch { return 'format' }
     foreach ($field in 'stage','run','sha','packet') {
-        if ($r.$field -isnot [string]) { throw 'Invalid response' }
+        if ($r.$field -isnot [string]) { return 'format' }
     }
-    if ($r.run -cne $env:GITHUB_RUN_ID -or $r.sha -cne $env:GITHUB_SHA -or $r.packet -cne $env:PACKET_SHA -or
-        $r.stage -cnotmatch '\A(response|desktop|compiler|complete)\z') { throw 'Invalid response' }
+    if ($r.run -cne $env:GITHUB_RUN_ID -or $r.sha -cne $env:GITHUB_SHA -or $r.packet -cne $env:PACKET_SHA) { return 'batch' }
+    if ($r.stage -cnotmatch '\A(response|desktop|compiler|complete)\z') { return 'format' }
     return $r.stage
 }
-function Invoke-Probe($task, $folder, $state) {
-    $proxy = [pscustomobject]@{Endpoint=$task; Observation=$state}
+function Invoke-Probe($task, $folder, $state, $expected) {
+    $state.Owner = 'unknown'
+    $proxy = [pscustomobject]@{Endpoint=$task; Observation=$state; Expected=$expected}
     $proxy | Add-Member ScriptMethod RunEx {
         param($parameters,$flags,$session,$user)
         if ($null -ne $parameters -or $flags -ne 4 -or $session -ne 1 -or $null -ne $user) { throw 'Unexpected request' }
@@ -53,7 +83,7 @@ function Invoke-Probe($task, $folder, $state) {
         if (!$instance) { throw 'Not started' }
         $this.Observation.Stage = 'task'
         [Console]::WriteLine('endpoint=started')
-        try { Watch-Launcher $instance $this.Observation $since } catch {}
+        try { Watch-Launcher $instance $this.Observation $since $this.Expected } catch {}
         return $instance
     }
     $returned = $false
@@ -63,16 +93,13 @@ function Invoke-Probe($task, $folder, $state) {
     } finally {
         # Record only fixed categories before cleanup. Never turn an observed exit into success.
         if ($state.Stage -ne 'launch') {
+            [Console]::WriteLine("principal=$($state.Owner)")
             $last = $folder.GetTask($endpointName)
             if ($last.State -eq 3 -and $last.GetInstances(0).Count -eq 0 -and !(Test-Path -LiteralPath $ticketPath)) {
-                $state.Result = switch ($last.LastTaskResult) { 0 {'zero'} 1 {'one'} 9 {'nine'} default {'other'} }
-                try {
-                    $state.Stage = Read-ProbeStage (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'response.json')
-                    [Console]::WriteLine("response=$($state.Stage)")
-                } catch {
-                    [Console]::WriteLine('response=unconfirmed')
-                    throw
-                }
+                $state.Result = Get-EntryOutcome $last.LastTaskResult
+                $response = Read-ProbeStage (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'response.json')
+                [Console]::WriteLine("response=$response")
+                if ($response -cin 'response','desktop','compiler','complete') { $state.Stage = $response }
             }
         }
     }
@@ -137,7 +164,7 @@ try {
     $state.Stage = 'launch'
     if (![AxiomConsole]::Ready()) { $state.Stage = 'session'; throw 'session' }
     $task = Get-DesktopEndpoint $folder $ui.Value
-    Invoke-Probe $task $folder $state
+    Invoke-Probe $task $folder $state $ui.Value
     $success = $true
 } catch { $success = $false }
 finally {
