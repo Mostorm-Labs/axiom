@@ -34,7 +34,7 @@ class RetryEventTests(unittest.TestCase):
         for value in (True, 'true', '', None, 0, 1, '0', 'False', ' false'):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 retry_event.validate('workflow_dispatch', sha, inputs | {'web_formal': value})
-        for change in ({'web_only': 'x'}, {'protocol_publish': 'true'},
+        for change in ({'web_only': ''}, {'web_only': 'x'}, {'protocol_publish': 'true'},
                        {'web_preview': 'validate'}, {'unknown_mode': 'false'}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 retry_event.validate('workflow_dispatch', sha, inputs | change)
