@@ -7,27 +7,44 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 import zipfile
 
-from tools.release import (candidate_binding, candidate_refs, candidate_run, candidate_state,
-                           recovery_state, registry_preflight, trusted_run, version_release)
+from tools.release import (batch_manifest, candidate_binding, candidate_refs, candidate_run, candidate_state,
+                           promotion_check, recovery_state, registry_preflight, trusted_run, version_release)
 from tools.release.candidate_run import require
 
 REPO = 'Mostorm-Labs/axiom'
 REMOTE = 'https://github.com/' + REPO + '.git'
 
 
+def read(path):
+    # A lost API response is safe to retry only for these GETs. Never print a storage redirect.
+    for attempt in range(3):
+        try:
+            return subprocess.check_output(['gh','api','--method','GET','repos/'+REPO+'/'+path],
+                                           stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            transient = (b'EOF', b'i/o timeout', b'connection reset by peer', b'TLS handshake timeout')
+            if attempt == 2 or not any(code in (error.stderr or b'') for code in transient):
+                raise ValueError('GitHub metadata read failed') from None
+            time.sleep(2**attempt)
+
+
 def api(path):
-    return json.loads(subprocess.check_output(['gh','api','repos/'+REPO+'/'+path]))
+    return json.loads(read(path))
 
 
 def download(item):
-    return subprocess.check_output(['gh','api',f'repos/{REPO}/actions/artifacts/{item}/zip'])
+    meta = api(f'actions/artifacts/{item}')
+    require(meta['id'] == item and meta['name'] == batch_manifest.artifact_name(1)
+            and 0 < meta['size_in_bytes'] < 1024**2)
+    return read(f'actions/artifacts/{item}/zip')
 
 
 def verify_packet(item, expected=None):
     with tempfile.TemporaryFile() as out:
-        subprocess.run(['gh','api',f"repos/{REPO}/actions/artifacts/{item['id']}/zip"],stdout=out,check=True)
+        subprocess.run(['gh','api',f"repos/{REPO}/actions/artifacts/{item['id']}/zip"],stdout=out,stderr=subprocess.PIPE,check=True)
         out.seek(0)
         require('sha256:'+hashlib.file_digest(out,'sha256').hexdigest() == item['digest'])
         out.seek(0)
@@ -104,7 +121,9 @@ def main():
     parser.add_argument('operation',choices=['candidate','promote','resume'])
     parser.add_argument('name', help='Exact candidate, e.g. v2.12.7-rc.1 or web-v2.13.0-rc.1')
     parser.add_argument('--sha',help='Main revision for candidate creation, defaults to current main')
+    parser.add_argument('--verification-run', type=int, help='Reuse this exact hosted verification for promote')
     args = parser.parse_args()
+    require(args.verification_run is None or args.operation == 'promote')
     name = args.name
     scope, version, number = candidate_binding.parse_candidate(name)
     require(not os.getenv('GITHUB_ACTIONS') and (not args.sha or args.operation=='candidate'))
@@ -159,7 +178,10 @@ def main():
         print('Candidate created:',name,sha)
         return
     require(args.operation=='promote')
-    value, _, _ = candidate_run.inspect(api,download,name,sha,verify_packet=verify_packet)
+    check = args.verification_run
+    if check is None:
+        check = promotion_check.dispatch(REPO, name, sha, main_sha)
+    value = promotion_check.verify(api, download, user, name, sha, main_sha, check)
     decision, _ = candidate_state.promote(current,value)
     coordinates(sha,version,scope)
     candidate_refs.selected(api,name,sha)

@@ -58,7 +58,7 @@ class ApprovedArtifact(unittest.TestCase):
                 patch.object(exchange,'transform',side_effect=AssertionError):
             for role in ('web','apple','windows','protocol','metadata'):
                 context, raw = self.stage(role)
-                def read_only(args, *, stdout, check):
+                def read_only(args, *, stdout, stderr, check):
                     stdout.write(raw)
                 digest = hashlib.sha256(raw).hexdigest()
                 with patch.object(promote.subprocess,'run',side_effect=read_only):
