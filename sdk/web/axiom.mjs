@@ -945,6 +945,9 @@ export async function createRuntime({mount, documentId, restore, initialResource
         if(value.background==='transparent'&&value.format&&value.format!=='png')throw new AxiomError('INVALID_ARGUMENT','Transparent background requires PNG');
         return enqueue(()=>{const result=call('exportImage',{options:value});return {...result.value,bytes:module.HEAPU8.slice(module._axiom_js_bytes(),module._axiom_js_bytes()+module._axiom_js_size())};},false,false);
       },
+      getTouchPolicy:()=>call('touchPolicy',{action:'read'}).value,
+      setTouchPolicy:async policy=>{let value;try{value=structuredClone(policy);}catch{throw new AxiomError('INVALID_ARGUMENT');}return enqueue(()=>call('touchPolicy',{action:'set',policy:value}).value,false);},
+      resetTouchPolicy:()=>enqueue(()=>call('touchPolicy',{action:'reset'}).value,false),
       readBoardColorMode:()=>call('boardColorMode',{action:'read'}).value,
       setBoardColorMode:async mode=>{
         if(mode!=='light' && mode!=='dark')throw new AxiomError('INVALID_ARGUMENT');

@@ -333,6 +333,7 @@ if(BUILD_TESTING)
     add_test(NAME G5UR2ALifecycle COMMAND axiom_ur2a_handoff_tests lifecycle)
     add_test(NAME G5UR2ANavigationSafety COMMAND axiom_ur2a_handoff_tests navigation-safety)
     add_test(NAME G5UR2ABrushVisibility COMMAND axiom_ur2a_handoff_tests brush)
+    add_test(NAME G5ConcurrentPalm COMMAND axiom_ur2a_handoff_tests concurrent-palm)
 endif()
 
 if(BUILD_TESTING)

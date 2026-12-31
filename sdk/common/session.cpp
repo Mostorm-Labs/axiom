@@ -929,6 +929,62 @@ class Session::Impl {
             !(command=="text" && j.value("action",std::string{})!="intent" &&
                 j.value("action",std::string{})!="importFont"))
             return error("DOCUMENT_CLOSING");
+        if (command == "touchPolicy") {
+            using interaction::PalmMode;using interaction::PenFingerMode;using interaction::TouchPolicy;
+            if (!bytes.empty() || !j.contains("action") || !j.at("action").is_string()) return error("INVALID_ARGUMENT");
+            const auto action=j.at("action").get<std::string>();
+            const auto current=runtime::RuntimePlatformAccess::readTouchPolicy(*owner);
+            if (!current) return error("BUSY");
+            TouchPolicy policy=*current;
+            if (action=="reset") {
+                if (j.size()!=2) return error("INVALID_ARGUMENT");
+                policy=TouchPolicy{};
+            } else if (action=="set") {
+                if (j.size()!=3 || !j.contains("policy") || !j.at("policy").is_object()) return error("INVALID_ARGUMENT");
+                const auto& value=j.at("policy");
+                for (const auto& [key, ignored]:value.items()) {
+                    (void)ignored;
+                    if (key!="penFingerMode" && key!="palmMode" && key!="stylusThreshold" && key!="palmThreshold" && key!="palmEraser") return error("INVALID_ARGUMENT");
+                }
+                if (value.contains("penFingerMode")) {
+                    if (value.at("penFingerMode")=="unified") policy.penFingerMode=PenFingerMode::kUnified;
+                    else if (value.at("penFingerMode")=="separated") policy.penFingerMode=PenFingerMode::kSeparated;
+                    else return error("INVALID_ARGUMENT");
+                }
+                if (value.contains("palmMode")) {
+                    if (value.at("palmMode")=="off") policy.palmMode=PalmMode::kOff;
+                    else if (value.at("palmMode")=="reject") policy.palmMode=PalmMode::kReject;
+                    else if (value.at("palmMode")=="smartEraser") policy.palmMode=PalmMode::kSmartEraser;
+                    else return error("INVALID_ARGUMENT");
+                }
+                const auto dimension=[](const J& obj,const char* field,float& out) {
+                    if (!obj.contains(field)) return true;
+                    const auto& v=obj.at(field);if(!v.is_number())return false;
+                    const double n=v.get<double>();if(!std::isfinite(n)||n<=0||n>10000)return false;
+                    out=static_cast<float>(n);return out>0;
+                };
+                for (const char* name:{"stylusThreshold","palmThreshold"}) if(value.contains(name)) {
+                    const auto& obj=value.at(name);
+                    if(!obj.is_object())return error("INVALID_ARGUMENT");
+                    for(const auto& [key, ignored]:obj.items()){(void)ignored;if(key!="width"&&key!="height")return error("INVALID_ARGUMENT");}
+                    auto& width=std::string_view(name)=="stylusThreshold"?policy.stylusWidth:policy.palmWidth;
+                    auto& height=std::string_view(name)=="stylusThreshold"?policy.stylusHeight:policy.palmHeight;
+                    if(!dimension(obj,"width",width)||!dimension(obj,"height",height))return error("INVALID_ARGUMENT");
+                }
+                if(value.contains("palmEraser")) {
+                    const auto& obj=value.at("palmEraser");if(!obj.is_object())return error("INVALID_ARGUMENT");
+                    for(const auto& [key, ignored]:obj.items()){(void)ignored;if(key!="size"&&key!="minMoveDistance"&&key!="disableWhenWritingCount")return error("INVALID_ARGUMENT");}
+                    if(!dimension(obj,"size",policy.eraserSize)||!dimension(obj,"minMoveDistance",policy.minMoveDistance)||
+                       (obj.contains("disableWhenWritingCount") && obj.at("disableWhenWritingCount")!=2))return error("INVALID_ARGUMENT");
+                }
+            } else if (action!="read" || j.size()!=2) return error("INVALID_ARGUMENT");
+            if(action!="read" && !runtime::RuntimePlatformAccess::setTouchPolicy(*owner,policy)) return error("REJECTED");
+            return {{"ok",true},{"value",{{"penFingerMode",policy.penFingerMode==PenFingerMode::kUnified?"unified":"separated"},
+                {"palmMode",policy.palmMode==PalmMode::kOff?"off":policy.palmMode==PalmMode::kReject?"reject":"smartEraser"},
+                {"stylusThreshold",{{"width",policy.stylusWidth},{"height",policy.stylusHeight}}},
+                {"palmThreshold",{{"width",policy.palmWidth},{"height",policy.palmHeight}}},
+                {"palmEraser",{{"size",policy.eraserSize},{"minMoveDistance",policy.minMoveDistance},{"disableWhenWritingCount",2}}}}}};
+        }
         if (command == "boardColorMode") {
             using foundation::BoardColorMode;
             if (!bytes.empty() || !j.contains("action"))
@@ -946,7 +1002,7 @@ class Session::Impl {
             return {{"ok", true}, {"value", mode == BoardColorMode::kDark ? "dark" : "light"}};
         }
         if(runtime::RuntimePlatformAccess::cpuPendingStatus(*owner).pending){
-            const bool readCommand=command=="state"||command=="frame"||command=="selection"||command=="presets"||command=="hover"||command=="cpuPending"||command=="cpuWorkerGrant"||(command=="table"&&j.value("action",std::string{})=="create")||(command=="sticky"&&j.value("action",std::string{})=="create")||(command=="image"&&j.value("action",std::string{})=="import")||command=="pendingReceipt"||command=="resize"||command=="lose";
+            const bool readCommand=command=="touchPolicy"||command=="state"||command=="frame"||command=="selection"||command=="presets"||command=="hover"||command=="cpuPending"||command=="cpuWorkerGrant"||(command=="table"&&j.value("action",std::string{})=="create")||(command=="sticky"&&j.value("action",std::string{})=="create")||(command=="image"&&j.value("action",std::string{})=="import")||command=="pendingReceipt"||command=="resize"||command=="lose";
             const auto action=j.value("action",std::string{});
             // These owner-thread resource reads inspect committed immutable
             // manifest/bytes; Axis needs them while an unrelated local intent

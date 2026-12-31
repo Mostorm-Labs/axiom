@@ -180,6 +180,12 @@ std::pair<std::size_t, std::size_t> RuntimePlatformAccess::readDiagnosticCacheUs
     const RuntimeComposition& owner) noexcept {
   return owner.impl_->core.renderCacheUsage();
 }
+std::optional<interaction::TouchPolicy> RuntimePlatformAccess::readTouchPolicy(const RuntimeComposition& owner) noexcept {
+  return owner.impl_->core.touchPolicy();
+}
+bool RuntimePlatformAccess::setTouchPolicy(RuntimeComposition& owner, const interaction::TouchPolicy& policy) noexcept {
+  return owner.impl_->core.setTouchPolicy(policy);
+}
 foundation::BoardColorMode RuntimePlatformAccess::readBoardColorMode(const RuntimeComposition& owner) noexcept {
   return owner.impl_->core.boardColorMode();
 }

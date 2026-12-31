@@ -279,8 +279,10 @@ void CanvasEditingRuntime::suspendCpuPendingExecutor()noexcept{if(cpuPending_)cp
 void CanvasEditingRuntime::failCpuPendingExecutor()noexcept{
  if(cpuPending_){cpuPending_->unavailable=true;cpuPending_->executorSuspended=false;cpuPending_->error="CPU_PENDING_EXECUTOR_UNAVAILABLE";}
 }
-bool CanvasEditingRuntime::reserveCpuPendingContact(std::uint64_t session)noexcept{
- if(!cpuPending_||!cpuPending_->enabled||toolMode_!=ToolMode::kPartialEraser)return true;
+bool CanvasEditingRuntime::reserveCpuPendingContact(std::uint64_t session,double radius,
+ const std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash>* allowed)noexcept{
+ if(!cpuPending_||!cpuPending_->enabled||(toolMode_!=ToolMode::kPartialEraser&&!allowed))return true;
+ if(allowed&&allowed->size()>4096)return false;
  if(pendingHistoryBarrier())return false;
  if(cpuPending_->unavailable)return false;
  cpuPending_->error.clear();
@@ -299,13 +301,14 @@ bool CanvasEditingRuntime::reserveCpuPendingContact(std::uint64_t session)noexce
  const auto candidateCapacity=std::min<std::size_t>(4096,sceneCoordinator_->runtimeScene().records().size()+8);
  const auto metadata=candidateCapacity*candidateBytes;
  const auto transport = cpuPending_->native ? 0U : 3U*1048576U;
- const auto grant=reserveCpuWorkerGrant(cpuPending_->executor,traceCharge+metadata+transport);if (!grant) {
+ const auto grant=reserveCpuWorkerGrant(cpuPending_->executor,traceCharge+metadata+transport+(allowed?allowed->size()*sizeof(foundation::ObjectId):0));if (!grant) {
   if(cpuPending_->native)return false;
   return std::none_of(cpuPending_->slots.begin(), cpuPending_->slots.end(), [](const auto& p) { return bool(p); }) &&
          hasLegacyStroke(sceneCoordinator_->runtimeScene(), sceneRevision(), *cpuPending_);
  }
  try{
-  auto p=std::make_unique<CpuPendingEraseState::Intent>();p->activeSerial=++cpuPending_->nextActive;p->session=session;p->key=displayInputKey_;p->radius=eraserDiameterLogicalPx_*.5;p->traceGrant=grant;p->grantExecutor=cpuPending_->executor;p->candidateCapacity=candidateCapacity;
+  auto p=std::make_unique<CpuPendingEraseState::Intent>();p->activeSerial=++cpuPending_->nextActive;p->session=session;p->key=displayInputKey_;p->radius=radius>0?radius:eraserDiameterLogicalPx_*.5;p->traceGrant=grant;p->grantExecutor=cpuPending_->executor;p->candidateCapacity=candidateCapacity;
+  if(allowed){p->restrictTargets=true;p->allowedTargets.assign(allowed->begin(),allowed->end());}
   eraserTraces_.at(session).reserve(traceLimit);*slot=std::move(p);return true;
  }catch(...){(void)releaseCpuWorkerGrant(cpuPending_->executor,grant);return false;}
 }
@@ -448,7 +451,7 @@ void CanvasEditingRuntime::serviceCpuActivePrefixes(std::chrono::steady_clock::t
     double l=trace->second.front().x,r=l,t=trace->second.front().y,b=t;
     for(const auto& v:trace->second){l=std::min(l,double(v.x));r=std::max(r,double(v.x));t=std::min(t,double(v.y));b=std::max(b,double(v.y));}
     auto found=runtimeSceneHost_->query(canvas::SceneQuery{{float(l-p.radius),float(t-p.radius),float(r+p.radius),float(b+p.radius)}});if(!found)return;
-    for(auto id:found.value().backToFront){const auto* record=sceneCoordinator_->runtimeScene().find(id);if(!record||!eligible(*record)||!std::holds_alternative<semantic::CompactStrokeContent>(record->content.get()))continue;if(p.prefixes.size()==16)break;CpuPendingEraseState::Intent::Prefix prefix;prefix.object=id;prefix.transform=record->transform;p.prefixes.push_back(std::move(prefix));}
+    for(auto id:found.value().backToFront){const auto* record=sceneCoordinator_->runtimeScene().find(id);if(!p.admits(id)||!record||!eligible(*record)||!std::holds_alternative<semantic::CompactStrokeContent>(record->content.get()))continue;if(p.prefixes.size()==16)break;CpuPendingEraseState::Intent::Prefix prefix;prefix.object=id;prefix.transform=record->transform;p.prefixes.push_back(std::move(prefix));}
    }
    for(std::size_t n=0;n<p.prefixes.size();++n){
     if(std::chrono::steady_clock::now()-began>=std::chrono::microseconds(8000))return;
@@ -565,6 +568,7 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
    const auto fallbackForCapacity = [&] {
     if (!state.native && !hasLegacyStroke(sceneCoordinator_->runtimeScene(), sceneRevision(), state)) return false;
     auto items = partialEraseTargets(p->trace, p->radius, true);
+    if (items && p->restrictTargets) std::erase_if(*items,[&](const auto& item){return !p->admits(item.object_id);});
     const bool hasHits = items && !items->empty();
     state.headApplying = true;
     const bool ok = items && commitPartialEraseItems(p->session, std::move(*items));
@@ -581,6 +585,7 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
     const auto found=runtimeSceneHost_->query(canvas::SceneQuery{{float(l-p->radius),float(t-p->radius),float(r+p->radius),float(b+p->radius)}});
     if(!found){state.error="PENDING_SCENE_QUERY_FAILED";retire(true);return;}
     p->candidates=found.value().backToFront;
+    if(p->restrictTargets)std::erase_if(p->candidates,[&](const auto id){return !p->admits(id);});
     // Native navigation proves every original candidate as a hit or miss.
     if(!state.native)
      pruneDistantContours(sceneCoordinator_->runtimeScene(),p->trace,p->radius,p->candidates);

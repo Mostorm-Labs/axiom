@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 #include "canvas/interaction/internal/cpu_pending_erase.hpp"
+#include "canvas/interaction/touch_policy.hpp"
 #include "canvas/input/pointer_key.hpp"
 #include "canvas/foundation/object_id.hpp"
 #include "canvas/foundation/board_color_mode.hpp"
@@ -89,6 +90,8 @@ class RuntimePlatformAccess final {
   // Canonical and preview managed bytes, respectively. Read on the owner thread.
   [[nodiscard]] static std::pair<std::size_t, std::size_t> readDiagnosticCacheUsage(
       const RuntimeComposition&) noexcept;
+  [[nodiscard]] static std::optional<interaction::TouchPolicy> readTouchPolicy(const RuntimeComposition&) noexcept;
+  [[nodiscard]] static bool setTouchPolicy(RuntimeComposition&, const interaction::TouchPolicy&) noexcept;
   [[nodiscard]] static foundation::BoardColorMode readBoardColorMode(const RuntimeComposition&) noexcept;
   [[nodiscard]] static bool setBoardColorMode(RuntimeComposition&, foundation::BoardColorMode) noexcept;
   [[nodiscard]] static std::uint32_t readInkPreviewHoldMs(const RuntimeComposition&) noexcept;

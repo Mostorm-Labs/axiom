@@ -92,6 +92,9 @@ export function createTransportController(port) {
       readInkPreviewColor:()=>read('diagnostics',{action:'readInkPreviewColor'}),
       setInkPreviewColor:color=>enqueue('diagnostics',{action:'setInkPreviewColor',color}).then(r=>r.value),
     }),
+    getTouchPolicy:()=>read('touchPolicy',{action:'read'}),
+    setTouchPolicy:policy=>enqueue('touchPolicy',{action:'set',policy}).then(r=>r.value),
+    resetTouchPolicy:()=>enqueue('touchPolicy',{action:'reset'}).then(r=>r.value),
     readBoardColorMode:()=>read('boardColorMode',{action:'read'}),
     setBoardColorMode:async mode=>{
       if(mode!=='light' && mode!=='dark')throw new AxiomError('INVALID_ARGUMENT');

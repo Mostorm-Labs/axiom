@@ -52,6 +52,13 @@ if(selectedShape.stamp){const changed=await sdk.changeShapeType('ellipse',select
 // @ts-expect-error only the five supported basic shapes are accepted
 await sdk.changeShapeType('star',selectedShape.stamp);}
 const shapeFeature:1=sdk.readBuildInfo().features.shapeTypeChange;void shapeFeature;
+const policy = sdk.getTouchPolicy();
+const mode: 'unified'|'separated' = policy.penFingerMode;
+await sdk.setTouchPolicy({penFingerMode:'separated',palmMode:'smartEraser',palmThreshold:{width:24,height:16}});
+await sdk.resetTouchPolicy();
+// @ts-expect-error invalid palm mode
+await sdk.setTouchPolicy({palmMode:'automatic'});
+void mode;
 await sdk.setShapeClickSize({width:240,height:160});
 // @ts-expect-error both dimensions are required numbers
 await sdk.setShapeClickSize({width:'240'});

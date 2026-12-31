@@ -82,6 +82,11 @@ struct CpuPendingEraseState final {
   mutable std::uint64_t presentationBuilds=0,presentationHits=0;
   mutable std::size_t presentationBytes=0;
 
+  bool restrictTargets=false;
+  std::vector<foundation::ObjectId> allowedTargets;
+  bool admits(foundation::ObjectId id) const noexcept {
+   return !restrictTargets || std::find(allowedTargets.begin(),allowedTargets.end(),id)!=allowedTargets.end();
+  }
   std::vector<foundation::ObjectId> candidates;
   std::uint64_t candidateSceneRevision=0;
   std::vector<foundation::ObjectId> nativeMisses;
