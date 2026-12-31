@@ -1,11 +1,50 @@
 #include "canvas/interaction/canvas_editing_runtime.hpp"
 #include "canvas/scene/hierarchy_geometry.hpp"
+#include "canvas/scene/corner_geometry.hpp"
+#include "canvas/scene/sketch_geometry.hpp"
 #include <limits>
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
 #include <cstdio>
 #endif
 
 namespace canvas::interaction {
+namespace {
+// Return no contour when this object cannot be represented exactly; callers retain
+// its own world bounds as the fallback without affecting other objects.
+std::shared_ptr<const render::TemporaryContour> shapeContour(
+    const RuntimeSceneRecord& record, const semantic::Transform2D& pose) {
+  std::shared_ptr<render::TemporaryContour> contour;
+  if (!record.eraseMasks.empty()) return contour;
+  for (const auto& property : record.properties.entries)
+    if (const auto* sketch = std::get_if<semantic::SketchStyleV1>(&property.value); sketch && sketch->enabled)
+      return contour;
+  if (const auto* shape = std::get_if<semantic::ShapeContent>(&record.content.get());
+      shape && shape->shape_kind >= 1 && shape->shape_kind <= 5 &&
+      shape->width > 0 && shape->height > 0) {
+    contour = std::make_shared<render::TemporaryContour>();
+    contour->transform = pose;
+    const bool rounded = std::any_of(record.properties.entries.begin(), record.properties.entries.end(),
+        [](const auto& property) {
+          const auto* corner = std::get_if<semantic::CornerStyleV1>(&property.value);
+          return corner && corner->radius > 0;
+        });
+    const auto derived = rounded ? scene::sketchGeometry(record.content, record.properties) : nullptr;
+    if (derived && !derived->body.commands.empty()) contour->path = derived->body;
+    else if (rounded) contour.reset();
+    else if (shape->shape_kind == 2) {
+      contour->ovalWidth = shape->width; contour->ovalHeight = shape->height;
+    } else {
+      const auto polygon = scene::shapePolygon(*shape);
+      const auto count = shape->shape_kind == 3 ? 3U : 4U;
+      contour->path.commands.push_back(semantic::MoveTo{polygon[0]});
+      for (std::size_t i = 1; i < count; ++i)
+        contour->path.commands.push_back(semantic::LineTo{polygon[i]});
+      contour->path.commands.push_back(semantic::ClosePath{});
+    }
+  }
+  return contour;
+}
+} // namespace
 std::optional<TemporaryOverlays::LayerId> CanvasEditingRuntime::createTemporaryLayer() {
   if (closed_ || std::this_thread::get_id() != ownerThread_) return std::nullopt;
   return temporaryOverlays_.createLayer();
@@ -101,7 +140,7 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
       } else if (const auto* highlight = std::get_if<OverlayHighlight>(&mark.content); highlight && sceneCoordinator_) {
         auto& cached=temporaryHighlights_[{id,key}];
         if (transforming || cached.ids != highlight->ids || cached.revision != revision) {
-          std::vector<foundation::WorldRect> bounds;
+          std::vector<render::TemporaryBounds> bounds;
           for (const auto objectId : highlight->ids) {
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
             ++lookups;
@@ -143,9 +182,10 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
               const auto oldCapacity=bounds.capacity();
 #endif
-              bounds.push_back(world);
+              auto contour = shapeContour(*record, pose ? *pose : record->transform);
+              bounds.push_back({world.left,world.top,world.right,world.bottom,0,false,nullptr,std::move(contour)});
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
-              if(bounds.capacity()!=oldCapacity){++vectorAllocations;vectorBytes+=bounds.capacity()*sizeof(foundation::WorldRect);}
+              if(bounds.capacity()!=oldCapacity){++vectorAllocations;vectorBytes+=bounds.capacity()*sizeof(render::TemporaryBounds);}
 #endif
             }
           }
@@ -153,7 +193,10 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
         }
         bool first = true;
         for (const auto& b : cached.bounds) {
-          append({b.left,b.top,b.right,b.bottom,mark.color,false,first ? label : nullptr});
+          auto item = b;
+          item.color = mark.color;
+          item.label = first ? label : nullptr;
+          append(std::move(item));
           first = false;
         }
       }

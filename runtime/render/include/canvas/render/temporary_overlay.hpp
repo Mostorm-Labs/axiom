@@ -1,16 +1,25 @@
 #pragma once
+#include "canvas/semantic/semantic_geometry.hpp"
+#include "canvas/semantic/object_record.hpp"
 #include <cstdint>
 #include <memory>
 #include <vector>
 
 namespace canvas::text { struct TextLayoutSnapshot; }
 namespace canvas::render {
+// A local contour and its object-to-world transform, private to presentation.
+struct TemporaryContour final {
+    semantic::VectorPathGeometry path;
+    semantic::Transform2D transform;
+    double ovalWidth = 0, ovalHeight = 0;
+};
 // Viewport-only presentation values; never included in the canonical plan.
 struct TemporaryBounds final {
     double left, top, right, bottom;
     std::uint32_t color;
     bool cursor = false;
     std::shared_ptr<const text::TextLayoutSnapshot> label;
+    std::shared_ptr<const TemporaryContour> contour = {};
 };
 using TemporaryBoundsList = std::vector<TemporaryBounds>;
 } // namespace canvas::render

@@ -38,6 +38,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "transient_display_state.hpp"
 #include "selection_region_geometry_internal.hpp"
 #include "skia_erase_mask.hpp"
+#include "skia_geometry_internal.hpp"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkBlendMode.h"
@@ -2001,7 +2002,7 @@ void drawTemporaryBounds(SkCanvas& canvas, const SurfaceMetrics& metrics,
         if (item.cursor) {
             path.moveTo(p0); path.lineTo(p0.x()+5,p0.y()+17);
             path.lineTo(p0.x()+8,p0.y()+11); path.lineTo(p0.x()+14,p0.y()+9); path.close();
-        } else {
+        } else if (!item.contour) {
             if (!std::isfinite(p1.x()) || !std::isfinite(p1.y()) || !std::isfinite(p2.x()) ||
                 !std::isfinite(p2.y()) || !std::isfinite(p3.x()) || !std::isfinite(p3.y())) continue;
             path.moveTo(p0); path.lineTo(p1); path.lineTo(p2); path.lineTo(p3); path.close();
@@ -2010,7 +2011,19 @@ void drawTemporaryBounds(SkCanvas& canvas, const SurfaceMetrics& metrics,
         paint.setStrokeWidth(2); paint.setColor(0xff000000U | item.color);
         if (item.cursor) { paint.setStyle(SkPaint::kFill_Style); canvas.drawPath(path.snapshot(),paint);
             paint.setStyle(SkPaint::kStroke_Style); paint.setColor(SK_ColorWHITE); paint.setStrokeWidth(1); }
-        canvas.drawPath(path.detach(),paint);
+        if (item.contour && !item.cursor) {
+            const auto& contour = *item.contour;
+            SkPath local;
+            if (contour.ovalWidth > 0 && contour.ovalHeight > 0)
+                local = SkPath::Oval(SkRect::MakeWH(static_cast<float>(contour.ovalWidth),
+                                                    static_cast<float>(contour.ovalHeight)));
+            else local = internal::semanticPath(contour.path);
+            const auto& t = contour.transform;
+            const SkMatrix matrix = SkMatrix::MakeAll(
+                static_cast<float>(camera.a*t.a+camera.c*t.b), static_cast<float>(camera.a*t.c+camera.c*t.d), static_cast<float>(camera.a*t.tx+camera.c*t.ty+camera.tx),
+                static_cast<float>(camera.b*t.a+camera.d*t.b), static_cast<float>(camera.b*t.c+camera.d*t.d), static_cast<float>(camera.b*t.tx+camera.d*t.ty+camera.ty), 0,0,1);
+            canvas.drawPath(local.makeTransform(matrix),paint);
+        } else canvas.drawPath(path.detach(),paint);
         if (item.label && !item.label->runs.empty()) {
             const float width=std::clamp(item.label->localBounds.right+12.0F,std::min(12.0F,metrics.logicalWidth),metrics.logicalWidth);
             const float height=std::min(metrics.logicalHeight,std::max(18.0F,item.label->localBounds.bottom+4.0F));

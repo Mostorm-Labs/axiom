@@ -73,6 +73,28 @@ int main() {
     const auto red = [&](unsigned x,unsigned y) { return backgroundPixels[(y*64U+x)*4U]; };
     renderBackground();
     assert(red(12,12) == 0 && backgroundPixels[(12U*64U+12U)*4U+2U] == 255);
+    const auto greenNear = [&](int x, int y) {
+        for (int dy=-2; dy<=2; ++dy) for (int dx=-2; dx<=2; ++dx) {
+            const auto i=(static_cast<unsigned>(y+dy)*64U+static_cast<unsigned>(x+dx))*4U;
+            if (backgroundPixels[i]<90 && backgroundPixels[i+1]>180 && backgroundPixels[i+2]<90) return true;
+        }
+        return false;
+    };
+    auto oval=std::make_shared<TemporaryContour>();
+    oval->ovalWidth=40; oval->ovalHeight=20; oval->transform.tx=10; oval->transform.ty=10;
+    renderer.setTemporaryBounds({{10,10,50,30,0x00ee00,false,nullptr,oval},
+                                 {4,40,20,54,0x00ee00,false,nullptr}});
+    renderBackground();
+    assert(greenNear(30,10) && !greenNear(10,10) && greenNear(4,47));
+    auto rotated=std::make_shared<TemporaryContour>();
+    constexpr double q=0.7071067811865476;
+    rotated->transform={q,q,-q,q,32-5*q,32-15*q};
+    rotated->path.commands={canvas::semantic::MoveTo{{0,0}},canvas::semantic::LineTo{{20,0}},
+                            canvas::semantic::LineTo{{20,10}},canvas::semantic::LineTo{{0,10}},canvas::semantic::ClosePath{}};
+    renderer.setTemporaryBounds({{21,21,43,43,0x00ee00,false,nullptr,rotated}});
+    renderBackground();
+    assert(greenNear(36,28) && !greenNear(21,21));
+    renderer.setTemporaryBounds({});
     background.mode = canvas::foundation::BackgroundMode::kDots;
     renderBackground(); assert(red(24,24) > 100 && red(12,12) == 0 && red(24,12) == 0);
     background.mode = canvas::foundation::BackgroundMode::kGrid;

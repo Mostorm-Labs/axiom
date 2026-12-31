@@ -223,7 +223,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::uint64_t temporaryOverlayResourceEpoch_ = 0;
   struct TemporaryLabelCache { std::string text; std::uint64_t epoch = 0; std::shared_ptr<const text::TextLayoutSnapshot> layout; };
   std::map<std::pair<TemporaryOverlays::LayerId,std::string>,TemporaryLabelCache> temporaryLabels_;
-  struct TemporaryHighlightCache { std::vector<foundation::ObjectId> ids; std::uint64_t revision = 0; std::vector<foundation::WorldRect> bounds; };
+  struct TemporaryHighlightCache { std::vector<foundation::ObjectId> ids; std::uint64_t revision = 0; std::vector<render::TemporaryBounds> bounds; };
   std::map<std::pair<TemporaryOverlays::LayerId,std::string>,TemporaryHighlightCache> temporaryHighlights_;
   void refreshTemporaryBounds();
   [[nodiscard]] bool idleBrushTool() const noexcept;

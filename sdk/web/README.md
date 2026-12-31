@@ -1393,8 +1393,11 @@ Create explicit layers with `runtime.overlays.createLayer()`. Each layer accepts
 `set({type:'cursor', id, color, position, label?})`, `set({type:'highlight', id,
 color, ids, label?})`, and `set({type:'bounds', id, color, bounds, label?})`.
 Coordinates are world coordinates; colors are `#RRGGBB` and labels are plain text.
-Highlights draw object bounds, following the indexed root IDs as the scene changes;
-missing or hidden objects are skipped until visible. Zero-width or zero-height bounds
+Highlights follow the indexed root IDs as the scene changes. Rectangles, ellipses,
+triangles, diamonds and parallelograms use their shape edges, including object and
+parent transforms. Objects without an available exact contour fall back individually
+to their world bounds; this currently includes erased and sketch-styled shapes.
+Missing or hidden objects are skipped until visible. Zero-width or zero-height bounds
 are accepted. Marks do not participate in hit testing or document operations.
 
 `set` replaces the whole mark with that ID in its layer, including across types.
