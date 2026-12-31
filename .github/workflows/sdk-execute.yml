@@ -1416,14 +1416,26 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
+            const read = async action => {
+              for (let attempt = 0; attempt < 3; attempt++) {
+                try { return await action() } catch (error) {
+                  const status = error?.response?.status ?? (error?.status !== 500 ? error?.status : undefined)
+                  const code = error?.code || error?.cause?.code
+                  const transient = status != null ? [429,500,502,503,504].includes(status) :
+                    (error?.message === 'fetch failed' || ['ECONNRESET','ETIMEDOUT','EAI_AGAIN','ECONNREFUSED'].includes(code))
+                  if (!transient || attempt === 2) throw Error('CI-01 read failed')
+                  await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt))
+                }
+              }
+            }
             let jobs
             for (let retry=0; retry<3 && !jobs; retry++) {
               const all = []
               let total, complete = true
               do {
-                const {data} = await github.request(
+                const {data} = await read(() => github.request(
                   'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
-                  {...context.repo, run_id:context.runId, attempt_number:Number(process.env.GITHUB_RUN_ATTEMPT), per_page:100, page:1 + all.length / 100})
+                  {...context.repo, run_id:context.runId, attempt_number:Number(process.env.GITHUB_RUN_ATTEMPT), per_page:100, page:1 + all.length / 100}))
                 total ??= data.total_count
                 if (!Number.isInteger(total) || total < 0 || data.total_count !== total ||
                     data.jobs.length !== Math.min(100,total-all.length)) { complete = false; break }
@@ -1441,14 +1453,14 @@ jobs:
                 active[0].runner_group_name !== 'windows-build-signing' || active[0].head_sha !== context.sha ||
                 !['self-hosted','Windows','X64','build','windows-ci-01'].every(label=>active[0].labels?.includes(label)))
               throw Error('Unverified CI-01 assignment')
-            const {data:tag} = await github.rest.repos.getCommit({...context.repo, ref:context.ref})
-            const {data:main} = await github.rest.repos.getCommit({...context.repo, ref:'refs/heads/main'})
+            const {data:tag} = await read(() => github.rest.repos.getCommit({...context.repo, ref:context.ref}))
+            const {data:main} = await read(() => github.rest.repos.getCommit({...context.repo, ref:'refs/heads/main'}))
             if (tag.sha !== context.sha) throw Error('Release tag changed')
             if (main.sha !== context.sha) {
               if (process.env.AXIOM_AUTO_WINDOWS !== 'true') throw Error('Release main changed')
-              const {data:comparison} = await github.rest.repos.compareCommitsWithBasehead({
+              const {data:comparison} = await read(() => github.rest.repos.compareCommitsWithBasehead({
                 ...context.repo, basehead:`${context.sha}...${main.sha}`, per_page:1
-              })
+              }))
               if (comparison.status !== 'ahead' || comparison.base_commit.sha !== context.sha ||
                   comparison.merge_base_commit.sha !== context.sha) throw Error('Release left main')
             }
