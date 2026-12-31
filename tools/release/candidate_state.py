@@ -51,7 +51,7 @@ def next_candidate(previous, name, sha, *, prior_failed=False):
     if previous == current:
         return previous, False
     if (previous.phase != 'candidate' or previous.version != version or previous.scope != scope
-            or prior_failed is not True or sha == previous.sha or ordinal != parse_candidate(previous.candidate)[2]+1):
+            or prior_failed is not True or ordinal != parse_candidate(previous.candidate)[2]+1):
         raise ValueError('Candidate transition rejected')
     return current, True
 

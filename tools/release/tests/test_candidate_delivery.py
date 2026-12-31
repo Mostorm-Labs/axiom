@@ -58,8 +58,8 @@ class CandidateDelivery(unittest.TestCase):
     def api(self, path):
         return copy.deepcopy(self.paths[path])
 
-    def candidate(self, web):
-        name = ('web-' if web else '')+'v3.1.0-rc.1'
+    def candidate(self, web, ordinal=1):
+        name = ('web-' if web else '')+'v3.1.0-rc.'+str(ordinal)
         scope = 'web' if web else 'full'
         run = self.paths['actions/runs/42/attempts/1']
         run.update(head_branch=name, conclusion='success')
@@ -117,6 +117,25 @@ class CandidateDelivery(unittest.TestCase):
         self.assertEqual(set(receipts),{'npm'} if value.scope=='web' else
                          {'web','windows','apple','metadata','protocol','npm'})
         self.assertEqual(set(packets),{'axiom-42-1-'+role for role in receipts})
+
+    def test_same_commit_retry_selects_exact_tag_run_and_original_build(self):
+        value, _ = self.candidate(False, ordinal=2)
+        prior = 'v3.1.0-rc.1'
+        decide(self.paths,prior,self.sha)
+        history = self.paths['actions/workflows/sdk-preview-release.yml/runs?event=push&head_sha='+
+                             self.sha+'&per_page=100&page=1']
+        earlier = dict(self.paths['actions/runs/42'],id=41,run_number=249,head_branch=prior,conclusion='failure')
+        self.paths['actions/runs/41'] = earlier
+        history.update(total_count=2,workflow_runs=[earlier,self.paths['actions/runs/42']])
+        for promotion in (None,value):
+            decide(self.paths,value.candidate,self.sha,promotion)
+            self.paths['git/matching-refs/tags/v3.1.0'].append(self.paths['git/ref/tags/'+prior])
+            self.inspect(value,promoted=promotion is not None)
+            with self.assertRaises(ValueError):
+                candidate_refs.selected(self.api,prior,self.sha)
+        self.assertEqual(candidate_refs.promoted(self.api,'v3.1.0',self.sha),value)
+        with self.assertRaises(ValueError):
+            self.inspect(replace(value,run=41,build=249),True)
 
     def test_full_promotion_and_recovery_keep_the_candidate_build(self):
         value, jobs = self.candidate(False)
