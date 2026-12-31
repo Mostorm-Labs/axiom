@@ -255,7 +255,7 @@ class CiTriggerBoundaryTest(unittest.TestCase):
         self.assertNotIn("actions/download-artifact", rn)
         owners = [name for name, body in re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', release, re.M | re.S)
                   for _ in range(body.count("actions/upload-artifact"))]
-        self.assertEqual(owners, ["protocol-candidate", "build", "build-windows", "verify-release", "verify-release"])
+        self.assertEqual(owners, ["protocol-candidate", "build", "build", "build-windows", "verify-release", "verify-release"])
         self.assertEqual(release.count("actions/upload-artifact"), len(owners))
         windows, rest = release.split("\n  build-windows:\n")[1].split("\n  windows-relay:\n")
         relay = rest.split("\n  native-sdk:\n")[0]

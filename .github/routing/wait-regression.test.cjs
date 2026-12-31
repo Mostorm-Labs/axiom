@@ -114,3 +114,14 @@ test('the native producer compiles before waiting and stages after proof',()=>{
   assert.match(job.slice(stage),/AXIOM_REGRESSION_PROOF: \$\{\{ steps.native_regression.outputs.result \}\}/)
   assert.match(job,/name: Check removal on this hosted producer even on cancellation[\s\S]*?if: always\(\)/)
 })
+
+test('candidate signing waits for its own first push, never a later candidate or attempt',async()=>{
+  const branch='v3.1.0-rc.2'
+  const args=fixture({runChange:{head_branch:branch}})
+  args.auto=true
+  args.context={...context,ref:'refs/tags/'+branch}
+  assert.equal(await wait(args),['common',42,1,sha,args.context.ref].join(':'))
+  for (const change of [{attempt:2},{auto:false},{context:{...args.context,eventName:'workflow_dispatch'}},
+    {context:{...args.context,ref:ref+'-rc.3'}},{context:{...args.context,ref:ref+'-rc.02'}}])
+    await assert.rejects(wait({...args,...change}))
+})

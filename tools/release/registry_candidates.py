@@ -33,8 +33,12 @@ def prepare(*, identity, facts, delivery, payload, directory, api):
     web_identity = npm_publish.prepare_package(web, source, identity['sha'])
     if web_identity['version'] != identity['version'] or web_identity['buildNumber'] != identity['build']:
         raise ValueError('Web source identity differs from release')
-    web_first.command(root, 'npm', 'pack', './source', '--offline', '--ignore-scripts')
-    web_tar = root/f"mostorm-axiom-{identity['version']}.tgz"
+    if '-rc.' in identity.get('ref',''):
+        from tools.release import candidate_npm
+        web_tar = candidate_npm.full_archive(identity,root,api)
+    else:
+        web_first.command(root, 'npm', 'pack', './source', '--offline', '--ignore-scripts')
+        web_tar = root/f"mostorm-axiom-{identity['version']}.tgz"
     web_first.consume(root/'consumer', web_tar, source, {'version':identity['version'], 'build':str(identity['build'])})
     protocol_files, packet = protocol_packet.collect(identity, facts, api=api)
     protocol_dir = root/'protocol'

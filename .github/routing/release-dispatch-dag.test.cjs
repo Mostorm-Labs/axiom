@@ -42,16 +42,18 @@ test('authorized new Build follows the automatic tag DAG without protected-ref f
                       'verify-release','cleanup-delivery','round-shadow','auto-ready']) {
     assert.equal(evaluate(job('sdk-execute',name),context),true,name)
   }
-  assert.equal(evaluate(job('sdk-preview-release','publish-auto'),context),true)
+  assert.ok(!fs.readFileSync(require.resolve('../workflows/sdk-preview-release.yml'),'utf8').includes('  publish-auto:'))
 })
-test('read admission only accepts the trusted tag route',()=>{
-  const run=patch=>evaluate(job('sdk-preview-release','shadow-admission'),{github:{...github,...patch},inputs,vars,needs})
-  assert.equal(run({}),true)
-  assert.equal(run({event_name:'push'}),true)
-  for (const bad of [{event_name:'pull_request'},{ref:'refs/heads/main'},{repository:'fork/axiom'},
-                     {repository_id:'1'},{run_attempt:0},
-                     {event:{...github.event,inputs:{publish_release:'true',reviewed_sha:'b'.repeat(40)}}}])
-    assert.equal(run(bad),false)
+test('admit only fresh protected candidates, never formal or retired manual releases',()=>{
+  for(const [name,prefix] of [['shadow-admission','v'],['web-candidate','web-v']]) {
+    const base={...github,event_name:'push',ref_protected:true,run_attempt:1,ref:'refs/tags/'+prefix+'3.1.0-rc.2'}
+    const run=patch=>evaluate(job('sdk-preview-release',name),{github:{...base,...patch},inputs:{},vars,needs})
+    assert.equal(run({}),true)
+    for(const bad of [{event_name:'workflow_dispatch'},{event_name:'pull_request'},{ref:'refs/heads/main'},
+      {ref:base.ref.split('-rc.')[0]},{ref_protected:false},{repository:'fork/axiom'},{repository_id:'1'},{run_attempt:2}])
+      assert.equal(run(bad),false)
+  }
+  assert.equal(evaluate(job('sdk-preview-release','sdk'),{github,inputs,vars,needs}),false)
 })
 
 test('push and manual tag survive only the intended optional source skip',()=>{
@@ -71,7 +73,7 @@ test('push and manual tag survive only the intended optional source skip',()=>{
 })
 
 test('formal completion guards run for skipped jobs but never on cancellation',()=>{
-  for(const [file,name] of [['sdk-execute','auto-release-sentinel'],['sdk-preview-release','release-complete']]) {
+  for(const [file,name] of [['sdk-execute','auto-release-sentinel'],['sdk-preview-release','candidate-complete']]) {
     const context={github:{...github,event_name:'push'},inputs:{},vars,needs,skippedAncestor:true}
     assert.equal(evaluate(job(file,name),context),true,name)
     assert.equal(evaluate(job(file,name),{...context,cancelled:true}),false,name+' cancelled')
@@ -95,37 +97,36 @@ test('failed source, cancelled regression or missing same-run handoff stop depen
   }
 })
 
-test('tag push and retry reach publication only after all required proofs',()=>{
+test('candidate ready only after all required proofs',()=>{
   for (const version of ['2.12.3','3.0.0','3.1.0']) {
     for (const event_name of ['push','workflow_dispatch']) {
       const candidate={...github,event_name,ref:'refs/tags/v'+version}
       const context={github:candidate,inputs,vars:{},needs}
       assert.equal(evaluate(job('sdk-execute','auto-ready'),context),true,version+' '+event_name)
-      assert.equal(evaluate(job('sdk-preview-release','publish-auto'),context),true,version+' '+event_name)
       for (const missing of ['identity','verify-release','cleanup-delivery','round-shadow']) {
         assert.equal(evaluate(job('sdk-execute','auto-ready'),{...context,needs:{...needs,[missing]:{result:'failure',outputs:{}}}}),false,missing)
       }
     }
   }
-  for (const failure of [{result:'failure',outputs:{}},{result:'success',outputs:{release_ready:'false',release_metadata:'4:abc'}},{result:'success',outputs:{release_ready:'true',release_metadata:''}}])
-    assert.equal(evaluate(job('sdk-preview-release','publish-auto'),{github,inputs,vars,needs:{...needs,sdk:failure}}),false)
-  assert.equal(evaluate(job('sdk-execute','build-windows'),{github:{...github,triggering_actor:'bob'},inputs,vars:{},needs}),true)
-  const wrong={...github,ref:'refs/heads/evil'}
-  assert.equal(evaluate(job('sdk-preview-release','publish-auto'),{github:wrong,inputs,vars:{},needs}),false)
-  const wrongSha={...github,event:{...github.event,inputs:{...github.event.inputs,reviewed_sha:'b'.repeat(40)}}}
-  assert.equal(evaluate(job('sdk-preview-release','publish-auto'),{github:wrongSha,inputs,vars:{},needs}),false)
+})
+
+test('formal push reaches same-batch delivery, not an SDK build',()=>{
+  const formal={...github,event_name:'push',ref_protected:true,run_attempt:1}
+  const run=patch=>evaluate(job('release-recovery','resume'),{github:{...formal,...patch},inputs:{},vars,needs})
+  assert.equal(run({}),true)
+  for(const bad of [{ref_protected:false},{ref:'refs/heads/main'},{ref:'refs/tags/web-v3.0.0'},{repository_id:'1'}])
+    assert.equal(run(bad),false)
+  assert.equal(evaluate(job('sdk-preview-release','sdk'),{github:formal,inputs:{},vars,needs}),false)
 })
 
 test('notification requires the same verified build and a completed publisher',()=>{
   const publisher={result:'success',outputs:{release_id:'17',manifest_digest:'d'.repeat(64)}}
-  const ready={...needs,'publish-auto':publisher}
-  const run=patch=>evaluate(job('sdk-preview-release','notify-auto'),{github,inputs,vars,needs:{...ready,...patch}})
-  assert.equal(run({}),true)
+  const run=resume=>evaluate(job('release-recovery','notify-recovery'),{
+    github:{...github,event_name:'push',ref_protected:true},inputs,vars,needs:{resume}})
+  assert.equal(run(publisher),true)
   for(const bad of [{result:'failure',outputs:{}},{result:'success',outputs:{release_id:'',manifest_digest:'d'.repeat(64)}},
                     {result:'success',outputs:{release_id:'17',manifest_digest:''}}])
-    assert.equal(run({'publish-auto':bad}),false)
-  assert.equal(run({sdk:{result:'failure',outputs:{}}}),false)
-  assert.equal(run({sdk:{result:'success',outputs:{release_ready:'false'}}}),false)
+    assert.equal(run(bad),false)
 })
 
 test('native retry reaches only the intended 03 producer and rejects wrong identity',()=>{

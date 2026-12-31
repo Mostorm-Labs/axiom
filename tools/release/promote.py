@@ -1,0 +1,185 @@
+"""Trusted local operator. No runner receives the operator's GitHub credentials."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import zipfile
+
+from tools.release import (candidate_binding, candidate_refs, candidate_run, candidate_state,
+                           recovery_state, registry_preflight, trusted_run, version_release)
+from tools.release.candidate_run import require
+
+REPO = 'Mostorm-Labs/axiom'
+REMOTE = 'https://github.com/' + REPO + '.git'
+
+
+def api(path):
+    return json.loads(subprocess.check_output(['gh','api','repos/'+REPO+'/'+path]))
+
+
+def download(item):
+    return subprocess.check_output(['gh','api',f'repos/{REPO}/actions/artifacts/{item}/zip'])
+
+
+def verify_cipher(item):
+    with tempfile.TemporaryFile() as out:
+        subprocess.run(['gh','api',f"repos/{REPO}/actions/artifacts/{item['id']}/zip"],stdout=out,check=True)
+        out.seek(0)
+        require('sha256:'+hashlib.file_digest(out,'sha256').hexdigest() == item['digest'])
+        out.seek(0)
+        with zipfile.ZipFile(out) as archive:
+            require(archive.namelist() == ['sealed.age'] and archive.testzip() is None)
+            with archive.open('sealed.age') as sealed:
+                require(sealed.readline(80) == b'age-encryption.org/v1\n')
+
+
+def protected(api, names):
+    rules = recovery_state.items(api, 'rulesets?includes_parents=false')
+    active = [api('rulesets/'+str(row['id'])) for row in rules
+              if row['target']=='tag' and row['enforcement']=='active']
+    for name in names:
+        patterns = {name}
+        if name.startswith('axiom-slot-'):
+            patterns.add('axiom-slot-*')
+        else:
+            prefix = 'web-v' if name.startswith('web-v') else 'v'
+            patterns.update([prefix+'*', prefix+'*.*.*'])
+            if '-rc.' in name:
+                patterns.update([prefix+'*-rc.*',prefix+'*.*.*-rc.*',name.split('-rc.')[0]+'-rc.*'])
+        create, deny = False, set()
+        for rule in active:
+            match = rule['conditions']['ref_name']
+            if match['exclude'] or not any('refs/tags/'+p in match['include'] for p in patterns):
+                continue
+            kinds = {r['type'] for r in rule['rules']}
+            if not rule['bypass_actors']:
+                deny.update(kinds)
+            if 'creation' in kinds and rule['bypass_actors'] == [
+                    dict(actor_type='RepositoryRole',actor_id=5,bypass_mode='always')]:
+                create = True
+        if not create or not {'deletion','update'} <= deny:
+            raise ValueError('Missing administrator creation or immutable rule for ' + name)
+
+
+def push_pair(remote, sha, name, message, decision, *, cwd=None):
+    """An append-only slot is consumed by either the next candidate or promotion."""
+    refs = []
+    for label, body in ((name, message), (candidate_refs.slot(decision), decision.encode())):
+        tagger = subprocess.check_output(['git','var','GIT_COMMITTER_IDENT'],cwd=cwd,text=True).strip()
+        data = f'object {sha}\ntype commit\ntag {label}\ntagger {tagger}\n\n{body}\n'
+        oid = subprocess.check_output(['git','mktag'],cwd=cwd,input=data,text=True).strip()
+        refs.append(oid+':refs/tags/'+label)
+    # No fallback to sequential pushes, no forced ref replacement. A lost response
+    # is reconciled by a fresh read of both immutable tags on the next invocation.
+    subprocess.run(['git','-c','credential.helper=','-c','credential.https://github.com.helper=!gh auth git-credential',
+                    'push','--atomic','--no-follow-tags',remote,*refs],cwd=cwd,check=True)
+
+
+def coordinates(sha, version, scope):
+    packages = registry_preflight.coordinates_at(sha)
+    if scope == 'web':
+        packages = {registry_preflight.WEB:packages[registry_preflight.WEB]}
+    if not os.getenv('NODE_AUTH_TOKEN'):
+        # Read only the exact private registry entry. Never pass it to Git or gh.
+        config = Path.home()/'.npmrc'
+        token, = re.findall(r'^//npm\.nearhub\.cc/:_authToken=([!-~]+)$',config.read_text(),re.M)
+        require(not token.startswith('$'))
+        os.environ['NODE_AUTH_TOKEN'] = token
+    try:
+        states = registry_preflight.check_auto(packages)
+    finally:
+        os.environ.pop('NODE_AUTH_TOKEN',None)
+    candidate_refs.unoccupied(packages,states,recovery_state.items(api,'releases'),version,web=scope=='web')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('operation',choices=['candidate','promote','resume'])
+    parser.add_argument('name', help='Exact candidate, e.g. v2.12.7-rc.1 or web-v2.13.0-rc.1')
+    parser.add_argument('--sha',help='Main revision for candidate creation, defaults to current main')
+    args = parser.parse_args()
+    name = args.name
+    scope, version, number = candidate_binding.parse_candidate(name)
+    require(not os.getenv('GITHUB_ACTIONS') and (not args.sha or args.operation=='candidate'))
+    user = json.loads(subprocess.check_output(['gh','api','user']))
+    version_release.maintainer(api,user)
+    require(api('collaborators/'+user['login']+'/permission')['permission']=='admin')
+    main_ref = api('branches/main')
+    require(main_ref['protected'] is True)
+    main_sha = main_ref['commit']['sha']
+    tags, formal = candidate_refs.inventory(api,version)
+    public = candidate_refs.public_name(name)
+    sha = args.sha or main_sha
+    if args.operation!='candidate' or name in tags:
+        sha, _ = candidate_refs.annotated(api,name,args.sha)
+    require(re.fullmatch('[0-9a-f]{40}',sha) and trusted_run.ancestor(api,sha,main_sha))
+    require(subprocess.check_output(['git','--no-replace-objects','rev-parse',sha+'^{commit}'],text=True).strip()==sha)
+    source = json.loads(subprocess.check_output(['git','--no-replace-objects','show',sha+':sdk/version.json']))
+    require(source['version']==version and source['buildNumber']==0)
+    # Refuse pre-migration snapshots that still route arbitrary v* pushes to publish.
+    wrapper = subprocess.check_output(['git','--no-replace-objects','show',
+                                       sha+':.github/workflows/sdk-preview-release.yml'],text=True)
+    require('  candidate-complete:\n' in wrapper and '  publish-auto:\n' not in wrapper)
+    current = candidate_state.State(version,scope,name,sha,'candidate')
+    protected(api,[name,public,candidate_refs.slot(current),f'axiom-slot-{version}-{number+1}'])
+    if formal:
+        require(formal == {public})
+        winner = candidate_refs.promoted(api,public,sha)
+        require(winner.candidate == name)
+        print(f'{public} is bound to run {winner.run}/{winner.attempt}, Build {winner.build}')
+        if args.operation == 'resume':
+            resume(winner)
+        return
+    if args.operation == 'candidate':
+        if name in tags:
+            candidate_refs.selected(api,name,sha)
+            print('Existing candidate retained:',name)
+            return
+        previous = None
+        if number > 1:
+            prior_name = public+'-rc.'+str(number-1)
+            prior_sha, _ = candidate_refs.annotated(api,prior_name)
+            previous = candidate_refs.selected(api,prior_name,prior_sha)
+            old = candidate_run.original(api,prior_name,prior_sha)
+            require(old['conclusion'] in ('failure','cancelled','timed_out'))
+            require(trusted_run.ancestor(api, prior_sha, sha))
+        else:
+            require(not tags)
+        decision, _ = candidate_state.next_candidate(previous,name,sha,prior_failed=previous is not None)
+        coordinates(sha,version,scope)
+        push_pair(REMOTE,sha,name,decision.encode(),decision)
+        candidate_refs.selected(api,name,sha)
+        print('Candidate created:',name,sha)
+        return
+    require(args.operation=='promote')
+    value, _, _ = candidate_run.inspect(api,download,name,sha,verify_packet=verify_cipher)
+    decision, _ = candidate_state.promote(current,value)
+    coordinates(sha,version,scope)
+    candidate_refs.selected(api,name,sha)
+    push_pair(REMOTE,sha,public,value.annotation(),decision)
+    require(candidate_refs.promoted(api,public,sha)==value)
+    print('Promoted',name,'to',public,'Build',value.build)
+
+
+def resume(value):
+    tag = candidate_refs.public_name(value.candidate)
+    workflow = 'release-recovery.yml' if value.scope=='full' else 'web-delivery.yml'
+    runs = recovery_state.items(api,'actions/workflows/'+workflow+'/runs?event=push&head_sha='+value.sha,
+                                'workflow_runs')
+    relevant = [r for r in runs if r['head_branch']==tag and r['head_sha']==value.sha]
+    require(len(relevant) <= 1)
+    if not relevant or any(r['status']!='completed' or r['conclusion']=='success' for r in relevant):
+        print('No failed delivery to resume. Check the formal tag run before retrying.')
+        return
+    # The workflow reads the binding from the protected tag on each attempt.
+    run, = relevant
+    require(run['event'] == 'push' and run['path'] == '.github/workflows/'+workflow)
+    subprocess.run(['gh','run','rerun',str(run['id']),'--repo',REPO],check=True)
+
+
+if __name__ == '__main__':
+    main()

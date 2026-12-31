@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import re
 
-from tools.release import recovery_state, round_evidence, tag_admission, trusted_run, version_release
+from tools.release import candidate_refs, recovery_state, round_evidence, tag_admission, trusted_run, version_release
 
 
 def collect(event, *, api, role='resume'):
@@ -17,9 +17,12 @@ def collect(event, *, api, role='resume'):
             raise ValueError('Invalid recovery role')
         repo = tag_admission.REPOSITORY
         control, sha, ref = event['control_sha'], event['sha'], event['tag_ref']
+        push = event['event'] == 'push'
+        control_ref = ref if push else 'refs/heads/main'
         if (event['repository'] != repo or event['repository_id'] != tag_admission.REPOSITORY_ID
-                or event['event'] != 'workflow_dispatch' or event['ref'] != 'refs/heads/main'
-                or event['workflow_ref'] != repo + '/.github/workflows/release-recovery.yml@refs/heads/main'
+                or event['event'] not in ('push','workflow_dispatch') or event['ref'] != control_ref
+                or (push and (control != sha or role=='notify-only'))
+                or event['workflow_ref'] != repo + '/.github/workflows/release-recovery.yml@' + control_ref
                 or event['workflow_sha'] != control or not re.fullmatch(tag_admission.SHA, control)
                 or not re.fullmatch(tag_admission.SHA, sha)
                 or not re.fullmatch('refs/tags/v' + tag_admission.SEMVER, ref)
@@ -36,7 +39,7 @@ def collect(event, *, api, role='resume'):
             raise ValueError('Untrusted recovery control or source')
         current = api('actions/runs/' + str(event['run_id']))
         if (current['id'] != event['run_id'] or current['path'] != '.github/workflows/release-recovery.yml'
-                or current['event'] != 'workflow_dispatch' or current['head_branch'] != 'main'
+                or current['event'] != event['event'] or current['head_branch'] != control_ref.split('/',2)[2]
                 or current['head_sha'] != control or current['run_attempt'] != event['attempt'] or current['status'] != 'in_progress'
                 or current['repository']['id'] != tag_admission.REPOSITORY_ID
                 or current['head_repository']['id'] != tag_admission.REPOSITORY_ID
@@ -69,6 +72,15 @@ def collect(event, *, api, role='resume'):
                         actor=actor['login'], actor_id=actor['id'], triggering_actor=original['triggering_actor']['login'],
                         authorized=True, attempt=original['run_attempt'], run=original['id'], build=original['run_number'],
                         sha=sha, main_contains_sha=True, tag_sha=sha, ref=ref, version=ref.removeprefix('refs/tags/v'))
+        if '-rc.' in original['head_branch']:
+            if original['conclusion'] != 'success' or original['event'] != 'push':
+                raise ValueError('Unsuccessful original candidate')
+            identity['ref'] = 'refs/tags/' + original['head_branch']
+            if candidate_refs.release_tag(identity) != ref[10:]:
+                raise ValueError('Unexpected promotion scope')
+            candidate_refs.check_origin(identity,api)
+        elif push:
+            raise ValueError('A formal push requires candidate evidence')
         recovery_state.tag_ref(identity, api)
         source_jobs = recovery_state.items(api, f"actions/runs/{identity['run']}/attempts/{identity['attempt']}/jobs", 'jobs')
         facts = round_evidence.validate(identity=identity, run=original, jobs=source_jobs, total_count=len(source_jobs))
@@ -80,6 +92,15 @@ def collect(event, *, api, role='resume'):
 def event_from_environment(environ):
     payload = json.loads(Path(environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8'))
     inputs = payload.get('inputs')
+    if environ.get('GITHUB_EVENT_NAME') == 'push':
+        from tools.release.github_read import GitHubRead
+        ref = environ['GITHUB_REF']
+        if (payload.get('created') is not True or payload.get('deleted') is not False
+                or payload.get('forced') is not False or environ.get('GITHUB_REF_PROTECTED') != 'true'
+                or not re.fullmatch('refs/tags/v'+tag_admission.SEMVER,ref)):
+            raise ValueError('Invalid formal tag push')
+        value = candidate_refs.promoted(GitHubRead(environ['GH_TOKEN']).api,ref[10:],environ['GITHUB_SHA'])
+        inputs = dict(source_run=str(value.run),source_attempt=str(value.attempt),tag=ref[10:],reviewed_sha=value.sha)
     if (not isinstance(inputs, dict) or not {'source_run', 'source_attempt', 'reviewed_sha', 'tag'} <= set(inputs)
             or set(inputs) - {'source_run', 'source_attempt', 'reviewed_sha', 'tag', 'operation', 'publication_run', 'publication_attempt'}
             or not isinstance(inputs['source_run'], str) or not re.fullmatch('[1-9][0-9]*', inputs['source_run'])

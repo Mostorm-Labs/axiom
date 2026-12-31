@@ -3,6 +3,7 @@
 This read-only bridge independently checks the current control job and tag;
 it never handles signing or publication credentials.
 """
+from tools.release import candidate_refs
 import json
 import os
 import re
@@ -17,24 +18,31 @@ def consume(event, raw, *, api, recipient, role='config'):
         raise ValueError('Invalid admission proof')
     try:
         proof = json.loads(raw)
-        if (not isinstance(proof, dict) or set(proof) != {'version', 'sha', 'tested', 'checks', 'recipient',
-                                                          'include_mcp', 'run', 'attempt', 'ref', 'build'}
-                or type(proof['checks']) is not int or proof['checks'] < 1
+        candidate = '-rc.' in event['ref']
+        fields = {'version', 'sha', 'recipient', 'include_mcp', 'run', 'attempt', 'ref', 'build'}
+        fields.update({'candidate'} if candidate else {'tested', 'checks'})
+        if (not isinstance(proof, dict) or set(proof) != fields
                 or type(proof['run']) is not int or type(proof['attempt']) is not int or type(proof['build']) is not int
                 or type(proof['include_mcp']) is not bool
                 or not isinstance(proof['recipient'], str) or not re.fullmatch(r'age1[a-z0-9]{58}', proof['recipient'])
                 or proof['recipient'] != recipient
-                or not isinstance(proof['tested'], str) or not re.fullmatch(tag_admission.SHA, proof['tested'])
                 or not isinstance(proof['version'], str) or not re.fullmatch(tag_admission.SEMVER, proof['version'])
                 or proof['sha'] != event['sha'] or proof['ref'] != event['ref']
-                or proof['ref'] != 'refs/tags/v' + proof['version']
+                or not candidate_refs.full_ref(proof['ref'], proof['version'])
                 or proof['run'] != event['run_id'] or proof['attempt'] != event['attempt']
                 or proof['build'] != event['build']):
             raise ValueError('Admission output does not match this run')
         trusted_run.admit(event, role, api=api)
-        base, pr = version_release.evidence(proof['sha'], proof['tested'], proof['checks'], proof['version'], api=api)
-        if not tag_admission.version_scope_verified(base, pr['head']['sha']):
-            raise ValueError('Admission does not have the verified version-only source')
+        if candidate:
+            if proof['candidate'] != event['ref'][10:]:
+                raise ValueError('Candidate source or run changed')
+        else:
+            if (type(proof['checks']) is not int or proof['checks'] < 1 or
+                    not isinstance(proof['tested'], str) or not re.fullmatch(tag_admission.SHA, proof['tested'])):
+                raise ValueError('Invalid original version PR evidence')
+            base, pr = version_release.evidence(proof['sha'], proof['tested'], proof['checks'], proof['version'], api=api)
+            if not tag_admission.version_scope_verified(base, pr['head']['sha']):
+                raise ValueError('Admission does not have the verified version-only source')
         coordinates = registry_preflight.coordinates_at(event['sha'])
         if (coordinates.get(registry_preflight.WEB) != proof['version']
                 or coordinates.get(registry_preflight.PROTOCOL) != proof['version']

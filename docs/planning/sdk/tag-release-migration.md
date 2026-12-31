@@ -1,20 +1,68 @@
-# Tag-driven SDK release and migration
+# Promote a verified SDK candidate
 
-A version PR contains synchronized version metadata and receives the Web PR
-checks. After it merges, an authorized maintainer creates an annotated `vX.Y.Z`
-tag at that exact merge commit. The tag push starts the release workflow. The
-read-only admission checks the repository, event, immutable tag target, main
-ancestry, authorized actors, matching version PR and successful Web gate, fixed
-environments and unoccupied selected registry coordinates. It does not query
-the tag ruleset or `github.ref_protected`: real GitHub tag protection remains a
-required external control. Main may advance after the version PR merges. PRs,
-branch pushes and unrelated manual dispatches do not enter automatic publishing.
+Use the reviewed release tools on protected `main` with a clean checkout, a
+repository administrator's existing `gh` login, and read access to
+`npm.nearhub.cc` via the exact token entry in `~/.npmrc` or `NODE_AUTH_TOKEN`.
+Fetch current main before running these commands. The default source is its
+exact GitHub commit. Use `--sha <40-hex-commit>` on `candidate` to pin another
+reviewed commit on main that contains this workflow. Keep the ordinary version
+PR for synchronized version changes. A release uses the selected tree and
+its actual checks. It does not need the old PR's merge or check history.
 
-The workflow names `shadow-admission`, `round-shadow`, and
-`tag-admission-shadow.yml` are retained for stable job evidence. They are now
-required gates, not feature switches. Neither `AXIOM_RELEASE_SHADOW` nor
-`AXIOM_AUTO_RELEASE_ENABLE` is needed. Historic version-specific jobs remain
-for history; automatic tag runs skip those publishers and handoffs.
+Choose **one** scope per available npm version. For the full release:
+
+```sh
+python3 -m tools.release.promote candidate v2.12.7-rc.1
+# After the candidate run succeeds
+python3 -m tools.release.promote promote v2.12.7-rc.1
+```
+
+For a different, Web-only version (illustrative):
+
+```sh
+python3 -m tools.release.promote candidate web-v3.1.0-rc.1
+python3 -m tools.release.promote promote web-v3.1.0-rc.1
+```
+
+A failed or cancelled candidate has no formal tag. Merge the fix, fetch
+main and increment only the candidate ordinal, for example `v2.12.7-rc.2`.
+Run `promote` with that exact candidate name when green. Never rerun build
+jobs, move tags or mix candidates. No version rollback or repeat version PR
+is needed. A pending, successful or superseded candidate cannot be replaced.
+
+Both paths use the existing `sdk-preview-release.yml` run number for Build.
+The suffix selects a candidate. For example, RC 2 in Build 259 produces SDK
+`2.12.7.259` and npm `2.12.7`. Neither the delivery nor recovery run number
+changes the product. A candidate cannot publish or send release notices.
+The terminal job checks the selected scope, actual success and cleanup.
+The Web route verifies Web consumers and a clean installation, seals the
+original tarball, and retains a digest manifest. It does not build native
+SDKs or publish Protocol, MCP, a GitHub Release or MosAPI.
+
+The local operator verifies the exact annotated candidate, protected refs,
+main ancestry, authenticated run and attempt, required jobs, manifest, sealed
+artifact digests and vacancy before promotion. An atomic Git push creates the
+formal annotated tag at the same SHA. The canonical message binds the scope,
+candidate, SHA, run, attempt, Build and manifest SHA-256. Its push invokes only
+`release-recovery.yml` (full) or `web-delivery.yml` (Web). Each rechecks this
+binding before restoring the original packets and uploading the verified bytes.
+Only the operator can create tags. No runner receives the administrator login.
+
+If the push response was lost, repeat the same command to inspect existing
+refs. Do not issue an independent workflow dispatch. For a failed delivery
+run, use the **winning candidate name**:
+
+```sh
+python3 -m tools.release.promote resume v2.12.7-rc.1
+python3 -m tools.release.promote resume web-v3.1.0-rc.1
+```
+
+This retries only the delivery run on the immutable formal tag. Active or
+successful deliveries are left alone. If no run is visible, inspect the event,
+workflow and environment before taking further action. After promotion,
+never start a new candidate for the same version. Verify package bytes and
+readback, Release assets for full delivery, notification status and the
+separate MosAPI receipt when enabled.
 
 ## Build, verify and publish
 
@@ -37,7 +85,7 @@ controlled local certificate file and does not require a separately configured
 fingerprint; protecting that directory and certificate is part of machine
 administration. Apple packaging and verification retain the existing path. The current Apple
 SDK code does not establish a Developer ID signature or notarization; this
-change does not claim to add either. No publication token is forwarded to compilation jobs. The top-level
+change does not claim to add either. No publication token is forwarded to compilation jobs. The separate
 publisher and notification jobs run only after the reusable SDK build reports the
 verified same-run batch and cleanup as successful. Each independently rechecks
 the exact tagged control source and same-run evidence before receiving its own
@@ -78,22 +126,6 @@ it automatically. An administrator must first arrange a registry-specific
 namespace/permission capability; do not publish a placeholder version or treat
 an unknown response as absence. Unselected MCP requires no initialization.
 
-A fresh Build for the same unchanged tag is a new workflow dispatch on the tag
-with `publish_release=true` and `reviewed_sha` equal to the tagged SHA. The new
-run number supplies the new Build. Its source and all selected coordinates must
-still be unpublished. A GitHub Actions re-run may use a later attempt, including
-by another authorized maintainer; rerun all required jobs so every proof and
-artifact belongs to that attempt. A partially successful publication must not
-be replaced with a new Build: use same-batch recovery instead. No path moves a
-tag, overwrites different published bytes or combines attempts.
-
-The SDK reusable workflow fails closed when a formal build lacks its verified
-production, cleanup or ready proof; new tag callers also require successful
-publication and notification. A retry on an existing immutable tag loads the
-caller workflow from that tag, so it does not gain a caller-level assertion
-added later on main. Operators must inspect the exact publisher and notification
-jobs and their receipts even if that older caller reports success.
-
 ## Same-batch recovery and notification
 
 The manual **Recover verified release batch** workflow runs from `main`. For
@@ -107,14 +139,14 @@ missing older version is published using a unique recovery dist-tag. Any
 conflicting bytes, changed tag, incomplete listing, unknown registry state or
 foreign batch stops recovery.
 
-The encrypted Web, Windows, Apple, Protocol and metadata packets and public
+The encrypted Web, npm, Windows, Apple, Protocol and metadata packets and public
 manifest share `AXIOM_RELEASE_RETENTION_DAYS`, default 7, capped by the GitHub
 repository retention policy. They are created at different times, so the
 recoverable window ends when the earliest required artifact expires. Private
 keys and plaintext credentials are never retained as artifacts. If an original
 artifact is missing or expired, inspect the original run and external registry
-state; do not replace published bytes or move the tag. A fresh Build is safe
-only if all selected publication coordinates remain unoccupied.
+state. Never replace published bytes or move a tag. A new Build after a
+failed candidate is allowed only before promotion with all coordinates free.
 
 Normal and recovered publication send WeCom after successful readback. The
 notification claim is bound to the original batch and recorded before sending;
@@ -130,35 +162,45 @@ product bytes. Notification recovery currently requires the original manifest
 and encrypted artifact references still to be available; investigate expired
 artifacts rather than guessing or resending.
 
-The formal current-main Web-only route has its own notice after the Web job
-successfully publishes and reads back the installed package. It identifies only
-Web, the version, Build, install command and original Actions run. It does not
-announce Protocol or the other SDKs. Its status claim is tied to that original
-run, and the protected `axiom-release-notify` environment supplies the existing
-repository robot key. The Web route and the full release route are mutually
-exclusive; neither this notice nor its recovery invokes MosAPI.
-
-For a failed or interrupted Web notice, use **Recover formal Web notification**
-on protected main with the exact original `source_run`. `notify` sends only if
-the completed publication and its readback are verified and no successful or
-ambiguous claim exists. A confirmed webhook rejection permits a retry. If the
-request or completion record has an unknown result, inspect WeCom first and use
-`delivered` or `not-delivered` to record the observation before any retry. These
-operations never rebuild or publish packages. Runs predating this notice path
-are ineligible for recovery; this workflow is not a backfill mechanism.
+For Web-only notices, run `web-notification-recovery.yml` on protected main.
+Use the formal Web **delivery** run ID as `source_run` or the historical Web
+publication run ID for a pre-migration release that supported notices.
+The workflow verifies the publisher's readback and reuses the original
+candidate notification claim, install command, Build and run link. Use
+`delivered` or `not-delivered` only after confirming an ambiguous response,
+then `notify` only if delivery is still outstanding. This cannot upload
+a package. Legacy Web preview and historical recovery stay separate.
+The new wrapper rejects the retired `web_formal` and `publish_release`
+manual publication switches.
 
 ## One-time configuration before enabling this workflow
 
-No online configuration is changed by this branch. The five required fixed GitHub environments and one optional MosAPI
-environment are:
+Before the first candidate, install two active repository tag rulesets for
+the selected refs. Restrict creation to the built-in repository administrator
+role (role 5, always bypass for creation only). Forbid updates and deletions
+with no bypass, including administrators. Protect `v*`, `web-v*` and
+`axiom-slot-*` or the corresponding exact refs. Existing exact `v2.12.7`
+rules cover only the formal tag. Keep them and add candidate and slot coverage.
+Each command atomically creates its tag and the next immutable
+`axiom-slot-X.Y.Z-N` tag. Both scopes compete for the same slot. A retry
+and promotion also compete for the same next slot. Losing the race creates
+neither ref. The tool checks protection on the candidate, formal tag and both
+relevant slots. Do not create, remove or advance slot tags manually.
+
+Enable the Web policies only when needed. The old `v*` pattern matches full
+candidates and formal tags, but excludes `web-v*`. Add that tag pattern only
+to preflight, publish and notify. Leave the branch `main` policies intact for
+recovery. No changes to production settings are made in this PR.
+
+The fixed environments are:
 
 | Environment | Allowed custom deployment policies | Secret or purpose |
 | --- | --- | --- |
-| `axiom-release-preflight` | tag `v*` | Source and registry admission using repository `AXIOM_NPM_TOKEN` for authenticated reads |
+| `axiom-release-preflight` | tag `v*`, tag `web-v*` for Web | Source and registry admission using repository `AXIOM_NPM_TOKEN` for authenticated reads |
 | `axiom-release-producer` | tag `v*` | Build and seal with the public recipient; no publisher credentials |
 | `axiom-release-verify` | tag `v*` | `AXIOM_RELEASE_IDENTITY` for isolated artifact verification |
-| `axiom-release-publish` | tag `v*`, branch `main` | `AXIOM_RELEASE_IDENTITY`; release and authenticated same-batch recovery using repository `AXIOM_NPM_TOKEN` |
-| `axiom-release-notify` | tag `v*`, branch `main` | Normal and recovery notification using repository `WECOM_ROBOTS_KEY` |
+| `axiom-release-publish` | tag `v*`, branch `main`, tag `web-v*` for Web | `AXIOM_RELEASE_IDENTITY`; release and authenticated same-batch recovery using repository `AXIOM_NPM_TOKEN` |
+| `axiom-release-notify` | tag `v*`, branch `main`, tag `web-v*` for Web | Normal and recovery notification using repository `WECOM_ROBOTS_KEY` |
 | `axiom-release-mosapi` (only when enabled) | branch `main` | Verified optional MosAPI mirroring using repository `MOSAPI_TOKEN` and a fixed deployment journal |
 
 Each applicable environment must use custom deployment policies, have administrator bypass
@@ -184,7 +226,7 @@ When `MOSAPI_ENABLED=true`, also configure `MOSAPI_PRODUCT_ID=659`, the fixed
 main-only `axiom-release-mosapi` environment and a suitably scoped repository `MOSAPI_TOKEN`.
 The admission validates this optional environment only when enabled; a disabled
 mirror never receives credentials or performs writes. The listener accepts the
-new completed publisher or exact successful recovery, rechecks the original PR,
+new completed publisher or exact successful recovery, rechecks the candidate binding,
 run/attempt, tag, batch manifest, asset digests and completed publisher before
 exposing its token, and verifies eight downloaded files before delivery. A
 fixed-environment deployment journal serializes each tag and prevents repeat
@@ -205,8 +247,7 @@ candidate code repository administration access.
 Keep real tag creation, update and deletion protections and the trusted main
 branch controls. Ensure the Actions identity cannot bypass tag protection: the
 GitHub release-create API can create a missing tag, and before/after tag checks
-cannot make the API operation atomic. This workflow does not detect policy
-drift. No external policy service, administrator API token, per-release
+cannot make the API operation atomic. The operator checks the rules again before promotion. No external policy service, administrator API token, per-release
 approval, per-version environment or handoff receipt is required by the new
 path.
 

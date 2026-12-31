@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       web_formal:
-        description: 'Publish only the reviewed current-main Web SDK to latest'
+        description: 'Retired. Use a web-vX.Y.Z-rc.N candidate'
         type: boolean
         default: false
       web_only:
@@ -41,7 +41,7 @@ on:
           - publish
           - single
       publish_release:
-        description: 'Publish an unpublished vX.Y.Z candidate using this new run/build number (tag ref required)'
+        description: 'Retired. Create a fresh candidate tag instead'
         type: boolean
         default: false
       browser_probe_only:
@@ -50,7 +50,8 @@ on:
         default: false
   push:
     tags:
-      - 'v[0-9]*'
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
+      - 'web-v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
 
 permissions:
   contents: read
@@ -59,10 +60,9 @@ jobs:
   # Read-only admission receives the registry identity only on the automatic tag path.
   shadow-admission:
     if: >-
-      contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) &&
-      startsWith(github.ref, 'refs/tags/v') && (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) &&
-      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
-      github.run_attempt > 0
+      github.event_name == 'push' && github.ref_protected && github.run_attempt == 1 &&
+      startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-rc.') &&
+      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom'
     permissions:
       contents: read
       actions: read
@@ -77,7 +77,9 @@ jobs:
     name: sdk
     needs: shadow-admission
     if: >-
-      !cancelled() && inputs.web_preview != 'single' && github.ref != 'refs/heads/web-release/2.12.0' &&
+      !cancelled() && !inputs.publish_release && !startsWith(github.ref, 'refs/tags/web-v') &&
+      (github.event_name != 'push' || (github.ref_protected && github.run_attempt == 1 && contains(github.ref, '-rc.'))) &&
+      inputs.web_preview != 'single' && github.ref != 'refs/heads/web-release/2.12.0' &&
       !inputs.web_only && !inputs.web_formal && github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
       (github.run_attempt == 1 || ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/v'))) &&
       (!(startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) || !startsWith(github.ref, 'refs/tags/v') || needs.shadow-admission.result == 'success')
@@ -120,199 +122,48 @@ jobs:
       publish_release: ${{ inputs.publish_release || false }}
       browser_probe_only: ${{ inputs.browser_probe_only || false }}
 
-  # Publish only after same-attempt verification, regression and cleanup.
-  publish-auto:
-    name: sdk / Publish verified GitHub release
-    needs: [sdk]
+  web-candidate:
     if: >-
-      !cancelled() && (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) &&
-      needs.sdk.result == 'success' && needs.sdk.outputs.release_ready == 'true' &&
-      needs.sdk.outputs.release_metadata != ''
-    runs-on: ubuntu-24.04
-    environment: axiom-release-publish
-    timeout-minutes: 45
-    permissions:
-      contents: write
-      actions: read
-      checks: read
-      deployments: read
-    outputs:
-      release_id: ${{ steps.publish.outputs.release_id }}
-      manifest_digest: ${{ steps.publish.outputs.manifest_digest }}
-    steps:
-      - name: Checkout trusted publication control
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          path: g${{ github.run_id }}
-          persist-credentials: false
-          sparse-checkout: tools
-      - name: Recheck publication source and same-run results
-        working-directory: g${{ github.run_id }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
-        run: |
-          python3 -m tools.release.trusted_run publisher
-          python3 -m tools.release.round_evidence
-      - name: Checkout verified release source
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ github.sha }}
-          path: w${{ github.run_id }}
-          persist-credentials: false
-          sparse-checkout: |
-            tools
-            sdk
-            packages/axiom-mcp
-      - name: Prepare verified handoff tool
-        working-directory: w${{ github.run_id }}
-        run: python3 -I -B tools/release/age_tool.py prepare
-      - name: Prepare locked publication tools without credentials
-        working-directory: w${{ github.run_id }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          home="$RUNNER_TEMP/axiom-publish-home-$GITHUB_RUN_ID"
-          test ! -e "$home" && test ! -L "$home"
-          mkdir -m 700 "$home"
-          echo "HOME=$home" >> "$GITHUB_ENV"
-          echo "NPM_CONFIG_USERCONFIG=$home/.npmrc" >> "$GITHUB_ENV"
-          printf '%s\n' '@mostorm:registry=https://npm.nearhub.cc/' '//npm.nearhub.cc/:_authToken=${NODE_AUTH_TOKEN}' > "$home/.npmrc"
-          python3 tools/bootstrap_deps.py --node
-          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
-      - name: Publish and read back the exact registry and GitHub batch
-        id: publish
-        working-directory: w${{ github.run_id }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
-          AXIOM_AUTO_PUBLISH: 'true'
-          AXIOM_BUILD_NUMBER: ${{ needs.sdk.outputs.release_build }}
-          AXIOM_EXPECTED_RECIPIENT: ${{ needs.sdk.outputs.release_recipient }}
-          AXIOM_SEALED_IDENTITY: ${{ secrets.AXIOM_RELEASE_IDENTITY }}
-          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
-          AXIOM_EMPTY_NAMESPACES: ${{ vars.AXIOM_EMPTY_NAMESPACES }}
-          DELIVERY_FILES: ${{ needs.sdk.outputs.release_files }}
-          METADATA: ${{ needs.sdk.outputs.release_metadata }}
-          INCLUDE_MCP: ${{ needs.sdk.outputs.release_include_mcp }}
-          PORTABLE: 'true'
-        run: python3 -m tools.release.auto_release
-      - name: Remove publication staging
-        if: always()
-        shell: bash
-        run: |
-          python3 - <<'PYTHON'
-          import os, pathlib, re, shutil
-          run = os.environ['GITHUB_RUN_ID']
-          workspace, temp = (pathlib.Path(os.environ[k]) for k in ('GITHUB_WORKSPACE','RUNNER_TEMP'))
-          if not re.fullmatch('[1-9][0-9]*', run) or not workspace.is_absolute() or not temp.is_absolute():
-              raise SystemExit('Invalid publication cleanup scope')
-          for path in (workspace/('w'+run), workspace/('g'+run), temp/('axiom-delivery-'+run),
-                       temp/('axiom-publication-'+run), temp/('axiom-publish-home-'+run),
-                       temp/('sealed-'+run), temp/'axiom-age'):
-              if path.is_symlink(): raise SystemExit('Unexpected publication cleanup link')
-              if path.exists(): shutil.rmtree(path)
-              if path.exists() or path.is_symlink(): raise SystemExit('Publication cleanup failed')
-          PYTHON
-
-  notify-auto:
-    name: sdk / Notify verified release
-    needs: [sdk, publish-auto]
-    if: >-
-      !cancelled() && (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) &&
-      needs.sdk.result == 'success' && needs.sdk.outputs.release_ready == 'true' && needs.publish-auto.result == 'success' &&
-      needs.publish-auto.outputs.release_id != '' && needs.publish-auto.outputs.manifest_digest != ''
-    runs-on: ubuntu-24.04
-    environment: axiom-release-notify
-    timeout-minutes: 10
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/web-v') &&
+      contains(github.ref, '-rc.') && github.repository == 'Mostorm-Labs/axiom' &&
+      github.ref_protected && github.run_attempt == 1 && github.repository_id == '1306396623'
     permissions:
       contents: read
       actions: read
-      statuses: write
-    steps:
-      - name: Checkout trusted notification control
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          path: g${{ github.run_id }}
-          persist-credentials: false
-          sparse-checkout: tools
-      - name: Recheck notification source and same-run results
-        working-directory: g${{ github.run_id }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
-        run: |
-          python3 -m tools.release.trusted_run notify
-          python3 -m tools.release.round_evidence
-      - name: Checkout verified release history
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ github.sha }}
-          path: w${{ github.run_id }}
-          fetch-depth: 0
-          persist-credentials: false
-          sparse-checkout: |
-            tools
-            sdk
-      - name: Notify the verified release at most once
-        working-directory: w${{ github.run_id }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          WECOM_ROBOTS_KEY: ${{ secrets.WECOM_ROBOTS_KEY }}
-          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
-          AXIOM_AUTO_NOTIFY: 'true'
-          DELIVERY_FILES: ${{ needs.sdk.outputs.release_files }}
-          RELEASE_ID: ${{ needs.publish-auto.outputs.release_id }}
-          MANIFEST_DIGEST: ${{ needs.publish-auto.outputs.manifest_digest }}
-        run: python3 -m tools.release.publication_notice
-      - name: Remove notification staging
-        if: always()
-        shell: bash
-        run: |
-          python3 - <<'PYTHON'
-          import os, pathlib, re, shutil
-          run = os.environ['GITHUB_RUN_ID']
-          workspace = pathlib.Path(os.environ['GITHUB_WORKSPACE'])
-          if not re.fullmatch('[1-9][0-9]*', run) or not workspace.is_absolute():
-              raise SystemExit('Invalid notification cleanup scope')
-          for path in (workspace/('w'+run), workspace/('g'+run)):
-              if path.is_symlink(): raise SystemExit('Unexpected notification cleanup link')
-              if path.exists(): shutil.rmtree(path)
-              if path.exists() or path.is_symlink(): raise SystemExit('Notification cleanup failed')
-          PYTHON
+      deployments: read
+      pull-requests: read
+    uses: Mostorm-Labs/axiom/.github/workflows/web-formal.yml@main
+    secrets:
+      AXIOM_NPM_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
 
-  release-complete:
-    name: Require completed release delivery
-    needs: [sdk, publish-auto, notify-auto]
+  candidate-complete:
+    name: Require verified candidate
+    needs: [shadow-admission, sdk, web-candidate]
     if: >-
-      always() && !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
-      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))
+      !cancelled() && github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions: {}
-    env:
-      BUILD: ${{ needs.sdk.result }}
-      READY: ${{ needs.sdk.outputs.release_ready }}
-      PUBLISH: ${{ needs.publish-auto.result }}
-      NOTIFY: ${{ needs.notify-auto.result }}
-      RELEASE_ID: ${{ needs.publish-auto.outputs.release_id }}
-      MANIFEST: ${{ needs.publish-auto.outputs.manifest_digest }}
     steps:
-      - name: Require verified publication and notification
-        shell: bash
+      - name: Check candidate result
+        env:
+          ADMIT: ${{ needs.shadow-admission.result }}
+          SDK: ${{ needs.sdk.result }}
+          READY: ${{ needs.sdk.outputs.release_ready }}
+          BUILD: ${{ needs.sdk.outputs.release_build }}
+          METADATA: ${{ needs.sdk.outputs.release_metadata }}
+          WEB: ${{ needs.web-candidate.result }}
+          VERIFIED: ${{ needs.web-candidate.outputs.verified }}
         run: |
           set -euo pipefail
-          test "$BUILD" = success
-          test "$READY" = true
-          test "$PUBLISH" = success
-          test "$NOTIFY" = success
-          test -n "$RELEASE_ID"
-          test -n "$MANIFEST"
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_REF_PROTECTED" = true
+          if [[ "$GITHUB_REF_NAME" == web-v* ]]; then
+            test "$ADMIT/$SDK/$WEB/$VERIFIED" = skipped/skipped/success/true
+          else
+            test "$ADMIT/$SDK/$WEB/$READY" = success/success/skipped/true
+            test "$BUILD" = "$GITHUB_RUN_NUMBER"
+            test -n "$METADATA"
+          fi
 
   preview-source:
     if: >-
@@ -366,40 +217,11 @@ jobs:
       revision: ${{ inputs.reviewed_sha }}
       evidence: ${{ inputs.web_only }}
 
-  formal-web-request:
-    if: github.event_name == 'workflow_dispatch' && inputs.web_formal
+  retired-publication:
+    if: github.event_name == 'workflow_dispatch' && (inputs.web_formal || inputs.publish_release)
     runs-on: ubuntu-24.04
     permissions: {}
     steps:
-      - name: Reject conflicting or untrusted Web release requests
-        if: >-
-          !(github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
-          github.ref == 'refs/heads/main' && github.ref_protected && github.workflow_sha == github.sha &&
-          github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == 1 &&
-          inputs.reviewed_sha == github.sha && inputs.web_preview == 'off' && !inputs.web_only &&
-          !inputs.publish_release && !inputs.browser_probe_only && !inputs.protocol_validate &&
-          !inputs.protocol_publish && !inputs.protocol_source_run && !inputs.protocol_source_revision)
-        run: exit 1
-
-  formal-web:
-    needs: formal-web-request
-    if: >-
-      github.event_name == 'workflow_dispatch' && inputs.web_formal && !inputs.web_only &&
-      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
-      github.ref == 'refs/heads/main' && github.ref_protected && github.workflow_sha == github.sha &&
-      github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == 1 &&
-      inputs.reviewed_sha == github.sha && inputs.web_preview == 'off' &&
-      !inputs.publish_release && !inputs.browser_probe_only && !inputs.protocol_validate &&
-      !inputs.protocol_publish && !inputs.protocol_source_run && !inputs.protocol_source_revision
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      deployments: read
-      statuses: write
-    uses: Mostorm-Labs/axiom/.github/workflows/web-formal.yml@main
-    secrets:
-      AXIOM_NPM_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
-      WECOM_ROBOTS_KEY: ${{ secrets.WECOM_ROBOTS_KEY }}
-    with:
-      revision: ${{ inputs.reviewed_sha }}
+      - run: |
+          echo 'Create a new candidate or resume the existing formal tag delivery.'
+          exit 1

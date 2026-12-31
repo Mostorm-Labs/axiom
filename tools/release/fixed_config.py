@@ -4,6 +4,7 @@ This read-only step has no private key or publication credentials. The caller
 must independently verify the admission result and source before calling it.
 The corresponding identity is checked only in the isolated receiving job.
 """
+from tools.release import candidate_refs
 import re
 
 from tools.release import registry_preflight, tag_admission
@@ -27,7 +28,7 @@ def resolve(event, admission, recipient):
         if (event['event'] not in ('push', 'workflow_dispatch') or event['repository'] != tag_admission.REPOSITORY
                 or type(event['repository_id']) is not int or event['repository_id'] != tag_admission.REPOSITORY_ID
                 or not isinstance(version, str) or not re.fullmatch(tag_admission.SEMVER, version)
-                or event['ref'] != 'refs/tags/v' + version or event['sha'] != admission['sha']
+                or not candidate_refs.full_ref(event['ref'], version) or event['sha'] != admission['sha']
                 or not re.fullmatch(tag_admission.SHA, admission['sha'])
                 or type(event['attempt']) is not int or event['attempt'] < 1
                 or type(event['run_id']) is not int or event['run_id'] < 1

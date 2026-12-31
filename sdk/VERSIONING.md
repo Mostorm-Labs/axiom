@@ -29,7 +29,7 @@
 - npm 以 `name@X.Y.Z` 识别版本；自定义 buildNumber 不能让同一个版本重复发布。
   已发布逻辑版本不可覆盖。只有构建而无代码变化时，可产生不同 Build 的验证产物，
   不重复发布同一个 npm 版本。新 npm 发布须使用未发布的逻辑版本。
-- GitHub tag 为 `vX.Y.Z`，Release 标题为 `Axiom SDK X.Y.Z.Build`。
+- 全端正式标签为 `vX.Y.Z`，Release 标题为 `Axiom SDK X.Y.Z.Build`。
   Web、Windows、各 RN 平台包、Demo 和 manifest 必须来自同一提交、同一逻辑版本和 Build。
   manifest 同时保存 `version`、`buildNumber`、`sdk_version`（四段）与提交身份。
 
@@ -43,7 +43,10 @@ RN 发布工作流通过 `AXIOM_BUILD_NUMBER` 共享该值；RN 不独立分配�
 重新编译必须启动新的 workflow run（新的 Build）。旧 run 的构建阶段拒绝 run_attempt > 1。
 仅重试上传/发布阶段时复用已有验证产物及 Build，不重新编译。已发布标签、assets、npm
 版本不可覆盖；不允许靠重建旧 run 或修改 buildNumber 冒充相同产物。
-未发布候选可按 AGENTS.md 的取消旧任务、保留证据、核对未发布状态和精确 lease 规则修复。
+全端候选 `vX.Y.Z-rc.N` 和独立 Web 候选 `web-vX.Y.Z-rc.N` 共用上述工作流编号。
+`N` 只用于选取候选。失败后在 main 合入修复、递增 N，保留旧标签和运行记录。
+胜出候选的 SHA、原包及 Build 一并晋级。独立 Web 正式标签为 `web-vX.Y.Z`，只发布 Web 私包。
+两个范围共用 npm 坐标，同一版本仅允许一个范围晋级。操作见[发布与恢复](../docs/planning/sdk/tag-release-migration.md)。
 
 PR 临时验证不分配发布 Build：它固定为 0，只编译并记录对应提交和尝试的检查证据，
 不生成原生发布打包所需的 provenance，也不能作为发布产物。此验证可在同一 PR run 中

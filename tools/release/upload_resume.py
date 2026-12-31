@@ -8,6 +8,7 @@ This is not wired to the production publisher.
 """
 import re
 
+from tools.release import candidate_refs
 from tools.release import parallel_policy
 
 
@@ -23,7 +24,7 @@ def plan(*, identity, facts, digests, expected, release, assets, tag_sha):
                        for name, digest in digests.items())):
             raise ValueError('Unverified upload batch')
         batch = {key: identity[key] for key in ('run', 'attempt', 'sha', 'ref', 'build')}
-        if (not isinstance(release, dict) or release['batch'] != batch or release['tag_name'] != identity['ref'].removeprefix('refs/tags/')
+        if (not isinstance(release, dict) or release['batch'] != batch or release['tag_name'] != candidate_refs.release_tag(identity)
                 or type(release['draft']) is not bool or not isinstance(assets, list)
                 or type(release['asset_count']) is not int or release['asset_count'] != len(assets)):
             raise ValueError('Incomplete release state')

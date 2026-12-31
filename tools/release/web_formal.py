@@ -120,7 +120,7 @@ def available(version):
     target = tuple(map(int, version.split('.')))
     require(re.fullmatch(SEMVER, package['dist-tags']['latest']) and all(
         tuple(map(int, v.split('.'))) < target for v in package['versions'] if re.fullmatch(SEMVER, v)))
-    require(registry.check({web.WEB: version}, '', registry.get) == {web.WEB + '@' + version: 'available'})
+    require(registry.check_auto({web.WEB: version}, '', registry.get) == {web.WEB + '@' + version: 'available'})
     return package['dist-tags'].copy()
 
 

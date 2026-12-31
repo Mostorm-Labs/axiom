@@ -352,7 +352,7 @@ jobs:
             if (context.eventName === 'push' || RUNNER_OS === 'Linux') {
               const manual = context.eventName === 'workflow_dispatch' && process.env.AUTOMATIC_PRODUCER !== 'true'
               const repoName = 'Mostorm-Labs/axiom'
-              const tagRef = /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref)
+              const tagRef = /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?$/.test(context.ref)
               const mainRef = context.ref === 'refs/heads/main'
               if (MAC_SCOPE !== 'hosted' || RUNNER_ENVIRONMENT !== 'github-hosted' ||
                   RUNNER_OS !== 'Linux' || RUNNER_ARCH !== 'X64' || !Number.isSafeInteger(attempt) || attempt < 1 ||
@@ -894,8 +894,9 @@ jobs:
           python3 -m unittest tools.release.tests.test_sdk_routing -v
           python3 -m unittest tools.release.tests.test_wecom_release -v
           python3 tools/release/version_identity.py --ci --require-fresh-build
+          if [[ "$GITHUB_REF" == refs/tags/v*-rc.* ]]; then python3 -m tools.ci.version_scope; fi
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            test "$GITHUB_REF_NAME" = "v$(python3 -c 'import json; print(json.load(open("sdk/version.json"))["version"])')"
+            test "${GITHUB_REF_NAME%%-rc.*}" = "v$(python3 -c 'import json; print(json.load(open("sdk/version.json"))["version"])')"
           fi
           echo "build_number=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
 
@@ -1277,6 +1278,32 @@ jobs:
               from tools.release.portable_delivery import current
               current('PUT', pathlib.Path('out/web-preview')/info['filename'], 'preview')
           PYTHON
+      - name: Seal original Web tarball
+        if: github.event_name == 'push' && contains(github.ref, '-rc.') && matrix.platform == 'web'
+        working-directory: w${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/.deps/node/bin:$PATH"
+          python3 -m tools.release.candidate_npm
+      - name: Retain encrypted Web tarball
+        if: github.event_name == 'push' && contains(github.ref, '-rc.') && matrix.platform == 'web'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: axiom-${{ github.run_id }}-${{ github.run_attempt }}-npm
+          path: ${{ runner.temp }}/npm-${{ github.run_id }}/sealed.age
+          retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/v') && (fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') <= fromJSON(github.retention_days) && fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') || fromJSON(github.retention_days)) || 1 }}
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: false
+      - name: Remove original Web tarball staging
+        if: always() && github.event_name == 'push' && contains(github.ref, '-rc.') && matrix.platform == 'web'
+        shell: bash
+        run: |
+          set -eu
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          rm -rf -- "$RUNNER_TEMP/npm-$GITHUB_RUN_ID"
+          test ! -e "$RUNNER_TEMP/npm-$GITHUB_RUN_ID"
       - name: Seal or privately transfer only receipt-bound files
         if: env.PORTABLE == 'true' && env.DELIVER == 'true'
         working-directory: w${{ github.run_id }}
@@ -1796,7 +1823,7 @@ jobs:
                 e.CONTROL_REF !== repo + '/.github/workflows/sdk-execute.yml@refs/heads/main' ||
                 e.CONTROL_SHA !== context.sha || e.GITHUB_WORKFLOW_SHA !== context.sha ||
                 context.payload.inputs.reviewed_sha !== context.sha ||
-                (context.ref !== 'refs/heads/main' && !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref)))
+                (context.ref !== 'refs/heads/main' && !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?$/.test(context.ref)))
               throw Error('Untrusted manual Apple relay')
             const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'refs/heads/main'})
             if (main.sha !== context.sha || !/^[0-9a-f]{40}$/.test(main.commit?.tree?.sha || ''))
@@ -2111,7 +2138,7 @@ jobs:
             const {data: tag} = await github.rest.repos.getCommit({...context.repo, ref:context.ref})
             if (context.repo.owner !== 'Mostorm-Labs' || context.repo.repo !== 'axiom' ||
                 context.payload.repository.id !== 1306396623 || context.payload.deleted || context.payload.forced ||
-                !/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(context.ref) ||
+                !/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-rc\.[1-9][0-9]*)?$/.test(context.ref) ||
                 tag.sha !== context.sha || !/^[0-9a-f]{40}$/.test(process.env.CONTROL_SHA) ||
                 process.env.CONTROL_REF !== 'Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@refs/heads/main')
               throw Error('Untrusted source or control')

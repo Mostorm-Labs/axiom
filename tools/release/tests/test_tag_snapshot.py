@@ -140,7 +140,8 @@ class TagSnapshot(unittest.TestCase):
         self.assertNotIn('github.ref_protected', condition)
         wrapper = (root / '.github/workflows/sdk-preview-release.yml').read_text()
         condition = wrapper.split('  shadow-admission:', 1)[1].split('  sdk:', 1)[0]
-        self.assertNotIn('github.ref_protected', condition)
+        self.assertIn('github.ref_protected', condition)
+        self.assertIn("contains(github.ref, '-rc.')", condition)
         sdk = wrapper.split('  sdk:', 1)[1].split('  preview-source:', 1)[0]
         self.assertIn('needs: shadow-admission', sdk)
         self.assertIn("needs.shadow-admission.result == 'success'", sdk)

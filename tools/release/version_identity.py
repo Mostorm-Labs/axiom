@@ -46,8 +46,17 @@ def regression_check(env):
     if ref == 'refs/heads/main':
         return (event == 'workflow_dispatch' and env.get('GITHUB_ACTOR') == 'github-actions[bot]' and
                 workflow in {prefix + f'main-local-{os_name}.yml@' + ref for os_name in ('mac', 'win')})
-    return (event in ('push', 'workflow_dispatch') and env.get('GITHUB_ACTOR') == 'luckievan' and
-            bool(re.fullmatch('refs/tags/v' + SEMVER, ref)) and workflow == prefix + 'sdk-preview-release.yml@' + ref)
+    formal = event in ('push', 'workflow_dispatch') and bool(re.fullmatch('refs/tags/v' + SEMVER, ref))
+    candidate = False
+    if event == 'push' and ref.startswith('refs/tags/'):
+        from tools.release.candidate_binding import parse_candidate
+        try:
+            parse_candidate(ref.removeprefix('refs/tags/'))
+            candidate = True
+        except ValueError:
+            pass
+    return ((formal or candidate) and env.get('GITHUB_ACTOR') == 'luckievan'
+            and workflow == prefix + 'sdk-preview-release.yml@' + ref)
 
 
 def unqualified_check(env):

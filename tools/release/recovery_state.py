@@ -3,6 +3,7 @@
 API and download callbacks must use authenticated GitHub responses. This
 module performs no writes and supplies the publication and recovery workflows.
 """
+from tools.release import candidate_refs
 import hashlib
 import re
 
@@ -37,7 +38,9 @@ def items(api, path, field=None):
 
 
 def tag_ref(identity, api):
-    tag = identity['ref'].removeprefix('refs/tags/')
+    if '-rc.' in identity['ref']:
+        candidate_refs.check_origin(identity,api)
+    tag = candidate_refs.release_tag(identity)
     ref = api('git/ref/tags/' + tag)['object']
     if ref['type'] != 'tag' or not re.fullmatch('[0-9a-f]{40}', ref['sha']):
         raise ValueError('Annotated tag required')
@@ -49,6 +52,10 @@ def tag_ref(identity, api):
 
 
 def authenticate_manifest(identity, digests, expected, api, artifact_bytes, release_asset):
+    if '-rc.' in identity['ref']:
+        winner = candidate_refs.check_origin(identity,api)
+        if hashlib.sha256(release_asset).hexdigest() != winner.manifest_sha256:
+            raise ValueError('Promotion manifest mismatch')
     jobs = items(api, f"actions/runs/{identity['run']}/attempts/{identity['attempt']}/jobs", 'jobs')
     verify_jobs = [job for job in jobs if job['name'] == 'sdk / verify-release']
     if len(verify_jobs) != 1:
@@ -74,7 +81,7 @@ def collect(*, identity, facts, digests, expected, api, artifact_bytes, asset_by
     try:
         if not parallel_policy.ready('publish', identity, facts):
             raise ValueError('Unverified original release run')
-        tag = identity['ref'].removeprefix('refs/tags/')
+        tag = candidate_refs.release_tag(identity)
         tag_ref(identity, api)
         # The by-tag endpoint documents published releases only. A token with
         # push access must list releases to see drafts before recovery.

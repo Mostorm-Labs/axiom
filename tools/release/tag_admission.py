@@ -34,6 +34,9 @@ def protected_environment(info, policies, name=ENVIRONMENT):
     expected = {('branch', 'main')} if name in OPTIONAL_ENVIRONMENTS else {('tag', 'v*')}
     if name in (ENVIRONMENT, 'axiom-release-notify'):
         expected.add(('branch', 'main'))
+    if name in ('axiom-release-preflight', ENVIRONMENT, 'axiom-release-notify') and any(
+            entry.get('name') == 'web-v*' for entry in entries):
+        expected.add(('tag', 'web-v*'))
     require(policies["total_count"] == len(entries) == len(expected))
     require({(entry["type"], entry["name"]) for entry in entries} == expected)
 

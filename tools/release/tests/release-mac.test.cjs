@@ -189,7 +189,7 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
   const wrapper=yaml('sdk-preview-release')
   assert.equal((wrapper.match(/AXIOM_XFER_/g)||[]).length,2)
   assert.doesNotMatch(wrapper,/AXIOM_HANDOFF_KEY|secrets\s*\[|secrets:\s*inherit/)
-  const outerPublish=wrapper.split('\n  publish-auto:\n')[1].split('\n  notify-auto:\n')[0]
+  const outerPublish=yaml('release-recovery').split('\n  resume:\n')[1].split('\n  notify-recovery:\n')[0]
   assert.match(outerPublish,/AXIOM_SEALED_IDENTITY: \$\{\{ secrets\.AXIOM_RELEASE_IDENTITY \}\}/)
   assert.doesNotMatch(wrapper.split('\n  sdk:\n')[1].split('\n  publish-auto:\n')[0],/AXIOM_SEALED_IDENTITY/)
   const jobBody = name => sdk.split('\n  '+name+':\n')[1].split(/\n  \S/)[0]

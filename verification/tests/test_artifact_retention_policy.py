@@ -24,7 +24,10 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
                     self.assertEqual(1, len(re.findall(r'^          retention-days:', block, re.M)))
                     is_recovery = path.name in {'sdk-execute.yml', 'rn-execute.yml'} and (
                         '/sealed.age' in block or 'axiom-release-batch-' in block)
-                    if is_recovery:
+                    if path.name == 'web-formal.yml':
+                        self.assertIn(RELEASE_RETENTION.replace('refs/tags/v','refs/tags/web-v'),block)
+                        self.assertIn('overwrite: false',block)
+                    elif is_recovery:
                         self.assertIn(RELEASE_RETENTION, block)
                     elif path.name not in {'sdk-local.yml', 'sdk-preview-release.yml', 'semantic-sdk-producer.yml', 'semantic-sdk-consumer-validation.yml', 'semantic-sdk-release.yml', 'semantic-toolchain-producer.yml', 'skia-sdk-r1-full-producer.yml', 'rn-sdk-release.yml', 'g0-conformance.yml'}:
                         self.assertIn('retention-days: 1', block)
@@ -58,6 +61,12 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
                     self.assertIn(RELEASE_RETENTION, step)
                     self.assertIn('overwrite: false', step)
                     continue
+                if '}}-npm' in step:
+                    self.assertEqual(name,'build')
+                    self.assertIn('path: ${{ runner.temp }}/npm-${{ github.run_id }}/sealed.age',step)
+                    self.assertIn('overwrite: false',step)
+                    self.assertIn('if-no-files-found: error',step)
+                    continue
                 self.assertNotIn(name, uploads)
                 uploads[name] = step.split('        with:\n')[1].strip().splitlines()
                 self.assertEqual([line.strip() for line in uploads[name]], [
@@ -66,13 +75,13 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
                      if name == 'build-windows' else 'path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age'),
                     RELEASE_RETENTION, 'compression-level: 0', 'if-no-files-found: error', 'overwrite: false'])
         self.assertEqual(set(uploads), set(roles))
-        for text, count, evidence in ((preview, len(roles), 1), ((WORKFLOWS / 'rn-execute.yml').read_text(), 1, 5)):
+        for text, count, evidence in ((preview, len(roles), 2), ((WORKFLOWS / 'rn-execute.yml').read_text(), 1, 5)):
             self.assertEqual(text.count('actions/upload-artifact@'), count + evidence)
             self.assertEqual(text.count('path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age'),
                              count - (1 if text == preview else 0))
             if text == preview:
                 self.assertEqual(text.count('path: ${{ steps.workroot.outputs.root }}/sealed-${{ github.run_id }}/sealed.age'), 1)
             self.assertNotIn('manual-apple.tar', text)
-            self.assertEqual(text.count('overwrite: false'), count + (1 if text == preview else 0))
+            self.assertEqual(text.count('overwrite: false'), count + (2 if text == preview else 0))
         rn = (WORKFLOWS / 'rn-execute.yml').read_text()
         self.assertIn('inputs.publish && 14 || 1', (WORKFLOWS / 'semantic-toolchain-producer.yml').read_text())

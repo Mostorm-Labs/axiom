@@ -10,7 +10,7 @@ try {
     else { throw 'Unexpected signing scope' }
     if ($env:GITHUB_JOB -cnotin 'rehearse','diagnostic','build-windows' -or
         ($env:GITHUB_JOB -eq 'diagnostic' -and $env:GITHUB_REF -cne 'refs/heads/luckievan/ci01-preinstalled') -or
-        ($env:GITHUB_JOB -ceq 'build-windows' -and ($env:GITHUB_REF -cnotmatch '^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' -or
+        ($env:GITHUB_JOB -ceq 'build-windows' -and ($env:GITHUB_REF -cnotmatch '^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?$' -or
             $env:CI01_ADMITTED -cne "$env:GITHUB_RUN_ID/$env:GITHUB_SHA")) -or
         ($env:GITHUB_JOB -cne 'build-windows' -and $env:GITHUB_REF -cnotin 'refs/heads/main','refs/heads/luckievan/ci01-preinstalled') -or
         $env:RUNNER_NAME -cne 'windows-ci-01' -or $env:COMPUTERNAME -ine 'DESKTOP-K2JOAVI' -or

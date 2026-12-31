@@ -4,6 +4,7 @@ Invoke only from the reviewed reusable workflow checked out at its control SHA.
 The caller supplies authenticated GitHub API responses and the actual runner
 identity, not arbitrary PR or repository input. No credentials are returned.
 """
+from tools.release import candidate_refs
 import re
 import time
 
@@ -67,7 +68,7 @@ def admit(event, role, *, api, sleep=time.sleep):
                 or event['event'] not in ('push', 'workflow_dispatch') or event['deleted'] is not False
                 or event['forced'] is not False or not isinstance(sha, str) or not re.fullmatch(tag_admission.SHA, sha)
                 or not isinstance(control, str) or not re.fullmatch(tag_admission.SHA, control)
-                or not isinstance(ref, str) or not re.fullmatch('refs/tags/v' + tag_admission.SEMVER, ref)
+                or not isinstance(ref, str) or not candidate_refs.full_ref(ref)
                 or event['workflow_sha'] != sha
                 or event['workflow_ref'] != tag_admission.REPOSITORY + '/.github/workflows/sdk-preview-release.yml@' + ref
                 or not (event['control_ref'] == tag_admission.REPOSITORY + '/.github/workflows/' +
@@ -106,6 +107,10 @@ def admit(event, role, *, api, sleep=time.sleep):
         target = read('tag', 'git/tags/' + obj['sha'])
         if target['tag'] != tag or target['object']['type'] != 'commit' or target['object']['sha'] != sha:
             raise ValueError('Release tag changed')
+        if '-rc.' in tag:
+            if event['event'] != 'push' or event['attempt'] != 1 or role in ('publisher', 'notify'):
+                raise ValueError('Unexpected candidate operation')
+            candidate_refs.selected(source_api, tag, sha)
         job_name = HOSTS[role][4] if role in HOSTS else HOSTED[role][0]
         for poll in range(3):
             try:
