@@ -1533,7 +1533,9 @@ bool CanvasEditingRuntime::acceptPlatformBatch(const input::PlatformPointerBatch
   std::vector<input::PointerSample> routedSamples;
   routedSamples.reserve(routed.normalized.samples.size());
   for (const auto& sample : routed.normalized.samples)
-    if (brushTouchSelectionVisible() || panTool_||(selectionMode_&&selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kPoint)||
+    if ((brushTouchSelectionVisible() && touchPolicy_.penFingerMode==PenFingerMode::kSeparated &&
+         (sample.capabilities.tool==input::PointerTool::kFinger ||
+         sample.capabilities.tool==input::PointerTool::kPen)) || panTool_||(selectionMode_&&selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kPoint)||
         selectedObjectCount()>1U||!shapeExpandPointer(sample)) routedSamples.push_back(sample);
   if (routed.terminalCancel) shapeExpandPointerKeys_.clear();
   // Normalize/retire full pointer identities even while the text editor owns input.
