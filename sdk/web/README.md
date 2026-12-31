@@ -1448,7 +1448,10 @@ geometry is unavailable no palm erase is inferred.
 `reject` ignores palm contacts. `smartEraser` needs stable large-contact samples
 and movement before erasing committed, writable ink. It stops for the remainder
 of the palm contact when a second local writer starts; the palm must lift and
-touch again to resume. `off` treats large contacts as ordinary fingers. These
+touch again to resume. When one writer is active, a measured thin second touch
+stops the palm on Down while its classification stabilizes. If later samples
+resolve to a different kind, that conservative stop still requires a new palm
+contact. `off` treats large contacts as ordinary fingers. These
 Smart erasing requires an explicit `localSingleUser` permission context; an
 unconfigured or unavailable context ignores the palm. Permission or object-lock
 changes cancel an in-progress or queued palm erase. These settings do not grant

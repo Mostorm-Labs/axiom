@@ -1515,6 +1515,21 @@ bool CanvasEditingRuntime::acceptPlatformBatch(const input::PlatformPointerBatch
   std::vector<StabilizedTouch> stabilized;
   for (const auto& raw:routedSamples) {
     try {
+      // A measured thin contact can be a passive second pen. Stop the active
+      // palm on its physical Down, before stabilization buffers later samples;
+      // the provisional contact is not counted as a writer until admitted.
+      if (!raw.predicted && raw.phase==input::PointerPhase::kDown &&
+          raw.capabilities.tool==input::PointerTool::kFinger &&
+          classifyTouchContact(raw,touchPolicy_)==TouchContactKind::kPen &&
+          std::any_of(touchContacts_.begin(),touchContacts_.end(),[](const auto& entry){return entry.second.writing;})) {
+        for(auto& [key,contact]:touchContacts_) {
+          (void)key;
+          if(contact.action==TouchAction::kPalm) {
+            if(!commitPalm(contact)){rejectContact(raw);return false;}
+            contact.action=TouchAction::kIgnored;contact.trace.clear();
+          }
+        }
+      }
       auto ready=touchStabilizer_.submit(raw,touchPolicy_);
       stabilized.insert(stabilized.end(),std::make_move_iterator(ready.begin()),std::make_move_iterator(ready.end()));
     } catch (const std::bad_alloc&) {rejectContact(raw);return false;}

@@ -124,6 +124,20 @@ void replay() {
   c.kind=runtime::CanvasControlPayloadKind::kRedo;h.control(c);h.control(c);h.control(c);compare();
   require(h.core.setLocalOperationSink(nullptr),"detach operation sink");
 }
+void passiveSecondPen() {
+  Host h;inkTool(h);auto& q=h.core.qualificationRuntime();interaction::TouchPolicy p;
+  p.penFingerMode=interaction::PenFingerMode::kSeparated;p.palmMode=interaction::PalmMode::kSmartEraser;p.eraserSize=20;p.minMoveDistance=12;
+  require(q.setTouchPolicy(p),"passive second pen policy");const auto pen=input::PointerTool::kPen,finger=input::PointerTool::kFinger;
+  require(h.pointer(input::PointerPhase::kDown,20,105,2,pen)&&h.pointer(input::PointerPhase::kMove,80,105,2,pen),"first pen active");
+  require(h.pointer(input::PointerPhase::kDown,90,42,3,finger,30,20)&&h.pointer(input::PointerPhase::kMove,90,85,3,finger,30,20),"palm sweep");
+  require(h.pointer(input::PointerPhase::kDown,160,105,4,finger,3,3),"passive second pen physical down");
+  auto sealed=q.snapshotObjects();require(sealed.size()==1&&!sealed[0].erase_masks.empty(),"passive down immediately seals palm");
+  require(h.pointer(input::PointerPhase::kMove,150,85,3,finger,30,20),"palm cannot add while second pen stabilizes");
+  require(h.pointer(input::PointerPhase::kMove,200,105,4,finger,3,3)&&h.pointer(input::PointerPhase::kUp,200,105,4,finger,3,3),"passive second pen completes");
+  require(h.pointer(input::PointerPhase::kUp,150,85,3,finger,30,20)&&h.pointer(input::PointerPhase::kMove,110,105,2,pen)&&h.pointer(input::PointerPhase::kUp,110,105,2,pen),"finish remaining contacts");
+  const auto after=q.snapshotObjects();const auto old=std::find_if(after.begin(),after.end(),[&](const auto& item){return item.id==sealed[0].id;});
+  require(after.size()==3&&old!=after.end()&&old->erase_masks==sealed[0].erase_masks,"palm stays stopped while passive pen resolves");
+}
 void palmFirst() {
   Host h;inkTool(h);auto& q=h.core.qualificationRuntime();
   interaction::TouchPolicy p;p.penFingerMode=interaction::PenFingerMode::kSeparated;
@@ -158,6 +172,18 @@ void zoomClassification() {
   const auto before=h.core.readback().semanticGeneration;const auto finger=input::PointerTool::kFinger;
   require(h.pointer(input::PointerPhase::kDown,90,42,2,finger,30,20)&&h.pointer(input::PointerPhase::kMove,90,85,2,finger,30,20)&&h.pointer(input::PointerPhase::kUp,90,85,2,finger,30,20),"zoomed palm");
   require(h.core.readback().semanticGeneration==before+1&&!q.snapshotObjects().front().erase_masks.empty(),"logical contact thresholds survive zoom");
+}
+void focusLoss() {
+  Host h;inkTool(h);auto& q=h.core.qualificationRuntime();interaction::TouchPolicy p;
+  p.palmMode=interaction::PalmMode::kSmartEraser;p.eraserSize=20;p.minMoveDistance=12;
+  require(q.setTouchPolicy(p),"focus policy");const auto before=h.core.readback().semanticGeneration;
+  const auto pen=input::PointerTool::kPen,finger=input::PointerTool::kFinger;
+  require(h.pointer(input::PointerPhase::kDown,20,105,2,pen)&&h.pointer(input::PointerPhase::kMove,80,105,2,pen),"focus active pen");
+  require(h.pointer(input::PointerPhase::kDown,90,42,3,finger,30,20)&&h.pointer(input::PointerPhase::kMove,90,85,3,finger,30,20),"focus active palm");
+  require(h.core.cancelAllPointers(),"focus loss cancel");
+  require(h.core.readback().semanticGeneration==before&&q.snapshotObjects().front().erase_masks.empty()&&!q.previewActive(),"focus loss cancels provisional edits");
+  require(h.pointer(input::PointerPhase::kDown,20,105,2,pen)&&h.pointer(input::PointerPhase::kMove,80,105,2,pen)&&h.pointer(input::PointerPhase::kUp,80,105,2,pen),"new stroke after focus loss");
+  require(h.core.readback().semanticGeneration==before+1,"focus loss released pointer state");
 }
 void readonlyModes() {
   for(const auto mode:{interaction::InteractionMode::kView,interaction::InteractionMode::kInspect}) {
@@ -203,11 +229,16 @@ void stability() {
   require(h.pointer(input::PointerPhase::kDown,130,42,3,finger,30,20)&&
           h.pointer(input::PointerPhase::kUp,130,42,3,finger,30,20),"palm tap");
   require(h.core.readback().semanticGeneration==after,"palm tap has no history");
+  const auto history=Access::history(q);
+  require(h.pointer(input::PointerPhase::kDown,30,5,4,finger,30,20)&&
+          h.pointer(input::PointerPhase::kMove,70,5,4,finger,30,20)&&
+          h.pointer(input::PointerPhase::kUp,70,5,4,finger,30,20),"palm misses ink");
+  require(h.core.readback().semanticGeneration==after&&Access::history(q)==history,"empty erase has no history");
 }
 }
 int main(int argc,char** argv) {
  try {const std::string_view mode=argc>1?argv[1]:"";
-  if(mode=="matrix")matrix();else if(mode=="gesture")gesture(false);else if(mode=="gesture-separated")gesture(true);else if(mode=="stability")stability();else if(mode=="pen-cancel")penAndCancel();else if(mode=="settings")settingsDuringContact();else if(mode=="permissions")permissions();else if(mode=="replay")replay();else if(mode=="off-width")offWidth();else if(mode=="zoom")zoomClassification();else if(mode=="palm-first")palmFirst();else if(mode=="readonly")readonlyModes();else require(false,"unknown touch test");
+  if(mode=="matrix")matrix();else if(mode=="gesture")gesture(false);else if(mode=="gesture-separated")gesture(true);else if(mode=="stability")stability();else if(mode=="pen-cancel")penAndCancel();else if(mode=="settings")settingsDuringContact();else if(mode=="permissions")permissions();else if(mode=="replay")replay();else if(mode=="off-width")offWidth();else if(mode=="zoom")zoomClassification();else if(mode=="palm-first")palmFirst();else if(mode=="readonly")readonlyModes();else if(mode=="passive-second")passiveSecondPen();else if(mode=="focus-loss")focusLoss();else require(false,"unknown touch test");
   return 0;
  } catch(const std::exception& e){std::fprintf(stderr,"TOUCH_TEST_FAILURE %s\n",e.what());return 1;}
 }

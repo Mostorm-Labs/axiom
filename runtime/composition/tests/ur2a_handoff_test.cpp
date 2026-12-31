@@ -233,6 +233,13 @@ void concurrentPalm(){
  runtime::CanvasControlPayload tool{};tool.kind=runtime::CanvasControlPayloadKind::kSelectTool;tool.tool=runtime::CanvasToolKind::kInk;h.control(tool);
  interaction::TouchPolicy policy;policy.penFingerMode=interaction::PenFingerMode::kSeparated;policy.palmMode=interaction::PalmMode::kSmartEraser;policy.eraserSize=20;policy.minMoveDistance=12;
  require(q.setTouchPolicy(policy),"touch policy accepted");
+ const auto layer=h.core.createTemporaryLayer();require(layer.has_value(),"temporary overlay layer");
+ interaction::OverlayValue mark{"touch-regression",0xff0000U,std::nullopt,interaction::OverlayRange{{10,10,50,35}}};
+ require(h.core.setTemporaryOverlay(*layer,std::move(mark))==interaction::OverlayResult::accepted,"temporary overlay mark");h.qualifyAll();
+ const auto overlayVisible=[&] {std::vector<std::uint8_t> pixels(256*128*4);
+   if(h.canonical->readbackRgba(pixels).code!=render::BackendSubmissionCode::kAccepted)return false;
+   const auto i=4*(10*256+20);return pixels[i]>200&&pixels[i+1]<80&&pixels[i+2]<80;};
+ require(overlayVisible(),"temporary overlay visible before palm");
  const auto initialTool=q.toolMode();const auto initialColor=q.inkColor();const auto initialSize=q.inkSize();
  const auto pen=input::PointerTool::kPen, finger=input::PointerTool::kFinger;
  require(h.pointer(input::PointerPhase::kDown,20,105,2,pen)&&h.pointer(input::PointerPhase::kMove,60,105,2,pen),"first pen active");
@@ -247,6 +254,7 @@ void concurrentPalm(){
    if(f.previewWork)require(h.core.finishFrameOpportunity({f.previewWork,true}),"palm preview acknowledgement");
  }
  require(h.canonical->presentCount()>beforeFrame,"BEHAVIOR: palm erase preview must render");
+ require(overlayVisible(),"BEHAVIOR: palm preview preserves temporary overlays");
  require(h.overlay->overlayVisible()&&q.previewActive()&&!q.brushPreviewOutlines().empty(),"BEHAVIOR: palm must preserve visible first pen preview");
  require(h.pointer(input::PointerPhase::kDown,180,105,4,pen),"second pen starts");
  const auto stopped=q.snapshotObjects();require(stopped.size()==1&&!stopped[0].erase_masks.empty(),"BEHAVIOR: second pen must seal palm erase");
