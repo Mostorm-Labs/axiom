@@ -25,6 +25,14 @@ const keyFor = event => `${event.pointerType}:${event.pointerId}`;
 const timeNs = event => Math.max(1, Math.round(event.timeStamp * NS_PER_MS));
 const sourceFor = type => type === 'touch' ? 3 : type === 'pen' ? 2 : type === 'mouse' ? 1 : 0;
 
+// Pointer Events uses 1 x 1 when the contact geometry is unavailable. A
+// measured dimension can nevertheless be below one CSS pixel (for example
+// on a scaled display), so do not discard the whole sample on that basis.
+function measuredGeometry(source, width, height) {
+  return source !== 1 && Number.isFinite(width) && Number.isFinite(height) &&
+    width > 0 && height > 0 && !(width === 1 && height === 1);
+}
+
 // DOM collection only: the caller forwards these facts to its Runtime owner.
 // logicalSize is in Runtime view coordinates; it is not a camera transform.
 export function installPointerInput({canvas, logicalSize, submit, submitMoves, canBatchMoves = () => true,
@@ -97,8 +105,9 @@ export function installPointerInput({canvas, logicalSize, submit, submitMoves, c
         y: (s.clientY - rect.top) * height / rect.height, timestampNs: time,
         pressure: Number.isFinite(s.pressure) ? s.pressure : 0,
         pressureAvailable: source === 2 && Number.isFinite(s.pressure),
-        geometryAvailable: source !== 1 && s.width > 1 && s.height > 1,
-        width: s.width || 0, height: s.height || 0,
+        geometryAvailable: measuredGeometry(source, s.width, s.height),
+        width: Number.isFinite(s.width) ? s.width : 0,
+        height: Number.isFinite(s.height) ? s.height : 0,
         historical: i < history.length, shift: !!s.shiftKey};
       domTimestamp = rawTime;
       sample = s;

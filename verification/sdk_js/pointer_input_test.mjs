@@ -326,6 +326,20 @@ test('pen and two touch contacts keep independent termination and input capabili
   assert.equal(f.captures.size, 0);
 });
 
+test('contact geometry preserves small measurements but rejects default or invalid dimensions', t => {
+  const f = fixture(t);
+  const cases = [
+    [2, 0.667, true], [0.5, 2, true], [1, 1, false],
+    [0, 2, false], [2, -1, false], [NaN, 2, false], [2, Infinity, false],
+  ];
+  for (const [index, [width, height, available]] of cases.entries()) {
+    f.emit('pointerdown', 100 + index, {pointerType: 'touch', pointerId: index + 1, width, height});
+    const fact = f.facts.at(-1);
+    assert.equal(fact.geometryAvailable, available);
+    assert.ok(Number.isFinite(fact.width) && Number.isFinite(fact.height));
+  }
+});
+
 test('secondary and chorded mouse releases follow the existing DOM contact lifetime', t => {
   const f = fixture(t);
   f.emit('pointerdown', 100, {button: 2, buttons: 2});
