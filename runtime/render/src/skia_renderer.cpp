@@ -1982,7 +1982,8 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
 
 namespace {
 void drawTemporaryBounds(SkCanvas& canvas, const SurfaceMetrics& metrics,
-                         const WorldToViewAffine& camera, const TemporaryBoundsList& bounds) {
+                         const WorldToViewAffine& camera, const TemporaryBoundsList& bounds,
+                         SkiaTextResources& textResources) {
     canvas.save();
     canvas.resetMatrix();
     canvas.scale(metrics.physicalWidth / metrics.logicalWidth,
@@ -1996,10 +1997,32 @@ void drawTemporaryBounds(SkCanvas& canvas, const SurfaceMetrics& metrics,
         const auto p0 = point(item.left,item.top), p1 = point(item.right,item.top);
         const auto p2 = point(item.right,item.bottom), p3 = point(item.left,item.bottom);
         SkPathBuilder path;
-        path.moveTo(p0); path.lineTo(p1); path.lineTo(p2); path.lineTo(p3); path.close();
+        if (!std::isfinite(p0.x()) || !std::isfinite(p0.y())) continue;
+        if (item.cursor) {
+            path.moveTo(p0); path.lineTo(p0.x()+5,p0.y()+17);
+            path.lineTo(p0.x()+8,p0.y()+11); path.lineTo(p0.x()+14,p0.y()+9); path.close();
+        } else {
+            if (!std::isfinite(p1.x()) || !std::isfinite(p1.y()) || !std::isfinite(p2.x()) ||
+                !std::isfinite(p2.y()) || !std::isfinite(p3.x()) || !std::isfinite(p3.y())) continue;
+            path.moveTo(p0); path.lineTo(p1); path.lineTo(p2); path.lineTo(p3); path.close();
+        }
         SkPaint paint; paint.setAntiAlias(true); paint.setStyle(SkPaint::kStroke_Style);
         paint.setStrokeWidth(2); paint.setColor(0xff000000U | item.color);
+        if (item.cursor) { paint.setStyle(SkPaint::kFill_Style); canvas.drawPath(path.snapshot(),paint);
+            paint.setStyle(SkPaint::kStroke_Style); paint.setColor(SK_ColorWHITE); paint.setStrokeWidth(1); }
         canvas.drawPath(path.detach(),paint);
+        if (item.label && !item.label->runs.empty()) {
+            const float width=std::clamp(item.label->localBounds.right+12.0F,std::min(12.0F,metrics.logicalWidth),metrics.logicalWidth);
+            const float height=std::min(metrics.logicalHeight,std::max(18.0F,item.label->localBounds.bottom+4.0F));
+            const float x=std::clamp(p0.x()+(item.cursor?16.0F:0.0F),0.0F,std::max(0.0F,metrics.logicalWidth-width));
+            const float y=std::clamp(item.cursor?p0.y()+8.0F:p0.y()-height-3.0F,0.0F,std::max(0.0F,metrics.logicalHeight-height));
+            SkPaint background; background.setAntiAlias(true); background.setColor(SK_ColorWHITE);
+            canvas.drawRoundRect(SkRect::MakeXYWH(x,y,width,height),4,4,background);
+            background.setStyle(SkPaint::kStroke_Style); background.setStrokeWidth(1); background.setColor(0xff000000U|item.color);
+            canvas.drawRoundRect(SkRect::MakeXYWH(x,y,width,height),4,4,background);
+            canvas.save(); canvas.clipRect(SkRect::MakeXYWH(x+4,y,std::max(0.0F,width-8),height)); canvas.translate(x+6,y+2);
+            textResources.draw(canvas,*item.label); canvas.restore();
+        }
     }
     canvas.restore();
 }
@@ -2389,7 +2412,7 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
     }
     if (result.code == BackendSubmissionCode::kAccepted && !temporaryBounds_.empty()) {
         drawTemporaryBounds(*acquired.frame.surface->getCanvas(), plan.frame.metrics,
-                            plan.referenceDrawList.worldToView, temporaryBounds_);
+                            plan.referenceDrawList.worldToView, temporaryBounds_,textResources_);
     }
     provider.release();
     if (result.code != BackendSubmissionCode::kAccepted) {clearRenderCache();return result;}
@@ -2463,7 +2486,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     canvas->drawImage(cache->image,0,0,SkSamplingOptions(SkFilterMode::kLinear));
     canvas->restore();
     if (!temporaryBounds_.empty())
-        drawTemporaryBounds(*canvas,current.metrics,{camera.scale,0,0,camera.scale,camera.translationX,camera.translationY},temporaryBounds_);
+        drawTemporaryBounds(*canvas,current.metrics,{camera.scale,0,0,camera.scale,camera.translationX,camera.translationY},temporaryBounds_,textResources_);
     if(selectionOverlay){
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
         const auto started=std::chrono::steady_clock::now();
@@ -2809,7 +2832,7 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
         }
         if (feedback) feedback->drawNavigationPixels(canvas, camera, current.metrics, *eraseArea, false, false);
         if (!temporaryBounds_.empty())
-            drawTemporaryBounds(canvas,current.metrics,{camera.scale,0,0,camera.scale,camera.translationX,camera.translationY},temporaryBounds_);
+            drawTemporaryBounds(canvas,current.metrics,{camera.scale,0,0,camera.scale,camera.translationX,camera.translationY},temporaryBounds_,textResources_);
         if(selectionOverlay){
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
             const auto started=std::chrono::steady_clock::now();
@@ -3632,7 +3655,7 @@ bool SkiaRenderer::presentNavigationPlane(SkiaSurfaceProvider& provider, const C
         }
     }
     if (!temporaryBounds_.empty())
-        drawTemporaryBounds(*canvas,current.metrics,{camera.scale,0,0,camera.scale,camera.translationX,camera.translationY},temporaryBounds_);
+        drawTemporaryBounds(*canvas,current.metrics,{camera.scale,0,0,camera.scale,camera.translationX,camera.translationY},temporaryBounds_,textResources_);
     provider.release();if(!gpu.finish())return false;
     const auto presented=provider.present();if(presented.code!=BackendSubmissionCode::kAccepted)return false;
     if(navigationTiles_){navigationTiles_->work.presented=true;navigationTiles_->work.coverageComplete=true;navigationTiles_->work.pending=false;}
@@ -3874,7 +3897,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         gpu.touch();
         navigationCache_->drawErasePreview(*canvas, preview);
         if (!temporaryBounds_.empty())
-            drawTemporaryBounds(*canvas,plan.frame.metrics,plan.referenceDrawList.worldToView,temporaryBounds_);
+            drawTemporaryBounds(*canvas,plan.frame.metrics,plan.referenceDrawList.worldToView,temporaryBounds_,textResources_);
         navigationCache_->verifiedCuts = std::move(proof);
         provider.release();
         if (!gpu.finish()) return BackendSubmissionResult::rejected("transient GPU submission failed");
@@ -3903,7 +3926,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         gpu.touch();
         navigationCache_->drawScenePixels(*canvas);
         if (!temporaryBounds_.empty())
-            drawTemporaryBounds(*canvas,plan.frame.metrics,plan.referenceDrawList.worldToView,temporaryBounds_);
+            drawTemporaryBounds(*canvas,plan.frame.metrics,plan.referenceDrawList.worldToView,temporaryBounds_,textResources_);
         internal::drawTransientChrome(*canvas, plan, *selectionOverlay);
         provider.release();
         if (!gpu.finish()) return BackendSubmissionResult::rejected("transient GPU submission failed");
@@ -4175,7 +4198,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         if (keepTransformScene) internal::drawTransientChrome(*visibleCanvas,plan,*selectionOverlay);
     }
     if (!temporaryBounds_.empty())
-        drawTemporaryBounds(*visibleCanvas,plan.frame.metrics,plan.referenceDrawList.worldToView,temporaryBounds_);
+        drawTemporaryBounds(*visibleCanvas,plan.frame.metrics,plan.referenceDrawList.worldToView,temporaryBounds_,textResources_);
     std::shared_ptr<PartialEraseFrame> candidate;
     if(persistentErase)try {
         const auto token=resourceBudget_->reserve(resources::ResourceClass::kRecorded,sizeof(PartialEraseFrame)+128,true);

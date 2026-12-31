@@ -777,9 +777,19 @@ class Session::Impl {
                 value.id = v.at("id").get<std::string>();
                 value.color = v.at("color").get<std::uint32_t>();
                 if (v.contains("label")) value.label = v.at("label").get<std::string>();
-                const auto& b = v.at("bounds");
-                value.content = interaction::OverlayRange{{b.at("left").get<double>(),b.at("top").get<double>(),
-                                                            b.at("right").get<double>(),b.at("bottom").get<double>()}};
+                const auto type = v.at("type").get<std::string>();
+                if (type == "bounds") {
+                    const auto& b = v.at("bounds");
+                    value.content = interaction::OverlayRange{{b.at("left").get<double>(),b.at("top").get<double>(),
+                                                                b.at("right").get<double>(),b.at("bottom").get<double>()}};
+                } else if (type == "cursor") {
+                    const auto& p = v.at("position");
+                    value.content = interaction::OverlayCursor{{p.at("x").get<double>(),p.at("y").get<double>()}};
+                } else if (type == "highlight") {
+                    interaction::OverlayHighlight highlight;
+                    for (const auto& object : v.at("ids")) highlight.ids.push_back(rawId(object.get<std::string>()));
+                    value.content = std::move(highlight);
+                } else return {{"ok",true},{"status","invalid"}};
                 result = core.setTemporaryOverlay(id,std::move(value));
             }
             const char* status = result == interaction::OverlayResult::accepted ? "accepted" :

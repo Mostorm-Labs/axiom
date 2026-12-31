@@ -35,28 +35,80 @@ void CanvasEditingRuntime::disposeTemporaryLayer(TemporaryOverlays::LayerId id) 
   refreshTemporaryBounds();
 }
 void CanvasEditingRuntime::refreshTemporaryBounds() {
+  temporaryOverlaysDirty_ = true;
+  canonicalPresentationDirty_ = true;
+  if (creationActive() || selectionTransformActive() || regionSelectionActive() ||
+      objectEraseFeedbackActive() || partialEraseFeedbackActive()) transientOverlayDirty_ = true;
+}
+bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
+  const auto revision = sceneRevision();
+  if (!temporaryOverlaysDirty_ && temporaryOverlaySceneRevision_ == revision &&
+      temporaryOverlayResourceEpoch_ == presentationResourceEpoch_) return true;
+  try {
   render::TemporaryBoundsList values;
   for (const auto& [id, layer] : temporaryOverlays_.layers()) {
     (void)id;
     if (!layer.visible) continue;
     for (const auto& [key, mark] : layer.marks) {
       (void)key;
+      std::shared_ptr<const text::TextLayoutSnapshot> label;
+      if (mark.label && !mark.label->empty() && textLayoutService_) {
+        auto& cached = temporaryLabels_[{id,key}];
+        if (cached.text != *mark.label || cached.epoch != presentationResourceEpoch_ || !cached.layout) {
+          semantic::SectionContent display;
+          display.boundary.width = 240;
+          display.title = *mark.label;
+          cached = {*mark.label,presentationResourceEpoch_,textLayoutService_->resolveSectionTitle({},display)};
+        }
+        label = cached.layout;
+      }
       if (const auto* range = std::get_if<OverlayRange>(&mark.content)) {
         const auto& b = range->bounds;
-        values.push_back({b.left,b.top,b.right,b.bottom,mark.color});
+        values.push_back({b.left,b.top,b.right,b.bottom,mark.color,false,label});
+      } else if (const auto* cursor = std::get_if<OverlayCursor>(&mark.content)) {
+        values.push_back({cursor->position.x,cursor->position.y,0,0,mark.color,true,label});
+      } else if (const auto* highlight = std::get_if<OverlayHighlight>(&mark.content); highlight && sceneCoordinator_) {
+        auto& cached=temporaryHighlights_[{id,key}];
+        if (cached.ids != highlight->ids || cached.revision != revision) {
+          std::vector<foundation::WorldRect> bounds;
+          for (const auto objectId : highlight->ids) {
+            const auto* record = sceneCoordinator_->runtimeScene().find(objectId);
+            if (!record) continue;
+            bool visible = true;
+            for (const auto& property : record->properties.entries)
+              if (property.field_id == 1U) if (const auto* value = std::get_if<bool>(&property.value)) visible = *value;
+            if (visible && record->worldBounds.isFiniteAndOrdered()) bounds.push_back(record->worldBounds);
+          }
+          cached={highlight->ids,revision,std::move(bounds)};
+        }
+        bool first = true;
+        for (const auto& b : cached.bounds) {
+          values.push_back({b.left,b.top,b.right,b.bottom,mark.color,false,first ? label : nullptr});
+          first = false;
+        }
       }
     }
   }
+  std::erase_if(temporaryLabels_,[&](const auto& entry){
+    const auto layer=temporaryOverlays_.layers().find(entry.first.first);
+    return layer==temporaryOverlays_.layers().end() || !layer->second.marks.contains(entry.first.second) ||
+           !layer->second.marks.at(entry.first.second).label;
+  });
+  std::erase_if(temporaryHighlights_,[&](const auto& entry){
+    const auto layer=temporaryOverlays_.layers().find(entry.first.first);
+    if (layer==temporaryOverlays_.layers().end()) return true;
+    const auto mark=layer->second.marks.find(entry.first.second);
+    return mark==layer->second.marks.end() || !std::holds_alternative<OverlayHighlight>(mark->second.content);
+  });
   skiaRenderer_.setTemporaryBounds(values);
   {
     std::lock_guard lock(previewRenderMutex_);
     previewRenderer_.setTemporaryBounds(std::move(values));
   }
-  canonicalPresentationDirty_ = true;
-  // An active edit owns presentation until it completes; request a fresh
-  // transient frame as well so a removed mark does not remain on that frame.
-  if (creationActive() || selectionTransformActive() || regionSelectionActive() ||
-      objectEraseFeedbackActive() || partialEraseFeedbackActive())
-    transientOverlayDirty_ = true;
+  temporaryOverlaySceneRevision_ = revision;
+  temporaryOverlayResourceEpoch_ = presentationResourceEpoch_;
+  temporaryOverlaysDirty_ = false;
+  return true;
+  } catch (...) { return false; }
 }
 } // namespace canvas::interaction

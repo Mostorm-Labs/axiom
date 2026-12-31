@@ -907,34 +907,46 @@ export async function createRuntime({mount, documentId, restore, initialResource
         throw error;
       } finally {signal?.removeEventListener('abort',abort);}
     };
+    const overlayEncoder = new TextEncoder();
     const overlays = Object.freeze({createLayer() {
       if (closed || closing || closeBarrier) throw new AxiomError('CLOSED');
       const layer=call('temporaryOverlay',{action:'create'}).layer;
       let disposed=false;
+      const validText=(text,limit)=>typeof text==='string' && text.length<=limit && text.isWellFormed() && overlayEncoder.encode(text).length<=limit;
+      const inactive=()=>disposed || closed || closing || closeBarrier;
       const run=(action,args={})=>{
-        if(disposed || closed || closing || closeBarrier)return {status:'inactive'};
+        if(inactive())return {status:'inactive'};
         const result=call('temporaryOverlay',{action,layer,...args});
         if(result.status==='accepted')schedule();
         return result.status==='invalid'?{status:'invalid',reason:'Invalid overlay value or capacity exceeded'}:{status:result.status};
       };
       return Object.freeze({
         set(value){
-          if(disposed || closed || closing || closeBarrier)return {status:'inactive'};
-          if(!value || typeof value!=='object' || value.type!=='bounds' ||
-             typeof value.id!=='string' || !value.id || typeof value.color!=='string' ||
+          if(inactive())return {status:'inactive'};
+          if(!value || typeof value!=='object' || !['bounds','cursor','highlight'].includes(value.type) ||
+             !validText(value.id,256) || !value.id || typeof value.color!=='string' ||
              !/^#[0-9a-fA-F]{6}$/.test(value.color) ||
-             (value.label!==undefined && typeof value.label!=='string') ||
-             !value.bounds || !['left','top','right','bottom'].every(k=>typeof value.bounds[k]==='number' && Number.isFinite(value.bounds[k])) ||
-             value.bounds.left>value.bounds.right || value.bounds.top>value.bounds.bottom)
-            return {status:'invalid',reason:'Invalid bounds overlay'};
-          const {left,top,right,bottom}=value.bounds;
-          const copy={id:value.id,color:parseInt(value.color.slice(1),16),bounds:{left,top,right,bottom}};
+             (value.label!==undefined && !validText(value.label,4096)))
+            return {status:'invalid',reason:'Invalid overlay value'};
+          const copy={id:value.id,type:value.type,color:parseInt(value.color.slice(1),16)};
+          if(value.type==='bounds') {
+            if(!value.bounds || !['left','top','right','bottom'].every(k=>typeof value.bounds[k]==='number' && Number.isFinite(value.bounds[k])) ||
+               value.bounds.left>value.bounds.right || value.bounds.top>value.bounds.bottom)return {status:'invalid',reason:'Invalid bounds'};
+            const {left,top,right,bottom}=value.bounds;copy.bounds={left,top,right,bottom};
+          } else if(value.type==='cursor') {
+            if(!value.position || !['x','y'].every(k=>typeof value.position[k]==='number' && Number.isFinite(value.position[k])))return {status:'invalid',reason:'Invalid position'};
+            copy.position={x:value.position.x,y:value.position.y};
+          } else {
+            if(!Array.isArray(value.ids) || !value.ids.length || value.ids.length>256 ||
+               !value.ids.every(id=>typeof id==='string' && /^[0-9a-f]{32}$/.test(id) && !/^0+$/.test(id)))return {status:'invalid',reason:'Invalid object IDs'};
+            copy.ids=value.ids.slice();
+          }
           if(value.label!==undefined)copy.label=value.label;
           return run('set',{value:copy});
         },
-        remove(id){if(typeof id!=='string' || !id)return disposed||closed?{status:'inactive'}:{status:'invalid',reason:'Invalid overlay id'};return run('remove',{id});},
+        remove(id){if(inactive())return {status:'inactive'};if(!validText(id,256) || !id)return {status:'invalid',reason:'Invalid overlay id'};return run('remove',{id});},
         clear(){return run('clear');},
-        setVisible(visible){if(typeof visible!=='boolean')return disposed||closed?{status:'inactive'}:{status:'invalid',reason:'Invalid visibility'};return run('visible',{visible});},
+        setVisible(visible){if(inactive())return {status:'inactive'};if(typeof visible!=='boolean')return {status:'invalid',reason:'Invalid visibility'};return run('visible',{visible});},
         dispose(){if(!disposed && !closed && !closing && !closeBarrier){call('temporaryOverlay',{action:'dispose',layer});schedule();}disposed=true;},
       });
     }});

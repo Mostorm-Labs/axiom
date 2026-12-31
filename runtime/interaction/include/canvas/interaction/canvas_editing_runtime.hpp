@@ -173,6 +173,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] OverlayResult clearTemporaryLayer(TemporaryOverlays::LayerId);
   [[nodiscard]] OverlayResult setTemporaryLayerVisible(TemporaryOverlays::LayerId, bool);
   void disposeTemporaryLayer(TemporaryOverlays::LayerId);
+  [[nodiscard]] bool prepareTemporaryOverlays() noexcept;
   std::uint64_t reserveCpuWorkerGrant(std::uint64_t executor,std::size_t bytes)noexcept;
   bool releaseCpuWorkerGrant(std::uint64_t executor,std::uint64_t token)noexcept;
   std::size_t cpuWorkerGrantBytes()const noexcept;
@@ -215,6 +216,13 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
 
  private:
   TemporaryOverlays temporaryOverlays_;
+  bool temporaryOverlaysDirty_ = false;
+  std::uint64_t temporaryOverlaySceneRevision_ = 0;
+  std::uint64_t temporaryOverlayResourceEpoch_ = 0;
+  struct TemporaryLabelCache { std::string text; std::uint64_t epoch = 0; std::shared_ptr<const text::TextLayoutSnapshot> layout; };
+  std::map<std::pair<TemporaryOverlays::LayerId,std::string>,TemporaryLabelCache> temporaryLabels_;
+  struct TemporaryHighlightCache { std::vector<foundation::ObjectId> ids; std::uint64_t revision = 0; std::vector<foundation::WorldRect> bounds; };
+  std::map<std::pair<TemporaryOverlays::LayerId,std::string>,TemporaryHighlightCache> temporaryHighlights_;
   void refreshTemporaryBounds();
   [[nodiscard]] bool idleBrushTool() const noexcept;
   [[nodiscard]] bool presentViewportChange(std::uint64_t previousGeneration) noexcept;

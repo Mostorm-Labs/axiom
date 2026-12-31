@@ -91,8 +91,12 @@ export interface RuntimeOptions {
   restore?: {bytes:Uint8Array;metadata:{documentRevision:Revision;recoveryFrontier:number[];checkpointDigest:number[];resourceBinding:Revision}};
 }
 export type OverlayResult = {status:'accepted'} | {status:'inactive'} | {status:'invalid';reason:string};
+export type OverlayValue = {id:string;color:string;label?:string} & (
+  {type:'bounds';bounds:{left:number;top:number;right:number;bottom:number}} |
+  {type:'cursor';position:{x:number;y:number}} |
+  {type:'highlight';ids:readonly Id128[]});
 export interface OverlayLayer {
-  set(value:{type:'bounds';id:string;color:string;label?:string;bounds:{left:number;top:number;right:number;bottom:number}}):OverlayResult;
+  set(value:OverlayValue):OverlayResult;
   remove(id:string):OverlayResult;
   clear():OverlayResult;
   setVisible(visible:boolean):OverlayResult;

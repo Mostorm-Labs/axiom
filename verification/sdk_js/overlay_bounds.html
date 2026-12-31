@@ -17,14 +17,39 @@ const red=(runtime,x,y)=>{
   }
   g.bindFramebuffer(g.FRAMEBUFFER,f);return found;
 };
+const green=(runtime,x,y)=>{
+  const c=runtime.canvas,g=c.getContext('webgl2'),p=new Uint8Array(4),f=g.getParameter(g.FRAMEBUFFER_BINDING),d=devicePixelRatio||1;
+  g.bindFramebuffer(g.FRAMEBUFFER,null);let found=false;
+  for(let dx=-2;dx<=2;dx++)for(let dy=-2;dy<=2;dy++){
+    g.readPixels(Math.round((x+dx)*d),c.height-Math.round((y+dy)*d),1,1,g.RGBA,g.UNSIGNED_BYTE,p);
+    found ||= p[1]>180 && p[0]<90 && p[2]<90;
+  }
+  g.bindFramebuffer(g.FRAMEBUFFER,f);return found;
+};
+const darkRegion=(runtime,x,y,w,h)=>{
+  const c=runtime.canvas,g=c.getContext('webgl2'),d=devicePixelRatio||1;
+  const width=Math.round(w*d),height=Math.round(h*d),pixels=new Uint8Array(width*height*4),f=g.getParameter(g.FRAMEBUFFER_BINDING);
+  g.bindFramebuffer(g.FRAMEBUFFER,null);g.readPixels(Math.round(x*d),c.height-Math.round((y+h)*d),width,height,g.RGBA,g.UNSIGNED_BYTE,pixels);g.bindFramebuffer(g.FRAMEBUFFER,f);
+  for(let i=0;i<pixels.length;i+=4)if(pixels[i]<110&&pixels[i+1]<110&&pixels[i+2]<110&&pixels[i+3]>0)return true;
+  return false;
+};
 try {
-  let frames=0;
-  const a=await createRuntime({mount:document.getElementById('one'),permission:'localSingleUser',onFrame:()=>frames++,onError:e=>errors.push(String(e))});
-  const b=await createRuntime({mount:document.getElementById('two'),onError:e=>errors.push(String(e))});
+  let frames=0;const operations=[];
+  const a=await createRuntime({mount:document.getElementById('one'),permission:'localSingleUser',onFrame:()=>frames++,onOperation:bytes=>operations.push(bytes),onError:e=>errors.push(String(e))});
+  const b=await createRuntime({mount:document.getElementById('two'),permission:'localSingleUser',onError:e=>errors.push(String(e))});
   await until(()=>frames>0,'initial frame');
   const before=a.readState(), layer=a.overlays.createLayer();
+  const checkpoint={generation:before.generation,documentRevision:'1',recoveryFrontier:[8,1,16,1,24,1]};
+  const baselineSnapshot=await a.captureSnapshot(checkpoint);
+  const exportOptions={format:'png',bounds:[0,0,200,200]};
+  const baselinePng=await a.exportImage(exportOptions);
   assert(layer.set({type:'bounds',id:'test',color:'#ee1122',bounds:{left:40,top:50,right:140,bottom:130}}).status==='accepted','accepted');
   await until(()=>red(a,40,80),'range visible');
+  const markedSnapshot=await a.captureSnapshot(checkpoint), markedPng=await a.exportImage(exportOptions);
+  const equal=(x,y)=>x.length===y.length && x.every((v,i)=>v===y[i]);
+  assert(equal(baselineSnapshot.bytes,markedSnapshot.bytes),'snapshot excludes mark');
+  assert(equal(baselinePng.bytes,markedPng.bytes),'PNG export excludes mark');
+  assert(operations.length===0,'mark creates no operation');
   assert(!red(b,40,80),'viewport isolation');
   assert(layer.set({type:'bounds',id:'test',color:'#ee1122',bounds:{left:140,top:50,right:40,bottom:130}}).status==='invalid','invalid update');
   assert(red(a,40,80),'invalid update retained old frame');
@@ -56,10 +81,46 @@ try {
   await new Promise(r=>setTimeout(r,300));
   await until(()=>!red(a,camera.x+40*camera.scale,camera.y+80*camera.scale),'removed mark absent after navigation reuse');
   assert(!red(a,camera.x+40*camera.scale,camera.y+80*camera.scale),'navigation cache excludes mark');
+  const other=b.overlays.createLayer(), id='00000000000000000000000000000019', ids=[id];
+  assert(other.set({id:'focus',type:'highlight',ids,color:'#00ee00'}).status==='accepted','missing object reference accepted');
+  ids[0]='00000000000000000000000000000020';
+  await b.createShape({objectId:id,generation:b.readState().generation,kind:'rectangle',bounds:{x:20,y:20,width:40,height:40}});
+  await until(()=>green(b,20,40),'late object highlighted');
+  assert(other.set({id:'focus',type:'highlight',ids:[],color:'#00ee00'}).status==='invalid','invalid highlight rejected');
+  assert(green(b,20,40),'copied IDs and prior highlight retained');
+  await b.transformObjects({objectIds:[id],matrix:[1,0,0,1,70,0],generation:b.readState().generation});
+  await until(()=>green(b,90,40)&&!green(b,20,40),'highlight follows object');
+  await b.deleteObjects({objectIds:[id],generation:b.readState().generation});
+  await until(()=>!green(b,90,40),'deleted object hidden');
+  await b.undo();await until(()=>green(b,90,40),'restored object highlighted');
+  assert(green(b,90,40),'highlight follows move delete and restore');
+  assert(other.set({id:'focus',type:'cursor',position:{x:220,y:130},color:'#ee1122',label:'Hello'}).status==='accepted','cursor replacement accepted');
+  await until(()=>red(b,225,138)&&!green(b,90,40),'cursor replaces highlight');
+  await until(()=>darkRegion(b,242,140,55,20),'plain text label');
+  assert(darkRegion(b,242,140,55,20),'label pixels rendered');
+  assert(other.setVisible(false).status==='accepted','hide layer');
+  await until(()=>!red(b,225,138),'hidden cursor');
+  assert(other.setVisible(true).status==='accepted','show layer');
+  await until(()=>red(b,225,138),'cursor restored');
+  other.dispose();
   layer.dispose();assert(layer.clear().status==='inactive','disposed inactive');
   const close=async runtime=>{for(let i=0;i<100;i++){try{await runtime.close();return;}catch(e){if(e.code!=='BUSY')throw e;await pause();}}throw Error('close remained busy');};
   await close(a);await close(b);
+  const cancelProbe=async withOverlay=>{
+    const mount=document.createElement('div');mount.className='mount';document.body.append(mount);
+    const runtime=await createRuntime({mount,permission:'localSingleUser'});
+    if(withOverlay)runtime.overlays.createLayer().set({id:'probe',type:'bounds',color:'#ee1122',bounds:{left:40,top:50,right:140,bottom:130}});
+    await runtime.selectShape('rectangle');
+    const canvas=runtime.canvas,rect=canvas.getBoundingClientRect();canvas.setPointerCapture=()=>{};canvas.hasPointerCapture=()=>false;
+    const send=(type,x,y)=>canvas.dispatchEvent(new PointerEvent(type,{pointerId:9,pointerType:'mouse',clientX:rect.left+x,clientY:rect.top+y,buttons:type==='pointercancel'?0:1,bubbles:true,cancelable:true}));
+    send('pointerdown',220,30);send('pointermove',280,70);await until(()=>runtime.readState().activeContacts>0,'probe active');
+    send('pointercancel',280,70);await until(()=>runtime.readState().activeContacts===0,'probe cancel');
+    for(let i=0;i<20;i++){try{await runtime.close();mount.remove();return 'closed';}catch(e){if(e.code!=='BUSY')throw e;await pause();}}
+    return 'BUSY';
+  };
+  const cancelResults={withoutOverlay:await cancelProbe(false),withOverlay:await cancelProbe(true)};
+  assert(cancelResults.withoutOverlay===cancelResults.withOverlay,'cancel close parity');
   assert(errors.length===0,'no runtime errors');
-  document.getElementById('result').textContent=JSON.stringify({status:'PASS',results});
+  document.getElementById('result').textContent=JSON.stringify({status:'PASS',results,cancelResults});
 } catch(e) {document.getElementById('result').textContent=JSON.stringify({status:'FAIL',results,error:String(e),errors});}
 </script>
