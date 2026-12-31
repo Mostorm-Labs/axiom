@@ -367,6 +367,12 @@ jobs:
                     !['protocol-candidate','Build and verify web','verify-release','publish',
                       'publish-web-first','publish-mcp','publish-protocol','Notify WeCom of the SDK publication'].includes(MAC_JOB))
                   throw Error('Unexpected protected Linux release job')
+                if (context.eventName === 'workflow_dispatch' && MAC_JOB === 'protocol-candidate') {
+                  const {data: target} = await github.rest.repos.getCommit({...context.repo, ref:context.ref})
+                  if (target.sha !== context.sha || !/^[0-9a-f]{40}$/.test(target.commit?.tree?.sha || ''))
+                    throw Error('Untrusted protocol tag tree')
+                  core.exportVariable('AXIOM_EXPECTED_TREE', target.commit.tree.sha)
+                }
                 return
               }
               const i = context.payload?.inputs || {}

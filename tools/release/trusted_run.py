@@ -73,7 +73,7 @@ def admit(event, role, *, api, sleep=time.sleep):
         if (run['id'] != event['run_id'] or run['run_attempt'] != event['attempt']
                 or run['run_number'] != event['build'] or run['head_sha'] != sha
                 or run['head_branch'] != ref.removeprefix('refs/tags/') or run['event'] != event['event']
-                or run['path'] != '.github/workflows/sdk-preview-release.yml' or run['status'] != 'in_progress'
+                or run['path'] != '.github/workflows/sdk-preview-release.yml' or run['status'] not in ('queued', 'in_progress')
                 or run['repository']['id'] != tag_admission.REPOSITORY_ID
                 or run['head_repository']['id'] != tag_admission.REPOSITORY_ID
                 or run['actor']['id'] != event['actor_id']
@@ -155,6 +155,28 @@ def event_from_environment(environ):
     return event
 
 
+
+# Only fixed diagnostics may escape; API exceptions can contain sensitive data.
+SAFE_FAILURE_STAGES = {
+    'Untrusted release producer context': 'context',
+    'Untrusted release run': 'run-metadata',
+    'Release or control is outside main': 'source-ancestry',
+    'Annotated release tag required': 'tag',
+    'Release tag changed': 'tag',
+    'Missing trusted tag admission': 'admission',
+    'Missing trusted tag admission step': 'admission',
+    'Ambiguous producer assignment': 'assignment',
+    'Untrusted producer assignment': 'assignment',
+    'Unexpected local runner': 'runner',
+    'Unexpected hosted runner': 'runner',
+}
+
+
+def safe_failure(error):
+    stage = SAFE_FAILURE_STAGES.get(str(error), 'source-or-api') if isinstance(error, ValueError) else 'source-or-api'
+    return 'Release producer admission failed at ' + stage
+
+
 def main(role, environ):
     import json
     from tools.release.github_read import GitHubRead
@@ -174,5 +196,5 @@ if __name__ == '__main__':
         sys.exit('Expected a release producer role')
     try:
         main(sys.argv[1], os.environ)
-    except Exception:
-        sys.exit('Release producer admission failed')
+    except Exception as error:
+        sys.exit(safe_failure(error))
