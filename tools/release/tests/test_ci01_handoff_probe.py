@@ -41,7 +41,7 @@ class HandoffProbeTests(unittest.TestCase):
             ops = SyntheticOperations()
             self.assertEqual(probe.probe(root, '42', ops),
                              {'sdk':'ok', 'sdk_call':'ok', 'delivery':'ok', 'delivery_call':'ok',
-                              'existing':'ok', 'existing_call':'ok', 'cleanup':'ok'})
+                              'existing':'ok', 'existing_call':'ok', 'cleanup':'removed'})
             self.assertEqual([item[1] for item in ops.calls], [root.name, 'tmp', 'tmp'])
             self.assertEqual(list(root.iterdir()), [other])
 
@@ -51,13 +51,13 @@ class HandoffProbeTests(unittest.TestCase):
             foreign = root / 'axiom-probe-sdk-42'
             foreign.mkdir()
             ops = SyntheticOperations()
-            self.assertEqual(probe.probe(root, '42', ops)['sdk'], 'preexisting')
+            self.assertEqual(probe.probe(root, '42', ops), {'sdk':'preexisting', 'cleanup':'not_created'})
             self.assertTrue(foreign.is_dir())
             self.assertFalse(ops.calls)
         with tempfile.TemporaryDirectory() as directory:
             ops = SyntheticOperations()
             ops.parent = 'parent_write'
-            self.assertEqual(probe.probe(Path(directory), '42', ops), {'sdk':'parent_write', 'cleanup':'ok'})
+            self.assertEqual(probe.probe(Path(directory), '42', ops), {'sdk':'parent_write', 'cleanup':'not_created'})
             self.assertFalse(ops.calls)
 
     def test_failed_child_is_classified_and_only_safe_owned_paths_are_removed(self):
@@ -66,13 +66,13 @@ class HandoffProbeTests(unittest.TestCase):
             ops.fail = 2
             result = probe.probe(Path(directory), '42', ops)
             self.assertEqual(result, {'sdk':'ok', 'sdk_call':'ok', 'delivery':'child_process',
-                                      'delivery_call':'process_nonzero', 'cleanup':'ok'})
-            self.assertEqual(list(Path(directory).iterdir()), [])
+                                      'delivery_call':'process_nonzero', 'cleanup':'failed'})
+            self.assertTrue((Path(directory) / 'axiom-probe-delivery-42').exists())
         with tempfile.TemporaryDirectory() as directory:
             ops = SyntheticOperations()
             ops.unsafe = True
             result = probe.probe(Path(directory), '42', ops)
-            self.assertEqual(result, {'sdk':'child_access', 'sdk_call':'ok', 'cleanup':'unconfirmed'})
+            self.assertEqual(result, {'sdk':'child_access', 'sdk_call':'ok', 'cleanup':'failed'})
             self.assertTrue((Path(directory) / 'axiom-probe-sdk-42').is_dir())
         with self.assertRaises(ValueError):
             probe.probe(Path('/tmp'), '../42', SyntheticOperations())

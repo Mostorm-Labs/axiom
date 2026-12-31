@@ -20,7 +20,7 @@ jobs:
       github.run_attempt == 1 && github.event.inputs.reviewed_sha == github.sha && github.workflow_sha == github.sha &&
       github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/ci01-handoff-probe.yml@refs/heads/main'
     runs-on: {"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}
-    timeout-minutes: 12
+    timeout-minutes: 25
     permissions:
       contents: read
       actions: read
@@ -29,6 +29,7 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
+            let bootstrapStarted = false
             try {
               const env = process.env
               const source = '2a4f924e428a9a9b272a37d6e58c8d686689f4f4'
@@ -69,37 +70,41 @@ jobs:
                 return value.toString('utf8')
               }
               const probe = await file('.github/desktop/handoff-probe.py', sha)
+              const bootstrap = await file('.github/desktop/handoff-bootstrap.cjs', sha)
               const original = await file('.github/desktop/windows-private.ps1', source, '918600d193699acdf2e419c02a6fa5aef926c59b')
-              const cp = require('node:child_process'), path = require('node:path')
               const system = env.SystemRoot
               if (!system || !env.RUNNER_TEMP || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID)) throw Error('environment')
-              // Only installed, machine-wide Python is considered; no downloads or repository tools.
-              const candidates = [path.join(system.slice(0,2)+'\\', 'Python312', 'python.exe'),
-                                  path.join(env.ProgramFiles || '', 'Python312', 'python.exe')]
-              const clean = {SystemRoot:system, TEMP:env.TEMP, TMP:env.TMP}
-              let python
-              for (const candidate of candidates) {
-                if (!path.isAbsolute(candidate)) continue
-                const check = cp.spawnSync(candidate, ['-I','-B','-c', 'import sys; raise SystemExit(0 if sys.version_info[:3] == (3,12,10) else 1)'],
-                  {env:clean, encoding:'utf8', timeout:15000, windowsHide:true})
-                if (check.status === 0) { python = candidate; break }
-              }
-              if (!python) { core.setFailed('python_unavailable'); return }
               const {data: latest} = await github.rest.git.getRef({...context.repo, ref:'heads/main'})
               if (latest.object.sha !== sha) throw Error('stale')
-              const child = cp.spawnSync(python, ['-I','-B','-c',probe], {input:original, encoding:'utf8', timeout:600000,
-                windowsHide:true, env:{...clean, RUNNER_TEMP:env.RUNNER_TEMP, GITHUB_RUN_ID:env.GITHUB_RUN_ID}})
-              let result
-              try { result = JSON.parse(child.stdout) } catch { throw Error('result') }
+              const trusted = {exports:{}}
+              new Function('module', 'exports', 'require', bootstrap)(trusted, trusted.exports, require)
+              bootstrapStarted = true
+              const result = trusted.exports.execute({SystemRoot:system, TEMP:env.TEMP, TMP:env.TMP,
+                RUNNER_TEMP:env.RUNNER_TEMP, GITHUB_RUN_ID:env.GITHUB_RUN_ID}, original, probe)
               const keys = ['sdk','sdk_call','delivery','delivery_call','existing','existing_call','probe','cleanup']
               const values = ['ok','preexisting','parent_missing','parent_reparse','parent_owner','parent_write',
                 'child_missing','child_reparse','child_owner','child_inheritance','child_access','secure',
                 'inspection_error','child_process','process_timeout','process_error','process_nonzero',
-                'operation_error','context_error','unconfirmed']
+                'operation_error','context_error','not_created','removed','failed']
+              const phases = ['ok','preexisting','directory_failed','download_failed','digest_mismatch','extract_failed',
+                'python_missing','python_version','venv_failed','venv_invalid','probe_failed','probe_invalid','unexpected','context_error']
               if (!result || typeof result !== 'object' || Array.isArray(result) ||
-                  Object.entries(result).some(([key,value]) => !keys.includes(key) || !values.includes(value))) throw Error('result')
-              core.info('classification=' + JSON.stringify(result))
+                  Object.keys(result).some(key => !['bootstrap','bootstrap_cleanup','probe_started','probe'].includes(key)) ||
+                  !phases.includes(result.bootstrap) || !['not_created','removed','failed'].includes(result.bootstrap_cleanup) ||
+                  typeof result.probe_started !== 'boolean' ||
+                  (result.probe && (typeof result.probe !== 'object' || Array.isArray(result.probe) ||
+                    Object.entries(result.probe).some(([key,value]) => !keys.includes(key) || !values.includes(value))))) throw Error('result')
+              const record = {preflight:'ok', ...result, probe_cleanup:result.probe ?
+                (['not_created','removed','failed'].includes(result.probe.cleanup) ? result.probe.cleanup : 'failed') : (result.probe_started ? 'failed' : 'not_created')}
+              core.info('classification=' + JSON.stringify(record))
               const good = ['sdk','sdk_call','delivery','delivery_call','existing','existing_call','cleanup']
-              if (child.status !== 0 || Object.keys(result).length !== good.length || good.some(key => result[key] !== 'ok'))
+              if (result.bootstrap !== 'ok' || result.bootstrap_cleanup !== 'removed' || !result.probe ||
+                  Object.keys(result.probe).length !== good.length ||
+                  good.some(key => result.probe[key] !== (key === 'cleanup' ? 'removed' : 'ok')))
                 core.setFailed('handoff_probe_incomplete')
-            } catch { core.setFailed('handoff_probe_rejected') }
+            } catch {
+              core.info('classification=' + JSON.stringify({preflight:bootstrapStarted ? 'unknown' : 'rejected',
+                bootstrap_cleanup:bootstrapStarted ? 'failed' : 'not_created',
+                probe_cleanup:bootstrapStarted ? 'failed' : 'not_created'}))
+              core.setFailed('handoff_probe_rejected')
+            }

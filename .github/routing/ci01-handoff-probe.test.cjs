@@ -27,18 +27,19 @@ function fixture() {
     getTag:async () => ({data:{tag:'v2.12.5',object:{type:'commit',sha:state.target}}})},
     repos:{compareCommitsWithBasehead:async () => ({data:{status:'ahead',base_commit:{sha:source},merge_base_commit:{sha:source}}}),
       getContent:async ({path:requested}) => {
-        const value = Buffer.from(requested.endsWith('.py') ? 'probe' : 'original')
+        const value = Buffer.from(requested.endsWith('handoff-bootstrap.cjs') ?
+          "module.exports.execute=(...args)=>require('fixture').execute(...args)" :
+          requested.endsWith('.py') ? 'probe' : 'original')
         return {data:{type:'file',encoding:'base64',size:value.length,content:value.toString('base64'),sha:state.fileHash}}
       }}, actions:{listJobsForWorkflowRunAttempt(){}}},
     paginate:async () => [state.job]}
   const core = {info:value=>state.logs.push(value), setFailed:value=>state.failures.push(value)}
-  const cp = {spawnSync:(file,args,options) => {
-    state.calls.push({file,args,options})
-    if (args.includes('probe')) return {status:0,stdout:JSON.stringify({sdk:'ok',sdk_call:'ok',delivery:'ok',
-      delivery_call:'ok',existing:'ok',existing_call:'ok',cleanup:'ok'})}
-    return {status:0,stdout:''}
+  const bootstrap = {execute:(...args) => {
+    state.calls.push(args)
+    return state.result || {bootstrap:'ok',bootstrap_cleanup:'removed',probe_started:true,probe:{sdk:'ok',sdk_call:'ok',delivery:'ok',
+      delivery_call:'ok',existing:'ok',existing_call:'ok',cleanup:'removed'}}
   }}
-  const modules = name => name === 'node:child_process' ? cp : name === 'node:path' ? path.win32 : require(name)
+  const modules = name => name === 'fixture' ? bootstrap : require(name)
   return {ctx, env, state, github, core, modules}
 }
 
@@ -46,10 +47,11 @@ test('trusted diagnostic runs without forwarding tokens and emits only classific
   const f = fixture()
   await execute(f.github,f.ctx,f.core,{env:f.env},f.modules)
   assert.deepEqual(f.state.failures, [])
-  assert.equal(f.state.calls.length, 2)
-  assert.equal(f.state.calls[1].options.input, 'original')
-  assert.equal(f.state.calls[1].options.env.GH_TOKEN, undefined)
-  assert.equal(f.state.calls[1].options.env.AXIOM_NPM_TOKEN, undefined)
+  assert.equal(f.state.calls.length, 1)
+  assert.equal(f.state.calls[0][1], 'original')
+  assert.equal(f.state.calls[0][2], 'probe')
+  assert.equal(f.state.calls[0][0].GH_TOKEN, undefined)
+  assert.equal(f.state.calls[0][0].AXIOM_NPM_TOKEN, undefined)
   assert.match(f.state.logs[0], /^classification=\{/)
   assert.ok(!f.state.logs.join('').includes('C:\\'))
 })
@@ -74,4 +76,12 @@ test('directory classification and cleanup tests run in the CI routing lane', ()
     ['-m','unittest','tools.release.tests.test_ci01_handoff_probe'],
     {cwd:path.join(__dirname, '../..'), encoding:'utf8', timeout:30000})
   assert.equal(result.status, 0, 'directory probe unit tests failed')
+})
+
+test('lost probe output is reported as cleanup failed, not absent', async () => {
+  const f=fixture()
+  f.state.result={bootstrap:'probe_invalid',bootstrap_cleanup:'removed',probe_started:true}
+  await execute(f.github,f.ctx,f.core,{env:f.env},f.modules)
+  assert.equal(f.state.failures.length, 1)
+  assert.equal(JSON.parse(f.state.logs[0].slice('classification='.length)).probe_cleanup, 'failed')
 })

@@ -71,10 +71,11 @@ def probe(root, run, ops):
     if not root.is_absolute() or not re.fullmatch('[1-9][0-9]*', run):
         raise ValueError('invalid diagnostic context')
     sdk, delivery = (root / (prefix + run) for prefix in ('axiom-probe-sdk-', 'axiom-probe-delivery-'))
-    results, owned = {}, []
+    results, owned, preexisting = {}, [], set()
     try:
         for name, target in (('sdk', sdk), ('delivery', delivery)):
             if target.exists() or target.is_symlink() or target.is_junction():
+                preexisting.add(target)
                 results[name] = 'preexisting'
                 break
             before = ops.inspect(target, root)
@@ -85,7 +86,7 @@ def probe(root, run, ops):
             called = ops.create(target, temp)
             results[name + '_call'] = called
             state = ops.inspect(target, temp)
-            if state == 'secure':
+            if called == 'ok' and state == 'secure':
                 owned.append(target)
             results[name] = 'ok' if called == 'ok' and state == 'secure' else ('child_process' if state == 'secure' else state)
             if results[name] != 'ok':
@@ -103,17 +104,21 @@ def probe(root, run, ops):
         cleanup = True
         try:
             tmp = sdk / 'tmp'
-            if sdk in owned and tmp.exists() and not tmp.is_symlink() and not tmp.is_junction():
-                tmp.rmdir()
+            if sdk in owned and (tmp.exists() or tmp.is_symlink() or tmp.is_junction()):
+                if tmp.is_symlink() or tmp.is_junction():
+                    cleanup = False
+                else:
+                    tmp.rmdir()
             for target in reversed(owned):
                 if target.is_symlink() or target.is_junction() or ops.inspect(target, root) != 'secure':
                     cleanup = False
                     continue
                 target.rmdir()
-            cleanup = cleanup and not any(target.exists() or target.is_symlink() or target.is_junction() for target in (sdk, delivery))
+            cleanup = cleanup and not any(target.exists() or target.is_symlink() or target.is_junction()
+                                          for target in (sdk, delivery) if target not in preexisting)
         except OSError:
             cleanup = False
-        results['cleanup'] = 'ok' if cleanup else 'unconfirmed'
+        results['cleanup'] = ('removed' if owned else 'not_created') if cleanup else 'failed'
     return results
 
 
@@ -124,12 +129,12 @@ def main():
     result = probe(Path(os.environ['RUNNER_TEMP']), os.environ['GITHUB_RUN_ID'], Operations(source))
     print(json.dumps(result, sort_keys=True, separators=(',', ':')))
     return 0 if result == {'sdk':'ok', 'sdk_call':'ok', 'delivery':'ok', 'delivery_call':'ok',
-                           'existing':'ok', 'existing_call':'ok', 'cleanup':'ok'} else 1
+                           'existing':'ok', 'existing_call':'ok', 'cleanup':'removed'} else 1
 
 
 if __name__ == '__main__':
     try:
         sys.exit(main())
     except Exception:
-        print('{"probe":"context_error","cleanup":"unconfirmed"}')
+        print('{"probe":"context_error","cleanup":"failed"}')
         sys.exit(1)

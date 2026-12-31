@@ -1,0 +1,47 @@
+name: Hosted handoff probe tests
+on:
+  pull_request:
+    paths:
+      - .github/desktop/handoff-bootstrap.cjs
+      - .github/desktop/handoff-probe.py
+      - .github/workflows/ci01-handoff-probe.yml
+      - .github/workflows/ci01-handoff-hosted-tests.yml
+      - .github/routing/ci01-handoff-bootstrap.test.cjs
+      - .github/routing/ci01-handoff-probe.test.cjs
+      - tools/release/tests/ci01_handoff_bootstrap_windows.cjs
+      - tools/release/tests/test_ci01_handoff_probe.py
+permissions:
+  contents: read
+jobs:
+  hosted-windows:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Test pinned bootstrap in a synthetic parent
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $parent = Join-Path $env:RUNNER_TEMP 'axiom-hosted-bootstrap-fixture'
+          if (Test-Path -LiteralPath $parent) { throw 'fixture_exists' }
+          $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+          $acl = [Security.AccessControl.DirectorySecurity]::new()
+          $acl.SetOwner($user); $acl.SetAccessRuleProtection($true,$false)
+          foreach ($sid in @($user.Value,'S-1-5-18','S-1-5-32-544')) {
+            $who = [Security.Principal.SecurityIdentifier]::new($sid)
+            $rule = [Security.AccessControl.FileSystemAccessRule]::new($who,'FullControl','ContainerInherit,ObjectInherit','None','Allow')
+            $acl.AddAccessRule($rule)
+          }
+          [IO.Directory]::CreateDirectory($parent,$acl) | Out-Null
+          try {
+            $env:AXIOM_SYNTHETIC_PARENT = $parent
+            node --test .github/routing/ci01-handoff-bootstrap.test.cjs
+            if ($LASTEXITCODE) { throw 'unit_failed' }
+            node tools/release/tests/ci01_handoff_bootstrap_windows.cjs
+            if ($LASTEXITCODE) { throw 'integration_failed' }
+          } finally {
+            Remove-Item Env:AXIOM_SYNTHETIC_PARENT -ErrorAction SilentlyContinue
+            [IO.Directory]::Delete($parent,$false)
+          }
