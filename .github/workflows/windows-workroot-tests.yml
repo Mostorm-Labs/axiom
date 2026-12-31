@@ -1,0 +1,36 @@
+name: Hosted Windows workspace tests
+on:
+  pull_request:
+    paths:
+      - docs/planning/sdk/windows-ci01-workspace.md
+      - .github/desktop/**
+      - .github/routing/locked-wheels.py
+      - .github/workflows/sdk-execute.yml
+      - .github/workflows/windows-workroot-tests.yml
+      - tools/release/windows_work_root.py
+      - tools/release/windows_private.py
+      - tools/release/local_delivery.py
+      - tools/release/exchange.py
+      - tools/release/age_tool.py
+      - tools/release/stage_locked_assets.py
+      - tools/release/tests/test_windows_work_root.py
+permissions:
+  contents: read
+jobs:
+  isolated-windows:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Exercise isolated workspace creation and cleanup
+        shell: powershell
+        run: ./.github/desktop/test-windows-work-root.ps1
+      - name: Verify workspace binding and desktop tests
+        shell: powershell
+        run: |
+          python -m unittest tools.release.tests.test_windows_work_root
+          if ($LASTEXITCODE) { throw 'workspace tests failed' }
+          python -m unittest discover -s .github/desktop -p 'test*.py'
+          if ($LASTEXITCODE) { throw 'desktop tests failed' }

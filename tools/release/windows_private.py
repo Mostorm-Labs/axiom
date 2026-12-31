@@ -10,7 +10,8 @@ def ensure(path):
     path = Path(path)
     if not path.is_absolute() or '..' in path.parts:
         raise ValueError('Invalid Windows handoff directory')
-    env = {key: os.environ[key] for key in ('SystemRoot', 'TEMP', 'TMP') if key in os.environ}
+    env = {key: os.environ[key] for key in ('SystemRoot', 'TEMP', 'TMP', 'LOCALAPPDATA', 'AXIOM_WINDOWS_RUN_ROOT',
+                                             'GITHUB_JOB', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_SHA', 'RUNNER_NAME', 'ProgramData') if key in os.environ}
     env['AXIOM_PRIVATE_DIRECTORY'] = str(path)
     shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     try:

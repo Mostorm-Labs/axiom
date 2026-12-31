@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:PACKET_ID -cnotmatch '^[0-9a-f]{32}$') { throw 'Invalid packet' }
 $name = "AxiomUI-$env:PACKET_ID"
 $dir = Join-Path $env:ProgramData $name
+if ($env:GITHUB_JOB -ceq 'build-windows' -and $dir -ine $env:AXIOM_WINDOWS_RUN_ROOT) { throw 'Foreign desktop workspace' }
 $owner = "Axiom SDK $env:GITHUB_RUN_ID $env:GITHUB_SHA $env:PACKET_ID"
 # Fixed labels only. A cleanup notice does not prove registration or execution.
 function Trace-Handoff([string]$phase) {
@@ -48,10 +49,16 @@ if ($CleanupOnly) {
         foreach ($file in 'preflight.ps1','Run.cmd','request.zip','response.json','installed.json','unpacked.json','ui.xml') {
             [IO.File]::Delete((Join-Path $dir $file))
         }
-        [IO.Directory]::Delete($dir,$false)
+        if ($env:GITHUB_JOB -cne 'build-windows') { [IO.Directory]::Delete($dir,$false) }
     }
-    if (Test-Path -LiteralPath $dir) { throw 'Temporary packet remains' }
-    if ($installed) { Write-Output '::notice::Verified handoff directory absent' }
+    if ($env:GITHUB_JOB -cne 'build-windows' -and (Test-Path -LiteralPath $dir)) { throw 'Temporary packet remains' }
+    if ($env:GITHUB_JOB -ceq 'build-windows') {
+        foreach ($file in 'preflight.ps1','Run.cmd','request.zip','response.json','installed.json','unpacked.json','ui.xml') {
+            if (Test-Path -LiteralPath (Join-Path $dir $file)) { throw 'Temporary packet remains' }
+        }
+    }
+    if ($env:GITHUB_JOB -ceq 'build-windows') { Write-Output '::notice::Verified handoff packet removed' }
+    elseif ($installed) { Write-Output '::notice::Verified handoff directory absent' }
     else { Write-Output '::notice::Verified temporary scheduled task and handoff directory absent' }
     return
 }
@@ -60,9 +67,9 @@ Trace-Handoff 'session'
 . "$PSScriptRoot\identity.ps1"
 Trace-Handoff 'packet-access'
 if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected handoff path' }
-$rules = (Get-Acl -LiteralPath $dir).GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier])
-if (!($rules | Where-Object { $_.IdentityReference.Value -eq $ui.Value })) {
-    throw 'Desktop identity changed since submission'
+if ($env:GITHUB_JOB -cne 'build-windows') {
+    $rules = (Get-Acl -LiteralPath $dir).GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier])
+    if (!($rules | Where-Object { $_.IdentityReference.Value -eq $ui.Value })) { throw 'Desktop identity changed since submission' }
 }
 Trace-Handoff 'packet-digests'
 if ($Preflight) {

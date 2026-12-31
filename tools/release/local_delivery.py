@@ -58,6 +58,9 @@ def stage_path():
     # The runner clears _temp between jobs. Other checkouts may clean all of
     # GITHUB_WORKSPACE. Keep this run's files in their own sibling of _temp.
     temp = Path(os.environ['RUNNER_TEMP'])
+    if os.name == 'nt' and release(os.environ):
+        from tools.release.windows_work_root import directory
+        temp = directory()
     portable = os.getenv('PORTABLE') == 'true'
     if portable and os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted' and not (release(os.environ) or apple_release(os.environ) or apple_manual(os.environ)):
         raise ValueError('Unexpected portable transfer host')

@@ -62,12 +62,16 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
                 uploads[name] = step.split('        with:\n')[1].strip().splitlines()
                 self.assertEqual([line.strip() for line in uploads[name]], [
                     'name: axiom-${{ github.run_id }}-${{ github.run_attempt }}-' + roles[name],
-                    'path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age',
+                    ('path: ${{ steps.workroot.outputs.root }}/sealed-${{ github.run_id }}/sealed.age'
+                     if name == 'build-windows' else 'path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age'),
                     RELEASE_RETENTION, 'compression-level: 0', 'if-no-files-found: error', 'overwrite: false'])
         self.assertEqual(set(uploads), set(roles))
         for text, count, evidence in ((preview, len(roles), 1), ((WORKFLOWS / 'rn-execute.yml').read_text(), 1, 5)):
             self.assertEqual(text.count('actions/upload-artifact@'), count + evidence)
-            self.assertEqual(text.count('path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age'), count)
+            self.assertEqual(text.count('path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age'),
+                             count - (1 if text == preview else 0))
+            if text == preview:
+                self.assertEqual(text.count('path: ${{ steps.workroot.outputs.root }}/sealed-${{ github.run_id }}/sealed.age'), 1)
             self.assertNotIn('manual-apple.tar', text)
             self.assertEqual(text.count('overwrite: false'), count + (1 if text == preview else 0))
         rn = (WORKFLOWS / 'rn-execute.yml').read_text()

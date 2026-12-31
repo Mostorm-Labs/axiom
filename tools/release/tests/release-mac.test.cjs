@@ -638,7 +638,7 @@ test('cleanup aggregation rejects another attempt, missing receipts and cancella
 
 test('CI-01 requires a single live assignment and an unchanged main ancestor before checkout', async()=>{
   const body = sdk.split('      - name: Require live main and tag before checkout')[1]
-    .split('          script: |\n')[1].split('      - id: source')[0]
+    .split('          script: |\n')[1].split('      - name: Checkout trusted producer admission control')[0]
   const verify = new AsyncFunction('github','context','process','setTimeout',body)
   const ctx = {runId:77,sha:'abc',ref:'refs/tags/v9.8.7'}
   const job = {id:9,run_id:77,run_attempt:1,runner_id:464,runner_name:'windows-ci-01',
