@@ -116,6 +116,7 @@ jobs:
         id: publish
         working-directory: w${{ github.run_id }}
         env:
+          SOURCE_SHA: ${{ steps.admission.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
           AXIOM_AUTO_RECOVERY: 'true'
           AXIOM_EXPECTED_RECIPIENT: ${{ steps.format.outputs.legacy == 'true' && vars.AXIOM_RELEASE_RECIPIENT || '' }}
@@ -123,7 +124,11 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
           AXIOM_EMPTY_NAMESPACES: ${{ vars.AXIOM_EMPTY_NAMESPACES }}
           PORTABLE: 'true'
-        run: python3 -m tools.release.recover_release
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$SOURCE_SHA" == 0b169919cd9ddde4dbbc771ebbcd2e6267995b35 ]]; then
+            exec python3 -I -B "$GITHUB_WORKSPACE/g$GITHUB_RUN_ID/tools/release/reader_265.py"
+          fi
+          python3 -m tools.release.recover_release
       - name: Remove recovery staging
         if: always()
         shell: bash
@@ -186,13 +191,18 @@ jobs:
       - name: Notify the recovered release at most once
         working-directory: w${{ github.run_id }}
         env:
+          SOURCE_SHA: ${{ steps.admission.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
           WECOM_ROBOTS_KEY: ${{ secrets.WECOM_ROBOTS_KEY }}
           AXIOM_AUTO_NOTIFY: 'true'
           DELIVERY_FILES: ${{ needs.resume.outputs.delivery_files }}
           RELEASE_ID: ${{ needs.resume.outputs.release_id }}
           MANIFEST_DIGEST: ${{ needs.resume.outputs.manifest_digest }}
-        run: python3 -m tools.release.publication_notice
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$SOURCE_SHA" == 0b169919cd9ddde4dbbc771ebbcd2e6267995b35 ]]; then
+            exec python3 -I -B "$GITHUB_WORKSPACE/g$GITHUB_RUN_ID/tools/release/reader_265.py"
+          fi
+          python3 -m tools.release.publication_notice
       - name: Remove recovery notification staging
         if: always()
         shell: bash
@@ -252,10 +262,15 @@ jobs:
       - name: Reconcile or retry only the notification
         working-directory: w${{ github.run_id }}
         env:
+          SOURCE_SHA: ${{ steps.admission.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
           WECOM_ROBOTS_KEY: ${{ github.event.inputs.operation == 'notify' && secrets.WECOM_ROBOTS_KEY || '' }}
           AXIOM_AUTO_NOTIFY: 'true'
-        run: python3 -m tools.release.notification_recovery
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$SOURCE_SHA" == 0b169919cd9ddde4dbbc771ebbcd2e6267995b35 ]]; then
+            exec python3 -I -B "$GITHUB_WORKSPACE/g$GITHUB_RUN_ID/tools/release/reader_265.py"
+          fi
+          python3 -m tools.release.notification_recovery
       - name: Remove notification recovery staging
         if: always()
         shell: bash

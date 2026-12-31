@@ -37,6 +37,7 @@ class Read(unittest.TestCase):
         self.responses.extend([Response(302, location='https://release-assets.githubusercontent.com/a?sig=synthetic'),
                                Response(200, b'manifest')])
         self.assertEqual(self.reader.asset(7), b'manifest')
+        self.assertEqual(self.calls[-2][3]['Accept'], 'application/octet-stream')
         self.assertEqual(self.calls[-1][0], 'release-assets.githubusercontent.com')
         self.assertNotIn('Authorization', self.calls[-1][3])
         self.assertIn('Authorization', self.calls[-2][3])
@@ -51,6 +52,17 @@ class Read(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 self.reader.asset(7)
         self.assertEqual(len(self.calls), 5)
+
+    def test_actions_zip_negotiates_redirect_then_reads_uncredentialed_bytes(self):
+        self.responses.extend([Response(302, location='https://productionresultsxyz.blob.core.windows.net/a?sig=x'),
+                               Response(200, b'original manifest zip')])
+        self.assertEqual(self.reader.artifact(7), b'original manifest zip')
+        first, storage = self.calls
+        self.assertEqual(first[2], '/repos/Mostorm-Labs/axiom/actions/artifacts/7/zip')
+        self.assertEqual(first[3]['Accept'], 'application/vnd.github+json')
+        self.assertIn('Authorization', first[3])
+        self.assertEqual(storage[3]['Accept'], 'application/octet-stream')
+        self.assertNotIn('Authorization', storage[3])
 
     def test_actions_blob_and_unexpected_second_redirect(self):
         self.responses.extend([Response(302, location='https://productionresultsxyz.blob.core.windows.net/a?sig=x'),
