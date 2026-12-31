@@ -1,0 +1,105 @@
+name: CI-01 handoff directory probe
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Reviewed current main commit
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: axiom-ci01
+  cancel-in-progress: false
+jobs:
+  probe:
+    name: Classify CI-01 handoff
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.repository_id == '1306396623' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor == 'luckievan' && github.actor_id == '136231429' && github.triggering_actor == github.actor &&
+      github.run_attempt == 1 && github.event.inputs.reviewed_sha == github.sha && github.workflow_sha == github.sha &&
+      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/ci01-handoff-probe.yml@refs/heads/main'
+    runs-on: {"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Classify fixed handoff operations
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            try {
+              const env = process.env
+              const source = '2a4f924e428a9a9b272a37d6e58c8d686689f4f4'
+              const sha = context.sha
+              if (context.repo.owner !== 'Mostorm-Labs' || context.repo.repo !== 'axiom' ||
+                  context.payload.repository.id !== 1306396623 || context.eventName !== 'workflow_dispatch' ||
+                  context.ref !== 'refs/heads/main' || context.actor !== 'luckievan' ||
+                  context.payload.sender?.id !== 136231429 || env.GITHUB_TRIGGERING_ACTOR !== context.actor ||
+                  env.GITHUB_REF_PROTECTED !== 'true' || env.GITHUB_RUN_ATTEMPT !== '1' ||
+                  context.payload.inputs?.reviewed_sha !== sha || !/^[0-9a-f]{40}$/.test(sha) ||
+                  env.GITHUB_WORKFLOW_SHA !== sha || env.RUNNER_NAME !== 'windows-ci-01' ||
+                  env.RUNNER_ENVIRONMENT !== 'self-hosted' || env.RUNNER_OS !== 'Windows' || env.RUNNER_ARCH !== 'X64')
+                throw Error('context')
+              const {data: main} = await github.rest.git.getRef({...context.repo, ref:'heads/main'})
+              const {data: tag} = await github.rest.git.getRef({...context.repo, ref:'tags/v2.12.5'})
+              if (main.object.sha !== sha || tag.object.type !== 'tag') throw Error('ref')
+              const {data: annotated} = await github.rest.git.getTag({...context.repo, tag_sha:tag.object.sha})
+              if (annotated.tag !== 'v2.12.5' || annotated.object.type !== 'commit' || annotated.object.sha !== source)
+                throw Error('tag')
+              if (sha !== source) {
+                const {data} = await github.rest.repos.compareCommitsWithBasehead({...context.repo, basehead:source+'...'+sha, per_page:1})
+                if (data.status !== 'ahead' || data.base_commit.sha !== source || data.merge_base_commit.sha !== source) throw Error('ancestry')
+              }
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {...context.repo,
+                run_id:context.runId, attempt_number:1, per_page:100})
+              const own = jobs.filter(job => job.name === 'Classify CI-01 handoff' && job.status === 'in_progress')
+              if (own.length !== 1 || own[0].runner_id !== 464 || own[0].runner_name !== 'windows-ci-01' ||
+                  own[0].runner_group_name !== 'windows-build-signing' || own[0].run_id !== context.runId ||
+                  own[0].run_attempt !== 1 || own[0].head_sha !== sha ||
+                  !['self-hosted','Windows','X64','build','windows-ci-01'].every(label => own[0].labels.includes(label)))
+                throw Error('assignment')
+              async function file(path, ref, expected) {
+                const {data} = await github.rest.repos.getContent({...context.repo, path, ref})
+                if (Array.isArray(data) || data.type !== 'file' || data.encoding !== 'base64' ||
+                    data.size < 1 || data.size > 20000 || (expected && data.sha !== expected)) throw Error('source')
+                const value = Buffer.from(data.content.replace(/\s/g,''), 'base64')
+                if (value.length !== data.size) throw Error('source')
+                return value.toString('utf8')
+              }
+              const probe = await file('.github/desktop/handoff-probe.py', sha)
+              const original = await file('.github/desktop/windows-private.ps1', source, '918600d193699acdf2e419c02a6fa5aef926c59b')
+              const cp = require('node:child_process'), path = require('node:path')
+              const system = env.SystemRoot
+              if (!system || !env.RUNNER_TEMP || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID)) throw Error('environment')
+              // Only installed, machine-wide Python is considered; no downloads or repository tools.
+              const candidates = [path.join(system.slice(0,2)+'\\', 'Python312', 'python.exe'),
+                                  path.join(env.ProgramFiles || '', 'Python312', 'python.exe')]
+              const clean = {SystemRoot:system, TEMP:env.TEMP, TMP:env.TMP}
+              let python
+              for (const candidate of candidates) {
+                if (!path.isAbsolute(candidate)) continue
+                const check = cp.spawnSync(candidate, ['-I','-B','-c', 'import sys; raise SystemExit(0 if sys.version_info[:3] == (3,12,10) else 1)'],
+                  {env:clean, encoding:'utf8', timeout:15000, windowsHide:true})
+                if (check.status === 0) { python = candidate; break }
+              }
+              if (!python) { core.setFailed('python_unavailable'); return }
+              const {data: latest} = await github.rest.git.getRef({...context.repo, ref:'heads/main'})
+              if (latest.object.sha !== sha) throw Error('stale')
+              const child = cp.spawnSync(python, ['-I','-B','-c',probe], {input:original, encoding:'utf8', timeout:600000,
+                windowsHide:true, env:{...clean, RUNNER_TEMP:env.RUNNER_TEMP, GITHUB_RUN_ID:env.GITHUB_RUN_ID}})
+              let result
+              try { result = JSON.parse(child.stdout) } catch { throw Error('result') }
+              const keys = ['sdk','sdk_call','delivery','delivery_call','existing','existing_call','probe','cleanup']
+              const values = ['ok','preexisting','parent_missing','parent_reparse','parent_owner','parent_write',
+                'child_missing','child_reparse','child_owner','child_inheritance','child_access','secure',
+                'inspection_error','child_process','process_timeout','process_error','process_nonzero',
+                'operation_error','context_error','unconfirmed']
+              if (!result || typeof result !== 'object' || Array.isArray(result) ||
+                  Object.entries(result).some(([key,value]) => !keys.includes(key) || !values.includes(value))) throw Error('result')
+              core.info('classification=' + JSON.stringify(result))
+              const good = ['sdk','sdk_call','delivery','delivery_call','existing','existing_call','cleanup']
+              if (child.status !== 0 || Object.keys(result).length !== good.length || good.some(key => result[key] !== 'ok'))
+                core.setFailed('handoff_probe_incomplete')
+            } catch { core.setFailed('handoff_probe_rejected') }
