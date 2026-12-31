@@ -1,0 +1,55 @@
+<!doctype html><meta charset="utf-8"><title>Separated touch text editing regression</title>
+<style>body{margin:0}#mount{width:640px;height:480px}</style><div id="mount"></div><pre id="result">PENDING</pre>
+<script type="module">
+// Synthetic PointerEvents and composition facts on a real browser canvas and Web/WASM SDK.
+import {createRuntime} from './axiom.mjs';
+const out=document.querySelector('#result'),checks=[],errors=[],packets=[],documentId='ba730000000000000000000000000177';
+const check=(v,label)=>{if(!v)throw Error(label);checks.push(label)};
+const wait=()=>new Promise(r=>setTimeout(r,25));
+const until=async(f,label)=>{for(let i=0;i<400;i++){if(f())return;await wait()}throw Error('timeout '+label)};
+let r,seq=0,id=1;
+try{
+ r=await createRuntime({mount:document.querySelector('#mount'),documentId,permission:'localSingleUser',onOperation:b=>packets.push(b),onError:e=>errors.push(e.code)});
+ const shape=(await r.createShape({kind:'rectangle',bounds:{x:40,y:40,width:150,height:100},style:{fill:[.8,.9,1,1],stroke:[0,0,0,1],strokeWidth:2}})).objectId;
+ const sticky=(await r.createSticky({x:250,y:40,size:120})).objectId;await r.text.replace('Sticky label');await r.text.finish();
+ const text=(await r.createTextObject({x:40,y:230,width:160,content:'Root text'})).objectId;
+ await r.selectTool('ink');await r.setTouchPolicy({penFingerMode:'separated',palmMode:'off'});
+ const c=r.canvas;c.setPointerCapture=()=>{};c.hasPointerCapture=()=>false;
+ const emit=(type,pointer,x,y,kind='touch',size=8)=>{const b=c.getBoundingClientRect();const e=new PointerEvent(type,{pointerId:pointer,pointerType:kind,width:size,height:size,pressure:.5,clientX:b.left+x,clientY:b.top+y,buttons:type==='pointerup'||type==='pointercancel'?0:1,bubbles:true,cancelable:true});Object.defineProperty(e,'timeStamp',{value:++seq*8});c.dispatchEvent(e)};
+ const settle=async()=>until(()=>{const s=r.readState();return !s.activeContacts&&!s.pending?.intents.length&&s.lastCommit.presentedGeneration===s.generation},'settle');
+ const tap=async(x,y)=>{const n=++id;emit('pointerdown',n,x,y);emit('pointerup',n,x,y);await settle()};
+ const finish=async()=>{const t=document.querySelector('textarea[aria-label="Canvas text input"]');t.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,cancelable:true}));await until(()=>r.text.read().phase===0,'finish');await settle()};
+ const inkTool=r.readState().tool;
+ await tap(580,400);await tap(110,90);check(r.readSelection().primary===shape&&r.text.read().phase===0,'first empty shape tap selects only');
+ await tap(110,90);await until(()=>r.text.read().phase===1,'second selected shape tap opens editor');
+ await until(()=>r.text.read().geometry.available&&document.activeElement?.getAttribute('aria-label')==='Canvas text input','shape caret and focus');check(true,'shape has caret and focused native input');
+ const session=r.text.read().token.session;const compat=new MouseEvent('dblclick',{bubbles:true,cancelable:true});Object.defineProperty(compat,'sourceCapabilities',{value:{firesTouchEvents:true}});c.dispatchEvent(compat);await wait();check(r.text.read().token.session===session,'compatibility double-click does not reopen editor');
+ const carrier=document.querySelector('textarea[aria-label="Canvas text input"]');carrier.dispatchEvent(new CompositionEvent('compositionstart',{data:'',bubbles:true}));carrier.dispatchEvent(new CompositionEvent('compositionupdate',{data:'中文',bubbles:true}));carrier.dispatchEvent(new CompositionEvent('compositionend',{data:'中文',bubbles:true}));
+ await until(()=>String.fromCharCode(...r.text.read().projection).includes('中文'),'IME composition commit');check(true,'Chinese composition committed');await finish();
+ check(r.readState().tool===inkTool,'finish retains ink tool');
+ await r.undo();await settle();await tap(110,90);await until(()=>r.text.read().phase===1,'open undone label');check(!String.fromCharCode(...r.text.read().projection).includes('中文'),'undo removes composed text');await finish();
+ await r.redo();await settle();
+ await tap(110,90);await until(()=>r.text.read().phase===1,'existing shape label opens in one selected tap');
+ check(String.fromCharCode(...r.text.read().projection).includes('中文'),'shape label retained');await finish();
+ await tap(580,400);await tap(290,65);check(r.readSelection().primary===sticky&&r.text.read().phase===0,'first sticky tap selects only');
+ await tap(290,65);await until(()=>r.text.read().phase===1,'sticky text area opens');await until(()=>document.activeElement?.getAttribute('aria-label')==='Canvas text input'&&r.text.read().geometry.available,'sticky caret and focus');check(true,'sticky caret and focus');await finish();
+ await tap(580,400);await tap(65,240);check(r.readSelection().primary===text&&r.text.read().phase===0,'first text tap selects only');
+ await tap(65,240);await until(()=>r.text.read().phase===1,'root text opens');await until(()=>document.activeElement?.getAttribute('aria-label')==='Canvas text input'&&r.text.read().geometry.available,'root text caret and focus');check(true,'root text caret and focus');await finish();
+ check(r.readState().tool===inkTool,'all exits retain ink tool');
+ await tap(580,400);await tap(110,90);await r.lockSelection(true);await tap(110,90);check(r.text.read().phase===0,'locked shape cannot enter editor');await r.unlockSelection();
+ const n=++id;emit('pointerdown',n,110,90);emit('pointermove',n,145,90);emit('pointerup',n,145,90);await settle();check(r.text.read().phase===0,'drag selected label does not edit');
+ const beforePinch=r.readState(),a=++id,b=++id;emit('pointerdown',a,145,90);emit('pointerdown',b,230,170);emit('pointermove',b,280,170);emit('pointerup',a,145,90);emit('pointerup',b,280,170);await settle();
+ check(r.text.read().phase===0&&r.readState().generation===beforePinch.generation&&r.readState().camera.scale!==beforePinch.camera.scale,'two finger navigation never edits');
+ const before=r.readState().generation;
+ emit('pointerdown',99,40,400,'pen',2);emit('pointermove',99,130,400,'pen',2);emit('pointerup',99,130,400,'pen',2);await settle();check(BigInt(r.readState().generation)===BigInt(before)+1n,'pen writes after text finish');
+ await until(()=>packets.length>0,'seed operation callback');
+ for(const mode of ['view','inspect']){
+  const m=document.createElement('div');m.style.cssText='width:640px;height:480px';document.body.append(m);
+  const ro=await createRuntime({mount:m,documentId,interactionMode:mode,permission:'localSingleUser'});await ro.applyRemoteOperation(packets[0]);await ro.setTouchPolicy({penFingerMode:'separated',palmMode:'off'});
+  const rc=ro.canvas,box=rc.getBoundingClientRect(),generation=ro.readState().generation;rc.setPointerCapture=()=>{};rc.hasPointerCapture=()=>false;
+  for(const pointer of [201,202])for(const type of ['pointerdown','pointerup'])rc.dispatchEvent(new PointerEvent(type,{pointerId:pointer,pointerType:'touch',width:8,height:8,pressure:.5,clientX:box.left+110,clientY:box.top+90,buttons:type==='pointerup'?0:1,bubbles:true,cancelable:true}));
+  await wait();await wait();check(ro.text.read().phase===0&&ro.readState().generation===generation,mode+' cannot enter or change text');await ro.close();m.remove();
+ }
+ check(errors.length===0,'no SDK input errors');out.textContent=JSON.stringify({status:'PASS',evidence:'synthetic touch and IME composition on real Web/WASM canvas',checks});
+}catch(e){out.textContent=JSON.stringify({status:'FAIL',error:String(e),checks,errors});}finally{if(r)await r.close().catch(()=>{})}
+</script>

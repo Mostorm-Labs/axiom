@@ -17,8 +17,10 @@ then place an Electron distribution in a separate adjacent directory and run
 Electron with that output directory as its app argument. The staging script
 adds input and private diagnostics hooks only to the copied acceptance wrapper.
 The app writes `data/electron-events.jsonl` and `data/electron-snapshot.json`
-under its own directory. `--smoke` uses a hidden window and programmatic setup;
-it is not physical-touch evidence.
+under its own directory. `--smoke` uses a hidden window and programmatic setup. `--smoke-text` also
+uses synthetic touch and composition events to exercise selected-object text,
+the input carrier, undo/redo and subsequent pen input in Electron. Neither is
+physical-touch or native IME evidence.
 
 The Windows C++ host consumes a matching `AxiomNative` installation, including
 its Windows binding. Configure `windows/` with `AXIOM_NATIVE_SDK_ROOT` and
@@ -30,7 +32,9 @@ rectangle to that window; those raw values remain unknown. `--smoke` creates a
 hidden canvas and tests programmatic setup, policy, undo/redo and snapshot
 reopen; it does not prove display or physical touch.
 
-Both applications start with the SDK defaults, seed committed ink and a shape,
+Both applications start with the SDK defaults and seed committed ink and a shape.
+The Electron sample also includes an ellipse and a Sticky with text for separated
+finger selection, object movement and canvas navigation. Both applications
 and support resetting the sample, policy controls, calibration, undo/redo,
 saving/reopening, sample group and round. Logs are local acceptance evidence;
 do not attach raw contact logs or device-specific deployment paths to a public PR.

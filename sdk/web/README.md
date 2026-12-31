@@ -1462,6 +1462,16 @@ Pointer Events cannot distinguish a measured dimension of exactly 1 from its
 specified fallback, so either such dimension is treated as unavailable. When
 geometry is unavailable no palm erase is inferred.
 
+In edit mode with `separated` and the ink tool active, an ordinary finger tap
+selects the hit object, including a Sticky text area; a blank tap clears the
+selection. A later finger tap on an already-selected editable text, Shape, or
+Sticky opens its existing text editor; two quick taps select and then edit.
+Finishing that editor keeps the ink tool active. A drag that starts on an already-selected writable object moves the
+selection. A drag starting elsewhere pans the canvas and keeps the selection.
+The tap tolerance is four screen logical pixels, independent of zoom. A second
+finger takes over navigation and cancels an unfinished object move. Pens still
+write over objects. This does not change the active tool or its brush settings.
+
 `reject` ignores palm contacts. `smartEraser` needs stable large-contact samples
 and movement before erasing committed, writable ink. It stops for the remainder
 of the palm contact when a second local writer starts; the palm must lift and

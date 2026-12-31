@@ -880,6 +880,8 @@ TouchDiagnosticState CanvasEditingRuntime::touchDiagnostics() const {
     (void)key;const char* action="pending";
     if(contact.action==TouchAction::kIgnored)action="ignored";
     else if(contact.action==TouchAction::kPan)action="pan";
+    else if(contact.action==TouchAction::kFinger)action="tap-pending";
+    else if(contact.action==TouchAction::kMoveObject)action="move-object";
     else if(contact.action==TouchAction::kPalm)action=contact.trace.size()>1?"erase":"palm-wait";
     else if(contact.diagnosticDisposition==static_cast<int>(ContactDisposition::kInk))action="write";
     else if(contact.diagnosticDisposition==static_cast<int>(ContactDisposition::kViewportGesture))action="gesture";
@@ -953,7 +955,7 @@ bool CanvasEditingRuntime::routeTouchPolicy(input::PointerSample& sample, bool& 
     const auto existing=touchContacts_.find(sample.key);
     if (existing!=touchContacts_.end()) {
       const auto action=existing->second.action;
-      consumed=action==TouchAction::kPan || action==TouchAction::kPalm || action==TouchAction::kIgnored;
+      consumed=action==TouchAction::kFinger || action==TouchAction::kPan || action==TouchAction::kMoveObject || action==TouchAction::kPalm || action==TouchAction::kIgnored;
       if(action==TouchAction::kPen)sample.capabilities.tool=input::PointerTool::kPen;
     }
     return true;
@@ -1006,10 +1008,43 @@ bool CanvasEditingRuntime::routeTouchPolicy(input::PointerSample& sample, bool& 
           } else {contact.session=0;contact.action=TouchAction::kIgnored;}
         }
       } else if (brush && finger && contact.policy.penFingerMode == PenFingerMode::kSeparated) {
-        contact.action = writingCount ? TouchAction::kIgnored : TouchAction::kPan;
+        contact.action = writingCount ? TouchAction::kIgnored : TouchAction::kFinger;
+        contact.down=contact.last=sample;
+        contact.selectionRevision=selection_.revision();
+        contact.semanticRevision=semanticGeneration_.current().value();
+        contact.cameraRevision=cameraGeneration();
+        contact.permissionRevision=multiSelectionPermissionRevision_;
+        if (!writingCount) {
+          const auto world=viewportController_->viewToContent(sample.x,sample.y);
+          const auto hit=selectionPointHits({world.first,world.second});
+          contact.hitValid=static_cast<bool>(hit);
+          if (hit && !hit.value().frontToBack.empty())
+            contact.hit=resolveSelectionRoot(hit.value().frontToBack.front());
+          const auto selected=selection_.selected();
+          contact.movable=!contact.hit.isZero() &&
+              std::find(selected.begin(),selected.end(),contact.hit)!=selected.end() &&
+              multiSelectionPermissionAllowed_ &&
+              std::all_of(selected.begin(),selected.end(),[&](const auto id){return textWritable(id);});
+          // A second ordinary finger takes ownership of the gesture. Any
+          // uncommitted object translation is cancelled before viewport input.
+          bool chord=false;
+          for (auto& [key,other]:touchContacts_) {
+            if (!other.finger || (other.action!=TouchAction::kFinger &&
+                other.action!=TouchAction::kPan && other.action!=TouchAction::kMoveObject)) continue;
+            chord=true;
+            if (other.action==TouchAction::kMoveObject) cancelSelectionTransform();
+            if (!panPointers_.contains(key)) {
+              auto down=other.last;down.phase=input::PointerPhase::kDown;
+              if (!pan(down,0)) return false;
+            }
+            other.action=TouchAction::kPan;
+          }
+          if (chord) {resetTextTap();contact.action=TouchAction::kPan;}
+        }
       }
       contact.writing=brush && (contact.action==TouchAction::kPen || (contact.action==TouchAction::kNormal && !finger));
       if (contact.writing) {
+        resetTextTap();
         if (writingCount >= 1) for (auto& [key, other] : touchContacts_) {
           (void)key;
           if (other.action == TouchAction::kPalm) {
@@ -1017,9 +1052,13 @@ bool CanvasEditingRuntime::routeTouchPolicy(input::PointerSample& sample, bool& 
             other.action=TouchAction::kIgnored;other.trace.clear();
           }
         }
-        for (auto& [key, other] : touchContacts_) if (other.action == TouchAction::kPan) {
-          auto cancelled=sample;cancelled.key=key;cancelled.phase=input::PointerPhase::kCancel;
-          if (!pan(cancelled,0)) return false;
+        for (auto& [key, other] : touchContacts_) if (other.action == TouchAction::kPan ||
+            other.action == TouchAction::kFinger || other.action == TouchAction::kMoveObject) {
+          if (other.action==TouchAction::kMoveObject) cancelSelectionTransform();
+          if (other.action==TouchAction::kPan) {
+            auto cancelled=sample;cancelled.key=key;cancelled.phase=input::PointerPhase::kCancel;
+            if (!pan(cancelled,0)) return false;
+          }
           other.action=TouchAction::kIgnored;
         }
       }
@@ -1036,9 +1075,58 @@ bool CanvasEditingRuntime::routeTouchPolicy(input::PointerSample& sample, bool& 
       cancelPalm(contact);contact.action=TouchAction::kIgnored;contact.trace.clear();
     }
     if (contact.action == TouchAction::kPen) sample.capabilities.tool=input::PointerTool::kPen;
-    if (contact.action == TouchAction::kPan) {
+    if (contact.action == TouchAction::kFinger) {
       consumed=true;
+      if (sample.phase==input::PointerPhase::kDown) (void)observeTextTap(sample);
+      if (sample.phase==input::PointerPhase::kCancel) resetTextTap();
+      if (sample.phase==input::PointerPhase::kMove || sample.phase==input::PointerPhase::kUp) {
+        const auto distance=std::hypot(sample.x-contact.startX,sample.y-contact.startY);
+        const bool contextCurrent=contact.selectionRevision==selection_.revision() &&
+            contact.semanticRevision==semanticGeneration_.current().value() &&
+            contact.cameraRevision==cameraGeneration() &&
+            contact.permissionRevision==multiSelectionPermissionRevision_;
+        if (distance>RegionSelectionSession::kDragThreshold) {
+          resetTextTap();
+          if (contact.movable && contextCurrent && brushSessions_.empty() && eraserTraces_.empty()) {
+            brushTouchSelectionVisible_=true;
+            if (!selectionPointer(contact.key,input::PointerPhase::kDown,contact.startX,contact.startY,
+                                  contact.hit,true,true)) return false;
+            if (editingPointer_==contact.key && transformDrag_.active()) {
+              contact.action=TouchAction::kMoveObject;
+              if (!selectionPointer(contact.key,input::PointerPhase::kMove,sample.x,sample.y,
+                                    std::nullopt,true,true)) return false;
+            } else contact.action=TouchAction::kIgnored;
+          } else {
+            contact.action=TouchAction::kPan;
+            if (!pan(contact.down,0)) return false;
+            auto moved=sample;moved.phase=input::PointerPhase::kMove;
+            if (!pan(moved,0)) return false;
+          }
+          if (sample.phase==input::PointerPhase::kUp) {
+            if (contact.action==TouchAction::kMoveObject &&
+                !selectionPointer(contact.key,input::PointerPhase::kUp,sample.x,sample.y,
+                                  std::nullopt,true,true)) return false;
+            if (contact.action==TouchAction::kPan && !pan(sample,0)) return false;
+          }
+        } else if (sample.phase==input::PointerPhase::kUp) {
+          const bool edited=contact.hitValid && contextCurrent && multiSelectionPermissionAllowed_ && brushSessions_.empty() && eraserTraces_.empty() && observeTextTap(sample);
+          if (!edited && contact.hitValid && contextCurrent) {
+            brushTouchSelectionVisible_=true;
+            (void)selectPointRoot(contact.hit);
+          }
+          if (!contact.hitValid || !contextCurrent || !multiSelectionPermissionAllowed_ || !brushSessions_.empty() || !eraserTraces_.empty()) resetTextTap();
+        } else (void)observeTextTap(sample);
+      }
+      contact.last=sample;
+    } else if (contact.action == TouchAction::kPan) {
+      consumed=true;contact.last=sample;
       if (!pan(sample,0)) return false;
+    } else if (contact.action == TouchAction::kMoveObject) {
+      consumed=true;contact.last=sample;
+      if (!multiSelectionPermissionAllowed_ || contact.permissionRevision!=multiSelectionPermissionRevision_) {
+        cancelSelectionTransform();contact.action=TouchAction::kIgnored;
+      } else if (!selectionPointer(contact.key,sample.phase,sample.x,sample.y,
+                                   std::nullopt,true,true)) return false;
     } else if (contact.action == TouchAction::kIgnored) {
       consumed=true;
     } else if (contact.action == TouchAction::kPalm) {
@@ -1453,7 +1541,10 @@ bool CanvasEditingRuntime::acceptPlatformBatch(const input::PlatformPointerBatch
   std::vector<input::PointerSample> routedSamples;
   routedSamples.reserve(routed.normalized.samples.size());
   for (const auto& sample : routed.normalized.samples)
-    if (panTool_||(selectionMode_&&selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kPoint)||
+    if ((brushTouchSelectionVisible() && touchPolicy_.penFingerMode==PenFingerMode::kSeparated &&
+         (!interaction_->textSession() || !interaction_->textSession()->active()) &&
+         (sample.capabilities.tool==input::PointerTool::kFinger ||
+         sample.capabilities.tool==input::PointerTool::kPen)) || panTool_||(selectionMode_&&selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kPoint)||
         selectedObjectCount()>1U||!shapeExpandPointer(sample)) routedSamples.push_back(sample);
   if (routed.terminalCancel) shapeExpandPointerKeys_.clear();
   // Normalize/retire full pointer identities even while the text editor owns input.
@@ -2214,6 +2305,9 @@ void CanvasEditingRuntime::onSessionCancel(
     touchStabilizer_.cancel(sample.key);
     if (auto contact=touchContacts_.find(sample.key);contact!=touchContacts_.end()) {
       if (contact->second.action==TouchAction::kPalm) cancelPalm(contact->second);
+      else if (contact->second.action==TouchAction::kMoveObject) cancelSelectionTransform();
+      else if (contact->second.action==TouchAction::kPan) (void)pan(sample,0);
+      if (contact->second.action==TouchAction::kFinger) resetTextTap();
       touchContacts_.erase(contact);
     }
     textPointerKeys_.erase(sample.key);
@@ -3158,6 +3252,9 @@ bool CanvasEditingRuntime::textReady() const noexcept {
          creations_.empty() && !textCreation_ && panPointers_.empty() && dispatchRuntime_.activeCount()==0 && !selectionTransformActive() && !tableResize_;
 }
 bool CanvasEditingRuntime::textWritable(semantic::ObjectId id) const noexcept {
+  const auto* text=interaction_ ? interaction_->textSession() : nullptr;
+  if (text && text->active() && inkTouchTextSession_!=0 && text->sessionId()==inkTouchTextSession_ &&
+      (!multiSelectionPermissionAllowed_ || inkTouchTextPermissionRevision_!=multiSelectionPermissionRevision_)) return false;
   const auto* current=pendingObject(id);
   for(std::size_t count=0;current && count<=semanticObjects_.size();++count) {
     if (readOnlyObjects_.contains(current->id)) return false;
@@ -3722,7 +3819,7 @@ bool CanvasEditingRuntime::renderSelectionOverlay() noexcept {
       (selectionMode_&&selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kPoint)) return renderAcquisitionOverlay();
   const bool connectorCreation = creationMode_ &&
       (creationPreset_ == CreationPreset::kLine || creationPreset_ == CreationPreset::kArrow);
-  if ((!selectionMode_ && !connectorCreation) || selection_.primary().isZero() ||
+  if ((!selectionMode_ && !connectorCreation && !brushTouchSelectionVisible()) || selection_.primary().isZero() ||
       sceneCoordinator_ == nullptr || surface_.width == 0U || surface_.height == 0U) {
     selectionView_.reset();
     return false;
@@ -3871,8 +3968,8 @@ bool CanvasEditingRuntime::selectionPointer(const input::PointerKey& key, input:
 }
 
 bool CanvasEditingRuntime::selectionPointer(const input::PointerKey& key, input::PointerPhase phase,
-                                           float x, float y, std::optional<foundation::ObjectId> downRoot,bool touch) noexcept {
-  if (!selectionMode_ || !key.valid()) return false;
+                                           float x, float y, std::optional<foundation::ObjectId> downRoot,bool touch,bool translationOnly) noexcept {
+  if ((!selectionMode_ && !translationOnly) || !key.valid()) return false;
 #if defined(AXIOM_G5_UR0_DIAGNOSTICS)
   const auto observePose=[&]()noexcept{if(!g5::enabled())return;const auto id=selection_.primary();if(id.isZero())return;
     const auto* t=transformOverrides_.find(id);if(!t&&sceneCoordinator_){if(const auto* record=sceneCoordinator_->runtimeScene().find(id))t=&record->transform;}
@@ -3921,7 +4018,7 @@ bool CanvasEditingRuntime::selectionPointer(const input::PointerKey& key, input:
       if (!transformDrag_.begin(initial)) { cancelPendingLocal(key); return false; }
       editingMultiInitial_ = std::move(initial);
       editingPointer_ = key;
-      editingHandle_ = selectionOverlay() ? selectionOverlay()->hitTest({x,y}) : render::HandleKind::kNone;
+      editingHandle_ = !translationOnly && selectionOverlay() ? selectionOverlay()->hitTest({x,y}) : render::HandleKind::kNone;
       editingLocalBounds_ = *bounds;
       editingMultiDelta_ = {};
       editingDownWorld_ = {world.first, world.second}; editingDropWorld_ = editingDownWorld_;
@@ -3989,7 +4086,7 @@ bool CanvasEditingRuntime::selectionPointer(const input::PointerKey& key, input:
     if (editingPointer_.valid()) return true;
     (void)renderSelectionOverlay();
     const auto* overlay = selectionOverlay();
-    if (overlay != nullptr) {
+    if (!translationOnly && overlay != nullptr) {
       const auto& points=overlay->attachmentPoints();
       for (std::size_t port=0; port<points.size(); ++port) {
         const float dx = points[port].center.x - x;
@@ -4004,7 +4101,7 @@ bool CanvasEditingRuntime::selectionPointer(const input::PointerKey& key, input:
         return false;
       }
     }
-    editingHandle_ = selectionOverlay() == nullptr ? render::HandleKind::kNone
+    editingHandle_ = translationOnly || selectionOverlay() == nullptr ? render::HandleKind::kNone
         : selectionOverlay()->hitTest({x,y});
     if (editingHandle_ == render::HandleKind::kNone && !downRoot) {
       const auto hit = selectionPointHits({world.first, world.second});
@@ -6935,7 +7032,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   }
   const bool connectorCreation = creationMode_ &&
       (creationPreset_ == CreationPreset::kLine || creationPreset_ == CreationPreset::kArrow);
-  if (selectionMode_ || connectorCreation || panTool_) (void)renderSelectionOverlay();
+  if (selectionMode_ || connectorCreation || panTool_ || brushTouchSelectionVisible()) (void)renderSelectionOverlay();
   if (creationActive() && creationPreview().valid) {
     if (!selectionView_) selectionView_ = std::make_unique<render::RenderViewRuntime>(frame);
     std::vector<render::SnapGuideGeometry> guides;
@@ -6973,7 +7070,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
     const auto route = previewRecord.kind == semantic::ObjectKind::kConnector
         ? std::optional(previewConnectorGeometry(creationPreview().record)) : std::nullopt;
     selectionView_->editingOverlay().setCreationPreview(previewRecord, guides, route);
-  } else if (!selectionMode_ && !panTool_ && !(creationMode_ &&
+  } else if (!selectionMode_ && !panTool_ && !brushTouchSelectionVisible() && !(creationMode_ &&
       (creationPreset_ == CreationPreset::kLine || creationPreset_ == CreationPreset::kArrow))) {
     selectionView_.reset();
   }
@@ -7607,7 +7704,7 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
   if (!plan) return false;
   const bool connectorCreation = creationMode_ &&
       (creationPreset_ == CreationPreset::kLine || creationPreset_ == CreationPreset::kArrow);
-  if (selectionMode_ || connectorCreation || panTool_) (void)renderSelectionOverlay();
+  if (selectionMode_ || connectorCreation || panTool_ || brushTouchSelectionVisible()) (void)renderSelectionOverlay();
   if (creationActive() && creationPreview().valid) {
     if (!selectionView_) selectionView_ = std::make_unique<render::RenderViewRuntime>(frame);
     std::vector<render::SnapGuideGeometry> guides;
