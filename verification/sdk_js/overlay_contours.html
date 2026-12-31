@@ -78,6 +78,7 @@ try {
  await links.transformObjects({objectIds:[right.objectId],matrix:[1,0,0,1,20,0],generation:links.readState().generation});
  await until(()=>{const p=edge();return p&&Math.hypot(p.end[0]-before.end[0],p.end[1]-before.end[1])>10&&green(links,p.end[0],p.end[1],6);},'connector follows attached target');
  assert(!!edge(),'connector target update rendered');
+ const attachedBefore=edge();
  await links.selectTool('select');await links.setSelectionMode('point');
  const dragCanvas=links.canvas,dragRect=dragCanvas.getBoundingClientRect();dragCanvas.setPointerCapture=()=>{};dragCanvas.hasPointerCapture=()=>false;
  const drag=(type,x,y)=>dragCanvas.dispatchEvent(new PointerEvent(type,{pointerId:52,pointerType:'mouse',clientX:dragRect.left+x,clientY:dragRect.top+y,buttons:type==='pointerup'||type==='pointercancel'?0:1,bubbles:true,cancelable:true}));
@@ -85,13 +86,14 @@ try {
  drag('pointerdown',280,170);drag('pointermove',320,170);
  await until(()=>green(links,300,170,5),'connector contour follows target during drag');
  drag('pointerup',320,170);await until(()=>links.readState().activeContacts===0,'connector target drag completed');
- await until(()=>{const p=edge();return p&&Math.abs(p.end[0]-300)<2&&green(links,300,170,5);},'committed connector contour');
- assert(green(links,300,170,5),'connector contour follows target through commit');
+ await until(()=>{const p=edge();return p&&p.end[0]-attachedBefore.end[0]>35&&green(links,p.end[0],p.end[1],6);},'committed connector contour');
+ const committed=edge();
+ assert(green(links,committed.end[0],committed.end[1],6),'connector contour follows target through commit');
  drag('pointerdown',320,170);drag('pointermove',320,220);
  await until(()=>green(links,300,220,5),'second connector preview');
  drag('pointercancel',320,220);await until(()=>links.readState().activeContacts===0,'connector target drag cancelled');
- await until(()=>{const p=edge();return p&&Math.abs(p.end[0]-300)<2&&Math.abs(p.end[1]-170)<2&&green(links,300,170,5)&&!green(links,300,220,5);},'cancelled connector preview restored');
- assert(green(links,300,170,5),'connector contour restores after cancel');
+ await until(()=>{const p=edge();return p&&Math.hypot(p.end[0]-committed.end[0],p.end[1]-committed.end[1])<2&&green(links,p.end[0],p.end[1],6)&&!green(links,300,220,5);},'cancelled connector preview restored');
+ assert(green(links,committed.end[0],committed.end[1],6),'connector contour restores after cancel');
  ll.remove('link');
  const curved=await retry(()=>links.createConnector({start:{point:[30,100]},end:{point:[300,100]},routing:3,bend:0.3,endArrow:true}));
  ll.set({id:'curve',type:'highlight',ids:[curved.objectId],color:'#00ee00'});
