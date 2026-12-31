@@ -79,8 +79,11 @@ class GitHubRead:
             raise ValueError('Invalid GitHub API response') from None
 
     def download(self, path, *, artifact):
+        # Actions negotiates a redirect using the API media type. Release assets
+        # still require binary mode to return bytes instead of JSON metadata.
+        accept = 'application/vnd.github+json' if artifact else 'application/octet-stream'
         status, value = self.request('api.github.com', '/repos/Mostorm-Labs/axiom/' + path,
-                                     token=self.token, accept='application/octet-stream', limit=1024**2)
+                                     token=self.token, accept=accept, limit=1024**2)
         if status == 200:
             return value
         if not isinstance(value, str):

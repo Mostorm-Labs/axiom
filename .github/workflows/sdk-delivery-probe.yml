@@ -23,8 +23,7 @@ jobs:
       contents: read
     environment: axiom-registry-read
     steps:
-      - &control
-        name: Checkout reviewed probe
+      - name: Checkout reviewed probe
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
@@ -61,7 +60,17 @@ jobs:
       actions: read
       checks: read
     steps:
-      - *control
+      - name: Checkout reviewed probe and manifest reader
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: control
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/release/delivery_probe.py
+            /tools/release/reader_265.py
+            /tools/release/github_read.py
       - *guard
       - name: Checkout original Build 265
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -83,4 +92,4 @@ jobs:
         working-directory: original
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I -B ../control/tools/release/delivery_probe.py originals
+        run: python3 -I -B ../control/tools/release/reader_265.py
