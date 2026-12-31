@@ -329,7 +329,7 @@ test('pen and two touch contacts keep independent termination and input capabili
 test('contact geometry preserves small measurements but rejects default or invalid dimensions', t => {
   const f = fixture(t);
   const cases = [
-    [2, 0.667, true], [0.5, 2, true], [1, 1, false],
+    [2, 0.667, true], [0.5, 2, true], [1, 1, false], [1, 3, false], [3, 1, false],
     [0, 2, false], [2, -1, false], [NaN, 2, false], [2, Infinity, false],
   ];
   for (const [index, [width, height, available]] of cases.entries()) {

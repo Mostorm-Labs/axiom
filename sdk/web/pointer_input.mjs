@@ -25,12 +25,13 @@ const keyFor = event => `${event.pointerType}:${event.pointerId}`;
 const timeNs = event => Math.max(1, Math.round(event.timeStamp * NS_PER_MS));
 const sourceFor = type => type === 'touch' ? 3 : type === 'pen' ? 2 : type === 'mouse' ? 1 : 0;
 
-// Pointer Events uses 1 x 1 when the contact geometry is unavailable. A
-// measured dimension can nevertheless be below one CSS pixel (for example
-// on a scaled display), so do not discard the whole sample on that basis.
+// Each Pointer Events dimension defaults to 1 when it is unavailable. The
+// API does not identify whether a reported 1 was measured, so treat it as
+// ambiguous. Other positive measurements, including subpixel dimensions on
+// scaled displays, are retained.
 function measuredGeometry(source, width, height) {
   return source !== 1 && Number.isFinite(width) && Number.isFinite(height) &&
-    width > 0 && height > 0 && !(width === 1 && height === 1);
+    width > 0 && height > 0 && width !== 1 && height !== 1;
 }
 
 // DOM collection only: the caller forwards these facts to its Runtime owner.
