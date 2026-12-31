@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $p = $env:AXIOM_PRIVATE_DIRECTORY
+if (!$p -or ![IO.Path]::IsPathRooted($p) -or $p -match '(^|[\\/])\.\.([\\/]|$)') { exit 1 }
 $parent = [IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($p))
 if (!$parent.Exists -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit 1 }
 $current = [Security.Principal.WindowsIdentity]::GetCurrent().User

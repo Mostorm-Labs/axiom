@@ -8,6 +8,8 @@ SCRIPT = Path(__file__).resolve().parents[2] / '.github/desktop/windows-private.
 
 def ensure(path):
     path = Path(path)
+    if not path.is_absolute() or '..' in path.parts:
+        raise ValueError('Invalid Windows handoff directory')
     env = {key: os.environ[key] for key in ('SystemRoot', 'TEMP', 'TMP') if key in os.environ}
     env['AXIOM_PRIVATE_DIRECTORY'] = str(path)
     shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'

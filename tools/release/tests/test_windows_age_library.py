@@ -83,6 +83,8 @@ class WindowsAgeLibrary(unittest.TestCase):
                 run.return_value.returncode = 1
                 with self.assertRaisesRegex(ValueError, 'secure'):
                     windows_private.ensure(root)
+                with self.assertRaisesRegex(ValueError, 'Invalid'):
+                    windows_private.ensure(Path('relative') / 'handoff')
 
     def test_ci01_prepares_private_root_before_staging_tools(self):
         script = (Path(__file__).resolve().parents[3] / '.github/desktop/windows-tools.ps1').read_text()
