@@ -1,4 +1,7 @@
 # A single synthetic request. No registration, service changes, SDK or signing.
+param([Parameter(Mandatory)][hashtable]$Receipt)
+$Receipt.Entered = $true
+[Console]::WriteLine('script=entered')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $WarningPreference = 'SilentlyContinue'
@@ -32,8 +35,11 @@ function Read-ProbeStage($file) {
     $length = (Get-Item -LiteralPath $file).Length
     if ($length -le 0 -or $length -gt 512) { throw 'Missing response' }
     $r = [IO.File]::ReadAllText($file) | ConvertFrom-Json
+    foreach ($field in 'stage','run','sha','packet') {
+        if ($r.$field -isnot [string]) { throw 'Invalid response' }
+    }
     if ($r.run -cne $env:GITHUB_RUN_ID -or $r.sha -cne $env:GITHUB_SHA -or $r.packet -cne $env:PACKET_SHA -or
-        $r.stage -cnotin 'response','desktop','compiler','complete') { throw 'Invalid response' }
+        $r.stage -cnotmatch '\A(response|desktop|compiler|complete)\z') { throw 'Invalid response' }
     return $r.stage
 }
 function Invoke-Probe($task, $folder, $state) {
@@ -42,9 +48,11 @@ function Invoke-Probe($task, $folder, $state) {
         param($parameters,$flags,$session,$user)
         if ($null -ne $parameters -or $flags -ne 4 -or $session -ne 1 -or $null -ne $user) { throw 'Unexpected request' }
         $since = Get-Date
+        [Console]::WriteLine('endpoint=calling')
         $instance = $this.Endpoint.RunEx($null,4,1,$null)
         if (!$instance) { throw 'Not started' }
         $this.Observation.Stage = 'task'
+        [Console]::WriteLine('endpoint=started')
         try { Watch-Launcher $instance $this.Observation $since } catch {}
         return $instance
     }
@@ -58,7 +66,13 @@ function Invoke-Probe($task, $folder, $state) {
             $last = $folder.GetTask($endpointName)
             if ($last.State -eq 3 -and $last.GetInstances(0).Count -eq 0 -and !(Test-Path -LiteralPath $ticketPath)) {
                 $state.Result = switch ($last.LastTaskResult) { 0 {'zero'} 1 {'one'} 9 {'nine'} default {'other'} }
-                $state.Stage = Read-ProbeStage (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'response.json')
+                try {
+                    $state.Stage = Read-ProbeStage (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'response.json')
+                    [Console]::WriteLine("response=$($state.Stage)")
+                } catch {
+                    [Console]::WriteLine('response=unconfirmed')
+                    throw
+                }
             }
         }
     }
@@ -66,6 +80,7 @@ function Invoke-Probe($task, $folder, $state) {
 }
 
 $state = @{Stage='context';Result='none'}
+$created = 'no'
 $cleanup = 'not-created'
 $success = $false
 try {
@@ -80,8 +95,11 @@ try {
     $state.Stage = 'endpoint'
     . "$PSScriptRoot/identity.ps1"
     $state.Stage = 'workspace'
-    & "$PSScriptRoot/windows-work-root.ps1" create
+    $created = 'unknown'
     $cleanup = 'unconfirmed'
+    & "$PSScriptRoot/windows-work-root.ps1" create
+    $created = 'yes'
+    [Console]::WriteLine('workspace=created')
     $line = [IO.File]::ReadAllText($env:GITHUB_ENV).Trim()
     if ($line -cnotmatch '^AXIOM_WINDOWS_RUN_ROOT=(.+\\AxiomUI-([a-f0-9]{32}))$') { throw 'workspace' }
     $root = $env:AXIOM_WINDOWS_RUN_ROOT = $Matches[1]
@@ -119,7 +137,7 @@ try {
 } catch { $success = $false }
 finally {
     if ($tempBefore) { $env:TEMP = $tempBefore; $env:TMP = $tmpBefore }
-    if ($cleanup -eq 'unconfirmed' -and !$env:AXIOM_EXIT_UNCONFIRMED) {
+    if ($created -eq 'yes' -and !$env:AXIOM_EXIT_UNCONFIRMED) {
         try {
             if ($state.Stage -in 'task','entry','cmd','shell','vswhere','python','response','desktop','compiler','complete') {
                 $final = $folder.GetTask($endpointName)
@@ -130,5 +148,8 @@ finally {
         } catch { $success = $false }
     }
 }
-Write-Output "probe=$($state.Stage) result=$($state.Result) cleanup=$cleanup"
+[Console]::WriteLine("probe=$($state.Stage) result=$($state.Result)")
+[Console]::WriteLine("created=$created cleanup=$cleanup")
 if (!$success -or $cleanup -ne 'removed') { exit 1 }
+$Receipt.Verified = $true
+exit 0
