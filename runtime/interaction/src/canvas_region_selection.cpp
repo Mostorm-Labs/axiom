@@ -231,6 +231,13 @@ foundation::Result<HitTestResult> CanvasEditingRuntime::selectionPointHits(found
         const auto* record = projection(id);
         if (!record) return foundation::Result<HitTestResult>::failure(
             {foundation::ErrorCode::kInvalidRecord, "Selection geometry unavailable"});
+#if defined(CANVAS_RENDER_HAS_SKIA)
+        const auto* shape = std::get_if<semantic::ShapeContent>(&object->content);
+        // Scene already precisely handles triangles. An axis-aligned rectangle
+        // keeps its established interior-hit behavior even without a fill.
+        const bool shapeNeedsGeometry = shape && shape->shape_kind != 3U &&
+            (shape->shape_kind != 1U || record->transform.b != 0.0 || record->transform.c != 0.0);
+#endif
         if (isInk(object->kind)) {
             auto command = render::DirectReferenceSource::presentationCommand(*record);
             if (!command) return foundation::Result<HitTestResult>::failure(command.error());
@@ -253,7 +260,7 @@ foundation::Result<HitTestResult> CanvasEditingRuntime::selectionPointHits(found
         } else if (
 #if defined(CANVAS_RENDER_HAS_SKIA)
                    // Non-Skia hosts retain the pre-existing Scene hit path.
-                   object->kind == semantic::ObjectKind::kShape ||
+                   shapeNeedsGeometry ||
 #endif
                    object->kind == semantic::ObjectKind::kVectorPath ||
                    std::any_of(object->properties.entries.begin(), object->properties.entries.end(),

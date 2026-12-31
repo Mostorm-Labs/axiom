@@ -26,6 +26,8 @@ try {
    window.ink=(await src.submitStroke({brush:{size:8,color:[0,0,0,1],pressureSource:1},samples:[{x:100,y:350,tMs:0},{x:200,y:350,tMs:20}]})).objectId;
    window.rotRect=(await src.createShape({kind:'rectangle',bounds:{x:100,y:220,width:80,height:40}})).objectId;
    await src.transformObjects({objectIds:[rotRect],matrix:[.70710678,.70710678,-.70710678,.70710678,210.710678,-28.700577],generation:src.readState().generation});
+   window.outline=(await src.createShape({kind:'rectangle',bounds:{x:600,y:200,width:80,height:80},style:{fillEnabled:false}})).objectId;
+   if(src.readShape(outline).style.fillEnabled)throw Error('outline fixture has a fill');
    const a=(await src.createShape({kind:'rectangle',bounds:{x:450,y:350,width:50,height:40}})).objectId;
    const b=(await src.createShape({kind:'rectangle',bounds:{x:530,y:350,width:50,height:40}})).objectId;
    const inner=(await src.groupObjects({objectIds:[a,b],generation:src.readState().generation})).objectId;
@@ -36,9 +38,9 @@ try {
    const snapshot=await src.captureSnapshot({generation:src.readState().generation,documentRevision,recoveryFrontier});
    window.checkpoint={bytes:snapshot.bytes,metadata:{documentRevision,recoveryFrontier,checkpointDigest:snapshot.checkpointDigest,resourceBinding:'55'}};
    window.drain=()=>{let p,c=null,out=[];while((p=src.data.readNext(c))){out.push({operationId:p.operationId,bytes:p.bytes});c=p;}if(c)src.data.release(c);return out;};
-   window.seed=drain();return {invalid,shape,bottom:lowerShape,top:upperShape,ink,rotRect,group,textId,seed:seed.length};
+   window.seed=drain();return {invalid,shape,bottom:lowerShape,top:upperShape,ink,rotRect,outline,group,textId,seed:seed.length};
  });
- assert.equal(initial.invalid,'INVALID_ARGUMENT');assert.equal(initial.seed,13);
+ assert.equal(initial.invalid,'INVALID_ARGUMENT');assert.equal(initial.seed,14);
  const open=async (mode,restore=false)=>page.evaluate(async ({mode,restore})=>{
    if(window.r) {const latest=r.data.status().latest;if(latest)r.data.release(latest);await r.close();}window.ops=[];window.states=[];
    const opts={mount:document.querySelector('#board'),documentId:'b'.repeat(32),permission:'localSingleUser',onOperation:b=>ops.push([...b])};
@@ -50,11 +52,11 @@ try {
    return r.readState();
  },{mode,restore});
  const edit=await open(null);assert.equal(edit.interactionMode,'edit');
- const points=[[158,161],[350,155],[324,124],[302,102],[150,350],[470,370],[140,240],[102,202]];
+ const points=[[158,161],[350,155],[324,124],[302,102],[150,350],[470,370],[140,240],[102,202],[640,240]];
  const capturePoints=async()=>{const result=[];for(const [x,y] of points){await page.mouse.click(20,20);await page.waitForFunction(()=>r.readSelection().count===0);await page.mouse.click(x,y);await page.waitForTimeout(80);result.push(await page.evaluate(()=>{const s=r.readSelection();return {roots:s.roots,bounds:s.bounds};}));}return result;};
  const captureRegion=async()=>{await page.evaluate(()=>r.setSelectionMode('rectangle'));await page.mouse.move(80,80);await page.mouse.down();await page.mouse.move(410,230,{steps:8});await page.mouse.up();await page.waitForTimeout(100);const value=await page.evaluate(()=>{const s=r.readSelection();return {roots:s.roots,bounds:s.bounds};});await page.evaluate(()=>r.setSelectionMode('point'));return value;};
  const editHits=await capturePoints();
- assert.deepEqual(editHits.map(x=>x.roots),[[initial.shape],[initial.top],[initial.bottom],[initial.bottom],[initial.ink],[initial.group],[initial.rotRect],[]]);
+ assert.deepEqual(editHits.map(x=>x.roots),[[initial.shape],[initial.top],[initial.bottom],[initial.bottom],[initial.ink],[initial.group],[initial.rotRect],[],[initial.outline]]);
  const editRegion=await captureRegion();
  await page.mouse.click(158,161);await page.waitForFunction(()=>r.readSelection().roots.length===1&&r.readSelection().roots[0]===shape);
  await page.evaluate(()=>r.multi.setPermission('contextUnavailable'));
