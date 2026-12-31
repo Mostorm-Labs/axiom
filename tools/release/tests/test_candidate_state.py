@@ -3,13 +3,17 @@ from tools.release import candidate_binding as b, candidate_state as s
 
 
 class CandidateState(unittest.TestCase):
-    def test_retry_requires_failed_previous_and_new_source(self):
+    def test_retry_requires_failed_previous_and_next_ordinal(self):
         one, changed = s.next_candidate(None,'v2.12.7-rc.1','a'*40)
         self.assertTrue(changed)
-        for tag, sha, failed in [('v2.12.7-rc.2','a'*40,True),('v2.12.7-rc.2','b'*40,False),
+        for tag, sha, failed in [('v2.12.7-rc.2','a'*40,False),('v2.12.7-rc.2','b'*40,False),
                                   ('v2.12.7-rc.3','b'*40,True),('web-v2.12.7-rc.2','b'*40,True)]:
             with self.subTest(tag=tag,sha=sha,failed=failed), self.assertRaises(ValueError):
                 s.next_candidate(one,tag,sha,prior_failed=failed)
+        same, changed = s.next_candidate(one,'v2.12.7-rc.2',one.sha,prior_failed=True)
+        self.assertTrue(changed)
+        self.assertEqual(same.sha,one.sha)
+        self.assertEqual(same.candidate,'v2.12.7-rc.2')
         two, changed = s.next_candidate(one,'v2.12.7-rc.2','b'*40,prior_failed=True)
         self.assertTrue(changed)
         self.assertEqual(s.next_candidate(two,'v2.12.7-rc.2','b'*40),(two,False))
