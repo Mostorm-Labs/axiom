@@ -229,7 +229,7 @@ void navigationSafety(){
  std::this_thread::sleep_for(std::chrono::milliseconds(105));h.qualifyAll();
 }
 void concurrentPalm(){
- Host h;auto& q=h.core.qualificationRuntime();
+ Host h;require(h.core.controlFacade().setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kLocalSingleUser),"enable palm edit permission");auto& q=h.core.qualificationRuntime();
  runtime::CanvasControlPayload tool{};tool.kind=runtime::CanvasControlPayloadKind::kSelectTool;tool.tool=runtime::CanvasToolKind::kInk;h.control(tool);
  interaction::TouchPolicy policy;policy.penFingerMode=interaction::PenFingerMode::kSeparated;policy.palmMode=interaction::PalmMode::kSmartEraser;policy.eraserSize=20;policy.minMoveDistance=12;
  require(q.setTouchPolicy(policy),"touch policy accepted");

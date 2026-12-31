@@ -24,6 +24,7 @@ namespace canvas::runtime { class CanvasRuntimeFacade; class MultiSelectionPort;
 #include "canvas/interaction/editor_history.hpp"
 #include "canvas/interaction/canvas_interaction_coordinator.hpp"
 #include "canvas/interaction/touch_policy.hpp"
+#include "canvas/interaction/touch_stabilizer.hpp"
 #include "canvas/interaction/viewport_interaction_controller.hpp"
 #include "canvas/interaction/viewport_constraints.hpp"
 #include "canvas/interaction/selection_session.hpp"
@@ -929,14 +930,16 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::unique_ptr<interaction::CanvasInteractionCoordinator> coordinator_;
   interaction::InteractionDispatchRuntime dispatchRuntime_;
   TouchPolicy touchPolicy_{};
+  TouchStabilizer touchStabilizer_{};
   enum class TouchAction : std::uint8_t { kNormal, kPen, kPan, kPalm, kIgnored };
   struct TouchContact final {
     TouchAction action = TouchAction::kNormal;
     TouchPolicy policy{};
     input::PointerKey key{};
-    std::uint64_t session = 0;
+    std::uint64_t session = 0, permissionRevision = 0;
     double radius = 0;
     bool writing = false;
+    bool finger = false;
     unsigned largeSamples = 0;
     float startX = 0, startY = 0;
     std::vector<foundation::WorldPoint> trace;
@@ -944,10 +947,11 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   };
   std::unordered_map<input::PointerKey, TouchContact, input::PointerKeyHash> touchContacts_;
   std::uint64_t nextPalmSession_ = (std::uint64_t{1} << 62);
+  [[nodiscard]] bool promoteTouchWriter(TouchContact& contact) noexcept;
   [[nodiscard]] bool commitPalm(TouchContact& contact) noexcept;
   void cancelPalm(TouchContact& contact) noexcept;
   [[nodiscard]] bool palmPreviewActive() const noexcept;
-  [[nodiscard]] bool routeTouchPolicy(input::PointerSample& sample, bool& consumed) noexcept;
+  [[nodiscard]] bool routeTouchPolicy(input::PointerSample& sample, bool& consumed, const StabilizedTouch* classified = nullptr) noexcept;
   std::unique_ptr<interaction::ViewportInteractionController> viewportController_;
   std::unique_ptr<render::RuntimeAppBinding> appBinding_;
   std::optional<render::SurfaceProfile> pendingCanonicalProvider_;

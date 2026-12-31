@@ -308,7 +308,7 @@ bool CanvasEditingRuntime::reserveCpuPendingContact(std::uint64_t session,double
  }
  try{
   auto p=std::make_unique<CpuPendingEraseState::Intent>();p->activeSerial=++cpuPending_->nextActive;p->session=session;p->key=displayInputKey_;p->radius=radius>0?radius:eraserDiameterLogicalPx_*.5;p->traceGrant=grant;p->grantExecutor=cpuPending_->executor;p->candidateCapacity=candidateCapacity;
-  if(allowed){p->restrictTargets=true;p->allowedTargets.assign(allowed->begin(),allowed->end());}
+  if(allowed){p->restrictTargets=true;p->permissionRevision=multiSelectionPermissionRevision_;p->allowedTargets.assign(allowed->begin(),allowed->end());}
   eraserTraces_.at(session).reserve(traceLimit);*slot=std::move(p);return true;
  }catch(...){(void)releaseCpuWorkerGrant(cpuPending_->executor,grant);return false;}
 }
@@ -547,6 +547,9 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
   transientOverlayDirty_=true;canonicalPresentationDirty_=true;
  };
  try{
+  if(p->restrictTargets && (!multiSelectionPermissionAllowed_ || p->permissionRevision!=multiSelectionPermissionRevision_)) {
+    state.error="PENDING_PERMISSION_CHANGED";retire(true);return;
+  }
   if(state.unavailable){state.error="CPU_PENDING_EXECUTOR_UNAVAILABLE";retire(true);return;}
   const auto projectionForHead = [&] {
 #if defined(AXIOM_THREADED_ERASE_CANDIDATES)
