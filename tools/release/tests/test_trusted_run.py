@@ -165,7 +165,9 @@ class TrustedRun(unittest.TestCase):
     def test_authorized_manual_fresh_build_on_same_tag(self):
         self.paths['actions/runs/42']['event'] = 'workflow_dispatch'
         self.assertEqual(self.admit(self.event | {'event':'workflow_dispatch', 'dispatch_inputs': {
-            'publish_release':'true', 'reviewed_sha':self.event['sha']}})['build'], 17)
+            'publish_release':'true', 'reviewed_sha':self.event['sha'], 'web_formal':'false',
+            'web_preview':'off', 'protocol_validate':'false', 'protocol_publish':'false',
+            'browser_probe_only':'false'}})['build'], 17)
 
     def test_later_attempt_requires_same_attempt_admission_and_assignment(self):
         self.paths['actions/runs/42']['run_attempt'] = 2
