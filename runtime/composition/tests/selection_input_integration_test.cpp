@@ -6,6 +6,8 @@ namespace canvas::ink_playground {
 class InkPlaygroundHistoryTestAccess {
 public:
     static std::size_t historySize(const interaction::CanvasEditingRuntime& runtime) {return runtime.history_.size();}
+    static bool canUndo(const interaction::CanvasEditingRuntime& runtime) {return runtime.history_.canUndo();}
+    static bool canRedo(const interaction::CanvasEditingRuntime& runtime) {return runtime.history_.canRedo();}
 };
 }
 
@@ -55,6 +57,15 @@ protected:
         ASSERT_TRUE(c.ownerPump());ASSERT_EQ(snapshot().selectionAcquisitionMode,value);
         ASSERT_EQ(f.readRuntimeState().control.selectionAcquisitionMode,value);
     }
+    void checkOverlappingEllipsePoints() {
+        semantic::Transform2D pose;pose.tx=100;pose.ty=100;
+        semantic::Operation op{semantic::OperationId{foundation::ObjectId::fromUint64(9210)},
+            semantic::DocumentId{foundation::ObjectId::fromUint64(1)},1,1,
+            semantic::SetTransformsOp{{{b,pose}}}};
+        ASSERT_EQ(c.applyExternalOperation(op,semantic::ApplySource::kRemoteSync).disposition,semantic::ApplyDisposition::kApplied);
+        click(105,105);EXPECT_EQ(selected(),std::vector{a});
+        click(20,20);click(140,130);EXPECT_EQ(selected(),std::vector{b});
+    }
     void TearDown() override {EXPECT_TRUE(c.close());}
 };
 TEST_F(SelectionInput, BlankDownIsPendingUpClearsAndShiftEmptyPreserves) {
@@ -62,6 +73,100 @@ TEST_F(SelectionInput, BlankDownIsPendingUpClearsAndShiftEmptyPreserves) {
     ASSERT_TRUE(pointer(input::PointerPhase::kDown,20,20));EXPECT_EQ(selected(),std::vector{a});
     ASSERT_TRUE(pointer(input::PointerPhase::kUp,20,20));EXPECT_TRUE(selected().empty());
     click(140,130);click(20,20,true);EXPECT_EQ(selected(),std::vector{a});
+}
+TEST_F(SelectionInput, InspectSelectsButNeverTransformsOrConsumesHistory) {
+    runtime::StickyCreateRequest create;create.objectId=foundation::ObjectId::fromUint64(9300);
+    create.transform.tx=580;create.transform.ty=350;
+    ASSERT_EQ(f.createSticky(create).state,runtime::ConnectorCommandState::kApplied);
+    create.objectId=foundation::ObjectId::fromUint64(9301);
+    ASSERT_EQ(f.createSticky(create).state,runtime::ConnectorCommandState::kApplied);
+    auto& editor=c.qualificationRuntime();
+    ASSERT_TRUE(editor.undo());
+    ASSERT_TRUE(ink_playground::InkPlaygroundHistoryTestAccess::canUndo(editor));
+    ASSERT_TRUE(ink_playground::InkPlaygroundHistoryTestAccess::canRedo(editor));
+    ASSERT_TRUE(editor.configureInteractionMode(interaction::InteractionMode::kInspect));
+    EXPECT_FALSE(editor.configureInteractionMode(interaction::InteractionMode::kEdit));
+    EXPECT_EQ(editor.interactionMode(),interaction::InteractionMode::kInspect);
+    ASSERT_EQ(f.setSelectionMode(true,++request,f.readRuntimeState().identity.runtimeGeneration,9100).state,runtime::ProductControlState::kQueued);
+    ASSERT_TRUE(c.ownerPump());
+    const auto original=*editor.qualificationObjectRecord(a);
+    const auto before=snapshot();
+    const auto history=ink_playground::InkPlaygroundHistoryTestAccess::historySize(editor);
+    click(140,130);ASSERT_EQ(selected(),std::vector{a});
+    rectangle(140,130,200,190);
+    EXPECT_EQ(selected(),std::vector{a});
+    EXPECT_EQ(*editor.qualificationObjectRecord(a),original);
+    EXPECT_EQ(snapshot().semanticGeneration,before.semanticGeneration);
+    EXPECT_EQ(ink_playground::InkPlaygroundHistoryTestAccess::historySize(editor),history);
+    EXPECT_FALSE(snapshot().canUndo);EXPECT_FALSE(snapshot().canRedo);
+    EXPECT_FALSE(editor.undo());EXPECT_FALSE(editor.redo());
+    EXPECT_TRUE(ink_playground::InkPlaygroundHistoryTestAccess::canUndo(editor));
+    EXPECT_TRUE(ink_playground::InkPlaygroundHistoryTestAccess::canRedo(editor));
+}
+TEST_F(SelectionInput, EditStillTransformsSelectedObject) {
+    auto& editor=c.qualificationRuntime();
+    ASSERT_TRUE(editor.configureInteractionMode(interaction::InteractionMode::kEdit));
+    const auto original=*editor.qualificationObjectRecord(a);
+    const auto before=snapshot();
+    click(140,130);ASSERT_EQ(selected(),std::vector{a});
+    rectangle(140,130,200,190);
+    EXPECT_NE(editor.qualificationObjectRecord(a)->transform,original.transform);
+    EXPECT_GT(snapshot().semanticGeneration,before.semanticGeneration);
+}
+TEST_F(SelectionInput, EditUsesShapeGeometryForOverlappingEllipse) {
+    ASSERT_TRUE(c.qualificationRuntime().configureInteractionMode(interaction::InteractionMode::kEdit));
+    checkOverlappingEllipsePoints();
+}
+TEST_F(SelectionInput, LegacyPointSelectionRetainsItsExistingHitPath) {
+    semantic::Transform2D pose;pose.tx=100;pose.ty=100;
+    semantic::Operation op{semantic::OperationId{foundation::ObjectId::fromUint64(9210)},
+        semantic::DocumentId{foundation::ObjectId::fromUint64(1)},1,1,
+        semantic::SetTransformsOp{{{b,pose}}}};
+    ASSERT_EQ(c.applyExternalOperation(op,semantic::ApplySource::kRemoteSync).disposition,semantic::ApplyDisposition::kApplied);
+    click(105,105);EXPECT_EQ(selected(),std::vector{b});
+}
+TEST_F(SelectionInput, InspectUsesShapeGeometryForOverlappingEllipse) {
+    ASSERT_TRUE(c.qualificationRuntime().configureInteractionMode(interaction::InteractionMode::kInspect));
+    ASSERT_EQ(f.setSelectionMode(true,++request,f.readRuntimeState().identity.runtimeGeneration,9100).state,runtime::ProductControlState::kQueued);
+    ASSERT_TRUE(c.ownerPump());checkOverlappingEllipsePoints();
+}
+TEST_F(SelectionInput, MultiPermissionDoesNotControlSingleObjectDrag) {
+    ASSERT_TRUE(f.setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kLocalSingleUser));
+    ASSERT_TRUE(f.setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kContextUnavailable));
+    auto& editor=c.qualificationRuntime();const auto before=*editor.qualificationObjectRecord(b);
+    const auto generation=snapshot().semanticGeneration;
+    click(300,130);ASSERT_EQ(selected(),std::vector{b});rectangle(300,130,350,180);
+    EXPECT_NE(editor.qualificationObjectRecord(b)->transform,before.transform);
+    EXPECT_GT(snapshot().semanticGeneration,generation);
+}
+TEST_F(SelectionInput, ViewNeverSelectsAndCanPanOverObjects) {
+    auto& editor=c.qualificationRuntime();
+    ASSERT_TRUE(editor.configureInteractionMode(interaction::InteractionMode::kView));
+    const auto before=snapshot();
+    EXPECT_FALSE(editor.selectAtViewPoint(140,130));
+    rectangle(140,130,180,150);
+    EXPECT_TRUE(selected().empty());
+    EXPECT_NE(snapshot().cameraTranslationX,before.cameraTranslationX);
+    EXPECT_EQ(snapshot().semanticGeneration,before.semanticGeneration);
+}
+TEST_F(SelectionInput, InspectRegionAndChromeRemainReadOnly) {
+    auto& editor=c.qualificationRuntime();
+    ASSERT_TRUE(editor.configureInteractionMode(interaction::InteractionMode::kInspect));
+    ASSERT_EQ(f.setSelectionMode(true,++request,f.readRuntimeState().identity.runtimeGeneration,9100).state,runtime::ProductControlState::kQueued);
+    ASSERT_TRUE(c.ownerPump());
+    rectangle(90,90,185,165);ASSERT_EQ(selected(),std::vector{a});
+    ASSERT_TRUE(editor.renderSelectionOverlay());
+    const auto* overlay=editor.selectionOverlay();ASSERT_TRUE(overlay);
+    ASSERT_FALSE(overlay->readOnlyOutlines.empty());
+    EXPECT_EQ(overlay->hitTest({100,100}),render::HandleKind::kNone);
+    const auto summary=f.readSelectionSummary();
+    EXPECT_TRUE(summary.actions[static_cast<std::size_t>(runtime::SelectionAction::kFit)].available());
+    EXPECT_FALSE(summary.actions[static_cast<std::size_t>(runtime::SelectionAction::kDelete)].available());
+    rectangle(250,90,345,165,true);ASSERT_EQ(selected(),(std::vector{a,b}));
+    ASSERT_TRUE(editor.renderSelectionOverlay());overlay=editor.selectionOverlay();ASSERT_TRUE(overlay);
+    const auto& frame=overlay->selectionOutline();ASSERT_TRUE(frame.visible);
+    for (const auto& corner:frame.corners) EXPECT_EQ(overlay->hitTest(corner),render::HandleKind::kNone);
+    click(20,20);EXPECT_TRUE(selected().empty());
 }
 TEST_F(SelectionInput, BlankDragUsesPreciseRegionAndShiftDownIsLatched) {
     rectangle(90,90,185,165);EXPECT_EQ(selected(),std::vector{a});
@@ -380,6 +485,20 @@ TEST_F(SelectionInput, RegionExcludesHiddenAndLockedWhilePointCanInspectLockedOb
     rectangle(90,90,510,170);EXPECT_EQ(selected(),std::vector{foundation::ObjectId::fromUint64(9103)});
     mode(runtime::CanvasSelectionMode::kPoint);click(300,130);EXPECT_EQ(selected(),std::vector{b});
     EXPECT_TRUE(snapshot().selectedLocked);EXPECT_EQ(snapshot().semanticGeneration,before.semanticGeneration);
+}
+TEST_F(SelectionInput, InspectPreservesLockedAndHiddenHitRules) {
+    semantic::PatchPropertiesOp patch{{{a,1,semantic::PropertyPatchAction::kSet,semantic::PropertyValue{false}},
+        {b,2,semantic::PropertyPatchAction::kSet,semantic::PropertyValue{true}}}};
+    semantic::Operation op{semantic::OperationId{foundation::ObjectId::fromUint64(9601)},
+        semantic::DocumentId{foundation::ObjectId::fromUint64(1)},1,1,patch};
+    ASSERT_EQ(c.applyExternalOperation(op,semantic::ApplySource::kRemoteSync).disposition,semantic::ApplyDisposition::kApplied);
+    ASSERT_TRUE(c.qualificationRuntime().configureInteractionMode(interaction::InteractionMode::kInspect));
+    ASSERT_EQ(f.setSelectionMode(true,++request,f.readRuntimeState().identity.runtimeGeneration,9100).state,runtime::ProductControlState::kQueued);
+    ASSERT_TRUE(c.ownerPump());
+    const auto before=snapshot();mode(runtime::CanvasSelectionMode::kRectangle);
+    rectangle(90,90,510,170);EXPECT_EQ(selected(),std::vector{foundation::ObjectId::fromUint64(9103)});
+    mode(runtime::CanvasSelectionMode::kPoint);click(300,130);EXPECT_EQ(selected(),std::vector{b});
+    rectangle(300,130,320,150);EXPECT_EQ(snapshot().semanticGeneration,before.semanticGeneration);
 }
 
 TEST_F(SelectionInput, AddResolvesRetainedRootsAfterExternalReparent) {

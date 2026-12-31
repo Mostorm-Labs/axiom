@@ -136,6 +136,12 @@ class RuntimeCompositionCore final {
 
   [[nodiscard]] bool open() noexcept;
   [[nodiscard]] bool openDocument(semantic::DocumentId id) noexcept;
+  [[nodiscard]] std::optional<interaction::TemporaryOverlays::LayerId> createTemporaryLayer();
+  [[nodiscard]] interaction::OverlayResult setTemporaryOverlay(interaction::TemporaryOverlays::LayerId, interaction::OverlayValue);
+  [[nodiscard]] interaction::OverlayResult removeTemporaryOverlay(interaction::TemporaryOverlays::LayerId, const std::string&);
+  [[nodiscard]] interaction::OverlayResult clearTemporaryLayer(interaction::TemporaryOverlays::LayerId);
+  [[nodiscard]] interaction::OverlayResult setTemporaryLayerVisible(interaction::TemporaryOverlays::LayerId, bool);
+  void disposeTemporaryLayer(interaction::TemporaryOverlays::LayerId);
   [[nodiscard]] bool configureDiagnosticCache(const render::RenderCacheOptions&) noexcept;
   [[nodiscard]] bool configureMultiContactPolicy(interaction::MultiContactPolicy) noexcept;
   [[nodiscard]] std::optional<interaction::TouchPolicy> touchPolicy() const noexcept;
@@ -279,6 +285,9 @@ class RuntimeCompositionCore final {
   // Native platform input port; preserves Runtime camera/preview ownership.
   [[nodiscard]] bool applyViewportNavigation(const interaction::ViewportNavigationSample&) noexcept;
   [[nodiscard]] RuntimeCompositionState state() const noexcept { return state_; }
+  [[nodiscard]] bool configureInteractionMode(interaction::InteractionMode mode) noexcept;
+  [[nodiscard]] interaction::InteractionMode interactionMode() const noexcept;
+  [[nodiscard]] bool clearLocalSelection() noexcept;
 #if defined(AXIOM_RUNTIME_QUALIFICATION)
   // White-box qualification only. Ordinary consumers must use RuntimeFacade,
   // Composition snapshots and platform execution ports.

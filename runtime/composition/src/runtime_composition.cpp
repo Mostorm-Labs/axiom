@@ -121,6 +121,29 @@ bool RuntimeCompositionCore::openDocument(semantic::DocumentId id) noexcept {
       !runtime_->setInitialDocumentId(id)) return false;
   return open();
 }
+std::optional<interaction::TemporaryOverlays::LayerId> RuntimeCompositionCore::createTemporaryLayer() {
+  if (std::this_thread::get_id() != ownerThread_ || (state_ != RuntimeCompositionState::kReady && state_ != RuntimeCompositionState::kLost && state_ != RuntimeCompositionState::kRecovering)) return std::nullopt;
+  return runtime_->createTemporaryLayer();
+}
+interaction::OverlayResult RuntimeCompositionCore::setTemporaryOverlay(interaction::TemporaryOverlays::LayerId id, interaction::OverlayValue value) {
+  if (std::this_thread::get_id() != ownerThread_ || (state_ != RuntimeCompositionState::kReady && state_ != RuntimeCompositionState::kLost && state_ != RuntimeCompositionState::kRecovering)) return interaction::OverlayResult::inactive;
+  return runtime_->setTemporaryOverlay(id, std::move(value));
+}
+interaction::OverlayResult RuntimeCompositionCore::removeTemporaryOverlay(interaction::TemporaryOverlays::LayerId id, const std::string& key) {
+  if (std::this_thread::get_id() != ownerThread_ || (state_ != RuntimeCompositionState::kReady && state_ != RuntimeCompositionState::kLost && state_ != RuntimeCompositionState::kRecovering)) return interaction::OverlayResult::inactive;
+  return runtime_->removeTemporaryOverlay(id, key);
+}
+interaction::OverlayResult RuntimeCompositionCore::clearTemporaryLayer(interaction::TemporaryOverlays::LayerId id) {
+  if (std::this_thread::get_id() != ownerThread_ || (state_ != RuntimeCompositionState::kReady && state_ != RuntimeCompositionState::kLost && state_ != RuntimeCompositionState::kRecovering)) return interaction::OverlayResult::inactive;
+  return runtime_->clearTemporaryLayer(id);
+}
+interaction::OverlayResult RuntimeCompositionCore::setTemporaryLayerVisible(interaction::TemporaryOverlays::LayerId id, bool visible) {
+  if (std::this_thread::get_id() != ownerThread_ || (state_ != RuntimeCompositionState::kReady && state_ != RuntimeCompositionState::kLost && state_ != RuntimeCompositionState::kRecovering)) return interaction::OverlayResult::inactive;
+  return runtime_->setTemporaryLayerVisible(id, visible);
+}
+void RuntimeCompositionCore::disposeTemporaryLayer(interaction::TemporaryOverlays::LayerId id) {
+  if (std::this_thread::get_id() == ownerThread_ && (state_ == RuntimeCompositionState::kReady || state_ == RuntimeCompositionState::kLost || state_ == RuntimeCompositionState::kRecovering)) runtime_->disposeTemporaryLayer(id);
+}
 bool RuntimeCompositionCore::configureDiagnosticCache(const render::RenderCacheOptions& options) noexcept {
   return std::this_thread::get_id() == ownerThread_ && state_ == RuntimeCompositionState::kBound &&
          runtime_->configureInitialRenderCache(options);
@@ -432,6 +455,17 @@ bool RuntimeCompositionCore::cancelPlatformPointer(const input::PointerKey& key,
 std::size_t RuntimeCompositionCore::semanticObjectCount() const noexcept {
   return std::this_thread::get_id() == ownerThread_ && runtime_
       ? runtime_->semanticObjectCount() : 0U;
+}
+bool RuntimeCompositionCore::configureInteractionMode(interaction::InteractionMode mode) noexcept {
+  return std::this_thread::get_id() == ownerThread_ && runtime_ && runtime_->configureInteractionMode(mode);
+}
+interaction::InteractionMode RuntimeCompositionCore::interactionMode() const noexcept {
+  return runtime_ ? runtime_->interactionMode() : interaction::InteractionMode::kEdit;
+}
+bool RuntimeCompositionCore::clearLocalSelection() noexcept {
+  if (std::this_thread::get_id() != ownerThread_ || !runtime_ || !canMutate()) return false;
+  runtime_->clearSelection();
+  return true;
 }
 semantic::ApplyResult RuntimeCompositionCore::applyExternalOperation(
     const semantic::Operation& operation, semantic::ApplySource source) noexcept {
@@ -751,6 +785,7 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   // create a new canonical demand during this same frame opportunity.
   const auto opportunityStart = std::chrono::steady_clock::now();
   {AXIOM_FRAME_TIMING_SCOPE(ownerPumpTiming,owner_pump);if (!ownerPump()) return false;}
+  if (!runtime_->prepareTemporaryOverlays()) return false;
   const bool holdingPreview = runtime_->serviceBrushPreviewHolds(opportunityStart);
   const bool navigationBeforeBrush = !forceCanonical &&
       runtime_->presentNavigationBeforeBrushCommit(std::chrono::steady_clock::now());
@@ -769,6 +804,7 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
     runtime_->completePendingImage(image->first,applied);
   }}catch(...){runtime_->completePendingImage(runtime_->cpuPendingStatus().head,false);}
   {AXIOM_FRAME_TIMING_SCOPE(resourceTiming,resource_service);runtime_->serviceResourceRetirements();}
+  if (!runtime_->prepareTemporaryOverlays()) return false;
   runtime_->updateTextCaretPresentation(std::chrono::steady_clock::now());
   runtime_->advanceLaserPresentation(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()));
   const bool shouldCanonical = forceCanonical || runtime_->canonicalFrameRequired();

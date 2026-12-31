@@ -12,6 +12,18 @@ TypeScript declarations and a modular WASM engine. Each instance owns a fresh
 engine, document and input lifetime. Application HTML IDs, toolbar state, globals
 and sample `_sdk_*` exports are not dependencies of the public module.
 
+Web builds advertising `interactionMode: 1` accept creation-time `view`,
+`inspect`, or `edit`; omission means `edit` and invalid values reject before
+input starts. The Runtime owns the mode and its local selection/write policy.
+`view` has no local selection, while `inspect` uses native selection geometry
+and readback without editing handles or local document writes. Web command
+rejections use `PERMISSION_DENIED`; remote and replay ingress remain distinct.
+The policy intersects existing permissions and object restrictions, and does
+not provide server authorization. State notifications are coarse: a host reads
+selection bounds again on notification, including when generation changes but
+the selection revision does not. This release does not support mode changes on
+a live Runtime.
+
 The Web Runtime optionally exposes `setShapeClickSize({width,height})`, a
 serialized owner-thread session setting for ordinary shape clicks. Dimensions
 are finite board units in the inclusive range 1–1,000,000; malformed values

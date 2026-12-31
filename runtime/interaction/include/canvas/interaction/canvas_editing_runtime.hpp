@@ -3,6 +3,7 @@
 #include "canvas/runtime/object_clipboard.hpp"
 #include "canvas/runtime/programmatic_ink.hpp"
 #include "canvas/interaction/internal/cpu_pending_erase.hpp"
+#include "canvas/interaction/internal/temporary_overlay.hpp"
 #include "canvas/runtime/image_input.hpp"
 #include "canvas/ink/laser_trail.hpp"
 #include "canvas/runtime/table_input.hpp"
@@ -156,6 +157,8 @@ struct DisplayWorkBasis final {
 // Shared editor composition. Existing Semantic/Session/Scene/History/Render
 // owners and their lifecycle are composed here; platform Hosts supply resources
 // and execution opportunities without implementing tool behavior.
+enum class InteractionMode : std::uint8_t { kView, kInspect, kEdit };
+
 class CanvasEditingRuntime : public interaction::SemanticReadPort,
                                 private interaction::TextEditPort,
                                 public interaction::SceneQueryPort,
@@ -168,6 +171,13 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
                                 public interaction::InteractionDispatchPort {
   friend class canvas::ink_playground::InkPlaygroundHistoryTestAccess;
  public:
+  [[nodiscard]] std::optional<TemporaryOverlays::LayerId> createTemporaryLayer();
+  [[nodiscard]] OverlayResult setTemporaryOverlay(TemporaryOverlays::LayerId, OverlayValue);
+  [[nodiscard]] OverlayResult removeTemporaryOverlay(TemporaryOverlays::LayerId, const std::string&);
+  [[nodiscard]] OverlayResult clearTemporaryLayer(TemporaryOverlays::LayerId);
+  [[nodiscard]] OverlayResult setTemporaryLayerVisible(TemporaryOverlays::LayerId, bool);
+  void disposeTemporaryLayer(TemporaryOverlays::LayerId);
+  [[nodiscard]] bool prepareTemporaryOverlays() noexcept;
   std::uint64_t reserveCpuWorkerGrant(std::uint64_t executor,std::size_t bytes)noexcept;
   bool releaseCpuWorkerGrant(std::uint64_t executor,std::uint64_t token)noexcept;
   std::size_t cpuWorkerGrantBytes()const noexcept;
@@ -209,6 +219,15 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   void suspendCpuPendingExecutor()noexcept;
 
  private:
+  TemporaryOverlays temporaryOverlays_;
+  bool temporaryOverlaysDirty_ = false;
+  std::uint64_t temporaryOverlaySceneRevision_ = 0;
+  std::uint64_t temporaryOverlayResourceEpoch_ = 0;
+  struct TemporaryLabelCache { std::string text; std::uint64_t epoch = 0; std::shared_ptr<const text::TextLayoutSnapshot> layout; };
+  std::map<std::pair<TemporaryOverlays::LayerId,std::string>,TemporaryLabelCache> temporaryLabels_;
+  struct TemporaryHighlightCache { std::vector<foundation::ObjectId> ids; std::uint64_t revision = 0; std::vector<foundation::WorldRect> bounds; };
+  std::map<std::pair<TemporaryOverlays::LayerId,std::string>,TemporaryHighlightCache> temporaryHighlights_;
+  void refreshTemporaryBounds();
   [[nodiscard]] bool idleBrushTool() const noexcept;
   [[nodiscard]] bool presentViewportChange(std::uint64_t previousGeneration) noexcept;
   [[nodiscard]] bool invalidateViewportChange(std::uint64_t previousGeneration) noexcept;
@@ -217,6 +236,10 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   public:
   enum class ToolMode : std::uint8_t { kBrush = 0, kObjectEraser = 1, kPartialEraser = 2 };
   explicit CanvasEditingRuntime(render::ViewId viewId = render::ViewId{1});
+  // Internal creation-time policy; it is not a dynamic permission API.
+  [[nodiscard]] bool configureInteractionMode(InteractionMode mode) noexcept;
+  [[nodiscard]] InteractionMode interactionMode() const noexcept { return interactionMode_; }
+  [[nodiscard]] bool editingAllowed() const noexcept { return interactionMode_ == InteractionMode::kEdit; }
   virtual ~CanvasEditingRuntime() = default;
   void close() noexcept;
   [[nodiscard]] bool closed() const noexcept { return closed_; }
@@ -752,22 +775,24 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     return submittedOperationCount_;
   }
   [[nodiscard]] bool canUndo() const noexcept {
-    return !cpuPendingBusy() && !closed_ && surface_.available && historySceneReady() && !transformDrag_.active() && !coordinator_->viewportClaimed() &&
+    return editingAllowed() && !cpuPendingBusy() && !closed_ && surface_.available && historySceneReady() && !transformDrag_.active() && !coordinator_->viewportClaimed() &&
            brushSessions_.empty() && eraserTraces_.empty() &&
            keyedStrokeIds_.empty() && history_.canUndo();
   }
   [[nodiscard]] bool canRedo() const noexcept {
-    return !cpuPendingBusy() && !closed_ && surface_.available && historySceneReady() && !transformDrag_.active() && !coordinator_->viewportClaimed() &&
+    return editingAllowed() && !cpuPendingBusy() && !closed_ && surface_.available && historySceneReady() && !transformDrag_.active() && !coordinator_->viewportClaimed() &&
            brushSessions_.empty() && eraserTraces_.empty() &&
            keyedStrokeIds_.empty() && history_.canRedo();
   }
   [[nodiscard]] bool undo() noexcept {
+    if (!editingAllowed()) return false;
     if (pendingLocalEnabled() && cpuPendingBusy()) return queuePendingHistory(false);
     if (!recoverHistoryScene() || !canUndo() || !history_.undo()) return false;
     canonicalPresentationDirty_ = true;
     return true;
   }
   [[nodiscard]] bool redo() noexcept {
+    if (!editingAllowed()) return false;
     if (pendingLocalEnabled() && cpuPendingBusy()) return queuePendingHistory(true);
     if (!recoverHistoryScene() || !canRedo() || !history_.redo()) return false;
     canonicalPresentationDirty_ = true;
@@ -1321,6 +1346,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
         (!selectionMode_||selectionAcquisitionMode_==runtime::CanvasSelectionMode::kPoint);
   }
   bool selectionMode_ = false;
+  InteractionMode interactionMode_ = InteractionMode::kEdit;
+  bool interactionModeConfigured_ = false;
   // Explicit local permission is bound by the owning composition; unknown is denied.
   std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash> readOnlyObjects_;
   bool multiSelectionPermissionAllowed_ = false;

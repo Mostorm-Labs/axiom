@@ -1,0 +1,48 @@
+<!doctype html><meta charset="utf-8"><title>Overlay performance</title>
+<style>#board{width:800px;height:600px}</style><div id="board"></div><pre id="result">PENDING</pre>
+<script type="module">
+import {createRuntime} from './axiom.mjs';
+const results=[],data={};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const id=i=>i.toString(16).padStart(32,'0');
+const percentile=(xs,p)=>xs.slice().sort((a,b)=>a-b)[Math.min(xs.length-1,Math.floor(xs.length*p))];
+try {
+  const runtime=await createRuntime({mount:document.getElementById('board'),permission:'localSingleUser'});
+  const style={fill:[1,1,1,1],stroke:[0,0,0,1],fillEnabled:true,strokeEnabled:true,strokeWidth:1,opacity:1};
+  const start=performance.now();
+  for(let batch=0;batch<2;batch++){
+    const objects=Array.from({length:4000},(_,n)=>{const i=batch*4000+n+1;return {id:id(i),kind:'shape',shape:'rectangle',transform:[1,0,0,1,(i%100)*20,Math.floor(i/100)*20],width:10,height:10,style};});
+    await runtime.importSceneJsonAtomic({version:1,objects},{basis:await runtime.readSceneBasis()});
+  }
+  for(let i=8000;i<10000;i++) await runtime.createShape({kind:'rectangle',bounds:{x:(i%100)*20,y:Math.floor(i/100)*20,width:10,height:10}});
+  data.objectCount=runtime.readState().objects;data.setupMs=performance.now()-start;
+  if(data.objectCount!==10000)throw Error('expected 10000 objects');
+  const layer=runtime.overlays.createLayer();
+  const run=async count=>{
+    console.error('AXIOM_OVERLAY_PHASE '+count);
+    const accepted=layer.set({id:'highlight',type:'highlight',ids:Array.from({length:count},(_,n)=>id(1+Math.floor(n*7999/Math.max(1,count-1)))),color:'#00aa55'});
+    if(accepted.status!=='accepted')throw Error(JSON.stringify(accepted));
+    await wait(300);
+    const intervals=[],calls=[];let last=performance.now(),running=true;
+    const frame=t=>{intervals.push(t-last);last=t;if(running)requestAnimationFrame(frame);};requestAnimationFrame(frame);
+    const timer=setInterval(()=>{for(let i=0;i<20;i++) {const t=performance.now();layer.set({id:'cursor:'+i,type:'cursor',position:{x:i*12,y:(performance.now()/10)%500},color:'#ee1122'});calls.push(performance.now()-t);}},50);
+    await wait(2100);clearInterval(timer);running=false;
+    return {frames:intervals.length,frameP50Ms:percentile(intervals,.5),frameP95Ms:percentile(intervals,.95),frameMaxMs:Math.max(...intervals),updates:calls.length,setP95Ms:percentile(calls,.95),jsHeapBytes:performance.memory?.usedJSHeapSize??null};
+  };
+  for(const n of [1,3,256])data[n]=await run(n);
+  console.error('AXIOM_OVERLAY_PHASE unrelated');
+  await runtime.createShape({kind:'rectangle',bounds:{x:9000,y:9000,width:10,height:10}});
+  const highlighted=()=>{const c=runtime.canvas,g=c.getContext('webgl2'),p=new Uint8Array(4),f=g.getParameter(g.FRAMEBUFFER_BINDING),d=devicePixelRatio||1;let yes=false;
+    g.bindFramebuffer(g.FRAMEBUFFER,null);for(let dx=-2;dx<=2;dx++){g.readPixels(Math.round((20+dx)*d),c.height-Math.round(5*d),1,1,g.RGBA,g.UNSIGNED_BYTE,p);yes ||= p[1]>120&&p[0]<100&&p[2]<140;}g.bindFramebuffer(g.FRAMEBUFFER,f);return yes;};
+  for(let i=0;i<100&&!highlighted();i++)await wait(50);
+  if(!highlighted())throw Error('highlight missing after unrelated edit');
+  results.push('highlight remains visible after unrelated edit');
+  console.error('AXIOM_OVERLAY_GC before');await wait(1000);
+  console.error('AXIOM_OVERLAY_PHASE dispose');layer.dispose();await wait(500);
+  console.error('AXIOM_OVERLAY_GC after');await wait(1000);data.heapAfterDisposeBytes=performance.memory?.usedJSHeapSize??null;
+  data.geometryRecomputations='see private diagnostic records';data.allocations='see private diagnostic records and host GC samples';
+  results.push('10000 objects and cursor workload');
+  document.getElementById('result').textContent=JSON.stringify({status:'PASS',results,data});
+  await runtime.close();
+}catch(error){document.getElementById('result').textContent=JSON.stringify({status:'FAIL',results,data,error:String(error)});}
+</script>

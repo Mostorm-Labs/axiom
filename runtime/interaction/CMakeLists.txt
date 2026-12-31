@@ -38,6 +38,7 @@ endif()
 # cycle. It never includes Playground or Debug UI.
 add_library(canvas_runtime_editor STATIC
     src/canvas_editing_runtime.cpp
+    src/canvas_temporary_overlay.cpp
     src/canvas_appearance.cpp
     src/canvas_table.cpp
     src/canvas_placement.cpp
@@ -96,6 +97,15 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(axiom_temporary_overlay_state_tests tests/temporary_overlay_test.cpp)
+    target_link_libraries(axiom_temporary_overlay_state_tests PRIVATE canvas_runtime_interaction)
+    target_compile_features(axiom_temporary_overlay_state_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(axiom_temporary_overlay_state_tests PRIVATE /W4 /permissive- /WX /EHsc /UNDEBUG)
+    else()
+        target_compile_options(axiom_temporary_overlay_state_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    endif()
+    add_test(NAME TemporaryOverlayState COMMAND axiom_temporary_overlay_state_tests)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     add_test(NAME F08FrameQualificationBoundary
         COMMAND "${Python3_EXECUTABLE}"

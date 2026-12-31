@@ -476,6 +476,7 @@ void CanvasEditingRuntime::serviceCpuActivePrefixes(std::chrono::steady_clock::t
  }catch(...){state.error="ACTIVE_PREFIX_PREPARATION_FAILED";}
 }
 void CanvasEditingRuntime::serviceCpuPendingErases()noexcept{
+ if(!editingAllowed())return;
  if(cpuPending_&&cpuPending_->enabled){
   // A queued brush commits through servicePendingLocalHead and returns
   // before erase preparation. Charging that commit and frame setup to

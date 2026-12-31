@@ -323,8 +323,9 @@ function observeWasmStartup(wasmURL, artifact, notify) {
 let serial = 0;
 const newId=()=>{if(!globalThis.crypto?.randomUUID)throw new AxiomError('SECURE_CONTEXT_REQUIRED','Provide an Id128 or use HTTPS/localhost');return crypto.randomUUID().replaceAll('-','');};
 /** Create an isolated Runtime. Commands resolve after apply, not persistence. */
-export async function createRuntime({mount, documentId, restore, initialResources, permission = 'unconfigured',
+export async function createRuntime({mount, documentId, restore, initialResources, permission = 'unconfigured', interactionMode = 'edit',
   assetBaseURL = new URL('.', import.meta.url), diagnostics, onOperation, onError, onFrame, onChange, onStartupProgress} = {}) {
+  if(!['view','inspect','edit'].includes(interactionMode))throw new AxiomError('INVALID_ARGUMENT','Invalid interactionMode');
   if(typeof HTMLElement==='undefined')throw new AxiomError('UNSUPPORTED_ENVIRONMENT','A browser DOM and WebGL2 are required');
   if(onStartupProgress!==undefined && typeof onStartupProgress!=='function')
     throw new AxiomError('INVALID_ARGUMENT', 'onStartupProgress must be a function');
@@ -638,18 +639,18 @@ export async function createRuntime({mount, documentId, restore, initialResource
     } finally {await startup?.flush(); startup?.stop();}
     if(['_axiom_js_call','_axiom_js_bytes','_axiom_js_size','_malloc','_free','UTF8ToString','stringToNewUTF8'].some(key=>typeof module[key]!=='function'))throw new AxiomError('INCOMPATIBLE_ENGINE');
     const buildInfo = call('version');
-    if(buildInfo.apiVersion!==1||buildInfo.features?.shellAxis!==1||buildInfo.features?.diagnosticCacheProfiles!==1||buildInfo.features?.managedFonts!==1)
+    if(buildInfo.apiVersion!==1||buildInfo.features?.shellAxis!==1||buildInfo.features?.interactionMode!==1||buildInfo.features?.diagnosticCacheProfiles!==1||buildInfo.features?.managedFonts!==1)
       throw new AxiomError('INCOMPATIBLE_ENGINE');
     const initial=mount.getBoundingClientRect(),dpr=devicePixelRatio||1;
     if(!(initial.width>0&&initial.height>0))throw new AxiomError('INVALID_SIZE');
     canonical.width=preview.width=Math.round(initial.width*dpr);canonical.height=preview.height=Math.round(initial.height*dpr);
     sizeDisplay(canonical,initial.width,initial.height);sizeDisplay(preview,initial.width,initial.height);
-    call('open',{documentId,diagnostics,width:initial.width,height:initial.height,dpr,canonical:`#${canonical.id}`,preview:`#${preview.id}`,...(restore?{restore:restore.metadata}:{}),...(initialResources?{initialResources}:{})},restore?.bytes);
+    call('open',{documentId,diagnostics,interactionMode,width:initial.width,height:initial.height,dpr,canonical:`#${canonical.id}`,preview:`#${preview.id}`,...(restore?{restore:restore.metadata}:{}),...(initialResources?{initialResources}:{})},restore?.bytes);
     boundWidth=initial.width;boundHeight=initial.height;boundDpr=dpr;
     call('multi',{action:'permission',mode:enumValue({unconfigured:0,localSingleUser:1,contextUnavailable:2},permission)});
     resize();
     const [{installPointerInput},{installTextInput}]=await Promise.all([import('./pointer_input.mjs'),import('./text_input.mjs')]);
-    text=installTextInput({module,handle:1,canvas:canonical,stage:mount,schedule});
+    text=installTextInput({module,handle:1,canvas:canonical,stage:mount,schedule,canEdit:()=>call('state').value.interactionMode==='edit'});
     mount.querySelector('textarea').id=`${id}-ime`;
     // Flush final native metrics before the collector translates a new Down.
     // Active contacts keep their existing binding until the last Up/Cancel.
@@ -760,7 +761,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       return enqueue(async()=>{const r=call('table',{...request,action:'select'});canonical.focus({preventScroll:true});await text.intent(1,{object:r.objectId,row:request.rowId,column:request.columnId});if(text.error())throw new AxiomError('TEXT_REJECTED',text.error());return text.snapshot();});
     };
     const section=(action,options={})=>enqueue(()=>call('section',{action,...options}));
-    const textIntent=(kind,options={})=>enqueue(async()=>{const result=await text.intent(kind,options);if(text.error())throw new AxiomError('TEXT_REJECTED',text.error());return result;},false);
+    const textIntent=(kind,options={})=>enqueue(async()=>{if(call('state').value.interactionMode!=='edit')throw new AxiomError('PERMISSION_DENIED');const result=await text.intent(kind,options);if(text.error())throw new AxiomError('TEXT_REJECTED',text.error());return result;},false);
     const owned=(value)=>{if(!value||value.owner!==id)throw new AxiomError('WRONG_RUNTIME');return value;};
     const subscribe=(kind,fn)=>{
       if(closed||closing||closeBarrier)throw new AxiomError(closeBarrier?'DOCUMENT_CLOSING':'CLOSED');
@@ -907,7 +908,50 @@ export async function createRuntime({mount, documentId, restore, initialResource
         throw error;
       } finally {signal?.removeEventListener('abort',abort);}
     };
-    const api={fonts,importLegacyJson,beginLegacyImport,
+    const overlayEncoder = new TextEncoder();
+    const overlays = Object.freeze({createLayer() {
+      if (closed || closing || closeBarrier) throw new AxiomError('CLOSED');
+      const layer=call('temporaryOverlay',{action:'create'}).layer;
+      let disposed=false;
+      const validText=(text,limit)=>typeof text==='string' && text.length<=limit && text.isWellFormed() && overlayEncoder.encode(text).length<=limit;
+      const inactive=()=>disposed || closed || closing || closeBarrier;
+      const run=(action,args={})=>{
+        if(inactive())return {status:'inactive'};
+        const result=call('temporaryOverlay',{action,layer,...args});
+        if(result.status==='accepted')schedule();
+        return result.status==='invalid'?{status:'invalid',reason:'Invalid overlay value or capacity exceeded'}:{status:result.status};
+      };
+      return Object.freeze({
+        set(value){
+          if(inactive())return {status:'inactive'};
+          if(!value || typeof value!=='object' || !['bounds','cursor','highlight'].includes(value.type) ||
+             !validText(value.id,256) || !value.id || typeof value.color!=='string' ||
+             !/^#[0-9a-fA-F]{6}$/.test(value.color) ||
+             (value.label!==undefined && !validText(value.label,4096)))
+            return {status:'invalid',reason:'Invalid overlay value'};
+          const copy={id:value.id,type:value.type,color:parseInt(value.color.slice(1),16)};
+          if(value.type==='bounds') {
+            if(!value.bounds || !['left','top','right','bottom'].every(k=>typeof value.bounds[k]==='number' && Number.isFinite(value.bounds[k])) ||
+               value.bounds.left>value.bounds.right || value.bounds.top>value.bounds.bottom)return {status:'invalid',reason:'Invalid bounds'};
+            const {left,top,right,bottom}=value.bounds;copy.bounds={left,top,right,bottom};
+          } else if(value.type==='cursor') {
+            if(!value.position || !['x','y'].every(k=>typeof value.position[k]==='number' && Number.isFinite(value.position[k])))return {status:'invalid',reason:'Invalid position'};
+            copy.position={x:value.position.x,y:value.position.y};
+          } else {
+            if(!Array.isArray(value.ids) || !value.ids.length || value.ids.length>256 ||
+               !value.ids.every(id=>typeof id==='string' && /^[0-9a-f]{32}$/.test(id) && !/^0+$/.test(id)))return {status:'invalid',reason:'Invalid object IDs'};
+            copy.ids=value.ids.slice();
+          }
+          if(value.label!==undefined)copy.label=value.label;
+          return run('set',{value:copy});
+        },
+        remove(id){if(inactive())return {status:'inactive'};if(!validText(id,256) || !id)return {status:'invalid',reason:'Invalid overlay id'};return run('remove',{id});},
+        clear(){return run('clear');},
+        setVisible(visible){if(inactive())return {status:'inactive'};if(typeof visible!=='boolean')return {status:'invalid',reason:'Invalid visibility'};return run('visible',{visible});},
+        dispose(){if(!disposed && !closed && !closing && !closeBarrier){call('temporaryOverlay',{action:'dispose',layer});schedule();}disposed=true;},
+      });
+    }});
+    const api={fonts,importLegacyJson,beginLegacyImport,overlays,
       version:SDK_VERSION, canvas:canonical,
       diagnostics:Object.freeze({
         readCacheProfile:()=>call('diagnostics',{action:'readCacheProfile'}).value,
@@ -1132,7 +1176,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
         try{await tail;if(legacyWorker)await stopLegacyWorker(legacyWorker);if(!legacyStaging)await text.finish();for(const worker of [...cpuWorkers])await worker.close();call('close');unbindCpuWorkerOwner(api);disposeInput?.();disposeInput=undefined;closed=true;cleanup();module.disposeAxiomThreadPool?.();text=undefined;module=null;}
         catch(error){if(['PUBLICATION_PENDING','SHUTDOWN_FAILED','CLOSE_FAILED'].includes(error.code)){closeBarrier=true;disposeInput?.();disposeInput=undefined;text.dispose();}closing=false;schedule();throw error;}}
     };
-    listen('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||text.snapshot().phase!==0)return;const t=api.table.read();if(!t.available||!t.editable)return;
+    listen('keydown',e=>{if(e.key==='Escape'&&!e.isComposing&&call('state').value.interactionMode==='inspect'&&!call('state').value.activeContacts){e.preventDefault();try{call('cancelSelection');changed();}catch(error){emitError(error);}return;}if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||text.snapshot().phase!==0)return;const t=api.table.read();if(!t.available||!t.editable)return;
       if(e.key==='Tab'){e.preventDefault();void api.table.navigate(e.shiftKey?-1:1).catch(emitError);}
       if(e.key==='Enter'){e.preventDefault();void api.table.edit({objectId:t.objectId,rowId:t.rowId,columnId:t.columnId}).catch(emitError);}
     });

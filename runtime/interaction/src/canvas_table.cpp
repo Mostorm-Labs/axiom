@@ -122,7 +122,7 @@ runtime::TableSnapshot CanvasEditingRuntime::tableSnapshot(semantic::ObjectId id
   runtime::TableSnapshot out;if(std::this_thread::get_id()!=ownerThread_||closed_||!historySceneReady())return out;
   if(id.isZero()){if(selectedObjectCount()!=1)return out;id=selection_.primary();}
   const auto* record=semanticObjects_.find(id);if(!record||record->kind!=semantic::ObjectKind::kTable)return out;
-  out.available=true;out.editable=textWritable(id);out.object=id;out.generation=semanticGeneration_.current().value();out.content=std::get<semantic::TableContent>(record->content);
+  out.available=true;out.editable=editingAllowed()&&textWritable(id);out.object=id;out.generation=semanticGeneration_.current().value();out.content=std::get<semantic::TableContent>(record->content);
   if(id==tableObject_&&semantic::tableCellIndex(out.content,tableRow_,tableColumn_)){out.row=tableRow_;out.column=tableColumn_;}
   else {out.row=out.content.rows.front().id;out.column=out.content.columns.front().id;}
   return out;

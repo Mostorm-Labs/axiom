@@ -159,6 +159,17 @@ void zoomClassification() {
   require(h.pointer(input::PointerPhase::kDown,90,42,2,finger,30,20)&&h.pointer(input::PointerPhase::kMove,90,85,2,finger,30,20)&&h.pointer(input::PointerPhase::kUp,90,85,2,finger,30,20),"zoomed palm");
   require(h.core.readback().semanticGeneration==before+1&&!q.snapshotObjects().front().erase_masks.empty(),"logical contact thresholds survive zoom");
 }
+void readonlyModes() {
+  for(const auto mode:{interaction::InteractionMode::kView,interaction::InteractionMode::kInspect}) {
+    Host h;auto& q=h.core.qualificationRuntime();interaction::TouchPolicy p;
+    p.palmMode=interaction::PalmMode::kSmartEraser;p.eraserSize=20;p.minMoveDistance=12;
+    require(q.setTouchPolicy(p)&&q.configureInteractionMode(mode),"read-only policy and mode");
+    require(h.core.controlFacade().setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kLocalSingleUser),"read-only local context");
+    const auto before=h.core.readback().semanticGeneration;const auto finger=input::PointerTool::kFinger;
+    require(h.pointer(input::PointerPhase::kDown,90,42,2,finger,30,20)&&h.pointer(input::PointerPhase::kMove,90,85,2,finger,30,20)&&h.pointer(input::PointerPhase::kUp,90,85,2,finger,30,20),"read-only palm input");
+    require(h.core.readback().semanticGeneration==before&&q.snapshotObjects().front().erase_masks.empty(),"read-only mode cannot erase");
+  }
+}
 void permissions() {
   Host h;inkTool(h);auto& q=h.core.qualificationRuntime();
   interaction::TouchPolicy p;p.palmMode=interaction::PalmMode::kSmartEraser;p.eraserSize=20;p.minMoveDistance=12;
@@ -196,7 +207,7 @@ void stability() {
 }
 int main(int argc,char** argv) {
  try {const std::string_view mode=argc>1?argv[1]:"";
-  if(mode=="matrix")matrix();else if(mode=="gesture")gesture(false);else if(mode=="gesture-separated")gesture(true);else if(mode=="stability")stability();else if(mode=="pen-cancel")penAndCancel();else if(mode=="settings")settingsDuringContact();else if(mode=="permissions")permissions();else if(mode=="replay")replay();else if(mode=="off-width")offWidth();else if(mode=="zoom")zoomClassification();else if(mode=="palm-first")palmFirst();else require(false,"unknown touch test");
+  if(mode=="matrix")matrix();else if(mode=="gesture")gesture(false);else if(mode=="gesture-separated")gesture(true);else if(mode=="stability")stability();else if(mode=="pen-cancel")penAndCancel();else if(mode=="settings")settingsDuringContact();else if(mode=="permissions")permissions();else if(mode=="replay")replay();else if(mode=="off-width")offWidth();else if(mode=="zoom")zoomClassification();else if(mode=="palm-first")palmFirst();else if(mode=="readonly")readonlyModes();else require(false,"unknown touch test");
   return 0;
  } catch(const std::exception& e){std::fprintf(stderr,"TOUCH_TEST_FAILURE %s\n",e.what());return 1;}
 }
