@@ -18,6 +18,8 @@ if ($inWorkspace) {
     foreach ($name in 'preflight.ps1','Run.cmd','request.zip','response.json','installed.json','unpacked.json','ui.xml') {
         if (Test-Path -LiteralPath (Join-Path $dir $name)) { throw 'Stale desktop packet' }
     }
+    . "$PSScriptRoot/workspace-access.ps1"
+    Grant-AxiomWorkspaceTraversal $dir $ui
 } else {
     $id = [guid]::NewGuid().ToString('N')
     $dir = Join-Path $env:ProgramData "AxiomUI-$id"
@@ -25,11 +27,7 @@ if ($inWorkspace) {
     [IO.Directory]::CreateDirectory($dir,$access) | Out-Null
 }
 function Grant-DesktopFile($path, $rights) {
-    $acl = [Security.AccessControl.FileSecurity]::new()
-    $acl.SetAccessRuleProtection($true,$false)
-    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity,'FullControl','Allow'))
-    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($ui,$rights,'Allow'))
-    [IO.File]::SetAccessControl($path,$acl)
+    Grant-AxiomPacketFile $path $rights $identity $ui
 }
 try {
     if ($env:GITHUB_JOB -cin 'rehearse','build-windows') {

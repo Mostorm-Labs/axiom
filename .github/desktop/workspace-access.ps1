@@ -1,0 +1,22 @@
+# Allow only the verified endpoint principal to traverse this run root. The
+# grant does not inherit to private source, tools, SDK or signing inputs.
+function Grant-AxiomWorkspaceTraversal($dir, [Security.Principal.SecurityIdentifier]$ui) {
+    if (!$ui -or !$dir -or !(Test-Path -LiteralPath $dir -PathType Container) -or
+        ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Invalid desktop workspace access'
+    }
+    $acl = Get-Acl -LiteralPath $dir
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+        $ui,'ReadAttributes,Traverse','None','None','Allow')
+    $acl.SetAccessRule($rule)
+    Set-Acl -LiteralPath $dir -AclObject $acl
+}
+
+function Grant-AxiomPacketFile($path, $rights, [Security.Principal.SecurityIdentifier]$service,
+                               [Security.Principal.SecurityIdentifier]$ui) {
+    $acl = [Security.AccessControl.FileSecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($service,'FullControl','Allow'))
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($ui,$rights,'Allow'))
+    [IO.File]::SetAccessControl($path,$acl)
+}

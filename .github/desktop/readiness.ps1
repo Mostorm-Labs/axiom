@@ -62,26 +62,31 @@ $idle = Measure-Check 'Desktop command marker absent' {
         return $true
     } catch { return 'MARKER_QUERY_FAILED' }
 }
-$sidConfigured = $env:AXIOM_UI_SID
-$sidMachine = [Environment]::GetEnvironmentVariable('AXIOM_UI_SID','Machine')
-$sidLabel = if ($sidConfigured -or $sidMachine) { 'Explicit UI SID valid and consistent' } else { 'Fixed RX local account enabled' }
-$sid = Measure-Check $sidLabel {
-    $env:AXIOM_UI_SID = Resolve-AxiomSetting $sidConfigured $sidMachine { Get-RxDesktopSid }
-    $env:AXIOM_UI_SID -cmatch '^S-1-5-21-\d+-\d+-\d+-\d+$'
-}
 $state = @{}
-$owner = Measure-Check 'Active local Session 1 identity' {
-    Get-SessionStatus $state
-} -successCode 'SESSION_CONFIRMED'
-$distinct = Measure-Check 'Desktop distinct from service' {
-    $state.owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-} -enabled $owner
-$matchesUser = Measure-Check 'Desktop matches selected account' {
-    $state.owner -ceq $env:AXIOM_UI_SID
-} -enabled ($sid -and $owner)
-$ordinary = Measure-Check 'Selected account is non-admin' {
-    Test-OrdinaryDesktop $env:AXIOM_UI_SID
-} -enabled $sid
+if ($env:GITHUB_JOB -ceq 'build-windows') {
+    $distinct = $matchesUser = $ordinary = $true
+} else {
+    $sidConfigured = $env:AXIOM_UI_SID
+    $sidMachine = [Environment]::GetEnvironmentVariable('AXIOM_UI_SID','Machine')
+    $sidLabel = if ($sidConfigured -or $sidMachine) { 'Explicit UI SID valid and consistent' } else { 'Fixed RX local account enabled' }
+    $sid = Measure-Check $sidLabel {
+        $env:AXIOM_UI_SID = Resolve-AxiomSetting $sidConfigured $sidMachine { Get-RxDesktopSid }
+        $env:AXIOM_UI_SID -cmatch '^S-1-5-21-\d+-\d+-\d+-\d+$'
+    }
+    $state = @{}
+    $owner = Measure-Check 'Active local Session 1 identity' {
+        Get-SessionStatus $state
+    } -successCode 'SESSION_CONFIRMED'
+    $distinct = Measure-Check 'Desktop distinct from service' {
+        $state.owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    } -enabled $owner
+    $matchesUser = Measure-Check 'Desktop matches selected account' {
+        $state.owner -ceq $env:AXIOM_UI_SID
+    } -enabled ($sid -and $owner)
+    $ordinary = Measure-Check 'Selected account is non-admin' {
+        Test-OrdinaryDesktop $env:AXIOM_UI_SID
+    } -enabled $sid
+}
 $source = $true
 $parentsSafe = $true
 $labels = 'Tools parent','Signing directory','Public leaf','Signing wrapper','Signing executable'
@@ -123,14 +128,20 @@ if (!$tools -or !$scheduler -or !$console -or !$idle -or !$tasksIdle -or !$worke
     throw 'Incomplete compatibility checks. No further desktop or signing operations.'
 }
 if ($env:GITHUB_JOB -eq 'preflight') { return }
-. "$PSScriptRoot/endpoint.ps1"
-$api = New-Object -ComObject 'Schedule.Service'
-$api.Connect()
-$null = Get-DesktopEndpoint ($api.GetFolder('\')) $env:AXIOM_UI_SID
+if ($env:GITHUB_JOB -ceq 'build-windows') {
+    . "$PSScriptRoot/identity.ps1"
+    $selectedSid = $ui.Value
+} else {
+    . "$PSScriptRoot/endpoint.ps1"
+    $api = New-Object -ComObject 'Schedule.Service'
+    $api.Connect()
+    $null = Get-DesktopEndpoint ($api.GetFolder('\')) $env:AXIOM_UI_SID
+    $selectedSid = $env:AXIOM_UI_SID
+}
 Write-Host 'Axiom preinstalled desktop endpoint ready'
 $snapshot = Get-ToolSnapshot 'C:\DevTools\AutoSigning'
 # Bind both rounds without exporting either identifier to GitHub or future jobs.
-$binding = "$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$env:AXIOM_UI_SID/$env:AXIOM_RUN_SIGNER_DIGEST/$snapshot"
+$binding = "$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$selectedSid/$env:AXIOM_RUN_SIGNER_DIGEST/$snapshot"
 $hash = [Security.Cryptography.SHA256]::Create()
 $seal = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($binding)))
 $seal += "`n$snapshot"

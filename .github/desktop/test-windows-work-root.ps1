@@ -37,22 +37,9 @@ try {
     & git clone -q --no-hardlinks --local $source (Join-Path $env:GITHUB_WORKSPACE 'g42')
     if ($LASTEXITCODE) { throw 'fixture control clone failed' }
     $env:CONTROL_SHA = $env:GITHUB_SHA
-    # Copy the real scripts and override only host calls with synthetic local state.
-    $isolated = Join-Path $fixture 'isolated'; [IO.Directory]::CreateDirectory($isolated) | Out-Null
-    Copy-Item "$PSScriptRoot/windows-work-root.ps1","$PSScriptRoot/compatibility.ps1" $isolated
-    Add-Content -LiteralPath "$isolated/compatibility.ps1" -Value @'
-function Get-AxiomMachineDesktopSid { return $env:FIXTURE_MACHINE_SID }
-function Get-RxDesktopSid { if (!$env:FIXTURE_FALLBACK_SID) { throw 'missing identity' }; return $env:FIXTURE_FALLBACK_SID }
-function Initialize-AxiomConsole {}
-function Wait-AxiomConsole { return $true }
-function Get-SessionStatus($state) { $state.owner = $env:FIXTURE_SESSION_SID; return 'SESSION_CONFIRMED' }
-function Test-OrdinaryDesktop($sid) { return $true }
-'@
-    $workroot = Join-Path $isolated 'windows-work-root.ps1'
-    $env:AXIOM_UI_SID = ''; $env:FIXTURE_MACHINE_SID = ''
-    $env:FIXTURE_FALLBACK_SID = $ui.Value; $env:FIXTURE_SESSION_SID = $ui.Value
+    Remove-Item Env:AXIOM_UI_SID -ErrorAction SilentlyContinue
     $env:GITHUB_ENV = Join-Path $fixture 'env'; $env:GITHUB_OUTPUT = Join-Path $fixture 'output'
-    & $workroot create
+    & "$PSScriptRoot/windows-work-root.ps1" create
     $line = [IO.File]::ReadAllLines($env:GITHUB_ENV) | Where-Object { $_ -like 'AXIOM_WINDOWS_RUN_ROOT=*' }
     if (@($line).Count -ne 1) { throw 'missing workspace output' }
     $env:AXIOM_WINDOWS_RUN_ROOT = $line.Substring('AXIOM_WINDOWS_RUN_ROOT='.Length)
@@ -63,6 +50,36 @@ function Test-OrdinaryDesktop($sid) { return $true }
     $env:AXIOM_PRIVATE_DIRECTORY = Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'sdk-42'
     & "$PSScriptRoot/windows-private.ps1"
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $env:AXIOM_PRIVATE_DIRECTORY -PathType Container)) { throw 'private directory failed' }
+    # Exercise the real recipient resolver with isolated task and endpoint doubles.
+    . "$PSScriptRoot/desktop-recipient.ps1"
+    $endpointName = 'synthetic-endpoint'
+    $task = [pscustomobject]@{Definition=[pscustomobject]@{Principal=[pscustomobject]@{UserId=$ui.Value}}}
+    $folder = [pscustomobject]@{Task=$task}
+    $folder | Add-Member ScriptMethod GetTask { param($name) return $this.Task }
+    function Resolve-EndpointAccount($name) { if ($name -eq 'synthetic-user') { return $ui.Value }; throw 'unresolvable' }
+    function Get-DesktopEndpoint($folder,$sid) { if ($env:FIXTURE_REJECT_ENDPOINT -eq 'true') { throw 'endpoint unavailable' }; return $folder.Task }
+    Remove-Item Env:AXIOM_UI_SID -ErrorAction SilentlyContinue
+    if ((Get-AxiomDesktopRecipient $folder $current).Value -cne $ui.Value) { throw 'recipient SID failed' }
+    $task.Definition.Principal.UserId = 'synthetic-user'
+    if ((Get-AxiomDesktopRecipient $folder $current).Value -cne $ui.Value) { throw 'recipient name failed' }
+    $task.Definition.Principal.UserId = $extra.Value
+    if ((Get-AxiomDesktopRecipient $folder $current).Value -cne $extra.Value) { throw 'alternate recipient failed' }
+    foreach ($case in 'invalid','service','unavailable') {
+        $task.Definition.Principal.UserId = if ($case -eq 'service') { $current.Value } elseif ($case -eq 'invalid') { 'invalid-user' } else { $ui.Value }
+        $env:FIXTURE_REJECT_ENDPOINT = if ($case -eq 'unavailable') { 'true' } else { 'false' }
+        $rejected = $false
+        try { $null = Get-AxiomDesktopRecipient $folder $current } catch { $rejected = $true }
+        if (!$rejected) { throw "recipient rejection failed: $case" }
+    }
+    Remove-Item Env:FIXTURE_REJECT_ENDPOINT -ErrorAction SilentlyContinue
+    # A synthetic endpoint may traverse this root but receives no inheritable access.
+    . "$PSScriptRoot/workspace-access.ps1"
+    Grant-AxiomWorkspaceTraversal $env:AXIOM_WINDOWS_RUN_ROOT $ui
+    $rootRules = @((Get-Acl -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT).GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $ui.Value })
+    if ($rootRules.Count -ne 1 -or $rootRules[0].InheritanceFlags -ne 'None' -or
+        ($rootRules[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::ListDirectory)) { throw 'unsafe endpoint root access' }
+    $privateRules = @((Get-Acl -LiteralPath $env:AXIOM_PRIVATE_DIRECTORY).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $ui.Value })
+    if ($privateRules.Count) { throw 'endpoint inherited private access' }
     $env:AXIOM_PRIVATE_DIRECTORY = Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'sdk-43'
     & "$PSScriptRoot/windows-private.ps1"
     if ($LASTEXITCODE -eq 0 -or (Test-Path -LiteralPath $env:AXIOM_PRIVATE_DIRECTORY)) { throw 'foreign directory accepted' }
@@ -74,6 +91,10 @@ function Test-OrdinaryDesktop($sid) { return $true }
     foreach ($round in 'unsigned','signed') {
         [IO.File]::WriteAllText((Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'request.zip'), $round)
         [IO.File]::WriteAllText((Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'response.json'), '')
+        Grant-AxiomPacketFile (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'request.zip') 'ReadAndExecute' $current $ui
+        Grant-AxiomPacketFile (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'response.json') 'ReadAndExecute,Write' $current $ui
+        $requestRules = @((Get-Acl -LiteralPath (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'request.zip')).GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $ui.Value })
+        if ($requestRules.Count -ne 1 -or ($requestRules[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData)) { throw 'unsafe request access' }
         & "$mock/dispatch.ps1" -CleanupOnly
         if (!(Test-Path -LiteralPath (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'sdk-42')) -or
             (Test-Path -LiteralPath (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'request.zip'))) { throw 'packet cleanup failed' }
@@ -84,10 +105,10 @@ function Test-OrdinaryDesktop($sid) { return $true }
     $actual = [IO.Directory]::GetAccessControl($env:AXIOM_WINDOWS_RUN_ROOT)
     if (!$actual.AreAccessRulesProtected -or @($actual.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $extra.Value }).Count) { throw 'unsafe workspace inheritance' }
     $collision = $false
-    try { & $workroot create } catch { $collision = $true }
+    try { & "$PSScriptRoot/windows-work-root.ps1" create } catch { $collision = $true }
     if (!$collision) { throw 'workspace collision accepted' }
     $env:GITHUB_RUN_ATTEMPT = '2'; $wrong = $false
-    try { & $workroot cleanup } catch { $wrong = $true }
+    try { & "$PSScriptRoot/windows-work-root.ps1" cleanup } catch { $wrong = $true }
     if (!$wrong -or !(Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT)) { throw 'foreign cleanup accepted' }
     $env:GITHUB_RUN_ATTEMPT = '1'
     # Execute the real private-directory invocation expression with a rejecting child.
@@ -101,31 +122,20 @@ function Test-OrdinaryDesktop($sid) { return $true }
     $blocked = $false
     try { & "$reject/invoke.ps1" } catch { $blocked = $true }
     if (!$blocked -or (Test-Path -LiteralPath $env:AXIOM_SENTINEL)) { throw 'nonzero exit was ignored' }
-    & $workroot cleanup
+    & "$PSScriptRoot/windows-work-root.ps1" cleanup
     if (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT) { throw 'workspace cleanup failed' }
-    # Bad, missing, conflicting and foreign desktop identities fail before directory creation.
-    foreach ($case in 'missing','malformed','conflict','foreign') {
-        $env:AXIOM_UI_SID = ''; $env:FIXTURE_MACHINE_SID = ''
-        $env:FIXTURE_FALLBACK_SID = $ui.Value; $env:FIXTURE_SESSION_SID = $ui.Value
-        switch ($case) {
-            missing { $env:FIXTURE_FALLBACK_SID = '' }
-            malformed { $env:AXIOM_UI_SID = 'invalid' }
-            conflict { $env:AXIOM_UI_SID = $extra.Value; $env:FIXTURE_MACHINE_SID = $ui.Value }
-            foreign { $env:FIXTURE_SESSION_SID = $extra.Value }
-        }
-        $rejected = $false
-        try { & $workroot create } catch { $rejected = $true }
-        if (!$rejected -or (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT)) { throw "identity rejection failed: $case" }
-    }
-    $env:AXIOM_UI_SID = ''; $env:FIXTURE_MACHINE_SID = $ui.Value
-    $env:FIXTURE_FALLBACK_SID = ''; $env:FIXTURE_SESSION_SID = $ui.Value
-    & $workroot create
-    & $workroot cleanup
-    if (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT) { throw 'machine identity cleanup failed' }
-    $env:FIXTURE_MACHINE_SID = ''; $env:FIXTURE_FALLBACK_SID = $ui.Value
+    # Endpoint rejection cannot produce a packet, and the run root remains cleanable.
+    & "$PSScriptRoot/windows-work-root.ps1" create
+    $task.Definition.Principal.UserId = $ui.Value; $env:FIXTURE_REJECT_ENDPOINT = 'true'
+    $rejected = $false
+    try { $null = Get-AxiomDesktopRecipient $folder $current } catch { $rejected = $true }
+    if (!$rejected -or (Test-Path -LiteralPath (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'request.zip'))) { throw 'endpoint failure was accepted' }
+    Remove-Item Env:FIXTURE_REJECT_ENDPOINT -ErrorAction SilentlyContinue
+    & "$PSScriptRoot/windows-work-root.ps1" cleanup
+    if (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT) { throw 'failed endpoint cleanup failed' }
     $env:GITHUB_ENV = Join-Path $fixture 'missing/env'
     $failed = $false
-    try { & $workroot create } catch { $failed = $true }
+    try { & "$PSScriptRoot/windows-work-root.ps1" create } catch { $failed = $true }
     if (!$failed -or (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT)) { throw 'failed creation left workspace' }
     $global:LASTEXITCODE = 0
     Write-Output 'workspace=ok collision=rejected wrong-batch=rejected inherited-extra=excluded exit=rejected cleanup=removed failed-create=removed'

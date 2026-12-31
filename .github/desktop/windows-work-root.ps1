@@ -28,15 +28,6 @@ if ($Action -ceq 'cleanup') {
     if (Test-Path -LiteralPath $root) { throw 'Incomplete workspace cleanup' }
     return
 }
-# Resolve and verify the same desktop identity that readiness will recheck before signing.
-. "$PSScriptRoot/compatibility.ps1"
-$sid = Resolve-AxiomSetting $env:AXIOM_UI_SID (Get-AxiomMachineDesktopSid) { Get-RxDesktopSid }
-if ($sid -cnotmatch '^S-1-5-21-\d+-\d+-\d+-\d+$') { throw 'Invalid desktop identity' }
-Initialize-AxiomConsole
-$state = @{}
-if (!(Wait-AxiomConsole) -or (Get-SessionStatus $state) -cne 'SESSION_CONFIRMED' -or
-    $state.owner -cne $sid -or !(Test-OrdinaryDesktop $sid) -or
-    $sid -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { throw 'Desktop identity unavailable' }
 # CreateDirectoryW is atomic and fails if a file or directory already exists.
 Add-Type -TypeDefinition @'
 using System;
@@ -53,8 +44,6 @@ $acl = [Security.AccessControl.DirectorySecurity]::new()
 $acl.SetAccessRuleProtection($true, $false)
 $current = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $acl.SetOwner($current)
-$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-    [Security.Principal.SecurityIdentifier]::new($sid), 'ReadAndExecute', 'None', 'None', 'Allow'))
 foreach ($sid in @($current.Value, 'S-1-5-18', 'S-1-5-32-544') | Select-Object -Unique) {
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
         [Security.Principal.SecurityIdentifier]::new($sid), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
