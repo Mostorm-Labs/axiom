@@ -8,7 +8,7 @@ import {stageWebConsumer} from './web_consumer_files.mjs';
 
 const root=path.resolve(process.argv[3]);
 await stageWebConsumer(path.resolve(process.argv[2]),root);
-await fs.writeFile(path.join(root,'interaction-test.html'),`<!doctype html><style>body{margin:0}#board,#source{width:800px;height:600px}#source{position:absolute;left:1000px;top:0}</style><div id="board"></div><div id="source"></div><script type="module">window.createRuntime=(await import('./axiom.mjs')).createRuntime;window.ready=true;</script>`);
+await fs.writeFile(path.join(root,'interaction-test.html'),`<!doctype html><style>body{margin:0}#board,#source{width:800px;height:600px}#source{position:absolute;left:1000px;top:0}</style><div id="board"></div><div id="source"></div><script type="module">const sdk=await import('./axiom.mjs');window.createRuntime=sdk.createRuntime;window.createController=sdk.createController;window.ready=true;</script>`);
 const server=http.createServer(async(req,res)=>{try{const file=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep))throw Error('path');res.setHeader('Cross-Origin-Opener-Policy','same-origin');res.setHeader('Cross-Origin-Embedder-Policy','require-corp');res.setHeader('Content-Type',file.endsWith('.wasm')?'application/wasm':file.endsWith('.mjs')?'text/javascript':file.endsWith('.html')?'text/html':'application/octet-stream');res.end(await fs.readFile(file));}catch{res.writeHead(404).end();}});
 let browser;
 try {
@@ -31,19 +31,23 @@ try {
    const inner=(await src.groupObjects({objectIds:[a,b],generation:src.readState().generation})).objectId;
    const c=(await src.createShape({kind:'rectangle',bounds:{x:650,y:350,width:50,height:40}})).objectId;
    window.group=(await src.groupObjects({objectIds:[inner,c],generation:src.readState().generation})).objectId;
+   const recoveryFrontier=[8,1,16,1,24,1],documentRevision='1';
+   const snapshot=await src.captureSnapshot({generation:src.readState().generation,documentRevision,recoveryFrontier});
+   window.checkpoint={bytes:snapshot.bytes,metadata:{documentRevision,recoveryFrontier,checkpointDigest:snapshot.checkpointDigest,resourceBinding:'55'}};
    window.drain=()=>{let p,c=null,out=[];while((p=src.data.readNext(c))){out.push({operationId:p.operationId,bytes:p.bytes});c=p;}if(c)src.data.release(c);return out;};
    window.seed=drain();return {invalid,shape,bottom:lowerShape,top:upperShape,ink,rotRect,group,seed:seed.length};
  });
  assert.equal(initial.invalid,'INVALID_ARGUMENT');assert.equal(initial.seed,12);
- const open=async mode=>page.evaluate(async mode=>{
+ const open=async (mode,restore=false)=>page.evaluate(async ({mode,restore})=>{
    if(window.r) {const latest=r.data.status().latest;if(latest)r.data.release(latest);await r.close();}window.ops=[];window.states=[];
    const opts={mount:document.querySelector('#board'),documentId:'b'.repeat(32),permission:'localSingleUser',onOperation:b=>ops.push([...b])};
    if(mode!==null)opts.interactionMode=mode;
+   if(restore)opts.restore=checkpoint;
    window.r=await createRuntime(opts);r.data.attach();r.subscribeState(s=>states.push(s));
-   const applied=await r.applyReplayOperations(seed);if(applied.some(x=>!x.ok))throw Error(JSON.stringify(applied));
+   if(!restore){const applied=await r.applyReplayOperations(seed);if(applied.some(x=>!x.ok))throw Error(JSON.stringify(applied));}
    if(mode!=='view')await r.selectTool('select');
    return r.readState();
- },mode);
+ },{mode,restore});
  const edit=await open(null);assert.equal(edit.interactionMode,'edit');
  const points=[[158,161],[350,155],[324,124],[302,102],[150,350],[470,370],[140,240],[102,202]];
  const capturePoints=async()=>{const result=[];for(const [x,y] of points){await page.mouse.click(20,20);await page.waitForFunction(()=>r.readSelection().count===0);await page.mouse.click(x,y);await page.waitForTimeout(80);result.push(await page.evaluate(()=>{const s=r.readSelection();return {roots:s.roots,bounds:s.bounds};}));}return result;};
@@ -55,10 +59,14 @@ try {
  await page.evaluate(()=>r.multi.setPermission('contextUnavailable'));
  const editBefore=await page.evaluate(()=>({shape:r.readShape(shape),generation:r.readState().generation}));
  await page.mouse.move(158,161);await page.mouse.down();await page.mouse.move(190,190,{steps:8});await page.mouse.up();
+ await page.waitForFunction(()=>{const s=r.readState();return !s.activeContacts&&!s.pending?.intents.length&&s.generation===s.lastCommit.presentedGeneration;});
  const editAfter=await page.evaluate(()=>({shape:r.readShape(shape),generation:r.readState().generation}));
  assert.notDeepEqual(editAfter.shape.transform,editBefore.shape.transform);assert.notEqual(editAfter.generation,editBefore.generation);
  await page.evaluate(async()=>{await r.multi.setPermission('localSingleUser');await r.undo();});assert.deepEqual((await page.evaluate(()=>r.readShape(shape))).transform,editBefore.shape.transform);
- await open('inspect');const inspectHits=await capturePoints();assert.deepEqual(inspectHits,editHits);assert.deepEqual(await captureRegion(),editRegion);
+ await open('inspect',true);const inspectHits=await capturePoints();assert.deepEqual(inspectHits,editHits);assert.deepEqual(await captureRegion(),editRegion);
+ await page.evaluate(async()=>{await src.orderObjects({objectIds:[lowerShape],placement:'front',generation:src.readState().generation});await r.applyRemoteOperations(drain());});
+ await page.mouse.click(20,20);await page.waitForFunction(()=>r.readSelection().count===0);await page.mouse.click(350,155);await page.waitForFunction(()=>r.readSelection().roots[0]===lowerShape);
+ await page.evaluate(async()=>{await src.orderObjects({objectIds:[lowerShape],placement:'back',generation:src.readState().generation});await r.applyRemoteOperations(drain());});
  await page.mouse.click(158,161);await page.waitForFunction(()=>r.readSelection().roots[0]===shape);
  const editSelection=editHits[0];
  const inspected=await page.evaluate(()=>({selection:r.readSelection(),shape:r.readShape(shape),state:r.readState()}));
@@ -77,11 +85,16 @@ try {
      reject(r.pasteObjects(copied.bytes)),reject(r.cutSelection(copied.stamp)),reject(r.text.edit(shape)),
      reject(r.groupObjects({objectIds:[lowerShape,upperShape],generation:s.generation})),
      reject(r.styleObjects({objectIds:[shape],generation:s.generation,patch:{opacity:.5}})),
-     reject(r.submitStroke({brush:{size:4,color:[0,0,0,1]},samples:[{x:10,y:10,tMs:0},{x:20,y:20,tMs:10}]}))
+     reject(r.submitStroke({brush:{size:4,color:[0,0,0,1]},samples:[{x:10,y:10,tMs:0},{x:20,y:20,tMs:10}]})),
+     reject(r.importImage(new Uint8Array([1,2,3]),'image/png')),
+     reject(r.createVectorPath({commands:[{op:'move',point:[0,0]},{op:'line',point:[10,10]}]})),
+     reject(r.updateTextObject({objectId:shape,content:'blocked',generation:s.generation})),
+     reject(r.clearInk()),reject(r.text.replace('blocked'))
    ]);await r.multi.setPermission('contextUnavailable');await r.multi.setPermission('localSingleUser');
+   codes.push(await reject(r.deleteObjects({objectIds:[shape],generation:s.generation})));
    return {codes,state:r.readState(),shape:r.readShape(shape),ops:ops.length};
  });
- assert.deepEqual(denied.codes,Array(11).fill('PERMISSION_DENIED'));assert.equal(denied.state.generation,inspected.state.generation);assert.deepEqual(denied.shape,inspected.shape);assert.equal(denied.ops,0);
+ assert.deepEqual(denied.codes,Array(17).fill('PERMISSION_DENIED'));assert.equal(denied.state.generation,inspected.state.generation);assert.deepEqual(denied.shape,inspected.shape);assert.equal(denied.ops,0);
  const cameraBeforeEscape=await page.evaluate(()=>r.readState().camera);await page.keyboard.press('Escape');await page.waitForFunction(()=>r.readSelection().count===0);assert.deepEqual(await page.evaluate(()=>r.readState().camera),cameraBeforeEscape);
  await page.mouse.click(158,161);await page.waitForFunction(()=>r.readSelection().roots[0]===shape);
  const moved=await page.evaluate(async()=>{await r.dispatchEvents();const count=states.length,before=r.readSelection().bounds;await src.transformObjects({objectIds:[shape],matrix:[1,0,0,1,25,0],generation:src.readState().generation});const results=await r.applyRemoteOperations(drain());await r.dispatchEvents();return {before,after:r.readSelection().bounds,roots:r.readSelection().roots,results,ops:ops.length,notified:states.length>count};});
@@ -92,6 +105,8 @@ try {
  assert.ok(removed.results.every(x=>x.ok));assert.deepEqual(removed.selection.roots,[initial.bottom]);assert.equal(removed.ops,0);assert.equal(removed.notified,true);
  const finalDelete=await page.evaluate(async()=>{await src.deleteObjects({objectIds:[lowerShape],generation:src.readState().generation});await r.applyRemoteOperations(drain());return r.readSelection().count;});assert.equal(finalDelete,0);
  const view=await open('view');assert.equal(view.interactionMode,'view');assert.equal(view.tool,3);
+ const viewDenied=await page.evaluate(async()=>Promise.all([r.selectSection(shape).then(()=>null,e=>e.code),r.setSelectionMode('rectangle').then(()=>null,e=>e.code)]));
+ assert.deepEqual(viewDenied,['PERMISSION_DENIED','PERMISSION_DENIED']);
  await page.mouse.click(158,161);await page.mouse.move(158,161);await page.mouse.down();await page.mouse.move(200,180,{steps:5});await page.mouse.up();
  assert.equal(await page.evaluate(()=>r.readSelection().count),0);
  const cdp=await page.context().newCDPSession(page);
@@ -109,6 +124,7 @@ try {
    const after=await page.evaluate(()=>({state:r.readState(),ops:ops.length}));
    assert.notEqual(after.state.camera.y,zoomed.camera.y,`${mode} wheel`);assert.equal(after.state.generation,before.generation);assert.equal(after.ops,0);
  }
- await page.evaluate(async()=>{await r.close();const latest=src.data.status().latest;if(latest)src.data.release(latest);await src.close();});
+ const controller=await page.evaluate(async()=>{await r.close();const latest=src.data.status().latest;if(latest)src.data.release(latest);await src.close();const c=await createController({mount:document.querySelector('#board'),interactionMode:'inspect'});try{return (await c.readState()).interactionMode;}finally{await c.close();}});
+ assert.equal(controller,'inspect');
  console.log('interaction mode Web/WASM regression passed');
 } finally {await browser?.close();await new Promise(r=>server.close(r));}

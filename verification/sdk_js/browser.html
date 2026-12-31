@@ -169,6 +169,33 @@ try {
   try{await resources.resources.publish(token,new Uint8Array([2]));throw Error('bad hash accepted');}catch(e){assert(e.code==='RESOURCE_REJECTED','resource hash mismatch rejection');}
   await resources.resources.publish(token,new Uint8Array([1]));assert(resources.resources.receipt(resourceId).state===1,'real byte validation receipt');
   await resources.close();
+  // Creation-time interaction policy must be exercised by the ordinary Web
+  // consumer acceptance suite with this build's actual WASM.
+  const modeDocument='03ff'.padStart(32,'0');
+  const seed=await createRuntime({mount:document.getElementById('one'),documentId:modeDocument,permission:'localSingleUser'});
+  seed.data.attach();
+  const modeShape=(await seed.createShape({kind:'ellipse',bounds:{x:40,y:40,width:100,height:80}})).objectId;
+  const modePacket=seed.data.readNext();assert(!!modePacket,'interaction fixture operation');
+  const modeOps=[];
+  const inspect=await createRuntime({mount:document.getElementById('two'),documentId:modeDocument,permission:'localSingleUser',interactionMode:'inspect',onOperation:bytes=>modeOps.push(bytes)});
+  await inspect.applyReplayOperation(modePacket.bytes);await inspect.selectTool('select');
+  const tap=async(runtime,x,y)=>{const c=runtime.canvas,r=c.getBoundingClientRect();c.setPointerCapture=()=>{};c.hasPointerCapture=()=>false;
+    for(const type of ['pointerdown','pointerup']){c.dispatchEvent(new PointerEvent(type,{pointerId:9,pointerType:'mouse',clientX:r.left+x,clientY:r.top+y,buttons:type==='pointerup'?0:1,bubbles:true,cancelable:true}));await pause();}};
+  await tap(inspect,90,80);await until(()=>inspect.readSelection().count===1,'inspect selection');
+  const modeBefore=inspect.readState(),shapeBefore=inspect.readShape(modeShape);
+  await draw(inspect,90,80,30,30);
+  const modeAfter=inspect.readState();
+  assert(modeAfter.interactionMode==='inspect' && modeAfter.selected[0]===modeShape &&
+    modeAfter.generation===modeBefore.generation && JSON.stringify(inspect.readShape(modeShape))===JSON.stringify(shapeBefore) &&
+    !modeAfter.canUndo && !modeAfter.canRedo && modeOps.length===0,'inspect selects without local writes or history');
+  await inspect.multi.setPermission('contextUnavailable');await inspect.multi.setPermission('localSingleUser');
+  try{await inspect.deleteObjects({objectIds:[modeShape],generation:modeAfter.generation});throw Error('readonly write accepted');}
+  catch(e){assert(e.code==='PERMISSION_DENIED','interaction mode remains restrictive after multi permission change');}
+  await inspect.close();
+  const view=await createRuntime({mount:document.getElementById('two'),documentId:modeDocument,interactionMode:'view'});
+  await view.applyReplayOperation(modePacket.bytes);await tap(view,90,80);
+  assert(view.readState().interactionMode==='view' && view.readSelection().count===0,'view retains empty local selection');
+  await view.close();seed.data.release(modePacket);await seed.close();
   try{await createRuntime({mount:document.getElementById('two'),documentId:'01ff'.padStart(32,'0'),restore:{bytes:new Uint8Array([0]),metadata:{documentRevision:'1',recoveryFrontier:[],checkpointDigest:[],resourceBinding:'1'}}});throw Error('bad restore accepted');}
   catch(e){assert(e.code==='OPEN_REJECTED','malformed checkpoint rejects');}
   assert(document.getElementById('one').children.length===0 && document.getElementById('two').children.length===0,'DOM disposal');
