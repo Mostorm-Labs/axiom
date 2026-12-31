@@ -22,9 +22,10 @@ try {
  const [runtime,mount]=await make();const layer=runtime.overlays.createLayer();
  const vector=await runtime.createVectorPath({commands:[
   {op:'move',point:[20,30]},{op:'line',point:[80,30]},{op:'quad',control:[110,60],point:[80,90]},{op:'close'},
-  {op:'move',point:[140,40]},{op:'cubic',control1:[160,0],control2:[200,0],point:[220,40]},{op:'line',point:[140,40]},{op:'close'}]});
+  {op:'move',point:[140,40]},{op:'cubic',control1:[160,0],control2:[200,0],point:[220,40]},{op:'line',point:[140,40]},{op:'close'},
+  {op:'move',point:[260,40]},{op:'line',point:[300,40]},{op:'line',point:[280,80]}]});
  layer.set({id:'vector',type:'highlight',ids:[vector.objectId],color:'#00ee00'});
- await until(()=>green(runtime,95,60)&&green(runtime,180,10),'multi-path curves');
+ await until(()=>green(runtime,95,60)&&green(runtime,180,10)&&green(runtime,270,60),'multi-path curves and implicit close');
  assert(!green(runtime,20,10),'vector uses curves instead of world box');
  const moved=await retry(()=>runtime.transformObjects({objectIds:[vector.objectId],matrix:[1,0,0,1,10,10],generation:runtime.readState().generation}));
  await until(()=>green(runtime,105,70)&&!green(runtime,95,60),'path updates after transform');

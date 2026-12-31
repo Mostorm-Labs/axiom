@@ -390,6 +390,18 @@ std::shared_ptr<const TemporaryNativeOutline> makeTemporaryNativeOutline(const R
             else if (!unite(body,part)) return {};
         }
         if (body.isEmpty() || !body.isFinite()) return {};
+        if (const auto* vector = std::get_if<semantic::VectorPathContent>(&record.content.get())) {
+            bool open = false, active = false;
+            for (const auto& command : vector->geometry.commands) {
+                if (std::holds_alternative<semantic::MoveTo>(command)) { open = open || active; active = true; }
+                else if (std::holds_alternative<semantic::ClosePath>(command)) active = false;
+                else active = true;
+            }
+            if (open || active) {
+                const auto closed=Simplify(body);if (!closed) return {};
+                body=*closed;
+            }
+        }
         return std::make_shared<const TemporaryNativeOutline>(std::move(body));
     } catch (...) { return {}; }
 }

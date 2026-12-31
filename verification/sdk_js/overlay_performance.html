@@ -30,6 +30,23 @@ try {
     return {frames:intervals.length,frameP50Ms:percentile(intervals,.5),frameP95Ms:percentile(intervals,.95),frameMaxMs:Math.max(...intervals),updates:calls.length,setP95Ms:percentile(calls,.95),jsHeapBytes:performance.memory?.usedJSHeapSize??null};
   };
   for(const n of [1,3,256])data[n]=await run(n);
+  console.error('AXIOM_OVERLAY_PHASE complex-labels');
+  const complex=await runtime.createVectorPath({commands:[
+    {op:'move',point:[40,40]},{op:'cubic',control1:[60,0],control2:[120,90],point:[150,30]},
+    {op:'quad',control:[190,100],point:[120,150]},{op:'line',point:[40,140]},{op:'close'},
+    {op:'move',point:[70,60]},{op:'line',point:[90,60]},{op:'line',point:[80,80]},{op:'close'}]});
+  const other=runtime.overlays.createLayer();
+  layer.set({id:'complex',type:'highlight',ids:[complex.objectId],color:'#cc0033'});
+  other.set({id:'complex',type:'highlight',ids:[complex.objectId],color:'#3355ee'});
+  await wait(300);
+  {
+    const intervals=[],calls=[];let last=performance.now(),running=true;
+    const frame=t=>{intervals.push(t-last);last=t;if(running)requestAnimationFrame(frame);};requestAnimationFrame(frame);
+    const timer=setInterval(()=>{for(let i=0;i<20;i++){const t=performance.now();layer.set({id:'cursor:'+i,type:'cursor',position:{x:300+i*3,y:250+(i%3)*3},color:'#ee1122',label:'A dense, long overlay label '+i});calls.push(performance.now()-t);}},50);
+    await wait(2100);clearInterval(timer);running=false;
+    data.complexLabels={frames:intervals.length,frameP50Ms:percentile(intervals,.5),frameP95Ms:percentile(intervals,.95),frameMaxMs:Math.max(...intervals),updates:calls.length,setP95Ms:percentile(calls,.95),jsHeapBytes:performance.memory?.usedJSHeapSize??null};
+  }
+  other.dispose();layer.remove('complex');
   console.error('AXIOM_OVERLAY_PHASE unrelated');
   await runtime.createShape({kind:'rectangle',bounds:{x:9000,y:9000,width:10,height:10}});
   const highlighted=()=>{const c=runtime.canvas,g=c.getContext('webgl2'),p=new Uint8Array(4),f=g.getParameter(g.FRAMEBUFFER_BINDING),d=devicePixelRatio||1;let yes=false;

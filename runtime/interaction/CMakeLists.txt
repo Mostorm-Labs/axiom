@@ -52,6 +52,10 @@ add_library(canvas_runtime_editor STATIC
     src/canvas_connector_edit.cpp
     src/canvas_connector_routing.cpp
     src/brush_commit_adapter.cpp)
+option(AXIOM_OVERLAY_DIAGNOSTICS "Enable private temporary-overlay preparation diagnostics" OFF)
+if(AXIOM_OVERLAY_DIAGNOSTICS)
+    set_property(SOURCE src/canvas_temporary_overlay.cpp APPEND PROPERTY COMPILE_DEFINITIONS AXIOM_ENABLE_FRAME_TIMING=1)
+endif()
 if(MSVC)
     set_property(SOURCE src/canvas_section_commands.cpp APPEND PROPERTY COMPILE_OPTIONS /fp:strict)
 else()

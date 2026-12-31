@@ -119,13 +119,14 @@ void CanvasEditingRuntime::refreshTemporaryBounds() {
 bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
   const auto revision = sceneRevision();
   const bool transforming = !transformOverrides_.empty();
+  const float labelWidth=std::max(1.0F,std::min(220.0F,surface_.logicalWidth-16.0F));
   if (!transforming && !temporaryOverlaysDirty_ && temporaryOverlaySceneRevision_ == revision &&
-      temporaryOverlayResourceEpoch_ == presentationResourceEpoch_) return true;
+      temporaryOverlayResourceEpoch_ == presentationResourceEpoch_ && temporaryOverlayLabelWidth_ == labelWidth) return true;
   try {
   render::TemporaryBoundsList values;
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
   const auto started=std::chrono::steady_clock::now();
-  std::size_t lookups=0, transformed=0, vectorAllocations=0, vectorBytes=0, marks=0;
+  std::size_t lookups=0, transformed=0, vectorAllocations=0, vectorBytes=0, marks=0, outlineBuilds=0, outlineReuses=0;
 #endif
   const auto append = [&](render::TemporaryBounds item) {
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
@@ -147,11 +148,9 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
       std::shared_ptr<const text::TextLayoutSnapshot> label;
       if (mark.label && !mark.label->empty() && textLayoutService_) {
         auto& cached = temporaryLabels_[{id,key}];
-        if (cached.text != *mark.label || cached.epoch != presentationResourceEpoch_ || !cached.layout) {
-          semantic::SectionContent display;
-          display.boundary.width = 240;
-          display.title = *mark.label;
-          cached = {*mark.label,presentationResourceEpoch_,textLayoutService_->resolveSectionTitle({},display)};
+        if (cached.text != *mark.label || cached.epoch != presentationResourceEpoch_ || cached.width != labelWidth || !cached.layout) {
+          cached = {*mark.label,presentationResourceEpoch_,labelWidth,
+                    textLayoutService_->resolveTemporaryOverlayLabel(*mark.label,labelWidth)};
         }
         label = cached.layout;
       }
@@ -218,8 +217,33 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
               const auto oldCapacity=bounds.capacity();
 #endif
-              auto contour = objectContour(*record, pose ? *pose : record->transform);
-              bounds.push_back({world.left,world.top,world.right,world.bottom,0,false,nullptr,std::move(contour)});
+              const auto& worldPose = pose ? *pose : record->transform;
+              const auto content = record->content.shared();
+              const auto masks = record->eraseMasks.storage();
+              auto& previous = temporaryObjectContours_[objectId];
+              auto contour = previous.contour.lock();
+              const bool sameGeometry = contour && content && previous.content.lock() == content &&
+                  previous.hasMaskStorage == static_cast<bool>(masks) && (!masks || previous.masks.lock() == masks) &&
+                  previous.kind == record->kind && previous.properties == record->properties &&
+                  previous.derived == record->derivedGeometry && previous.visualBounds == record->visualBounds;
+              if (sameGeometry) {
+#if defined(AXIOM_ENABLE_FRAME_TIMING)
+                ++outlineReuses;
+#endif
+                if (previous.pose != worldPose) {
+                  auto moved = std::make_shared<render::TemporaryContour>(*contour);
+                  moved->transform = worldPose;
+                  contour = std::move(moved);
+                }
+              } else {
+#if defined(AXIOM_ENABLE_FRAME_TIMING)
+                ++outlineBuilds;
+#endif
+                contour = objectContour(*record, worldPose);
+              }
+              if (contour) previous = {content,masks,static_cast<bool>(masks),record->kind,record->properties,
+                                       record->derivedGeometry,record->visualBounds,worldPose,contour};
+              bounds.push_back({world.left,world.top,world.right,world.bottom,0,false,nullptr,std::move(contour),objectId});
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
               if(bounds.capacity()!=oldCapacity){++vectorAllocations;vectorBytes+=bounds.capacity()*sizeof(render::TemporaryBounds);}
 #endif
@@ -252,18 +276,22 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
     const auto* highlight=mark==layer->second.marks.end()?nullptr:std::get_if<OverlayHighlight>(&mark->second.content);
     return !highlight || highlight->ids!=entry.second.ids;
   });
+  std::map<foundation::ObjectId,std::uint32_t> lanes;
+  for (auto& item : values) if (item.target) item.lane = lanes[*item.target]++;
   skiaRenderer_.setTemporaryBounds(values);
   {
     std::lock_guard lock(previewRenderMutex_);
     previewRenderer_.setTemporaryBounds(std::move(values));
   }
+  std::erase_if(temporaryObjectContours_,[](const auto& entry){return entry.second.contour.expired();});
   temporaryOverlaySceneRevision_ = transforming ? std::numeric_limits<std::uint64_t>::max() : revision;
   temporaryOverlayResourceEpoch_ = presentationResourceEpoch_;
+  temporaryOverlayLabelWidth_ = labelWidth;
   temporaryOverlaysDirty_ = false;
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
   const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-started).count();
-  std::fprintf(stderr,"AXIOM_OVERLAY_DIAGNOSTIC {\"layers\":%zu,\"marks\":%zu,\"highlight_cache\":%zu,\"label_cache\":%zu,\"lookups\":%zu,\"transformed_bounds\":%zu,\"vector_allocations\":%zu,\"vector_bytes\":%zu,\"elapsed_ns\":%lld}\n",
-               temporaryOverlays_.layers().size(),marks,temporaryHighlights_.size(),temporaryLabels_.size(),lookups,transformed,vectorAllocations,vectorBytes,static_cast<long long>(elapsed));
+  std::fprintf(stderr,"AXIOM_OVERLAY_DIAGNOSTIC {\"layers\":%zu,\"marks\":%zu,\"highlight_cache\":%zu,\"label_cache\":%zu,\"lookups\":%zu,\"transformed_bounds\":%zu,\"vector_allocations\":%zu,\"vector_bytes\":%zu,\"outline_cache\":%zu,\"outline_builds\":%zu,\"outline_reuses\":%zu,\"elapsed_ns\":%lld}\n",
+               temporaryOverlays_.layers().size(),marks,temporaryHighlights_.size(),temporaryLabels_.size(),lookups,transformed,vectorAllocations,vectorBytes,temporaryObjectContours_.size(),outlineBuilds,outlineReuses,static_cast<long long>(elapsed));
 #endif
   return true;
   } catch (...) { return false; }

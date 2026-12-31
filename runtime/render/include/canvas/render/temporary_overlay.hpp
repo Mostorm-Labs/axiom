@@ -2,6 +2,8 @@
 #include "canvas/semantic/semantic_geometry.hpp"
 #include "canvas/render/internal/temporary_outline.hpp"
 #include "canvas/semantic/object_record.hpp"
+#include "canvas/foundation/object_id.hpp"
+#include <optional>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -22,6 +24,8 @@ struct TemporaryBounds final {
     bool cursor = false;
     std::shared_ptr<const text::TextLayoutSnapshot> label;
     std::shared_ptr<const TemporaryContour> contour = {};
+    std::optional<foundation::ObjectId> target = std::nullopt;
+    std::uint32_t lane = 0;
 };
 using TemporaryBoundsList = std::vector<TemporaryBounds>;
 } // namespace canvas::render

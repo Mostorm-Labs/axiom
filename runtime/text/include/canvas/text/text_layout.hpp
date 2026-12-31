@@ -132,6 +132,9 @@ class RichTextLayoutService final {
     resolveTable(foundation::ObjectId, const semantic::TableContent&);
     [[nodiscard]] std::shared_ptr<const TextLayoutSnapshot>
     resolveSectionTitle(foundation::ObjectId, const semantic::SectionContent&, bool expanded = false);
+    // Temporary overlay metadata: bounded multiline layout with native ellipsis.
+    [[nodiscard]] std::shared_ptr<const TextLayoutSnapshot>
+    resolveTemporaryOverlayLabel(std::string_view, float width);
     [[nodiscard]] std::shared_ptr<const TextLayoutSnapshot>
     resolveNatural(foundation::ObjectId, const semantic::RichTextContent&);
     [[nodiscard]] std::shared_ptr<const TextLayoutSnapshot>

@@ -1,5 +1,6 @@
 #include "canvas/render/skia_renderer.hpp"
 #include "canvas/render/skia_surface_provider.hpp"
+#include "../src/temporary_overlay_layout.hpp"
 
 #include <cassert>
 #include <cstdlib>
@@ -86,6 +87,32 @@ int main() {
                                  {4,40,20,54,0x00ee00,false,nullptr}});
     renderBackground();
     assert(greenNear(30,10) && !greenNear(10,10) && greenNear(4,47));
+    const auto target=canvas::foundation::ObjectId::fromUint64(42);
+    renderer.setTemporaryBounds({{10,10,50,30,0xee1122,false,nullptr,oval,target,0},
+                                 {10,10,50,30,0x00ee00,false,nullptr,oval,target,1}});
+    renderBackground();
+    const auto pixelIs=[&](unsigned x,unsigned y,bool wantRed) {
+        const auto i=(y*64U+x)*4U;
+        return wantRed ? backgroundPixels[i]>180 && backgroundPixels[i+1]<90 && backgroundPixels[i+2]<90
+                       : backgroundPixels[i]<90 && backgroundPixels[i+1]>180 && backgroundPixels[i+2]<90;
+    };
+    assert(pixelIs(30,9,true) && pixelIs(30,6,false));
+    renderer.setTemporaryBounds({{10,10,50,30,0x00ee00,false,nullptr,oval,target,0}});
+    renderBackground();assert(pixelIs(30,9,false));
+    using canvas::render::internal::TemporaryLabelRequest;
+    using canvas::render::internal::TemporaryLayoutRect;
+    const std::vector<TemporaryLabelRequest> labels{{195,145,110,50,true},{200,150,110,50,true},
+                                                     {205,155,110,50,true},{395,295,120,45,true}};
+    const std::vector<TemporaryLayoutRect> tips{{192,142,213,166},{197,147,218,171},
+                                                 {202,152,223,176},{392,292,400,300}};
+    const auto placements=canvas::render::internal::placeTemporaryLabels(labels,tips,400,300);
+    assert(placements==canvas::render::internal::placeTemporaryLabels(labels,tips,400,300));
+    for (std::size_t i=0;i<placements.size();++i) {
+        assert(placements[i]);const auto& a=*placements[i];
+        assert(a.left>=0 && a.top>=0 && a.right<=400 && a.bottom<=300);
+        for (const auto& tip:tips) assert(!canvas::render::internal::temporaryRectsIntersect(a,tip));
+        for (std::size_t j=0;j<i;++j) assert(!canvas::render::internal::temporaryRectsIntersect(a,*placements[j]));
+    }
     auto rotated=std::make_shared<TemporaryContour>();
     constexpr double q=0.7071067811865476;
     rotated->transform={q,q,-q,q,32-5*q,32-15*q};

@@ -1408,6 +1408,12 @@ back. Missing or hidden objects
 are skipped until visible. Zero-width or zero-height bounds are accepted. Marks do
 not participate in hit testing or document operations.
 
+Highlights of the same object in different marks or layers use separate screen-space
+outline bands. Labels wrap to at most three lines and are shortened with an ellipsis
+when necessary. Their placement avoids other labels and cursor tips and stays inside
+the viewport. If no non-overlapping position is available, the label is omitted for
+that frame; the mark itself remains visible.
+
 `set` replaces the whole mark with that ID in its layer, including across types.
 Input is copied; invalid input leaves the previous mark intact. `remove(id)`, `clear()`
 and `setVisible(boolean)` affect only their layer. A hidden layer still accepts updates.
