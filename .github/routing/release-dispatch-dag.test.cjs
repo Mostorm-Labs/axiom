@@ -26,7 +26,7 @@ const inputs={publish_release:true,reviewed_sha:sha,protocol_validate:false,prot
   browser_probe_only:false,web_preview:'off'}
 const vars={}
 const success={result:'success',outputs:{}}
-const needs={source:{result:'skipped'},'source-auto':success,credentials:{...success,outputs:{admission:'proof'}},
+const needs={source:{result:'skipped'},'source-auto':success,'source-gate':success,credentials:{...success,outputs:{admission:'proof'}},
   identity:{...success,outputs:{recipient:'public',target:'hosted',apple:'03',include_mcp:'false',direct:'true'}},
   'mac-owner':{...success,outputs:{owner:'hosted',selector:'"ubuntu-24.04"',policy:'hosted'}},
   build:{...success,outputs:{web_packet:'1:abc'}},'build-windows':{...success,outputs:{windows_packet:'2:abc'}},
@@ -132,6 +132,10 @@ test('native retry reaches only the intended 03 producer and rejects wrong ident
   const context={github:{...github,run_number:17,triggering_actor:'bob'},
     inputs:{owner:'hosted',target:'03',recipient:'public',reviewed_sha:sha,release_build_number:'17',role:'',lane:''},vars:{},needs}
   assert.equal(evaluate(job('rn-execute','native'),context),true)
+  assert.equal(evaluate(job('rn-execute','native'),{...context,skippedAncestor:true}),true)
+  assert.equal(evaluate(job('rn-execute','native'),{...context,cancelled:true}),false)
+  for (const result of ['failure','cancelled','skipped'])
+    assert.equal(evaluate(job('rn-execute','native'),{...context,needs:{...needs,'source-gate':{result}}}),false)
   for (const patch of [{target:'02'},{recipient:''},{reviewed_sha:'b'.repeat(40)},{release_build_number:'18'}])
     assert.equal(evaluate(job('rn-execute','native'),{...context,inputs:{...context.inputs,...patch}}),false)
   assert.equal(evaluate(job('rn-execute','native'),{...context,github:{...context.github,event_name:'pull_request'}}),false)
