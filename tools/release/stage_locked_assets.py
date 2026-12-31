@@ -125,7 +125,12 @@ def stage(semantic, skia):
     host = {'darwin':'macos-universal','win32':'windows-x64','linux':'linux-x86_64'}[sys.platform]
     sem = json.loads((REPO/'semantic-sdk.lock.json').read_text())
     gpu = json.loads((REPO/'r1-full-skia-sdk.lock.json').read_text())
-    mirror = Path(os.environ['RUNNER_TEMP'])/('mirror-'+os.environ['GITHUB_RUN_ID'])
+    base = Path(os.environ['RUNNER_TEMP'])
+    if sys.platform == 'win32' and os.getenv('GITHUB_JOB') == 'build-windows':
+        import runpy
+        directory = runpy.run_path(str(Path(__file__).with_name('windows_work_root.py')))['directory']
+        base = directory()
+    mirror = base / ('mirror-' + os.environ['GITHUB_RUN_ID'])
     cache = trusted_cache()
     tag = sem['releaseTag']
     index = stage_one(mirror / tag, tag, sem['indexAsset'], sem['indexSha256'], cache)

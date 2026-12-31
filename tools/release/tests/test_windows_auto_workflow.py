@@ -30,7 +30,7 @@ $script:calls = 0
 function global:python {
     $script:calls++
     if ($env:GH_TOKEN -cne 'synthetic-token' -or $env:ADMISSION_TOKEN -or
-        (Get-Location).Path -cne (Join-Path $env:GITHUB_WORKSPACE 'g42')) { throw 'wrong scope' }
+        (Get-Location).Path -cne (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'g42')) { throw 'wrong scope' }
     $global:LASTEXITCODE = if ($env:FAKE_SUCCEED -ceq 'true') { 0 } else { 1 }
 }
 $ok = $false
@@ -40,7 +40,7 @@ if (Test-Path Env:GH_TOKEN) { exit 11 }
 if (($env:FAKE_SUCCEED -ceq 'true') -ne $ok) { exit 12 }
 ''')
             output = root/'github-env'
-            env = os.environ | dict(GITHUB_WORKSPACE=str(root), GITHUB_RUN_ID='42', GITHUB_RUN_NUMBER='17',
+            env = os.environ | dict(GITHUB_WORKSPACE=str(root), AXIOM_WINDOWS_RUN_ROOT=str(root), GITHUB_RUN_ID='42', GITHUB_RUN_NUMBER='17',
                 GITHUB_SHA='a'*40, GITHUB_REF='refs/tags/v3.1.0', GITHUB_ENV=str(output),
                 AXIOM_AUTO_WINDOWS='true', ADMISSION_TOKEN='synthetic-token', TEST_STEP=str(step),
                 FAKE_SUCCEED=str(succeed).lower())

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const yaml=fs.readFileSync(require.resolve('../workflows/sdk-execute.yml'),'utf8')
 const code=yaml.split('      - name: Require live main and tag before checkout\n')[1]
-  .split('          script: |\n')[1].split('\n      - id: source')[0]
+  .split('          script: |\n')[1].split('\n      - name: Checkout trusted producer admission control')[0]
 const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor
 const execute=new AsyncFunction('github','context','setTimeout','process',code)
 const sha='a'.repeat(40), context={repo:{owner:'Mostorm-Labs',repo:'axiom'},runId:42,sha,ref:'refs/tags/v3.1.0'}

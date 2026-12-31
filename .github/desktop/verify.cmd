@@ -1,6 +1,10 @@
 @echo off
 setlocal
-cd /d "%GITHUB_WORKSPACE%\w%GITHUB_RUN_ID%" || exit /b 1
+if "%GITHUB_JOB%"=="build-windows" (
+  cd /d "%AXIOM_WINDOWS_RUN_ROOT%\w%GITHUB_RUN_ID%" || exit /b 1
+) else (
+  cd /d "%GITHUB_WORKSPACE%\w%GITHUB_RUN_ID%" || exit /b 1
+)
 call "%VCVARS%" -vcvars_ver=14.51 || exit /b 1
 set "PATH=%ROOT%\v\Scripts;%PATH%"
 python -B tools\fc08\check_runtime_inputs.py || exit /b 1

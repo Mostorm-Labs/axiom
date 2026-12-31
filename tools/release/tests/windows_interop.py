@@ -1,6 +1,7 @@
 """Public synthetic fixture for the Windows-to-Linux encrypted handoff CI."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -32,17 +33,36 @@ def prepare(root):
 
 
 def encrypt(root):
-    packet = root / 'payload.tar'
-    (root / 'binding.json').write_text(json.dumps(CONTEXT, sort_keys=True))
-    with tarfile.open(packet, 'x') as tar:
-        tar.add(root / 'binding.json', 'binding.json')
-        for name, data in sorted(FILES.items()):
-            path = root / name
-            path.write_bytes(data)
-            tar.add(path, name, recursive=False)
-    exchange.encrypt_windows(packet, root / 'sealed.age', (root / 'recipient').read_text().strip())
-    with zipfile.ZipFile(root / 'packet.zip', 'x') as archive:
-        archive.write(root / 'sealed.age', 'sealed.age')
+    # Exercise the actual per-run Windows root and sealing path. All inputs,
+    # including the recipient, are synthetic and confined to this hosted job.
+    repo = Path(__file__).resolve().parents[3]
+    data = root / 'program-data'
+    data.mkdir()
+    env_file, out_file = root / 'workspace-env', root / 'workspace-output'
+    env = dict(os.environ, ProgramData=str(data), RUNNER_NAME='windows-ci-01',
+               GITHUB_JOB='build-windows', GITHUB_RUN_ID=CONTEXT['run'],
+               GITHUB_RUN_ATTEMPT=str(CONTEXT['attempt']), GITHUB_SHA=CONTEXT['sha'],
+               GITHUB_ENV=str(env_file), GITHUB_OUTPUT=str(out_file),
+               AXIOM_UI_SID='S-1-5-21-1-2-3-9001',
+               AXIOM_RECIPIENT=(root / 'recipient').read_text().strip())
+    script = repo / '.github/desktop/windows-work-root.ps1'
+    shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    subprocess.run([shell, '-NoProfile', '-NonInteractive', '-File', script, 'create'], env=env, check=True)
+    workspace = next(line.split('=', 1)[1] for line in env_file.read_text(encoding='utf-8-sig').splitlines()
+                     if line.startswith('AXIOM_WINDOWS_RUN_ROOT='))
+    env['AXIOM_WINDOWS_RUN_ROOT'] = workspace
+    private = Path(workspace)
+    try:
+        for name, data_bytes in FILES.items():
+            (private / name).write_bytes(data_bytes)
+        with patch.dict(os.environ, env, clear=True), patch.object(exchange, 'binding', return_value=CONTEXT):
+            exchange.seal('windows', CONTEXT['digests'], private)
+        with zipfile.ZipFile(root / 'packet.zip', 'x') as archive:
+            archive.write(private / ('sealed-' + CONTEXT['run']) / 'sealed.age', 'sealed.age')
+    finally:
+        subprocess.run([shell, '-NoProfile', '-NonInteractive', '-File', script, 'cleanup'], env=env, check=True)
+        if private.exists():
+            raise ValueError('Synthetic workspace cleanup failed')
 
 
 def verify(root):

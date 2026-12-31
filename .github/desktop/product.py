@@ -14,9 +14,14 @@ def digest(data):
 
 def products(root, repo):
     e = os.environ
+    if e.get('GITHUB_JOB') == 'build-windows':
+        import runpy
+        workspace = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/release/windows_work_root.py'))['directory']()
+    else:
+        workspace = None
     if (not qualified(e) or not re.fullmatch('[a-fA-F0-9]{64}', e.get('AXIOM_RUN_SIGNER_DIGEST', ''))
-            or root != Path(e['RUNNER_TEMP'])/('sdk-'+e['GITHUB_RUN_ID'])
-            or repo != Path(e['GITHUB_WORKSPACE'])/('w'+e['GITHUB_RUN_ID'])
+            or root != (workspace if workspace is not None else Path(e['RUNNER_TEMP']))/('sdk-'+e['GITHUB_RUN_ID'])
+            or repo != (workspace if workspace is not None else Path(e['GITHUB_WORKSPACE']))/('w'+e['GITHUB_RUN_ID'])
             or any(p.resolve() != p for p in (root, repo, root/'product'))):
         raise ValueError('Unexpected product scope')
     return {'EXE': repo/'out/b/demo/axiom_example.exe', 'DLL': root/'packet/install/bin/axiom.dll'}

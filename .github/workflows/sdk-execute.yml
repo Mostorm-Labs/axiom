@@ -1408,7 +1408,7 @@ jobs:
               $env:GITHUB_JOB -cne 'build-windows' -or $env:GITHUB_RUN_ID -cnotmatch '^[1-9][0-9]*$' -or
               $env:AXIOM_BUILD_NUMBER -cnotmatch '^[1-9][0-9]*$' -or $env:AXIOM_BUILD_NUMBER -cne $env:GITHUB_RUN_NUMBER -or
               $env:WINDOWS_RECIPIENT -cnotmatch '^age1[a-z0-9]{58}$') { throw 'Unexpected Windows release' }
-          foreach ($p in "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sealed-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/axiom-delivery-$env:GITHUB_RUN_ID") {
+          foreach ($p in "$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID") {
             if (Test-Path -LiteralPath $p) { throw 'Stale run path' }
           }
           "CONTROL_SHA=$env:CONTROL_SHA","CONTROL_REF=$env:CONTROL_REF" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
@@ -1464,6 +1464,21 @@ jobs:
               if (comparison.status !== 'ahead' || comparison.base_commit.sha !== context.sha ||
                   comparison.merge_base_commit.sha !== context.sha) throw Error('Release left main')
             }
+      - name: Checkout trusted producer admission control
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: g${{ github.run_id }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            .github/desktop
+      - name: Create isolated Windows workspace
+        id: workroot
+        shell: powershell
+        env:
+          AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
+        run: '& "$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID/.github/desktop/windows-work-root.ps1" create'
       - id: source
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -1490,21 +1505,18 @@ jobs:
         if: steps.retry.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: *ci01-source
+      - name: Stage reviewed sources in isolated workspace
+        shell: powershell
+        env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+        run: '& "$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID/.github/desktop/windows-work-source.ps1"'
       - name: Prepare isolated Windows tools (shadow)
         if: (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))
         shell: powershell
         run: |
-          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
-      - name: Checkout trusted producer admission control
-        if: (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          path: g${{ github.run_id }}
-          persist-credentials: false
-          sparse-checkout: tools
+          & "$env:AXIOM_WINDOWS_RUN_ROOT\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
       - name: Verify CI-01 source and admission (shadow)
-        working-directory: w${{ github.run_id }}
+        working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}
         shell: powershell
         env:
           ADMISSION_TOKEN: ${{ github.token }}
@@ -1513,7 +1525,7 @@ jobs:
             $env:GH_TOKEN = $env:ADMISSION_TOKEN
             Remove-Item Env:ADMISSION_TOKEN
             try {
-              Push-Location "$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID"
+              Push-Location "$env:AXIOM_WINDOWS_RUN_ROOT/g$env:GITHUB_RUN_ID"
               try {
                 python -m tools.release.trusted_run windows
                 if ($LASTEXITCODE) { throw 'Automatic producer admission failed' }
@@ -1535,7 +1547,7 @@ jobs:
           "CI01_ADMITTED=$env:GITHUB_RUN_ID/$env:GITHUB_SHA" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Check tools, active console, dedicated UI identity and signing certificate
         shell: powershell
-        working-directory: w${{ github.run_id }}
+        working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}
         env:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
         run: ./.github/desktop/readiness.ps1
@@ -1544,23 +1556,23 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
-            const root = require('node:path').resolve('w' + context.runId)
+            const root = require('node:path').join(process.env.AXIOM_WINDOWS_RUN_ROOT, 'w' + context.runId)
             const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
             await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
       - name: Prepare isolated Windows tools
         if: ${{ !((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))) }}
         shell: powershell
         run: |
-          & "$env:GITHUB_WORKSPACE\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
+          & "$env:AXIOM_WINDOWS_RUN_ROOT\w$env:GITHUB_RUN_ID\.github\desktop\windows-tools.ps1"
       - name: Stage private Windows inputs
         shell: powershell
-        working-directory: w${{ github.run_id }}
+        working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}
         env:
           READ_TOKEN: ${{ github.token }}
         run: python tools/release/stage_locked_assets.py windows-x64-msvc-static windows-x64-d3d12
       - name: Windows packaging regression tests
         shell: cmd
-        working-directory: w${{ github.run_id }}
+        working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}
         run: |
           python tools/bootstrap_deps.py --node || exit /b 1
           set "PATH=%CD%\.deps\node;%PATH%"
@@ -1569,11 +1581,11 @@ jobs:
         timeout-minutes: 75
         shell: cmd
         run: |
-          call "w%GITHUB_RUN_ID%\.github\desktop\verify.cmd" || exit /b 1
+          call "%AXIOM_WINDOWS_RUN_ROOT%\w%GITHUB_RUN_ID%\.github\desktop\verify.cmd" || exit /b 1
 
       - &admit
         name: Verify live run, checkout and authorized source
-        working-directory: w${{ github.run_id }}
+        working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}
         shell: powershell
         env:
           ADMISSION_TOKEN: ${{ github.token }}
@@ -1582,7 +1594,7 @@ jobs:
             $env:GH_TOKEN = $env:ADMISSION_TOKEN
             Remove-Item Env:ADMISSION_TOKEN
             try {
-              Push-Location "$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID"
+              Push-Location "$env:AXIOM_WINDOWS_RUN_ROOT/g$env:GITHUB_RUN_ID"
               try {
                 python -m tools.release.trusted_run windows
                 if ($LASTEXITCODE) { throw 'Automatic producer admission failed' }
@@ -1606,7 +1618,7 @@ jobs:
         id: unsigned
         shell: powershell
         timeout-minutes: 30
-        working-directory: w${{ github.run_id }}
+        working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}
         env:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
         run: ./.github/desktop/round.ps1 unsigned
@@ -1616,7 +1628,7 @@ jobs:
         timeout-minutes: 65
         with:
           script: |
-            const root = require('node:path').resolve('w' + context.runId)
+            const root = require('node:path').join(process.env.AXIOM_WINDOWS_RUN_ROOT, 'w' + context.runId)
             await require(root + '/.github/routing/wait-regression.cjs')({
               github, context, triggeringActor:process.env.GITHUB_TRIGGERING_ACTOR, build:Number(process.env.AXIOM_BUILD_NUMBER), attempt:Number(process.env.GITHUB_RUN_ATTEMPT),
               auto:process.env.AXIOM_AUTO_WINDOWS === 'true',
@@ -1625,7 +1637,7 @@ jobs:
       - *admit
       - name: Sign only the accepted desktop batch
         shell: powershell
-        working-directory: w${{ github.run_id }}
+        working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}
         timeout-minutes: 15
         env:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
@@ -1634,13 +1646,14 @@ jobs:
       - name: Verify timestamped archives and signed desktop consumers
         shell: powershell
         timeout-minutes: 30
-        working-directory: w${{ github.run_id }}
+        working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}
         env:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
         run: ./.github/desktop/round.ps1 signed
       - name: Clean up interrupted Axiom handoff
+        id: handoff_cleanup
         if: always() && steps.unsigned.outcome != 'skipped' && steps.unsigned.outcome != '' && steps.host.outcome == 'success'
-        working-directory: w${{ github.run_id }}
+        working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}
         timeout-minutes: 2
         shell: powershell
         run: ./.github/desktop/recover.ps1
@@ -1648,7 +1661,7 @@ jobs:
       - name: Bind the signed desktop pair to this Build
         id: windows
         shell: powershell
-        working-directory: w${{ github.run_id }}
+        working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}
         env:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
           WINDOWS_PROOF: out/b/windows-consumers.json
@@ -1661,7 +1674,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Windows delivery verification failed' }
       - name: Seal the verified pair
         shell: powershell
-        working-directory: w${{ github.run_id }}
+        working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}
         env:
           AXIOM_RECIPIENT: ${{ env.WINDOWS_RECIPIENT }}
           RECEIPT: ${{ steps.windows.outputs.windows }}
@@ -1673,7 +1686,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: axiom-${{ github.run_id }}-${{ github.run_attempt }}-windows
-          path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age
+          path: ${{ steps.workroot.outputs.root }}/sealed-${{ github.run_id }}/sealed.age
           retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/v') && (fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') <= fromJSON(github.retention_days) && fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') || fromJSON(github.retention_days)) || 1 }}
           compression-level: 0
           if-no-files-found: error
@@ -1695,11 +1708,19 @@ jobs:
               Remove-Item -LiteralPath $item.FullName -Force
             }
           }
-          foreach ($p in "$env:RUNNER_TEMP/axiom-check-$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sdk-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/sealed-$env:GITHUB_RUN_ID","$env:RUNNER_TEMP/axiom-delivery-$env:GITHUB_RUN_ID") {
+          $handoffFailed = '${{ steps.handoff_cleanup.outcome }}' -cnotin '', 'success', 'skipped'
+          if ('${{ steps.workroot.outcome }}' -ceq 'success' -and !$handoffFailed) {
+            & "$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID/.github/desktop/windows-work-root.ps1" cleanup
+            if ($LASTEXITCODE) { throw 'Incomplete Windows workspace cleanup' }
+          }
+          foreach ($p in "$env:GITHUB_WORKSPACE/w$env:GITHUB_RUN_ID","$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID") {
             if (Test-Path -LiteralPath $p) { Remove-AxiomRunPath (Get-Item -Force -LiteralPath $p) }
             if (Test-Path -LiteralPath $p) { throw 'Incomplete Windows cleanup' }
           }
-          "proof=$($env:GITHUB_RUN_ID):$($env:GITHUB_RUN_ATTEMPT):$($env:GITHUB_SHA):build-windows" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          if ($handoffFailed) { throw 'Desktop handoff cleanup was not confirmed' }
+          if ('${{ steps.workroot.outcome }}' -ceq 'success') {
+            "proof=$($env:GITHUB_RUN_ID):$($env:GITHUB_RUN_ATTEMPT):$($env:GITHUB_SHA):build-windows" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          }
 
   windows-relay:
     needs: [identity, build-windows]

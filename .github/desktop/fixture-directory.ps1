@@ -12,6 +12,7 @@ function Assert-FixtureDirectory([string]$Root, [bool]$Create, [ref]$Phase) {
     $Phase.Value = 'directory-check'
     if ((Get-Item -LiteralPath $root).Attributes -band [IO.FileAttributes]::ReparsePoint -or
         @(Get-ChildItem -LiteralPath $root -Force).Count) { throw 'unsafe' }
+    if ($env:GITHUB_JOB -ceq 'build-windows') { return }
     $current = [IO.Directory]::GetAccessControl($root)
     $rules = $current.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
     if (!$current.AreAccessRulesProtected -or $rules.Count -ne 1 -or

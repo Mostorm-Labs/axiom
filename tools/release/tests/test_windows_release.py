@@ -75,16 +75,20 @@ class WindowsRelease(TestCase):
                     candidate.inspect('windows', e | dict(RUNNER_ENVIRONMENT='github-hosted'))
 
     def test_record_requires_signed_digests_and_consumer_proof(self):
-        root = Path(self.enterContext(TemporaryDirectory()))
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        binding = f'1306396623/{RUN}/1/{SHA}'
+        workspace = root / ('AxiomUI-' + hashlib.sha256(binding.encode()).hexdigest()[:32])
+        workspace.mkdir()
         self.enterContext(chdir(root))
         proof = root/'out/b/windows-consumers.json'
         proof.parent.mkdir(parents=True)
         folder = root/'packages'
         folder.mkdir()
         self.enterContext(patch.dict(os.environ, WINDOWS, clear=True, ROOT=str(root), RUNNER_TEMP=str(root),
+                                     ProgramData=str(root), AXIOM_WINDOWS_RUN_ROOT=str(workspace),
                                      WINDOWS_PROOF=str(proof), GITHUB_STEP_SUMMARY=str(root/'summary'),
                                      GITHUB_OUTPUT=str(root/'outputs')))
-        self.assertEqual(age_tool.cache_root(), root/('sdk-'+RUN)/'age')
+        self.assertEqual(age_tool.cache_root(), workspace/('sdk-'+RUN)/'age')
         with zipfile.ZipFile(folder/'axiom-sdk-windows.zip','w') as z:
             z.writestr('bin/axiom.dll', b'sdk')
         with zipfile.ZipFile(folder/'axiom-demo-windows.zip','w') as z:

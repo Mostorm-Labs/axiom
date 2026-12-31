@@ -60,19 +60,23 @@ exit 0
     }
     $saved = @{}
     $settings = @{GITHUB_JOB='rehearse';GITHUB_RUN_ID='7';GITHUB_SHA='fake';CI01_ADMITTED='7/fake'
-                  ROOT=(Join-Path $testRoot 'sdk-7');RUNNER_TEMP=$testRoot}
+                  ROOT=(Join-Path $testRoot 'sdk-7');RUNNER_TEMP=$testRoot;AXIOM_WINDOWS_RUN_ROOT=(Join-Path $testRoot 'private-root')}
     try {
         foreach ($key in $settings.Keys) {
             $saved[$key] = [Environment]::GetEnvironmentVariable($key)
             [Environment]::SetEnvironmentVariable($key,$settings[$key])
         }
-        foreach ($case in 'success','release','second','timestamp','cleanup') {
+        $null = New-Item -ItemType Directory -Path (Join-Path $testRoot 'private-root/sdk-7') -Force
+        foreach ($case in 'success','release','second','timestamp','cleanup','scope') {
+            $env:ROOT = if ($case -eq 'success') { Join-Path $testRoot 'sdk-7' } else { Join-Path $testRoot 'private-root/sdk-7' }
+            $env:AXIOM_WINDOWS_RUN_ROOT = if ($case -eq 'scope') { Join-Path $testRoot 'wrong-root' } else { Join-Path $testRoot 'private-root' }
             $env:GITHUB_JOB = if ($case -eq 'success') { 'rehearse' } else { 'build-windows' }
             $calls = [Collections.Generic.List[string]]::new()
             $failed = $false
             try { Invoke-ProductPair }
             catch { $failed = $true }
             $wanted = switch ($case) {
+                scope { '' }
                 second { 'prepare EXE' }
                 timestamp { 'prepare EXE' }
                 default { 'prepare EXE DLL commit' }

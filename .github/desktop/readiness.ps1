@@ -134,7 +134,7 @@ $binding = "$env:GITHUB_RUN_ID/$env:GITHUB_SHA/$env:AXIOM_UI_SID/$env:AXIOM_RUN_
 $hash = [Security.Cryptography.SHA256]::Create()
 $seal = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($binding)))
 $seal += "`n$snapshot"
-$receipt = Join-Path $env:RUNNER_TEMP "axiom-check-$env:GITHUB_RUN_ID"
+$receipt = Join-Path $(if ($env:GITHUB_JOB -ceq 'build-windows') { $env:AXIOM_WINDOWS_RUN_ROOT } else { $env:RUNNER_TEMP }) "axiom-check-$env:GITHUB_RUN_ID"
 if ($Recheck) {
     if ([IO.File]::ReadAllText($receipt) -cne $seal) { throw 'Rehearsal identity changed' }
 } else {

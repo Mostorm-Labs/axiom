@@ -2,7 +2,8 @@ $ErrorActionPreference = 'Stop'
 $stageCode = 31
 try {
     . "$PSScriptRoot/compatibility.ps1"
-    $base = "$env:RUNNER_TEMP\sdk-$env:GITHUB_RUN_ID"
+    $rootBase = if ($env:GITHUB_JOB -ceq 'build-windows') { $env:AXIOM_WINDOWS_RUN_ROOT } else { $env:RUNNER_TEMP }
+    $base = Join-Path $rootBase "sdk-$env:GITHUB_RUN_ID"
     if ($env:GITHUB_JOB -cin 'rehearse','build-windows') { $base = Join-Path $base 'product' }
     if ($PWD.Path -ieq "$base\EXE\autosign") { $names = @('axiom_example.exe') }
     elseif ($PWD.Path -ieq "$base\DLL\autosign") { $names = @('axiom.dll') }
@@ -28,7 +29,7 @@ try {
     if (Test-Path -LiteralPath $stage) { throw 'Stale signing directory' }
     [IO.Directory]::CreateDirectory($stage,$acl) | Out-Null
     $stageCode = 34
-    $receipt = Join-Path $env:RUNNER_TEMP "axiom-check-$env:GITHUB_RUN_ID"
+    $receipt = Join-Path $(if ($env:GITHUB_JOB -ceq 'build-windows') { $env:AXIOM_WINDOWS_RUN_ROOT } else { $env:RUNNER_TEMP }) "axiom-check-$env:GITHUB_RUN_ID"
     $lines = [IO.File]::ReadAllLines($receipt)
     if ($lines.Count -ne 2) { throw 'Missing rehearsal snapshot' }
     $stageCode = 35
