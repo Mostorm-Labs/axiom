@@ -12,7 +12,7 @@ def ensure(path):
     env['AXIOM_PRIVATE_DIRECTORY'] = str(path)
     shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     try:
-        result = subprocess.run([shell, '-NoProfile', '-NonInteractive', '-File', SCRIPT], env=env,
+        result = subprocess.run([shell, '-NoProfile', '-NonInteractive', '-Command', SCRIPT.read_text(encoding='utf-8')], env=env,
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=45)
     except subprocess.TimeoutExpired:
         raise ValueError('Windows handoff directory check timed out') from None
