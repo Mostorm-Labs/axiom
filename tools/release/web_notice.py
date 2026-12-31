@@ -1,0 +1,140 @@
+"""Notify a successfully read-back formal Web publication, at most once."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+from tools.release import (github_read, notification_guard, notification_status, recovery_state,
+                           tag_admission, trusted_run, version_release, web_formal, wecom_release)
+
+PUBLISH_JOB = 'formal-web / web'
+PUBLISH_STEP = 'Publish one verified Web tarball and read back installed bytes'
+NOTICE_JOB = 'formal-web / Notify verified Web release'
+
+
+def require(ok):
+    if not ok:
+        raise ValueError('Unverified Web notification')
+
+
+def publication(run_id, api, *, recovery):
+    require(isinstance(run_id, str) and re.fullmatch('[1-9][0-9]*', run_id))
+    run = api('actions/runs/' + run_id)
+    sha, build = run['head_sha'], run['run_number']
+    require(run['id'] == int(run_id) and run['run_attempt'] == 1
+            and run['path'] == web_formal.WORKFLOW and run['event'] == 'workflow_dispatch'
+            and run['head_branch'] == 'main' and re.fullmatch('[0-9a-f]{40}', sha)
+            and type(build) is int and 0 < build <= web_formal.MAX_BUILD
+            and run['repository']['id'] == run['head_repository']['id'] == tag_admission.REPOSITORY_ID
+            and run['actor']['login'] == run['triggering_actor']['login'] == 'luckievan'
+            and run['actor']['id'] == run['triggering_actor']['id'])
+    if recovery:
+        require(run['status'] == 'completed' and run['conclusion'] in ('success', 'failure'))
+    else:
+        require(run['status'] == 'in_progress')
+    version_release.maintainer(api, dict(login='luckievan', id=run['actor']['id'], type='User'))
+    main = api('branches/main')['commit']['sha']
+    require(re.fullmatch('[0-9a-f]{40}', main) and trusted_run.ancestor(api, sha, main))
+    jobs = recovery_state.items(api, f'actions/runs/{run_id}/attempts/1/jobs', 'jobs')
+    publishers = [j for j in jobs if j['name'] == PUBLISH_JOB]
+    notices = [j for j in jobs if j['name'] == NOTICE_JOB]
+    require(len(publishers) == len(notices) == 1)
+    job = publishers[0]
+    steps = [s for s in job['steps'] if s['name'] == PUBLISH_STEP]
+    require(job['run_id'] == int(run_id) and job['run_attempt'] == 1 and job['head_sha'] == sha
+            and job['status'] == 'completed' and job['conclusion'] == 'success'
+            and type(job['runner_id']) is int and job['runner_id'] > 0 and len(steps) == 1
+            and steps[0]['status'] == 'completed' and steps[0]['conclusion'] == 'success')
+    notice = notices[0]
+    require(notice['run_id'] == int(run_id) and notice['run_attempt'] == 1 and notice['head_sha'] == sha)
+    # The marker excludes old Web releases which had no automatic notice path.
+    data = json.loads(subprocess.check_output(['git', '--no-replace-objects', 'show', sha + ':sdk/version.json']))
+    version = data['version']
+    require(isinstance(version, str) and re.fullmatch(web_formal.SEMVER, version) and data['buildNumber'] == 0)
+    return dict(run=int(run_id), sha=sha, build=build, version=version)
+
+
+def claim_context(identity):
+    digest = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return 'axiom-release-notification/' + digest
+
+
+def message(identity):
+    revision, version, build, run = (identity[k] for k in ('sha', 'version', 'build', 'run'))
+    return (f'**Axiom Web SDK {version} 正式发布（仅 Web）**\n\n'
+        f'`npm install @mostorm/axiom@{version} --registry=https://npm.nearhub.cc/` · '
+        f'[发布记录]({wecom_release.REPO_URL}/actions/runs/{run})\n'
+        f'构建号 {build} · 源码 [{revision[:12]}]({wecom_release.REPO_URL}/commit/{revision})')
+
+
+def deliver(identity, store, operation, send):
+    name = claim_context(identity)
+    history = store.claims(name)
+    state = notification_guard.state(history)
+    if operation in ('delivered', 'not-delivered'):
+        require(state == 'unknown')
+        outcome = 'success' if operation == 'delivered' else 'failure'
+        store.write(name, outcome)
+        require(store.claims(name) == history + [outcome])
+        return operation
+    require(operation == 'notify')
+    if state == 'sent':
+        return 'already-sent'
+    if state == 'unknown':
+        raise ValueError('Delivery unknown; reconcile before retry')
+    store.write(name, 'pending')
+    require(store.claims(name) == history + ['pending'])
+    try:
+        send()
+    except wecom_release.WeComRejected:
+        store.write(name, 'failure')
+        require(store.claims(name) == history + ['pending', 'failure'])
+        raise
+    store.write(name, 'success')
+    require(store.claims(name) == history + ['pending', 'success'])
+    return 'sent'
+
+
+def main(e):
+    key = e.get('WECOM_ROBOTS_KEY', '')
+    # Do not pass the webhook key to Git or other child processes.
+    os.environ.pop('WECOM_ROBOTS_KEY', None)
+    payload = json.loads(Path(e['GITHUB_EVENT_PATH']).read_text())
+    recovery = e['GITHUB_JOB'] == 'notify-only'
+    require(e['GITHUB_REPOSITORY'] == web_formal.REPO and e['GITHUB_REPOSITORY_ID'] == '1306396623'
+            and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch' and e['GITHUB_REF'] == 'refs/heads/main'
+            and e['GITHUB_REF_PROTECTED'] == 'true' and e['GITHUB_ACTOR'] == e['GITHUB_TRIGGERING_ACTOR'] == 'luckievan'
+            and e['GITHUB_SHA'] == e['GITHUB_WORKFLOW_SHA'] == e['CONTROL_SHA']
+            and e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'Linux'
+            and e['RUNNER_ARCH'] == 'X64')
+    if recovery:
+        require(e['GITHUB_WORKFLOW_REF'] == web_formal.REPO + '/.github/workflows/web-notification-recovery.yml@refs/heads/main'
+                and e['CONTROL_REF'] == e['GITHUB_WORKFLOW_REF'] and e['GITHUB_RUN_ATTEMPT'] == '1')
+        run_id, operation = payload['inputs']['source_run'], payload['inputs']['operation']
+    else:
+        web_formal.context(e, payload)
+        run_id, operation = e['GITHUB_RUN_ID'], 'notify'
+    reader = github_read.GitHubRead(e['GH_TOKEN'])
+    info = reader.api('environments/axiom-release-notify')
+    policies = reader.api('environments/axiom-release-notify/deployment-branch-policies?per_page=100')
+    tag_admission.protected_environment(info, policies, 'axiom-release-notify')
+    identity = publication(run_id, reader.api, recovery=recovery)
+    if not recovery:
+        require(identity['sha'] == e['GITHUB_SHA'] and identity['build'] == int(e['GITHUB_RUN_NUMBER']))
+    content = message(identity)
+    require(len(content.encode('utf-8')) <= wecom_release.MAX_MARKDOWN_BYTES)
+    if operation == 'notify':
+        require(re.fullmatch('[A-Za-z0-9_-]+', key))
+    store = notification_status.NotificationStatus(e['GH_TOKEN'], identity['sha'], identity['run'])
+    result = deliver(identity, store, operation, lambda: wecom_release.send_message(key, content))
+    print('Web notification state:', result)
+
+
+if __name__ == '__main__':
+    import sys
+    try:
+        main(os.environ)
+    except Exception:
+        sys.exit('Web notification stopped; inspect the original publication and durable claim')

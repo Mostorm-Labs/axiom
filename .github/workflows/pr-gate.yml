@@ -475,6 +475,8 @@ jobs:
           "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= .github/workflows/*.yml
       - if: "!cancelled() && steps.checkout.outcome == 'success'"
         run: node --test .github/routing/*.test.cjs tools/release/tests/*.test.cjs
+      - if: "!cancelled() && steps.checkout.outcome == 'success'"
+        run: python3 -m unittest tools.release.tests.test_web_notice tools.release.tests.test_web_formal tools.release.tests.test_notification_guard -v
       - name: Ensure CMake and Ninja are available for the cold and warm build contract
         id: tools
         if: "!cancelled() && steps.checkout.outcome == 'success'"

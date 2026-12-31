@@ -130,6 +130,23 @@ product bytes. Notification recovery currently requires the original manifest
 and encrypted artifact references still to be available; investigate expired
 artifacts rather than guessing or resending.
 
+The formal current-main Web-only route has its own notice after the Web job
+successfully publishes and reads back the installed package. It identifies only
+Web, the version, Build, install command and original Actions run. It does not
+announce Protocol or the other SDKs. Its status claim is tied to that original
+run, and the protected `axiom-release-notify` environment supplies the existing
+repository robot key. The Web route and the full release route are mutually
+exclusive; neither this notice nor its recovery invokes MosAPI.
+
+For a failed or interrupted Web notice, use **Recover formal Web notification**
+on protected main with the exact original `source_run`. `notify` sends only if
+the completed publication and its readback are verified and no successful or
+ambiguous claim exists. A confirmed webhook rejection permits a retry. If the
+request or completion record has an unknown result, inspect WeCom first and use
+`delivered` or `not-delivered` to record the observation before any retry. These
+operations never rebuild or publish packages. Runs predating this notice path
+are ineligible for recovery; this workflow is not a backfill mechanism.
+
 ## One-time configuration before enabling this workflow
 
 No online configuration is changed by this branch. The five required fixed GitHub environments and one optional MosAPI
