@@ -4,7 +4,7 @@ const pumpSource=root.slice(root.indexOf('  const pumpPending=()=>{'),root.index
 function rootFixture(status={failed:'0',requestReady:false,state:'FrozenAwaitingPreparation'}){
  const reads={facts:0,status:0,observation:0,clientStatus:0,actions:[],errors:[]};
  const client={observation(){++reads.observation;return{closed:false,executor:'1',ledger:Array(64).fill({})};},status(){++reads.clientStatus;return{closed:false,executor:'1'};}};
- const c={pendingWorker:client,pendingTask:null,pendingRestart:null,pendingReplacement:null,pendingRestarts:0,pendingFailed:'0',pendingRoot:{},closed:false,closing:false,closeBarrier:false,
+ const c={performance,continuations:0,remainingMs:0,pendingWorker:client,pendingTask:null,pendingRestart:null,pendingReplacement:null,pendingRestarts:0,pendingFailed:'0',pendingRoot:{},closed:false,closing:false,closeBarrier:false,
   call:(cmd,args)=>{if(cmd==='cpuPending'){if(!args||args.action==='facts')++reads.facts;else if(args.action==='status')++reads.status;else reads.actions.push(args.action);return{...status};}if(cmd==='state')return{value:{surface:{available:true}}};throw Error(cmd);},emitError:e=>reads.errors.push(e),AxiomError:Error,schedule(){}};
  vm.createContext(c);vm.runInContext(pumpSource+';globalThis.pump=pumpPending;',c);return{c,reads,client};
 }
@@ -48,7 +48,11 @@ test('actual root submit and asynchronous result errors preserve completion and 
 });
 test('actual render consumes current status on both sides of owner frame mutation',()=>{
  const source=root.slice(root.indexOf('  const render = () => {'),root.indexOf('  const schedule =',root.indexOf('  const render = () => {')));
- const f=rootFixture();let ready=false,reads=[];f.c.call=(cmd,args)=>{if(cmd==='frame'){ready=true;return{pending:false,retry:false};}reads.push(ready);return{failed:'0',requestReady:false};};
- Object.assign(f.c,{scheduled:1,pendingReceiptTimer:0,clearTimeout(){},retainedActive:false,pendingResize:false,resolveTerminals(){},dispatch(){},terminalWaiters:new Map(),text:null,schedule(){}});
+ const f=rootFixture();let ready=false,reads=[];f.c.call=(cmd,args)=>{if(cmd==='frame'){ready=true;return{pending:false,retry:false,workerPoll:true};}reads.push(ready);return{failed:'0',requestReady:false};};
+ // A closed client signals a pre-frame check. The owner separately reports
+ // newly ready worker work after its frame. Healthy idle frames skip both.
+ let first=true;
+ f.client.status=()=>{const closed=first;first=false;return {closed};};
+ Object.assign(f.c,{eraseServiced:false,checkPointerEditor:false,updateAnchorViewport(){},scheduled:1,pendingReceiptTimer:0,clearTimeout(){},retainedActive:false,pendingResize:false,resolveTerminals(){},dispatch(){},terminalWaiters:new Map(),text:null,schedule(){}});
  vm.runInContext(source+';render();',f.c);assert.deepEqual(reads,[false,true]);
 });

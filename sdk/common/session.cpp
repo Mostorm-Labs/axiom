@@ -107,7 +107,8 @@ namespace {
 bool runnableErase(const interaction::CpuPendingEraseStatus& cpu) noexcept {
     // Contacts, waiting workers and other edits stay on their normal path.
     return cpu.pending && cpu.enabled && !cpu.suspended && !cpu.requestReady && cpu.head &&
-           (cpu.state == "PreparingLocalQuery" || cpu.state == "OwnerExactConfirmation" ||
+           (cpu.state == "FrozenAwaitingPreparation" || cpu.state == "PreparingLocalQuery" ||
+            cpu.state == "OwnerExactConfirmation" ||
             cpu.state == "OwnerExactReady" || cpu.state == "PreparingAtomicCommit");
 }
 #endif
@@ -2545,6 +2546,13 @@ class Session::Impl {
 #endif
             G5_OBSERVE(g5::Kind::Terminal,g5::Tag::input_result,true,ok,phase,p.source,p.pointer,p.sequence);
 #if defined(__EMSCRIPTEN__)
+            // A sealed erase may be ready before the next animation frame.
+            // Offer its identity only. No owner work runs inside pointer Up.
+            if (ok && phase == 2 && contacts.empty() && adapter->activeContacts() == 0) {
+                const auto cpu = runtime::RuntimePlatformAccess::cpuPendingStatus(*owner);
+                if (cpu.state == "FrozenAwaitingPreparation" && runnableErase(cpu))
+                    return {{"ok", true}, {"eraseTurn", std::to_string(cpu.head)}};
+            }
             if (ok && phase == 0) {
                 const auto tool = facade().readCanvasControlSnapshot(target()).tool;
                 return {{"ok", true}, {"batchMoves", tool == runtime::CanvasToolKind::kInk ||
@@ -2875,7 +2883,7 @@ class Session::Impl {
 #if defined(__EMSCRIPTEN__)
             if (action == "eraseTurn") {
                 const auto current = runtime::RuntimePlatformAccess::cpuPendingStatus(*owner);
-                if (lost || !runnableErase(current) || current.head != decimal(j.at("serial")))
+                if (lost || !contacts.empty() || adapter->activeContacts() || !runnableErase(current) || current.head != decimal(j.at("serial")))
                     return {{"ok",true}};
                 if (!runtime::RuntimePlatformAccess::servicePendingOwner(*owner))
                     return error("PENDING_OWNER_REJECTED");

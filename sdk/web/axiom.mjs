@@ -492,13 +492,14 @@ export async function createRuntime({mount, documentId, restore, initialResource
   };
   // Run at most one sealed erase slice between animation frames. The
   // regular frame still owns rendering, publication and GPU receipts.
-  let eraseTurn = 0;
+  let eraseTurn = 0, eraseServiced = false;
   const deferErase = serial => {
-    if (!serial || eraseTurn || pendingTask || pendingRestart || closeBarrier) return;
+    if (!serial || eraseTurn || eraseServiced || pendingTask || pendingRestart || closeBarrier) return;
     eraseTurn = setTimeout(() => {
       eraseTurn = 0;
       if (closed || closing || closeBarrier || openingRestore || pendingTask || pendingRestart) return;
       try {
+        eraseServiced = true;
         if (call('cpuPending', {action:'eraseTurn', serial}).workerPoll) pumpPending();
       } catch (error) { emitError(error); }
     }, 0);
@@ -507,6 +508,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
   const render = () => {
     scheduled = 0; clearTimeout(pendingReceiptTimer); pendingReceiptTimer=0; if (closed || closing) return;
     try {
+      eraseServiced = false;
       continuations=4;
       remainingMs=2;
       // The frame owner already checks the erase queue. Only fetch its
@@ -570,6 +572,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
     });
   };
   const cleanup = () => {
+    clearTimeout(eraseTurn); eraseTurn=0;
     clearTimeout(legacyPumpTimer); legacyPumpTimer=0;
     anchorLayer?.api.dispose();
     listeners.clear();
@@ -666,6 +669,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       submit:fact=>{
         try{
           const result=call('pointer',fact);
+          if (result.eraseTurn) deferErase(result.eraseTurn);
           text.sync();
           if (fact.phase === 2 && document.activeElement === canonical) checkPointerEditor = true;
           if(pendingResize&&fact.phase>=2)resize();
