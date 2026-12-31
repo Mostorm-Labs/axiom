@@ -21,7 +21,7 @@ class PinnedAge(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
-        self.tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        self.tmp = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         runner = self.tmp / '_temp'
         runner.mkdir()
         stack.enter_context(patch.dict(os.environ, tool.clean_env() | dict(
@@ -70,6 +70,12 @@ class PinnedAge(unittest.TestCase):
                    RUNNER_TEMP=os.environ['RUNNER_TEMP'])
         env.pop('GH_TOKEN')
         if windows:
+            base = self.tmp / 'program-data'
+            base.mkdir(exist_ok=True)
+            binding = f'1306396623/{RUN}/1/{SHA}'
+            root = base / ('AxiomUI-' + hashlib.sha256(binding.encode('ascii')).hexdigest()[:32])
+            root.mkdir(exist_ok=True)
+            env.update(ProgramData=str(base), AXIOM_WINDOWS_RUN_ROOT=str(root), GITHUB_RUN_ATTEMPT='1')
             env.update(GITHUB_JOB='build-windows', RUNNER_OS='Windows', RUNNER_ARCH='X64',
                        RUNNER_NAME='windows-ci-01', WINDOWS_RECIPIENT='age1' + 'a'*58,
                        CI01_ADMITTED=RUN+'/'+SHA, PARENT_RUN=RUN, MANUAL_RELEASE='false')

@@ -48,6 +48,9 @@ def powershell(args, directory):
     env = {k:e[k] for k in ('SystemRoot','USERPROFILE','APPDATA','LOCALAPPDATA','RUNNER_TEMP',
                             'GITHUB_RUN_ID','GITHUB_JOB','GITHUB_REF','RUNNER_NAME','COMPUTERNAME',
                             'AXIOM_RUN_SIGNER_DIGEST')}
+    if e.get('GITHUB_JOB') == 'build-windows':
+        env['AXIOM_WINDOWS_RUN_ROOT'] = e['AXIOM_WINDOWS_RUN_ROOT']
+        env['GITHUB_RUN_ATTEMPT'] = e['GITHUB_RUN_ATTEMPT']
     env.update(TEMP=str(directory), TMP=str(directory), PATH=str(system), ComSpec=str(system/'cmd.exe'))
     label = 'batch' if args[0] == '-File' else ('DLL' if 'axiom.dll' in args[1] else 'EXE')
     try:
@@ -86,9 +89,14 @@ if (!$s.TimeStamperCertificate) { exit 53 }
 
 def sign_pair(root, repo, expected):
     e = os.environ
+    if e.get('GITHUB_JOB') == 'build-windows':
+        import runpy
+        workspace = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/release/windows_work_root.py'))['directory']()
+    else:
+        workspace = None
     if (not qualified(e) or not re.fullmatch('[a-fA-F0-9]{64}', e.get('AXIOM_RUN_SIGNER_DIGEST',''))
-            or root != Path(e['RUNNER_TEMP'])/('sdk-'+e['GITHUB_RUN_ID'])
-            or repo != Path(e['GITHUB_WORKSPACE'])/('w'+e['GITHUB_RUN_ID'])
+            or root != (workspace if workspace is not None else Path(e['RUNNER_TEMP']))/('sdk-'+e['GITHUB_RUN_ID'])
+            or repo != (workspace if workspace is not None else Path(e['GITHUB_WORKSPACE']))/('w'+e['GITHUB_RUN_ID'])
             or any(p.resolve() != p for p in (root, repo))):
         raise ValueError('Unexpected signing scope')
     paths = (root/'packet/install/bin/axiom.dll', repo/'out/b/demo/axiom_example.exe')

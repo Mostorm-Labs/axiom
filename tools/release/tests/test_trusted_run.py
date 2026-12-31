@@ -290,7 +290,7 @@ class TrustedRun(unittest.TestCase):
         self.assertIn('ref: ${{ fromJSON(toJSON(job)).workflow_sha }}', windows)
         self.assertIn('CONTROL_SHA=$env:CONTROL_SHA', windows)
         admission = windows.split('      - &admit\n', 1)[1].split('      - name:', 1)[0]
-        self.assertIn('Push-Location "$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID"', admission)
+        self.assertIn('Push-Location "$env:AXIOM_WINDOWS_RUN_ROOT/g$env:GITHUB_RUN_ID"', admission)
         self.assertIn('python -m tools.release.trusted_run windows', admission)
         self.assertGreaterEqual(windows.count('- *admit'), 3)
         self.paths['actions/runs/42']['status'] = 'queued'

@@ -130,7 +130,9 @@ def cache_root():
     if os.getenv('GITHUB_JOB') == 'build-windows':
         import runpy
         if runpy.run_path(str(Path(__file__).with_name('windows_source.py')))['release'](os.environ):
-            return temp / ('sdk-' + os.environ['GITHUB_RUN_ID']) / 'age'
+            import runpy
+            directory = runpy.run_path(str(Path(__file__).with_name('windows_work_root.py')))['directory']
+            return directory() / ('sdk-' + os.environ['GITHUB_RUN_ID']) / 'age'
     raise ValueError('unexpected age runner')
 
 
@@ -166,7 +168,13 @@ def check_directory(path):
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or reparse(info):
         raise ValueError('unsafe age cache directory')
-    if windows_host():
+    if windows_host() and os.getenv('GITHUB_JOB') == 'build-windows':
+        import runpy
+        directory = runpy.run_path(str(Path(__file__).with_name('windows_work_root.py')))['directory']
+        base = directory()
+        if path != base and base not in path.parents:
+            raise ValueError('unsafe age cache scope')
+    elif windows_host():
         env = clean_env() | {'AXIOM_AGE_CACHE_DIRECTORY': str(path)}
         shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
         try:
@@ -183,6 +191,10 @@ def check_directory(path):
 
 def cache_directories(root, prepare):
     temp = Path(os.environ['RUNNER_TEMP'])
+    if windows_host() and os.getenv('GITHUB_JOB') == 'build-windows':
+        import runpy
+        directory = runpy.run_path(str(Path(__file__).with_name('windows_work_root.py')))['directory']
+        temp = directory()
     self_hosted = os.environ['RUNNER_ENVIRONMENT'] == 'self-hosted'
     # The runner temp is the boundary. Validate each component before creating
     # the next; never recursively follow an attacker-controlled run directory.

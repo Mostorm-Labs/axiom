@@ -223,8 +223,13 @@ def binding(role, files):
 
 def seal(role, files, directory):
     context = binding(role, files)
-    root = Path(os.environ['RUNNER_TEMP']) / ('sealed-' + context['run'])
     windows = role == 'windows' and os.name == 'nt'
+    if windows:
+        from tools.release.windows_work_root import directory as windows_directory
+        base = windows_directory()
+    else:
+        base = Path(os.environ['RUNNER_TEMP'])
+    root = base / ('sealed-' + context['run'])
     if windows:
         from tools.release import windows_private
         windows_private.ensure(root)

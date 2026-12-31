@@ -10,12 +10,14 @@ $cl = $compilers | Where-Object { $_ -match 'MSVC\\14\.51\.' } | Select-Object -
 if (!$cl) { throw 'Locked MSVC 14.51 x64 not installed' }
 $vc = (Get-Item $cl).Directory.Parent.Parent.Parent.Parent.Parent.Parent.FullName
 "VCVARS=$vc\Auxiliary\Build\vcvars64.bat" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
-$root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
 $ci01 = $env:RUNNER_NAME -ceq 'windows-ci-01' -and $env:GITHUB_JOB -cin 'rehearse','build-windows'
+$base = if ($ci01 -and $env:GITHUB_JOB -ceq 'build-windows') { $env:AXIOM_WINDOWS_RUN_ROOT } else { $env:RUNNER_TEMP }
+if (!$base -or ![IO.Path]::IsPathRooted($base)) { throw 'Invalid tools root' }
+$root = Join-Path $base "sdk-$env:GITHUB_RUN_ID"
 if ($ci01) {
   if (Test-Path -LiteralPath $root) { throw 'Stale Windows working directory' }
   $env:AXIOM_PRIVATE_DIRECTORY = $root
-  try { & "$PSScriptRoot\windows-private.ps1" } finally { Remove-Item Env:AXIOM_PRIVATE_DIRECTORY -ErrorAction SilentlyContinue }
+  try { & "$PSScriptRoot\windows-private.ps1"; if ($LASTEXITCODE -ne 0) { throw 'Private tools directory rejected' } } finally { Remove-Item Env:AXIOM_PRIVATE_DIRECTORY -ErrorAction SilentlyContinue }
 } else {
   mkdir $root | Out-Null
 }
