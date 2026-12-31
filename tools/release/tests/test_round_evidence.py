@@ -63,6 +63,12 @@ class RoundEvidence(unittest.TestCase):
     def test_real_default_group_is_bound_for_publication_and_notification(self):
         apple = next(job for job in self.jobs if job['name'] == 'sdk / native-sdk / native (apple)')
         apple['runner_group_name'] = 'default'
+        sha = '089070f23af15765d5c68cb00df914ecc040537e'
+        self.identity.update(sha=sha, ref='refs/tags/v2.12.3', version='2.12.3', build=254,
+                             event='workflow_dispatch', tag_sha=sha)
+        self.run.update(head_sha=sha, head_branch='v2.12.3', run_number=254, event='workflow_dispatch')
+        for job in self.jobs:
+            job['head_sha'] = sha
         # Both the publication and notification paths derive this same full-batch evidence.
         for _ in ('publication', 'notification'):
             self.assertEqual(self.verify()['package_verification']['run'], 42)
