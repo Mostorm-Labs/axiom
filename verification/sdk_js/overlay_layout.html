@@ -8,7 +8,7 @@ const pause=()=>new Promise(r=>setTimeout(r,50));
 const until=async(fn,label)=>{for(let i=0;i<200;i++){if(fn())return;await pause();}throw Error('timeout '+label);};
 try {
  const runtime=await createRuntime({mount:document.getElementById('board'),permission:'localSingleUser',onError:e=>errors.push(String(e))});
- const canvas=runtime.canvas,gl=canvas.getContext('webgl2'),d=devicePixelRatio||1;
+ const canvas=runtime.canvas,gl=canvas.getContext('webgl2');let d=devicePixelRatio||1;
  const pixels=()=>{const f=gl.getParameter(gl.FRAMEBUFFER_BINDING),a=new Uint8Array(canvas.width*canvas.height*4);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,a);gl.bindFramebuffer(gl.FRAMEBUFFER,f);return a;};
  // A 1 CSS-pixel antialiased border blends with white at DPR 1.
  const matches=(p,i,color)=>color==='red'?p[i]>200&&p[i+1]<190&&p[i+2]<190:color==='green'?p[i]<190&&p[i+1]>150&&p[i+2]<190:p[i]<190&&p[i+1]<190&&p[i+2]>200;
@@ -51,6 +51,15 @@ try {
  assert(boxes.every(b=>tips.every(t=>!intersects(b,t))),'labels avoid cursor tips');
  const first=JSON.stringify(boxes);await pause();const after=['red','green','blue'].map(c=>components(pixels(),c)[0]);
  assert(JSON.stringify(after)===first,'label placement is stable across frames');
+ if (new URLSearchParams(location.search).has('dprChange')) {
+  globalThis.overlayDprReady=true;
+  try { await until(()=>devicePixelRatio===2&&canvas.width===800,'device pixel ratio change'); }
+  catch (e) { throw Error(`${e}; dpr=${devicePixelRatio}, canvas=${canvas.width}x${canvas.height}`); }
+  d=devicePixelRatio;
+  let resized;
+  await until(()=>{const p=pixels();resized=['red','green','blue'].map(c=>components(p,c)[0]);return resized.every(Boolean);},'labels after DPR change');
+  assert(resized.every((b,i)=>b.every((v,j)=>Math.abs(v-boxes[i][j])<=2)), 'label positions stay stable after DPR change');
+ }
  labels.clear();labels.set({id:'edge',type:'cursor',position:{x:395,y:295},color:'#ee1122',label:long});
  await until(()=>components(pixels(),'red').length>0,'edge label');
  const edge=components(pixels(),'red')[0];assert(edge[0]>=0&&edge[1]>=0&&edge[2]<=400&&edge[3]<=300,'edge label remains in viewport');
