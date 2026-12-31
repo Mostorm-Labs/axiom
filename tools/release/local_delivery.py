@@ -62,7 +62,11 @@ def stage_path():
     if portable and os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted' and not (release(os.environ) or apple_release(os.environ) or apple_manual(os.environ)):
         raise ValueError('Unexpected portable transfer host')
     folder = (temp if portable else temp.parent) / ('axiom-delivery-' + run)
-    folder.mkdir(mode=0o700, exist_ok=True)
+    if os.name == 'nt' and release(os.environ):
+        from tools.release.windows_private import ensure
+        ensure(folder)
+    else:
+        folder.mkdir(mode=0o700, exist_ok=True)
     if folder.is_symlink() or folder.is_junction():
         raise ValueError('Unexpected release handoff')
     return folder
@@ -103,10 +107,37 @@ def certificate(role, folder):
 
 def save(path, digest):
     target = stage_path()/path.name
-    with path.open('rb') as src, target.open('xb') as dst:
-        shutil.copyfileobj(src, dst)
-    if sha256(target) != digest:
-        raise ValueError('Handoff changed the file')
+    if os.name != 'nt' or not release(os.environ):
+        with path.open('rb') as src, target.open('xb') as dst:
+            shutil.copyfileobj(src, dst)
+        if sha256(target) != digest:
+            raise ValueError('Handoff changed the file')
+        return
+    save_windows(path, target, digest)
+
+
+def save_windows(path, target, digest):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('Unexpected handoff source')
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as dst:
+            temporary = Path(dst.name)
+            with path.open('rb') as src:
+                shutil.copyfileobj(src, dst)
+            dst.flush()
+        if sha256(temporary) != digest:
+            raise ValueError('Handoff changed the file')
+        # Windows rename is atomic within this directory and fails if the
+        # destination already exists. The link fallback provides the same
+        # create-only behavior for portable tests on other platforms.
+        if os.name == 'nt':
+            os.rename(temporary, target)
+        else:
+            os.link(temporary, target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 WINDOWS_HOSTS = {'windows': 'windows-ci-02'}

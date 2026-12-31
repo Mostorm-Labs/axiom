@@ -11,8 +11,14 @@ if (!$cl) { throw 'Locked MSVC 14.51 x64 not installed' }
 $vc = (Get-Item $cl).Directory.Parent.Parent.Parent.Parent.Parent.Parent.FullName
 "VCVARS=$vc\Auxiliary\Build\vcvars64.bat" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV
 $root = Join-Path $env:RUNNER_TEMP "sdk-$env:GITHUB_RUN_ID"
-mkdir $root | Out-Null
 $ci01 = $env:RUNNER_NAME -ceq 'windows-ci-01' -and $env:GITHUB_JOB -cin 'rehearse','build-windows'
+if ($ci01) {
+  if (Test-Path -LiteralPath $root) { throw 'Stale Windows working directory' }
+  $env:AXIOM_PRIVATE_DIRECTORY = $root
+  try { & "$PSScriptRoot\windows-private.ps1" } finally { Remove-Item Env:AXIOM_PRIVATE_DIRECTORY -ErrorAction SilentlyContinue }
+} else {
+  mkdir $root | Out-Null
+}
 if ($ci01) {
   $env:TEMP = $env:TMP = (New-Item -ItemType Directory "$root\tmp").FullName
   "TEMP=$env:TEMP","TMP=$env:TMP" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_ENV

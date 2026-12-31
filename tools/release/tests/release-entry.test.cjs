@@ -143,7 +143,7 @@ test('only the SDK wrapper forwards named secrets and RN receives zero secrets',
   }
 })
 
-test('age is staged before every sealed operation, outside identity and token steps', () => {
+test('sealed operations use staged age off Windows and the locked library on CI-01', () => {
   function job(file, name) {
     return read(file).split('\n  '+name+':\n')[1].split(/\n  \S/)[0]
   }
@@ -167,7 +167,11 @@ test('age is staged before every sealed operation, outside identity and token st
     const stage = body.search(/- [*&]stage-age\n/)
     assert.ok(stage > body.indexOf('steps:') && stage < body.indexOf(operation), name)
   }
-  assert.match(sdkJob('build-windows'), /round.ps1 signed[\s\S]*age_tool.py prepare[\s\S]*local_delivery upload/)
+  const windows = sdkJob('build-windows')
+  assert.match(windows, /round.ps1 signed[\s\S]*local_delivery windows[\s\S]*local_delivery upload/)
+  assert.doesNotMatch(windows, /age_tool\.py prepare/)
+  const wheels = fs.readFileSync(path.resolve(__dirname, '../../../.github/routing/windows-wheels.txt'), 'utf8')
+  assert.match(wheels, /pyrage-1\.4\.0-cp310-abi3-win_amd64\.whl#sha256=/)
   const appleRelay = sdkJob('apple-relay')
   isolated(appleRelay, /python3 -I -B guard\/tools\/release\/age_tool\.py prepare/)
   assert.ok(appleRelay.indexOf('age_tool.py prepare') < appleRelay.indexOf('AXIOM_SEALED_IDENTITY:'))

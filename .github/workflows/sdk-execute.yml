@@ -1641,10 +1641,6 @@ jobs:
           if ($LASTEXITCODE) { throw 'Windows delivery verification failed' }
           python -m tools.release.local_delivery windows
           if ($LASTEXITCODE) { throw 'Windows delivery verification failed' }
-      - name: Prepare pinned age
-        shell: powershell
-        working-directory: w${{ github.run_id }}
-        run: python -I -B tools/release/age_tool.py prepare
       - name: Seal the verified pair
         shell: powershell
         working-directory: w${{ github.run_id }}
