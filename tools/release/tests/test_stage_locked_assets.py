@@ -81,3 +81,85 @@ class LockedCacheTests(unittest.TestCase):
                 GITHUB_REPOSITORY='Mostorm-Labs/axiom', GITHUB_ACTOR='luckievan',
                 GITHUB_TRIGGERING_ACTOR='luckievan'):
             self.assertIsNone(assets.trusted_cache())
+
+    def test_ci03_requires_the_verified_native_assignment(self):
+        context = dict(RUNNER_NAME='mac-ci-arm64-03-Gin', AXIOM_RELEASE_MAC_ID='666',
+                       RUNNER_ENVIRONMENT='self-hosted', GITHUB_JOB='native',
+                       GITHUB_REPOSITORY='Mostorm-Labs/axiom', GITHUB_EVENT_NAME='push',
+                       GITHUB_ACTOR='luckievan', GITHUB_TRIGGERING_ACTOR='luckievan')
+        with patch.object(assets.sys, 'platform', 'darwin'):
+            for key, wrong in (('RUNNER_NAME', 'mac-ci-arm64-03'), ('AXIOM_RELEASE_MAC_ID', '490'),
+                               ('RUNNER_ENVIRONMENT', 'github-hosted'), ('GITHUB_JOB', 'verify'),
+                               ('GITHUB_EVENT_NAME', 'pull_request'), ('GITHUB_REPOSITORY', 'fork/axiom'),
+                               ('GITHUB_ACTOR', 'other'), ('GITHUB_TRIGGERING_ACTOR', 'other')):
+                with self.subTest(key=key), patch.dict(os.environ, context | {key: wrong}):
+                    self.assertIsNone(assets.trusted_cache())
+
+    @unittest.skipUnless(os.name == 'posix', 'Mac service home permissions')
+    def test_ci03_locked_mirror_survives_only_as_verified_seeds(self):
+        from hashlib import sha256
+        import json
+        import shutil
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home, temp = root/'service', root/'job'
+            home.mkdir()
+            temp.mkdir()
+            data = {'tool': b'host', 'runtime': b'arm64', 'skia': b'metal'}
+
+            def digest(name):
+                return sha256(data[name]).hexdigest()
+
+            def item(name):
+                return {'asset': name, 'sha256': digest(name)}
+
+            data['index'] = json.dumps(dict(releaseSetId='set', hostTools={'macos-universal': item('tool')},
+                                            runtimes={'macos-arm64': item('runtime')})).encode()
+            (root/'semantic-sdk.lock.json').write_text(json.dumps(dict(
+                releaseTag='sem', releaseSetId='set', indexAsset='index', indexSha256=digest('index'))))
+            (root/'r1-full-skia-sdk.lock.json').write_text(json.dumps(dict(
+                tag='gpu', targets={'metal': {'variants': {'release': item('skia')}}})))
+            downloads = []
+
+            def transfer(url, path, size):
+                name = list(data)[int(url.rsplit('/', 1)[1]) - 1]
+                downloads.append(name)
+                path.write_bytes(data[name])
+
+            with patch.object(assets, 'REPO', root), patch.object(assets.sys, 'platform', 'darwin'), \
+                    patch('pwd.getpwuid', return_value=SimpleNamespace(pw_dir=str(home))), \
+                    patch.dict(os.environ, RUNNER_NAME='mac-ci-arm64-03-Gin', AXIOM_RELEASE_MAC_ID='666',
+                               RUNNER_ENVIRONMENT='self-hosted', GITHUB_JOB='native', GITHUB_EVENT_NAME='push',
+                               GITHUB_REPOSITORY='Mostorm-Labs/axiom', GITHUB_ACTOR='luckievan',
+                               GITHUB_TRIGGERING_ACTOR='luckievan', HOME=str(temp/'home'),
+                               RUNNER_TEMP=str(temp), GITHUB_ENV=str(temp/'env')), \
+                    patch.object(assets, 'release_assets', return_value=[
+                        dict(id=i, size=len(data[k]), name=k) for i, k in enumerate(data, 1)]) as listing, \
+                    patch.object(assets, 'transfer', side_effect=transfer):
+                def stage(run):
+                    os.environ['GITHUB_RUN_ID'] = str(run)
+                    assets.stage('macos-arm64', 'metal')
+                    mirror = temp/f'mirror-{run}'
+                    self.assertEqual((mirror/'gpu/skia').read_bytes(), data['skia'])
+                    shutil.rmtree(mirror)
+
+                cache = assets.trusted_cache()
+                self.assertEqual(cache, home/'.axiom-locked-assets-v1')
+                self.assertEqual(cache.stat().st_mode & 0o777, 0o700)
+                stage(1)
+                self.assertEqual(len(downloads), 4)
+                downloads.clear()
+                stage(2)
+                self.assertEqual(downloads, [])
+                (cache/digest('skia')).write_bytes(b'xxxxx')
+                stage(3)
+                self.assertEqual(downloads, ['skia'])
+                self.assertEqual(listing.call_count, 12)
+                self.assertEqual({p.name for p in cache.iterdir()}, {digest(k) for k in data})
+                shutil.rmtree(temp)
+                self.assertEqual((cache/digest('skia')).read_bytes(), data['skia'])
+                cache.chmod(0o755)
+                with self.assertRaisesRegex(RuntimeError, 'Unsafe'):
+                    assets.trusted_cache()
