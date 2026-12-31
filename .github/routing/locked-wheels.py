@@ -49,14 +49,17 @@ def resolve(cache, url, digest, size):
     return wheel
 
 
-if __name__ == '__main__':
-    platform = {'darwin': 'mac', 'win32': 'windows', 'linux': 'linux'}[sys.platform]
+def cache_directory(platform):
     if sys.platform == 'win32' and os.getenv('GITHUB_JOB') == 'build-windows':
         import runpy
         directory = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/release/windows_work_root.py'))['directory']
-        cache = directory() / f'axiom-{platform}-wheels'
-    else:
-        cache = Path(os.environ['RUNNER_TEMP']).parent / f'axiom-{platform}-wheels'
+        return directory() / f'axiom-{platform}-wheels'
+    return Path(os.environ['RUNNER_TEMP']).parent / f'axiom-{platform}-wheels'
+
+
+if __name__ == '__main__':
+    platform = {'darwin': 'mac', 'win32': 'windows', 'linux': 'linux'}[sys.platform]
+    cache = cache_directory(platform)
     cache.mkdir(mode=0o700, exist_ok=True)
     if cache.is_symlink() or (sys.platform == 'win32' and cache.is_junction()):
         raise ValueError('Unexpected wheel cache symlink')

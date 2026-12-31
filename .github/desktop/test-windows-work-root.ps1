@@ -90,8 +90,12 @@ try {
     if (!$blocked -or (Test-Path -LiteralPath $env:AXIOM_SENTINEL)) { throw 'nonzero exit was ignored' }
     & "$PSScriptRoot/windows-work-root.ps1" cleanup
     if (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT) { throw 'workspace cleanup failed' }
+    $env:GITHUB_ENV = Join-Path $fixture 'missing/env'
+    $failed = $false
+    try { & "$PSScriptRoot/windows-work-root.ps1" create } catch { $failed = $true }
+    if (!$failed -or (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT)) { throw 'failed creation left workspace' }
     $global:LASTEXITCODE = 0
-    Write-Output 'workspace=ok collision=rejected wrong-batch=rejected inherited-extra=excluded exit=rejected cleanup=removed'
+    Write-Output 'workspace=ok collision=rejected wrong-batch=rejected inherited-extra=excluded exit=rejected cleanup=removed failed-create=removed'
 } finally {
     if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
 }
