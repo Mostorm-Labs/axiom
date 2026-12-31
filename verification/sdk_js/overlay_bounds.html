@@ -102,10 +102,18 @@ try {
   await until(()=>!red(b,225,138),'hidden cursor');
   assert(other.setVisible(true).status==='accepted','show layer');
   await until(()=>red(b,225,138),'cursor restored');
+  const independent=b.overlays.createLayer();
+  assert(independent.set({id:'focus',type:'bounds',color:'#00ee00',bounds:{left:310,top:40,right:360,bottom:100}}).status==='accepted','same ID in second layer');
+  await until(()=>green(b,310,70),'second layer visible');
+  assert(other.clear().status==='accepted','clear first layer');
+  await until(()=>!red(b,225,138)&&green(b,310,70),'layers remain isolated');
   other.dispose();
+  independent.dispose();
   layer.dispose();assert(layer.clear().status==='inactive','disposed inactive');
+  const late=a.overlays.createLayer();
   const close=async runtime=>{for(let i=0;i<100;i++){try{await runtime.close();return;}catch(e){if(e.code!=='BUSY')throw e;await pause();}}throw Error('close remained busy');};
   await close(a);await close(b);
+  assert(late.set({id:'late',type:'cursor',position:{x:1,y:1},color:'#ff0000'}).status==='inactive','closed runtime invalidates old layer');
   const cancelProbe=async withOverlay=>{
     const mount=document.createElement('div');mount.className='mount';document.body.append(mount);
     const runtime=await createRuntime({mount,permission:'localSingleUser'});
