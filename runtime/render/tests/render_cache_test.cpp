@@ -423,6 +423,10 @@ void checkResidentInkAppend(TestSurface& target) {
                 "resident ink append");
         const auto after=renderer.renderCacheWork();
         require(entries.size()==1 || after.hits==before.hits,"redrew resident ink prefix on append");
+        // The scratch is warm after the first stroke. A private copy of the
+        // completed plane must survive binding the very same replay source.
+        require(after.scratchAllocations<=before.scratchAllocations+1,
+                "allocated a second work surface for the same ink prefix");
         SkiaRenderer fresh;
         require(fresh.renderFrame(reference,demand,nullptr,&slice).code==BackendSubmissionCode::kAccepted &&
                 pixels(target)==pixels(reference),"resident ink append bytes");
@@ -434,6 +438,17 @@ void checkResidentInkAppend(TestSurface& target) {
     append("crayon-wax-v1",8);
     append("chalk-compact-v1",6);
     append("pencil-compact-v1",4);
+
+    // Growth alone is insufficient. Remove the bottom stroke and append
+    // two others, keeping the same target, camera and background.
+    entries.erase(entries.begin());
+    entries.push_back(stroke(990,12));
+    entries.push_back(stroke(991,85));
+    const auto replaced=plan(208,entries);
+    SkiaRenderer fresh;
+    require(renderer.renderFrame(target,replaced,nullptr,&slice).code==BackendSubmissionCode::kAccepted &&
+            fresh.renderFrame(reference,replaced,nullptr,&slice).code==BackendSubmissionCode::kAccepted &&
+            pixels(target)==pixels(reference),"changed prefix retained stale ink");
 }
 
 void checkStagedInkAppend(TestSurface& target) {

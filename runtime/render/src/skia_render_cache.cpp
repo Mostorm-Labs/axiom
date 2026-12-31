@@ -22,6 +22,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include <chrono>
 #include <map>
 #include <tuple>
+#include <utility>
 
 namespace canvas::render::internal {
 #if defined(AXIOM_TRANSIENT_DISPLAY_TESTS) || defined(AXIOM_G5_UR0_DIAGNOSTICS)
@@ -553,6 +554,7 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
         bool resumeInk = appendInk && preparationCursor_ && streamFrame_ && cleanPrefix &&
             !replayBase_ && composite_ &&
             (!context || compositeLease_.markGpuUse());
+        std::uint32_t copiedBase=0;
         // A finished stream owns an immutable image, possibly also retained
         // by navigation. Copy only into a separately charged private plane.
         // If the optional allocation fails, use normal full preparation.
@@ -564,6 +566,8 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
             SkPaint copy;
             copy.setBlendMode(SkBlendMode::kSrc);
             composite_->getCanvas()->drawImage(preparedFrame_->image, 0, 0, SkSamplingOptions{}, &copy);
+            if(backend==RenderTargetBackend::kWebGL2)
+                copiedBase=preparedFrame_->image->uniqueID();
             resumeInk = true;
         }
         const auto cursor=preparationCursor_;
@@ -576,6 +580,7 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
             preparationCursor_ = cursor;
         }
         if(resumeInk){
+            copiedAppendBase_=copiedBase;
             composite_=std::move(plane);
             compositeLease_=std::move(lease);
             streamFrame_=true;
@@ -2205,11 +2210,26 @@ void SkiaRenderCache::resetPreparation([[maybe_unused]] const char* reason){
     roundPrefix_=0;
     roundBase_=0;
     pending_.reset();admissions_.clear();admissionReady_=false;preparationCursor_=0;
+    copiedAppendBase_=0;
     replayBase_=0;replayClip_=SkIRect::MakeEmpty();replayFirst_=0;replayDamageOnly_=replaySparse_=false;
     composite_.reset();compositeLease_.reset();preparedFrame_.reset();streamFrame_=false;compositeReady_=false;
     settlingObjects_=false;settlingRuns_=false;
 }
 void SkiaRenderCache::bindReplay(const InkReplay* replay){
+    // begin() can already have copied the finished stream into a charged
+    // private surface. Adopt that copy only on the first bind, with the
+    // exact same image and full ordered prefix. A new proof on a later
+    // retry must never inherit pixels drawn after this point.
+    const auto copied=std::exchange(copiedAppendBase_,0);
+    if(copied && replay && replay->base->uniqueID()==copied && composite_ &&
+       replay->first && replay->first==preparationCursor_ &&
+       !replay->damageOnly && !replay->sparse && !replay->localMask &&
+       replay->clip==SkIRect::MakeWH(composite_->width(),composite_->height())){
+        replayBase_=copied;
+        replayClip_=replay->clip;
+        replayFirst_=replay->first;
+        return;
+    }
     // A retry may lose the navigation proof under memory pressure. Never
     // continue a clipped job as though it covered a different region or base.
     if(replayBase_!=(replay?replay->base->uniqueID():0)||

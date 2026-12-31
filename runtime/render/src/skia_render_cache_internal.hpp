@@ -380,6 +380,7 @@ class SkiaRenderCache final {
     } admissionSummary_;
     std::unordered_map<foundation::ObjectId,Admission,foundation::ObjectIdHash> admissions_;
     bool admissionReady_=false,streamFrame_=false,compositeReady_=false,settlingObjects_=false;
+    std::uint32_t copiedAppendBase_=0;
     std::uint32_t replayBase_=0;
     SkIRect replayClip_=SkIRect::MakeEmpty();
     std::size_t replayFirst_=0;
