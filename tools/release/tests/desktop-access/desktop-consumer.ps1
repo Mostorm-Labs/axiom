@@ -15,10 +15,21 @@ try {
     $dir = Join-Path $env:ProgramData ('AxiomUI-' + $env:FIXTURE_PACKET)
     if ((Get-FileHash -LiteralPath "$dir\Run.cmd").Hash -cne $env:FIXTURE_LAUNCHER -or
         (Get-FileHash -LiteralPath "$dir\request.zip").Hash -cne $env:FIXTURE_SHA) { throw 'digest' }
+    # Prove the caller cannot read private files or list the private child.
+    $phase = 106
+    foreach ($file in 'private.fixture','private\child.fixture','private\later.fixture') {
+        try { $null = [IO.File]::ReadAllBytes("$dir\$file"); throw 'unexpected read' }
+        catch [UnauthorizedAccessException] {}
+    }
+    try { $null = [IO.Directory]::GetFiles("$dir\private"); throw 'unexpected list' }
+    catch [UnauthorizedAccessException] {}
+    [Console]::WriteLine('FIXTURE/isolated')
     $phase = 103
     Push-Location -LiteralPath $dir
     try {
         $phase = 104
+        $env:AX_PACKET = Join-Path $dir 'request.zip'
+        & "$env:SystemRoot\System32\cmd.exe" /d /c .\lookup.cmd
         & "$env:SystemRoot\System32\cmd.exe" /d /c .\Run.cmd
         $code = $LASTEXITCODE
     } finally { Pop-Location }

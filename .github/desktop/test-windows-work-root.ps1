@@ -72,7 +72,7 @@ try {
         if (!$rejected) { throw "recipient rejection failed: $case" }
     }
     Remove-Item Env:FIXTURE_REJECT_ENDPOINT -ErrorAction SilentlyContinue
-    # A synthetic endpoint may traverse this root but receives no inheritable access.
+    # A synthetic endpoint may list and traverse this root but receives no inheritable access.
     . "$PSScriptRoot/workspace-access.ps1"
     # Simulate the service's Set-Acl failure even on an elevated hosted runner.
     # Exercise the actual filesystem DACL twice, as in unsigned and signed rounds.
@@ -87,7 +87,7 @@ try {
         }
     }
     $rootRules = @((Get-Acl -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT).GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $ui.Value })
-    $expected = [Security.AccessControl.FileSystemRights]'ReadAttributes,Traverse,Synchronize'
+    $expected = [Security.AccessControl.FileSystemRights]'ReadAttributes,Traverse,ListDirectory,Synchronize'
     if ($rootRules.Count -ne 1 -or $rootRules[0].AccessControlType -ne 'Allow' -or
         $rootRules[0].FileSystemRights -ne $expected -or $rootRules[0].InheritanceFlags -ne 'None') { throw 'unsafe endpoint root access' }
     $privateRules = @((Get-Acl -LiteralPath $env:AXIOM_PRIVATE_DIRECTORY).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $ui.Value })

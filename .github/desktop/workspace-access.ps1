@@ -8,8 +8,10 @@ function Grant-AxiomWorkspaceTraversal($dir, [Security.Principal.SecurityIdentif
     # Windows PowerShell Set-Acl can also try to persist the audit section,
     # which requires SeSecurityPrivilege. Only read and persist the DACL.
     $acl = [IO.Directory]::GetAccessControl($dir, [Security.AccessControl.AccessControlSections]::Access)
+    # cmd's IF EXIST needs to enumerate the packet name even when the file is readable.
+    # ListDirectory applies to this run root alone, never to a file or subdirectory.
     $rule = [Security.AccessControl.FileSystemAccessRule]::new(
-        $ui,'ReadAttributes,Traverse','None','None','Allow')
+        $ui,'ReadAttributes,Traverse,ListDirectory','None','None','Allow')
     $acl.SetAccessRule($rule)
     [IO.Directory]::SetAccessControl($dir, $acl)
 }
