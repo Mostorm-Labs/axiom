@@ -25,8 +25,12 @@ foreach ($spec in @(@('g',$env:CONTROL_SHA),@('w',$env:GITHUB_SHA))) {
         $objects = & git --no-lazy-fetch -C $source rev-list --objects --no-object-names --missing=allow-promisor --max-count=1 $spec[1]
         if ($LASTEXITCODE -ne 0 -or !$objects) { throw 'Cannot enumerate source objects' }
         $pack = Join-Path $target '.git/objects/pack/pack'
-        $objects | & git --no-lazy-fetch -C $source pack-objects --quiet --window=0 $pack | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'Cannot stage source objects' }
+        # Windows PowerShell can prepend a UTF-8 BOM to the first object ID.
+        & {
+            $OutputEncoding = [Text.Encoding]::ASCII
+            $objects | & git --no-lazy-fetch -C $source pack-objects --quiet --window=0 $pack | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot stage source objects' }
+        }
         [IO.File]::WriteAllText((Join-Path $target '.git/shallow'), ($spec[1] + "`n"), [Text.Encoding]::ASCII)
     } else {
         & git clone --quiet --no-hardlinks --no-checkout --local -- $source $target

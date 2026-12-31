@@ -181,7 +181,11 @@ try {
     $env:GITHUB_ENV = Join-Path $fixture 'shallow-env'
     & "$PSScriptRoot/windows-work-root.ps1" create
     $env:AXIOM_WINDOWS_RUN_ROOT = [IO.File]::ReadAllLines($env:GITHUB_ENV)[0].Substring('AXIOM_WINDOWS_RUN_ROOT='.Length)
-    & "$PSScriptRoot/windows-work-source.ps1"
+    & {
+        $OutputEncoding = [Text.UTF8Encoding]::new($true)
+        & "$PSScriptRoot/windows-work-source.ps1"
+        if (!$OutputEncoding.GetPreamble().Length) { throw 'Source staging leaked encoding changes' }
+    }
     foreach ($name in 'g42','w42') {
         $target = Join-Path $env:AXIOM_WINDOWS_RUN_ROOT $name
         if ((Invoke-FixtureGit -C $target rev-parse HEAD) -cne $env:GITHUB_SHA -or
