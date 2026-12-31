@@ -94,6 +94,9 @@ class SkiaRenderCache final {
     bool canRetainCompact(const SkCanvas&,const ReferenceTraversalEntry&) const noexcept;
     // Called only after full plan validation. False executes permanent Direct.
     bool draw(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,bool isolated,bool composite=true,bool allowBuild=true);
+#if defined(__EMSCRIPTEN__)
+    std::size_t drawResidentInkRun(SkCanvas&, const FramePlan&, std::size_t first, std::size_t end);
+#endif
     enum class Preparation { kReady, kPending, kFallback, kResourcePending, kRejected };
     Preparation prepareBodies(SkCanvas&,const FramePlan&,PreparationAllowance&);
     struct InkReplay {

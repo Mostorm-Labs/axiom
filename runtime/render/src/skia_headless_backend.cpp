@@ -1735,6 +1735,12 @@ void drawValidatedReferenceRangeToSkCanvas(SkCanvas& canvas,const FramePlan& pla
         if (cache && !isInkReferenceEntry(entry) &&
             cache->drawObjectRun(canvas, plan, index, end, worldMatrix, images, textResources)) continue;
         if(cache&&std::holds_alternative<CompactStrokeReferenceCommand>(entry.command)){
+#if defined(__EMSCRIPTEN__)
+            if (const auto drawn = cache->drawResidentInkRun(canvas, plan, index, end)) {
+                index += drawn - 1;
+                continue;
+            }
+#endif
             const auto ink=cache->drawDamagedInk(canvas,plan,entry,images,textResources,grid);
             if(ink==SkiaRenderCache::InkDraw::kRetry)break;
             if(ink==SkiaRenderCache::InkDraw::kDrawn)continue;

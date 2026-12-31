@@ -1831,6 +1831,49 @@ bool SkiaRenderCache::validRun(const RetainedRun& run,const FramePlan& plan)cons
     }
     return true;
 }
+#if defined(__EMSCRIPTEN__)
+std::size_t SkiaRenderCache::drawResidentInkRun(SkCanvas& canvas, const FramePlan& plan,
+                                               std::size_t first, std::size_t end) {
+#if defined(AXIOM_TRANSIENT_DISPLAY_TESTS) || defined(AXIOM_G5_UR0_DIAGNOSTICS)
+    // Preserve the individual object boundary used by refusal injection.
+    if (transientDisplayFault.beforeObject >= 0) return 0;
+#endif
+    if (end - first < 2 || entries_.size() < 2 || !canvas.recordingContext() ||
+        !options.enabled || options.tileCandidate ||
+        damageOnly_ || pending_ || composite_ || !sourceAdmission_) return 0;
+
+    // Give Ganesh the ordered run directly. Recording hundreds of separate
+    // texture ops makes it repeatedly search for compatible earlier draws.
+    // Never cross a layer, a miss or another kind of object.
+    std::array<SkCanvas::ImageSetEntry, 64> images;
+    std::size_t count = 0;
+    for (; count < images.size() && first + count < end; ++count) {
+        const auto& entry = plan.referenceDrawList.entries[first + count];
+        if (!std::holds_alternative<CompactStrokeReferenceCommand>(entry.command) ||
+            entry.presentationOpacity != 1 || entry.presentationEraseActive ||
+            !entry.presentationEraseMasks.empty() || !entry.record.eraseMasks.empty() ||
+            !entry.contributesPixels || !hasPixels(entry)) break;
+        const auto id = entry.record.objectId;
+        const auto admission = admissions_.find(id);
+        if (admissionReady_ && admission != admissions_.end() &&
+            admission->second.kind == AdmissionKind::kEmpty) break;
+        // Keep normal admission, validity, usage and GPU lifetime accounting.
+        if (!draw(canvas, plan, entry, true, false, false)) break;
+        const auto& crop = entries_.at(id);
+        const auto src = SkRect::MakeWH(crop.image->width(), crop.image->height());
+        images[count] = SkCanvas::ImageSetEntry(crop.image, src,
+            src.makeOffset(crop.bounds.left(), crop.bounds.top()), 1.f, SkCanvas::kNone_QuadAAFlags);
+    }
+    if (count) {
+        SkAutoCanvasRestore restore(&canvas, true);
+        canvas.resetMatrix();
+        canvas.experimental_DrawEdgeAAImageSet(images.data(), static_cast<int>(count), nullptr,
+                                               nullptr, SkSamplingOptions{});
+    }
+    return count;
+}
+#endif
+
 SkiaRenderCache::InkDraw SkiaRenderCache::drawDamagedInk(SkCanvas& canvas,const FramePlan& plan,
     const ReferenceTraversalEntry& source,ImageResourceResolver* images,SkiaTextResources* text,const CompactDeviceGrid* grid) {
     if(transientObjectRefused()){damageFailed_=true;return InkDraw::kRetry;}
