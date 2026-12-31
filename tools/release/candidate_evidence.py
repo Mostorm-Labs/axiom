@@ -87,3 +87,49 @@ def verify_manifest(binding, data, expected):
         return digests.copy()
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
         raise ValueError('Invalid candidate manifest evidence') from error
+
+
+def verify_manifest_artifact(binding, *, job, artifact, download, expected):
+    """Verify an authenticated API artifact and its exact candidate manifest.
+
+    The caller must have authenticated the original candidate run and producer
+    jobs, the source ref and the complete artifact listing. No plaintext SDK
+    archive is downloaded or exposed by this operation.
+    """
+    import io
+    import stat
+    import zipfile
+    from tools.release import artifact_inventory, batch_manifest
+    try:
+        if (not isinstance(binding, candidate_binding.Binding) or job['name'] != 'sdk / verify-release'
+                or job['run_id'] != binding.run or job['run_attempt'] != binding.attempt
+                or job['head_sha'] != binding.sha or job['status'] != 'completed' or job['conclusion'] != 'success'):
+            raise ValueError('Untrusted manifest producer')
+        for label in (batch_manifest.WRITE_STEP, batch_manifest.UPLOAD_STEP):
+            steps = [step for step in job['steps'] if step.get('name') == label]
+            if len(steps) != 1 or steps[0]['status'] != 'completed' or steps[0]['conclusion'] != 'success':
+                raise ValueError('Missing manifest proof')
+        name = batch_manifest.artifact_name(binding.attempt)
+        if artifact['name'] != name:
+            raise ValueError('Wrong candidate manifest artifact')
+        receipt = dict(name=name,artifact_id=artifact['id'],run_id=binding.run,attempt=binding.attempt,
+                       revision=binding.sha,version=binding.version,digest=artifact['digest'])
+        captured = []
+        def read(artifact_id):
+            data = download(artifact_id)
+            captured.append(data)
+            return data
+        artifact_inventory.verify(run_id=binding.run,attempt=binding.attempt,revision=binding.sha,
+                                  version=binding.version,expected={name},artifacts=[artifact],
+                                  receipts=[receipt],read=read)
+        if len(captured) != 1:
+            raise ValueError('Ambiguous candidate manifest bytes')
+        with zipfile.ZipFile(io.BytesIO(captured[0])) as archive:
+            entries = archive.infolist()
+            if (len(entries) != 1 or entries[0].filename != batch_manifest.NAME or entries[0].is_dir()
+                    or stat.S_ISLNK(entries[0].external_attr >> 16) or entries[0].file_size > 65536):
+                raise ValueError('Unexpected candidate manifest archive')
+            data = archive.read(entries[0])
+        return verify_manifest(binding,data,expected)
+    except (KeyError, TypeError, AttributeError, zipfile.BadZipFile) as error:
+        raise ValueError('Malformed candidate artifact evidence') from error

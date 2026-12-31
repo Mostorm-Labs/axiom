@@ -1,4 +1,6 @@
 import hashlib
+import io
+import zipfile
 import json
 import unittest
 from tools.release import candidate_binding as cb, candidate_evidence as ce
@@ -28,6 +30,27 @@ class CandidateEvidence(unittest.TestCase):
         self.assertEqual(ce.expected_assets(web), {'mostorm-axiom-2.12.7.tgz'})
         with self.assertRaises(ValueError): ce.expected_assets(web,include_mcp=True)
         self.assertNotIn('mostorm-axiom-2.12.7.tgz', ce.expected_assets(self.binding))
+
+    def test_authenticated_manifest_artifact_binds_source_and_attempt(self):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive,'w') as z:
+            z.writestr('axiom-release-batch.json',self.raw)
+        data = archive.getvalue()
+        artifact = dict(id=77,name='axiom-release-batch-2.json',expired=False,
+                        digest='sha256:'+hashlib.sha256(data).hexdigest(),
+                        workflow_run=dict(id=12345,head_sha='a'*40,repository_id=1306396623,head_repository_id=1306396623))
+        job = dict(name='sdk / verify-release',run_id=12345,run_attempt=2,head_sha='a'*40,
+                   status='completed',conclusion='success',steps=[
+                       dict(name='Record verified batch manifest',status='completed',conclusion='success'),
+                       dict(name='Retain immutable verified batch manifest',status='completed',conclusion='success')])
+        self.assertEqual(ce.verify_manifest_artifact(self.binding,job=job,artifact=artifact,
+                         download=lambda _:data,expected=set(self.record['digests'])),self.record['digests'])
+        with self.assertRaises(ValueError):
+            ce.verify_manifest_artifact(self.binding,job=job | {'run_attempt':1},artifact=artifact,
+                                        download=lambda _:data,expected=set(self.record['digests']))
+        with self.assertRaises(ValueError):
+            ce.verify_manifest_artifact(self.binding,job=job,artifact=artifact,
+                                        download=lambda _:data+b'x',expected=set(self.record['digests']))
 
     def test_job_validator_requires_every_exact_successful_step(self):
         names = list(ce.producer_evidence.ORDER) + list(ce.round_evidence.EXTRA)
