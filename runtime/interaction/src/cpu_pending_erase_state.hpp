@@ -83,6 +83,7 @@ struct CpuPendingEraseState final {
   mutable std::size_t presentationBytes=0;
 
   bool restrictTargets=false;
+  bool objectErase=false;
   std::uint64_t permissionRevision=0;
   std::vector<foundation::ObjectId> allowedTargets;
   bool admits(foundation::ObjectId id) const noexcept {

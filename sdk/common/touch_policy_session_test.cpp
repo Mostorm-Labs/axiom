@@ -25,8 +25,17 @@ int main(){try {
   const sdk::Json read={{"command","touchPolicy"},{"action","read"}};
   const auto defaults=call(a,read).at("value");
   require(defaults.at("penFingerMode")=="unified"&&defaults.at("palmMode")=="off","defaults");
+  require(defaults.at("palmEraser").at("mode")=="followTool","default follows tool");
+  const auto setMode=[&](sdk::Json mode) {
+    return call(a,{{"command","touchPolicy"},{"action","set"},{"policy",{{"palmEraser",{{"mode",mode}}}}}});
+  };
+  for(const auto* mode:{"followTool","partial","object"}) {
+    require(setMode(mode).at("ok") && call(a,read).at("value").at("palmEraser").at("mode")==mode,"mode round trip");
+  }
+  require(!setMode("unknown").at("ok").get<bool>() && !setMode(1).at("ok").get<bool>(),"invalid modes");
   const sdk::Json update={{"command","touchPolicy"},{"action","set"},{"policy",{{"penFingerMode","separated"},{"palmMode","smartEraser"},{"palmThreshold",{{"width",30},{"height",20}}}}}};
   const auto changed=call(a,update);require(changed.at("ok")&&changed.at("value").at("palmThreshold").at("width")==30,"set");
+  require(changed.at("value").at("palmEraser").at("mode")=="object","patch preserves mode");
   require(call(b,read).at("value")==defaults,"instance isolation");
 #if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
   require(call(a,{{"command","multi"},{"action","permission"},{"mode",1}}).at("ok"),"diagnostic permission");

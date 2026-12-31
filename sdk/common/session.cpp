@@ -1044,7 +1044,7 @@ class Session::Impl {
                 j.value("action",std::string{})!="importFont"))
             return error("DOCUMENT_CLOSING");
         if (command == "touchPolicy") {
-            using interaction::PalmMode;using interaction::PenFingerMode;using interaction::TouchPolicy;
+            using interaction::PalmEraserMode;using interaction::PalmMode;using interaction::PenFingerMode;using interaction::TouchPolicy;
             if (!bytes.empty() || !j.contains("action") || !j.at("action").is_string()) return error("INVALID_ARGUMENT");
             const auto action=j.at("action").get<std::string>();
             const auto current=runtime::RuntimePlatformAccess::readTouchPolicy(*owner);
@@ -1087,7 +1087,14 @@ class Session::Impl {
                 }
                 if(value.contains("palmEraser")) {
                     const auto& obj=value.at("palmEraser");if(!obj.is_object())return error("INVALID_ARGUMENT");
-                    for(const auto& [key, ignored]:obj.items()){(void)ignored;if(key!="size"&&key!="minMoveDistance"&&key!="disableWhenWritingCount")return error("INVALID_ARGUMENT");}
+                    for(const auto& [key, ignored]:obj.items()){(void)ignored;if(key!="mode"&&key!="size"&&key!="minMoveDistance"&&key!="disableWhenWritingCount")return error("INVALID_ARGUMENT");}
+                    if(obj.contains("mode")) {
+                        const auto& mode=obj.at("mode");
+                        if(mode=="followTool") policy.palmEraserMode=PalmEraserMode::kFollowTool;
+                        else if(mode=="partial") policy.palmEraserMode=PalmEraserMode::kPartial;
+                        else if(mode=="object") policy.palmEraserMode=PalmEraserMode::kObject;
+                        else return error("INVALID_ARGUMENT");
+                    }
                     if(!dimension(obj,"size",policy.eraserSize)||!dimension(obj,"minMoveDistance",policy.minMoveDistance)||
                        (obj.contains("disableWhenWritingCount") && obj.at("disableWhenWritingCount")!=2))return error("INVALID_ARGUMENT");
                 }
@@ -1097,7 +1104,8 @@ class Session::Impl {
                 {"palmMode",policy.palmMode==PalmMode::kOff?"off":policy.palmMode==PalmMode::kReject?"reject":"smartEraser"},
                 {"stylusThreshold",{{"width",policy.stylusWidth},{"height",policy.stylusHeight}}},
                 {"palmThreshold",{{"width",policy.palmWidth},{"height",policy.palmHeight}}},
-                {"palmEraser",{{"size",policy.eraserSize},{"minMoveDistance",policy.minMoveDistance},{"disableWhenWritingCount",2}}}}}};
+                {"palmEraser",{{"mode",policy.palmEraserMode==PalmEraserMode::kObject?"object":
+                    policy.palmEraserMode==PalmEraserMode::kPartial?"partial":"followTool"},{"size",policy.eraserSize},{"minMoveDistance",policy.minMoveDistance},{"disableWhenWritingCount",2}}}}}};
         }
         if (command == "boardColorMode") {
             using foundation::BoardColorMode;

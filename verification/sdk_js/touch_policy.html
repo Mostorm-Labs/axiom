@@ -22,7 +22,12 @@ try {
  const pixel=(x,y,canvas=c)=>{const g=canvas.getContext('webgl2'),old=g.getParameter(g.FRAMEBUFFER_BINDING),v=new Uint8Array(4),r=canvas.getBoundingClientRect();g.bindFramebuffer(g.FRAMEBUFFER,null);g.readPixels(Math.round(x*canvas.width/r.width),canvas.height-Math.round(y*canvas.height/r.height),1,1,g.RGBA,g.UNSIGNED_BYTE,v);g.bindFramebuffer(g.FRAMEBUFFER,old);return [...v];};
  emit('pointerdown',1,'pen',40,100);emit('pointermove',1,'pen',440,100);emit('pointerup',1,'pen',440,100);await settle();
  check(runtime.queryObjects().objects.length===1,'committed seed stroke');
- await runtime.setTouchPolicy({penFingerMode:'separated',palmMode:'smartEraser',palmEraser:{size:20,minMoveDistance:12}});
+ check(runtime.getTouchPolicy().palmEraser.mode==='followTool','default follows the eraser');
+ for(const mode of ['object','partial','followTool']){
+  await runtime.setTouchPolicy({palmEraser:{mode}});
+  check(runtime.getTouchPolicy().palmEraser.mode===mode,'palm eraser mode '+mode);
+ }
+ await runtime.setTouchPolicy({penFingerMode:'separated',palmMode:'smartEraser',palmEraser:{mode:'partial',size:20,minMoveDistance:12}});
  check(other.getTouchPolicy().palmMode==='off','policy is instance-local');
  emit('pointerdown',2,'pen',40,220);emit('pointermove',2,'pen',150,220);
  emit('pointerdown',3,'touch',200,70,30,20);emit('pointermove',3,'touch',200,140,30,20);

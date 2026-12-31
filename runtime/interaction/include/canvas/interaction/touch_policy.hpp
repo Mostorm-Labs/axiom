@@ -8,12 +8,14 @@
 namespace canvas::interaction {
 enum class PenFingerMode : std::uint8_t { kUnified, kSeparated };
 enum class PalmMode : std::uint8_t { kOff, kReject, kSmartEraser };
+enum class PalmEraserMode : std::uint8_t { kFollowTool, kPartial, kObject };
 struct TouchPolicy final {
   PenFingerMode penFingerMode = PenFingerMode::kUnified;
   PalmMode palmMode = PalmMode::kOff;
   float stylusWidth = 4.0F, stylusHeight = 4.0F;
   float palmWidth = 24.0F, palmHeight = 16.0F;
   float eraserSize = 80.0F, minMoveDistance = 12.0F;
+  PalmEraserMode palmEraserMode = PalmEraserMode::kFollowTool;
 };
 enum class TouchContactKind : std::uint8_t { kOther, kPen, kFinger, kPalm };
 #if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
