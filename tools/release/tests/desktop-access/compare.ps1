@@ -13,7 +13,7 @@ $created = $false
 $owned = $false
 $passed = $false
 $phase = 'account'
-$ownedPackets = @()
+$packetOwned = $false
 # Only instrument disposable copies, never the original launcher.
 function Write-Control($file,$mode) {
     $body = [IO.File]::ReadAllText($file)
@@ -42,6 +42,9 @@ function Write-Control($file,$mode) {
                 'echo TRACE/' + $markers[$key]
                 if ($markers[$key] -eq 'python') {
                     'if "%VCToolsVersion:~0,6%"=="14.51." echo FIXTURE/toolset'
+                    '>fixture.cpp echo static_assert(_MSC_VER == 1951,"toolchain");'
+                    'cl.exe /nologo /c fixture.cpp >nul 2>&1'
+                    'if not errorlevel 1 echo FIXTURE/compiled'
                 }
             }
         }
@@ -52,34 +55,6 @@ function Write-Control($file,$mode) {
 }
 
 function Invoke-Case($mode,$policy) {
-    $script:phase = 'directory'
-    $id = [guid]::NewGuid().ToString('N')
-    $packet = Join-Path $env:ProgramData "AxiomUI-$id"
-    if (Test-Path -LiteralPath $packet) { throw 'collision' }
-    $acl = [Security.AccessControl.DirectorySecurity]::new()
-    $acl.SetAccessRuleProtection($true,$false)
-    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-        $service,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
-    if ($policy -eq 'legacy') { $acl.AddAccessRule($public) }
-    $null = [IO.Directory]::CreateDirectory($packet,$acl)
-    $script:ownedPackets += $packet
-    if ($policy -eq 'current') { Grant-AxiomWorkspaceTraversal $packet $ui }
-    $script:phase = 'packet'
-    [IO.File]::Copy("$source\request.zip","$packet\request.zip")
-    Push-Location -LiteralPath $packet
-    try {
-        & $python -I -B "$desktop\make_worker.py" $env:GITHUB_RUN_ID $id $hash *> $null
-        if ($LASTEXITCODE) { throw 'launcher' }
-    } finally { Pop-Location }
-    if ($mode -ne 'original') { Write-Control "$packet\Run.cmd" $mode }
-    $launcher = (Get-FileHash -LiteralPath "$packet\Run.cmd").Hash
-    [IO.File]::WriteAllText("$packet\response.json",'')
-    if ($policy -eq 'current') {
-        foreach ($file in 'request.zip','Run.cmd') {
-            Grant-AxiomPacketFile "$packet\$file" 'ReadAndExecute' $service $ui
-        }
-    }
-    Grant-AxiomPacketFile "$packet\response.json" 'ReadAndExecute,Write' $service $ui
     $script:phase = 'start'
     $child = $null
     try {
@@ -115,20 +90,25 @@ function Invoke-Case($mode,$policy) {
         $child = [Diagnostics.Process]::Start($info)
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        if (!$child.WaitForExit(90000)) { throw 'timeout' }
+        $script:phase = 'wait'
+        if (!$child.WaitForExit(300000)) { throw 'timeout' }
         $raw = $stdout.GetAwaiter().GetResult()
         $null = $stderr.GetAwaiter().GetResult()
         $code = $child.ExitCode
     } finally {
         if ($child) {
-            if (!$child.HasExited) { $child.Kill(); $child.WaitForExit() }
+            if (!$child.HasExited) {
+                # Terminate only the timed-out fixture tree, including cmd and its children.
+                & "$env:SystemRoot\System32\taskkill.exe" /PID $child.Id /T /F *> $null
+                if (!$child.WaitForExit(10000)) { throw 'fixture tree did not exit' }
+            }
             $child.Dispose()
         }
     }
     $script:phase = 'receipt'
     $result = switch ($code) {
         0 {'zero'} 1 {'one'} 9 {'cleanup'} 101 {'principal'} 102 {'digest'} 103 {'enter'}
-        104 {'command'} 105 {'write'} default {'other'}
+        104 {'command'} 105 {'write'} 106 {'isolation'} default {'other'}
     }
     $stage = if ($raw.Contains('Request unavailable.')) {'unavailable'}
         elseif ($raw.Contains('Checking the SDK packet')) {'copy-or-later'}
@@ -149,13 +129,29 @@ function Invoke-Case($mode,$policy) {
     $writable=$raw.Contains('FIXTURE/writable')
     $headless=$raw.Contains('FIXTURE/headless')
     $toolset=$raw.Contains('FIXTURE/toolset')
-    Write-Host "case=$mode policy=$policy headless=$headless last=$stage result=$result toolset=$toolset response=$response writable=$writable temp-clean=$clean"
-    if (!$clean -or !$writable -or $code -notin 0,1) { $script:passed=$false }
-    if ($mode -eq 'headless' -and (!$toolset -or $stage -ne 'python' -or $response -notin 'desktop','complete')) {
+    $compiled=$raw.Contains('FIXTURE/compiled')
+    $isolated=$raw.Contains('FIXTURE/isolated')
+    $lookupResult = if ($raw.Contains('FIXTURE/present')) { 'present' }
+        elseif ($raw.Contains('FIXTURE/absent')) { 'absent' } else { 'unknown' }
+    Write-Host "case=$mode policy=$policy lookup=$lookupResult headless=$headless last=$stage result=$result toolset=$toolset compiled=$compiled response=$response writable=$writable private-isolated=$isolated temp-clean=$clean"
+    if (!$clean -or !$writable -or !$isolated -or $code -notin 0,1) { $script:passed=$false }
+    if ($policy -eq 'before') {
+        if ($lookupResult -ne 'absent' -or $stage -ne 'unavailable' -or $code -ne 1 -or $response -ne 'empty') { $script:passed=$false }
+    } elseif ($lookupResult -ne 'present' -or $stage -in 'unavailable','no-banner','packet') { $script:passed=$false }
+    if ($mode -eq 'headless' -and (!$toolset -or !$compiled -or $stage -ne 'python' -or $response -notin 'desktop','complete')) {
         $script:passed=$false
     }
 }
-
+function Remove-Fixture($dir) {
+    foreach ($n in 1..8) {
+        try {
+            if (Test-Path -LiteralPath $dir) { Remove-Item -Recurse -Force -LiteralPath $dir }
+            if (!(Test-Path -LiteralPath $dir)) { return 'ok' }
+        } catch {}
+        Start-Sleep -Seconds 2
+    }
+    return 'failed'
+}
 try {
     $password = [Security.SecureString]::new()
     $buffer = [byte[]]::new(30)
@@ -205,12 +201,49 @@ try {
         if ($LASTEXITCODE) { throw 'request' }
     } finally { Pop-Location }
     $hash=(Get-FileHash -LiteralPath "$source\request.zip").Hash
-    $passed=$true
-    foreach ($mode in 'original','trace','headless') {
-        foreach ($policy in 'current','legacy') {
-            Invoke-Case $mode $policy
-        }
+    $script:phase = 'directory'
+    $id = [guid]::NewGuid().ToString('N')
+    $packet = Join-Path $env:ProgramData "AxiomUI-$id"
+    if (Test-Path -LiteralPath $packet) { throw 'collision' }
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+        $service,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+    $null = [IO.Directory]::CreateDirectory($packet,$acl)
+    $packetOwned = $true
+    [IO.File]::WriteAllText("$packet\private.fixture",'test')
+    $null = [IO.Directory]::CreateDirectory("$packet\private")
+    [IO.File]::WriteAllText("$packet\private\child.fixture",'test')
+    # Baseline: identical to the pre-fix recipient grant.
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+        $ui,'ReadAttributes,Traverse','None','None','Allow'))
+    [IO.Directory]::SetAccessControl($packet,$acl)
+    [IO.File]::WriteAllText("$packet\private\later.fixture",'test')
+    $script:phase = 'packet'
+    [IO.File]::Copy("$source\request.zip","$packet\request.zip")
+    Push-Location -LiteralPath $packet
+    try {
+        & $python -I -B "$desktop\make_worker.py" $env:GITHUB_RUN_ID $id $hash *> $null
+        if ($LASTEXITCODE) { throw 'launcher' }
+    } finally { Pop-Location }
+    $launcher = (Get-FileHash -LiteralPath "$packet\Run.cmd").Hash
+    $lookup = @('@echo off','if not exist "%AX_PACKET%" goto :unavailable',
+        'echo FIXTURE/present','exit /b 0',':unavailable','echo FIXTURE/absent','exit /b 0')
+    [IO.File]::WriteAllLines("$packet\lookup.cmd", [string[]]$lookup, [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText("$packet\response.json",'')
+    foreach ($file in 'request.zip','Run.cmd','lookup.cmd') {
+        Grant-AxiomPacketFile "$packet\$file" 'ReadAndExecute' $service $ui
     }
+    Grant-AxiomPacketFile "$packet\response.json" 'ReadAndExecute,Write' $service $ui
+    $passed=$true
+    Invoke-Case original before
+    # Same account, files, working directory and command. Change only the root ACE.
+    Grant-AxiomWorkspaceTraversal $packet $ui
+    Invoke-Case original after
+    # The hosted VM has no UI. Use a traced copy for the downstream toolchain only.
+    Write-Control "$packet\Run.cmd" headless
+    $launcher = (Get-FileHash -LiteralPath "$packet\Run.cmd").Hash
+    Invoke-Case headless after
 } catch { $passed=$false; Write-Output "fixture-failed=$phase" }
 finally {
     if ($password) { $password.Dispose() }
@@ -221,17 +254,10 @@ finally {
         }
         Write-Output 'account-cleanup=ok'
     } catch { $passed=$false; Write-Output 'account-cleanup=failed' }
-    try {
-        foreach ($dir in $ownedPackets) {
-            Remove-Item -Recurse -Force -LiteralPath $dir
-            if (Test-Path -LiteralPath $dir) { throw 'packet remains' }
-        }
-        if ($owned) {
-            Remove-Item -Recurse -Force -LiteralPath $root
-            if (Test-Path -LiteralPath $root) { throw 'directory remains' }
-        }
-        Write-Output 'file-cleanup=ok'
-    } catch { $passed=$false; Write-Output 'file-cleanup=failed' }
+    $packetStatus = if ($packetOwned) { Remove-Fixture $packet } else { 'not-created' }
+    $rootStatus = if ($owned) { Remove-Fixture $root } else { 'not-created' }
+    Write-Output "packet-cleanup=$packetStatus root-cleanup=$rootStatus"
+    if ($packetStatus -eq 'failed' -or $rootStatus -eq 'failed') { $passed=$false }
 }
 if (!$passed) { exit 1 }
 exit 0

@@ -49,7 +49,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'desktop tests failed' }
 
   desktop-consumption:
-    if: github.event_name == 'pull_request' && github.repository_id == '1306396623' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/windows-launcher-consumption'
+    if: github.event_name == 'pull_request' && github.repository_id == '1306396623' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/windows-launcher-directory-list'
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -66,6 +66,6 @@ jobs:
             & ./tools/release/install_msvc_14_51.ps1 *> $null
             Write-Host 'toolchain=ready'
           } catch { Write-Host 'toolchain=failed'; exit 1 }
-      - name: Compare original and instrumented launchers under an ordinary account
+      - name: Compare the same launcher before and after root-only listing
         shell: powershell
         run: ./tools/release/tests/desktop-access/compare.ps1
