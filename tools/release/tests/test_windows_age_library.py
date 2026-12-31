@@ -84,6 +84,11 @@ class WindowsAgeLibrary(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'secure'):
                     windows_private.ensure(root)
 
+    def test_ci01_prepares_private_root_before_staging_tools(self):
+        script = (Path(__file__).resolve().parents[3] / '.github/desktop/windows-tools.ps1').read_text()
+        self.assertLess(script.index('windows-private.ps1'), script.index('locked-wheels.py'))
+        self.assertLess(script.index('Stale Windows working directory'), script.index('windows-private.ps1'))
+
     @unittest.skipUnless(os.name == 'nt', 'Windows ACL fixture')
     def test_real_private_acl_refuses_untrusted_read_and_preserves_it(self):
         with TemporaryDirectory() as temp:

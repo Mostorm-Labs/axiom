@@ -2,6 +2,8 @@ name: Synthetic Windows handoff interoperability
 on:
   pull_request:
     paths:
+      - .github/desktop/windows-private.ps1
+      - .github/desktop/windows-tools.ps1
       - .github/routing/windows-wheels.txt
       - .github/workflows/windows-handoff-interop.yml
       - .github/workflows/sdk-execute.yml
