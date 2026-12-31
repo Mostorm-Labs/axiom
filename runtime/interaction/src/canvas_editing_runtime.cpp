@@ -6368,6 +6368,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   if (!references) { AXIOM_ANDROID_DIAG("present references failed"); return {}; }
   applyAppearancePreview(references.value());
   applyEndpointPreview(references.value());
+  std::map<foundation::ObjectId,RuntimeSceneRecord> temporaryPreviewConnectors;
   if (transformDrag_.active()) for(auto& entry:references.value().entries) {
     if(entry.record.kind!=semantic::ObjectKind::kConnector)continue;
     const auto* object=semanticObjects_.find(entry.record.objectId);
@@ -6378,6 +6379,8 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
     const auto bounds=scene::computeBounds(*object,nullptr,&route);
     entry.record.derivedGeometry=route;entry.record.geometryBounds=bounds.geometry;
     entry.record.visualBounds=bounds.visual;entry.record.worldBounds=bounds.world;
+    if (temporaryHighlightTargets(entry.record.objectId))
+      temporaryPreviewConnectors.emplace(entry.record.objectId,entry.record);
     G5_OBSERVE(g5::Kind::Counter,g5::Tag::reference_encode,false,2,references.value().canonicalBytes.size());
     references.value().canonicalBytes.clear();references.value().digest.clear();
   }
@@ -6636,6 +6639,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
   applyContainerPreview(references.value());
   applySectionTitleEditor(references.value());
   AXIOM_FRAME_TIMING_END(adaptTiming);
+  if (!temporaryPreviewConnectors.empty() && !prepareTemporaryOverlays(&temporaryPreviewConnectors)) return {};
   auto plan = render::FramePlanBuilder::buildShared(frame, std::move(references.value()),
       semanticObjects_.documentBackground(), transparentCanvas_, false, boardColorMode_);
   if (!plan) { AXIOM_ANDROID_DIAG("present plan failed"); return {}; }
@@ -7224,6 +7228,7 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
         parent.a * child.tx + parent.c * child.ty + parent.tx,
         parent.b * child.tx + parent.d * child.ty + parent.ty};
   };
+  std::map<foundation::ObjectId,RuntimeSceneRecord> temporaryPreviewConnectors;
   const auto selectedTransform = transformOverrides_.find(selection_.primary());
   const bool acquiringRegion = regionSelectionActive();
   for (auto& entry : references.value().entries) {
@@ -7270,6 +7275,8 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
         entry.record.geometryBounds = bounds.geometry;
         entry.record.visualBounds = bounds.visual;
         entry.record.worldBounds = bounds.world;
+        if (temporaryHighlightTargets(entry.record.objectId))
+          temporaryPreviewConnectors.emplace(entry.record.objectId,entry.record);
       }
     }
     if (transform || selected) {
@@ -7312,6 +7319,8 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
     for(auto& entry:references.value().entries)
       for(const auto& [pointer,ids]:objectEraseCandidates_){(void)pointer;if(ids.contains(entry.record.objectId)){entry.presentationOpacity=.2F;break;}}
   }
+  // This transient frame already holds previewRenderMutex_.
+  if (!temporaryPreviewConnectors.empty() && !prepareTemporaryOverlays(&temporaryPreviewConnectors, true)) return false;
   const auto plan = render::FramePlanBuilder::buildShared(frame, std::move(references.value()),
       semanticObjects_.documentBackground(), transparentCanvas_, false, boardColorMode_);
   if (!plan) return false;

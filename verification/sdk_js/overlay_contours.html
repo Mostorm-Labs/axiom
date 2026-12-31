@@ -78,8 +78,16 @@ try {
  await links.transformObjects({objectIds:[right.objectId],matrix:[1,0,0,1,20,0],generation:links.readState().generation});
  await until(()=>{const p=edge();return p&&Math.hypot(p.end[0]-before.end[0],p.end[1]-before.end[1])>10&&green(links,p.end[0],p.end[1],6);},'connector follows attached target');
  assert(!!edge(),'connector target update rendered');
+ await links.selectTool('select');await links.setSelectionMode('point');
+ const dragCanvas=links.canvas,dragRect=dragCanvas.getBoundingClientRect();dragCanvas.setPointerCapture=()=>{};dragCanvas.hasPointerCapture=()=>false;
+ const drag=(type,x,y)=>dragCanvas.dispatchEvent(new PointerEvent(type,{pointerId:52,pointerType:'mouse',clientX:dragRect.left+x,clientY:dragRect.top+y,buttons:type==='pointerup'?0:1,bubbles:true,cancelable:true}));
+ drag('pointerdown',280,170);drag('pointerup',280,170);await until(()=>links.readSelection().count===1,'select connector target');
+ drag('pointerdown',280,170);drag('pointermove',320,170);
+ await until(()=>green(links,300,170,5),'connector contour follows target during drag');
+ drag('pointerup',320,170);await until(()=>links.readState().activeContacts===0,'connector target drag completed');
+ assert(green(links,300,170,5),'connector target live drag');
  ll.remove('link');
- const curved=await links.createConnector({start:{point:[30,100]},end:{point:[300,100]},routing:3,bend:0.3,endArrow:true});
+ const curved=await retry(()=>links.createConnector({start:{point:[30,100]},end:{point:[300,100]},routing:3,bend:0.3,endArrow:true}));
  ll.set({id:'curve',type:'highlight',ids:[curved.objectId],color:'#00ee00'});
  const curvedPoint=()=>{const r=links.readConnector(curved.objectId),p=r.displayRoute;if(p.length<4||!r.worldTransform)return null;const q=p[Math.floor(p.length/4)],t=r.worldTransform;return [t[0]*q[0]+t[2]*q[1]+t[4],t[1]*q[0]+t[3]*q[1]+t[5]];};
  await until(()=>{const p=curvedPoint();return p&&green(links,p[0],p[1],6);},'curved connector contour');

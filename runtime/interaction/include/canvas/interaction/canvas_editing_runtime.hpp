@@ -175,7 +175,9 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] OverlayResult clearTemporaryLayer(TemporaryOverlays::LayerId);
   [[nodiscard]] OverlayResult setTemporaryLayerVisible(TemporaryOverlays::LayerId, bool);
   void disposeTemporaryLayer(TemporaryOverlays::LayerId);
-  [[nodiscard]] bool prepareTemporaryOverlays() noexcept;
+  [[nodiscard]] bool prepareTemporaryOverlays(
+      const std::map<foundation::ObjectId,RuntimeSceneRecord>* previewConnectors = nullptr,
+      bool previewLocked = false) noexcept;
   std::uint64_t reserveCpuWorkerGrant(std::uint64_t executor,std::size_t bytes)noexcept;
   bool releaseCpuWorkerGrant(std::uint64_t executor,std::uint64_t token)noexcept;
   std::size_t cpuWorkerGrantBytes()const noexcept;
@@ -238,6 +240,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     std::weak_ptr<const render::TemporaryContour> contour;
   };
   std::map<foundation::ObjectId,TemporaryObjectContourCache> temporaryObjectContours_;
+  [[nodiscard]] bool temporaryHighlightTargets(foundation::ObjectId) const noexcept;
   void refreshTemporaryBounds();
   [[nodiscard]] bool idleBrushTool() const noexcept;
   [[nodiscard]] bool presentViewportChange(std::uint64_t previousGeneration) noexcept;
