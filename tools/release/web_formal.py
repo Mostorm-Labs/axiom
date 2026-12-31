@@ -51,7 +51,7 @@ def context(e, payload):
     if e['GITHUB_JOB'] == 'web':
         require(e['AXIOM_BUILD_NUMBER'] == build)
     else:
-        require(e['GITHUB_JOB'] == 'admit')
+        require(e['GITHUB_JOB'] in ('admit', 'notify'))
     return dict(sha=sha, tree=tree, run=run, build=build, version=identity['version'], actor=int(actor))
 
 

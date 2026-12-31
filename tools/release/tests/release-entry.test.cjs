@@ -495,8 +495,8 @@ test('formal Web is manual, exclusive, current-main and token isolated',()=>{
   for(const change of [{web_formal:false},{reviewed_sha:other},{web_only:'proof'},
     {web_preview:'publish'},{publish_release:true},{protocol_publish:true},{browser_probe_only:true}])
     assert.ok(!allowed(event,{...inputs,...change}))
-  assert.deepEqual(bindings('sdk-preview-release','formal-web',['AXIOM_NPM_TOKEN']),
-    {AXIOM_NPM_TOKEN:'${{ secrets.AXIOM_NPM_TOKEN }}'})
+  assert.deepEqual(bindings('sdk-preview-release','formal-web',['AXIOM_NPM_TOKEN','WECOM_ROBOTS_KEY']),
+    {AXIOM_NPM_TOKEN:'${{ secrets.AXIOM_NPM_TOKEN }}', WECOM_ROBOTS_KEY:'${{ secrets.WECOM_ROBOTS_KEY }}'})
   const sdk=wrapper.split('\n  sdk:\n')[1].split('\n  publish-auto:')[0]
   assert.match(sdk,/!inputs\.web_formal/)
   const workflow=read('web-formal')
@@ -507,5 +507,7 @@ test('formal Web is manual, exclusive, current-main and token isolated',()=>{
   assert.match(workflow,/--adapter web/)
   assert.equal((workflow.match(/secrets\.AXIOM_NPM_TOKEN/g)||[]).length,1)
   assert.ok(workflow.indexOf('web_formal prepare') < workflow.indexOf('secrets.AXIOM_NPM_TOKEN'))
-  assert.doesNotMatch(workflow,/secrets\.(?:WECOM|AXIOM_RELEASE_IDENTITY)|publish-protocol|publish-mcp/)
+  assert.equal((workflow.match(/secrets\.WECOM_ROBOTS_KEY/g)||[]).length,1)
+  assert.match(workflow,/needs: web[\s\S]*needs\.web\.result == 'success'[\s\S]*environment: axiom-release-notify/)
+  assert.doesNotMatch(workflow,/secrets\.AXIOM_RELEASE_IDENTITY|publish-protocol|publish-mcp/)
 })
