@@ -758,6 +758,7 @@ class Session::Impl {
         }
         if (!owner)
             return error("CLOSED");
+#if defined(__EMSCRIPTEN__)
         if (command == "temporaryOverlay") {
             auto& core = runtime::RuntimePlatformAccess::core(*owner);
             const auto action = j.at("action").get<std::string>();
@@ -796,6 +797,7 @@ class Session::Impl {
                                  result == interaction::OverlayResult::inactive ? "inactive" : "invalid";
             return {{"ok",true},{"status",status}};
         }
+#endif
 #if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
         if (command == "legacyImport") {
             if (!nearHubApiAccess) return error("UNSUPPORTED");
