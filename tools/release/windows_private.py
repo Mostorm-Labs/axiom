@@ -10,7 +10,7 @@ $parent = Get-Item -LiteralPath ([IO.Path]::GetDirectoryName($p)) -Force
 if (!$parent.PSIsContainer -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit 1 }
 $current = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $trusted = @($current.Value, 'S-1-5-18', 'S-1-5-32-544')
-$parentAcl = Get-Acl -LiteralPath $parent.FullName
+$parentAcl = [IO.Directory]::GetAccessControl($parent.FullName)
 $owner = ([Security.Principal.NTAccount]$parentAcl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value
 if ($owner -ne $current.Value) { exit 1 }
 $write = [Security.AccessControl.FileSystemRights]::Write -bor
@@ -35,7 +35,7 @@ if (!(Test-Path -LiteralPath $p)) {
 }
 $item = Get-Item -LiteralPath $p -Force
 if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit 1 }
-$acl = Get-Acl -LiteralPath $p
+$acl = [IO.Directory]::GetAccessControl($p)
 $owner = ([Security.Principal.NTAccount]$acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value
 if ($owner -ne $current.Value -or !$acl.AreAccessRulesProtected) { exit 1 }
 foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {

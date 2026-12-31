@@ -99,7 +99,7 @@ foreach($sid in @($u.Value,'S-1-5-18','S-1-5-32-544')) {
  $r=New-Object Security.AccessControl.FileSystemAccessRule($s,'FullControl','ContainerInherit,ObjectInherit','None','Allow')
  $a.AddAccessRule($r)
 }
-Set-Acl -LiteralPath $p -AclObject $a
+[IO.Directory]::SetAccessControl($p,$a)
 '''
             env = dict(os.environ, AXIOM_TEST_DIRECTORY=str(parent))
             subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script], env=env, check=True)
@@ -108,10 +108,10 @@ Set-Acl -LiteralPath $p -AclObject $a
             windows_private.ensure(child)
             script = r'''
 $p=$env:AXIOM_TEST_DIRECTORY
-$a=Get-Acl -LiteralPath $p
+$a=[IO.Directory]::GetAccessControl($p)
 $s=New-Object Security.Principal.SecurityIdentifier('S-1-5-32-545')
 $r=New-Object Security.AccessControl.FileSystemAccessRule($s,'Read','ContainerInherit,ObjectInherit','None','Allow')
-$a.AddAccessRule($r); Set-Acl -LiteralPath $p -AclObject $a
+$a.AddAccessRule($r); [IO.Directory]::SetAccessControl($p,$a)
 '''
             env['AXIOM_TEST_DIRECTORY'] = str(child)
             subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script], env=env, check=True)
