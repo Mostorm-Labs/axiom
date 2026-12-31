@@ -6,7 +6,7 @@ if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_WORKFLOW_REF:-}" =
   test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
   python_bin="${pythonLocation:?}/bin"
 else
-  bash .github/routing/mac-identity.sh
+  bash "${BASH_SOURCE[0]%/*}/mac-identity.sh"
   if [[ -n "${AXIOM_MAIN_PYTHON:-}" || "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/main-local-mac.yml@refs/heads/main ]]; then
     # The verified main step supplies an absolute executable, including for
     # Homebrew installations whose bin directory lacks an unversioned python3.
@@ -31,7 +31,7 @@ if [[ "$RUNNER_ENVIRONMENT" == self-hosted && "${GITHUB_JOB:-}" == native ]]; th
   # Use the same Apple tool and SDK checks as the sandbox. Native packaging
   # keeps the original toolchain paths for CMake and the receipt verifier.
   mkdir "$root/bin"
-  guard="$PWD/.github/routing"
+  guard=$(cd "${BASH_SOURCE[0]%/*}" && pwd)
   PYTHON_BIN="${AXIOM_MAIN_PYTHON:?}"
   source "$guard/apple-tools.sh"
   export DEVELOPER_DIR="$developer"

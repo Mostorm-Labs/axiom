@@ -24,7 +24,21 @@ elif [[ "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/sdk-p
   test "$RUNNER_ENVIRONMENT" = self-hosted
   test "$GITHUB_REPOSITORY/$GITHUB_REPOSITORY_ID" = Mostorm-Labs/axiom/1306396623
   test "$GITHUB_ACTOR" = "$GITHUB_TRIGGERING_ACTOR"
-  test "${CONTROL_SHA:-}" = "$GITHUB_SHA"
+  if [[ "$GITHUB_JOB" == native && "$GITHUB_REF" == refs/tags/v*-rc.* ]]; then
+    # The admitted controller and the product may be different commits on main.
+    # Bind each checkout to its own SHA and the original per-attempt proof.
+    [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+    control="$GITHUB_WORKSPACE/g$GITHUB_RUN_ID"
+    test "${BASH_SOURCE[0]}" = "$control/.github/routing/mac-identity.sh"
+    test "$PWD" -ef "$GITHUB_WORKSPACE/w$GITHUB_RUN_ID"
+    test "$(git --no-replace-objects -C "$control" rev-parse HEAD)" = "$CONTROL_SHA"
+    test "$(git --no-replace-objects rev-parse HEAD)" = "$GITHUB_SHA"
+    test "$(git --no-replace-objects rev-parse 'HEAD^{tree}')" = "$AXIOM_NATIVE_TREE"
+    "$AXIOM_MAIN_PYTHON" -I -B -c 'import os, runpy, sys
+sys.exit(0 if runpy.run_path(sys.argv[1])["automatic"](os.environ) else 1)' "$control/tools/release/apple_source.py"
+  else
+    test "${CONTROL_SHA:-}" = "$GITHUB_SHA"
+  fi
   case "$GITHUB_EVENT_NAME/$GITHUB_REF" in
     push/refs/tags/v*|workflow_dispatch/refs/tags/v*)
       test "$GITHUB_REF_PROTECTED" = true
@@ -39,7 +53,6 @@ elif [[ "${GITHUB_WORKFLOW_REF:-}" == Mostorm-Labs/axiom/.github/workflows/sdk-p
   test "$GITHUB_RUN_ATTEMPT" = 1
   if [[ "$GITHUB_JOB" == native && "$DELIVER" == true ]]; then
     test "$GITHUB_REF_PROTECTED/$PORTABLE" = true/true
-    test "$CONTROL_SHA" = "$GITHUB_SHA"
     test "$GITHUB_ACTOR" = luckievan
     test "$GITHUB_WORKFLOW_REF" = "Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@$GITHUB_REF"
     if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then

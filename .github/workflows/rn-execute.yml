@@ -182,6 +182,7 @@ jobs:
       AXIOM_RECIPIENT: ${{ inputs.recipient }}
       PORTABLE: ${{ inputs.owner == 'hosted' }}
       DELIVER: ${{ inputs.release_build_number != '' }}
+      AXIOM_MAC_ROUTING: .github/routing
       AXIOM_AUTO_APPLE: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && inputs.release_build_number != '' }}
     steps:
       - &parent
@@ -443,7 +444,9 @@ jobs:
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
           path: g${{ github.run_id }}
           persist-credentials: false
-          sparse-checkout: tools
+          sparse-checkout: |
+            tools
+            .github/routing
       - name: Verify Apple source and admission (shadow)
         id: trusted_apple
         if: (github.event_name == 'push' || (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))) && runner.environment == 'self-hosted' && (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))
@@ -471,10 +474,15 @@ jobs:
           with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
               print('AXIOM_ADMISSION_PROOF=' + json.dumps(proof, separators=(',',':')), file=output)
           PYTHON
+          if [[ "$GITHUB_REF" == refs/tags/v*-rc.* ]]; then
+            control="$GITHUB_WORKSPACE/g$GITHUB_RUN_ID"
+            test "$(git --no-replace-objects -C "$control" rev-parse HEAD)" = "$CONTROL_SHA"
+            echo "AXIOM_MAC_ROUTING=$control/.github/routing" >> "$GITHUB_ENV"
+          fi
       - name: Expand trusted Mac checkout
         if: runner.environment == 'self-hosted' && runner.os == 'macOS' && !github.event.repository.private
         working-directory: w${{ github.run_id }}
-        run: bash .github/routing/mac-checkout.sh
+        run: bash "$AXIOM_MAC_ROUTING/mac-checkout.sh"
       - name: Verify and restore the reviewed public font blobs
         if: github.event.repository.private == false
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -505,7 +513,7 @@ jobs:
         env:
           AXIOM_REGRESSION_SHA: ${{ github.sha }}
         run: |
-          source .github/routing/mac-tools.sh
+          source "$AXIOM_MAC_ROUTING/mac-tools.sh"
           python tools/release/version_identity.py --require-fresh-build
           source .github/routing/ndk.sh
           python tools/setup_build_environment.py --core
