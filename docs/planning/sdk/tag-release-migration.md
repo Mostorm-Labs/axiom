@@ -37,17 +37,17 @@ The suffix selects a candidate. For example, RC 2 in Build 259 produces SDK
 `2.12.7.259` and npm `2.12.7`. Neither the delivery nor recovery run number
 changes the product. A candidate cannot publish or send release notices.
 The terminal job checks the selected scope, actual success and cleanup.
-The Web route verifies Web consumers and a clean installation, seals the
-original tarball, and retains a digest manifest. It does not build native
+The Web route verifies Web consumers and a clean installation, retains the
+original tarball and records a digest manifest. It does not build native
 SDKs or publish Protocol, MCP, a GitHub Release or MosAPI.
 
 The local operator verifies the exact annotated candidate, protected refs,
-main ancestry, authenticated run and attempt, required jobs, manifest, sealed
+main ancestry, authenticated run and attempt, required jobs, manifest, individual
 artifact digests and vacancy before promotion. An atomic Git push creates the
 formal annotated tag at the same SHA. The canonical message binds the scope,
 candidate, SHA, run, attempt, Build and manifest SHA-256. Its push invokes only
 `release-recovery.yml` (full) or `web-delivery.yml` (Web). Each rechecks this
-binding before restoring the original packets and uploading the verified bytes.
+binding before restoring the original files and uploading the verified bytes.
 Only the operator can create tags. No runner receives the administrator login.
 
 If the push response was lost, repeat the same command to inspect existing
@@ -128,12 +128,34 @@ it automatically. An administrator must first arrange a registry-specific
 namespace/permission capability; do not publish a placeholder version or treat
 an unknown response as absence. Unselected MCP requires no initialization.
 
+## Candidate file visibility
+
+Both scopes use flat Actions artifacts. In a public repository anyone with
+artifact read access can download candidate files before promotion. A candidate
+may therefore contain **only** the approved release ZIPs, original Web npm
+tarball, selected Protocol package, release metadata and batch verification
+data. Web-only retains the npm tarball and verification data. Each upload uses
+an explicit per-role file list. Never upload a workspace, credential, private
+input, signing material or diagnostic dump. Each role carries a binding.json
+with the original run, attempt, Build, source, tag, role and SHA-256 digests.
+
+The hosted producer and verifier compare the successful admission step output
+with the current job and runner context. Publisher and recovery jobs authenticate
+the original batch independently. The operator checks the Actions artifact
+digest, exact members, role binding and file hashes before promotion. A
+different file, tag, attempt or Build stops delivery.
+
+Use source and controls containing this change for a new direct-file candidate.
+Legacy recovery checks out the original source and keeps its pinned age tools
+and key for encrypted artifacts. Preserve existing environment settings and
+recovery keys. No new credential or hosting change is needed.
+
 ## Same-batch recovery and notification
 
 The manual **Recover verified release batch** workflow runs from `main`. For
 `resume`, provide the original tag, source SHA, source run and exact source
 attempt. It authenticates the original producer, regression, package and cleanup
-jobs and restores that attempt's encrypted packets and manifest. It checks all
+jobs and restores that attempt's original files and manifest. It checks all
 registry candidates and existing release bytes before uploading missing original
 bytes, and reads back the result. Already published identical registry versions
 are accepted. If `latest` has since advanced, it is not moved backwards; a
@@ -141,7 +163,7 @@ missing older version is published using a unique recovery dist-tag. Any
 conflicting bytes, changed tag, incomplete listing, unknown registry state or
 foreign batch stops recovery.
 
-The encrypted Web, npm, Windows, Apple, Protocol and metadata packets and public
+The Web, npm, Windows, Apple, Protocol and metadata artifacts and public
 manifest share `AXIOM_RELEASE_RETENTION_DAYS`, default 7, capped by the GitHub
 repository retention policy. They are created at different times, so the
 recoverable window ends when the earliest required artifact expires. Private
@@ -161,7 +183,7 @@ observation and permits a separate `notify` invocation, which sends at most
 once. `notify` also covers a notification that never started. These operations
 check the original batch and completed publisher and do not rebuild or upload
 product bytes. Notification recovery currently requires the original manifest
-and encrypted artifact references still to be available; investigate expired
+and original artifact references still to be available; investigate expired
 artifacts rather than guessing or resending.
 
 For Web-only notices, run `web-notification-recovery.yml` on protected main.
@@ -199,9 +221,9 @@ The fixed environments are:
 | Environment | Allowed custom deployment policies | Secret or purpose |
 | --- | --- | --- |
 | `axiom-release-preflight` | tag `v*`, tag `web-v*` for Web | Source and registry admission using repository `AXIOM_NPM_TOKEN` for authenticated reads |
-| `axiom-release-producer` | tag `v*` | Build and seal with the public recipient; no publisher credentials |
-| `axiom-release-verify` | tag `v*` | `AXIOM_RELEASE_IDENTITY` for isolated artifact verification |
-| `axiom-release-publish` | tag `v*`, branch `main`, tag `web-v*` for Web | `AXIOM_RELEASE_IDENTITY`; release and authenticated same-batch recovery using repository `AXIOM_NPM_TOKEN` |
+| `axiom-release-producer` | tag `v*` | Build and stage approved files without publisher credentials |
+| `axiom-release-verify` | tag `v*` | `AXIOM_RELEASE_IDENTITY` only for legacy encrypted artifact verification |
+| `axiom-release-publish` | tag `v*`, branch `main`, tag `web-v*` for Web | `AXIOM_RELEASE_IDENTITY` for legacy decryption only. Release and same-batch recovery use repository `AXIOM_NPM_TOKEN` |
 | `axiom-release-notify` | tag `v*`, branch `main`, tag `web-v*` for Web | Normal and recovery notification using repository `WECOM_ROBOTS_KEY` |
 | `axiom-release-mosapi` (only when enabled) | branch `main` | Verified optional MosAPI mirroring using repository `MOSAPI_TOKEN` and a fixed deployment journal |
 
@@ -215,7 +237,8 @@ and read-only Actions/checks. Notification needs statuses write and read-only
 contents/Actions/checks; the optional MosAPI job alone needs deployments write
 for its fixed journal. The
 public `AXIOM_RELEASE_RECIPIENT` repository variable must match the age private
-identity supplied to the verification and publishing environments. Set the
+identity retained for historical verification and publishing. New full candidates
+keep the public recipient as a routing setting and do not load the private key. Set the
 optional retention variable and check the effective repository cap. The
 registry query uses the existing publication identity, which may have write
 permission; the verified admission step performs only authenticated reads. It is

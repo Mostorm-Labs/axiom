@@ -492,7 +492,7 @@ jobs:
             const windowsApi = process.env.RUNNER_OS === 'Windows' ? github : undefined
             await require(root + '/.github/routing/restore-fonts.cjs')(root, context.sha, windowsApi)
       - name: Stage and verify pinned age without credentials
-        if: ((github.event_name == 'push' || (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))) || env.DELIVER == 'true') && inputs.recipient != ''
+        if: (!contains(github.ref, '-rc.')) && (((github.event_name == 'push' || (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))) || env.DELIVER == 'true') && inputs.recipient != '')
         timeout-minutes: 5
         working-directory: w${{ github.run_id }}
         run: '"${AXIOM_MAIN_PYTHON:-python}" -I -B tools/release/age_tool.py prepare'
@@ -568,7 +568,8 @@ jobs:
               echo "$key=${!key}" >> "$GITHUB_ENV"
             done
           fi
-      - name: Seal only receipt-bound files
+      - name: Stage only receipt-bound files
+        id: native_artifact
         if: env.PORTABLE == 'true' && env.DELIVER == 'true'
         working-directory: w${{ github.run_id }}
         env:
@@ -576,13 +577,13 @@ jobs:
           AXIOM_AUTO_PRODUCER: ${{ env.AXIOM_AUTO_APPLE }}
           GH_TOKEN: ${{ github.token }}
         run: python -m tools.release.local_delivery upload
-      - name: Retain only the sealed release packet
+      - name: Retain only the verified release files
         if: env.AXIOM_RECIPIENT && env.PORTABLE == 'true' && env.DELIVER == 'true'
         id: sealed
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: axiom-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.platform }}
-          path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age
+          path: ${{ steps.native_artifact.outputs.approved_files || (!contains(github.ref, '-rc.') && format('{0}/sealed-{1}/sealed.age', runner.temp, github.run_id)) || '' }}
           retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/v') && (fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') <= fromJSON(github.retention_days) && fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') || fromJSON(github.retention_days)) || 1 }}
           compression-level: 0
           if-no-files-found: error

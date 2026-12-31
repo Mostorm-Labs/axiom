@@ -87,6 +87,45 @@ class TrustedRun(unittest.TestCase):
         self.assertEqual(self.admit()['run'], 42)
         self.assertEqual(self.admit()['build'], 17)
 
+    def test_admission_retries_transient_reads_only(self):
+        for error, expected in [(github_read.GitHubTransportError, 3), (github_read.GitHubTransientError, 3),
+                                (github_read.GitHubResponseError, 1), (github_read.GitHubPermissionError, 1)]:
+            calls = []
+            def api(path):
+                calls.append(path)
+                raise error('sensitive')
+            with self.subTest(error=error), self.assertRaises(trusted_run.AdmissionReadFailure):
+                trusted_run.admit(self.event, 'windows', api=api, sleep=lambda _: None)
+            self.assertEqual(calls, ['actions/runs/42'] * expected)
+
+    def test_candidate_handoff_uses_bound_step_output_without_second_api_walk(self):
+        from tools.release import exchange
+        from pathlib import Path
+        workflow = (Path(trusted_run.__file__).parents[2]/'.github/workflows/sdk-execute.yml').read_text()
+        self.assertEqual(workflow.count('steps.hosted_admission.outputs.handoff_proof'), 2)
+        self.assertEqual(workflow.count('steps.verifier_admission.outputs.handoff_proof'), 1)
+        ref = 'refs/tags/v3.1.0-rc.5'
+        event = self.event | dict(ref=ref, runner_name='synthetic', runner_environment='github-hosted',
+                                  runner_os='Linux',workflow_ref=self.event['workflow_ref']+'-rc.5')
+        for role, job in [('protocol','protocol-candidate'),('web','build'),('verify','verify-release')]:
+            env = dict(AXIOM_AUTO_PRODUCER='true', AXIOM_AUTO_VERIFY='true', GITHUB_REF=ref,
+                       GITHUB_JOB=job, GITHUB_EVENT_NAME='push', GITHUB_REF_PROTECTED='true',
+                       AXIOM_HANDOFF_PROOF=trusted_run.handoff_proof(event,role))
+            def accept():
+                return exchange.automatic_verifier(env) if role == 'verify' else exchange.automatic_producer(env,role)
+            with self.subTest(role=role), patch.object(trusted_run,'admit',side_effect=AssertionError), \
+                    patch.object(trusted_run,'event_from_environment',return_value=event) as current:
+                self.assertTrue(accept())
+                for key in event:
+                    current.return_value = event | {key:'different'}
+                    with self.assertRaisesRegex(ValueError,'handoff-proof'):
+                        accept()
+                current.return_value = event
+                for invalid in ['', trusted_run.handoff_proof(event,'other')]:
+                    env['AXIOM_HANDOFF_PROOF'] = invalid
+                    with self.assertRaisesRegex(ValueError,'handoff-proof'):
+                        accept()
+
     def test_read_diagnostics_are_fixed_and_do_not_leak(self):
         for path, stage in [('actions/runs/42', 'run'), ('collaborators/alice/permission', 'actors'),
                             ('branches/main', 'source'), ('git/ref/tags/v3.1.0', 'tag'),

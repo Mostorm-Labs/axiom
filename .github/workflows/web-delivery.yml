@@ -26,21 +26,24 @@ jobs:
       - name: Prepare pinned tools
         run: |
           set -euo pipefail
-          python3 -I -B tools/release/age_tool.py prepare
           python3 tools/bootstrap_deps.py --node
           echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
       - name: Publish and read back original Web package
         env:
           GH_TOKEN: ${{ github.token }}
-          AXIOM_EXPECTED_RECIPIENT: ${{ vars.AXIOM_RELEASE_RECIPIENT }}
-          AXIOM_SEALED_IDENTITY: ${{ secrets.AXIOM_RELEASE_IDENTITY }}
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
-        run: python3 -m tools.release.web_candidate deliver
+          TMPDIR: ${{ runner.temp }}/web-delivery-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -eu
+          mkdir -m 700 -- "$TMPDIR"
+          python3 -m tools.release.web_candidate deliver
       - name: Remove Web delivery staging
         if: always()
         run: |
-          rm -rf -- "$RUNNER_TEMP/axiom-age"
-          test ! -e "$RUNNER_TEMP/axiom-age"
+          set -eu
+          dir="$RUNNER_TEMP/web-delivery-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          rm -rf -- "$dir"
+          test ! -e "$dir" && test ! -L "$dir"
 
   notify:
     needs: deliver
