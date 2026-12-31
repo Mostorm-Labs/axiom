@@ -1,6 +1,9 @@
 #include "canvas/interaction/canvas_editing_runtime.hpp"
 #include "canvas/scene/hierarchy_geometry.hpp"
 #include <limits>
+#if defined(AXIOM_ENABLE_FRAME_TIMING)
+#include <cstdio>
+#endif
 
 namespace canvas::interaction {
 std::optional<TemporaryOverlays::LayerId> CanvasEditingRuntime::createTemporaryLayer() {
@@ -16,13 +19,20 @@ OverlayResult CanvasEditingRuntime::setTemporaryOverlay(TemporaryOverlays::Layer
 OverlayResult CanvasEditingRuntime::removeTemporaryOverlay(TemporaryOverlays::LayerId id, const std::string& key) {
   if (closed_ || std::this_thread::get_id() != ownerThread_) return OverlayResult::inactive;
   const auto result = temporaryOverlays_.remove(id, key);
-  if (result == OverlayResult::accepted) refreshTemporaryBounds();
+  if (result == OverlayResult::accepted) {
+    temporaryLabels_.erase({id,key}); temporaryHighlights_.erase({id,key});
+    refreshTemporaryBounds();
+  }
   return result;
 }
 OverlayResult CanvasEditingRuntime::clearTemporaryLayer(TemporaryOverlays::LayerId id) {
   if (closed_ || std::this_thread::get_id() != ownerThread_) return OverlayResult::inactive;
   const auto result = temporaryOverlays_.clear(id);
-  if (result == OverlayResult::accepted) refreshTemporaryBounds();
+  if (result == OverlayResult::accepted) {
+    std::erase_if(temporaryLabels_,[id](const auto& entry){return entry.first.first==id;});
+    std::erase_if(temporaryHighlights_,[id](const auto& entry){return entry.first.first==id;});
+    refreshTemporaryBounds();
+  }
   return result;
 }
 OverlayResult CanvasEditingRuntime::setTemporaryLayerVisible(TemporaryOverlays::LayerId id, bool visible) {
@@ -34,6 +44,8 @@ OverlayResult CanvasEditingRuntime::setTemporaryLayerVisible(TemporaryOverlays::
 void CanvasEditingRuntime::disposeTemporaryLayer(TemporaryOverlays::LayerId id) {
   if (closed_ || std::this_thread::get_id() != ownerThread_) return;
   temporaryOverlays_.dispose(id);
+  std::erase_if(temporaryLabels_,[id](const auto& entry){return entry.first.first==id;});
+  std::erase_if(temporaryHighlights_,[id](const auto& entry){return entry.first.first==id;});
   refreshTemporaryBounds();
 }
 void CanvasEditingRuntime::refreshTemporaryBounds() {
@@ -49,10 +61,26 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
       temporaryOverlayResourceEpoch_ == presentationResourceEpoch_) return true;
   try {
   render::TemporaryBoundsList values;
+#if defined(AXIOM_ENABLE_FRAME_TIMING)
+  const auto started=std::chrono::steady_clock::now();
+  std::size_t lookups=0, transformed=0, vectorAllocations=0, vectorBytes=0, marks=0;
+#endif
+  const auto append = [&](render::TemporaryBounds item) {
+#if defined(AXIOM_ENABLE_FRAME_TIMING)
+    const auto oldCapacity=values.capacity();
+#endif
+    values.push_back(std::move(item));
+#if defined(AXIOM_ENABLE_FRAME_TIMING)
+    if(values.capacity()!=oldCapacity){++vectorAllocations;vectorBytes+=values.capacity()*sizeof(render::TemporaryBounds);}
+#endif
+  };
   for (const auto& [id, layer] : temporaryOverlays_.layers()) {
     (void)id;
     if (!layer.visible) continue;
     for (const auto& [key, mark] : layer.marks) {
+#if defined(AXIOM_ENABLE_FRAME_TIMING)
+      ++marks;
+#endif
       (void)key;
       std::shared_ptr<const text::TextLayoutSnapshot> label;
       if (mark.label && !mark.label->empty() && textLayoutService_) {
@@ -67,14 +95,17 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
       }
       if (const auto* range = std::get_if<OverlayRange>(&mark.content)) {
         const auto& b = range->bounds;
-        values.push_back({b.left,b.top,b.right,b.bottom,mark.color,false,label});
+        append({b.left,b.top,b.right,b.bottom,mark.color,false,label});
       } else if (const auto* cursor = std::get_if<OverlayCursor>(&mark.content)) {
-        values.push_back({cursor->position.x,cursor->position.y,0,0,mark.color,true,label});
+        append({cursor->position.x,cursor->position.y,0,0,mark.color,true,label});
       } else if (const auto* highlight = std::get_if<OverlayHighlight>(&mark.content); highlight && sceneCoordinator_) {
         auto& cached=temporaryHighlights_[{id,key}];
         if (transforming || cached.ids != highlight->ids || cached.revision != revision) {
           std::vector<foundation::WorldRect> bounds;
           for (const auto objectId : highlight->ids) {
+#if defined(AXIOM_ENABLE_FRAME_TIMING)
+            ++lookups;
+#endif
             const auto* record = sceneCoordinator_->runtimeScene().find(objectId);
             if (!record) continue;
             bool visible = true;
@@ -98,6 +129,9 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
               parent=ancestor->placement.parent_id;
             }
             if (pose) {
+#if defined(AXIOM_ENABLE_FRAME_TIMING)
+              ++transformed;
+#endif
               const auto& b=record->visualBounds;
               const auto point=[&](double x,double y){return foundation::WorldPoint{
                 static_cast<float>(pose->a*x+pose->c*y+pose->tx),static_cast<float>(pose->b*x+pose->d*y+pose->ty)};};
@@ -105,13 +139,21 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
               world={std::min({a.x,c.x,d.x,e.x}),std::min({a.y,c.y,d.y,e.y}),
                      std::max({a.x,c.x,d.x,e.x}),std::max({a.y,c.y,d.y,e.y})};
             }
-            if (visible && world.isFiniteAndOrdered()) bounds.push_back(world);
+            if (visible && world.isFiniteAndOrdered()) {
+#if defined(AXIOM_ENABLE_FRAME_TIMING)
+              const auto oldCapacity=bounds.capacity();
+#endif
+              bounds.push_back(world);
+#if defined(AXIOM_ENABLE_FRAME_TIMING)
+              if(bounds.capacity()!=oldCapacity){++vectorAllocations;vectorBytes+=bounds.capacity()*sizeof(foundation::WorldRect);}
+#endif
+            }
           }
           cached={highlight->ids,transforming ? std::numeric_limits<std::uint64_t>::max() : revision,std::move(bounds)};
         }
         bool first = true;
         for (const auto& b : cached.bounds) {
-          values.push_back({b.left,b.top,b.right,b.bottom,mark.color,false,first ? label : nullptr});
+          append({b.left,b.top,b.right,b.bottom,mark.color,false,first ? label : nullptr});
           first = false;
         }
       }
@@ -119,14 +161,17 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
   }
   std::erase_if(temporaryLabels_,[&](const auto& entry){
     const auto layer=temporaryOverlays_.layers().find(entry.first.first);
-    return layer==temporaryOverlays_.layers().end() || !layer->second.marks.contains(entry.first.second) ||
-           !layer->second.marks.at(entry.first.second).label;
+    if (layer==temporaryOverlays_.layers().end()) return true;
+    const auto mark=layer->second.marks.find(entry.first.second);
+    return mark==layer->second.marks.end() || !mark->second.label || mark->second.label->empty() ||
+           *mark->second.label!=entry.second.text;
   });
   std::erase_if(temporaryHighlights_,[&](const auto& entry){
     const auto layer=temporaryOverlays_.layers().find(entry.first.first);
     if (layer==temporaryOverlays_.layers().end()) return true;
     const auto mark=layer->second.marks.find(entry.first.second);
-    return mark==layer->second.marks.end() || !std::holds_alternative<OverlayHighlight>(mark->second.content);
+    const auto* highlight=mark==layer->second.marks.end()?nullptr:std::get_if<OverlayHighlight>(&mark->second.content);
+    return !highlight || highlight->ids!=entry.second.ids;
   });
   skiaRenderer_.setTemporaryBounds(values);
   {
@@ -136,6 +181,11 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
   temporaryOverlaySceneRevision_ = transforming ? std::numeric_limits<std::uint64_t>::max() : revision;
   temporaryOverlayResourceEpoch_ = presentationResourceEpoch_;
   temporaryOverlaysDirty_ = false;
+#if defined(AXIOM_ENABLE_FRAME_TIMING)
+  const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-started).count();
+  std::fprintf(stderr,"AXIOM_OVERLAY_DIAGNOSTIC {\"layers\":%zu,\"marks\":%zu,\"highlight_cache\":%zu,\"label_cache\":%zu,\"lookups\":%zu,\"transformed_bounds\":%zu,\"vector_allocations\":%zu,\"vector_bytes\":%zu,\"elapsed_ns\":%lld}\n",
+               temporaryOverlays_.layers().size(),marks,temporaryHighlights_.size(),temporaryLabels_.size(),lookups,transformed,vectorAllocations,vectorBytes,static_cast<long long>(elapsed));
+#endif
   return true;
   } catch (...) { return false; }
 }

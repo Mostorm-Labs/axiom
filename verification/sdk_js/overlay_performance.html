@@ -19,6 +19,7 @@ try {
   if(data.objectCount!==10000)throw Error('expected 10000 objects');
   const layer=runtime.overlays.createLayer();
   const run=async count=>{
+    console.error('AXIOM_OVERLAY_PHASE '+count);
     const accepted=layer.set({id:'highlight',type:'highlight',ids:Array.from({length:count},(_,n)=>id(1+Math.floor(n*7999/Math.max(1,count-1)))),color:'#00aa55'});
     if(accepted.status!=='accepted')throw Error(JSON.stringify(accepted));
     await wait(300);
@@ -29,8 +30,17 @@ try {
     return {frames:intervals.length,frameP50Ms:percentile(intervals,.5),frameP95Ms:percentile(intervals,.95),frameMaxMs:Math.max(...intervals),updates:calls.length,setP95Ms:percentile(calls,.95),jsHeapBytes:performance.memory?.usedJSHeapSize??null};
   };
   for(const n of [1,3,256])data[n]=await run(n);
-  layer.dispose();await wait(500);data.heapAfterDisposeBytes=performance.memory?.usedJSHeapSize??null;
-  data.geometryRecomputations='not instrumented';data.allocations='JS heap samples only; no forced GC';
+  console.error('AXIOM_OVERLAY_PHASE unrelated');
+  await runtime.createShape({kind:'rectangle',bounds:{x:9000,y:9000,width:10,height:10}});
+  const highlighted=()=>{const c=runtime.canvas,g=c.getContext('webgl2'),p=new Uint8Array(4),f=g.getParameter(g.FRAMEBUFFER_BINDING),d=devicePixelRatio||1;let yes=false;
+    g.bindFramebuffer(g.FRAMEBUFFER,null);for(let dx=-2;dx<=2;dx++){g.readPixels(Math.round((20+dx)*d),c.height-Math.round(5*d),1,1,g.RGBA,g.UNSIGNED_BYTE,p);yes ||= p[1]>120&&p[0]<100&&p[2]<140;}g.bindFramebuffer(g.FRAMEBUFFER,f);return yes;};
+  for(let i=0;i<100&&!highlighted();i++)await wait(50);
+  if(!highlighted())throw Error('highlight missing after unrelated edit');
+  results.push('highlight remains visible after unrelated edit');
+  console.error('AXIOM_OVERLAY_GC before');await wait(1000);
+  console.error('AXIOM_OVERLAY_PHASE dispose');layer.dispose();await wait(500);
+  console.error('AXIOM_OVERLAY_GC after');await wait(1000);data.heapAfterDisposeBytes=performance.memory?.usedJSHeapSize??null;
+  data.geometryRecomputations='see private diagnostic records';data.allocations='see private diagnostic records and host GC samples';
   results.push('10000 objects and cursor workload');
   document.getElementById('result').textContent=JSON.stringify({status:'PASS',results,data});
   await runtime.close();

@@ -62,8 +62,14 @@ try {
   const started=await launchChrome(process.argv[3],profile);browser=started.browser;const port=started.port;
   const page=await fetch(`http://127.0.0.1:${port}/json/new?about:blank`,{method:'PUT'}).then(r=>r.json());
   socket=new WebSocket(page.webSocketDebuggerUrl);await new Promise((r,j)=>{socket.addEventListener('open',r,{once:true});socket.addEventListener('error',j,{once:true});});
-  let serial=0;const pending=new Map(),errors=[],consoleErrors=[];
-  socket.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id){const p=pending.get(m.id);if(!p)return;pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result);}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params);else if(m.method==='Runtime.consoleAPICalled'&&m.params.type==='error')consoleErrors.push(m.params.args.map(a=>a.value??a.description).join(' '));});
+  let serial=0;const pending=new Map(),errors=[],consoleErrors=[],gcResults=[];
+  socket.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id){const p=pending.get(m.id);if(!p)return;pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result);}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params);else if(m.method==='Runtime.consoleAPICalled'&&m.params.type==='error'){
+    const line=m.params.args.map(a=>a.value??a.description).join(' ');consoleErrors.push(line);
+    if(overlayPerf && line.startsWith('AXIOM_OVERLAY_GC ')) {
+      const phase=line.slice('AXIOM_OVERLAY_GC '.length);
+      send('HeapProfiler.collectGarbage').then(()=>send('Runtime.getHeapUsage')).then(value=>gcResults.push({phase,...value}),error=>gcResults.push({phase,error:String(error)}));
+    }
+  }});
   const send=(method,params={})=>new Promise((resolve,reject)=>{const id=++serial;const timer=setTimeout(()=>{pending.delete(id);reject(Error(`CDP timeout: ${method}`));},method==='Page.navigate'?120000:90000);pending.set(id,{resolve,reject,timer});socket.send(JSON.stringify({id,method,params}));});
   // Browser.close may tear down this target socket before its response arrives.
   // Prove real process termination instead of waiting for a vanished transport.
@@ -92,6 +98,7 @@ try {
     if(r.result.value && r.result.value!=='PENDING'){result=JSON.parse(r.result.value);break;}await delay(100);}
   const hashes={};for(const name of ['axiom.mjs','axiom.d.mts','internal/axiom.mjs','axiom.wasm','pointer_input.mjs','text_input.mjs'])hashes[name]=createHash('sha256').update(await fs.readFile(path.join(files,name))).digest('hex');
   observation={consumer:files,result,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics(),mode:programmaticOnly?'headless Chrome/WebGL2; SDK programmatic commands':'headless Chrome/WebGL2; CDP and synthetic DOM input',files:hashes};
+  if(overlayPerf)observation.gcResults=gcResults;
   if(startupFixture)observation.wasmRequests=startupFixture.requests;
   if (fontFixture) observation.fontRequests = fontFixture.requests;
   console.log(JSON.stringify(observation));
