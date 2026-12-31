@@ -16,3 +16,5 @@ set_property(TARGET axiom_touch_native PROPERTY MSVC_RUNTIME_LIBRARY MultiThread
 add_custom_command(TARGET axiom_touch_native POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${AXIOM_NATIVE_SDK_ROOT}/bin/axiom.dll" "$<TARGET_FILE_DIR:axiom_touch_native>/axiom.dll")
 
 add_custom_command(TARGET axiom_touch_native POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory "${AXIOM_NATIVE_SDK_ROOT}/assets" "$<TARGET_FILE_DIR:axiom_touch_native>/assets")
+# The native Skia ICU loader also resolves data beside the executable.
+add_custom_command(TARGET axiom_touch_native POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${AXIOM_NATIVE_SDK_ROOT}/assets/icudtl.dat" "$<TARGET_FILE_DIR:axiom_touch_native>/icudtl.dat")
