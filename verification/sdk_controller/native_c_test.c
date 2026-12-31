@@ -59,6 +59,17 @@ int main(int argc,char** argv){
  const char* open="{\"documentId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"builtinFonts\":false,\"diagnostics\":{\"cacheProfile\":\"unlimited\"}}";
  char token[33]={0};assert(axiom_native_create(invalid,strlen(invalid),NULL,0,token)==AXIOM_NATIVE_INVALID_ARGUMENT);
  assert(axiom_native_create(open,strlen(open),NULL,0,token)==0);assert(strlen(token)==32);
+ axiom_native_sample_v2 touch={0};touch.size=sizeof(touch);touch.version=1;
+ touch.sample.source=2;touch.sample.pointer=1;touch.sample.phase=0;touch.sample.tool=1;
+ touch.contact_width=3;touch.contact_height=3;touch.geometry_available=1;
+ assert(axiom_native_input_v2(token,1,&touch,1)==AXIOM_NATIVE_REJECTED); /* no surface */
+ touch.version=0;assert(axiom_native_input_v2(token,1,&touch,1)==AXIOM_NATIVE_INVALID_ARGUMENT);
+ touch.version=1;touch.geometry_available=2;assert(axiom_native_input_v2(token,1,&touch,1)==AXIOM_NATIVE_INVALID_ARGUMENT);
+ touch.geometry_available=1;touch.contact_width=0;assert(axiom_native_input_v2(token,1,&touch,1)==AXIOM_NATIVE_INVALID_ARGUMENT);
+ touch.contact_width=NAN;assert(axiom_native_input_v2(token,1,&touch,1)==AXIOM_NATIVE_INVALID_ARGUMENT);
+ touch.contact_width=3;touch.geometry_available=0;
+ assert(axiom_native_input_v2(token,1,&touch,1)==AXIOM_NATIVE_REJECTED);
+ assert(axiom_native_input_v2(token,1,NULL,1)==AXIOM_NATIVE_INVALID_ARGUMENT);
  const axiom_native_navigation_sample navigation={sizeof(navigation),AXIOM_NATIVE_ABI_VERSION,
    AXIOM_NATIVE_ZOOM,0,0,0,0,1.5f};
  assert(axiom_native_navigation(token,1,&navigation)==AXIOM_NATIVE_REJECTED);

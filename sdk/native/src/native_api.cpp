@@ -38,6 +38,27 @@ int submitInput(const char* s,uint64_t g,const axiom_native_sample* samples,size
   canvas::input::PlatformPointerSample p;p.source=v.source;p.pointer=v.pointer;p.timestampNs=v.timestamp_ns;p.x=v.x;p.y=v.y;p.pressure=v.pressure;p.tiltX=v.tilt_x;p.tiltY=v.tilt_y;p.phase=static_cast<canvas::input::PointerPhase>(v.phase);p.capabilities.tool=static_cast<canvas::input::PointerTool>(v.tool);p.capabilities.pressure=(v.flags&1)!=0;p.capabilities.barrelButton=(v.flags&2)!=0;p.capabilities.hardwareEraser=(v.flags&4)!=0;p.capabilities.coalescedHistory=(v.flags&8)!=0;p.provenance=static_cast<canvas::input::SampleProvenance>(v.provenance);batch.samples.push_back(p);
  }return registry->input(s,g,batch,feedback)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;
 }
+int submitInputV2(const char* s,uint64_t g,const axiom_native_sample_v2* samples,size_t n,
+                  canvas::sdk::AndroidInkFeedback* feedback){
+ if(const int status=check())return status;
+ if(!token(s)||!samples||!n||n>4096)return AXIOM_NATIVE_INVALID_ARGUMENT;
+ canvas::input::PlatformPointerBatch batch;batch.samples.reserve(n);
+ for(size_t i=0;i<n;++i){const auto& item=samples[i];const auto& v=item.sample;
+  if(item.size!=sizeof(item)||item.version!=1||item.geometry_available>1||
+     v.source<1||v.source>3||v.phase>3||v.tool>3||v.flags>15||v.provenance>2||
+     !std::isfinite(item.contact_width)||!std::isfinite(item.contact_height)||
+     (item.geometry_available&&(item.contact_width<=0||item.contact_height<=0)))return AXIOM_NATIVE_INVALID_ARGUMENT;
+  canvas::input::PlatformPointerSample p;p.source=v.source;p.pointer=v.pointer;p.timestampNs=v.timestamp_ns;
+  p.x=v.x;p.y=v.y;p.pressure=v.pressure;p.tiltX=v.tilt_x;p.tiltY=v.tilt_y;
+  p.phase=static_cast<canvas::input::PointerPhase>(v.phase);p.capabilities.tool=static_cast<canvas::input::PointerTool>(v.tool);
+  p.capabilities.pressure=(v.flags&1)!=0;p.capabilities.barrelButton=(v.flags&2)!=0;
+  p.capabilities.hardwareEraser=(v.flags&4)!=0;p.capabilities.coalescedHistory=(v.flags&8)!=0;
+  p.capabilities.contactGeometry=item.geometry_available!=0;
+  p.contact={item.contact_width,item.contact_height,0,item.geometry_available!=0};
+  p.provenance=static_cast<canvas::input::SampleProvenance>(v.provenance);batch.samples.push_back(p);
+ }
+ return registry->input(s,g,batch,feedback)?AXIOM_NATIVE_OK:AXIOM_NATIVE_REJECTED;
+}
 }
 extern "C" {
 int axiom_native_initialize(const char* assets,size_t length){return safe([&]() -> int {
@@ -111,6 +132,9 @@ int axiom_native_navigation(const char* s,uint64_t g,const axiom_native_navigati
 int axiom_native_input(const char* s,uint64_t g,const axiom_native_sample* samples,size_t n){
  return safe([&]{return submitInput(s,g,samples,n,nullptr);});
 }
+int axiom_native_input_v2(const char* s,uint64_t g,const axiom_native_sample_v2* samples,size_t n){
+ return safe([&]{return submitInputV2(s,g,samples,n,nullptr);});
+}
 #if defined(__ANDROID__)
 int axiom_native_android_ink_input(const char* s,uint64_t g,const axiom_native_sample* samples,
                                   size_t n,int readStyle,axiom_android_ink_feedback* out){
@@ -127,6 +151,19 @@ int axiom_native_android_ink_input(const char* s,uint64_t g,const axiom_native_s
   out->width=feedback.width;
   std::copy(feedback.color.begin(),feedback.color.end(),out->rgba);
   out->committed_generation=feedback.committed;
+  return AXIOM_NATIVE_OK;
+ });
+}
+int axiom_native_android_ink_input_v2(const char* s,uint64_t g,const axiom_native_sample_v2* samples,
+                                     size_t n,int readStyle,axiom_android_ink_feedback* out){
+ return safe([&]() -> int {
+  if(!out||out->size!=sizeof(*out)||out->abi_version!=AXIOM_NATIVE_ABI_VERSION||
+      (readStyle!=0&&readStyle!=1))return AXIOM_NATIVE_INVALID_ARGUMENT;
+  *out={sizeof(*out),AXIOM_NATIVE_ABI_VERSION,0,0,0,{},0};
+  canvas::sdk::AndroidInkFeedback feedback;feedback.readStyle=readStyle==1;
+  const int status=submitInputV2(s,g,samples,n,&feedback);if(status!=AXIOM_NATIVE_OK)return status;
+  out->admitted=feedback.admitted;out->kind=feedback.kind;out->width=feedback.width;
+  std::copy(feedback.color.begin(),feedback.color.end(),out->rgba);out->committed_generation=feedback.committed;
   return AXIOM_NATIVE_OK;
  });
 }

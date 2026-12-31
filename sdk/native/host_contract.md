@@ -334,3 +334,29 @@ timers, calls while detached return `NOT_ATTACHED`, and reattachment reuses
 the settings. Ordinary pointer batches keep their attachment generation.
 The call borrows JSON only for its duration and returns a caller-released
 reply buffer. ABI v1 and the existing UI-thread and reentrancy rules apply.
+
+
+## Touch policy
+
+The owner-thread Session command `touchPolicy` uses `action` values `read`,
+`set`, and `reset`. A set includes a `policy` object, for example:
+
+```json
+{"command":"touchPolicy","action":"set","policy":{"penFingerMode":"separated","palmMode":"smartEraser"}}
+```
+
+The response value is a complete per-Runtime configuration. The default is
+`unified` and `off`; nested `stylusThreshold`, `palmThreshold`, and `palmEraser`
+values use screen logical pixels. Updates affect subsequent contacts and are
+not persisted or synchronized. The Runtime recognizes system pens first;
+missing or ambiguous contact sizes do not authorize palm erase. The Windows
+pointer-message adapter checks `TOUCH_MASK_CONTACTAREA`; the Windows Ink
+presenter checks both HID width and height usages through `HasUsage` before
+marking `ContactRect` usable. WinRT reports that rectangle in DIP. Android
+requires both contact axes from the input device; Apple contacts without two
+reliable dimensions retain ordinary touch behavior. A second local
+writer interrupts the active palm until it lifts. Smart erasing requires an
+explicit `localSingleUser` permission context and is cancelled when the
+permission or object-lock context changes. Existing ABI ownership,
+owner-thread, error, close, and permission rules apply. Calibrate thresholds
+against grouped samples on the actual device before enabling smart erasing.

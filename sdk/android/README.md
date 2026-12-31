@@ -82,6 +82,23 @@ out-of-range preview patches throw. Wrong-thread and closed-session access
 throw `IllegalStateException`. SDK command rejections use the existing JSON
 error envelope. A successful preview configuration changes no document data.
 
+## Touch policy
+
+After attachment, opt into separated pen and finger input or smart palm erasing
+for new contacts on this session. Inspect `ok` before reading `value`:
+
+```kotlin
+val result = JSONObject(session.setTouchPolicy(JSONObject()
+  .put("penFingerMode", "separated").put("palmMode", "smartEraser")))
+val current = JSONObject(session.getTouchPolicy())
+val restored = JSONObject(session.resetTouchPolicy())
+```
+
+Smart erase requires an explicit `localSingleUser` permission context. The host
+reports contact geometry only when both Android touch axes are available; the
+Runtime uses logical screen pixels and experimental thresholds. Calibrate on
+the target device. Settings are per session and do not enter the document.
+
 ## Canvas fonts
 
 Noto Sans Latin Regular and Excalifont Regular are ready at view attachment.

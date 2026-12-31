@@ -351,6 +351,9 @@ class Runtime final {
     Json state() {
         return invoke("state").value.at("value");
     }
+    Json getTouchPolicy() { return invoke("touchPolicy", {{"action", "read"}}).value.at("value"); }
+    Json setTouchPolicy(Json policy) { return invoke("touchPolicy", {{"action", "set"}, {"policy", std::move(policy)}}).value.at("value"); }
+    Json resetTouchPolicy() { return invoke("touchPolicy", {{"action", "reset"}}).value.at("value"); }
     std::string readBoardColorMode() {
         return invoke("boardColorMode", {{"action", "read"}}).value.at("value").get<std::string>();
     }

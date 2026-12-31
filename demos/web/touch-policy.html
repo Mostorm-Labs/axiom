@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Axiom 触控策略示例</title>
+<style>body{font:16px system-ui;margin:0;display:grid;grid-template-rows:auto 1fr;height:100dvh}header{display:flex;gap:1em;align-items:center;flex-wrap:wrap;padding:.6em}#board{min-height:0;background:#fff}select,button{font:inherit}</style>
+<header><label>手笔 <select id="pen"><option value="unified">统一</option><option value="separated">分离</option></select></label>
+<label>手掌 <select id="palm"><option value="off">关闭</option><option value="reject">防误触</option><option value="smartEraser">智能擦除</option></select></label>
+<button id="undo">撤销</button><button id="redo">重做</button><output id="status">正在打开画布</output></header>
+<div id="board"></div>
+<script type="module">
+import {createRuntime} from './axiom.mjs';
+const pen=document.querySelector('#pen'),palm=document.querySelector('#palm'),status=document.querySelector('#status');
+try {
+  const runtime=await createRuntime({mount:document.querySelector('#board'),permission:'localSingleUser'});
+  const apply=async()=>{try{await runtime.setTouchPolicy({penFingerMode:pen.value,palmMode:palm.value});status.textContent='已应用到新触点';}catch(e){status.textContent=String(e);}};
+  pen.onchange=apply;palm.onchange=apply;
+  document.querySelector('#undo').onclick=()=>runtime.undo().catch(e=>status.textContent=String(e));
+  document.querySelector('#redo').onclick=()=>runtime.redo().catch(e=>status.textContent=String(e));
+  status.textContent='画布已就绪；先书写旧笔迹，再选择触控策略';
+} catch(e) {status.textContent=String(e);}
+</script></html>

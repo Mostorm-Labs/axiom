@@ -58,6 +58,15 @@ typedef struct axiom_native_sample {
  float x,y,pressure,tilt_x,tilt_y;
  uint32_t phase,tool,flags,provenance;
 } axiom_native_sample;
+/* Additive input value: geometry is in logical screen/view units. Set
+   geometry_available only when both dimensions are measured by the platform.
+   A zero value means unavailable, never a zero-area measurement. */
+typedef struct axiom_native_sample_v2 {
+ uint32_t size,version;
+ axiom_native_sample sample;
+ float contact_width,contact_height;
+ uint32_t geometry_available;
+} axiom_native_sample_v2;
 enum axiom_native_navigation_kind { AXIOM_NATIVE_PAN=0, AXIOM_NATIVE_ZOOM=1 };
 /* Host viewport facts, not document edits. Values are logical view points;
    pan subtracts delta_x/y, zoom multiplies Runtime scale by scale_delta around
@@ -89,6 +98,8 @@ AXIOM_NATIVE_API int axiom_native_detach(const char* session,uint64_t generation
 AXIOM_NATIVE_API int axiom_native_resize(const char* session,uint64_t generation,float width,float height,float dpr);
 AXIOM_NATIVE_API int axiom_native_frame(const char* session,uint64_t generation);
 AXIOM_NATIVE_API int axiom_native_input(const char* session,uint64_t generation,const axiom_native_sample*,size_t count);
+/* Version is 1 and size is sizeof(axiom_native_sample_v2); no retained data. */
+AXIOM_NATIVE_API int axiom_native_input_v2(const char* session,uint64_t generation,const axiom_native_sample_v2*,size_t count);
 #if defined(__ANDROID__)
 /* Optional status for an Android host's temporary ink layer. Input is routed
    exactly once. A contact admitted to persistent ink can report the captured
@@ -103,6 +114,8 @@ typedef struct axiom_android_ink_feedback {
 } axiom_android_ink_feedback;
 AXIOM_NATIVE_API int axiom_native_android_ink_input(const char* session,uint64_t generation,
  const axiom_native_sample*,size_t count,int read_style,axiom_android_ink_feedback*);
+AXIOM_NATIVE_API int axiom_native_android_ink_input_v2(const char* session,uint64_t generation,
+ const axiom_native_sample_v2*,size_t count,int read_style,axiom_android_ink_feedback*);
 /* Service the normal frame and report the current attachment's last accepted
    canonical generation. As with frame(), Android acknowledges EGL submission. */
 AXIOM_NATIVE_API int axiom_native_android_ink_frame(const char* session,uint64_t generation,
