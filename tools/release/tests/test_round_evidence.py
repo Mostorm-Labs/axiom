@@ -102,7 +102,9 @@ class RoundEvidence(unittest.TestCase):
         self.assertEqual(round_evidence.collect(top, api=api)[0]['run'], 42)
         with self.assertRaises(ValueError):
             round_evidence.collect(top | {'control_sha':'c'*40}, api=api)
-        dispatch = event | {'event':'workflow_dispatch', 'dispatch_inputs':{'publish_release':'true', 'reviewed_sha':sha}}
+        dispatch = event | {'event':'workflow_dispatch', 'dispatch_inputs':{
+            'publish_release':'true', 'reviewed_sha':sha, 'web_formal':'false', 'web_preview':'off',
+            'protocol_validate':'false', 'protocol_publish':'false', 'browser_probe_only':'false'}}
         values['actions/runs/42']['event'] = 'workflow_dispatch'
         self.assertEqual(round_evidence.collect(dispatch, api=api)[0]['event'], 'workflow_dispatch')
         with self.assertRaises(ValueError):
