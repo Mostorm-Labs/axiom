@@ -37,9 +37,22 @@ try {
     & git clone -q --no-hardlinks --local $source (Join-Path $env:GITHUB_WORKSPACE 'g42')
     if ($LASTEXITCODE) { throw 'fixture control clone failed' }
     $env:CONTROL_SHA = $env:GITHUB_SHA
-    $env:AXIOM_UI_SID = $ui.Value
+    # Copy the real scripts and override only host calls with synthetic local state.
+    $isolated = Join-Path $fixture 'isolated'; [IO.Directory]::CreateDirectory($isolated) | Out-Null
+    Copy-Item "$PSScriptRoot/windows-work-root.ps1","$PSScriptRoot/compatibility.ps1" $isolated
+    Add-Content -LiteralPath "$isolated/compatibility.ps1" -Value @'
+function Get-AxiomMachineDesktopSid { return $env:FIXTURE_MACHINE_SID }
+function Get-RxDesktopSid { if (!$env:FIXTURE_FALLBACK_SID) { throw 'missing identity' }; return $env:FIXTURE_FALLBACK_SID }
+function Initialize-AxiomConsole {}
+function Wait-AxiomConsole { return $true }
+function Get-SessionStatus($state) { $state.owner = $env:FIXTURE_SESSION_SID; return 'SESSION_CONFIRMED' }
+function Test-OrdinaryDesktop($sid) { return $true }
+'@
+    $workroot = Join-Path $isolated 'windows-work-root.ps1'
+    $env:AXIOM_UI_SID = ''; $env:FIXTURE_MACHINE_SID = ''
+    $env:FIXTURE_FALLBACK_SID = $ui.Value; $env:FIXTURE_SESSION_SID = $ui.Value
     $env:GITHUB_ENV = Join-Path $fixture 'env'; $env:GITHUB_OUTPUT = Join-Path $fixture 'output'
-    & "$PSScriptRoot/windows-work-root.ps1" create
+    & $workroot create
     $line = [IO.File]::ReadAllLines($env:GITHUB_ENV) | Where-Object { $_ -like 'AXIOM_WINDOWS_RUN_ROOT=*' }
     if (@($line).Count -ne 1) { throw 'missing workspace output' }
     $env:AXIOM_WINDOWS_RUN_ROOT = $line.Substring('AXIOM_WINDOWS_RUN_ROOT='.Length)
@@ -71,10 +84,10 @@ try {
     $actual = [IO.Directory]::GetAccessControl($env:AXIOM_WINDOWS_RUN_ROOT)
     if (!$actual.AreAccessRulesProtected -or @($actual.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $extra.Value }).Count) { throw 'unsafe workspace inheritance' }
     $collision = $false
-    try { & "$PSScriptRoot/windows-work-root.ps1" create } catch { $collision = $true }
+    try { & $workroot create } catch { $collision = $true }
     if (!$collision) { throw 'workspace collision accepted' }
     $env:GITHUB_RUN_ATTEMPT = '2'; $wrong = $false
-    try { & "$PSScriptRoot/windows-work-root.ps1" cleanup } catch { $wrong = $true }
+    try { & $workroot cleanup } catch { $wrong = $true }
     if (!$wrong -or !(Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT)) { throw 'foreign cleanup accepted' }
     $env:GITHUB_RUN_ATTEMPT = '1'
     # Execute the real private-directory invocation expression with a rejecting child.
@@ -88,11 +101,31 @@ try {
     $blocked = $false
     try { & "$reject/invoke.ps1" } catch { $blocked = $true }
     if (!$blocked -or (Test-Path -LiteralPath $env:AXIOM_SENTINEL)) { throw 'nonzero exit was ignored' }
-    & "$PSScriptRoot/windows-work-root.ps1" cleanup
+    & $workroot cleanup
     if (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT) { throw 'workspace cleanup failed' }
+    # Bad, missing, conflicting and foreign desktop identities fail before directory creation.
+    foreach ($case in 'missing','malformed','conflict','foreign') {
+        $env:AXIOM_UI_SID = ''; $env:FIXTURE_MACHINE_SID = ''
+        $env:FIXTURE_FALLBACK_SID = $ui.Value; $env:FIXTURE_SESSION_SID = $ui.Value
+        switch ($case) {
+            missing { $env:FIXTURE_FALLBACK_SID = '' }
+            malformed { $env:AXIOM_UI_SID = 'invalid' }
+            conflict { $env:AXIOM_UI_SID = $extra.Value; $env:FIXTURE_MACHINE_SID = $ui.Value }
+            foreign { $env:FIXTURE_SESSION_SID = $extra.Value }
+        }
+        $rejected = $false
+        try { & $workroot create } catch { $rejected = $true }
+        if (!$rejected -or (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT)) { throw "identity rejection failed: $case" }
+    }
+    $env:AXIOM_UI_SID = ''; $env:FIXTURE_MACHINE_SID = $ui.Value
+    $env:FIXTURE_FALLBACK_SID = ''; $env:FIXTURE_SESSION_SID = $ui.Value
+    & $workroot create
+    & $workroot cleanup
+    if (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT) { throw 'machine identity cleanup failed' }
+    $env:FIXTURE_MACHINE_SID = ''; $env:FIXTURE_FALLBACK_SID = $ui.Value
     $env:GITHUB_ENV = Join-Path $fixture 'missing/env'
     $failed = $false
-    try { & "$PSScriptRoot/windows-work-root.ps1" create } catch { $failed = $true }
+    try { & $workroot create } catch { $failed = $true }
     if (!$failed -or (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT)) { throw 'failed creation left workspace' }
     $global:LASTEXITCODE = 0
     Write-Output 'workspace=ok collision=rejected wrong-batch=rejected inherited-extra=excluded exit=rejected cleanup=removed failed-create=removed'

@@ -1,4 +1,8 @@
 # Only the fixed, reviewed RX account and public leaf are eligible as defaults.
+function Get-AxiomMachineDesktopSid {
+    return [Environment]::GetEnvironmentVariable('AXIOM_UI_SID','Machine')
+}
+
 function Resolve-AxiomSetting([string]$configured, [string]$machine, [scriptblock]$fallback) {
     if ($configured -and $machine -and $configured -ine $machine) { throw 'Configuration conflict' }
     if ($configured) { return $configured }
