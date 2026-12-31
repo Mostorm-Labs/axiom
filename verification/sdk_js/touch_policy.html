@@ -26,7 +26,7 @@ try {
  check(other.getTouchPolicy().palmMode==='off','policy is instance-local');
  emit('pointerdown',2,'pen',40,220);emit('pointermove',2,'pen',150,220);
  emit('pointerdown',3,'touch',200,70,30,20);emit('pointermove',3,'touch',200,140,30,20);
- for(let i=0;i<3;i++)await wait();
+ await until(()=>{const preview=c.parentElement.querySelector('[id$="-preview"]');return preview && getComputedStyle(preview).visibility==='visible';},'live pen preview remains visible during palm erase');
  const preview=c.parentElement.querySelector('[id$="-preview"]');
  check(preview && getComputedStyle(preview).visibility==='visible','live pen preview remains visible during palm erase');
  emit('pointerdown',4,'pen',250,250);emit('pointermove',4,'pen',350,250);emit('pointerup',4,'pen',350,250);

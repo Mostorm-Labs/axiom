@@ -851,12 +851,12 @@ class Session::Impl {
         if(command=="__touchAcceptance") {
             if(j.size()!=1 || !bytes.empty())return error("INVALID_ARGUMENT");
             const auto facts=runtime::RuntimePlatformAccess::touchDiagnostics(*owner);
-            J contacts=J::array();
+            J diagnosticContacts=J::array();
             for(const auto& row:facts.contacts) {
                 const char* kind=row.kind==interaction::TouchContactKind::kPen?"pen":
                     row.kind==interaction::TouchContactKind::kFinger?"finger":
                     row.kind==interaction::TouchContactKind::kPalm?"palm":"other";
-                contacts.push_back({{"source",std::to_string(row.sample.key.source)},
+                diagnosticContacts.push_back({{"source",std::to_string(row.sample.key.source)},
                     {"pointer",std::to_string(row.sample.key.pointer)},
                     {"generation",std::to_string(row.sample.key.generation)},
                     {"width",row.sample.contact.width},{"height",row.sample.contact.height},
@@ -864,7 +864,7 @@ class Session::Impl {
                     {"classification",row.classified?J(kind):J(nullptr)},
                     {"action",row.action},{"writing",row.writing}});
             }
-            return {{"ok",true},{"value",{{"contacts",std::move(contacts)},
+            return {{"ok",true},{"value",{{"contacts",std::move(diagnosticContacts)},
                     {"writers",facts.writers},{"erasers",facts.erasers},{"unit","screen-logical-px"}}}};
         }
 #endif
