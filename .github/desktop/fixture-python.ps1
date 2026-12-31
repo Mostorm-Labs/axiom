@@ -12,7 +12,8 @@ function Save-FixturePython([string]$Directory, [ref]$Phase) {
     Assert-FixtureDirectory $Directory $true $Phase
     $Phase.Value = 'python-download'
     $archive = Join-Path $Directory 'py.zip'
-    & "$env:SystemRoot\System32\curl.exe" -q -fsSL --proto '=https' --max-time 120 https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg -o $archive *> $null
+    & "$env:SystemRoot\System32\curl.exe" -q -fsSL --proto '=https' --proto-redir '=https' --max-redirs 4 `
+        --retry 4 --retry-max-time 120 --max-time 120 https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg -o $archive *> $null
     if ($LASTEXITCODE) { throw 'download' }
     $Phase.Value = 'python-hash'
     Assert-FixtureArchive $archive

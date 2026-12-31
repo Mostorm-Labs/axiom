@@ -22,12 +22,23 @@ class DesktopProbe(unittest.TestCase):
         subprocess.run(['pwsh','-NoProfile','-NonInteractive','-File',str(fixture)],
                        cwd=SCRIPTS.parents[1],check=True,timeout=30)
 
+    def test_no_fallback_to_stale_tools(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'tools').mkdir()
+            (root/'tools/python.exe').write_bytes(b'unverified')
+            with self.assertRaises(ValueError):
+                PROBE['prepare'](root, SCRIPTS, '42', 'a'*40)
+            self.assertFalse((root/'request.zip').exists())
+
     def test_fixed_packet_and_response_stages(self):
         for case in ('ok','digest','session','compiler'):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                (root/'tools').mkdir()
-                (root/'tools/python.exe').write_bytes(b'fixture')
+                tools = root/'runtime/EXE/tools'
+                tools.mkdir(parents=True)
+                (tools/'python.exe').write_bytes(b'fixture')
+                (root/'runtime/py.zip').write_bytes(b'excluded')
                 (root/'private.bin').write_bytes(b'excluded')
                 PROBE['prepare'](root, SCRIPTS, '42', 'a'*40)
                 packet = root/'request.zip'

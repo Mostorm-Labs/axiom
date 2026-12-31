@@ -40,4 +40,16 @@ try {
     Write-Output "$case $($state.Stage) $($state.Result)"
   }
   if($task.Count -ne 6){throw 'duplicate'}
+
+  # A successful HTTP response is not a valid runtime. Reject it before extraction.
+  . ./.github/desktop/fixture-python.ps1
+  if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+    function Assert-FixtureDirectory($Root,$Create,$Phase) { $null=[IO.Directory]::CreateDirectory($Root) }
+  }
+  [IO.File]::WriteAllText((Join-Path $temp 'py.zip'),'<html>redirect</html>')
+  $phase='start'
+  $rejected=$false
+  try { New-FixturePython $temp EXE ([ref]$phase) } catch { $rejected=$true }
+  if (!$rejected -or $phase -cne 'python-hash' -or (Test-Path "$temp/EXE/tools")) { throw 'archive accepted' }
+  Write-Output 'runtime_fixture=bad-hash-rejected'
 } finally {Remove-Item -LiteralPath $temp -Force -Recurse}

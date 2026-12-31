@@ -1,4 +1,5 @@
-# Replay the actual job shell in a disposable checkout. No registered task or network.
+# Replay the actual job shell in a disposable checkout. Only -LiveRuntime downloads the pinned archive.
+param([switch]$LiveRuntime)
 $ErrorActionPreference = 'Stop'
 $workflow = [IO.File]::ReadAllText((Resolve-Path .github/workflows/ci01-desktop-probe.yml))
 $match = [regex]::Match($workflow, '(?s)shell: powershell\r?\n        run: \|\r?\n(.+?)\r?\n      - name:')
@@ -30,6 +31,9 @@ try {
         } finally { [Console]::SetOut($console) }
         $actual=$capture.ToString().Trim() -replace '\r?\n',' '
         if ($output -or $result -ne $code -or $actual -cne "shell=entered environment=isolated $expected".Trim()) {
+            if ($actual -cmatch 'probe=(python-[a-z]+|acl|directory-[a-z]+|request|launcher|grant|launch|task|response|desktop|compiler|complete) result=') {
+                [Console]::WriteLine("fixture_stage=$($Matches[1])")
+            }
             throw "unexpected receipt for $case"
         }
         if ($env:GH_TOKEN -or $env:ACTIONS_RUNTIME_TOKEN -or $env:FIXTURE_PRIVATE) { throw 'environment leaked' }
@@ -43,20 +47,31 @@ try {
     [IO.File]::WriteAllText((Join-Path $scripts 'compatibility.ps1'),'Write-Host "sensitive"; throw "sensitive"')
     Check-Entry 'session' 'script=entered probe=session result=none created=no cleanup=not-created desktop_probe_failed'
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
-        # Real exclusive directory and cleanup. Redirect the runtime lookup to an empty fixture.
+        foreach ($name in 'fixture-directory.ps1','fixture-python.ps1') { Copy-Item ".github/desktop/$name" $scripts }
         [IO.File]::WriteAllText((Join-Path $scripts 'compatibility.ps1'), 'function Initialize-AxiomConsole {}')
         Add-Type 'public static class AxiomConsole { public static bool Ready(){return true;} }'
-        [IO.File]::WriteAllText((Join-Path $scripts 'identity.ps1'), '# no scheduler')
-        Copy-Item .github/desktop/windows-work-root.ps1 (Join-Path $scripts 'real-root.ps1')
-        [IO.File]::WriteAllText((Join-Path $scripts 'windows-work-root.ps1'), @'
+        if ($LiveRuntime) {
+            foreach ($name in 'windows-work-root.ps1','workspace-access.ps1','unsigned_probe.py','worker.py',
+                     'make_worker.py','Run-Axiom-SDK.cmd.in','endpoint.ps1') { Copy-Item ".github/desktop/$name" $scripts }
+            Copy-Item "$PSScriptRoot/unsigned-probe-recipient.ps1" (Join-Path $scripts 'identity.ps1')
+            Check-Entry 'real-runtime' ('script=entered workspace=created runtime=downloaded hash=verified runtime=extracted version=verified ' +
+                'request=packed launcher=ready endpoint=calling endpoint=started response=complete probe=complete result=zero created=yes cleanup=removed') 0
+            if (Test-Path -LiteralPath "$temp/test-ticket") { throw 'ticket leak' }
+        } else {
+            # Redirect only the isolated test runtime lookup to an empty fixture.
+            [IO.File]::WriteAllText((Join-Path $scripts 'identity.ps1'), '# no scheduler')
+            Copy-Item .github/desktop/windows-work-root.ps1 (Join-Path $scripts 'real-root.ps1')
+            [IO.File]::WriteAllText((Join-Path $scripts 'windows-work-root.ps1'), @'
 param($action)
 & "$PSScriptRoot/real-root.ps1" $action
 if ($action -eq 'create') { $env:SystemRoot = $env:ProgramData }
 '@)
-        Check-Entry 'runtime' 'script=entered workspace=created probe=runtime result=none created=yes cleanup=removed desktop_probe_failed'
+            Check-Entry 'download' 'script=entered workspace=created probe=python-download result=none created=yes cleanup=removed desktop_probe_failed'
+            $env:SystemRoot=$before['SystemRoot']
+        }
         if (Get-ChildItem -Force -Path "$temp/AxiomUI-*") { throw 'workspace leak' }
-        $env:SystemRoot=$before['SystemRoot']
-    }
+        [Console]::WriteLine('entry_fixture=workspace-absent')
+    } elseif ($LiveRuntime) { throw 'Windows required' }
     [IO.File]::WriteAllText($entry, 'param($receipt) $receipt.Entered=$true; "sensitive"; exit 0')
     Check-Entry 'no-receipt' 'desktop_probe_failed'
     [IO.File]::WriteAllText($entry, 'param($receipt) $receipt.Entered=$receipt.Verified=$true; exit 1')
