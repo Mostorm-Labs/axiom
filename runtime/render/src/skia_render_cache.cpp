@@ -1857,9 +1857,27 @@ SkiaRenderCache::InkDraw SkiaRenderCache::drawDamagedInk(SkCanvas& canvas,const 
         if(auto* execution=RenderExecutionScope::current())execution->unavailable({},ExecutionReason::kAllocationDenied);
         damageFailed_=true;return InkDraw::kRetry;
     }
-    if(cached&&source.presentationEraseMasks.empty()&&source.presentationOpacity==1.0F){
-        if(draw(canvas,plan,source,true,true,false))return InkDraw::kDrawn;
+    if (cached && source.presentationOpacity == 1.0F) {
+        bool needsMask = !source.presentationEraseMasks.empty();
+#if defined(__EMSCRIPTEN__)
+        // A sealed gesture can share its sweep with every existing stroke.
+        // The validated crop is already in device pixels, including the
+        // permanent masks. Avoid a separate layer only when no pending
+        // primitive can touch it. Direct misses still take the normal path.
+        if (needsMask && canvas.recordingContext() && compact) {
+            const auto crop = entries_.at(source.record.objectId).bounds;
+            const auto matrix = entryMatrix(canvas, plan, source);
+            needsMask = std::any_of(source.presentationEraseMasks.begin(), source.presentationEraseMasks.end(),
+                [&](const auto& mask) {
+                    const auto* sweep = std::get_if<semantic::SweptCircleMask>(&mask.geometry);
+                    return !sweep || std::any_of(sweep->segments.begin(), sweep->segments.end(),
+                        [&](const auto& segment) { return feedbackMaskIntersects(segment, matrix, crop); });
+                });
+        }
+#endif
+        if (!needsMask && draw(canvas, plan, source, true, true, false)) return InkDraw::kDrawn;
     }
+
     const bool gpuLive=options.enabled&&options.gpuCoverageCandidate&&canvas.recordingContext()&&
         (damageOnly_||source.presentationEraseActive)&&compact&&compact->content.get().stroke.config.algorithmVersion==4;
     if(gpuLive&&!ensureScratch(canvas,true)){damageFailed_=true;return InkDraw::kRetry;}
