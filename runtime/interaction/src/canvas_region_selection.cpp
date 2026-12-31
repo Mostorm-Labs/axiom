@@ -231,6 +231,13 @@ foundation::Result<HitTestResult> CanvasEditingRuntime::selectionPointHits(found
         const auto* record = projection(id);
         if (!record) return foundation::Result<HitTestResult>::failure(
             {foundation::ErrorCode::kInvalidRecord, "Selection geometry unavailable"});
+#if defined(CANVAS_RENDER_HAS_SKIA)
+        const auto* shape = std::get_if<semantic::ShapeContent>(&object->content);
+        // Scene already precisely handles triangles. An axis-aligned rectangle
+        // keeps its established interior-hit behavior even without a fill.
+        const bool shapeNeedsGeometry = interactionModeConfigured_ && shape && shape->shape_kind != 3U &&
+            (shape->shape_kind != 1U || record->transform.b != 0.0 || record->transform.c != 0.0);
+#endif
         if (isInk(object->kind)) {
             auto command = render::DirectReferenceSource::presentationCommand(*record);
             if (!command) return foundation::Result<HitTestResult>::failure(command.error());
@@ -250,7 +257,12 @@ foundation::Result<HitTestResult> CanvasEditingRuntime::selectionPointHits(found
             if (hit==render::SelectionGeometryHit::kMiss) continue;
             if (hit!=render::SelectionGeometryHit::kHit) return foundation::Result<HitTestResult>::failure(
                 {foundation::ErrorCode::kInvalidRecord,"Connector warning geometry unavailable"});
-        } else if (object->kind == semantic::ObjectKind::kVectorPath ||
+        } else if (
+#if defined(CANVAS_RENDER_HAS_SKIA)
+                   // Non-Skia hosts retain the pre-existing Scene hit path.
+                   shapeNeedsGeometry ||
+#endif
+                   object->kind == semantic::ObjectKind::kVectorPath ||
                    std::any_of(object->properties.entries.begin(), object->properties.entries.end(),
                                [](const auto& e) { return e.field_id == 0x103U; })) {
             auto world = *object;
@@ -258,7 +270,7 @@ foundation::Result<HitTestResult> CanvasEditingRuntime::selectionPointHits(found
             const auto hit = intersectSelectionRegion(world, neighborhood, record);
             if (hit == RegionIntersection::kMiss) continue;
             if (hit != RegionIntersection::kHit) return foundation::Result<HitTestResult>::failure(
-                {foundation::ErrorCode::kInvalidRecord, "VectorPath selection geometry unavailable"});
+                {foundation::ErrorCode::kInvalidRecord, "Shape selection geometry unavailable"});
         }
         ids.assign(1, id);
         return result;
@@ -267,7 +279,7 @@ foundation::Result<HitTestResult> CanvasEditingRuntime::selectionPointHits(found
     return result;
 }
 bool CanvasEditingRuntime::enterGroupAtViewPoint(float x,float y) {
-    if (!selectionMode_ || selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kPoint ||
+    if (interactionMode_ == InteractionMode::kView || !selectionMode_ || selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kPoint ||
         !std::isfinite(x) || !std::isfinite(y)) return false;
     const auto world=viewportController_->viewToContent(x,y);
     const auto hit=selectionPointHits({world.first,world.second});
@@ -285,7 +297,7 @@ bool CanvasEditingRuntime::enterGroupAtViewPoint(float x,float y) {
 }
 bool CanvasEditingRuntime::publishSelectionAcquisition(std::span<const foundation::ObjectId> acquired,
     SelectionCombineMode mode,std::uint64_t expectedRevision) {
-    if (selection_.revision()!=expectedRevision) return false;
+    if (interactionMode_ == InteractionMode::kView || selection_.revision()!=expectedRevision) return false;
     std::vector<foundation::ObjectId> combined;
     if(mode==SelectionCombineMode::kAdd)combined.assign(selection_.selected().begin(),selection_.selected().end());
     combined.insert(combined.end(),acquired.begin(),acquired.end());
@@ -293,7 +305,7 @@ bool CanvasEditingRuntime::publishSelectionAcquisition(std::span<const foundatio
     return roots&&selection_.applyAcquisition(*roots,SelectionCombineMode::kReplace,expectedRevision);
 }
 bool CanvasEditingRuntime::setSelectionAcquisitionMode(runtime::CanvasSelectionMode mode) noexcept {
-    if (mode>runtime::CanvasSelectionMode::kFreeform||closed_||imageCropPointer_||
+    if (interactionMode_ == InteractionMode::kView || mode>runtime::CanvasSelectionMode::kFreeform||closed_||imageCropPointer_||
         (interaction_->textSession()&&interaction_->textSession()->read().phase!=runtime::TextPhase::kClosed)) return false;
     if (!setSelectionMode(true)) return false;
     if (selectionAcquisitionMode_!=mode) {
@@ -523,6 +535,26 @@ bool CanvasEditingRuntime::resolvedAcquisitionPointer(const input::PointerSample
     const bool touch=sample.capabilities.tool==input::PointerTool::kFinger;
     if (acquisitionClickPointers_.contains(sample.key)) {
         if (sample.phase==input::PointerPhase::kUp||sample.phase==input::PointerPhase::kCancel) acquisitionClickPointers_.erase(sample.key);
+        return true;
+    }
+    if (!editingAllowed()) {
+        if (regionSelection_.active()) return regionSelectionPointer(sample);
+        if (sample.phase != input::PointerPhase::kDown) return true;
+        if (selectionAcquisitionMode_ != runtime::CanvasSelectionMode::kPoint)
+            return regionSelectionPointer(sample);
+        const auto world = viewportController_->viewToContent(sample.x, sample.y);
+        const auto hit = selectionPointHits({world.first, world.second});
+        if (!hit) return true;
+        if (hit.value().frontToBack.empty()) return regionSelectionPointer(sample);
+        const auto root = resolveSelectionRoot(hit.value().frontToBack.front());
+        if (!root.isZero()) {
+            const std::array roots{root};
+            (void)publishSelectionAcquisition(roots, input::hasShift(sample.modifiers)
+                ? SelectionCombineMode::kAdd : SelectionCombineMode::kReplace, selection_.revision());
+        }
+        acquisitionClickPointers_.insert(sample.key);
+        canonicalPresentationDirty_=true;
+        (void)renderSelectionOverlay();
         return true;
     }
     if (connectorEndpointPointer(sample)) return true;

@@ -317,7 +317,7 @@ std::size_t CanvasRuntimeFacade::processIngress(std::uint64_t sequence) {
                 count += service_->processPending(sequence, key);
         } else if (auto* intent = std::get_if<TextIntent>(&item)) {
             const bool editAtPoint = intent->kind == TextIntentKind::kEditAtPoint;
-            bool editAllowed=intent->kind!=TextIntentKind::kEditAtPoint || runtime_.textTool() || (runtime_.selectionMode() && runtime_.selectionAcquisitionMode()==CanvasSelectionMode::kPoint);
+            bool editAllowed=runtime_.editingAllowed() && (intent->kind!=TextIntentKind::kEditAtPoint || runtime_.textTool() || (runtime_.selectionMode() && runtime_.selectionAcquisitionMode()==CanvasSelectionMode::kPoint));
             foundation::ObjectId editSelectionRoot{};
             bool enteredGroup=false;
             // The native double-click fact is shared with text editing. In
@@ -385,7 +385,8 @@ std::size_t CanvasRuntimeFacade::processIngress(std::uint64_t sequence) {
         } else {
             const auto& event = std::get<TextInputEvent>(item);
             const auto result =
-                text ? text->input(event)
+                !runtime_.editingAllowed() ? receipt(TextStatus::kRejected, event.sequence, event.token)
+                : text ? text->input(event)
                      : receipt(TextStatus::kUnsupported, event.sequence, event.token);
             {
                 std::scoped_lock lock(ingressMutex_);

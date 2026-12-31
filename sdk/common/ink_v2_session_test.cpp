@@ -13,7 +13,10 @@ namespace {
 // editing or document state and is not a renderer/pressure test double.
 class RasterHost final : public sdk::SessionPlatform {
     runtime::RuntimeComposition* owner_=nullptr;
+    bool interactionMode_;
 public:
+    explicit RasterHost(bool interactionMode=true):interactionMode_(interactionMode) {}
+    bool supportsInteractionMode() const noexcept override { return interactionMode_; }
     sdk::Json open(runtime::RuntimeComposition& owner,const sdk::Json&) override {
         owner_=&owner;return {{"ok",owner.bindSurface(256,256)}};
     }
@@ -273,8 +276,62 @@ void atomicShapeSession() {
     require(send({{"command","control"},{"kind","redo"}}).value("ok",false) &&
       send({{"command","state"}}).at("value").at("objects")==2,"atomic session history");
 }
+void readOnlySession() {
+    const std::string document(32,'b');
+    std::vector<std::uint8_t> packet, emitted;
+    sdk::SessionCallbacks sourceCallbacks; sourceCallbacks.context=&packet;
+    sourceCallbacks.operation=[](void* p,const std::uint8_t* b,std::size_t n) noexcept {
+        *static_cast<std::vector<std::uint8_t>*>(p)={b,b+n};
+    };
+    sdk::Session source(std::make_unique<RasterHost>(),sourceCallbacks);
+    const auto src=[&](const sdk::Json& j){return sdk::Json::parse(source.call(j.dump()));};
+    require(src({{"command","open"},{"documentId",document},{"builtinFonts",false}}).value("ok",false),"source open");
+    require(src({{"command","multi"},{"action","permission"},{"mode",1}}).value("ok",false),"source permission");
+    const auto shape=src({{"command","createShape"},{"kind","ellipse"},
+        {"bounds",{{"x",50},{"y",50},{"width",80},{"height",60}}}});
+    require(shape.value("ok",false)&&!packet.empty(),"source shape operation");
+    sdk::SessionCallbacks targetCallbacks; targetCallbacks.context=&emitted;
+    targetCallbacks.operation=[](void* p,const std::uint8_t* b,std::size_t n) noexcept {
+        auto& out=*static_cast<std::vector<std::uint8_t>*>(p);out.insert(out.end(),b,b+n);
+    };
+    for (const char* mode : {"view","inspect"}) {
+        emitted.clear();sdk::Session target(std::make_unique<RasterHost>(),targetCallbacks);
+        const auto send=[&](const sdk::Json& j,std::span<const std::uint8_t> b=std::span<const std::uint8_t>{}) {
+            return sdk::Json::parse(target.call(j.dump(),b));
+        };
+        require(send({{"command","open"},{"documentId",document},{"builtinFonts",false},{"interactionMode",mode}}).value("ok",false),"read-only open");
+        require(send({{"command","remote"}},packet).value("ok",false),"external operation rejected");
+        require(emitted.empty(),"external operation echoed");
+        require(send({{"command","multi"},{"action","permission"},{"mode",1}}).value("ok",false),"set permission");
+        const auto before=send({{"command","state"}}).at("value");
+        require(before.at("interactionMode")==mode,"mode state");
+        for (const sdk::Json& cmd : std::vector<sdk::Json>{
+            {{"command","createShape"}},{{"command","transformObjects"}},{{"command","deleteObjects"}},
+            {{"command","insertSceneShapesAtomic"}},{{"command","control"},{"kind","undo"}},
+            {{"command","control"},{"kind","redo"}},{{"command","clipboard"},{"action","paste"}},
+            {{"command","text"},{"action","intent"},{"intent",{{"kind",1}}}},{{"command","initializeDocumentBackground"}}}) {
+            const auto result=send(cmd);
+            if (result.value("code",std::string{})!="PERMISSION_DENIED")
+                throw std::runtime_error("write command was not denied: "+cmd.dump()+" => "+result.dump());
+        }
+        const auto after=send({{"command","state"}}).at("value");
+        require(after.at("generation")==before.at("generation") && after.at("objects")==before.at("objects") &&
+                !after.at("canUndo").get<bool>() && !after.at("canRedo").get<bool>() && emitted.empty(),"read-only state changed");
+        require(send({{"command","close"}}).value("ok",false),"target close");
+    }
+    sdk::Session invalid(std::make_unique<RasterHost>(),{});
+    require(sdk::Json::parse(invalid.call(sdk::Json{{"command","open"},{"documentId",document},{"interactionMode","other"}}.dump())).value("code",std::string{})=="INVALID_ARGUMENT","invalid mode");
+    sdk::Session legacy(std::make_unique<RasterHost>(false),{});
+    const auto native=[&](const sdk::Json& j){return sdk::Json::parse(legacy.call(j.dump()));};
+    require(native({{"command","open"},{"documentId",document},{"builtinFonts",false},{"interactionMode","view"}}).value("ok",false),"legacy open");
+    require(!native({{"command","state"}}).at("value").contains("interactionMode"),"Web mode leaked into native state");
+    require(native({{"command","multi"},{"action","permission"},{"mode",1}}).value("ok",false),"legacy permission");
+    require(native({{"command","createShape"},{"kind","rectangle"},{"bounds",{{"x",10},{"y",10},{"width",20},{"height",20}}}}).value("ok",false),"legacy unknown option changed editing");
+    require(native({{"command","close"}}).value("ok",false),"legacy close");
+}
 }
 int main(){
+    readOnlySession();
     atomicShapeSession();
     programmaticSession();
     programmaticTextSession();

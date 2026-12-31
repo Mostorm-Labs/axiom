@@ -24,6 +24,7 @@ class WebPlatform final : public sdk::SessionPlatform {
     std::uint64_t resizePresented_ = 0;
 
   public:
+    bool supportsInteractionMode() const noexcept override { return true; }
     ~WebPlatform() override {
         release();
     }

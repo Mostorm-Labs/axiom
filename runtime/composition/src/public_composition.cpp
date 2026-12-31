@@ -68,6 +68,16 @@ class RuntimeComposition::Impl final {
 RuntimeCompositionCore& RuntimePlatformAccess::core(RuntimeComposition& owner) noexcept {
   return owner.impl_->core;
 }
+bool RuntimePlatformAccess::configureInteractionMode(RuntimeComposition& owner, std::uint32_t mode) noexcept {
+  if (mode > 2 || std::this_thread::get_id() != owner.impl_->ownerThread) return false;
+  return owner.impl_->core.configureInteractionMode(static_cast<interaction::InteractionMode>(mode));
+}
+std::uint32_t RuntimePlatformAccess::interactionMode(const RuntimeComposition& owner) noexcept {
+  return static_cast<std::uint32_t>(owner.impl_->core.interactionMode());
+}
+bool RuntimePlatformAccess::clearLocalSelection(RuntimeComposition& owner) noexcept {
+  return owner.impl_->core.clearLocalSelection();
+}
 ShapeCommandReceipt RuntimePlatformAccess::createShape(RuntimeComposition& owner, const ShapeCreateRequest& request) {
   return static_cast<CanvasRuntimeFacade&>(owner.impl_->core.controlFacade()).createShape(request);
 }

@@ -861,7 +861,18 @@ bool CanvasEditingRuntime::unregisterInputSource(input::InputSourceId source,
       appBinding_->unregisterInputSource(source, sequence, timestampNs);
 }
 
+bool CanvasEditingRuntime::configureInteractionMode(InteractionMode mode) noexcept {
+  if (interactionModeConfigured_ || (mode != InteractionMode::kView &&
+      mode != InteractionMode::kInspect && mode != InteractionMode::kEdit)) return false;
+  if (mode != InteractionMode::kEdit && !setPanTool(true)) return false;
+  interactionMode_ = mode;
+  interactionModeConfigured_ = true;
+  return true;
+}
+
 interaction::DispatchMode CanvasEditingRuntime::dispatchMode() const noexcept {
+  if (interactionMode_ == InteractionMode::kView) return interaction::DispatchMode::kPan;
+  if (!editingAllowed() && !selectionMode_) return interaction::DispatchMode::kPan;
   if (selectionMode_) return interaction::DispatchMode::kSelection;
   if (creationMode_ || creationActive()) return interaction::DispatchMode::kCreation;
   if (panTool_) return interaction::DispatchMode::kPan;
@@ -2452,7 +2463,7 @@ bool CanvasEditingRuntime::setSelectionMode(bool enabled) noexcept {
 }
 
 bool CanvasEditingRuntime::selectAtViewPoint(float x, float y) noexcept {
-  if (!selectionMode_ || runtimeSceneHost_ == nullptr ||
+  if (interactionMode_ == InteractionMode::kView || !selectionMode_ || runtimeSceneHost_ == nullptr ||
       !std::isfinite(x) || !std::isfinite(y)) return false;
   const auto content = viewportController_->viewToContent(x, y);
   const auto tested = selectionPointHits({content.first,content.second});
@@ -2683,7 +2694,7 @@ bool CanvasEditingRuntime::setDocumentBackground(const foundation::DocumentBackg
 }
 
 bool CanvasEditingRuntime::initializeDocumentBackground(const foundation::DocumentBackground& value) {
-  if (!foundation::validDocumentBackground(value) || !textReady() || explicitIntentActive_ ||
+  if (!editingAllowed() || !foundation::validDocumentBackground(value) || !textReady() || explicitIntentActive_ ||
       !snapshotCaptureReady() || history_.size()!=0 || semanticObjects_.size()!=0 ||
       semanticObjects_.documentBackground()!=foundation::DocumentBackground{}) return false;
   if (value==semanticObjects_.documentBackground()) return true;
@@ -2706,7 +2717,7 @@ bool CanvasEditingRuntime::initializeDocumentBackground(const foundation::Docume
 }
 
 bool CanvasEditingRuntime::canonicalWriteAdmission() const noexcept {
-  return !closed_ && !surfaceTransitionActive_ && surface_.available &&
+  return editingAllowed() && !closed_ && !surfaceTransitionActive_ && surface_.available &&
          std::this_thread::get_id() == ownerThread_ && !publicationCallbackActive_;
 }
 
@@ -3364,6 +3375,7 @@ bool CanvasEditingRuntime::deleteObjectBatch(std::vector<foundation::ObjectId> i
 }
 
 bool CanvasEditingRuntime::toggleSelectionAtViewPoint(float x, float y) noexcept {
+  if (interactionMode_ == InteractionMode::kView) return false;
   if (!selectionMode_ || runtimeSceneHost_ == nullptr ||
       !std::isfinite(x) || !std::isfinite(y)) return false;
   const auto content = viewportController_->viewToContent(x, y);
@@ -3424,7 +3436,7 @@ bool CanvasEditingRuntime::renderSelectionOverlay() noexcept {
   if (regionSelection_.active()&&regionSelection_.context()!=regionContext()) {
     cancelRegionSelection();regionQueryStatus_=runtime::SelectionQueryStatus::kStale;
   }
-  if (regionSelectionActive()||selectedObjectCount()>1U||panTool_||
+  if (!editingAllowed()||regionSelectionActive()||selectedObjectCount()>1U||panTool_||
       (selectionMode_&&selection_.groupScope()&&selection_.primary().isZero())||
       (selectionMode_&&selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kPoint)) return renderAcquisitionOverlay();
   const bool connectorCreation = creationMode_ &&
@@ -4902,7 +4914,7 @@ void CanvasEditingRuntime::setPlatformPresentationDeferred(bool deferred) noexce
 }
 
 bool CanvasEditingRuntime::finishBrushSession(std::uint64_t pointerId) noexcept {
-  if (std::this_thread::get_id() != ownerThread_ || publicationCallbackActive_) return false;
+  if (!editingAllowed() || std::this_thread::get_id() != ownerThread_ || publicationCallbackActive_) return false;
   std::lock_guard lock(previewStateMutex_);
   const auto it = brushSessions_.find(pointerId);
   if (it == brushSessions_.end()) return false;
