@@ -756,7 +756,8 @@ class Session::Impl {
                 return error("OPEN_REJECTED");
             }
             const auto modeValue = mode == "view" ? 0U : mode == "inspect" ? 1U : 2U;
-            if (!runtime::RuntimePlatformAccess::configureInteractionMode(*owner, modeValue)) {
+            if (adapter->supportsInteractionMode() &&
+                !runtime::RuntimePlatformAccess::configureInteractionMode(*owner, modeValue)) {
                 owner.reset();
                 return error("OPEN_REJECTED");
             }

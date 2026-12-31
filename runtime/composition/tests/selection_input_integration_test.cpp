@@ -113,7 +113,18 @@ TEST_F(SelectionInput, EditStillTransformsSelectedObject) {
     EXPECT_NE(editor.qualificationObjectRecord(a)->transform,original.transform);
     EXPECT_GT(snapshot().semanticGeneration,before.semanticGeneration);
 }
-TEST_F(SelectionInput, EditUsesShapeGeometryForOverlappingEllipse) { checkOverlappingEllipsePoints(); }
+TEST_F(SelectionInput, EditUsesShapeGeometryForOverlappingEllipse) {
+    ASSERT_TRUE(c.qualificationRuntime().configureInteractionMode(interaction::InteractionMode::kEdit));
+    checkOverlappingEllipsePoints();
+}
+TEST_F(SelectionInput, LegacyPointSelectionRetainsItsExistingHitPath) {
+    semantic::Transform2D pose;pose.tx=100;pose.ty=100;
+    semantic::Operation op{semantic::OperationId{foundation::ObjectId::fromUint64(9210)},
+        semantic::DocumentId{foundation::ObjectId::fromUint64(1)},1,1,
+        semantic::SetTransformsOp{{{b,pose}}}};
+    ASSERT_EQ(c.applyExternalOperation(op,semantic::ApplySource::kRemoteSync).disposition,semantic::ApplyDisposition::kApplied);
+    click(105,105);EXPECT_EQ(selected(),std::vector{b});
+}
 TEST_F(SelectionInput, InspectUsesShapeGeometryForOverlappingEllipse) {
     ASSERT_TRUE(c.qualificationRuntime().configureInteractionMode(interaction::InteractionMode::kInspect));
     ASSERT_EQ(f.setSelectionMode(true,++request,f.readRuntimeState().identity.runtimeGeneration,9100).state,runtime::ProductControlState::kQueued);

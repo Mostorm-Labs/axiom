@@ -235,7 +235,7 @@ foundation::Result<HitTestResult> CanvasEditingRuntime::selectionPointHits(found
         const auto* shape = std::get_if<semantic::ShapeContent>(&object->content);
         // Scene already precisely handles triangles. An axis-aligned rectangle
         // keeps its established interior-hit behavior even without a fill.
-        const bool shapeNeedsGeometry = shape && shape->shape_kind != 3U &&
+        const bool shapeNeedsGeometry = interactionModeConfigured_ && shape && shape->shape_kind != 3U &&
             (shape->shape_kind != 1U || record->transform.b != 0.0 || record->transform.c != 0.0);
 #endif
         if (isInk(object->kind)) {
