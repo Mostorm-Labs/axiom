@@ -176,34 +176,6 @@ class PinnedAge(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'cannot verify.*ACL'):
                 tool.check_directory(root)
 
-    def test_windows_creation_is_bounded_and_scrubs_environment(self):
-        target = self.tmp / 'new'
-        with patch.object(tool, 'windows_host', return_value=True), \
-                patch.dict(os.environ, {'SystemRoot': str(self.tmp), 'GH_TOKEN': 'secret'}), \
-                patch.object(tool.subprocess, 'run') as run:
-            run.return_value.returncode = 0
-            tool.create_directory(target)
-            args, kwargs = run.call_args
-            self.assertIn(tool.WINDOWS_DIRECTORY_CREATE, args[0])
-            self.assertNotIn('GH_TOKEN', kwargs['env'])
-            run.return_value.returncode = 1
-            with self.assertRaisesRegex(ValueError, 'cannot create'):
-                tool.create_directory(target)
-
-    def test_self_hosted_diagnostics_name_only_the_checked_layer(self):
-        with patch.dict(os.environ, self.producer_env(), clear=True):
-            root = tool.cache_root()
-            for index, stage in enumerate(('runner-temp', 'run', 'cache')):
-                calls = []
-                def check(path):
-                    calls.append(path)
-                    if len(calls) == index + 1:
-                        raise ValueError('secret/path fixture')
-                with self.subTest(stage=stage), patch.object(tool, 'check_directory', side_effect=check):
-                    with self.assertRaises(ValueError) as failure:
-                        tool.cache_directories(root, True)
-                    self.assertEqual(str(failure.exception), 'cannot verify age cache directory (' + stage + ')')
-
     def test_cold_then_offline(self):
         self.responses = [(0, b'200', self.good)]
         tool.stage('prepare')

@@ -216,7 +216,12 @@ def binding(role, files):
 def seal(role, files, directory):
     context = binding(role, files)
     root = Path(os.environ['RUNNER_TEMP']) / ('sealed-' + context['run'])
-    root.mkdir(mode=0o700)
+    windows = role == 'windows' and os.name == 'nt'
+    if windows:
+        from tools.release import windows_private
+        windows_private.ensure(root)
+    else:
+        root.mkdir(mode=0o700)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         tmp = Path(tmp)
         packet = tmp / 'payload.tar'
@@ -229,7 +234,11 @@ def seal(role, files, directory):
                 tar.add(path, name, recursive=False)
         require(packet.stat().st_size < LIMIT - 1024**2)
         require(os.environ['AXIOM_RECIPIENT'])
-        transform(install(tmp), packet, root / 'sealed.age', os.environ['AXIOM_RECIPIENT'])
+        if windows:
+            from tools.release import windows_age_library
+            windows_age_library.encrypt(packet, root / 'sealed.age', os.environ['AXIOM_RECIPIENT'])
+        else:
+            transform(install(tmp), packet, root / 'sealed.age', os.environ['AXIOM_RECIPIENT'])
 
 
 def fetch(context, receipt, dest):
