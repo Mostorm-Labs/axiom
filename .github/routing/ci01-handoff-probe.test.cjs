@@ -68,3 +68,10 @@ test('unauthorized context, moved refs and wrong runner never execute the probe'
     assert.equal(f.state.calls.length, 0)
   }
 })
+
+test('directory classification and cleanup tests run in the CI routing lane', () => {
+  const result = require('node:child_process').spawnSync('python3',
+    ['-m','unittest','tools.release.tests.test_ci01_handoff_probe'],
+    {cwd:path.join(__dirname, '../..'), encoding:'utf8', timeout:30000})
+  assert.equal(result.status, 0, 'directory probe unit tests failed')
+})
