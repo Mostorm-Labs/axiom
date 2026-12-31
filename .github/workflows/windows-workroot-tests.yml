@@ -36,3 +36,18 @@ jobs:
           if ($LASTEXITCODE) { throw 'workspace tests failed' }
           python -m unittest discover -s .github/desktop -p 'test*.py'
           if ($LASTEXITCODE) { throw 'desktop tests failed' }
+
+  desktop-consumption:
+    if: github.event_name == 'pull_request' && github.repository_id == '1306396623' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/windows-desktop-consumer'
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/desktop
+            tools/release/tests/desktop-access
+      - name: Compare synthetic packet consumption under a temporary standard account
+        shell: powershell
+        run: ./tools/release/tests/desktop-access/compare.ps1
