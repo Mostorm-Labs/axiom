@@ -30,6 +30,8 @@ jobs:
       - name: Verify workspace binding and desktop tests
         shell: powershell
         run: |
+          python -m unittest tools.release.tests.test_windows_auto_workflow -v
+          if ($LASTEXITCODE) { throw 'automatic admission tests failed' }
           python -m unittest tools.release.tests.test_windows_work_root
           if ($LASTEXITCODE) { throw 'workspace tests failed' }
           python -m unittest discover -s .github/desktop -p 'test*.py'
