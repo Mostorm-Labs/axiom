@@ -788,12 +788,28 @@ void CanvasEditingRuntime::refreshResourceManifestServices() noexcept {
 
 bool CanvasEditingRuntime::refreshResourceDerivedState(bool restoredResourcesReady) noexcept {
   if (closed_ || std::this_thread::get_id() != ownerThread_) return false;
-  ++presentationResourceEpoch_;exactDemand_.reset();
+  // GLES canonical and preview windows have independent object namespaces.
+  // Dropping cached Skia images can delete GL objects immediately, before
+  // the next render acquires its target. Bind the owning context first.
+  const auto refresh = [](render::SkiaSurfaceProvider* provider, auto invalidate) {
+    const bool bind = provider && provider->describe().backend == render::RenderTargetBackend::kOpenGL;
+    if (bind && provider->acquire().code != render::SkiaSurfaceAcquireCode::kAcquired) return false;
+    invalidate();
+    if (bind) provider->release();
+    return true;
+  };
+  {
+    std::lock_guard lock(previewProviderMutex_);
+    if (!refresh(previewProvider_, [&] { previewRenderer_.setImageResolver(imageResolver_); })) return false;
+  }
   // ResourceProvider generations are external to the semantic Scene. Refresh
   // the renderer-owned resource epoch as well, so retained navigation image
   // tiles cannot outlive a replaced image/font payload.
-  skiaRenderer_.refreshImageAndFontResources();
-  previewRenderer_.setImageResolver(imageResolver_);
+  if (!refresh(activeSurfaceProvider(), [&] {
+        ++presentationResourceEpoch_;
+        exactDemand_.reset();
+        skiaRenderer_.refreshImageAndFontResources();
+      })) return false;
   if (sceneCoordinator_ != nullptr && textLayoutService_ != nullptr) {
     const auto refreshed = sceneCoordinator_->refreshTextResources();
     if (!refreshed) return false;

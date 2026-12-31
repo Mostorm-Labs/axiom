@@ -1,4 +1,6 @@
 #include "android_surface.hpp"
+#include "canvas/runtime/internal/runtime_composition_core.hpp"
+#include <EGL/egl.h>
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSurface.h"
 #include <media/NdkImageReader.h>
@@ -76,6 +78,26 @@ int main(int argc, char** argv) try {
     require(pair.canonical->present().code == canvas::render::BackendSubmissionCode::kAccepted, "present board");
     preview.setOverlayVisible(true);
     overlay.check(true);
+
+    // Image publication can refresh device caches directly after a preview
+    // handoff. GL names (including the retained preview FBO) are context-local.
+    canvas::runtime::RuntimeCompositionCore core;
+    require(core.open(), "open resource owner");
+    auto& boardProvider = *pair.canonical;
+    require(core.registerSurfaceProvider(pair.canonicalProfile, std::move(pair.canonical)) &&
+            core.registerPreviewSurfaceProvider(pair.previewProfile, std::move(pair.preview)) &&
+            core.bindSurface(width, height), "bind GLES pair");
+    require(boardProvider.acquire().frame.surface != nullptr, "acquire board context");
+    const auto boardContext = eglGetCurrentContext();
+    boardProvider.release();
+    require(preview.acquire().frame.surface != nullptr, "switch to preview");
+    preview.release();
+    require(boardContext != EGL_NO_CONTEXT && eglGetCurrentContext() != boardContext,
+            "distinct GLES contexts");
+    canvas::semantic::ResourceManifest manifest;
+    manifest.manifest_revision = 1;
+    require(core.bindManifest(manifest, 1), "refresh device resources");
+    require(eglGetCurrentContext() == boardContext, "canonical cache released under preview context");
     std::puts("AXIOM_ANDROID_PREVIEW_OK");
     return 0;
 } catch (const std::exception& e) {
