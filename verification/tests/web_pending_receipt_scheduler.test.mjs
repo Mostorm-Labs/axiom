@@ -69,10 +69,10 @@ test('new demand, closure or missing browser idle support leave erase retries on
 // Run the actual Web frame pump and pointer submit hooks. Only the browser
 // queues and private transport are simulated, including the GPU fence.
 function replayPump({idleAvailable=true}={}) {
-  let next=0;
+  let next=0,clock=0;
   const frames=new Map(),idles=new Map(),events=[],reports=[];
   const context={
-    scheduled:0,pendingReceiptTimer:0,pendingTask:null,pendingRestart:null,pendingReplacement:null,
+    performance:{now:()=>clock},scheduled:0,pendingReceiptTimer:0,pendingTask:null,pendingRestart:null,pendingReplacement:null,
     pendingWorker:null,pendingFailed:'0',retainedActive:false,pendingResize:false,openingRestore:false,
     closed:false,closing:false,closeBarrier:false,lastPresented:'0',terminalWaiters:new Map(),
     canonical:{},boundWidth:100,boundHeight:100,text:{idle:true,snapshot(){},sync(){}},document:{},
@@ -84,6 +84,7 @@ function replayPump({idleAvailable=true}={}) {
       assert.equal(op,'frame');
       const result=reports.shift();
       assert.ok(result,'unexpected extra render');
+      clock+=result.cost??1;
       events.push(result.presented??'retry');
       return result;
     },
@@ -99,7 +100,13 @@ function replayPump({idleAvailable=true}={}) {
   const changed=root.match(/  const changed=.*?;/)[0];
   vm.createContext(context);
   vm.runInContext([pump,changed,input,'schedule();'].join('\n'),context);
-  return {context,events,frames,idles,reports,step(result){
+  return {context,events,frames,idles,reports,warm(){
+    for(let i=0;i<3;i++){
+      this.step({eraseReplay:true,retry:true});
+      assert.equal(idles.size,0);
+    }
+    events.length=0;
+  },step(result){
     reports.push(result);
     assert.equal(frames.size,1);
     const [[id,fn]]=frames;frames.delete(id);fn();
@@ -108,7 +115,9 @@ function replayPump({idleAvailable=true}={}) {
 
 for(const kind of ['ink','partialEraser']){
   test('queued erase replay yields to a new '+kind+' contact and ignores stale idle work',()=>{
-    const {context,events,frames,idles,step}=replayPump();
+    const pump=replayPump();
+    const {context,events,frames,idles,step}=pump;
+    pump.warm();
     step({eraseReplay:true,retry:true});
     const [old]=idles.values();
     context.input.submit({phase:0,kind});
@@ -116,18 +125,22 @@ for(const kind of ['ink','partialEraser']){
     old({timeRemaining:()=>12});
     step({pending:true});
     assert.equal(idles.size,0);
+    assert.deepEqual(events,['retry',kind,'retry']);
+    pump.warm();
     step({retry:true,eraseReplay:true});
     old({timeRemaining:()=>12});
     assert.equal(idles.size,1);
     step({presented:'3'});
-    assert.deepEqual(events,['retry',kind,'retry','retry','3','show-3']);
+    assert.deepEqual(events,['retry','3','show-3']);
     assert.equal(frames.size+idles.size,0);
   });
 }
 
 for(const idleAvailable of [true,false]){
   test('regular frames finish through insufficient idle time and GPU wait, idle support '+idleAvailable,()=>{
-    const {events,frames,idles,step}=replayPump({idleAvailable});
+    const pump=replayPump({idleAvailable});
+    const {events,frames,idles,step}=pump;
+    pump.warm();
     step({eraseReplay:true,retry:true});
     if(idleAvailable){
       const [[id,fn]]=idles;idles.delete(id);fn({timeRemaining:()=>2});
@@ -141,7 +154,9 @@ for(const idleAvailable of [true,false]){
 }
 
 test('idle progress goes through the same frame pump and retains the completion fence',()=>{
-  const {events,frames,idles,reports,step}=replayPump();
+  const pump=replayPump();
+  const {events,frames,idles,reports,step}=pump;
+  pump.warm();
   step({eraseReplay:true,retry:true});
   const [[id,fn]]=idles;
   idles.delete(id);
@@ -152,4 +167,24 @@ test('idle progress goes through the same frame pump and retains the completion 
   step({presented:'5'});
   assert.deepEqual(events,['retry','retry','5','show-5']);
   assert.equal(frames.size,0);
+});
+
+test('expensive replay and isolated cheap retries stay on the animation frame',()=>{
+  const pump=replayPump();
+  for(const cost of [8,0.1,0.1,22,4.9,4.7,19.6,71.2,7.4,40.2]){
+    pump.step({eraseReplay:true,retry:true,cost});
+    assert.equal(pump.idles.size,0);
+  }
+  pump.warm();
+  pump.step({eraseReplay:true,retry:true,cost:1.5});
+  const [[id,fn]]=pump.idles;
+  pump.idles.delete(id);
+  pump.reports.push({eraseReplay:true,retry:true,cost:1.5});
+  fn({timeRemaining:()=>11});
+  assert.equal(pump.idles.size,0);
+  assert.equal(pump.frames.size,1);
+  pump.step({eraseReplay:true,retry:true,cost:42});
+  assert.equal(pump.idles.size,0);
+  pump.step({presented:'7'});
+  assert.equal(pump.frames.size,0);
 });

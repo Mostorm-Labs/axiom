@@ -506,6 +506,19 @@ export async function createRuntime({mount, documentId, restore, initialResource
   // window for the full 8 ms preparation slice. Input or any other new
   // demand keeps the frame and cancels the speculative callback.
   let eraseIdle = null;
+  const replaySliceMs = 8;
+  let cheapRetries = 0;
+  // A brief admission pass says little about the cost of the next draw.
+  // Wait for sustained, unfinished work with room for a second slice.
+  // Count both the owner call and any synchronous driver submission.
+  const observeReplay = (frame, elapsed) => {
+    if (!frame.eraseReplay || frame.pending || !frame.retry || elapsed > replaySliceMs / 2) {
+      cheapRetries = 0;
+      return false;
+    }
+    cheapRetries = Math.min(4, cheapRetries + 1);
+    return cheapRetries === 4;
+  };
   const cancelEraseIdle = () => {
     if (eraseIdle === null) return;
     cancelIdleCallback(eraseIdle);
@@ -517,15 +530,15 @@ export async function createRuntime({mount, documentId, restore, initialResource
     const id = requestIdleCallback(deadline => {
       if (eraseIdle !== id) return;
       eraseIdle = null;
-      if (deadline.timeRemaining() < 8 || !scheduled || pendingTask || pendingRestart ||
+      if (deadline.timeRemaining() < replaySliceMs || !scheduled || pendingTask || pendingRestart ||
           closed || closing || closeBarrier || pendingResize || openingRestore) return;
       cancelAnimationFrame(scheduled);
-      render();
+      render(true);
     });
     eraseIdle = id;
   };
   let checkPointerEditor = false;
-  const render = () => {
+  const render = fromIdle => {
     cancelEraseIdle();
     scheduled = 0; clearTimeout(pendingReceiptTimer); pendingReceiptTimer=0; if (closed || closing) return;
     try {
@@ -534,7 +547,9 @@ export async function createRuntime({mount, documentId, restore, initialResource
       // The frame owner already checks the erase queue. Only fetch its
       // token and error details when work is ready or recovery needs them.
       if(pendingReplacement||pendingWorker?.status().closed)pumpPending();
+      const start = performance.now();
       const frame = call('frame');
+      const canReplay = observeReplay(frame, performance.now() - start);
       if(frame.workerPoll||(frame.workerFailures??'0')!==pendingFailed)pumpPending();
       if (retainedActive && !pendingResize && frame.surfaceReady) {
         retained.remove();retained.width=retained.height=0;retainedActive=false;
@@ -561,7 +576,8 @@ export async function createRuntime({mount, documentId, restore, initialResource
       if (moreWork) {
         schedule();
         deferErase(frame.eraseTurn);
-        if (frame.eraseReplay) offerEraseIdle();
+        // An idle turn must yield back to rAF before another idle turn.
+        if (canReplay && fromIdle !== true) offerEraseIdle();
       }
     } catch(error) { emitError(error); }
   };
