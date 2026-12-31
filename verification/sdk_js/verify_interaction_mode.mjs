@@ -31,13 +31,14 @@ try {
    const inner=(await src.groupObjects({objectIds:[a,b],generation:src.readState().generation})).objectId;
    const c=(await src.createShape({kind:'rectangle',bounds:{x:650,y:350,width:50,height:40}})).objectId;
    window.group=(await src.groupObjects({objectIds:[inner,c],generation:src.readState().generation})).objectId;
+   window.textId=(await src.createTextObject({x:50,y:450,width:140,content:'Review text'})).objectId;
    const recoveryFrontier=[8,1,16,1,24,1],documentRevision='1';
    const snapshot=await src.captureSnapshot({generation:src.readState().generation,documentRevision,recoveryFrontier});
    window.checkpoint={bytes:snapshot.bytes,metadata:{documentRevision,recoveryFrontier,checkpointDigest:snapshot.checkpointDigest,resourceBinding:'55'}};
    window.drain=()=>{let p,c=null,out=[];while((p=src.data.readNext(c))){out.push({operationId:p.operationId,bytes:p.bytes});c=p;}if(c)src.data.release(c);return out;};
-   window.seed=drain();return {invalid,shape,bottom:lowerShape,top:upperShape,ink,rotRect,group,seed:seed.length};
+   window.seed=drain();return {invalid,shape,bottom:lowerShape,top:upperShape,ink,rotRect,group,textId,seed:seed.length};
  });
- assert.equal(initial.invalid,'INVALID_ARGUMENT');assert.equal(initial.seed,12);
+ assert.equal(initial.invalid,'INVALID_ARGUMENT');assert.equal(initial.seed,13);
  const open=async (mode,restore=false)=>page.evaluate(async ({mode,restore})=>{
    if(window.r) {const latest=r.data.status().latest;if(latest)r.data.release(latest);await r.close();}window.ops=[];window.states=[];
    const opts={mount:document.querySelector('#board'),documentId:'b'.repeat(32),permission:'localSingleUser',onOperation:b=>ops.push([...b])};
@@ -74,7 +75,11 @@ try {
  assert.equal(inspected.state.canUndo,false);assert.equal(inspected.state.canRedo,false);
  await page.mouse.move(158,161);await page.mouse.down();await page.mouse.move(215,205,{steps:8});await page.mouse.up();
  await page.keyboard.press('Delete');await page.mouse.dblclick(158,161);await page.waitForTimeout(150);
+ const textBefore=await page.evaluate(()=>r.readTextObject(textId).content);
+ await page.mouse.click(60,458);await page.waitForFunction(()=>r.readSelection().roots[0]===textId);await page.mouse.dblclick(60,458);
  await page.evaluate(()=>{const ime=document.querySelector('#board textarea');ime.dispatchEvent(new CompositionEvent('compositionstart',{data:''}));ime.dispatchEvent(new CompositionEvent('compositionupdate',{data:'测试'}));ime.dispatchEvent(new CompositionEvent('compositionend',{data:'测试'}));ime.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertText',data:'x',cancelable:true}));});
+ assert.equal(await page.evaluate(()=>r.readTextObject(textId).content),textBefore);assert.equal(await page.evaluate(()=>r.readState().text.phase),0);
+ await page.mouse.click(158,161);await page.waitForFunction(()=>r.readSelection().roots[0]===shape);
  const denied=await page.evaluate(async()=>{
    const reject=p=>p.then(()=>null,e=>e.code);const s=r.readState();
    const copied=r.copySelection();

@@ -146,10 +146,15 @@ TEST_F(SelectionInput, InspectRegionAndChromeRemainReadOnly) {
     rectangle(90,90,185,165);ASSERT_EQ(selected(),std::vector{a});
     ASSERT_TRUE(editor.renderSelectionOverlay());
     const auto* overlay=editor.selectionOverlay();ASSERT_TRUE(overlay);
+    ASSERT_FALSE(overlay->readOnlyOutlines.empty());
     EXPECT_EQ(overlay->hitTest({100,100}),render::HandleKind::kNone);
     const auto summary=f.readSelectionSummary();
     EXPECT_TRUE(summary.actions[static_cast<std::size_t>(runtime::SelectionAction::kFit)].available());
     EXPECT_FALSE(summary.actions[static_cast<std::size_t>(runtime::SelectionAction::kDelete)].available());
+    rectangle(250,90,345,165,true);ASSERT_EQ(selected(),(std::vector{a,b}));
+    ASSERT_TRUE(editor.renderSelectionOverlay());overlay=editor.selectionOverlay();ASSERT_TRUE(overlay);
+    const auto& frame=overlay->selectionOutline();ASSERT_TRUE(frame.visible);
+    for (const auto& corner:frame.corners) EXPECT_EQ(overlay->hitTest(corner),render::HandleKind::kNone);
     click(20,20);EXPECT_TRUE(selected().empty());
 }
 TEST_F(SelectionInput, BlankDragUsesPreciseRegionAndShiftDownIsLatched) {
