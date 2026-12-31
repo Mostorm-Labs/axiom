@@ -72,6 +72,29 @@ class AppleAutomaticSource(unittest.TestCase):
             self.assertNotEqual(subprocess.run(['bash','-e','-c',script], env=env, capture_output=True).returncode, 0)
             self.assertFalse(output.exists())
 
+    def test_apple_admission_reads_use_the_trusted_system_ca(self):
+        root = Path(__file__).resolve().parents[3]
+        workflow = (root / '.github/workflows/rn-execute.yml').read_text()
+
+        def check(source):
+            for name in ('Verify Apple source and admission (shadow)',
+                         'Recheck Apple source after regression'):
+                step = source.split('      - name: ' + name + '\n', 1)[1].split('\n      - ', 1)[0]
+                environment = step.split('        env:\n', 1)[1].split('\n        run:', 1)[0]
+                self.assertEqual(environment.count('          SSL_CERT_FILE: /etc/ssl/cert.pem\n'), 1)
+                self.assertIn('tools.release.trusted_run apple', step)
+
+        check(workflow)
+        for name in ('Verify Apple source and admission (shadow)',
+                     'Recheck Apple source after regression'):
+            prefix, rest = workflow.split('      - name: ' + name + '\n', 1)
+            for replacement in ('', '          SSL_CERT_FILE: /tmp/untrusted.pem\n'):
+                with self.subTest(step=name, replacement=replacement):
+                    altered = prefix + '      - name: ' + name + '\n' + rest.replace(
+                        '          SSL_CERT_FILE: /etc/ssl/cert.pem\n', replacement, 1)
+                    with self.assertRaises(AssertionError):
+                        check(altered)
+
 
 if __name__ == '__main__':
     unittest.main()

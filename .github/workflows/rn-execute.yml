@@ -451,6 +451,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          SSL_CERT_FILE: /etc/ssl/cert.pem
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
         run: '"$AXIOM_MAIN_PYTHON" -m tools.release.trusted_run apple'
@@ -533,6 +534,7 @@ jobs:
         working-directory: g${{ github.run_id }}
         env:
           GH_TOKEN: ${{ github.token }}
+          SSL_CERT_FILE: /etc/ssl/cert.pem
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
         run: '"$AXIOM_MAIN_PYTHON" -m tools.release.trusted_run apple'
