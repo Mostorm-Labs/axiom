@@ -60,6 +60,19 @@ class RoundEvidence(unittest.TestCase):
         self.assertEqual(facts['regression']['run'], 42)
         self.assertEqual(facts['package_verification']['build'], 250)
 
+    def test_real_default_group_is_bound_for_publication_and_notification(self):
+        apple = next(job for job in self.jobs if job['name'] == 'sdk / native-sdk / native (apple)')
+        apple['runner_group_name'] = 'default'
+        # Both the publication and notification paths derive this same full-batch evidence.
+        for _ in ('publication', 'notification'):
+            self.assertEqual(self.verify()['package_verification']['run'], 42)
+        for field, value in [('runner_group_id', None), ('runner_group_id', 2),
+                             ('runner_id', 490), ('runner_name', 'other'), ('labels', ['macOS'])]:
+            jobs = copy.deepcopy(self.jobs)
+            next(job for job in jobs if job['name'] == apple['name'])[field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.verify(jobs=jobs)
+
     def test_live_source_and_control_are_independently_authenticated(self):
         sha, ref = 'a'*40, 'refs/tags/v3.1.0'
         event = dict(repository='Mostorm-Labs/axiom', repository_id=1306396623, event='push',

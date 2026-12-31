@@ -5,6 +5,18 @@ import re
 from urllib.parse import urlsplit
 
 
+class GitHubPermissionError(ValueError):
+    pass
+
+
+class GitHubTransportError(ValueError):
+    pass
+
+
+class GitHubResponseError(ValueError):
+    pass
+
+
 class GitHubRead:
     def __init__(self, token, *, connection=http.client.HTTPSConnection):
         if not isinstance(token, str) or not re.fullmatch(r'[!-~]+', token):
@@ -31,14 +43,16 @@ class GitHubRead:
             response = connection.getresponse()
             if response.status == 302:
                 return 302, response.getheader('Location')
+            if response.status in (401, 403):
+                raise GitHubPermissionError('GitHub release read denied')
             if response.status != 200:
-                raise ValueError('GitHub release read failed')
+                raise GitHubResponseError('GitHub release read failed')
             data = response.read(limit + 1)
             if len(data) > limit:
                 raise ValueError('GitHub release response too large')
             return 200, data
         except (OSError, http.client.HTTPException):
-            raise ValueError('GitHub release read failed') from None
+            raise GitHubTransportError('GitHub release read failed') from None
         finally:
             connection.close()
 

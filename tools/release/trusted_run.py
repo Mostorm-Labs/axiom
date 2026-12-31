@@ -7,7 +7,13 @@ identity, not arbitrary PR or repository input. No credentials are returned.
 import re
 import time
 
-from tools.release import recovery_state, retry_event, tag_admission, version_release
+from tools.release import github_read, recovery_state, retry_event, tag_admission, version_release
+
+
+class AdmissionReadFailure(ValueError):
+    def __init__(self, stage, kind):
+        self.stage, self.kind = stage, kind
+        super().__init__('Release producer read failed')
 
 HOSTS = {'windows': (464, 'windows-ci-01', 'windows-build-signing',
                      {'self-hosted', 'Windows', 'X64', 'build', 'windows-ci-01'},
@@ -43,6 +49,15 @@ def ancestor(api, sha, main):
 
 
 def admit(event, role, *, api, sleep=time.sleep):
+    raw_api = api
+    def read(stage, path):
+        try:
+            return raw_api(path)
+        except (github_read.GitHubPermissionError, github_read.GitHubTransportError,
+                github_read.GitHubResponseError) as error:
+            kind = ('permission' if isinstance(error, github_read.GitHubPermissionError) else
+                    'transport' if isinstance(error, github_read.GitHubTransportError) else 'response')
+            raise AdmissionReadFailure(stage, kind) from None
     try:
         sha, ref, actor = event['sha'], event['ref'], event['actor']
         retry_event.validate(event['event'], sha, event.get('dispatch_inputs'))
@@ -66,7 +81,7 @@ def admit(event, role, *, api, sleep=time.sleep):
                 or type(event['build']) is not int or event['build'] < 1):
             raise ValueError('Untrusted release producer context')
         for poll in range(3):
-            run = api('actions/runs/' + str(event['run_id']))
+            run = read('run', 'actions/runs/' + str(event['run_id']))
             if run.get('status') != 'queued' or poll == 2:
                 break
             sleep(1)
@@ -79,21 +94,24 @@ def admit(event, role, *, api, sleep=time.sleep):
                 or run['actor']['id'] != event['actor_id']
                 or run['actor']['login'] != actor or run['triggering_actor']['login'] != event['triggering_actor']):
             raise ValueError('Untrusted release run')
-        version_release.run_actors(api, event, run)
-        main = api('branches/main')['commit']['sha']
-        if not re.fullmatch(tag_admission.SHA, main) or not ancestor(api, sha, main) or not ancestor(api, control, main):
+        version_release.run_actors(lambda path: read('actors', path), event, run)
+        source_api = lambda path: read('source', path)
+        main = source_api('branches/main')['commit']['sha']
+        if not re.fullmatch(tag_admission.SHA, main) or not ancestor(source_api, sha, main) or not ancestor(source_api, control, main):
             raise ValueError('Release or control is outside main')
         tag = ref.removeprefix('refs/tags/')
-        obj = api('git/ref/tags/' + tag)['object']
+        obj = read('tag', 'git/ref/tags/' + tag)['object']
         if obj['type'] != 'tag' or not re.fullmatch(tag_admission.SHA, obj['sha']):
             raise ValueError('Annotated release tag required')
-        target = api('git/tags/' + obj['sha'])
+        target = read('tag', 'git/tags/' + obj['sha'])
         if target['tag'] != tag or target['object']['type'] != 'commit' or target['object']['sha'] != sha:
             raise ValueError('Release tag changed')
         job_name = HOSTS[role][4] if role in HOSTS else HOSTED[role][0]
         for poll in range(3):
             try:
-                jobs = recovery_state.items(api, f"actions/runs/{event['run_id']}/attempts/{event['attempt']}/jobs", 'jobs')
+                jobs = recovery_state.items(lambda path: read('jobs', path), f"actions/runs/{event['run_id']}/attempts/{event['attempt']}/jobs", 'jobs')
+            except AdmissionReadFailure:
+                raise
             except ValueError:
                 if poll == 2:
                     raise
@@ -120,8 +138,10 @@ def admit(event, role, *, api, sleep=time.sleep):
             raise ValueError('Untrusted producer assignment')
         if role in HOSTS:
             runner_id, runner_name, group, labels, _ = HOSTS[role]
-            if ((assigned[0]['runner_id'], assigned[0]['runner_name'], assigned[0]['runner_group_name'])
-                    != (runner_id, runner_name, group) or not labels <= set(assigned[0]['labels'])):
+            group_ok = (type(assigned[0].get('runner_group_id')) is int and assigned[0].get('runner_group_id') == 1 and
+                        assigned[0].get('runner_group_name') in ('default', 'Default')) if role == 'apple' else assigned[0].get('runner_group_name') == group
+            if ((assigned[0]['runner_id'], assigned[0]['runner_name']) != (runner_id, runner_name)
+                    or not group_ok or not labels <= set(assigned[0]['labels'])):
                 raise ValueError('Unexpected local runner')
         elif (event['runner_environment'] != 'github-hosted' or event['runner_os'] != 'Linux'
                 or event['runner_arch'] != 'X64' or assigned[0]['runner_group_name'] != 'GitHub Actions'
@@ -173,6 +193,8 @@ SAFE_FAILURE_STAGES = {
 
 
 def safe_failure(error):
+    if isinstance(error, AdmissionReadFailure) and error.stage in ('run', 'actors', 'source', 'tag', 'jobs') and error.kind in ('permission', 'transport', 'response'):
+        return 'Release producer admission failed at read-' + error.stage + '-' + error.kind
     stage = SAFE_FAILURE_STAGES.get(str(error), 'source-or-api') if isinstance(error, ValueError) else 'source-or-api'
     return 'Release producer admission failed at ' + stage
 
