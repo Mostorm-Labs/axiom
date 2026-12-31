@@ -25,6 +25,12 @@ class CandidateBinding(unittest.TestCase):
         self.assertNotEqual(self.value.run, self.value.build)
         self.assertNotEqual(self.value.attempt, self.value.run)
 
+    def test_preflight_does_not_require_formal_tag(self):
+        self.assertTrue(c.verify_preflight(self.value, candidate_ref=self.ref, source_version='2.12.7',
+                                          run=self.run, artifacts=self.manifest,
+                                          candidate_names=['v2.12.7-rc.4']))
+        with self.assertRaises(ValueError): self.check(formal_ref=None)
+
     def test_strict_tags_and_annotations(self):
         for tag in ('v2.12.7', 'v2.12.7-rc.0', 'v2.12.7-rc.01', 'v02.12.7-rc.1', 'v2.12.7-rc.1x', 'v2.12.7-rc.1\n'):
             with self.subTest(tag=tag), self.assertRaises(ValueError): c.parse_candidate(tag)

@@ -72,17 +72,16 @@ def parse_annotation(text):
         raise ValueError('Invalid promotion annotation') from error
 
 
-def verify_snapshot(binding, *, candidate_ref, formal_ref, source_version, run, artifacts, candidate_names):
-    """Check identity consistency after the caller authenticated all inputs.
+def verify_preflight(binding, *, candidate_ref, source_version, run, artifacts, candidate_names):
+    """Check candidate consistency before creating the formal tag.
 
     The checked snapshot is not a lock. Callers must serialize competing
     candidate/promotion operations and recheck live refs before first writes.
     """
     if not isinstance(binding, Binding) or source_version != binding.version:
         raise ValueError('Candidate version mismatch')
-    if (candidate_ref != {'name': binding.candidate, 'type': 'tag', 'sha': binding.sha}
-            or formal_ref != {'name': 'v' + binding.version, 'type': 'tag', 'sha': binding.sha}):
-        raise ValueError('Tag target mismatch')
+    if candidate_ref != {'name': binding.candidate, 'type': 'tag', 'sha': binding.sha}:
+        raise ValueError('Candidate tag target mismatch')
     if (not isinstance(run, dict) or not all(type(run.get(k)) is int for k in ('id', 'attempt', 'number'))
             or run.get('id') != binding.run or run.get('attempt') != binding.attempt
             or run.get('number') != binding.build or run.get('head_sha') != binding.sha
@@ -105,4 +104,12 @@ def verify_snapshot(binding, *, candidate_ref, formal_ref, source_version, run, 
         ordinals.append(ordinal)
     if binding.candidate not in candidate_names or max(ordinals, default=0) != parse_candidate(binding.candidate)[1]:
         raise ValueError('Candidate superseded')
+    return True
+
+
+def verify_snapshot(binding, *, candidate_ref, formal_ref, source_version, run, artifacts, candidate_names):
+    verify_preflight(binding, candidate_ref=candidate_ref, source_version=source_version, run=run,
+                     artifacts=artifacts, candidate_names=candidate_names)
+    if formal_ref != {'name': 'v' + binding.version, 'type': 'tag', 'sha': binding.sha}:
+        raise ValueError('Formal tag target mismatch')
     return True

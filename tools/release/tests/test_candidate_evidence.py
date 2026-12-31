@@ -1,7 +1,6 @@
 import hashlib
 import json
 import unittest
-from unittest.mock import patch
 from tools.release import candidate_binding as cb, candidate_evidence as ce
 
 
@@ -25,21 +24,31 @@ class CandidateEvidence(unittest.TestCase):
         with self.assertRaises(ValueError): ce.verify_manifest(self.binding,self.raw,{'other.zip'})
 
     def test_job_validator_requires_every_exact_successful_step(self):
-        jobnames = list(ce.round_evidence.EXTRA)
+        names = list(ce.producer_evidence.ORDER) + list(ce.round_evidence.EXTRA)
         jobs=[]
-        for i,name in enumerate(jobnames):
-            jobs.append(dict(name=name,run_id=12345,run_attempt=2,head_sha='a'*40,status='completed',
-                             conclusion='success',runner_id=i+1,
+        for i,name in enumerate(names):
+            steps = ce.producer_evidence.ORDER.get(name) or ce.round_evidence.EXTRA[name]
+            runner = {'sdk / Build and verify windows':464, 'sdk / native-sdk / native (apple)':666}.get(name,101)
+            jobs.append(dict(id=i+1,name=name,run_id=12345,run_attempt=2,head_sha='a'*40,status='completed',
+                             conclusion='success',runner_id=runner,
+                             runner_name={464:'windows-ci-01',666:'mac-ci-arm64-03-Gin'}.get(runner,'hosted'),
+                             runner_group_name={464:'windows-build-signing',666:'Default'}.get(runner,'hosted'),
+                             runner_group_id=1,labels=['self-hosted','macOS','ARM64','mac-ci-arm64-03'],
                              steps=[dict(name=s,status='completed',conclusion='success',number=j+1)
-                                    for j,s in enumerate(ce.round_evidence.EXTRA[name])]))
+                                    for j,s in enumerate(steps)]))
         run=dict(id=12345,run_attempt=2,run_number=258,head_sha='a'*40,head_branch='v2.12.7-rc.4',
                  event='push',path='.github/workflows/sdk-preview-release.yml',status='completed',conclusion='success',
                  repository={'id':1306396623},head_repository={'id':1306396623})
-        with patch.object(ce.producer_evidence,'validate',return_value=True):
-            self.assertTrue(ce.verify_jobs(self.binding,run,jobs,len(jobs)))
-            jobs[0]['steps'][0]['conclusion']='skipped'
-            with self.assertRaises(ValueError): ce.verify_jobs(self.binding,run,jobs,len(jobs))
-            with self.assertRaises(ValueError): ce.verify_jobs(self.binding,run | {'run_number':999},jobs,len(jobs))
+        self.assertTrue(ce.verify_jobs(self.binding,run,jobs,len(jobs)))
+        jobs[0]['steps'][0]['conclusion']='skipped'
+        with self.assertRaises(ValueError): ce.verify_jobs(self.binding,run,jobs,len(jobs))
+        jobs[0]['steps'][0]['conclusion']='success'
+        jobs[1]['runner_id']=465
+        with self.assertRaises(ValueError): ce.verify_jobs(self.binding,run,jobs,len(jobs))
+        jobs[1]['runner_id']=464
+        with self.assertRaises(ValueError): ce.verify_jobs(self.binding,run | {'run_number':999},jobs,len(jobs))
+        with self.assertRaises(ValueError): ce.verify_jobs(self.binding,run,jobs,len(jobs)-1)
+
 
 
 if __name__ == '__main__': unittest.main()

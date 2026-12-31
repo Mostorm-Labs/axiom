@@ -30,7 +30,8 @@ def verify_jobs(binding, run, jobs, total_count):
             if len(found) != 1:
                 raise ValueError('Missing or ambiguous candidate job')
             job = found[0]
-            if (job['run_id'] != binding.run or job['run_attempt'] != binding.attempt
+            if (type(job['run_id']) is not int or type(job['run_attempt']) is not int
+                    or job['run_id'] != binding.run or job['run_attempt'] != binding.attempt
                     or job['head_sha'] != binding.sha or job['status'] != 'completed'
                     or job['conclusion'] != 'success' or type(job['runner_id']) is not int or job['runner_id'] < 1):
                 raise ValueError('Unsuccessful candidate job')
