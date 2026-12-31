@@ -3,6 +3,10 @@ name: Axiom SDK and demo release
 on:
   workflow_dispatch:
     inputs:
+      web_formal:
+        description: 'Publish only the reviewed current-main Web SDK to latest'
+        type: boolean
+        default: false
       web_only:
         description: 'Formal Web 2.12.0 only. Tested PR merge SHA and checks run ID separated by /'
         type: string
@@ -74,7 +78,7 @@ jobs:
     needs: shadow-admission
     if: >-
       !cancelled() && inputs.web_preview != 'single' && github.ref != 'refs/heads/web-release/2.12.0' &&
-      !inputs.web_only && github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      !inputs.web_only && !inputs.web_formal && github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
       (github.run_attempt == 1 || ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/v'))) &&
       (!(startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) || !startsWith(github.ref, 'refs/tags/v') || needs.shadow-admission.result == 'success')
     permissions:
@@ -317,7 +321,7 @@ jobs:
       github.ref == 'refs/heads/web-release/2.12.0' && github.ref_protected &&
       github.actor == 'luckievan' && github.triggering_actor == github.actor &&
       github.run_attempt == 1 && inputs.reviewed_sha == github.sha &&
-      !inputs.web_only && !inputs.publish_release && !inputs.browser_probe_only &&
+      !inputs.web_only && !inputs.web_formal && !inputs.publish_release && !inputs.browser_probe_only &&
       !inputs.protocol_validate && !inputs.protocol_publish &&
       !inputs.protocol_source_run && !inputs.protocol_source_revision
     permissions:
@@ -343,7 +347,7 @@ jobs:
 
   web-only:
     if: >-
-      github.event_name == 'workflow_dispatch' && inputs.web_only &&
+      github.event_name == 'workflow_dispatch' && inputs.web_only && !inputs.web_formal &&
       github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
       github.ref == 'refs/heads/web-release/2.12.0' && github.ref_protected &&
       github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == 1 &&
@@ -361,3 +365,39 @@ jobs:
     with:
       revision: ${{ inputs.reviewed_sha }}
       evidence: ${{ inputs.web_only }}
+
+  formal-web-request:
+    if: github.event_name == 'workflow_dispatch' && inputs.web_formal
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Reject conflicting or untrusted Web release requests
+        if: >-
+          !(github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+          github.ref == 'refs/heads/main' && github.ref_protected && github.workflow_sha == github.sha &&
+          github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == 1 &&
+          inputs.reviewed_sha == github.sha && inputs.web_preview == 'off' && !inputs.web_only &&
+          !inputs.publish_release && !inputs.browser_probe_only && !inputs.protocol_validate &&
+          !inputs.protocol_publish && !inputs.protocol_source_run && !inputs.protocol_source_revision)
+        run: exit 1
+
+  formal-web:
+    needs: formal-web-request
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.web_formal && !inputs.web_only &&
+      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.workflow_sha == github.sha &&
+      github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == 1 &&
+      inputs.reviewed_sha == github.sha && inputs.web_preview == 'off' &&
+      !inputs.publish_release && !inputs.browser_probe_only && !inputs.protocol_validate &&
+      !inputs.protocol_publish && !inputs.protocol_source_run && !inputs.protocol_source_revision
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      deployments: read
+    uses: Mostorm-Labs/axiom/.github/workflows/web-formal.yml@main
+    secrets:
+      AXIOM_NPM_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+    with:
+      revision: ${{ inputs.reviewed_sha }}

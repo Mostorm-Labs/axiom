@@ -23,6 +23,7 @@ class ShadowBundle(unittest.TestCase):
                      runner_id=producer_evidence.FIXED_RUNNERS.get(name, (index, '', ''))[0],
                      runner_name=producer_evidence.FIXED_RUNNERS.get(name, (index, '', ''))[1],
                      runner_group_name=producer_evidence.FIXED_RUNNERS.get(name, (index, '', ''))[2],
+                     runner_group_id=1, labels=['self-hosted','macOS','ARM64','mac-ci-arm64-03'],
                      steps=[dict(name=step, status="completed", conclusion="success", number=number)
                             for number, step in enumerate(producer_evidence.ORDER[name], 1)])
                 for index, (name, steps) in enumerate(producer_evidence.REQUIRED.items(), 1)]
