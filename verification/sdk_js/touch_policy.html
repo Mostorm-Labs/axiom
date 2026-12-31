@@ -1,0 +1,45 @@
+<!doctype html><meta charset="utf-8"><title>Touch policy canvas regression</title>
+<style>#mount{width:480px;height:320px}#other{width:120px;height:80px}</style>
+<div id="mount"></div><div id="other"></div><pre id="result">PENDING</pre>
+<script type="module">
+// Stage beside the matching Web SDK. All PointerEvents below are synthetic;
+// the canvas, WebGL/WASM Runtime, history and operations are real.
+import {createRuntime} from './axiom.mjs';
+const output=document.querySelector('#result'),checks=[],errors=[];
+const check=(ok,label)=>{if(!ok)throw Error(label);checks.push(label);};
+const wait=()=>new Promise(r=>setTimeout(r,20));
+const until=async(fn,label)=>{for(let i=0;i<500;i++){if(fn())return;await wait();}throw Error('timeout '+label);};
+let runtime,other,sequence=0;
+try {
+ runtime=await createRuntime({mount:document.querySelector('#mount'),permission:'localSingleUser',onError:e=>errors.push(e.code)});
+ other=await createRuntime({mount:document.querySelector('#other'),permission:'localSingleUser'});
+ const c=runtime.canvas;c.setPointerCapture=()=>{};c.hasPointerCapture=()=>false;
+ const emit=(type,id,kind,x,y,width=1,height=1)=>{const r=c.getBoundingClientRect();const e=new PointerEvent(type,{pointerId:id,pointerType:kind,width,height,pressure:.5,clientX:r.left+x,clientY:r.top+y,buttons:type==='pointerup'?0:1,bubbles:true,cancelable:true});Object.defineProperty(e,'timeStamp',{value:++sequence*8});c.dispatchEvent(e);};
+ const settle=async()=>until(()=>{const s=runtime.readState();return !s.activeContacts && !(s.pending?.intents.length) && s.lastCommit.presentedGeneration===s.generation;},'settle');
+ const pixel=(x,y)=>{const g=c.getContext('webgl2'),old=g.getParameter(g.FRAMEBUFFER_BINDING),v=new Uint8Array(4),r=c.getBoundingClientRect();g.bindFramebuffer(g.FRAMEBUFFER,null);g.readPixels(Math.round(x*c.width/r.width),c.height-Math.round(y*c.height/r.height),1,1,g.RGBA,g.UNSIGNED_BYTE,v);g.bindFramebuffer(g.FRAMEBUFFER,old);return [...v];};
+ emit('pointerdown',1,'pen',40,100);emit('pointermove',1,'pen',440,100);emit('pointerup',1,'pen',440,100);await settle();
+ check(runtime.queryObjects().objects.length===1,'committed seed stroke');
+ await runtime.setTouchPolicy({penFingerMode:'separated',palmMode:'smartEraser',palmEraser:{size:20,minMoveDistance:12}});
+ check(other.getTouchPolicy().palmMode==='off','policy is instance-local');
+ emit('pointerdown',2,'pen',40,220);emit('pointermove',2,'pen',150,220);
+ emit('pointerdown',3,'touch',200,70,30,20);emit('pointermove',3,'touch',200,140,30,20);
+ for(let i=0;i<3;i++)await wait();
+ const preview=c.parentElement.querySelector('[id$="-preview"]');
+ check(preview && getComputedStyle(preview).visibility==='visible','live pen preview remains visible during palm erase');
+ emit('pointerdown',4,'pen',250,250);emit('pointermove',4,'pen',350,250);emit('pointerup',4,'pen',350,250);
+ emit('pointermove',3,'touch',350,100,30,20);emit('pointerup',3,'touch',350,100,30,20);
+ emit('pointermove',2,'pen',210,220);emit('pointerup',2,'pen',210,220);await settle();
+ check(runtime.queryObjects().objects.length===3,'both pens committed');
+ const erased=pixel(200,100),untouched=pixel(350,100);
+ check(erased[0]+erased[1]+erased[2]>untouched[0]+untouched[1]+untouched[2]+80,'only the pre-interruption palm sweep erased old ink');
+ const result=runtime.readState();check(BigInt(result.generation)>=4n,'erase committed separately');
+ await runtime.undo();await runtime.undo();await runtime.undo();await settle();
+ check(runtime.queryObjects().objects.length===1,'three independent undo steps');
+ await runtime.redo();await runtime.redo();await runtime.redo();await settle();
+ check(runtime.queryObjects().objects.length===3,'three independent redo steps');
+ check(errors.length===0,'no rejected input');
+ await runtime.resetTouchPolicy();check(runtime.getTouchPolicy().palmMode==='off','reset defaults');
+ output.textContent=JSON.stringify({status:'PASS',evidence:'synthetic PointerEvents on real Web/WASM canvas',checks});
+} catch(e) {output.textContent=JSON.stringify({status:'FAIL',error:String(e),checks,errors});}
+finally {if(runtime)await runtime.close().catch(()=>{});if(other)await other.close().catch(()=>{});}
+</script>

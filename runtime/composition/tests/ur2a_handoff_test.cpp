@@ -233,6 +233,7 @@ void concurrentPalm(){
  runtime::CanvasControlPayload tool{};tool.kind=runtime::CanvasControlPayloadKind::kSelectTool;tool.tool=runtime::CanvasToolKind::kInk;h.control(tool);
  interaction::TouchPolicy policy;policy.penFingerMode=interaction::PenFingerMode::kSeparated;policy.palmMode=interaction::PalmMode::kSmartEraser;policy.eraserSize=20;policy.minMoveDistance=12;
  require(q.setTouchPolicy(policy),"touch policy accepted");
+ const auto initialTool=q.toolMode();const auto initialColor=q.inkColor();const auto initialSize=q.inkSize();
  const auto pen=input::PointerTool::kPen, finger=input::PointerTool::kFinger;
  require(h.pointer(input::PointerPhase::kDown,20,105,2,pen)&&h.pointer(input::PointerPhase::kMove,60,105,2,pen),"first pen active");
  require(q.previewActive()&&!q.brushPreviewOutlines().empty(),"first pen preview active");
@@ -257,6 +258,7 @@ void concurrentPalm(){
  require(afterPalm.size()==2&&oldStroke!=afterPalm.end()&&oldStroke->erase_masks==stopped[0].erase_masks,"BEHAVIOR: palm cannot resume after second pen lifts");
  require(h.pointer(input::PointerPhase::kMove,100,105,2,pen)&&h.pointer(input::PointerPhase::kUp,100,105,2,pen),"first pen completes");
  const auto after=q.snapshotObjects();require(after.size()==3,"both brush strokes committed");
+ require(q.toolMode()==initialTool&&q.inkColor()==initialColor&&q.inkSize()==initialSize,"palm left global brush state unchanged");
  h.qualifyAll();
  runtime::CanvasControlPayload c{};c.kind=runtime::CanvasControlPayloadKind::kUndo;h.control(c);c.kind=runtime::CanvasControlPayloadKind::kUndo;h.control(c);c.kind=runtime::CanvasControlPayloadKind::kUndo;h.control(c);
  const auto undone=q.snapshotObjects();require(undone.size()==1&&undone[0].erase_masks.empty(),"independent undo removes two brushes and erase");

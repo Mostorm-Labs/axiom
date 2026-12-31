@@ -124,6 +124,41 @@ void replay() {
   c.kind=runtime::CanvasControlPayloadKind::kRedo;h.control(c);h.control(c);h.control(c);compare();
   require(h.core.setLocalOperationSink(nullptr),"detach operation sink");
 }
+void palmFirst() {
+  Host h;inkTool(h);auto& q=h.core.qualificationRuntime();
+  interaction::TouchPolicy p;p.penFingerMode=interaction::PenFingerMode::kSeparated;
+  p.palmMode=interaction::PalmMode::kSmartEraser;p.eraserSize=20;p.minMoveDistance=12;
+  require(q.setTouchPolicy(p),"palm-first policy");const auto pen=input::PointerTool::kPen,finger=input::PointerTool::kFinger;
+  require(h.pointer(input::PointerPhase::kDown,90,42,2,finger,30,20)&&h.pointer(input::PointerPhase::kMove,90,85,2,finger,30,20),"palm first sweep");
+  require(h.pointer(input::PointerPhase::kDown,20,105,3,pen)&&h.pointer(input::PointerPhase::kMove,80,105,3,pen),"first pen after palm");
+  require(h.pointer(input::PointerPhase::kDown,150,105,4,pen),"second pen seals palm");
+  auto items=q.snapshotObjects();require(items.size()==1&&!items[0].erase_masks.empty(),"palm first erase committed");const auto masks=items[0].erase_masks;
+  require(h.pointer(input::PointerPhase::kMove,200,105,4,pen)&&h.pointer(input::PointerPhase::kUp,200,105,4,pen),"second pen completes");
+  require(h.pointer(input::PointerPhase::kMove,160,85,2,finger,30,20)&&h.pointer(input::PointerPhase::kUp,160,85,2,finger,30,20),"interrupted palm lifts");
+  require(h.pointer(input::PointerPhase::kMove,110,105,3,pen)&&h.pointer(input::PointerPhase::kUp,110,105,3,pen),"first pen completes");
+  const auto after=q.snapshotObjects();auto old=std::find_if(after.begin(),after.end(),[&](const auto& item){return item.id==items[0].id;});
+  require(after.size()==3&&old!=after.end()&&old->erase_masks==masks,"palm-first interruption remains final");
+}
+void offWidth() {
+  Host h;inkTool(h);auto& q=h.core.qualificationRuntime();
+  const auto old=q.snapshotObjects().front().id;const auto finger=input::PointerTool::kFinger;
+  require(h.pointer(input::PointerPhase::kDown,20,10,2,finger,8,8)&&h.pointer(input::PointerPhase::kMove,100,10,2,finger,8,8)&&h.pointer(input::PointerPhase::kUp,100,10,2,finger,8,8),"ordinary finger stroke");
+  require(h.pointer(input::PointerPhase::kDown,20,30,3,finger,30,20)&&h.pointer(input::PointerPhase::kMove,100,30,3,finger,30,20)&&h.pointer(input::PointerPhase::kUp,100,30,3,finger,30,20),"large contact stroke");
+  std::vector<double> sizes;
+  for(const auto& item:q.snapshotObjects())if(item.id!=old) {
+    const auto* stroke=std::get_if<semantic::CompactStrokeContent>(&item.content);
+    require(stroke!=nullptr,"both contacts use the same brush");sizes.push_back(stroke->stroke.config.size);
+  }
+  require(sizes.size()==2&&sizes[0]==sizes[1],"off does not change brush width by contact size");
+}
+void zoomClassification() {
+  Host h;inkTool(h);auto& q=h.core.qualificationRuntime();
+  interaction::TouchPolicy p;p.palmMode=interaction::PalmMode::kSmartEraser;p.eraserSize=20;p.minMoveDistance=12;
+  require(q.setTouchPolicy(p)&&q.setViewportZoomAt(2,90,64),"zoomed policy");
+  const auto before=h.core.readback().semanticGeneration;const auto finger=input::PointerTool::kFinger;
+  require(h.pointer(input::PointerPhase::kDown,90,42,2,finger,30,20)&&h.pointer(input::PointerPhase::kMove,90,85,2,finger,30,20)&&h.pointer(input::PointerPhase::kUp,90,85,2,finger,30,20),"zoomed palm");
+  require(h.core.readback().semanticGeneration==before+1&&!q.snapshotObjects().front().erase_masks.empty(),"logical contact thresholds survive zoom");
+}
 void permissions() {
   Host h;inkTool(h);auto& q=h.core.qualificationRuntime();
   interaction::TouchPolicy p;p.palmMode=interaction::PalmMode::kSmartEraser;p.eraserSize=20;p.minMoveDistance=12;
@@ -161,7 +196,7 @@ void stability() {
 }
 int main(int argc,char** argv) {
  try {const std::string_view mode=argc>1?argv[1]:"";
-  if(mode=="matrix")matrix();else if(mode=="gesture")gesture(false);else if(mode=="gesture-separated")gesture(true);else if(mode=="stability")stability();else if(mode=="pen-cancel")penAndCancel();else if(mode=="settings")settingsDuringContact();else if(mode=="permissions")permissions();else if(mode=="replay")replay();else require(false,"unknown touch test");
+  if(mode=="matrix")matrix();else if(mode=="gesture")gesture(false);else if(mode=="gesture-separated")gesture(true);else if(mode=="stability")stability();else if(mode=="pen-cancel")penAndCancel();else if(mode=="settings")settingsDuringContact();else if(mode=="permissions")permissions();else if(mode=="replay")replay();else if(mode=="off-width")offWidth();else if(mode=="zoom")zoomClassification();else if(mode=="palm-first")palmFirst();else require(false,"unknown touch test");
   return 0;
  } catch(const std::exception& e){std::fprintf(stderr,"TOUCH_TEST_FAILURE %s\n",e.what());return 1;}
 }
