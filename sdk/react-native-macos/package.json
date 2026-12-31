@@ -1,6 +1,6 @@
 {
   "name": "@mostorm/axiom-react-native-macos",
-  "version": "2.12.4",
+  "version": "2.12.5",
   "description": "Axiom React Native macOS adapter and axiom.framework runtime package",
   "private": true,
   "type": "module",
@@ -32,7 +32,7 @@
     "package.json"
   ],
   "dependencies": {
-    "@mostorm/axiom-react-native": "2.12.4"
+    "@mostorm/axiom-react-native": "2.12.5"
   },
   "peerDependencies": {
     "react": "19.2.0 || 19.2.3",
