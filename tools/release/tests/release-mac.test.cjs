@@ -255,6 +255,28 @@ test('automatic tags leave legacy publishers disabled and retain gated producers
   assert.match(yaml('rn-execute'),/Require same-run regression before native staging/)
 })
 
+test('automatic native route tolerates only the intentional skipped source',()=>{
+  const block=rn.split('\n  native:\n')[1].split(/\n  \S/)[0]
+  const source=block.split('    if: >-\n')[1].split(/\n    \S/)[0].replaceAll('needs.source-gate',"needs['source-gate']")
+  const evaluate=new Function('github','inputs','needs','vars','cancelled','startsWith','contains','fromJSON','format','return ('+source+')')
+  const sha='089070f23af15765d5c68cb00df914ecc040537e'
+  const github={repository:'Mostorm-Labs/axiom',event_name:'workflow_dispatch',ref:'refs/tags/v2.12.3',sha,
+    run_attempt:1,run_number:253,actor:'luckievan',triggering_actor:'luckievan',
+    event:{repository:{private:true},inputs:{publish_release:'true',reviewed_sha:sha}}}
+  const inputs={owner:'hosted',target:'03',recipient:'recipient',reviewed_sha:sha,release_build_number:'253'}
+  const run=(g=github,i=inputs,result='success',cancel=false)=>evaluate(g,i,{'source-gate':{result}}, {},()=>cancel,
+    (a,b)=>a.startsWith(b),(a,b)=>a.includes(b),JSON.parse,(s,v)=>s.replace('{0}',v))
+  // The source gate has already required auto=success and legacy=skipped.
+  assert.equal(run(),true)
+  for(const result of ['failure','cancelled','skipped']) assert.equal(run(github,inputs,result),false)
+  assert.equal(run(github,inputs,'success',true),false)
+  for(const patch of [{repository:'other/repo'},{ref:'refs/heads/main'},
+    {event:{...github.event,inputs:{...github.event.inputs,reviewed_sha:'wrong'}}}])
+    assert.equal(run({...github,...patch}),false)
+  for(const patch of [{recipient:''},{reviewed_sha:'wrong'},{release_build_number:'252'},{target:'02'}])
+    assert.equal(run(github,{...inputs,...patch}),false)
+})
+
 test('the first registry write still rechecks both source refs',()=>{
   const step=sdk.split('name: Recheck main and tag')[1].split('\n      - ')[0]
   assert.match(step,/commits\/refs\/heads\/main.*GITHUB_SHA/)
@@ -617,7 +639,7 @@ test('cleanup aggregation rejects another attempt, missing receipts and cancella
 test('CI-01 requires a single live assignment and an unchanged main ancestor before checkout', async()=>{
   const body = sdk.split('      - name: Require live main and tag before checkout')[1]
     .split('          script: |\n')[1].split('      - id: source')[0]
-  const verify = new AsyncFunction('github','context','process',body)
+  const verify = new AsyncFunction('github','context','process','setTimeout',body)
   const ctx = {runId:77,sha:'abc',ref:'refs/tags/v9.8.7'}
   const job = {id:9,run_id:77,run_attempt:1,runner_id:464,runner_name:'windows-ci-01',
     runner_group_name:'windows-build-signing',head_sha:'abc',status:'in_progress',name:'sdk / Build and verify windows',
@@ -626,7 +648,7 @@ test('CI-01 requires a single live assignment and an unchanged main ancestor bef
     request:async()=>({data:{total_count:jobs.length,jobs}}),
     rest:{repos:{getCommit:async({ref})=>({data:{sha:ref===stale?'old':ctx.sha}}),
       compareCommitsWithBasehead:async()=>({data:{status:comparison,base_commit:{sha:ctx.sha},merge_base_commit:{sha:ctx.sha}}})}}
-  },ctx,{env:{AXIOM_AUTO_WINDOWS:auto?'true':'false',GITHUB_RUN_ATTEMPT:'1'}})
+  },ctx,{env:{AXIOM_AUTO_WINDOWS:auto?'true':'false',GITHUB_RUN_ATTEMPT:'1'}},fn=>fn())
   await check([job])
   for (const rows of [[],[job,job],...Object.keys(job).map(key=>[{...job,[key]:'wrong'}])])
     await assert.rejects(check(rows))
@@ -634,6 +656,33 @@ test('CI-01 requires a single live assignment and an unchanged main ancestor bef
   await check([job], 'refs/heads/main', true)
   await assert.rejects(check([job], 'refs/heads/main', true, 'diverged'))
   await assert.rejects(check([job], ctx.ref, true))
+  let calls = 0
+  const flaky = {request:async()=>({data:{total_count:1,jobs:[job]}}),rest:{repos:{
+    getCommit:async()=>{ calls++; if (calls < 3) throw Object.assign(new Error('fetch failed'),{status:500}); return {data:{sha:ctx.sha}} },
+    compareCommitsWithBasehead:async()=>{ throw Error('unexpected') }}}}
+  const env = {env:{AXIOM_AUTO_WINDOWS:'true',GITHUB_RUN_ATTEMPT:'1'}}
+  await verify(flaky,ctx,env,fn=>fn())
+  assert.equal(calls,4)
+  for (const error of [Object.assign(new Error('fetch failed'),{status:403}),
+    Object.assign(new Error('denied'),{response:{status:401}}), new Error('unknown')]) {
+    calls=0; flaky.rest.repos.getCommit=async()=>{calls++; throw error}
+    await assert.rejects(verify(flaky,ctx,env,fn=>fn()),/CI-01 read failed/)
+    assert.equal(calls,1)
+  }
+  calls=0; flaky.rest.repos.getCommit=async()=>{calls++; throw new Error('fetch failed')}
+  await assert.rejects(verify(flaky,ctx,env,fn=>fn()),/CI-01 read failed/)
+  assert.equal(calls,3)
+  for (const status of [429,500,502,503,504]) {
+    calls=0; flaky.rest.repos.getCommit=async()=>{
+      if (++calls===1) throw Object.assign(new Error('temporary'),{response:{status}})
+      return {data:{sha:ctx.sha}}
+    }
+    await verify(flaky,ctx,env,fn=>fn())
+    assert.equal(calls,3)
+  }
+  calls=0; flaky.rest.repos.getCommit=async()=>{calls++; return {data:{sha:'wrong'}}}
+  await assert.rejects(verify(flaky,ctx,env,fn=>fn()),/Release tag changed/)
+  assert.equal(calls,2) // one tag and one main read; no content retries
 })
 
 test('protected Apple admission binds the live main, tag, control, tree and unique job',async()=>{
