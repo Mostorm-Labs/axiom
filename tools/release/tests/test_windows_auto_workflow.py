@@ -29,13 +29,14 @@ class AutomaticWindowsWorkflow(unittest.TestCase):
 $script:calls = 0
 function global:python {
     $script:calls++
-    if ($env:GH_TOKEN -cne 'synthetic-token' -or $env:ADMISSION_TOKEN -or
-        (Get-Location).Path -cne (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'g42')) { throw 'wrong scope' }
+    if ($env:GH_TOKEN -cne 'synthetic-token') { throw 'bad token' }
+    if ($env:ADMISSION_TOKEN) { throw 'old token retained' }
+    if ((Get-Location).Path -cne (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'g42')) { throw 'bad location' }
     $global:LASTEXITCODE = if ($env:FAKE_SUCCEED -ceq 'true') { 0 } else { 1 }
 }
 $ok = $false
 try { . $env:TEST_STEP; $ok = $true } catch {
-    if ($_.Exception.Message -ceq 'wrong scope') { Write-Output 'failure=scope' }
+    if ($_.Exception.Message -cin @('bad token','old token retained','bad location')) { Write-Output ('failure=' + $_.Exception.Message) }
     else { Write-Output ('failure-type=' + $_.Exception.GetType().Name) }
 }
 if ($script:calls -ne 1) { exit 13 }
