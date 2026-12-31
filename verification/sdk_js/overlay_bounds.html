@@ -1,0 +1,43 @@
+<!doctype html><meta charset="utf-8"><title>Overlay bounds verification</title>
+<style>.mount{width:400px;height:300px;display:inline-block}</style>
+<div id="one" class="mount"></div><div id="two" class="mount"></div><pre id="result">PENDING</pre>
+<script type="module">
+import {createRuntime} from './axiom.mjs';
+const results=[],errors=[];
+const assert=(v,m)=>{if(!v)throw Error(m);results.push(m);};
+const pause=()=>new Promise(r=>setTimeout(r,50));
+const until=async(fn,label)=>{for(let i=0;i<200;i++){if(fn())return;await pause();}throw Error('timeout '+label);};
+const red=(runtime,x,y)=>{
+  const c=runtime.canvas,g=c.getContext('webgl2'),p=new Uint8Array(4),f=g.getParameter(g.FRAMEBUFFER_BINDING),d=devicePixelRatio||1;
+  g.bindFramebuffer(g.FRAMEBUFFER,null);
+  let found=false;
+  for(let dx=-2;dx<=2;dx++)for(let dy=-2;dy<=2;dy++){
+    g.readPixels(Math.round((x+dx)*d),c.height-Math.round((y+dy)*d),1,1,g.RGBA,g.UNSIGNED_BYTE,p);
+    found ||= p[0]>180 && p[1]<90 && p[2]<90;
+  }
+  g.bindFramebuffer(g.FRAMEBUFFER,f);return found;
+};
+try {
+  let frames=0;
+  const a=await createRuntime({mount:document.getElementById('one'),onFrame:()=>frames++,onError:e=>errors.push(String(e))});
+  const b=await createRuntime({mount:document.getElementById('two'),onError:e=>errors.push(String(e))});
+  await until(()=>frames>0,'initial frame');
+  const before=a.readState(), layer=a.overlays.createLayer();
+  assert(layer.set({type:'bounds',id:'test',color:'#ee1122',bounds:{left:40,top:50,right:140,bottom:130}}).status==='accepted','accepted');
+  await until(()=>red(a,40,80),'range visible');
+  assert(!red(b,40,80),'viewport isolation');
+  assert(layer.set({type:'bounds',id:'test',color:'#ee1122',bounds:{left:140,top:50,right:40,bottom:130}}).status==='invalid','invalid update');
+  assert(red(a,40,80),'invalid update retained old frame');
+  await a.zoomAt(0,0,2);
+  await until(()=>{const c=a.readState().camera;return red(a,c.x+40*c.scale,c.y+80*c.scale);},'camera follow');
+  assert(layer.remove('test').status==='accepted','remove accepted');
+  const camera=a.readState().camera;
+  await until(()=>!red(a,camera.x+40*camera.scale,camera.y+80*camera.scale),'range removed');
+  const after=a.readState();
+  assert(before.generation===after.generation && before.selectionRevision===after.selectionRevision && before.objects===after.objects,'document and selection unchanged');
+  layer.dispose();assert(layer.clear().status==='inactive','disposed inactive');
+  await a.close();await b.close();
+  assert(errors.length===0,'no runtime errors');
+  document.getElementById('result').textContent=JSON.stringify({status:'PASS',results});
+} catch(e) {document.getElementById('result').textContent=JSON.stringify({status:'FAIL',results,error:String(e),errors});}
+</script>

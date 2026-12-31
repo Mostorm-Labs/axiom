@@ -3,6 +3,7 @@
 #include "canvas/runtime/object_clipboard.hpp"
 #include "canvas/runtime/programmatic_ink.hpp"
 #include "canvas/interaction/internal/cpu_pending_erase.hpp"
+#include "canvas/interaction/internal/temporary_overlay.hpp"
 #include "canvas/runtime/image_input.hpp"
 #include "canvas/ink/laser_trail.hpp"
 #include "canvas/runtime/table_input.hpp"
@@ -166,6 +167,12 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
                                 public interaction::InteractionDispatchPort {
   friend class canvas::ink_playground::InkPlaygroundHistoryTestAccess;
  public:
+  [[nodiscard]] std::optional<TemporaryOverlays::LayerId> createTemporaryLayer();
+  [[nodiscard]] OverlayResult setTemporaryOverlay(TemporaryOverlays::LayerId, OverlayValue);
+  [[nodiscard]] OverlayResult removeTemporaryOverlay(TemporaryOverlays::LayerId, const std::string&);
+  [[nodiscard]] OverlayResult clearTemporaryLayer(TemporaryOverlays::LayerId);
+  [[nodiscard]] OverlayResult setTemporaryLayerVisible(TemporaryOverlays::LayerId, bool);
+  void disposeTemporaryLayer(TemporaryOverlays::LayerId);
   std::uint64_t reserveCpuWorkerGrant(std::uint64_t executor,std::size_t bytes)noexcept;
   bool releaseCpuWorkerGrant(std::uint64_t executor,std::uint64_t token)noexcept;
   std::size_t cpuWorkerGrantBytes()const noexcept;
@@ -207,6 +214,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   void suspendCpuPendingExecutor()noexcept;
 
  private:
+  TemporaryOverlays temporaryOverlays_;
+  void refreshTemporaryBounds();
   [[nodiscard]] bool idleBrushTool() const noexcept;
   [[nodiscard]] bool presentViewportChange(std::uint64_t previousGeneration) noexcept;
   [[nodiscard]] bool invalidateViewportChange(std::uint64_t previousGeneration) noexcept;

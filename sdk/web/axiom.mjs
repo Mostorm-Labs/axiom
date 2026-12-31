@@ -907,7 +907,38 @@ export async function createRuntime({mount, documentId, restore, initialResource
         throw error;
       } finally {signal?.removeEventListener('abort',abort);}
     };
-    const api={fonts,importLegacyJson,beginLegacyImport,
+    const overlays = Object.freeze({createLayer() {
+      if (closed || closing || closeBarrier) throw new AxiomError('CLOSED');
+      const layer=call('temporaryOverlay',{action:'create'}).layer;
+      let disposed=false;
+      const run=(action,args={})=>{
+        if(disposed || closed || closing || closeBarrier)return {status:'inactive'};
+        const result=call('temporaryOverlay',{action,layer,...args});
+        if(result.status==='accepted')schedule();
+        return result.status==='invalid'?{status:'invalid',reason:'Invalid overlay value or capacity exceeded'}:{status:result.status};
+      };
+      return Object.freeze({
+        set(value){
+          if(disposed || closed || closing || closeBarrier)return {status:'inactive'};
+          if(!value || typeof value!=='object' || value.type!=='bounds' ||
+             typeof value.id!=='string' || !value.id || typeof value.color!=='string' ||
+             !/^#[0-9a-fA-F]{6}$/.test(value.color) ||
+             (value.label!==undefined && typeof value.label!=='string') ||
+             !value.bounds || !['left','top','right','bottom'].every(k=>typeof value.bounds[k]==='number' && Number.isFinite(value.bounds[k])) ||
+             value.bounds.left>value.bounds.right || value.bounds.top>value.bounds.bottom)
+            return {status:'invalid',reason:'Invalid bounds overlay'};
+          const {left,top,right,bottom}=value.bounds;
+          const copy={id:value.id,color:parseInt(value.color.slice(1),16),bounds:{left,top,right,bottom}};
+          if(value.label!==undefined)copy.label=value.label;
+          return run('set',{value:copy});
+        },
+        remove(id){if(typeof id!=='string' || !id)return disposed||closed?{status:'inactive'}:{status:'invalid',reason:'Invalid overlay id'};return run('remove',{id});},
+        clear(){return run('clear');},
+        setVisible(visible){if(typeof visible!=='boolean')return disposed||closed?{status:'inactive'}:{status:'invalid',reason:'Invalid visibility'};return run('visible',{visible});},
+        dispose(){if(!disposed && !closed && !closing && !closeBarrier){call('temporaryOverlay',{action:'dispose',layer});schedule();}disposed=true;},
+      });
+    }});
+    const api={fonts,importLegacyJson,beginLegacyImport,overlays,
       version:SDK_VERSION, canvas:canonical,
       diagnostics:Object.freeze({
         readCacheProfile:()=>call('diagnostics',{action:'readCacheProfile'}).value,

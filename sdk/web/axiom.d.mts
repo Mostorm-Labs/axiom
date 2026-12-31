@@ -90,7 +90,16 @@ export interface RuntimeOptions {
   onChange?:(state:RuntimeState)=>void;
   restore?: {bytes:Uint8Array;metadata:{documentRevision:Revision;recoveryFrontier:number[];checkpointDigest:number[];resourceBinding:Revision}};
 }
+export type OverlayResult = {status:'accepted'} | {status:'inactive'} | {status:'invalid';reason:string};
+export interface OverlayLayer {
+  set(value:{type:'bounds';id:string;color:string;label?:string;bounds:{left:number;top:number;right:number;bottom:number}}):OverlayResult;
+  remove(id:string):OverlayResult;
+  clear():OverlayResult;
+  setVisible(visible:boolean):OverlayResult;
+  dispose():void;
+}
 export interface Runtime {
+  readonly overlays:{createLayer():OverlayLayer};
   groupObjects(input:{objectIds:Id128[];generation:Revision}):Promise<{objectId:Id128;commit:CommitStamp&{operationId:Id128}}>;
   orderObjects(input:{objectIds:Id128[];generation:Revision;placement:'front'|'back'}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;
   styleObjects(input:{objectIds:Id128[];generation:Revision;patch:AppearancePatch}):Promise<{changed:boolean;commit?:CommitStamp&{operationId:Id128}}>;

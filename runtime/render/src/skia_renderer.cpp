@@ -1976,6 +1976,31 @@ BackendSubmissionResult SkiaRenderer::renderFrame(
     return renderCanonical(provider,plan,selectionOverlay,preparation,{});
 }
 
+namespace {
+void drawTemporaryBounds(SkCanvas& canvas, const SurfaceMetrics& metrics,
+                         const WorldToViewAffine& camera, const TemporaryBoundsList& bounds) {
+    canvas.save();
+    canvas.resetMatrix();
+    canvas.scale(metrics.physicalWidth / metrics.logicalWidth,
+                 metrics.physicalHeight / metrics.logicalHeight);
+    canvas.clipRect(SkRect::MakeWH(metrics.logicalWidth, metrics.logicalHeight));
+    for (const auto& item : bounds) {
+        const auto point = [&](double x, double y) {
+            return SkPoint::Make(static_cast<float>(camera.a*x + camera.c*y + camera.tx),
+                                 static_cast<float>(camera.b*x + camera.d*y + camera.ty));
+        };
+        const auto p0 = point(item.left,item.top), p1 = point(item.right,item.top);
+        const auto p2 = point(item.right,item.bottom), p3 = point(item.left,item.bottom);
+        SkPathBuilder path;
+        path.moveTo(p0); path.lineTo(p1); path.lineTo(p2); path.lineTo(p3); path.close();
+        SkPaint paint; paint.setAntiAlias(true); paint.setStyle(SkPaint::kStroke_Style);
+        paint.setStrokeWidth(2); paint.setColor(0xff000000U | item.color);
+        canvas.drawPath(path.detach(),paint);
+    }
+    canvas.restore();
+}
+} // namespace
+
 BackendSubmissionResult SkiaRenderer::renderRetainedFrame(
     SkiaSurfaceProvider& provider, const std::shared_ptr<const FramePlan>& demand,
     const EditingOverlay* selectionOverlay, const RenderPreparationBudget* preparation, const CommittedErase* erase) {
@@ -2357,6 +2382,10 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
             internal::drawInkEntriesToSkCanvas(*canvas, plan, images_, &textResources_,cache);
         }
         internal::drawTransientChrome(*canvas, plan, *selectionOverlay);
+    }
+    if (result.code == BackendSubmissionCode::kAccepted && !temporaryBounds_.empty()) {
+        drawTemporaryBounds(*acquired.frame.surface->getCanvas(), plan.frame.metrics,
+                            plan.referenceDrawList.worldToView, temporaryBounds_);
     }
     provider.release();
     if (result.code != BackendSubmissionCode::kAccepted) {clearRenderCache();return result;}

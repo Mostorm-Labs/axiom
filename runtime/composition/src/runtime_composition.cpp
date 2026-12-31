@@ -121,6 +121,29 @@ bool RuntimeCompositionCore::openDocument(semantic::DocumentId id) noexcept {
       !runtime_->setInitialDocumentId(id)) return false;
   return open();
 }
+std::optional<interaction::TemporaryOverlays::LayerId> RuntimeCompositionCore::createTemporaryLayer() {
+  if (std::this_thread::get_id() != ownerThread_ || state_ != RuntimeCompositionState::kReady) return std::nullopt;
+  return runtime_->createTemporaryLayer();
+}
+interaction::OverlayResult RuntimeCompositionCore::setTemporaryOverlay(interaction::TemporaryOverlays::LayerId id, interaction::OverlayValue value) {
+  if (std::this_thread::get_id() != ownerThread_ || state_ != RuntimeCompositionState::kReady) return interaction::OverlayResult::inactive;
+  return runtime_->setTemporaryOverlay(id, std::move(value));
+}
+interaction::OverlayResult RuntimeCompositionCore::removeTemporaryOverlay(interaction::TemporaryOverlays::LayerId id, const std::string& key) {
+  if (std::this_thread::get_id() != ownerThread_ || state_ != RuntimeCompositionState::kReady) return interaction::OverlayResult::inactive;
+  return runtime_->removeTemporaryOverlay(id, key);
+}
+interaction::OverlayResult RuntimeCompositionCore::clearTemporaryLayer(interaction::TemporaryOverlays::LayerId id) {
+  if (std::this_thread::get_id() != ownerThread_ || state_ != RuntimeCompositionState::kReady) return interaction::OverlayResult::inactive;
+  return runtime_->clearTemporaryLayer(id);
+}
+interaction::OverlayResult RuntimeCompositionCore::setTemporaryLayerVisible(interaction::TemporaryOverlays::LayerId id, bool visible) {
+  if (std::this_thread::get_id() != ownerThread_ || state_ != RuntimeCompositionState::kReady) return interaction::OverlayResult::inactive;
+  return runtime_->setTemporaryLayerVisible(id, visible);
+}
+void RuntimeCompositionCore::disposeTemporaryLayer(interaction::TemporaryOverlays::LayerId id) {
+  if (std::this_thread::get_id() == ownerThread_ && state_ == RuntimeCompositionState::kReady) runtime_->disposeTemporaryLayer(id);
+}
 bool RuntimeCompositionCore::configureDiagnosticCache(const render::RenderCacheOptions& options) noexcept {
   return std::this_thread::get_id() == ownerThread_ && state_ == RuntimeCompositionState::kBound &&
          runtime_->configureInitialRenderCache(options);

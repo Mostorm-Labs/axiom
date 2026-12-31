@@ -10,6 +10,7 @@
 #include "canvas/render/render_cache.hpp"
 #include "canvas/render/selection_region_geometry.hpp"
 #include "canvas/render/navigation_sources.hpp"
+#include "canvas/render/temporary_overlay.hpp"
 #include "canvas/resources/resource_budget_manager.hpp"
 #include "canvas/render/damage_tracker.hpp"
 #include "canvas/ink/programmable_brush.hpp"
@@ -60,6 +61,7 @@ struct NavigationBackdrop {
 
 class SkiaRenderer final {
   public:
+    void setTemporaryBounds(TemporaryBoundsList values) { temporaryBounds_ = std::move(values); }
     SkiaRenderer();
     ~SkiaRenderer();
     SkiaRenderer(const SkiaRenderer&)=delete;
@@ -215,6 +217,7 @@ class SkiaRenderer final {
     [[nodiscard]] RenderDamage renderDamage() const;
 
   private:
+    TemporaryBoundsList temporaryBounds_;
     [[nodiscard]] std::shared_ptr<internal::CpuCandidateExecutor> startCpuCandidateExecutor(
         bool native, bool& retry) noexcept;
     bool drawPreviewContours(SkiaSurfaceProvider&, SkSurface&, const PreviewGeometry&,

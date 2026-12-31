@@ -20,6 +20,7 @@ try {
   const startupOnly = mode === 'startup-progress', fontsOnly = mode === 'fonts';
   const pointerOnly = mode === 'pointer-capture', managedOnly = mode === 'managed-fonts';
   const programmaticOnly = mode === 'programmatic-ink';
+  const overlayOnly = mode === 'overlay-bounds';
   const startupFixture = startupOnly ? createStartupProgressFixture(await fs.readFile(path.join(files, 'axiom.wasm'))) : null;
   const fontFixture = managedOnly ? createManagedFontFixture(
     await fs.readFile(path.join(files,'fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf')),
@@ -35,6 +36,7 @@ try {
     frames: './frame_handoff.html',
     'pointer-capture': './pointer_capture.html',
     'programmatic-ink': './programmatic_ink.html',
+    'overlay-bounds': './overlay_bounds.html',
   }[mode] ?? './browser.html';
   await fs.copyFile(new URL(entry, import.meta.url), path.join(files, 'index.html'));
   if(programmaticOnly && process.env.AXIOM_193_AXIS_BUNDLE)
@@ -81,7 +83,7 @@ try {
   if (fontFixture) observation.fontRequests = fontFixture.requests;
   console.log(JSON.stringify(observation));
   const validFrames=value=>value?.status==='PASS'&&['pending-input','no-duplicate-completion','pending-resize','native-loss-before-dom','context-recovery','short-stroke-pinch','superseded-preview-fence'].every(id=>value.scenarios?.includes(id))&&value.delayed>0;
-  const minimumChecks = programmaticOnly ? 14 : startupOnly ? 30 : managedOnly ? 25 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : pointerOnly ? 2 : 40;
+  const minimumChecks = overlayOnly ? 8 : programmaticOnly ? 14 : startupOnly ? 30 : managedOnly ? 25 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : pointerOnly ? 2 : 40;
   const passedChecks = framesOnly ? validFrames(result) : result?.results?.length >= minimumChecks;
   if(result?.status!=='PASS'||!Array.isArray(result.results)||!passedChecks||errors.length)throw Error('JS SDK browser acceptance failed'+(result?.error?': '+result.error:''));
   if(!fontsOnly&&!managedOnly&&!framesOnly&&process.env.AXIOM_EXPECTED_REVISION&&(result.buildInfo?.sourceRevision!==process.env.AXIOM_EXPECTED_REVISION||result.buildInfo?.dirty))throw Error('JS engine is not the frozen clean release revision');
@@ -101,7 +103,7 @@ try {
       ['retry/'+noto]:3, ['batch/'+noto]:2, ['controller/'+xiaolai]:1,
     }, 'Managed loads only request the needed files and reuse verified bytes');
     await closeBrowser();
-  }else if(fontsOnly||framesOnly||controllerOnly||workerOnly||pointerOnly||programmaticOnly){
+  }else if(fontsOnly||framesOnly||controllerOnly||workerOnly||pointerOnly||programmaticOnly||overlayOnly){
     if(programmaticOnly && process.env.AXIOM_193_SCREENSHOT){
       const shot=await send('Page.captureScreenshot',{format:'png',clip:{x:8,y:8,width:400,height:300,scale:1}});
       await fs.writeFile(process.env.AXIOM_193_SCREENSHOT,Buffer.from(shot.data,'base64'));

@@ -36,6 +36,7 @@ endif()
 # cycle. It never includes Playground or Debug UI.
 add_library(canvas_runtime_editor STATIC
     src/canvas_editing_runtime.cpp
+    src/canvas_temporary_overlay.cpp
     src/canvas_appearance.cpp
     src/canvas_table.cpp
     src/canvas_placement.cpp
