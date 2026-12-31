@@ -7,10 +7,6 @@ on:
         description: 'Retired. Use a web-vX.Y.Z-rc.N candidate'
         type: boolean
         default: false
-      web_only:
-        description: 'Formal Web 2.12.0 only. Tested PR merge SHA and checks run ID separated by /'
-        type: string
-        required: false
       reviewed_sha:
         description: 'Full reviewed commit SHA for a manual build outside main'
         type: string
@@ -39,7 +35,6 @@ on:
           - 'off'
           - validate
           - publish
-          - single
       publish_release:
         description: 'Retired. Create a fresh candidate tag instead'
         type: boolean
@@ -80,7 +75,7 @@ jobs:
       !cancelled() && !inputs.publish_release && !startsWith(github.ref, 'refs/tags/web-v') &&
       (github.event_name != 'push' || (github.ref_protected && github.run_attempt == 1 && contains(github.ref, '-rc.'))) &&
       inputs.web_preview != 'single' && github.ref != 'refs/heads/web-release/2.12.0' &&
-      !inputs.web_only && !inputs.web_formal && github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
+      !inputs.web_formal && github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
       (github.run_attempt == 1 || ((startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/v'))) &&
       (!(startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) || !startsWith(github.ref, 'refs/tags/v') || needs.shadow-admission.result == 'success')
     permissions:
@@ -164,58 +159,6 @@ jobs:
             test "$BUILD" = "$GITHUB_RUN_NUMBER"
             test -n "$METADATA"
           fi
-
-  preview-source:
-    if: >-
-      github.event_name == 'workflow_dispatch' && inputs.web_preview == 'single' &&
-      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
-      github.ref == 'refs/heads/web-release/2.12.0' && github.ref_protected &&
-      github.actor == 'luckievan' && github.triggering_actor == github.actor &&
-      github.run_attempt == 1 && inputs.reviewed_sha == github.sha &&
-      !inputs.web_only && !inputs.web_formal && !inputs.publish_release && !inputs.browser_probe_only &&
-      !inputs.protocol_validate && !inputs.protocol_publish &&
-      !inputs.protocol_source_run && !inputs.protocol_source_revision
-    permissions:
-      contents: read
-      actions: read
-    uses: Mostorm-Labs/axiom/.github/workflows/release-source.yml@main
-    with:
-      entry: sdk
-      revision: ${{ inputs.reviewed_sha }}
-
-  single-preview:
-    needs: preview-source
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      deployments: read
-    uses: Mostorm-Labs/axiom/.github/workflows/single-preview.yml@main
-    secrets:
-      AXIOM_NPM_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
-    with:
-      revision: ${{ inputs.reviewed_sha }}
-
-  web-only:
-    if: >-
-      github.event_name == 'workflow_dispatch' && inputs.web_only && !inputs.web_formal &&
-      github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
-      github.ref == 'refs/heads/web-release/2.12.0' && github.ref_protected &&
-      github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == 1 &&
-      inputs.reviewed_sha == github.sha && inputs.web_preview == 'off' &&
-      !inputs.publish_release && !inputs.browser_probe_only && !inputs.protocol_validate &&
-      !inputs.protocol_publish && !inputs.protocol_source_run && !inputs.protocol_source_revision
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      deployments: read
-    uses: Mostorm-Labs/axiom/.github/workflows/web-only.yml@main
-    secrets:
-      AXIOM_NPM_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
-    with:
-      revision: ${{ inputs.reviewed_sha }}
-      evidence: ${{ inputs.web_only }}
 
   retired-publication:
     if: github.event_name == 'workflow_dispatch' && (inputs.web_formal || inputs.publish_release)

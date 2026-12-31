@@ -33,8 +33,6 @@ MAIN_WIN = ".github/workflows/main-local-win.yml"
 RELEASE = frozenset({
     ".github/workflows/sdk-mosapi.yml", "tools/release/mosapi.py", "tools/release/tests/test_mosapi.py",
     "tools/release/version_pr.py", "tools/release/trusted_pin.py", "tools/release/tests/test_version_pr.py",
-    "tools/release/web_2120.py", "tools/release/tests/test_web_2120.py",
-    ".github/workflows/web-only.yml", "tools/release/web_only.py", "tools/release/tests/test_web_only.py",
     RN_RELEASE, SDK_RELEASE, ".github/workflows/sdk-execute.yml",
     ".github/workflows/rn-execute.yml", ".github/workflows/release-source.yml",
     ".github/workflows/web-preview-registry-readback.yml",

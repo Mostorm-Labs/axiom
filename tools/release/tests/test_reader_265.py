@@ -1,4 +1,4 @@
-"""Run all four entry points against isolated, different Git checkouts."""
+"""Run all three recovery entry points against isolated, different Git checkouts."""
 import os
 from pathlib import Path
 import shutil
@@ -36,8 +36,7 @@ assert marker.value == 'product' and GitHubRead is github_read.GitHubRead
 print('verified')
 """
             for entry in bridge.ENTRIES.values():
-                target = control if entry == 'delivery_probe' else product
-                (target/'tools/release'/f'{entry}.py').write_text(fixture)
+                (product/'tools/release'/f'{entry}.py').write_text(fixture)
             (product/'tools/release/github_read.py').write_text('raise AssertionError("old reader")')
             (product/'tools/release/marker.py').write_text("value='product'")
             (control/'tools/release/marker.py').write_text("raise AssertionError('wrong source')")
@@ -54,14 +53,15 @@ print('verified')
                                       capture_output=True, text=True)
 
             for job in bridge.ENTRIES:
-                name = 'sdk-delivery-probe' if job == 'originals' else 'release-recovery'
                 env.update(GITHUB_JOB=job,GITHUB_WORKFLOW_REF=
-                           f'Mostorm-Labs/axiom/.github/workflows/{name}.yml@refs/heads/main')
+                           'Mostorm-Labs/axiom/.github/workflows/release-recovery.yml@refs/heads/main')
                 result = run()
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertEqual(result.stdout.strip(),'verified')
                 for patch in [dict(GITHUB_EVENT_NAME='push'),dict(GITHUB_REF_PROTECTED='false'),
                               dict(GITHUB_SHA=src,GITHUB_WORKFLOW_SHA=src),dict(GITHUB_WORKFLOW_SHA=src)]:
                     self.assertNotEqual(run(**patch).returncode,0)
+            self.assertNotIn('originals', bridge.ENTRIES)
+            self.assertNotEqual(run(GITHUB_JOB='originals').returncode, 0)
             client.write_text('# modified')
             self.assertNotEqual(run().returncode,0)

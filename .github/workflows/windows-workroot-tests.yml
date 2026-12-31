@@ -4,9 +4,7 @@ on:
     paths:
       - docs/planning/sdk/windows-ci01-workspace.md
       - .github/desktop/**
-      - .github/workflows/ci01-desktop-probe.yml
       - tools/release/tests/unsigned-probe*.ps1
-      - tools/release/tests/desktop-access/**
       - .github/routing/locked-wheels.py
       - .github/workflows/sdk-execute.yml
       - .github/workflows/windows-workroot-tests.yml
@@ -47,25 +45,3 @@ jobs:
           if ($LASTEXITCODE) { throw 'workspace tests failed' }
           python -m unittest discover -s .github/desktop -p 'test*.py'
           if ($LASTEXITCODE) { throw 'desktop tests failed' }
-
-  desktop-consumption:
-    if: github.event_name == 'pull_request' && github.repository_id == '1306396623' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/windows-launcher-directory-list'
-    runs-on: windows-2025
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            .github/desktop
-            tools/release
-      - name: Prepare the real MSVC toolchain only on the disposable VM
-        shell: pwsh
-        run: |
-          try {
-            & ./tools/release/install_msvc_14_51.ps1 *> $null
-            Write-Host 'toolchain=ready'
-          } catch { Write-Host 'toolchain=failed'; exit 1 }
-      - name: Compare the same launcher before and after root-only listing
-        shell: powershell
-        run: ./tools/release/tests/desktop-access/compare.ps1
