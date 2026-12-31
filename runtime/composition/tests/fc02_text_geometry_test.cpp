@@ -947,6 +947,35 @@ TEST(FC02ShapeLabel, ExpandAffordanceUsesUndoableRuntimeSizeOperation) {
     EXPECT_EQ(std::get<semantic::ShapeContent>(restored->content).height, 40);
     EXPECT_EQ(restored->transform, shapeRecord.transform);
 }
+TEST(FC02ShapeLabel, SeparatedFingerSelectedTapEditsAndPreservesBrush) {
+    Host h(true);const auto shape=labelShape();seedShape(h,shape);
+    runtime::CanvasControlRequest tool;tool.clientId=86;tool.requestId=2;
+    tool.target=h.facade.mountedCanvasTargets().front();tool.payload.kind=runtime::CanvasControlPayloadKind::kSelectTool;
+    tool.payload.tool=runtime::CanvasToolKind::kInk;
+    ASSERT_EQ(h.facade.submitCanvasControl(tool).state,runtime::ProductControlState::kQueued);
+    ASSERT_TRUE(h.runtime.ownerPump());auto& editor=h.runtime.qualificationRuntime();
+    ASSERT_TRUE(h.facade.setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kLocalSingleUser));
+    interaction::TouchPolicy policy;policy.penFingerMode=interaction::PenFingerMode::kSeparated;
+    ASSERT_TRUE(editor.setTouchPolicy(policy));ASSERT_TRUE(h.runtime.registerSource(86));
+    input::PlatformPointerSample sample{};sample.source=86;sample.sequence=0;sample.x=120;sample.y=90;sample.pressure=.5F;
+    sample.contact={8,8,0,true};sample.capabilities.tool=input::PointerTool::kFinger;sample.capabilities.contactGeometry=true;
+    const auto tap=[&](std::uint64_t pointer){sample.pointer=pointer;sample.phase=input::PointerPhase::kDown;sample.timestampNs=(++sample.sequence)*8000000;EXPECT_TRUE(h.runtime.submit({{sample}}));sample.phase=input::PointerPhase::kUp;sample.timestampNs=(++sample.sequence)*8000000;EXPECT_TRUE(h.runtime.submit({{sample}}));};
+    tap(1);ASSERT_EQ(editor.selectedPrimaryObject(),shape.id);ASSERT_EQ(h.facade.readTextEditor().phase,runtime::TextPhase::kClosed);
+    tap(2);ASSERT_EQ(h.facade.readTextEditor().phase,runtime::TextPhase::kEditing);
+    ASSERT_EQ(h.input(runtime::TextInputKind::kReplace,u"中文").status,runtime::TextStatus::kApplied);
+    ASSERT_EQ(h.intent(runtime::TextIntentKind::kFinish).status,runtime::TextStatus::kApplied);
+    EXPECT_FALSE(editor.selectionMode());EXPECT_FALSE(editor.textTool());EXPECT_EQ(editor.selectedPrimaryObject(),shape.id);
+    tap(4);ASSERT_EQ(h.facade.readTextEditor().phase,runtime::TextPhase::kEditing);
+    const auto generation=h.runtime.readback().semanticGeneration;
+    ASSERT_TRUE(h.facade.setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kContextUnavailable));
+    EXPECT_EQ(h.facade.readTextEditor().phase,runtime::TextPhase::kClosed);
+    EXPECT_EQ(h.runtime.readback().semanticGeneration,generation);
+    ASSERT_TRUE(h.facade.setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kLocalSingleUser));
+    sample.pointer=3;sample.capabilities.tool=input::PointerTool::kPen;sample.contact={};sample.phase=input::PointerPhase::kDown;sample.x=30;sample.y=220;sample.timestampNs=(++sample.sequence)*8000000;ASSERT_TRUE(h.runtime.submit({{sample}}));
+    sample.phase=input::PointerPhase::kMove;sample.x=120;sample.timestampNs=(++sample.sequence)*8000000;ASSERT_TRUE(h.runtime.submit({{sample}}));
+    sample.phase=input::PointerPhase::kUp;sample.timestampNs=(++sample.sequence)*8000000;ASSERT_TRUE(h.runtime.submit({{sample}}));
+    EXPECT_EQ(h.runtime.semanticObjectCount(),2U);
+}
 TEST(FC02ShapeLabel, MouseExpandStillWorksAfterSeparatedFingerSelection) {
     Host h(true);
     auto shapeRecord = labelShape();

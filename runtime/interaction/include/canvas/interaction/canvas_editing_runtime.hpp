@@ -1110,6 +1110,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
       textTapContacts_;
   std::optional<CompletedTouchTap> previousTouchTap_;
   bool textTapMultiContact_ = false;
+  std::uint64_t inkTouchTextSession_ = 0, inkTouchTextPermissionRevision_ = 0;
   std::unordered_set<input::PointerKey,input::PointerKeyHash> shapeExpandPointerKeys_;
   std::unordered_map<std::uint64_t, PendingBrushCommit> pendingBrushCommits_;
   ink::ArcPreviewSink* arcPreviewSink_ = nullptr;

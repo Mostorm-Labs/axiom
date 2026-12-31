@@ -383,6 +383,15 @@ void CanvasEditingRuntime::selectCreatedObject(semantic::ObjectId id, bool editT
     }
 }
 void CanvasEditingRuntime::textFinished(semantic::ObjectId id) noexcept {
+    const auto session=interaction_->textSession() ? interaction_->textSession()->read().token.session : 0;
+    const bool preserveInk=inkTouchTextSession_!=0 && session==inkTouchTextSession_;
+    inkTouchTextSession_=0;
+    if (preserveInk) {
+        const auto root=resolveSelectionRoot(id);
+        if (!root.isZero() && selection_.primary()!=root) (void)selection_.click(root);
+        canonicalPresentationDirty_=true;
+        return;
+    }
     selectCreatedObject(id);
 }
 std::optional<std::array<float,8>> CanvasEditingRuntime::textEditingBox() {
@@ -568,7 +577,7 @@ void CanvasEditingRuntime::resetTextTap() noexcept {
 
 bool CanvasEditingRuntime::beginSelectedTextEditAt(float x, float y,
                                                 semantic::ObjectId expected) {
-    if (!textTool_ && selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kPoint) return false;
+    if (!textTool_ && selectionMode_ && selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kPoint) return false;
     auto* editor = interaction_->textSession();
     if (!editor || expected.isZero() || selectedObjectCount()!=1 || selection_.primary() != expected ||
         !textWritable(expected) || resolveSelectionRoot(hitTextAtView(x, y)) != expected)
@@ -589,6 +598,8 @@ bool CanvasEditingRuntime::beginSelectedTextEditAt(float x, float y,
         return false;
 
     const auto state = editor->read();
+    inkTouchTextSession_ = !textTool_ && dispatchMode()==DispatchMode::kBrush ? state.token.session : 0;
+    inkTouchTextPermissionRevision_ = multiSelectionPermissionRevision_;
     if (const auto presentation = textPresentation()) {
         if (const auto hit = textHit(*presentation, x, y)) {
             runtime::TextInputEvent selection;
