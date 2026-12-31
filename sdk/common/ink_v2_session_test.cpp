@@ -13,7 +13,10 @@ namespace {
 // editing or document state and is not a renderer/pressure test double.
 class RasterHost final : public sdk::SessionPlatform {
     runtime::RuntimeComposition* owner_=nullptr;
+    bool interactionMode_;
 public:
+    explicit RasterHost(bool interactionMode=true):interactionMode_(interactionMode) {}
+    bool supportsInteractionMode() const noexcept override { return interactionMode_; }
     sdk::Json open(runtime::RuntimeComposition& owner,const sdk::Json&) override {
         owner_=&owner;return {{"ok",owner.bindSurface(256,256)}};
     }
@@ -318,6 +321,13 @@ void readOnlySession() {
     }
     sdk::Session invalid(std::make_unique<RasterHost>(),{});
     require(sdk::Json::parse(invalid.call(sdk::Json{{"command","open"},{"documentId",document},{"interactionMode","other"}}.dump())).value("code",std::string{})=="INVALID_ARGUMENT","invalid mode");
+    sdk::Session legacy(std::make_unique<RasterHost>(false),{});
+    const auto native=[&](const sdk::Json& j){return sdk::Json::parse(legacy.call(j.dump()));};
+    require(native({{"command","open"},{"documentId",document},{"builtinFonts",false},{"interactionMode","view"}}).value("ok",false),"legacy open");
+    require(!native({{"command","state"}}).at("value").contains("interactionMode"),"Web mode leaked into native state");
+    require(native({{"command","multi"},{"action","permission"},{"mode",1}}).value("ok",false),"legacy permission");
+    require(native({{"command","createShape"},{"kind","rectangle"},{"bounds",{{"x",10},{"y",10},{"width",20},{"height",20}}}}).value("ok",false),"legacy unknown option changed editing");
+    require(native({{"command","close"}}).value("ok",false),"legacy close");
 }
 }
 int main(){

@@ -626,8 +626,7 @@ class Session::Impl {
         const auto text = facade().readTextEditor();
         const auto table = facade().readTable();
         static constexpr const char* modes[] = {"view", "inspect", "edit"};
-        return {
-            {"interactionMode", modes[runtime::RuntimePlatformAccess::interactionMode(*owner)]},
+        J result = {
             {"pending",pendingState()},
             {"documentId", hexId(*owner->documentId())},
             {"target", jsonTarget(s.target)},
@@ -667,6 +666,9 @@ class Session::Impl {
              {{"available", m && m->available},
               {"width", m ? m->logicalWidth : 0},
               {"height", m ? m->logicalHeight : 0}}}};
+        if (adapter->supportsInteractionMode())
+            result["interactionMode"] = modes[runtime::RuntimePlatformAccess::interactionMode(*owner)];
+        return result;
     }
 #if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
 #include "importers/nearhub/nearhub_import.inl"
@@ -725,7 +727,8 @@ class Session::Impl {
         if (command == "open") {
             if (owner)
                 return error("ALREADY_OPEN");
-            const auto mode = j.value("interactionMode", std::string{"edit"});
+            const auto mode = adapter->supportsInteractionMode()
+                ? j.value("interactionMode", std::string{"edit"}) : std::string{"edit"};
             if (mode != "view" && mode != "inspect" && mode != "edit")
                 return error("INVALID_ARGUMENT");
             try {
