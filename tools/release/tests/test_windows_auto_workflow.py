@@ -54,6 +54,31 @@ if (($env:FAKE_SUCCEED -ceq 'true') -ne $ok) { exit 12 }
             self.assertEqual(result.returncode, 0, result.stdout)
             return output.read_text(encoding='utf-8-sig') if output.exists() else ''
 
+    def test_candidate_desktop_rounds_use_control_from_product_cwd(self):
+        job = (ROOT/'.github/workflows/sdk-execute.yml').read_text().split('  build-windows:\n')[1]
+        self.assertIn('run: ./.github/desktop/round.ps1 unsigned -SignAfterAdmission', job)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            for checkout in ('g42', 'w42'):
+                desktop = root/checkout/'.github/desktop'
+                desktop.mkdir(parents=True)
+                (desktop/'round.ps1').write_text(
+                    "if ((Get-Location).Path -ine (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'w42')) { throw 'wrong cwd' }\n"
+                    f'Write-Output "{checkout} $args"\n')
+            for step, phase in [('Verify unsigned desktop', 'unsigned'),
+                                ('Verify timestamped archives and signed desktop consumers', 'signed')]:
+                block = job.split('      - name: '+step+'\n')[1].split('\n      - ')[0]
+                self.assertIn('working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}', block)
+                script = root/'step.ps1'
+                script.write_text("$ErrorActionPreference = 'Stop'\n" + block.split('        run: |\n')[1])
+                for tag, expected in [('v2.12.7-rc.4', 'g42'), ('v2.12.6', 'w42')]:
+                    env = os.environ | dict(GITHUB_REF='refs/tags/'+tag, GITHUB_RUN_ID='42',
+                                            AXIOM_WINDOWS_RUN_ROOT=str(root))
+                    result = subprocess.run([PWSH, '-NoProfile', '-NonInteractive', '-File', str(script)],
+                                            cwd=root/'w42', env=env, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout.strip(), expected+' '+phase)
+
     def test_success_writes_bound_proof_and_discards_token(self):
         lines = self.run_step(True).splitlines()
         values = dict(line.lstrip('\ufeff').split('=', 1) for line in lines)
