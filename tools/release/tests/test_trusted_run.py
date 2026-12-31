@@ -2,7 +2,7 @@ import copy
 import unittest
 from unittest.mock import patch
 
-from tools.release import trusted_run
+from tools.release import github_read, trusted_run
 
 
 class TrustedRun(unittest.TestCase):
@@ -86,6 +86,23 @@ class TrustedRun(unittest.TestCase):
     def test_exact_admitted_source_and_host(self):
         self.assertEqual(self.admit()['run'], 42)
         self.assertEqual(self.admit()['build'], 17)
+
+    def test_read_diagnostics_are_fixed_and_do_not_leak(self):
+        for path, stage in [('actions/runs/42', 'run'), ('collaborators/alice/permission', 'actors'),
+                            ('branches/main', 'source'), ('git/ref/tags/v3.1.0', 'tag'),
+                            ('actions/runs/42/attempts/1/jobs?per_page=100&page=1', 'jobs')]:
+            for error, kind in [(github_read.GitHubPermissionError, 'permission'),
+                                (github_read.GitHubTransportError, 'transport'),
+                                (github_read.GitHubResponseError, 'response')]:
+                def api(value):
+                    if value == path:
+                        raise error('sensitive fixture')
+                    return copy.deepcopy(self.paths[value])
+                with self.subTest(stage=stage, kind=kind), self.assertRaises(ValueError) as result:
+                    trusted_run.admit(self.event, 'windows', api=api, sleep=lambda _:None)
+                message = trusted_run.safe_failure(result.exception)
+                self.assertEqual(message, 'Release producer admission failed at read-' + stage + '-' + kind)
+                self.assertNotIn('sensitive fixture', message)
 
     def test_different_authorized_maintainer_can_retry_without_impersonation(self):
         bob = {'id':88, 'login':'bob', 'type':'User'}
@@ -362,9 +379,16 @@ class TrustedRun(unittest.TestCase):
         event = self.event | {'runner_name':'mac-ci-arm64-03-Gin',
                               'control_ref':'Mostorm-Labs/axiom/.github/workflows/rn-execute.yml@refs/heads/main'}
         self.jobs['jobs'][1].update(name='sdk / native-sdk / native (apple)', runner_id=666,
-                                    runner_name='mac-ci-arm64-03-Gin', runner_group_name='Default',
+                                    runner_name='mac-ci-arm64-03-Gin', runner_group_id=1, runner_group_name='Default',
                                     labels=['self-hosted','macOS','ARM64','mac-ci-arm64-03'])
         self.assertEqual(self.admit(event, 'apple')['run'], 42)
+        self.jobs['jobs'][1]['runner_group_name'] = 'default'
+        self.assertEqual(self.admit(event, 'apple')['run'], 42)
+        for field, value in [('runner_group_id', 2), ('runner_group_id', None), ('runner_group_id', True),
+                             ('runner_group_name', 'DEFAULT'), ('runner_id', 490),
+                             ('labels', ['self-hosted', 'macOS', 'ARM64'])]:
+            with self.subTest(field=field), patch.dict(self.jobs['jobs'][1], {field:value}), self.assertRaises(ValueError):
+                self.admit(event, 'apple')
         with self.assertRaises(ValueError):
             self.admit(event | {'runner_name':'mac-ci-arm64-02'}, 'apple')
 

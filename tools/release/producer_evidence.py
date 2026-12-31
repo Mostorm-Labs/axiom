@@ -53,8 +53,12 @@ def validate(*, run_id, revision, attempt, total_count, jobs):
                     or job["status"] != "completed" or job["conclusion"] != "success"
                     or type(job["runner_id"]) is not int or job["runner_id"] < 1):
                 raise ValueError("Untrusted producer identity or result")
-            if name in FIXED_RUNNERS and (job['runner_id'], job['runner_name'], job['runner_group_name']) != FIXED_RUNNERS[name]:
-                raise ValueError("Unexpected producer runner")
+            if name in FIXED_RUNNERS:
+                runner_id, runner_name, group = FIXED_RUNNERS[name]
+                group_ok = (type(job.get('runner_group_id')) is int and job.get('runner_group_id') == 1 and job.get('runner_group_name') in ('default', 'Default')
+                            and {'self-hosted', 'macOS', 'ARM64', 'mac-ci-arm64-03'} <= set(job['labels'])) if runner_id == 666 else job.get('runner_group_name') == group
+                if (job['runner_id'], job['runner_name']) != (runner_id, runner_name) or not group_ok:
+                    raise ValueError("Unexpected producer runner")
             steps = job["steps"]
             numbers = {}
             for step_name in required_steps:

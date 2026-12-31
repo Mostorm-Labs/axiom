@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from tools.release.github_read import GitHubRead
+from tools.release.github_read import GitHubRead, GitHubPermissionError, GitHubResponseError, GitHubTransportError
 
 
 class Response:
@@ -72,6 +72,21 @@ class Read(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 GitHubRead(value)
         self.assertFalse(self.calls)
+
+    def test_failures_are_classified_without_response_contents(self):
+        for status, error in ((401, GitHubPermissionError), (403, GitHubPermissionError),
+                              (500, GitHubResponseError)):
+            self.responses.append(Response(status, b'sensitive fixture'))
+            with self.assertRaises(error) as result:
+                self.reader.api('branches/main')
+            self.assertNotIn('sensitive fixture', str(result.exception))
+        class Broken(Connection):
+            def getresponse(self):
+                raise OSError('sensitive fixture')
+        reader = GitHubRead('synthetic-token', connection=lambda host, timeout: Broken(host, timeout, None, []))
+        with self.assertRaises(GitHubTransportError) as result:
+            reader.api('branches/main')
+        self.assertNotIn('sensitive fixture', str(result.exception))
 
 
 if __name__ == '__main__':
