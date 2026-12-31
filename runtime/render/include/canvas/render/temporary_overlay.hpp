@@ -1,5 +1,6 @@
 #pragma once
 #include "canvas/semantic/semantic_geometry.hpp"
+#include "canvas/render/internal/temporary_outline.hpp"
 #include "canvas/semantic/object_record.hpp"
 #include <cstdint>
 #include <memory>
@@ -12,6 +13,7 @@ struct TemporaryContour final {
     semantic::VectorPathGeometry path;
     semantic::Transform2D transform;
     double ovalWidth = 0, ovalHeight = 0;
+    std::shared_ptr<const internal::TemporaryNativeOutline> nativeOutline;
 };
 // Viewport-only presentation values; never included in the canonical plan.
 struct TemporaryBounds final {

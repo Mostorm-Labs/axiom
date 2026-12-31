@@ -11,9 +11,32 @@ namespace canvas::interaction {
 namespace {
 // Return no contour when this object cannot be represented exactly; callers retain
 // its own world bounds as the fallback without affecting other objects.
-std::shared_ptr<const render::TemporaryContour> shapeContour(
+std::shared_ptr<const render::TemporaryContour> objectContour(
     const RuntimeSceneRecord& record, const semantic::Transform2D& pose) {
   std::shared_ptr<render::TemporaryContour> contour;
+  if (record.kind == semantic::ObjectKind::kVectorPath ||
+      record.kind == semantic::ObjectKind::kVectorStroke ||
+      record.kind == semantic::ObjectKind::kDabStroke ||
+      record.kind == semantic::ObjectKind::kConnector) {
+    auto native = render::internal::makeTemporaryNativeOutline(record);
+    if (native) {
+      contour = std::make_shared<render::TemporaryContour>();
+      contour->transform = pose;
+      contour->nativeOutline = std::move(native);
+    }
+    return contour;
+  }
+  // Match the existing native selection boundary for content whose outline is
+  // represented by its local visual bounds rather than a geometric path.
+  if ((record.kind == semantic::ObjectKind::kRichText || record.kind == semantic::ObjectKind::kImage ||
+       record.kind == semantic::ObjectKind::kTable) && record.visualBounds.isFiniteAndOrdered()) {
+    const auto& b = record.visualBounds;
+    contour = std::make_shared<render::TemporaryContour>();
+    contour->transform = pose;
+    contour->path.commands = {semantic::MoveTo{{b.left,b.top}},semantic::LineTo{{b.right,b.top}},
+      semantic::LineTo{{b.right,b.bottom}},semantic::LineTo{{b.left,b.bottom}},semantic::ClosePath{}};
+    return contour;
+  }
   if (!record.eraseMasks.empty()) return contour;
   for (const auto& property : record.properties.entries)
     if (const auto* sketch = std::get_if<semantic::SketchStyleV1>(&property.value); sketch && sketch->enabled)
@@ -141,7 +164,11 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
         auto& cached=temporaryHighlights_[{id,key}];
         if (transforming || cached.ids != highlight->ids || cached.revision != revision) {
           std::vector<render::TemporaryBounds> bounds;
-          for (const auto objectId : highlight->ids) {
+          std::vector<foundation::ObjectId> pending(highlight->ids.rbegin(), highlight->ids.rend());
+          std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash> visited;
+          while (!pending.empty()) {
+            const auto objectId = pending.back(); pending.pop_back();
+            if (!visited.insert(objectId).second) continue;
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
             ++lookups;
 #endif
@@ -154,18 +181,27 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
             const semantic::Transform2D* pose=transformOverrides_.find(objectId);
             semantic::Transform2D inherited;
             auto parent=record->placement.parent_id;
-            for (std::size_t depth=0; !pose && parent && depth<=semanticObjects_.size(); ++depth) {
+            for (std::size_t depth=0; parent && depth<=semanticObjects_.size(); ++depth) {
               const auto* ancestor=sceneCoordinator_->runtimeScene().find(*parent);
-              if (!ancestor) break;
-              if (const auto* overridePose=transformOverrides_.find(*parent)) {
+              if (!ancestor) { visible = false; break; }
+              for (const auto& property : ancestor->properties.entries)
+                if (property.field_id == 1U) if (const auto* value = std::get_if<bool>(&property.value); value && !*value) visible = false;
+              if (!pose) if (const auto* overridePose=transformOverrides_.find(*parent)) {
                 semantic::Transform2D inverse;
                 if (scene::inverseTransform(ancestor->transform,inverse)) {
                   inherited=scene::composeTransform(scene::composeTransform(*overridePose,inverse),record->transform);
                   pose=&inherited;
                 }
-                break;
               }
               parent=ancestor->placement.parent_id;
+            }
+            if (parent) visible = false;
+            if (!visible) continue;
+            if (record->kind == semantic::ObjectKind::kGroup) {
+              const auto children = semanticObjects_.children(objectId);
+              for (auto child = children.rbegin(); child != children.rend(); ++child)
+                pending.push_back(child->id);
+              continue;
             }
             if (pose) {
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
@@ -182,7 +218,7 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
               const auto oldCapacity=bounds.capacity();
 #endif
-              auto contour = shapeContour(*record, pose ? *pose : record->transform);
+              auto contour = objectContour(*record, pose ? *pose : record->transform);
               bounds.push_back({world.left,world.top,world.right,world.bottom,0,false,nullptr,std::move(contour)});
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
               if(bounds.capacity()!=oldCapacity){++vectorAllocations;vectorBytes+=bounds.capacity()*sizeof(render::TemporaryBounds);}

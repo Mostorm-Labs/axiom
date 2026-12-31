@@ -39,6 +39,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "selection_region_geometry_internal.hpp"
 #include "skia_erase_mask.hpp"
 #include "skia_geometry_internal.hpp"
+#include "temporary_outline_internal.hpp"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkBlendMode.h"
@@ -2014,7 +2015,8 @@ void drawTemporaryBounds(SkCanvas& canvas, const SurfaceMetrics& metrics,
         if (item.contour && !item.cursor) {
             const auto& contour = *item.contour;
             SkPath local;
-            if (contour.ovalWidth > 0 && contour.ovalHeight > 0)
+            if (contour.nativeOutline) local = contour.nativeOutline->path;
+            else if (contour.ovalWidth > 0 && contour.ovalHeight > 0)
                 local = SkPath::Oval(SkRect::MakeWH(static_cast<float>(contour.ovalWidth),
                                                     static_cast<float>(contour.ovalHeight)));
             else local = internal::semanticPath(contour.path);

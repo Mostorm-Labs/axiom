@@ -1,4 +1,5 @@
 #include "canvas/render/selection_region_geometry.hpp"
+#include "canvas/render/internal/temporary_outline.hpp"
 #include "canvas/scene/corner_geometry.hpp"
 #include "selection_region_geometry_internal.hpp"
 #include "exact_history_path_observer.hpp"
@@ -8,6 +9,7 @@
 #include "canvas/ink/compact_geometry.hpp"
 #if CANVAS_RENDER_HAS_SKIA
 #include "skia_prepared_geometry.hpp"
+#include "temporary_outline_internal.hpp"
 #include "skia_mask_history.hpp"
 #include "navigation_mask_plan.hpp"
 #include "navigation_mask_observation.hpp"
@@ -322,6 +324,74 @@ Hit geometry(const RuntimeSceneRecord& r,SkPath& path,std::vector<SkPath>& decor
         for(auto& decoration:decorations)if(!subtract(decoration))return Hit::kInvalid;
     }
     return path.isFinite()&&std::all_of(decorations.begin(),decorations.end(),[](const auto& p){return p.isFinite();})?Hit::kHit:Hit::kInvalid;
+}
+}
+namespace internal {
+std::shared_ptr<const TemporaryNativeOutline> makeTemporaryNativeOutline(const RuntimeSceneRecord& record) noexcept {
+    try {
+        // Avoid unbounded PathOps work for long compact strokes; this object alone
+        // falls back to its selection bounds when exact geometry is too costly.
+        if (const auto* compact = std::get_if<semantic::CompactStrokeContent>(&record.content.get());
+            compact && compact->stroke.knots.size() > 512) return {};
+        if (const auto* vector = std::get_if<semantic::VectorPathContent>(&record.content.get());
+            vector && vector->geometry.commands.size() > 8192) return {};
+        if (const auto* brush = std::get_if<semantic::BrushStrokeContent>(&record.content.get());
+            brush && brush->stroke.vector_output.outline.size() > 8192) return {};
+        if (const auto* legacy = std::get_if<semantic::VectorStrokeContent>(&record.content.get()))
+            if (const auto* data = std::get_if<semantic::VectorStrokeData>(&legacy->stroke.data);
+                data && data->samples.size() > 512) return {};
+        if (const auto* dab = std::get_if<semantic::DabBrushStrokeContent>(&record.content.get());
+            dab && dab->stroke.dab_output.dabs.size() > 512) return {};
+        if (const auto* legacy = std::get_if<semantic::DabStrokeContent>(&record.content.get()))
+            if (const auto* data = std::get_if<semantic::DabStrokeData>(&legacy->stroke.data);
+                data && data->dabs.size() > 512) return {};
+        if (record.eraseMasks.size() > 256) return {};
+        if (const auto* compact = std::get_if<semantic::CompactStrokeContent>(&record.content.get());
+            compact && compact->stroke.config.algorithmVersion <= 2 &&
+            compact->stroke.config.family == foundation::InkFamily::kRound) {
+            const auto& stroke = compact->stroke;
+            if (!semantic::validCompactStroke(stroke) || stroke.config.opacity * stroke.config.color[3] <= 0) return {};
+            const auto circle = [](double x, double y, double r) {
+                SkPathBuilder path; path.addCircle(f(x),f(y),f(r)); return path.detach();
+            };
+            const auto& first = stroke.knots.front();
+            SkPath body = circle(first.x,first.y,ink::compactRadius(stroke.config,first.pressure));
+            for (std::size_t i=1; i<stroke.knots.size(); ++i) {
+                const auto& a=stroke.knots[i-1]; const auto& b=stroke.knots[i];
+                const double dx=b.x-a.x, dy=b.y-a.y, length=std::hypot(dx,dy);
+                const double ra=ink::compactRadius(stroke.config,a.pressure), rb=ink::compactRadius(stroke.config,b.pressure);
+                if (length < 1e-9) continue;
+                const double nx=-dy/length, ny=dx/length;
+                SkPathBuilder strip;
+                strip.moveTo(f(a.x+nx*ra),f(a.y+ny*ra));strip.lineTo(f(b.x+nx*rb),f(b.y+ny*rb));
+                strip.lineTo(f(b.x-nx*rb),f(b.y-ny*rb));strip.lineTo(f(a.x-nx*ra),f(a.y-ny*ra));strip.close();
+                if (!unite(body,strip.detach())) return {};
+                const double angle=std::atan2(dy,dx)*57.29577951308232;
+                const auto half=[&](double x,double y,double radius,double start) {
+                    SkPathBuilder cap;cap.arcTo(rect(x-radius,y-radius,2*radius,2*radius),f(start),180,true);cap.close();return cap.detach();
+                };
+                if (!unite(body,half(a.x,a.y,ra,angle+90)) ||
+                    !unite(body,half(b.x,b.y,rb,angle-90))) return {};
+            }
+            for (const auto& mask : record.eraseMasks) {
+                const auto eraser=erasePath(mask.geometry);if (!eraser) return {};
+                const auto remaining=Op(body,*eraser,kDifference_SkPathOp);if (!remaining) return {};
+                body=*remaining;
+            }
+            if (body.isEmpty() || !body.isFinite()) return {};
+            return std::make_shared<const TemporaryNativeOutline>(std::move(body));
+        }
+        SkPath body;
+        std::vector<SkPath> decorations;
+        if (geometry(record,body,decorations) != Hit::kHit || decorations.size() > 1024) return {};
+        for (const auto& part : decorations) {
+            if (part.isEmpty()) continue;
+            if (body.isEmpty()) body = part;
+            else if (!unite(body,part)) return {};
+        }
+        if (body.isEmpty() || !body.isFinite()) return {};
+        return std::make_shared<const TemporaryNativeOutline>(std::move(body));
+    } catch (...) { return {}; }
 }
 }
 namespace {
@@ -1389,6 +1459,9 @@ SelectionGeometryHit intersectVisibleSelectionGeometry(const RuntimeSceneRecord&
 }
 #else
 namespace canvas::render {
+namespace internal {
+std::shared_ptr<const TemporaryNativeOutline> makeTemporaryNativeOutline(const RuntimeSceneRecord&) noexcept { return {}; }
+}
 SelectionGeometryHit intersectEraseGeometry(const RuntimeSceneRecord&,const semantic::EraseMaskGeometry&,EraseGeometryWork*) noexcept {return SelectionGeometryHit::kUnsupported;}
 SelectionGeometryHit intersectVisibleSelectionGeometry(const RuntimeSceneRecord&,std::span<const foundation::WorldPoint>,SelectionGeometryUse) noexcept {return SelectionGeometryHit::kUnsupported;}
 }

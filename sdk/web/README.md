@@ -1395,10 +1395,18 @@ color, ids, label?})`, and `set({type:'bounds', id, color, bounds, label?})`.
 Coordinates are world coordinates; colors are `#RRGGBB` and labels are plain text.
 Highlights follow the indexed root IDs as the scene changes. Rectangles, ellipses,
 triangles, diamonds and parallelograms use their shape edges, including object and
-parent transforms. Objects without an available exact contour fall back individually
-to their world bounds; this currently includes erased and sketch-styled shapes.
-Missing or hidden objects are skipped until visible. Zero-width or zero-height bounds
-are accepted. Marks do not participate in hit testing or document operations.
+parent transforms. Vector paths, supported strokes and connectors use the native
+visible geometry, and a group uses its descendants' contours. Text, images and tables
+use the same local visual boundary as native selection. Objects without an available
+exact contour fall back individually to their world bounds. Fallback includes erased
+or sketch-styled basic shapes, unsupported stroke formats, geometry operations that
+cannot be resolved, compact or legacy strokes above 512 knots or samples, vector
+paths or brush outlines above 8,192 commands or points, dab strokes above 512 dabs,
+and more than 256 erase masks. For compact ink, exact outlines currently cover
+round algorithm versions 1 and 2 and round/marker version 4; other versions fall
+back. Missing or hidden objects
+are skipped until visible. Zero-width or zero-height bounds are accepted. Marks do
+not participate in hit testing or document operations.
 
 `set` replaces the whole mark with that ID in its layer, including across types.
 Input is copied; invalid input leaves the previous mark intact. `remove(id)`, `clear()`
