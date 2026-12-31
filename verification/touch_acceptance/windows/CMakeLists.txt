@@ -8,6 +8,7 @@ configure_file("${AXIOM_SOURCE_ROOT}/sdk/windows/include/axiom/axiom.hpp" "${CMA
 configure_file("${AXIOM_SOURCE_ROOT}/.deps/nlohmann-json/single_include/nlohmann/json.hpp" "${CMAKE_BINARY_DIR}/include/axiom/detail/json.hpp" COPYONLY)
 add_executable(axiom_touch_native WIN32 main.cpp)
 target_compile_features(axiom_touch_native PRIVATE cxx_std_20)
+target_compile_definitions(axiom_touch_native PRIVATE UNICODE _UNICODE)
 target_compile_options(axiom_touch_native PRIVATE /W4 /permissive- /EHsc /utf-8)
 target_include_directories(axiom_touch_native PRIVATE "${CMAKE_BINARY_DIR}/include" "${AXIOM_NATIVE_SDK_ROOT}/include")
 target_link_libraries(axiom_touch_native PRIVATE "${AXIOM_NATIVE_SDK_ROOT}/lib/axiom.lib" comctl32)
