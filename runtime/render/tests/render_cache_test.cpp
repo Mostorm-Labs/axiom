@@ -399,6 +399,51 @@ void checkBodyDemandAdmission() {
 }
 
 #if defined(G5_TEST_WEBGL)
+void checkResidentTextureReuse() {
+    // Keep brush resources fixed. Switching to a textured brush can itself
+    // allocate a texture of the same size as this small test target.
+    TestSurface target;
+    require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"texture reuse target");
+    SkiaRenderer renderer;
+    RenderPreparationBudget slice;
+    slice.maxGroups=64;
+    slice.maxMicroseconds=1000000;
+    const auto package=ink::BrushPackageCatalog{}.loadDefault("round-handdrawn",7);
+    std::vector<ReferenceTraversalEntry> entries;
+    bool replayed=false;
+    for(unsigned i=0;i<16;++i){
+        auto entry=stroke(800+i,20+i*3);
+        auto body=std::get<CompactStrokeReferenceCommand>(entry.command).content.get();
+        body.stroke.config=*package.package.compactConfig;
+        entry.command=CompactStrokeReferenceCommand{body};
+        entry.record.content=body;
+        entries.push_back(std::move(entry));
+        auto demand=plan(100+i,entries);
+        const auto before=renderer.renderCacheWork();
+        // Include the navigation snapshot. The renderer scratch counters
+        // alone miss textures allocated inside Ganesh at the transition.
+        EM_ASM({
+            const p=WebGL2RenderingContext.prototype;
+            Module.savedStorage=p.texStorage2D;
+            Module.planeCount=0;
+            p.texStorage2D=function(target,levels,format,width,height){
+                if(width===256 && height===128)++Module.planeCount;
+                return Module.savedStorage.apply(this,arguments);
+            };
+        });
+        const auto submitted=renderer.renderFrame(target,demand,nullptr,&slice);
+        const auto planes=EM_ASM_INT({
+            WebGL2RenderingContext.prototype.texStorage2D=Module.savedStorage;
+            delete Module.savedStorage;
+            return Module.planeCount;
+        });
+        require(submitted.code==BackendSubmissionCode::kAccepted,"resident ink append");
+        require(entries.size()==1 || planes==0,"allocated a new full texture on resident append");
+        if(i && renderer.renderCacheWork().hits==before.hits+1)replayed=true;
+    }
+    require(replayed,"texture reuse fixture missed resident append");
+}
+
 void checkResidentInkAppend(TestSurface& target) {
     // Stay below both the entry and byte limits. The previous plane should
     // cover every completed stroke, including translucent textured overlap.
@@ -5693,6 +5738,7 @@ int main(int argc,char** argv) {
 #if defined(G5_TEST_WEBGL)
         if(gpuCandidate || (argc>1&&std::string_view(argv[1])=="--staged-append-only")){
             checkBoundCoverageDenial();
+            checkResidentTextureReuse();
             checkResidentInkAppend(provider);
             checkStagedInkAppend(provider);
             if(!gpuCandidate)return finishNative(0);

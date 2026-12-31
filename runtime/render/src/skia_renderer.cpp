@@ -2125,7 +2125,7 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
         cache->sameInkPlane(cache->frameSequence()) && cache->appendedTo(navigationCache_->sceneCacheFrame) &&
         planeBytes<=renderCacheOptions_.sharedMaxBytes/3 &&
         cache->coversPlaneCost(plan,navigationCache_->capturedEntries,planeBytes);
-    const auto replaySource=canReplay&&
+    auto replaySource=canReplay&&
         (residentAppend || entryCount>renderCacheOptions_.maxEntries ||
          (navigationCache_ && (navigationCache_->capturedEntries==entryCount ||
           cache->firstRoundRepair(navigationCache_->sceneCacheFrame) ||
@@ -2289,7 +2289,8 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
         return true;
     };
     if (retainedAcquisition) retainedAcquisition->drawScenePixels(sceneCanvas);
-    const auto result = (retainedAcquisition || presentResident() || (cache && (preparation||cache->stagedBodies()) && cache->compositePreparedFrame(sceneCanvas)) ||
+    const bool presentedResident=presentResident();
+    const auto result = (retainedAcquisition || presentedResident || (cache && (preparation||cache->stagedBodies()) && cache->compositePreparedFrame(sceneCanvas)) ||
         (cache && preparation && navigationCache_ &&
          navigationCache_->replayLocalEdit(sceneCanvas,provider,plan,*cache,resourceEpoch_,images_,&textResources_)))
         ? BackendSubmissionResult::accepted() : internal::drawReferencePlanToSkCanvas(
@@ -2307,6 +2308,18 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
                 foundation::WorldRect{0,0,metrics.logicalWidth,metrics.logicalHeight};
             if(cachedGpuSafe && resourceBudget_ && renderCacheOptions_.enabled && (!selectionOverlay || (!selectionOverlay->creationPreview() && !selectionOverlay->textCaret)) &&
                !plan.transparentBackground && (!hasBackgroundPattern(plan.background) || fullViewport)){
+                // This same-view append cannot retain the previous image as
+                // a zoom or history fallback. End both its CPU ownership
+                // and Ganesh's deferred read before taking the next snapshot
+                // so the texture can be reused. No submit or CPU wait here.
+                if(presentedResident && navigationCache_==replaySource &&
+                   !replaySource->overviewPlan && !replaySource->prepared &&
+                   replaySource->transform==plan.referenceDrawList.worldToView){
+                    inkReplay.reset();
+                    replaySource.reset();
+                    navigationCache_.reset();
+                    gpuContext->flush(acquired.frame.surface);
+                }
                 const auto previous=navigationCache_;
                 navigationCache_.reset();
                 const auto shared=(preparation&&cache)?cache->completedFrame():nullptr;
