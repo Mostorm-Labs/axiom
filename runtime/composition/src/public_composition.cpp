@@ -196,6 +196,11 @@ std::optional<interaction::TouchPolicy> RuntimePlatformAccess::readTouchPolicy(c
 bool RuntimePlatformAccess::setTouchPolicy(RuntimeComposition& owner, const interaction::TouchPolicy& policy) noexcept {
   return owner.impl_->core.setTouchPolicy(policy);
 }
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+interaction::TouchDiagnosticState RuntimePlatformAccess::touchDiagnostics(const RuntimeComposition& owner) {
+  return owner.impl_->core.touchDiagnostics();
+}
+#endif
 foundation::BoardColorMode RuntimePlatformAccess::readBoardColorMode(const RuntimeComposition& owner) noexcept {
   return owner.impl_->core.boardColorMode();
 }

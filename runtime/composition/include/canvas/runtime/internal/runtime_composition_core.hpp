@@ -146,6 +146,9 @@ class RuntimeCompositionCore final {
   [[nodiscard]] bool configureMultiContactPolicy(interaction::MultiContactPolicy) noexcept;
   [[nodiscard]] std::optional<interaction::TouchPolicy> touchPolicy() const noexcept;
   [[nodiscard]] bool setTouchPolicy(const interaction::TouchPolicy&) noexcept;
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+  [[nodiscard]] interaction::TouchDiagnosticState touchDiagnostics() const;
+#endif
   [[nodiscard]] const render::RenderCacheOptions& renderCacheOptions() const noexcept;
   [[nodiscard]] std::pair<std::size_t, std::size_t> renderCacheUsage() const noexcept;
   [[nodiscard]] foundation::BoardColorMode boardColorMode() const noexcept;

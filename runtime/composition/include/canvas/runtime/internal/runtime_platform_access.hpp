@@ -95,6 +95,9 @@ class RuntimePlatformAccess final {
       const RuntimeComposition&) noexcept;
   [[nodiscard]] static std::optional<interaction::TouchPolicy> readTouchPolicy(const RuntimeComposition&) noexcept;
   [[nodiscard]] static bool setTouchPolicy(RuntimeComposition&, const interaction::TouchPolicy&) noexcept;
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+  [[nodiscard]] static interaction::TouchDiagnosticState touchDiagnostics(const RuntimeComposition&);
+#endif
   [[nodiscard]] static foundation::BoardColorMode readBoardColorMode(const RuntimeComposition&) noexcept;
   [[nodiscard]] static bool setBoardColorMode(RuntimeComposition&, foundation::BoardColorMode) noexcept;
   [[nodiscard]] static std::uint32_t readInkPreviewHoldMs(const RuntimeComposition&) noexcept;

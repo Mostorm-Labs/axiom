@@ -873,6 +873,26 @@ bool CanvasEditingRuntime::setTouchPolicy(const TouchPolicy& policy) noexcept {
   return true;
 }
 
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+TouchDiagnosticState CanvasEditingRuntime::touchDiagnostics() const {
+  TouchDiagnosticState result;
+  for(const auto& [key,contact]:touchContacts_) {
+    (void)key;const char* action="pending";
+    if(contact.action==TouchAction::kIgnored)action="ignored";
+    else if(contact.action==TouchAction::kPan)action="pan";
+    else if(contact.action==TouchAction::kPalm)action=contact.trace.size()>1?"erase":"palm-wait";
+    else if(contact.diagnosticDisposition==static_cast<int>(ContactDisposition::kInk))action="write";
+    else if(contact.diagnosticDisposition==static_cast<int>(ContactDisposition::kViewportGesture))action="gesture";
+    result.contacts.push_back({contact.diagnosticSample,contact.diagnosticKind,action,true,contact.writing});
+    if(contact.writing)++result.writers;
+    if(contact.action==TouchAction::kPalm && contact.trace.size()>1)++result.erasers;
+  }
+  for(const auto& sample:touchStabilizer_.diagnosticPending())
+    result.contacts.push_back({sample,TouchContactKind::kOther,"pending",false,false});
+  return result;
+}
+#endif
+
 void CanvasEditingRuntime::cancelPalm(TouchContact& contact) noexcept {
   if (!contact.session) return;
   cancelCpuPendingContact(contact.session);
@@ -951,6 +971,9 @@ bool CanvasEditingRuntime::routeTouchPolicy(input::PointerSample& sample, bool& 
       const bool finger = sample.capabilities.tool == input::PointerTool::kFinger;
       contact.finger=finger;
       const auto kind = classified && classified->classified ? classified->kind : classifyTouchContact(sample, contact.policy);
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+      contact.diagnosticKind=kind;
+#endif
       const bool stylus = finger && kind == TouchContactKind::kPen;
       const bool palm = kind == TouchContactKind::kPalm;
       const auto writingCount = std::count_if(touchContacts_.begin(),touchContacts_.end(),
@@ -1005,6 +1028,9 @@ bool CanvasEditingRuntime::routeTouchPolicy(input::PointerSample& sample, bool& 
     }
     if (it == touchContacts_.end()) return true;
     auto& contact=it->second;
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+    contact.diagnosticSample=sample;
+#endif
     if (contact.action == TouchAction::kPalm &&
         (!multiSelectionPermissionAllowed_ || contact.permissionRevision != multiSelectionPermissionRevision_)) {
       cancelPalm(contact);contact.action=TouchAction::kIgnored;contact.trace.clear();
@@ -1549,6 +1575,10 @@ bool CanvasEditingRuntime::acceptPlatformBatch(const input::PlatformPointerBatch
       continue;
     }
     auto routing = coordinator_->route(sample);
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+    if(auto diagnostic=touchContacts_.find(sample.key);diagnostic!=touchContacts_.end())
+      diagnostic->second.diagnosticDisposition=static_cast<int>(routing.disposition);
+#endif
     if (auto contact=touchContacts_.find(sample.key);contact!=touchContacts_.end() &&
         contact->second.finger && contact->second.action==TouchAction::kNormal &&
         (routing.disposition==ContactDisposition::kInk ||
@@ -2208,6 +2238,7 @@ void CanvasEditingRuntime::onSessionCancel(
 }
 
 void CanvasEditingRuntime::cancelAllPointers() noexcept {
+  if(appBinding_)appBinding_->cancelAllPointers();
   touchStabilizer_.reset();
   for (auto& [key,contact]:touchContacts_) {(void)key;if(contact.action==TouchAction::kPalm)cancelPalm(contact);}
   touchContacts_.clear();

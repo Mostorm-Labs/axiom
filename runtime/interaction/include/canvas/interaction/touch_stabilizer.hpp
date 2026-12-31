@@ -19,6 +19,13 @@ class TouchStabilizer final {
   [[nodiscard]] std::vector<StabilizedTouch> submit(const input::PointerSample&, const TouchPolicy&);
   void cancel(const input::PointerKey& key) noexcept { pending_.erase(key); }
   void reset() noexcept { pending_.clear(); }
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+  [[nodiscard]] std::vector<input::PointerSample> diagnosticPending() const {
+    std::vector<input::PointerSample> result;result.reserve(pending_.size());
+    for(const auto& [key,value]:pending_) {(void)key;if(!value.samples.empty())result.push_back(value.samples.back());}
+    return result;
+  }
+#endif
  private:
   struct Candidate final {
     TouchPolicy policy{};

@@ -28,6 +28,15 @@ int main(){try {
   const sdk::Json update={{"command","touchPolicy"},{"action","set"},{"policy",{{"penFingerMode","separated"},{"palmMode","smartEraser"},{"palmThreshold",{{"width",30},{"height",20}}}}}};
   const auto changed=call(a,update);require(changed.at("ok")&&changed.at("value").at("palmThreshold").at("width")==30,"set");
   require(call(b,read).at("value")==defaults,"instance isolation");
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+  require(call(a,{{"command","multi"},{"action","permission"},{"mode",1}}).at("ok"),"diagnostic permission");
+  const auto pointer=[&](int source,int id,int phase,int time,int x,int y,int w,int h){return call(a,{{"command","pointer"},{"source",source},{"pointer",id},{"phase",phase},{"timestampNs",time},{"x",x},{"y",y},{"width",w},{"height",h},{"geometryAvailable",w>0&&h>0}}).value("ok",false);};
+  require(pointer(2,1,0,100,20,100,0,0)&&pointer(2,1,1,200,60,100,0,0),"diagnostic pen");
+  require(pointer(3,2,0,300,90,40,30,20)&&pointer(3,2,1,400,90,80,30,20),"diagnostic palm");
+  const auto facts=call(a,{{"command","__touchAcceptance"}}).at("value");
+  require(facts.at("writers")==1&&facts.at("erasers")==1&&facts.at("contacts").size()==2,"diagnostic actual owners");
+  require(pointer(3,2,3,500,90,80,30,20)&&pointer(2,1,3,600,60,100,0,0),"diagnostic cancel");
+#endif
   const auto bad=call(a,{{"command","touchPolicy"},{"action","set"},{"policy",{{"palmThreshold",{{"width",0}}}}}});
   require(!bad.at("ok").get<bool>()&&call(a,read).at("value")==changed.at("value"),"invalid update atomic");
   require(call(a,{{"command","touchPolicy"},{"action","reset"}}).at("value")==defaults,"reset");

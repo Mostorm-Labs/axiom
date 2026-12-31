@@ -342,6 +342,9 @@ int axiom_call(axiom_runtime id,
                                 ? j["action"].get<std::string>()
                                 : std::string{};
         const bool editing =
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+            cmd == "__touchAcceptance" ||
+#endif
             cmd == "touchPolicy" || cmd == "data" || cmd == "version" || cmd == "diagnostics" || cmd == "windowsInkPreview" ||
             cmd == "text" || cmd == "textEdit" || cmd == "fonts" ||
             cmd == "state" || cmd == "frame" || cmd == "selection" || cmd == "hover" ||

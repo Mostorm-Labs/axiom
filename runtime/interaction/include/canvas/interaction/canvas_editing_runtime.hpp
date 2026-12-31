@@ -633,6 +633,9 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   }
   [[nodiscard]] bool setTouchPolicy(const TouchPolicy& policy) noexcept;
   [[nodiscard]] TouchPolicy touchPolicy() const noexcept { return touchPolicy_; }
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+  [[nodiscard]] TouchDiagnosticState touchDiagnostics() const;
+#endif
 
   [[nodiscard]] interaction::MultiContactPolicy multiContactPolicy() const noexcept {
     return coordinator_->policy();
@@ -965,6 +968,11 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     double radius = 0;
     bool writing = false;
     bool finger = false;
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+    input::PointerSample diagnosticSample{};
+    TouchContactKind diagnosticKind=TouchContactKind::kOther;
+    int diagnosticDisposition=-1;
+#endif
     unsigned largeSamples = 0;
     float startX = 0, startY = 0;
     std::vector<foundation::WorldPoint> trace;
