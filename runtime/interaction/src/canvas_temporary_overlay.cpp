@@ -47,7 +47,16 @@ void CanvasEditingRuntime::refreshTemporaryBounds() {
       }
     }
   }
-  skiaRenderer_.setTemporaryBounds(std::move(values));
+  skiaRenderer_.setTemporaryBounds(values);
+  {
+    std::lock_guard lock(previewRenderMutex_);
+    previewRenderer_.setTemporaryBounds(std::move(values));
+  }
   canonicalPresentationDirty_ = true;
+  // An active edit owns presentation until it completes; request a fresh
+  // transient frame as well so a removed mark does not remain on that frame.
+  if (creationActive() || selectionTransformActive() || regionSelectionActive() ||
+      objectEraseFeedbackActive() || partialEraseFeedbackActive())
+    transientOverlayDirty_ = true;
 }
 } // namespace canvas::interaction

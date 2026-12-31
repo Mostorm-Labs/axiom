@@ -61,7 +61,7 @@ struct NavigationBackdrop {
 
 class SkiaRenderer final {
   public:
-    void setTemporaryBounds(TemporaryBoundsList values) { temporaryBounds_ = std::move(values); }
+    void setTemporaryBounds(TemporaryBoundsList values);
     SkiaRenderer();
     ~SkiaRenderer();
     SkiaRenderer(const SkiaRenderer&)=delete;

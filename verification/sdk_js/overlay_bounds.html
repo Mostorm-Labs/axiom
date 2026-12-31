@@ -19,7 +19,7 @@ const red=(runtime,x,y)=>{
 };
 try {
   let frames=0;
-  const a=await createRuntime({mount:document.getElementById('one'),onFrame:()=>frames++,onError:e=>errors.push(String(e))});
+  const a=await createRuntime({mount:document.getElementById('one'),permission:'localSingleUser',onFrame:()=>frames++,onError:e=>errors.push(String(e))});
   const b=await createRuntime({mount:document.getElementById('two'),onError:e=>errors.push(String(e))});
   await until(()=>frames>0,'initial frame');
   const before=a.readState(), layer=a.overlays.createLayer();
@@ -35,8 +35,30 @@ try {
   await until(()=>!red(a,camera.x+40*camera.scale,camera.y+80*camera.scale),'range removed');
   const after=a.readState();
   assert(before.generation===after.generation && before.selectionRevision===after.selectionRevision && before.objects===after.objects,'document and selection unchanged');
+  assert(layer.set({type:'bounds',id:'test',color:'#ee1122',bounds:{left:40,top:50,right:140,bottom:130}}).status==='accepted','restore range');
+  await until(()=>red(a,camera.x+40*camera.scale,camera.y+80*camera.scale),'restored range');
+  await a.panBy(20,10);
+  const panned=a.readState().camera;
+  await until(()=>red(a,panned.x+40*panned.scale,panned.y+80*panned.scale),'navigation projection');
+  await a.selectShape('rectangle');
+  const c=a.canvas,r=c.getBoundingClientRect();c.setPointerCapture=()=>{};c.hasPointerCapture=()=>false;
+  const pointer=(type,x,y)=>c.dispatchEvent(new PointerEvent(type,{pointerId:7,pointerType:'mouse',clientX:r.left+x,clientY:r.top+y,buttons:type==='pointerup'?0:1,bubbles:true,cancelable:true}));
+  pointer('pointerdown',220,30);pointer('pointermove',280,70);
+  await until(()=>a.readState().activeContacts>0,'active pointer');
+  await pause();
+  await until(()=>red(a,panned.x+40*panned.scale,panned.y+80*panned.scale),'transient composition');
+  assert(layer.remove('test').status==='accepted','remove while input is active');
+  await until(()=>!red(a,panned.x+40*panned.scale,panned.y+80*panned.scale),'remove during transient frame');
+  pointer('pointerup',280,70);
+  await until(()=>a.readState().activeContacts===0 && a.readState().objects===1,'completed shape');
+  assert(a.readState().canUndo,'input created normal history');
+  await a.panBy(-20,-10);
+  await new Promise(r=>setTimeout(r,300));
+  await until(()=>!red(a,camera.x+40*camera.scale,camera.y+80*camera.scale),'removed mark absent after navigation reuse');
+  assert(!red(a,camera.x+40*camera.scale,camera.y+80*camera.scale),'navigation cache excludes mark');
   layer.dispose();assert(layer.clear().status==='inactive','disposed inactive');
-  await a.close();await b.close();
+  const close=async runtime=>{for(let i=0;i<100;i++){try{await runtime.close();return;}catch(e){if(e.code!=='BUSY')throw e;await pause();}}throw Error('close remained busy');};
+  await close(a);await close(b);
   assert(errors.length===0,'no runtime errors');
   document.getElementById('result').textContent=JSON.stringify({status:'PASS',results});
 } catch(e) {document.getElementById('result').textContent=JSON.stringify({status:'FAIL',results,error:String(e),errors});}

@@ -147,6 +147,10 @@ struct ObservationCounters final {
 #endif
 
 SkiaRenderer::SkiaRenderer():renderCacheOptions_(internal::configuredRenderCacheOptions()){}
+void SkiaRenderer::setTemporaryBounds(TemporaryBoundsList values) {
+    temporaryBounds_ = std::move(values);
+    if (navigationTiles_) navigationTiles_->requestPresentation();
+}
 internal::ReferenceValidationCache* SkiaRenderer::validationService()const noexcept{
     try{
         if(!renderCacheOptions_.enabled)return nullptr;
@@ -2458,6 +2462,8 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
     G5_TARGET(acquired.frame.surface,true);
     canvas->drawImage(cache->image,0,0,SkSamplingOptions(SkFilterMode::kLinear));
     canvas->restore();
+    if (!temporaryBounds_.empty())
+        drawTemporaryBounds(*canvas,current.metrics,{camera.scale,0,0,camera.scale,camera.translationX,camera.translationY},temporaryBounds_);
     if(selectionOverlay){
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
         const auto started=std::chrono::steady_clock::now();
@@ -2802,6 +2808,8 @@ BackendSubmissionResult SkiaRenderer::renderNavigation(SkiaSurfaceProvider& prov
             eraseDisplay->epoch = gpuEpoch;
         }
         if (feedback) feedback->drawNavigationPixels(canvas, camera, current.metrics, *eraseArea, false, false);
+        if (!temporaryBounds_.empty())
+            drawTemporaryBounds(canvas,current.metrics,{camera.scale,0,0,camera.scale,camera.translationX,camera.translationY},temporaryBounds_);
         if(selectionOverlay){
 #if defined(AXIOM_ENABLE_FRAME_TIMING)
             const auto started=std::chrono::steady_clock::now();
@@ -3623,6 +3631,8 @@ bool SkiaRenderer::presentNavigationPlane(SkiaSurfaceProvider& provider, const C
             }
         }
     }
+    if (!temporaryBounds_.empty())
+        drawTemporaryBounds(*canvas,current.metrics,{camera.scale,0,0,camera.scale,camera.translationX,camera.translationY},temporaryBounds_);
     provider.release();if(!gpu.finish())return false;
     const auto presented=provider.present();if(presented.code!=BackendSubmissionCode::kAccepted)return false;
     if(navigationTiles_){navigationTiles_->work.presented=true;navigationTiles_->work.coverageComplete=true;navigationTiles_->work.pending=false;}
@@ -3863,6 +3873,8 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         partialEraseFrame_.reset();
         gpu.touch();
         navigationCache_->drawErasePreview(*canvas, preview);
+        if (!temporaryBounds_.empty())
+            drawTemporaryBounds(*canvas,plan.frame.metrics,plan.referenceDrawList.worldToView,temporaryBounds_);
         navigationCache_->verifiedCuts = std::move(proof);
         provider.release();
         if (!gpu.finish()) return BackendSubmissionResult::rejected("transient GPU submission failed");
@@ -3890,6 +3902,8 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         partialEraseFrame_.reset();
         gpu.touch();
         navigationCache_->drawScenePixels(*canvas);
+        if (!temporaryBounds_.empty())
+            drawTemporaryBounds(*canvas,plan.frame.metrics,plan.referenceDrawList.worldToView,temporaryBounds_);
         internal::drawTransientChrome(*canvas, plan, *selectionOverlay);
         provider.release();
         if (!gpu.finish()) return BackendSubmissionResult::rejected("transient GPU submission failed");
@@ -3917,7 +3931,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         // display. Its real GPU epoch still owns any in-flight pixel lease.
         transientDisplay_.reset();
         const auto base=navigationCache_;
-        if(base&&publish&&!keepTransformScene&&gpuLiveV4&&feedbackBare(selectionOverlay)&&cache->eraseDamage().active){
+        if(base&&publish&&!keepTransformScene&&gpuLiveV4&&temporaryBounds_.empty()&&feedbackBare(selectionOverlay)&&cache->eraseDamage().active){
             const auto& change=cache->eraseDamage();
             // Later moves only replace the new damage in a proven previous
             // display. A lost/failed target must first restore all live masks.
@@ -3965,7 +3979,7 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         return std::holds_alternative<VectorStrokeReferenceCommand>(entry.command)||std::holds_alternative<DabStrokeReferenceCommand>(entry.command)||
             std::holds_alternative<BrushStrokeReferenceCommand>(entry.command)||std::holds_alternative<DabBrushStrokeReferenceCommand>(entry.command);
     });
-    const bool persistentErase=compactInkOnly&&cache&&(!cache->stagedBodies()||liveReplay)&&renderCacheOptions_.enabled&&bareOverlay&&cache->eraseDamage().active&&
+    const bool persistentErase=temporaryBounds_.empty()&&compactInkOnly&&cache&&(!cache->stagedBodies()||liveReplay)&&renderCacheOptions_.enabled&&bareOverlay&&cache->eraseDamage().active&&
         !renderCacheOptions_.tileCandidate&&canvas->getTotalMatrix().isIdentity()&&
         canvas->isClipRect()&&canvas->getDeviceClipBounds()==SkIRect::MakeWH(acquired.frame.surface->width(),acquired.frame.surface->height())&&
         provider.describe().capabilities.supportsPartialUpdate;
@@ -4160,6 +4174,8 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         visibleCanvas->drawImage(completed,0,0,SkSamplingOptions{},&paint);
         if (keepTransformScene) internal::drawTransientChrome(*visibleCanvas,plan,*selectionOverlay);
     }
+    if (!temporaryBounds_.empty())
+        drawTemporaryBounds(*visibleCanvas,plan.frame.metrics,plan.referenceDrawList.worldToView,temporaryBounds_);
     std::shared_ptr<PartialEraseFrame> candidate;
     if(persistentErase)try {
         const auto token=resourceBudget_->reserve(resources::ResourceClass::kRecorded,sizeof(PartialEraseFrame)+128,true);
