@@ -315,3 +315,12 @@ const stickyPreviewVersion:1=sdk.readBuildInfo().features.stickyCreationPreviewO
 void stickyPreviewVersion;await sdk.setStickyCreationPreviewOpacity(.55);await sdk.setStickyCreationPreviewOpacity(null);
 // @ts-expect-error preview opacity is a number or null
 await sdk.setStickyCreationPreviewOpacity('55%');
+
+const interactionMode: 'view'|'inspect'|'edit' = sdk.readState().interactionMode;
+void interactionMode;
+sdk.subscribeState(state => { const mode: 'view'|'inspect'|'edit' = state.interactionMode; void mode; });
+void createRuntime({mount: document.body, interactionMode:'inspect'});
+// @ts-expect-error interaction modes are closed and creation-only
+void createRuntime({mount: document.body, interactionMode:'readOnly'});
+const controllerMode: 'view'|'inspect'|'edit' = (await portable.readState()).interactionMode;
+void controllerMode;

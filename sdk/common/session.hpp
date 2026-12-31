@@ -23,6 +23,8 @@ class SessionPlatform {
     virtual bool shutdown() = 0;
     virtual void release() noexcept = 0;
     virtual std::uint64_t nowNs() const noexcept = 0;
+    // The creation option is part of the Web SDK, not the native transports.
+    virtual bool supportsInteractionMode() const noexcept { return false; }
     virtual std::optional<std::string> fontAssetBase() const { return std::nullopt; }
     virtual bool annotationOverlay() const noexcept { return false; }
     virtual std::optional<bool> annotationNativeInk() const noexcept { return std::nullopt; }

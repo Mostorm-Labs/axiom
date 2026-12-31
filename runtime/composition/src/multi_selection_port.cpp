@@ -152,7 +152,7 @@ MultiSelectionProjection MultiSelectionPort::readProjection() const {
     property.editAvailable = permissionKnownAllow && resolved && writable && !property.eligible.empty();
     property.availability = !permissionKnownAllow ? MultiSelectionAvailability::kPermissionUnknown
         : property.editAvailable ? MultiSelectionAvailability::kReady : MultiSelectionAvailability::kUnavailable;
-    property.strokeWidthAvailable = resolved && allSolidStrokes && !property.eligible.empty();
+    property.strokeWidthAvailable = runtime.editingAllowed() && resolved && allSolidStrokes && !property.eligible.empty();
     result.properties.emplace(field, std::move(property));
   }
   const auto after = runtime.selectionSummary();

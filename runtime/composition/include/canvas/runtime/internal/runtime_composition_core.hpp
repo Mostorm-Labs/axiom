@@ -277,6 +277,9 @@ class RuntimeCompositionCore final {
   // Native platform input port; preserves Runtime camera/preview ownership.
   [[nodiscard]] bool applyViewportNavigation(const interaction::ViewportNavigationSample&) noexcept;
   [[nodiscard]] RuntimeCompositionState state() const noexcept { return state_; }
+  [[nodiscard]] bool configureInteractionMode(interaction::InteractionMode mode) noexcept;
+  [[nodiscard]] interaction::InteractionMode interactionMode() const noexcept;
+  [[nodiscard]] bool clearLocalSelection() noexcept;
 #if defined(AXIOM_RUNTIME_QUALIFICATION)
   // White-box qualification only. Ordinary consumers must use RuntimeFacade,
   // Composition snapshots and platform execution ports.

@@ -1,5 +1,53 @@
 # Axiom JavaScript SDK
 
+## Interaction mode
+
+Choose the local interaction mode when creating a Web Runtime or Controller:
+
+```js
+import {createRuntime} from '@mostorm/axiom';
+
+const runtime = await createRuntime({
+  mount,
+  documentId,
+  permission: 'localSingleUser',
+  interactionMode: 'inspect',
+});
+await runtime.selectTool('select');
+const selection = runtime.readSelection();
+```
+
+`view` permits navigation and has no local selection. `inspect` permits the
+native point and region selection tools and readback, with selection outlines
+but no editing handles. `edit` retains existing editing behavior and is the
+default when the option is omitted. Unknown values reject with
+`INVALID_ARGUMENT`. The mode is fixed for the lifetime of the Runtime; close
+and recreate it when the host changes modes. `readState().interactionMode` and
+state notifications report the configured mode. The matching engine advertises
+`readBuildInfo().features.interactionMode === 1`; an older SDK that does not
+recognize this option cannot provide this protection.
+
+Interaction mode is an additional local restriction, not a document or server
+authorization system. `permission` and `multi.setPermission()` configure the
+existing multi-selection permission context and are not a global read-only
+switch. Changing that context never enables writes in `view` or `inspect`;
+`edit` still observes existing permission, object lock and tool checks. The host
+and collaboration service remain responsible for document access and external
+operation authorization.
+
+In either read-only mode, local document writes, undo and redo reject with
+`PERMISSION_DENIED` through SDK commands and do not consume history. Navigation,
+readback, snapshot restore, resource delivery and explicitly submitted external
+remote/replay operations remain available. Selection is local; the host decides
+whether to share it. `copySelection()` retains its existing permission and object
+checks; the host decides whether to transfer its returned bytes to a clipboard.
+`subscribeState` is a coarse notification: on notification,
+call `readSelection()` for the current roots and bounds. An external deletion
+removes deleted roots, and an external move updates the bounds; external
+operations are not published as local edits. A move may change bounds and
+generation without changing `selectionRevision`, so consumers should not use
+that revision alone as their geometry invalidation key.
+
 Text creation defaults accept optional `fontSize` (finite, greater than zero and
 at most 65536 board units) for new standalone text, and `stickyColor` (RGBA in
 0–1) for a new empty sticky label. Omission preserves the prior behavior; these

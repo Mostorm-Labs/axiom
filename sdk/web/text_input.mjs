@@ -1,5 +1,5 @@
 // Native input carrier only. Runtime owns text, ranges, layout, history and IDs.
-export function installTextInput({module,handle,canvas,stage,schedule}) {
+export function installTextInput({module,handle,canvas,stage,schedule,canEdit=()=>true}) {
   const events = new AbortController();
   const listen = (target, type, handler) => target.addEventListener(type, handler, {signal: events.signal});
   const carrier=document.createElement('textarea');carrier.id='axiom-ime';carrier.setAttribute('aria-label','Canvas text input');carrier.spellcheck=false;
@@ -75,8 +75,8 @@ export function installTextInput({module,handle,canvas,stage,schedule}) {
     while((s=snapshot()).phase!==0 && s.exit!==4 && performance.now()<until)await new Promise(resolve=>setTimeout(resolve,8));
     if(s.phase!==0){fault=s.exit===4?'IME completion rejected; retry or cancel':'IME completion pending native result';stage.dataset.textError=fault;throw new Error(fault);}return true;
   }
-  listen(carrier,'compositionstart',()=>{nativeComposing=true;nativePreedit='';terminal=null;compositionRange=snapshot().selection;compositionToken=snapshot().token;enqueue({kind:0,epoch:++epoch});});
-  listen(carrier,'compositionupdate',event=>{nativePreedit=event.data;enqueue({kind:1,text:event.data});});
+  listen(carrier,'compositionstart',()=>{if(!canEdit())return;nativeComposing=true;nativePreedit='';terminal=null;compositionRange=snapshot().selection;compositionToken=snapshot().token;enqueue({kind:0,epoch:++epoch});});
+  listen(carrier,'compositionupdate',event=>{if(!nativeComposing)return;nativePreedit=event.data;enqueue({kind:1,text:event.data});});
   listen(carrier,'input',event=>{
     // compositionupdate precedes the browser's carrier mutation. Read native
     // selection only after input, relative to the pinned composition range.
@@ -89,6 +89,7 @@ export function installTextInput({module,handle,canvas,stage,schedule}) {
   });
   listen(carrier,'compositionend',event=>{if(!nativeComposing)return;nativeComposing=false;terminal={epoch,wire:null};enqueue({kind:event.data?2:3,text:event.data,terminal});compositionRange=null;compositionToken=null;});
   listen(carrier,'beforeinput',event=>{
+    if(!canEdit()){event.preventDefault();return;}
     if(nativeComposing||event.isComposing||['insertCompositionText','deleteCompositionText','insertFromComposition'].includes(event.inputType))return;
     event.preventDefault();if(terminal && event.inputType==='insertText'){enqueue({kind:2,text:event.data||'',terminal});return;}
     if(['insertText','insertReplacementText'].includes(event.inputType))enqueue({kind:4,text:event.data||'',range:[carrier.selectionStart,carrier.selectionEnd-carrier.selectionStart]});
@@ -97,8 +98,9 @@ export function installTextInput({module,handle,canvas,stage,schedule}) {
     else if(event.inputType==='insertLineBreak'||event.inputType==='insertParagraph')enqueue({intent:3});
     else{fault=`Unsupported native input: ${event.inputType}`;stage.dataset.textError=fault;sync();}
   });
-  listen(carrier,'paste',event=>{if(nativeComposing)return;event.preventDefault();terminal=null;enqueue({kind:4,text:event.clipboardData.getData('text/plain')});});
+  listen(carrier,'paste',event=>{if(nativeComposing)return;event.preventDefault();if(!canEdit())return;terminal=null;enqueue({kind:4,text:event.clipboardData.getData('text/plain')});});
   listen(carrier,'keydown',event=>{
+    if(!canEdit()){event.preventDefault();event.stopPropagation();return;}
     terminal=null;if(event.isComposing||nativeComposing||event.keyCode===229){event.stopPropagation();return;}
     const kind=event.key==='Enter'?((event.ctrlKey||event.metaKey)?2:3):event.key==='Escape'?4:event.key==='Backspace'?8:event.key==='Delete'?9:event.key==='ArrowLeft'?10:event.key==='ArrowRight'?11:(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='a'?12:undefined;
     if(kind!==undefined){event.preventDefault();event.stopPropagation();enqueue({intent:kind});}
@@ -111,6 +113,7 @@ export function installTextInput({module,handle,canvas,stage,schedule}) {
     if(snapshot().phase===0 || document.activeElement!==carrier)canvas.focus({preventScroll:true});
   });
   listen(canvas,'dblclick',event=>{event.preventDefault();
+    if(!canEdit())return;
     // Touch double-taps are already routed through Runtime's pointer path.
     // The browser's compatibility mouse event must not submit them again.
     if(event.sourceCapabilities?.firesTouchEvents)return;
