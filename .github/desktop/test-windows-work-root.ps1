@@ -37,7 +37,7 @@ try {
     & git clone -q --no-hardlinks --local $source (Join-Path $env:GITHUB_WORKSPACE 'g42')
     if ($LASTEXITCODE) { throw 'fixture control clone failed' }
     $env:CONTROL_SHA = $env:GITHUB_SHA
-    $env:AXIOM_UI_SID = $ui.Value
+    Remove-Item Env:AXIOM_UI_SID -ErrorAction SilentlyContinue
     $env:GITHUB_ENV = Join-Path $fixture 'env'; $env:GITHUB_OUTPUT = Join-Path $fixture 'output'
     & "$PSScriptRoot/windows-work-root.ps1" create
     $line = [IO.File]::ReadAllLines($env:GITHUB_ENV) | Where-Object { $_ -like 'AXIOM_WINDOWS_RUN_ROOT=*' }
@@ -50,6 +50,36 @@ try {
     $env:AXIOM_PRIVATE_DIRECTORY = Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'sdk-42'
     & "$PSScriptRoot/windows-private.ps1"
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $env:AXIOM_PRIVATE_DIRECTORY -PathType Container)) { throw 'private directory failed' }
+    # Exercise the real recipient resolver with isolated task and endpoint doubles.
+    . "$PSScriptRoot/desktop-recipient.ps1"
+    $endpointName = 'synthetic-endpoint'
+    $task = [pscustomobject]@{Definition=[pscustomobject]@{Principal=[pscustomobject]@{UserId=$ui.Value}}}
+    $folder = [pscustomobject]@{Task=$task}
+    $folder | Add-Member ScriptMethod GetTask { param($name) return $this.Task }
+    function Resolve-EndpointAccount($name) { if ($name -eq 'synthetic-user') { return $ui.Value }; throw 'unresolvable' }
+    function Get-DesktopEndpoint($folder,$sid) { if ($env:FIXTURE_REJECT_ENDPOINT -eq 'true') { throw 'endpoint unavailable' }; return $folder.Task }
+    Remove-Item Env:AXIOM_UI_SID -ErrorAction SilentlyContinue
+    if ((Get-AxiomDesktopRecipient $folder $current).Value -cne $ui.Value) { throw 'recipient SID failed' }
+    $task.Definition.Principal.UserId = 'synthetic-user'
+    if ((Get-AxiomDesktopRecipient $folder $current).Value -cne $ui.Value) { throw 'recipient name failed' }
+    $task.Definition.Principal.UserId = $extra.Value
+    if ((Get-AxiomDesktopRecipient $folder $current).Value -cne $extra.Value) { throw 'alternate recipient failed' }
+    foreach ($case in 'invalid','service','unavailable') {
+        $task.Definition.Principal.UserId = if ($case -eq 'service') { $current.Value } elseif ($case -eq 'invalid') { 'invalid-user' } else { $ui.Value }
+        $env:FIXTURE_REJECT_ENDPOINT = if ($case -eq 'unavailable') { 'true' } else { 'false' }
+        $rejected = $false
+        try { $null = Get-AxiomDesktopRecipient $folder $current } catch { $rejected = $true }
+        if (!$rejected) { throw "recipient rejection failed: $case" }
+    }
+    Remove-Item Env:FIXTURE_REJECT_ENDPOINT -ErrorAction SilentlyContinue
+    # A synthetic endpoint may traverse this root but receives no inheritable access.
+    . "$PSScriptRoot/workspace-access.ps1"
+    Grant-AxiomWorkspaceTraversal $env:AXIOM_WINDOWS_RUN_ROOT $ui
+    $rootRules = @((Get-Acl -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT).GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $ui.Value })
+    if ($rootRules.Count -ne 1 -or $rootRules[0].InheritanceFlags -ne 'None' -or
+        ($rootRules[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::ListDirectory)) { throw 'unsafe endpoint root access' }
+    $privateRules = @((Get-Acl -LiteralPath $env:AXIOM_PRIVATE_DIRECTORY).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $ui.Value })
+    if ($privateRules.Count) { throw 'endpoint inherited private access' }
     $env:AXIOM_PRIVATE_DIRECTORY = Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'sdk-43'
     & "$PSScriptRoot/windows-private.ps1"
     if ($LASTEXITCODE -eq 0 -or (Test-Path -LiteralPath $env:AXIOM_PRIVATE_DIRECTORY)) { throw 'foreign directory accepted' }
@@ -61,6 +91,10 @@ try {
     foreach ($round in 'unsigned','signed') {
         [IO.File]::WriteAllText((Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'request.zip'), $round)
         [IO.File]::WriteAllText((Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'response.json'), '')
+        Grant-AxiomPacketFile (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'request.zip') 'ReadAndExecute' $current $ui
+        Grant-AxiomPacketFile (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'response.json') 'ReadAndExecute,Write' $current $ui
+        $requestRules = @((Get-Acl -LiteralPath (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'request.zip')).GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $ui.Value })
+        if ($requestRules.Count -ne 1 -or ($requestRules[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData)) { throw 'unsafe request access' }
         & "$mock/dispatch.ps1" -CleanupOnly
         if (!(Test-Path -LiteralPath (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'sdk-42')) -or
             (Test-Path -LiteralPath (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'request.zip'))) { throw 'packet cleanup failed' }
@@ -90,6 +124,15 @@ try {
     if (!$blocked -or (Test-Path -LiteralPath $env:AXIOM_SENTINEL)) { throw 'nonzero exit was ignored' }
     & "$PSScriptRoot/windows-work-root.ps1" cleanup
     if (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT) { throw 'workspace cleanup failed' }
+    # Endpoint rejection cannot produce a packet, and the run root remains cleanable.
+    & "$PSScriptRoot/windows-work-root.ps1" create
+    $task.Definition.Principal.UserId = $ui.Value; $env:FIXTURE_REJECT_ENDPOINT = 'true'
+    $rejected = $false
+    try { $null = Get-AxiomDesktopRecipient $folder $current } catch { $rejected = $true }
+    if (!$rejected -or (Test-Path -LiteralPath (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'request.zip'))) { throw 'endpoint failure was accepted' }
+    Remove-Item Env:FIXTURE_REJECT_ENDPOINT -ErrorAction SilentlyContinue
+    & "$PSScriptRoot/windows-work-root.ps1" cleanup
+    if (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT) { throw 'failed endpoint cleanup failed' }
     $env:GITHUB_ENV = Join-Path $fixture 'missing/env'
     $failed = $false
     try { & "$PSScriptRoot/windows-work-root.ps1" create } catch { $failed = $true }

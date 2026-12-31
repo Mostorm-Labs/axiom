@@ -44,9 +44,6 @@ $acl = [Security.AccessControl.DirectorySecurity]::new()
 $acl.SetAccessRuleProtection($true, $false)
 $current = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $acl.SetOwner($current)
-if ($env:AXIOM_UI_SID -cnotmatch '^S-1-5-21-\d+-\d+-\d+-\d+$') { throw 'Invalid desktop identity' }
-$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-    [Security.Principal.SecurityIdentifier]::new($env:AXIOM_UI_SID), 'ReadAndExecute', 'None', 'None', 'Allow'))
 foreach ($sid in @($current.Value, 'S-1-5-18', 'S-1-5-32-544') | Select-Object -Unique) {
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
         [Security.Principal.SecurityIdentifier]::new($sid), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))

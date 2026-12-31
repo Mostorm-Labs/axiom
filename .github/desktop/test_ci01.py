@@ -61,8 +61,14 @@ class Rehearsal(unittest.TestCase):
         root = Path(__file__).parent
         checks = (root/'readiness.ps1').read_text()
         helper = (root/'compatibility.ps1').read_text()
-        identity = (root/'identity.ps1').read_text().split('} else {')[0]
-        for source in (checks, helper, identity):
+        identity = (root/'identity.ps1').read_text()
+        formal = identity.split('} else {', 1)[0]
+        self.assertNotIn('AXIOM_UI_SID', formal)
+        self.assertNotIn('Get-SessionStatus', formal)
+        self.assertIn('Get-AxiomDesktopRecipient', formal)
+        self.assertNotIn('GetOwnerSid', formal)
+        self.assertIn('Get-SessionStatus', identity)
+        for source in (checks, helper):
             self.assertNotIn('GetOwnerSid', source)
             self.assertIn('Get-SessionStatus', source)
         self.assertIn('$parentsSafe = $exists', checks)
