@@ -12,7 +12,7 @@ import tempfile
 from urllib.parse import urlsplit
 import zipfile
 
-from tools.release.age_tool import install
+from tools.release.age_tool import clean_env, install
 
 REPO = 'Mostorm-Labs/axiom'
 API = '/repos/' + REPO + '/actions/artifacts/'
@@ -98,6 +98,14 @@ def transform(binary, source, dest, recipient=None):
     with dest.open('xb') as stream:
         subprocess.run([binary, *args, source], input=key, stdout=stream, env=safe,
                        stderr=subprocess.DEVNULL, check=True, timeout=300)
+
+
+def encrypt_windows(source, dest, recipient):
+    """Run the pinned library without the producer's read-only API token."""
+    import sys
+    subprocess.run([sys.executable, '-I', '-B', Path(__file__).with_name('windows_age_library.py'),
+                    source, dest, recipient], env=clean_env(), stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=300)
 
 
 def automatic_producer(e, role):
@@ -235,8 +243,9 @@ def seal(role, files, directory):
         require(packet.stat().st_size < LIMIT - 1024**2)
         require(os.environ['AXIOM_RECIPIENT'])
         if windows:
-            from tools.release import windows_age_library
-            windows_age_library.encrypt(packet, root / 'sealed.age', os.environ['AXIOM_RECIPIENT'])
+            cipher = tmp / 'sealed.age'
+            encrypt_windows(packet, cipher, os.environ['AXIOM_RECIPIENT'])
+            os.rename(cipher, root / 'sealed.age')
         else:
             transform(install(tmp), packet, root / 'sealed.age', os.environ['AXIOM_RECIPIENT'])
 

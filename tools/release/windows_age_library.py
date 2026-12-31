@@ -35,3 +35,12 @@ def encrypt(source, target, recipient):
     except BaseException:
         target.unlink(missing_ok=True)
         raise
+
+
+if __name__ == '__main__':
+    try:
+        if len(sys.argv) != 4:
+            raise ValueError('Invalid Windows age library invocation')
+        encrypt(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+    except Exception:
+        sys.exit('Windows encrypted handoff failed')

@@ -10,7 +10,7 @@ import tempfile
 from unittest.mock import patch
 import zipfile
 
-from tools.release import age_tool, exchange, windows_age_library
+from tools.release import age_tool, exchange
 
 FILES = {'axiom-demo-windows.zip': b'synthetic demo\n', 'axiom-sdk-windows.zip': b'synthetic sdk\n'}
 CONTEXT = dict(repository=1306396623, run='42', tag='refs/tags/v2.0.0', attempt=1,
@@ -40,7 +40,7 @@ def encrypt(root):
             path = root / name
             path.write_bytes(data)
             tar.add(path, name, recursive=False)
-    windows_age_library.encrypt(packet, root / 'sealed.age', (root / 'recipient').read_text().strip())
+    exchange.encrypt_windows(packet, root / 'sealed.age', (root / 'recipient').read_text().strip())
     with zipfile.ZipFile(root / 'packet.zip', 'x') as archive:
         archive.write(root / 'sealed.age', 'sealed.age')
 

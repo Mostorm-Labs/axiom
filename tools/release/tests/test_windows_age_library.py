@@ -8,10 +8,20 @@ import hashlib
 import os
 import subprocess
 
-from tools.release import local_delivery, windows_age_library as lib, windows_private
+from tools.release import exchange, local_delivery, windows_age_library as lib, windows_private
 
 
 class WindowsAgeLibrary(unittest.TestCase):
+    def test_library_subprocess_does_not_inherit_read_token(self):
+        with patch.dict('os.environ', {'GH_TOKEN': 'synthetic', 'NODE_AUTH_TOKEN': 'synthetic'}), \
+                patch.object(exchange.subprocess, 'run') as run:
+            exchange.encrypt_windows(Path('source'), Path('dest'), 'recipient')
+            args, kwargs = run.call_args
+            self.assertIn('-I', args[0])
+            self.assertNotIn('GH_TOKEN', kwargs['env'])
+            self.assertNotIn('NODE_AUTH_TOKEN', kwargs['env'])
+            self.assertTrue(kwargs['check'])
+
     def test_exclusive_output_and_failed_encryption_cleanup(self):
         class Recipient:
             @staticmethod
