@@ -119,7 +119,7 @@ test('main Mac proof cannot be reused for PR, release or RN', () => {
   for (const ref of ['sdk-preview-release','rn-sdk-release'])
     assert.equal(allowed(job,{GITHUB_WORKFLOW_REF:workflowRef(ref),AXIOM_MAIN_MAC_ID:undefined}),false)
   for (const name of ['mac-checkout.sh','mac-tools.sh'])
-    assert.match(fs.readFileSync(path.join(__dirname,name),'utf8'),/bash \.github\/routing\/mac-identity\.sh/)
+    assert.ok(fs.readFileSync(path.join(__dirname,name),'utf8').includes('bash "${BASH_SOURCE[0]%/*}/mac-identity.sh"'))
   assert.match(workflow,/if: always\(\) && steps\.identity\.outcome == 'success' && runner\.environment == 'self-hosted'/)
 })
 
