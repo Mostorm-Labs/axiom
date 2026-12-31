@@ -1,4 +1,4 @@
-"""One encrypted Actions artifact per role. Only the verified digest map crosses jobs."""
+"""One receipt-bound artifact per role. Historical transfers retain the age format."""
 from tools.release import candidate_refs
 import hashlib
 import http.client
@@ -109,12 +109,27 @@ def encrypt_windows(source, dest, recipient):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=300)
 
 
+def check_handoff_proof(e, role):
+    from tools.release import trusted_run
+    try:
+        event = trusted_run.event_from_environment(e)
+        if (event['event'] == 'push' and event['attempt'] == 1 and e['GITHUB_REF_PROTECTED'] == 'true'
+                and candidate_refs.full_ref(event['ref']) and '-rc.' in event['ref']
+                and e['AXIOM_HANDOFF_PROOF'] == trusted_run.handoff_proof(event, role)):
+            return True
+    except (KeyError, ValueError, TypeError, OSError):
+        pass
+    raise ValueError('Release producer admission failed at handoff-proof')
+
+
 def automatic_producer(e, role):
     """Recheck the read-only admitted producer before using a fixed recipient."""
     if (e.get('AXIOM_AUTO_PRODUCER') != 'true' or e.get('GITHUB_EVENT_NAME') not in ('push', 'workflow_dispatch')
             or {'web': 'build', 'protocol': 'protocol-candidate', 'windows': 'build-windows',
                 'apple': 'native'}.get(role) != e.get('GITHUB_JOB')):
         return False
+    if role in ('protocol', 'web') and '-rc.' in e.get('GITHUB_REF', ''):
+        return check_handoff_proof(e, role)
     from tools.release import trusted_run
     from tools.release.github_read import GitHubRead
     try:
@@ -124,7 +139,9 @@ def automatic_producer(e, role):
                 and all(type(proof.get(key)) is int for key in ('run', 'attempt', 'build'))
                 and proof == dict(run=int(e['GITHUB_RUN_ID']), attempt=int(e['GITHUB_RUN_ATTEMPT']), sha=e['GITHUB_SHA'],
                                   ref=e['GITHUB_REF'], build=int(e['GITHUB_RUN_NUMBER'])))
-    except (KeyError, ValueError, TypeError, OSError):
+    except (KeyError, ValueError, TypeError, OSError) as error:
+        if '-rc.' in e.get('GITHUB_REF', ''):
+            raise ValueError(trusted_run.safe_failure(error)) from None
         return False
 
 
@@ -133,6 +150,8 @@ def automatic_verifier(e):
     if (e.get('AXIOM_AUTO_VERIFY') != 'true' or e.get('GITHUB_EVENT_NAME') not in ('push', 'workflow_dispatch')
             or e.get('GITHUB_JOB') != 'verify-release'):
         return False
+    if '-rc.' in e.get('GITHUB_REF', ''):
+        return check_handoff_proof(e, 'verify')
     from tools.release import trusted_run
     from tools.release.github_read import GitHubRead
     try:
@@ -179,8 +198,11 @@ def automatic_recovery(e):
 
 
 def binding(role, files):
+    return _binding(role, files, automatic_recovery(os.environ))
+
+
+def _binding(role, files, recovery):
     e = os.environ
-    recovery = automatic_recovery(e)
     if recovery is not None:
         require(role in ('protocol', 'web', 'windows', 'apple', 'metadata') and files
                 and all(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_.-]*', n)
@@ -236,6 +258,9 @@ def seal(role, files, directory):
         windows_private.ensure(root)
     else:
         root.mkdir(mode=0o700)
+    if '-rc.' in context['tag']:
+        from tools.release.approved_artifact import stage
+        return stage(context, directory, root)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         tmp = Path(tmp)
         packet = tmp / 'payload.tar'
@@ -275,22 +300,25 @@ def fetch(context, receipt, dest):
 
 def restore(entries, directory):
     e = os.environ
+    recovery = automatic_recovery(e)
     require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'Linux'
             and e.get('RUNNER_ARCH') == 'X64'
             and ((e.get('GITHUB_JOB') in ('verify-release', 'publish-web-first', 'publish',
                                           'publish-mcp', 'publish-protocol') and e['GITHUB_EVENT_NAME'] == 'push')
                  or automatic_publisher(e) or automatic_verifier(e)
-                 or automatic_recovery(e) is not None
+                 or recovery is not None
                  or (e.get('GITHUB_JOB') == 'windows-relay' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
                      and set(entries) == {'windows'})
                  or (e.get('GITHUB_JOB') == 'apple-relay' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
                      and set(entries) == {'apple'})))
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        binary = install(tmp)
-        verify_recipient(binary)
+        binary = None
+        if '-rc.' not in (recovery['ref'] if recovery else e.get('GITHUB_REF', '')):
+            binary = install(tmp)
+            verify_recipient(binary)
         for role, (files, receipt) in entries.items():
-            context = binding(role, files)
+            context = _binding(role, files, recovery)
             restore_packet(context, receipt, directory, binary, tmp)
 
 
@@ -299,6 +327,9 @@ def restore_packet(context, receipt, directory, binary, tmp):
     archive, cipher, packet = (tmp / (role + ext) for ext in ('.zip', '.age', '.tar'))
     fetch(context, receipt, archive)
     with zipfile.ZipFile(archive) as z:
+        if '-rc.' in context['tag']:
+            from tools.release.approved_artifact import verify
+            return verify(z, context, directory)
         require(z.namelist() == ['sealed.age'] and z.infolist()[0].file_size <= LIMIT)
         with z.open('sealed.age') as src, cipher.open('xb') as dst:
             shutil.copyfileobj(src, dst)

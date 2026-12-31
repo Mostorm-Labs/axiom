@@ -25,13 +25,16 @@ def download(item):
     return subprocess.check_output(['gh','api',f'repos/{REPO}/actions/artifacts/{item}/zip'])
 
 
-def verify_cipher(item):
+def verify_packet(item, expected=None):
     with tempfile.TemporaryFile() as out:
         subprocess.run(['gh','api',f"repos/{REPO}/actions/artifacts/{item['id']}/zip"],stdout=out,check=True)
         out.seek(0)
         require('sha256:'+hashlib.file_digest(out,'sha256').hexdigest() == item['digest'])
         out.seek(0)
         with zipfile.ZipFile(out) as archive:
+            if expected is not None:
+                from tools.release.approved_artifact import verify
+                return verify(archive, expected)
             require(archive.namelist() == ['sealed.age'] and archive.testzip() is None)
             with archive.open('sealed.age') as sealed:
                 require(sealed.readline(80) == b'age-encryption.org/v1\n')
@@ -156,7 +159,7 @@ def main():
         print('Candidate created:',name,sha)
         return
     require(args.operation=='promote')
-    value, _, _ = candidate_run.inspect(api,download,name,sha,verify_packet=verify_cipher)
+    value, _, _ = candidate_run.inspect(api,download,name,sha,verify_packet=verify_packet)
     decision, _ = candidate_state.promote(current,value)
     coordinates(sha,version,scope)
     candidate_refs.selected(api,name,sha)

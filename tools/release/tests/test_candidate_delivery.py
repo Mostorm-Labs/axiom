@@ -111,12 +111,38 @@ class CandidateDelivery(unittest.TestCase):
     def inspect(self, value, promoted=False):
         packets = []
         result, files, receipts = candidate_run.inspect(self.api,lambda _:self.zip,value.candidate,self.sha,
-            promotion=value if promoted else None, verify_packet=lambda meta:packets.append(meta['name']))
+            promotion=value if promoted else None, verify_packet=lambda meta, expected=None:packets.append(meta['name']))
         self.assertEqual(value,result)
         self.assertEqual(set(files),candidate_evidence.expected_assets(value))
         self.assertEqual(set(receipts),{'npm'} if value.scope=='web' else
                          {'web','windows','apple','metadata','protocol','npm'})
         self.assertEqual(set(packets),{'axiom-42-1-'+role for role in receipts})
+
+    def test_operator_checks_all_direct_roles_including_protocol_receipt(self):
+        value, jobs = self.candidate(False)
+        web = next(j for j in jobs if j['name']=='sdk / Build and verify web')
+        for step in web['steps']:
+            if step['name'] == 'Seal original Web tarball':
+                step['name'] = 'Verify original Web tarball'
+            if step['name'] == 'Retain encrypted Web tarball':
+                step['name'] = 'Retain verified Web tarball'
+        protocol = next(j for j in jobs if j['name']=='sdk / protocol-candidate')
+        meta = self.paths['actions/artifacts/6']
+        self.assertEqual(meta['name'],'axiom-42-1-protocol')
+        notes = [{'message':'Verified protocol SHA256 '+'e'*64},
+                 {'message':'Verified protocol packet 6:'+meta['digest'][7:]}]
+        self.paths[f"check-runs/{protocol['id']}/annotations?per_page=100"] = notes
+        checked = {}
+        def verify(item, expected):
+            self.assertEqual((expected['run'], expected['attempt'], expected['build']),('42',1,'250'))
+            checked[expected['role']] = expected['digests']
+        candidate_run.inspect(self.api, lambda _:self.zip, value.candidate, self.sha, verify_packet=verify)
+        self.assertEqual(set(checked), {'apple','web','windows','protocol','npm','metadata'})
+        self.assertEqual(checked['protocol'],{'candidate.tgz':'e'*64})
+        self.assertEqual(checked['npm'],{'mostorm-axiom-3.1.0.tgz':'a'*64})
+        notes[1]['message'] = 'Verified protocol packet 6:'+'0'*64
+        with self.assertRaises(ValueError):
+            candidate_run.inspect(self.api,lambda _:self.zip,value.candidate,self.sha,verify_packet=verify)
 
     def test_same_commit_retry_selects_exact_tag_run_and_original_build(self):
         value, _ = self.candidate(False, ordinal=2)
@@ -255,9 +281,8 @@ class CandidateDelivery(unittest.TestCase):
             annotation = git('--git-dir',remote,'cat-file','tag','v3.1.0').split('\n\n')[1]
             self.assertEqual(candidate_binding.parse_annotation(annotation),value)
 
-    def test_sealed_web_bytes_survive_both_scopes_and_partial_publication(self):
-        # The existing exchange fixture also runs with the pinned real age binary
-        # when AXIOM_TEST_AGE_DIR is set. Registry responses are entirely local.
+    def test_web_bytes_survive_both_scopes_and_partial_publication(self):
+        # Both scopes retain the tested package. Registry responses are local.
         path = os.environ['PATH']
         transfer = test_exchange.Exchange()
         transfer.setUp()
@@ -278,6 +303,7 @@ class CandidateDelivery(unittest.TestCase):
             name = ('web-' if scope=='web' else '')+'v'+web.version+'-rc.1'
             os.environ.update(GITHUB_REF='refs/tags/'+name, GITHUB_REF_NAME=name,
                               GITHUB_JOB='web' if scope=='web' else 'build')
+            os.environ['GITHUB_OUTPUT'] = str(root/'outputs')
             folder = root/'staging'
             if scope == 'web':
                 web_first.prepare_package(web.archive,folder/'source',self.sha)
@@ -297,8 +323,7 @@ class CandidateDelivery(unittest.TestCase):
             value = candidate_binding.Binding(name,scope,web.version,self.sha,int(test_exchange.RUN),1,123,manifest)
             staged.rename(transfer.root/('sealed-'+test_exchange.RUN))
             packet = transfer.upload('npm')
-            if transfer.real_age:
-                self.assertNotIn(archive.read_bytes(), transfer.archives[packet.split(':')[0]])
+            self.assertIn(archive.read_bytes(), transfer.archives[packet.split(':')[0]])
             with self.assertRaises(ValueError):
                 candidate_npm.restore(replace(value,build=971),files,packet,root)
             with self.assertRaises(ValueError):

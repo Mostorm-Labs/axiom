@@ -1,4 +1,4 @@
-"""Seal a tested Web tarball once, then restore the same bytes for either scope."""
+"""Retain a tested Web tarball once, then restore the same bytes for either scope."""
 import json
 import os
 from pathlib import Path
@@ -45,13 +45,8 @@ def seal(e):
     files = {filename:digest}
     output = Path(e['RUNNER_TEMP'])/('npm-'+str(run))
     output.mkdir(mode=0o700)
-    with tempfile.TemporaryDirectory(dir=output) as tmp:
-        tmp = Path(tmp)
-        (tmp/'binding.json').write_text(json.dumps(context(name,sha,run,build,attempt,files),sort_keys=True))
-        with tarfile.open(tmp/'packet.tar','x') as packet:
-            packet.add(tmp/'binding.json','binding.json')
-            packet.add(archive,filename,recursive=False)
-        exchange.transform(exchange.install(tmp), tmp/'packet.tar', output/'sealed.age', e['AXIOM_RECIPIENT'])
+    from tools.release.approved_artifact import stage
+    stage(context(name,sha,run,build,attempt,files),folder,output)
     if scope == 'web':
         record = dict(repository_id=1306396623,run=run,attempt=attempt,sha=sha,ref=e['GITHUB_REF'],
                       build=build,digests=files)
@@ -64,10 +59,8 @@ def restore(value, files, packet, root):
     require(set(files) == {filename} and re.fullmatch('[0-9a-f]{64}',files[filename]))
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        binary = exchange.install(tmp)
-        exchange.verify_recipient(binary)
         exchange.restore_packet(context(value.candidate,value.sha,value.run,value.build,value.attempt,files),
-                                packet,root,binary,tmp)
+                                packet,root,None,tmp)
     return root/filename
 
 
@@ -76,8 +69,7 @@ def full_archive(identity, root, api):
     value = candidate_refs.check_origin(identity,api)
     run = api('actions/runs/'+str(value.run))
     jobs = recovery_state.items(api, f'actions/runs/{value.run}/attempts/{value.attempt}/jobs','jobs')
-    web = candidate_run.job_success(jobs,'sdk / Build and verify web',
-        ['Seal original Web tarball','Retain encrypted Web tarball'],run)
+    web, _ = candidate_run.web_job(jobs, run, full=True)
     sha256 = candidate_run.web_digest(api,web)
     listing = recovery_state.items(api, f'actions/runs/{value.run}/artifacts','artifacts')
     meta = candidate_run.artifact(api,listing,f'axiom-{value.run}-{value.attempt}-npm',run)

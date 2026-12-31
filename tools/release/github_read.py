@@ -2,6 +2,7 @@
 import http.client
 import json
 import re
+import ssl
 from urllib.parse import urlsplit
 
 
@@ -15,6 +16,10 @@ class GitHubTransportError(ValueError):
 
 class GitHubResponseError(ValueError):
     pass
+
+
+class GitHubTransientError(GitHubResponseError):
+    """Temporarily unavailable GitHub GET."""
 
 
 class GitHubRead:
@@ -45,12 +50,16 @@ class GitHubRead:
                 return 302, response.getheader('Location')
             if response.status in (401, 403):
                 raise GitHubPermissionError('GitHub release read denied')
+            if response.status in (408, 429, 500, 502, 503, 504):
+                raise GitHubTransientError('GitHub read unavailable')
             if response.status != 200:
                 raise GitHubResponseError('GitHub release read failed')
             data = response.read(limit + 1)
             if len(data) > limit:
                 raise ValueError('GitHub release response too large')
             return 200, data
+        except ssl.SSLCertVerificationError:
+            raise GitHubResponseError('GitHub TLS verification failed') from None
         except (OSError, http.client.HTTPException):
             raise GitHubTransportError('GitHub release read failed') from None
         finally:

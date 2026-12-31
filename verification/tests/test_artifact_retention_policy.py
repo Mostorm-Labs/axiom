@@ -23,7 +23,7 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
                 with self.subTest(workflow=path.name, line=i+1):
                     self.assertEqual(1, len(re.findall(r'^          retention-days:', block, re.M)))
                     is_recovery = path.name in {'sdk-execute.yml', 'rn-execute.yml'} and (
-                        '/sealed.age' in block or 'axiom-release-batch-' in block)
+                        'outputs.approved_files' in block or 'axiom-release-batch-' in block)
                     if path.name == 'web-formal.yml':
                         self.assertIn(RELEASE_RETENTION.replace('refs/tags/v','refs/tags/web-v'),block)
                         self.assertIn('overwrite: false',block)
@@ -49,6 +49,8 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
         preview = (WORKFLOWS / 'sdk-execute.yml').read_text()
         roles = {'protocol-candidate': 'protocol', 'build': '${{ matrix.platform }}',
                  'build-windows': 'windows', 'verify-release': 'metadata'}
+        sources = {'protocol-candidate':'candidate','build':'web_artifact',
+                   'build-windows':'desktop_artifact','verify-release':'collect'}
         uploads = {}
         for name, body in re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', preview, re.M | re.S):
             for step in body.split('\n      - '):
@@ -63,7 +65,7 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
                     continue
                 if '}}-npm' in step:
                     self.assertEqual(name,'build')
-                    self.assertIn('path: ${{ runner.temp }}/npm-${{ github.run_id }}/sealed.age',step)
+                    self.assertIn('path: ${{ steps.npm_artifact.outputs.approved_files }}',step)
                     self.assertIn('overwrite: false',step)
                     self.assertIn('if-no-files-found: error',step)
                     continue
@@ -71,16 +73,17 @@ class ArtifactRetentionPolicyTest(unittest.TestCase):
                 uploads[name] = step.split('        with:\n')[1].strip().splitlines()
                 self.assertEqual([line.strip() for line in uploads[name]], [
                     'name: axiom-${{ github.run_id }}-${{ github.run_attempt }}-' + roles[name],
-                    ('path: ${{ steps.workroot.outputs.root }}/sealed-${{ github.run_id }}/sealed.age'
-                     if name == 'build-windows' else 'path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age'),
+                    "path: ${{ steps." + sources[name] + ".outputs.approved_files || (!contains(github.ref, '-rc.') && "
+                    "format('{0}/sealed-{1}/sealed.age', " + ('steps.workroot.outputs.root' if name == 'build-windows' else 'runner.temp') +
+                    ", github.run_id)) || '' }}",
                     RELEASE_RETENTION, 'compression-level: 0', 'if-no-files-found: error', 'overwrite: false'])
         self.assertEqual(set(uploads), set(roles))
         for text, count, evidence in ((preview, len(roles), 2), ((WORKFLOWS / 'rn-execute.yml').read_text(), 1, 5)):
             self.assertEqual(text.count('actions/upload-artifact@'), count + evidence)
-            self.assertEqual(text.count('path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age'),
-                             count - (1 if text == preview else 0))
-            if text == preview:
-                self.assertEqual(text.count('path: ${{ steps.workroot.outputs.root }}/sealed-${{ github.run_id }}/sealed.age'), 1)
+            self.assertEqual(text.count('outputs.approved_files'), count + int(text == preview))
+            self.assertEqual(text.count("format('{0}/sealed-{1}/sealed.age'"), count)
+            if text != preview:
+                self.assertIn("steps.native_artifact.outputs.approved_files || (!contains(github.ref, '-rc.')",text)
             self.assertNotIn('manual-apple.tar', text)
             self.assertEqual(text.count('overwrite: false'), count + (2 if text == preview else 0))
         rn = (WORKFLOWS / 'rn-execute.yml').read_text()

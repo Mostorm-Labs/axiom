@@ -143,11 +143,11 @@ test('only the SDK wrapper forwards named secrets and RN receives zero secrets',
   }
 })
 
-test('sealed operations use staged age off Windows and the locked library on CI-01', () => {
+test('only historical handoffs require the age setup', () => {
   function job(file, name) {
     return read(file).split('\n  '+name+':\n')[1].split(/\n  \S/)[0]
   }
-  function isolated(body, pattern = /if: github.event_name == 'push'/) {
+  function isolated(body, pattern = /if: \(!contains\(github.ref, '-rc\.'\)\) && \(github.event_name == 'push'/) {
     const steps = body.split(/^      - /m).filter(s => s.includes('age_tool.py prepare'))
     assert.equal(steps.length, 1)
     assert.match(steps[0], pattern)
@@ -490,7 +490,8 @@ test('formal Web is bound to an exclusive protected candidate and isolated token
   assert.doesNotMatch(candidate,/WECOM_ROBOTS_KEY|AXIOM_RELEASE_IDENTITY|axiom-release-publish/)
   assert.match(candidate,/--adapter web/)
   assert.match(candidate,/environment: axiom-release-preflight[\s\S]*secrets.AXIOM_NPM_TOKEN[\s\S]*  web:/)
-  assert.match(candidate,/Seal original Web tarball[\s\S]*sealed\.age[\s\S]*Remove Web candidate staging/)
+  assert.match(candidate,/Verify original Web tarball[\s\S]*steps\.npm_artifact\.outputs\.approved_files[\s\S]*Remove Web candidate staging/)
+  assert.doesNotMatch(candidate + delivery,/age_tool\.py|sealed\.age|AXIOM_RELEASE_IDENTITY|AXIOM_RECIPIENT/)
   assert.match(delivery,/tags: \['web-v[^']+'\]/)
   assert.match(delivery,/environment: axiom-release-publish/)
   assert.equal((delivery.match(/secrets\.WECOM_ROBOTS_KEY/g)||[]).length,1)

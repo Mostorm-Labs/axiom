@@ -62,11 +62,16 @@ class Exchange(TestCase):
     def upload(self, role):
         folder = self.root / ('sealed-' + RUN)
         stream = io.BytesIO()
+        direct = (folder/'approved').is_dir()
         with zipfile.ZipFile(stream, 'w') as archive:
-            archive.write(folder / 'sealed.age', 'sealed.age')
+            if direct:
+                for path in (folder/'approved').iterdir():
+                    archive.write(path, path.name)
+            else:
+                archive.write(folder / 'sealed.age', 'sealed.age')
         shutil.rmtree(folder)
         raw = stream.getvalue()
-        if self.real_age:
+        if self.real_age and not direct:
             self.assertNotIn(b'confidential fixture', raw)
         identifier = str(len(self.archives) + 1)
         sha = hashlib.sha256(raw).hexdigest()

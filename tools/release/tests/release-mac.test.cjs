@@ -184,13 +184,14 @@ test('hosted release routes never request a local regression child or remote cle
     assert.match(fs.readFileSync(path.join(root,'desktop',name+'.ps1'),'utf8'),/require-runner\.ps1/)
 })
 
-test('only the tag verifier and publishers may unwrap packets, uploads are exact and expire',()=>{
+test('candidate uploads select declared files and expire, legacy packets stay encrypted',()=>{
   for (const text of [rn,yaml('rn-sdk-release')]) assert.doesNotMatch(text,/AXIOM_HANDOFF_KEY|AXIOM_XFER_|AXIOM_SEALED_IDENTITY/)
   const wrapper=yaml('sdk-preview-release')
   assert.equal((wrapper.match(/AXIOM_XFER_/g)||[]).length,2)
   assert.doesNotMatch(wrapper,/AXIOM_HANDOFF_KEY|secrets\s*\[|secrets:\s*inherit/)
   const outerPublish=yaml('release-recovery').split('\n  resume:\n')[1].split('\n  notify-recovery:\n')[0]
-  assert.match(outerPublish,/AXIOM_SEALED_IDENTITY: \$\{\{ secrets\.AXIOM_RELEASE_IDENTITY \}\}/)
+  assert.match(outerPublish,/AXIOM_SEALED_IDENTITY: \$\{\{ steps\.format\.outputs\.legacy == 'true' && secrets\.AXIOM_RELEASE_IDENTITY \|\| '' \}\}/)
+  assert.match(outerPublish,/if: steps\.format\.outputs\.legacy == 'true'[\s\S]*age_tool\.py prepare/)
   assert.doesNotMatch(wrapper.split('\n  sdk:\n')[1].split('\n  publish-auto:\n')[0],/AXIOM_SEALED_IDENTITY/)
   const jobBody = name => sdk.split('\n  '+name+':\n')[1].split(/\n  \S/)[0]
   const credentials = jobBody('credentials')
@@ -233,7 +234,9 @@ test('only the tag verifier and publishers may unwrap packets, uploads are exact
         assert.match(step,/if-no-files-found: error/)
         continue
       }
-      assert.match(step,/path: .*sealed\.age\n +retention-days: .*AXIOM_RELEASE_RETENTION_DAYS[\s\S]*if-no-files-found: error\n +overwrite: false/)
+      assert.match(step,/path: \$\{\{ steps\.(?:candidate|web_artifact|desktop_artifact|native_artifact|collect|npm_artifact)\.outputs\.approved_files/)
+      if (!step.includes('steps.npm_artifact.')) assert.match(step,/!contains\(github.ref, '-rc\.'\).*sealed\.age/)
+      assert.match(step,/\n +retention-days: .*AXIOM_RELEASE_RETENTION_DAYS[\s\S]*if-no-files-found: error\n +overwrite: false/)
     }
     assert.match(text,/always\(\).*runner.environment == 'github-hosted'[\s\S]*'sealed-'/)
   }

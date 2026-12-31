@@ -52,7 +52,7 @@ class StageManifest(unittest.TestCase):
         self.assertLess(verified, recorded)
         self.assertLess(recorded, retained)
         self.assertLess(retained, cleanup)
-        steps = job[recorded:job.index('Retain only the sealed release packet', retained)]
+        steps = job[recorded:job.index('Retain only the verified release files', retained)]
         self.assertIn("startsWith(github.ref, 'refs/tags/v')", steps)
         self.assertIn('overwrite: false', steps)
         self.assertNotIn('secrets.', steps)

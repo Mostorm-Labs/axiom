@@ -86,17 +86,14 @@ jobs:
             node packages/platform-conformance-cli/dist/main.js run --suite platform-seed-v0.1 --adapter web --output ../out/web-formal-profile)
           node verification/tools/check_hosted_profile.mjs web out/web-formal-profile
           python -B -m tools.release.web_candidate prepare
-      - name: Seal original Web tarball
-        env:
-          AXIOM_RECIPIENT: ${{ vars.AXIOM_RELEASE_RECIPIENT }}
-        run: |
-          python3 -I -B tools/release/age_tool.py prepare
-          python3 -m tools.release.candidate_npm
-      - name: Retain encrypted Web tarball
+      - name: Verify original Web tarball
+        id: npm_artifact
+        run: python3 -m tools.release.candidate_npm
+      - name: Retain verified Web tarball
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: axiom-${{ github.run_id }}-${{ github.run_attempt }}-npm
-          path: ${{ runner.temp }}/npm-${{ github.run_id }}/sealed.age
+          path: ${{ steps.npm_artifact.outputs.approved_files }}
           retention-days: ${{ (startsWith(github.ref, 'refs/tags/web-v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/web-v') && (fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') <= fromJSON(github.retention_days) && fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') || fromJSON(github.retention_days)) || 1 }}
           compression-level: 0
           if-no-files-found: error

@@ -86,7 +86,17 @@ jobs:
             tools
             sdk
             packages/axiom-mcp
+      - name: Identify historical encrypted handoff from the authenticated checkout
+        id: format
+        working-directory: w${{ github.run_id }}
+        run: |
+          if test -f tools/release/approved_artifact.py; then
+            echo 'legacy=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'legacy=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Prepare verified handoff tool
+        if: steps.format.outputs.legacy == 'true'
         working-directory: w${{ github.run_id }}
         run: python3 -I -B tools/release/age_tool.py prepare
       - name: Prepare locked recovery tools without credentials
@@ -108,8 +118,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AXIOM_AUTO_RECOVERY: 'true'
-          AXIOM_EXPECTED_RECIPIENT: ${{ vars.AXIOM_RELEASE_RECIPIENT }}
-          AXIOM_SEALED_IDENTITY: ${{ secrets.AXIOM_RELEASE_IDENTITY }}
+          AXIOM_EXPECTED_RECIPIENT: ${{ steps.format.outputs.legacy == 'true' && vars.AXIOM_RELEASE_RECIPIENT || '' }}
+          AXIOM_SEALED_IDENTITY: ${{ steps.format.outputs.legacy == 'true' && secrets.AXIOM_RELEASE_IDENTITY || '' }}
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
           AXIOM_EMPTY_NAMESPACES: ${{ vars.AXIOM_EMPTY_NAMESPACES }}
           PORTABLE: 'true'
