@@ -110,13 +110,22 @@ void CanvasEditingRuntime::disposeTemporaryLayer(TemporaryOverlays::LayerId id) 
   std::erase_if(temporaryHighlights_,[id](const auto& entry){return entry.first.first==id;});
   refreshTemporaryBounds();
 }
+bool CanvasEditingRuntime::temporaryHighlightTargets(foundation::ObjectId id) const noexcept {
+  for (const auto& [key, cached] : temporaryHighlights_) {
+    (void)key;
+    for (const auto& bound : cached.bounds)
+      if (bound.target && *bound.target == id) return true;
+  }
+  return false;
+}
 void CanvasEditingRuntime::refreshTemporaryBounds() {
   temporaryOverlaysDirty_ = true;
   canonicalPresentationDirty_ = true;
   if (creationActive() || selectionTransformActive() || regionSelectionActive() ||
       objectEraseFeedbackActive() || partialEraseFeedbackActive()) transientOverlayDirty_ = true;
 }
-bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
+bool CanvasEditingRuntime::prepareTemporaryOverlays(
+    const std::map<foundation::ObjectId,RuntimeSceneRecord>* previewConnectors, bool previewLocked) noexcept {
   const auto revision = sceneRevision();
   const bool transforming = !transformOverrides_.empty();
   const float labelWidth=std::max(1.0F,std::min(220.0F,surface_.logicalWidth-16.0F));
@@ -173,6 +182,10 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
 #endif
             const auto* record = sceneCoordinator_->runtimeScene().find(objectId);
             if (!record) continue;
+            if (previewConnectors) {
+              const auto preview=previewConnectors->find(objectId);
+              if (preview!=previewConnectors->end()) record=&preview->second;
+            }
             bool visible = true;
             for (const auto& property : record->properties.entries)
               if (property.field_id == 1U) if (const auto* value = std::get_if<bool>(&property.value)) visible = *value;
@@ -279,7 +292,8 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
   std::map<foundation::ObjectId,std::uint32_t> lanes;
   for (auto& item : values) if (item.target) item.lane = lanes[*item.target]++;
   skiaRenderer_.setTemporaryBounds(values);
-  {
+  if (previewLocked) previewRenderer_.setTemporaryBounds(std::move(values));
+  else {
     std::lock_guard lock(previewRenderMutex_);
     previewRenderer_.setTemporaryBounds(std::move(values));
   }
