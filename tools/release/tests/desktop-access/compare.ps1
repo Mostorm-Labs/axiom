@@ -75,7 +75,7 @@ try {
     [IO.File]::WriteAllText("$payload\request.json",($request | ConvertTo-Json -Compress))
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $all = $true
-    foreach ($case in 'legacy','current') {
+    foreach ($case in 'current','legacy') {
         $phase = 'directory'
         $id = [guid]::NewGuid().ToString('N')
         $packet = Join-Path $root "AxiomUI-$id"
@@ -106,7 +106,8 @@ try {
         $phase = 'ticket'
         $expires = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 120
         $body = ($id,'42',$revision,$hash,$launcher,$expires) -join ':'
-        $lease = [IO.FileStream]::new("$install\inbox\active.txt",'CreateNew','Write','Read',4096,'DeleteOnClose')
+        $lease = [IO.FileStream]::new("$install\inbox\active.txt",[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,
+            [IO.FileShare]::Read,4096,[IO.FileOptions]::DeleteOnClose)
         $child = $null
         try {
             $data = [Text.Encoding]::ASCII.GetBytes($body)
@@ -152,6 +153,8 @@ try {
                 $child.Dispose()
             }
         }
+        $phase = 'ticket-close'
+        if (Test-Path -LiteralPath "$install\inbox\active.txt") { throw 'lease remains' }
     }
     $passed = $all
 } catch { Write-Output "fixture-failed=$phase" }
