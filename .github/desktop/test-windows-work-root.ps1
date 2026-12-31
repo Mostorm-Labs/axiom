@@ -28,6 +28,10 @@ try {
     if ($LASTEXITCODE) { throw 'fixture git add failed' }
     & git -C $source -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture
     if ($LASTEXITCODE) { throw 'fixture git commit failed' }
+    & git -C $source sparse-checkout init --no-cone
+    if ($LASTEXITCODE) { throw 'fixture sparse init failed' }
+    & git -C $source sparse-checkout set --no-cone /fixture.txt
+    if ($LASTEXITCODE) { throw 'fixture sparse set failed' }
     $env:GITHUB_SHA = (& git -C $source rev-parse HEAD).Trim()
     if ($LASTEXITCODE) { throw 'fixture git revision failed' }
     & git clone -q --no-hardlinks --local $source (Join-Path $env:GITHUB_WORKSPACE 'g42')
@@ -86,6 +90,7 @@ try {
     if (!$blocked -or (Test-Path -LiteralPath $env:AXIOM_SENTINEL)) { throw 'nonzero exit was ignored' }
     & "$PSScriptRoot/windows-work-root.ps1" cleanup
     if (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT) { throw 'workspace cleanup failed' }
+    $global:LASTEXITCODE = 0
     Write-Output 'workspace=ok collision=rejected wrong-batch=rejected inherited-extra=excluded exit=rejected cleanup=removed'
 } finally {
     if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
