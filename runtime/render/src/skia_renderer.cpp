@@ -2211,6 +2211,13 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
             provider.release();return staged==internal::SkiaRenderCache::Preparation::kRejected?BackendSubmissionResult::rejected("canonical working set cannot fit staging capacity"):BackendSubmissionResult::retry("canonical working set pending");
         }
     }
+    // A resident suffix can be prepared without a destination. Keep the
+    // provider untouched across retries, then draw the previous plane and
+    // the ready crops straight to the acquired surface in one final pass.
+    const bool residentPass=residentAppend && !stageAppend && !historyPlane &&
+        inkReplay && inkReplay->first && inkReplay->first<entryCount &&
+        !cache->streamedInkAppend() && !cache->stagedBodies();
+    bool residentReady=false;
     if(preparation && cache&&!cache->stagedBodies()&&!retainedAcquisition){
         auto* target=acquired.frame.surface->getCanvas();target->save();
         target->scale(metrics.physicalWidth/metrics.logicalWidth,metrics.physicalHeight/metrics.logicalHeight);
@@ -2242,12 +2249,14 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
             };
             AXIOM_FRAME_TIMING_SCOPE(prepareTiming,cache_prepare);
             prepared=cache->prepare(*target,plan,*preparation,images_,&textResources_,&allowance,
-                                    inkReplay?&*inkReplay:nullptr,
+                                    inkReplay && !residentPass?&*inkReplay:nullptr,
                                     navigationCache_ && navigationCache_->transform!=plan.referenceDrawList.worldToView);
             AXIOM_IF_EVENT("nc_prepare role=canonical phase=material code=%u steps=%llu max_groups=%llu elapsed_us=%llu",unsigned(prepared),(unsigned long long)allowance.steps,(unsigned long long)allowance.limits.maxGroups,(unsigned long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-allowance.start).count());
         }
         catch(const std::bad_alloc&){cache->clear();prepared=internal::SkiaRenderCache::Preparation::kResourcePending;}
         target->restore();
+        residentReady=residentPass && prepared==internal::SkiaRenderCache::Preparation::kReady &&
+            !cache->streamedInkAppend() && !cache->stagedBodies();
         rasterizations_+=cache->work.rasterizedGroups-beforePreparation;
         if(prepared==internal::SkiaRenderCache::Preparation::kRejected){
             provider.release();return BackendSubmissionResult::rejected("canonical work buffers exceed shared resource capacity");
@@ -2264,8 +2273,23 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
     AXIOM_FRAME_TIMING_SCOPE(sceneTiming,scene_draw);
     if(gpu.ready())gpu.touch();
     auto& sceneCanvas = *acquired.frame.surface->getCanvas();
+    const auto presentResident=[&]{
+        if(!cache || !residentReady)return false;
+        const auto& entries=plan.referenceDrawList.entries;
+        const auto first=entries.begin()+inkReplay->first;
+        if(!std::all_of(first,entries.end(),[&](const auto& entry){return cache->hasPixels(entry);}))
+            return false;
+        // replaySource owns the immutable snapshot even if optional
+        // navigation storage was reclaimed during preparation.
+        SkPaint copy;
+        copy.setBlendMode(SkBlendMode::kSrc);
+        sceneCanvas.drawImage(inkReplay->base,0,0,SkSamplingOptions{},&copy);
+        for(auto it=first;it!=entries.end();++it)
+            if(!cache->draw(sceneCanvas,plan,*it,true,true,false))return false;
+        return true;
+    };
     if (retainedAcquisition) retainedAcquisition->drawScenePixels(sceneCanvas);
-    const auto result = (retainedAcquisition || (cache && (preparation||cache->stagedBodies()) && cache->compositePreparedFrame(sceneCanvas)) ||
+    const auto result = (retainedAcquisition || presentResident() || (cache && (preparation||cache->stagedBodies()) && cache->compositePreparedFrame(sceneCanvas)) ||
         (cache && preparation && navigationCache_ &&
          navigationCache_->replayLocalEdit(sceneCanvas,provider,plan,*cache,resourceEpoch_,images_,&textResources_)))
         ? BackendSubmissionResult::accepted() : internal::drawReferencePlanToSkCanvas(

@@ -431,7 +431,10 @@ void checkResidentInkAppend(TestSurface& target) {
                     "copied a full plane for a sparse resident prefix");
         }else if(entries.size()>1){
             dense=true;
-            require(after.hits==before.hits,"redrew resident ink prefix on append");
+            require(after.scratchAllocations==before.scratchAllocations,
+                    "allocated a private plane for a fully resident append");
+            // The ready suffix uses the regular cache draw path exactly once.
+            require(after.hits==before.hits+1,"redrew resident ink prefix on append");
         }
         // The scratch is warm after the first stroke. A private copy of the
         // completed plane must survive binding the very same replay source.
