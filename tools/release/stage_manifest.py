@@ -3,6 +3,7 @@
 The workflow supplies only already-verified digest output; no signing key or
 publication credential is needed. This shadow step does not publish anything.
 """
+from tools.release import candidate_refs
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ from tools.release import batch_manifest, package_inventory
 
 def stage(environ):
     sha, ref = environ['GITHUB_SHA'], environ['GITHUB_REF']
-    version = ref.removeprefix('refs/tags/v')
+    version = candidate_refs.version_of(ref)
     run, attempt, build = (int(environ[name]) for name in
                            ('GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_RUN_NUMBER'))
     if (environ['GITHUB_EVENT_NAME'] not in ('push', 'workflow_dispatch') or environ['GITHUB_JOB'] != 'verify-release'

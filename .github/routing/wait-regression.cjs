@@ -7,7 +7,8 @@ module.exports = async function waitRegression({github, context, build, sleep, r
       !(eventName === 'push' || (auto && eventName === 'workflow_dispatch')) ||
       typeof auto !== 'boolean' || (!auto && actor !== 'luckievan') ||
       (auto && !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(actor || '')) ||
-      !/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(ref) ||
+      !/^refs\/tags\/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-rc\.[1-9][0-9]*)?$/.test(ref) ||
+      (ref.includes('-rc.') && (!auto || eventName !== 'push' || attempt !== 1)) ||
       !/^[a-f0-9]{40}$/.test(sha) || !Number.isSafeInteger(runId) || runId < 1 ||
       !Number.isSafeInteger(build) || build < 1 || !Number.isSafeInteger(attempt) || attempt < 1 ||
       (!auto && (attempt !== 1 || triggeringActor !== actor)) ||

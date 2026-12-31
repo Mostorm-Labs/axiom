@@ -3,6 +3,7 @@
 Facts must come from trusted current-attempt GitHub job results. Evaluation is
 read-only and cannot start jobs, access signing identities, or publish anything.
 """
+from tools.release import candidate_refs
 import re
 
 
@@ -27,8 +28,7 @@ def valid_identity(identity):
                 and type(identity["build"]) is int and identity["build"] > 0
                 and isinstance(sha, str) and bool(re.fullmatch("[0-9a-f]{40}", sha))
                 and identity["main_contains_sha"] is True and identity["tag_sha"] == sha
-                and isinstance(ref, str) and bool(re.fullmatch(r"refs/tags/v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}", ref))
-                and identity["version"] == ref.removeprefix("refs/tags/v"))
+                and isinstance(identity["version"], str) and candidate_refs.full_ref(ref, identity["version"]))
     except (KeyError, TypeError):
         return False
 

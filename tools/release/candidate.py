@@ -1,4 +1,5 @@
 """Bind positive-Build producer evidence to this run, its configuration and final bytes."""
+from tools.release import candidate_refs
 import hashlib
 import json
 import os
@@ -140,7 +141,7 @@ def inspect(role, env=os.environ, root=ROOT):
                         and not env.get("AXIOM_STORE_TOKEN"))))
     require(tuple(env[k] for k in ("RUNNER_OS", "RUNNER_ARCH", "GITHUB_JOB")) == HOSTS[role]
             and (manual_apple or ((release(env) if role == "windows" else (trusted(env) or (role == "web" and automatic_web(env)) or (role == "apple" and apple_release(env))))
-                 and env["GITHUB_REF"] == "refs/tags/v" + build["version"]))
+                 and candidate_refs.full_ref(env["GITHUB_REF"], build["version"])))
             and env["GITHUB_RUN_NUMBER"] == str(build["buildNumber"]) and build["buildNumber"] > 0,
             "Wrong protected producer or Build")
     out = root / "out"
@@ -167,7 +168,7 @@ def validate_receipts(needs, env):
     run, sha, tag = (env["GITHUB_" + k] for k in ("RUN_ID", "SHA", "REF"))
     build = read_identity(ROOT, env)
     automatic = automatic_handoff(env)
-    require((trusted(env) or automatic) and tag == "refs/tags/v" + build["version"]
+    require((trusted(env) or automatic) and candidate_refs.full_ref(tag, build["version"])
             and env["GITHUB_RUN_NUMBER"] == str(build["buildNumber"]) and build["buildNumber"] > 0
             and re.fullmatch("[1-9][0-9]*", run) and re.fullmatch("[a-f0-9]{40}", sha), "Wrong candidate")
     attempt = env['GITHUB_RUN_ATTEMPT']

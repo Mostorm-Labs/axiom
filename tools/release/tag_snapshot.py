@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 
-from tools.release import fixed_config, pagination, registry_preflight, retry_event, tag_admission, version_pr
+from tools.release import candidate_refs, fixed_config, pagination, registry_preflight, retry_event, tag_admission, version_pr
 
 
 
@@ -30,7 +30,12 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
                        attempt=event["attempt"], sha=event["sha"], deleted=event["deleted"], forced=event["forced"])
         retry_event.validate(context['event'], context['sha'], event.get('dispatch_inputs'))
         tag = context["ref"].removeprefix("refs/tags/")
-        if not re.fullmatch("v" + tag_admission.SEMVER, tag):
+        candidate = '-rc.' in tag
+        if candidate:
+            version = candidate_refs.version_of(context['ref'])
+            if context['event'] != 'push' or context['attempt'] != 1:
+                raise ValueError('Use a new candidate for a fresh Build')
+        elif not re.fullmatch("v" + tag_admission.SEMVER, tag):
             raise ValueError("Invalid version tag")
         if (context["event"] not in ("push", "workflow_dispatch") or context["repository"] != tag_admission.REPOSITORY
                 or context["repository_id"] != tag_admission.REPOSITORY_ID
@@ -77,20 +82,26 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
         main = api("branches/main")["commit"]["sha"]
         for source in {context["sha"], event["control_sha"]}:
             require_ancestor(api, source, main)
-        pulls = pagination.collect(api, "commits/" + context["sha"] + "/pulls?per_page=100")
-        if len(pulls) != 1:
-            raise ValueError("Expected one associated version PR")
-        pr = api("pulls/" + str(pulls[0]["number"]))
-        head = pr["head"]["sha"]
-        runs = pagination.collect(api, "actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha="
-                                  + head + "&per_page=100", "workflow_runs")
-        run = version_release.latest_verification({"workflow_runs": runs, "total_count": len(runs)},
-                                                  pr["number"], pr["base"]["sha"])
-        parts = run["display_title"].split()
-        if (len(parts) != 7 or parts[:3] != ["verify", "#" + str(pr["number"]), "main"]
-                or parts[3] != pr["base"]["sha"] or not re.fullmatch(tag_admission.SHA, parts[4])
-                or not parts[5].isdigit() or parts[6] != "linux"):
-            raise ValueError("Invalid PR validation identity")
+        if candidate:
+            if (run['head_branch'] != tag or run['status'] not in ('in_progress', 'queued')
+                    or len(matches) != 1):
+                raise ValueError('Candidate run or target mismatch')
+            candidate_refs.selected(api, tag, context['sha'])
+        else:
+            pulls = pagination.collect(api, "commits/" + context["sha"] + "/pulls?per_page=100")
+            if len(pulls) != 1:
+                raise ValueError("Expected one associated version PR")
+            pr = api("pulls/" + str(pulls[0]["number"]))
+            head = pr["head"]["sha"]
+            runs = pagination.collect(api, "actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha="
+                                      + head + "&per_page=100", "workflow_runs")
+            run = version_release.latest_verification({"workflow_runs": runs, "total_count": len(runs)},
+                                                      pr["number"], pr["base"]["sha"])
+            parts = run["display_title"].split()
+            if (len(parts) != 7 or parts[:3] != ["verify", "#" + str(pr["number"]), "main"]
+                    or parts[3] != pr["base"]["sha"] or not re.fullmatch(tag_admission.SHA, parts[4])
+                    or not parts[5].isdigit() or parts[6] != "linux"):
+                raise ValueError("Invalid PR validation identity")
         environments = {}
         names = tag_admission.FIXED_ENVIRONMENTS + (tag_admission.OPTIONAL_ENVIRONMENTS if event.get('mosapi_enabled') is True else ())
         for name in names:
@@ -105,11 +116,15 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
         for name in ('axiom-release-preflight', 'axiom-release-publish'):
             registry_preflight.verify_namespaces(api, name, configured)
         statuses = registry_check(packages, "")
-        result = tag_admission.admit(context=context, tag_object=tag_object, main_sha=main, main_contains_sha=True, version=tag[1:],
-                                     tested=parts[4], checks=run["id"], environment=environment,
-                                     policies=policy, releases=releases, package_status=statuses,
-                                     evidence_fn=lambda sha, tested, checks, version: version_release.evidence(
-                                         sha, tested, checks, version, api=api))
+        if candidate:
+            candidate_refs.unoccupied(packages, statuses, releases, version)
+            result = dict(version=version, sha=context['sha'], candidate=tag)
+        else:
+            result = tag_admission.admit(context=context, tag_object=tag_object, main_sha=main, main_contains_sha=True, version=tag[1:],
+                                         tested=parts[4], checks=run["id"], environment=environment,
+                                         policies=policy, releases=releases, package_status=statuses,
+                                         evidence_fn=lambda sha, tested, checks, version: version_release.evidence(
+                                             sha, tested, checks, version, api=api))
         current_main = api("branches/main")["commit"]["sha"]
         for source in {context["sha"], event["control_sha"]}:
             require_ancestor(api, source, current_main)

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 
+from tools.release import candidate_refs
 from tools.release import (batch_manifest, notification_guard, notification_status, package_inventory,
                            parallel_policy, recovery_state, upload_resume, wecom_release)
 
@@ -90,7 +91,7 @@ def main(environ):
     try:
         message_env = dict(environ, CHANNEL='full')
         message_env.pop('WECOM_ROBOTS_KEY', None)
-        message_env.update(GITHUB_SHA=identity['sha'], GITHUB_REF_NAME=identity['ref'].removeprefix('refs/tags/'),
+        message_env.update(GITHUB_SHA=identity['sha'], GITHUB_REF_NAME=candidate_refs.release_tag(identity),
                            GITHUB_RUN_ID=str(identity['run']), GITHUB_RUN_NUMBER=str(identity['build']))
         message = wecom_release.release_message(message_env)
     finally:

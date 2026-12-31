@@ -4,6 +4,7 @@ The caller must derive facts from the live same-run workflow and pass a token
 that can list draft releases. The write callback is deliberately narrow and
 is not connected to the production workflow.
 """
+from tools.release import candidate_refs
 from tools.release import batch_manifest, parallel_policy, recovery_state, upload_resume
 
 
@@ -12,7 +13,7 @@ def preflight(*, identity, facts, digests, expected, api, artifact_bytes, asset_
     if not parallel_policy.ready('publish', identity, facts):
         raise ValueError('Unverified release run')
     recovery_state.tag_ref(identity, api)
-    tag = identity['ref'].removeprefix('refs/tags/')
+    tag = candidate_refs.release_tag(identity)
     matches = [item for item in recovery_state.items(api, 'releases') if item['tag_name'] == tag]
     if len(matches) > 1:
         raise ValueError('Ambiguous release')
@@ -32,7 +33,7 @@ def establish(*, identity, facts, digests, expected, api, artifact_bytes, asset_
         data = batch_manifest.contents(identity, digests, expected)
         recovery_state.authenticate_manifest(identity, digests, expected, api, artifact_bytes, data)
         before = recovery_state.tag_ref(identity, api)
-        tag = identity['ref'].removeprefix('refs/tags/')
+        tag = candidate_refs.release_tag(identity)
         releases = recovery_state.items(api, 'releases')
         matches = [item for item in releases if item['tag_name'] == tag]
         if len(matches) > 1:

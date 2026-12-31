@@ -3,6 +3,7 @@ import http.client
 import json
 import re
 
+from tools.release import candidate_refs
 from tools.release import batch_manifest, parallel_policy
 
 
@@ -15,7 +16,7 @@ class GitHubDraft:
     def create(self, identity, data):
         if not parallel_policy.valid_identity(identity):
             raise ValueError('Invalid draft identity')
-        tag = identity['ref'].removeprefix('refs/tags/')
+        tag = candidate_refs.release_tag(identity)
         payload = dict(tag_name=tag, target_commitish=identity['sha'], draft=True, prerelease=False,
                        name=f"Axiom SDK {identity['version']}.{identity['build']}",
                        body=batch_manifest.release_body(identity, data))

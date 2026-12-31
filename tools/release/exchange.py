@@ -1,4 +1,5 @@
 """One encrypted Actions artifact per role. Only the verified digest map crosses jobs."""
+from tools.release import candidate_refs
 import hashlib
 import http.client
 import json
@@ -164,7 +165,7 @@ def automatic_publisher(e):
 
 def automatic_recovery(e):
     """Authenticate the live recovery job and return its original batch identity."""
-    if (e.get('AXIOM_AUTO_RECOVERY') != 'true' or e.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'
+    if (e.get('AXIOM_AUTO_RECOVERY') != 'true' or e.get('GITHUB_EVENT_NAME') not in ('push', 'workflow_dispatch')
             or e.get('GITHUB_JOB') != 'resume'):
         return None
     from tools.release import recovery_admission
@@ -199,7 +200,7 @@ def binding(role, files):
             and re.fullmatch('[1-9][0-9]*', attempt) and (attempt == '1' or auto)
             and (e.get('GITHUB_REF_PROTECTED') == 'true' or auto)
             and (e['GITHUB_EVENT_NAME'] == 'push' or manual_windows or manual_apple or auto)
-            and (re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', tag)
+            and (re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', tag) or (auto and candidate_refs.full_ref(tag))
                  or (manual_apple and tag == 'refs/heads/main'))
             and e['GITHUB_WORKFLOW_REF'] == REPO + '/.github/workflows/sdk-preview-release.yml@' + tag
             and re.fullmatch('[1-9][0-9]*', run) and re.fullmatch('[0-9a-f]{40}', sha)

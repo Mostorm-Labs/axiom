@@ -60,6 +60,23 @@ class VersionIdentityTest(unittest.TestCase):
             self.assertEqual(manifest['version'], '1.3.4')
             self.assertEqual(manifest['buildNumber'], 1234)
 
+    def test_candidate_build_uses_workflow_counter_not_rc_or_promotion(self):
+        from tools.release.version_identity import ci_build_number, identity, regression_check, require_fresh_build
+        env = dict(AXIOM_REGRESSION_SHA='a'*40, GITHUB_SHA='a'*40, GITHUB_RUN_ATTEMPT='1',
+                   GITHUB_REPOSITORY_ID='1306396623', GITHUB_REPOSITORY='Mostorm-Labs/axiom',
+                   GITHUB_EVENT_NAME='push', GITHUB_ACTOR='luckievan', GITHUB_RUN_NUMBER='258')
+        for tag in ('v2.12.7-rc.4','web-v2.12.7-rc.4'):
+            ref = 'refs/tags/' + tag
+            source = env | {'GITHUB_REF':ref, 'GITHUB_WORKFLOW_REF':'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@'+ref}
+            self.assertTrue(regression_check(source))
+            self.assertEqual(identity('2.12.7',ci_build_number(source))['displayVersion'],'2.12.7.258')
+            self.assertNotEqual(ci_build_number(source),4)  # rc ordinal
+            self.assertNotEqual(ci_build_number(source),999)  # later promotion or recovery run
+            with self.assertRaises(ValueError): require_fresh_build(source | {'GITHUB_RUN_ATTEMPT':'2','AXIOM_AUTO_PRODUCER':'true'})
+            self.assertFalse(regression_check(source | {'GITHUB_WORKFLOW_REF':'other'}))
+        self.assertFalse(regression_check(env | {'GITHUB_REF':'refs/tags/v2.12.7-rc.01',
+            'GITHUB_WORKFLOW_REF':'Mostorm-Labs/axiom/.github/workflows/sdk-preview-release.yml@refs/tags/v2.12.7-rc.01'}))
+
     def test_recompile_requires_a_new_run_but_upload_retry_keeps_identity(self):
         from tools.release.version_identity import ci_build_number, require_fresh_build
         self.assertEqual(ci_build_number({'GITHUB_RUN_NUMBER': '71'}), 71)

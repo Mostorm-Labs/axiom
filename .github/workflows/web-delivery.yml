@@ -1,0 +1,75 @@
+name: Deliver original Web candidate
+on:
+  push:
+    tags: ['web-v[0-9]+.[0-9]+.[0-9]+']
+
+permissions: {}
+concurrency:
+  group: axiom-formal-publication
+  cancel-in-progress: false
+
+jobs:
+  deliver:
+    name: Publish Web candidate
+    if: github.ref_protected && github.repository_id == '1306396623'
+    runs-on: ubuntu-24.04
+    environment: axiom-release-publish
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prepare pinned tools
+        run: |
+          set -euo pipefail
+          python3 -I -B tools/release/age_tool.py prepare
+          python3 tools/bootstrap_deps.py --node
+          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+      - name: Publish and read back original Web package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AXIOM_EXPECTED_RECIPIENT: ${{ vars.AXIOM_RELEASE_RECIPIENT }}
+          AXIOM_SEALED_IDENTITY: ${{ secrets.AXIOM_RELEASE_IDENTITY }}
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+        run: python3 -m tools.release.web_candidate deliver
+      - name: Remove Web delivery staging
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/axiom-age"
+          test ! -e "$RUNNER_TEMP/axiom-age"
+
+  notify:
+    needs: deliver
+    if: needs.deliver.result == 'success'
+    runs-on: ubuntu-24.04
+    environment: axiom-release-notify
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Notify the original Web batch at most once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WECOM_ROBOTS_KEY: ${{ secrets.WECOM_ROBOTS_KEY }}
+        run: python3 -m tools.release.web_candidate notify
+
+  complete:
+    if: always()
+    needs: [deliver, notify]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - env:
+          DELIVERED: ${{ needs.deliver.result }}
+          NOTIFIED: ${{ needs.notify.result }}
+        run: test "$DELIVERED/$NOTIFIED" = success/success

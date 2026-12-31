@@ -22,6 +22,32 @@ def require(ok):
 def publication(run_id, api, *, recovery):
     require(isinstance(run_id, str) and re.fullmatch('[1-9][0-9]*', run_id))
     run = api('actions/runs/' + run_id)
+    if run.get('path') == '.github/workflows/web-delivery.yml':
+        # The formal workflow has a different counter. Even after artifact expiry,
+        # authenticate the original successful readback and the protected binding.
+        from tools.release import candidate_refs, candidate_run
+        sha, tag, attempt = run['head_sha'], run['head_branch'], run['run_attempt']
+        require(run['id'] == int(run_id) and run['event'] == 'push'
+                and type(attempt) is int and attempt > 0 and re.fullmatch('web-v'+web_formal.SEMVER, tag)
+                and re.fullmatch('[0-9a-f]{40}', sha)
+                and run['repository']['id'] == run['head_repository']['id'] == tag_admission.REPOSITORY_ID
+                and (run['status'] == 'completed' if recovery else run['status'] in ('in_progress', 'queued')))
+        version_release.run_actors(api, dict(actor=run['actor']['login'], actor_id=run['actor']['id'],
+                                            triggering_actor=run['triggering_actor']['login']), run)
+        main = api('branches/main')
+        require(main['protected'] is True and trusted_run.ancestor(api, sha, main['commit']['sha']))
+        winner = candidate_refs.promoted(api, tag, sha)
+        original = api(f'actions/runs/{winner.run}/attempts/{winner.attempt}')
+        require(original['id'] == winner.run and original['run_attempt'] == winner.attempt == 1
+                and original['event'] == 'push' and original['path'] == candidate_run.WORKFLOW
+                and original['head_branch'] == winner.candidate and original['head_sha'] == sha
+                and original['repository']['id'] == original['head_repository']['id'] == tag_admission.REPOSITORY_ID
+                and original['status'] == 'completed' and original['conclusion'] == 'success'
+                and original['run_number'] == winner.build)
+        jobs = recovery_state.items(api, f'actions/runs/{run_id}/attempts/{attempt}/jobs', 'jobs')
+        candidate_run.job_success(jobs, 'Publish Web candidate',
+            ['Publish and read back original Web package', 'Remove Web delivery staging'], run)
+        return dict(run=winner.run, sha=sha, build=winner.build, version=winner.version)
     sha, build = run['head_sha'], run['run_number']
     require(run['id'] == int(run_id) and run['run_attempt'] == 1
             and run['path'] == web_formal.WORKFLOW and run['event'] == 'workflow_dispatch'
