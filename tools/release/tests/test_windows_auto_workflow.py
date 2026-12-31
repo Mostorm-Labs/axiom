@@ -34,18 +34,22 @@ function global:python {
     $global:LASTEXITCODE = if ($env:FAKE_SUCCEED -ceq 'true') { 0 } else { 1 }
 }
 $ok = $false
-try { . $env:TEST_STEP; $ok = $true } catch {}
+try { . $env:TEST_STEP; $ok = $true } catch {
+    if ($_.Exception.Message -ceq 'wrong scope') { Write-Output 'failure=scope' }
+    else { Write-Output ('failure-type=' + $_.Exception.GetType().Name) }
+}
 if ($script:calls -ne 1) { exit 13 }
 if (Test-Path Env:GH_TOKEN) { exit 11 }
 if (($env:FAKE_SUCCEED -ceq 'true') -ne $ok) { exit 12 }
 ''')
             output = root/'github-env'
-            env = os.environ | dict(GITHUB_WORKSPACE=str(root), AXIOM_WINDOWS_RUN_ROOT=str(root), GITHUB_RUN_ID='42', GITHUB_RUN_NUMBER='17',
+            env = os.environ | dict(GITHUB_WORKSPACE=str(root), AXIOM_WINDOWS_RUN_ROOT=str(root), GITHUB_RUN_ID='42', GITHUB_RUN_NUMBER='17', GITHUB_RUN_ATTEMPT='1',
                 GITHUB_SHA='a'*40, GITHUB_REF='refs/tags/v3.1.0', GITHUB_ENV=str(output),
                 AXIOM_AUTO_WINDOWS='true', ADMISSION_TOKEN='synthetic-token', TEST_STEP=str(step),
                 FAKE_SUCCEED=str(succeed).lower())
-            subprocess.run([PWSH, '-NoProfile', '-NonInteractive', '-File', str(wrapper)],
-                           check=True, env=env, capture_output=True, text=True, timeout=15)
+            result = subprocess.run([PWSH, '-NoProfile', '-NonInteractive', '-File', str(wrapper)],
+                                    check=False, env=env, capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout)
             return output.read_text(encoding='utf-8-sig') if output.exists() else ''
 
     def test_success_writes_bound_proof_and_discards_token(self):
