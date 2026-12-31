@@ -14,34 +14,44 @@ PWSH = shutil.which('pwsh')
 
 @unittest.skipUnless(PWSH, 'PowerShell is required for the CI-01 wrapper fixture')
 class AutomaticWindowsWorkflow(unittest.TestCase):
-    def run_step(self, succeed):
+    def run_step(self, succeed, initial=False):
         text = (ROOT/'.github/workflows/sdk-execute.yml').read_text()
-        body = text.split('      - &admit\n', 1)[1].split('        run: |\n', 1)[1].split('\n      - ', 1)[0]
+        marker = ('      - name: Verify CI-01 source and admission (shadow)\n' if initial else '      - &admit\n')
+        body = text.split(marker, 1)[1].split('        run: |\n', 1)[1].split('\n      - ', 1)[0]
         script = '\n'.join(line[10:] for line in body.splitlines())+'\n'
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root/'g42').mkdir()
+            (root/'g42'/'axiom-synthetic-admission-marker').touch()
             step = root/'step.ps1'
             step.write_text(script)
             wrapper = root/'wrapper.ps1'
             wrapper.write_text(r'''
+$script:calls = 0
 function global:python {
-    if ($env:GH_TOKEN -cne 'synthetic-token' -or $env:ADMISSION_TOKEN -or
-        (Get-Location).Path -cne (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'g42')) { throw 'wrong scope' }
+    $script:calls++
+    if ($env:GH_TOKEN -cne 'synthetic-token') { throw 'bad token' }
+    if ($env:ADMISSION_TOKEN) { throw 'old token retained' }
+    if (!(Test-Path -LiteralPath (Join-Path (Get-Location).Path 'axiom-synthetic-admission-marker') -PathType Leaf)) { throw 'bad location' }
     $global:LASTEXITCODE = if ($env:FAKE_SUCCEED -ceq 'true') { 0 } else { 1 }
 }
 $ok = $false
-try { . $env:TEST_STEP; $ok = $true } catch {}
+try { . $env:TEST_STEP; $ok = $true } catch {
+    if ($_.Exception.Message -cin @('bad token','old token retained','bad location')) { Write-Output ('failure=' + $_.Exception.Message) }
+    else { Write-Output ('failure-type=' + $_.Exception.GetType().Name) }
+}
+if ($script:calls -ne 1) { exit 13 }
 if (Test-Path Env:GH_TOKEN) { exit 11 }
 if (($env:FAKE_SUCCEED -ceq 'true') -ne $ok) { exit 12 }
 ''')
             output = root/'github-env'
-            env = os.environ | dict(GITHUB_WORKSPACE=str(root), AXIOM_WINDOWS_RUN_ROOT=str(root), GITHUB_RUN_ID='42', GITHUB_RUN_NUMBER='17',
+            env = os.environ | dict(GITHUB_WORKSPACE=str(root), AXIOM_WINDOWS_RUN_ROOT=str(root), GITHUB_RUN_ID='42', GITHUB_RUN_NUMBER='17', GITHUB_RUN_ATTEMPT='1',
                 GITHUB_SHA='a'*40, GITHUB_REF='refs/tags/v3.1.0', GITHUB_ENV=str(output),
                 AXIOM_AUTO_WINDOWS='true', ADMISSION_TOKEN='synthetic-token', TEST_STEP=str(step),
                 FAKE_SUCCEED=str(succeed).lower())
-            subprocess.run([PWSH, '-NoProfile', '-NonInteractive', '-File', str(wrapper)],
-                           check=True, env=env, capture_output=True, text=True, timeout=15)
+            result = subprocess.run([PWSH, '-NoProfile', '-NonInteractive', '-File', str(wrapper)],
+                                    check=False, env=env, capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout)
             return output.read_text(encoding='utf-8-sig') if output.exists() else ''
 
     def test_success_writes_bound_proof_and_discards_token(self):
@@ -53,6 +63,15 @@ if (($env:FAKE_SUCCEED -ceq 'true') -ne $ok) { exit 12 }
 
     def test_failed_admission_emits_no_proof(self):
         self.assertEqual(self.run_step(False), '')
+
+    def test_initial_step_admits_once_and_preserves_failure(self):
+        self.assertIn('CI01_ADMITTED=42/', self.run_step(True, initial=True))
+        self.assertEqual(self.run_step(False, initial=True), '')
+        text = (ROOT/'.github/workflows/sdk-execute.yml').read_text()
+        block = text.split('      - name: Verify CI-01 source and admission (shadow)\n', 1)[1]
+        block = block.split('      - name: Check tools, active console', 1)[0]
+        self.assertNotIn('      - &admit', block)
+        self.assertNotIn('      - *admit', block)
 
 
 if __name__ == '__main__':
