@@ -137,6 +137,16 @@ try {
   independent.dispose();
   const clipboardWithoutOverlay=b.copySelection();
   assert(equal(clipboardWithOverlay.bytes,clipboardWithoutOverlay.bytes),'clipboard excludes overlays');
+  const visibilityLayer=b.overlays.createLayer();
+  assert(visibilityLayer.set({id:'visible',type:'highlight',ids:[id],color:'#00ee00'}).status==='accepted','visibility probe accepted');
+  await until(()=>green(b,130,40),'visibility probe initially visible');
+  const visibility=b.multi.read(), field=visibility.properties['1'];
+  assert(field?.available && field.eligible.includes(id),'visibility property available');
+  await b.multi.setProperty(1,{type:'boolean',value:false},visibility.stamp,field.eligible);
+  await until(()=>!green(b,130,40),'hidden object omitted');
+  await b.undo();await until(()=>green(b,130,40),'hidden object restored');
+  assert(green(b,130,40),'highlight follows visibility and undo');
+  visibilityLayer.dispose();
   layer.dispose();assert(layer.clear().status==='inactive','disposed inactive');
   const late=a.overlays.createLayer();
   const close=async runtime=>{for(let i=0;i<100;i++){try{await runtime.close();return;}catch(e){if(e.code!=='BUSY')throw e;await pause();}}throw Error('close remained busy');};
