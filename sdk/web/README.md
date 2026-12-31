@@ -1393,9 +1393,26 @@ Create explicit layers with `runtime.overlays.createLayer()`. Each layer accepts
 `set({type:'cursor', id, color, position, label?})`, `set({type:'highlight', id,
 color, ids, label?})`, and `set({type:'bounds', id, color, bounds, label?})`.
 Coordinates are world coordinates; colors are `#RRGGBB` and labels are plain text.
-Highlights draw object bounds, following the indexed root IDs as the scene changes;
-missing or hidden objects are skipped until visible. Zero-width or zero-height bounds
-are accepted. Marks do not participate in hit testing or document operations.
+Highlights follow the indexed root IDs as the scene changes. Rectangles, ellipses,
+triangles, diamonds and parallelograms use their shape edges, including object and
+parent transforms. Vector paths, supported strokes and connectors use the native
+visible geometry, and a group uses its descendants' contours. Text, images and tables
+use the same local visual boundary as native selection. Objects without an available
+exact contour fall back individually to their world bounds. Fallback includes erased
+or sketch-styled basic shapes, unsupported stroke formats, geometry operations that
+cannot be resolved, compact or legacy strokes above 512 knots or samples, vector
+paths or brush outlines above 8,192 commands or points, dab strokes above 512 dabs,
+and more than 256 erase masks. For compact ink, exact outlines currently cover
+round algorithm versions 1 and 2 and round/marker version 4; other versions fall
+back. Missing or hidden objects
+are skipped until visible. Zero-width or zero-height bounds are accepted. Marks do
+not participate in hit testing or document operations.
+
+Highlights of the same object in different marks or layers use separate screen-space
+outline bands. Labels wrap to at most three lines and are shortened with an ellipsis
+when necessary. Their placement avoids other labels and cursor tips and stays inside
+the viewport. If no non-overlapping position is available, the label is omitted for
+that frame; the mark itself remains visible.
 
 `set` replaces the whole mark with that ID in its layer, including across types.
 Input is copied; invalid input leaves the previous mark intact. `remove(id)`, `clear()`

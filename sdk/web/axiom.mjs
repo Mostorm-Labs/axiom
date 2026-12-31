@@ -720,6 +720,19 @@ export async function createRuntime({mount, documentId, restore, initialResource
     for(const c of [canonical,preview]){c.addEventListener('webglcontextlost',contextLost);c.addEventListener('webglcontextrestored',contextRestored);}
     const inputCleanup=disposeInput;disposeInput=()=>{window.removeEventListener('blur',clearHover);inputCleanup();for(const c of [canonical,preview]){c.removeEventListener('webglcontextlost',contextLost);c.removeEventListener('webglcontextrestored',contextRestored);}};
     observer=new ResizeObserver(requestResize);observer.observe(mount);
+    // DPR can change without a CSS-size change (for example, moving between displays).
+    let dprMedia;
+    const onDprChange=()=>{watchDpr();requestResize();};
+    const watchDpr=()=>{
+      dprMedia?.removeEventListener('change',onDprChange);
+      dprMedia=window.matchMedia(`(resolution: ${devicePixelRatio||1}dppx)`);
+      dprMedia.addEventListener('change',onDprChange);
+    };
+    watchDpr();window.addEventListener('resize',requestResize);
+    const cleanupBeforeDpr=disposeInput;disposeInput=()=>{
+      window.removeEventListener('resize',requestResize);
+      dprMedia?.removeEventListener('change',onDprChange);cleanupBeforeDpr();
+    };
     const control=async args=>{
       const selected=['size','transform','delete','lock','visible','unlock','order'].includes(args.kind)||(args.kind==='appearance'&&args.selected!==false);
       const stamp=selected?call('state').value:null;

@@ -20,7 +20,7 @@ try {
   const startupOnly = mode === 'startup-progress', fontsOnly = mode === 'fonts';
   const pointerOnly = mode === 'pointer-capture', managedOnly = mode === 'managed-fonts';
   const programmaticOnly = mode === 'programmatic-ink';
-  const overlayOnly = mode === 'overlay-bounds' || mode === 'overlay-bounds-dpr2';
+  const overlayOnly = mode === 'overlay-bounds' || mode === 'overlay-bounds-dpr2' || mode === 'overlay-contours' || mode === 'overlay-contours-dpr2' || mode === 'overlay-layout' || mode === 'overlay-layout-dpr2' || mode === 'overlay-layout-dpr-change';
   const overlayDemo = mode === 'overlay-demo';
   const overlayPerf = mode === 'overlay-performance';
   const startupFixture = startupOnly ? createStartupProgressFixture(await fs.readFile(path.join(files, 'axiom.wasm'))) : null;
@@ -40,6 +40,11 @@ try {
     'programmatic-ink': './programmatic_ink.html',
     'overlay-bounds': './overlay_bounds.html',
     'overlay-bounds-dpr2': './overlay_bounds.html',
+    'overlay-contours': './overlay_contours.html',
+    'overlay-contours-dpr2': './overlay_contours.html',
+    'overlay-layout': './overlay_layout.html',
+    'overlay-layout-dpr2': './overlay_layout.html',
+    'overlay-layout-dpr-change': './overlay_layout.html',
     'overlay-demo': '../../demos/web/overlay.html',
     'overlay-performance': './overlay_performance.html',
   }[mode] ?? './browser.html';
@@ -83,8 +88,20 @@ try {
   observation={consumer:files,exceptions:errors,consoleErrors,browserVersion,startup:started.diagnostics()};
   await send('Runtime.enable');await send('Page.enable');
   if(programmaticOnly)await send('Emulation.setDeviceMetricsOverride',{width:900,height:700,deviceScaleFactor:1,mobile:false});
-  if(mode==='overlay-bounds-dpr2')await send('Emulation.setDeviceMetricsOverride',{width:1200,height:800,deviceScaleFactor:2,mobile:false});
-  await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/${programmaticOnly&&process.env.AXIOM_193_AXIS_BUNDLE?'?axis=1':''}`});
+  if(mode==='overlay-bounds-dpr2'||mode==='overlay-contours-dpr2'||mode==='overlay-layout-dpr2')await send('Emulation.setDeviceMetricsOverride',{width:1200,height:800,deviceScaleFactor:2,mobile:false});
+  await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/${programmaticOnly&&process.env.AXIOM_193_AXIS_BUNDLE?'?axis=1':mode==='overlay-layout-dpr-change'?'?dprChange=1':''}`});
+  if(mode==='overlay-layout-dpr-change') {
+    let ready=false;
+    for(let i=0;i<600;i++) {
+      const r=await send('Runtime.evaluate',{expression:'globalThis.overlayDprReady===true',returnByValue:true});
+      if(r.result.value){ready=true;break;}await delay(100);
+    }
+    if(!ready)throw Error('overlay DPR-change fixture did not become ready');
+    await send('Emulation.setDeviceMetricsOverride',{width:1200,height:800,deviceScaleFactor:2,mobile:false});
+    // CDP's device-scale emulation does not emit the native display-change
+    // notification on all headless platforms; simulate the window event.
+    await send('Runtime.evaluate',{expression:"window.dispatchEvent(new Event('resize'))"});
+  }
   let result;
   if(pointerOnly) result=await verifyPointerCapture(send);
   else if(overlayDemo) {

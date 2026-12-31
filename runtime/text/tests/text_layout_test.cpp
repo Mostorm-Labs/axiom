@@ -84,6 +84,13 @@ int main() {
     assert(!missing->diagnostics.empty() && missing->runs.empty());
     resources.publish(latin.value, load(G47_LATIN_FONT));
     resources.publish(latinWithCjk.value, load(G47_LATIN_FONT));
+    const std::string overlayText="A long temporary label with enough words to wrap over several lines and be truncated cleanly at the final line without losing its readable beginning.";
+    const auto overlay=layout.resolveTemporaryOverlayLabel(overlayText,100);
+    assert(overlay && overlay->diagnostics.empty() && overlay->lines.size()==3 && overlay->overflow);
+    assert(!overlay->runs.empty() && overlay->localBounds.right<=100.5F);
+    assert(layout.resolveTemporaryOverlayLabel(overlayText,100)==overlay);
+    const auto narrower=layout.resolveTemporaryOverlayLabel(overlayText,70);
+    assert(narrower->lines.size()==3 && narrower->overflow && narrower->localBounds.right<=70.5F);
     const auto latinOnly = layout.resolve(id, content("Canvas A9", latinWithCjk));
     assert(latinOnly->diagnostics.empty() && !latinOnly->runs.empty());
     const auto mixedWithFallback = content("Canvas \xe6\x98\xaf", latinWithCjk);

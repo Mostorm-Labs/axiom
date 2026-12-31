@@ -1,0 +1,70 @@
+<!doctype html><meta charset="utf-8"><title>Overlay layout verification</title>
+<style>#board{width:400px;height:300px}</style><div id="board"></div><pre id="result">PENDING</pre>
+<script type="module">
+import {createRuntime} from './axiom.mjs';
+const results=[],errors=[];
+const assert=(v,m)=>{if(!v)throw Error(m);results.push(m);};
+const pause=()=>new Promise(r=>setTimeout(r,50));
+const until=async(fn,label)=>{for(let i=0;i<200;i++){if(fn())return;await pause();}throw Error('timeout '+label);};
+try {
+ const runtime=await createRuntime({mount:document.getElementById('board'),permission:'localSingleUser',onError:e=>errors.push(String(e))});
+ const canvas=runtime.canvas,gl=canvas.getContext('webgl2');let d=devicePixelRatio||1;
+ const pixels=()=>{const f=gl.getParameter(gl.FRAMEBUFFER_BINDING),a=new Uint8Array(canvas.width*canvas.height*4);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,a);gl.bindFramebuffer(gl.FRAMEBUFFER,f);return a;};
+ // A 1 CSS-pixel antialiased border blends with white at DPR 1.
+ const matches=(p,i,color)=>color==='red'?p[i]>200&&p[i+1]<190&&p[i+2]<190:color==='green'?p[i]<190&&p[i+1]>150&&p[i+2]<190:p[i]<190&&p[i+1]<190&&p[i+2]>200;
+ const at=(p,x,y,color)=>{const X=Math.floor(x*d),Y=canvas.height-1-Math.floor(y*d);return matches(p,(Y*canvas.width+X)*4,color);};
+ const shape=await runtime.createShape({kind:'rectangle',bounds:{x:100,y:100,width:100,height:60}});
+ const one=runtime.overlays.createLayer(),two=runtime.overlays.createLayer();
+ one.set({id:'focus',type:'highlight',ids:[shape.objectId],color:'#ee1122'});
+ two.set({id:'focus',type:'highlight',ids:[shape.objectId],color:'#00ee00'});
+ await until(()=>{const p=pixels();return at(p,150,99,'red')&&at(p,150,96,'green');},'separate highlight bands');
+ {const p=pixels();assert(at(p,150,99,'red')&&at(p,150,96,'green'),'same object shows two layer colors');}
+ one.remove('focus');await until(()=>{const p=pixels();return at(p,150,99,'green')&&!at(p,150,96,'red');},'remaining layer survives remove');
+ {const p=pixels();assert(at(p,150,99,'green')&&!at(p,150,96,'red'),'removing one layer preserves other');}
+ two.setVisible(false);await until(()=>!at(pixels(),150,99,'green'),'hidden layer');
+ two.setVisible(true);await until(()=>at(pixels(),150,99,'green'),'restored layer');
+ assert(at(pixels(),150,99,'green'),'hidden layer restores its latest highlight');
+ one.dispose();two.dispose();
+ await runtime.deleteObjects({objectIds:[shape.objectId],generation:runtime.readState().generation});
+ const labels=runtime.overlays.createLayer();
+ const long='A long label with several words that wraps into multiple readable lines and ends with an ellipsis when space is exhausted.';
+ labels.set({id:'a',type:'cursor',position:{x:80,y:90},color:'#ee1122',label:long});
+ labels.set({id:'b',type:'cursor',position:{x:100,y:90},color:'#00aa33',label:long});
+ labels.set({id:'c',type:'cursor',position:{x:120,y:90},color:'#2233ee',label:long});
+ const components=(p,color)=>{
+  const w=canvas.width,h=canvas.height,seen=new Uint8Array(w*h),found=[];
+  for(let n=0;n<w*h;n++)if(!seen[n]&&matches(p,n*4,color)){
+   let stack=[n],l=w,r=0,t=h,b=0,count=0;seen[n]=1;
+   while(stack.length){const k=stack.pop(),x=k%w,y=Math.floor(k/w);l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);count++;
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const X=x+dx,Y=y+dy;if(X<0||X>=w||Y<0||Y>=h)continue;const j=Y*w+X;if(!seen[j]&&matches(p,j*4,color)){seen[j]=1;stack.push(j);}}
+   }
+   if((r-l)/d>35&&(b-t)/d>20&&count>30*d)found.push([l/d,(h-1-b)/d,(r+1)/d,(h-t)/d]);
+  }
+  return found.sort((a,b)=>(b[2]-b[0])*(b[3]-b[1])-(a[2]-a[0])*(a[3]-a[1]));
+ };
+ let boxes;
+ await until(()=>{const p=pixels();boxes=['red','green','blue'].map(c=>components(p,c)[0]);return boxes.every(Boolean);},'dense labels');
+ assert(boxes.every(b=>b[3]-b[1]>25),'long labels wrap into multiple lines');
+ const intersects=(a,b)=>a[0]<b[2]&&a[2]>b[0]&&a[1]<b[3]&&a[3]>b[1];
+ assert(!intersects(boxes[0],boxes[1])&&!intersects(boxes[0],boxes[2])&&!intersects(boxes[1],boxes[2]),'dense labels do not overlap: '+JSON.stringify(boxes));
+ const tips=[[77,87,98,111],[97,87,118,111],[117,87,138,111]];
+ assert(boxes.every(b=>tips.every(t=>!intersects(b,t))),'labels avoid cursor tips');
+ const first=JSON.stringify(boxes);await pause();const after=['red','green','blue'].map(c=>components(pixels(),c)[0]);
+ assert(JSON.stringify(after)===first,'label placement is stable across frames');
+ if (new URLSearchParams(location.search).has('dprChange')) {
+  globalThis.overlayDprReady=true;
+  try { await until(()=>devicePixelRatio===2&&canvas.width===800,'device pixel ratio change'); }
+  catch (e) { throw Error(`${e}; dpr=${devicePixelRatio}, canvas=${canvas.width}x${canvas.height}`); }
+  d=devicePixelRatio;
+  let resized;
+  await until(()=>{const p=pixels();resized=['red','green','blue'].map(c=>components(p,c)[0]);return resized.every(Boolean);},'labels after DPR change');
+  assert(resized.every((b,i)=>b.every((v,j)=>Math.abs(v-boxes[i][j])<=2)), 'label positions stay stable after DPR change');
+ }
+ labels.clear();labels.set({id:'edge',type:'cursor',position:{x:395,y:295},color:'#ee1122',label:long});
+ await until(()=>components(pixels(),'red').length>0,'edge label');
+ const edge=components(pixels(),'red')[0];assert(edge[0]>=0&&edge[1]>=0&&edge[2]<=400&&edge[3]<=300,'edge label remains in viewport');
+ await runtime.zoomAt(0,0,1.2);await runtime.panBy(-90,-70);await until(()=>components(pixels(),'red').length>0,'camera label');
+ assert(errors.length===0,'no runtime errors');labels.dispose();await runtime.close();
+ document.getElementById('result').textContent=JSON.stringify({status:'PASS',results});
+}catch(e){document.getElementById('result').textContent=JSON.stringify({status:'FAIL',results,error:String(e),errors});}
+</script>

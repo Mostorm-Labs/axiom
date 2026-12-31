@@ -439,6 +439,20 @@ std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveSectionT
     context.height=0;
     return resolveWithContext(id,display,context);
 }
+std::shared_ptr<const TextLayoutSnapshot> RichTextLayoutService::resolveTemporaryOverlayLabel(
+    std::string_view value, float width) {
+    semantic::RichTextContent display;
+    semantic::Paragraph paragraph;
+    paragraph.style.alignment=semantic::ParagraphAlignment::kLeft;
+    paragraph.style.line_height=1.2;
+    semantic::TextStyle style;style.font_size=14;style.weight=400;style.color={.15F,.2F,.25F,1};
+    style.font_resource_id=impl_->defaultFont();
+    paragraph.runs.push_back({sectionTitleDisplayLine(value),style});
+    display.document.paragraphs.push_back(std::move(paragraph));
+    display.layout=semantic::RichTextLayout{std::max(1.0F,width)};
+    auto context=impl_->context;context.width=std::max(1.0F,width);context.height=0;context.maxLines=3;
+    return resolveWithContext({},display,context);
+}
 void RichTextLayoutService::registerFont(FontResourceDescriptor d) { impl_->descriptors[d.resourceId.value]=std::move(d); }
 void RichTextLayoutService::setPresentationFont(semantic::ResourceId font) {
     impl_->presentationFont = font;

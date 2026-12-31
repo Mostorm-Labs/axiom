@@ -221,10 +221,23 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   bool temporaryOverlaysDirty_ = false;
   std::uint64_t temporaryOverlaySceneRevision_ = 0;
   std::uint64_t temporaryOverlayResourceEpoch_ = 0;
-  struct TemporaryLabelCache { std::string text; std::uint64_t epoch = 0; std::shared_ptr<const text::TextLayoutSnapshot> layout; };
+  float temporaryOverlayLabelWidth_ = 0;
+  struct TemporaryLabelCache { std::string text; std::uint64_t epoch = 0; float width = 0; std::shared_ptr<const text::TextLayoutSnapshot> layout; };
   std::map<std::pair<TemporaryOverlays::LayerId,std::string>,TemporaryLabelCache> temporaryLabels_;
-  struct TemporaryHighlightCache { std::vector<foundation::ObjectId> ids; std::uint64_t revision = 0; std::vector<foundation::WorldRect> bounds; };
+  struct TemporaryHighlightCache { std::vector<foundation::ObjectId> ids; std::uint64_t revision = 0; std::vector<render::TemporaryBounds> bounds; };
   std::map<std::pair<TemporaryOverlays::LayerId,std::string>,TemporaryHighlightCache> temporaryHighlights_;
+  struct TemporaryObjectContourCache {
+    std::weak_ptr<const semantic::ObjectContent> content;
+    std::weak_ptr<const std::vector<semantic::EraseMaskRecord>> masks;
+    bool hasMaskStorage = false;
+    semantic::ObjectKind kind = semantic::ObjectKind::kShape;
+    semantic::PropertyBag properties;
+    scene::DerivedGeometry derived;
+    foundation::WorldRect visualBounds;
+    semantic::Transform2D pose;
+    std::weak_ptr<const render::TemporaryContour> contour;
+  };
+  std::map<foundation::ObjectId,TemporaryObjectContourCache> temporaryObjectContours_;
   void refreshTemporaryBounds();
   [[nodiscard]] bool idleBrushTool() const noexcept;
   [[nodiscard]] bool presentViewportChange(std::uint64_t previousGeneration) noexcept;

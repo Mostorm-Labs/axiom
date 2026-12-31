@@ -38,6 +38,9 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "transient_display_state.hpp"
 #include "selection_region_geometry_internal.hpp"
 #include "skia_erase_mask.hpp"
+#include "skia_geometry_internal.hpp"
+#include "temporary_outline_internal.hpp"
+#include "temporary_overlay_layout.hpp"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkBlendMode.h"
@@ -1989,40 +1992,96 @@ void drawTemporaryBounds(SkCanvas& canvas, const SurfaceMetrics& metrics,
     canvas.scale(metrics.physicalWidth / metrics.logicalWidth,
                  metrics.physicalHeight / metrics.logicalHeight);
     canvas.clipRect(SkRect::MakeWH(metrics.logicalWidth, metrics.logicalHeight));
+    const auto point = [&](double x, double y) {
+        return SkPoint::Make(static_cast<float>(camera.a*x + camera.c*y + camera.tx),
+                             static_cast<float>(camera.b*x + camera.d*y + camera.ty));
+    };
+    struct DisplayItem { const TemporaryBounds* value; SkPoint anchor; SkPath path; };
+    std::vector<DisplayItem> display;
+    display.reserve(bounds.size());
+    std::vector<internal::TemporaryLayoutRect> tips;
     for (const auto& item : bounds) {
-        const auto point = [&](double x, double y) {
-            return SkPoint::Make(static_cast<float>(camera.a*x + camera.c*y + camera.tx),
-                                 static_cast<float>(camera.b*x + camera.d*y + camera.ty));
-        };
-        const auto p0 = point(item.left,item.top), p1 = point(item.right,item.top);
-        const auto p2 = point(item.right,item.bottom), p3 = point(item.left,item.bottom);
-        SkPathBuilder path;
+        const auto p0=point(item.left,item.top),p1=point(item.right,item.top);
+        const auto p2=point(item.right,item.bottom),p3=point(item.left,item.bottom);
         if (!std::isfinite(p0.x()) || !std::isfinite(p0.y())) continue;
-        if (item.cursor) {
-            path.moveTo(p0); path.lineTo(p0.x()+5,p0.y()+17);
-            path.lineTo(p0.x()+8,p0.y()+11); path.lineTo(p0.x()+14,p0.y()+9); path.close();
+        SkPath path;
+        if (item.contour && !item.cursor) {
+            const auto& contour=*item.contour;
+            SkPath local;
+            if (contour.nativeOutline) local=contour.nativeOutline->path;
+            else if (contour.ovalWidth>0 && contour.ovalHeight>0)
+                local=SkPath::Oval(SkRect::MakeWH(static_cast<float>(contour.ovalWidth),static_cast<float>(contour.ovalHeight)));
+            else local=internal::semanticPath(contour.path);
+            const auto& t=contour.transform;
+            const SkMatrix matrix=SkMatrix::MakeAll(
+                static_cast<float>(camera.a*t.a+camera.c*t.b),static_cast<float>(camera.a*t.c+camera.c*t.d),static_cast<float>(camera.a*t.tx+camera.c*t.ty+camera.tx),
+                static_cast<float>(camera.b*t.a+camera.d*t.b),static_cast<float>(camera.b*t.c+camera.d*t.d),static_cast<float>(camera.b*t.tx+camera.d*t.ty+camera.ty),0,0,1);
+            path=local.makeTransform(matrix);
         } else {
-            if (!std::isfinite(p1.x()) || !std::isfinite(p1.y()) || !std::isfinite(p2.x()) ||
-                !std::isfinite(p2.y()) || !std::isfinite(p3.x()) || !std::isfinite(p3.y())) continue;
-            path.moveTo(p0); path.lineTo(p1); path.lineTo(p2); path.lineTo(p3); path.close();
+            SkPathBuilder builder;
+            if (item.cursor) {
+                builder.moveTo(p0);builder.lineTo(p0.x()+5,p0.y()+17);
+                builder.lineTo(p0.x()+8,p0.y()+11);builder.lineTo(p0.x()+14,p0.y()+9);builder.close();
+                tips.push_back({p0.x()-3,p0.y()-3,p0.x()+18,p0.y()+21});
+            } else {
+                if (!std::isfinite(p1.x()) || !std::isfinite(p1.y()) || !std::isfinite(p2.x()) ||
+                    !std::isfinite(p2.y()) || !std::isfinite(p3.x()) || !std::isfinite(p3.y())) continue;
+                builder.moveTo(p0);builder.lineTo(p1);builder.lineTo(p2);builder.lineTo(p3);builder.close();
+            }
+            path=builder.detach();
         }
-        SkPaint paint; paint.setAntiAlias(true); paint.setStyle(SkPaint::kStroke_Style);
-        paint.setStrokeWidth(2); paint.setColor(0xff000000U | item.color);
-        if (item.cursor) { paint.setStyle(SkPaint::kFill_Style); canvas.drawPath(path.snapshot(),paint);
-            paint.setStyle(SkPaint::kStroke_Style); paint.setColor(SK_ColorWHITE); paint.setStrokeWidth(1); }
-        canvas.drawPath(path.detach(),paint);
-        if (item.label && !item.label->runs.empty()) {
-            const float width=std::clamp(item.label->localBounds.right+12.0F,std::min(12.0F,metrics.logicalWidth),metrics.logicalWidth);
-            const float height=std::min(metrics.logicalHeight,std::max(18.0F,item.label->localBounds.bottom+4.0F));
-            const float x=std::clamp(p0.x()+(item.cursor?16.0F:0.0F),0.0F,std::max(0.0F,metrics.logicalWidth-width));
-            const float y=std::clamp(item.cursor?p0.y()+8.0F:p0.y()-height-3.0F,0.0F,std::max(0.0F,metrics.logicalHeight-height));
-            SkPaint background; background.setAntiAlias(true); background.setColor(SK_ColorWHITE);
-            canvas.drawRoundRect(SkRect::MakeXYWH(x,y,width,height),4,4,background);
-            background.setStyle(SkPaint::kStroke_Style); background.setStrokeWidth(1); background.setColor(0xff000000U|item.color);
-            canvas.drawRoundRect(SkRect::MakeXYWH(x,y,width,height),4,4,background);
-            canvas.save(); canvas.clipRect(SkRect::MakeXYWH(x+4,y,std::max(0.0F,width-8),height)); canvas.translate(x+6,y+2);
-            textResources.draw(canvas,*item.label); canvas.restore();
+        if (!path.isFinite()) continue;
+        display.push_back({&item,p0,std::move(path)});
+    }
+    // Paint wider lanes first. A narrow white separator keeps even identical
+    // colors distinguishable. Clip the inside so the rings do not cover content.
+    std::vector<const DisplayItem*> highlights;
+    for (const auto& item : display) if (item.value->target) highlights.push_back(&item);
+    std::stable_sort(highlights.begin(),highlights.end(),[](const auto* a,const auto* b){
+        return a->value->lane>b->value->lane;
+    });
+    for (const auto* item : highlights) {
+        SkPaint paint;paint.setAntiAlias(true);paint.setStyle(SkPaint::kStroke_Style);
+        paint.setStrokeJoin(SkPaint::kRound_Join);
+        const float width=4.0F+6.0F*static_cast<float>(item->value->lane);
+        canvas.save();canvas.clipPath(item->path,SkClipOp::kDifference,true);
+        paint.setStrokeWidth(width+2);paint.setColor(SK_ColorWHITE);canvas.drawPath(item->path,paint);
+        paint.setStrokeWidth(width);paint.setColor(0xff000000U|item->value->color);canvas.drawPath(item->path,paint);
+        canvas.restore();
+    }
+    for (const auto& item : display) {
+        if (item.value->target) continue;
+        SkPaint paint;paint.setAntiAlias(true);paint.setColor(0xff000000U|item.value->color);
+        paint.setStyle(SkPaint::kStroke_Style);paint.setStrokeWidth(2);
+        if (item.value->cursor) {
+            paint.setStyle(SkPaint::kFill_Style);canvas.drawPath(item.path,paint);
+            paint.setStyle(SkPaint::kStroke_Style);paint.setColor(SK_ColorWHITE);paint.setStrokeWidth(1);
         }
+        canvas.drawPath(item.path,paint);
+    }
+    std::vector<internal::TemporaryLabelRequest> requests;
+    std::vector<const DisplayItem*> labelled;
+    for (const auto& item : display) {
+        const auto& label=item.value->label;
+        if (!label || label->runs.empty()) continue;
+        if (item.value->cursor && (item.anchor.x()<0 || item.anchor.y()<0 ||
+            item.anchor.x()>metrics.logicalWidth || item.anchor.y()>metrics.logicalHeight)) continue;
+        requests.push_back({item.anchor.x(),item.anchor.y(),
+            std::clamp(label->localBounds.right+12.0F,std::min(12.0F,metrics.logicalWidth),metrics.logicalWidth),
+            std::min(metrics.logicalHeight,std::max(18.0F,label->localBounds.bottom+4.0F)),item.value->cursor});
+        labelled.push_back(&item);
+    }
+    const auto placements=internal::placeTemporaryLabels(requests,tips,metrics.logicalWidth,metrics.logicalHeight);
+    for (std::size_t i=0;i<labelled.size();++i) {
+        if (!placements[i]) continue;
+        const auto& rect=*placements[i];const auto& item=*labelled[i];
+        const auto box=SkRect::MakeLTRB(rect.left,rect.top,rect.right,rect.bottom);
+        SkPaint background;background.setAntiAlias(true);background.setColor(SK_ColorWHITE);
+        canvas.drawRoundRect(box,4,4,background);
+        background.setStyle(SkPaint::kStroke_Style);background.setStrokeWidth(1);background.setColor(0xff000000U|item.value->color);
+        canvas.drawRoundRect(box,4,4,background);
+        canvas.save();canvas.clipRect(SkRect::MakeLTRB(rect.left+4,rect.top,std::max(rect.left+4,rect.right-4),rect.bottom));
+        canvas.translate(rect.left+6,rect.top+2);textResources.draw(canvas,*item.value->label);canvas.restore();
     }
     canvas.restore();
 }

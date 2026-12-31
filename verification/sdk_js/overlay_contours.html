@@ -1,0 +1,92 @@
+<!doctype html><meta charset="utf-8"><title>Overlay contour verification</title>
+<style>.mount{width:400px;height:300px;display:inline-block}</style><pre id="result">PENDING</pre>
+<script type="module">
+import {createRuntime} from './axiom.mjs';
+const results=[],errors=[];
+const assert=(v,m)=>{if(!v)throw Error(m);results.push(m);};
+const pause=()=>new Promise(r=>setTimeout(r,50));
+const until=async(fn,label)=>{for(let i=0;i<200;i++){if(fn())return;await pause();}throw Error('timeout '+label);};
+const retry=async(fn)=>{for(let i=0;i<100;i++){try{return await fn();}catch(error){if(error.code!=='BUSY')throw error;await pause();}}throw Error('operation remained BUSY');};
+const green=(runtime,x,y,radius=2)=>{
+ const c=runtime.canvas,g=c.getContext('webgl2'),f=g.getParameter(g.FRAMEBUFFER_BINDING),d=devicePixelRatio||1;
+ const left=Math.max(0,Math.floor((x-radius)*d)),right=Math.min(c.width,Math.ceil((x+radius+1)*d));
+ const bottom=Math.max(0,c.height-Math.ceil((y+radius+1)*d)),top=Math.min(c.height,c.height-Math.floor((y-radius)*d));
+ if(right<=left||top<=bottom)return false;
+ const pixels=new Uint8Array((right-left)*(top-bottom)*4);g.bindFramebuffer(g.FRAMEBUFFER,null);
+ g.readPixels(left,bottom,right-left,top-bottom,g.RGBA,g.UNSIGNED_BYTE,pixels);g.bindFramebuffer(g.FRAMEBUFFER,f);
+ for(let i=0;i<pixels.length;i+=4)if(pixels[i+1]>180&&pixels[i]<90&&pixels[i+2]<90)return true;
+ return false;
+};
+const make=async()=>{const mount=document.createElement('div');mount.className='mount';document.body.append(mount);return [await createRuntime({mount,permission:'localSingleUser',onError:e=>errors.push(String(e))}),mount];};
+try {
+ const [runtime,mount]=await make();const layer=runtime.overlays.createLayer();
+ const vector=await runtime.createVectorPath({commands:[
+  {op:'move',point:[20,30]},{op:'line',point:[80,30]},{op:'quad',control:[110,60],point:[80,90]},{op:'close'},
+  {op:'move',point:[140,40]},{op:'cubic',control1:[160,0],control2:[200,0],point:[220,40]},{op:'line',point:[140,40]},{op:'close'},
+  {op:'move',point:[260,40]},{op:'line',point:[300,40]},{op:'line',point:[280,80]}]});
+ layer.set({id:'vector',type:'highlight',ids:[vector.objectId],color:'#00ee00'});
+ await until(()=>green(runtime,95,60)&&green(runtime,180,10)&&green(runtime,270,60),'multi-path curves and implicit close');
+ assert(!green(runtime,20,10),'vector uses curves instead of world box');
+ const moved=await retry(()=>runtime.transformObjects({objectIds:[vector.objectId],matrix:[1,0,0,1,10,10],generation:runtime.readState().generation}));
+ await until(()=>green(runtime,105,70)&&!green(runtime,95,60),'path updates after transform');
+ assert(moved.changed,'path transform applied');
+ const stroke=await runtime.submitStroke({brush:{size:20,color:[0,0,0,1],roundMode:1},samples:[{x:30,y:150,tMs:0},{x:90,y:150,tMs:16},{x:150,y:150,tMs:32}]});
+ layer.set({id:'stroke',type:'highlight',ids:[stroke.objectId],color:'#00ee00'});
+ await until(()=>green(runtime,90,140),'stroke contour');
+ const strokeBounds=runtime.queryObjects({kinds:['vectorStroke']}).objects.find(x=>x.objectId===stroke.objectId).bounds;
+ assert(!green(runtime,90,150)&&!green(runtime,strokeBounds[0],strokeBounds[1]),'stroke body and old box corner remain clear');
+ await runtime.selectTool('select');await runtime.setSelectionMode('point');
+ const canvas=runtime.canvas,rect=canvas.getBoundingClientRect();canvas.setPointerCapture=()=>{};canvas.hasPointerCapture=()=>false;
+ for(const type of ['pointerdown','pointerup'])canvas.dispatchEvent(new PointerEvent(type,{pointerId:41,pointerType:'mouse',clientX:rect.left+360,clientY:rect.top+250,buttons:type==='pointerup'?0:1,bubbles:true,cancelable:true}));
+ await until(()=>runtime.readSelection().count===0,'clear local selection');
+ const deleted=await retry(()=>runtime.deleteObjects({objectIds:[vector.objectId],generation:runtime.readState().generation}));
+ assert(deleted.changed,'path deletion accepted');
+ await until(()=>!green(runtime,105,70),'deleted contour removed');
+ await retry(()=>runtime.undo());await until(()=>green(runtime,105,70),'restored contour returned');
+ assert(green(runtime,105,70),'path lifecycle follows undo');
+ layer.dispose();await runtime.close();mount.remove();
+ const [groups,groupMount]=await make();const gl=groups.overlays.createLayer();
+ const a=await groups.createShape({kind:'ellipse',bounds:{x:20,y:40,width:40,height:40}});
+ const b=await groups.createShape({kind:'rectangle',bounds:{x:100,y:40,width:40,height:40}});
+ const c=await groups.createShape({kind:'triangle',bounds:{x:180,y:40,width:40,height:40}});
+ const inner=await groups.groupObjects({objectIds:[a.objectId,b.objectId],generation:groups.readState().generation});
+ const outer=await groups.groupObjects({objectIds:[inner.objectId,c.objectId],generation:groups.readState().generation});
+ gl.set({id:'root',type:'highlight',ids:[outer.objectId,a.objectId],color:'#00ee00'});
+ await until(()=>green(groups,40,40)&&green(groups,100,60),'nested group contours');
+ assert(!green(groups,20,40),'group uses child edges instead of root box');
+ await groups.transformObjects({objectIds:[outer.objectId],matrix:[1,0,0,1,20,20],generation:groups.readState().generation});
+ await until(()=>green(groups,60,60)&&!green(groups,40,40),'nested group follows root transform');
+ assert(green(groups,120,80),'nested children transformed once');
+ await groups.selectTool('select');await groups.setSelectionMode('point');
+ const gc=groups.canvas,gr=gc.getBoundingClientRect();gc.setPointerCapture=()=>{};gc.hasPointerCapture=()=>false;
+ for(const type of ['pointerdown','pointerup'])gc.dispatchEvent(new PointerEvent(type,{pointerId:42,pointerType:'mouse',clientX:gr.left+60,clientY:gr.top+80,buttons:type==='pointerup'?0:1,bubbles:true,cancelable:true}));
+ await until(()=>groups.multi.read().properties['1']?.eligible.includes(outer.objectId),'select root group');
+ const visibility=groups.multi.read(),field=visibility.properties['1'];
+ await groups.multi.setProperty(1,{type:'boolean',value:false},visibility.stamp,field.eligible);
+ await until(()=>!green(groups,60,60),'hidden ancestor removes descendants');
+ await groups.undo();await until(()=>green(groups,60,60),'restored ancestor restores descendants');
+ assert(green(groups,60,60),'group visibility follows undo');
+ gl.dispose();await groups.close();groupMount.remove();
+ const [links,linkMount]=await make();const ll=links.overlays.createLayer();
+ const left=await links.createShape({kind:'rectangle',bounds:{x:20,y:30,width:40,height:40}});
+ const right=await links.createShape({kind:'rectangle',bounds:{x:240,y:150,width:40,height:40}});
+ const link=await links.createConnector({start:{objectId:left.objectId,port:2},end:{objectId:right.objectId,port:4},routing:2,endArrow:true});
+ ll.set({id:'link',type:'highlight',ids:[link.objectId],color:'#00ee00'});
+ const edge=()=>{const r=links.readConnector(link.objectId),p=r.displayRoute;if(p.length<2||!r.worldTransform)return null;const t=r.worldTransform;const a=p[p.length-2],b=p[p.length-1];return {middle:[t[0]*(a[0]+b[0])/2+t[2]*(a[1]+b[1])/2+t[4],t[1]*(a[0]+b[0])/2+t[3]*(a[1]+b[1])/2+t[5]],end:[t[0]*b[0]+t[2]*b[1]+t[4],t[1]*b[0]+t[3]*b[1]+t[5]]};};
+ await until(()=>{const p=edge();return p&&green(links,p.middle[0],p.middle[1],6);},'connector route contour');
+ const before=edge();assert(!!before,'connector route resolved');
+ await links.transformObjects({objectIds:[right.objectId],matrix:[1,0,0,1,20,0],generation:links.readState().generation});
+ await until(()=>{const p=edge();return p&&Math.hypot(p.end[0]-before.end[0],p.end[1]-before.end[1])>10&&green(links,p.end[0],p.end[1],6);},'connector follows attached target');
+ assert(!!edge(),'connector target update rendered');
+ ll.remove('link');
+ const curved=await links.createConnector({start:{point:[30,100]},end:{point:[300,100]},routing:3,bend:0.3,endArrow:true});
+ ll.set({id:'curve',type:'highlight',ids:[curved.objectId],color:'#00ee00'});
+ const curvedPoint=()=>{const r=links.readConnector(curved.objectId),p=r.displayRoute;if(p.length<4||!r.worldTransform)return null;const q=p[Math.floor(p.length/4)],t=r.worldTransform;return [t[0]*q[0]+t[2]*q[1]+t[4],t[1]*q[0]+t[3]*q[1]+t[5]];};
+ await until(()=>{const p=curvedPoint();return p&&green(links,p[0],p[1],6);},'curved connector contour');
+ const curveBounds=links.queryObjects({kinds:['connector']}).objects.find(value=>value.objectId===curved.objectId).bounds;
+ assert(!green(links,curveBounds[0],curveBounds[3]),'curved connector does not draw its old box');
+ ll.dispose();await links.close();linkMount.remove();
+ assert(errors.length===0,'no runtime errors');
+ document.getElementById('result').textContent=JSON.stringify({status:'PASS',results});
+} catch(e) {document.getElementById('result').textContent=JSON.stringify({status:'FAIL',results,error:String(e),errors});}
+</script>

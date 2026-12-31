@@ -12,6 +12,7 @@ try {
   const guide=runtime.overlays.createLayer(),pointer=runtime.overlays.createLayer();
   const shape=await runtime.createShape({kind:'ellipse',bounds:{x:110,y:100,width:160,height:100}});
   guide.set({id:'object',type:'highlight',ids:[shape.objectId],color:'#2563eb',label:'Object'});
+  pointer.set({id:'second-outline',type:'highlight',ids:[shape.objectId],color:'#e11d48',label:'A second independent highlight'});
   guide.set({id:'range',type:'bounds',bounds:{left:90,top:80,right:290,bottom:220},color:'#0d9488',label:'Guide'});
   board.addEventListener('pointermove',event=>{
     const rect=board.getBoundingClientRect(),camera=runtime.readState().camera;
