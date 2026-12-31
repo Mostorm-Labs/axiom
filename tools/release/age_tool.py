@@ -157,6 +157,24 @@ foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.Security
 }
 """
 
+WINDOWS_DIRECTORY_CREATE = r"""
+$ErrorActionPreference = 'Stop'
+$p = $env:AXIOM_AGE_CACHE_DIRECTORY
+$parent = Get-Item -LiteralPath ([IO.Path]::GetDirectoryName($p)) -Force
+if (!$parent.PSIsContainer -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit 1 }
+if (Test-Path -LiteralPath $p) { exit 0 }
+$current = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$acl = New-Object Security.AccessControl.DirectorySecurity
+$acl.SetOwner($current)
+$acl.SetAccessRuleProtection($true, $false)
+foreach ($sid in @($current.Value, 'S-1-5-18', 'S-1-5-32-544')) {
+    $who = New-Object Security.Principal.SecurityIdentifier($sid)
+    $rule = New-Object Security.AccessControl.FileSystemAccessRule($who, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+    $acl.AddAccessRule($rule)
+}
+[IO.Directory]::CreateDirectory($p, $acl) | Out-Null
+"""
+
 
 def windows_host():
     return os.name == 'nt'
@@ -181,24 +199,53 @@ def check_directory(path):
         raise ValueError('unsafe age cache directory ownership or permissions')
 
 
+def create_directory(path):
+    if not windows_host():
+        try:
+            path.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        return
+    env = clean_env() | {'AXIOM_AGE_CACHE_DIRECTORY': str(path)}
+    shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    try:
+        result = subprocess.run([shell, '-NoProfile', '-NonInteractive', '-Command',
+                                 WINDOWS_DIRECTORY_CREATE], env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError('cannot create age cache directory') from None
+    if result.returncode:
+        raise ValueError('cannot create age cache directory')
+
+
+def check_directory_at(path, stage):
+    try:
+        check_directory(path)
+    except (ValueError, OSError) as error:
+        known = ('unsafe age cache directory', 'cannot verify age cache directory ACL',
+                 'unsafe age cache directory ACL', 'unsafe age cache directory ownership or permissions')
+        reason = str(error) if str(error) in known else 'cannot verify age cache directory'
+        raise ValueError(reason + ' (' + stage + ')') from None
+
+
 def cache_directories(root, prepare):
     temp = Path(os.environ['RUNNER_TEMP'])
     self_hosted = os.environ['RUNNER_ENVIRONMENT'] == 'self-hosted'
     # The runner temp is the boundary. Validate each component before creating
     # the next; never recursively follow an attacker-controlled run directory.
     if self_hosted:
-        check_directory(temp)
+        check_directory_at(temp, 'runner-temp')
         parents = (root.parent, root)
     else:
         parents = (root,)
     for directory in parents:
         if prepare:
             try:
-                directory.mkdir(mode=0o700)
-            except FileExistsError:
-                pass
+                create_directory(directory)
+            except (ValueError, OSError):
+                raise ValueError('cannot create age cache directory (' + ('run' if directory == root.parent else 'cache') + ')') from None
         if self_hosted:
-            check_directory(directory)
+            check_directory_at(directory, 'run' if directory == root.parent else 'cache')
         else:
             info = directory.lstat()
             if not stat.S_ISDIR(info.st_mode) or reparse(info):
