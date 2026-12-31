@@ -94,8 +94,16 @@ try {
   await until(()=>!green(b,90,40),'deleted object hidden');
   await b.undo();await until(()=>green(b,90,40),'restored object highlighted');
   assert(green(b,90,40),'highlight follows move delete and restore');
+  await b.selectTool('select');await b.setSelectionMode('point');
+  const bc=b.canvas,br=bc.getBoundingClientRect();bc.setPointerCapture=()=>{};bc.hasPointerCapture=()=>false;
+  const bp=(type,x,y)=>bc.dispatchEvent(new PointerEvent(type,{pointerId:10,pointerType:'mouse',clientX:br.left+x,clientY:br.top+y,buttons:type==='pointerup'?0:1,bubbles:true,cancelable:true}));
+  bp('pointerdown',110,40);bp('pointerup',110,40);await until(()=>b.readSelection().count===1,'select object');
+  bp('pointerdown',110,40);bp('pointermove',150,40);
+  await until(()=>green(b,130,40)&&!green(b,90,40),'highlight follows live drag');
+  bp('pointerup',150,40);await until(()=>b.readState().activeContacts===0,'drag completed');
+  assert(green(b,130,40),'highlight follows live transform');
   assert(other.set({id:'focus',type:'cursor',position:{x:220,y:130},color:'#ee1122',label:'Hello'}).status==='accepted','cursor replacement accepted');
-  await until(()=>red(b,225,138)&&!green(b,90,40),'cursor replaces highlight');
+  await until(()=>red(b,225,138)&&!green(b,130,40),'cursor replaces highlight');
   await until(()=>darkRegion(b,242,140,55,20),'plain text label');
   assert(darkRegion(b,242,140,55,20),'label pixels rendered');
   assert(other.setVisible(false).status==='accepted','hide layer');

@@ -1,4 +1,6 @@
 #include "canvas/interaction/canvas_editing_runtime.hpp"
+#include "canvas/scene/hierarchy_geometry.hpp"
+#include <limits>
 
 namespace canvas::interaction {
 std::optional<TemporaryOverlays::LayerId> CanvasEditingRuntime::createTemporaryLayer() {
@@ -42,7 +44,8 @@ void CanvasEditingRuntime::refreshTemporaryBounds() {
 }
 bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
   const auto revision = sceneRevision();
-  if (!temporaryOverlaysDirty_ && temporaryOverlaySceneRevision_ == revision &&
+  const bool transforming = !transformOverrides_.empty();
+  if (!transforming && !temporaryOverlaysDirty_ && temporaryOverlaySceneRevision_ == revision &&
       temporaryOverlayResourceEpoch_ == presentationResourceEpoch_) return true;
   try {
   render::TemporaryBoundsList values;
@@ -69,7 +72,7 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
         values.push_back({cursor->position.x,cursor->position.y,0,0,mark.color,true,label});
       } else if (const auto* highlight = std::get_if<OverlayHighlight>(&mark.content); highlight && sceneCoordinator_) {
         auto& cached=temporaryHighlights_[{id,key}];
-        if (cached.ids != highlight->ids || cached.revision != revision) {
+        if (transforming || cached.ids != highlight->ids || cached.revision != revision) {
           std::vector<foundation::WorldRect> bounds;
           for (const auto objectId : highlight->ids) {
             const auto* record = sceneCoordinator_->runtimeScene().find(objectId);
@@ -77,9 +80,34 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
             bool visible = true;
             for (const auto& property : record->properties.entries)
               if (property.field_id == 1U) if (const auto* value = std::get_if<bool>(&property.value)) visible = *value;
-            if (visible && record->worldBounds.isFiniteAndOrdered()) bounds.push_back(record->worldBounds);
+            auto world=record->worldBounds;
+            const semantic::Transform2D* pose=transformOverrides_.find(objectId);
+            semantic::Transform2D inherited;
+            auto parent=record->placement.parent_id;
+            for (std::size_t depth=0; !pose && parent && depth<=semanticObjects_.size(); ++depth) {
+              const auto* ancestor=sceneCoordinator_->runtimeScene().find(*parent);
+              if (!ancestor) break;
+              if (const auto* overridePose=transformOverrides_.find(*parent)) {
+                semantic::Transform2D inverse;
+                if (scene::inverseTransform(ancestor->transform,inverse)) {
+                  inherited=scene::composeTransform(scene::composeTransform(*overridePose,inverse),record->transform);
+                  pose=&inherited;
+                }
+                break;
+              }
+              parent=ancestor->placement.parent_id;
+            }
+            if (pose) {
+              const auto& b=record->visualBounds;
+              const auto point=[&](double x,double y){return foundation::WorldPoint{
+                static_cast<float>(pose->a*x+pose->c*y+pose->tx),static_cast<float>(pose->b*x+pose->d*y+pose->ty)};};
+              const auto a=point(b.left,b.top),c=point(b.right,b.bottom),d=point(b.left,b.bottom),e=point(b.right,b.top);
+              world={std::min({a.x,c.x,d.x,e.x}),std::min({a.y,c.y,d.y,e.y}),
+                     std::max({a.x,c.x,d.x,e.x}),std::max({a.y,c.y,d.y,e.y})};
+            }
+            if (visible && world.isFiniteAndOrdered()) bounds.push_back(world);
           }
-          cached={highlight->ids,revision,std::move(bounds)};
+          cached={highlight->ids,transforming ? std::numeric_limits<std::uint64_t>::max() : revision,std::move(bounds)};
         }
         bool first = true;
         for (const auto& b : cached.bounds) {
@@ -105,7 +133,7 @@ bool CanvasEditingRuntime::prepareTemporaryOverlays() noexcept {
     std::lock_guard lock(previewRenderMutex_);
     previewRenderer_.setTemporaryBounds(std::move(values));
   }
-  temporaryOverlaySceneRevision_ = revision;
+  temporaryOverlaySceneRevision_ = transforming ? std::numeric_limits<std::uint64_t>::max() : revision;
   temporaryOverlayResourceEpoch_ = presentationResourceEpoch_;
   temporaryOverlaysDirty_ = false;
   return true;
