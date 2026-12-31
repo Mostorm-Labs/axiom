@@ -197,6 +197,7 @@ try {
             (Test-Path -LiteralPath (Join-Path $target '.git/objects/info/alternates'))) { throw 'Incorrect private source' }
     }
     & "$PSScriptRoot/windows-work-root.ps1" cleanup
+    $patternsBefore = [IO.File]::ReadAllBytes((Join-Path $source '.git/info/sparse-checkout'))
     # Widen the requested scope without providing the omitted blob. Even a Git
     # checkout that exits zero must not let this proceed to private inputs.
     [IO.File]::WriteAllText((Join-Path $source '.git/info/sparse-checkout'),"/*`n")
@@ -206,6 +207,17 @@ try {
     if (!$rejected) { throw 'Missing required blob accepted' }
     & "$PSScriptRoot/windows-work-root.ps1" cleanup
     if (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT) { throw 'Incomplete source cleanup failed' }
+    [IO.File]::WriteAllBytes((Join-Path $source '.git/info/sparse-checkout'), $patternsBefore)
+    # A second reachable commit must not be packed with the reviewed snapshot.
+    Invoke-FixtureGit -C $source -c user.name=fixture -c user.email=fixture@example.invalid commit --allow-empty -qm unrelated
+    Invoke-FixtureGit -C $source branch unrelated
+    Invoke-FixtureGit -C $source checkout --quiet --detach $env:GITHUB_SHA
+    & "$PSScriptRoot/windows-work-root.ps1" create
+    $rejected = $false
+    try { & "$PSScriptRoot/windows-work-source.ps1" } catch { $rejected = $_.Exception.Message -ceq 'Unexpected source history' }
+    if (!$rejected) { throw 'Unexpected source history was not rejected' }
+    & "$PSScriptRoot/windows-work-root.ps1" cleanup
+    if (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT) { throw 'Wrong history cleanup failed' }
     Write-Output 'shallow=ok cone=ok non-cone=ok missing-blob=rejected source-cleanup=removed'
     $env:GITHUB_ENV = Join-Path $fixture 'missing/env'
     $failed = $false

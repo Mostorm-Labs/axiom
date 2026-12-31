@@ -22,15 +22,13 @@ foreach ($spec in @(@('g',$env:CONTROL_SHA),@('w',$env:GITHUB_SHA))) {
         # the reviewed commit. Never copy credentials, hooks, alternates or links.
         & git init --quiet $target
         if ($LASTEXITCODE -ne 0) { throw 'Cannot initialize private source' }
-        $objects = & git --no-lazy-fetch -C $source rev-list --objects --no-object-names --missing=allow-promisor --max-count=1 $spec[1]
-        if ($LASTEXITCODE -ne 0 -or !$objects) { throw 'Cannot enumerate source objects' }
+        # Actions fetches just one SHA. Check that exact boundary before letting
+        # Git enumerate it natively, without a PowerShell text pipe or a BOM.
+        $commits = @(& git --no-lazy-fetch --no-replace-objects -C $source rev-list --all --max-count=2)
+        if ($LASTEXITCODE -ne 0 -or $commits.Count -ne 1 -or $commits[0] -cne $spec[1]) { throw 'Unexpected source history' }
         $pack = Join-Path $target '.git/objects/pack/pack'
-        # Windows PowerShell can prepend a UTF-8 BOM to the first object ID.
-        & {
-            $OutputEncoding = [Text.Encoding]::ASCII
-            $objects | & git --no-lazy-fetch -C $source pack-objects --quiet --window=0 $pack | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw 'Cannot stage source objects' }
-        }
+        & git --no-lazy-fetch --no-replace-objects -C $source pack-objects --all --missing=allow-promisor --quiet --window=0 $pack | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot stage source objects' }
         [IO.File]::WriteAllText((Join-Path $target '.git/shallow'), ($spec[1] + "`n"), [Text.Encoding]::ASCII)
     } else {
         & git clone --quiet --no-hardlinks --no-checkout --local -- $source $target
