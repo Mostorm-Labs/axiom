@@ -21,6 +21,7 @@ try {
   const pointerOnly = mode === 'pointer-capture', managedOnly = mode === 'managed-fonts';
   const programmaticOnly = mode === 'programmatic-ink';
   const overlayOnly = mode === 'overlay-bounds';
+  const overlayDemo = mode === 'overlay-demo';
   const startupFixture = startupOnly ? createStartupProgressFixture(await fs.readFile(path.join(files, 'axiom.wasm'))) : null;
   const fontFixture = managedOnly ? createManagedFontFixture(
     await fs.readFile(path.join(files,'fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf')),
@@ -37,6 +38,7 @@ try {
     'pointer-capture': './pointer_capture.html',
     'programmatic-ink': './programmatic_ink.html',
     'overlay-bounds': './overlay_bounds.html',
+    'overlay-demo': '../../demos/web/overlay.html',
   }[mode] ?? './browser.html';
   await fs.copyFile(new URL(entry, import.meta.url), path.join(files, 'index.html'));
   if(programmaticOnly && process.env.AXIOM_193_AXIS_BUNDLE)
@@ -75,6 +77,13 @@ try {
   await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/${programmaticOnly&&process.env.AXIOM_193_AXIS_BUNDLE?'?axis=1':''}`});
   let result;
   if(pointerOnly) result=await verifyPointerCapture(send);
+  else if(overlayDemo) {
+    for(let i=0;i<300;i++) {
+      const r=await send('Runtime.evaluate',{expression:`document.getElementById('status')?.textContent`,returnByValue:true});
+      if(r.result.value?.startsWith('Ready.')) {result={status:'PASS',results:['offline overlay demo initialized']};break;}
+      await delay(100);
+    }
+  }
   else for(let i=0;i<900;i++) {const r=await send('Runtime.evaluate',{expression:`document.getElementById('result')?.textContent`,returnByValue:true});
     if(r.result.value && r.result.value!=='PENDING'){result=JSON.parse(r.result.value);break;}await delay(100);}
   const hashes={};for(const name of ['axiom.mjs','axiom.d.mts','internal/axiom.mjs','axiom.wasm','pointer_input.mjs','text_input.mjs'])hashes[name]=createHash('sha256').update(await fs.readFile(path.join(files,name))).digest('hex');
@@ -83,7 +92,7 @@ try {
   if (fontFixture) observation.fontRequests = fontFixture.requests;
   console.log(JSON.stringify(observation));
   const validFrames=value=>value?.status==='PASS'&&['pending-input','no-duplicate-completion','pending-resize','native-loss-before-dom','context-recovery','short-stroke-pinch','superseded-preview-fence'].every(id=>value.scenarios?.includes(id))&&value.delayed>0;
-  const minimumChecks = overlayOnly ? 8 : programmaticOnly ? 14 : startupOnly ? 30 : managedOnly ? 25 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : pointerOnly ? 2 : 40;
+  const minimumChecks = overlayDemo ? 1 : overlayOnly ? 8 : programmaticOnly ? 14 : startupOnly ? 30 : managedOnly ? 25 : fontsOnly ? 10 : workerOnly ? 18 : controllerOnly ? 15 : pointerOnly ? 2 : 40;
   const passedChecks = framesOnly ? validFrames(result) : result?.results?.length >= minimumChecks;
   if(result?.status!=='PASS'||!Array.isArray(result.results)||!passedChecks||errors.length)throw Error('JS SDK browser acceptance failed'+(result?.error?': '+result.error:''));
   if(!fontsOnly&&!managedOnly&&!framesOnly&&process.env.AXIOM_EXPECTED_REVISION&&(result.buildInfo?.sourceRevision!==process.env.AXIOM_EXPECTED_REVISION||result.buildInfo?.dirty))throw Error('JS engine is not the frozen clean release revision');
@@ -103,7 +112,7 @@ try {
       ['retry/'+noto]:3, ['batch/'+noto]:2, ['controller/'+xiaolai]:1,
     }, 'Managed loads only request the needed files and reuse verified bytes');
     await closeBrowser();
-  }else if(fontsOnly||framesOnly||controllerOnly||workerOnly||pointerOnly||programmaticOnly||overlayOnly){
+  }else if(fontsOnly||framesOnly||controllerOnly||workerOnly||pointerOnly||programmaticOnly||overlayOnly||overlayDemo){
     if(programmaticOnly && process.env.AXIOM_193_SCREENSHOT){
       const shot=await send('Page.captureScreenshot',{format:'png',clip:{x:8,y:8,width:400,height:300,scale:1}});
       await fs.writeFile(process.env.AXIOM_193_SCREENSHOT,Buffer.from(shot.data,'base64'));
