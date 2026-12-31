@@ -63,8 +63,19 @@ void separatedFingerSelection() {
           h.pointer(input::PointerPhase::kUp,240,20,44,finger,8,8),"blank drag pans");
   require(q.selectedPrimaryObject()==shape.id && q.viewportGesture().translationX!=startCamera.translationX &&
           h.core.readback().semanticGeneration==movedGeneration,"blank drag preserves selection and document");
-  h.qualifyAll();require(q.selectionOverlay()!=nullptr && q.selectionOverlay()->selectionOutline().visible,
-                         "touch selection frame survives viewport presentation");
+  // Viewport settling is time-budgeted; give its asynchronous work real time
+  // instead of exhausting the fixture's tight frame-opportunity loop.
+  const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+  bool settled=false;
+  while(std::chrono::steady_clock::now()<deadline) {
+    runtime::RuntimeFrameOpportunity frame;require(h.core.serviceFrameOpportunity(false,frame),"viewport frame opportunity");
+    if(frame.previewWork)require(h.core.finishFrameOpportunity({frame.previewWork,true}),"viewport preview acknowledgement");
+    if(frame.canonicalWork)require(h.core.receivePlatformPresented({*frame.canonicalWork,render::PresentOutcome::kPresented,render::PresentEvidenceKind::kPlatformQualified,{}}),"viewport presented acknowledgement");
+    if(!h.core.canonicalPresentationDirty()&&!h.core.lastSubmittedCanonicalWork()&&!h.core.previewActive()&&q.pendingCanonicalHandoffCount()==0) {settled=true;break;}
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  require(settled&&q.selectionOverlay()!=nullptr && q.selectionOverlay()->selectionOutline().visible,
+          "touch selection frame survives viewport presentation");
   require(h.pointer(input::PointerPhase::kDown,230,100,45,finger,8,8)&&
           h.pointer(input::PointerPhase::kUp,230,100,45,finger,8,8),"blank tap");
   require(q.selectedPrimaryObject().isZero()&&h.core.readback().semanticGeneration==movedGeneration,"blank tap clears selection without history");
