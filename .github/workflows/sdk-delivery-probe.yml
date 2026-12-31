@@ -1,0 +1,86 @@
+name: Inspect SDK delivery 265
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Reviewed protected main commit
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  registry:
+    if: &trusted >-
+      github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor == 'luckievan' && github.actor_id == '136231429' && github.actor == github.triggering_actor &&
+      github.run_attempt == 1 && github.sha == inputs.reviewed_sha && github.workflow_sha == github.sha &&
+      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/sdk-delivery-probe.yml@refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    environment: axiom-registry-read
+    steps:
+      - &control
+        name: Checkout reviewed probe
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: control
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/__init__.py
+            /tools/release/delivery_probe.py
+            /tools/release/registry_preflight.py
+      - &guard
+        name: Require live protected main and authorized operator
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const {data: branch} = await github.rest.repos.getBranch({...context.repo, branch:'main'})
+            const {data: actor} = await github.rest.repos.getCollaboratorPermissionLevel({...context.repo, username:context.actor})
+            if (!branch.protected || branch.commit.sha !== context.sha || actor.permission !== 'admin' ||
+                actor.user.id !== 136231429 || process.env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
+                require('node:child_process').execFileSync('git',['-C','control','rev-parse','HEAD'],{encoding:'utf8'}).trim() !== context.sha)
+              throw Error('Probe admission failed')
+      - name: Check fixed registry coordinates with GET only
+        working-directory: control
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+        run: python3 -I -B tools/release/delivery_probe.py registry
+
+  originals:
+    if: *trusted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - *control
+      - *guard
+      - name: Checkout original Build 265
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 0b169919cd9ddde4dbbc771ebbcd2e6267995b35
+          path: original
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            sdk
+            packages/axiom-mcp
+      - name: Prepare original locked Node without credentials
+        working-directory: original
+        run: |
+          test "$(git rev-parse HEAD)" = 0b169919cd9ddde4dbbc771ebbcd2e6267995b35
+          python3 tools/bootstrap_deps.py --node >/dev/null 2>&1
+          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+      - name: Read original evidence and replay consumers
+        working-directory: original
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B ../control/tools/release/delivery_probe.py originals
