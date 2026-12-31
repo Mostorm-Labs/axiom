@@ -6,6 +6,8 @@ namespace canvas::ink_playground {
 class InkPlaygroundHistoryTestAccess {
 public:
     static std::size_t historySize(const interaction::CanvasEditingRuntime& runtime) {return runtime.history_.size();}
+    static bool canUndo(const interaction::CanvasEditingRuntime& runtime) {return runtime.history_.canUndo();}
+    static bool canRedo(const interaction::CanvasEditingRuntime& runtime) {return runtime.history_.canRedo();}
 };
 }
 
@@ -67,7 +69,12 @@ TEST_F(SelectionInput, InspectSelectsButNeverTransformsOrConsumesHistory) {
     runtime::StickyCreateRequest create;create.objectId=foundation::ObjectId::fromUint64(9300);
     create.transform.tx=580;create.transform.ty=350;
     ASSERT_EQ(f.createSticky(create).state,runtime::ConnectorCommandState::kApplied);
+    create.objectId=foundation::ObjectId::fromUint64(9301);
+    ASSERT_EQ(f.createSticky(create).state,runtime::ConnectorCommandState::kApplied);
     auto& editor=c.qualificationRuntime();
+    ASSERT_TRUE(editor.undo());
+    ASSERT_TRUE(ink_playground::InkPlaygroundHistoryTestAccess::canUndo(editor));
+    ASSERT_TRUE(ink_playground::InkPlaygroundHistoryTestAccess::canRedo(editor));
     ASSERT_TRUE(editor.configureInteractionMode(interaction::InteractionMode::kInspect));
     const auto original=*editor.qualificationObjectRecord(a);
     const auto before=snapshot();
@@ -79,6 +86,9 @@ TEST_F(SelectionInput, InspectSelectsButNeverTransformsOrConsumesHistory) {
     EXPECT_EQ(snapshot().semanticGeneration,before.semanticGeneration);
     EXPECT_EQ(ink_playground::InkPlaygroundHistoryTestAccess::historySize(editor),history);
     EXPECT_FALSE(snapshot().canUndo);EXPECT_FALSE(snapshot().canRedo);
+    EXPECT_FALSE(editor.undo());EXPECT_FALSE(editor.redo());
+    EXPECT_TRUE(ink_playground::InkPlaygroundHistoryTestAccess::canUndo(editor));
+    EXPECT_TRUE(ink_playground::InkPlaygroundHistoryTestAccess::canRedo(editor));
 }
 TEST_F(SelectionInput, EditStillTransformsSelectedObject) {
     auto& editor=c.qualificationRuntime();
@@ -89,6 +99,28 @@ TEST_F(SelectionInput, EditStillTransformsSelectedObject) {
     rectangle(140,130,200,190);
     EXPECT_NE(editor.qualificationObjectRecord(a)->transform,original.transform);
     EXPECT_GT(snapshot().semanticGeneration,before.semanticGeneration);
+}
+TEST_F(SelectionInput, ViewNeverSelectsAndCanPanOverObjects) {
+    auto& editor=c.qualificationRuntime();
+    ASSERT_TRUE(editor.configureInteractionMode(interaction::InteractionMode::kView));
+    const auto before=snapshot();
+    EXPECT_FALSE(editor.selectAtViewPoint(140,130));
+    rectangle(140,130,180,150);
+    EXPECT_TRUE(selected().empty());
+    EXPECT_NE(snapshot().cameraTranslationX,before.cameraTranslationX);
+    EXPECT_EQ(snapshot().semanticGeneration,before.semanticGeneration);
+}
+TEST_F(SelectionInput, InspectRegionAndChromeRemainReadOnly) {
+    auto& editor=c.qualificationRuntime();
+    ASSERT_TRUE(editor.configureInteractionMode(interaction::InteractionMode::kInspect));
+    rectangle(90,90,185,165);ASSERT_EQ(selected(),std::vector{a});
+    ASSERT_TRUE(editor.renderSelectionOverlay());
+    const auto* overlay=editor.selectionOverlay();ASSERT_TRUE(overlay);
+    EXPECT_EQ(overlay->hitTest({100,100}),render::HandleKind::kNone);
+    const auto summary=f.readSelectionSummary();
+    EXPECT_TRUE(summary.actions[static_cast<std::size_t>(runtime::SelectionAction::kFit)].available());
+    EXPECT_FALSE(summary.actions[static_cast<std::size_t>(runtime::SelectionAction::kDelete)].available());
+    click(20,20);EXPECT_TRUE(selected().empty());
 }
 TEST_F(SelectionInput, BlankDragUsesPreciseRegionAndShiftDownIsLatched) {
     rectangle(90,90,185,165);EXPECT_EQ(selected(),std::vector{a});

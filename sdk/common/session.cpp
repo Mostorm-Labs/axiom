@@ -43,6 +43,40 @@ constexpr std::pair<BackgroundMode, std::string_view> kBackgroundModes[] = {
     {BackgroundMode::kNotebook, "notebook"},
 };
 
+// This gate covers the SDK command boundary, including commands that would
+// otherwise report a generic receipt failure. The Runtime also enforces its
+// immutable local-write admission independently of this transport.
+bool readOnlyCommandAllowed(const std::string& command, const sdk::Json& j, bool selection) {
+    static const std::set<std::string> safe = {
+        "close", "state", "frame", "resize", "lose", "pointer", "hover", "presets",
+        "selection", "background", "boardColorMode", "readBoardOverview", "readSection",
+        "readSceneIndex", "readPlainText", "readTextObject", "readShape", "readRoundStroke",
+        "readSimpleConnector", "readSelectedShapeType", "readInkBrush", "queryObjects",
+        "exportImage", "snapshot", "data", "resource", "remote", "remoteBatch", "replay",
+        "replayBatch", "cpuPending", "cpuWorkerGrant", "pendingReceipt", "diagnostics", "fonts"
+    };
+    if (safe.contains(command)) return true;
+    if (command == "control") {
+        const auto kind = j.value("kind", std::string{});
+        if (kind == "pan" || kind == "zoom" || kind == "fit" || kind == "panConstraint" || kind == "canvasBounds") return true;
+        if (kind == "tool") return j.value("value", -1) == 3 || (selection && j.value("value", -1) == 1);
+        return selection && kind == "selectionMode";
+    }
+    if (command == "section") {
+        const auto action = j.value("action", -1);
+        return selection && action >= 6 && action <= 9;
+    }
+    const auto action = j.value("action", std::string{});
+    if (command == "multi") return action == "read" || action == "values" || action == "permission";
+    if (command == "clipboard") return action == "copy";
+    if (command == "text") return action == "snapshot" || action == "fonts" || action == "fontStatus" || action == "readCreationDefaults";
+    if (command == "appearance") return action == "read" || action == "readDefaults";
+    if (command == "connector") return action == "read" || action == "readDefaults";
+    if (command == "image") return action == "read" || action == "readCrop";
+    if (command == "table" || command == "sticky" || command == "vectorPath") return action == "read";
+    return false;
+}
+
 struct Lifecycle {
     runtime::RuntimeComposition* owner = nullptr;
     runtime::RuntimeComposition& composition() {
@@ -767,6 +801,9 @@ class Session::Impl {
         }
         if (!owner)
             return error("CLOSED");
+        const auto interactionMode = runtime::RuntimePlatformAccess::interactionMode(*owner);
+        if (interactionMode != 2 && !readOnlyCommandAllowed(command, j, interactionMode == 1))
+            return error("PERMISSION_DENIED");
 #if defined(AXIOM_ENABLE_NEARHUB_IMPORT)
         if (command == "legacyImport") {
             if (!nearHubApiAccess) return error("UNSUPPORTED");

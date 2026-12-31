@@ -267,7 +267,7 @@ foundation::Result<HitTestResult> CanvasEditingRuntime::selectionPointHits(found
     return result;
 }
 bool CanvasEditingRuntime::enterGroupAtViewPoint(float x,float y) {
-    if (!selectionMode_ || selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kPoint ||
+    if (interactionMode_ == InteractionMode::kView || !selectionMode_ || selectionAcquisitionMode_!=runtime::CanvasSelectionMode::kPoint ||
         !std::isfinite(x) || !std::isfinite(y)) return false;
     const auto world=viewportController_->viewToContent(x,y);
     const auto hit=selectionPointHits({world.first,world.second});
@@ -285,7 +285,7 @@ bool CanvasEditingRuntime::enterGroupAtViewPoint(float x,float y) {
 }
 bool CanvasEditingRuntime::publishSelectionAcquisition(std::span<const foundation::ObjectId> acquired,
     SelectionCombineMode mode,std::uint64_t expectedRevision) {
-    if (selection_.revision()!=expectedRevision) return false;
+    if (interactionMode_ == InteractionMode::kView || selection_.revision()!=expectedRevision) return false;
     std::vector<foundation::ObjectId> combined;
     if(mode==SelectionCombineMode::kAdd)combined.assign(selection_.selected().begin(),selection_.selected().end());
     combined.insert(combined.end(),acquired.begin(),acquired.end());
@@ -293,7 +293,7 @@ bool CanvasEditingRuntime::publishSelectionAcquisition(std::span<const foundatio
     return roots&&selection_.applyAcquisition(*roots,SelectionCombineMode::kReplace,expectedRevision);
 }
 bool CanvasEditingRuntime::setSelectionAcquisitionMode(runtime::CanvasSelectionMode mode) noexcept {
-    if (mode>runtime::CanvasSelectionMode::kFreeform||closed_||imageCropPointer_||
+    if (interactionMode_ == InteractionMode::kView || mode>runtime::CanvasSelectionMode::kFreeform||closed_||imageCropPointer_||
         (interaction_->textSession()&&interaction_->textSession()->read().phase!=runtime::TextPhase::kClosed)) return false;
     if (!setSelectionMode(true)) return false;
     if (selectionAcquisitionMode_!=mode) {

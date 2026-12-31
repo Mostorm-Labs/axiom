@@ -345,7 +345,10 @@ runtime::SectionOutcome CanvasEditingRuntime::executeSectionCommand(const runtim
         result.failure=reason;return result;
     };
     try {
-        if(closed_||!canonicalWriteAdmission())return fail(Failure::kBusy);
+        const bool onlySelection = intent.action==A::kSelect || intent.action==A::kSelectChildren ||
+            intent.action==A::kEnterGroupScope || intent.action==A::kLeaveGroupScope;
+        if (closed_ || (onlySelection ? interactionMode_ == InteractionMode::kView : !canonicalWriteAdmission()))
+            return fail(Failure::kBusy);
         if (intent.action==A::kSetTitleEditor) {
             using Mode=runtime::SectionTitleEditorMode;
             if (intent.objectId.isZero() || !intent.selectionRevision || intent.titleEditorMode>Mode::kPanel)

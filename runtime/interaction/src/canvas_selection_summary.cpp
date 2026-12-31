@@ -203,7 +203,13 @@ runtime::SelectionSummary CanvasEditingRuntime::selectionSummary() const noexcep
                         selection_.selected().begin(),
                         selection_.selected().end()))
             denyLive(R::kNonNormalizedSelection);
-        else if (!surface_.available || !canonicalWriteAdmission())
+        else if (!surface_.available)
+            denyLive(R::kSceneUnavailable);
+        else if (!editingAllowed()) {
+            denyLive(R::kSceneUnavailable);
+            set(A::kFit, ready ? R::kNone : R::kBoundsUnavailable);
+        }
+        else if (!canonicalWriteAdmission())
             denyLive(R::kSceneUnavailable);
         else if (regionSelection_.active() || selectionTransformActive() || creationActive() ||
                  imageCropPresentation_ || !brushSessions_.empty() || !eraserTraces_.empty() ||

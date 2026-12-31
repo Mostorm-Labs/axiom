@@ -871,6 +871,7 @@ bool CanvasEditingRuntime::configureInteractionMode(InteractionMode mode) noexce
 
 interaction::DispatchMode CanvasEditingRuntime::dispatchMode() const noexcept {
   if (interactionMode_ == InteractionMode::kView) return interaction::DispatchMode::kPan;
+  if (!editingAllowed() && !selectionMode_) return interaction::DispatchMode::kPan;
   if (selectionMode_) return interaction::DispatchMode::kSelection;
   if (creationMode_ || creationActive()) return interaction::DispatchMode::kCreation;
   if (panTool_) return interaction::DispatchMode::kPan;
@@ -2461,7 +2462,7 @@ bool CanvasEditingRuntime::setSelectionMode(bool enabled) noexcept {
 }
 
 bool CanvasEditingRuntime::selectAtViewPoint(float x, float y) noexcept {
-  if (!selectionMode_ || runtimeSceneHost_ == nullptr ||
+  if (interactionMode_ == InteractionMode::kView || !selectionMode_ || runtimeSceneHost_ == nullptr ||
       !std::isfinite(x) || !std::isfinite(y)) return false;
   const auto content = viewportController_->viewToContent(x, y);
   const auto tested = selectionPointHits({content.first,content.second});
@@ -2692,7 +2693,7 @@ bool CanvasEditingRuntime::setDocumentBackground(const foundation::DocumentBackg
 }
 
 bool CanvasEditingRuntime::initializeDocumentBackground(const foundation::DocumentBackground& value) {
-  if (!foundation::validDocumentBackground(value) || !textReady() || explicitIntentActive_ ||
+  if (!editingAllowed() || !foundation::validDocumentBackground(value) || !textReady() || explicitIntentActive_ ||
       !snapshotCaptureReady() || history_.size()!=0 || semanticObjects_.size()!=0 ||
       semanticObjects_.documentBackground()!=foundation::DocumentBackground{}) return false;
   if (value==semanticObjects_.documentBackground()) return true;
@@ -3373,6 +3374,7 @@ bool CanvasEditingRuntime::deleteObjectBatch(std::vector<foundation::ObjectId> i
 }
 
 bool CanvasEditingRuntime::toggleSelectionAtViewPoint(float x, float y) noexcept {
+  if (interactionMode_ == InteractionMode::kView) return false;
   if (!selectionMode_ || runtimeSceneHost_ == nullptr ||
       !std::isfinite(x) || !std::isfinite(y)) return false;
   const auto content = viewportController_->viewToContent(x, y);
