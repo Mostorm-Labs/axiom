@@ -17,6 +17,10 @@ def collect(identity, facts, *, api):
             or job.get('head_sha') != identity['sha'] or job.get('status') != 'completed'
             or job.get('conclusion') != 'success'):
         raise ValueError('Untrusted Protocol producer')
+    return receipt(api, job)
+
+
+def receipt(api, job):
     annotations = pagination.collect(api, f"check-runs/{job['id']}/annotations?per_page=100", annotation=True)
     messages = [item.get('message') for item in annotations if isinstance(item, dict)]
     prefix_hash, prefix_packet = 'Verified protocol SHA256 ', 'Verified protocol packet '

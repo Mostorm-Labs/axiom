@@ -11,7 +11,7 @@ from tools.release import (batch_manifest, candidate_binding, candidate_evidence
 WORKFLOW = '.github/workflows/sdk-preview-release.yml'
 WEB_JOB = 'web-candidate / Build verified Web candidate'
 WEB_STEPS = ('Check candidate source and scope', 'Build Web and verify package consumers',
-             'Seal original Web tarball', 'Retain encrypted Web tarball',
+             'Verify original Web tarball', 'Retain verified Web tarball',
              batch_manifest.WRITE_STEP, batch_manifest.UPLOAD_STEP, 'Remove Web candidate staging')
 
 
@@ -35,6 +35,18 @@ def job_success(jobs, name, labels, run):
                 and type(steps[0]['number']) is int and steps[0]['number'] > last)
         last = steps[0]['number']
     return job
+
+
+def web_job(jobs, run, *, full):
+    name = 'sdk / Build and verify web' if full else WEB_JOB
+    current = WEB_STEPS[2:4]
+    legacy = ('Seal original Web tarball', 'Retain encrypted Web tarball')
+    names = {step['name'] for job in jobs if job['name'] == name for step in job['steps']}
+    direct = current[0] in names
+    require(names.isdisjoint(legacy if direct else current))
+    labels = current if direct else legacy
+    steps = labels + ('Remove original Web tarball staging',) if full else WEB_STEPS[:2] + labels + WEB_STEPS[4:]
+    return job_success(jobs, name, steps, run), direct
 
 
 def original(api, name, sha):
@@ -96,26 +108,40 @@ def inspect(api, download, name, sha, *, promotion=None, verify_packet=None):
     require(promotion is None or promotion == value)
     if scope == 'full':
         candidate_evidence.verify_jobs(value, run, jobs, len(jobs))
-        web = job_success(jobs, 'sdk / Build and verify web', [
-            'Seal original Web tarball', 'Retain encrypted Web tarball', 'Remove original Web tarball staging'], run)
+        web, direct = web_job(jobs, run, full=True)
         job_success(jobs, 'sdk / Verify same-run release evidence (shadow)',
                     ['Verify same-run results without publication credentials'], run)
         job_success(jobs, 'sdk / auto-ready', [], run)
         job_success(jobs, 'sdk / auto-release-sentinel', ['Require verified production and cleanup'], run)
-        web_digest(api, web)
+        npm_digest = web_digest(api, web)
         roles = ('web', 'windows', 'apple', 'metadata', 'protocol', 'npm')
     else:
         job_success(jobs, 'web-candidate / Admit Web candidate', ['Verify Web candidate'], run)
         job_success(jobs, 'web-candidate / semantic / semantic-codec / hosted-linux',
                     ['Verify descriptors, codec, CTest and differential evidence'], run)
-        job_success(jobs, WEB_JOB, WEB_STEPS, run)
+        web, direct = web_job(jobs, run, full=False)
         require(not any(j['name'].startswith('sdk / ') and j['conclusion'] != 'skipped' for j in jobs))
         roles = ('npm',)
     files = candidate_evidence.verify_manifest(value, data, candidate_evidence.expected_assets(value))
     packets = {}
     for role in roles:
         item = artifact(api, listing, f'axiom-{number}-{attempt}-{role}', run)
-        if verify_packet is not None:
-            verify_packet(item)
         packets[role] = str(item['id']) + ':' + item['digest'][7:]
+        if verify_packet is not None:
+            if not direct:
+                verify_packet(item)
+                continue
+            from tools.release import approved_artifact, candidate, candidate_npm, protocol_packet
+            if role == 'protocol':
+                producer, = (job for job in jobs if job['name'] == 'sdk / protocol-candidate')
+                digests, receipt = protocol_packet.receipt(api, producer)
+                require(receipt == packets[role])
+            elif role == 'npm' and scope == 'full':
+                digests = {f'mostorm-axiom-{version}.tgz': npm_digest}
+            else:
+                digests = {key: files[key] for key in approved_artifact.filenames(role, version)}
+            expected = candidate_npm.context(name,sha,number,value.build,attempt,digests)
+            if role != 'npm':
+                expected.update(role=role, contract=candidate.contract(role))
+            verify_packet(item, expected)
     return value, files, packets

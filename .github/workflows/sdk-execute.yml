@@ -510,7 +510,7 @@ jobs:
           echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
       - &stage-age
         name: Stage and verify pinned age without credentials
-        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && inputs.publish_release && inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v'))
+        if: (!contains(github.ref, '-rc.')) && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && inputs.publish_release && inputs.reviewed_sha == github.sha && startsWith(github.ref, 'refs/tags/v')))
         timeout-minutes: 5
         working-directory: w${{ github.run_id }}
         run: python -I -B tools/release/age_tool.py prepare
@@ -577,13 +577,13 @@ jobs:
             python3 -m tools.release.portable_delivery PUT protocol "$dest/candidate.tgz"
           fi
           echo "::notice::Verified protocol SHA256 $(shasum -a 256 "$dest/candidate.tgz" | cut -d' ' -f1)"
-      - name: Retain only the sealed release packet
+      - name: Retain only the verified release files
         if: needs.identity.outputs.recipient != ''
         id: sealed
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: axiom-${{ github.run_id }}-${{ github.run_attempt }}-protocol
-          path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age
+          path: ${{ steps.candidate.outputs.approved_files || (!contains(github.ref, '-rc.') && format('{0}/sealed-{1}/sealed.age', runner.temp, github.run_id)) || '' }}
           retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/v') && (fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') <= fromJSON(github.retention_days) && fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') || fromJSON(github.retention_days)) || 1 }}
           compression-level: 0
           if-no-files-found: error
@@ -1280,7 +1280,8 @@ jobs:
               from tools.release.portable_delivery import current
               current('PUT', pathlib.Path('out/web-preview')/info['filename'], 'preview')
           PYTHON
-      - name: Seal original Web tarball
+      - name: Verify original Web tarball
+        id: npm_artifact
         if: github.event_name == 'push' && contains(github.ref, '-rc.') && matrix.platform == 'web'
         working-directory: w${{ github.run_id }}
         shell: bash
@@ -1288,12 +1289,12 @@ jobs:
           set -euo pipefail
           export PATH="$PWD/.deps/node/bin:$PATH"
           python3 -m tools.release.candidate_npm
-      - name: Retain encrypted Web tarball
+      - name: Retain verified Web tarball
         if: github.event_name == 'push' && contains(github.ref, '-rc.') && matrix.platform == 'web'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: axiom-${{ github.run_id }}-${{ github.run_attempt }}-npm
-          path: ${{ runner.temp }}/npm-${{ github.run_id }}/sealed.age
+          path: ${{ steps.npm_artifact.outputs.approved_files }}
           retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/v') && (fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') <= fromJSON(github.retention_days) && fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') || fromJSON(github.retention_days)) || 1 }}
           compression-level: 0
           if-no-files-found: error
@@ -1306,7 +1307,8 @@ jobs:
           [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
           rm -rf -- "$RUNNER_TEMP/npm-$GITHUB_RUN_ID"
           test ! -e "$RUNNER_TEMP/npm-$GITHUB_RUN_ID"
-      - name: Seal or privately transfer only receipt-bound files
+      - name: Stage or privately transfer only receipt-bound files
+        id: web_artifact
         if: env.PORTABLE == 'true' && env.DELIVER == 'true'
         working-directory: w${{ github.run_id }}
         env:
@@ -1319,13 +1321,13 @@ jobs:
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
         run: python -m tools.release.local_delivery upload
-      - name: Retain only the sealed release packet
+      - name: Retain only the verified release files
         if: env.AXIOM_RECIPIENT && env.PORTABLE == 'true' && env.DELIVER == 'true'
         id: sealed
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: axiom-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.platform }}
-          path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age
+          path: ${{ steps.web_artifact.outputs.approved_files || (!contains(github.ref, '-rc.') && format('{0}/sealed-{1}/sealed.age', runner.temp, github.run_id)) || '' }}
           retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/v') && (fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') <= fromJSON(github.retention_days) && fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') || fromJSON(github.retention_days)) || 1 }}
           compression-level: 0
           if-no-files-found: error
@@ -1714,7 +1716,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Windows delivery verification failed' }
           python -m tools.release.local_delivery windows
           if ($LASTEXITCODE) { throw 'Windows delivery verification failed' }
-      - name: Seal the verified pair
+      - name: Stage the verified pair
+        id: desktop_artifact
         shell: powershell
         working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}
         env:
@@ -1723,12 +1726,12 @@ jobs:
           AXIOM_AUTO_PRODUCER: ${{ env.AXIOM_AUTO_WINDOWS }}
           GH_TOKEN: ${{ github.token }}
         run: python -m tools.release.local_delivery upload
-      - name: Retain only the sealed release packet
+      - name: Retain only the verified release files
         id: sealed
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: axiom-${{ github.run_id }}-${{ github.run_attempt }}-windows
-          path: ${{ steps.workroot.outputs.root }}/sealed-${{ github.run_id }}/sealed.age
+          path: ${{ steps.desktop_artifact.outputs.approved_files || (!contains(github.ref, '-rc.') && format('{0}/sealed-{1}/sealed.age', steps.workroot.outputs.root, github.run_id)) || '' }}
           retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/v') && (fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') <= fromJSON(github.retention_days) && fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') || fromJSON(github.retention_days)) || 1 }}
           compression-level: 0
           if-no-files-found: error
@@ -2026,7 +2029,7 @@ jobs:
           WINDOWS_RECEIPT: ${{ needs.build-windows.outputs.windows || (github.event_name == 'workflow_dispatch' && !inputs.publish_release && needs.validate-windows.outputs.windows) || '' }}
           AXIOM_RECIPIENT: ${{ needs.identity.outputs.recipient }}
           AXIOM_EXPECTED_RECIPIENT: ${{ needs.identity.outputs.recipient }}
-          AXIOM_SEALED_IDENTITY: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && secrets.AXIOM_RELEASE_IDENTITY || github.event_name == 'push' && !(startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && github.ref == 'refs/tags/v2.12.2' && github.ref_protected && needs.identity.outputs.recipient && secrets.AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E || '' }}
+          AXIOM_SEALED_IDENTITY: ${{ !contains(github.ref, '-rc.') && (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && secrets.AXIOM_RELEASE_IDENTITY || github.event_name == 'push' && !(startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && github.ref == 'refs/tags/v2.12.2' && github.ref_protected && needs.identity.outputs.recipient && secrets.AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E || '' }}
           AXIOM_HANDOFF_PROOF: ${{ steps.verifier_admission.outputs.handoff_proof }}
           GH_TOKEN: ${{ github.token }}
           AXIOM_AUTO_VERIFY: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) }}
@@ -2059,13 +2062,13 @@ jobs:
           if-no-files-found: error
           overwrite: false
           retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/v') && (fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') <= fromJSON(github.retention_days) && fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') || fromJSON(github.retention_days)) || 1 }}
-      - name: Retain only the sealed release packet
+      - name: Retain only the verified release files
         if: needs.identity.outputs.recipient != ''
         id: sealed
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: axiom-${{ github.run_id }}-${{ github.run_attempt }}-metadata
-          path: ${{ runner.temp }}/sealed-${{ github.run_id }}/sealed.age
+          path: ${{ steps.collect.outputs.approved_files || (!contains(github.ref, '-rc.') && format('{0}/sealed-{1}/sealed.age', runner.temp, github.run_id)) || '' }}
           retention-days: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && startsWith(github.ref, 'refs/tags/v') && (fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') <= fromJSON(github.retention_days) && fromJSON(vars.AXIOM_RELEASE_RETENTION_DAYS || '7') || fromJSON(github.retention_days)) || 1 }}
           compression-level: 0
           if-no-files-found: error

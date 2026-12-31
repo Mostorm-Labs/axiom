@@ -1,4 +1,4 @@
-"""One encrypted Actions artifact per role. Only the verified digest map crosses jobs."""
+"""One receipt-bound artifact per role. Historical transfers retain the age format."""
 from tools.release import candidate_refs
 import hashlib
 import http.client
@@ -198,8 +198,11 @@ def automatic_recovery(e):
 
 
 def binding(role, files):
+    return _binding(role, files, automatic_recovery(os.environ))
+
+
+def _binding(role, files, recovery):
     e = os.environ
-    recovery = automatic_recovery(e)
     if recovery is not None:
         require(role in ('protocol', 'web', 'windows', 'apple', 'metadata') and files
                 and all(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_.-]*', n)
@@ -255,6 +258,9 @@ def seal(role, files, directory):
         windows_private.ensure(root)
     else:
         root.mkdir(mode=0o700)
+    if '-rc.' in context['tag']:
+        from tools.release.approved_artifact import stage
+        return stage(context, directory, root)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         tmp = Path(tmp)
         packet = tmp / 'payload.tar'
@@ -294,22 +300,25 @@ def fetch(context, receipt, dest):
 
 def restore(entries, directory):
     e = os.environ
+    recovery = automatic_recovery(e)
     require(e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'Linux'
             and e.get('RUNNER_ARCH') == 'X64'
             and ((e.get('GITHUB_JOB') in ('verify-release', 'publish-web-first', 'publish',
                                           'publish-mcp', 'publish-protocol') and e['GITHUB_EVENT_NAME'] == 'push')
                  or automatic_publisher(e) or automatic_verifier(e)
-                 or automatic_recovery(e) is not None
+                 or recovery is not None
                  or (e.get('GITHUB_JOB') == 'windows-relay' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
                      and set(entries) == {'windows'})
                  or (e.get('GITHUB_JOB') == 'apple-relay' and e['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
                      and set(entries) == {'apple'})))
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        binary = install(tmp)
-        verify_recipient(binary)
+        binary = None
+        if '-rc.' not in (recovery['ref'] if recovery else e.get('GITHUB_REF', '')):
+            binary = install(tmp)
+            verify_recipient(binary)
         for role, (files, receipt) in entries.items():
-            context = binding(role, files)
+            context = _binding(role, files, recovery)
             restore_packet(context, receipt, directory, binary, tmp)
 
 
@@ -318,6 +327,9 @@ def restore_packet(context, receipt, directory, binary, tmp):
     archive, cipher, packet = (tmp / (role + ext) for ext in ('.zip', '.age', '.tar'))
     fetch(context, receipt, archive)
     with zipfile.ZipFile(archive) as z:
+        if '-rc.' in context['tag']:
+            from tools.release.approved_artifact import verify
+            return verify(z, context, directory)
         require(z.namelist() == ['sealed.age'] and z.infolist()[0].file_size <= LIMIT)
         with z.open('sealed.age') as src, cipher.open('xb') as dst:
             shutil.copyfileobj(src, dst)
