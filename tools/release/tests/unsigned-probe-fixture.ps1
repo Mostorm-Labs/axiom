@@ -1,0 +1,39 @@
+$ErrorActionPreference='Stop'
+$probe = [IO.File]::ReadAllText((Resolve-Path .github/desktop/unsigned-probe.ps1))
+. ([scriptblock]::Create($probe.Substring(0,$probe.IndexOf('$state = @{Stage='))))
+$env:ProgramData=[IO.Path]::GetTempPath()
+. ./.github/desktop/endpoint.ps1
+$temp = Join-Path $env:ProgramData ([guid]::NewGuid().ToString('N'))
+$null = [IO.Directory]::CreateDirectory($temp)
+try {
+  $env:AXIOM_WINDOWS_RUN_ROOT=$temp
+  $env:GITHUB_RUN_ID='42';$env:GITHUB_SHA='a'*40
+  $env:PACKET_SHA='B'*64;$env:LAUNCHER_SHA='C'*64;$env:PACKET_ID='a'*32
+  $ticketPath=Join-Path $temp 'ticket'
+  $file=Join-Path $temp 'response.json'
+  function Start-Sleep($Seconds) {}
+  $task=[pscustomobject]@{Count=0}
+  $task | Add-Member ScriptMethod RunEx {
+    $this.Count++
+    $run=if($case -eq 'wrong'){'41'}else{'42'}
+    $step=if($case -eq 'compiler'){'compiler'}else{'complete'}
+    if($case -ne 'empty'){[IO.File]::WriteAllText($file,(@{run=$run;sha=$env:GITHUB_SHA;packet=$env:PACKET_SHA;stage=$step}|ConvertTo-Json))}
+    return [pscustomobject]@{EnginePID=0}
+  }
+  $folder = [pscustomobject]@{}
+  $folder | Add-Member ScriptMethod GetTask {
+    $t=[pscustomobject]@{State=3;LastTaskResult=[int]($case -in 'empty','compiler')}
+    $t|Add-Member ScriptMethod GetInstances {param($n) @{Count=0}}
+    return $t
+  }
+  foreach($case in 'ok','empty','compiler','wrong') {
+    [IO.File]::WriteAllText($file,'')
+    $state=@{Stage='launch';Result='none'}
+    $passed=$false
+    try {Invoke-Probe $task $folder $state; $passed=$true} catch { if($case -eq 'ok'){throw} }
+    if($passed -ne ($case -eq 'ok') -or (Test-Path $ticketPath)) { throw 'fixture failed' }
+    if($case -eq 'compiler' -and $state.Stage -ne 'compiler') {throw 'lost stage'}
+    Write-Output "$case $($state.Stage) $($state.Result)"
+  }
+  if($task.Count -ne 4){throw 'duplicate'}
+} finally {Remove-Item -LiteralPath $temp -Force -Recurse}

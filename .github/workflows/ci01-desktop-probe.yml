@@ -1,0 +1,99 @@
+name: CI-01 unsigned desktop probe
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Exact reviewed current main SHA
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: axiom-ci01
+  cancel-in-progress: false
+jobs:
+  build-windows:
+    name: Probe unsigned desktop stages
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.repository_id == '1306396623' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor == 'luckievan' && github.actor_id == '136231429' && github.triggering_actor == github.actor &&
+      github.run_attempt == 1 && github.event.inputs.reviewed_sha == github.sha && github.workflow_sha == github.sha &&
+      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/ci01-desktop-probe.yml@refs/heads/main'
+    runs-on: {"group":"windows-build-signing","labels":["self-hosted","Windows","X64","build","windows-ci-01"]}
+    timeout-minutes: 33
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Require the reviewed protected tip and idle assignment
+        id: guard
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            try {
+              const e = process.env
+              const {data: main} = await github.rest.repos.getBranch({...context.repo, branch:'main'})
+              const {data: actor} = await github.rest.repos.getCollaboratorPermissionLevel({...context.repo, username:context.actor})
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
+                {...context.repo, run_id:context.runId, attempt_number:1, per_page:100})
+              const [job] = jobs
+              const labels = ['self-hosted','Windows','X64','build','windows-ci-01']
+              if (!main.protected || main.commit.sha !== context.sha || actor.permission !== 'admin' ||
+                  actor.user.id !== 136231429 || context.payload.sender.id !== actor.user.id ||
+                  e.RUNNER_NAME !== 'windows-ci-01' || e.RUNNER_ENVIRONMENT !== 'self-hosted' ||
+                  e.RUNNER_OS !== 'Windows' || e.RUNNER_ARCH !== 'X64' ||
+                  jobs.length !== 1 || job.name !== 'Probe unsigned desktop stages' || job.status !== 'in_progress' ||
+                  job.run_id !== context.runId || job.run_attempt !== 1 || job.head_sha !== context.sha ||
+                  job.runner_id !== 464 || job.runner_name !== e.RUNNER_NAME || job.runner_group_id !== 3 ||
+                  job.runner_group_name !== 'windows-build-signing' || !labels.every(l => job.labels.includes(l)) ||
+                  require('node:fs').existsSync('probe-' + context.runId)) throw Error()
+            } catch { core.setFailed('desktop_probe_not_admitted') }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: probe-${{ github.run_id }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitattributes
+            /.github/desktop/
+      - name: Exercise the fixed installed endpoint once
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            try {
+              const {data: main} = await github.rest.repos.getBranch({...context.repo, branch:'main'})
+              const path = require('node:path'), cp = require('node:child_process')
+              const dir = path.join(process.env.GITHUB_WORKSPACE, 'probe-' + context.runId)
+              if (!main.protected || main.commit.sha !== context.sha ||
+                  cp.execFileSync('git',['rev-parse','HEAD'],{cwd:dir,encoding:'utf8'}).trim() !== context.sha)
+                throw Error()
+              const env = {}
+              for (const key of ['SystemRoot','windir','ProgramData','COMPUTERNAME','TEMP','TMP',
+                                 'GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','GITHUB_JOB','RUNNER_NAME',
+                                 'RUNNER_ENVIRONMENT','GITHUB_EVENT_NAME','GITHUB_REF','GITHUB_WORKFLOW_REF'])
+                env[key] = process.env[key]
+              const shell = path.join(env.SystemRoot,'System32','WindowsPowerShell','v1.0')
+              env.PATH = shell + ';' + path.join(env.SystemRoot,'System32')
+              env.GITHUB_ENV = path.join(dir,'.git','probe-env')
+              env.GITHUB_OUTPUT = path.join(dir,'.git','probe-output')
+              const r = cp.spawnSync(path.join(shell,'powershell.exe'),
+                ['-NoProfile','-NonInteractive','-File','.github/desktop/unsigned-probe.ps1'],
+                {cwd:dir,env,encoding:'utf8',windowsHide:true})
+              const output = r.stdout.trim().split(/\r?\n/).at(-1)
+              if (!/^probe=(context|workspace|session|endpoint|runtime|request|grant|launch|task|entry|cmd|shell|vswhere|python|response|desktop|compiler|complete) result=(none|zero|one|nine|other) cleanup=(not-created|removed|unconfirmed)$/.test(output)) throw Error()
+              core.info(output)
+              if (r.status !== 0 || output !== 'probe=complete result=zero cleanup=removed') core.setFailed('desktop_probe_failed')
+            } catch { core.setFailed('desktop_probe_unconfirmed') }
+      - name: Remove the dedicated probe checkout
+        if: always() && steps.guard.outcome == 'success'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const fs = require('node:fs')
+            const dir = require('node:path').join(process.env.GITHUB_WORKSPACE, 'probe-' + context.runId)
+            try {
+              fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})
+              if (fs.lstatSync(dir,{throwIfNoEntry:false})) throw Error()
+              core.info('checkout=removed')
+            } catch { core.setFailed('checkout_cleanup_unconfirmed') }
