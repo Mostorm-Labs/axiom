@@ -1504,18 +1504,6 @@ jobs:
           persist-credentials: false
           sparse-checkout: tools
       - name: Verify CI-01 source and admission (shadow)
-        if: (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))
-        working-directory: g${{ github.run_id }}
-        shell: powershell
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
-        run: |
-          python -m tools.release.trusted_run windows
-          if ($LASTEXITCODE) { throw 'Producer admission failed' }
-      - &admit
-        name: Verify live run, checkout and authorized source
         working-directory: w${{ github.run_id }}
         shell: powershell
         env:
@@ -1583,7 +1571,37 @@ jobs:
         run: |
           call "w%GITHUB_RUN_ID%\.github\desktop\verify.cmd" || exit /b 1
 
-      - *admit
+      - &admit
+        name: Verify live run, checkout and authorized source
+        working-directory: w${{ github.run_id }}
+        shell: powershell
+        env:
+          ADMISSION_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:AXIOM_AUTO_WINDOWS -ceq 'true') {
+            $env:GH_TOKEN = $env:ADMISSION_TOKEN
+            Remove-Item Env:ADMISSION_TOKEN
+            try {
+              Push-Location "$env:GITHUB_WORKSPACE/g$env:GITHUB_RUN_ID"
+              try {
+                python -m tools.release.trusted_run windows
+                if ($LASTEXITCODE) { throw 'Automatic producer admission failed' }
+              } finally { Pop-Location }
+            } finally { Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue }
+            $proof = @{run=[long]$env:GITHUB_RUN_ID; attempt=[long]$env:GITHUB_RUN_ATTEMPT; sha=$env:GITHUB_SHA;
+                       ref=$env:GITHUB_REF; build=[long]$env:GITHUB_RUN_NUMBER} | ConvertTo-Json -Compress
+            "AXIOM_ADMISSION_PROOF=$proof" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          } else {
+            try { & ./.github/desktop/admission.ps1 } catch {
+              $message = $_.Exception.Message
+              if ($message -cnotmatch '\ACI-01 admission failed: (context|checkout|release-context|(run|main|tag)-(read|match))\z') {
+                $message = 'CI-01 admission failed: invocation'
+              }
+              Write-Host "::error::$message"
+              exit 1
+            }
+          }
+          "CI01_ADMITTED=$env:GITHUB_RUN_ID/$env:GITHUB_SHA" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Verify unsigned desktop
         id: unsigned
         shell: powershell

@@ -14,9 +14,10 @@ PWSH = shutil.which('pwsh')
 
 @unittest.skipUnless(PWSH, 'PowerShell is required for the CI-01 wrapper fixture')
 class AutomaticWindowsWorkflow(unittest.TestCase):
-    def run_step(self, succeed):
+    def run_step(self, succeed, initial=False):
         text = (ROOT/'.github/workflows/sdk-execute.yml').read_text()
-        body = text.split('      - &admit\n', 1)[1].split('        run: |\n', 1)[1].split('\n      - ', 1)[0]
+        marker = ('      - name: Verify CI-01 source and admission (shadow)\n' if initial else '      - &admit\n')
+        body = text.split(marker, 1)[1].split('        run: |\n', 1)[1].split('\n      - ', 1)[0]
         script = '\n'.join(line[10:] for line in body.splitlines())+'\n'
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -25,13 +26,16 @@ class AutomaticWindowsWorkflow(unittest.TestCase):
             step.write_text(script)
             wrapper = root/'wrapper.ps1'
             wrapper.write_text(r'''
+$script:calls = 0
 function global:python {
+    $script:calls++
     if ($env:GH_TOKEN -cne 'synthetic-token' -or $env:ADMISSION_TOKEN -or
         (Get-Location).Path -cne (Join-Path $env:GITHUB_WORKSPACE 'g42')) { throw 'wrong scope' }
     $global:LASTEXITCODE = if ($env:FAKE_SUCCEED -ceq 'true') { 0 } else { 1 }
 }
 $ok = $false
 try { . $env:TEST_STEP; $ok = $true } catch {}
+if ($script:calls -ne 1) { exit 13 }
 if (Test-Path Env:GH_TOKEN) { exit 11 }
 if (($env:FAKE_SUCCEED -ceq 'true') -ne $ok) { exit 12 }
 ''')
@@ -53,6 +57,15 @@ if (($env:FAKE_SUCCEED -ceq 'true') -ne $ok) { exit 12 }
 
     def test_failed_admission_emits_no_proof(self):
         self.assertEqual(self.run_step(False), '')
+
+    def test_initial_step_admits_once_and_preserves_failure(self):
+        self.assertIn('CI01_ADMITTED=42/', self.run_step(True, initial=True))
+        self.assertEqual(self.run_step(False, initial=True), '')
+        text = (ROOT/'.github/workflows/sdk-execute.yml').read_text()
+        block = text.split('      - name: Verify CI-01 source and admission (shadow)\n', 1)[1]
+        block = block.split('      - name: Check tools, active console', 1)[0]
+        self.assertNotIn('      - &admit', block)
+        self.assertNotIn('      - *admit', block)
 
 
 if __name__ == '__main__':

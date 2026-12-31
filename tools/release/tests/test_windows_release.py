@@ -133,5 +133,5 @@ class WindowsRelease(TestCase):
         offsets = [job.index(t) for t in order]
         self.assertEqual(offsets, sorted(offsets))
         for start, stop in zip(offsets[1:5], offsets[2:6]):
-            self.assertIn('*admit', job[start:stop])
+            self.assertRegex(job[start:stop], r'[&*]admit')
         self.assertNotIn('continue-on-error', job[offsets[0]:])
