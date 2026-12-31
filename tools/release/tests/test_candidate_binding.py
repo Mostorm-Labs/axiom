@@ -67,6 +67,19 @@ class CandidateBinding(unittest.TestCase):
             c.verify_preflight(web,candidate_ref=self.ref | {'name':web.candidate},source_version='2.12.7',
                                run=run,artifacts=self.manifest,candidate_names=[web.candidate,self.value.candidate])
 
+    def test_failed_candidate_retries_new_source_without_version_bump(self):
+        newer = c.Binding('v2.12.7-rc.5','full','2.12.7','c'*40,12346,1,301,'d'*64)
+        with self.assertRaises(ValueError):
+            self.check(candidate_names=[self.value.candidate,newer.candidate])
+        self.assertTrue(c.verify_preflight(newer,
+            candidate_ref={'name':newer.candidate,'type':'tag','sha':newer.sha}, source_version='2.12.7',
+            run={'id':12346,'attempt':1,'number':301,'head_sha':'c'*40,'head_branch':newer.candidate,
+                 'status':'completed','conclusion':'success'},
+            artifacts={'manifest_sha256':'d'*64,'run':12346,'attempt':1,'build':301,'sha':'c'*40},
+            candidate_names=[self.value.candidate,newer.candidate]))
+        with self.assertRaises(ValueError):
+            c.Binding('v2.12.7-rc.5','full','2.12.7','c'*40,12346,1,9007199254740992,'d'*64)
+
     def test_no_guessed_selection_when_same_sha_has_many_candidates(self):
         self.assertEqual(c.parse_annotation(self.value.annotation()).candidate, 'v2.12.7-rc.4')
         self.assertTrue(self.check())

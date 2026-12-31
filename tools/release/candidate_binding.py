@@ -13,6 +13,7 @@ _VERSION = rf'{_COMPONENT}\.{_COMPONENT}\.{_COMPONENT}'
 _CANDIDATE = re.compile(rf'(?P<prefix>web-)?v(?P<version>{_VERSION})-rc\.(?P<ordinal>[1-9][0-9]*)\Z')
 _SHA = re.compile(r'[0-9a-f]{40}\Z')
 _DIGEST = re.compile(r'[0-9a-f]{64}\Z')
+_MAX_BUILD = 9007199254740991  # lossless JSON/JavaScript integer
 _KEYS = frozenset({'schema', 'scope', 'candidate', 'version', 'sha', 'run', 'attempt', 'build', 'manifest_sha256'})
 
 
@@ -40,7 +41,7 @@ class Binding:
     def __post_init__(self):
         scope, version, _ = parse_candidate(self.candidate)
         if (scope != self.scope or version != self.version or not isinstance(self.sha, str) or not _SHA.fullmatch(self.sha)
-                or not all(_positive(x) for x in (self.run, self.attempt, self.build))
+                or not all(_positive(x) for x in (self.run, self.attempt, self.build)) or self.build > _MAX_BUILD
                 or not isinstance(self.manifest_sha256, str) or not _DIGEST.fullmatch(self.manifest_sha256)):
             raise ValueError('Invalid candidate binding')
 
