@@ -12,7 +12,7 @@ from tools.release import (auto_release, github_draft, github_read, github_uploa
 
 def main(environ):
     if (environ.get('GITHUB_JOB') != 'resume' or environ.get('AXIOM_AUTO_RECOVERY') != 'true'
-            or environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'):
+            or environ.get('GITHUB_EVENT_NAME') not in ('workflow_dispatch','push')):
         raise ValueError('Untrusted recovery entry')
     token = environ['GH_TOKEN']
     reader = github_read.GitHubRead(token)

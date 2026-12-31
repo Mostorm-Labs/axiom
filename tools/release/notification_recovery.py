@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 
+from tools.release import candidate_refs
 from tools.release import (batch_manifest, github_read, notification_guard, notification_status,
     package_inventory, pagination, publication_notice, recovery_admission, recovery_payload,
     recovery_state, registry_preflight, tag_admission, trusted_run, version_release, wecom_release)
@@ -21,9 +22,13 @@ def publication_source(*, event, identity, digest, release_id, api):
                                     'triggering_actor':trigger['login']}, data)
     main = api('branches/main')['commit']['sha']
     sha = data['head_sha']
+    promoted = ('-rc.' in identity['ref'] and data['event']=='push'
+                and data['head_branch']==candidate_refs.release_tag(identity) and sha==identity['sha'])
+    if promoted:
+        candidate_refs.check_origin(identity,api)
     if (data['id'] != run or data['run_attempt'] != attempt or data['status'] != 'completed'
-            or data['conclusion'] != 'success' or data['event'] != 'workflow_dispatch'
-            or data['path'] != '.github/workflows/release-recovery.yml' or data['head_branch'] != 'main'
+            or data['conclusion'] != 'success' or not (promoted or (data['event']=='workflow_dispatch' and data['head_branch']=='main'))
+            or data['path'] != '.github/workflows/release-recovery.yml'
             or data['repository']['id'] != tag_admission.REPOSITORY_ID
             or data['head_repository']['id'] != tag_admission.REPOSITORY_ID
             or not re.fullmatch(tag_admission.SHA, sha) or not trusted_run.ancestor(api, sha, main)):
@@ -73,7 +78,7 @@ def main(environ):
     expected = package_inventory.EXPECTED | {'SHA256SUMS', 'release.json'}
     manifest = batch_manifest.contents(identity, {name:files[name] for name in expected}, expected)
     digest = hashlib.sha256(manifest).hexdigest()
-    release = reader.api('releases/tags/' + identity['ref'].removeprefix('refs/tags/'))
+    release = reader.api('releases/tags/' + candidate_refs.release_tag(identity))
     release_id = release['id']
     publisher = publication_source(event=event, identity=identity, digest=digest, release_id=release_id, api=reader.api)
     def published(candidate, item, manifest_digest):
@@ -93,7 +98,7 @@ def main(environ):
     secret = os.environ.pop('WECOM_ROBOTS_KEY', None)
     try:
         message_env = dict(environ, CHANNEL='full', GITHUB_SHA=identity['sha'],
-                           GITHUB_REF_NAME=identity['ref'].removeprefix('refs/tags/'),
+                           GITHUB_REF_NAME=candidate_refs.release_tag(identity),
                            GITHUB_RUN_ID=str(identity['run']), GITHUB_RUN_NUMBER=str(identity['build']))
         message_env.pop('WECOM_ROBOTS_KEY', None)
         message = wecom_release.release_message(message_env)

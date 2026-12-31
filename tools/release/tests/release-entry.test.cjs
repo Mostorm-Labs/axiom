@@ -80,11 +80,11 @@ test('only main workers own local jobs, outer workflows keep stable run identity
     assert.ok(wrapper.includes('uses: Mostorm-Labs/axiom/.github/workflows/'+kind+'-execute.yml@main'))
     assert.doesNotMatch(wrapper,/secrets: inherit/)
     const runnerJobs = wrapper.match(/^    runs-on: .+$/gm) || []
-    assert.equal(runnerJobs.length, kind === 'sdk' ? 4 : 0)
-    if (kind === 'sdk') for (const job of ['publish-auto','notify-auto','release-complete']) {
-      const body = wrapper.split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
+    assert.equal(runnerJobs.length, kind === 'sdk' ? 2 : 0)
+    if (kind === 'sdk') for (const job of ['resume','notify-recovery','promoted-complete']) {
+      const body = read('release-recovery').split('\n  '+job+':\n')[1].split(/\n  \S/)[0]
       assert.match(body,/runs-on: ubuntu-24\.04/)
-      if (job !== 'release-complete') assert.match(body,/environment: axiom-release-(publish|notify)/)
+      if (job !== 'promoted-complete') assert.match(body,/environment: axiom-release-(publish|notify)/)
     }
     assert.match(body,/  workflow_call:/)
     assert.doesNotMatch(body,/^  (push|workflow_dispatch):/m)
@@ -475,39 +475,25 @@ test('single preview is exclusive to the reviewed protected branch',()=>{
     {AXIOM_NPM_TOKEN:'${{ secrets.AXIOM_NPM_TOKEN }}'})
 })
 
-test('formal Web is manual, exclusive, current-main and token isolated',()=>{
+test('formal Web is bound to an exclusive protected candidate and isolated token consumers',()=>{
   const wrapper=read('sdk-preview-release')
-  const body=wrapper.split('\n  formal-web:\n')[1]
-  const request=wrapper.split('\n  formal-web-request:\n')[1].split('\n  formal-web:\n')[0]
-  assert.match(request,/github.event_name == 'workflow_dispatch' && inputs.web_formal/)
-  assert.match(request,/run: exit 1/)
-  assert.match(body,/needs: formal-web-request/)
-  const gate=body.split('if: >-')[1].split('permissions:')[0]
-  const allowed=new Function('github','inputs','return ('+gate+')')
-  const event={event_name:'workflow_dispatch',repository_id:'1306396623',repository:'Mostorm-Labs/axiom',
-    ref:'refs/heads/main',ref_protected:true,workflow_sha:version,sha:version,
-    actor:'luckievan',triggering_actor:'luckievan',run_attempt:1}
-  const inputs={web_formal:true,reviewed_sha:version,web_preview:'off'}
-  assert.ok(allowed(event,inputs))
-  for(const change of [{event_name:'push'},{ref:'refs/tags/v3.1.0'},{ref_protected:false},
-    {workflow_sha:other},{actor:'other'},{triggering_actor:'other'},{run_attempt:2}])
-    assert.ok(!allowed({...event,...change},inputs))
-  for(const change of [{web_formal:false},{reviewed_sha:other},{web_only:'proof'},
-    {web_preview:'publish'},{publish_release:true},{protocol_publish:true},{browser_probe_only:true}])
-    assert.ok(!allowed(event,{...inputs,...change}))
-  assert.deepEqual(bindings('sdk-preview-release','formal-web',['AXIOM_NPM_TOKEN','WECOM_ROBOTS_KEY']),
-    {AXIOM_NPM_TOKEN:'${{ secrets.AXIOM_NPM_TOKEN }}', WECOM_ROBOTS_KEY:'${{ secrets.WECOM_ROBOTS_KEY }}'})
-  const sdk=wrapper.split('\n  sdk:\n')[1].split('\n  publish-auto:')[0]
-  assert.match(sdk,/!inputs\.web_formal/)
-  const workflow=read('web-formal')
-  assert.doesNotMatch(workflow,/^  (push|workflow_dispatch):/m)
-  assert.match(workflow,/group: axiom-formal-publication/)
-  assert.match(workflow,/environment: axiom-release-publish/)
-  assert.doesNotMatch(workflow,/g0-conformance\.yml|windows-|macos-/)
-  assert.match(workflow,/--adapter web/)
-  assert.equal((workflow.match(/secrets\.AXIOM_NPM_TOKEN/g)||[]).length,1)
-  assert.ok(workflow.indexOf('web_formal prepare') < workflow.indexOf('secrets.AXIOM_NPM_TOKEN'))
-  assert.equal((workflow.match(/secrets\.WECOM_ROBOTS_KEY/g)||[]).length,1)
-  assert.match(workflow,/needs: web[\s\S]*needs\.web\.result == 'success'[\s\S]*environment: axiom-release-notify/)
-  assert.doesNotMatch(workflow,/secrets\.AXIOM_RELEASE_IDENTITY|publish-protocol|publish-mcp/)
+  assert.doesNotMatch(wrapper,/^  (formal-web|publish-auto|notify-auto):/m)
+  assert.match(wrapper,/retired-publication:[\s\S]*inputs.web_formal[\s\S]*exit 1/)
+  assert.match(wrapper,/  sdk:[\s\S]*!inputs\.web_formal/)
+  const candidate=read('web-formal'),delivery=read('web-delivery')
+  for(const file of [candidate,delivery]){
+    assert.match(file,/group: axiom-formal-publication/)
+    assert.doesNotMatch(file,/g0-conformance\.yml|windows-|macos-|publish-protocol|publish-mcp|mosapi/)
+    assert.equal((file.match(/secrets\.AXIOM_NPM_TOKEN/g)||[]).length,1)
+  }
+  assert.doesNotMatch(candidate,/^  (push|workflow_dispatch):/m)
+  assert.doesNotMatch(candidate,/WECOM_ROBOTS_KEY|AXIOM_RELEASE_IDENTITY|axiom-release-publish/)
+  assert.match(candidate,/--adapter web/)
+  assert.match(candidate,/environment: axiom-release-preflight[\s\S]*secrets.AXIOM_NPM_TOKEN[\s\S]*  web:/)
+  assert.match(candidate,/Seal original Web tarball[\s\S]*sealed\.age[\s\S]*Remove Web candidate staging/)
+  assert.match(delivery,/tags: \['web-v[^']+'\]/)
+  assert.match(delivery,/environment: axiom-release-publish/)
+  assert.equal((delivery.match(/secrets\.WECOM_ROBOTS_KEY/g)||[]).length,1)
+  assert.match(delivery,/needs: deliver[\s\S]*needs\.deliver\.result == 'success'[\s\S]*environment: axiom-release-notify/)
+  assert.doesNotMatch(delivery,/build_preview|npm pack|workflow_dispatch|sdk-execute/)
 })

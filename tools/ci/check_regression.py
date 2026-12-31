@@ -29,7 +29,7 @@ def check(jobs, env):
     run, attempt, sha, ref = (env.get('GITHUB_' + key, '') for key in ('RUN_ID', 'RUN_ATTEMPT', 'SHA', 'REF'))
     if (not re.fullmatch('[1-9][0-9]*', run) or not re.fullmatch('[1-9][0-9]*', attempt)
             or (env.get('SHADOW') != 'true' and attempt != '1')
-            or not re.fullmatch('[0-9a-f]{40}', sha) or not re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+', ref)):
+            or not re.fullmatch('[0-9a-f]{40}', sha) or not re.fullmatch(r'refs/tags/v\d+\.\d+\.\d+(?:-rc\.[1-9][0-9]*)?', ref)):
         return None
     if env.get('SHADOW') == 'true':
         try:

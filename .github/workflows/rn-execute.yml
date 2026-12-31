@@ -297,7 +297,7 @@ jobs:
               if (!automatic && context.eventName !== 'push' && MAC_JOB === 'native-sdk / native (apple)') {
                 if (context.eventName !== 'workflow_dispatch' || context.actor !== 'luckievan' ||
                     process.env.GITHUB_REF_PROTECTED !== 'true' || context.payload.inputs.reviewed_sha !== context.sha ||
-                    (context.ref !== 'refs/heads/main' && !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref)))
+                    (context.ref !== 'refs/heads/main' && !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?$/.test(context.ref)))
                   throw Error('Unreviewed manual Apple producer')
                 core.exportVariable('AXIOM_MANUAL_REVIEW', context.sha)
               }
@@ -325,8 +325,8 @@ jobs:
               if (main.sha !== context.sha || process.env.CONTROL_SHA !== main.sha ||
                   process.env.GITHUB_WORKFLOW_SHA !== main.sha ||
                   (needProtected && process.env.GITHUB_REF_PROTECTED !== 'true') ||
-                  (context.ref !== 'refs/heads/main' && !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref)) ||
-                  (context.eventName === 'push' && (context.actor !== 'luckievan' || !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(context.ref))) ||
+                  (context.ref !== 'refs/heads/main' && !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?$/.test(context.ref)) ||
+                  (context.eventName === 'push' && (context.actor !== 'luckievan' || !/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?$/.test(context.ref))) ||
                   (['local apple', 'local local-test'].includes(MAC_JOB) && context.ref !== 'refs/heads/main'))
                 throw Error('Untrusted native revision')
               core.exportVariable('CONTROL_SHA',main.sha)

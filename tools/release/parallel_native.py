@@ -1,5 +1,6 @@
 """Compile both native families concurrently. Only the parent stages delivery."""
 from concurrent.futures import ThreadPoolExecutor
+from tools.release import candidate_refs
 import json
 import hashlib
 import os
@@ -82,7 +83,7 @@ def split_identity(repo, revision, env):
     build = read_identity(repo, env)
     if (ci_build_number(env) != build["buildNumber"] or native.source_identity(repo) != (revision, False)
             or not re.fullmatch(r"[1-9][0-9]*", env.get("GITHUB_RUN_ID", ""))
-            or env["GITHUB_REF"] != "refs/tags/v" + build["version"]):
+            or not candidate_refs.full_ref(env["GITHUB_REF"], build["version"])):
         raise ValueError("Untrusted native checkout")
     tree = subprocess.check_output(["git", "--no-replace-objects", "rev-parse", "HEAD^{tree}"], cwd=repo).decode().strip()
     if not re.fullmatch(r"[0-9a-f]{40}", tree):

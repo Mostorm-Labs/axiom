@@ -4,6 +4,7 @@ This prospective verifier assumes the trusted control workflow enforces its
 DAG and the manifest job uses an immutable unique artifact name. The caller
 must separately authenticate source authorization, artifacts and the tag.
 """
+from tools.release import candidate_refs
 from tools.release import parallel_policy, producer_evidence
 
 EXTRA = {
@@ -79,7 +80,7 @@ def collect(event, *, api):
                 or event['event'] not in ('push', 'workflow_dispatch') or event['deleted'] is not False or event['forced'] is not False
                 or not isinstance(sha, str) or not re.fullmatch(tag_admission.SHA, sha)
                 or not isinstance(control, str) or not re.fullmatch(tag_admission.SHA, control)
-                or not isinstance(ref, str) or not re.fullmatch('refs/tags/v' + tag_admission.SEMVER, ref)
+                or not isinstance(ref, str) or not candidate_refs.full_ref(ref)
                 or event['workflow_sha'] != sha
                 or event['workflow_ref'] != tag_admission.REPOSITORY + '/.github/workflows/sdk-preview-release.yml@' + ref
                 or not (event['control_ref'] == tag_admission.REPOSITORY + '/.github/workflows/sdk-execute.yml@refs/heads/main'
@@ -101,7 +102,7 @@ def collect(event, *, api):
         identity = dict(repository_id=1306396623, event=event['event'], actor=event['actor'],
                         actor_id=event['actor_id'], triggering_actor=event['triggering_actor'], authorized=True,
                         attempt=event['attempt'], run=event['run_id'], build=event['build'], sha=sha,
-                        main_contains_sha=True, tag_sha=sha, ref=ref, version=tag[1:])
+                        main_contains_sha=True, tag_sha=sha, ref=ref, version=candidate_refs.version_of(ref))
         run = api('actions/runs/' + str(identity['run']))
         version_release.run_actors(api, event, run)
         jobs = recovery_state.items(api, f"actions/runs/{identity['run']}/attempts/{identity['attempt']}/jobs", 'jobs')

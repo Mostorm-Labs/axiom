@@ -3,7 +3,7 @@ import os
 import re
 from pathlib import Path
 
-from tools.release import github_read, mosapi, mosapi_auto, recovery_state
+from tools.release import candidate_refs, github_read, mosapi, mosapi_auto, recovery_state
 
 
 def select(environ, api):
@@ -38,10 +38,14 @@ def select(environ, api):
         origin, origin_attempt = mosapi_auto.recovered_source(int(source), int(attempt), api)
         original = api(f'actions/runs/{origin}/attempts/{origin_attempt}')
         tag = original.get('head_branch', '')
+        if isinstance(tag,str) and tag.startswith('v') and '-rc.' in tag:
+            tag = candidate_refs.public_name(tag)
         if not isinstance(tag, str) or not re.fullmatch('v'+mosapi.wc.SEMVER, tag):
             raise ValueError('Invalid recovered tag')
         return 'automatic', tag
     tag = run.get('head_branch', '')
+    if isinstance(tag, str) and ('-rc.' in tag or tag.startswith('web-v')):
+        return 'skip', ''
     if not isinstance(tag, str) or not re.fullmatch('v'+mosapi.wc.SEMVER, tag):
         raise ValueError('Invalid source tag')
     new = [j for j in jobs if j.get('name') == 'sdk / Publish verified GitHub release']

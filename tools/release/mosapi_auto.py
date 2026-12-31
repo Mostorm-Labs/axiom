@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 
+from tools.release import candidate_refs
 from tools.release import (batch_manifest, github_read, mosapi, notification_recovery, package_inventory,
     pagination, publication_notice, recovery_state, round_evidence, tag_admission, trusted_run, version_release)
 
@@ -42,7 +43,7 @@ def validate(*, source_run, source_attempt, publisher_run, publisher_attempt, ap
     tag, sha = original['head_branch'], original['head_sha']
     if (original['id'] != source_run or original['run_attempt'] != source_attempt
             or original['status'] != 'completed' or not isinstance(tag, str)
-            or not re.fullmatch('v'+tag_admission.SEMVER, tag)
+            or not candidate_refs.full_ref('refs/tags/'+tag)
             or not isinstance(sha, str) or not re.fullmatch(tag_admission.SHA, sha)):
         raise ValueError('Invalid original release source')
     main = api('branches/main')['commit']['sha']
@@ -51,11 +52,17 @@ def validate(*, source_run, source_attempt, publisher_run, publisher_attempt, ap
     identity = dict(repository_id=tag_admission.REPOSITORY_ID, event=original['event'], actor=actor['login'],
         actor_id=actor['id'], triggering_actor=trigger['login'], authorized=True, run=source_run,
         attempt=source_attempt, build=original['run_number'], sha=sha, main_contains_sha=True,
-        tag_sha=sha, ref='refs/tags/'+tag, version=tag[1:])
+        tag_sha=sha, ref='refs/tags/'+tag, version=candidate_refs.version_of('refs/tags/'+tag))
     recovery_state.tag_ref(identity, api)
     jobs = recovery_state.items(api, f'actions/runs/{source_run}/attempts/{source_attempt}/jobs', 'jobs')
     facts = round_evidence.validate(identity=identity, run=original, jobs=jobs, total_count=len(jobs))
-    version_pr_evidence(identity, api)
+    if '-rc.' in tag:
+        if original['conclusion'] != 'success' or source_run == publisher_run:
+            raise ValueError('Expected a promoted candidate')
+        candidate_refs.check_origin(identity,api)
+        tag = candidate_refs.release_tag(identity)
+    else:
+        version_pr_evidence(identity, api)
     release = api('releases/tags/'+tag)
     if type(release.get('id')) is not int or release['id'] < 1:
         raise ValueError('Invalid published release')
@@ -161,7 +168,7 @@ def main(environ):
         publisher_run=int(run), publisher_attempt=int(attempt), api=reader.api,
         artifact_bytes=reader.artifact, asset_bytes=reader.asset)
     requested = environ.get('TAG', '')
-    tag = identity['ref'].removeprefix('refs/tags/')
+    tag = candidate_refs.release_tag(identity)
     if requested and requested != tag:
         raise ValueError('Requested tag differs from verified release')
     folder = Path(environ['RUNNER_TEMP'])/'mosapi'

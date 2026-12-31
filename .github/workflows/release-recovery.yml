@@ -1,5 +1,7 @@
 name: Recover verified release batch
 on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
     inputs:
       source_run:
@@ -42,7 +44,8 @@ jobs:
   resume:
     name: Resume same-batch publication
     if: >-
-      github.event_name == 'workflow_dispatch' && github.event.inputs.operation == 'resume' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected) ||
+       (github.event_name == 'workflow_dispatch' && github.event.inputs.operation == 'resume' && github.ref == 'refs/heads/main')) &&
       github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
       github.run_attempt > 0
     runs-on: ubuntu-24.04
@@ -133,9 +136,11 @@ jobs:
     name: Notify recovered release
     needs: resume
     if: >-
-      !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      !cancelled() && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.ref_protected) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) &&
       github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
-      github.run_attempt > 0 && needs.resume.result == 'success'
+      github.run_attempt > 0 && needs.resume.result == 'success' &&
+      needs.resume.outputs.release_id != '' && needs.resume.outputs.manifest_digest != ''
     runs-on: ubuntu-24.04
     environment: axiom-release-notify
     timeout-minutes: 10
@@ -256,3 +261,22 @@ jobs:
               if path.exists(): shutil.rmtree(path)
               if path.exists() or path.is_symlink(): raise SystemExit('Notification cleanup failed')
           PYTHON
+
+  promoted-complete:
+    if: always() && github.event_name == 'push'
+    needs: [resume, notify-recovery]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require actual same-batch delivery
+        env:
+          PUBLISHED: ${{ needs.resume.result }}
+          NOTIFIED: ${{ needs.notify-recovery.result }}
+          RELEASE_ID: ${{ needs.resume.outputs.release_id }}
+          DIGEST: ${{ needs.resume.outputs.manifest_digest }}
+        run: |
+          set -eu
+          test -n "$RELEASE_ID"
+          test "$PUBLISHED" = success
+          test "$NOTIFIED" = success
+          test -n "$DIGEST"

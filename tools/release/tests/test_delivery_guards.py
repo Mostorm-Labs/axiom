@@ -40,17 +40,30 @@ class DeliveryGuards(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertNotEqual(run_guard('sdk-execute.yml', 'auto-release-sentinel', values | {name:''}), 0)
 
+    def test_candidate_requires_matching_scope_and_verified_results(self):
+        common = dict(GITHUB_RUN_ATTEMPT='1', GITHUB_REF_PROTECTED='true', GITHUB_RUN_NUMBER='251')
+        full = dict(common, GITHUB_REF_NAME='v2.12.7-rc.3', ADMIT='success', SDK='success',
+                    READY='true', BUILD='251', METADATA='proof', WEB='skipped')
+        web = dict(common, GITHUB_REF_NAME='web-v2.12.7-rc.3', ADMIT='skipped', SDK='skipped',
+                   WEB='success', VERIFIED='true')
+        for values in (full, web):
+            def check(**overrides):
+                return run_guard('sdk-preview-release.yml','candidate-complete',values | overrides)
+            self.assertEqual(check(),0)
+            for field in values.keys() - {'GITHUB_REF_NAME', 'GITHUB_RUN_NUMBER'}:
+                self.assertNotEqual(check(**{field:''}),0,field)
+            for bad in ('failure','cancelled','skipped'):
+                self.assertNotEqual(check(**{'WEB' if values is web else 'SDK':bad}),0)
+        self.assertNotEqual(run_guard('sdk-preview-release.yml','candidate-complete',full | {'BUILD':'3'}),0)
+
     def test_final_sentinel_requires_publish_and_notify_receipts(self):
-        values = dict(BUILD='success', READY='true', PUBLISH='success', NOTIFY='success',
-                      RELEASE_ID='17', MANIFEST='synthetic')
-        self.assertEqual(run_guard('sdk-preview-release.yml', 'release-complete', values), 0)
-        for name in ('BUILD', 'PUBLISH', 'NOTIFY'):
+        values = dict(PUBLISHED='success', NOTIFIED='success', RELEASE_ID='17', DIGEST='synthetic')
+        self.assertEqual(run_guard('release-recovery.yml', 'promoted-complete', values), 0)
+        for name in ('PUBLISHED', 'NOTIFIED'):
             for value in ('failure', 'skipped', 'cancelled'):
-                with self.subTest(name=name, value=value):
-                    self.assertNotEqual(run_guard('sdk-preview-release.yml', 'release-complete', values | {name:value}), 0)
-        for name in ('READY', 'RELEASE_ID', 'MANIFEST'):
-            with self.subTest(name=name):
-                self.assertNotEqual(run_guard('sdk-preview-release.yml', 'release-complete', values | {name:''}), 0)
+                self.assertNotEqual(run_guard('release-recovery.yml', 'promoted-complete', values | {name:value}), 0)
+        for name in ('RELEASE_ID', 'DIGEST'):
+            self.assertNotEqual(run_guard('release-recovery.yml', 'promoted-complete', values | {name:''}), 0)
 
 
 if __name__ == '__main__':
