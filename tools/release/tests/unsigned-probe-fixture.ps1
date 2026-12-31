@@ -40,6 +40,33 @@ try {
     Write-Output "$case $($state.Stage) $($state.Result)"
   }
   if($task.Count -ne 6){throw 'duplicate'}
+  $labels = 'zero','unknown','cleanup','arguments','session','installation','ticket-read','ticket-check',
+            'paths','stale-response','digest','template','zip','batch','directory','command-start','command-return','unknown'
+  $codes = @(0,1,9) + @(10..23) + @(999)
+  foreach ($i in 0..($codes.Count-1)) {
+    if ((Get-EntryOutcome $codes[$i]) -cne $labels[$i]) { throw 'exit classification' }
+  }
+  if ((Read-ProbeStage $file) -cne 'empty') { throw 'empty' }
+  [IO.File]::WriteAllText($file,'{')
+  if ((Read-ProbeStage $file) -cne 'format') { throw 'format' }
+  [IO.File]::WriteAllText($file,'x'*513)
+  if ((Read-ProbeStage $file) -cne 'oversize') { throw 'oversize' }
+  if ((Read-ProbeStage $temp) -cne 'unsafe' -or (Read-ProbeStage $ticketPath) -cne 'unreadable') { throw 'path' }
+  & {
+    $proc = [pscustomobject]@{Name='powershell.exe';SessionId=1;ProcessId=42;CreationDate=(Get-Date)}
+    function Invoke-CimMethod { if ($case -eq 'denied') { throw 'private' }; @{ReturnValue=0;Sid=$case} }
+    function Get-CimInstance {
+      if ($case -eq 'gone') { return $null }
+      $copy = $proc.PSObject.Copy()
+      if ($case -eq 'recycled') { $copy.CreationDate=$proc.CreationDate.AddSeconds(1) }
+      return $copy
+    }
+    foreach ($case in 'same','different','denied','gone','recycled') {
+      $expected = if ($case -in 'same','different') { $case } else { 'unknown' }
+      if ((Get-ProbeOwner $proc 'same') -cne $expected) { throw 'owner' }
+    }
+  }
+  Write-Output 'entry classifications passed'
 
   # A successful HTTP response is not a valid runtime. Reject it before extraction.
   . ./.github/desktop/fixture-python.ps1
