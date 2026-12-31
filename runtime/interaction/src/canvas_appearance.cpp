@@ -356,7 +356,7 @@ CanvasEditingRuntime::appearanceSnapshot(const runtime::MultiSelectionProjection
         return out;
     if (defaults) {
         out.available = true;
-        out.writable = true;
+        out.writable = editingAllowed();
         out.values = appearanceDefaults();
         if (creationMode_ && (creationPreset_ == CreationPreset::kArrow || creationPreset_ == CreationPreset::kLine))
             out.values.cornerRadius = creationCornerRadius(activeConnectorDefaults().routing == ConnectorRouting::kOrthogonal);

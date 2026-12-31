@@ -864,6 +864,7 @@ bool CanvasEditingRuntime::unregisterInputSource(input::InputSourceId source,
 bool CanvasEditingRuntime::configureInteractionMode(InteractionMode mode) noexcept {
   if (interactionModeConfigured_ || (mode != InteractionMode::kView &&
       mode != InteractionMode::kInspect && mode != InteractionMode::kEdit)) return false;
+  if (mode != InteractionMode::kEdit && !setPanTool(true)) return false;
   interactionMode_ = mode;
   interactionModeConfigured_ = true;
   return true;
@@ -4913,7 +4914,7 @@ void CanvasEditingRuntime::setPlatformPresentationDeferred(bool deferred) noexce
 }
 
 bool CanvasEditingRuntime::finishBrushSession(std::uint64_t pointerId) noexcept {
-  if (std::this_thread::get_id() != ownerThread_ || publicationCallbackActive_) return false;
+  if (!editingAllowed() || std::this_thread::get_id() != ownerThread_ || publicationCallbackActive_) return false;
   std::lock_guard lock(previewStateMutex_);
   const auto it = brushSessions_.find(pointerId);
   if (it == brushSessions_.end()) return false;

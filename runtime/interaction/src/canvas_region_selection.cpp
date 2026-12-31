@@ -250,7 +250,8 @@ foundation::Result<HitTestResult> CanvasEditingRuntime::selectionPointHits(found
             if (hit==render::SelectionGeometryHit::kMiss) continue;
             if (hit!=render::SelectionGeometryHit::kHit) return foundation::Result<HitTestResult>::failure(
                 {foundation::ErrorCode::kInvalidRecord,"Connector warning geometry unavailable"});
-        } else if (object->kind == semantic::ObjectKind::kVectorPath ||
+        } else if (object->kind == semantic::ObjectKind::kShape ||
+                   object->kind == semantic::ObjectKind::kVectorPath ||
                    std::any_of(object->properties.entries.begin(), object->properties.entries.end(),
                                [](const auto& e) { return e.field_id == 0x103U; })) {
             auto world = *object;
@@ -258,7 +259,7 @@ foundation::Result<HitTestResult> CanvasEditingRuntime::selectionPointHits(found
             const auto hit = intersectSelectionRegion(world, neighborhood, record);
             if (hit == RegionIntersection::kMiss) continue;
             if (hit != RegionIntersection::kHit) return foundation::Result<HitTestResult>::failure(
-                {foundation::ErrorCode::kInvalidRecord, "VectorPath selection geometry unavailable"});
+                {foundation::ErrorCode::kInvalidRecord, "Shape selection geometry unavailable"});
         }
         ids.assign(1, id);
         return result;

@@ -59,8 +59,12 @@ runtime::ClipboardResult CanvasEditingRuntime::clipboardCommand(
     const runtime::ClipboardRequest& request, const runtime::MultiSelectionProjection& current) {
     ClipboardResult out; out.generation = semanticGeneration_.current().value(); out.stamp = current.stamp;
     const auto fail = [&](ClipboardError error) { out.error = error; return out; };
+    const bool readOnlyCopyReady = request.action == ClipboardAction::kCopy && !editingAllowed() &&
+        !closed_ && surface_.available && historySceneReady() && brushSessions_.empty() &&
+        eraserTraces_.empty() && keyedStrokeIds_.empty() && dispatchRuntime_.activeCount()==0 &&
+        !selectionTransformActive() && !creationActive() && panPointers_.empty();
     if (std::this_thread::get_id() != ownerThread_ || publicationCallbackActive_ || !current.available ||
-        !multiSelectionPermissionAllowed_ || !textReady() || appearanceSession_ || imageCropPresentation_ ||
+        !multiSelectionPermissionAllowed_ || (!textReady() && !readOnlyCopyReady) || appearanceSession_ || imageCropPresentation_ ||
         regionSelectionActive() || (interaction_->textSession() && interaction_->textSession()->read().phase != TextPhase::kClosed))
         return fail(ClipboardError::kBusy);
     if ((request.action == ClipboardAction::kCut && !request.stamp) || (request.stamp && *request.stamp != current.stamp)) return fail(ClipboardError::kStale);

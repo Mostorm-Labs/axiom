@@ -561,7 +561,7 @@ SelectedImageSnapshot CanvasRuntimeFacade::readSelectedImage() const {
   out.content = std::get<semantic::ImageContent>(object->content);
   out.transform = object->transform;
   if(const auto* world=runtime_.sceneCoordinator_->runtimeScene().find(object->id))out.transform=world->transform;
-  out.editable = composition_ && composition_->canMutate() && runtime_.textWritable(object->id);
+  out.editable = runtime_.editingAllowed() && composition_ && composition_->canMutate() && runtime_.textWritable(object->id);
   return out;
 }
 

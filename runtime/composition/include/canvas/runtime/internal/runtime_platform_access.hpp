@@ -62,6 +62,7 @@ class RuntimePlatformAccess final {
   [[nodiscard]] static RuntimeCompositionCore& core(RuntimeComposition&) noexcept;
   [[nodiscard]] static bool configureInteractionMode(RuntimeComposition&, std::uint32_t) noexcept;
   [[nodiscard]] static std::uint32_t interactionMode(const RuntimeComposition&) noexcept;
+  [[nodiscard]] static bool clearLocalSelection(RuntimeComposition&) noexcept;
   [[nodiscard]] static ShapeCommandReceipt createShape(RuntimeComposition&, const ShapeCreateRequest&);
   [[nodiscard]] static NearHubShapeBatchReceipt createNearHubShapeBatch(
       RuntimeComposition&, std::span<const ShapeCreateRequest>);

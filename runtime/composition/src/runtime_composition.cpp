@@ -431,6 +431,11 @@ bool RuntimeCompositionCore::configureInteractionMode(interaction::InteractionMo
 interaction::InteractionMode RuntimeCompositionCore::interactionMode() const noexcept {
   return runtime_ ? runtime_->interactionMode() : interaction::InteractionMode::kEdit;
 }
+bool RuntimeCompositionCore::clearLocalSelection() noexcept {
+  if (std::this_thread::get_id() != ownerThread_ || !runtime_ || !canMutate()) return false;
+  runtime_->clearSelection();
+  return true;
+}
 semantic::ApplyResult RuntimeCompositionCore::applyExternalOperation(
     const semantic::Operation& operation, semantic::ApplySource source) noexcept {
   if (runtime_->cpuPendingBusy() || !canMutate() || std::this_thread::get_id() != ownerThread_) return {};

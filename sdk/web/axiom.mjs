@@ -639,7 +639,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
     } finally {await startup?.flush(); startup?.stop();}
     if(['_axiom_js_call','_axiom_js_bytes','_axiom_js_size','_malloc','_free','UTF8ToString','stringToNewUTF8'].some(key=>typeof module[key]!=='function'))throw new AxiomError('INCOMPATIBLE_ENGINE');
     const buildInfo = call('version');
-    if(buildInfo.apiVersion!==1||buildInfo.features?.shellAxis!==1||buildInfo.features?.diagnosticCacheProfiles!==1||buildInfo.features?.managedFonts!==1)
+    if(buildInfo.apiVersion!==1||buildInfo.features?.shellAxis!==1||buildInfo.features?.interactionMode!==1||buildInfo.features?.diagnosticCacheProfiles!==1||buildInfo.features?.managedFonts!==1)
       throw new AxiomError('INCOMPATIBLE_ENGINE');
     const initial=mount.getBoundingClientRect(),dpr=devicePixelRatio||1;
     if(!(initial.width>0&&initial.height>0))throw new AxiomError('INVALID_SIZE');
@@ -650,7 +650,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
     call('multi',{action:'permission',mode:enumValue({unconfigured:0,localSingleUser:1,contextUnavailable:2},permission)});
     resize();
     const [{installPointerInput},{installTextInput}]=await Promise.all([import('./pointer_input.mjs'),import('./text_input.mjs')]);
-    text=installTextInput({module,handle:1,canvas:canonical,stage:mount,schedule});
+    text=installTextInput({module,handle:1,canvas:canonical,stage:mount,schedule,canEdit:()=>call('state').value.interactionMode==='edit'});
     mount.querySelector('textarea').id=`${id}-ime`;
     // Flush final native metrics before the collector translates a new Down.
     // Active contacts keep their existing binding until the last Up/Cancel.
@@ -761,7 +761,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       return enqueue(async()=>{const r=call('table',{...request,action:'select'});canonical.focus({preventScroll:true});await text.intent(1,{object:r.objectId,row:request.rowId,column:request.columnId});if(text.error())throw new AxiomError('TEXT_REJECTED',text.error());return text.snapshot();});
     };
     const section=(action,options={})=>enqueue(()=>call('section',{action,...options}));
-    const textIntent=(kind,options={})=>enqueue(async()=>{const result=await text.intent(kind,options);if(text.error())throw new AxiomError('TEXT_REJECTED',text.error());return result;},false);
+    const textIntent=(kind,options={})=>enqueue(async()=>{if(call('state').value.interactionMode!=='edit')throw new AxiomError('PERMISSION_DENIED');const result=await text.intent(kind,options);if(text.error())throw new AxiomError('TEXT_REJECTED',text.error());return result;},false);
     const owned=(value)=>{if(!value||value.owner!==id)throw new AxiomError('WRONG_RUNTIME');return value;};
     const subscribe=(kind,fn)=>{
       if(closed||closing||closeBarrier)throw new AxiomError(closeBarrier?'DOCUMENT_CLOSING':'CLOSED');
@@ -1130,7 +1130,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
         try{await tail;if(legacyWorker)await stopLegacyWorker(legacyWorker);if(!legacyStaging)await text.finish();for(const worker of [...cpuWorkers])await worker.close();call('close');unbindCpuWorkerOwner(api);disposeInput?.();disposeInput=undefined;closed=true;cleanup();module.disposeAxiomThreadPool?.();text=undefined;module=null;}
         catch(error){if(['PUBLICATION_PENDING','SHUTDOWN_FAILED','CLOSE_FAILED'].includes(error.code)){closeBarrier=true;disposeInput?.();disposeInput=undefined;text.dispose();}closing=false;schedule();throw error;}}
     };
-    listen('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||text.snapshot().phase!==0)return;const t=api.table.read();if(!t.available||!t.editable)return;
+    listen('keydown',e=>{if(e.key==='Escape'&&!e.isComposing&&call('state').value.interactionMode==='inspect'&&!call('state').value.activeContacts){e.preventDefault();try{call('cancelSelection');changed();}catch(error){emitError(error);}return;}if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||text.snapshot().phase!==0)return;const t=api.table.read();if(!t.available||!t.editable)return;
       if(e.key==='Tab'){e.preventDefault();void api.table.navigate(e.shiftKey?-1:1).catch(emitError);}
       if(e.key==='Enter'){e.preventDefault();void api.table.edit({objectId:t.objectId,rowId:t.rowId,columnId:t.columnId}).catch(emitError);}
     });

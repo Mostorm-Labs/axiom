@@ -49,7 +49,7 @@ constexpr std::pair<BackgroundMode, std::string_view> kBackgroundModes[] = {
 bool readOnlyCommandAllowed(const std::string& command, const sdk::Json& j, bool selection) {
     static const std::set<std::string> safe = {
         "close", "state", "frame", "resize", "lose", "pointer", "hover", "presets",
-        "selection", "background", "boardColorMode", "readBoardOverview", "readSection",
+        "selection", "cancelSelection", "background", "boardColorMode", "readBoardOverview", "readSection",
         "readSceneIndex", "readPlainText", "readTextObject", "readShape", "readRoundStroke",
         "readSimpleConnector", "readSelectedShapeType", "readInkBrush", "queryObjects",
         "exportImage", "snapshot", "data", "resource", "remote", "remoteBatch", "replay",
@@ -686,6 +686,7 @@ class Session::Impl {
                     {"dirty", b.dirty},
                     {"platform", b.platform}};
 #if defined(__EMSCRIPTEN__)
+            result["features"]["interactionMode"] = 1;
             result["features"]["quickConnectorAppearance"] = 1;
             result["features"]["initialDocumentBackground"] = 1;
 #endif
@@ -1065,6 +1066,11 @@ class Session::Impl {
         }
         if (command == "state")
             return {{"ok", true}, {"value", state()}};
+        if (command == "cancelSelection") {
+            if (!contacts.empty() || adapter->activeContacts()) return error("BUSY");
+            return runtime::RuntimePlatformAccess::clearLocalSelection(*owner)
+                ? J{{"ok",true}} : error("BUSY");
+        }
         if (command == "initializeDocumentBackground") {
             if (j.size()!=2 || !j.contains("value")) return error("INVALID_ARGUMENT");
             const auto background=parseDocumentBackground(j.at("value"));

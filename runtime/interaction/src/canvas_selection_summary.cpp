@@ -208,6 +208,7 @@ runtime::SelectionSummary CanvasEditingRuntime::selectionSummary() const noexcep
         else if (!editingAllowed()) {
             denyLive(R::kSceneUnavailable);
             set(A::kFit, ready ? R::kNone : R::kBoundsUnavailable);
+            if (out.count == 1) set(A::kFitPrimary, ready ? R::kNone : R::kBoundsUnavailable);
         }
         else if (!canonicalWriteAdmission())
             denyLive(R::kSceneUnavailable);

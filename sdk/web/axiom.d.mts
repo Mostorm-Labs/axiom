@@ -138,7 +138,7 @@ export interface Runtime {
     /** Runtime-local RGBA (each channel in 0–1) or null. Returns the applied setting. */
     setInkPreviewColor(color:Color|null):Promise<Color|null>;
   };
-  readBuildInfo():{ok:true;apiVersion:1;features:{objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;programmaticInk:1;programmaticShapes:1;scenePatchAtomic:1;programmaticText:1;programmaticTransform:1;programmaticDelete:1;programmaticQuery:1;programmaticGroup:1;programmaticStyle:1;programmaticOrder:1;programmaticCell:1;programmaticImage:1;flowchart:1;shapeTypeChange:1;shapeCreationPreviewOpacity:1;stickyCreationPreviewOpacity:1;textCreationDefaults:1;templateTextDefaults:1;quickConnectorAppearance:1;initialDocumentBackground:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;panConstraint:1;canvasBounds:1;nearhubLegacyImport:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
+  readBuildInfo():{ok:true;apiVersion:1;features:{interactionMode:1;objectClipboard:1;livePartialErase:1;shellAxis:1;resourceCustody:1;documentBackground:1;paperBackground:1;imageExport:1;table:1;tableBulkEdit:1;sketchStyle:1;patternFill:1;appearancePreview:1;sketchExtended:1;vectorPath:1;roundedCorners:1;fontFallback:2;fontImport:1;managedFonts:1;inkV2:1;compactStroke:1;materialInk:1;simulatedPressure:1;devicePressure:1;laserTransient:1;programmaticInk:1;programmaticShapes:1;scenePatchAtomic:1;programmaticText:1;programmaticTransform:1;programmaticDelete:1;programmaticQuery:1;programmaticGroup:1;programmaticStyle:1;programmaticOrder:1;programmaticCell:1;programmaticImage:1;flowchart:1;shapeTypeChange:1;shapeCreationPreviewOpacity:1;stickyCreationPreviewOpacity:1;textCreationDefaults:1;templateTextDefaults:1;quickConnectorAppearance:1;initialDocumentBackground:1;diagnosticCacheProfiles:1;diagnosticCacheUsage:1;inkPreviewColor:1;inkPreviewHold:1;clearInk:1;boardColorMode:1;panConstraint:1;canvasBounds:1;nearhubLegacyImport:0|1};sdkVersion:string;sdkSemver:string;version:string;buildNumber:number;sourceRevision:string;dirty:boolean;platform:string};
   readState():WebRuntimeState;
   /** Per-view display only. Dark maps HSL lightness L to 1 - L while preserving hue, saturation and alpha. */
   readBoardColorMode():BoardColorMode;
@@ -224,7 +224,11 @@ export interface Runtime {
   applyRemoteOperation(bytes:Uint8Array):Promise<CommandResult>;close():Promise<void>;
 }
 export function createRuntime(options:RuntimeOptions):Promise<Runtime>;
-export type WebController = Controller & Pick<Runtime,'importLegacyJson'|'beginLegacyImport'>;
+export type WebController = Omit<Controller,'readBuildInfo'|'readState'|'subscribeState'> & Pick<Runtime,'importLegacyJson'|'beginLegacyImport'> & {
+  readBuildInfo():Promise<ReturnType<Runtime['readBuildInfo']>>;
+  readState():Promise<WebRuntimeState>;
+  subscribeState(listener:(state:WebRuntimeState)=>void):()=>void;
+};
 export function createController(options:RuntimeOptions):Promise<WebController>;
 
 /** Explicit host-owned route to a live board. Names do not grant access. */
