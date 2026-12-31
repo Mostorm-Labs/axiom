@@ -1,0 +1,103 @@
+name: Formal Web SDK
+on:
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
+    secrets:
+      AXIOM_NPM_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  deployments: read
+
+concurrency:
+  group: axiom-formal-publication
+  cancel-in-progress: false
+
+jobs:
+  source:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && inputs.revision == github.sha && github.run_attempt == 1 &&
+      github.actor == 'luckievan' && github.triggering_actor == github.actor
+    uses: ./.github/workflows/release-source.yml
+    with:
+      entry: sdk
+      revision: ${{ inputs.revision }}
+
+  admit:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: &checkout
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify current main, version evidence and publication boundaries
+        env: &authority
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B -m tools.release.web_formal admit
+
+  semantic:
+    needs: admit
+    uses: ./.github/workflows/g1-semantic-codec.yml
+  web:
+    needs: [admit, semantic]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: axiom-release-publish
+    env:
+      AXIOM_BUILD_NUMBER: ${{ github.run_number }}
+      AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
+      CHROME: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *checkout
+      - name: Recheck source before building
+        env: *authority
+        run: python3 -B -m tools.release.web_formal admit
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Resolve locked Web SDK dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install cmake==3.30.5 ninja==1.11.1.4
+          python tools/setup_build_environment.py --core --semantic --target web-wasm32 --facts-output out/web.json --status
+          python tools/setup_build_environment.py --semantic --target web-wasm32 --offline --status
+          python tools/bootstrap_deps.py --node --web
+          python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target web-wasm-webgl2 --variant release
+          echo "$PWD/.deps/node/bin" >> "$GITHUB_PATH"
+      - name: Build Web and verify package consumers
+        id: verify
+        env: *authority
+        run: |
+          set -euo pipefail
+          python -m unittest tools.release.tests.test_web_formal tools.release.tests.test_web_first
+          node tools/release/chrome_probe.mjs "$CHROME" out/chrome-probe.json
+          python tools/release/build_preview.py --platform web --facts out/web.json \
+            --skia .deps/skia-sdk/web-wasm-webgl2/release --build out/build --output out/assets \
+            --revision "$GITHUB_SHA" --emsdk .deps/emsdk --chrome "$CHROME"
+          npm ci --prefix verification --ignore-scripts --no-fund --no-audit
+          npm run build --prefix verification
+          (cd verification && node packages/platform-conformance-cli/dist/main.js validate && \
+            node packages/platform-conformance-cli/dist/main.js run --suite platform-seed-v0.1 --adapter web --output ../out/web-formal-profile)
+          node verification/tools/check_hosted_profile.mjs web out/web-formal-profile
+          python -B -m tools.release.web_formal prepare
+      - name: Publish one verified Web tarball and read back installed bytes
+        env:
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_WEB_RECEIPT: ${{ steps.verify.outputs.receipt }}
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+        run: python -B -m tools.release.web_formal publish
