@@ -88,8 +88,8 @@ struct Host {
         auto& facade=core.controlFacade();runtime::CanvasControlRequest r{};r.clientId=711;r.requestId=++request;r.target=facade.mountedCanvasTargets().front();r.payload=std::move(payload);
         require(facade.submitCanvasControl(r).state==runtime::ProductControlState::kQueued&&core.ownerPump(),"fixture actual control admission/pump");
     }
-    bool pointer(input::PointerPhase phase,float x,float y,std::uint64_t id=1){
-        input::PlatformPointerSample s{};s.source=71;s.pointer=id;s.sequence=++sequence;s.timestampNs=sequence*8000000;s.x=x;s.y=y;s.pressure=.5F;s.phase=phase;
+    bool pointer(input::PointerPhase phase,float x,float y,std::uint64_t id=1, input::PointerTool tool=input::PointerTool::kUnknown, float width=0, float height=0){
+        input::PlatformPointerSample s{};s.source=71;s.pointer=id;s.sequence=++sequence;s.timestampNs=sequence*8000000;s.x=x;s.y=y;s.pressure=.5F;s.phase=phase;s.capabilities.tool=tool;s.contact={width,height,0,width>0&&height>0};s.capabilities.contactGeometry=s.contact.available;
         return core.submit({{s}});
     }
     void qualifyAll(){
@@ -228,6 +228,50 @@ void navigationSafety(){
  require(!f.canonicalWork,"approximate navigation issued canonical receipt");
  std::this_thread::sleep_for(std::chrono::milliseconds(105));h.qualifyAll();
 }
+void concurrentPalm(){
+ Host h;require(h.core.controlFacade().setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kLocalSingleUser),"enable palm edit permission");auto& q=h.core.qualificationRuntime();
+ runtime::CanvasControlPayload tool{};tool.kind=runtime::CanvasControlPayloadKind::kSelectTool;tool.tool=runtime::CanvasToolKind::kInk;h.control(tool);
+ interaction::TouchPolicy policy;policy.penFingerMode=interaction::PenFingerMode::kSeparated;policy.palmMode=interaction::PalmMode::kSmartEraser;policy.eraserSize=20;policy.minMoveDistance=12;
+ require(q.setTouchPolicy(policy),"touch policy accepted");
+ const auto layer=h.core.createTemporaryLayer();require(layer.has_value(),"temporary overlay layer");
+ interaction::OverlayValue mark{"touch-regression",0xff0000U,std::nullopt,interaction::OverlayRange{{10,10,50,35}}};
+ require(h.core.setTemporaryOverlay(*layer,std::move(mark))==interaction::OverlayResult::accepted,"temporary overlay mark");h.qualifyAll();
+ const auto overlayVisible=[&] {std::vector<std::uint8_t> pixels(256*128*4);
+   if(h.canonical->readbackRgba(pixels).code!=render::BackendSubmissionCode::kAccepted)return false;
+   const auto i=4*(10*256+20);return pixels[i]>200&&pixels[i+1]<80&&pixels[i+2]<80;};
+ require(overlayVisible(),"temporary overlay visible before palm");
+ const auto initialTool=q.toolMode();const auto initialColor=q.inkColor();const auto initialSize=q.inkSize();
+ const auto pen=input::PointerTool::kPen, finger=input::PointerTool::kFinger;
+ require(h.pointer(input::PointerPhase::kDown,20,105,2,pen)&&h.pointer(input::PointerPhase::kMove,60,105,2,pen),"first pen active");
+ require(q.previewActive()&&!q.brushPreviewOutlines().empty(),"first pen preview active");
+ interaction::PreviewPresentationCapture capture;std::uint64_t presented=0;
+ require(q.capturePreviewPresentation(capture)&&q.renderPreviewPresentation(capture,&presented)&&q.acknowledgePreviewPresentation(capture,presented),"present live brush preview");
+ require(h.overlay->overlayVisible(),"live brush preview visible");
+ require(h.pointer(input::PointerPhase::kDown,90,42,3,finger,30,20)&&h.pointer(input::PointerPhase::kMove,90,85,3,finger,30,20),"palm sweep");
+ const auto beforeFrame=h.canonical->presentCount();
+ for(unsigned i=0;i<8192 && h.canonical->presentCount()==beforeFrame;++i){
+   runtime::RuntimeFrameOpportunity f;require(h.core.serviceFrameOpportunity(false,f),"palm visual frame");
+   if(f.previewWork)require(h.core.finishFrameOpportunity({f.previewWork,true}),"palm preview acknowledgement");
+ }
+ require(h.canonical->presentCount()>beforeFrame,"BEHAVIOR: palm erase preview must render");
+ require(overlayVisible(),"BEHAVIOR: palm preview preserves temporary overlays");
+ require(h.overlay->overlayVisible()&&q.previewActive()&&!q.brushPreviewOutlines().empty(),"BEHAVIOR: palm must preserve visible first pen preview");
+ require(h.pointer(input::PointerPhase::kDown,180,105,4,pen),"second pen starts");
+ const auto stopped=q.snapshotObjects();require(stopped.size()==1&&!stopped[0].erase_masks.empty(),"BEHAVIOR: second pen must seal palm erase");
+ require(q.previewActive()&&!q.brushPreviewOutlines().empty(),"BEHAVIOR: erase must retain active brush previews");
+ require(h.pointer(input::PointerPhase::kMove,210,105,4,pen)&&h.pointer(input::PointerPhase::kUp,210,105,4,pen),"second pen completes");
+ require(h.pointer(input::PointerPhase::kMove,150,85,3,finger,30,20)&&h.pointer(input::PointerPhase::kUp,150,85,3,finger,30,20),"ignored palm terminates");
+ const auto afterPalm=q.snapshotObjects();
+ const auto oldStroke=std::find_if(afterPalm.begin(),afterPalm.end(),[&](const auto& o){return o.id==stopped[0].id;});
+ require(afterPalm.size()==2&&oldStroke!=afterPalm.end()&&oldStroke->erase_masks==stopped[0].erase_masks,"BEHAVIOR: palm cannot resume after second pen lifts");
+ require(h.pointer(input::PointerPhase::kMove,100,105,2,pen)&&h.pointer(input::PointerPhase::kUp,100,105,2,pen),"first pen completes");
+ const auto after=q.snapshotObjects();require(after.size()==3,"both brush strokes committed");
+ require(q.toolMode()==initialTool&&q.inkColor()==initialColor&&q.inkSize()==initialSize,"palm left global brush state unchanged");
+ h.qualifyAll();
+ runtime::CanvasControlPayload c{};c.kind=runtime::CanvasControlPayloadKind::kUndo;h.control(c);c.kind=runtime::CanvasControlPayloadKind::kUndo;h.control(c);c.kind=runtime::CanvasControlPayloadKind::kUndo;h.control(c);
+ const auto undone=q.snapshotObjects();require(undone.size()==1&&undone[0].erase_masks.empty(),"independent undo removes two brushes and erase");
+ c.kind=runtime::CanvasControlPayloadKind::kRedo;h.control(c);h.control(c);h.control(c);require(q.snapshotObjects()==after,"redo restores concurrent result");
+}
 void brushVisibility(){
  Host h(false);auto& q=h.core.qualificationRuntime();
  interaction::PreviewPresentationCapture capture;require(q.capturePreviewPresentation(capture),"real Brush capture");std::uint64_t presents=0;
@@ -248,7 +292,7 @@ void brushVisibility(){
 int main(int argc,char** argv){
     try{
         const std::string_view mode=argc>1?argv[1]:"";
-        if(mode=="acquire")readmission(true);else if(mode=="present")readmission(false);else if(mode=="navigation")navigation();else if(mode=="handoff")handoff();else if(mode=="scene")sceneRecovery();else if(mode=="history")history();else if(mode=="lifecycle")lifecycle();else if(mode=="navigation-safety")navigationSafety();else if(mode=="brush")brushVisibility();else require(false,"unknown test mode");
+        if(mode=="acquire")readmission(true);else if(mode=="present")readmission(false);else if(mode=="navigation")navigation();else if(mode=="handoff")handoff();else if(mode=="scene")sceneRecovery();else if(mode=="history")history();else if(mode=="lifecycle")lifecycle();else if(mode=="navigation-safety")navigationSafety();else if(mode=="brush")brushVisibility();else if(mode=="concurrent-palm")concurrentPalm();else require(false,"unknown test mode");
         return 0;
     }catch(const std::exception& e){std::fprintf(stderr,"UR2A_TEST_FAILURE %s\n",e.what());return std::string_view(e.what()).starts_with("BEHAVIOR:")?1:2;}
 }

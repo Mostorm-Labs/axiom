@@ -110,6 +110,17 @@ class AxiomAndroidSession private constructor(
     return ink.read()
   }
 
+  /** Per-session touch settings. Responses contain the complete applied value. */
+  fun getTouchPolicy(): String =
+    request(JSONObject().put("command", "touchPolicy").put("action", "read").toString())
+
+  /** Apply settings to contacts that begin after this call. */
+  fun setTouchPolicy(policy: JSONObject): String =
+    request(JSONObject().put("command", "touchPolicy").put("action", "set").put("policy", policy).toString())
+
+  fun resetTouchPolicy(): String =
+    request(JSONObject().put("command", "touchPolicy").put("action", "reset").toString())
+
   fun setPanConstraint(horizontal: Boolean, vertical: Boolean): String =
     request(JSONObject().put("command", "control").put("kind", "panConstraint")
       .put("horizontal", horizontal).put("vertical", vertical).toString())

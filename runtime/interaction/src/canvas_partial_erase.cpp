@@ -14,7 +14,8 @@ namespace g5 = canvas::foundation::internal::g5;
 
 namespace canvas::interaction {
 std::optional<std::vector<semantic::EraseMaskAddItem>> CanvasEditingRuntime::partialEraseTargets(
-    std::span<const foundation::WorldPoint> trace, double radius, bool exactHit, bool rejectReadOnly, bool* locked) const {
+    std::span<const foundation::WorldPoint> trace, double radius, bool exactHit, bool rejectReadOnly, bool* locked,
+    const std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>* eligible) const {
     std::vector<semantic::EraseMaskAddItem> result;
     if (trace.empty() || !sceneCoordinator_) return result;
     G5_OBSERVE(g5::Kind::Basis,g5::Tag::exact_prepare,true,semanticGeneration_.current().value(),sceneCoordinator_->runtimeScene().generation().value(),sceneRevision(),cameraGeneration(),surface_.generation,surface_.metricsGeneration,trace.size(),exactHit);
@@ -26,6 +27,7 @@ std::optional<std::vector<semantic::EraseMaskAddItem>> CanvasEditingRuntime::par
     const auto cohort=skiaRenderer_.exactQueryCohort(exactHit);
     const EraseSweepProjection projection(trace, radius, exactHit ? candidates.value().backToFront.size() : 0);
     for(const auto id:candidates.value().backToFront) {
+        if(eligible && !eligible->contains(id))continue;
         const auto* found=sceneCoordinator_->runtimeScene().find(id);if(!found)return std::nullopt;
         const auto& record=*found;
         if(record.kind!=semantic::ObjectKind::kVectorStroke && record.kind!=semantic::ObjectKind::kDabStroke)continue;
@@ -150,7 +152,10 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
             entry.presentationEraseActive=true;
     // Overlapping sessions, uncommitted creates and transforms require the
     // ordered replay below. Only a stable scene can supply the spatial proof.
-    if (eraserTraces_.size() == 1 && !cpuPendingBusy() && runtimeSceneHost_ && sceneCoordinator_ &&
+    const bool hasPalm=std::any_of(touchContacts_.begin(),touchContacts_.end(),[](const auto& entry){
+        return entry.second.action==TouchAction::kPalm;
+    });
+    if (eraserTraces_.size() == 1 && !hasPalm && !cpuPendingBusy() && runtimeSceneHost_ && sceneCoordinator_ &&
         transformOverrides_.empty() && !selectionTransformActive() && !appearanceSession_) {
         const auto& [session, trace] = *eraserTraces_.begin();
         if (trace.empty()) return true;
@@ -188,7 +193,8 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
             return true;
         }
     }
-    const auto appendTrace=[&](std::span<const foundation::WorldPoint> trace,double radius){
+    const auto appendTrace=[&](std::span<const foundation::WorldPoint> trace,double radius,
+                               const std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>* allowed=nullptr){
         // Pure presentation mask generation uses the captured world trace;
         // no new PathOps or semantic target decision is made here.
         // An active trace extends a frozen prefix. Keep its shared storage
@@ -196,7 +202,7 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
         const render::ReferenceTraversalEntry* previous=nullptr;
         LiveErasePreview::Masks prefix;
         for(auto& entry:entries){
-            if(!entry.presentationEraseActive)continue;
+            if(!entry.presentationEraseActive || (allowed && !allowed->contains(entry.record.objectId)))continue;
             if(previous && previous->record.transform==entry.record.transform &&
                entry.presentationEraseMasks.identity()==prefix.identity()){
                 entry.presentationEraseMasks=previous->presentationEraseMasks;
@@ -219,7 +225,7 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
         // navigation and concurrent edits still use ordered pose replay.
         auto* preview=liveErasePreview_.get();
         const auto* frozen=ordered.size()==1 ? ordered.front() : nullptr;
-        const bool retained=preview && frozen && frozen->kind==CpuPendingEraseState::Kind::Erase &&
+        const bool retained=preview && frozen && !frozen->restrictTargets && frozen->kind==CpuPendingEraseState::Kind::Erase &&
             eraserTraces_.empty() && runtimeSceneHost_ && transformOverrides_.empty() &&
             !selectionTransformActive() && !appearanceSession_ && preview->session==frozen->session &&
             preview->revision==sceneRevision() && preview->camera==cameraGeneration() &&
@@ -231,7 +237,7 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
         // Brush inserts cannot change existing poses. Only pre-existing ink
         // shares the full list; each new brush must respect its own birth.
         const bool stablePoses=std::all_of(ordered.begin(),ordered.end(),[](const auto* p){
-            return p->kind==CpuPendingEraseState::Kind::Erase || p->kind==CpuPendingEraseState::Kind::Brush;
+            return !p->restrictTargets && (p->kind==CpuPendingEraseState::Kind::Erase || p->kind==CpuPendingEraseState::Kind::Brush);
         });
         const render::ReferenceTraversalEntry* representative=nullptr;
         semantic::Transform2D sharedPose{};
@@ -257,7 +263,7 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
             }
             for(const auto* p:ordered){
                 if(p->kind==CpuPendingEraseState::Kind::Transform)for(const auto& item:p->transforms.items)if(item.object_id==entry.record.objectId)pose=item.transform;
-                if(p->kind!=CpuPendingEraseState::Kind::Erase||p->trace.empty()||p->serial<born)continue;
+                if(p->kind!=CpuPendingEraseState::Kind::Erase||p->trace.empty()||p->serial<born||!p->admits(entry.record.objectId))continue;
                 const auto known=std::find_if(p->presentationMasks.begin(),p->presentationMasks.end(),[&](const auto& m){return m.pose==pose;});
                 if(known!=p->presentationMasks.end()){
                     ++p->presentationHits;
@@ -285,7 +291,13 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
         }
     }
     for(const auto& [pointer,trace]:eraserTraces_) {
-        (void)pointer;
+        const auto palm=std::find_if(touchContacts_.begin(),touchContacts_.end(),[&](const auto& entry){
+            return entry.second.action==TouchAction::kPalm && entry.second.session==pointer;
+        });
+        if(palm!=touchContacts_.end()) {
+            if(trace.size()>1 && !appendTrace(trace,palm->second.radius,&palm->second.eligible))return false;
+            continue;
+        }
         // The renderer clips this disposable mask against the actual source.
         // A precise CPU PathOps intersection here repeats contour/mask work on
         // every frame without changing pixels. Keep it at the canonical commit

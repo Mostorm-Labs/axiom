@@ -13,6 +13,7 @@ struct AnnotationInkPoint {
     float x, y, pressure, tiltX, tiltY;
     std::uint64_t timestampUs;
     float touchWidth = 0, touchHeight = 0, touchOrientation = 0;
+    bool touchGeometryAvailable = false;
 };
 
 enum class WindowsInkPhase : std::uint8_t { kDown, kMove, kUp, kCancel };

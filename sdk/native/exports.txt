@@ -7,6 +7,7 @@ _axiom_native_detach
 _axiom_native_resize
 _axiom_native_frame
 _axiom_native_input
+_axiom_native_input_v2
 _axiom_native_hover
 _axiom_native_hover_cursor
 _axiom_native_navigation

@@ -10,6 +10,9 @@ import android.view.PointerIcon
 import android.graphics.PixelFormat
 import android.view.Choreographer
 import android.view.MotionEvent
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -182,9 +185,25 @@ class AxiomCanvasView(context: Context): FrameLayout(context), Choreographer.Fra
     for(i in indices){
       val history=if(phase==1)e.historySize else 0
       val times=LongArray(history+1)
-      val points=FloatArray((history+1)*3)
+      val points=FloatArray((history+1)*5)
+      val device=e.device
+      val measured=e.getToolType(i)==MotionEvent.TOOL_TYPE_FINGER && device != null &&
+        device.getMotionRange(MotionEvent.AXIS_TOUCH_MAJOR,e.source)!=null &&
+        device.getMotionRange(MotionEvent.AXIS_TOUCH_MINOR,e.source)!=null
       for(h in 0..history){val past=h<history;times[h]=(if(past)e.getHistoricalEventTime(h) else e.eventTime)*1000000
-        points[h*3]=(if(past)e.getHistoricalX(i,h) else e.getX(i))/d;points[h*3+1]=(if(past)e.getHistoricalY(i,h) else e.getY(i))/d;points[h*3+2]=if(past)e.getHistoricalPressure(i,h) else e.getPressure(i)}
+        points[h*5]=(if(past)e.getHistoricalX(i,h) else e.getX(i))/d;points[h*5+1]=(if(past)e.getHistoricalY(i,h) else e.getY(i))/d;points[h*5+2]=if(past)e.getHistoricalPressure(i,h) else e.getPressure(i)
+        if(measured){
+          val major=if(past)e.getHistoricalTouchMajor(i,h) else e.getTouchMajor(i)
+          val minor=if(past)e.getHistoricalTouchMinor(i,h) else e.getTouchMinor(i)
+          val angle=if(past)e.getHistoricalOrientation(i,h) else e.getOrientation(i)
+          if(major.isFinite()&&minor.isFinite()&&angle.isFinite()&&major>0&&minor>0){
+            val x=sin(angle);val y=cos(angle)
+            val width=sqrt(major*major*x*x+minor*minor*y*y)/d
+            val height=sqrt(major*major*y*y+minor*minor*x*x)/d
+            if(width.isFinite()&&height.isFinite()){points[h*5+3]=width;points[h*5+4]=height}
+          }
+        }
+      }
       val pen=e.getToolType(i)==MotionEvent.TOOL_TYPE_STYLUS||e.getToolType(i)==MotionEvent.TOOL_TYPE_ERASER
       // MotionEvent ids are zero-based; shared Runtime reserves zero as invalid.
       // Widen before adding so each Android contact retains a unique identity.

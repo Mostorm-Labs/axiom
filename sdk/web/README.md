@@ -1433,3 +1433,51 @@ await runtime.setPanConstraint({horizontal: false, vertical: true});
 Both axes default to enabled. Pass both as true to unlock, and use
 `setCanvasBounds({})` to remove navigation limits. See the
 [navigation contract](../../docs/planning/sdk/viewport-navigation.md).
+
+
+## Touch policy
+
+Each Runtime starts with `unified` pen/finger input and `off` palm handling.
+Applications can configure new contacts without changing the selected tool:
+
+```js
+await runtime.setTouchPolicy({
+  penFingerMode: 'separated',
+  palmMode: 'smartEraser',
+  stylusThreshold: {width: 4, height: 4},
+  palmThreshold: {width: 24, height: 16},
+  palmEraser: {size: 80, minMoveDistance: 12, disableWhenWritingCount: 2},
+});
+const policy = runtime.getTouchPolicy();
+await runtime.resetTouchPolicy();
+```
+
+The setter accepts partial nested updates and returns the complete applied value.
+Thresholds, eraser size and movement are screen logical pixels (CSS pixels on
+Web), independent of camera zoom. These initial values need device calibration;
+they are not physical dimensions. Each contact retains the configuration it
+started with. A system pen takes precedence. A touch is a passive pen only when
+both valid contact dimensions are strictly below the stylus thresholds. Web
+Pointer Events cannot distinguish a measured dimension of exactly 1 from its
+specified fallback, so either such dimension is treated as unavailable. When
+geometry is unavailable no palm erase is inferred.
+
+`reject` ignores palm contacts. `smartEraser` needs stable large-contact samples
+and movement before erasing committed, writable ink. It stops for the remainder
+of the palm contact when a second local writer starts; the palm must lift and
+touch again to resume. When one writer is active, a measured thin second touch
+stops the palm on Down while its classification stabilizes. If later samples
+resolve to a different kind, that conservative stop still requires a new palm
+contact. `off` treats large contacts as ordinary fingers. These
+Smart erasing requires an explicit `localSingleUser` permission context; an
+unconfigured or unavailable context ignores the palm. Permission or object-lock
+changes cancel an in-progress or queued palm erase. These settings do not grant
+edit access or change object locks, and are not part of the document or
+collaboration protocol. Queries return owned values; setters run on
+the Runtime owner queue and reject invalid values. The Windows C ABI uses
+`axiom_call` with the `touchPolicy` command; the shared native Controller uses
+the same semantics.
+
+For an interactive sample, copy `demos/web/touch-policy.html` into an assembled
+Web Demo directory next to its matching `axiom.mjs`, WASM and resources, then
+serve that directory using the normal HTTPS Demo server.

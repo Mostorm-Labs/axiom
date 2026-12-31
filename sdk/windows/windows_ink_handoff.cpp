@@ -129,10 +129,11 @@ input::PlatformPointerSample WindowsInkHandoff::sample(const AnnotationInkPoint&
         result.capabilities.pressure = true;
     } else if (kind == WindowsInkContactKind::kTouch) {
         result.capabilities.tool = input::PointerTool::kFinger;
-        if (point.touchWidth > 0 && point.touchHeight > 0) {
+        if (point.touchGeometryAvailable) {
             result.capabilities.contactGeometry = true;
-            result.contact = {point.touchWidth * logicalPerPixel, point.touchHeight * logicalPerPixel,
-                              point.touchOrientation, true};
+            // PointerPointProperties::ContactRect is already expressed in
+            // device-independent pixels; do not divide it by DPI a second time.
+            result.contact = {point.touchWidth, point.touchHeight, point.touchOrientation, true};
         }
     }
     result.phase = phase;

@@ -44,6 +44,11 @@ class RuntimeAppBinding final {
     [[nodiscard]] input::PlatformInteractionIngressResult cancelPointer(
         const input::PointerKey& key, std::uint64_t sequence,
         std::uint64_t timestampNs) noexcept;
+    // Retire ingress identities without unregistering their input sources.
+    void cancelAllPointers() noexcept {
+        input::PlatformPointerBatch batch; batch.terminalCancel = true;
+        (void)ingress_.submit(batch);
+    }
     [[nodiscard]] std::optional<input::PointerKey> keyFor(
         input::InputSourceId source, input::PointerId pointer) const noexcept;
     [[nodiscard]] bool hasInputSource(input::InputSourceId source) const noexcept {

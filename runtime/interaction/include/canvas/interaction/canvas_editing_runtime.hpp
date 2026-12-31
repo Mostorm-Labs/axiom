@@ -24,6 +24,8 @@ namespace canvas::runtime { class CanvasRuntimeFacade; class MultiSelectionPort;
 #include "canvas/interaction/interaction_dispatch_runtime.hpp"
 #include "canvas/interaction/editor_history.hpp"
 #include "canvas/interaction/canvas_interaction_coordinator.hpp"
+#include "canvas/interaction/touch_policy.hpp"
+#include "canvas/interaction/touch_stabilizer.hpp"
 #include "canvas/interaction/viewport_interaction_controller.hpp"
 #include "canvas/interaction/viewport_constraints.hpp"
 #include "canvas/interaction/selection_session.hpp"
@@ -511,7 +513,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] bool eraserBegin(std::uint64_t pointerId) noexcept;
   [[nodiscard]] bool eraserSample(std::uint64_t pointerId, double x, double y,
                                   bool renderPreview = true) noexcept;
-  [[nodiscard]] bool partialEraseFeedbackActive() const noexcept { return (toolMode_==ToolMode::kPartialEraser && !eraserTraces_.empty()) || cpuPendingBusy(); }
+  [[nodiscard]] bool partialEraseFeedbackActive() const noexcept { return (toolMode_==ToolMode::kPartialEraser && !eraserTraces_.empty()) || palmPreviewActive() || cpuPendingBusy(); }
   [[nodiscard]] bool objectEraseFeedbackActive() const noexcept { return !objectEraseCandidates_.empty(); }
   void finishObjectEraseFeedback(std::uint64_t pointerId, bool cancel) noexcept;
   [[nodiscard]] bool eraserFinish(std::uint64_t pointerId) noexcept;
@@ -642,6 +644,12 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] std::pair<float, float> viewToContent(float x, float y) const noexcept {
     return viewportController_->viewToContent(x, y);
   }
+  [[nodiscard]] bool setTouchPolicy(const TouchPolicy& policy) noexcept;
+  [[nodiscard]] TouchPolicy touchPolicy() const noexcept { return touchPolicy_; }
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+  [[nodiscard]] TouchDiagnosticState touchDiagnostics() const;
+#endif
+
   [[nodiscard]] interaction::MultiContactPolicy multiContactPolicy() const noexcept {
     return coordinator_->policy();
   }
@@ -847,7 +855,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   void serviceCpuPendingEraseStep(std::chrono::steady_clock::time_point,std::chrono::microseconds,
                                  bool continuation)noexcept;
   bool bindPendingErase(std::array<std::uint64_t,4>,std::uint64_t) noexcept;
-  bool reserveCpuPendingContact(std::uint64_t)noexcept;
+  bool reserveCpuPendingContact(std::uint64_t, double radius = -1,
+      const std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>* eligible = nullptr) noexcept;
   bool freezeCpuPendingContact(std::uint64_t)noexcept;
   void cancelCpuPendingContact(std::uint64_t)noexcept;
   bool applyEraserCommit(std::uint64_t,std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash>,
@@ -904,7 +913,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::optional<semantic::ObjectRecord> textPresentation();
   bool expandShapeLabel(semantic::ObjectId);
   bool textClosed() const noexcept override { return closed_; }
-  [[nodiscard]] std::optional<std::vector<semantic::EraseMaskAddItem>> partialEraseTargets(std::span<const foundation::WorldPoint>, double radius, bool exactHit, bool rejectReadOnly = false, bool* locked = nullptr) const;
+  [[nodiscard]] std::optional<std::vector<semantic::EraseMaskAddItem>> partialEraseTargets(std::span<const foundation::WorldPoint>, double radius, bool exactHit, bool rejectReadOnly = false, bool* locked = nullptr, const std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>* eligible = nullptr) const;
   [[nodiscard]] bool applyPartialErasePreview(render::ReferenceDrawList&) const;
   [[nodiscard]] bool appendPartialEraseMasks(std::span<render::ReferenceTraversalEntry>) const;
   bool textWritable(semantic::ObjectId) const noexcept override;
@@ -961,6 +970,34 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::unordered_map<input::PointerKey, std::uint64_t, input::PointerKeyHash> keyedStrokeIds_;
   std::unique_ptr<interaction::CanvasInteractionCoordinator> coordinator_;
   interaction::InteractionDispatchRuntime dispatchRuntime_;
+  TouchPolicy touchPolicy_{};
+  TouchStabilizer touchStabilizer_{};
+  enum class TouchAction : std::uint8_t { kNormal, kPen, kPan, kPalm, kIgnored };
+  struct TouchContact final {
+    TouchAction action = TouchAction::kNormal;
+    TouchPolicy policy{};
+    input::PointerKey key{};
+    std::uint64_t session = 0, permissionRevision = 0;
+    double radius = 0;
+    bool writing = false;
+    bool finger = false;
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+    input::PointerSample diagnosticSample{};
+    TouchContactKind diagnosticKind=TouchContactKind::kOther;
+    int diagnosticDisposition=-1;
+#endif
+    unsigned largeSamples = 0;
+    float startX = 0, startY = 0;
+    std::vector<foundation::WorldPoint> trace;
+    std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash> eligible;
+  };
+  std::unordered_map<input::PointerKey, TouchContact, input::PointerKeyHash> touchContacts_;
+  std::uint64_t nextPalmSession_ = (std::uint64_t{1} << 62);
+  [[nodiscard]] bool promoteTouchWriter(TouchContact& contact) noexcept;
+  [[nodiscard]] bool commitPalm(TouchContact& contact) noexcept;
+  void cancelPalm(TouchContact& contact) noexcept;
+  [[nodiscard]] bool palmPreviewActive() const noexcept;
+  [[nodiscard]] bool routeTouchPolicy(input::PointerSample& sample, bool& consumed, const StabilizedTouch* classified = nullptr) noexcept;
   std::unique_ptr<interaction::ViewportInteractionController> viewportController_;
   std::unique_ptr<render::RuntimeAppBinding> appBinding_;
   std::optional<render::SurfaceProfile> pendingCanonicalProvider_;

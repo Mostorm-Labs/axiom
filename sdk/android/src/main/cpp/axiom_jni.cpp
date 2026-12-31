@@ -31,20 +31,22 @@ jstring string(JNIEnv* env,const std::string& text){
 }
 std::vector<std::uint8_t> bytes(JNIEnv* env,jbyteArray value){const auto count=env->GetArrayLength(value);if(count>134217728)throw std::invalid_argument("bytes");std::vector<std::uint8_t> data(count);env->GetByteArrayRegion(value,0,count,reinterpret_cast<jbyte*>(data.data()));return data;}
 void failure(JNIEnv* env,const std::exception& e){env->ThrowNew(env->FindClass("java/lang/IllegalStateException"),e.what());}
-std::vector<axiom_native_sample> pointerSamples(JNIEnv* env, jlong pointer, jlongArray time,
-                                               jfloatArray points, jint phase, jint tool, jboolean pressure) {
+std::vector<axiom_native_sample_v2> pointerSamples(JNIEnv* env, jlong pointer, jlongArray time,
+                                                  jfloatArray points, jint phase, jint tool, jboolean pressure) {
  const auto count=env->GetArrayLength(time);
- if(count<1||count>4096||env->GetArrayLength(points)!=count*3)return {};
- std::vector<jlong> times(count);
- std::vector<float> values(count*3);
+ if(count<1||count>4096||env->GetArrayLength(points)!=count*5)return {};
+ std::vector<jlong> times(count);std::vector<float> values(count*5);
  env->GetLongArrayRegion(time,0,count,times.data());
- env->GetFloatArrayRegion(points,0,count*3,values.data());
+ env->GetFloatArrayRegion(points,0,count*5,values.data());
  if(env->ExceptionCheck())return {};
- std::vector<axiom_native_sample> samples;
- samples.reserve(count);
- for(jsize i=0;i<count;++i)
-  samples.push_back({2,std::uint64_t(pointer),std::uint64_t(times[i]),values[i*3],values[i*3+1],values[i*3+2],
-                     0,0,std::uint32_t(phase),std::uint32_t(tool),std::uint32_t(pressure?1:0),0});
+ std::vector<axiom_native_sample_v2> samples;samples.reserve(count);
+ for(jsize i=0;i<count;++i){
+  const auto offset=i*5;
+  axiom_native_sample sample{2,std::uint64_t(pointer),std::uint64_t(times[i]),values[offset],values[offset+1],values[offset+2],
+                             0,0,std::uint32_t(phase),std::uint32_t(tool),std::uint32_t(pressure?1:0),0};
+  const bool geometry=values[offset+3]>0&&values[offset+4]>0;
+  samples.push_back({sizeof(axiom_native_sample_v2),1,sample,values[offset+3],values[offset+4],geometry?1U:0U});
+ }
  return samples;
 }
 }
@@ -90,7 +92,7 @@ JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_input(
     jint phase,jint tool,jboolean pressure) {
  try {
   const auto samples=pointerSamples(e,pointer,time,points,phase,tool,pressure);
-  return !samples.empty()&&axiom_native_input(string(e,t).c_str(),std::uint64_t(g),samples.data(),samples.size())==0;
+  return !samples.empty()&&axiom_native_input_v2(string(e,t).c_str(),std::uint64_t(g),samples.data(),samples.size())==0;
  }catch(const std::exception& ex){failure(e,ex);return false;}
 }
 JNIEXPORT jlong JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_inkFrame(JNIEnv* e,jobject,jstring t,jlong g,jlong covered) {
@@ -111,7 +113,7 @@ JNIEXPORT jboolean JNICALL Java_dev_mostorm_axiom_AxiomCanvasView_inkInput(
   const auto samples=pointerSamples(e,pointer,time,points,phase,tool,pressure);
   axiom_android_ink_feedback ink{};
   ink.size=sizeof(ink);ink.abi_version=AXIOM_NATIVE_ABI_VERSION;
-  if(samples.empty() || axiom_native_android_ink_input(string(e,t).c_str(),std::uint64_t(g),
+  if(samples.empty() || axiom_native_android_ink_input_v2(string(e,t).c_str(),std::uint64_t(g),
       samples.data(),samples.size(),readStyle?1:0,&ink)!=AXIOM_NATIVE_OK)return false;
   const std::array<jlong,3> facts{ink.admitted,ink.kind,static_cast<jlong>(ink.committed_generation)};
   e->SetLongArrayRegion(feedback,0,facts.size(),facts.data());

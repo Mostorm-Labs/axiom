@@ -159,6 +159,15 @@ AnnotationInkPoint copyPoint(const PointerPoint& point) {
         sample.touchWidth = rect.Width;
         sample.touchHeight = rect.Height;
         sample.touchOrientation = properties.Orientation();
+        // HasUsage distinguishes measured HID contact dimensions from the
+        // default values returned for unsupported properties.
+        try {
+            sample.touchGeometryAvailable = properties.HasUsage(0x0d, 0x48) &&
+                properties.HasUsage(0x0d, 0x49) && std::isfinite(rect.Width) &&
+                std::isfinite(rect.Height) && rect.Width > 0 && rect.Height > 0;
+        } catch (const winrt::hresult_error&) {
+            sample.touchGeometryAvailable = false;
+        }
     }
     return sample;
 }

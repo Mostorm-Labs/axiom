@@ -152,6 +152,19 @@ bool RuntimeCompositionCore::configureMultiContactPolicy(interaction::MultiConta
   return std::this_thread::get_id() == ownerThread_ && state_ == RuntimeCompositionState::kBound &&
          runtime_->setMultiContactPolicy(policy);
 }
+std::optional<interaction::TouchPolicy> RuntimeCompositionCore::touchPolicy() const noexcept {
+  if (std::this_thread::get_id() != ownerThread_ || state_ != RuntimeCompositionState::kReady || !runtime_) return std::nullopt;
+  return runtime_->touchPolicy();
+}
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+interaction::TouchDiagnosticState RuntimeCompositionCore::touchDiagnostics() const {
+  return runtime_ && std::this_thread::get_id()==ownerThread_ ? runtime_->touchDiagnostics() : interaction::TouchDiagnosticState{};
+}
+#endif
+bool RuntimeCompositionCore::setTouchPolicy(const interaction::TouchPolicy& policy) noexcept {
+  return std::this_thread::get_id() == ownerThread_ && state_ == RuntimeCompositionState::kReady &&
+         runtime_ && runtime_->setTouchPolicy(policy);
+}
 const render::RenderCacheOptions& RuntimeCompositionCore::renderCacheOptions() const noexcept {
   return runtime_->renderCacheOptions();
 }

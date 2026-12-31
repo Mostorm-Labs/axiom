@@ -861,6 +861,219 @@ bool CanvasEditingRuntime::unregisterInputSource(input::InputSourceId source,
       appBinding_->unregisterInputSource(source, sequence, timestampNs);
 }
 
+bool CanvasEditingRuntime::setTouchPolicy(const TouchPolicy& policy) noexcept {
+  const auto valid = [](float v) { return std::isfinite(v) && v > 0; };
+  if (std::this_thread::get_id() != ownerThread_ || closed_ ||
+      static_cast<unsigned>(policy.penFingerMode) > static_cast<unsigned>(PenFingerMode::kSeparated) ||
+      static_cast<unsigned>(policy.palmMode) > static_cast<unsigned>(PalmMode::kSmartEraser) ||
+      !valid(policy.stylusWidth) || !valid(policy.stylusHeight) ||
+      !valid(policy.palmWidth) || !valid(policy.palmHeight) ||
+      !valid(policy.eraserSize) || !valid(policy.minMoveDistance)) return false;
+  touchPolicy_ = policy;
+  return true;
+}
+
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+TouchDiagnosticState CanvasEditingRuntime::touchDiagnostics() const {
+  TouchDiagnosticState result;
+  for(const auto& [key,contact]:touchContacts_) {
+    (void)key;const char* action="pending";
+    if(contact.action==TouchAction::kIgnored)action="ignored";
+    else if(contact.action==TouchAction::kPan)action="pan";
+    else if(contact.action==TouchAction::kPalm)action=contact.trace.size()>1?"erase":"palm-wait";
+    else if(contact.diagnosticDisposition==static_cast<int>(ContactDisposition::kInk))action="write";
+    else if(contact.diagnosticDisposition==static_cast<int>(ContactDisposition::kViewportGesture))action="gesture";
+    result.contacts.push_back({contact.diagnosticSample,contact.diagnosticKind,action,true,contact.writing});
+    if(contact.writing)++result.writers;
+    if(contact.action==TouchAction::kPalm && contact.trace.size()>1)++result.erasers;
+  }
+  for(const auto& sample:touchStabilizer_.diagnosticPending())
+    result.contacts.push_back({sample,TouchContactKind::kOther,"pending",false,false});
+  return result;
+}
+#endif
+
+void CanvasEditingRuntime::cancelPalm(TouchContact& contact) noexcept {
+  if (!contact.session) return;
+  cancelCpuPendingContact(contact.session);
+  eraserTraces_.erase(contact.session);
+  eraserPreviewRevisions_.erase(contact.session);
+  cancelDisplay(contact.session, DisplayKind::kErase);
+  contact.session=0;
+  transientOverlayDirty_=true;
+  canonicalPresentationDirty_=true;
+}
+bool CanvasEditingRuntime::palmPreviewActive() const noexcept {
+  return std::any_of(touchContacts_.begin(),touchContacts_.end(),[](const auto& entry){
+    return entry.second.action==TouchAction::kPalm && entry.second.trace.size()>1;
+  });
+}
+bool CanvasEditingRuntime::commitPalm(TouchContact& contact) noexcept {
+  if (!contact.session) return true;
+  if (!multiSelectionPermissionAllowed_ || contact.permissionRevision != multiSelectionPermissionRevision_) {
+    cancelPalm(contact);return true;
+  }
+  if (contact.trace.size() < 2 || contact.eligible.empty()) { cancelPalm(contact); return true; }
+  try {
+    // A reserved worker contact freezes into the same ordered queue as other
+    // local edits. The live brush remains a separate session and preview.
+    if (freezeCpuPendingContact(contact.session)) {contact.session=0;return true;}
+    if (!competingCanonicalAdmission() || !recoverHistoryScene()) return false;
+    auto masks = partialEraseTargets(contact.trace, contact.radius, true, false, nullptr, &contact.eligible);
+    if (!masks) return false;
+    std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash> hits;
+    for (const auto& item : *masks) hits.insert(item.object_id);
+    const auto session=contact.session;
+    const bool ok=applyEraserCommit(session, std::move(hits), std::move(masks), false);
+    if (ok) contact.session=0;
+    return ok;
+  } catch (const std::bad_alloc&) { return false; }
+}
+
+bool CanvasEditingRuntime::promoteTouchWriter(TouchContact& contact) noexcept {
+  if (contact.writing) return true;
+  const bool another=std::any_of(touchContacts_.begin(),touchContacts_.end(),[&](const auto& entry){
+    return &entry.second!=&contact && entry.second.writing;
+  });
+  if (another) for (auto& [key,other]:touchContacts_) {
+    (void)key;
+    if (other.action==TouchAction::kPalm) {
+      if (!commitPalm(other)) return false;
+      other.action=TouchAction::kIgnored;other.trace.clear();
+    }
+  }
+  contact.writing=true;
+  return true;
+}
+
+bool CanvasEditingRuntime::routeTouchPolicy(input::PointerSample& sample, bool& consumed,
+                                                 const StabilizedTouch* classified) noexcept {
+  consumed = false;
+  if (sample.predicted) {
+    const auto existing=touchContacts_.find(sample.key);
+    if (existing!=touchContacts_.end()) {
+      const auto action=existing->second.action;
+      consumed=action==TouchAction::kPan || action==TouchAction::kPalm || action==TouchAction::kIgnored;
+      if(action==TouchAction::kPen)sample.capabilities.tool=input::PointerTool::kPen;
+    }
+    return true;
+  }
+  try {
+    auto it = touchContacts_.find(sample.key);
+    if (sample.phase == input::PointerPhase::kDown) {
+      if (it != touchContacts_.end()) return false;
+      TouchContact contact;contact.policy=classified && classified->classified ? classified->policy : touchPolicy_;contact.key=sample.key;contact.startX=sample.x;contact.startY=sample.y;
+      struct Cleanup final {
+        CanvasEditingRuntime& runtime;TouchContact& contact;bool admitted=false;
+        ~Cleanup(){if(!admitted && contact.session)runtime.cancelPalm(contact);}
+      } cleanup{*this,contact};
+      const bool brush = dispatchMode() == DispatchMode::kBrush;
+      const bool finger = sample.capabilities.tool == input::PointerTool::kFinger;
+      contact.finger=finger;
+      const auto kind = classified && classified->classified ? classified->kind : classifyTouchContact(sample, contact.policy);
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+      contact.diagnosticKind=kind;
+#endif
+      const bool stylus = finger && kind == TouchContactKind::kPen;
+      const bool palm = kind == TouchContactKind::kPalm;
+      const auto writingCount = std::count_if(touchContacts_.begin(),touchContacts_.end(),
+          [](const auto& entry){return entry.second.writing;});
+      if (brush && finger && stylus &&
+          (contact.policy.penFingerMode != PenFingerMode::kUnified || contact.policy.palmMode != PalmMode::kOff)) {
+        contact.action=TouchAction::kPen;
+      } else if (brush && finger && palm && contact.policy.palmMode != PalmMode::kOff) {
+        contact.action = contact.policy.palmMode == PalmMode::kReject || !multiSelectionPermissionAllowed_ || writingCount >= 2 || coordinator_->viewportClaimed() || panPointers_.size() >= 2U
+            ? TouchAction::kIgnored : TouchAction::kPalm;
+        contact.largeSamples=1;
+        if (contact.action == TouchAction::kPalm) {
+          contact.permissionRevision=multiSelectionPermissionRevision_;
+          for (const auto id : semanticObjects_.inkStrokeIds()) contact.eligible.insert(id);
+          const auto scale=viewportController_->state().scale;
+          if (!(scale>0) || nextPalmSession_==UINT64_MAX) return false;
+          contact.radius=contact.policy.eraserSize*.5/scale;
+          contact.session=nextPalmSession_++;
+          const auto world=viewportController_->viewToContent(sample.x,sample.y);
+          contact.trace.push_back({world.first,world.second});
+          const auto previousKey=std::exchange(displayInputKey_,contact.key);
+          struct RestoreKey final {input::PointerKey& key;input::PointerKey previous;~RestoreKey(){key=previous;}} restore{displayInputKey_,previousKey};
+          const auto* display=reserveDisplay(contact.session,DisplayKind::kErase);
+          if (display) {
+            eraserTraces_[contact.session]=contact.trace;
+            if (!reserveCpuPendingContact(contact.session,contact.radius,&contact.eligible)) {
+              eraserTraces_.erase(contact.session);cancelDisplay(contact.session,DisplayKind::kErase);
+              contact.session=0;contact.action=TouchAction::kIgnored;
+            }
+          } else {contact.session=0;contact.action=TouchAction::kIgnored;}
+        }
+      } else if (brush && finger && contact.policy.penFingerMode == PenFingerMode::kSeparated) {
+        contact.action = writingCount ? TouchAction::kIgnored : TouchAction::kPan;
+      }
+      contact.writing=brush && (contact.action==TouchAction::kPen || (contact.action==TouchAction::kNormal && !finger));
+      if (contact.writing) {
+        if (writingCount >= 1) for (auto& [key, other] : touchContacts_) {
+          (void)key;
+          if (other.action == TouchAction::kPalm) {
+            if (!commitPalm(other)) return false;
+            other.action=TouchAction::kIgnored;other.trace.clear();
+          }
+        }
+        for (auto& [key, other] : touchContacts_) if (other.action == TouchAction::kPan) {
+          auto cancelled=sample;cancelled.key=key;cancelled.phase=input::PointerPhase::kCancel;
+          if (!pan(cancelled,0)) return false;
+          other.action=TouchAction::kIgnored;
+        }
+      }
+      it=touchContacts_.emplace(sample.key,std::move(contact)).first;
+      cleanup.admitted=true;
+    }
+    if (it == touchContacts_.end()) return true;
+    auto& contact=it->second;
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+    contact.diagnosticSample=sample;
+#endif
+    if (contact.action == TouchAction::kPalm &&
+        (!multiSelectionPermissionAllowed_ || contact.permissionRevision != multiSelectionPermissionRevision_)) {
+      cancelPalm(contact);contact.action=TouchAction::kIgnored;contact.trace.clear();
+    }
+    if (contact.action == TouchAction::kPen) sample.capabilities.tool=input::PointerTool::kPen;
+    if (contact.action == TouchAction::kPan) {
+      consumed=true;
+      if (!pan(sample,0)) return false;
+    } else if (contact.action == TouchAction::kIgnored) {
+      consumed=true;
+    } else if (contact.action == TouchAction::kPalm) {
+      consumed=true;
+      if (sample.phase == input::PointerPhase::kMove) {
+        const bool large=sample.contact.available && std::isfinite(sample.contact.width) &&
+            std::isfinite(sample.contact.height) && sample.contact.width>=contact.policy.palmWidth &&
+            sample.contact.height>=contact.policy.palmHeight;
+        if (large) ++contact.largeSamples;
+        else if (contact.trace.size() == 1) contact.largeSamples = 0;
+        const auto dx=sample.x-contact.startX,dy=sample.y-contact.startY;
+        if (contact.largeSamples>=2 && (contact.trace.size()>1 || std::hypot(dx,dy)>=contact.policy.minMoveDistance)) {
+          const auto world=viewportController_->viewToContent(sample.x,sample.y);
+          const auto trace=eraserTraces_.find(contact.session);
+          if(trace==eraserTraces_.end())return false;
+          contact.trace.push_back({world.first,world.second});
+          trace->second.push_back({world.first,world.second});
+          transientOverlayDirty_=true;
+          if (contact.trace.size() >= 8193) {
+            if (!commitPalm(contact)) return false;
+            contact.action=TouchAction::kIgnored;contact.trace.clear();
+          }
+        }
+      } else if (sample.phase == input::PointerPhase::kUp) {
+        if (!commitPalm(contact)) return false;
+      } else if (sample.phase == input::PointerPhase::kCancel) {
+        cancelPalm(contact);
+      }
+    }
+    if (consumed && (sample.phase == input::PointerPhase::kUp || sample.phase == input::PointerPhase::kCancel))
+      touchContacts_.erase(it);
+    return true;
+  } catch (const std::bad_alloc&) { return false; }
+}
+
 bool CanvasEditingRuntime::configureInteractionMode(InteractionMode mode) noexcept {
   if (interactionModeConfigured_ || (mode != InteractionMode::kView &&
       mode != InteractionMode::kInspect && mode != InteractionMode::kEdit)) return false;
@@ -1304,6 +1517,11 @@ bool CanvasEditingRuntime::acceptPlatformBatch(const input::PlatformPointerBatch
         // Dispatch has cancelled the rejected session; retire its exact ingress
         // key too. Other pointers/sources and accepted commits stay untouched.
         const auto cancelled=appBinding_->cancelPointer(sample.key,sample.sequence,sample.timestampNs);
+        touchStabilizer_.cancel(sample.key);
+        if(auto contact=touchContacts_.find(sample.key);contact!=touchContacts_.end()) {
+          if(contact->second.action==TouchAction::kPalm)cancelPalm(contact->second);
+          touchContacts_.erase(contact);
+        }
         for(const auto& terminal:cancelled.normalized.samples){
           const auto routing=coordinator_->route(terminal);
           if(routing.endedViewport)viewportController_->endGesture();
@@ -1315,21 +1533,72 @@ bool CanvasEditingRuntime::acceptPlatformBatch(const input::PlatformPointerBatch
   };
   auto cameraBefore = cameraGeneration();
   const auto viewportBefore = viewportController_->state();
-  for (const auto& sample : routedSamples) {
+  const auto rejectContact=[&](const input::PointerSample& sample) {
+    const auto cancelled=appBinding_->cancelPointer(sample.key,sample.sequence,sample.timestampNs);
+    if(cancelled.accepted)onSessionCancel(cancelled);
+    else {touchStabilizer_.cancel(sample.key);touchContacts_.erase(sample.key);}
+  };
+  std::vector<StabilizedTouch> stabilized;
+  for (const auto& raw:routedSamples) {
+    try {
+      // A measured thin contact can be a passive second pen. Stop the active
+      // palm on its physical Down, before stabilization buffers later samples;
+      // the provisional contact is not counted as a writer until admitted.
+      if (!raw.predicted && raw.phase==input::PointerPhase::kDown &&
+          raw.capabilities.tool==input::PointerTool::kFinger &&
+          classifyTouchContact(raw,touchPolicy_)==TouchContactKind::kPen &&
+          std::any_of(touchContacts_.begin(),touchContacts_.end(),[](const auto& entry){return entry.second.writing;})) {
+        for(auto& [key,contact]:touchContacts_) {
+          (void)key;
+          if(contact.action==TouchAction::kPalm) {
+            if(!commitPalm(contact)){rejectContact(raw);return false;}
+            contact.action=TouchAction::kIgnored;contact.trace.clear();
+          }
+        }
+      }
+      auto ready=touchStabilizer_.submit(raw,touchPolicy_);
+      stabilized.insert(stabilized.end(),std::make_move_iterator(ready.begin()),std::make_move_iterator(ready.end()));
+    } catch (const std::bad_alloc&) {rejectContact(raw);return false;}
+  }
+  for (auto event : stabilized) {
+    auto sample=event.sample;
     if (!sample.key.valid()) continue;
     if (!inkBatch.empty() && (sample.key != inkBatch.front().key ||
         sample.phase == input::PointerPhase::kDown ||
         sample.phase == input::PointerPhase::kCancel)) {
       if (!flushInk()) return false;
     }
+    bool consumed = false;
+    if (!routeTouchPolicy(sample, consumed, &event)) {rejectContact(sample);return false;}
+    if (consumed) {
+      if (!flushInk()) return false;
+      continue;
+    }
     auto routing = coordinator_->route(sample);
+#if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
+    if(auto diagnostic=touchContacts_.find(sample.key);diagnostic!=touchContacts_.end())
+      diagnostic->second.diagnosticDisposition=static_cast<int>(routing.disposition);
+#endif
+    if (auto contact=touchContacts_.find(sample.key);contact!=touchContacts_.end() &&
+        contact->second.finger && contact->second.action==TouchAction::kNormal &&
+        (routing.disposition==ContactDisposition::kInk ||
+         (sample.phase==input::PointerPhase::kUp && routing.disposition==ContactDisposition::kPending))) {
+      if (!promoteTouchWriter(contact->second)) {rejectContact(sample);return false;}
+    }
     if ((!routing.cancelPointers.empty() || routing.cancelsInk ||
          !routing.routesToInk) && !flushInk()) return false;
     if (routing.endedViewport) viewportController_->endGesture();
+    if (routing.becameViewport) {
+      // A stabilized batch may contain both Downs and later Moves. Capture
+      // the original pair before replay advances either contact.
+      const auto contacts=coordinator_->viewportSamples();
+      if(contacts.size()>=2U && !viewportController_->updateGesture(contacts[0],contacts[1])) return false;
+    }
     // Preserve the original AutoIntent handoff boundary: once Runtime claims
     // a viewport gesture, every pending ink session participating in that
     // claim must be cancelled before any further sample can reach BrushSession.
     for (const auto& cancelled : routing.cancelPointers) {
+      if (auto contact=touchContacts_.find(cancelled);contact!=touchContacts_.end()) contact->second.writing=false;
       auto cancelSample = sample;
       cancelSample.key = cancelled;
       cancelSample.phase = input::PointerPhase::kCancel;
@@ -1338,6 +1607,7 @@ bool CanvasEditingRuntime::acceptPlatformBatch(const input::PlatformPointerBatch
     if (routing.cancelsInk && sample.phase != input::PointerPhase::kUp) {
       (void)dispatchRuntime_.cancel(sample);
       baselineDownTimestamps_.erase(sample.key);
+      if (sample.phase==input::PointerPhase::kCancel) touchContacts_.erase(sample.key);
       continue;
     }
     if (sample.phase == input::PointerPhase::kDown) {
@@ -1372,6 +1642,7 @@ bool CanvasEditingRuntime::acceptPlatformBatch(const input::PlatformPointerBatch
         sample.phase == input::PointerPhase::kCancel) {
       if (!flushInk()) return false;
       baselineDownTimestamps_.erase(sample.key);
+      touchContacts_.erase(sample.key);
     }
   }
   if (!flushInk()) return false;
@@ -1940,6 +2211,11 @@ void CanvasEditingRuntime::onSessionCancel(
   (void)clearCreationHover();
   for (const auto& sample : result.normalized.samples) {
     if (!sample.key.valid()) continue;
+    touchStabilizer_.cancel(sample.key);
+    if (auto contact=touchContacts_.find(sample.key);contact!=touchContacts_.end()) {
+      if (contact->second.action==TouchAction::kPalm) cancelPalm(contact->second);
+      touchContacts_.erase(contact);
+    }
     textPointerKeys_.erase(sample.key);
     if (textCreation_ && textCreation_->key == sample.key) textCreation_.reset();
     placementPointers_.erase(sample.key);
@@ -1962,6 +2238,10 @@ void CanvasEditingRuntime::onSessionCancel(
 }
 
 void CanvasEditingRuntime::cancelAllPointers() noexcept {
+  if(appBinding_)appBinding_->cancelAllPointers();
+  touchStabilizer_.reset();
+  for (auto& [key,contact]:touchContacts_) {(void)key;if(contact.action==TouchAction::kPalm)cancelPalm(contact);}
+  touchContacts_.clear();
   exactDemand_.reset();
   cancelConnectorRouting();
   cancelRegionSelection();acquisitionClickPointers_.clear();
@@ -2387,7 +2667,8 @@ bool CanvasEditingRuntime::beginBrushSession(std::uint64_t pointerId,
 }
 
 bool CanvasEditingRuntime::selectTool(ToolMode mode) noexcept {
-  if (closed_ || !brushSessions_.empty()) return false;
+  if (closed_ || !brushSessions_.empty() || std::any_of(touchContacts_.begin(),touchContacts_.end(),
+      [](const auto& entry){return entry.second.action==TouchAction::kPalm;})) return false;
   dispatchRuntime_.cancelAll();
   toolMode_ = mode;
   if (mode == ToolMode::kObjectEraser || mode == ToolMode::kPartialEraser)

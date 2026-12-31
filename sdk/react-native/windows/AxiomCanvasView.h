@@ -119,6 +119,9 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
  bool submit(const axiom_native_sample* points, std::size_t count) noexcept {
   return generation_ && axiom_native_input(token_.c_str(), generation_, points, count) == AXIOM_NATIVE_OK;
  }
+ bool submit(const axiom_native_sample_v2* points, std::size_t count) noexcept {
+  return generation_ && axiom_native_input_v2(token_.c_str(), generation_, points, count) == AXIOM_NATIVE_OK;
+ }
 
  void cancel(axiom_native_sample point) noexcept {
   point.phase = 3;
@@ -141,8 +144,9 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
    return;
   }
   const bool pen = info.pointerType == PT_PEN;
-  std::vector<axiom_native_sample> samples;
-  const auto append = [&](const POINTER_INFO& point, float pressure, bool hasPressure, unsigned phase, bool historical) {
+  std::vector<axiom_native_sample_v2> samples;
+  const auto append = [&](const POINTER_INFO& point, float pressure, bool hasPressure, unsigned phase, bool historical,
+                          float width = 0, float height = 0, bool hasGeometry = false) {
    auto time = timestamp(point);
    if (prior != contacts_.end() && time <= prior->second.timestamp_ns) {
     if (phase == 1) return;
@@ -150,8 +154,9 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
    }
    POINT local = point.ptPixelLocation;
    ScreenToClient(window_, &local);
-   samples.push_back({pen ? 3ULL : 2ULL, id, time, local.x / dpr_, local.y / dpr_, pressure, 0, 0,
-                      phase, pen ? 2U : 1U, (hasPressure ? 1U : 0U) | (historical ? 8U : 0U), 0});
+   axiom_native_sample sample{pen ? 3ULL : 2ULL, id, time, local.x / dpr_, local.y / dpr_, pressure, 0, 0,
+                              phase, pen ? 2U : 1U, (hasPressure ? 1U : 0U) | (historical ? 8U : 0U), 0};
+   samples.push_back({sizeof(axiom_native_sample_v2), 1, sample, width, height, hasGeometry ? 1U : 0U});
   };
   if (pen) {
    const auto appendPen = [&](const POINTER_PEN_INFO& point, unsigned phase, bool historical) {
@@ -171,11 +176,33 @@ class AxiomCanvasView:public winrt::implements<AxiomCanvasView,winrt::Windows::F
     if (GetPointerPenInfo(id, &point)) appendPen(point, down ? 0U : up ? 2U : 1U, false);
     else append(info, 0, false, down ? 0U : up ? 2U : 1U, false);
    }
-  } else append(info, 0, false, down ? 0U : up ? 2U : 1U, false);
+  } else {
+   const auto appendTouch = [&](const POINTER_TOUCH_INFO& point, unsigned phase, bool historical) {
+    const bool valid = (point.touchMask & TOUCH_MASK_CONTACTAREA) != 0 &&
+        point.rcContact.right > point.rcContact.left && point.rcContact.bottom > point.rcContact.top;
+    const float width = valid ? (point.rcContact.right - point.rcContact.left) / dpr_ : 0;
+    const float height = valid ? (point.rcContact.bottom - point.rcContact.top) / dpr_ : 0;
+    append(point.pointerInfo, 0, false, phase, historical, width, height, valid);
+   };
+   UINT32 count = 0;
+   if (!down) GetPointerTouchInfoHistory(id, &count, nullptr);
+   if (count > 1 && count <= 4096) {
+    std::vector<POINTER_TOUCH_INFO> history(count);
+    if (GetPointerTouchInfoHistory(id, &count, history.data())) {
+     for (auto i = count; i > 1; --i) appendTouch(history[i - 1], 1, true);
+     if (count) appendTouch(history.front(), up ? 2U : 1U, false);
+    }
+   }
+   if (samples.empty()) {
+    POINTER_TOUCH_INFO point{};
+    if (GetPointerTouchInfo(id, &point)) appendTouch(point, down ? 0U : up ? 2U : 1U, false);
+    else append(info, 0, false, down ? 0U : up ? 2U : 1U, false);
+   }
+  }
   if (samples.empty()) return;
   const bool accepted = submit(samples.data(), samples.size());
   if (up) contacts_.erase(id);
-  else if (accepted) contacts_.insert_or_assign(id, samples.back());
+  else if (accepted) contacts_.insert_or_assign(id, samples.back().sample);
  }
 
  void cancelInput() noexcept {
