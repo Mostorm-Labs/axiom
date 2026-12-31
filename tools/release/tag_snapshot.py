@@ -118,7 +118,7 @@ def collect(*, event, api=version_pr.api, registry_check=registry_preflight.chec
         statuses = registry_check(packages, "")
         if candidate:
             candidate_refs.unoccupied(packages, statuses, releases, version)
-            result = dict(version=version, sha=context['sha'], tested=context['sha'], checks=event['run_id'])
+            result = dict(version=version, sha=context['sha'], candidate=tag)
         else:
             result = tag_admission.admit(context=context, tag_object=tag_object, main_sha=main, main_contains_sha=True, version=tag[1:],
                                          tested=parts[4], checks=run["id"], environment=environment,

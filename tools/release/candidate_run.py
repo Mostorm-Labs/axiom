@@ -89,9 +89,17 @@ def inspect(api, download, name, sha, *, promotion=None, verify_packet=None):
     require(promotion is None or promotion == value)
     if scope == 'full':
         candidate_evidence.verify_jobs(value, run, jobs, len(jobs))
+        job_success(jobs, 'sdk / Build and verify web', [
+            'Seal original Web tarball', 'Retain encrypted Web tarball', 'Remove original Web tarball staging'], run)
+        job_success(jobs, 'sdk / Verify same-run release evidence (shadow)',
+                    ['Verify same-run results without publication credentials'], run)
+        job_success(jobs, 'sdk / auto-ready', [], run)
+        job_success(jobs, 'sdk / auto-release-sentinel', ['Require verified production and cleanup'], run)
         roles = ('web', 'windows', 'apple', 'metadata', 'protocol', 'npm')
     else:
         job_success(jobs, 'web-candidate / Admit Web candidate', ['Verify Web candidate'], run)
+        job_success(jobs, 'web-candidate / semantic / semantic-codec / hosted-linux',
+                    ['Verify descriptors, codec, CTest and differential evidence'], run)
         job_success(jobs, WEB_JOB, WEB_STEPS, run)
         require(not any(j['name'].startswith('sdk / ') and j['conclusion'] != 'skipped' for j in jobs))
         roles = ('npm',)

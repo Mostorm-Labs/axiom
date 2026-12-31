@@ -64,7 +64,7 @@ def verify_manifest(binding, data, expected):
     if (not isinstance(binding, candidate_binding.Binding) or not isinstance(data, bytes)
             or not 0 < len(data) <= 65536 or hashlib.sha256(data).hexdigest() != binding.manifest_sha256
             or not isinstance(expected, set)
-            or expected not in (expected_assets(binding), expected_assets(binding, include_mcp=True) if binding.scope == 'full' else set())):
+            or expected != expected_assets(binding)):
         raise ValueError('Invalid candidate manifest')
     try:
         record = json.loads(data)

@@ -9,7 +9,7 @@ import tempfile
 
 from tools.ci import version_scope
 from tools.release import (candidate_binding, candidate_npm, candidate_refs, candidate_run,
-    github_read, notification_status, recovery_state, registry_preflight, tag_admission, trusted_run,
+    github_read, notification_status, recovery_state, tag_admission, trusted_run,
     version_release, web_formal, web_notice, wecom_release)
 from tools.release.candidate_run import require
 
@@ -31,11 +31,12 @@ def authenticate(e, api, *, candidate):
     require(main['protected'] is True and trusted_run.ancestor(api,sha,main['commit']['sha'])
             and run['id']==run_id and run['run_attempt']==attempt and run['head_sha']==sha
             and run['head_branch']==name and run['run_number']==int(e['GITHUB_RUN_NUMBER'])
-            and run['status']=='in_progress' and run['path']==workflow and run['event']=='push'
+            and run['status'] in ('in_progress','queued') and run['path']==workflow and run['event']=='push'
             and run['repository']['id']==run['head_repository']['id']==1306396623)
     version_release.run_actors(api,dict(actor=e['GITHUB_ACTOR'],actor_id=int(e['GITHUB_ACTOR_ID']),
                                        triggering_actor=e['GITHUB_TRIGGERING_ACTOR']),run)
-    require(subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==sha)
+    require(subprocess.check_output(['git','--no-replace-objects','rev-parse','HEAD'],text=True,
+                                    env={'PATH':os.environ['PATH']}).strip()==sha)
     version_scope.validate_checkout()
     ver = json.loads(Path('sdk/version.json').read_text())['version']
     if candidate:
@@ -63,9 +64,6 @@ def main(e, role):
         else:
             require(e['AXIOM_BUILD_NUMBER']==c['build'])
         return
-    if role=='prepare':
-        # This step runs without registry, GitHub or notification credentials.
-        raise ValueError('Use the credential-free prepare entry')
     require(role in ('deliver','notify') and role==e['GITHUB_JOB'])
     value = authenticate(e,reader.api,candidate=False)
     value, files, packets = candidate_run.inspect(reader.api,reader.artifact,value.candidate,value.sha,promotion=value)
@@ -74,10 +72,8 @@ def main(e, role):
             candidate_npm.publish_web(value,files,packets['npm'],Path(tmp),api=reader.api)
         print('Verified original Web candidate',value.version,value.build,value.run)
         return
-    run = reader.api('actions/runs/'+e['GITHUB_RUN_ID'])
-    jobs = recovery_state.items(reader.api,f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs",'jobs')
-    candidate_run.job_success(jobs,'Publish Web candidate',['Publish and read back original Web package'],run)
-    identity = dict(run=value.run,version=value.version,sha=value.sha,build=value.build)
+    identity = web_notice.publication(e['GITHUB_RUN_ID'],reader.api,recovery=False)
+    require(identity == dict(run=value.run,version=value.version,sha=value.sha,build=value.build))
     store = notification_status.NotificationStatus(e['GH_TOKEN'],value.sha,value.run)
     message = web_notice.message(identity)
     key = e['WECOM_ROBOTS_KEY']
