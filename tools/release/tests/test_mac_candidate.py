@@ -1,4 +1,5 @@
 """Run the real candidate checkout and tool entry points in two offline Git trees."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -50,6 +51,15 @@ class MacCandidate(unittest.TestCase):
             (routing/'locked-wheels.py').write_text('')
             (routing/'core.py').write_text("from pathlib import Path\nassert Path('sdk/product').read_text()=='reviewed'\n")
             git(control, 'init', '-q')
+            git(control, 'config', 'uploadpack.allowFilter', 'true')
+            git(control, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+            descriptor = Path('schema/axiom/v1/descriptor/descriptor.lock.pb')
+            manifest = Path('verification/corpus/semantic/v1/fixture-manifest.json')
+            for name in (descriptor, manifest, Path('docs/authority')):
+                (control/name).parent.mkdir(parents=True, exist_ok=True)
+                (control/name).write_text('original')
+            baseline = commit()
+            (control/descriptor).write_text('current')
             if split:
                 # A frozen candidate cannot take fixes via its own routing scripts.
                 for script in ('mac-checkout.sh','mac-tools.sh','mac-identity.sh','apple-tools.sh'):
@@ -60,11 +70,19 @@ class MacCandidate(unittest.TestCase):
                 shutil.copyfile(ROOT/'.github/routing'/script, routing/script)
             shutil.copyfile(ROOT/'tools/release/apple_source.py', control/'tools/release/apple_source.py')
             (routing/'apple-tools.sh').write_text('developer=fixture\n')
+            digest = hashlib.sha256(b'original').hexdigest()
+            script = (ROOT/'.github/routing/mac-reference.sh').read_text().replace(
+                'https://github.com/Mostorm-Labs/axiom.git', control.as_uri()).replace(
+                'e7a0581706b4e4370fd397ccffef81aa84e48a27', baseline).replace(
+                'ca3d93f126d32f22d4972e8c019f16e7e6b41068a69db9cd09f9dbf2d5547239', digest)
+            (routing/'mac-reference.sh').write_text(script)
             controller = commit()
             if not split:
                 source = controller
-            git(root, 'clone', '-q', '--no-hardlinks', '--no-checkout', str(control), str(product))
-            git(product, 'sparse-checkout', 'set', '--no-cone', '/.github/', '!/docs/')
+            git(root, 'init', '-q', str(product))
+            git(product, 'remote', 'add', 'origin', control.as_uri())
+            git(product, 'fetch', '-q', '--depth=1', '--filter=blob:none', 'origin', source)
+            git(product, 'sparse-checkout', 'set', '--no-cone', '/.github/', '!/docs/', '!/verification/corpus/')
             git(product, 'checkout', '-q', '--detach', source)
             self.assertFalse((product/'sdk/product').exists())
             ref = 'refs/tags/v2.12.7-rc.3'
@@ -110,6 +128,40 @@ class MacCandidate(unittest.TestCase):
                 self.assertEqual(git(product, 'rev-parse','HEAD'),source)
                 self.assertEqual((product/'sdk/product').read_text(),'reviewed')
             self.assertTrue((root/'axiom-tools-42/v/bin/python').exists())
+            self.assertEqual(git(product, 'rev-parse', '--is-shallow-repository'), 'true')
+            self.assertFalse((product/manifest).exists())
+            (product/'sdk/product').write_text('staged')
+            git(product, 'add', 'sdk/product')
+            (product/'private').write_text('not for verification')
+            # The secondary checkout must not use the producer's remote, index or files.
+            git(product, 'remote', 'set-url', 'origin', (root/'unreachable').as_uri())
+            reference = step('Isolate CI-03 candidate with full ancestry and verified local blobs')
+            self.assertIn("steps.candidate_reference.outcome == 'skipped' &&", WORKFLOW)
+            dest = root/'a42'
+            for change in (dict(CONTROL_SHA='c'*40), dict(GITHUB_SHA='d'*40), dict(AXIOM_NATIVE_TREE='e'*40)):
+                self.assertNotEqual(run(reference, **change).returncode, 0)
+                self.assertFalse(dest.exists())
+            (routing/'mac-reference.sh').write_text(script.replace(digest, '0'*64))
+            self.assertNotEqual(run(reference).returncode, 0)
+            self.assertTrue(dest.is_dir())
+            (routing/'mac-reference.sh').write_text(script)
+            self.assertNotEqual(run(reference).returncode, 0)  # No reuse of a partial checkout.
+            shutil.rmtree(dest)
+            result = run(reference)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((product/'sdk/product').read_text(), 'staged')
+            self.assertFalse((dest/'private').exists())
+            self.assertFalse((dest/'.git/objects/info/alternates').exists())
+            shutil.rmtree(product)
+            shutil.rmtree(control)
+            self.assertEqual(git(dest, 'rev-parse', 'HEAD'), source)
+            self.assertEqual(git(dest, 'rev-parse', '--is-shallow-repository'), 'false')
+            self.assertEqual(git(dest, 'status', '--porcelain'), '')
+            self.assertEqual(git(dest, 'show', f'{baseline}:{descriptor}'), 'original')
+            self.assertEqual((dest/descriptor).read_text(), 'current')
+            self.assertEqual((dest/manifest).read_text(), 'original')
+            self.assertEqual((dest/'docs/authority').read_text(), 'original')
+            self.assertEqual((dest/'sdk/product').read_text(), 'reviewed')
 
     def test_same_commit(self):
         self.exercise(split=False)
