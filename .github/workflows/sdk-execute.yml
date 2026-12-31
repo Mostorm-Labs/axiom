@@ -1648,7 +1648,14 @@ jobs:
         working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}
         env:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
-        run: ./.github/desktop/round.ps1 unsigned
+        run: |
+          # Candidate handoff uses the admitted control checkout. The working tree,
+          # package inputs, signing step and finish.py stay on the product SHA.
+          if ($env:GITHUB_REF -clike 'refs/tags/v*-rc.*') {
+            & "$env:AXIOM_WINDOWS_RUN_ROOT/g$env:GITHUB_RUN_ID/.github/desktop/round.ps1" unsigned
+          } else {
+            ./.github/desktop/round.ps1 unsigned
+          }
       - name: Recheck same-run regression before product signing
         if: github.event_name == 'push' || env.AXIOM_AUTO_WINDOWS == 'true'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
@@ -1676,7 +1683,12 @@ jobs:
         working-directory: ${{ steps.workroot.outputs.root }}/w${{ github.run_id }}
         env:
           AXIOM_UI_SID: ${{ vars.AXIOM_UI_SID }}
-        run: ./.github/desktop/round.ps1 signed
+        run: |
+          if ($env:GITHUB_REF -clike 'refs/tags/v*-rc.*') {
+            & "$env:AXIOM_WINDOWS_RUN_ROOT/g$env:GITHUB_RUN_ID/.github/desktop/round.ps1" signed
+          } else {
+            ./.github/desktop/round.ps1 signed
+          }
       - name: Clean up interrupted Axiom handoff
         id: handoff_cleanup
         if: always() && steps.unsigned.outcome != 'skipped' && steps.unsigned.outcome != '' && steps.host.outcome == 'success'

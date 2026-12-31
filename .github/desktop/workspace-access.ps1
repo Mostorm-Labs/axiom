@@ -5,11 +5,13 @@ function Grant-AxiomWorkspaceTraversal($dir, [Security.Principal.SecurityIdentif
         ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'Invalid desktop workspace access'
     }
-    $acl = Get-Acl -LiteralPath $dir
+    # Windows PowerShell Set-Acl can also try to persist the audit section,
+    # which requires SeSecurityPrivilege. Only read and persist the DACL.
+    $acl = [IO.Directory]::GetAccessControl($dir, [Security.AccessControl.AccessControlSections]::Access)
     $rule = [Security.AccessControl.FileSystemAccessRule]::new(
         $ui,'ReadAttributes,Traverse','None','None','Allow')
     $acl.SetAccessRule($rule)
-    Set-Acl -LiteralPath $dir -AclObject $acl
+    [IO.Directory]::SetAccessControl($dir, $acl)
 }
 
 function Grant-AxiomPacketFile($path, $rights, [Security.Principal.SecurityIdentifier]$service,
