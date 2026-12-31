@@ -9,6 +9,145 @@ void inkTool(Host& h) {
   runtime::CanvasControlPayload tool{};tool.kind=runtime::CanvasControlPayloadKind::kSelectTool;
   tool.tool=runtime::CanvasToolKind::kInk;h.control(tool);
 }
+struct ReplaySink final:interaction::LocalOperationSink {
+  std::vector<semantic::Operation> operations;bool failed=false;
+  void applied(const semantic::Operation& operation,const semantic::CanonicalCommitRecord&) noexcept override {
+    try {operations.push_back(operation);}catch(...){failed=true;}
+  }
+  interaction::AxisOperationStatus status(const semantic::OperationId&,const semantic::CanonicalCommitStamp&) const noexcept override{return {};}
+};
+void separatedFingerSelection() {
+  Host h;inkTool(h);auto& q=h.core.qualificationRuntime();
+  semantic::ObjectRecord shape;shape.id=foundation::ObjectId::fromUint64(811);
+  shape.kind=semantic::ObjectKind::kShape;shape.kind_version=1;
+  shape.content=semantic::ShapeContent{1,80,35};shape.placement.order_key=semantic::OrderKey({127});
+  shape.transform.tx=40;shape.transform.ty=5;
+  semantic::Operation seed{semantic::OperationId{foundation::ObjectId::fromUint64(812)},
+      h.core.documentId(),1,1,semantic::InsertObjectsOp{{shape}}};
+  require(h.core.applyExternalOperation(seed,semantic::ApplySource::kRemoteSync).disposition==semantic::ApplyDisposition::kApplied,"seed touch shape");
+  h.qualifyAll();runtime::RuntimeCompositionCore remote;
+  require(remote.openDocument(h.core.documentId())&&remote.bindSurface(256,128),"open selection replica");
+  semantic::Operation replicaSeed{semantic::OperationId{foundation::ObjectId::fromUint64(813)},h.core.documentId(),1,1,semantic::InsertObjectsOp{q.snapshotObjects()}};
+  require(remote.applyExternalOperation(replicaSeed,semantic::ApplySource::kRemoteSync).disposition==semantic::ApplyDisposition::kApplied,"seed selection replica");
+  ReplaySink sink;require(h.core.setLocalOperationSink(&sink),"attach selection operation sink");std::size_t replayed=0;
+  const auto compare=[&]{
+    while(replayed<sink.operations.size()) require(remote.applyExternalOperation(sink.operations[replayed++],semantic::ApplySource::kRemoteSync).disposition==semantic::ApplyDisposition::kApplied,"replay selection operation");
+    require(remote.qualificationRuntime().snapshotObjects()==q.snapshotObjects(),"remote selection move agrees with local");
+  };
+  interaction::TouchPolicy policy;policy.penFingerMode=interaction::PenFingerMode::kSeparated;
+  require(q.setTouchPolicy(policy),"enable separated selection");const auto gen=h.core.readback().semanticGeneration;
+  const auto finger=input::PointerTool::kFinger;
+  require(h.pointer(input::PointerPhase::kDown,80,20,42,finger,8,8)&&
+          h.pointer(input::PointerPhase::kUp,80,20,42,finger,8,8),"touch selection click");
+  require(q.selectedPrimaryObject()==shape.id,"BEHAVIOR: separated finger tap selects shape while ink remains active");
+  require(h.core.readback().semanticGeneration==gen,"selection does not mutate document");
+  require(q.selectionOverlay()!=nullptr && q.selectionOverlay()->selectionOutline().visible,"touch selection has visible frame");
+  const auto startCamera=q.viewportGesture();const auto history=Access::history(q);
+  require(h.pointer(input::PointerPhase::kDown,80,20,43,finger,8,8)&&
+          h.pointer(input::PointerPhase::kMove,110,20,43,finger,8,8)&&
+          h.pointer(input::PointerPhase::kUp,110,20,43,finger,8,8),"move previously selected object");
+  h.qualifyAll();auto objects=q.snapshotObjects();auto moved=std::find_if(objects.begin(),objects.end(),[&](const auto& item){return item.id==shape.id;});
+  require(moved!=objects.end() && moved->transform.tx!=shape.transform.tx,"selected object moved");
+  require(q.viewportGesture().translationX==startCamera.translationX,"selected drag does not pan");
+  require(Access::history(q)==history+1 && !sink.failed && sink.operations.size()==1,"one move has one history entry and operation");compare();
+  runtime::CanvasControlPayload undo{};undo.kind=runtime::CanvasControlPayloadKind::kUndo;h.control(undo);h.qualifyAll();
+  objects=q.snapshotObjects();moved=std::find_if(objects.begin(),objects.end(),[&](const auto& item){return item.id==shape.id;});
+  require(moved!=objects.end() && moved->transform.tx==shape.transform.tx,"undo restores object");compare();
+  undo.kind=runtime::CanvasControlPayloadKind::kRedo;h.control(undo);h.qualifyAll();
+  objects=q.snapshotObjects();moved=std::find_if(objects.begin(),objects.end(),[&](const auto& item){return item.id==shape.id;});
+  require(moved!=objects.end() && moved->transform.tx!=shape.transform.tx,"redo restores move");compare();
+  const auto movedGeneration=h.core.readback().semanticGeneration;
+  require(h.pointer(input::PointerPhase::kDown,220,20,44,finger,8,8)&&
+          h.pointer(input::PointerPhase::kMove,240,20,44,finger,8,8)&&
+          h.pointer(input::PointerPhase::kUp,240,20,44,finger,8,8),"blank drag pans");
+  require(q.selectedPrimaryObject()==shape.id && q.viewportGesture().translationX!=startCamera.translationX &&
+          h.core.readback().semanticGeneration==movedGeneration,"blank drag preserves selection and document");
+  require(h.pointer(input::PointerPhase::kDown,230,100,45,finger,8,8)&&
+          h.pointer(input::PointerPhase::kUp,230,100,45,finger,8,8),"blank tap");
+  require(q.selectedPrimaryObject().isZero()&&h.core.readback().semanticGeneration==movedGeneration,"blank tap clears selection without history");
+  require(sink.operations.size()==3,"selection and pan do not publish operations");compare();require(h.core.setLocalOperationSink(nullptr),"detach selection sink");
+}
+void separatedFingerCancellation() {
+  Host h;inkTool(h);auto& q=h.core.qualificationRuntime();
+  semantic::ObjectRecord shape;shape.id=foundation::ObjectId::fromUint64(901);shape.kind=semantic::ObjectKind::kShape;
+  shape.kind_version=1;shape.content=semantic::ShapeContent{1,80,35};shape.placement.order_key=semantic::OrderKey({127});
+  shape.transform.tx=40;shape.transform.ty=5;
+  semantic::Operation seed{semantic::OperationId{foundation::ObjectId::fromUint64(902)},h.core.documentId(),1,1,semantic::InsertObjectsOp{{shape}}};
+  require(h.core.applyExternalOperation(seed,semantic::ApplySource::kRemoteSync).disposition==semantic::ApplyDisposition::kApplied,"seed cancellation shape");h.qualifyAll();
+  interaction::TouchPolicy p;p.penFingerMode=interaction::PenFingerMode::kSeparated;require(q.setTouchPolicy(p),"cancellation policy");
+  const auto f=input::PointerTool::kFinger;
+  require(h.pointer(input::PointerPhase::kDown,80,20,50,f,8,8)&&h.pointer(input::PointerPhase::kMove,82,20,50,f,8,8)&&h.pointer(input::PointerPhase::kUp,82,20,50,f,8,8),"jitter tap");
+  require(q.selectedPrimaryObject()==shape.id,"jitter retains tap intent");
+  const auto generation=h.core.readback().semanticGeneration;const auto history=Access::history(q);const auto initial=q.snapshotObjects();
+  require(h.pointer(input::PointerPhase::kDown,80,20,51,f,8,8)&&h.pointer(input::PointerPhase::kMove,95,20,51,f,8,8),"pending selected translation");
+  require(h.pointer(input::PointerPhase::kDown,170,20,52,f,8,8)&&h.pointer(input::PointerPhase::kMove,195,20,52,f,8,8),"second finger takes gesture");
+  require(h.pointer(input::PointerPhase::kUp,95,20,51,f,8,8)&&h.pointer(input::PointerPhase::kUp,195,20,52,f,8,8),"finish gesture");
+  require(q.snapshotObjects()==initial&&h.core.readback().semanticGeneration==generation&&Access::history(q)==history,"pinch cancels object move without history");
+  require(q.selectedPrimaryObject()==shape.id,"pinch preserves prior selection");
+  require(q.viewportGesture().scale>1,"second finger controls viewport");
+  const auto camera=q.viewportGesture();const float x=80*camera.scale+camera.translationX,y=20*camera.scale+camera.translationY;
+  require(h.pointer(input::PointerPhase::kDown,x,y,53,f,8,8)&&h.pointer(input::PointerPhase::kMove,x+20,y,53,f,8,8)&&h.pointer(input::PointerPhase::kCancel,x+20,y,53,f,8,8),"cancel selected drag");
+  require(q.snapshotObjects()==initial&&h.core.readback().semanticGeneration==generation&&Access::history(q)==history,"cancel leaves no object move or history");
+  require(h.pointer(input::PointerPhase::kDown,x,y,54,f,8,8)&&h.pointer(input::PointerPhase::kMove,x+20,y,54,f,8,8)&&h.core.cancelAllPointers(),"focus loss during selected drag");
+  require(q.snapshotObjects()==initial&&h.core.readback().semanticGeneration==generation&&Access::history(q)==history,"focus loss leaves no move or history");
+}
+void separatedFingerLocksAndPen() {
+  Host h;inkTool(h);auto& q=h.core.qualificationRuntime();
+  semantic::ObjectRecord shape;shape.id=foundation::ObjectId::fromUint64(903);shape.kind=semantic::ObjectKind::kShape;
+  shape.kind_version=1;shape.content=semantic::ShapeContent{1,80,35};shape.placement.order_key=semantic::OrderKey({127});shape.transform.tx=40;shape.transform.ty=5;
+  semantic::Operation seed{semantic::OperationId{foundation::ObjectId::fromUint64(904)},h.core.documentId(),1,1,semantic::InsertObjectsOp{{shape}}};
+  require(h.core.applyExternalOperation(seed,semantic::ApplySource::kRemoteSync).disposition==semantic::ApplyDisposition::kApplied,"seed lock shape");h.qualifyAll();
+  interaction::TouchPolicy p;p.penFingerMode=interaction::PenFingerMode::kSeparated;require(q.setTouchPolicy(p),"lock policy");const auto f=input::PointerTool::kFinger;
+  require(h.pointer(input::PointerPhase::kDown,80,20,60,f,8,8)&&h.pointer(input::PointerPhase::kUp,80,20,60,f,8,8),"select before lock");
+  const auto beforeRevoke=h.core.readback().semanticGeneration;const auto original=q.snapshotObjects();
+  require(h.pointer(input::PointerPhase::kDown,80,20,63,f,8,8)&&h.pointer(input::PointerPhase::kMove,100,20,63,f,8,8),"begin move before revoke");
+  require(h.core.controlFacade().setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kContextUnavailable),"revoke move permission");
+  require(h.pointer(input::PointerPhase::kUp,100,20,63,f,8,8),"release after revoke");
+  require(q.snapshotObjects()==original&&h.core.readback().semanticGeneration==beforeRevoke,"revoked move cancelled without commit");
+  require(h.core.controlFacade().setMultiSelectionPermission(runtime::MultiSelectionPermissionMode::kLocalSingleUser),"restore move permission");
+  require(h.core.multiSelectionPort().setReadOnlyObjects({shape.id}),"lock selected object");const auto generation=h.core.readback().semanticGeneration;
+  require(h.pointer(input::PointerPhase::kDown,80,20,61,f,8,8)&&h.pointer(input::PointerPhase::kMove,110,20,61,f,8,8)&&h.pointer(input::PointerPhase::kUp,110,20,61,f,8,8),"locked drag");
+  require(h.core.readback().semanticGeneration==generation,"locked object not modified");
+  require(h.core.multiSelectionPort().setReadOnlyObjects({}),"unlock selected object");
+  const auto camera=q.viewportGesture();const float x=80+camera.translationX,y=20+camera.translationY;
+  require(h.pointer(input::PointerPhase::kDown,x,y,62,input::PointerTool::kPen)&&h.pointer(input::PointerPhase::kMove,x+30,y,62,input::PointerTool::kPen)&&h.pointer(input::PointerPhase::kUp,x+30,y,62,input::PointerTool::kPen),"pen over selected shape");
+  require(h.core.readback().semanticGeneration==generation+1 && q.snapshotObjects().size()==3,"pen over selected object writes");
+  require(h.pointer(input::PointerPhase::kDown,x,y,64,f,3,3)&&h.pointer(input::PointerPhase::kMove,x+15,y,64,f,3,3)&&h.pointer(input::PointerPhase::kMove,x+30,y,64,f,3,3)&&h.pointer(input::PointerPhase::kUp,x+30,y,64,f,3,3),"passive pen over selected shape");
+  require(h.core.readback().semanticGeneration==generation+2&&q.snapshotObjects().size()==4,"passive pen over selected object writes");
+}
+void separatedFingerObjects() {
+  Host h;inkTool(h);auto& q=h.core.qualificationRuntime();
+  semantic::ObjectRecord ellipse;ellipse.id=foundation::ObjectId::fromUint64(905);ellipse.kind=semantic::ObjectKind::kShape;
+  ellipse.kind_version=1;ellipse.content=semantic::ShapeContent{2,65,35};ellipse.placement.order_key=semantic::OrderKey({127});ellipse.transform.tx=20;ellipse.transform.ty=5;
+  semantic::ObjectRecord sticky;sticky.id=foundation::ObjectId::fromUint64(906);sticky.kind=semantic::ObjectKind::kSticky;
+  sticky.kind_version=1;sticky.content=semantic::StickyContent{55,55};sticky.placement.order_key=semantic::OrderKey({200});sticky.transform.tx=150;sticky.transform.ty=5;
+  semantic::Operation seed{semantic::OperationId{foundation::ObjectId::fromUint64(907)},h.core.documentId(),1,1,semantic::InsertObjectsOp{{ellipse,sticky}}};
+  require(h.core.applyExternalOperation(seed,semantic::ApplySource::kRemoteSync).disposition==semantic::ApplyDisposition::kApplied,"seed ellipse and sticky");h.qualifyAll();
+  interaction::TouchPolicy p;p.penFingerMode=interaction::PenFingerMode::kSeparated;require(q.setTouchPolicy(p),"object policy");const auto f=input::PointerTool::kFinger;
+  const auto gen=h.core.readback().semanticGeneration;const auto camera=q.viewportGesture();
+  require(h.pointer(input::PointerPhase::kDown,52,22,70,f,8,8)&&h.pointer(input::PointerPhase::kUp,52,22,70,f,8,8),"ellipse tap");
+  require(q.selectedPrimaryObject()==ellipse.id,"ellipse selected");
+  require(h.pointer(input::PointerPhase::kDown,175,25,71,f,8,8)&&h.pointer(input::PointerPhase::kMove,200,25,71,f,8,8)&&h.pointer(input::PointerPhase::kUp,200,25,71,f,8,8),"drag unselected sticky");
+  require(q.selectedPrimaryObject()==ellipse.id&&q.viewportGesture().translationX!=camera.translationX&&h.core.readback().semanticGeneration==gen,"unselected drag pans preserving selection");
+  const auto offset=q.viewportGesture().translationX;
+  require(h.pointer(input::PointerPhase::kDown,175+offset,25,72,f,8,8)&&h.pointer(input::PointerPhase::kUp,175+offset,25,72,f,8,8),"sticky tap");
+  require(q.selectedPrimaryObject()==sticky.id,"sticky selected");
+}
+void separatedPenInterruptsMove() {
+  Host h;inkTool(h);auto& q=h.core.qualificationRuntime();
+  semantic::ObjectRecord shape;shape.id=foundation::ObjectId::fromUint64(908);shape.kind=semantic::ObjectKind::kShape;
+  shape.kind_version=1;shape.content=semantic::ShapeContent{1,80,35};shape.placement.order_key=semantic::OrderKey({127});shape.transform.tx=40;shape.transform.ty=5;
+  semantic::Operation seed{semantic::OperationId{foundation::ObjectId::fromUint64(909)},h.core.documentId(),1,1,semantic::InsertObjectsOp{{shape}}};
+  require(h.core.applyExternalOperation(seed,semantic::ApplySource::kRemoteSync).disposition==semantic::ApplyDisposition::kApplied,"seed interruption shape");h.qualifyAll();
+  interaction::TouchPolicy p;p.penFingerMode=interaction::PenFingerMode::kSeparated;require(q.setTouchPolicy(p),"interruption policy");const auto f=input::PointerTool::kFinger;
+  require(h.pointer(input::PointerPhase::kDown,80,20,80,f,8,8)&&h.pointer(input::PointerPhase::kUp,80,20,80,f,8,8),"select before interruption");
+  const auto generation=h.core.readback().semanticGeneration;const auto initial=q.snapshotObjects();
+  require(h.pointer(input::PointerPhase::kDown,80,20,81,f,8,8)&&h.pointer(input::PointerPhase::kMove,100,20,81,f,8,8),"begin move before pen");
+  require(h.pointer(input::PointerPhase::kDown,25,100,82,input::PointerTool::kPen)&&h.pointer(input::PointerPhase::kMove,75,100,82,input::PointerTool::kPen),"pen starts while touch moves");
+  require(h.pointer(input::PointerPhase::kUp,100,20,81,f,8,8)&&h.pointer(input::PointerPhase::kUp,75,100,82,input::PointerTool::kPen),"finish interrupted contacts");
+  const auto objects=q.snapshotObjects();const auto old=std::find_if(objects.begin(),objects.end(),[&](const auto& v){return v.id==shape.id;});
+  require(old!=objects.end()&&old->transform==shape.transform&&h.core.readback().semanticGeneration==generation+1,"pen cancels move and commits only ink");
+}
 void matrix() {
   using interaction::PalmMode;using interaction::PenFingerMode;
   for(const auto mode:{PenFingerMode::kUnified,PenFingerMode::kSeparated})
@@ -92,13 +231,7 @@ void settingsDuringContact() {
   require(h.pointer(input::PointerPhase::kDown,20,10,3,finger,8,8)&&h.pointer(input::PointerPhase::kMove,60,10,3,finger,8,8)&&h.pointer(input::PointerPhase::kUp,60,10,3,finger,8,8),"new contact after reset");
   require(h.core.readback().semanticGeneration==before+1,"new contact uses updated policy");
 }
-struct ReplaySink final:interaction::LocalOperationSink {
-  std::vector<semantic::Operation> operations;bool failed=false;
-  void applied(const semantic::Operation& operation,const semantic::CanonicalCommitRecord&) noexcept override {
-    try {operations.push_back(operation);}catch(...){failed=true;}
-  }
-  interaction::AxisOperationStatus status(const semantic::OperationId&,const semantic::CanonicalCommitStamp&) const noexcept override{return {};}
-};
+
 void replay() {
   Host h;inkTool(h);auto& q=h.core.qualificationRuntime();
   runtime::RuntimeCompositionCore remote;require(remote.openDocument(h.core.documentId())&&remote.bindSurface(256,128),"open replica");
@@ -238,7 +371,7 @@ void stability() {
 }
 int main(int argc,char** argv) {
  try {const std::string_view mode=argc>1?argv[1]:"";
-  if(mode=="matrix")matrix();else if(mode=="gesture")gesture(false);else if(mode=="gesture-separated")gesture(true);else if(mode=="stability")stability();else if(mode=="pen-cancel")penAndCancel();else if(mode=="settings")settingsDuringContact();else if(mode=="permissions")permissions();else if(mode=="replay")replay();else if(mode=="off-width")offWidth();else if(mode=="zoom")zoomClassification();else if(mode=="palm-first")palmFirst();else if(mode=="readonly")readonlyModes();else if(mode=="passive-second")passiveSecondPen();else if(mode=="focus-loss")focusLoss();else require(false,"unknown touch test");
+  if(mode=="finger-selection")separatedFingerSelection();else if(mode=="finger-cancel")separatedFingerCancellation();else if(mode=="finger-objects")separatedFingerObjects();else if(mode=="finger-pen-interrupt")separatedPenInterruptsMove();else if(mode=="finger-lock-pen")separatedFingerLocksAndPen();else if(mode=="matrix")matrix();else if(mode=="gesture")gesture(false);else if(mode=="gesture-separated")gesture(true);else if(mode=="stability")stability();else if(mode=="pen-cancel")penAndCancel();else if(mode=="settings")settingsDuringContact();else if(mode=="permissions")permissions();else if(mode=="replay")replay();else if(mode=="off-width")offWidth();else if(mode=="zoom")zoomClassification();else if(mode=="palm-first")palmFirst();else if(mode=="readonly")readonlyModes();else if(mode=="passive-second")passiveSecondPen();else if(mode=="focus-loss")focusLoss();else require(false,"unknown touch test");
   return 0;
  } catch(const std::exception& e){std::fprintf(stderr,"TOUCH_TEST_FAILURE %s\n",e.what());return 1;}
 }

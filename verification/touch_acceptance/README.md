@@ -30,7 +30,9 @@ rectangle to that window; those raw values remain unknown. `--smoke` creates a
 hidden canvas and tests programmatic setup, policy, undo/redo and snapshot
 reopen; it does not prove display or physical touch.
 
-Both applications start with the SDK defaults, seed committed ink and a shape,
+Both applications start with the SDK defaults and seed committed ink and a shape.
+The Electron sample also includes an ellipse and a Sticky with text for separated
+finger selection, object movement and canvas navigation. Both applications
 and support resetting the sample, policy controls, calibration, undo/redo,
 saving/reopening, sample group and round. Logs are local acceptance evidence;
 do not attach raw contact logs or device-specific deployment paths to a public PR.

@@ -1,0 +1,38 @@
+<!doctype html><meta charset="utf-8"><title>Separated touch selection regression</title>
+<style>body{margin:0}#mount{width:640px;height:480px}</style><div id="mount"></div><pre id="result">PENDING</pre>
+<script type="module">
+// Synthetic PointerEvents exercise the real browser, WebGL, WASM and SDK.
+import {createRuntime} from './axiom.mjs';
+const out=document.querySelector('#result'), checks=[],errors=[],operations=[];
+const check=(ok,label)=>{if(!ok)throw Error(label);checks.push(label)};
+const wait=()=>new Promise(r=>setTimeout(r,25));
+const until=async(fn,label)=>{for(let i=0;i<400;i++){if(fn())return;await wait()}throw Error('timeout '+label)};
+let r,seq=0;
+try{
+ r=await createRuntime({mount:document.querySelector('#mount'),documentId:'ee660000000000000000000000000001',permission:'localSingleUser',onOperation:b=>operations.push(b),onError:e=>errors.push(e.code)});
+ const rect=(await r.createShape({kind:'rectangle',bounds:{x:40,y:40,width:100,height:80},style:{fill:[.8,.9,1,1],stroke:[0,0,0,1],strokeWidth:2}})).objectId;
+ const ellipse=(await r.createShape({kind:'ellipse',bounds:{x:220,y:40,width:100,height:80},style:{fill:[.9,1,.8,1],stroke:[0,0,0,1],strokeWidth:2}})).objectId;
+ const sticky=(await r.createSticky({x:400,y:40,size:120})).objectId;
+ await r.text.replace('Sticky label');await r.text.finish();await r.selectTool('ink');
+ await r.setTouchPolicy({penFingerMode:'separated',palmMode:'smartEraser'});
+ const c=r.canvas;c.setPointerCapture=()=>{};c.hasPointerCapture=()=>false;
+ const emit=(type,id,x,y,kind='touch',size=8)=>{const b=c.getBoundingClientRect();const e=new PointerEvent(type,{pointerId:id,pointerType:kind,width:size,height:size,pressure:.5,clientX:b.left+x,clientY:b.top+y,buttons:type==='pointerup'||type==='pointercancel'?0:1,bubbles:true,cancelable:true});Object.defineProperty(e,'timeStamp',{value:++seq*8});c.dispatchEvent(e)};
+ const settle=async()=>until(()=>{const s=r.readState();return !s.activeContacts&&!s.pending?.intents.length&&s.lastCommit.presentedGeneration===s.generation},'settle');
+ const tap=async(id,x,y)=>{emit('pointerdown',id,x,y);emit('pointerup',id,x,y);await settle()};
+ const drag=async(id,x,y,u,v)=>{emit('pointerdown',id,x,y);emit('pointermove',id,u,v);emit('pointerup',id,u,v);await settle()};
+ await tap(1,90,80);check(r.readSelection().primary===rect,'rectangle tap selects');
+ let base=r.readState(), sel=r.readSelection(), inkTool=base.tool;check(sel.count===1&&sel.bounds,'selection bounds available while ink tool active');
+ await drag(2,90,80,120,80);let moved=r.readState(), movedSel=r.readSelection();
+ check(movedSel.primary===rect&&movedSel.transform[4]!==sel.transform[4]&&moved.camera.x===base.camera.x&&BigInt(moved.generation)===BigInt(base.generation)+1n,'selected drag moves object, one commit, camera fixed');
+ await r.undo();await settle();check(r.readSelection().transform[4]===sel.transform[4],'undo move');await r.redo();await settle();check(r.readSelection().transform[4]===movedSel.transform[4],'redo move');
+ base=r.readState();await drag(3,270,80,300,80);let after=r.readState();check(r.readSelection().primary===rect&&after.camera.x!==base.camera.x&&after.generation===base.generation,'unselected object drag pans and preserves selection');
+ let ox=after.camera.x-base.camera.x;await tap(4,270+ox,80);check(r.readSelection().primary===ellipse,'ellipse tap selects');
+ await tap(5,440+ox,60);check(r.readSelection().primary===sticky,'sticky text area selects parent');
+ base=r.readState();await tap(6,600,400);check(r.readSelection().count===0&&r.readState().generation===base.generation,'blank tap clears without edit');
+ await tap(7,90+30+ox,80);sel=r.readSelection();base=r.readState();
+ emit('pointerdown',8,120+ox,80);emit('pointermove',8,140+ox,80);emit('pointerdown',9,400,200);emit('pointermove',9,450,200);emit('pointerup',8,140+ox,80);emit('pointerup',9,450,200);await settle();after=r.readState();check(after.generation===base.generation&&r.readSelection().primary===rect&&r.readSelection().transform[4]===sel.transform[4]&&after.camera.scale!==base.camera.scale,'second finger cancels move and zooms');
+ const penStart=r.readState();emit('pointerdown',10,150,100,'pen',2);emit('pointermove',10,180,110,'pen',2);emit('pointerup',10,180,110,'pen',2);await settle();check(BigInt(r.readState().generation)===BigInt(penStart.generation)+1n,'pen writes without switching tool');
+ check(r.readState().tool===inkTool,'touch and pen preserve the ink tool');check(errors.length===0,'no SDK input errors');await until(()=>operations.length>=5,'operation callbacks');
+ out.textContent=JSON.stringify({status:'PASS',evidence:'synthetic PointerEvents on real Web/WASM canvas',checks});
+}catch(e){out.textContent=JSON.stringify({status:'FAIL',error:String(e),checks,errors});}finally{if(r)await r.close().catch(()=>{})}
+</script>

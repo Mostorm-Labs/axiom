@@ -975,7 +975,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   interaction::InteractionDispatchRuntime dispatchRuntime_;
   TouchPolicy touchPolicy_{};
   TouchStabilizer touchStabilizer_{};
-  enum class TouchAction : std::uint8_t { kNormal, kPen, kPan, kPalm, kIgnored };
+  enum class TouchAction : std::uint8_t { kNormal, kPen, kFinger, kPan, kMoveObject, kPalm, kIgnored };
   struct TouchContact final {
     TouchAction action = TouchAction::kNormal;
     TouchPolicy policy{};
@@ -984,6 +984,10 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
     double radius = 0;
     bool writing = false;
     bool finger = false;
+    input::PointerSample down{}, last{};
+    foundation::ObjectId hit{};
+    std::uint64_t selectionRevision=0, semanticRevision=0, cameraRevision=0;
+    bool hitValid=false, movable=false;
 #if defined(AXIOM_TOUCH_ACCEPTANCE_DIAGNOSTICS)
     input::PointerSample diagnosticSample{};
     TouchContactKind diagnosticKind=TouchContactKind::kOther;
@@ -996,6 +1000,10 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   };
   std::unordered_map<input::PointerKey, TouchContact, input::PointerKeyHash> touchContacts_;
   std::uint64_t nextPalmSession_ = (std::uint64_t{1} << 62);
+  bool brushTouchSelectionVisible_ = false;
+  [[nodiscard]] bool brushTouchSelectionVisible() const noexcept {
+    return brushTouchSelectionVisible_ && editingAllowed() && dispatchMode()==DispatchMode::kBrush;
+  }
   [[nodiscard]] bool promoteTouchWriter(TouchContact& contact) noexcept;
   [[nodiscard]] bool commitPalm(TouchContact& contact) noexcept;
   void cancelPalm(TouchContact& contact) noexcept;
@@ -1353,7 +1361,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   [[nodiscard]] foundation::Result<HitTestResult> selectionPointHits(foundation::WorldPoint) const;
   [[nodiscard]] bool selectPointRoot(foundation::ObjectId) noexcept;
   [[nodiscard]] bool selectionPointer(const input::PointerKey&, input::PointerPhase, float x, float y,
-                                      std::optional<foundation::ObjectId> downRoot, bool touch=false) noexcept;
+                                      std::optional<foundation::ObjectId> downRoot, bool touch=false, bool translationOnly=false) noexcept;
   [[nodiscard]] RegionQueryResult querySelectionRegion(std::span<const RegionPoint>) const;
   [[nodiscard]] bool regionSelectionPointer(const input::PointerSample&) noexcept;
   [[nodiscard]] foundation::ObjectId resolveSelectionRoot(foundation::ObjectId) const;
