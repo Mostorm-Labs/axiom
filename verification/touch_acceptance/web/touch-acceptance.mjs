@@ -22,7 +22,7 @@ const fields=p=>{ $('pen').value=p.penFingerMode;$('palm').value=p.palmMode;$('s
 async function apply(){const result=await runtime.setTouchPolicy(patch());fields(result);$('status').textContent='参数已应用到新触点';out({kind:'policy',policy:result});}
 async function open(restore){
  runtime=await createRuntime({mount:host,documentId,permission:'localSingleUser',...(restore?{restore}:{}),onError:e=>out({kind:'sdk-error',code:e.code})});
- const info=runtime.readBuildInfo();$('build').textContent=`SDK ${info.sdkVersion}；源码 ${info.sourceRevision}；构建 ${info.platform}；dirty=${info.dirty}`;out({kind:'build',info});
+ const info=runtime.readBuildInfo();const version=info.sourceRevision.slice(0,9);$('app-title').textContent=`Axiom 触控验收 · Electron + Web/WASM · 版本 ${version}`;document.title=`Axiom 触控验收 · ${version}`;$('build').textContent=`SDK ${info.sdkVersion}；源码 ${info.sourceRevision}；构建 ${info.platform}；dirty=${info.dirty}`;out({kind:'build',info});
 }
 async function seed(){
  if(runtime)await runtime.close();rows.clear();display();documentId=crypto.randomUUID().replaceAll('-','');await open();

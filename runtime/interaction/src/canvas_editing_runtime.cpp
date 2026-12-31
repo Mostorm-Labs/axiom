@@ -7057,7 +7057,7 @@ bool CanvasEditingRuntime::presentCanonicalFrame(std::uint64_t frameId,
     const auto route = previewRecord.kind == semantic::ObjectKind::kConnector
         ? std::optional(previewConnectorGeometry(creationPreview().record)) : std::nullopt;
     selectionView_->editingOverlay().setCreationPreview(previewRecord, guides, route);
-  } else if (!selectionMode_ && !panTool_ && !(creationMode_ &&
+  } else if (!selectionMode_ && !panTool_ && !brushTouchSelectionVisible() && !(creationMode_ &&
       (creationPreset_ == CreationPreset::kLine || creationPreset_ == CreationPreset::kArrow))) {
     selectionView_.reset();
   }

@@ -41,7 +41,8 @@ void separatedFingerSelection() {
           h.pointer(input::PointerPhase::kUp,80,20,42,finger,8,8),"touch selection click");
   require(q.selectedPrimaryObject()==shape.id,"BEHAVIOR: separated finger tap selects shape while ink remains active");
   require(h.core.readback().semanticGeneration==gen,"selection does not mutate document");
-  require(q.selectionOverlay()!=nullptr && q.selectionOverlay()->selectionOutline().visible,"touch selection has visible frame");
+  h.qualifyAll();
+  require(q.selectionOverlay()!=nullptr && q.selectionOverlay()->selectionOutline().visible,"touch selection frame survives canonical presentation");
   const auto startCamera=q.viewportGesture();const auto history=Access::history(q);
   require(h.pointer(input::PointerPhase::kDown,80,20,43,finger,8,8)&&
           h.pointer(input::PointerPhase::kMove,110,20,43,finger,8,8)&&
@@ -62,6 +63,8 @@ void separatedFingerSelection() {
           h.pointer(input::PointerPhase::kUp,240,20,44,finger,8,8),"blank drag pans");
   require(q.selectedPrimaryObject()==shape.id && q.viewportGesture().translationX!=startCamera.translationX &&
           h.core.readback().semanticGeneration==movedGeneration,"blank drag preserves selection and document");
+  h.qualifyAll();require(q.selectionOverlay()!=nullptr && q.selectionOverlay()->selectionOutline().visible,
+                         "touch selection frame survives viewport presentation");
   require(h.pointer(input::PointerPhase::kDown,230,100,45,finger,8,8)&&
           h.pointer(input::PointerPhase::kUp,230,100,45,finger,8,8),"blank tap");
   require(q.selectedPrimaryObject().isZero()&&h.core.readback().semanticGeneration==movedGeneration,"blank tap clears selection without history");
