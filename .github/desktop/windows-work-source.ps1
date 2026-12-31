@@ -14,8 +14,24 @@ foreach ($spec in @(@('g',$env:CONTROL_SHA),@('w',$env:GITHUB_SHA))) {
     if (Test-Path -LiteralPath $target) { throw 'Stale private source directory' }
     & git -C $source rev-parse HEAD | ForEach-Object { if ($_.Trim() -cne $spec[1]) { throw 'Wrong source revision' } }
     if ($LASTEXITCODE -ne 0) { throw 'Cannot verify source revision' }
-    & git clone --quiet --no-hardlinks --no-checkout --local -- $source $target
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot stage source' }
+    $shallow = & git -C $source rev-parse --is-shallow-repository
+    if ($LASTEXITCODE -ne 0 -or $shallow -cnotin 'true','false') { throw 'Cannot inspect source history' }
+    if ($shallow -ceq 'true') {
+        # A shallow local clone invokes upload-pack, which cannot read blobs omitted
+        # by the runner's partial checkout. Pack only locally present objects of
+        # the reviewed commit. Never copy credentials, hooks, alternates or links.
+        & git init --quiet $target
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot initialize private source' }
+        $objects = & git --no-lazy-fetch -C $source rev-list --objects --no-object-names --missing=allow-promisor --max-count=1 $spec[1]
+        if ($LASTEXITCODE -ne 0 -or !$objects) { throw 'Cannot enumerate source objects' }
+        $pack = Join-Path $target '.git/objects/pack/pack'
+        $objects | & git --no-lazy-fetch -C $source pack-objects --quiet --window=0 $pack | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot stage source objects' }
+        [IO.File]::WriteAllText((Join-Path $target '.git/shallow'), ($spec[1] + "`n"), [Text.Encoding]::ASCII)
+    } else {
+        & git clone --quiet --no-hardlinks --no-checkout --local -- $source $target
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot stage source' }
+    }
     $sparse = Join-Path $source '.git/info/sparse-checkout'
     if (Test-Path -LiteralPath $sparse -PathType Leaf) {
         & git -C $target config core.sparseCheckout true
@@ -26,11 +42,13 @@ foreach ($spec in @(@('g',$env:CONTROL_SHA),@('w',$env:GITHUB_SHA))) {
         if ($LASTEXITCODE -ne 0) { throw 'Cannot configure source scope' }
         Copy-Item -LiteralPath $sparse -Destination (Join-Path $target '.git/info/sparse-checkout')
     }
-    & git -C $target -c advice.detachedHead=false checkout --quiet --detach $spec[1]
+    & git --no-lazy-fetch -C $target -c remote.origin.promisor=true checkout --quiet --detach $spec[1]
     if ($LASTEXITCODE -ne 0) { throw 'Cannot materialize source' }
     $head = & git -C $target rev-parse HEAD
     if ($LASTEXITCODE -ne 0 -or $head.Trim() -cne $spec[1]) { throw 'Wrong private source revision' }
-    # The local source is only a transport, never an alternative authenticated remote.
-    & git -C $target remote set-url origin 'https://github.com/Mostorm-Labs/axiom.git'
+    # A sparse checkout can return success even if writing a selected blob failed.
+    & git --no-lazy-fetch -C $target diff-index --quiet HEAD --
+    if ($LASTEXITCODE -ne 0) { throw 'Incomplete private source checkout' }
+    & git -C $target config remote.origin.url 'https://github.com/Mostorm-Labs/axiom.git'
     if ($LASTEXITCODE -ne 0) { throw 'Cannot set source remote' }
 }

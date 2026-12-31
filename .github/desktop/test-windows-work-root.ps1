@@ -133,6 +133,76 @@ try {
     Remove-Item Env:FIXTURE_REJECT_ENDPOINT -ErrorAction SilentlyContinue
     & "$PSScriptRoot/windows-work-root.ps1" cleanup
     if (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT) { throw 'failed endpoint cleanup failed' }
+    # Reproduce both Actions checkouts with a local, filtered depth-one fetch.
+    function Invoke-FixtureGit {
+        & git @args
+        if ($LASTEXITCODE -ne 0) { throw 'Git source fixture failed' }
+    }
+    $repo = Join-Path $fixture 'origin'
+    Invoke-FixtureGit init -q $repo
+    Invoke-FixtureGit -C $repo config uploadpack.allowFilter true
+    Invoke-FixtureGit -C $repo -c user.name=fixture -c user.email=fixture@example.invalid commit --allow-empty -qm parent
+    foreach ($file in 'tools/check','.github/desktop/check','sdk/product','docs/excluded','verification/corpus/excluded',
+                        'assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf','assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf') {
+        $path = Join-Path $repo $file
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) | Out-Null
+        [IO.File]::WriteAllText($path, $file)
+    }
+    Invoke-FixtureGit -C $repo add .
+    Invoke-FixtureGit -C $repo -c user.name=fixture -c user.email=fixture@example.invalid commit -qm reviewed
+    $env:GITHUB_SHA = Invoke-FixtureGit -C $repo rev-parse HEAD
+    $env:CONTROL_SHA = $env:GITHUB_SHA
+    $env:GITHUB_WORKSPACE = Join-Path $fixture 'shallow'
+    $url = ([Uri]::new($repo)).AbsoluteUri
+    foreach ($name in 'g42','w42') {
+        $source = Join-Path $env:GITHUB_WORKSPACE $name
+        Invoke-FixtureGit init -q $source
+        Invoke-FixtureGit -C $source remote add origin $url
+        Invoke-FixtureGit -C $source -c protocol.version=2 fetch -q --no-tags --no-recurse-submodules --filter=blob:none --depth=1 origin $env:GITHUB_SHA
+        if ($name -ceq 'g42') {
+            Invoke-FixtureGit -C $source sparse-checkout set --cone tools .github/desktop
+        } else {
+            Invoke-FixtureGit -C $source config core.sparseCheckout true
+            $patterns = @('/*','!/docs/','!/verification/fixtures/g5/','!/verification/corpus/',
+                          '!/verification/evidence/','!/verification/pocs/',
+                          '!/assets/fonts/imported/Xiaolai/Xiaolai-Regular.ttf',
+                          '!/assets/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf')
+            [IO.File]::WriteAllLines((Join-Path $source '.git/info/sparse-checkout'), $patterns, [Text.Encoding]::ASCII)
+        }
+        Invoke-FixtureGit -C $source checkout --quiet --detach $env:GITHUB_SHA
+        $inventory = Invoke-FixtureGit --no-lazy-fetch -C $source rev-list --objects --missing=print HEAD
+        if (!($inventory -match '^\?') -or (Invoke-FixtureGit -C $source rev-parse --is-shallow-repository) -cne 'true') {
+            throw 'Fixture needs a real shallow partial checkout'
+        }
+        [IO.File]::WriteAllText((Join-Path $source 'tools/check'),'uncommitted')
+    }
+    # Staging must work offline and read the reviewed objects, not mutable files.
+    Move-Item -LiteralPath $repo -Destination (Join-Path $fixture 'offline')
+    $env:GITHUB_ENV = Join-Path $fixture 'shallow-env'
+    & "$PSScriptRoot/windows-work-root.ps1" create
+    $env:AXIOM_WINDOWS_RUN_ROOT = [IO.File]::ReadAllLines($env:GITHUB_ENV)[0].Substring('AXIOM_WINDOWS_RUN_ROOT='.Length)
+    & "$PSScriptRoot/windows-work-source.ps1"
+    foreach ($name in 'g42','w42') {
+        $target = Join-Path $env:AXIOM_WINDOWS_RUN_ROOT $name
+        if ((Invoke-FixtureGit -C $target rev-parse HEAD) -cne $env:GITHUB_SHA -or
+            (Invoke-FixtureGit -C $target rev-list --count HEAD) -cne '1' -or
+            [IO.File]::ReadAllText((Join-Path $target 'tools/check')) -cne 'tools/check' -or
+            !(Test-Path -LiteralPath (Join-Path $target '.github/desktop/check')) -or
+            (Test-Path -LiteralPath (Join-Path $target 'sdk/product')) -ne ($name -ceq 'w42') -or
+            (Test-Path -LiteralPath (Join-Path $target 'docs/excluded')) -or
+            (Test-Path -LiteralPath (Join-Path $target '.git/objects/info/alternates'))) { throw 'Incorrect private source' }
+    }
+    & "$PSScriptRoot/windows-work-root.ps1" cleanup
+    # Widen the requested scope without providing the omitted blob. Even a Git
+    # checkout that exits zero must not let this proceed to private inputs.
+    [IO.File]::WriteAllText((Join-Path $source '.git/info/sparse-checkout'),"/*`n")
+    & "$PSScriptRoot/windows-work-root.ps1" create
+    $rejected = $false
+    try { & "$PSScriptRoot/windows-work-source.ps1" 2>$null } catch { $rejected = $true }
+    if (!$rejected) { throw 'Missing required blob accepted' }
+    & "$PSScriptRoot/windows-work-root.ps1" cleanup
+    if (Test-Path -LiteralPath $env:AXIOM_WINDOWS_RUN_ROOT) { throw 'Incomplete source cleanup failed' }
+    Write-Output 'shallow=ok cone=ok non-cone=ok missing-blob=rejected source-cleanup=removed'
     $env:GITHUB_ENV = Join-Path $fixture 'missing/env'
     $failed = $false
     try { & "$PSScriptRoot/windows-work-root.ps1" create } catch { $failed = $true }
