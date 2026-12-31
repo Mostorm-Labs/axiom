@@ -41,10 +41,22 @@ The Web route verifies Web consumers and a clean installation, retains the
 original tarball and records a digest manifest. It does not build native
 SDKs or publish Protocol, MCP, a GitHub Release or MosAPI.
 
-The local operator verifies the exact annotated candidate, protected refs,
-main ancestry, authenticated run and attempt, required jobs, manifest, individual
-artifact digests and vacancy before promotion. An atomic Git push creates the
-formal annotated tag at the same SHA. The canonical message binds the scope,
+For both scopes, `promote` dispatches `sdk-candidate-verify.yml` on protected
+main. This read-only GitHub-hosted job verifies the original ZIPs, bindings,
+file hashes and manifest against the successful candidate. It needs no release
+secrets. The operator checks the exact workflow run, actor, control SHA, hosted
+job, steps and receipt against the original candidate, Build, run, attempt,
+manifest and artifact metadata. Only the small manifest ZIP is downloaded
+locally. The operator rechecks the tags and vacancy before the atomic push.
+
+An existing green candidate can use this workflow after it lands on main.
+Keep its tag, SHA and Build. If the local wait was interrupted, append
+`--verification-run <id>` to the same promotion command with the exact check
+run printed by the operator. It must be the same administrator and main tip.
+Never run two promotion processes. If a previous push is uncertain, check
+both protected refs and delivery status first.
+
+The atomic Git push creates the formal annotated tag at the same SHA. The canonical message binds the scope,
 candidate, SHA, run, attempt, Build and manifest SHA-256. Its push invokes only
 `release-recovery.yml` (full) or `web-delivery.yml` (Web). Each rechecks this
 binding before restoring the original files and uploading the verified bytes.
