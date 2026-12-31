@@ -128,9 +128,13 @@ def save_windows(path, target, digest):
             dst.flush()
         if sha256(temporary) != digest:
             raise ValueError('Handoff changed the file')
-        # A hard-link publishes the complete copy without replacing an existing
-        # batch file. It is in the same private directory and filesystem.
-        os.link(temporary, target)
+        # Windows rename is atomic within this directory and fails if the
+        # destination already exists. The link fallback provides the same
+        # create-only behavior for portable tests on other platforms.
+        if os.name == 'nt':
+            os.rename(temporary, target)
+        else:
+            os.link(temporary, target)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
