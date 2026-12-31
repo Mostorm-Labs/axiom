@@ -7,12 +7,12 @@ from tools.release import candidate_binding as cb, candidate_evidence as ce
 class CandidateEvidence(unittest.TestCase):
     def setUp(self):
         self.record = dict(repository_id=1306396623, run=12345, attempt=2, sha='a'*40,
-                           ref='refs/tags/v2.12.7-rc.4', build=258, digests={'axiom.zip':'c'*64})
+                           ref='refs/tags/v2.12.7-rc.4', build=258, digests={name:'c'*64 for name in ce.package_inventory.EXPECTED | {'SHA256SUMS','release.json'}})
         self.raw = (json.dumps(self.record, sort_keys=True, separators=(',', ':'))+'\n').encode()
         self.binding = cb.Binding('v2.12.7-rc.4','full','2.12.7','a'*40,12345,2,258,hashlib.sha256(self.raw).hexdigest())
 
     def test_manifest_preserves_candidate_build_and_ref(self):
-        self.assertEqual(ce.verify_manifest(self.binding,self.raw,{'axiom.zip'}), {'axiom.zip':'c'*64})
+        self.assertEqual(ce.verify_manifest(self.binding,self.raw,set(self.record['digests'])), self.record['digests'])
         self.assertNotEqual(self.record['build'], 4)  # rc ordinal is not Build
         self.assertNotEqual(self.record['build'], 998)  # later promotion run number
         self.assertNotEqual(self.record['build'], 999)  # later recovery run number
@@ -20,8 +20,14 @@ class CandidateEvidence(unittest.TestCase):
     def test_manifest_rejects_byte_changes_cross_run_and_wrong_scope(self):
         for changed in (self.raw+b' ', self.raw.replace(b'rc.4',b'rc.3'), self.raw.replace(b'12345',b'12346')):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
-                ce.verify_manifest(self.binding,changed,{'axiom.zip'})
+                ce.verify_manifest(self.binding,changed,set(self.record['digests']))
         with self.assertRaises(ValueError): ce.verify_manifest(self.binding,self.raw,{'other.zip'})
+
+    def test_web_inventory_contains_only_original_web_package(self):
+        web = cb.Binding('web-v2.12.7-rc.4','web','2.12.7','a'*40,12345,2,258,'b'*64)
+        self.assertEqual(ce.expected_assets(web), {'mostorm-axiom-2.12.7.tgz'})
+        with self.assertRaises(ValueError): ce.expected_assets(web,include_mcp=True)
+        self.assertNotIn('mostorm-axiom-2.12.7.tgz', ce.expected_assets(self.binding))
 
     def test_job_validator_requires_every_exact_successful_step(self):
         names = list(ce.producer_evidence.ORDER) + list(ce.round_evidence.EXTRA)

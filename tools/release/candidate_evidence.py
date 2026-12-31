@@ -8,7 +8,7 @@ import hashlib
 import json
 import re
 
-from tools.release import candidate_binding, producer_evidence, round_evidence
+from tools.release import candidate_binding, package_inventory, producer_evidence, round_evidence
 
 
 def verify_jobs(binding, run, jobs, total_count):
@@ -49,10 +49,22 @@ def verify_jobs(binding, run, jobs, total_count):
         raise ValueError('Malformed candidate evidence') from error
 
 
+def expected_assets(binding, *, include_mcp=False):
+    if not isinstance(binding, candidate_binding.Binding) or type(include_mcp) is not bool:
+        raise ValueError('Invalid candidate asset scope')
+    if binding.scope == 'web':
+        if include_mcp:
+            raise ValueError('Web candidate cannot include MCP')
+        return {'mostorm-axiom-' + binding.version + '.tgz'}
+    files = package_inventory.EXPECTED | {'SHA256SUMS', 'release.json'}
+    return files | ({'axiom-mcp.tgz'} if include_mcp else set())
+
+
 def verify_manifest(binding, data, expected):
     if (not isinstance(binding, candidate_binding.Binding) or not isinstance(data, bytes)
             or not 0 < len(data) <= 65536 or hashlib.sha256(data).hexdigest() != binding.manifest_sha256
-            or not isinstance(expected, set) or not expected):
+            or not isinstance(expected, set)
+            or expected not in (expected_assets(binding), expected_assets(binding, include_mcp=True) if binding.scope == 'full' else set())):
         raise ValueError('Invalid candidate manifest')
     try:
         record = json.loads(data)
