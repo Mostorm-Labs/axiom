@@ -145,8 +145,13 @@ $null = [scriptblock]::Create([IO.File]::ReadAllText("$PSScriptRoot/test-task-de
     }
     $source = [IO.File]::ReadAllText("$PSScriptRoot/readiness.ps1")
     function Measure-Check($label,$probe) { & $probe }
-    $probeBlock = [scriptblock]::Create($source.Substring($source.IndexOf('$idle = Measure-Check'),
-        $source.IndexOf('$sidConfigured =') - $source.IndexOf('$idle = Measure-Check')) + 'return $idle')
+    $tokens = $null; $parseErrors = $null
+    $null = [Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$parseErrors)
+    if ($parseErrors.Count) { throw 'Readiness script syntax is invalid' }
+    $start = $source.IndexOf('$idle = Measure-Check')
+    $end = $source.IndexOf('$state = @{}', $start)
+    if ($start -lt 0 -or $end -le $start) { throw 'Readiness probe scope missing' }
+    $probeBlock = [scriptblock]::Create($source.Substring($start, $end - $start) + 'return $idle')
     foreach ($case in 'clear','marker-query','marker-present') {
         $expected = @{clear=$true;'marker-query'='MARKER_QUERY_FAILED';'marker-present'='MARKER_PRESENT'}
         if ((& $probeBlock) -cne $expected[$case]) { throw "Readiness $case" }
