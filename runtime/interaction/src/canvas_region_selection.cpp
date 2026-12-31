@@ -250,7 +250,11 @@ foundation::Result<HitTestResult> CanvasEditingRuntime::selectionPointHits(found
             if (hit==render::SelectionGeometryHit::kMiss) continue;
             if (hit!=render::SelectionGeometryHit::kHit) return foundation::Result<HitTestResult>::failure(
                 {foundation::ErrorCode::kInvalidRecord,"Connector warning geometry unavailable"});
-        } else if (object->kind == semantic::ObjectKind::kShape ||
+        } else if (
+#if defined(CANVAS_RENDER_HAS_SKIA)
+                   // Non-Skia hosts retain the pre-existing Scene hit path.
+                   object->kind == semantic::ObjectKind::kShape ||
+#endif
                    object->kind == semantic::ObjectKind::kVectorPath ||
                    std::any_of(object->properties.entries.begin(), object->properties.entries.end(),
                                [](const auto& e) { return e.field_id == 0x103U; })) {
