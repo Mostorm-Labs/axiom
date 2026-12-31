@@ -34,6 +34,9 @@ jobs:
         run: |
           & ./tools/release/tests/unsigned-probe-entry.ps1
           & ./tools/release/tests/unsigned-probe-fixture.ps1
+      - name: Verify pinned Python and synthetic packet through the isolated job shell
+        shell: powershell
+        run: ./tools/release/tests/unsigned-probe-entry.ps1 -LiveRuntime
       - name: Verify workspace binding and desktop tests
         shell: powershell
         run: |

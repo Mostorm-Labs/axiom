@@ -105,25 +105,30 @@ try {
     $root = $env:AXIOM_WINDOWS_RUN_ROOT = $Matches[1]
     $env:PACKET_ID = $Matches[2]
     if ([IO.Path]::GetDirectoryName($root) -ine $env:ProgramData) { throw 'workspace' }
-    $state.Stage = 'runtime'
     $tempBefore,$tmpBefore = $env:TEMP,$env:TMP
     $env:TEMP = $env:TMP = $root
-    $runtime = Join-Path $root 'runtime.zip'
-    & "$env:SystemRoot\System32\curl.exe" -q -fsS --max-time 120 --proto '=https' https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg -o $runtime
-    if ($LASTEXITCODE -or (Get-FileHash $runtime).Hash -ine '0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8') { throw 'runtime' }
-    & "$env:SystemRoot\System32\tar.exe" -xf $runtime -C $root tools
-    if ($LASTEXITCODE) { throw 'runtime' }
+    $phase = 'python-setup'
+    try {
+        . "$PSScriptRoot/fixture-python.ps1"
+        $runtime = Join-Path $root 'runtime'
+        Save-FixturePython $runtime ([ref]$phase)
+        [Console]::WriteLine('runtime=downloaded hash=verified')
+        $python = New-FixturePython $runtime 'EXE' ([ref]$phase)
+        [Console]::WriteLine('runtime=extracted version=verified')
+    } catch { $state.Stage = $phase; throw }
     $state.Stage = 'request'
     Push-Location -LiteralPath $root
     try {
-        & "$root\tools\python.exe" -I -B "$PSScriptRoot\unsigned_probe.py"
+        & $python -I -B "$PSScriptRoot\unsigned_probe.py"
         if ($LASTEXITCODE) { throw 'request' }
         $env:PACKET_SHA = (Get-FileHash -LiteralPath "$root\request.zip").Hash
-        & "$root\tools\python.exe" -I -B "$PSScriptRoot\make_worker.py" $env:GITHUB_RUN_ID $env:PACKET_ID $env:PACKET_SHA
+        $state.Stage = 'launcher'
+        & $python -I -B "$PSScriptRoot\make_worker.py" $env:GITHUB_RUN_ID $env:PACKET_ID $env:PACKET_SHA
         if ($LASTEXITCODE) { throw 'launcher' }
         $env:LAUNCHER_SHA = (Get-FileHash -LiteralPath "$root\Run.cmd").Hash
         [IO.File]::WriteAllText("$root\response.json",'')
     } finally { Pop-Location }
+    [Console]::WriteLine('request=packed launcher=ready')
     $state.Stage = 'grant'
     . "$PSScriptRoot/workspace-access.ps1"
     Grant-AxiomWorkspaceTraversal $root $ui

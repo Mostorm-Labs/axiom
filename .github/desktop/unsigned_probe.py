@@ -10,17 +10,20 @@ import zipfile
 
 
 def prepare(root, scripts, run, sha):
+    tools = root/'runtime'/'EXE'/'tools'  # New-FixturePython -Kind EXE
+    if tools.is_symlink() or tools.is_junction() or not (tools/'python.exe').is_file():
+        raise ValueError('missing or redirected runtime')
     request = dict(run=run, parent=run, attempt='1', workflow=sha, revision=sha, visual=True)
     with zipfile.ZipFile(root/'request.zip', 'x', compression=zipfile.ZIP_DEFLATED, compresslevel=1) as z:
         z.writestr('request.json', json.dumps(request))
         z.write(scripts/'unsigned_probe.py', 'worker.py')
         z.write(scripts/'worker.py', 'consumer.py')
         z.writestr('probe.txt', 'unsigned')
-        for path in sorted((root/'tools').rglob('*')):
+        for path in sorted(tools.rglob('*')):
             if path.is_symlink() or path.is_junction():
                 raise ValueError('unexpected runtime link')
             if path.is_file() and '__pycache__' not in path.parts and path.suffix != '.pyc':
-                z.write(path, 'py/'+path.relative_to(root/'tools').as_posix())
+                z.write(path, 'py/'+path.relative_to(tools).as_posix())
 
 
 def consume(root, packet, pin):
