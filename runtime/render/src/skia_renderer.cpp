@@ -2123,7 +2123,8 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
     const bool residentAppend=canReplay && targetInfo.backend==RenderTargetBackend::kWebGL2 &&
         navigationCache_ && entryCount<=renderCacheOptions_.maxEntries &&
         cache->sameInkPlane(cache->frameSequence()) && cache->appendedTo(navigationCache_->sceneCacheFrame) &&
-        planeBytes<=renderCacheOptions_.sharedMaxBytes/3;
+        planeBytes<=renderCacheOptions_.sharedMaxBytes/3 &&
+        cache->coversPlaneCost(plan,navigationCache_->capturedEntries,planeBytes);
     const auto replaySource=canReplay&&
         (residentAppend || entryCount>renderCacheOptions_.maxEntries ||
          (navigationCache_ && (navigationCache_->capturedEntries==entryCount ||

@@ -409,6 +409,7 @@ void checkResidentInkAppend(TestSurface& target) {
     slice.maxGroups=64;
     slice.maxMicroseconds=1000000;
     std::vector<ReferenceTraversalEntry> entries;
+    bool sparse=false,dense=false;
     const auto append=[&](const char* profile,unsigned revision) {
         const auto package=ink::BrushPackageCatalog{}.loadDefault(profile,revision);
         auto entry=stroke(900+entries.size(),35+entries.size()*2);
@@ -422,7 +423,16 @@ void checkResidentInkAppend(TestSurface& target) {
         require(renderer.renderFrame(target,demand,nullptr,&slice).code==BackendSubmissionCode::kAccepted,
                 "resident ink append");
         const auto after=renderer.renderCacheWork();
-        require(entries.size()==1 || after.hits==before.hits,"redrew resident ink prefix on append");
+        // Each crop is distinct in this fixture. Cross the copy cost as
+        // the accumulated crop area grows, independently of stroke count.
+        if(entries.size()>1 && before.retainedBytes<256*128*4){
+            sparse=true;
+            require(after.scratchAllocations==before.scratchAllocations && after.hits>before.hits,
+                    "copied a full plane for a sparse resident prefix");
+        }else if(entries.size()>1){
+            dense=true;
+            require(after.hits==before.hits,"redrew resident ink prefix on append");
+        }
         // The scratch is warm after the first stroke. A private copy of the
         // completed plane must survive binding the very same replay source.
         require(after.scratchAllocations<=before.scratchAllocations+1,
@@ -438,6 +448,8 @@ void checkResidentInkAppend(TestSurface& target) {
     append("crayon-wax-v1",8);
     append("chalk-compact-v1",6);
     append("pencil-compact-v1",4);
+
+    require(sparse && dense,"resident fixture did not cross plane copy cost");
 
     // Growth alone is insufficient. Remove the bottom stroke and append
     // two others, keeping the same target, camera and background.

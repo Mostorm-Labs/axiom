@@ -148,6 +148,22 @@ class SkiaRenderCache final {
     [[nodiscard]] bool streamedInkAppend() const noexcept {
         return streamFrame_ || stagedBodies_ || replayFirst_;
     }
+    // A private replay plane copies the entire target. For sparse ink
+    // source-over draws read less material directly from resident crops.
+    // Count only this prefix, including each draw of a shared material.
+    [[nodiscard]] bool coversPlaneCost(const FramePlan& plan,std::size_t prefix,
+                                       std::uint64_t planeBytes) const noexcept {
+        if(streamedInkAppend())return true;
+        const auto& entries=plan.referenceDrawList.entries;
+        if(prefix>=entries.size())return false;
+        for(std::size_t i=0;i<prefix;++i){
+            const auto it=entries_.find(entries[i].record.objectId);
+            if(it==entries_.end())continue;
+            if(it->second.bytes>=planeBytes)return true;
+            planeBytes-=it->second.bytes;
+        }
+        return false;
+    }
     void stageInkAppend(const FramePlan&) noexcept;
     [[nodiscard]] bool appendedTo(std::uint64_t frame) const noexcept {
         return frame && appendBaseFrame_ && frame>=appendBaseFrame_ && frame<identicalSince_ && sourceAdmission_;
