@@ -9,7 +9,7 @@ class CandidateEvidence(unittest.TestCase):
         self.record = dict(repository_id=1306396623, run=12345, attempt=2, sha='a'*40,
                            ref='refs/tags/v2.12.7-rc.4', build=258, digests={'axiom.zip':'c'*64})
         self.raw = (json.dumps(self.record, sort_keys=True, separators=(',', ':'))+'\n').encode()
-        self.binding = cb.Binding('v2.12.7-rc.4','2.12.7','a'*40,12345,2,258,hashlib.sha256(self.raw).hexdigest())
+        self.binding = cb.Binding('v2.12.7-rc.4','full','2.12.7','a'*40,12345,2,258,hashlib.sha256(self.raw).hexdigest())
 
     def test_manifest_preserves_candidate_build_and_ref(self):
         self.assertEqual(ce.verify_manifest(self.binding,self.raw,{'axiom.zip'}), {'axiom.zip':'c'*64})

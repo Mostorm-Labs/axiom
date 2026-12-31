@@ -12,7 +12,7 @@ from tools.release import candidate_binding, producer_evidence, round_evidence
 
 
 def verify_jobs(binding, run, jobs, total_count):
-    if not isinstance(binding, candidate_binding.Binding):
+    if not isinstance(binding, candidate_binding.Binding) or binding.scope != 'full':
         raise ValueError('Invalid candidate binding')
     try:
         if (not isinstance(run, dict) or run['id'] != binding.run or type(run['id']) is not int

@@ -10,16 +10,16 @@ import re
 
 _COMPONENT = r'(?:0|[1-9][0-9]*)'
 _VERSION = rf'{_COMPONENT}\.{_COMPONENT}\.{_COMPONENT}'
-_CANDIDATE = re.compile(rf'v(?P<version>{_VERSION})-rc\.(?P<ordinal>[1-9][0-9]*)\Z')
+_CANDIDATE = re.compile(rf'(?P<prefix>web-)?v(?P<version>{_VERSION})-rc\.(?P<ordinal>[1-9][0-9]*)\Z')
 _SHA = re.compile(r'[0-9a-f]{40}\Z')
 _DIGEST = re.compile(r'[0-9a-f]{64}\Z')
-_KEYS = frozenset({'schema', 'candidate', 'version', 'sha', 'run', 'attempt', 'build', 'manifest_sha256'})
+_KEYS = frozenset({'schema', 'scope', 'candidate', 'version', 'sha', 'run', 'attempt', 'build', 'manifest_sha256'})
 
 
 def parse_candidate(name):
     if not isinstance(name, str) or not (match := _CANDIDATE.fullmatch(name)):
         raise ValueError('Invalid candidate tag')
-    return match['version'], int(match['ordinal'])
+    return ('web' if match['prefix'] else 'full'), match['version'], int(match['ordinal'])
 
 
 def _positive(value):
@@ -29,6 +29,7 @@ def _positive(value):
 @dataclass(frozen=True)
 class Binding:
     candidate: str
+    scope: str
     version: str
     sha: str
     run: int
@@ -37,14 +38,14 @@ class Binding:
     manifest_sha256: str
 
     def __post_init__(self):
-        version, _ = parse_candidate(self.candidate)
-        if (version != self.version or not isinstance(self.sha, str) or not _SHA.fullmatch(self.sha)
+        scope, version, _ = parse_candidate(self.candidate)
+        if (scope != self.scope or version != self.version or not isinstance(self.sha, str) or not _SHA.fullmatch(self.sha)
                 or not all(_positive(x) for x in (self.run, self.attempt, self.build))
                 or not isinstance(self.manifest_sha256, str) or not _DIGEST.fullmatch(self.manifest_sha256)):
             raise ValueError('Invalid candidate binding')
 
     def annotation(self):
-        return json.dumps({'schema': 1, 'candidate': self.candidate, 'version': self.version,
+        return json.dumps({'schema': 1, 'scope': self.scope, 'candidate': self.candidate, 'version': self.version,
                            'sha': self.sha, 'run': self.run, 'attempt': self.attempt,
                            'build': self.build, 'manifest_sha256': self.manifest_sha256},
                           sort_keys=True, separators=(',', ':'))
@@ -98,11 +99,11 @@ def verify_preflight(binding, *, candidate_ref, source_version, run, artifacts, 
         raise ValueError('Incomplete candidate snapshot')
     ordinals = []
     for name in candidate_names:
-        version, ordinal = parse_candidate(name)
-        if version != binding.version:
-            raise ValueError('Foreign candidate snapshot')
+        scope, version, ordinal = parse_candidate(name)
+        if version != binding.version or scope != binding.scope:
+            raise ValueError('Foreign scope or version candidate')
         ordinals.append(ordinal)
-    if binding.candidate not in candidate_names or max(ordinals, default=0) != parse_candidate(binding.candidate)[1]:
+    if binding.candidate not in candidate_names or max(ordinals, default=0) != parse_candidate(binding.candidate)[2]:
         raise ValueError('Candidate superseded')
     return True
 
@@ -110,6 +111,6 @@ def verify_preflight(binding, *, candidate_ref, source_version, run, artifacts, 
 def verify_snapshot(binding, *, candidate_ref, formal_ref, source_version, run, artifacts, candidate_names):
     verify_preflight(binding, candidate_ref=candidate_ref, source_version=source_version, run=run,
                      artifacts=artifacts, candidate_names=candidate_names)
-    if formal_ref != {'name': 'v' + binding.version, 'type': 'tag', 'sha': binding.sha}:
+    if formal_ref != {'name': ('web-' if binding.scope == 'web' else '') + 'v' + binding.version, 'type': 'tag', 'sha': binding.sha}:
         raise ValueError('Formal tag target mismatch')
     return True

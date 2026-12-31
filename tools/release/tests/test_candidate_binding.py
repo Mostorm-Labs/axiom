@@ -5,7 +5,7 @@ from tools.release import candidate_binding as c
 
 class CandidateBinding(unittest.TestCase):
     def setUp(self):
-        self.value = c.Binding('v2.12.7-rc.4', '2.12.7', 'a'*40, 12345, 2, 258, 'b'*64)
+        self.value = c.Binding('v2.12.7-rc.4', 'full', '2.12.7', 'a'*40, 12345, 2, 258, 'b'*64)
         self.ref = {'name': self.value.candidate, 'type': 'tag', 'sha': self.value.sha}
         self.formal = {'name': 'v2.12.7', 'type': 'tag', 'sha': self.value.sha}
         self.run = dict(id=12345, attempt=2, number=258, head_sha='a'*40,
@@ -21,7 +21,7 @@ class CandidateBinding(unittest.TestCase):
     def test_canonical_round_trip_and_distinct_numbers(self):
         self.assertEqual(c.parse_annotation(self.value.annotation()), self.value)
         self.assertTrue(self.check())
-        self.assertNotEqual(c.parse_candidate(self.value.candidate)[1], self.value.build)
+        self.assertNotEqual(c.parse_candidate(self.value.candidate)[2], self.value.build)
         self.assertNotEqual(self.value.run, self.value.build)
         self.assertNotEqual(self.value.attempt, self.value.run)
 
@@ -47,11 +47,25 @@ class CandidateBinding(unittest.TestCase):
 
     def test_old_competing_and_wrong_ref_rejected(self):
         for names in (['v2.12.7-rc.3','v2.12.7-rc.4','v2.12.7-rc.5'], ['v2.12.7-rc.4','v2.12.7-rc.4'],
-                      ['v2.12.8-rc.1'], []):
+                      ['v2.12.8-rc.1'], ['v2.12.7-rc.4','web-v2.12.7-rc.1'], []):
             with self.subTest(names=names), self.assertRaises(ValueError): self.check(candidate_names=names)
         for key, val in [('candidate_ref', self.ref | {'sha':'c'*40}), ('formal_ref', self.formal | {'type':'commit'}),
                          ('source_version','2.12.8')]:
             with self.subTest(key=key), self.assertRaises(ValueError): self.check(**{key:val})
+
+    def test_web_scope_has_distinct_tags_and_shared_version(self):
+        web = c.Binding('web-v2.12.7-rc.4','web','2.12.7','a'*40,12345,2,258,'b'*64)
+        run = self.run | {'head_branch':web.candidate}
+        formal = self.formal | {'name':'web-v2.12.7'}
+        self.assertTrue(c.verify_snapshot(web,candidate_ref=self.ref | {'name':web.candidate},formal_ref=formal,
+                                         source_version='2.12.7',run=run,artifacts=self.manifest,
+                                         candidate_names=[web.candidate]))
+        with self.assertRaises(ValueError):
+            c.verify_snapshot(web,candidate_ref=self.ref | {'name':web.candidate},formal_ref=self.formal,
+                              source_version='2.12.7',run=run,artifacts=self.manifest,candidate_names=[web.candidate])
+        with self.assertRaises(ValueError):
+            c.verify_preflight(web,candidate_ref=self.ref | {'name':web.candidate},source_version='2.12.7',
+                               run=run,artifacts=self.manifest,candidate_names=[web.candidate,self.value.candidate])
 
     def test_no_guessed_selection_when_same_sha_has_many_candidates(self):
         self.assertEqual(c.parse_annotation(self.value.annotation()).candidate, 'v2.12.7-rc.4')
