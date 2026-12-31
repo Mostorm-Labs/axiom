@@ -24,8 +24,10 @@ python3 -m tools.release.promote candidate web-v3.1.0-rc.1
 python3 -m tools.release.promote promote web-v3.1.0-rc.1
 ```
 
-A failed or cancelled candidate has no formal tag. Merge the fix, fetch
-main and increment only the candidate ordinal, for example `v2.12.7-rc.2`.
+After failure, cancellation or timeout, wait for the candidate run to finish.
+Increment the ordinal by one. For a transient issue, pass `--sha <original-commit>`
+to reuse the reviewed source. For a code fix, merge it and fetch main first.
+Either way the new candidate gets a fresh run and Build.
 Run `promote` with that exact candidate name when green. Never rerun build
 jobs, move tags or mix candidates. No version rollback or repeat version PR
 is needed. A pending, successful or superseded candidate cannot be replaced.
