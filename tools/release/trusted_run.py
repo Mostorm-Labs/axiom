@@ -5,6 +5,8 @@ The caller supplies authenticated GitHub API responses and the actual runner
 identity, not arbitrary PR or repository input. No credentials are returned.
 """
 from tools.release import candidate_refs
+import hashlib
+import json
 import re
 import time
 
@@ -53,7 +55,13 @@ def admit(event, role, *, api, sleep=time.sleep):
     raw_api = api
     def read(stage, path):
         try:
-            return raw_api(path)
+            for attempt in range(3):
+                try:
+                    return raw_api(path)
+                except (github_read.GitHubTransportError, github_read.GitHubTransientError):
+                    if attempt == 2:
+                        raise
+                    sleep(0.5 * (attempt + 1))
         except (github_read.GitHubPermissionError, github_read.GitHubTransportError,
                 github_read.GitHubResponseError) as error:
             kind = ('permission' if isinstance(error, github_read.GitHubPermissionError) else
@@ -204,14 +212,22 @@ def safe_failure(error):
     return 'Release producer admission failed at ' + stage
 
 
+def handoff_proof(event, role):
+    # This digest binds the context. Its authority is the successful same-job
+    # admission step output, never a repository variable or a caller input.
+    data = json.dumps([role, event], sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
 def main(role, environ):
-    import json
     from tools.release.github_read import GitHubRead
     event = event_from_environment(environ)
     reader = GitHubRead(environ['GH_TOKEN'])
     proof = admit(event, role, api=reader.api)
     if environ.get('GITHUB_OUTPUT'):
         with open(environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+            if role in ('protocol', 'web', 'verify') and '-rc.' in event['ref']:
+                print('handoff_proof=' + handoff_proof(event, role), file=stream)
             print('producer_proof=' + json.dumps(proof, sort_keys=True, separators=(',', ':')), file=stream)
     print('Verified release producer and assignment')
 

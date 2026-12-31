@@ -109,12 +109,27 @@ def encrypt_windows(source, dest, recipient):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=300)
 
 
+def check_handoff_proof(e, role):
+    from tools.release import trusted_run
+    try:
+        event = trusted_run.event_from_environment(e)
+        if (event['event'] == 'push' and event['attempt'] == 1 and e['GITHUB_REF_PROTECTED'] == 'true'
+                and candidate_refs.full_ref(event['ref']) and '-rc.' in event['ref']
+                and e['AXIOM_HANDOFF_PROOF'] == trusted_run.handoff_proof(event, role)):
+            return True
+    except (KeyError, ValueError, TypeError, OSError):
+        pass
+    raise ValueError('Release producer admission failed at handoff-proof')
+
+
 def automatic_producer(e, role):
     """Recheck the read-only admitted producer before using a fixed recipient."""
     if (e.get('AXIOM_AUTO_PRODUCER') != 'true' or e.get('GITHUB_EVENT_NAME') not in ('push', 'workflow_dispatch')
             or {'web': 'build', 'protocol': 'protocol-candidate', 'windows': 'build-windows',
                 'apple': 'native'}.get(role) != e.get('GITHUB_JOB')):
         return False
+    if role in ('protocol', 'web') and '-rc.' in e.get('GITHUB_REF', ''):
+        return check_handoff_proof(e, role)
     from tools.release import trusted_run
     from tools.release.github_read import GitHubRead
     try:
@@ -124,7 +139,9 @@ def automatic_producer(e, role):
                 and all(type(proof.get(key)) is int for key in ('run', 'attempt', 'build'))
                 and proof == dict(run=int(e['GITHUB_RUN_ID']), attempt=int(e['GITHUB_RUN_ATTEMPT']), sha=e['GITHUB_SHA'],
                                   ref=e['GITHUB_REF'], build=int(e['GITHUB_RUN_NUMBER'])))
-    except (KeyError, ValueError, TypeError, OSError):
+    except (KeyError, ValueError, TypeError, OSError) as error:
+        if '-rc.' in e.get('GITHUB_REF', ''):
+            raise ValueError(trusted_run.safe_failure(error)) from None
         return False
 
 
@@ -133,6 +150,8 @@ def automatic_verifier(e):
     if (e.get('AXIOM_AUTO_VERIFY') != 'true' or e.get('GITHUB_EVENT_NAME') not in ('push', 'workflow_dispatch')
             or e.get('GITHUB_JOB') != 'verify-release'):
         return False
+    if '-rc.' in e.get('GITHUB_REF', ''):
+        return check_handoff_proof(e, 'verify')
     from tools.release import trusted_run
     from tools.release.github_read import GitHubRead
     try:

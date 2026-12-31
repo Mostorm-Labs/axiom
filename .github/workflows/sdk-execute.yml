@@ -524,6 +524,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: tools
       - &shadow-hosted-admission
+        id: hosted_admission
         name: Verify hosted source and admission (shadow)
         if: (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))
         working-directory: g${{ github.run_id }}
@@ -554,7 +555,8 @@ jobs:
           AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
           GITHUB_REF_PROTECTED: ${{ github.ref_protected }}
           AXIOM_AUTO_PRODUCER: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) }}
-          GH_TOKEN: ${{ github.token }}
+          AXIOM_HANDOFF_PROOF: ${{ steps.hosted_admission.outputs.handoff_proof }}
+          GH_TOKEN: ${{ !contains(github.ref, '-rc.') && github.token || '' }}
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
         working-directory: w${{ github.run_id }}
@@ -1312,7 +1314,8 @@ jobs:
           AXIOM_STORE_TOKEN: ${{ github.event_name != 'push' && runner.environment == 'github-hosted' && secrets.AXIOM_STORE_TOKEN || '' }}
           RECEIPT: ${{ steps.web.outputs.web || steps.windows.outputs.windows }}
           AXIOM_AUTO_PRODUCER: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && matrix.platform == 'web' }}
-          GH_TOKEN: ${{ github.token }}
+          AXIOM_HANDOFF_PROOF: ${{ steps.hosted_admission.outputs.handoff_proof }}
+          GH_TOKEN: ${{ !contains(github.ref, '-rc.') && github.token || '' }}
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
           CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
         run: python -m tools.release.local_delivery upload
@@ -1986,6 +1989,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: tools
       - name: Verify same-run verifier source (shadow)
+        id: verifier_admission
         if: (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))
         working-directory: g${{ github.run_id }}
         env:
@@ -2023,6 +2027,7 @@ jobs:
           AXIOM_RECIPIENT: ${{ needs.identity.outputs.recipient }}
           AXIOM_EXPECTED_RECIPIENT: ${{ needs.identity.outputs.recipient }}
           AXIOM_SEALED_IDENTITY: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && secrets.AXIOM_RELEASE_IDENTITY || github.event_name == 'push' && !(startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) && github.ref == 'refs/tags/v2.12.2' && github.ref_protected && needs.identity.outputs.recipient && secrets.AXIOM_XFER_2122_A6E53EE73D098BA7629DD73F37CA738E || '' }}
+          AXIOM_HANDOFF_PROOF: ${{ steps.verifier_admission.outputs.handoff_proof }}
           GH_TOKEN: ${{ github.token }}
           AXIOM_AUTO_VERIFY: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha))) }}
           CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
