@@ -1,6 +1,6 @@
 $ErrorActionPreference='Stop'
 $probe = [IO.File]::ReadAllText((Resolve-Path .github/desktop/unsigned-probe.ps1))
-. ([scriptblock]::Create($probe.Substring(0,$probe.IndexOf('$state = @{Stage='))))
+. ([scriptblock]::Create($probe.Substring(0,$probe.IndexOf('$state = @{Stage=')))) @{}
 $env:ProgramData=[IO.Path]::GetTempPath()
 . ./.github/desktop/endpoint.ps1
 $temp = Join-Path $env:ProgramData ([guid]::NewGuid().ToString('N'))
@@ -15,8 +15,10 @@ try {
   $task=[pscustomobject]@{Count=0}
   $task | Add-Member ScriptMethod RunEx {
     $this.Count++
+    if ($case -eq 'rejected') { throw 'rejected' }
     $run=if($case -eq 'wrong'){'41'}else{'42'}
     $step=if($case -eq 'compiler'){'compiler'}else{'complete'}
+    if($case -eq 'array'){ $step=@('complete') }
     if($case -ne 'empty'){[IO.File]::WriteAllText($file,(@{run=$run;sha=$env:GITHUB_SHA;packet=$env:PACKET_SHA;stage=$step}|ConvertTo-Json))}
     return [pscustomobject]@{EnginePID=0}
   }
@@ -26,14 +28,16 @@ try {
     $t|Add-Member ScriptMethod GetInstances {param($n) @{Count=0}}
     return $t
   }
-  foreach($case in 'ok','empty','compiler','wrong') {
+  foreach($case in 'ok','empty','compiler','wrong','array','rejected') {
     [IO.File]::WriteAllText($file,'')
     $state=@{Stage='launch';Result='none'}
     $passed=$false
     try {Invoke-Probe $task $folder $state; $passed=$true} catch { if($case -eq 'ok'){throw} }
     if($passed -ne ($case -eq 'ok') -or (Test-Path $ticketPath)) { throw 'fixture failed' }
     if($case -eq 'compiler' -and $state.Stage -ne 'compiler') {throw 'lost stage'}
+    if($case -eq 'rejected' -and ($state.Stage -ne 'launch' -or $state.Result -ne 'none')) { throw 'incorrect invocation report' }
+    if($case -in 'wrong','array' -and ($state.Stage -ne 'task' -or $state.Result -ne 'zero')) { throw 'incorrect response report' }
     Write-Output "$case $($state.Stage) $($state.Result)"
   }
-  if($task.Count -ne 4){throw 'duplicate'}
+  if($task.Count -ne 6){throw 'duplicate'}
 } finally {Remove-Item -LiteralPath $temp -Force -Recurse}

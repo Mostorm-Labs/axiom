@@ -47,6 +47,7 @@ jobs:
                   job.runner_id !== 464 || job.runner_name !== e.RUNNER_NAME || job.runner_group_id !== 3 ||
                   job.runner_group_name !== 'windows-build-signing' || !labels.every(l => job.labels.includes(l)) ||
                   require('node:fs').existsSync('probe-' + context.runId)) throw Error()
+              core.info('admission=accepted')
             } catch { core.setFailed('desktop_probe_not_admitted') }
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -57,41 +58,71 @@ jobs:
           sparse-checkout: |
             /.gitattributes
             /.github/desktop/
-      - name: Exercise the fixed installed endpoint once
+      - name: Check the live main and exact checkout
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
+            let stage = 'main'
             try {
               const {data: main} = await github.rest.repos.getBranch({...context.repo, branch:'main'})
-              const path = require('node:path'), cp = require('node:child_process')
-              const dir = path.join(process.env.GITHUB_WORKSPACE, 'probe-' + context.runId)
-              if (!main.protected || main.commit.sha !== context.sha ||
-                  cp.execFileSync('git',['rev-parse','HEAD'],{cwd:dir,encoding:'utf8'}).trim() !== context.sha)
-                throw Error()
-              const env = {}
-              for (const key of ['SystemRoot','windir','ProgramData','COMPUTERNAME','TEMP','TMP',
-                                 'GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','GITHUB_JOB','RUNNER_NAME',
-                                 'RUNNER_ENVIRONMENT','GITHUB_EVENT_NAME','GITHUB_REF','GITHUB_WORKFLOW_REF'])
-                env[key] = process.env[key]
-              const shell = path.join(env.SystemRoot,'System32','WindowsPowerShell','v1.0')
-              env.PATH = shell + ';' + path.join(env.SystemRoot,'System32')
-              env.GITHUB_ENV = path.join(dir,'.git','probe-env')
-              env.GITHUB_OUTPUT = path.join(dir,'.git','probe-output')
-              const r = cp.spawnSync(path.join(shell,'powershell.exe'),
-                ['-NoProfile','-NonInteractive','-File','.github/desktop/unsigned-probe.ps1'],
-                {cwd:dir,env,encoding:'utf8',windowsHide:true})
-              const output = r.stdout.trim().split(/\r?\n/).at(-1)
-              if (!/^probe=(context|workspace|session|endpoint|runtime|request|grant|launch|task|entry|cmd|shell|vswhere|python|response|desktop|compiler|complete) result=(none|zero|one|nine|other) cleanup=(not-created|removed|unconfirmed)$/.test(output)) throw Error()
-              core.info(output)
-              if (r.status !== 0 || output !== 'probe=complete result=zero cleanup=removed') core.setFailed('desktop_probe_failed')
-            } catch { core.setFailed('desktop_probe_unconfirmed') }
-      - name: Remove the dedicated probe checkout
+              if (!main.protected || main.commit.sha !== context.sha) throw Error()
+              stage = 'checkout'
+              const dir = require('node:path').join(process.env.GITHUB_WORKSPACE, 'probe-' + context.runId)
+              const head = require('node:child_process').execFileSync('git',['rev-parse','HEAD'],
+                {cwd:dir, encoding:'utf8', stdio:['ignore','pipe','pipe']})
+              if (head.trim() !== context.sha) throw Error()
+              core.info('checkout=verified')
+            } catch { core.setFailed('desktop_probe_invalid_' + stage) }
+      - name: Exercise the fixed installed endpoint once
+        shell: powershell
+        run: |
+          $receipt = @{Entered=$false; Verified=$false}
+          try {
+            [Console]::WriteLine('shell=entered')
+            $dir = Join-Path $env:GITHUB_WORKSPACE ('probe-' + $env:GITHUB_RUN_ID)
+            # Start in the runner PowerShell, then isolate this step before loading any probe code.
+            $keep = 'SystemRoot','windir','ProgramData','COMPUTERNAME','TEMP','TMP','PSExecutionPolicyPreference',
+                    'GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','GITHUB_JOB','RUNNER_NAME',
+                    'RUNNER_ENVIRONMENT','GITHUB_EVENT_NAME','GITHUB_REF','GITHUB_WORKFLOW_REF'
+            foreach ($key in [Environment]::GetEnvironmentVariables().Keys) {
+              if ($key -notin $keep) { [Environment]::SetEnvironmentVariable($key,$null,'Process') }
+            }
+            $env:PATH = "$PSHOME;$env:SystemRoot\System32"
+            $env:ComSpec = "$env:SystemRoot\System32\cmd.exe"
+            $env:PSModulePath = "$PSHOME\Modules"
+            $env:GITHUB_ENV = Join-Path $dir '.git/probe-env'
+            $env:GITHUB_OUTPUT = Join-Path $dir '.git/probe-output'
+            [Console]::WriteLine('environment=isolated')
+            & "$dir/.github/desktop/unsigned-probe.ps1" $receipt *> $null
+            if ($LASTEXITCODE -ne 0 -or !$receipt.Entered -or !$receipt.Verified) { throw 'incomplete' }
+          } catch {
+            if (!$receipt.Entered) { [Console]::WriteLine('script=unconfirmed') }
+            [Console]::WriteLine('desktop_probe_failed')
+            exit 1
+          }
+      - name: Observe workspace cleanup and remove only the dedicated checkout
         if: always() && steps.guard.outcome == 'success'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
             const fs = require('node:fs')
-            const dir = require('node:path').join(process.env.GITHUB_WORKSPACE, 'probe-' + context.runId)
+            const path = require('node:path')
+            // Metadata only. Never remove a workspace here, including the first inconclusive probe.
+            function observe(run, sha) {
+              try {
+                const base = process.env.ProgramData
+                if (!path.isAbsolute(base) || !fs.lstatSync(base).isDirectory()) return 'unknown'
+                const id = require('node:crypto').createHash('sha256')
+                  .update('1306396623/' + run + '/1/' + sha).digest('hex').slice(0,32)
+                const item = fs.lstatSync(path.join(base, 'AxiomUI-' + id), {throwIfNoEntry:false})
+                return !item ? 'absent' : item.isDirectory() ? 'present' : 'unknown'
+              } catch { return 'unknown' }
+            }
+            core.info('previous_root=' + observe(52962560110, 'e56980a270549ea0c7eac34045802799a111b93e'))
+            const after = observe(context.runId, context.sha)
+            core.info('root_after=' + after)
+            if (after !== 'absent') core.setFailed('workspace_cleanup_unconfirmed')
+            const dir = path.join(process.env.GITHUB_WORKSPACE, 'probe-' + context.runId)
             try {
               fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})
               if (fs.lstatSync(dir,{throwIfNoEntry:false})) throw Error()

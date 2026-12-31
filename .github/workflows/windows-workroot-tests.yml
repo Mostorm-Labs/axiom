@@ -4,6 +4,8 @@ on:
     paths:
       - docs/planning/sdk/windows-ci01-workspace.md
       - .github/desktop/**
+      - .github/workflows/ci01-desktop-probe.yml
+      - tools/release/tests/unsigned-probe*.ps1
       - .github/routing/locked-wheels.py
       - .github/workflows/sdk-execute.yml
       - .github/workflows/windows-workroot-tests.yml
@@ -27,6 +29,11 @@ jobs:
       - name: Exercise isolated workspace creation and cleanup
         shell: powershell
         run: ./.github/desktop/test-windows-work-root.ps1
+      - name: Exercise the unsigned probe entry without a scheduler
+        shell: powershell
+        run: |
+          & ./tools/release/tests/unsigned-probe-entry.ps1
+          & ./tools/release/tests/unsigned-probe-fixture.ps1
       - name: Verify workspace binding and desktop tests
         shell: powershell
         run: |
