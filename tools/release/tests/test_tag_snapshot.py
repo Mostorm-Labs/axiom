@@ -112,7 +112,10 @@ class TagSnapshot(unittest.TestCase):
     def test_authorized_maintainer_can_retry_on_the_same_unchanged_tag(self):
         event = self.event | {"event": "workflow_dispatch", "actor": "alice", "actor_id": 555,
                               "triggering_actor": "alice", "dispatch_inputs": {
-                                  'publish_release': 'true', 'reviewed_sha': self.fixture.sha}}
+                                  'publish_release': 'true', 'reviewed_sha': self.fixture.sha,
+                                  'web_formal': 'false', 'web_preview': 'off',
+                                  'protocol_validate': 'false', 'protocol_publish': 'false',
+                                  'browser_probe_only': 'false'}}
         user = {"id": 555, "login": "alice", "type": "User"}
         self.paths["collaborators/alice/permission"] = {"permission": "maintain", "user": user}
         self.paths["actions/runs/8"].update(event="workflow_dispatch", actor=user, triggering_actor=user)
