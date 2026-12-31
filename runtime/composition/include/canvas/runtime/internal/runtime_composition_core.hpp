@@ -136,6 +136,12 @@ class RuntimeCompositionCore final {
 
   [[nodiscard]] bool open() noexcept;
   [[nodiscard]] bool openDocument(semantic::DocumentId id) noexcept;
+  [[nodiscard]] std::optional<interaction::TemporaryOverlays::LayerId> createTemporaryLayer();
+  [[nodiscard]] interaction::OverlayResult setTemporaryOverlay(interaction::TemporaryOverlays::LayerId, interaction::OverlayValue);
+  [[nodiscard]] interaction::OverlayResult removeTemporaryOverlay(interaction::TemporaryOverlays::LayerId, const std::string&);
+  [[nodiscard]] interaction::OverlayResult clearTemporaryLayer(interaction::TemporaryOverlays::LayerId);
+  [[nodiscard]] interaction::OverlayResult setTemporaryLayerVisible(interaction::TemporaryOverlays::LayerId, bool);
+  void disposeTemporaryLayer(interaction::TemporaryOverlays::LayerId);
   [[nodiscard]] bool configureDiagnosticCache(const render::RenderCacheOptions&) noexcept;
   [[nodiscard]] bool configureMultiContactPolicy(interaction::MultiContactPolicy) noexcept;
   [[nodiscard]] const render::RenderCacheOptions& renderCacheOptions() const noexcept;

@@ -1387,6 +1387,27 @@ compatibility and evidence; W0 remains an integration candidate.
 
 ## Session navigation
 
+### Temporary viewport overlays
+
+Create explicit layers with `runtime.overlays.createLayer()`. Each layer accepts
+`set({type:'cursor', id, color, position, label?})`, `set({type:'highlight', id,
+color, ids, label?})`, and `set({type:'bounds', id, color, bounds, label?})`.
+Coordinates are world coordinates; colors are `#RRGGBB` and labels are plain text.
+Highlights draw object bounds, following the indexed root IDs as the scene changes;
+missing or hidden objects are skipped until visible. Zero-width or zero-height bounds
+are accepted. Marks do not participate in hit testing or document operations.
+
+`set` replaces the whole mark with that ID in its layer, including across types.
+Input is copied; invalid input leaves the previous mark intact. `remove(id)`, `clear()`
+and `setVisible(boolean)` affect only their layer. A hidden layer still accepts updates.
+They return `{status:'accepted'}`, `{status:'invalid', reason}` or `{status:'inactive'}`;
+accepted means queued for presentation, not presented. `dispose()` is idempotent and
+old handles return inactive after disposal or Runtime close. A Runtime supports 64
+layers, 1,024 marks per layer, 256 object IDs per highlight, 256 UTF-8 bytes per mark
+ID and 4,096 UTF-8 bytes per label; exceeding a limit returns invalid, while layer
+creation over the limit throws `AxiomError('CAPACITY')`. Calls run on the owner thread.
+The `overlay.html` page in the Web demo package is an offline example.
+
 ```js
 await runtime.setCanvasBounds({width: 800});
 await runtime.setPanConstraint({horizontal: false, vertical: true});

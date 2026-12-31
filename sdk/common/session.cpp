@@ -1,4 +1,5 @@
 #include "canvas/runtime/internal/runtime_platform_access.hpp"
+#include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/foundation/internal/g5_observation.hpp"
 #include "canvas/foundation/internal/frame_timing.hpp"
 #include "canvas/foundation/internal/worker_status_metrics.hpp"
@@ -806,6 +807,46 @@ class Session::Impl {
         }
         if (!owner)
             return error("CLOSED");
+#if defined(__EMSCRIPTEN__)
+        if (command == "temporaryOverlay") {
+            auto& core = runtime::RuntimePlatformAccess::core(*owner);
+            const auto action = j.at("action").get<std::string>();
+            if (action == "create") {
+                const auto id = core.createTemporaryLayer();
+                return id ? J{{"ok",true},{"layer",std::to_string(*id)}} : error("CAPACITY");
+            }
+            const auto id = decimal(j.at("layer"));
+            if (action == "dispose") { core.disposeTemporaryLayer(id); return {{"ok",true}}; }
+            interaction::OverlayResult result = interaction::OverlayResult::invalid;
+            if (action == "clear") result = core.clearTemporaryLayer(id);
+            else if (action == "visible") result = core.setTemporaryLayerVisible(id,j.at("visible").get<bool>());
+            else if (action == "remove") result = core.removeTemporaryOverlay(id,j.at("id").get<std::string>());
+            else if (action == "set") {
+                const auto& v = j.at("value");
+                interaction::OverlayValue value;
+                value.id = v.at("id").get<std::string>();
+                value.color = v.at("color").get<std::uint32_t>();
+                if (v.contains("label")) value.label = v.at("label").get<std::string>();
+                const auto type = v.at("type").get<std::string>();
+                if (type == "bounds") {
+                    const auto& b = v.at("bounds");
+                    value.content = interaction::OverlayRange{{b.at("left").get<double>(),b.at("top").get<double>(),
+                                                                b.at("right").get<double>(),b.at("bottom").get<double>()}};
+                } else if (type == "cursor") {
+                    const auto& p = v.at("position");
+                    value.content = interaction::OverlayCursor{{p.at("x").get<double>(),p.at("y").get<double>()}};
+                } else if (type == "highlight") {
+                    interaction::OverlayHighlight highlight;
+                    for (const auto& object : v.at("ids")) highlight.ids.push_back(rawId(object.get<std::string>()));
+                    value.content = std::move(highlight);
+                } else return {{"ok",true},{"status","invalid"}};
+                result = core.setTemporaryOverlay(id,std::move(value));
+            }
+            const char* status = result == interaction::OverlayResult::accepted ? "accepted" :
+                                 result == interaction::OverlayResult::inactive ? "inactive" : "invalid";
+            return {{"ok",true},{"status",status}};
+        }
+#endif
         const auto interactionMode = runtime::RuntimePlatformAccess::interactionMode(*owner);
         if (interactionMode != 2 && !readOnlyCommandAllowed(command, j, interactionMode == 1))
             return error("PERMISSION_DENIED");

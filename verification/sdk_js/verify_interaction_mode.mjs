@@ -42,14 +42,25 @@ try {
  });
  assert.equal(initial.invalid,'INVALID_ARGUMENT');assert.equal(initial.seed,14);
  const open=async (mode,restore=false)=>page.evaluate(async ({mode,restore})=>{
-   if(window.r) {const latest=r.data.status().latest;if(latest)r.data.release(latest);await r.close();}window.ops=[];window.states=[];
+   if(window.r) {const latest=r.data.status().latest;if(latest)r.data.release(latest);await r.close();if(window.probe.set({id:'stale',type:'cursor',position:{x:1,y:1}}).status!=='inactive')throw Error('stale overlay');}window.ops=[];window.states=[];
    const opts={mount:document.querySelector('#board'),documentId:'b'.repeat(32),permission:'localSingleUser',onOperation:b=>ops.push([...b])};
    if(mode!==null)opts.interactionMode=mode;
    if(restore)opts.restore=checkpoint;
    window.r=await createRuntime(opts);r.data.attach();r.subscribeState(s=>states.push(s));
    if(!restore){const applied=await r.applyReplayOperations(seed);if(applied.some(x=>!x.ok))throw Error(JSON.stringify(applied));}
    if(mode!=='view')await r.selectTool('select');
-   return r.readState();
+   const before=r.readState();window.probe=r.overlays.createLayer();
+   for(const mark of [{id:'range',type:'bounds',color:'#ee1122',bounds:{left:20,top:20,right:70,bottom:70}},{id:'cursor',type:'cursor',color:'#ee1122',position:{x:158,y:161},label:'cursor'},{id:'object',type:'highlight',ids:[shape],color:'#ee1122',label:'object'}])
+     if(probe.set(mark).status!=='accepted')throw Error(`overlay ${mode} ${mark.type}`);
+   const after=r.readState();if(after.generation!==before.generation||after.selectionRevision!==before.selectionRevision||ops.length)throw Error('overlay changed document or selection');
+   const g=r.canvas.getContext('webgl2');let visible=false;
+   for(let i=0;i<100&&!visible;i++){await new Promise(requestAnimationFrame);const d=devicePixelRatio||1,p=new Uint8Array(4);g.readPixels(Math.round(20*d),r.canvas.height-Math.round(40*d),1,1,g.RGBA,g.UNSIGNED_BYTE,p);visible=p[0]>150&&p[1]<100&&p[2]<100;}
+   if(!visible)throw Error(`overlay pixels ${mode}`);
+   if(probe.remove('range').status!=='accepted')throw Error(`overlay remove ${mode}`);
+   let removed=false;for(let i=0;i<100&&!removed;i++){await new Promise(requestAnimationFrame);const d=devicePixelRatio||1,p=new Uint8Array(4);g.readPixels(Math.round(20*d),r.canvas.height-Math.round(40*d),1,1,g.RGBA,g.UNSIGNED_BYTE,p);removed=!(p[0]>150&&p[1]<100&&p[2]<100);}
+   if(!removed)throw Error(`overlay removal pixels ${mode}`);
+   if(probe.set({id:'range',type:'bounds',color:'#ee1122',bounds:{left:20,top:20,right:70,bottom:70}}).status!=='accepted')throw Error(`overlay restore ${mode}`);
+   return after;
  },{mode,restore});
  const edit=await open(null);assert.equal(edit.interactionMode,'edit');
  const points=[[158,161],[350,155],[324,124],[302,102],[150,350],[470,370],[140,240],[102,202],[640,240]];
