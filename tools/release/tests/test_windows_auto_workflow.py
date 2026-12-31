@@ -22,6 +22,7 @@ class AutomaticWindowsWorkflow(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root/'g42').mkdir()
+            (root/'g42'/'axiom-synthetic-admission-marker').touch()
             step = root/'step.ps1'
             step.write_text(script)
             wrapper = root/'wrapper.ps1'
@@ -31,7 +32,7 @@ function global:python {
     $script:calls++
     if ($env:GH_TOKEN -cne 'synthetic-token') { throw 'bad token' }
     if ($env:ADMISSION_TOKEN) { throw 'old token retained' }
-    if ((Get-Location).Path -cne (Join-Path $env:AXIOM_WINDOWS_RUN_ROOT 'g42')) { throw 'bad location' }
+    if (!(Test-Path -LiteralPath (Join-Path (Get-Location).Path 'axiom-synthetic-admission-marker') -PathType Leaf)) { throw 'bad location' }
     $global:LASTEXITCODE = if ($env:FAKE_SUCCEED -ceq 'true') { 0 } else { 1 }
 }
 $ok = $false
