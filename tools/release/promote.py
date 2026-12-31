@@ -38,7 +38,7 @@ def verify_cipher(item):
 
 
 def protected(api, names):
-    rules = recovery_state.items(api, 'rulesets')
+    rules = recovery_state.items(api, 'rulesets?includes_parents=false')
     active = [api('rulesets/'+str(row['id'])) for row in rules
               if row['target']=='tag' and row['enforcement']=='active']
     for name in names:
@@ -168,13 +168,16 @@ def main():
 def resume(value):
     tag = candidate_refs.public_name(value.candidate)
     workflow = 'release-recovery.yml' if value.scope=='full' else 'web-delivery.yml'
-    runs = recovery_state.items(api,'actions/workflows/'+workflow+'/runs?branch='+tag,'workflow_runs')
+    runs = recovery_state.items(api,'actions/workflows/'+workflow+'/runs?event=push&head_sha='+value.sha,
+                                'workflow_runs')
     relevant = [r for r in runs if r['head_branch']==tag and r['head_sha']==value.sha]
+    require(len(relevant) <= 1)
     if not relevant or any(r['status']!='completed' or r['conclusion']=='success' for r in relevant):
         print('No failed delivery to resume. Check the formal tag run before retrying.')
         return
     # The workflow reads the binding from the protected tag on each attempt.
-    run = max(relevant,key=lambda r:r['run_number'])
+    run, = relevant
+    require(run['event'] == 'push' and run['path'] == '.github/workflows/'+workflow)
     subprocess.run(['gh','run','rerun',str(run['id']),'--repo',REPO],check=True)
 
 

@@ -14,8 +14,8 @@ import zipfile
 
 from tools.release import (batch_manifest, candidate_binding, candidate_evidence, candidate_npm,
                            candidate_refs, candidate_run, candidate_state, promote, recovery_admission,
-                           registry_preflight, tag_snapshot, web_first, web_formal, web_notice)
-from tools.release.tests import (test_exchange, test_recovery_admission, test_tag_snapshot,
+                           mosapi_auto, notification_recovery, registry_preflight, web_first, web_formal, web_notice)
+from tools.release.tests import (test_auto_release, test_exchange, test_recovery_admission, test_tag_snapshot,
                                  test_web_first, test_web_notice)
 
 
@@ -80,6 +80,8 @@ class CandidateDelivery(unittest.TestCase):
             labels[-1:-1] = ['Seal original Web tarball','Retain encrypted Web tarball',
                              'Remove original Web tarball staging']
             producer.update(hosted(run,producer['name'],labels,producer['id']))
+            self.paths[f"check-runs/{producer['id']}/annotations?per_page=100"] = [
+                {'message':'Verified Web candidate SHA256 '+'a'*64}]
             jobs.extend([hosted(run, 'sdk / Verify same-run release evidence (shadow)',
                                 ['Verify same-run results without publication credentials'],80),
                          hosted(run, 'sdk / auto-ready', [],81),
@@ -119,6 +121,8 @@ class CandidateDelivery(unittest.TestCase):
     def test_full_promotion_and_recovery_keep_the_candidate_build(self):
         value, jobs = self.candidate(False)
         self.inspect(value)
+        with patch.dict(self.paths,{'check-runs/1/annotations?per_page=100':[]}), self.assertRaises(ValueError):
+            self.inspect(value)
         decide(self.paths,value.candidate,self.sha,value)
         self.inspect(value,True)
         with self.assertRaises(ValueError):
@@ -146,6 +150,9 @@ class CandidateDelivery(unittest.TestCase):
             with patch.dict(step,conclusion='skipped'), self.assertRaises(ValueError):
                 self.inspect(value)
         with patch.dict(self.paths['actions/artifacts/2'],expired=True), self.assertRaises(ValueError):
+            self.inspect(value)
+        # Web owns its sole digest in the manifest and needs no full-producer annotation.
+        with patch.object(self,'zip',self.zip+b'changed'), self.assertRaises(ValueError):
             self.inspect(value)
         decide(self.paths,value.candidate,self.sha,value)
         self.inspect(value,True)
@@ -289,9 +296,7 @@ class CandidateDelivery(unittest.TestCase):
                 web.stream = io.BytesIO(getattr(web,'raw',b''))
                 with tempfile.TemporaryDirectory() as tmp:
                     candidate_npm.publish_web(value,files,packet,Path(tmp).resolve(),api=self.api)
-            check = registry_preflight.check_auto
-            with patch.object(web_first,'ROOT',web.root), patch.object(candidate_npm.shutil,'which',return_value=str(cli)), \
-                 patch.object(registry_preflight,'check_auto',side_effect=lambda p:check(p,read=web.data.__getitem__)):
+            with patch.object(web_first,'ROOT',web.root), patch.object(candidate_npm.shutil,'which',return_value=str(cli)):
                 with patch.object(web_first,'download',side_effect=ConnectionResetError), self.assertRaises(ConnectionResetError):
                     deliver()
                 self.assertEqual(web.calls,1)
@@ -301,3 +306,81 @@ class CandidateDelivery(unittest.TestCase):
                 with patch.dict(web.entry,buildNumber=972), self.assertRaises(ValueError):
                     deliver()
                 self.assertEqual(web.calls,1)
+
+    def test_full_partial_registry_then_release_readback_mirror_and_notification(self):
+        value, jobs = self.candidate(False)
+        fixture = test_auto_release.AutoReleaseTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        world = fixture.world
+        world.identity['ref'] = 'refs/tags/'+value.candidate
+        for fact in world.facts.values():
+            fact.update(ref=world.identity['ref'])
+        world.manifest = batch_manifest.contents(world.identity,world.digests,set(world.digests))
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream,'w') as archive:
+            archive.writestr(batch_manifest.NAME,world.manifest)
+        world.archive = stream.getvalue()
+        world.artifact['digest'] = 'sha256:'+hashlib.sha256(world.archive).hexdigest()
+        value = replace(value,manifest_sha256=hashlib.sha256(world.manifest).hexdigest())
+        decide(self.paths,value.candidate,self.sha,value)
+        original_api = world.api
+        def read(path):
+            if path.startswith(('git/', 'collaborators/', 'check-runs/', 'actions/runs/43', 'branches/')):
+                return self.api(path)
+            if path == 'actions/runs/42/attempts/1' or 'attempts/1/jobs' in path:
+                return self.api(path)
+            if path == 'releases/tags/v3.1.0':
+                return original_api('releases?per_page=100&page=1')[0]
+            return original_api(path)
+        world.api = read
+        with self.assertRaises(RuntimeError):
+            fixture.invoke('interrupted',fail_protocol=True)
+        self.assertEqual(set(fixture.registry),{registry_preflight.WEB})
+        self.assertFalse(world.present)
+        self.assertEqual(fixture.invoke('resumed'),(10,value.manifest_sha256))
+        operations = world.operations.copy()
+        self.assertEqual(fixture.invoke('repeat'),(10,value.manifest_sha256))
+        self.assertEqual(operations,world.operations)
+        self.assertFalse(world.draft)
+        release = read('releases/tags/v3.1.0')
+        self.assertEqual(release['name'],'Axiom SDK 3.1.0.250')
+        self.assertIn('/runs/42',release['body'])
+        publisher = self.paths['actions/runs/43']
+        publisher.update(status='completed',conclusion='success',event='push',head_branch='v3.1.0',run_number=971)
+        self.paths['actions/runs/43/attempts/1'] = publisher
+        job = hosted(publisher,'Resume same-batch publication',
+                     ['Resume and read back the exact original batch','Remove recovery staging'],98)
+        self.paths['actions/runs/43/attempts/1/jobs?per_page=100&page=1'].update(jobs=[job])
+        self.paths['check-runs/98/annotations?per_page=100'] = [
+            {'message':f'Verified recovered batch 42/1/{self.sha}/{value.manifest_sha256}/10'}]
+        def mirror():
+            return mosapi_auto.validate(source_run=42,source_attempt=1,publisher_run=43,publisher_attempt=1,
+                api=read,artifact_bytes=lambda _:world.archive,asset_bytes=lambda _:world.manifest)
+        identity, mirrored = mirror()
+        self.assertEqual((identity['run'],identity['build'],mirrored['tag_name']),(42,250,'v3.1.0'))
+        publisher.update(conclusion='failure')
+        with self.assertRaises(ValueError):
+            mirror()
+        def reconcile():
+            return notification_recovery.publication_source(event=dict(publication_run=43,publication_attempt=1,
+                operation='delivered'),identity=identity,digest=value.manifest_sha256,release_id=10,api=read)
+        self.assertEqual(reconcile()['run'],43)
+        with patch.dict(job,conclusion='failure'), self.assertRaises(ValueError):
+            reconcile()
+
+    def test_operator_resume_targets_only_the_failed_formal_push(self):
+        value, _ = self.candidate(True)
+        self.paths['actions/workflows/web-delivery.yml/runs?event=push&head_sha='+self.sha+
+                   '&per_page=100&page=1'] = listing = dict(total_count=1, workflow_runs=[
+            dict(id=43,head_branch='web-v3.1.0',head_sha=self.sha,status='completed',conclusion='failure',
+                 event='push',path='.github/workflows/web-delivery.yml')])
+        with patch.object(promote,'api',side_effect=self.api),patch.object(subprocess,'run') as rerun:
+            entry = listing['workflow_runs'][0]
+            for change in (dict(head_branch=value.candidate),dict(head_sha='f'*40),
+                           dict(status='queued'),dict(conclusion='success')):
+                with patch.dict(entry,change):
+                    promote.resume(value)
+            rerun.assert_not_called()
+            promote.resume(value)
+            rerun.assert_called_once_with(['gh','run','rerun','43','--repo','Mostorm-Labs/axiom'],check=True)

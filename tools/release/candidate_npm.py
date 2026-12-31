@@ -1,5 +1,4 @@
 """Seal a tested Web tarball once, then restore the same bytes for either scope."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,8 +8,8 @@ import subprocess
 import tarfile
 import tempfile
 
-from tools.release import (batch_manifest, candidate_binding, candidate_refs, exchange, github_read,
-                           npm_publish, pagination, registry_preflight, web_first, web_formal)
+from tools.release import (batch_manifest, candidate_binding, candidate_refs, exchange,
+                           npm_publish, registry_preflight, web_first, web_formal)
 from tools.release.candidate_run import require
 from tools.release.version_identity import read_identity
 
@@ -79,13 +78,10 @@ def full_archive(identity, root, api):
     jobs = recovery_state.items(api, f'actions/runs/{value.run}/attempts/{value.attempt}/jobs','jobs')
     web = candidate_run.job_success(jobs,'sdk / Build and verify web',
         ['Seal original Web tarball','Retain encrypted Web tarball'],run)
-    notes = pagination.collect(api, f"check-runs/{web['id']}/annotations?per_page=100",annotation=True)
-    prefix = 'Verified Web candidate SHA256 '
-    hashes = [n['message'][len(prefix):] for n in notes if n.get('message','').startswith(prefix)]
-    require(len(hashes)==1)
+    sha256 = candidate_run.web_digest(api,web)
     listing = recovery_state.items(api, f'actions/runs/{value.run}/artifacts','artifacts')
     meta = candidate_run.artifact(api,listing,f'axiom-{value.run}-{value.attempt}-npm',run)
-    return restore(value,{f'mostorm-axiom-{value.version}.tgz':hashes[0]},
+    return restore(value,{f'mostorm-axiom-{value.version}.tgz':sha256},
                    str(meta['id'])+':'+meta['digest'][7:],root)
 
 
@@ -111,13 +107,13 @@ def publish_web(value, files, packet, directory, *, api):
     tarball = restore(value,files,packet,directory)
     source = directory/'source'
     unpack_source(tarball,source,value)
-    c = dict(version=value.version, build=str(value.build))
+    c = dict(version=value.version, build=str(value.build), candidate=True)
     integrity = web_first.digest(tarball)
     web_first.consume(directory/'consumer',tarball,source,c)
     require(exchange.digest(tarball)==files[tarball.name])
     require(candidate_refs.promoted(api,candidate_refs.public_name(value.candidate),value.sha)==value)
     package = registry_preflight.WEB
-    state = registry_preflight.check_auto({package:value.version})[package+'@'+value.version]
+    state = registry_preflight.check_auto({package:value.version},read=registry_preflight.get)[package+'@'+value.version]
     require(state in ('available','occupied'))
     if state == 'available':
         tags = web_formal.available(value.version)

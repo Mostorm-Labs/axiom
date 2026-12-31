@@ -3,7 +3,7 @@
 > For the new automatic tag release path, configure the fixed
 > `axiom-release-mosapi` environment once, restricted to `main`, with admin
 > bypass disabled and only the scoped MosAPI token. Enable `MOSAPI_ENABLED` and
-> retain the Axiom product ID. Successful `publish-auto` and authenticated
+> retain the Axiom product ID. Successful full candidate promotion and authenticated
 > same-batch recovery are mirrored only after exact source, job, version and
 > asset verification. Receipts use the fixed `axiom-release-mosapi` deployment
 > environment and a tag/batch-bound journal; repeat deliveries reuse confirmed

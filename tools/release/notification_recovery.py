@@ -26,8 +26,12 @@ def publication_source(*, event, identity, digest, release_id, api):
                 and data['head_branch']==candidate_refs.release_tag(identity) and sha==identity['sha'])
     if promoted:
         candidate_refs.check_origin(identity,api)
+    # A failed notification also fails the formal delivery workflow. Only a
+    # notification-only reconciliation can rely on its successful publish job.
+    reconcile = promoted and event.get('operation') in ('notify','delivered','not-delivered')
     if (data['id'] != run or data['run_attempt'] != attempt or data['status'] != 'completed'
-            or data['conclusion'] != 'success' or not (promoted or (data['event']=='workflow_dispatch' and data['head_branch']=='main'))
+            or not (data['conclusion'] == 'success' or (reconcile and data['conclusion'] == 'failure'))
+            or not (promoted or (data['event']=='workflow_dispatch' and data['head_branch']=='main'))
             or data['path'] != '.github/workflows/release-recovery.yml'
             or data['repository']['id'] != tag_admission.REPOSITORY_ID
             or data['head_repository']['id'] != tag_admission.REPOSITORY_ID
@@ -37,6 +41,10 @@ def publication_source(*, event, identity, digest, release_id, api):
     matches = [job for job in jobs if job['name'] == 'Resume same-batch publication']
     if len(matches) != 1:
         raise ValueError('Missing recovery publisher')
+    if promoted:
+        from tools.release import candidate_run
+        candidate_run.job_success(jobs, 'Resume same-batch publication',
+            ['Resume and read back the exact original batch', 'Remove recovery staging'], data)
     notes = pagination.collect(api, f"check-runs/{matches[0]['id']}/annotations?per_page=100", annotation=True)
     expected = f"Verified recovered batch {identity['run']}/{identity['attempt']}/{identity['sha']}/{digest}/{release_id}"
     if sum(note.get('message') == expected for note in notes) != 1:

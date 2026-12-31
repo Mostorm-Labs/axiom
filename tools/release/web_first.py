@@ -78,7 +78,8 @@ def download(context, integrity, dest, size):
     status, package = registry.get(path)
     code, exact = registry.get(path + '/' + version)
     require(status == code == 200 and package['name'] == WEB
-            and package['dist-tags']['latest'] == version and registry.CONTROL in package['versions'],
+            and package['dist-tags']['latest'] == version and (context.get('candidate') is True
+                or registry.CONTROL in package['versions']),
             'Unexpected Web dist-tag or registry response')
     tar = f'/{WEB}/-/axiom-{version}.tgz'
     for entry in [package['versions'][version], exact]:

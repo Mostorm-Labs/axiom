@@ -1,13 +1,12 @@
 """Authenticate an original candidate before promotion or same-batch delivery."""
 import hashlib
 import io
-import json
 import re
 import stat
 import zipfile
 
 from tools.release import (batch_manifest, candidate_binding, candidate_evidence, candidate_refs,
-                           recovery_state, trusted_run, version_release)
+                           pagination, recovery_state, trusted_run, version_release)
 
 WORKFLOW = '.github/workflows/sdk-preview-release.yml'
 WEB_JOB = 'web-candidate / Build verified Web candidate'
@@ -66,6 +65,14 @@ def artifact(api, listing, name, run):
     return meta
 
 
+def web_digest(api, job):
+    notes = pagination.collect(api, f"check-runs/{job['id']}/annotations?per_page=100", annotation=True)
+    prefix = 'Verified Web candidate SHA256 '
+    hashes = [n['message'][len(prefix):] for n in notes if n.get('message','').startswith(prefix)]
+    require(len(hashes) == 1 and re.fullmatch('[0-9a-f]{64}',hashes[0]))
+    return hashes[0]
+
+
 def inspect(api, download, name, sha, *, promotion=None, verify_packet=None):
     scope, version, _ = candidate_binding.parse_candidate(name)
     candidate_refs.selected(api, name, sha, promotion)
@@ -89,12 +96,13 @@ def inspect(api, download, name, sha, *, promotion=None, verify_packet=None):
     require(promotion is None or promotion == value)
     if scope == 'full':
         candidate_evidence.verify_jobs(value, run, jobs, len(jobs))
-        job_success(jobs, 'sdk / Build and verify web', [
+        web = job_success(jobs, 'sdk / Build and verify web', [
             'Seal original Web tarball', 'Retain encrypted Web tarball', 'Remove original Web tarball staging'], run)
         job_success(jobs, 'sdk / Verify same-run release evidence (shadow)',
                     ['Verify same-run results without publication credentials'], run)
         job_success(jobs, 'sdk / auto-ready', [], run)
         job_success(jobs, 'sdk / auto-release-sentinel', ['Require verified production and cleanup'], run)
+        web_digest(api, web)
         roles = ('web', 'windows', 'apple', 'metadata', 'protocol', 'npm')
     else:
         job_success(jobs, 'web-candidate / Admit Web candidate', ['Verify Web candidate'], run)
