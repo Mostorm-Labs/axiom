@@ -1,0 +1,46 @@
+name: Recover formal Web notification
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Original formal Web publication run ID
+        required: true
+        type: string
+      operation:
+        description: Retry or record a confirmed delivery observation
+        required: true
+        type: choice
+        options: [notify, delivered, not-delivered]
+
+permissions: {}
+concurrency:
+  group: axiom-formal-publication
+  cancel-in-progress: false
+
+jobs:
+  notify-only:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'Mostorm-Labs/axiom' &&
+      github.repository_id == '1306396623' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.actor == 'luckievan' && github.triggering_actor == github.actor && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    environment: axiom-release-notify
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reconcile or retry Web notification only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WECOM_ROBOTS_KEY: ${{ inputs.operation == 'notify' && secrets.WECOM_ROBOTS_KEY || '' }}
+          CONTROL_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          CONTROL_REF: ${{ fromJSON(toJSON(job)).workflow_ref }}
+        run: python3 -B -m tools.release.web_notice

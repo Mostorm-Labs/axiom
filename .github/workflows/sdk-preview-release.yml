@@ -396,8 +396,10 @@ jobs:
       actions: read
       pull-requests: read
       deployments: read
+      statuses: write
     uses: Mostorm-Labs/axiom/.github/workflows/web-formal.yml@main
     secrets:
       AXIOM_NPM_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+      WECOM_ROBOTS_KEY: ${{ secrets.WECOM_ROBOTS_KEY }}
     with:
       revision: ${{ inputs.reviewed_sha }}
