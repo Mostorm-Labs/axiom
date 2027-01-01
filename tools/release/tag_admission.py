@@ -17,6 +17,7 @@ ENVIRONMENT = "axiom-release-publish"
 FIXED_ENVIRONMENTS = ("axiom-release-preflight", "axiom-release-producer",
                       "axiom-release-verify", ENVIRONMENT, "axiom-release-notify")
 OPTIONAL_ENVIRONMENTS = ("axiom-release-mosapi",)
+TAG_ENVIRONMENT = "axiom-release-promote"
 SEMVER = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 SHA = r"[0-9a-f]{40}"
 
@@ -27,11 +28,12 @@ def require(condition):
 
 
 def protected_environment(info, policies, name=ENVIRONMENT):
-    require(name in FIXED_ENVIRONMENTS + OPTIONAL_ENVIRONMENTS and info["name"] == name and info["can_admins_bypass"] is False)
+    main_only = OPTIONAL_ENVIRONMENTS + (TAG_ENVIRONMENT,)
+    require(name in FIXED_ENVIRONMENTS + main_only and info["name"] == name and info["can_admins_bypass"] is False)
     require(info["deployment_branch_policy"] == {"protected_branches": False, "custom_branch_policies": True})
     require({r["type"] for r in info["protection_rules"]} == {"branch_policy"})
     entries = policies["branch_policies"]
-    expected = {('branch', 'main')} if name in OPTIONAL_ENVIRONMENTS else {('tag', 'v*')}
+    expected = {('branch', 'main')} if name in main_only else {('tag', 'v*')}
     if name in (ENVIRONMENT, 'axiom-release-notify'):
         expected.add(('branch', 'main'))
     if name in ('axiom-release-preflight', ENVIRONMENT, 'axiom-release-notify') and any(

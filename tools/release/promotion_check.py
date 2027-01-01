@@ -1,4 +1,4 @@
-"""Verify original archives on a read-only hosted runner, authorize tags only locally."""
+"""Verify archives once and authenticate the hosted job's receipt before promotion."""
 import hashlib
 import json
 import os
@@ -15,7 +15,7 @@ STEPS = ['Checkout reviewed verification control', 'Verify every original candid
 PREFIX = 'Verified SDK candidate archives SHA256 '
 
 
-def receipt(api, download, name, sha, control, run_id, *, verify_packet=None):
+def receipt(api, download, name, sha, control, run_id, *, verify_packet=None, notes=None):
     # Both sides derive identical expected file hashes (including separate npm and
     # Protocol producer receipts). Only the hosted side downloads the large ZIPs.
     contexts = {}
@@ -25,7 +25,7 @@ def receipt(api, download, name, sha, control, run_id, *, verify_packet=None):
             verify_packet(item, expected)
         contexts[item['name']] = expected
 
-    value, files, packets = candidate_run.inspect(api, download, name, sha, verify_packet=packet)
+    value, files, packets = candidate_run.inspect(api, download, name, sha, verify_packet=packet, notes=notes)
     require(len(contexts) == len(packets) > 0)
     data = dict(control=control, verification_run=run_id, attempt=1, binding=value.annotation(),
                 files=files, packets=packets, contexts=contexts)
@@ -67,7 +67,7 @@ def dispatch(repo, name, sha, control):
     return json.loads(result)['workflow_run_id']
 
 
-def verify(api, download, user, name, sha, control, run_id, *, sleep=time.sleep):
+def verify(api, download, user, name, sha, control, run_id, *, sleep=time.sleep, live=False, notes=None):
     require(type(run_id) is int and run_id > 0)
     print(f'Checking https://github.com/Mostorm-Labs/axiom/actions/runs/{run_id}', flush=True)
     path = 'actions/runs/'+str(run_id)
@@ -75,20 +75,24 @@ def verify(api, download, user, name, sha, control, run_id, *, sleep=time.sleep)
         run = api(path)
         require(run['id'] == run_id and run['path'] == '.github/workflows/'+WORKFLOW
                 and run['repository']['id'] == run['head_repository']['id'] == 1306396623
-                and run['event'] == 'workflow_dispatch' and run['run_attempt'] == 1
+                and run['event'] == ('workflow_run' if live else 'workflow_dispatch') and run['run_attempt'] == 1
                 and run['head_branch'] == 'main' and run['head_sha'] == control
                 and all((run[k]['login'],run[k]['id']) == (user['login'],user['id'])
                         for k in ('actor','triggering_actor')))
-        if run['status'] == 'completed':
+        if live or run['status'] == 'completed':
             break
         sleep(10)
-    require(run['status'] == 'completed' and run['conclusion'] == 'success')
+    # For the automatic route the writer is still running in this same workflow.
+    # Only the isolated verification job must already be complete.
+    require((run['status'], run['conclusion']) ==
+            (('in_progress', None) if live else ('completed', 'success')))
     jobs = recovery_state.items(api, path+'/attempts/1/jobs', 'jobs')
-    require(len(jobs) == 1)
+    if not live:
+        require(all(j['name'] == JOB or j['conclusion'] == 'skipped' for j in jobs))
     job = candidate_run.job_success(jobs, JOB, STEPS, run)
-    notes = pagination.collect(api, f"check-runs/{job['id']}/annotations?per_page=100", annotation=True)
-    value, expected = receipt(api, download, name, sha, control, run_id)
-    matches = [n for n in notes if n['message'].startswith(PREFIX)]
+    annotations = pagination.collect(api, f"check-runs/{job['id']}/annotations?per_page=100", annotation=True)
+    value, expected = receipt(api, download, name, sha, control, run_id, notes=notes)
+    matches = [n for n in annotations if n['message'].startswith(PREFIX)]
     require(len(matches) == 1 and matches[0]['annotation_level'] == 'notice' and matches[0]['message'] == expected)
     current(api, control)
     return value

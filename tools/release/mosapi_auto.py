@@ -17,18 +17,7 @@ from tools.release import (batch_manifest, github_read, mosapi, notification_rec
 
 
 def version_pr_evidence(identity, api):
-    sha = identity['sha']
-    pulls = pagination.collect(api, 'commits/'+sha+'/pulls?per_page=100')
-    if len(pulls) != 1 or type(pulls[0].get('number')) is not int:
-        raise ValueError('Missing or ambiguous version PR')
-    pr = api('pulls/'+str(pulls[0]['number']))
-    head, base = pr['head']['sha'], pr['base']['sha']
-    history = pagination.collect(api, 'actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha='+head+'&per_page=100', 'workflow_runs')
-    gate = version_release.latest_verification({'workflow_runs':history, 'total_count':len(history)}, pr['number'], base)
-    parts = gate['display_title'].split()
-    if len(parts) != 7 or parts[:3] != ['verify', '#'+str(pr['number']), 'main'] or parts[3] != base:
-        raise ValueError('Invalid version PR gate identity')
-    verified_base, verified_pr = version_release.evidence(sha, parts[4], gate['id'], identity['version'], api=api)
+    verified_base, verified_pr = version_release.merged(identity['sha'], identity['version'], api)
     if not tag_admission.version_scope_verified(verified_base, verified_pr['head']['sha']):
         raise ValueError('Version PR scope differs')
 

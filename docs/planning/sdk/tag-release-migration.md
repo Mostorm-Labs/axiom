@@ -1,90 +1,85 @@
-# Promote a verified SDK candidate
+# Release a verified SDK version
 
-Use the reviewed release tools on protected `main` with a clean checkout, a
-repository administrator's existing `gh` login, and read access to
-`npm.nearhub.cc` via the exact token entry in `~/.npmrc` or `NODE_AUTH_TOKEN`.
-Fetch current main before running these commands. The default source is its
-exact GitHub commit. Use `--sha <40-hex-commit>` on `candidate` to pin another
-reviewed commit on main that contains this workflow. Keep the ordinary version
-PR for synchronized version changes. A release uses the selected tree and
-its actual checks. It does not need the old PR's merge or check history.
+The normal release action is an administrator merging one
+[reviewed version PR](../../sdk-version-pr.md) into protected `main` on GitHub.
+Use a two-parent merge. Include the complete SDK version sync and exactly one
+canonical Chinese changelist for the new version. Its reviewed header selects
+`full` or `web`. Finish the [one-time setup](#one-time-configuration-before-enabling-this-workflow)
+first. There is no workstation, second approval, candidate command or formal
+tag command in the normal path.
 
-Prepare the [reviewed Chinese changelist](../../sdk-version-pr.md) with the
-version PR. The candidate uses the exact Git blob from its selected commit
-and retains its canonical body in the verified batch manifest. The operator
-checks the previous publication and highlights any further product changes
-before a new candidate. Review those changes and amend the same file if needed.
-The promotion and recovery paths never refresh the baseline or call an AI.
-Legacy manifests and notification claims keep their original format.
+## From merge to delivery
 
-Choose **one** scope per available npm version. For the full release:
+1. Before merge, the trusted base planner reconstructs the submitted and tested
+   version changes. Only `classify`, `identity` and `pr-gate` run for a pure sync.
+   No Web or native compilation occurs. A missing or malformed note stops a
+   version-only submission before build dispatch. Mixed changes cannot qualify.
+2. A push changing `sdk/version.json` on main wakes `sdk-candidate-verify.yml`.
+   The read-only job checks the push boundaries, exact signed merge, unique
+   same-repository PR, administrator merger, pre-merge gate and its actual
+   jobs, parents and tested tree. It repeats the base reconstruction on Git
+   objects and reads the note from the merged SHA. Direct pushes, squash or
+   rebase merges, reruns and unmerged PRs cannot authorize a release.
+3. The separate main-only writer authenticates the configuration, stable
+   publication baseline, GitHub drafts and published releases, private registry
+   vacancy and tag inventory. It atomically creates `vX.Y.Z-rc.1` or
+   `web-vX.Y.Z-rc.1` and `axiom-slot-X.Y.Z-1` at the exact merge commit.
+   This push starts `sdk-preview-release.yml`. Only this workflow assigns Build.
+4. Its successful first attempt and terminal scope check wake the same
+   `sdk-candidate-verify.yml` via `workflow_run` on protected main. The verifier
+   authenticates the exact candidate run, required jobs, signing and cleanup
+   evidence, and checks the original ZIPs once against the manifest, reviewed
+   notes, producer receipts, bindings and file digests. The writer independently
+   recomputes the expected receipt using only metadata and the small manifest,
+   checks the exact successful hosted verification job and its annotation, then
+   rechecks authority, vacancy, winning candidate and current main. A change to
+   the control tip during a transition stops it. If main advanced during the
+   build, the original must remain an ancestor with identical workflows, release
+   tools, version, note and packaging inputs. The source is never retargeted.
+5. One atomic push creates the corresponding formal annotated tag and next slot.
+   The canonical binding carries the original scope, SHA, run, attempt, Build
+   and manifest SHA-256. Full tags invoke `release-recovery.yml`, publishing
+   the original Web and Protocol npm packages, GitHub Release and single WeCom
+   notice after readback. A successful publisher completion invokes
+   `sdk-mosapi.yml` for the verified mirror. Web tags invoke `web-delivery.yml`
+   for only the original Web npm package and its WeCom notice.
 
-```sh
-python3 -m tools.release.promote candidate v2.12.7-rc.1
-# After the candidate run succeeds
-python3 -m tools.release.promote promote v2.12.7-rc.1
-```
+Both automatic transitions use GitHub-hosted Ubuntu. Neither runs a compiler
+or contacts the signing machines. Both check the two created refs and wait for
+a unique same-repository push run with the exact workflow, tag, SHA, actor,
+attempt and actual receiving job. A tag alone cannot establish success. Check
+the linked run to completion and the separate MosAPI receipt for a full release.
 
-For a different, Web-only version (illustrative):
+## Failure and manual recovery
 
-```sh
-python3 -m tools.release.promote candidate web-v3.1.0-rc.1
-python3 -m tools.release.promote promote web-v3.1.0-rc.1
-```
+Stop and inspect the exact refs, run and channel receipts on a lost response,
+inactive workflow, skipped job, missing run or unconfirmed start. Never move a
+tag, create a slot manually, blindly dispatch production or replay the merge.
+A failed, cancelled or timed-out **candidate build** permits the administrator
+to create the next ordinal after checking vacancy and reviewing any fixes on
+main. Only this case allocates a fresh Build. The same protected completion
+listener handles that new candidate. Keep the changelist current.
 
-After failure, cancellation or timeout, wait for the candidate run to finish.
-Increment the ordinal by one. For a transient issue, pass `--sha <original-commit>`
-to reuse the reviewed source. For a code fix, merge it and fetch main first.
-Either way the new candidate gets a fresh run and Build.
-Run `promote` with that exact candidate name when green. Never rerun build
-jobs, move tags or mix candidates. No version rollback or repeat version PR
-is needed. A pending, successful or superseded candidate cannot be replaced.
-
-Both paths use the existing `sdk-preview-release.yml` run number for Build.
-The suffix selects a candidate. For example, RC 2 in Build 259 produces SDK
-`2.12.7.259` and npm `2.12.7`. Neither the delivery nor recovery run number
-changes the product. A candidate cannot publish or send release notices.
-The terminal job checks the selected scope, actual success and cleanup.
-The Web route verifies Web consumers and a clean installation, retains the
-original tarball and records a digest manifest. It does not build native
-SDKs or publish Protocol, MCP, a GitHub Release or MosAPI.
-
-For both scopes, `promote` dispatches `sdk-candidate-verify.yml` on protected
-main. This read-only GitHub-hosted job verifies the original ZIPs, bindings,
-file hashes and manifest against the successful candidate. It needs no release
-secrets. The operator checks the exact workflow run, actor, control SHA, hosted
-job, steps and receipt against the original candidate, Build, run, attempt,
-manifest and artifact metadata. Only the small manifest ZIP is downloaded
-locally. The operator rechecks the tags and vacancy before the atomic push.
-
-An existing green candidate can use this workflow after it lands on main.
-Keep its tag, SHA and Build. If the local wait was interrupted, append
-`--verification-run <id>` to the same promotion command with the exact check
-run printed by the operator. It must be the same administrator and main tip.
-Never run two promotion processes. If a previous push is uncertain, check
-both protected refs and delivery status first.
-
-The atomic Git push creates the formal annotated tag at the same SHA. The canonical message binds the scope,
-candidate, SHA, run, attempt, Build and manifest SHA-256. Its push invokes only
-`release-recovery.yml` (full) or `web-delivery.yml` (Web). Each rechecks this
-binding before restoring the original files and uploading the verified bytes.
-Only the operator can create tags. No runner receives the administrator login.
-
-If the push response was lost, repeat the same command to inspect existing
-refs. Do not issue an independent workflow dispatch. For a failed delivery
-run, use the **winning candidate name**:
+Use the reviewed tools from a clean, up-to-date main checkout with the existing
+administrator `gh` login and scoped registry read access. If no first tag was
+created, reconcile and verify the exact merged version, gate and protections
+before manual candidate creation. If verification or promotion failed, keep
+the successful candidate. The manual verification dispatch remains read-only.
+Use the exact successful manual check ID with `--verification-run` if interrupted.
+An automatic receipt belongs to its own live run. Do not race a running writer.
+These are separate recovery examples, never a normal sequence.
 
 ```sh
-python3 -m tools.release.promote resume v2.12.7-rc.1
-python3 -m tools.release.promote resume web-v3.1.0-rc.1
+python3 -m tools.release.promote candidate v3.1.0-rc.2 --sha "$REVIEWED_SHA"
+python3 -m tools.release.promote promote web-v3.2.0-rc.1
+python3 -m tools.release.promote resume v3.1.0-rc.2
 ```
 
-This retries only the delivery run on the immutable formal tag. Active or
-successful deliveries are left alone. If no run is visible, inspect the event,
-workflow and environment before taking further action. After promotion,
-never start a new candidate for the same version. Verify package bytes and
-readback, Release assets for full delivery, notification status and the
-separate MosAPI receipt when enabled.
+After formal tag creation, `resume` targets only a failed delivery of that
+winning candidate, reusing the original Build and bytes. Active or successful
+runs are left alone. If a delivery run is missing, investigate the push and
+workflow first. See [same-batch recovery](#same-batch-recovery-and-notification)
+for full publication and either notification path.
 
 ## Build, verify and publish
 
@@ -161,14 +156,14 @@ with the original run, attempt, Build, source, tag, role and SHA-256 digests.
 
 The hosted producer and verifier compare the successful admission step output
 with the current job and runner context. Publisher and recovery jobs authenticate
-the original batch independently. The operator checks the Actions artifact
+the original batch independently. The hosted verifier checks the Actions artifact
 digest, exact members, role binding and file hashes before promotion. A
 different file, tag, attempt or Build stops delivery.
 
 Use source and controls containing this change for a new direct-file candidate.
 Legacy recovery checks out the original source and keeps its pinned age tools
 and key for encrypted artifacts. Preserve existing environment settings and
-recovery keys. No new credential or hosting change is needed.
+recovery keys. The tag credential is isolated from handoff and delivery.
 
 ## Same-batch recovery and notification
 
@@ -222,27 +217,55 @@ manual publication switches.
 
 ## One-time configuration before enabling this workflow
 
-Before the first candidate, install two active repository tag rulesets for
-the selected refs. Restrict creation to the built-in repository administrator
-role (role 5, always bypass for creation only). Forbid updates and deletions
-with no bypass, including administrators. Protect `v*`, `web-v*` and
-`axiom-slot-*` or the corresponding exact refs. Existing exact `v2.12.7`
-rules cover only the formal tag. Keep them and add candidate and slot coverage.
-Each command atomically creates its tag and the next immutable
-`axiom-slot-X.Y.Z-N` tag. Both scopes compete for the same slot. A retry
-and promotion also compete for the same next slot. Losing the race creates
-neither ref. The tool checks protection on the candidate, formal tag and both
-relevant slots. Do not create, remove or advance slot tags manually.
+Keep all existing tag protections. Add two active **repository tag** rulesets
+with exactly `refs/tags/v*`, `refs/tags/web-v*` and `refs/tags/axiom-slot-*`,
+without exclusions. One restricts creation to repository administrators
+(role 5, always bypass for creation only). The other forbids updates and
+deletions with **no bypass**, including administrators. Existing exact-version
+rules do not extend to new releases. Both scopes compete for the same
+immutable slot, as do a retry and promotion. Git pushes two refs atomically
+without force or a sequential fallback.
 
-Enable the Web policies only when needed. The old `v*` pattern matches full
-candidates and formal tags, but excludes `web-v*`. Add that tag pattern only
-to preflight, publish and notify. Leave the branch `main` policies intact for
-recovery. No changes to production settings are made in this PR.
+Create `axiom-release-promote` with only the **branch** `main` allowed, no admin
+bypass and no other protection rules. Do this before enabling the writer.
+The verifier reads its policy before the writer can request the environment.
+Configure the following only in this environment.
+
+- `AXIOM_TAG_PUSH_TOKEN` is an expiring, fine-grained PAT for the designated
+  repository administrator, limited to this repository with Contents read/write
+  and implicit Metadata read. Authorize it for the organization. Grant no
+  Actions, Workflows or Administration write permission. GitHub cannot scope
+  Contents write to tags alone. Protect main and limit access to this credential
+  accordingly. The runner checks the authenticated user ID and current admin
+  role, and never persists the token in checkout or embeds it in a URL.
+- `AXIOM_TAG_AUTHORITY` is a nonsecret environment variable. As that same
+  administrator, run the read-only command below once after reviewing both
+  rulesets. Store its single output line. The pin binds the actor and ruleset
+  IDs, UTC modification times and exact policy. GitHub can hide
+  [bypass lists on metadata-only reads](https://docs.github.com/en/rest/repos/rules#get-a-repository-ruleset).
+  The setup command requires visible lists. Actions checks the pin and any
+  visible lists again. After a ruleset or identity change, review and repin.
+
+```sh
+python3 -m tools.release.tag_authority "$CREATION_RULESET_ID" "$IMMUTABLE_RULESET_ID"
+```
+
+The workflow's own token has only read permissions. GitHub
+[does not start push workflows for GITHUB_TOKEN pushes](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+Use a human administrator merge that produces a real main push. The scoped
+PAT creates both pairs as an authorized user, so the existing admission,
+publisher and MosAPI actor checks still apply. Each push begins a new event
+chain. There is no recursive verification dispatch.
+
+Add `web-v*` as a **tag** policy to preflight, publish and notify before Web
+delivery. Keep existing policies. Check the release environments, repository
+secrets and variables below. No workflow manages any of these settings.
 
 The fixed environments are:
 
 | Environment | Allowed custom deployment policies | Secret or purpose |
 | --- | --- | --- |
+| `axiom-release-promote` | branch `main` | Pinned tag identity and policy described above |
 | `axiom-release-preflight` | tag `v*`, tag `web-v*` for Web | Source and registry admission using repository `AXIOM_NPM_TOKEN` for authenticated reads |
 | `axiom-release-producer` | tag `v*` | Build and stage approved files without publisher credentials |
 | `axiom-release-verify` | tag `v*` | `AXIOM_RELEASE_IDENTITY` only for legacy encrypted artifact verification |
@@ -265,15 +288,13 @@ keep the public recipient as a routing setting and do not load the private key. 
 optional retention variable and check the effective repository cap. The
 registry query uses the existing publication identity, which may have write
 permission; the verified admission step performs only authenticated reads. It is
-passed by name only to the eligible tag admission job and injected into the
-registry query only after source verification. It is never forwarded to builds.
+used for admission and a separate main registry preflight after source verification. It is never forwarded to builds.
 Verify the registry token's scope, the WeCom destination, CI-01 signing certificate and
 platform signing identities without exposing them to build jobs.
 
-When `MOSAPI_ENABLED=true`, also configure `MOSAPI_PRODUCT_ID=659`, the fixed
+Full automatic releases require `MOSAPI_ENABLED=true`, `MOSAPI_PRODUCT_ID=659`, the fixed
 main-only `axiom-release-mosapi` environment and a suitably scoped repository `MOSAPI_TOKEN`.
-The admission validates this optional environment only when enabled; a disabled
-mirror never receives credentials or performs writes. The listener accepts the
+Disabling the mirror stops new automatic full tag creation. Web-only releases ignore it. The listener accepts the
 new completed publisher or exact successful recovery, rechecks the candidate binding,
 run/attempt, tag, batch manifest, asset digests and completed publisher before
 exposing its token, and verifies eight downloaded files before delivery. A
@@ -295,13 +316,13 @@ candidate code repository administration access.
 Keep real tag creation, update and deletion protections and the trusted main
 branch controls. Ensure the Actions identity cannot bypass tag protection: the
 GitHub release-create API can create a missing tag, and before/after tag checks
-cannot make the API operation atomic. The operator checks the rules again before promotion. No external policy service, administrator API token, per-release
-approval, per-version environment or handoff receipt is required by the new
-path.
+cannot make the API operation atomic. The tag writer checks its pinned policies before each transaction.
 
 ## Verification and rollback
 
-Run the Python release and CI test suites, Node routing tests, actionlint and
+The hosted PR release suite exercises both events with synthetic API responses,
+real ZIPs and disposable bare Git repositories. The routing tests evaluate the
+workflow predicates. Run the Python release and CI suites, Node tests, actionlint and
 historical classifier replay locally. Synthetic tests use fake GitHub, registry
 and webhook transports and cannot prove live GitHub environment behavior,
 private registry permissions, hosted/self-hosted capacity, real platform

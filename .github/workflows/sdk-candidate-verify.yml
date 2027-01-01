@@ -1,5 +1,11 @@
 name: Verify SDK candidate originals
 on:
+  push:
+    branches: [main]
+    paths: [sdk/version.json]
+  workflow_run:
+    workflows: [Axiom SDK and demo release]
+    types: [completed]
   workflow_dispatch:
     inputs:
       candidate:
@@ -16,34 +22,85 @@ permissions:
   contents: read
   actions: read
   checks: read
+  pull-requests: read
+  deployments: read
+
+concurrency:
+  group: sdk-control-${{ github.event_name }}-${{ github.event.workflow_run.id || github.run_id }}
+  cancel-in-progress: false
+
+env:
+  MOSAPI_ENABLED: ${{ vars.MOSAPI_ENABLED }}
+  MOSAPI_PRODUCT_ID: ${{ vars.MOSAPI_PRODUCT_ID }}
+  AXIOM_RELEASE_RECIPIENT: ${{ vars.AXIOM_RELEASE_RECIPIENT }}
 
 jobs:
   verify:
     name: Verify original SDK packets
     if: >-
       github.repository == 'Mostorm-Labs/axiom' && github.repository_id == '1306396623' &&
-      github.ref == 'refs/heads/main' && github.ref_protected && github.sha == inputs.control &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.event.repository.default_branch == 'main' &&
       github.workflow_sha == github.sha && github.run_attempt == 1 && github.actor == github.triggering_actor &&
-      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/sdk-candidate-verify.yml@refs/heads/main'
+      github.workflow_ref == 'Mostorm-Labs/axiom/.github/workflows/sdk-candidate-verify.yml@refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && github.sha == inputs.control) ||
+       (github.event_name == 'push' && !github.event.forced && !github.event.deleted && !github.event.created) ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.id == 1306396623 &&
+        github.event.workflow_run.path == '.github/workflows/sdk-preview-release.yml' &&
+        github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.run_attempt == 1 &&
+        contains(github.event.workflow_run.head_branch, '-rc.')))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      candidate: ${{ steps.verify.outputs.candidate }}
+      revision: ${{ steps.verify.outputs.revision }}
+      version: ${{ steps.verify.outputs.version }}
     steps:
       - name: Checkout reviewed verification control
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
+        with: &control
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /tools/
-            /sdk/version.json
-            /sdk/release-plan.json
-            /deps.lock.json
-            /semantic-sdk.lock.json
-            /r1-full-skia-sdk.lock.json
       - name: Verify every original candidate archive
+        id: verify
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: ${{ inputs.candidate }}
           REVISION: ${{ inputs.revision }}
-        run: python3 -m tools.release.promotion_check
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            exec python3 -m tools.release.promotion_check
+          fi
+          python3 -m tools.release.hosted_promotion verify
+
+  promote:
+    name: Create protected SDK tags
+    needs: verify
+    if: >-
+      needs.verify.result == 'success' && github.event_name != 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: axiom-release-promote
+    concurrency:
+      group: sdk-tag-${{ needs.verify.outputs.version }}
+      cancel-in-progress: false
+    env:
+      CANDIDATE: ${{ needs.verify.outputs.candidate }}
+      REVISION: ${{ needs.verify.outputs.revision }}
+    steps:
+      - name: Checkout protected main control
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: *control
+      - name: Check the publication baseline and registry vacancy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+        run: python3 -m tools.release.hosted_promotion registry
+      - name: Authenticate the decision, push atomically and confirm the receiving job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AXIOM_TAG_AUTHORITY: ${{ vars.AXIOM_TAG_AUTHORITY }}
+          AXIOM_TAG_PUSH_TOKEN: ${{ secrets.AXIOM_TAG_PUSH_TOKEN }}
+        run: python3 -m tools.release.hosted_promotion create

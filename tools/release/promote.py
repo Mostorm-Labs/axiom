@@ -1,4 +1,4 @@
-"""Trusted local operator. No runner receives the operator's GitHub credentials."""
+"""Shared immutable Git operations and the local administrator recovery entry."""
 import argparse
 import hashlib
 import json
@@ -85,18 +85,68 @@ def protected(api, names):
             raise ValueError('Missing administrator creation or immutable rule for ' + name)
 
 
-def push_pair(remote, sha, name, message, decision, *, cwd=None):
+def push_pair(remote, sha, name, message, decision, *, cwd=None, token=None):
     """An append-only slot is consumed by either the next candidate or promotion."""
     refs = []
+    env = None
+    if token is not None:
+        require(remote == REMOTE and token)
+        env = dict(PATH=os.environ['PATH'], HOME=os.environ['HOME'], GIT_TERMINAL_PROMPT='0',
+                   GIT_COMMITTER_NAME='Axiom release', GIT_COMMITTER_EMAIL='release@users.noreply.github.com')
     for label, body in ((name, message), (candidate_refs.slot(decision), decision.encode())):
-        tagger = subprocess.check_output(['git','var','GIT_COMMITTER_IDENT'],cwd=cwd,text=True).strip()
+        tagger = subprocess.check_output(['git','var','GIT_COMMITTER_IDENT'],cwd=cwd,text=True,env=env).strip()
         data = f'object {sha}\ntype commit\ntag {label}\ntagger {tagger}\n\n{body}\n'
-        oid = subprocess.check_output(['git','mktag'],cwd=cwd,input=data,text=True).strip()
+        oid = subprocess.check_output(['git','mktag'],cwd=cwd,input=data,text=True,env=env).strip()
         refs.append(oid+':refs/tags/'+label)
     # No fallback to sequential pushes, no forced ref replacement. A lost response
     # is reconciled by a fresh read of both immutable tags on the next invocation.
+    if env is not None:
+        env['GH_TOKEN'] = token
     subprocess.run(['git','-c','credential.helper=','-c','credential.https://github.com.helper=!gh auth git-credential',
-                    'push','--atomic','--no-follow-tags',remote,*refs],cwd=cwd,check=True)
+                    'push','--atomic','--no-follow-tags',remote,*refs],cwd=cwd,check=True,env=env)
+
+
+def delivery_workflow(scope):
+    require(scope in ('full', 'web'))
+    return 'release-recovery.yml' if scope == 'full' else 'web-delivery.yml'
+
+
+def observe_push(api, decision, user, *, sleep=time.sleep):
+    """Wait for GitHub to actually start the intended workflow. Never redispatch a lost push."""
+    full = decision.scope == 'full'
+    if decision.phase == 'candidate':
+        name, workflow = decision.candidate, 'sdk-preview-release.yml'
+        job_name = 'shadow-admission / admission' if full else 'web-candidate / Admit Web candidate'
+    else:
+        name, workflow = candidate_refs.public_name(decision.candidate), delivery_workflow(decision.scope)
+        job_name = 'Resume same-batch publication' if full else 'Publish Web candidate'
+    path = f'actions/workflows/{workflow}/runs?event=push&head_sha={decision.sha}'
+    for _ in range(36):
+        runs = [r for r in recovery_state.items(api, path, 'workflow_runs') if r['head_branch'] == name]
+        require(len(runs) <= 1)
+        if runs:
+            run, = runs
+            require(run['event'] == 'push' and run['path'] == '.github/workflows/'+workflow
+                    and run['run_attempt'] == 1 and run['head_sha'] == decision.sha
+                    and run['repository']['id'] == run['head_repository']['id'] == 1306396623
+                    and all((run[k]['id'], run[k]['login']) == (user['id'], user['login'])
+                            for k in ('actor', 'triggering_actor')))
+            jobs = recovery_state.items(api, f"actions/runs/{run['id']}/attempts/1/jobs", 'jobs')
+            selected = [j for j in jobs if j['name'] == job_name]
+            require(len(selected) <= 1)
+            if selected:
+                job, = selected
+                require(job['run_id'] == run['id'] and job['run_attempt'] == 1 and job['head_sha'] == decision.sha)
+                if (job['status'] == 'in_progress' or job['conclusion'] == 'success'):
+                    require(job['runner_group_name'] == 'GitHub Actions' and 'ubuntu-24.04' in job['labels']
+                            and run['status'] in ('in_progress', 'completed')
+                            and run['conclusion'] in (None, 'success'))
+                    print(f"Started {workflow} for {name}: https://github.com/{REPO}/actions/runs/{run['id']}")
+                    return run['id']
+                require(job['status'] != 'completed')
+            require(run['status'] != 'completed')
+        sleep(5)
+    raise ValueError(f'{name} exists but {workflow} start is unconfirmed. Inspect the push before recovery.')
 
 
 def coordinates(sha, version, scope):
@@ -177,6 +227,7 @@ def main():
         coordinates(sha,version,scope)
         push_pair(REMOTE,sha,name,decision.encode(),decision)
         candidate_refs.selected(api,name,sha)
+        observe_push(api,decision,user)
         print('Candidate created:',name,sha)
         return
     require(args.operation=='promote')
@@ -189,12 +240,13 @@ def main():
     candidate_refs.selected(api,name,sha)
     push_pair(REMOTE,sha,public,value.annotation(),decision)
     require(candidate_refs.promoted(api,public,sha)==value)
+    observe_push(api,decision,user)
     print('Promoted',name,'to',public,'Build',value.build)
 
 
 def resume(value):
     tag = candidate_refs.public_name(value.candidate)
-    workflow = 'release-recovery.yml' if value.scope=='full' else 'web-delivery.yml'
+    workflow = delivery_workflow(value.scope)
     runs = recovery_state.items(api,'actions/workflows/'+workflow+'/runs?event=push&head_sha='+value.sha,
                                 'workflow_runs')
     relevant = [r for r in runs if r['head_branch']==tag and r['head_sha']==value.sha]
