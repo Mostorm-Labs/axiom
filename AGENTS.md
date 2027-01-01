@@ -254,6 +254,14 @@ artifacts over downloading or compiling a new copy.
 
 ## SDK versioning and publication
 
+When preparing an SDK version PR, follow [the Chinese changelist procedure](docs/sdk-version-pr.md).
+Run `python3 -m tools.release.changelist prepare X.Y.Z --scope full` (or `--scope web`)
+against the selected main source. Read the actual diff, contracts and tests, write and
+review the Chinese product changes, then use the printed pinned command with your draft.
+Include only the resulting `docs/release-notes/X.Y.Z.md` and exact version sync.
+Keep the existing note on a retry and review subsequent product changes. Do not
+publish, send messages, or edit a released version as part of preparation.
+
 Follow `sdk/VERSIONING.md`. Product/SDK/API display `X.Y.Z.Build`; `X.Y.Z` follows
 SemVer compatibility: X for breaking public API changes, Y for backward-compatible
 features/deprecations, Z for backward-compatible fixes/performance/security work.

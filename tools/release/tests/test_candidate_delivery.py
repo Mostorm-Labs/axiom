@@ -240,7 +240,9 @@ class CandidateDelivery(unittest.TestCase):
         self.paths['check-runs/82/annotations?per_page=100'] = [{'message':'Verified Web candidate SHA256 '+'f'*64}]
         note = web_notice.changelist.Notes('web', '3.1.0', '3.0.0', 'b'*40, self.sha, body)
         with patch.object(web_notice.changelist, 'at', return_value=note) as original:
-            identity = web_notice.publication('43', self.api, recovery=False)
+            identity = web_notice.publication('43', self.api, recovery=False, package_digest='f'*64)
+            with self.assertRaises(ValueError):
+                web_notice.publication('43', self.api, recovery=False, package_digest='e'*64)
             publisher.update(status='completed', conclusion='failure')
             self.paths['actions/artifacts/1']['expired'] = True
             recovered = web_notice.publication('43', self.api, recovery=True)

@@ -22,7 +22,8 @@ class RecoverReleaseTests(unittest.TestCase):
                     'GITHUB_OUTPUT':str(self.root/'output')}
 
     def test_original_batch_is_used_and_staging_removed(self):
-        payload = {'files':{'fixture':'a'*64}, 'artifacts':{}}
+        self.identity['ref'] += '-rc.1'
+        payload = {'files':{'fixture':'a'*64}, 'artifacts':{}, 'changelist':'**新增**\n- Web 支持缩放。'}
         coordinates = {registry_preflight.WEB:'3.1.0', registry_preflight.PROTOCOL:'3.1.0'}
         with patch.dict(os.environ, self.env, clear=True), \
                 patch.object(recover_release.recovery_admission, 'event_from_environment', return_value={}), \
@@ -34,6 +35,7 @@ class RecoverReleaseTests(unittest.TestCase):
                 patch.object(recover_release.auto_release, 'deliver', return_value=(77,'c'*64)) as deliver:
             recover_release.main(os.environ)
             self.assertEqual(deliver.call_args.kwargs['identity']['run'], 42)
+            self.assertEqual(deliver.call_args.kwargs['identity']['changelist'], payload['changelist'])
             self.assertEqual(os.environ['AXIOM_BUILD_NUMBER'], '250')
             self.assertEqual(os.environ['INCLUDE_MCP'], 'false')
             self.assertFalse((self.root/'axiom-publication-99').exists())

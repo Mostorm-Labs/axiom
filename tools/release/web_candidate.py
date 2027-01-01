@@ -72,7 +72,8 @@ def main(e, role):
             candidate_npm.publish_web(value,files,packets['npm'],Path(tmp),api=reader.api)
         print('Verified original Web candidate',value.version,value.build,value.run)
         return
-    identity = web_notice.publication(e['GITHUB_RUN_ID'],reader.api,recovery=False)
+    identity = web_notice.publication(e['GITHUB_RUN_ID'], reader.api, recovery=False,
+                                      package_digest=files[f'mostorm-axiom-{value.version}.tgz'])
     require((identity['run'], identity['version'], identity['sha'], identity['build']) ==
             (value.run, value.version, value.sha, value.build))
     store = notification_status.NotificationStatus(e['GH_TOKEN'],value.sha,value.run)

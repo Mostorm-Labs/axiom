@@ -9,6 +9,11 @@
 > environment and a tag/batch-bound journal; repeat deliveries reuse confirmed
 > receipts. Ambiguous uploads stop for reconciliation. The new path uses the
 > release workflow's single WeCom notification and does not send another.
+> For candidates with [reviewed notes](sdk-version-pr.md), the listener reads
+> the promoted manifest and checks the GitHub body. Both existing description
+> locales carry the same Chinese text and the original release URL below it.
+> A mismatch on CMS readback stops delivery and keeps the update receipt.
+> Historical batches keep their URL-only descriptions.
 > The per-tag environment and first-attempt instructions below describe the
 > historical legacy path only. See the [migration guide](planning/sdk/tag-release-migration.md).
 

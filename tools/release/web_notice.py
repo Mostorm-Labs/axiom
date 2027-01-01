@@ -20,7 +20,7 @@ def require(ok):
         raise ValueError('Unverified Web notification')
 
 
-def publication(run_id, api, *, recovery):
+def publication(run_id, api, *, recovery, package_digest=None):
     require(isinstance(run_id, str) and re.fullmatch('[1-9][0-9]*', run_id))
     run = api('actions/runs/' + run_id)
     if run.get('path') == '.github/workflows/web-delivery.yml':
@@ -55,10 +55,14 @@ def publication(run_id, api, *, recovery):
         notes = changelist.at(sha, winner.version, 'web', historical=True)
         if notes:
             from tools.release import candidate_npm
-            jobs = recovery_state.items(api, f'actions/runs/{winner.run}/attempts/1/jobs', 'jobs')
-            producer, _ = candidate_run.web_job(jobs, original, full=False)
-            digest = candidate_run.web_digest(api, producer)
-            data = candidate_npm.web_manifest(winner.candidate, sha, winner.run, winner.build, digest, notes.body)
+            # Only recovery has checks:read. The normal notifier already
+            # verified the tarball digest in candidate_run.inspect().
+            if recovery:
+                jobs = recovery_state.items(api, f'actions/runs/{winner.run}/attempts/1/jobs', 'jobs')
+                producer, _ = candidate_run.web_job(jobs, original, full=False)
+                package_digest = candidate_run.web_digest(api, producer)
+            require(isinstance(package_digest, str) and re.fullmatch('[0-9a-f]{64}', package_digest))
+            data = candidate_npm.web_manifest(winner.candidate, sha, winner.run, winner.build, package_digest, notes.body)
             require(hashlib.sha256(data).hexdigest() == winner.manifest_sha256)
             identity['changelist'] = notes.body
         return identity

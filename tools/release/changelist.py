@@ -32,15 +32,9 @@ def revision(ref):
     return notes.git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
 
 
-def ancestor(base, tip):
-    if not all(re.fullmatch(notes.SHA, value) for value in (base, tip)):
-        raise ValueError("需要确切的 Git 提交")
-    notes.git("merge-base", "--is-ancestor", base, tip)
-
-
 def product_paths(base, tip, scope):
     """Narrow the review, never infer product behavior from commit subjects."""
-    ancestor(base, tip)
+    notes.ancestor(base, tip)
     paths = notes.git("diff", "--name-only", "-z", "--no-renames", base, tip, "--").decode().split("\0")
     inputs = ("runtime/", "schema/", "assets/", "sdk/api/", "sdk/web/", "sdk/common/", "demos/web/")
     if scope == "full":
@@ -79,7 +73,7 @@ def changes(base, tip, scope):
 def prepare(version, scope, source, *, draft=None, base=None):
     target = Path(notes.path(version))
     sha = revision(source)
-    ancestor(sha, revision("origin/main"))
+    notes.ancestor(sha, revision("origin/main"))
     if target.exists() or target.is_symlink():
         if target.is_symlink() or not target.is_file():
             raise ValueError("目标说明不是普通文件")
@@ -90,7 +84,7 @@ def prepare(version, scope, source, *, draft=None, base=None):
             raise ValueError("不会覆盖已有说明，请在原文件审改")
         return
     previous, start = baseline(scope)
-    ancestor(start, sha)
+    notes.ancestor(start, sha)
     print(f"{scope}  {previous}@{start} → {version}@{sha}")
     if draft is None:
         print("请 AI 阅读实际 diff、公开契约及相关验证，按 ## 新增、## 优化、## 修复、## 升级说明分组。"
@@ -124,7 +118,7 @@ def check_candidate(sha, version, scope, previous):
         return
     if (current.baseline, current.base) != baseline(scope):
         raise ValueError("正式版基线已变，请先重新核对更新说明")
-    ancestor(current.base, current.source)
+    notes.ancestor(current.base, current.source)
     print("本轮沿用已审说明，若有新增产品变化，请先补充并合入。\n" + current.body)
     changes(current.source, sha, scope)
 

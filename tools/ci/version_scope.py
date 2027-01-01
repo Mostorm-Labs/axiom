@@ -129,7 +129,9 @@ def reconstructed(paths, old, new, *, patch_only=False):
             if (set(paths) != files | {note} or changelist.git("ls-tree", old, "--", note)
                     or mcp[0] != mcp[1]):
                 return set()
-            changelist.at(new, sdk[1])
+            reviewed = changelist.at(new, sdk[1])
+            changelist.ancestor(reviewed.base, reviewed.source)
+            changelist.ancestor(reviewed.source, old)
             for path in CANDIDATES - files:
                 source = blob(old, path)
                 if render(path, source, sdk, mcp) != source:

@@ -30,7 +30,7 @@ and missing, stale or mismatched receipts. PR outputs cannot enter a release.
 | MCP implementation | MCP against the same-run Web SDK. Live transport and wire inputs additionally exercise RNW |
 | Platform code | Owning platform, relevant RN adapter and platform checks. Windows DLL plus RNW uses one graph with two components |
 | Documentation | Documentation and whitespace checks |
-| Exact SDK version PR | Static version, declaration, lock and registry-coordinate validation on Linux |
+| Exact SDK version PR | Static version, declaration, lock and registry-coordinate validation on Linux, plus the matching reviewed changelist in both submitted and merged trees |
 | Workflow or routing code | Workflow lint and boundary tests, plus release tests or affected consumers as applicable |
 
 Replay using the repository root and both commit objects.
