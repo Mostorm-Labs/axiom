@@ -32,11 +32,27 @@ int main(){try{
  call({{"command","control"},{"kind","tool"},{"value",2}});
  std::uint64_t time=1000000;
  for(unsigned phase:{0U,1U,2U}){time+=10000000;call({{"command","pointer"},{"source",1},{"pointer",1},{"timestampNs",time},{"phase",phase},{"x",20+phase*10},{"y",40}});}
+ // A table at the head can commit immediately to focus its editor. Keep real work ahead of it.
+ auto& core=runtime::RuntimePlatformAccess::core(*session.composition());auto& editor=core.qualificationRuntime();
+ semantic::ObjectRecord shape;
+ shape.id=foundation::ObjectId::fromUint64(900001);
+ shape.kind=semantic::ObjectKind::kShape;
+ shape.kind_version=1;
+ shape.content=semantic::ShapeContent{1,20,20};
+ require(editor.enqueuePendingCreate({shape}),"pending shape before table");
  const auto table=call({{"command","table"},{"action","create"},{"generation","0"},{"rows",2},{"columns",2},{"x",80},{"y",80}});require(table.contains("pendingToken"),"pending table ticket");
  auto token=table.at("pendingToken");require(token.at("runtimeInstance")!="0","valid pending owner");
  auto receipt=token;receipt["command"]="pendingReceipt";require(call(receipt).at("done")==false,"premature terminal");
 
- auto& core=runtime::RuntimePlatformAccess::core(*session.composition());auto& editor=core.qualificationRuntime();editor.serviceCpuPendingErases();editor.serviceCpuPendingErases();
+ runtime::DocumentSnapshotRequest snapshot;
+ snapshot.expectedSemanticGeneration=editor.semanticGeneration().value();
+ snapshot.recoveryFrontier={8,1,16,1,24,0};
+ require(session.composition()->captureDocumentSnapshot(snapshot).status==runtime::DocumentSnapshotStatus::kBusy,
+         "snapshot admitted while a local operation is pending");
+ const auto busy=session.call(sdk::Json{{"command","snapshot"},{"generation",std::to_string(snapshot.expectedSemanticGeneration)},
+     {"documentRevision","0"},{"recoveryFrontier",snapshot.recoveryFrontier}}.dump());
+ require(sdk::Json::parse(busy).at("code")=="BUSY","pending operation must block at the SDK boundary");
+ editor.serviceCpuPendingErases();editor.serviceCpuPendingErases();
  require(call(receipt).at("done").is_boolean(),"pending ticket changed under presentation");
  token["lifetimeGeneration"]="999";token["command"]="pendingReceipt";const auto stale=sdk::Json::parse(session.call(token.dump()));require(!stale.at("ok").get<bool>(),"foreign pending lifetime accepted");
  call({{"command","data"},{"action","attach"},{"capacity",32}});
@@ -44,6 +60,13 @@ int main(){try{
  const auto create=call({{"command","table"},{"action","create"},{"generation",std::to_string(editor.semanticGeneration().value())},{"rows",1},{"columns",1},{"x",120},{"y",120}});
  for(unsigned n=0;n<16&&core.cpuPendingFacts().pending;++n)editor.serviceCpuPendingErases();
  require(core.cpuPendingFacts().pending==0,"publication setup pending");
+ const auto cell=call({{"command","text"},{"action","snapshot"}}).at("value");
+ if(cell.at("phase")!=0)
+   call({{"command","text"},{"action","intent"},{"intent",{{"kind",2},{"clientId","17"},{"requestId","1"},
+         {"target",cell.at("target")},{"token",cell.at("token")}}}});
+ snapshot.expectedSemanticGeneration=editor.semanticGeneration().value();
+ require(session.composition()->captureDocumentSnapshot(snapshot).status==runtime::DocumentSnapshotStatus::kCaptured,
+         "retained committed packets must not block capture");
  auto packet=call({{"command","data"},{"action","next"}});require(!packet.at("value").is_null(),"actual publication packet");
  const auto closing=sdk::Json::parse(session.call(sdk::Json{{"command","close"}}.dump()));require(!closing.at("ok").get<bool>()&&closing.at("code")=="PUBLICATION_PENDING","publication barrier");
  const auto preflight=call({{"command","cpuPending"},{"action","closePreflight"}});require(preflight.at("ok").get<bool>(),"readonly preflight during publicationclosing");

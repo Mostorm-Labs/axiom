@@ -37,7 +37,7 @@ operation authorization.
 
 In either read-only mode, local document writes, undo and redo reject with
 `PERMISSION_DENIED` through SDK commands and do not consume history. Navigation,
-readback, snapshot restore, resource delivery and explicitly submitted external
+readback, snapshot capture and restore, resource delivery and explicitly submitted external
 remote/replay operations remain available. Selection is local; the host decides
 whether to share it. `copySelection()` retains its existing permission and object
 checks; the host decides whether to transfer its returned bytes to a clipboard.
@@ -880,6 +880,12 @@ the supplied fields into the current single-object/future-object appearance.
 Connector routing defaults to orthogonal; a clear aligned route can contain one
 straight segment. Programmatic Sticky/Connector creation accepts an optional
 Id128, otherwise the JS application layer generates a UUID.
+
+In all three interaction modes, `captureSnapshot` reads the committed document
+without local selection or temporary overlays. The host decides whether to allow
+export or duplication. Capture leaves history, selection and the outbound queue
+unchanged. An active text editor or pointer gesture can block capture. Finish or
+cancel the interaction explicitly before taking a checkpoint.
 
 Snapshots require the data owner's `generation`, exact decimal `documentRevision`
 and canonical `recoveryFrontier`. The returned bytes and `checkpointDigest` are

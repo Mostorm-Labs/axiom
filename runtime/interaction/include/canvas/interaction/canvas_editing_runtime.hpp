@@ -244,6 +244,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::map<foundation::ObjectId,TemporaryObjectContourCache> temporaryObjectContours_;
   [[nodiscard]] bool temporaryHighlightTargets(foundation::ObjectId) const noexcept;
   void refreshTemporaryBounds();
+  [[nodiscard]] bool canonicalAccessReady() const noexcept;
+  [[nodiscard]] bool sceneAndInputIdle() const noexcept;
   [[nodiscard]] bool idleBrushTool() const noexcept;
   [[nodiscard]] bool presentViewportChange(std::uint64_t previousGeneration) noexcept;
   [[nodiscard]] bool invalidateViewportChange(std::uint64_t previousGeneration) noexcept;
@@ -436,7 +438,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
         semanticObjects_.size() != 0U || submittedOperationCount_ != 0U) return false;
     operationNamespace_ = origin; operationNamespaceBound_ = true; return true;
   }
-  [[nodiscard]] bool snapshotCaptureReady() const noexcept { return textReady(); }
+  [[nodiscard]] bool snapshotCaptureReady() const noexcept;
   // Startup-only diagnostic policy for the owned canonical and preview renderers.
   [[nodiscard]] bool configureInitialRenderCache(const render::RenderCacheOptions&) noexcept;
   [[nodiscard]] const render::RenderCacheOptions& renderCacheOptions() const noexcept {

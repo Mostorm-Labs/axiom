@@ -92,7 +92,10 @@ semantic Operation and dormant-corner snapshots require compatible readers.
   explicit eligible list. Unknown permissions reject. Local single-user permission
   must be configured explicitly. Excluded objects and stale observations are
   preserved in readback and receipts.
-- Snapshot capture uses externally supplied checkpoint revision/frontier. Restore
+- Snapshot capture reads committed state in `view`, `inspect` and `edit` using
+  the externally supplied checkpoint revision/frontier. The host authorizes
+  export. Capture excludes local selection and temporary overlays, preserves
+  history and pending operation custody, and never finishes text editing. Restore
   creates a new owner and verifies the checkpoint binding; History is not restored.
   Remote operations go through the canonical remote owner and do not echo as local
   changes. Operation bytes delivered to JS are owned copies.
