@@ -78,15 +78,30 @@ def main(environ):
             raise ValueError('Notification checkout differs from original source')
         publisher = dict(run=event['run_id'], attempt=event['attempt'], sha=event['control_sha'],
                          job='Resume same-batch publication', step='Resume and read back the exact original batch')
-    files = json.loads(environ['DELIVERY_FILES'])['files']
+    payload = json.loads(environ['DELIVERY_FILES'])
+    identity = batch_manifest.with_notes(identity, payload)
+    files = payload['files']
     release_id = int(environ['RELEASE_ID'])
     digest = environ['MANIFEST_DIGEST']
     store = notification_status.NotificationStatus(token, identity['sha'], identity['run'])
     def published(candidate, item, manifest):
         return verify(identity=candidate, facts=facts, files=files, release_id=item, manifest_digest=manifest,
                       api=reader.api, artifact_bytes=reader.artifact, asset_bytes=reader.asset, publisher=publisher)
-    # Finish all fallible rendering before making an at-most-once claim.
-    # Git and gh do not receive the webhook key.
+    content = message(identity, environ)
+    outcome = notification_guard.send_once(identity=identity, facts=facts, manifest_digest=digest,
+        release_id=release_id, verify_published=published, claims=store.claims,
+        claim=lambda context:store.write(context, 'pending'), send=lambda:wecom_release.send_message(key, content),
+        complete=lambda context:store.write(context, 'success'), reject=lambda context:store.write(context, 'failure'))
+    if outcome == 'delivery-unknown':
+        raise ValueError('Previous notification delivery is unknown')
+    print('Release notification accepted or already recorded')
+
+
+def message(identity, environ):
+    # Finish all fallible formatting before the claim. Only historical releases
+    # use the original Git/gh history lookup, without the webhook key.
+    if 'changelist' in identity:
+        return wecom_release.formal_message(identity, 'full')
     secret = os.environ.pop('WECOM_ROBOTS_KEY', None)
     try:
         message_env = dict(environ, CHANNEL='full')
@@ -99,13 +114,7 @@ def main(environ):
             os.environ['WECOM_ROBOTS_KEY'] = secret
     if not message or len(message.encode('utf-8')) > wecom_release.MAX_MARKDOWN_BYTES:
         raise ValueError('Invalid notification content')
-    outcome = notification_guard.send_once(identity=identity, facts=facts, manifest_digest=digest,
-        release_id=release_id, verify_published=published, claims=store.claims,
-        claim=lambda context:store.write(context, 'pending'), send=lambda:wecom_release.send_message(key, message),
-        complete=lambda context:store.write(context, 'success'), reject=lambda context:store.write(context, 'failure'))
-    if outcome == 'delivery-unknown':
-        raise ValueError('Previous notification delivery is unknown')
-    print('Release notification accepted or already recorded')
+    return message
 
 
 if __name__ == '__main__':

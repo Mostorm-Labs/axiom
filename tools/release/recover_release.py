@@ -6,7 +6,7 @@ import re
 import shutil
 import subprocess
 
-from tools.release import (auto_release, github_draft, github_read, github_upload, local_delivery,
+from tools.release import (auto_release, batch_manifest, github_draft, github_read, github_upload, local_delivery,
                            recovery_admission, recovery_payload, registry_preflight)
 
 
@@ -29,6 +29,7 @@ def main(environ):
     include_mcp = registry_preflight.MCP in coordinates
     payload, metadata = recovery_payload.collect(identity=identity, facts=facts, include_mcp=include_mcp,
                                                   api=reader.api, artifact_bytes=reader.artifact)
+    identity = batch_manifest.with_notes(identity, payload)
     os.environ['AXIOM_BUILD_NUMBER'] = str(identity['build'])
     os.environ['INCLUDE_MCP'] = str(include_mcp).lower()
     os.environ['METADATA'] = metadata

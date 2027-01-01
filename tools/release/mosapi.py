@@ -299,11 +299,28 @@ def recheck_automatic(folder, tag):
     release['assets'] = recovery_state.items(reader.api, 'releases/'+str(release['id'])+'/assets')
     manifest = json.loads((folder/'release.json').read_text())
     verify_files(folder, release, tag, sha, manifest['buildNumber'], verified_tag=True)
+    receipt = json.loads((folder/'automatic').read_text())
+    if receipt is True:
+        return None
+    body = receipt['changelist']
+    require(digest(release['body'].encode()) == receipt['body_sha256']
+            and release['body'].startswith(body + '\n\n'), 'Changed release notes')
+    return body
+
+
+def descriptions(tag, body):
+    content = wc.REPO_URL + '/releases/tag/' + tag
+    if body is not None:
+        from tools.ci import changelist
+        content = changelist.checked(body, 'full') + '\n\n' + content
+    require(len(content.encode('utf-8')) <= 4096, 'MosAPI description exceeds delivery budget')
+    return [dict(locale=lang, content=content) for lang in ('en-us', 'zh-cn')]
 
 
 def update(folder, tag, journal, *, fixed=False):
     require_new_tag(tag, legacy=not fixed)
-    if fixed: recheck_automatic(folder, tag)
+    body = recheck_automatic(folder, tag) if fixed else None
+    localized = descriptions(tag, body)
     bearer(os.getenv('MOSAPI_TOKEN', ''))
     product = os.getenv('MOSAPI_PRODUCT_ID')
     require(product == '659', 'Expected MOSAPI_PRODUCT_ID=659')
@@ -324,12 +341,15 @@ def update(folder, tag, journal, *, fixed=False):
     payload = dict(slug=slug, version=tag, state='alpha', type='optional', otaFiles=files,
                    date=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                    products=dict(disconnect=[], connect=[dict(id=int(product), position=dict(end=True))]),
-                   descriptions=[dict(locale=lang, content=wc.REPO_URL + '/releases/tag/' + tag)
-                                 for lang in ('en-us', 'zh-cn')], imgFiles=[], extFiles=[])
+                   descriptions=localized, imgFiles=[], extFiles=[])
     require(existing_update(tag) == prior, 'CMS changed during delivery')
     record = journal.once('update', lambda: request('updates', json.dumps(dict(data=payload)).encode())['data']['id'])
-    result = request(f'updates/{record}?populate[otaFiles][populate]=*&populate[products]=*')['data']
+    fields = '&populate[descriptions]=*' if body is not None else ''
+    result = request(f'updates/{record}?populate[otaFiles][populate]=*&populate[products]=*' + fields)['data']
     attrs = result['attributes']
+    if body is not None:
+        require(sorted((d['locale'], d['content']) for d in attrs.get('descriptions', []))
+                == sorted((d['locale'], d['content']) for d in localized), 'MosAPI description readback mismatch')
     require(result['id'] == record and attrs['slug'] == slug and attrs['version'] == tag and attrs['state'] == 'alpha' and attrs['type'] == 'optional'
             and [p['id'] for p in attrs['products']['data']] == [int(product)]
             and sorted((f['type'], f['file']['data']['id'], f['md5']) for f in attrs['otaFiles'])

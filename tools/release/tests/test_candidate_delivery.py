@@ -58,7 +58,7 @@ class CandidateDelivery(unittest.TestCase):
     def api(self, path):
         return copy.deepcopy(self.paths[path])
 
-    def candidate(self, web, ordinal=1):
+    def candidate(self, web, ordinal=1, *, body=None):
         name = ('web-' if web else '')+'v3.1.0-rc.'+str(ordinal)
         scope = 'web' if web else 'full'
         run = self.paths['actions/runs/42/attempts/1']
@@ -92,6 +92,8 @@ class CandidateDelivery(unittest.TestCase):
         value = candidate_binding.Binding(name,scope,'3.1.0',self.sha,42,1,250,'0'*64)
         record = dict(repository_id=1306396623,run=42,attempt=1,sha=self.sha,ref='refs/tags/'+name,
                       build=250,digests={key:'f'*64 for key in candidate_evidence.expected_assets(value)})
+        if body is not None:
+            record['changelist'] = body
         raw = (json.dumps(record,sort_keys=True,separators=(',',':'))+'\n').encode()
         value = replace(value,manifest_sha256=hashlib.sha256(raw).hexdigest())
         archive = io.BytesIO()
@@ -188,7 +190,8 @@ class CandidateDelivery(unittest.TestCase):
         with patch.dict(self.paths['actions/runs/42'],run_number=971), self.assertRaises(ValueError):
             recovery_admission.collect(self.event,api=self.api)
 
-    def test_web_only_promotion_and_independent_notification_recovery(self):
+    @patch.object(web_notice.changelist, 'at', return_value=None)
+    def test_web_only_promotion_and_independent_notification_recovery(self, historical):
         value,jobs = self.candidate(True)
         self.inspect(value)
         for step in jobs[2]['steps']:
@@ -196,7 +199,7 @@ class CandidateDelivery(unittest.TestCase):
                 self.inspect(value)
         with patch.dict(self.paths['actions/artifacts/2'],expired=True), self.assertRaises(ValueError):
             self.inspect(value)
-        # Web owns its sole digest in the manifest and needs no full-producer annotation.
+        # Historical Web batches need no additional producer annotation.
         with patch.object(self,'zip',self.zip+b'changed'), self.assertRaises(ValueError):
             self.inspect(value)
         decide(self.paths,value.candidate,self.sha,value)
@@ -213,6 +216,7 @@ class CandidateDelivery(unittest.TestCase):
             self.assertIn(part,message)
         publisher.update(status='completed',conclusion='failure')
         recovered = web_notice.publication('43',self.api,recovery=True)
+        historical.assert_called_with(self.sha, '3.1.0', 'web', historical=True)
         store = test_web_notice.Store()
         sent = []
         self.assertEqual(web_notice.deliver(identity,store,'notify',lambda:sent.append(message)),'sent')
@@ -222,6 +226,33 @@ class CandidateDelivery(unittest.TestCase):
             web_notice.publication('43',self.api,recovery=True)
         with patch.dict(self.paths['actions/runs/42'],run_number=972), self.assertRaises(ValueError):
             web_notice.publication('43',self.api,recovery=True)
+
+    def test_promoted_web_notes_are_verified_after_artifact_expiry(self):
+        body = '**新增**\n- Web 画布支持调整笔宽。'
+        value, jobs = self.candidate(True, body=body)
+        decide(self.paths, value.candidate, self.sha, value)
+        self.inspect(value, True)
+        publisher = self.paths['actions/runs/43']
+        publisher.update(head_branch='web-v3.1.0', event='push', run_number=971, path='.github/workflows/web-delivery.yml')
+        job = hosted(publisher, 'Publish Web candidate', ['Publish and read back original Web package',
+                                                         'Remove Web delivery staging'], 101)
+        self.paths['actions/runs/43/attempts/1/jobs?per_page=100&page=1'].update(jobs=[job])
+        self.paths['check-runs/82/annotations?per_page=100'] = [{'message':'Verified Web candidate SHA256 '+'f'*64}]
+        note = web_notice.changelist.Notes('web', '3.1.0', '3.0.0', 'b'*40, self.sha, body)
+        with patch.object(web_notice.changelist, 'at', return_value=note) as original:
+            identity = web_notice.publication('43', self.api, recovery=False)
+            publisher.update(status='completed', conclusion='failure')
+            self.paths['actions/artifacts/1']['expired'] = True
+            recovered = web_notice.publication('43', self.api, recovery=True)
+            self.assertEqual(identity, recovered)
+            self.assertTrue(web_notice.message(recovered).endswith('\n\n'+body))
+            self.assertNotIn('releases/tag/', web_notice.message(identity))
+            original.assert_called_with(self.sha, '3.1.0', 'web', historical=True)
+            self.assertEqual(web_notice.claim_context(identity), web_notice.claim_context(
+                dict(sha=self.sha, run=42, version='3.1.0', build=250)))
+            original.return_value = replace(note, body='**修复**\n- Web 其他批次。')
+            with self.assertRaises(ValueError):
+                web_notice.publication('43', self.api, recovery=True)
 
     def test_admission_never_consults_prior_version_pr(self):
         snapshot = test_tag_snapshot.TagSnapshot()
@@ -309,6 +340,7 @@ class CandidateDelivery(unittest.TestCase):
                 web_first.prepare_package(web.archive,folder/'source',self.sha)
                 web_first.command(folder,'npm','pack','./source','--offline','--ignore-scripts')
             with patch.object(web_formal,'DIRECTORY',folder), patch.object(web_first,'ARCHIVE',web.archive), \
+                 patch.object(candidate_npm.changelist,'at',return_value=unittest.mock.Mock(body='**新增**\n- Web 支持缩放。')), \
                  patch.object(subprocess,'check_output',return_value=self.sha):
                 candidate_npm.seal(os.environ)
             archive = folder/f'mostorm-axiom-{web.version}.tgz'
@@ -316,6 +348,7 @@ class CandidateDelivery(unittest.TestCase):
             staged = transfer.root/('npm-'+test_exchange.RUN)
             if scope == 'web':
                 data = (staged/batch_manifest.NAME).read_bytes()
+                self.assertEqual(json.loads(data)['changelist'], '**新增**\n- Web 支持缩放。')
                 manifest = hashlib.sha256(data).hexdigest()
                 (staged/batch_manifest.NAME).unlink()
             else:
@@ -352,12 +385,20 @@ class CandidateDelivery(unittest.TestCase):
                 self.assertEqual(web.calls,1)
 
     def test_full_partial_registry_then_release_readback_mirror_and_notification(self):
-        value, jobs = self.candidate(False)
+        self.full_delivery(None)
+
+    def test_original_changelist_survives_partial_delivery_mirror_and_retry(self):
+        self.full_delivery('**新增**\n- Web 支持缩放。\n\n**修复**\n- Android 修复预览。')
+
+    def full_delivery(self, body):
+        value, jobs = self.candidate(False, body=body)
         fixture = test_auto_release.AutoReleaseTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         world = fixture.world
         world.identity['ref'] = 'refs/tags/'+value.candidate
+        if body:
+            world.identity['changelist'] = body
         for fact in world.facts.values():
             fact.update(ref=world.identity['ref'])
         world.manifest = batch_manifest.contents(world.identity,world.digests,set(world.digests))
@@ -403,6 +444,11 @@ class CandidateDelivery(unittest.TestCase):
                 api=read,artifact_bytes=lambda _:world.archive,asset_bytes=lambda _:world.manifest)
         identity, mirrored = mirror()
         self.assertEqual((identity['run'],identity['build'],mirrored['tag_name']),(42,250,'v3.1.0'))
+        self.assertEqual(identity.get('changelist'), body)
+        if body:
+            self.assertTrue(mirrored['body'].startswith(body+'\n\n'))
+            with patch.object(world, 'manifest', world.manifest+b' '), self.assertRaises(ValueError):
+                mirror()
         publisher.update(conclusion='failure')
         with self.assertRaises(ValueError):
             mirror()

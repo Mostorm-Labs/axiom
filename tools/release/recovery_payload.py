@@ -54,7 +54,8 @@ def collect(*, identity, facts, include_mcp, api, artifact_bytes):
     digests = record['digests']
     receipt = dict(name=item['name'], artifact_id=item['id'], run_id=run, attempt=attempt,
                    revision=identity['sha'], version=identity['version'], digest=item['digest'])
-    batch_manifest.verify(identity=identity, digests=digests, expected=expected, job=verify_jobs[0],
+    batch_manifest.verify(identity=batch_manifest.with_notes(identity, record),
+                          digests=digests, expected=expected, job=verify_jobs[0],
                           artifact=item, receipt=receipt, download=lambda _:blob, release_asset=data)
     files = dict(digests)
     if include_mcp:
@@ -72,4 +73,7 @@ def collect(*, identity, facts, include_mcp, api, artifact_bytes):
     def reference(role):
         item = selected[role]
         return str(item['id']) + ':' + item['digest'].removeprefix('sha256:')
-    return {'files':files, 'artifacts':{role:reference(role) for role in ('web','windows','apple')}}, reference('metadata')
+    payload = {'files':files, 'artifacts':{role:reference(role) for role in ('web','windows','apple')}}
+    if 'changelist' in record:
+        payload['changelist'] = record['changelist']
+    return payload, reference('metadata')

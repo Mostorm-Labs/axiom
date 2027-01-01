@@ -8,6 +8,7 @@ import subprocess
 import tarfile
 import tempfile
 
+from tools.ci import changelist
 from tools.release import (batch_manifest, candidate_binding, candidate_refs, exchange,
                            npm_publish, registry_preflight, web_first, web_formal)
 from tools.release.candidate_run import require
@@ -17,6 +18,14 @@ from tools.release.version_identity import read_identity
 def context(name, sha, run, build, attempt, digests):
     return dict(repository=1306396623, run=str(run), sha=sha, tag='refs/tags/'+name,
                 attempt=attempt, build=str(build), role='npm', digests=digests)
+
+
+def web_manifest(name, sha, run, build, digest, body):
+    scope, version, _ = candidate_binding.parse_candidate(name)
+    require(scope == 'web')
+    return batch_manifest.encode(dict(repository_id=1306396623, run=run, attempt=1, sha=sha,
+        ref='refs/tags/'+name, build=build, digests={f'mostorm-axiom-{version}.tgz':digest},
+        changelist=changelist.checked(body, scope)))
 
 
 def seal(e):
@@ -48,9 +57,8 @@ def seal(e):
     from tools.release.approved_artifact import stage
     stage(context(name,sha,run,build,attempt,files),folder,output)
     if scope == 'web':
-        record = dict(repository_id=1306396623,run=run,attempt=attempt,sha=sha,ref=e['GITHUB_REF'],
-                      build=build,digests=files)
-        (output/batch_manifest.NAME).write_text(json.dumps(record,sort_keys=True,separators=(',',':'))+'\n')
+        notes = changelist.at(sha, version, scope)
+        (output/batch_manifest.NAME).write_bytes(web_manifest(name, sha, run, build, digest, notes.body))
     print('::notice::Verified Web candidate SHA256 '+digest)
 
 

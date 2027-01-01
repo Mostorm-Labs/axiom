@@ -67,6 +67,57 @@ class AndroidPreviewArtifact(unittest.TestCase):
         self.assertEqual(calls[-1][1:4], ["shell", "rm", "-f"])
 
 
+class ChangelistRouting(Repository):
+    def test_real_sync_plus_only_the_target_note(self):
+        from tools.ci import changelist, version_scope as version
+        sources = {p:(ROOT / p).read_text() for p in version.CANDIDATES}
+        for path, value in sources.items():
+            self.write(path, value)
+        self.write("tools/ci/changelist.py", "policy present")
+        base = self.commit()
+        old = json.loads(sources[version.VERSION])["version"]
+        prefix, patch_number = old.rsplit(".", 1)
+        target = prefix + "." + str(int(patch_number)+1)
+        mcp = json.loads(sources[version.MCP + "package.json"])["version"]
+        for path, value in sources.items():
+            self.write(path, version.render(path, value, (old, target), (mcp, mcp)))
+        repo = {"full_name":"Mostorm-Labs/axiom"}
+        event = {"repository":repo, "pull_request":{"base":{"ref":"main"}, "head":{"repo":repo}}}
+        def route():
+            tip = self.commit()
+            report = self.plan(base, tip, current=True)
+            return impact.version_pr_plan(report, event)
+
+        self.assertNotIn("version_pr", route())
+        name = changelist.path(target)
+        text = changelist.Notes("full", target, old, base, base, "**新增**\n- Web 支持缩放。").encode().decode()
+        self.write(name, text)
+        exact = route()
+        self.assertTrue(exact["version_pr"])
+        self.assertEqual(exact["selected"], ["identity"])
+        self.assertEqual(exact["targets"], [])
+        self.write(name, text.replace("缩放", "其他功能"))
+        drift = self.commit()
+        self.assertIs(impact.version_pr_plan(plan := dict(exact, merge=drift, version_pr=False), event), plan)
+        self.write(name, "invalid")
+        self.assertNotIn("version_pr", route())
+        self.write(name, text)
+        self.write(changelist.path(old), text)
+        self.assertNotIn("version_pr", route())
+        Path(changelist.path(old)).unlink()
+        self.write("sdk/web/feature.mjs", "export const feature = true")
+        mixed = route()
+        self.assertNotIn("version_pr", mixed)
+        self.assertIn("web", mixed["selected"])
+        Path("sdk/web/feature.mjs").unlink()
+        lock = "demos/react-native/hosts/android/package-lock.json"
+        synced = Path(lock).read_text()
+        self.write(lock, sources[lock])
+        self.assertNotIn("version_pr", route())
+        self.write(lock, synced.replace('"integrity": "', '"integrity": "other', 1))
+        self.assertNotIn("version_pr", route())
+
+
 class Selection(Repository):
     def setUp(self):
         super().setUp()

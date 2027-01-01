@@ -1,12 +1,14 @@
 """Offline tests. No real credentials, deployment records, uploads or messages."""
+import io
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from tools.release import mosapi as m
+from tools.release import batch_manifest, github_draft, github_read, mosapi as m, publication_notice, recovery_state
+from tools.release.tests import test_parallel_policy
 
 
 TAG = 'v2.10.9'
@@ -69,6 +71,50 @@ class Mirror(unittest.TestCase):
         with self.assertRaises(m.DeliveryError): m.Journal(self.root,TAG,fixed=True)
 
     def test_fixed_delivery_reuses_completed_journal_without_reupload(self):
+        self.deliver_twice(None)
+
+    def test_actual_draft_webhook_and_cms_json_share_the_same_body(self):
+        text = '**新增**\n- Web 支持 "画布" 缩放。\n\n**修复**\n- Android 修复预览。'
+        fixture = test_parallel_policy.ParallelPolicy()
+        fixture.setUp()
+        identity = dict(fixture.identity, version=TAG[1:], ref='refs/tags/'+TAG+'-rc.1', changelist=text)
+        data = batch_manifest.contents(identity, {'sdk.zip':'a'*64}, {'sdk.zip'})
+        github = MagicMock()
+        response = github.getresponse.return_value
+        response.status = 201
+        def created(_):
+            payload = json.loads(github.request.call_args.kwargs['body'])
+            return json.dumps(dict(payload, id=17)).encode()
+        response.read.side_effect = created
+        github_draft.GitHubDraft('fixture', connection=lambda *a, **k:github).create(identity, data)
+        release = json.loads(github.request.call_args.kwargs['body'])['body']
+        self.assertIn(batch_manifest.marker(data), release)
+        self.assertIn('/runs/42', release)
+        self.assertIn('2.10.9.250', release)
+        with patch.object(m.wc.http.client, 'HTTPSConnection') as connect, \
+                patch.object(m.wc, 'github_history', side_effect=AssertionError('must not refresh history')):
+            response = io.BytesIO(b'{"errcode":0}')
+            response.status = 200
+            connect.return_value.getresponse.return_value = response
+            m.wc.send_message('fixture', publication_notice.message(identity, {}))
+            wecom = json.loads(connect.return_value.request.call_args.args[2])['markdown']['content']
+        self.assertIn('构建号 250', wecom)
+        self.assertIn('/runs/42', wecom)
+        self.assertEqual(wecom.split(')\n\n', 1)[1], text)
+        self.assertEqual(release.split('\n\nAxiom SDK ', 1)[0], text)
+        self.release.update(id=17, body=release)
+        (self.root/'automatic').write_text(json.dumps(dict(body_sha256=m.digest(release.encode()), changelist=text)))
+        with patch.object(github_read, 'GitHubRead') as reader, patch.object(recovery_state, 'tag_ref'), \
+                patch.object(recovery_state, 'items', return_value=self.release['assets']), \
+                patch.dict(os.environ, GH_TOKEN='synthetic'):
+            reader.return_value.api.return_value = self.release
+            self.assertEqual(m.recheck_automatic(self.root, TAG), text)
+            self.deliver_twice(text)
+            self.release['body'] += 'changed'
+            with self.assertRaises(m.DeliveryError):
+                m.recheck_automatic(self.root, TAG)
+
+    def deliver_twice(self, text):
         uploads, updates = [], []
         def request(path, body=None, mime=None):
             if path.startswith('updates?'):
@@ -83,11 +129,19 @@ class Mirror(unittest.TestCase):
             attrs=dict(payload,products={'data':[{'id':659}]},
                        otaFiles=[dict(item,file={'data':item['file']}) for item in payload['otaFiles']])
             return {'data':{'id':42,'attributes':attrs}}
-        with patch.object(m,'request',side_effect=request),patch.object(m,'recheck_automatic') as recheck:
+        with patch.object(m,'request',side_effect=request),patch.object(m,'recheck_automatic',return_value=text) as recheck:
             m.update(self.root,TAG,m.Journal(self.root,TAG,fixed=True),fixed=True)
             m.update(self.root,TAG,m.Journal(self.root,TAG,fixed=True),fixed=True)
             self.assertEqual((len(uploads),len(updates)),(8,1))
             self.assertEqual(recheck.call_count,4)
+            url = m.wc.REPO_URL + '/releases/tag/' + TAG
+            for item in updates[0]['descriptions']:
+                self.assertEqual(item['content'], text + '\n\n' + url if text else url)
+            if text:
+                updates[0]['descriptions'][0]['content'] = 'truncated'
+                with self.assertRaisesRegex(m.DeliveryError, 'description readback'):
+                    m.update(self.root,TAG,m.Journal(self.root,TAG,fixed=True),fixed=True)
+                self.assertEqual((len(uploads),len(updates)),(8,1))
         self.statuses[0]['creator']['id']=99
         with self.assertRaises(m.DeliveryError): m.Journal(self.root,TAG,fixed=True)
 
@@ -99,7 +153,7 @@ class Mirror(unittest.TestCase):
                 attempts.append(path)
                 raise TimeoutError('synthetic ambiguous result')
             raise AssertionError(path)
-        with patch.object(m,'request',side_effect=request),patch.object(m,'recheck_automatic'):
+        with patch.object(m,'request',side_effect=request),patch.object(m,'recheck_automatic',return_value=None):
             with self.assertRaises(TimeoutError): m.update(self.root,TAG,m.Journal(self.root,TAG,fixed=True),fixed=True)
             with self.assertRaises(m.DeliveryError): m.update(self.root,TAG,m.Journal(self.root,TAG,fixed=True),fixed=True)
         self.assertEqual(attempts,['upload'])

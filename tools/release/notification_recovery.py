@@ -82,6 +82,7 @@ def main(environ):
         raise ValueError('Notification source version differs')
     payload, _ = recovery_payload.collect(identity=identity, facts=facts,
         include_mcp=registry_preflight.MCP in coordinates, api=reader.api, artifact_bytes=reader.artifact)
+    identity = batch_manifest.with_notes(identity, payload)
     files = payload['files']
     expected = package_inventory.EXPECTED | {'SHA256SUMS', 'release.json'}
     manifest = batch_manifest.contents(identity, {name:files[name] for name in expected}, expected)
@@ -103,17 +104,7 @@ def main(environ):
     key = environ.get('WECOM_ROBOTS_KEY', '')
     if not re.fullmatch('[A-Za-z0-9_-]+', key):
         raise ValueError('Missing notification identity')
-    secret = os.environ.pop('WECOM_ROBOTS_KEY', None)
-    try:
-        message_env = dict(environ, CHANNEL='full', GITHUB_SHA=identity['sha'],
-                           GITHUB_REF_NAME=candidate_refs.release_tag(identity),
-                           GITHUB_RUN_ID=str(identity['run']), GITHUB_RUN_NUMBER=str(identity['build']))
-        message_env.pop('WECOM_ROBOTS_KEY', None)
-        message = wecom_release.release_message(message_env)
-    finally:
-        if secret is not None: os.environ['WECOM_ROBOTS_KEY'] = secret
-    if not message or len(message.encode('utf-8')) > wecom_release.MAX_MARKDOWN_BYTES:
-        raise ValueError('Invalid notification content')
+    message = publication_notice.message(identity, environ)
     result = notification_guard.send_once(**common, claim=lambda name:store.write(name, 'pending'),
         send=lambda:wecom_release.send_message(key, message), complete=lambda name:store.write(name, 'success'),
         reject=lambda name:store.write(name, 'failure'))

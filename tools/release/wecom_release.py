@@ -72,7 +72,7 @@ def read_npm_identity(archive, version):
     return {"version": version, "revision": revision, "buildNumber": sdk["buildNumber"]}
 
 
-def capture_npm_baseline():
+def capture_npm_baseline(*, stable_only=False):
     # npm uses the existing publication step's scoped credentials and validates
     # the downloaded tarball against the registry's integrity metadata.
     def npm(*args):
@@ -96,7 +96,7 @@ def capture_npm_baseline():
         tags = json.loads(result or "{}")
         if not isinstance(tags, dict):
             raise ValueError("Expected npm dist-tag metadata")
-        tag = WEB_PREVIEW_TAG if WEB_PREVIEW_TAG in tags else "latest"
+        tag = WEB_PREVIEW_TAG if not stable_only and WEB_PREVIEW_TAG in tags else "latest"
         if tag not in tags:
             return None
         version = tags[tag]
@@ -278,6 +278,27 @@ def release_message(env):
     links += f"\n构建号 {published['buildNumber']} · 源码 [{revision[:12]}]({REPO_URL}/commit/{revision})"
     subjects = commit_subjects(baseline["revision"], revision) if baseline else []
     return format_message(heading, links, baseline, revision, subjects)
+
+
+def formal_message(identity, scope):
+    """Wrap the original candidate text, without consulting release history."""
+    from tools.ci import changelist
+    revision, version, build, run = (identity[k] for k in ('sha', 'version', 'build', 'run'))
+    if scope == 'web':
+        title = f'Axiom Web SDK {version} 正式发布（仅 Web）'
+        link = f'`npm install @mostorm/axiom@{version} --registry=https://npm.nearhub.cc/`'
+    elif scope == 'full':
+        title = f'Axiom SDK {version}.{build} 正式发布'
+        link = f'[GitHub 发布页]({REPO_URL}/releases/tag/v{version})'
+    else:
+        raise ValueError('Invalid formal notification scope')
+    message = (f'**{title}**\n\n{link} · [发布记录]({REPO_URL}/actions/runs/{run})\n'
+               f'构建号 {build} · 源码 [{revision[:12]}]({REPO_URL}/commit/{revision})')
+    if 'changelist' in identity:
+        message += '\n\n' + changelist.checked(identity['changelist'], scope)
+    if len(message.encode('utf-8')) > MAX_MARKDOWN_BYTES:
+        raise ValueError('WeCom Markdown exceeds the byte limit')
+    return message
 
 
 class WeComRejected(ValueError):

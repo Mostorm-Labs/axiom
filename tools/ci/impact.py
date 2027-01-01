@@ -283,7 +283,7 @@ def _historical(base, head, merge, count=None, mode="enabled", *, local=False, f
                 base_ci_tree=git("rev-parse", base + ":tools/ci").decode().strip(),
                 planner=hashlib.sha256(b"".join(p.read_bytes() for p in (
                     Path(__file__), Path(classify.__file__), POLICY / "notices.txt",
-                    POLICY.parent / "version_scope.py"))).hexdigest(),
+                    POLICY.parent / "version_scope.py", Path(version_scope.changelist.__file__)))).hexdigest(),
                 baseline=sorted(baseline), candidate=sorted(candidate),
                 added=sorted(candidate - baseline), removed=sorted(baseline - candidate),
                 unknown=unknown, fallback=fallback, notice=proof, mode=mode,
@@ -345,11 +345,14 @@ def version_pr_plan(plan, event):
                 or tuple(map(int, version.split("."))) <= tuple(map(int, old.split(".")))):
             return plan
         paths = {item["path"] for item in plan["reasons"]}
+        note = version_scope.changelist.path(version)
         # Include both the submitted changes and the actual merge. An advanced
         # base, incomplete event diff or extra merge change cannot lose checks.
         if (version_scope.VERSION not in paths
                 or (plan.get("changed_count") is not None and int(plan["changed_count"]) != len(paths))
                 or not version_scope.synchronized(paths, plan["ancestor"], plan["head"])
+                or (note in paths and git("rev-parse", plan["head"] + ":" + note)
+                    != git("rev-parse", plan["merge"] + ":" + note))
                 or json.loads(git("show", plan["merge"] + ":sdk/version.json")) != identity
                 or set(classify.diff_paths(plan["base"], plan["merge"], len(paths))) != paths
                 or not version_scope.synchronized(paths, plan["base"], plan["merge"])):

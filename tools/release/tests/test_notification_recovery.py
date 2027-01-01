@@ -53,6 +53,15 @@ class NotificationRecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError): verify()
 
     def test_safe_reconcile_then_independent_notification(self):
+        self.retry(None)
+
+    def test_retry_uses_the_original_notes_and_never_recomputes_history(self):
+        self.world.identity['ref'] += '-rc.2'
+        for fact in self.world.facts.values():
+            fact.update(ref=self.world.identity['ref'])
+        self.retry('**优化**\n- Web 提高缩放精度。')
+
+    def retry(self, body):
         from tools.release import (batch_manifest, github_read, package_inventory, publication_notice,
             recovery_admission, recovery_payload, registry_preflight, wecom_release)
         files = {name:'a'*64 for name in package_inventory.EXPECTED | {'SHA256SUMS','release.json'}}
@@ -66,17 +75,20 @@ class NotificationRecoveryTests(unittest.TestCase):
             def claims(self, _): return list(self_history)
             def write(self, _, state): self_history.append(state)
         self_history=self.history
+        payload = {'files':files}
+        if body:
+            payload['changelist'] = body
         with patch.dict(os.environ,self.values,clear=True), \
              patch.object(notification_recovery,'request',return_value=self.event), \
              patch.object(github_read,'GitHubRead',Reader), \
              patch.object(recovery_admission,'collect',return_value=(self.world.identity,self.world.facts)), \
              patch.object(notification_recovery.subprocess,'check_output',return_value=self.world.identity['sha']), \
              patch.object(registry_preflight,'coordinates',return_value={registry_preflight.WEB:self.world.identity['version'],registry_preflight.PROTOCOL:self.world.identity['version']}), \
-             patch.object(recovery_payload,'collect',return_value=({'files':files},'unused')), \
+             patch.object(recovery_payload,'collect',return_value=(payload,'unused')), \
              patch.object(notification_recovery,'publication_source',return_value=None), \
              patch.object(publication_notice,'verify',return_value=True), \
              patch.object(notification_status,'NotificationStatus',Store), \
-             patch.object(wecom_release,'release_message',return_value='synthetic'), \
+             patch.object(wecom_release,'release_message',return_value='synthetic') as history, \
              patch.object(wecom_release,'send_message',side_effect=lambda *args:self.sends.append(args)):
             self.history.append('pending')
             with self.assertRaisesRegex(ValueError,'unknown'): notification_recovery.main(os.environ)
@@ -89,6 +101,10 @@ class NotificationRecoveryTests(unittest.TestCase):
             notification_recovery.main(os.environ)
             self.assertEqual(self.history,['pending','failure','pending','success'])
             self.assertEqual(len(self.sends),1)
+            if body:
+                history.assert_not_called()
+                self.assertTrue(self.sends[0][1].endswith('\n\n'+body))
+                self.assertIn('构建号 250', self.sends[0][1])
 
     def test_workflow_has_no_publication_token_or_build_steps(self):
         root = Path(__file__).resolve().parents[3]
