@@ -23,26 +23,21 @@ module.exports = async function waitRegression({github, context, build, sleep, r
         !['queued','in_progress'].includes(run.status))
       throw Error('Release run no longer matches')
   }
-  for (let retry=0; retry<rounds; ++retry) {
+  async function readProof() {
     const {data: run} = await actions.getWorkflowRun({...repo, run_id:runId})
     checkRun(run)
     const jobs = []
-    let total, incomplete = false
+    let total
     do {
       const {data} = await actions.listJobsForWorkflowRunAttempt({...repo, run_id:runId, attempt_number:attempt,
         per_page:100, page:1 + jobs.length/100})
       total ??= data.total_count
       if (!Number.isInteger(total) || total < 0 || data.total_count !== total ||
           data.jobs.length !== Math.min(100,total-jobs.length)) {
-        incomplete = true
-        break
+        return
       }
       jobs.push(...data.jobs)
     } while (jobs.length < total)
-    if (incomplete) {
-      if (retry+1 < rounds) await sleep(30000)
-      continue
-    }
     if (new Set(jobs.map(job=>job.id)).size !== jobs.length) throw Error('Duplicate job identity')
     const matches = jobs.filter(job=>job.name === 'sdk / regression-proof')
     if (matches.length > 1) throw Error('Ambiguous regression proof')
@@ -72,7 +67,22 @@ module.exports = async function waitRegression({github, context, build, sleep, r
       if (!['queued','in_progress','waiting','requested','pending'].includes(job.status))
         throw Error('Unexpected regression state')
     }
-    if (retry+1 < rounds) await sleep(30000)
+  }
+  // One budget for the entire guard. Discard partial pages and recheck the
+  // live run on each retry, including an interrupted final read before signing.
+  const backoff = [2000, 5000]
+  for (let poll=0; poll<rounds;) {
+    let proof
+    try {
+      proof = await readProof()
+    } catch (error) {
+      if (error?.request?.method !== 'GET' || ![408,500,502,503,504].includes(error.status) ||
+          !backoff.length) throw error
+      await sleep(backoff.shift())
+      continue
+    }
+    if (proof) return proof
+    if (++poll < rounds) await sleep(30000)
   }
   throw Error('Regression proof deadline expired')
 }
