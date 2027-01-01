@@ -116,6 +116,11 @@ std::optional<Rect> padTranslatedSweep(Rect worldHull, double translation) noexc
     return bounds.isFiniteAndOrdered() ? std::optional{bounds} : std::nullopt;
 }
 }
+std::optional<Rect> maskBounds(const semantic::EraseMaskRecord& mask) noexcept {
+    std::optional<Rect> area;
+    if (!addBounds(area, mask, {})) return {};
+    return area;
+}
 std::optional<Rect> presentationMaskBounds(std::span<const ReferenceTraversalEntry> entries) noexcept {
     std::optional<Rect> area;
     std::size_t remaining = 8192;

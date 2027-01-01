@@ -105,6 +105,10 @@ class SkiaRenderCache final {
         bool damageOnly=false;
         bool sparse=false;
         bool localMask=false;
+        // Borrowed only for this opportunity. A suffix paints over the
+        // repaired prefix without the damage clip.
+        const SkRegion* damage=nullptr;
+        std::size_t prefix=0;
     };
     Preparation prepare(SkCanvas&,const FramePlan&,const RenderPreparationBudget&,ImageResourceResolver*,
                         SkiaTextResources*,PreparationAllowance* shared=nullptr,const InkReplay* replay=nullptr,
@@ -284,7 +288,7 @@ class SkiaRenderCache final {
     };
     std::map<foundation::ObjectId,InkSupport> inkSupport_;
     void rememberSupport(const ReferenceTraversalEntry&,const SkRect&);
-    bool outsideInkClip(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,const SkIRect&,bool sparse=false)const;
+    bool outsideInkClip(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,const SkIRect&,const SkRegion* region=nullptr)const;
     bool stagedBodies_=false,stagedMaterial_=false;
     bool stagedTextureErase_=false;
     // An active mask may reuse resident immutable bodies without inheriting
@@ -397,6 +401,7 @@ class SkiaRenderCache final {
     SkIRect replayClip_=SkIRect::MakeEmpty();
     std::size_t replayFirst_=0;
     bool replayDamageOnly_=false,replaySparse_=false;
+    std::size_t replayPrefix_=0;
     sk_sp<SkSurface> composite_;
     resources::ResourceLease compositeLease_;
     std::shared_ptr<const PreparedFrameImage> preparedFrame_;

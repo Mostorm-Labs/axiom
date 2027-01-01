@@ -869,6 +869,113 @@ struct SkiaRenderer::NavigationCache final {
         if(!area.intersect(SkRect::MakeIWH(image->width(),image->height())))return SkIRect::MakeEmpty();
         return area.roundOut();
     }
+    // A navigation snapshot may be projected for feedback. The canonical
+    // frame may only reuse a complete image on the very same device grid.
+    // Pinning the old plan does not prove that it still describes the new
+    // frame. Check every ordered paint source and every earlier mask once.
+    std::weak_ptr<const FramePlan> checkedRepair;
+    resources::ResourceLease repairLease;
+    SkRegion repairRegion;
+
+    bool collectRepair(const FramePlan& plan,
+                       const std::shared_ptr<resources::ResourceBudgetManager>& budget) try {
+        const auto& before = eraseSource->referenceDrawList.entries;
+        const auto& after = plan.referenceDrawList.entries;
+        if (before.size() != capturedEntries || before.size() > 8192 ||
+            after.size() < before.size() || after.size() - before.size() > 1 ||
+            !internal::requiresInkIsolation(plan)) return false;
+        if (after.size() != before.size()) {
+            const auto& tail = after.back();
+            const auto* ink = std::get_if<CompactStrokeReferenceCommand>(&tail.command);
+            if (!ink || ink->content.get().stroke.config.algorithmVersion != 4 ||
+                tail.record.placement.parent_id || !tail.record.directDependencies.empty() ||
+                !tail.contributesPixels || tail.geometryChunked || !tail.record.eraseMasks.empty() ||
+                tail.presentationOpacity != 1 || tail.presentationEraseActive ||
+                !tail.presentationEraseMasks.empty()) return false;
+        }
+        ErasePreview changes;
+        std::size_t remaining = 262144;
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            const auto& old = before[i];
+            const auto& entry = after[i];
+            if (old.presentationEraseActive || entry.presentationEraseActive ||
+                !old.presentationEraseMasks.empty() || !entry.presentationEraseMasks.empty() ||
+                old.presentationOpacity != 1 || entry.presentationOpacity != 1) return false;
+            const auto& masks = entry.record.eraseMasks;
+            if (old.record.eraseMasks.storage() != masks.storage()) {
+                const auto* ink = std::get_if<CompactStrokeReferenceCommand>(&entry.command);
+                if (!ink || masks.size() > 32 || masks.size() < old.record.eraseMasks.size()) return false;
+                const auto version = ink->content.get().stroke.config.algorithmVersion;
+                // The first Direct texture mask introduces saveLayer. The
+                // additional premultiplication can change the entire stroke.
+                if (version != 4 && ((version != 5 && version != 6) || old.record.eraseMasks.empty()))
+                    return false;
+                for (const auto& mask : masks) {
+                    const auto* sweep = std::get_if<semantic::SweptCircleMask>(&mask.geometry);
+                    if (!sweep || sweep->segments.empty() || sweep->segments.size() > remaining) return false;
+                    remaining -= sweep->segments.size();
+                }
+            }
+            if (!changes.include(old, entry, true)) return false;
+        }
+        if (!changes.count || !budget) return false;
+        // Linear input bound, quadratic worst-case runs for crossing strips.
+        // Reserve before building the temporary region and the one-segment
+        // mask used by the same conservative bounds code as local replay.
+        constexpr std::size_t maxParts = 64;
+        constexpr std::size_t bytes = 64 * maxParts * maxParts + 4096;
+        const auto token = budget->reserve(resources::ResourceClass::kRecorded, bytes, false);
+        if (!token) return false;
+        resources::ResourceLease regionReservation(budget, *token);
+        std::array<SkIRect, maxParts> rects;
+        std::size_t count = 0, parts = 0;
+        semantic::EraseMaskRecord one;
+        auto& sweep = one.geometry.emplace<semantic::SweptCircleMask>();
+        for (std::size_t i = 0; i < changes.count; ++i) {
+            for (const auto& segment : changes.cuts[i]->segments) {
+                if (++parts > maxParts) return false;
+                sweep.segments.assign(1, segment);
+                const auto bounds = internal::maskBounds(one);
+                if (!bounds) return false;
+                const auto clip = inkClip(plan, *bounds);
+                if (!clip) return false;
+                if (!clip->isEmpty()) rects[count++] = *clip;
+            }
+        }
+        SkRegion area;
+        if (!count || !area.setRects(rects.data(), int(count)) || area.writeToMemory(nullptr) > bytes / 2)
+            return false;
+        std::uint64_t pixels = 0;
+        for (SkRegion::Iterator it(area); !it.done(); it.next())
+            pixels += std::uint64_t(it.rect().width()) * it.rect().height();
+        if (pixels > std::uint64_t(image->width()) * image->height() / 3) return false;
+        repairRegion = std::move(area);
+        repairLease = std::move(regionReservation);
+        return true;
+    } catch (const std::bad_alloc&) {
+        return false;
+    }
+
+    std::optional<internal::SkiaRenderCache::InkReplay> repairInkReplay(
+        const SkiaSurfaceProvider& target, const std::shared_ptr<const FramePlan>& plan,
+        const SkCanvas& canvas, std::uint64_t epoch,
+        const std::shared_ptr<resources::ResourceBudgetManager>& budget) {
+        if (!plan || !prepared || !inkIsolation || !eraseSource ||
+            !inkReplayBasis(target, *plan, canvas, epoch)) return {};
+        const auto previous = checkedRepair.lock();
+        if (previous != plan || previous.owner_before(plan) || plan.owner_before(previous)) {
+            checkedRepair = plan;
+            repairRegion.setEmpty();
+            repairLease.reset();
+            if (!collectRepair(*plan, budget)) return {};
+        }
+        if (repairRegion.isEmpty()) return {};
+        auto replay = inkRegion(repairRegion.getBounds());
+        replay.damage = &repairRegion;
+        replay.prefix = capturedEntries;
+        return replay;
+    }
+
     std::optional<internal::SkiaRenderCache::InkReplay> liveInkReplay(
             const SkiaSurfaceProvider& target,const FramePlan& plan,const SkCanvas& canvas,
             std::uint64_t epoch,const internal::SkiaRenderCache& cache) const {
@@ -2418,6 +2525,12 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
         // it before admission avoids a third full plane; its lease remains
         // charged until its real prior GPU epoch completes.
         transientDisplay_.reset();
+#if !defined(AXIOM_DISABLE_SPARSE_ERASE_REPLAY)
+        if (!inkReplay && retained && replaySource && targetInfo.backend == RenderTargetBackend::kWebGL2 &&
+            entryCount > internal::kMaxAppendWitnessEntries && entryCount > renderCacheOptions_.maxEntries)
+            inkReplay = replaySource->repairInkReplay(provider, demand, *acquired.frame.surface->getCanvas(),
+                                                      resourceEpoch_, resourceBudget_);
+#endif
         const auto staged=cache->prepareWorkingSet(*acquired.frame.surface->getCanvas(),plan,allowance,
             images_,&textResources_,false,nullptr,inkReplay?&*inkReplay:nullptr);
         if(staged!=internal::SkiaRenderCache::Preparation::kReady){
