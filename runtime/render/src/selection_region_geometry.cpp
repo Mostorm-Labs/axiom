@@ -1040,7 +1040,13 @@ std::shared_ptr<MaskHistoryPlan> EraseMaskPathCache::history(
         if(n>common){prefix=plan;common=n;}
     };
     if(previous)compare(previous);
-    else for(const auto& plan:state.histories)compare(plan);
+    else for(const auto& plan:state.histories){
+        // A sweep often adds the same geometry to many independent strokes.
+        // Only a strictly longer prefix can replace the first match. Keep
+        // the new record identities and their own source charge below.
+        if(plan->records.size()>common)compare(plan);
+        if(common==records.size())break;
+    }
     const auto metadata=sizeof(MaskHistoryPlan)+512+sizeof(NavigationMaskIdentity)+count*sizeof(std::shared_ptr<const PreparedMaskPrimitive>)+
         records.size()*(sizeof(std::size_t)+sizeof(std::shared_ptr<const void>));
     const auto quotaDenials=state.sources->statistics().quotaDenials;

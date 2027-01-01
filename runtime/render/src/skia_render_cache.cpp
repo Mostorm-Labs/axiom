@@ -221,7 +221,11 @@ void SkiaRenderCache::releaseMaterialSources(bool releaseWorkSurfaces)noexcept{
     if(releaseWorkSurfaces){coverageTargets_.clear();scratch_.reset();scratchLease_.reset();}
     work.retainedBytes=0;work.entries=0;work.coverageBytes=0;work.retainedRunBytes=0;
 }
-void SkiaRenderCache::clear() noexcept {stagedTextureErase_=false;previewCoverage.reset();roundCoverage_.clear();inkPlaneFrame_=0;resetMaskRegion();inkSupport_.clear();clearObjectRuns();bodyPixels_.reset();work.bodyPixelBytes=0;invalidateStaticScene(false);bodyDependencies_.clear();stagedBodies_=false;stagedMaterial_=false;stagedDemand_=0;stagedCreation_.reset();stagedCreationRoute_.reset();stagedCreationLease_.reset();inkLayers_->clear();maskHistory.reset();work.inkLayerBytes=0;entries_.clear();coverage_.clear();runs_.clear();work.retainedRunBytes=0;resetPreparation("cache-site-142");coverageTargets_.clear();scratch_.reset();scratchLease_.reset();tiles_.reset();tileEntries_.clear();groups_.clear();eraseDamage_={};pendingErase_={};hasPendingErase_=false;groupSourceLeases_.clear();groupMetadataLease_.reset();frame_.reset();work.retainedBytes=0;work.coverageBytes=0;work.entries=0;}
+void SkiaRenderCache::clear() noexcept {
+    admittedPlan_.reset();
+    sources_ = {};
+    compactCount_ = imageCount_ = 0;
+    stagedTextureErase_=false;previewCoverage.reset();roundCoverage_.clear();inkPlaneFrame_=0;resetMaskRegion();inkSupport_.clear();clearObjectRuns();bodyPixels_.reset();work.bodyPixelBytes=0;invalidateStaticScene(false);bodyDependencies_.clear();stagedBodies_=false;stagedMaterial_=false;stagedDemand_=0;stagedCreation_.reset();stagedCreationRoute_.reset();stagedCreationLease_.reset();inkLayers_->clear();maskHistory.reset();work.inkLayerBytes=0;entries_.clear();coverage_.clear();runs_.clear();work.retainedRunBytes=0;resetPreparation("cache-site-142");coverageTargets_.clear();scratch_.reset();scratchLease_.reset();tiles_.reset();tileEntries_.clear();groups_.clear();eraseDamage_={};pendingErase_={};hasPendingErase_=false;groupSourceLeases_.clear();groupMetadataLease_.reset();frame_.reset();work.retainedBytes=0;work.coverageBytes=0;work.entries=0;}
 bool SkiaRenderCache::releaseIdleWorkBuffers(const FrameState& current,const WorldToViewAffine& camera,
     const void* target,std::uint64_t resourceEpoch)noexcept{
     const bool matching=frame_&&target_==target&&resourceEpoch_==resourceEpoch&&
@@ -279,8 +283,6 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
     localDamage_ = {};
     movingEraseBodies_=false;
     liveCoverageReady_=false;
-    compactCount_=0;
-    imageCount_=0;
     const bool ownerChanged = resourceEpoch_ != resourceEpoch || groupMetadataOwner_.lock() != budget;
     if (ownerChanged)
         clearObjectRuns();
@@ -396,11 +398,10 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
     // lookup that happens to return equal sources is insufficient. Keep all
     // damage tracking for live feedback and continue staging on every retry.
     RenderGroupManager::Update updates;
-    if (sameOwnedPlan && sameBasis && !transient && stagedBodies_ && !ordered.empty() &&
-        std::none_of(ordered.begin(),ordered.end(),[](const auto& entry) {
-            return entry.presentationOpacity!=1 || entry.presentationEraseActive ||
-                   !entry.presentationEraseMasks.empty();
-        })) {
+    const bool webGL = backend == RenderTargetBackend::kWebGL2;
+    const bool sameStaged = sameOwnedPlan && sameBasis && !transient && stagedBodies_ &&
+        !ordered.empty() && sources_.canonical && sources_.webGL == webGL;
+    if (sameStaged) {
         updates.unchangedPrefix=true;
         updates.erase.continuous=true;
         updates.local.bounded=trackLocal;
@@ -452,49 +453,20 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
     else if(!sameBasis||!updates.contributions.empty())inkPlaneFrame_=0;
     // Keep prior source leases until every retained group has rebound. Both
     // generations remain charged throughout this owner-thread transaction.
-    // A pen following a frozen erase no longer qualifies for the eraser-only
-    // preview. Texture brushes have no contour-body demand, so the ordinary
-    // body quota cannot stop a single direct replay of the entire board.
-    bool textureOnly = transient && backend == RenderTargetBackend::kWebGL2 && options.enabled &&
-        options.maxEntries && plan.referenceDrawList.entries.size() > options.maxEntries;
-    bool liveErase = false;
-    std::size_t directTexturePaths = 0;
-    for(const auto& entry:plan.referenceDrawList.entries){
-        if(inkPlaneFrame_&&(entry.colorMode!=boardMode_||entry.geometryChunked||
-           entry.presentationOpacity!=1||!std::holds_alternative<CompactStrokeReferenceCommand>(entry.command)||
-           (!transient&&(entry.presentationEraseActive||!entry.presentationEraseMasks.empty()))))
-            inkPlaneFrame_=0;
-        if(const auto* compact=std::get_if<CompactStrokeReferenceCommand>(&entry.command)){
-            ++compactCount_;
-            const auto version = compact->content.get().stroke.config.algorithmVersion;
-            textureOnly &= version == 5 || version == 6;
-            // Masked pencil, chalk and crayon go Direct at admission. A fully
-            // masked board can therefore have zero resident demand and still
-            // leave hundreds of thousands of Clear paths for final present.
-            if (!transient && backend == RenderTargetBackend::kWebGL2 && entry.contributesPixels &&
-                directTexturePaths < kHistoricalMaskPathsPerSlice &&
-                (version == 5 || version == 6) && !isWatercolorWash(*compact))
-                directTexturePaths += historicalMaskPathCount(entry);
-            // Whole-stroke feedback fades candidates instead of attaching masks.
-            // An oversized texture plane needs the same bounded WebGL replay.
-            if (transient && (entry.presentationEraseActive || entry.presentationOpacity < 1.f)) {
-                // The last mask can already be canonical while a following
-                // brush still owns the transient presentation. Keep slicing
-                // the same ordered replay through that handoff.
-                liveErase = true;
-                if (version == 4 && !entry.presentationEraseMasks.empty()) movingEraseBodies_ = true;
-            }
-        } else textureOnly = false;
-        if(entry.contributesPixels && std::holds_alternative<ImageReferenceCommand>(entry.command))++imageCount_;
-        const auto found=bodyDependencies_.find(entry.record.objectId);if(found==bodyDependencies_.end())continue;
-        if(!sameBodyIdentity(found->second.identity,preparedBodyIdentity(entry.command)))bodyDependencies_.erase(found);
-        else found->second.seen=tick_+1;
-    }
-    // Keep the ordered working surface only for this transient demand.
-    // Never let a masked prefix become a canonical append source.
-    if (stagedTextureErase_ != (textureOnly && liveErase)) {
-        stagedTextureErase_ = textureOnly && liveErase;
-        resetPreparation("texture-erase-handoff");
+    // Normally only the current unfinished body can be pinned. A preview
+    // can also prepare a different tail. Reconcile such dependencies with
+    // the full list before resuming, even when the plan is unchanged.
+    const auto currentDependency = [&] {
+        if (bodyDependencies_.empty()) return true;
+        if (bodyDependencies_.size() != 1 || preparationCursor_ >= ordered.size()) return false;
+        const auto& [id, pin] = *bodyDependencies_.begin();
+        const auto& entry = ordered[preparationCursor_];
+        return id == entry.record.objectId && sameBodyIdentity(pin.identity, preparedBodyIdentity(entry.command));
+    };
+    if (sameStaged && currentDependency()) {
+        if (!sources_.inkPlane) inkPlaneFrame_ = 0;
+    } else {
+        classifySources(plan, owned, transient, webGL);
     }
     if(!trackLocal || !inkPlaneFrame_ || !updates.contributions.empty()){
         resetMaskRegion();
@@ -504,7 +476,6 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
             if(!maskRegion_.isEmpty())maskBaseFrame_=previousInkPlane;
         }
     }
-    std::erase_if(bodyDependencies_,[&](const auto& item){return item.second.seen!=tick_+1;});
     if (!reuseMetadata) {
         groupSourceLeases_=std::move(candidateSources);groupMetadataLease_=std::move(candidateMetadata);
         groupMetadataOwner_=budget;
@@ -600,7 +571,7 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
     }
     // Keep the existing Direct evaluator and destination grid, but build
     // the ordered plane privately, under the normal preparation budget.
-    if (directTexturePaths >= kHistoricalMaskPathsPerSlice && options.enabled && options.maxEntries)
+    if (sources_.directTexturePaths >= kHistoricalMaskPathsPerSlice && options.enabled && options.maxEntries)
         streamFrame_ = true;
     preparationBackground_=plan.background;preparationTransparent_=plan.transparentBackground;
     preparationIsolate_=plan.isolateEraseMasks;
@@ -612,7 +583,7 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
     for(auto it=entries_.begin();it!=entries_.end();)if(!groups_.find(it->first)){
         auto removed=it++;eraseEntry(removed);
     }else ++it;
-    std::erase_if(inkSupport_,[&](const auto& item){
+    if (!sameStaged) std::erase_if(inkSupport_,[&](const auto& item){
         const auto* group=groups_.find(item.first);
         return !group||group->revisions.content!=item.second.content;
     });
@@ -675,6 +646,61 @@ std::shared_ptr<const FramePlan> SkiaRenderCache::pinEraseSource(const FramePlan
         held->source = source;
         return {std::move(held), source.get()};
     } catch (const std::bad_alloc&) { return {}; }
+}
+
+void SkiaRenderCache::classifySources(const FramePlan& plan, bool owned, bool transient, bool webGL) {
+    // A pen following a frozen erase no longer qualifies for the eraser-only
+    // preview. Texture brushes have no contour-body demand, so the ordinary
+    // body quota cannot stop a single direct replay of the entire board.
+    bool textureOnly = transient && webGL && options.enabled &&
+        options.maxEntries && plan.referenceDrawList.entries.size() > options.maxEntries;
+    bool liveErase = false;
+    sources_ = {};
+    sources_.canonical = owned && !transient;
+    sources_.webGL = webGL;
+    compactCount_ = imageCount_ = 0;
+    for(const auto& entry:plan.referenceDrawList.entries){
+        if (entry.presentationOpacity != 1 || entry.presentationEraseActive || !entry.presentationEraseMasks.empty())
+            sources_.canonical = false;
+        if(inkPlaneFrame_&&(entry.colorMode!=boardMode_||entry.geometryChunked||
+           entry.presentationOpacity!=1||!std::holds_alternative<CompactStrokeReferenceCommand>(entry.command)||
+           (!transient&&(entry.presentationEraseActive||!entry.presentationEraseMasks.empty()))))
+            inkPlaneFrame_=0;
+        if(const auto* compact=std::get_if<CompactStrokeReferenceCommand>(&entry.command)){
+            ++compactCount_;
+            const auto version = compact->content.get().stroke.config.algorithmVersion;
+            if (version == 4 && entry.contributesPixels) ++sources_.contourCount;
+            textureOnly &= version == 5 || version == 6;
+            // Masked pencil, chalk and crayon go Direct at admission. A fully
+            // masked board can therefore have zero resident demand and still
+            // leave hundreds of thousands of Clear paths for final present.
+            if (!transient && webGL && entry.contributesPixels &&
+                sources_.directTexturePaths < kHistoricalMaskPathsPerSlice &&
+                (version == 5 || version == 6) && !isWatercolorWash(*compact))
+                sources_.directTexturePaths += historicalMaskPathCount(entry);
+            // Whole-stroke feedback fades candidates instead of attaching masks.
+            // An oversized texture plane needs the same bounded WebGL replay.
+            if (transient && (entry.presentationEraseActive || entry.presentationOpacity < 1.f)) {
+                // The last mask can already be canonical while a following
+                // brush still owns the transient presentation. Keep slicing
+                // the same ordered replay through that handoff.
+                liveErase = true;
+                if (version == 4 && !entry.presentationEraseMasks.empty()) movingEraseBodies_ = true;
+            }
+        } else textureOnly = false;
+        if(entry.contributesPixels && std::holds_alternative<ImageReferenceCommand>(entry.command))++imageCount_;
+        const auto found=bodyDependencies_.find(entry.record.objectId);if(found==bodyDependencies_.end())continue;
+        if(!sameBodyIdentity(found->second.identity,preparedBodyIdentity(entry.command)))bodyDependencies_.erase(found);
+        else found->second.seen=tick_+1;
+    }
+    // Keep the ordered working surface only for this transient demand.
+    // Never let a masked prefix become a canonical append source.
+    if (stagedTextureErase_ != (textureOnly && liveErase)) {
+        stagedTextureErase_ = textureOnly && liveErase;
+        resetPreparation("texture-erase-handoff");
+    }
+    sources_.inkPlane = inkPlaneFrame_ != 0;
+    std::erase_if(bodyDependencies_,[&](const auto& item){return item.second.seen!=tick_+1;});
 }
 
 void SkiaRenderCache::evict(std::size_t bytes){
@@ -1106,6 +1132,13 @@ void SkiaRenderCache::stageInkAppend(const FramePlan& plan) noexcept {
 SkiaRenderCache::Preparation SkiaRenderCache::prepareBodies(SkCanvas& canvas,const FramePlan& plan,PreparationAllowance& allowance){
     if(!options.enabled||!options.gpuCoverageCandidate||!canvas.recordingContext()||!preparedGeometry)return Preparation::kReady;
     if(!sourceAdmission_)return Preparation::kResourcePending;
+    // With no resident pixels, every contributing V4 entry requires a
+    // body. Only reuse the staging decision. A lower demand, changed quota
+    // or newly resident pixels still go through ordinary admission.
+    if (stagedBodies_ && sources_.canonical && admittedPlan_.lock().get() == &plan &&
+        entries_.empty() && surface_ && surface_->recordingContext() &&
+        sources_.contourCount > options.maxEntries && sources_.contourCount >= stagedDemand_)
+        return Preparation::kReady;
     // Do not spend the preparation slice recounting an oversized prefix.
     // This bounds only admission. The working set still prepares every
     // required body in painter order, including after replay invalidation.
