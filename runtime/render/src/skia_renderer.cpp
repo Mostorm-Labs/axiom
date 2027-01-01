@@ -971,6 +971,34 @@ struct SkiaRenderer::NavigationCache final {
                          std::uint64_t epoch, ImageResourceResolver* images, SkiaTextResources* text) const {
         const auto& list = plan.referenceDrawList;
         const auto& metrics = plan.frame.metrics;
+#if defined(__EMSCRIPTEN__)
+        // The previous canonical image excludes preview and selection. The
+        // ordered group ledger proves the prefix. Reuse only the same resident
+        // material that a full canonical pass would draw for the new stroke.
+        // Copying a full plane loses on sparse boards. Estimate the cost of
+        // repainting resident RGBA crops in units of three full planes.
+        const auto planePixels = std::uint64_t(metrics.physicalWidth) * metrics.physicalHeight;
+        if (cache.work.retainedBytes / 12 >= planePixels &&
+            context && context == canvas.recordingContext() && !cache.streamedInkAppend() &&
+            !cache.options.tileCandidate && capturedEntries && capturedEntries + 1 == list.entries.size() &&
+            list.entries.size() <= cache.options.maxEntries && cache.sameInkPlane(cache.frameSequence()) &&
+            cache.appendedTo(sceneCacheFrame) && inkReplayBasis(target, plan, canvas, epoch) &&
+            frame->camera == plan.frame.camera && frame->sceneReadToken < plan.frame.sceneReadToken &&
+            inkIsolation == internal::requiresInkIsolation(plan)) {
+            const auto& added = list.entries.back();
+            const auto* ink = std::get_if<CompactStrokeReferenceCommand>(&added.command);
+            const auto version = ink ? ink->content.get().stroke.config.algorithmVersion : 0;
+            if ((cache.canRetainCompact(canvas, added) || version == 5 || version == 6) &&
+                added.contributesPixels && !added.record.placement.parent_id &&
+                added.record.directDependencies.empty() && added.record.eraseMasks.empty() &&
+                cache.hasPixels(added)) {
+                drawScenePixels(canvas);
+                internal::drawValidatedReferenceRangeToSkCanvas(
+                    canvas, plan, capturedEntries, list.entries.size(), images, text, true, &cache);
+                return true;
+            }
+        }
+#endif
         // A first permanent mask changes the isolation and rounding of a
         // previously clean stroke. Only reuse an already isolated plane.
         if(cache.options.roundTextureBytes && context && context==canvas.recordingContext() &&
