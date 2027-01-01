@@ -789,11 +789,13 @@ void CanvasEditingRuntime::refreshResourceManifestServices() noexcept {
 
 bool CanvasEditingRuntime::refreshResourceDerivedState(bool restoredResourcesReady) noexcept {
   if (closed_ || std::this_thread::get_id() != ownerThread_) return false;
-  // GLES canonical and preview windows have independent object namespaces.
+  // GLES and WebGL canonical and preview contexts have separate object namespaces.
   // Dropping cached Skia images can delete GL objects immediately, before
   // the next render acquires its target. Bind the owning context first.
   const auto refresh = [](render::SkiaSurfaceProvider* provider, auto invalidate) {
-    const bool bind = provider && provider->describe().backend == render::RenderTargetBackend::kOpenGL;
+    const auto backend = provider ? provider->describe().backend : render::RenderTargetBackend::kRaster;
+    const bool bind = backend == render::RenderTargetBackend::kOpenGL ||
+                      backend == render::RenderTargetBackend::kWebGL2;
     if (bind && provider->acquire().code != render::SkiaSurfaceAcquireCode::kAcquired) return false;
     invalidate();
     if (bind) provider->release();
