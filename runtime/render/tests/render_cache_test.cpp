@@ -701,7 +701,7 @@ void checkPendingPencilReplay() {
     }
 }
 
-void checkDenseTextureMaskBudget() {
+void checkDenseTextureMaskBudget(bool regions = false) {
     using Cache = internal::SkiaRenderCache;
     const auto brush = ink::BrushPackageCatalog{}.loadDefault("chalk-compact-v1", 6);
     std::vector<ReferenceTraversalEntry> entries;
@@ -747,6 +747,55 @@ void checkDenseTextureMaskBudget() {
     std::vector<std::uint32_t> a(256*128), b(a.size());
     require(actual->readPixels(info,a.data(),256*4,0,0) && reference->readPixels(info,b.data(),256*4,0,0)
             && a==b,"canonical texture history changed ordered pixels");
+
+    if (!regions) return;
+
+    // The captured prefix is already masked. Two disjoint cuts repair that
+    // prefix, then an appended stroke must also paint between the strips
+    // after yielding exactly at the prefix boundary.
+    const auto base = actual->makeImageSnapshot();
+    const auto prefix = entries.size();
+    for (auto& entry : entries) {
+        for (unsigned i = 0; i < 2; ++i) {
+            const double x = 59 + i * 100;
+            semantic::SweptCircleMask mask;
+            mask.segments.push_back({{{x, 1}, 3}, {{x, 126}, 3}, {x, 40}, {x, 80}});
+            entry.record.eraseMasks.push_back({ObjectId::fromUint64(3000 + i), mask});
+        }
+    }
+    auto appended = stroke(980, 90);
+    auto body = std::get<CompactStrokeReferenceCommand>(appended.command).content.get();
+    body.stroke.config = *ink::BrushPackageCatalog{}.loadDefault("round-handdrawn", 7).package.compactConfig;
+    appended.command = CompactStrokeReferenceCommand{body};
+    appended.record.content = body;
+    entries.push_back(std::move(appended));
+    const auto edited = plan(19, entries);
+    const SkIRect strips[] = {{50, 0, 68, 128}, {150, 0, 168, 128}};
+    SkRegion damage;
+    require(damage.setRects(strips, 2), "disjoint mask region");
+    Cache::InkReplay replay{base.get(), damage.getBounds()};
+    replay.damage = &damage;
+    replay.prefix = prefix;
+    Cache repair;
+    repair.budget = std::make_shared<resources::ResourceBudgetManager>();
+    repair.begin(edited, &repair, *actual, 1, {}, false, RenderTargetBackend::kWebGL2);
+    repair.stageInkAppend(edited);
+    slice.maxGroups = prefix;
+    const auto resume = [&] {
+        return repair.prepare(*actual->getCanvas(), edited, slice, nullptr, nullptr, nullptr, &replay);
+    };
+    require(resume() == Cache::Preparation::kPending && !repair.completedFrame(),
+            "partial region escaped before append");
+    auto status = resume();
+    for (int i = 0; i < 10 && status == Cache::Preparation::kPending; ++i) status = resume();
+    require(status == Cache::Preparation::kReady && repair.compositePreparedFrame(*actual->getCanvas()),
+            "regional replay stalled after clip restoration");
+    oracle.begin(edited, &oracle, *reference, 1, {}, true);
+    require(oracle.drawTransientScene(*reference->getCanvas(), edited, nullptr, nullptr, true),
+            "disjoint mask full reference");
+    require(actual->readPixels(info, a.data(), 256*4, 0, 0) &&
+            reference->readPixels(info, b.data(), 256*4, 0, 0) && a == b,
+            "disjoint mask repair or appended pixels differ from full replay");
 }
 
 void checkGrowingInkStream() {
@@ -5517,6 +5566,10 @@ int main(int argc,char** argv) {
                 checkAppendedStrokeNavigation(profile);
             checkAppendedStrokeNavigation("round-handdrawn", true);
             checkNavigationPaperHoles(false);
+            return finishNative(0);
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--disjoint-mask-replay") {
+            checkDenseTextureMaskBudget(true);
             return finishNative(0);
         }
         if (argc > 1 && std::string_view(argv[1]) == "--appended-stroke-navigation") {

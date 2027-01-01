@@ -14,6 +14,8 @@ struct NavigationRegions final {
     bool add(foundation::WorldRect);
     bool subtract(foundation::WorldRect);
 };
+// Local hull for one committed mask on an identity-transformed source.
+std::optional<foundation::WorldRect> maskBounds(const semantic::EraseMaskRecord&) noexcept;
 // Conservative affine hull of current transient masks, capped to bound a frame opportunity.
 std::optional<foundation::WorldRect> presentationMaskBounds(std::span<const ReferenceTraversalEntry>) noexcept;
 // The input hull covers the controls and radius of one world-space gesture

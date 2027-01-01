@@ -579,6 +579,7 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
         const auto tileRect=SkIRect::MakeXYWH(x,y,w,h);
         if(!SkIRect::Intersects(tileRect,deviceClip))continue;
         if(grid && grid->bodyClip && !SkIRect::Intersects(tileRect,*grid->bodyClip))continue;
+        if (grid && grid->bodyRegion && !grid->bodyRegion->intersects(tileRect)) continue;
         int lane=-1;
         const auto shade = [&](const SkImage& image) {
             canvas.save();canvas.resetMatrix();canvas.clipRect(SkRect::MakeXYWH(float(x),float(y),float(w),float(h)));
@@ -892,7 +893,8 @@ void CompactStrokeRasterJob::recordContour(const foundation::InkBrushConfig& con
 }
 bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushConfig& config,
     std::span<const foundation::InkKnot> knots,std::uint64_t seed,CompactCoverageTargets& targets,
-    bool compatible,CompactRasterWork* work,foundation::BoardColorMode mode,V1Coverage* round){
+    bool compatible,CompactRasterWork* work,foundation::BoardColorMode mode,V1Coverage* round,
+    const SkRegion* bodyRegion){
     G5_SCOPE(g5Coverage,g5::Tag::coverage,g5::Purpose::none);
 
     resourcePending_=false;
@@ -902,7 +904,8 @@ bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushCon
         // Empty tiles do no shader work; preserve the Direct grid anchor.
         while(y_<clip_.bottom()){
             const auto rect=SkIRect::MakeXYWH(x_,y_,std::min(extent,clip_.right()-x_),std::min(extent,clip_.bottom()-y_));
-            if(SkIRect::Intersects(rect,deviceClip_)&&(!canCull_||SkRect::Intersects(support_,SkRect::Make(rect))))break;
+            if (SkIRect::Intersects(rect, deviceClip_) && (!canCull_ || SkRect::Intersects(support_, SkRect::Make(rect))) &&
+                (!bodyRegion || bodyRegion->intersects(rect))) break;
             x_+=extent;if(x_>=clip_.right()){x_=clip_.left();y_+=extent;}
         }
         if(y_>=clip_.bottom()){done_=true;return true;}

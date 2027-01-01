@@ -1065,7 +1065,7 @@ void SkiaRenderCache::updateMaskRegion(const FramePlan& plan, SkCanvas& canvas,
     maskRegionLease_=resources::ResourceLease(budget,*token);
 }
 bool SkiaRenderCache::outsideInkClip(SkCanvas& canvas,const FramePlan& plan,
-    const ReferenceTraversalEntry& entry,const SkIRect& clip,bool sparse)const{
+    const ReferenceTraversalEntry& entry,const SkIRect& clip,const SkRegion* region)const{
     if(entry.geometryChunked||inkSupport_.empty())return false;
     const auto found=inkSupport_.find(entry.record.objectId);
     if(found==inkSupport_.end())return false;
@@ -1073,7 +1073,7 @@ bool SkiaRenderCache::outsideInkClip(SkCanvas& canvas,const FramePlan& plan,
     // viewport-clipped rectangle from an older camera or a scene estimate.
     const auto device=entryMatrix(canvas,plan,entry).mapRect(found->second.local).makeOutset(4,4);
     return device.isFinite() && !device.isEmpty() &&
-        (!SkRect::Intersects(device,SkRect::Make(clip)) || (sparse && !maskRegion_.intersects(device.roundOut())));
+        (!SkRect::Intersects(device,SkRect::Make(clip)) || (region && !region->intersects(device.roundOut())));
 }
 bool SkiaRenderCache::needsPreparedBody(const ReferenceTraversalEntry& entry)const noexcept{
     const auto* compact=std::get_if<CompactStrokeReferenceCommand>(&entry.command);
@@ -1229,8 +1229,14 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
     for(;preparationCursor_<total;++preparationCursor_){
         // Cull before budget accounting. A long suffix of proven misses
         // requires no geometry work and must not postpone publication.
-        if(replay&&!replayFirst_&&(replay->clip.isEmpty()||
-           outsideInkClip(canvas,plan,plan.referenceDrawList.entries[preparationCursor_],replay->clip,replay->sparse))){
+        const bool suffix = replay && replay->damage && preparationCursor_ >= replay->prefix;
+        // The clip belongs to this private surface, including across yields.
+        // A suffix can itself suspend, so restore only once.
+        if (suffix && destination->getSaveCount() > 1) destination->restore();
+        const auto* damage = replay && !suffix ? replay->damage : nullptr;
+        if(replay&&!suffix&&!replayFirst_&&(replay->clip.isEmpty()||
+           outsideInkClip(canvas,plan,plan.referenceDrawList.entries[preparationCursor_],
+                          replay->clip,replay->sparse?&maskRegion_:damage))){
             if(direct)++work.eraseCulledSources;
             continue;
         }
@@ -1243,7 +1249,11 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
         const auto& entry=plan.referenceDrawList.entries[index];
         if(!entry.contributesPixels||(creation&&(isInkReference(entry)!=(preparationCursor_>entries))))continue;
         if(!needsPreparedBody(entry)){
-            drawValidatedReferenceRangeToSkCanvas(*composite_->getCanvas(),plan,index,index+1,images,text);
+            // Direct material layers must keep the full device grid, even
+            // when the destination clip only contains narrow disjoint strips.
+            const CompactDeviceGrid grid{0, 0, surface_->width(), surface_->height(), nullptr, damage};
+            drawValidatedReferenceRangeToSkCanvas(*destination,plan,index,index+1,images,text,
+                                                  true,nullptr,damage?&grid:nullptr);
             if (budgetGpuHistory || stagedTextureErase_) historicalPaths += historicalMaskPathCount(entry);
             ++built;++allowance.steps;continue;
         }
@@ -1274,7 +1284,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
         bool complete=false;
         do{
             configureScratch(*target,plan,entryMatrix(canvas,plan,entry));CompactRasterWork rasterWork;
-            try{complete=pending_->raster->step(*target,stroke.config,stroke.knots,stroke.seed,coverageTargets_,options.gpuCoverageCandidate,&rasterWork,entry.colorMode);}
+            try{complete=pending_->raster->step(*target,stroke.config,stroke.knots,stroke.seed,coverageTargets_,options.gpuCoverageCandidate,&rasterWork,entry.colorMode,nullptr,damage);}
             catch(...){target->restore();throw;}
             target->restore();noteCoverage(rasterWork);++allowance.steps;++work.preparationCoverageSteps;
             if(pending_->raster->resourcePending()){
@@ -2277,7 +2287,7 @@ void SkiaRenderCache::resetPreparation([[maybe_unused]] const char* reason){
     roundPrefix_=0;
     roundBase_=0;
     pending_.reset();admissions_.clear();admissionReady_=false;preparationCursor_=0;
-    replayBase_=0;replayClip_=SkIRect::MakeEmpty();replayFirst_=0;replayDamageOnly_=replaySparse_=false;
+    replayBase_=0;replayClip_=SkIRect::MakeEmpty();replayFirst_=0;replayDamageOnly_=replaySparse_=false;replayPrefix_=0;
     composite_.reset();compositeLease_.reset();preparedFrame_.reset();streamFrame_=false;compositeReady_=false;
     settlingObjects_=false;settlingRuns_=false;
 }
@@ -2286,14 +2296,14 @@ void SkiaRenderCache::bindReplay(const InkReplay* replay){
     // continue a clipped job as though it covered a different region or base.
     if(replayBase_!=(replay?replay->base->uniqueID():0)||
        (replay&&(replayClip_!=replay->clip||replayFirst_!=replay->first||
-                 replayDamageOnly_!=replay->damageOnly||replaySparse_!=replay->sparse))){
+                 replayDamageOnly_!=replay->damageOnly||replaySparse_!=replay->sparse||replayPrefix_!=replay->prefix))){
         const auto repairBase=roundBase_;
         resetPreparation("ink replay basis");
         if(replay)roundBase_=repairBase;
         if(replay){
             replayBase_=replay->base->uniqueID();
             replayClip_=replay->clip;replayFirst_=replay->first;
-            replayDamageOnly_=replay->damageOnly;replaySparse_=replay->sparse;
+            replayDamageOnly_=replay->damageOnly;replaySparse_=replay->sparse;replayPrefix_=replay->prefix;
             preparationCursor_=replayFirst_;
         }
     }
@@ -2315,7 +2325,10 @@ bool SkiaRenderCache::ensureComposite(SkCanvas& canvas,const FramePlan& plan,con
         }
         // The disposable composite owns this clip across cooperative yields.
         // Abandoning it also discards the clip; provider state is untouched.
-        if(replay->sparse)destination->clipRegion(maskRegion_);
+        if (replay->damage) {
+            destination->save();
+            destination->clipRegion(*replay->damage);
+        } else if(replay->sparse)destination->clipRegion(maskRegion_);
         else destination->clipIRect(replay->clip);
     }
     if(!replayFirst_)drawReferenceBackgroundToSkCanvas(*destination,plan);
