@@ -10,6 +10,7 @@
 #include "g1_08_indexed_access_probe_internal.hpp"
 
 #include <map>
+#include <new>
 #include <set>
 #include <utility>
 
@@ -21,21 +22,44 @@ constexpr bool isInk(const ObjectRecord& record) noexcept {
 }
 thread_local bool probe_enabled = false;
 thread_local internal::IndexedAccessProbeSnapshot probe{};
+thread_local std::size_t failReservation = 0;
+
+void reserveDirectOwner(const ObjectRecord& record, std::set<ObjectId>& owners) noexcept {
+    if (!std::holds_alternative<RichTextContent>(record.content)) return;
+    try {
+        if (failReservation && --failReservation == 0) throw std::bad_alloc{};
+        owners.insert(record.id);
+    } catch (const std::bad_alloc&) {
+        ++probe.failed_text_reservations;
+        // An absent node keeps richTextCount above the indexed count.
+        // Paragraph checks then scan all records until the gap is repaired.
+    }
+}
 }
 
 class IndexedObjectStore::Storage final {
   public:
     std::map<ObjectId, ObjectRecord> records;
     std::size_t inkCount = 0;
+    // A text edit can replace every paragraph in an indexed owner,
+    // and different owners may contain the same paragraph identity.
     std::size_t richTextCount = 0;
+    std::set<ObjectId> richTextOwners;
 
-    void added(const ObjectRecord& record) noexcept {
+    void added(const ObjectRecord& record, std::set<ObjectId>& reservedOwners) noexcept {
         inkCount += isInk(record);
-        richTextCount += std::holds_alternative<RichTextContent>(record.content);
+        if (std::holds_alternative<RichTextContent>(record.content)) {
+            ++richTextCount;
+            // Transfer a preallocated node even for a prepared replacement.
+            richTextOwners.insert(reservedOwners.extract(record.id));
+        }
     }
     void removed(const ObjectRecord& record) noexcept {
         inkCount -= isInk(record);
-        richTextCount -= std::holds_alternative<RichTextContent>(record.content);
+        if (std::holds_alternative<RichTextContent>(record.content)) {
+            --richTextCount;
+            richTextOwners.erase(record.id);
+        }
     }
 };
 
@@ -72,14 +96,23 @@ const ObjectRecord* IndexedObjectStore::find(const ObjectId& id) const noexcept 
 }
 
 bool IndexedObjectStore::containsRichTextParagraph(const ObjectId& id) const noexcept {
-    // Allocating one mask per stroke should not scan a text-free board per ID.
-    if (storage_->richTextCount == 0) return false;
-    for (const auto& [objectId, record] : storage_->records) {
+    const auto matches = [&](const ObjectRecord& record) {
+        if (probe_enabled) { ++probe.paragraph_owner_visits; }
         const auto* rich = std::get_if<RichTextContent>(&record.content);
-        if (!rich) continue;
+        if (!rich) return false;
         for (const auto& paragraph : rich->document.paragraphs)
             if (paragraph.id == id) return true;
+        return false;
+    };
+    if (storage_->richTextOwners.size() == storage_->richTextCount) {
+        for (const auto& owner : storage_->richTextOwners) {
+            if (matches(storage_->records.at(owner))) return true;
+        }
+        return false;
     }
+    // A missing reservation must never permit an ID collision.
+    for (const auto& entry : storage_->records)
+        if (matches(entry.second)) return true;
     return false;
 }
 
@@ -127,11 +160,13 @@ std::vector<ObjectRecord> IndexedObjectStore::children(
 
 bool IndexedObjectStore::insertFreshInternal(ObjectRecord record) {
     if (probe_enabled) { ++probe.insert_fresh_calls; }
+    std::set<ObjectId> reservedOwners;
+    reserveDirectOwner(record, reservedOwners);
     const auto [record_it, inserted] = storage_->records.emplace(record.id, std::move(record));
     if (!inserted) {
         return false;
     }
-    storage_->added(record_it->second);
+    storage_->added(record_it->second, reservedOwners);
     object_index_->insert(record_it->second);
     return true;
 }
@@ -143,9 +178,11 @@ bool IndexedObjectStore::replaceExistingInternal(ObjectRecord record) {
         return false;
     }
 
+    std::set<ObjectId> reservedOwners;
+    reserveDirectOwner(record, reservedOwners);
     object_index_->erase(record_it->second);
     storage_->removed(record_it->second);
-    storage_->added(record);
+    storage_->added(record, reservedOwners);
     record_it->second = std::move(record);
     object_index_->insert(record_it->second);
     return true;
@@ -183,6 +220,7 @@ class PreparedIndexedContainerApply::State final {
     explicit State(IndexedObjectStore& value) : store(value) {}
     IndexedObjectStore& store;
     std::map<ObjectId, ObjectRecord> reserved_records;
+    std::set<ObjectId> reservedTextOwners;
     std::vector<ObjectId> replacements;
     std::vector<ObjectId> deletes;
     ObjectIndex::ParentPatch parents;
@@ -201,13 +239,13 @@ void PreparedIndexedContainerApply::publish() noexcept {
         auto prepared = state_->reserved_records.find(id);
         auto& current = records.find(id)->second;
         storage.removed(current);
-        storage.added(prepared->second);
+        storage.added(prepared->second, state_->reservedTextOwners);
         current = std::move(prepared->second);
         state_->reserved_records.erase(prepared);
     }
     while (!state_->reserved_records.empty()) {
         auto inserted = records.insert(state_->reserved_records.extract(state_->reserved_records.begin()));
-        if (inserted.inserted) storage.added(inserted.position->second);
+        if (inserted.inserted) storage.added(inserted.position->second, state_->reservedTextOwners);
     }
     for (const auto& id : state_->deletes) {
         const auto it = records.find(id);
@@ -259,6 +297,7 @@ std::unique_ptr<PreparedIndexedContainerApply> ObjectStoreMutator::prepareContai
         if (!admitted && record.kind != ObjectKind::kGroup && record.kind != ObjectKind::kSection) return {};
         if (stagedBefore) observeIntentPrepare(120U, intentOperation);
         if (!state->reserved_records.emplace(record.id, record).second) return {};
+        if (std::holds_alternative<RichTextContent>(record.content)) state->reservedTextOwners.insert(record.id);
         if (stagedBefore) observeIntentPrepare(121U, intentOperation);
         after.push_back({record.id, record.placement});
         if (record.kind == ObjectKind::kConnector) connectorAfter.push_back(record);
@@ -269,6 +308,7 @@ std::unique_ptr<PreparedIndexedContainerApply> ObjectStoreMutator::prepareContai
             (record.kind == ObjectKind::kConnector && current->content != record.content)) return {};
         if (stagedBefore) observeIntentPrepare(120U, intentOperation);
         if (!state->reserved_records.emplace(record.id, record).second) return {};
+        if (std::holds_alternative<RichTextContent>(record.content)) state->reservedTextOwners.insert(record.id);
         if (stagedBefore) observeIntentPrepare(121U, intentOperation);
         state->replacements.push_back(record.id);
         if (current->placement != record.placement) {
@@ -388,7 +428,8 @@ std::vector<ObjectId> ObjectStoreMutator::connectorsReferencing(
 
 namespace canvas::semantic::internal {
 
-void resetIndexedAccessProbe() { probe = {}; }
+void failTextOwnerReservationOn(std::size_t attempt) { failReservation = attempt; }
+void resetIndexedAccessProbe() { probe = {}; failReservation = 0; }
 void enableIndexedAccessProbe(bool enabled) { probe_enabled = enabled; }
 IndexedAccessProbeSnapshot snapshotIndexedAccessProbe() { return probe; }
 
