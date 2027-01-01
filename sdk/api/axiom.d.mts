@@ -182,7 +182,7 @@ export interface TouchPolicy {
   palmMode: 'off'|'reject'|'smartEraser';
   stylusThreshold: {width:number;height:number};
   palmThreshold: {width:number;height:number};
-  palmEraser: {size:number;minMoveDistance:number;disableWhenWritingCount:2};
+  palmEraser: {mode:'followTool'|'partial'|'object';size:number;minMoveDistance:number;disableWhenWritingCount:2};
 }
 export type TouchPolicyPatch = {penFingerMode?:TouchPolicy['penFingerMode'];palmMode?:TouchPolicy['palmMode'];
   stylusThreshold?:Partial<TouchPolicy['stylusThreshold']>;palmThreshold?:Partial<TouchPolicy['palmThreshold']>;

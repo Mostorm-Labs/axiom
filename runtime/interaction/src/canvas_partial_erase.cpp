@@ -2,6 +2,7 @@
 namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/interaction/canvas_editing_runtime.hpp"
 #include "canvas/render/selection_region_geometry.hpp"
+#include "canvas/render/material_erase_hit.hpp"
 #include "partial_erase_geometry.hpp"
 #include "erase_sweep_projection.hpp"
 #include "cpu_pending_erase_state.hpp"
@@ -13,9 +14,28 @@ namespace g5 = canvas::foundation::internal::g5;
 #endif
 
 namespace canvas::interaction {
+// A conservative bounds hit is safe for a clipped mask, but could delete
+// untouched textured ink. Use the object eraser's visible material query.
+bool CanvasEditingRuntime::palmMaterialHit(const RuntimeSceneRecord& record,
+    std::span<const foundation::WorldPoint> trace, double radius) const noexcept {
+#if defined(CANVAS_RENDER_HAS_SKIA)
+    if (!viewportController_ || surface_.logicalWidth<=0 || surface_.logicalHeight<=0) return false;
+    const auto& camera=viewportController_->state();
+    const double sx=double(surface_.width)/surface_.logicalWidth;
+    const double sy=double(surface_.height)/surface_.logicalHeight;
+    const semantic::Transform2D device{camera.scale*sx,0,0,camera.scale*sy,camera.translationX*sx,camera.translationY*sy};
+    for (const auto point:trace)
+        if (render::internal::materialEraseHit(record,point,radius,device)==render::SelectionGeometryHit::kHit)
+            return true;
+#else
+    (void)record;(void)trace;(void)radius;
+#endif
+    return false;
+}
+
 std::optional<std::vector<semantic::EraseMaskAddItem>> CanvasEditingRuntime::partialEraseTargets(
     std::span<const foundation::WorldPoint> trace, double radius, bool exactHit, bool rejectReadOnly, bool* locked,
-    const std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>* eligible) const {
+    const std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>* eligible, bool objectErase) const {
     std::vector<semantic::EraseMaskAddItem> result;
     if (trace.empty() || !sceneCoordinator_) return result;
     G5_OBSERVE(g5::Kind::Basis,g5::Tag::exact_prepare,true,semanticGeneration_.current().value(),sceneCoordinator_->runtimeScene().generation().value(),sceneRevision(),cameraGeneration(),surface_.generation,surface_.metricsGeneration,trace.size(),exactHit);
@@ -55,6 +75,8 @@ std::optional<std::vector<semantic::EraseMaskAddItem>> CanvasEditingRuntime::par
                 return std::nullopt;
             }
             if(hit==render::SelectionGeometryHit::kMiss)continue;
+            if(objectErase && hit==render::SelectionGeometryHit::kUnsupported &&
+               !palmMaterialHit(record,trace,radius))continue;
         }
         if (!writable) { if (locked) *locked = true; return std::nullopt; }
         // Textured materials have no exact opaque-coverage hit oracle. Their
@@ -216,9 +238,21 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
         }
         return true;
     };
+    const auto dimObjects=[&](const auto& trace,double radius,const auto& admits) {
+        auto targets=partialEraseTargets(trace,radius,true,false,nullptr,nullptr,true);
+        if(!targets)return false;
+        std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash> hits;
+        for(const auto& item:*targets)if(admits(item.object_id))hits.insert(item.object_id);
+        for(auto& entry:entries)if(hits.contains(entry.record.objectId))entry.presentationOpacity=.2F;
+        return true;
+    };
     if(cpuPendingBusy()){
         std::vector<const CpuPendingEraseState::Intent*> ordered;
-        for(const auto& p:cpuPending_->slots)if(p&&p->serial)ordered.push_back(p.get());
+        for(const auto& p:cpuPending_->slots)if(p&&p->serial){
+            if(p->objectErase){
+                if(!dimObjects(p->trace,p->radius,[&](auto id){return p->admits(id);}))return false;
+            }else ordered.push_back(p.get());
+        }
         std::sort(ordered.begin(),ordered.end(),[](const auto* a,const auto* b){return a->serial<b->serial;});
         // Only a single frozen copy of the last live trace can inherit its
         // candidate set. The intent remains the immutable mask owner, so
@@ -295,7 +329,11 @@ bool CanvasEditingRuntime::appendPartialEraseMasks(std::span<render::ReferenceTr
             return entry.second.action==TouchAction::kPalm && entry.second.session==pointer;
         });
         if(palm!=touchContacts_.end()) {
-            if(trace.size()>1 && !appendTrace(trace,palm->second.radius,&palm->second.eligible))return false;
+            const auto& contact=palm->second;
+            if(trace.size()<2)continue;
+            if(contact.objectErase){
+                if(!dimObjects(trace,contact.radius,[&](auto id){return contact.eligible.contains(id);}))return false;
+            }else if(!appendTrace(trace,contact.radius,&contact.eligible))return false;
             continue;
         }
         // The renderer clips this disposable mask against the actual source.

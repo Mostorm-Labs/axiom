@@ -53,6 +53,10 @@ if(selectedShape.stamp){const changed=await sdk.changeShapeType('ellipse',select
 await sdk.changeShapeType('star',selectedShape.stamp);}
 const shapeFeature:1=sdk.readBuildInfo().features.shapeTypeChange;void shapeFeature;
 const policy = sdk.getTouchPolicy();
+const palmEraseMode: 'followTool'|'object'|'partial' = policy.palmEraser.mode;
+await sdk.setTouchPolicy({palmEraser:{mode:palmEraseMode}});
+// @ts-expect-error invalid palm eraser mode
+await sdk.setTouchPolicy({palmEraser:{mode:'auto'}});
 const mode: 'unified'|'separated' = policy.penFingerMode;
 await sdk.setTouchPolicy({penFingerMode:'separated',palmMode:'smartEraser',palmThreshold:{width:24,height:16}});
 await sdk.resetTouchPolicy();

@@ -89,7 +89,8 @@ for new contacts on this session. Inspect `ok` before reading `value`:
 
 ```kotlin
 val result = JSONObject(session.setTouchPolicy(JSONObject()
-  .put("penFingerMode", "separated").put("palmMode", "smartEraser")))
+  .put("penFingerMode", "separated").put("palmMode", "smartEraser")
+  .put("palmEraser", JSONObject().put("mode", "followTool"))))
 val current = JSONObject(session.getTouchPolicy())
 val restored = JSONObject(session.resetTouchPolicy())
 ```

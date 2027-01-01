@@ -185,6 +185,58 @@ void separatedSelectionAndConcurrentPalm() {
   require(last.size()==4&&old!=last.end()&&old->erase_masks==masks,"both pens finish and no further palm erase");
   h.qualifyAll();require(q.selectedPrimaryObject()==shape.id&&q.selectionOverlay()!=nullptr&&q.selectionOverlay()->selectionOutline().visible,"selection frame persists after concurrent edits");
 }
+void palmModes() {
+  using interaction::PalmEraserMode;
+  for (bool queued : {false,true}) {
+    for (auto mode : {PalmEraserMode::kFollowTool,PalmEraserMode::kObject,PalmEraserMode::kPartial}) {
+      Host h;
+      auto& q=h.core.qualificationRuntime();
+      interaction::TouchPolicy policy;
+      policy.palmMode=interaction::PalmMode::kSmartEraser;
+      policy.eraserSize=20;
+      if (mode!=PalmEraserMode::kFollowTool) policy.palmEraserMode=mode;
+      require(q.setTouchPolicy(policy),"set palm mode once before tool changes");
+      const auto initial=q.snapshotObjects();
+      if (queued) require(Access::bindEraseQueue(q,h.core.cpuWorkerBasis()),"bind pending erase");
+      const auto drain=[&] {
+        for (unsigned i=0;i<512 && h.core.cpuPendingFacts().pending;++i) {
+          q.serviceCpuPendingErases();
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(!h.core.cpuPendingFacts().pending&&!h.core.cpuPendingFacts().failed,"pending edit settled");
+      };
+      for (auto tool : {1U,2U}) {
+        require(q.setEraserOptions(tool,37),"change ordinary eraser");
+        inkTool(h);
+        const auto finger=input::PointerTool::kFinger;
+        require(h.pointer(input::PointerPhase::kDown,90,42,2,finger,30,20)&&
+                h.pointer(input::PointerPhase::kMove,90,85,2,finger,30,20),"smart palm sweep");
+        runtime::RuntimeFrameOpportunity frame;
+        require(h.core.serviceFrameOpportunity(false,frame),"palm preview");
+        if(frame.previewWork) require(h.core.finishFrameOpportunity({frame.previewWork,true}),"present palm");
+        require(q.snapshotObjects()==initial,"preview leaves committed ink unchanged");
+        require(h.pointer(input::PointerPhase::kUp,90,85,2,finger,30,20),"finish palm");
+        require(q.eraserMode()==tool && q.eraserDiameterLogicalPx()==37 &&
+                q.toolMode()==interaction::CanvasEditingRuntime::ToolMode::kBrush,"tool unchanged");
+        if (queued) {
+          require(h.core.cpuPendingFacts().pending==1 && q.snapshotObjects()==initial,"queued before commit");
+          require(q.setEraserMode(3U-tool),"change preference after lift");
+          drain();
+        }
+        const bool object=mode==PalmEraserMode::kObject || (mode==PalmEraserMode::kFollowTool && tool==1);
+        const auto after=q.snapshotObjects();
+        require(object ? after.empty() : after.size()==1 && !after.front().erase_masks.empty(),"palm mode result");
+        h.qualifyAll();
+        runtime::CanvasControlPayload undo{};
+        undo.kind=runtime::CanvasControlPayloadKind::kUndo;
+        h.control(undo);
+        drain();
+        require(q.snapshotObjects()==initial,"undo restores ink");
+        h.qualifyAll();
+      }
+    }
+  }
+}
 void matrix() {
   using interaction::PalmMode;using interaction::PenFingerMode;
   for(const auto mode:{PenFingerMode::kUnified,PenFingerMode::kSeparated})
@@ -408,7 +460,7 @@ void stability() {
 }
 int main(int argc,char** argv) {
  try {const std::string_view mode=argc>1?argv[1]:"";
-  if(mode=="finger-palm")separatedSelectionAndConcurrentPalm();else if(mode=="finger-selection")separatedFingerSelection();else if(mode=="finger-cancel")separatedFingerCancellation();else if(mode=="finger-objects")separatedFingerObjects();else if(mode=="finger-pen-interrupt")separatedPenInterruptsMove();else if(mode=="finger-lock-pen")separatedFingerLocksAndPen();else if(mode=="matrix")matrix();else if(mode=="gesture")gesture(false);else if(mode=="gesture-separated")gesture(true);else if(mode=="stability")stability();else if(mode=="pen-cancel")penAndCancel();else if(mode=="settings")settingsDuringContact();else if(mode=="permissions")permissions();else if(mode=="replay")replay();else if(mode=="off-width")offWidth();else if(mode=="zoom")zoomClassification();else if(mode=="palm-first")palmFirst();else if(mode=="readonly")readonlyModes();else if(mode=="passive-second")passiveSecondPen();else if(mode=="focus-loss")focusLoss();else require(false,"unknown touch test");
+  if(mode=="palm-modes")palmModes();else if(mode=="finger-palm")separatedSelectionAndConcurrentPalm();else if(mode=="finger-selection")separatedFingerSelection();else if(mode=="finger-cancel")separatedFingerCancellation();else if(mode=="finger-objects")separatedFingerObjects();else if(mode=="finger-pen-interrupt")separatedPenInterruptsMove();else if(mode=="finger-lock-pen")separatedFingerLocksAndPen();else if(mode=="matrix")matrix();else if(mode=="gesture")gesture(false);else if(mode=="gesture-separated")gesture(true);else if(mode=="stability")stability();else if(mode=="pen-cancel")penAndCancel();else if(mode=="settings")settingsDuringContact();else if(mode=="permissions")permissions();else if(mode=="replay")replay();else if(mode=="off-width")offWidth();else if(mode=="zoom")zoomClassification();else if(mode=="palm-first")palmFirst();else if(mode=="readonly")readonlyModes();else if(mode=="passive-second")passiveSecondPen();else if(mode=="focus-loss")focusLoss();else require(false,"unknown touch test");
   return 0;
  } catch(const std::exception& e){std::fprintf(stderr,"TOUCH_TEST_FAILURE %s\n",e.what());return 1;}
 }

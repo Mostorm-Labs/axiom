@@ -1446,11 +1446,28 @@ await runtime.setTouchPolicy({
   palmMode: 'smartEraser',
   stylusThreshold: {width: 4, height: 4},
   palmThreshold: {width: 24, height: 16},
-  palmEraser: {size: 80, minMoveDistance: 12, disableWhenWritingCount: 2},
+  palmEraser: {mode: 'followTool', size: 80, minMoveDistance: 12, disableWhenWritingCount: 2},
 });
 const policy = runtime.getTouchPolicy();
 await runtime.resetTouchPolicy();
 ```
+
+With the ink tool active, `smartEraser` uses `palmEraser.mode` to decide what
+to erase. The initial and reset value `'followTool'` reads the ordinary eraser
+preference at each new palm contact. For example, select `'objectEraser'` and
+then `'ink'` to erase whole strokes on the next sweep. Select `'partialEraser'`
+and return to ink to erase only the swept area. To pin the behavior independently:
+
+```js
+await runtime.setTouchPolicy({palmMode: 'smartEraser', palmEraser: {mode: 'partial'}});
+await runtime.setTouchPolicy({palmEraser: {mode: 'object'}});
+await runtime.setTouchPolicy({palmEraser: {mode: 'followTool'}});
+```
+
+Both modes target writable ink present at contact start. The palm size stays
+independent of the tool diameter. Changes leave active and queued sweeps and
+the ordinary eraser settings unchanged. Older clients that relied on always
+clipping ink should explicitly request `'partial'`.
 
 The setter accepts partial nested updates and returns the complete applied value.
 Thresholds, eraser size and movement are screen logical pixels (CSS pixels on
