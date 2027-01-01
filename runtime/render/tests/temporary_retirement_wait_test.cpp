@@ -63,6 +63,50 @@ void checkEraseSource(std::shared_ptr<NativeMetalCompletion> completion, bool re
  require(weak.expired(),"old demand survived release of the erase plane");
  target.release();
 }
+// Exercise the same staged plan through both ownership paths. Borrowed plans
+// must re-check all sources. Retained retries may reuse immutable facts only.
+std::vector<std::uint8_t> stagedRetry(std::shared_ptr<NativeMetalCompletion> completion, bool retain) {
+ NativeMetalTarget target(std::move(completion));
+ require(target.resize(512,512).code==BackendSubmissionCode::kAccepted,"staged target");
+ auto* surface=target.acquire().frame.surface;
+ auto* canvas=surface->getCanvas();
+ canvas->clear(SK_ColorMAGENTA);
+ auto owner=std::make_shared<const FramePlan>(waitPlan());
+ SkiaRenderCache cache;
+ cache.budget=std::make_shared<resources::ResourceBudgetManager>();
+ cache.sourcePool=std::make_shared<SourceRetentionPool>();
+ cache.preparedGeometry=std::make_shared<PreparedGeometryCache>();
+ cache.preparedGeometry->setRetentionPool(cache.sourcePool);
+ cache.options.maxEntries=8;
+ RenderPreparationBudget one;
+ one.maxGroups=1;
+ std::size_t cursor=0;
+ for(unsigned n=0;;++n){
+  cache.begin(*owner,&target,*surface,0,{},false,RenderTargetBackend::kPlatform,retain?owner:nullptr);
+  const auto status=cache.prepare(*canvas,*owner,one,nullptr,nullptr);
+  require(cache.stagedBodies(),"oversized replay unexpectedly demoted");
+  const auto next=std::get<0>(TemporaryRetirementWaitProbe::state(cache));
+  require(next>=cursor && next<=cursor+1,"retry dropped the prefix or exceeded the group budget");
+  cursor=next;
+  if(status==SkiaRenderCache::Preparation::kReady)break;
+  require(status==SkiaRenderCache::Preparation::kPending && n<4096,"oversized replay stopped progressing");
+ }
+ require(cursor==owner->referenceDrawList.entries.size(),"incomplete staged replay");
+ require(cache.drawTransientScene(*canvas,*owner,nullptr,nullptr,true),"consume staged replay");
+ auto info=SkImageInfo::Make(512,512,kRGBA_8888_SkColorType,kPremul_SkAlphaType);
+ std::vector<std::uint8_t> pixels(512*512*4);
+ require(surface->readPixels(info,pixels.data(),info.minRowBytes(),0,0),"staged readback");
+ // The smaller plan shares a frame stamp, target and source prefix. It must
+ // still shed the oversized latch and admit the remaining contour normally.
+ auto draw=owner->referenceDrawList;
+ draw.entries.erase(draw.entries.end()-39,draw.entries.end());
+ auto smaller=std::make_shared<const FramePlan>(owner->frame,std::move(draw),owner->background,false,true);
+ cache.begin(*smaller,&target,*surface,0,{},false,RenderTargetBackend::kPlatform,smaller);
+ PreparationAllowance allowance;
+ const auto status=cache.prepareBodies(*canvas,*smaller,allowance);
+ require(status==SkiaRenderCache::Preparation::kReady && !cache.stagedBodies(),"new owner inherited stale body demand");
+ return pixels;
+}
 struct CacheFixture {
  NativeMetalTarget target;
  FramePlan plan;
@@ -133,6 +177,7 @@ int main(int argc,char** argv){try{
  const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);require(bool(completion->context),"REQUIRED_ACTUAL_METAL_CONTEXT_UNAVAILABLE");
  checkEraseSource(completion,false);
  checkEraseSource(completion,true);
+ require(stagedRetry(completion,true)==stagedRetry(completion,false),"retained retry changed staged pixels");
  auto pressure=temporaryPressure(completion);auto control=noPressure(completion);require(pressure["finished"]==control,"temporary wait increased replay or changed final pixels");json report={{"actual_Metal",true},{"temporary_pressure",pressure},{"no_pressure_control",control},{"exact_work_pixel_parity",true}};
  if(argc>1)std::ofstream(argv[1])<<report.dump(2)<<'\n';std::cout<<report.dump()<<'\n';completion.reset();message(autorelease,"drain");return 0;
 #else

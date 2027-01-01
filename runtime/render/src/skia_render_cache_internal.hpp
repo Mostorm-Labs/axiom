@@ -300,6 +300,16 @@ class SkiaRenderCache final {
     }
     SourceRetentions groupSourceLeases_;
     std::weak_ptr<const FramePlan> admittedPlan_;
+    // Static facts from the admitted source list. No pixel, lease, or body
+    // readiness is implied. Only a canonical retry may skip classification.
+    struct SourceSummary {
+        bool canonical=false;
+        bool inkPlane=false;
+        bool webGL=false;
+        std::size_t contourCount=0;
+        std::size_t directTexturePaths=0;
+    } sources_;
+    void classifySources(const FramePlan&, bool owned, bool transient, bool webGL);
     resources::ResourceLease groupMetadataLease_;
     std::weak_ptr<resources::ResourceBudgetManager> groupMetadataOwner_;
     std::size_t groupMetadataBytes_ = 0;

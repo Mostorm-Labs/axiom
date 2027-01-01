@@ -258,9 +258,11 @@ private:
     float area_ = 0;
 };
 
-void drawPressureMaterialCoverage(SkCanvas& canvas,const foundation::InkBrushConfig& config,
-    std::span<const foundation::InkKnot> knots,std::size_t begin,std::size_t end,double distance,double total,std::uint64_t seed){
-    if(knots.empty()||begin>=knots.size())return;
+bool drawPressureMaterialCoverage(SkCanvas& canvas,const foundation::InkBrushConfig& config,
+    std::span<const foundation::InkKnot> knots,std::size_t begin,std::size_t end,double distance,double total,
+    std::uint64_t seed){
+    if(knots.empty()||begin>=knots.size())return false;
+    bool painted=false;
     if(distance<0)distance=ink::compactLength(knots.first(begin));
     const bool chalkGrainEdge=config.materialVersion==7;
     const bool graphite=config.materialVersion==8;
@@ -294,11 +296,13 @@ void drawPressureMaterialCoverage(SkCanvas& canvas,const foundation::InkBrushCon
         const bool endCap=(watercolorWash||i+1==knots.size())&&distance+length>=total-1e-5&&!config.endCap;
         distance += length;
         if (!SkRect::Intersects(bounds, clip)) continue;
+        painted=true;
         coverage.append(bounds, {float(a.x), float(a.y), float(b.x), float(b.y)},
             {float(ra), float(rb), float(a.pressure/65535.), float(b.pressure/65535.)},
             {float(startCap), float(endCap)}, startDistance, true);
     }
     coverage.flush();
+    return painted;
 }
 const sk_sp<SkRuntimeEffect>& materialV2Effect(){
     static const auto effect=[] {
@@ -645,6 +649,15 @@ void drawCompactStrokeToSkCanvas(SkCanvas& canvas,const foundation::InkBrushConf
                 if(knots[i]==knots[i-1])drawCompactCoverageRangeToSkCanvas(*target,config,knots,i,i+1);
         }
         else if(coverage)target->drawPicture(coverage);
+        else if(grid && !range && target->recordingContext() &&
+                (config.algorithmVersion==5 || config.algorithmVersion==6)){
+            // Direct isolated material just cleared this coverage tile.
+            // The original grid, bounds, batch order and shader stay intact.
+            // A hull can cross many tiles untouched by any segment. An
+            // empty black field yields transparent SrcOver for both materials.
+            if(!drawPressureMaterialCoverage(*target,config,knots,0,knots.size(),0,-1,seed))
+                continue;
+        }
         else {
             if(execution&&config.algorithmVersion==4)execution->sourceWork(0,knots.size()>1?knots.size()-1:0,knots.size());
             drawCompactCoverageToSkCanvas(*target,config,knots,
@@ -962,12 +975,19 @@ bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushCon
         knot_=0;distance_=0;preparedPrimitive_=0;
         if(!prepared_&&config.algorithmVersion==4&&!recordComplete_)contour_.emplace(config);else contour_.reset();
     }
+    bool emptyContour=false;
     if(prepared_){
         auto* target=tile_->getCanvas();
+        const bool first=preparedPrimitive_==0;
         preparedPrimitive_=prepared_->nextVisiblePrimitive(*target,preparedPrimitive_);
         const auto count=std::min(std::size_t(32),prepared_->primitiveCount()-preparedPrimitive_);
-        if(count){prepared_->drawContour(*target,preparedPrimitive_,count);
-            if(auto* execution=RenderExecutionScope::current())execution->preparedUse(directConsumer_);}
+        // A resumed tile may already contain earlier ribbons. Only a
+        // complete first pass can prove the absence of coverage.
+        if(count){
+            const auto drawn=prepared_->drawContour(*target,preparedPrimitive_,count);
+            emptyContour=first && !drawn.primitivesDrawn;
+            if(auto* execution=RenderExecutionScope::current())execution->preparedUse(directConsumer_);
+        }else emptyContour=first;
         preparedPrimitive_+=count;
         if(preparedPrimitive_<prepared_->primitiveCount())return false;
         knot_=knots.size();
@@ -1056,7 +1076,8 @@ bool CompactStrokeRasterJob::step(SkCanvas& canvas,const foundation::InkBrushCon
         target->drawImage(image,0,0,SkSamplingOptions(),&paint);target->restore();
         correction_.reset();
     }
-    {
+    // White-only producers use Src and must copy zero coverage too.
+    if(!emptyContour || whiteOnly_){
         AXIOM_FRAME_TIMING_SCOPE(materialTiming,material_submit);
         auto image=tile_->makeImageSnapshot();if(!image){resourcePending_=true;return false;}
         canvas.save();canvas.resetMatrix();

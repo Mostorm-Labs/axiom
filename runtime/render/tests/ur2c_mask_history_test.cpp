@@ -60,6 +60,23 @@ void historyStorageAndLeases(bool pressure){
   foreign.reset();service.clear();require(other->used()==0,"foreign owner lease leak");
  }
  a.reset();b.reset();c.reset();fork.reset();r.reset();u.reset();service.clear();require(budget->used()==0,"history/path/source lease leak");
+ records={historyMask(1),historyMask(2)};
+ a=service.history(records,budget,8*1024*1024);
+ require(bool(a),"repeated history fixture");
+ // Each owner has different canonical mask IDs but the same two sweeps.
+ // One complete comparison suffices, regardless of the number of copies.
+ for(unsigned i=0;i<64;++i){
+  auto copy=records;
+  copy[0].id=ObjectId::fromUint64(1000+2*i);
+  copy[1].id=ObjectId::fromUint64(1001+2*i);
+  const auto before=service.work().history;
+  auto match=service.history(copy,budget,8*1024*1024);
+  require(match&&match!=a&&std::as_const(match->records).storage()==copy.storage()&&
+          match->primitives==a->primitives,"copied sweep lost identity or prepared paths");
+  require(service.work().history.valuePrimitives-before.valuePrimitives==64,
+          "complete geometry match compared more history candidates");
+ }
+ a.reset();service.clear();require(budget->used()==0,"repeated history lease leak");
  for(unsigned i=0;i<600;++i){scene::SharedVector<semantic::EraseMaskRecord> one{historyMask(100+i)};require(bool(service.history(one,budget,8*1024*1024)),"bounded history LRU stopped progressing");}
  require(service.work().bytes<=8U*1024U*1024U&&budget->used()<=96U*1024U*1024U,"history exceeds frozen quotas");service.clear();require(budget->used()==0,"bounded history LRU leaked retained source");
  std::cout<<"{\"stable_provenance\":true,\"complete_unknown_comparison\":true,\"append_suffix\":32,\"fork_reorder_truncate\":true,\"bounded_history_LRU\":600,\"last_release_bytes\":0}\n";
