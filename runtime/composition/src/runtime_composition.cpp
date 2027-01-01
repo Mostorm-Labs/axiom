@@ -800,7 +800,9 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
   }
   AXIOM_IF_EVENT("nc_route point=before_pending semantic=%llu scene=%llu camera=%llu partial=%u transient_dirty=%u canonical_dirty=%u",(unsigned long long)runtime_->semanticGeneration().value(),(unsigned long long)runtime_->sceneRevision(),(unsigned long long)runtime_->cameraGeneration(),unsigned(runtime_->partialEraseFeedbackActive()),unsigned(runtime_->transientOverlayDirty()),unsigned(runtime_->canonicalPresentationDirty()));
   const bool hadBrushHandoff = runtime_->pendingCanonicalHandoffCount() != 0;
-  if (!navigationBeforeBrush) {
+  const bool previewBeforeErase = !forceCanonical && !navigationBeforeBrush &&
+      !pendingPreviewCapture_ && runtime_->offerQueuedBrushPreview();
+  if (!navigationBeforeBrush && !previewBeforeErase) {
     AXIOM_FRAME_TIMING_SCOPE(pendingTiming,pending_owner);
     runtime_->serviceCpuPendingErases();
   }
@@ -818,7 +820,7 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
       runtime_->selectionTransformActive() || runtime_->regionSelectionActive())) || runtime_->objectEraseFeedbackActive() || runtime_->partialEraseFeedbackActive());
   AXIOM_IF_EVENT("nc_route point=after_pending semantic=%llu scene=%llu camera=%llu transient=%u transient_dirty=%u canonical_dirty=%u",(unsigned long long)runtime_->semanticGeneration().value(),(unsigned long long)runtime_->sceneRevision(),(unsigned long long)runtime_->cameraGeneration(),unsigned(editingTransient),unsigned(runtime_->transientOverlayDirty()),unsigned(shouldCanonical));
   bool transientRendered=false;
-  {AXIOM_FRAME_TIMING_SCOPE(transientTiming,transient_frame);transientRendered=editingTransient && runtime_->transientOverlayDirty() && runtime_->retryTransientOverlayFrame();}
+  {AXIOM_FRAME_TIMING_SCOPE(transientTiming,transient_frame);transientRendered=editingTransient && !previewBeforeErase && runtime_->transientOverlayDirty() && runtime_->retryTransientOverlayFrame();}
   if(shouldCanonical && !forceCanonical && !editingTransient && !navigationBeforeBrush){
     AXIOM_FRAME_TIMING_SCOPE(navTiming,navigation_frame);
     out.navigationPending=runtime_->serviceNavigationPresentation(

@@ -638,6 +638,45 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
     if (owned) admittedPlan_=retainedPlan;
     transform_=plan.referenceDrawList.worldToView;++tick_;work.entries=entries_.size();
 }
+std::shared_ptr<const FramePlan> SkiaRenderCache::pinEraseSource(const FramePlan& plan) const noexcept {
+    const auto source = admittedPlan_.lock();
+    if (source.get() != &plan || !sourceAdmission_ || !budget || groupMetadataOwner_.lock() != budget ||
+        !groupMetadataBytes_ || groupSourceLeases_.empty() || !sourcePool ||
+        groupSourceLeases_.front()->usage.get() != &sourcePool->statistics()) return {};
+    // A new plan can replace the cache on the very next input. Retain its
+    // existing payload leases and independently charge the plan metadata
+    // for as long as the displayed image can refer to it.
+    struct Pin {
+        resources::ResourceLease metadata;
+        SourceRetentions payloads;
+        std::shared_ptr<const FramePlan> source;
+    };
+    const auto cap = std::min(options.maxEntryBytes, options.maxBytes);
+    std::size_t bytes = sizeof(Pin) + sizeof(FramePlan) + 128;
+    const auto add = [&](std::size_t n) {
+        if (bytes > cap || n > cap - bytes) return false;
+        bytes += n;
+        return true;
+    };
+    const auto& list = plan.referenceDrawList;
+    if (!add(groupMetadataBytes_) || !add(list.canonicalBytes.capacity()) ||
+        !add(list.digest.capacity()) ||
+        !add((list.entries.capacity()-list.entries.size()) * sizeof(ReferenceTraversalEntry))) return {};
+    for (const auto& e : list.entries)
+        if (e.presentationEraseActive || !e.presentationEraseMasks.empty() || e.presentationOpacity != 1 ||
+            !add(e.geometryChunkIndices.capacity()*sizeof(std::uint32_t))) return {};
+    try {
+        auto token = budget->reserve(resources::ResourceClass::kRecorded, bytes, false);
+        if (!token) return {};
+        resources::ResourceLease lease(budget, *token);
+        auto held = std::make_shared<Pin>();
+        held->metadata = std::move(lease);
+        held->payloads = groupSourceLeases_;
+        held->source = source;
+        return {std::move(held), source.get()};
+    } catch (const std::bad_alloc&) { return {}; }
+}
+
 void SkiaRenderCache::evict(std::size_t bytes){
     while(!entries_.empty()&&(work.retainedBytes+work.bodyPixelBytes>options.maxBytes-bytes||entries_.size()+std::size_t(bool(bodyPixels_))>=options.maxEntries)){
         auto victim=std::min_element(entries_.begin(),entries_.end(),[](const auto& a,const auto& b){return a.second.used<b.second.used;});

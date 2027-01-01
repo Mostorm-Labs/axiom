@@ -1728,7 +1728,9 @@ void drawValidatedReferenceRangeToSkCanvas(SkCanvas& canvas,const FramePlan& pla
     scaleToDevice(canvas, plan.frame.metrics);
     canvas.clipRect(rect(plan.referenceDrawList.viewportClip));
     const SkMatrix worldMatrix = matrix(plan.referenceDrawList.worldToView);
-    const bool hasBackdrop = internal::requiresInkIsolation(plan);
+    // Non-ink slices skip every entry affected by ink isolation. Avoid
+    // rescanning the full scene for each bounded backdrop run.
+    const bool hasBackdrop = includeInk && internal::requiresInkIsolation(plan);
     for (std::size_t index=begin;index<end;++index) {
         const auto& entry=plan.referenceDrawList.entries[index];
         if (!includeInk && isInkReferenceEntry(entry)) continue;

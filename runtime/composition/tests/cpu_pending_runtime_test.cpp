@@ -22,6 +22,14 @@ using json=nlohmann::json;
 #include "../../interaction/src/cpu_pending_erase_state.hpp"
 namespace canvas::ink_playground {
 class InkPlaygroundHistoryTestAccess {public:
+ static bool presentedView(const interaction::CanvasEditingRuntime& r) {
+  const auto& frame = r.lastPresentedCanonicalFrameState_;
+  return frame && frame->camera.generation.value() == r.cameraGeneration();
+ }
+ static bool hasLocalQuery(const interaction::CanvasEditingRuntime& r) {
+  const auto* head = r.cpuPending_->head();
+  return head && head->localHits.has_value();
+ }
  static void setProfile(interaction::CanvasEditingRuntime& r,const render::RenderCacheOptions& o){r.skiaRenderer_.setRenderCacheOptions(o);}
  static void profile(interaction::CanvasEditingRuntime& r){render::RenderCacheOptions o;o.maxBytes=256U*1024U*1024U;o.sharedMaxBytes=512U*1024U*1024U;o.maxEntryBytes=64U*1024U*1024U;r.skiaRenderer_.setRenderCacheOptions(o);}
  static std::size_t displays(const interaction::CanvasEditingRuntime& r){return std::count_if(r.displayRecords_.begin(),r.displayRecords_.end(),[](const auto& d){return d.serial!=0;});}
@@ -195,7 +203,7 @@ int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
   stroke.id = foundation::ObjectId::fromUint64(970003);
   stroke.transform.ty = 350;
   s.objects.push_back(stroke);
-  if (mode == "mixedmaterialcapacity") {
+  if (mode == "mixedmaterialcapacity" || mode == "mixedmaterialoverlap" || mode == "mixedmaterialpan") {
    // These rectangles overlap the first gesture's query. Its only stroke
    // target is still the round stroke, even above the 4096 candidate limit.
    semantic::ObjectRecord shape;
@@ -311,6 +319,51 @@ int AXIOM_CPU_PENDING_FIXTURE_MAIN(int argc,char**argv){try{
   for(unsigned i=0;i<64 && editor.cpuPendingStatus().pending;++i) editor.serviceCpuPendingErases();
   require(!editor.cpuPendingStatus().reserved && editor.cpuWorkerGrantBytes()==64U*1024U*1024U &&
           editor.releaseCpuWorkerGrant(1,workerFloor) && !editor.cpuWorkerGrantBytes(),"pending leases leaked");
+  return 0;
+ }
+ if (mode == "mixedmaterialoverlap" || mode == "mixedmaterialpan") {
+  using Access = ink_playground::InkPlaygroundHistoryTestAccess;
+  for (unsigned n = 0; n < 128 && !Access::presentedView(editor); ++n) frame();
+  require(Access::presentedView(editor), "missing initial mixed board");
+  const bool moved = mode == "mixedmaterialpan";
+  if (moved) {
+   require(editor.applyViewportNavigation({interaction::ViewportNavigationKind::kWheelPan,1,0}),
+           "initial mixed board pan");
+   require(!Access::presentedView(editor), "pan should precede canonical replacement");
+  }
+  // More than 4096 broad-phase candidates, a single editable hit, and
+  // another live contact. Never expose a partial operation or consume
+  // that contact while servicing the previous erase.
+  const auto generation = editor.semanticGeneration().value();
+  const auto masks = [&](unsigned id) {
+   const auto* object = editor.pendingObject(foundation::ObjectId::fromUint64(id));
+   require(object != nullptr, "overlap lost an object");
+   return object->erase_masks.size();
+  };
+  pointer(input::PointerPhase::kDown,420,195);
+  pointer(input::PointerPhase::kMove,420,230);
+  pointer(input::PointerPhase::kUp,420,230);
+  pointer(input::PointerPhase::kDown,350,195);
+  require(core.cpuPendingFacts().pending == 1 && core.platformKey(71,1), "missing overlapping eraser");
+  for (unsigned turn = 0; turn < 1000 && core.cpuPendingFacts().pending; ++turn) {
+   require(editor.semanticGeneration().value() == generation && !masks(970001), "premature mask publication");
+   require(core.headlessOwnerPump(), "cannot service mixed erase");
+   if (moved) require(!Access::hasLocalQuery(editor), "query spilled into a new view");
+  }
+  const auto facts = core.cpuPendingFacts();
+  require(facts.committed == 1 && !facts.pending && !facts.failed && core.platformKey(71,1) &&
+          editor.semanticGeneration().value() == generation + 1, "oversized erase did not commit once");
+  const auto* masked = editor.pendingObject(foundation::ObjectId::fromUint64(970001));
+  require(masks(970001) == 1 && !masks(970002) && !masks(980000) &&
+          !masked->erase_masks.front().id.isZero(), "invalid oversized mixed targets");
+  const auto id = masked->erase_masks.front().id;
+  pointer(input::PointerPhase::kCancel,350,195);
+  require(!core.platformKey(71,1) && !core.cpuPendingFacts().reserved &&
+          editor.cpuWorkerGrantBytes() == 64U*1024U*1024U, "cancel retained grants");
+  require(editor.undo() && !masks(970001), "cannot undo oversized erase");
+  require(editor.redo() && masks(970001) == 1 &&
+          editor.pendingObject(foundation::ObjectId::fromUint64(970001))->erase_masks.front().id == id,
+          "redo changed the erase identity");
   return 0;
  }
  if (mode == "mixedmaterialbudget") {

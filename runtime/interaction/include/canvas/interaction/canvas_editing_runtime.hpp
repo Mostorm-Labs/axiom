@@ -192,6 +192,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   CpuPendingEraseStatus cpuPendingStatus()const noexcept;
   std::optional<CpuPendingEraseTerminal> cpuPendingTerminal(std::uint64_t serial)const noexcept;
   bool cpuPendingBusy()const noexcept;
+  bool offerQueuedBrushPreview() noexcept;
   void serviceCpuPendingErases()noexcept;
   void serviceCpuActivePrefixes(std::chrono::steady_clock::time_point)noexcept;
   bool competingCanonicalAdmission()const noexcept;
@@ -866,8 +867,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   bool freezeCpuPendingContact(std::uint64_t)noexcept;
   void cancelCpuPendingContact(std::uint64_t)noexcept;
   bool applyEraserCommit(std::uint64_t,std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash>,
-      std::optional<std::vector<semantic::EraseMaskAddItem>>,bool)noexcept;
-  bool commitEraseItems(std::uint64_t,std::vector<semantic::EraseMaskAddItem>,bool objectErase)noexcept;
+      std::optional<std::vector<semantic::EraseMaskAddItem>>,bool,bool allocated = false)noexcept;
+  bool commitEraseItems(std::uint64_t,std::vector<semantic::EraseMaskAddItem>,bool objectErase,bool allocated = false)noexcept;
   std::shared_ptr<CpuPendingEraseState> cpuPending_;
   std::optional<RuntimeSceneRecord> editingPendingBasis_;
   [[nodiscard]] bool prepareExplicitIntentInternal(std::span<const semantic::Operation>, bool);
@@ -919,7 +920,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::optional<semantic::ObjectRecord> textPresentation();
   bool expandShapeLabel(semantic::ObjectId);
   bool textClosed() const noexcept override { return closed_; }
-  [[nodiscard]] std::optional<std::vector<semantic::EraseMaskAddItem>> partialEraseTargets(std::span<const foundation::WorldPoint>, double radius, bool exactHit, bool rejectReadOnly = false, bool* locked = nullptr, const std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>* eligible = nullptr, bool objectErase = false) const;
+  [[nodiscard]] std::optional<std::vector<semantic::EraseMaskAddItem>> partialEraseTargets(std::span<const foundation::WorldPoint>, double radius, bool exactHit, bool rejectReadOnly = false, bool* locked = nullptr, const std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>* eligible = nullptr, bool objectErase = false,
+      std::span<const foundation::ObjectId> queried = {}) const;
   bool palmMaterialHit(const RuntimeSceneRecord&, std::span<const foundation::WorldPoint>, double radius) const noexcept;
   [[nodiscard]] bool applyPartialErasePreview(render::ReferenceDrawList&) const;
   [[nodiscard]] bool appendPartialEraseMasks(std::span<render::ReferenceTraversalEntry>) const;

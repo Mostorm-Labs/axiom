@@ -25,6 +25,44 @@ FramePlan waitPlan(){
  for(unsigned i=1;i<40;++i){auto next=e;next.record.objectId=ObjectId::fromUint64(i+1);if(i>=13&&i<28){next.record.transform.tx=(i-12)*.75;next.record.transform.ty=(i-12)*.25;}if(i>=28)next.record.eraseMasks.clear();draw.entries.push_back(std::move(next));}
  return {frame,std::move(draw),{},false,true};
 }
+// Only a fully admitted immutable owner can outlive a frame. Source
+// payloads and plan metadata must stay charged for exactly that lifetime.
+void checkEraseSource(std::shared_ptr<NativeMetalCompletion> completion, bool retain) {
+ NativeMetalTarget target(std::move(completion));
+ require(target.resize(512,512).code==BackendSubmissionCode::kAccepted,"erase source target");
+ auto* surface=target.acquire().frame.surface;
+ auto owner=std::make_shared<const FramePlan>(waitPlan());
+ SkiaRenderCache cache;
+ cache.budget=std::make_shared<resources::ResourceBudgetManager>();
+ cache.sourcePool=std::make_shared<SourceRetentionPool>();
+ cache.preparedGeometry=std::make_shared<PreparedGeometryCache>();
+ cache.preparedGeometry->setRetentionPool(cache.sourcePool);
+ cache.begin(*owner,&target,*surface,0,{},false,RenderTargetBackend::kPlatform,retain?owner:nullptr);
+ const auto used=cache.budget->used();
+ auto pin=cache.pinEraseSource(*owner);
+ require(bool(pin)==retain,"erase projection accepted the wrong plan lifetime");
+ require(!pin || (pin.get()==owner.get() && cache.budget->used()>used),"unaccounted erase source");
+ const auto copy=*owner;
+ require(!cache.pinEraseSource(copy),"equal frame stamps accepted a different plan");
+ pin.reset();
+ require(cache.budget->used()==used,"source pin leaked its metadata charge");
+ if(retain){
+  const auto cap=cache.options.maxEntryBytes;
+  cache.options.maxEntryBytes=1;
+  require(!cache.pinEraseSource(*owner) && cache.budget->used()==used,"source pin ignored entry limit");
+  cache.options.maxEntryBytes=cap;
+  pin=cache.pinEraseSource(*owner);
+  require(bool(pin),"released pressure blocked a later pin");
+ }
+ cache.begin(copy,&target,*surface,0);
+ require(!cache.pinEraseSource(*owner),"old demand remained eligible after replacement");
+ const auto weak=std::weak_ptr<const FramePlan>(owner);
+ owner.reset();
+ require(weak.expired()!=retain,"erase source lifetime did not follow its pin");
+ pin.reset();
+ require(weak.expired(),"old demand survived release of the erase plane");
+ target.release();
+}
 struct CacheFixture {
  NativeMetalTarget target;
  FramePlan plan;
@@ -93,6 +131,8 @@ int main(int argc,char** argv){try{
 #if defined(__APPLE__)
  auto autorelease=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");
  const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);require(bool(completion->context),"REQUIRED_ACTUAL_METAL_CONTEXT_UNAVAILABLE");
+ checkEraseSource(completion,false);
+ checkEraseSource(completion,true);
  auto pressure=temporaryPressure(completion);auto control=noPressure(completion);require(pressure["finished"]==control,"temporary wait increased replay or changed final pixels");json report={{"actual_Metal",true},{"temporary_pressure",pressure},{"no_pressure_control",control},{"exact_work_pixel_parity",true}};
  if(argc>1)std::ofstream(argv[1])<<report.dump(2)<<'\n';std::cout<<report.dump()<<'\n';completion.reset();message(autorelease,"drain");return 0;
 #else
