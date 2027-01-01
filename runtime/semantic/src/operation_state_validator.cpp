@@ -1,6 +1,7 @@
 #include "canvas/semantic/operation_state_validator.hpp"
 
 #include "canvas/semantic/operation.hpp"
+#include "object_record_semantics_internal.hpp"
 
 namespace canvas::semantic {
 namespace {
@@ -123,7 +124,8 @@ StatefulResult requirePropertyApplicability(
     const auto validRecord = validateRecordStateForOperation(record, StateRule::kEditExisting);
     if (!validRecord.ok()) return validRecord;
     if(field_id==0x103U&&record.kind==ObjectKind::kShape){const auto* shape=std::get_if<ShapeContent>(&record.content);if(!shape||(shape->shape_kind!=1&&shape->shape_kind!=3))return invalid(StatefulIssue::kInvalidApplicability);}
-    if (!supportsField(record.kind, field_id)) {
+    if (!supportsField(record.kind, field_id) ||
+        (value && record.kind != ObjectKind::kShape && internal::hasRetainedPaint(*value))) {
         return invalid(StatefulIssue::kInvalidApplicability);
     }
     return value == nullptr || valueMatchesField(field_id, *value)

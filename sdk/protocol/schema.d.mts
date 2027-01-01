@@ -41,6 +41,7 @@ export interface ColorValue {
   a?: number;
 }
 export interface NoFill {
+  retainedColor?: ColorValue;
 }
 export interface SolidFill {
   color?: ColorValue;
@@ -69,6 +70,8 @@ export interface FillStyleValue {
   pattern?: PatternFillV1;
 }
 export interface NoStroke {
+  retainedColor?: ColorValue;
+  retainedWidth?: number;
 }
 export interface MiterJoin {
   limit?: number;

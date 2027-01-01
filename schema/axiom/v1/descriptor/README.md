@@ -44,3 +44,8 @@ The local shape-kind extension adds `SetShapeKindOp` and the `OperationPayload`
 oneof arm at tag 21. Its compatibility boundary is described in
 `docs/planning/sdk/shape-kind-semantic-v1.md`: older operation readers reject
 the new arm. The historical descriptor and FC08 artifact remain unchanged.
+
+The [retained shape paint extension](../registry/retained_shape_paint_v1.yaml)
+adds field 1 to `NoFill` and fields 1 and 2 to `NoStroke`. Empty messages
+retain their original encoding. Only the current descriptor and generated
+protocol package include the new fields.

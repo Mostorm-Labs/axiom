@@ -149,6 +149,10 @@ triangle, diamond or parallelogram using document coordinates. Bounds are
 and positive dimensions at most 1e7. Style accepts optional `fill`, `stroke`,
 `fillEnabled`, `strokeEnabled`, `strokeWidth` and `opacity`. Omitted style
 uses fixed SDK defaults, independent of the selected tool and appearance.
+For shapes, disabling a stroke keeps its editable color and width, and
+disabling a solid fill keeps its color. A later `styleObjects` patch can change
+the hidden values or enable them again without resupplying them. See
+`api/scene-json.md` for older reader compatibility.
 The result contains the new object ID and the same Runtime-only commit receipt.
 This creates a native shape without changing selection or text editing state;
 use `createConnector` with object IDs to bind endpoints.
@@ -1070,9 +1074,10 @@ Pattern parameters: angle `[-180,180]` degrees, gap `[2,1024]`, hatchWidth `[.1,
 resolved defaults are `-45`, `8`, `1`. Density/width do not track outline width.
 On existing plates, pattern parameters require a pattern fill. `strokeWidth` is
 `[.01,1024]`, opacity `[0,1]`; `dash:[]` clears dashing, otherwise provide an even
-list of at most64 positive lengths. Dashed outlines use one pass. Closed paint
-clear semantics remove their color; enabling a missing paint resolves the regular
-palette (Sticky's absent plate remains yellow). Seedless future defaults retain
+list of at most64 positive lengths. Dashed outlines use one pass. Clearing a
+canonical property removes its paint, including any retained shape values.
+Enabling a missing paint resolves the regular palette (Sticky's absent plate
+remains yellow). Seedless future defaults retain
 color/density/width preferences while disabled and do not enter document Undo.
 
 `readDefaults()` and `setDefaults(patch)` address future creation separately.

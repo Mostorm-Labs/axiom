@@ -37,15 +37,17 @@ try {
    } else {
      const stats=differences[key] ||= {count:0,nonNumeric:0,maxAbs:0,strokeEnabled:0,strokeDisabled:0}; stats.count++;
      if(strokeEnabled===true) stats.strokeEnabled++; else if(strokeEnabled===false) stats.strokeDisabled++;
-     if(typeof a==='number' && typeof b==='number') stats.maxAbs=Math.max(stats.maxAbs,Math.abs(a-b)); else stats.nonNumeric++;
+     if(typeof a==='number' && typeof b==='number') {
+       stats.maxAbs=Math.max(stats.maxAbs,Math.abs(a-b));
+       if(Math.fround(a)!==b) throw Error('unexpected paint loss at '+key);
+     } else stats.nonNumeric++;
    }
  }
  const originals=byId(scene.objects), output=byId(exported.scene.objects);
  for(let i=0;i<originals.length;i++) compare(originals[i],output[i],'object',originals[i].style?.strokeEnabled);
  for(const [key,stats] of Object.entries(differences)) {
-   const disabledStroke=(key==='object.style.stroke[]' || key==='object.style.strokeWidth') && stats.strokeDisabled===stats.count;
-   const floatRounding=(key==='object.style.fill[]' || key==='object.style.opacity') && !stats.nonNumeric && stats.maxAbs<1e-6;
-   if(!disabledStroke && !floatRounding) throw Error('unexpected exported object differences at '+key);
+   const floatRounding=['object.style.fill[]','object.style.stroke[]','object.style.strokeWidth','object.style.opacity'].includes(key) && !stats.nonNumeric;
+   if(!floatRounding) throw Error('unexpected exported object differences at '+key);
  }
  const imageStart = performance.now();
  const png = await runtime.exportImage({format:'png',background:[1,1,1,1]});

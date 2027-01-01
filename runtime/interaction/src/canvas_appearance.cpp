@@ -2,6 +2,7 @@
 #include "canvas/scene/bounds_system.hpp"
 #include "canvas/semantic/normalizer.hpp"
 #include "canvas/semantic/validator.hpp"
+#include "disabled_shape_paint.hpp"
 #include <algorithm>
 #include <cmath>
 namespace canvas::interaction {
@@ -64,6 +65,8 @@ AppearanceValues values(const ObjectRecord &r) {
         }
         if (const auto *x = std::get_if<FillStyleValue>(&e.value)) {
             v.fillKind = AppearanceFill::kNone;
+            if (const auto *none = std::get_if<NoFill>(x); none && none->retained_color)
+                v.fill = *none->retained_color;
             if (const auto *f = std::get_if<SolidFill>(x)) {
                 v.fillKind = AppearanceFill::kSolid;
                 v.fill = f->color;
@@ -79,6 +82,10 @@ AppearanceValues values(const ObjectRecord &r) {
         }
         if (const auto *x = std::get_if<StrokeStyleValue>(&e.value)) {
             v.strokeEnabled = false;
+            if (const auto *none = std::get_if<NoStroke>(x); none && none->retained) {
+                v.stroke = none->retained->color;
+                v.strokeWidth = none->retained->width;
+            }
             if (const auto *s = std::get_if<SolidStroke>(x)) {
                 v.strokeEnabled = true;
                 v.stroke = s->color;
@@ -157,7 +164,7 @@ bool patched(ObjectRecord &r, const AppearancePatch &p, std::uint64_t seed) {
         if (p.hatchWidth)
             v.hatchWidth = *p.hatchWidth;
         if (v.fillKind == AppearanceFill::kNone)
-            set(r, 0x100U, FillStyleValue{NoFill{}});
+            set(r, 0x100U, FillStyleValue{disabledFill(r.kind, v.fill)});
         else if (v.fillKind == AppearanceFill::kSolid)
             set(r, 0x100U, FillStyleValue{SolidFill{v.fill}});
         else if (v.fillKind == AppearanceFill::kDiagonal ||
@@ -191,7 +198,8 @@ bool patched(ObjectRecord &r, const AppearancePatch &p, std::uint64_t seed) {
                 d->offset = *p.dashOffset;
         if (p.strokeEnabled)
             v.strokeEnabled = *p.strokeEnabled;
-        set(r, 0x101U, v.strokeEnabled ? StrokeStyleValue{s} : StrokeStyleValue{NoStroke{}});
+        set(r, 0x101U, v.strokeEnabled ? StrokeStyleValue{s}
+                                      : StrokeStyleValue{disabledStroke(r.kind, s.color, s.width)});
     }
     if (legacyPath && values(r) != originalValues) {
         if (!property(r, 0x102U))
@@ -299,13 +307,13 @@ void CanvasEditingRuntime::materializeAppearance(semantic::ObjectRecord &record,
         if (fill)
             set(record, 0x100U,
                 v.fillKind == runtime::AppearanceFill::kNone
-                    ? semantic::FillStyleValue{semantic::NoFill{}}
+                    ? semantic::FillStyleValue{disabledFill(record.kind, v.fill)}
                     : semantic::FillStyleValue{semantic::SolidFill{v.fill}});
         set(record, 0x101U,
             v.strokeEnabled ? semantic::StrokeStyleValue{semantic::SolidStroke{
                                   v.stroke, v.strokeWidth, semantic::StrokeCap::kButt,
                                   semantic::MiterJoin{4}, semantic::SolidDash{}}}
-                            : semantic::StrokeStyleValue{semantic::NoStroke{}});
+                            : semantic::StrokeStyleValue{disabledStroke(record.kind, v.stroke, v.strokeWidth)});
     }
     // An absent sketch property reads as disabled with roughness 1.  Preserve
     // other explicitly selected roughness values even while sketch is disabled.

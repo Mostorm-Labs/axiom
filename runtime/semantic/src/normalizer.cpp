@@ -88,7 +88,8 @@ bool normalizePropertyValue(PropertyValue& value) {
                 return std::visit(
                     [](auto& fill) -> bool {
                         using Fill = std::decay_t<decltype(fill)>;
-                        if constexpr (std::is_same_v<Fill, NoFill>) return true;
+                        if constexpr (std::is_same_v<Fill, NoFill>)
+                            return !fill.retained_color || normalizeColor(*fill.retained_color);
                         else if constexpr (std::is_same_v<Fill, PatternFillV1>)
                             return normalizeColor(fill.color) && normalizeDouble(fill.angle) && normalizeDouble(fill.gap) && normalizeDouble(fill.width);
                         else return normalizeColor(fill.color);
@@ -102,7 +103,9 @@ bool normalizePropertyValue(PropertyValue& value) {
                 return std::visit(
                     [](auto& stroke) -> bool {
                         using Stroke = std::decay_t<decltype(stroke)>;
-                        if constexpr (std::is_same_v<Stroke, NoStroke>) return true;
+                        if constexpr (std::is_same_v<Stroke, NoStroke>)
+                            return !stroke.retained || (normalizeColor(stroke.retained->color) &&
+                                                        normalizeDouble(stroke.retained->width));
                         else {
                             if (!normalizeColor(stroke.color) || !normalizeDouble(stroke.width)) return false;
                             if (auto* miter = std::get_if<MiterJoin>(&stroke.join)) {

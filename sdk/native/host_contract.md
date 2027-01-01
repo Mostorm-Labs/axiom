@@ -18,6 +18,10 @@ The same Session offers canonical scene index, shape, plain-text, compact round
 stroke and simple connector readbacks; the JS controller implements Scene JSON
 import, export and patch on those calls. Its supported subset, conflict and
 partial-result rules are in `sdk/api/scene-json.md`.
+Disabled shape stroke color and width and disabled solid fill color survive
+Operation replay and Snapshot restore. Non-default retained values require
+readers supporting `retained-shape-paint-v1` (Snapshot v3 bit 32768). Hosts
+must account for older peers before forwarding the new paint fields.
 
 A Host must provide the existing Runtime platform seam, not a parallel editor:
 

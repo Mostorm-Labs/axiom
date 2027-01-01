@@ -1,0 +1,25 @@
+schema: auditoryworks.axiom.v1.retained-shape-paint-extension
+version: 1
+status: local-unpublished-implementation
+contract: sdk/api/scene-json.md
+applicable_kinds: [1] # Shape
+fields:
+  - id: 0x00000100
+    arm: FillStyleValue.none
+    optional: {1: retained_color}
+  - id: 0x00000101
+    arm: StrokeStyleValue.none
+    optional_together: {1: retained_color, 2: retained_width}
+retained_color: ColorValue_RGBA_finite_0_1
+retained_width: positive_finite_double
+render: no_paint
+legacy_empty: default_elided
+clear: remove_entry
+operation:
+  unknown_field_reader: reject
+snapshot:
+  schema_version: 3
+  bit: 32768
+  requirement: retained-shape-paint-v1
+  required_when: retained_color_present
+  legacy_reader: reject

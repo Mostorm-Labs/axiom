@@ -84,7 +84,12 @@ ProgrammaticShapeSnapshot CanvasRuntimeFacade::readProgrammaticShape(foundation:
     } else if(entry.field_id==0x100U && !fill) {
       const auto* value=std::get_if<semantic::FillStyleValue>(&entry.value);if(!value)return result;
       if(const auto* solid=std::get_if<semantic::SolidFill>(value)) {const auto c=solid->color; result.appearance.fill={c.r,c.g,c.b,c.a};result.appearance.fillEnabled=true;}
-      else if(std::holds_alternative<semantic::NoFill>(*value)) result.appearance.fillEnabled=false; else return result;
+      else if (const auto* none = std::get_if<semantic::NoFill>(value)) {
+        if (none->retained_color) {
+          const auto c = *none->retained_color;
+          result.appearance.fill = {c.r, c.g, c.b, c.a};
+        }
+      } else return result;
       fill=true;
     } else if(entry.field_id==0x101U && !stroke) {
       const auto* value=std::get_if<semantic::StrokeStyleValue>(&entry.value);if(!value)return result;
@@ -93,7 +98,14 @@ ProgrammaticShapeSnapshot CanvasRuntimeFacade::readProgrammaticShape(foundation:
         if(solid->cap!=semantic::StrokeCap::kButt || !join || join->limit!=4 || !std::holds_alternative<semantic::SolidDash>(solid->dash)) return result;
         const auto c=solid->color;result.appearance.stroke={c.r,c.g,c.b,c.a};result.appearance.strokeWidth=static_cast<float>(solid->width);result.appearance.strokeEnabled=true;
         if(static_cast<double>(result.appearance.strokeWidth)!=solid->width) return result;
-      } else if(std::holds_alternative<semantic::NoStroke>(*value)) result.appearance.strokeEnabled=false; else return result;
+      } else if (const auto* none = std::get_if<semantic::NoStroke>(value)) {
+        if (none->retained) {
+          const auto c = none->retained->color;
+          result.appearance.stroke = {c.r, c.g, c.b, c.a};
+          result.appearance.strokeWidth = static_cast<float>(none->retained->width);
+          if (static_cast<double>(result.appearance.strokeWidth) != none->retained->width) return result;
+        }
+      } else return result;
       stroke=true;
     } else return result;
   }

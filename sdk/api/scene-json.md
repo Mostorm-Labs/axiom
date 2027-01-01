@@ -25,6 +25,22 @@ samples; seeds are decimal uint64 strings. Only the documented default round
 brush configuration subset is accepted. Erase masks and additional properties
 cause rejection.
 
+For shapes, `strokeEnabled:false` hides the stroke and retains its RGBA color
+and width. Likewise, `fillEnabled:false` retains the solid fill color. Disabled
+paint stays editable by ID and participates in import, retry and `before`
+comparisons at the same float32 precision as enabled paint. A change only to
+hidden paint commits an edit. A retry with identical values is a no-op, while
+a different value at an existing ID conflicts on import. To re-enable, change
+only the flag in the latest exported object. A patch only sends changed style
+fields to the Runtime.
+
+The Scene JSON v1 fields and the Axis storage path are unchanged. A shape with
+non-default retained paint uses the retained shape paint extension in Operations
+and requires `retained-shape-paint-v1` in Snapshot v3. Check reader compatibility
+before sharing these edits with older clients. Empty legacy paint reads back the
+SDK defaults. Values discarded by an older writer can only be recovered from
+another copy that still contains them.
+
 Text uses the SDK plain-text creation style: 16-unit black text, one default
 font and left-aligned paragraphs. `fontId` is a resource identity, not font
 bytes; import checks that it matches the target's available default font.

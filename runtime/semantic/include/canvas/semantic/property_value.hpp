@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -16,6 +17,8 @@ struct ColorValue final {
 };
 
 struct NoFill final {
+    // Shapes can retain an editable solid color without painting it.
+    std::optional<ColorValue> retained_color;
     bool operator==(const NoFill&) const = default;
 };
 
@@ -50,6 +53,13 @@ struct CornerStyleV1 final {
 };
 
 struct NoStroke final {
+    struct Paint final {
+        ColorValue color{};
+        double width = 0.0;
+        bool operator==(const Paint&) const = default;
+    };
+    // Color and width are one value. Empty is the legacy no-stroke default.
+    std::optional<Paint> retained;
     bool operator==(const NoStroke&) const = default;
 };
 

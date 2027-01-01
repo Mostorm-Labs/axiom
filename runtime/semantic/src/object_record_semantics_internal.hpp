@@ -4,6 +4,24 @@
 
 namespace canvas::semantic::internal {
 
+[[nodiscard]] inline bool hasRetainedPaint(const PropertyValue& value) noexcept {
+    if (const auto* fill = std::get_if<FillStyleValue>(&value)) {
+        const auto* none = std::get_if<NoFill>(fill);
+        return none && none->retained_color;
+    }
+    if (const auto* stroke = std::get_if<StrokeStyleValue>(&value)) {
+        const auto* none = std::get_if<NoStroke>(stroke);
+        return none && none->retained;
+    }
+    return false;
+}
+
+[[nodiscard]] inline bool requiresRetainedShapePaint(const ObjectRecord& object) noexcept {
+    for (const auto& entry : object.properties.entries)
+        if (hasRetainedPaint(entry.value)) return true;
+    return false;
+}
+
 // The radius stays canonical while a shape kind cannot render rounded corners.
 [[nodiscard]] inline bool requiresDormantShapeCorner(const ObjectRecord& object) noexcept {
     if (object.kind != ObjectKind::kShape) return false;

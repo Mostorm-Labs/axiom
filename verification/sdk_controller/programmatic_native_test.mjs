@@ -19,7 +19,7 @@ try {
   await sdk.multi.setPermission('localSingleUser');
   const atomicShape={id:'19400000000000000000000000000020',kind:'shape',shape:'rectangle',
     transform:[1,0,0,1,5,5],width:10,height:10,
-    style:{fill:[1,1,1,1],stroke:[0,0,0,1],fillEnabled:true,strokeEnabled:true,strokeWidth:1,opacity:1}};
+    style:{fill:[0,1,0,1],stroke:[1,0,0,1],fillEnabled:false,strokeEnabled:false,strokeWidth:8,opacity:1}};
   const atomicBasis=await sdk.readSceneBasis();
   const atomic=await sdk.applyScenePatchAtomic([{action:'add',after:atomicShape}],{basis:atomicBasis});
   assert.equal(atomic.status,'applied');assert.equal(atomic.commit.operationId.length,32);
@@ -27,7 +27,38 @@ try {
   await assert.rejects(sdk.importSceneJsonAtomic({version:1,objects:[atomicShape]},{basis:atomicBasis}),e=>e.code==='STALE');
   await sdk.undo();assert.equal((await sdk.readSceneIndex()).objects.length,0);
   await sdk.redo();assert.equal((await sdk.readSceneIndex()).objects.length,1);
+  const afterRedo=await sdk.exportSceneJson();
+  assert.deepEqual(afterRedo.scene.objects,[atomicShape]);
+  const paint = style => ({...atomicShape,style:{...atomicShape.style,...style}});
+  for(const different of [paint({strokeWidth:9}),paint({stroke:[0,0,1,1]}),paint({fill:[1,1,1,1]})]) {
+    for(const method of ['importSceneJson','importSceneJsonAtomic']) {
+      await assert.rejects(sdk[method]({version:1,objects:[different]},{basis:afterRedo.basis}),e=>e.code==='CONFLICT');
+    }
+  }
+  const edited=paint({stroke:[0,0,1,1],strokeWidth:3.1,fill:[1,0,1,1]});
+  const update=[{action:'update',before:atomicShape,after:edited}];
+  const hidden=await sdk.applyScenePatch(update,{basis:afterRedo.basis});
+  assert.equal(hidden.status,'applied');assert.equal(hidden.results[0].status,'applied');
+  const expected=paint({...edited.style,strokeWidth:Math.fround(3.1)});
+  assert.deepEqual((await sdk.exportSceneJson()).scene.objects,[expected]);
+  await assert.rejects(sdk.applyScenePatch(update,{basis:afterRedo.basis}),e=>e.code==='STALE');
+  const retriedPaint=await sdk.applyScenePatch(update,{basis:hidden.basis});
+  assert.equal(retriedPaint.results[0].status,'alreadyApplied');assert.equal(retriedPaint.generation,hidden.generation);
+  await assert.rejects(sdk.applyScenePatch([{...update[0],after:paint({opacity:.5})}],{basis:hidden.basis}),e=>e.code==='CONFLICT');
+  await assert.rejects(sdk.applyScenePatch([{action:'remove',before:atomicShape}],{basis:hidden.basis}),e=>e.code==='CONFLICT');
+  const styleById=async patch=>sdk.styleObjects({objectIds:[atomicShape.id],generation:(await sdk.readState()).generation,patch});
+  assert.equal((await styleById({strokeEnabled:true,fillKind:'solid'})).changed,true);
+  assert.deepEqual((await sdk.readShape(atomicShape.id)).style,{...expected.style,strokeEnabled:true,fillEnabled:true});
+  assert.equal((await styleById({strokeEnabled:false,fillKind:'none'})).changed,true);
+  assert.deepEqual((await sdk.readShape(atomicShape.id)).style,expected.style);
+  assert.equal((await styleById({strokeWidth:8})).changed,true);
+  assert.deepEqual((await sdk.readShape(atomicShape.id)).style,{...expected.style,strokeWidth:8});
+  await sdk.undo();await sdk.undo();await sdk.undo();
+  assert.deepEqual((await sdk.exportSceneJson()).scene.objects,[expected]);
   await sdk.undo();
+  assert.deepEqual((await sdk.exportSceneJson()).scene.objects,[atomicShape]);
+  await sdk.undo();
+  assert.equal((await sdk.readSceneIndex()).objects.length,0);
   const before=await sdk.readState();
   const stroke=await sdk.submitStroke({brush:{size:4,color:[0,0,1,1]},samples:[{x:10,y:20,tMs:0},{x:40,y:50,tMs:16}]});
   assert.equal(stroke.objectId.length,32);assert.equal(stroke.commit.operationId.length,32);

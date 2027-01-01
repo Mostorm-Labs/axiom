@@ -117,13 +117,11 @@ The local run used Chrome 159.0.8154.113 and SDK 2.6.0.0, source revision
 All 325 objects applied and the 1212 × 1230 PNG decoded with non-white pixels.
 Exact JSON round-trip was false: fill and opacity changes were below 3e-8;
 disabled-stroke colors and widths also changed (maximum absolute differences
-0.9 and 1). The test records these known differences and rejects other object
-differences; it does not establish that changing disabled stroke values is safe
-if stroke is later enabled. The separate disabled-stroke test below reproduces
-the same behavior on the integrated SDK. Single-run
-timings are observations, not performance budgets or interactive latency.
+0.9 and 1). These are historical observations from before the #194 fix. The
+current baseline accepts only float32 rounding of paint values and rejects
+loss of disabled colors or widths. Single-run timings are observations.
 
-## Real stdio to browser and disabled-stroke reproduction
+## Real stdio to browser and disabled-stroke regression
 
 Set the following to absolute paths: `AXIOM_P0_WEB_SDK` to the assembled Web
 SDK, `AXIOM_P0_AGENT_PATH` to B's committed `packages/axiom-live/index.mjs`, and
@@ -174,22 +172,14 @@ HTTPS mixed-content, physical input, persistence or presentation verification.
 The Demo was assembled from this matching SDK and B Agent, but its UI was not
 exercised by these tests.
 
-The second test imports the same synthetic disabled red 8-unit stroke into two
-independent real Web Runtimes. Export reads back the default disabled stroke
-`[0.1,0.2,0.3,1]` and width 2. Enabling the exported values renders the
-default dark stroke (480 dark pixels in the observed PNG); explicitly restoring
-the original red and width before enabling renders a thick red stroke (1920 red
-pixels). It asserts these outcomes rather than claiming exact JSON round-trip.
-For the tested SDK source revision, `createProgrammaticShape` calls
-`appearanceProperties` in `runtime/interaction/src/canvas_editing_runtime.cpp`,
-which stores `NoStroke` when disabled; `readProgrammaticShape` in
-`runtime/composition/src/canvas_runtime_connector_sticky.cpp` leaves the
-`CanvasAppearance` defaults for `NoStroke`. The scene adapter also ignores
-disabled stroke values in its equality projection at
-`sdk/api/internal/scene-json.mjs`. This explains the observed loss in the
-pre-existing SDK path. It reproduces on both the older 60f1b2c build and the
-clean integrated build above; whether preserving latent disabled paint is part
-of the intended public contract is a separate product/Runtime decision.
+The second test imports a disabled red 8-unit stroke and verifies the full
+object on export, repeated import and Snapshot reopen. It checks that the
+disabled stroke is invisible. Enabling only the flag must match a separate
+Runtime that imports the original red stroke enabled. Undo and redo must
+restore the corresponding paint and rendering. Before #194 the empty
+`NoStroke` record lost the color and width, so enabling it rendered the
+default dark 2-unit stroke. The old equality projection also hid the loss
+on retries.
 
 For the atomic acceptance, set the same three candidate paths and also set the
 absolute `AXIOM_P0_LOCAL_FIXTURE`, then run:
