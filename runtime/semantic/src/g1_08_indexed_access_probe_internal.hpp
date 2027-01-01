@@ -23,6 +23,7 @@ struct IndexedAccessProbeSnapshot final {
     std::size_t all_objects_calls = 0;
     std::size_t all_objects_records_materialized = 0;
     std::size_t find_calls = 0;
+    std::size_t paragraph_owner_visits = 0;
     std::size_t contains_calls = 0;
     std::size_t children_calls = 0;
     std::size_t children_records_materialized = 0;
