@@ -136,7 +136,7 @@ test('real Chrome hands off to MCP Headless and reopens full checkpoint', {skip:
       await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));server=http;origin=`http://127.0.0.1:${http.address().port}`;
       await launch();
       const reopenedBuild=await evaluate(`window.w5.open(${JSON.stringify(handoff.checkpoint)})`);
-      assert.equal(reopenedBuild.sdkVersion,'2.13.1.0');assert.equal(reopenedBuild.sdkVersion,expectedSdkVersion);
+      assert.equal(reopenedBuild.sdkVersion,'2.14.0.0');assert.equal(reopenedBuild.sdkVersion,expectedSdkVersion);
       assert.deepEqual((await evaluate('window.w5.read()')).scene,handoff.scene);
       assert.deepEqual(await evaluate('window.w5.resources()'),handoff.originalResources);
       assert(await evaluate(`window.w5.staleRejected(${JSON.stringify(handoff.oldBasis)})`));
@@ -152,7 +152,7 @@ test('real Chrome hands off to MCP Headless and reopens full checkpoint', {skip:
       await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));server=http;origin=`http://127.0.0.1:${http.address().port}`;
       directGateway=await startLoopbackGateway({origin,browsers:[{...board,token:browserToken,peerId:'device-a'}],clients:[{token:clientToken,targets:[board]}]});
       gateway=directGateway;
-      await launch();const webBuild=await evaluate('window.w5.open()');assert.equal(webBuild.sdkVersion,'2.13.1.0');assert.equal(webBuild.sdkVersion,expectedSdkVersion);
+      await launch();const webBuild=await evaluate('window.w5.open()');assert.equal(webBuild.sdkVersion,'2.14.0.0');assert.equal(webBuild.sdkVersion,expectedSdkVersion);
       if(process.env.AXIOM_W5_PR_NATIVE_REVISION!==undefined){
         assert.match(process.env.AXIOM_W5_PR_NATIVE_REVISION,/^[0-9a-f]{40}$/);
         assert.equal(webBuild.sourceRevision,process.env.AXIOM_W5_PR_NATIVE_REVISION);
@@ -193,7 +193,7 @@ test('real Chrome hands off to MCP Headless and reopens full checkpoint', {skip:
       await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));server=http;origin=`http://127.0.0.1:${http.address().port}`;
       config.origin=origin;
       daemon=service();gateway=await daemon.send('start',{config});const browserGrant=await daemon.send('beginBrowser');
-      await launch();webBuild=await evaluate('window.w5.open()');assert.equal(webBuild.sdkVersion,'2.13.1.0');assert.equal(webBuild.sdkVersion,expectedSdkVersion);
+      await launch();webBuild=await evaluate('window.w5.open()');assert.equal(webBuild.sdkVersion,'2.14.0.0');assert.equal(webBuild.sdkVersion,expectedSdkVersion);
       await evaluate('window.w5.importFont()');
       await evaluate(`window.w5.start(${JSON.stringify(`ws://127.0.0.1:${gateway.port}/agent`)},${JSON.stringify(browserToken)})`);
       for(let n=0;n<200&&await evaluate('window.w5.state()')!=='connected';n++)await delay(25);
@@ -247,7 +247,7 @@ test('real Chrome hands off to MCP Headless and reopens full checkpoint', {skip:
       console.log(JSON.stringify({stage:'native',sdk:installed.sdkVersion,native:nativeRevision,wasmSha256,inputSha256,resource:originalResources[0].sha256}));
       return;
     }
-    await launch();const reopenedBuild=await evaluate(`window.w5.open(${JSON.stringify(checkpoint)})`);assert.equal(reopenedBuild.sdkVersion,'2.13.1.0');assert.equal(reopenedBuild.sdkVersion,expectedSdkVersion);
+    await launch();const reopenedBuild=await evaluate(`window.w5.open(${JSON.stringify(checkpoint)})`);assert.equal(reopenedBuild.sdkVersion,'2.14.0.0');assert.equal(reopenedBuild.sdkVersion,expectedSdkVersion);
     assert.deepEqual((await evaluate('window.w5.read()')).scene,read.scene);
     assert.deepEqual(await evaluate('window.w5.resources()'),originalResources);
     assert(await evaluate(`window.w5.staleRejected(${JSON.stringify(oldBasis)})`));
