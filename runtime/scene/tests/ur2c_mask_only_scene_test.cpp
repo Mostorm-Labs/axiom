@@ -7,7 +7,9 @@
 #include "canvas/runtime/resource_provider.hpp"
 #include "incremental_runtime_test_access.hpp"
 #include "object_store_mutator.hpp"
+#include <algorithm>
 #include <cmath>
+#include <vector>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -25,6 +27,7 @@ SceneRecord sceneRecord(const auto& r,semantic::SemanticGeneration generation){
 }
 class Compiler:public ISemanticSceneCompiler {
  public:
+ bool reversePrepared = false;
  foundation::Result<CompiledSceneSnapshot> compileFull(const semantic::SemanticReadView& view)const override{
   auto full=scene::FullSceneCompiler::compile(view);if(!full)return foundation::Result<CompiledSceneSnapshot>::failure(full.error());
   CompiledSceneSnapshot result{SceneRevision(view.generation().value()),{}};const auto& records = full.value().records;
@@ -53,7 +56,9 @@ class Compiler:public ISemanticSceneCompiler {
    } else if (old && change.flags == semantic::SemanticChangeFlags::kDeleted) {
     delta.mutations.push_back({SceneMutationKind::kRemove,change.object_id,*old,std::nullopt});
    }
-  }return foundation::Result<CompiledSceneDelta>::success(std::move(delta));
+  }
+  if (reversePrepared) std::reverse(delta.mutations.begin(), delta.mutations.end());
+  return foundation::Result<CompiledSceneDelta>::success(std::move(delta));
  }
 };
 semantic::EraseMaskRecord mask(unsigned id){semantic::SweptCircleMask sweep;sweep.segments.push_back({{{double(id*2),30},5},{{double(id*2),90},5},{double(id*2),40},{double(id*2),80}});return {ObjectId::fromUint64(1000+id),sweep};}
@@ -109,6 +114,63 @@ void reuse(bool mixed,unsigned algorithm=4){
  // A false flags hint never proves changed config/geometry/placement/properties.
  for(unsigned kind=0;kind<5;++kind){auto object=*f.store.find(ObjectId::fromUint64(1));if(kind==0)std::get<semantic::CompactStrokeContent>(object.content).stroke.knots[12].y+=1;if(kind==1)std::get<semantic::CompactStrokeContent>(object.content).stroke.seed++;if(kind==2)object.transform.tx+=1;if(kind==3)object.properties.entries.push_back({3U,.6F});if(kind==4)object.placement.order_key=semantic::OrderKey({27});const auto before=f.coordinator.runtimeScene().publicationWork();require(bool(f.update(std::move(object))),"conservative changed-body fallback failed");f.parity();require(f.coordinator.runtimeScene().publicationWork().maskOnlyHits==before.maskOnlyHits,"forged mask-only flags trusted body");}
 }
+void denseMasks(bool aligned) {
+ Fixture f(true);
+ const auto stroke = *f.store.find(ObjectId::fromUint64(1));
+ // Full IDs share their low byte. Exercise both matching and scrambled
+ // paint order, with unrelated non-ink records in the same publication.
+ std::vector<ObjectId> ids;
+ for (unsigned i = 0; i < 11; ++i) {
+  auto r = stroke;
+  r.id = ObjectId::fromUint64(1 + 256 * (i + 1));
+  r.placement.order_key = semantic::OrderKey({std::uint8_t(10 + (aligned ? i : (7 * i) % 11))});
+  r.transform.tx = 3 * i;
+  ids.push_back(r.id);
+  require(semantic::internal::ObjectStoreMutator::insertFresh(f.store, r), "dense ink fixture");
+ }
+ const auto seed = semantic::SemanticReadView(f.store, semantic::SemanticGeneration{++f.generation});
+ require(bool(f.coordinator.recover(f.compiler, SceneCommitInput(seed.generation(), seed))), "dense recovery");
+ f.parity();
+ const auto initial = f.scene.read();
+ const auto original = std::vector<SceneRecord>(initial.records().begin(), initial.records().end());
+ const auto bounds = f.scene.publishedBounds();
+ for (unsigned pass = 0; pass < 4; ++pass) {
+  const semantic::SemanticGeneration before{f.generation};
+  const semantic::SemanticGeneration after{++f.generation};
+  std::vector<semantic::ObjectSemanticChange> edits;
+  for (unsigned i = 0; i < ids.size(); ++i) {
+   auto r = *f.store.find(ids[i]);
+   if (pass % 2 == 0) r.erase_masks.push_back(mask(i + 1));
+   else r.erase_masks.clear();
+   require(semantic::internal::ObjectStoreMutator::replaceExisting(f.store, std::move(r)), "dense mask edit");
+   edits.push_back({ids[i], semantic::SemanticChangeFlags::kEraseMasks, {}});
+  }
+  std::reverse(edits.begin(), edits.end());
+  const auto changes = semantic::ChangeSet::fromChanges(before, after, std::move(edits));
+  const auto view = semantic::SemanticReadView(f.store, after);
+  // A compiler may return mutations in a different order from the projection.
+  f.compiler.reversePrepared = pass >= 2;
+  const auto result = f.coordinator.apply(f.compiler, SceneCommitInput(before, after, view, &changes));
+  require(bool(result) && result.value().disposition == SceneSyncDisposition::kAppliedIncremental &&
+          result.value().maskOnlyVerified, "dense masks bypassed verified incremental publication");
+  f.parity();
+  const auto published = f.scene.read();
+  require(published.records().size() == original.size() && bounds == f.scene.publishedBounds(),
+          "dense masks changed count or bounds");
+  for (std::size_t i = 0; i < original.size(); ++i) {
+   const auto& old = original[i];
+   require(initial.records()[i] == old, "retained publication mutated");
+   auto expected = old;
+   if (std::find(ids.begin(), ids.end(), old.objectId) != ids.end()) {
+    const auto* row = f.coordinator.runtimeScene().find(old.objectId);
+    require(row && row->eraseMasks.size() == 1 - pass % 2, "dense masks missing");
+    expected = sceneRecord(*row, after);
+   }
+   require(published.records()[i] == expected, "dense mutation changed paint order or wrong row");
+  }
+ }
+}
+
 void reuseMasksAfterNodeCreation() {
  Fixture f(true);
  const auto ink = ObjectId::fromUint64(1);
@@ -701,6 +763,7 @@ int main(int argc,char** argv) {
   else if (mode=="--remove" || mode=="--append") rootInkEdits(mode=="--append");
   else if (mode=="--insert") independentInkInsert();
   else if (mode=="--atomic") atomic();
+  else if (mode=="--dense-masks") { denseMasks(true); denseMasks(false); }
   else if (mode=="--mixed") { reuseMasksAfterNodeCreation(); reuse(true); reuse(true,5); reuse(true,6); }
   else reuse(false);
   return 0;
