@@ -10,6 +10,7 @@
 #include "g1_08_indexed_access_probe_internal.hpp"
 
 #include <map>
+#include <new>
 #include <set>
 #include <utility>
 
@@ -21,6 +22,19 @@ constexpr bool isInk(const ObjectRecord& record) noexcept {
 }
 thread_local bool probe_enabled = false;
 thread_local internal::IndexedAccessProbeSnapshot probe{};
+thread_local std::size_t failReservation = 0;
+
+void reserveDirectOwner(const ObjectRecord& record, std::set<ObjectId>& owners) noexcept {
+    if (!std::holds_alternative<RichTextContent>(record.content)) return;
+    try {
+        if (failReservation && --failReservation == 0) throw std::bad_alloc{};
+        owners.insert(record.id);
+    } catch (const std::bad_alloc&) {
+        ++probe.failed_text_reservations;
+        // An absent node keeps richTextCount above the indexed count.
+        // Paragraph checks then scan all records until the gap is repaired.
+    }
+}
 }
 
 class IndexedObjectStore::Storage final {
@@ -147,7 +161,7 @@ std::vector<ObjectRecord> IndexedObjectStore::children(
 bool IndexedObjectStore::insertFreshInternal(ObjectRecord record) {
     if (probe_enabled) { ++probe.insert_fresh_calls; }
     std::set<ObjectId> reservedOwners;
-    if (std::holds_alternative<RichTextContent>(record.content)) reservedOwners.insert(record.id);
+    reserveDirectOwner(record, reservedOwners);
     const auto [record_it, inserted] = storage_->records.emplace(record.id, std::move(record));
     if (!inserted) {
         return false;
@@ -165,7 +179,7 @@ bool IndexedObjectStore::replaceExistingInternal(ObjectRecord record) {
     }
 
     std::set<ObjectId> reservedOwners;
-    if (std::holds_alternative<RichTextContent>(record.content)) reservedOwners.insert(record.id);
+    reserveDirectOwner(record, reservedOwners);
     object_index_->erase(record_it->second);
     storage_->removed(record_it->second);
     storage_->added(record, reservedOwners);
@@ -414,7 +428,8 @@ std::vector<ObjectId> ObjectStoreMutator::connectorsReferencing(
 
 namespace canvas::semantic::internal {
 
-void resetIndexedAccessProbe() { probe = {}; }
+void failTextOwnerReservationOn(std::size_t attempt) { failReservation = attempt; }
+void resetIndexedAccessProbe() { probe = {}; failReservation = 0; }
 void enableIndexedAccessProbe(bool enabled) { probe_enabled = enabled; }
 IndexedAccessProbeSnapshot snapshotIndexedAccessProbe() { return probe; }
 

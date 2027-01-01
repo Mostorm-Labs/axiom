@@ -1,6 +1,7 @@
 #include "canvas/semantic/indexed_object_store.hpp"
 
 #include "object_store_mutator.hpp"
+#include "atomic_apply.hpp"
 #include "canvas/semantic/apply_plan.hpp"
 #include "g1_08_indexed_access_probe_internal.hpp"
 
@@ -34,6 +35,47 @@ ObjectRecord makeRecord(
 }
 
 } // namespace
+
+TEST(IndexedObjectStore, OptionalTextIndexFailurePreservesDirectAndBatchWrites) {
+    const auto text = [](std::uint8_t owner, std::uint64_t paragraph) {
+        auto record = makeRecord(owner, ObjectKind::kRichText, std::nullopt, {owner});
+        RichTextContent rich{};
+        rich.document.paragraphs.push_back(Paragraph{ObjectId::fromUint64(paragraph), {}, {}});
+        record.content = rich;
+        return record;
+    };
+    for (const auto failure : {0U, 1U, 2U}) {
+        IndexedObjectStore store;
+        PreparedApplyPlan plan{};
+        plan.creates = {text(1, 101), text(2, 102)};
+        internal::failTextOwnerReservationOn(failure);
+        EXPECT_NO_THROW(EXPECT_EQ(internal::applyPreparedPlan(store, plan).status,
+                                  internal::AtomicApplyStatus::kApplied));
+        internal::resetIndexedAccessProbe();
+        EXPECT_TRUE(store.containsRichTextParagraph(ObjectId::fromUint64(101)));
+        EXPECT_TRUE(store.containsRichTextParagraph(ObjectId::fromUint64(102)));
+        const auto updated = text(1, 103);
+        internal::failTextOwnerReservationOn(failure ? 1 : 0);
+        EXPECT_NO_THROW(EXPECT_TRUE(internal::ObjectStoreMutator::replaceExisting(store, updated)));
+        internal::resetIndexedAccessProbe();
+        ASSERT_NE(store.find(updated.id), nullptr);
+        EXPECT_EQ(*store.find(updated.id), updated);
+        EXPECT_FALSE(store.containsRichTextParagraph(ObjectId::fromUint64(101)));
+        EXPECT_TRUE(store.containsRichTextParagraph(ObjectId::fromUint64(102)));
+        EXPECT_TRUE(store.containsRichTextParagraph(ObjectId::fromUint64(103)));
+        for (auto value : {101U, 102U, 103U, 104U}) {
+            const auto id = ObjectId::fromUint64(value);
+            bool found = false;
+            for (const auto& record : store.allObjects()) {
+                const auto& rich = std::get<RichTextContent>(record.content);
+                for (const auto& paragraph : rich.document.paragraphs)
+                    found |= paragraph.id == id;
+            }
+            EXPECT_EQ(store.containsRichTextParagraph(id), found);
+        }
+        EXPECT_TRUE(internal::ObjectStoreMutator::indexMatchesRebuild(store));
+    }
+}
 
 TEST(IndexedObjectStore, ParagraphIdentitySurvivesRecordChanges) {
     IndexedObjectStore store;

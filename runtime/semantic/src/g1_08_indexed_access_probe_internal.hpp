@@ -23,6 +23,7 @@ struct IndexedAccessProbeSnapshot final {
     std::size_t all_objects_calls = 0;
     std::size_t all_objects_records_materialized = 0;
     std::size_t find_calls = 0;
+    std::size_t failed_text_reservations = 0;
     std::size_t paragraph_owner_visits = 0;
     std::size_t contains_calls = 0;
     std::size_t children_calls = 0;
@@ -33,6 +34,7 @@ struct IndexedAccessProbeSnapshot final {
     std::size_t index_rebuild_check_calls = 0;
 };
 
+void failTextOwnerReservationOn(std::size_t attempt);
 void resetIndexedAccessProbe();
 void enableIndexedAccessProbe(bool enabled);
 [[nodiscard]] IndexedAccessProbeSnapshot snapshotIndexedAccessProbe();

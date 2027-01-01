@@ -9,6 +9,7 @@
 #include "canvas/semantic/snapshot_bootstrap.hpp"
 #include "protobuf_codec_internal.hpp"
 #include "sha256_internal.hpp"
+#include "g1_08_indexed_access_probe_internal.hpp"
 
 #include <gtest/gtest.h>
 #include <limits>
@@ -654,6 +655,40 @@ TEST(FC02Facade, FontCatalogIsReadOnlyAndTracksAdmittedResourceState) {
     removed.manifest_revision = 2U;
     ASSERT_TRUE(h.composition.bindManifest(removed, 2U));
     EXPECT_FALSE(h.facade.readFontResourceStatus(id(90)).has_value());
+}
+
+TEST(FC02Facade, TextOwnerReservationFailurePreservesEditAndHistory) {
+    using namespace canvas::runtime;
+    RealHost h;
+    ASSERT_EQ(h.intent(TextIntentKind::kCreate).status, TextStatus::kApplied);
+    const auto object = h.facade.readTextEditor().token.object;
+    auto fence = h.composition.canonicalCommitFence();
+    for (const auto* value : {u"A", u"B"}) {
+        canvas::semantic::internal::resetIndexedAccessProbe();
+        canvas::semantic::internal::failTextOwnerReservationOn(1);
+        const auto result = h.send(h.event(TextInputKind::kReplace, value, {h.operations() ? 1U : 0U, 0}));
+        const auto failures = canvas::semantic::internal::snapshotIndexedAccessProbe().failed_text_reservations;
+        canvas::semantic::internal::resetIndexedAccessProbe();
+        EXPECT_EQ(failures, 1U);
+        ASSERT_EQ(result.status, TextStatus::kApplied);
+        EXPECT_GT(h.composition.canonicalCommitFence(), fence);
+        fence = h.composition.canonicalCommitFence();
+        EXPECT_EQ(h.composition.semanticObjectCount(), 1U);
+    }
+    EXPECT_EQ(h.operations(), 2U);
+    EXPECT_EQ(h.facade.readTextEditor().projection, u"AB");
+    ASSERT_NE(h.record(object), nullptr);
+    const auto edited = h.record(object)->content;
+    ASSERT_EQ(h.intent(TextIntentKind::kFinish).status, TextStatus::kApplied);
+    const auto target = h.facade.mountedCanvasTargets().front();
+    ASSERT_EQ(h.facade.undo(1, target.runtimeEpoch, 20).state, ProductControlState::kQueued);
+    ASSERT_TRUE(h.composition.ownerPump());
+    ASSERT_NE(h.record(object), nullptr);
+    EXPECT_NE(h.record(object)->content, edited);
+    ASSERT_EQ(h.facade.redo(2, target.runtimeEpoch, 20).state, ProductControlState::kQueued);
+    ASSERT_TRUE(h.composition.ownerPump());
+    ASSERT_NE(h.record(object), nullptr);
+    EXPECT_EQ(h.record(object)->content, edited);
 }
 
 TEST(FC02Facade, FakeImeCommitsThroughRealHistoryAndCanonicalStore) {
