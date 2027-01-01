@@ -159,7 +159,7 @@ for module, stems in INTERACTION.items():
 POLICY = Path(__file__).with_name("policy") / "targets.json"
 EXECUTORS = frozenset({
     ".github/workflows/" + name + ".yml" for name in (
-        "pr-gate", "pr-mac", "pr-apple-check", "p1-windows-native", "ci-native",
+        "pr-gate", "p1-windows-native", "ci-native",
         "ci-sdk", "g0-platform-adapters", "g0-conformance", "g1-semantic-codec")
 })
 MODES = {"legacy", "compare", "enabled"}

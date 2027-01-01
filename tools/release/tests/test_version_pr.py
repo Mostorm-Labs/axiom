@@ -319,8 +319,7 @@ class VersionPR(EvidenceFixture):
         paths = (*gate.ROTATION, "docs/other.md")
         with patch.object(planner, "find_merge_base", return_value="base"), \
              patch.object(planner, "diff_paths", return_value=paths), \
-             patch.object(planner, "routing_changes", return_value=set()), \
-             patch.object(planner, "server_checks_only", return_value=set()):
+             patch.object(planner, "routing_changes", return_value=set()):
             result = planner.plan("base", "head")
         self.assertEqual(set(result["selected"]), planner.classify(paths))
         self.assertNotIn("identity", result["selected"])
@@ -329,8 +328,7 @@ class VersionPR(EvidenceFixture):
         from tools.ci import classify as planner
         with patch.object(planner, "find_merge_base", return_value="base"), \
              patch.object(planner, "diff_paths", return_value=gate.ROTATION), \
-             patch.object(planner, "routing_changes", return_value=set()), \
-             patch.object(planner, "server_checks_only", return_value=set()):
+             patch.object(planner, "routing_changes", return_value=set()):
             result = planner.plan("base", "head")
         self.assertTrue(planner.VERSION_CHECKS <= set(result["selected"]))
         self.assertEqual(len(result["reasons"]), 3)

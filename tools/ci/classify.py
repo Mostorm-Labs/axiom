@@ -33,11 +33,8 @@ MAIN_WIN = ".github/workflows/main-local-win.yml"
 RELEASE = frozenset({
     ".github/workflows/sdk-mosapi.yml", "tools/release/mosapi.py", "tools/release/tests/test_mosapi.py",
     "tools/release/version_pr.py", "tools/release/trusted_pin.py", "tools/release/tests/test_version_pr.py",
-    "tools/release/web_2120.py", "tools/release/tests/test_web_2120.py",
-    ".github/workflows/web-only.yml", "tools/release/web_only.py", "tools/release/tests/test_web_only.py",
     RN_RELEASE, SDK_RELEASE, ".github/workflows/sdk-execute.yml",
     ".github/workflows/rn-execute.yml", ".github/workflows/release-source.yml",
-    ".github/workflows/web-preview-registry-readback.yml",
     "tools/release/consumer_package.py", "tools/release/preview_package.py",
     "tools/release/npm_publish.py", "tools/release/npm_preview_readback.py",
     "tools/release/registry_receipt.py", "tools/release/registry_preflight.py",
@@ -66,15 +63,13 @@ PR_PLAN_INPUTS = frozenset({
     ".github/workflows/pr-gate.yml",
 })
 CI_ONLY = PR_PLAN_INPUTS | frozenset({
-    "tools/ci/test_native_verification.py",
-    "tools/ci/test_pr_apple.py", "tools/ci/test_pr_ios.py", "tools/ci/test_windows_warm.py",
-    ".github/routing/pr-equivalent.cjs", ".github/routing/pr-capacity.test.cjs",
-    ".github/routing/pr_apple.py", ".github/routing/pr_summary.py",
-    ".github/routing/apple-result.cjs", ".github/routing/apple-result.test.cjs",
+    "tools/ci/test_native_verification.py", "tools/ci/mac-sandbox-fixture.sh",
+    "tools/ci/test_mac_sandbox.py", "tools/ci/test_pr_no_mac.py", "tools/ci/test_pr_ios.py", "tools/ci/test_windows_warm.py",
+    ".github/routing/pr-equivalent.cjs", ".github/routing/pr-equivalent.test.cjs",
+    ".github/routing/pr_summary.py", ".github/routing/windows-paths.test.cjs",
     "tools/release/tests/release-entry.test.cjs",
     ".github/routing/sdk_route.py", "tools/release/tests/release-mac.test.cjs",
-    ".github/workflows/pr-capacity.yml", ".github/workflows/pr-apple-controller.yml",
-    ".github/workflows/pr-apple-check.yml", ".github/workflows/sdk-route.yml",
+    ".github/workflows/sdk-route.yml",
     ".github/routing/main-route.cjs",  # main assignment, tested with both runner identities
     ".github/routing/main-route.test.cjs",
     "tools/release/tests/test_sdk_queue.py",
@@ -96,14 +91,11 @@ IDENTITY_STEP = re.compile(
     r"(?:        [^\n]*\n|\n)+", re.MULTILINE)
 
 
-VERIFY_NATIVE = "tools/ci/verify_native_sdk.py"
 APPLE_HOST = {".github/routing/" + path for path in (
-    "pr-build.sb", "pr-build.sh", "pr-sandbox.sh", "mac_policy.py",
-)} | {".github/workflows/pr-apple-local.yml", "tools/release/tests/test_mac_policy.py"}
+    "pr-build.sb", "mac_policy.py",
+)} | {"tools/release/tests/test_mac_policy.py"}
 
 ROUTING_BLOCKS = {
-    VERIFY_NATIVE: re.compile(
-        r"^(                and env.get\('RUNNER_NAME'\) in )\('[a-zA-Z0-9-]+', '[a-zA-Z0-9-]+'\)$", re.M),
     RN_RELEASE: IDENTITY_STEP,
     SDK_RELEASE: IDENTITY_STEP,
     MAIN_WIN: IDENTITY_STEP,
@@ -162,11 +154,11 @@ def _owners(paths, *, routing_only=frozenset(), unknown=None):
         elif path in ("tools/ci/check_skia_result.py", "tools/ci/skia_selection.py",
                       ".github/workflows/r1-full-producer-contract.yml"):
             result |= {"ci", "skia_producer", "skia_tests"}
-        elif path in APPLE_HOST or (path == VERIFY_NATIVE and path in routing_only):
+        elif path in APPLE_HOST:
             result |= {"ci", "mac_host", "apple", "macos"}
         elif path in ("demos/web/serve.py", "verification/sdk_js/test_server.py", "tools/ci/web_server.py"):
             result |= {"web", "web_server"}
-        elif path in (".github/workflows/pr-mac.yml", "tools/ci/pr_mac.py"):
+        elif path == "tools/ci/pr_mac.py":
             result |= MAC_LANES | {"ci", "web", "mcp"}
         elif path == "tools/ci/headless_native.py":
             result |= {"ci", "macos", "headless", "web", "mcp"}
@@ -343,35 +335,6 @@ def classify(paths, *, routing_only=frozenset(), unknown=None):
     return selected
 
 
-def server_checks_only(paths, ancestor, head):
-    """Recognize an additive Web check in an otherwise unchanged hosted Mac DAG."""
-    workflow, validator = ".github/workflows/pr-mac.yml", "tools/ci/pr_mac.py"
-    if not {workflow, validator, "verification/sdk_js/test_server.py"} <= set(paths):
-        return set()
-    if __package__:
-        from .version_scope import blob
-    else:
-        from version_scope import blob
-    old = blob(ancestor, validator)
-    expected = old.replace('"install", "build", "tests"', '"install", "server", "build", "tests"', 1)
-    if expected == old or blob(head, validator) != expected:
-        return set()
-    old, new = blob(ancestor, workflow), blob(head, workflow)
-    # Only an added server step with a fixed dependency and exact commands can
-    # narrow the bundle. All permissions, siblings, runners and other gates stay byte-identical.
-    step = re.compile(
-        r"      - name: [A-Za-z ]+\n        id: server\n"
-        r"""        if: "!cancelled\(\) && steps.install.outcome == 'success'"\n"""
-        r"        env:\n          PYTHONUTF8: '1'\n        run: \|\n"
-        r"          python -m unittest verification\.sdk_js\.test_server -v\n"
-        r"          python tools/release/demo_package\.py --web-sdk packages/axiom-mcp/node_modules/@mostorm/axiom --output out/ci-web-demo\n"
-        r"          python verification/sdk_js/test_server\.py --demo out/ci-web-demo\n"
-        r"""      - id: build\n        if: "!cancelled\(\) && steps.server.outcome == 'success'"\n""")
-    previous = """      - id: build\n        if: "!cancelled() && steps.install.outcome == 'success'"\n"""
-    restored, count = step.subn(previous, new)
-    return {workflow, validator} if count == 1 and restored == old else set()
-
-
 def changed_paths(base, head, expected_count=None):
     return diff_paths(find_merge_base(base, head), head, expected_count)
 
@@ -440,7 +403,6 @@ def plan(base, head, count=None):
         else:
             from version_scope import CANDIDATES, reconstructed
         version = reconstructed(paths, ancestor, head)
-        server = server_checks_only(paths, ancestor, head)
         selected = set()
         rotation = {SDK_RELEASE, ".github/workflows/sdk-execute.yml",
                     "tools/release/tests/release-entry.test.cjs"}
@@ -454,8 +416,6 @@ def plan(base, head, count=None):
                 lanes, rule = {"web"}, "reproduced patch metadata"
                 if path == "sdk/version.json":
                     lanes.update(VERSION_CHECKS)
-            elif path in server:
-                lanes, rule = {"ci", "web", "web_server"}, "additive installed Web check"
             else:
                 unmapped = []
                 lanes = classify([path], routing_only=routing, unknown=unmapped)

@@ -62,9 +62,8 @@ class PRNoMac(unittest.TestCase):
         smoke = skia.split("  source-free-smoke:", 1)[1]
         pr_matrix = smoke.split("github.event_name == 'pull_request' && '", 1)[1].split("'", 1)[0]
         self.assertEqual({x["family"] for x in json.loads(pr_matrix)}, {"windows", "web", "android"})
-        for name in ("pr-apple-controller", "pr-capacity"):
-            trigger = (ROOT / f".github/workflows/{name}.yml").read_text().split("permissions:", 1)[0]
-            self.assertNotIn("workflow_run:", trigger)
+        for name in ("pr-apple-controller", "pr-apple-local", "pr-apple-check", "pr-mac", "pr-capacity"):
+            self.assertFalse((ROOT / f".github/workflows/{name}.yml").exists())
 
     def test_formal_and_existing_schedule_unchanged(self):
         regression = (ROOT / ".github/workflows/main-regression.yml").read_text()

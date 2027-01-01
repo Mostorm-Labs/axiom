@@ -18,14 +18,7 @@ from tools.release.version_identity import unqualified_check
 
 
 def verify(target, env, repo=REPO):
-    reviewed = (env.get('GITHUB_ACTIONS') == 'true' and env.get('AXIOM_BUILD_NUMBER') == '0'
-                and env.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
-                and env.get('GITHUB_WORKFLOW_REF') ==
-                'Mostorm-Labs/axiom/.github/workflows/pr-apple-local.yml@refs/heads/main'
-                and env.get('RUNNER_NAME') in ('mac-ci-arm64-02', 'mac-ci-arm64-03-Gin')
-                and env.get('MERGE') == env.get('GITHUB_SHA')
-                and target in ('ios-arm64', 'ios-simulator-arm64', 'macos-arm64'))
-    if not (unqualified_check(env) or reviewed):
+    if not unqualified_check(env):
         raise ValueError('native verification requires an unqualified PR or main build')
     run_id, attempt, revision = (env.get('GITHUB_RUN_ID', ''), env.get('GITHUB_RUN_ATTEMPT', ''),
                                  env.get('GITHUB_SHA', ''))
@@ -46,8 +39,7 @@ def verify(target, env, repo=REPO):
     apple = None
     if env.get('AXIOM_PR_APPLE_BUILD') == '1':
         from tools.ci import apple_build
-        if (env.get('GITHUB_EVENT_NAME') != 'pull_request' and not (
-                reviewed and env.get('BUNDLE_IDENTITY'))) or target not in apple_build.SDK:
+        if env.get('GITHUB_EVENT_NAME') != 'pull_request' or target not in apple_build.SDK:
             raise ValueError('Apple reuse is restricted to hosted PR SDK checks')
         with apple_build.graph(target, directory) as (info, store):
             _compile_install(target, directory, output, offline=bool(budget))

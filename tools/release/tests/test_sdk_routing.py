@@ -40,23 +40,17 @@ class TestRouting(TestCase):
         self.assertIn("github.event_name == 'push' && 'axiom-transfer-2122' || 'axiom-transfer'", rn)
         self.assertNotIn('contents: write', rn)
 
-    def test_direct_pr_policy_is_restricted_in_both_workflows(self):
+    def test_release_has_no_pr_trigger_and_boundary_is_hosted_only(self):
         release = (ROOT/'.github/workflows/sdk-execute.yml').read_text()
         self.assertNotIn('  pull_request:', release)
         self.assertNotIn('pull_request_target:', release)
         self.assertIn("direct=${{ github.event_name != 'pull_request' }}", release)
         self.assertIn('persist-credentials: false', release)
-        for name in ['ci-boundary-contract.yml']:
-            text = (ROOT/'.github/workflows'/name).read_text()
-            condition = text.split('runs-on: >-',1)[1].split('}}',1)[0]
-            for term in ['github.event.repository.private', "github.base_ref == 'main'",
-                         "github.event_name == 'pull_request'", "github.repository == 'Mostorm-Labs/axiom'",
-                         'github.triggering_actor == github.actor', 'vars.AXIOM_LOCAL_ACTOR',
-                         'github.event.pull_request.head.repo.full_name == github.repository',
-                         'github.event.pull_request.user.login == github.actor', 'ubuntu-24.04']:
-                self.assertIn(term,condition)
-            self.assertNotIn('pull_request_target:',text)
-            self.assertIn('persist-credentials: false',text)
+        boundary = (ROOT/'.github/workflows/ci-boundary-contract.yml').read_text()
+        self.assertEqual(boundary.count('runs-on: ubuntu-24.04'), 2)
+        self.assertNotIn('self-hosted', boundary)
+        self.assertNotIn('pull_request_target:', boundary)
+        self.assertEqual(boundary.count('persist-credentials: false'), 3)
 
     def test_emsdk_paths_on_both_pr_hosts(self):
         from tools.release.build_preview import emsdk_node
@@ -104,11 +98,6 @@ const base = {repository:'Mostorm-Labs/axiom',actor:'luckievan',triggering_actor
 function check(changes, inputs, expected) {
   assert.equal(run({...base,...changes},{},inputs,(s,p)=>s.startsWith(p),{credentials:{result:'success',outputs:{admission:'proof'}}},()=>false),expected)
 }
-if(process.argv[2]==='runner') {
-  check({}, {}, false)
-  check({actor:'external',triggering_actor:'external'}, {}, false)
-  check({event:{...base.event,repository:{private:true}}}, {}, true)
-} else {
   check({}, {}, true) // hosted identity only
   const manual={event_name:'workflow_dispatch',ref:'refs/heads/feature'}
   check(manual, {}, false)
@@ -118,15 +107,10 @@ if(process.argv[2]==='runner') {
   check({...manual,ref:'refs/heads/main'}, {}, true)
   check({...manual,ref:'refs/heads/main',actor:'external',triggering_actor:'external'}, {}, false)
   check({event_name:'push',ref:'refs/tags/v2.3.0'}, {}, true)
-}
 """
-        for workflow in ['ci-boundary-contract.yml']:
-            text = (ROOT/'.github/workflows'/workflow).read_text()
-            condition = text.split('runs-on: >-',1)[1].split('fromJSON(',1)[1].split("&&\n      '{",1)[0]
-            subprocess.run(['node','-e',code,' '.join(condition.split()),'runner'],check=True)
         text = (ROOT/'.github/workflows/sdk-execute.yml').read_text()
         guard = text.split('  identity:',1)[1].split('    if: >-',1)[1].split('    runs-on:',1)[0]
-        subprocess.run(['node','-e',code,' '.join(guard.split()),'event'],check=True)
+        subprocess.run(['node','-e',code,' '.join(guard.split())],check=True)
 
     def test_chunked_public_fonts_must_match_git_objects(self):
         import subprocess

@@ -302,13 +302,8 @@ class Join(TestCase):
     def test_actual_workflow_orders_producers_and_pure_consumers(self):
         workflows = Path(__file__).resolve().parents[2] / '.github/workflows'
         gate = (workflows/'pr-gate.yml').read_text()
-        mac = (workflows/'pr-mac.yml').read_text()
         self.assertNotIn('  headless:\n', gate)
         self.assertNotIn('  mac_bundle:\n', gate)
-        self.assertEqual(mac.count('runs-on: macos-15'), 1)
-        ids = ['native', 'consumer', 'download', 'install', 'server', 'build', 'tests']
-        order = [mac.index(' id: ' + name + '\n') for name in ids]
-        self.assertEqual(order, sorted(order))
         for role, next_job in (('web_server', 'win_sdk'), ('mcp', 'rn')):
             consumer = gate.split('  ' + role + ':\n', 1)[1].split('\n  ' + next_job + ':', 1)[0]
             self.assertIn('needs: [classify, sdk]', consumer)

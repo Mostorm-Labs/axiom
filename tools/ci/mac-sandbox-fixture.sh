@@ -1,4 +1,4 @@
-# Trusted main only. No runner command files, tokens or persistent user caches.
+# Test fixture. The test supplies a synthetic pr-build.sh. No runner command files, tokens or persistent user caches.
 set -euo pipefail
 umask 077
 root=$(mktemp -d /private/tmp/axiom-pr.XXXXXXXX)

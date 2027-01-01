@@ -115,7 +115,7 @@ function bindings(file, job, keys) {
 }
 
 test('only the SDK wrapper forwards named secrets and RN receives zero secrets',()=>{
-  for (const [name,count] of [['sdk-preview-release',5],['sdk-execute',1],['rn-execute',0],['rn-sdk-release',0]]) {
+  for (const [name,count] of [['sdk-preview-release',3],['sdk-execute',1],['rn-execute',0],['rn-sdk-release',0]]) {
     const text = read(name)
     assert.doesNotMatch(text,/secrets:\s*inherit/)
     assert.equal((text.match(/^    secrets:/gm)||[]).length,count)
@@ -272,16 +272,35 @@ test('immutable asset reconciliation is guarded by exact tag and version',()=>{
 })
 
 test('registry input is isolated to protected main with the release operator',()=>{
-  const pre = read('sdk-registry-check')
+  const workflow = read('sdk-registry-check')
+  const [pre, modes] = workflow.split('\n  readback:\n')
+  const [preview, invalid] = modes.split('\n  invalid-inputs:\n')
+  assert.match(workflow,/options: \[formal, preview\]\n        default: formal/)
+  assert.match(preview,/secrets.AXIOM_NPM_TOKEN/)
+  assert.doesNotMatch(preview,/AXIOM_NPM_READ_TOKEN|environment:|first_publish[^ &\n]|http:\/\//)
+  assert.doesNotMatch(invalid,/secrets|environment:/)
+  assert.match(invalid,/exit 1/)
   assert.doesNotMatch(pre,/pull_request|secrets: inherit|AXIOM_NPM_TOKEN|write|http:\/\//)
   assert.match(pre,/environment: axiom-registry-read/)
   assert.match(pre,/secrets.AXIOM_NPM_READ_TOKEN/)
   const expr = pre.split('    if: >-\n')[1].split('    runs-on:')[0]
-  const admit = new Function('github','vars','return (' + expr + ')')
+  const formal = {mode:'formal',version:'',first_publish:''}
+  const evaluate = code => new Function('github','vars','inputs','return !!(' + code + ')')
+  const admit = (gh,vars,inputs=formal) => evaluate(expr)(gh,vars,inputs)
+  const readback = evaluate(preview.split('    if: >-\n')[1].split('    runs-on:')[0])
+  const reject = evaluate(invalid.split('    if: >-\n')[1].split('    permissions:')[0])
   const gh = {repository_id:'1306396623',repository:'Mostorm-Labs/axiom',ref_protected:true,
     ref:'refs/heads/main',sha:version,workflow_sha:version,actor:trusted.login,triggering_actor:trusted.login,
     event:{repository:{private:false}},event_name:'workflow_dispatch',run_attempt:1}
   assert.equal(admit(gh,{}),true)
+  const web = {mode:'preview',version:'2.12.7-web.42.1',first_publish:''}
+  for (const [inputs,expected] of [[formal,[true,false,false]],[web,[false,true,false]],
+    [{...formal,first_publish:'@mostorm/axiom-mcp@1.2.3'},[true,false,false]],
+    [{...web,version:''},[false,false,true]],[{...web,first_publish:'x'},[false,false,true]],
+    [{...formal,version:web.version},[false,false,true]],[{...formal,mode:'bad'},[false,false,true]]])
+    assert.deepEqual([admit(gh,{},inputs),readback(gh,{},inputs),reject(gh,{},inputs)],expected)
+  for (const patch of [{ref:tag},{event_name:'push'},{repository:'fork/axiom'}])
+    assert.equal(readback({...gh,...patch},{},web),false)
   for (const change of [{actor:'unknown',triggering_actor:'unknown'},{repository_id:'1'},{ref:tag},
     {workflow_sha:other},{event_name:'pull_request'},{run_attempt:2},{ref_protected:false},
     {triggering_actor:'other'}]) assert.equal(admit({...gh,...change},{}),false)
@@ -304,7 +323,7 @@ test('only the same operator and SHA can carry a completed pre-tag check forward
   const job = {run_id:42,run_attempt:1,head_sha:version,runner_id:77,status:'completed',conclusion:'success',
     name:'check',steps:[{name:'Check exact versions without publishing',conclusion:'success'}]}
   const context = {repo, actor:trusted.login, runId:43,sha:version}
-  function simulate(run={},change={},more=[]) {
+  function simulate(run={},change={},more=[],siblings=[]) {
     const actions={
       listWorkflowRuns: async options=>{
         assert.equal(options.workflow_id,'sdk-registry-check.yml')
@@ -312,11 +331,16 @@ test('only the same operator and SHA can carry a completed pre-tag check forward
         return {data:{workflow_runs:[{...pre,...run},...more]}}
       },
       getWorkflowRun: async()=>({data:{created_at:'2026-01-01T00:01:00Z'}}),
-      listJobsForWorkflowRun: async()=>({data:{total_count:1,jobs:[{...job,...change}]}})
+      listJobsForWorkflowRun: async()=>({data:{total_count:1+siblings.length,jobs:[...siblings,{...job,...change}]}})
     }
     return proof({github:{rest:{actions}},context})
   }
   assert.equal(await simulate(),first)
+  const skipped = ['readback','invalid-inputs'].map(name=>({...job,name,conclusion:'skipped',runner_id:0,steps:[]}))
+  assert.equal(await simulate({},{},[{...pre,id:44,display_title:'Web preview readback'}],skipped),first)
+  await assert.rejects(simulate({display_title:'Web preview readback'}))
+  for (const patch of [{name:'check'},{name:'unknown'},{conclusion:'success'},{runner_id:77},{run_id:41}])
+    await assert.rejects(simulate({},{},[],[{...skipped[0],...patch},skipped[1]]))
   assert.equal(await simulate({display_title:'Axiom npm preflight / none'}),'')
   for (const change of [{id:45},{head_sha:other},{repository:{id:1}},{head_repository:{id:1}},
     {event:'pull_request'},{run_attempt:2},{head_branch:'dev'},{status:'queued'},{conclusion:'failure'},
@@ -434,45 +458,11 @@ test('Web upload allows exactly one TLS PUT of the verified archive through npm'
   assert.equal(sent.length,1)
 })
 
-test('protected Web dispatch exposes only repository npm access in the final approved step',()=>{
-  const caller = read('sdk-preview-release').split('\n  web-only:\n')[1]
-  assert.deepEqual(bindings('sdk-preview-release','web-only',['AXIOM_NPM_TOKEN']),
-    {AXIOM_NPM_TOKEN:'${{ secrets.AXIOM_NPM_TOKEN }}'})
-  assert.match(caller,/uses: Mostorm-Labs\/axiom\/\.github\/workflows\/web-only.yml@main/)
-  const condition = caller.split('if: >-')[1].split('permissions:')[0].trim()
-  const allowed = new Function('github','inputs','return (' + condition + ')')
-  const event = {event_name:'workflow_dispatch',repository_id:'1306396623',repository:'Mostorm-Labs/axiom',
-    ref:'refs/heads/web-release/2.12.0',ref_protected:true,actor:'luckievan',triggering_actor:'luckievan',
-    run_attempt:1,sha:version}
-  const args = {web_only:'evidence',reviewed_sha:version,web_preview:'off'}
-  assert.ok(allowed(event,args))
-  for (const change of [{event_name:'pull_request'},{ref:'refs/heads/main'},{ref_protected:false},
-    {actor:'other'},{triggering_actor:'other'},{run_attempt:2},{sha:other}])
-    assert.ok(!allowed({...event,...change},args))
-  for (const change of [{web_only:''},{web_preview:'publish'},{publish_release:true},{protocol_publish:true}])
-    assert.ok(!allowed(event,{...args,...change}))
-  const route = read('web-only')
-  assert.match(route,/workflow_call:\n    secrets:\n      AXIOM_NPM_TOKEN:\n        required: true/)
-  assert.equal((route.match(/secrets\.|NODE_AUTH_TOKEN/g)||[]).length,2)
-  assert.match(route,/environment: axiom-web-release-2120[\s\S]*web_only prepare[\s\S]*web_2120\.py approved\n      - name: [^\n]+\n        env:\n          VERIFIED_WEB_RECEIPT: \$\{\{ steps\.verify\.outputs\.receipt \}\}\n          NODE_AUTH_TOKEN: \$\{\{ secrets\.AXIOM_NPM_TOKEN \}\}\n        run: python -B -m tools.release.web_only publish\s*$/)
-})
-
-test('single preview is exclusive to the reviewed protected branch',()=>{
+test('retired Web 2.12.0 modes cannot dispatch or fall through to the SDK',()=>{
   const wrapper=read('sdk-preview-release')
-  const gate=wrapper.split('\n  preview-source:\n')[1].split('if: >-')[1].split('permissions:')[0]
-  const allowed=new Function('github','inputs','return ('+gate+')')
-  const event={event_name:'workflow_dispatch',repository_id:'1306396623',repository:'Mostorm-Labs/axiom',
-    ref:'refs/heads/web-release/2.12.0',ref_protected:true,actor:'luckievan',triggering_actor:'luckievan',
-    run_attempt:1,sha:version}
-  const args={web_preview:'single',reviewed_sha:version}
-  assert.ok(allowed(event,args))
-  for(const change of [{ref_protected:false},{ref:'refs/heads/main'},{actor:'other'},{run_attempt:2},{sha:other}])
-    assert.ok(!allowed({...event,...change},args))
-  for(const key of ['web_only','web_formal','protocol_validate','protocol_publish','protocol_source_run',
-    'protocol_source_revision','publish_release','browser_probe_only','web_preview'])
-    assert.ok(!allowed(event,{...args,[key]:'conflict'}))
-  assert.deepEqual(bindings('sdk-preview-release','single-preview',['AXIOM_NPM_TOKEN']),
-    {AXIOM_NPM_TOKEN:'${{ secrets.AXIOM_NPM_TOKEN }}'})
+  assert.doesNotMatch(wrapper,/^ *(web_only:|web-only:|preview-source:|single-preview:|- single$)/m)
+  assert.match(wrapper,/inputs\.web_preview != 'single' && github\.ref != 'refs\/heads\/web-release\/2\.12\.0'/)
+  assert.match(wrapper,/uses: Mostorm-Labs\/axiom\/\.github\/workflows\/web-formal\.yml@main/)
 })
 
 test('formal Web is bound to an exclusive protected candidate and isolated token consumers',()=>{

@@ -1,9 +1,6 @@
-# Replay the actual job shell in a disposable checkout. Only -LiveRuntime downloads the pinned archive.
+# Replay the retired CI-01 shell as a hosted fixture. Only -LiveRuntime downloads the pinned archive.
 param([switch]$LiveRuntime)
 $ErrorActionPreference = 'Stop'
-$workflow = [IO.File]::ReadAllText((Resolve-Path .github/workflows/ci01-desktop-probe.yml))
-$match = [regex]::Match($workflow, '(?s)shell: powershell\r?\n        run: \|\r?\n(.+?)\r?\n      - name:')
-if (!$match.Success) { throw 'missing shell entry' }
 $temp = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
 $checkout = Join-Path $temp 'probe-42'
 $scripts = Join-Path $checkout '.github/desktop'
@@ -14,7 +11,7 @@ $before = [Environment]::GetEnvironmentVariables()
 try {
     $null = [IO.Directory]::CreateDirectory($scripts)
     $null = [IO.Directory]::CreateDirectory((Join-Path $checkout '.git'))
-    [IO.File]::WriteAllText($step,$match.Groups[1].Value)
+    Copy-Item "$PSScriptRoot/unsigned-probe-shell.ps1" $step
     $env:GITHUB_RUN_ID='42'; $env:GITHUB_RUN_ATTEMPT='1'; $env:GITHUB_SHA='a'*40
     $env:GITHUB_REF='refs/heads/main'; $env:GITHUB_JOB='build-windows'
     $env:GITHUB_WORKFLOW_REF='Mostorm-Labs/axiom/.github/workflows/ci01-desktop-probe.yml@refs/heads/main'

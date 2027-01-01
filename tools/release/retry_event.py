@@ -2,7 +2,7 @@
 import re
 
 ALLOWED_INPUTS = {'publish_release', 'reviewed_sha', 'web_preview', 'web_formal', 'protocol_validate',
-                  'protocol_publish', 'browser_probe_only', 'web_only', 'protocol_source_run',
+                  'protocol_publish', 'browser_probe_only', 'protocol_source_run',
                   'protocol_source_revision'}
 
 
@@ -22,5 +22,5 @@ def validate(event, sha, inputs):
                 or type(inputs['web_formal']) is str and inputs['web_formal'] == 'false'))
             or any(not disabled(inputs.get(key, 'false')) for key in
                    ('protocol_validate', 'protocol_publish', 'browser_probe_only'))
-            or any(inputs.get(key, '') for key in ('web_only', 'protocol_source_run', 'protocol_source_revision'))):
+            or any(inputs.get(key, '') for key in ('protocol_source_run', 'protocol_source_revision'))):
         raise ValueError('Invalid full-build retry inputs')

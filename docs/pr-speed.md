@@ -1,6 +1,6 @@
 # PR 渲染分流、Windows 编译复用和 Mac 并行验证
 
-> 下文是历史测速及当时的路由。当前 [CI 说明](../tools/ci/verification-guards.md) 已将 RN 宿主移至本地，Windows 通过安装头验证原生链接。
+> 下文是历史测速及当时的路由。自动 PR 的 Mac 作业、Apple 调度和容量恢复控制器均已退役。当前 [CI 说明](../tools/ci/verification-guards.md) 已将 RN 宿主移至本地，Windows 通过安装头验证原生链接。
 
 适用范围是 [PR 检查](pr-checks.md)。保留分类、每项执行证明和唯一的 `pr-gate`。正式发布、签名、主线全量回归和容量恢复控制器不变。本文的「类」指计划中的 `selected`，不是机器数。目标指需要在执行组内产生通过回执的 `targets`。
 
@@ -161,7 +161,7 @@ Linux 分类后 Web SDK 与已有独立原生工作的托管 Mac 并行。Mac �
 
 ## 单机 Mac 的执行顺序和消费者选择
 
-[托管作业](../.github/workflows/pr-mac.yml) 的 Apple SDK 编译仍只申请一次 `macos-15`。Linux 分工和已审核的独立代理继续遵循[当前路由](../tools/ci/pr-routing.md)。同轮 Web 交接、Mac 汇总、每个已选目标和唯一的 `pr-gate` 都要成功。发布工作流、签名权限、完整回归与容量恢复策略沿用原设置。
+当时的托管作业 的 Apple SDK 编译仍只申请一次 `macos-15`。Linux 分工和已审核的独立代理继续遵循[当前路由](../tools/ci/pr-routing.md)。同轮 Web 交接、Mac 汇总、每个已选目标和唯一的 `pr-gate` 都要成功。发布工作流、签名权限、完整回归与容量恢复策略沿用原设置。
 
 1. 有桌面消费者时只构建一次 macOS。Headless 和 CLI 复用一份核验后临时签名的副本，原件和每个平台的安装目录保持独立。只有 CLI 时不安装 Web。
 2. 每次只调度分类器已选的 SDK。有 Headless 且两个 iOS 目标都入选时，先将 macOS 与真机 SDK 配成一组。两者成功后才签桌面副本、核对真机证明并交接 Web。只有一个 iOS 目标时留给已安装的 Node 测试。没有 Headless 时，优先将 macOS 与真机配对，真机未选时可与模拟器配对。只选两个 iOS 目标时可直接配对。单目标照常独立执行。

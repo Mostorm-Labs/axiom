@@ -48,7 +48,7 @@ class Contracts(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         workflows = root / ".github/workflows"
         self.assertEqual([p.name for p in workflows.glob("*.yml") if "AXIOM_PR_APPLE_BUILD:" in p.read_text()],
-                         ["pr-mac.yml"])
+                         [])
         self.assertNotIn("apple_pr.cmake", (root / "tools/release/build_native_sdk.py").read_text())
         with patch.object(verify_native_sdk, "unqualified_check", return_value=True), \
                 patch.object(verify_native_sdk.subprocess, "check_output", return_value="a" * 40), \

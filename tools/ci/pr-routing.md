@@ -1,6 +1,8 @@
 # PR 验证分工与交接
 
-## 选择及信任边界
+自动 PR 仅在 Linux 和 Windows 上运行，Apple 逻辑契约由 Linux 验证。原生 Apple 验证保留在手动验证和正式发布回归中。旧 PR Mac 调度和容量重试已退役。当前策略见 [CI 验证说明](../../docs/ci-release-verification.md)。
+
+## 历史选择及信任边界
 
 入口见 pr-gate.yml、tools/ci/{classify,impact,targets}.py。合并结果与受信 base 计划取并集，混改取并集，未知输入保守执行。旧 c0b5d08e 没有 pr_bundle.py，#274 仍走托管 Mac 及原受信 RN 下限。新主线移除常规 RN，保留本地 Demo。不要用当前 PR 证明本地机已接单。
 
@@ -31,7 +33,7 @@ Mac 上传凭据由 pr_evidence.py 绑定作业、轮次、提交、树、随机
 
 [#268 Mac](https://github.com/Mostorm-Labs/axiom/actions/runs/52064756006/job/160986089906) 第 16–19 步安装 6、服务 2、npm 构建 2、原生联测 168 秒，随后联合检查 574 秒。[Web](https://github.com/Mostorm-Labs/axiom/actions/runs/52096470228/job/161087644014) Chrome 探测 9 秒、组合构建消费 442 秒，[MCP](https://github.com/Mostorm-Labs/axiom/actions/runs/52096470228/job/161090608551) 联测 18 秒。旧轮 Mac 曾等 15 分 14 秒零步骤取消。没有将并行机器时间当作关键路径节省。新调度、传输故障及竞态为离线模拟。复用历史匹配 Web 包在开发 Mac 实跑真实 Chrome 导出约 11.6 秒、竞态两例约 5.2 秒和服务检查，未在本地冒充 Ubuntu 或验证新线上调度。
 
-常规 PR 仍校验受信 base 下限，CI 分类代码发生变化时运行分类器单元测试；历史 PR 全量回放不在 PR 分类或门禁中执行。需要时在 Actions 的 **PR history replay** 中选择目标分支并手动运行，任务使用 main 的受信历史清单；失败会显示为该手动任务失败，不阻塞 PR，也没有定时触发。
+常规 PR 仍校验受信 base 下限，CI 分类代码发生变化时运行分类器单元测试；历史 PR 全量回放不在 PR 分类或门禁中执行。需要时在 Actions 的 **CI Boundary Contract** 中选择目标分支和 `mode=replay` 并手动运行（默认 `static` 只做边界检查），任务使用 main 的受信历史清单；失败会显示为该手动任务失败，不阻塞 PR，也没有定时触发。
 
 本地回放需先获取包含历史合并提交的完整仓库，并确保 `origin/main` 是希望采用的受信基线：
 
