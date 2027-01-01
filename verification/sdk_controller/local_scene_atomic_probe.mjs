@@ -12,8 +12,8 @@ const check=(value,label)=>{if(!value)throw Error(label);};
 const project=o=>{
   const v=structuredClone(o);
   if(v.kind==='shape'){
-    const s=v.style;s.fill=s.fillEnabled?s.fill.map(Math.fround):null;s.stroke=s.strokeEnabled?s.stroke.map(Math.fround):null;
-    s.strokeWidth=s.strokeEnabled?Math.fround(s.strokeWidth):null;s.opacity=Math.fround(s.opacity);
+    const s=v.style;s.fill=s.fill.map(Math.fround);s.stroke=s.stroke.map(Math.fround);
+    s.strokeWidth=Math.fround(s.strokeWidth);s.opacity=Math.fround(s.opacity);
   }
   return v;
 };

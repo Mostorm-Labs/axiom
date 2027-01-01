@@ -22,6 +22,8 @@ bool supportedSnapshotVersion(std::uint32_t version) noexcept {
 }
 
 bool snapshotObjectSupported(std::uint32_t schema_version, SnapshotCapability capability, const ObjectRecord& object) noexcept {
+    if (internal::requiresRetainedShapePaint(object) && (schema_version != 3U ||
+        (static_cast<unsigned>(capability) & static_cast<unsigned>(SnapshotCapability::kRetainedShapePaintV1)) == 0)) return false;
     if (internal::requiresDormantShapeCorner(object) && (schema_version != 3U || (static_cast<unsigned>(capability) & 16384U) == 0)) return false;
     if (requiresFlowchart(object) && (schema_version != 3U || (static_cast<unsigned>(capability) & 8192U) == 0))
         return false;

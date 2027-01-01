@@ -9,6 +9,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/interaction/canvas_editing_runtime.hpp"
 #include "canvas/interaction/sibling_order.hpp"
 #include "cpu_pending_erase_state.hpp"
+#include "disabled_shape_paint.hpp"
 #include "partial_erase_geometry.hpp"
 #include "pending_scene_preparation.hpp"
 #include "shape_preview_opacity.hpp"
@@ -127,18 +128,18 @@ bool usesDerivedAppearance(const semantic::PropertyBag& bag) {
 }
 constexpr float kAttachmentPortGap = 28.0F;
 constexpr float kLayoutSnapReachLogicalPx = 160.0F;
-semantic::PropertyBag appearanceProperties(const runtime::CanvasAppearance& a,bool shape) {
+semantic::PropertyBag appearanceProperties(const runtime::CanvasAppearance& a, bool fill, semantic::ObjectKind kind) {
   const auto color=[](runtime::RgbaColor c){return semantic::ColorValue{c.r,c.g,c.b,c.a};};
   semantic::PropertyBag bag;
   bag.entries.push_back({3U,a.opacity});
-  if(shape)bag.entries.push_back({0x100U,semantic::FillStyleValue{
+  if(fill)bag.entries.push_back({0x100U,semantic::FillStyleValue{
       a.fillEnabled?semantic::FillStyleValue{semantic::SolidFill{color(a.fill)}}:
-                    semantic::FillStyleValue{semantic::NoFill{}}}});
+                    semantic::FillStyleValue{disabledFill(kind, color(a.fill))}}});
   bag.entries.push_back({0x101U,semantic::StrokeStyleValue{
       a.strokeEnabled?semantic::StrokeStyleValue{semantic::SolidStroke{
           color(a.stroke),a.strokeWidth,semantic::StrokeCap::kButt,
           semantic::MiterJoin{4.0},semantic::SolidDash{}}}:
-          semantic::StrokeStyleValue{semantic::NoStroke{}}}});
+          semantic::StrokeStyleValue{disabledStroke(kind, color(a.stroke), a.strokeWidth)}}});
   return bag;
 }
 
@@ -1860,7 +1861,7 @@ runtime::ConnectorToolDefaults CanvasEditingRuntime::resolvedConnectorDefaults(b
 }
 
 void CanvasEditingRuntime::materializeCreationAppearance(semantic::ObjectRecord& record, bool fill) {
-  record.properties = appearanceProperties(futureAppearance_, fill);
+  record.properties = appearanceProperties(futureAppearance_, fill, record.kind);
   materializeAppearance(record, fill);
 }
 
@@ -2575,7 +2576,7 @@ bool CanvasEditingRuntime::insertProgrammaticShapesAtomic(
       object.kind_version = shapeCreationVersion(request.kind);
       object.content = semantic::ShapeContent{request.kind, request.width, request.height};
       object.transform.tx = request.x; object.transform.ty = request.y;
-      object.properties = appearanceProperties(request.appearance, true);
+      object.properties = appearanceProperties(request.appearance, true, object.kind);
       object.placement.order_key = semantic::OrderKey(order);
       ids.push_back(object.id); objects.push_back(std::move(object));
     }
@@ -2602,7 +2603,7 @@ std::optional<foundation::ObjectId> CanvasEditingRuntime::createProgrammaticShap
     object.kind_version=shapeCreationVersion(kind);
     object.content=semantic::ShapeContent{kind,width,height};
     object.transform.tx=x; object.transform.ty=y;
-    object.properties=appearanceProperties(style,true);
+    object.properties=appearanceProperties(style, true, object.kind);
     auto order=semanticObjects_.lastChildOrderBytes(std::nullopt);
     if (!nextSiblingOrderKey(order)) return std::nullopt;
     object.placement.order_key=semantic::OrderKey(std::move(order));
@@ -3597,7 +3598,7 @@ bool CanvasEditingRuntime::setSelectedAppearance(const runtime::CanvasAppearance
   if(!before || selectedObjectLocked() || !validAppearance(appearance) ||
       (before->kind!=semantic::ObjectKind::kShape && before->kind!=semantic::ObjectKind::kConnector && before->kind!=semantic::ObjectKind::kSticky))return false;
   semantic::PatchPropertiesOp forward,inverse;
-  auto desiredProperties = appearanceProperties(appearance,before->kind!=semantic::ObjectKind::kConnector);
+  auto desiredProperties = appearanceProperties(appearance, before->kind!=semantic::ObjectKind::kConnector, before->kind);
   if(before->kind==semantic::ObjectKind::kSticky&&std::none_of(before->properties.entries.begin(),before->properties.entries.end(),[](const auto& p){return p.field_id==0x102U;}))desiredProperties.entries.push_back({0x102U,semantic::SketchStyleV1{1,allocateSketchSeed(),1,false}});
   for (auto& entry : desiredProperties.entries) {
     if(entry.field_id==0x100U&&appearance.fillEnabled)for(const auto& old:before->properties.entries)if(old.field_id==0x100U)if(const auto* f=std::get_if<semantic::FillStyleValue>(&old.value))if(const auto* pattern=std::get_if<semantic::PatternFillV1>(f)){auto p=*pattern;p.color={appearance.fill.r,appearance.fill.g,appearance.fill.b,appearance.fill.a};entry.value=semantic::FillStyleValue{p};}

@@ -216,6 +216,9 @@ try {
       let persistedFlow=await createRuntime(flowOptions);flowAxis.bindRuntime(persistedFlow);
       const nodes=[];
       for(const x of [20,145,270])nodes.push(await persistedFlow.createShape({kind:'rectangle',bounds:{x,y:80,width:85,height:50}}));
+      const paintId=nodes[2].objectId;
+      await persistedFlow.styleObjects({objectIds:[paintId],generation:persistedFlow.readState().generation,
+        patch:{strokeEnabled:false,stroke:[1,0,0,1],strokeWidth:8}});
       const label=await persistedFlow.createTextObject({x:153,y:95,width:68,content:'Review'});
       const link=await persistedFlow.createConnector({start:{objectId:nodes[0].objectId,port:2},end:{objectId:nodes[1].objectId,port:4},routing:1});
       await persistedFlow.createConnector({start:{objectId:nodes[1].objectId,port:2},end:{objectId:nodes[2].objectId,port:4},routing:1});
@@ -266,6 +269,13 @@ try {
         restoredSession.bindRuntime(target);
         const reexport=await target.exportSceneJson();
         check(JSON.stringify(reexport.scene)===JSON.stringify(exported.scene),'scene JSON export after Axis save and reopen');
+        const disabled=target.readShape(paintId).style;
+        check(!disabled.strokeEnabled&&disabled.strokeWidth===8&&JSON.stringify(disabled.stroke)==='[1,0,0,1]',
+          'Axis reopens disabled shape stroke with its color and width');
+        await target.styleObjects({objectIds:[paintId],generation:target.readState().generation,patch:{strokeEnabled:true}});
+        const enabled=target.readShape(paintId).style;
+        check(enabled.strokeEnabled&&enabled.strokeWidth===8&&JSON.stringify(enabled.stroke)==='[1,0,0,1]',
+          'Axis reopened shape can enable the retained stroke by ID');
         const sceneImage=await target.exportImage({bounds:[0,0,400,200],padding:0});
         check(sceneImage.bytes.length>100,'scene JSON imported flow rendered');
         const scenePreview=document.getElementById('flow-preview');scenePreview.src=URL.createObjectURL(new Blob([sceneImage.bytes],{type:sceneImage.mimeType}));await scenePreview.decode();

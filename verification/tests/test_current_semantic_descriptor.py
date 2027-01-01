@@ -93,6 +93,8 @@ class CurrentSemanticDescriptorTest(unittest.TestCase):
                 "ResourceManifest", "RecoveryFrontierV1", "CapabilityRequirementsV1"},
         })
         self.assertEqual(extra_fields, {
+            ("paint.proto", "NoFill"): {1},
+            ("paint.proto", "NoStroke"): {1, 2},
             ("paint.proto", "FillStyleValue"): {3},
             ("connector.proto", "ConnectorContent"): {4},
             ("property.proto", "PropertyValue"): {8,9},
@@ -115,7 +117,8 @@ class CurrentSemanticDescriptorTest(unittest.TestCase):
             "auditoryworks/axiom/v1/compact_stroke.proto"})
         # Preserve the independently accepted FC08 artifact; compare every
         # original field and enum, allowing only the explicitly accepted tags.
-        allowed = {("paint.proto", "FillStyleValue"): {3}, ("property.proto", "PropertyValue"): {8,9}, ("operation.proto", "OperationPayload"): {19, 20, 21},
+        allowed = {("paint.proto", "NoFill"): {1}, ("paint.proto", "NoStroke"): {1, 2},
+                   ("paint.proto", "FillStyleValue"): {3}, ("property.proto", "PropertyValue"): {8,9}, ("operation.proto", "OperationPayload"): {19, 20, 21},
                    ("object.proto", "ObjectContent"): {13,14},
                    ("connector.proto", "ConnectorContent"): {4},
                    ("snapshot.proto", "DocumentSnapshot"): {11}}
@@ -129,6 +132,15 @@ class CurrentSemanticDescriptorTest(unittest.TestCase):
                 additions = set(messages[message.name].fields) - set(message.fields)
                 self.assertEqual({field.number for field in additions},
                                  allowed.get((Path(filename).name, message.name), set()))
+
+    def test_retained_shape_paint_wire_signature(self):
+        current = descriptor.parse_descriptor((DIRECTORY / "descriptor.current.pb").read_bytes())
+        paint = current["auditoryworks/axiom/v1/paint.proto"]
+        fields = {m.name: [(f.name, f.number, f.label, f.type, f.type_name, f.oneof_index)
+                           for f in m.fields] for m in paint.messages}
+        color = ("retained_color", 1, 1, 11, ".auditoryworks.axiom.v1.ColorValue", None)
+        self.assertEqual(fields["NoFill"], [color])
+        self.assertEqual(fields["NoStroke"], [color, ("retained_width", 2, 1, 1, "", None)])
 
     def test_shape_kind_wire_signature_and_protocol_descriptor_match(self):
         current = descriptor.parse_descriptor((DIRECTORY / "descriptor.current.pb").read_bytes())

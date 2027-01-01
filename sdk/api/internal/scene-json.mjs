@@ -116,9 +116,10 @@ const successor = value => {
 };
 const canonicalShape = object => {
   const s=object.style;
+  // A disabled channel still has editable paint. Creation and readback use float32.
   return {...object,style:{fillEnabled:s.fillEnabled,strokeEnabled:s.strokeEnabled,
-    fill:s.fillEnabled?s.fill.map(Math.fround):null,stroke:s.strokeEnabled?s.stroke.map(Math.fround):null,
-    strokeWidth:s.strokeEnabled?Math.fround(s.strokeWidth):null,opacity:Math.fround(s.opacity)}};
+    fill:s.fill.map(Math.fround),stroke:s.stroke.map(Math.fround),
+    strokeWidth:Math.fround(s.strokeWidth),opacity:Math.fround(s.opacity)}};
 };
 const canonicalConnector = object => ({...object,style:{opacity:Math.fround(object.style.opacity),
   stroke:object.style.stroke?{color:object.style.stroke.color.map(Math.fround),width:object.style.stroke.width}:null}});
@@ -132,6 +133,18 @@ const sameObject = (a,b) => {
   };
   return equal(project(a),project(b));
 };
+
+function shapeStylePatch(before, after) {
+  const from = canonicalShape(before).style, to = canonicalShape(after).style;
+  const patch = {};
+  // Only change the requested fields. Enabling a channel uses the retained
+  // value and does not resubmit it through the style editor's width limits.
+  if (from.fillEnabled !== to.fillEnabled) patch.fillKind = to.fillEnabled ? 'solid' : 'none';
+  for (const key of ['fill', 'stroke', 'strokeEnabled', 'strokeWidth', 'opacity']) {
+    if (!sameObject(from[key], to[key])) patch[key] = to[key];
+  }
+  return patch;
+}
 
 // Only root shapes with translation transforms can currently be represented
 // without changing their semantics in one InsertObjects operation.
@@ -318,7 +331,7 @@ export async function applyScenePatch(source, owner, input, options) {
       else if(plan.kind==='translate') receipt=await source.transformObjects({objectIds:[id],generation,matrix:plan.matrix});
       else if(plan.kind==='text') receipt=await source.updateTextObject({objectId:id,generation,content:change.after.content});
       else if(plan.kind==='endpoint') receipt=await source.setConnectorEndpoint({objectId:id,generation,side:plan.side,endpoint:change.after[plan.side]});
-      else {const s=change.after.style;receipt=await source.styleObjects({objectIds:[id],generation,patch:{fillKind:s.fillEnabled?'solid':'none',fill:s.fill,strokeEnabled:s.strokeEnabled,stroke:s.stroke,strokeWidth:s.strokeWidth,opacity:s.opacity}});}
+      else receipt=await source.styleObjects({objectIds:[id],generation,patch:shapeStylePatch(change.before,change.after)});
       if(receipt.changed===false) fail('CONFLICT',{index:i,id});
       if(!receipt.commit) throw new AxiomError('UNKNOWN_COMMIT');
       generation=successor(generation);results.push({id,status:'applied',commit:receipt.commit});

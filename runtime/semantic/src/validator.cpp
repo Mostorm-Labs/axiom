@@ -337,7 +337,8 @@ bool validPropertyValue(std::uint32_t field_id, const PropertyValue& value) noex
             if (!std::holds_alternative<FillStyleValue>(value)) return false;
             return std::visit([](const auto& fill) -> bool {
                 using Fill = std::decay_t<decltype(fill)>;
-                if constexpr (std::is_same_v<Fill, NoFill>) return true;
+                if constexpr (std::is_same_v<Fill, NoFill>)
+                    return !fill.retained_color || validColor(*fill.retained_color);
                 else if constexpr (std::is_same_v<Fill, PatternFillV1>)
                     return fill.version == 1 && validColor(fill.color) &&
                         (fill.kind == PatternKind::kDiagonal || fill.kind == PatternKind::kCrosshatch) &&
@@ -350,7 +351,9 @@ bool validPropertyValue(std::uint32_t field_id, const PropertyValue& value) noex
             if (!std::holds_alternative<StrokeStyleValue>(value)) return false;
             return std::visit([](const auto& stroke) -> bool {
                 using Stroke = std::decay_t<decltype(stroke)>;
-                if constexpr (std::is_same_v<Stroke, NoStroke>) return true;
+                if constexpr (std::is_same_v<Stroke, NoStroke>)
+                    return !stroke.retained || (validColor(stroke.retained->color) &&
+                           std::isfinite(stroke.retained->width) && stroke.retained->width > 0.0);
                 else return validStrokeStyle(stroke);
             }, std::get<StrokeStyleValue>(value));
         case 0x103U: {const auto* v=std::get_if<CornerStyleV1>(&value);return v&&v->version==1&&std::isfinite(v->radius)&&v->radius>=0&&v->radius<=16384;}
@@ -403,6 +406,7 @@ bool validPropertyBag(ObjectKind kind, const PropertyBag& bag) {
     for (std::size_t index = 0; index < bag.entries.size(); ++index) {
         const auto& entry = bag.entries[index];
         if (!fieldAppliesToObjectKind(kind, entry.field_id) || !validPropertyValue(entry.field_id, entry.value)) return false;
+        if (kind != ObjectKind::kShape && internal::hasRetainedPaint(entry.value)) return false;
         if (const auto* fill = std::get_if<FillStyleValue>(&entry.value); fill && std::holds_alternative<PatternFillV1>(*fill) && kind != ObjectKind::kShape && kind != ObjectKind::kSticky && kind != ObjectKind::kVectorPath && kind != ObjectKind::kSection) return false;
         if(kind==ObjectKind::kSticky && entry.field_id==0x100U && std::holds_alternative<NoFill>(std::get<FillStyleValue>(entry.value)) &&
             std::none_of(bag.entries.begin(),bag.entries.end(),[](const auto& p){return p.field_id==0x102U&&std::holds_alternative<SketchStyleV1>(p.value);}))return false;

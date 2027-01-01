@@ -44,6 +44,25 @@ test('patch reports the committed prefix and rejected item', async () => {
   assert.equal(result.status,'failed');assert.equal(result.generation,'2');assert.equal(result.results.length,1);
   assert.deepEqual(result.failed,{index:1,id:other.id,code:'BUSY',outcome:'rejected'});assert.equal(result.remainingFrom,2);
 });
+test('hidden paint participates in conflicts, and enabling sends only the flag', async () => {
+  const before=structuredClone(fixture.objects[0]);
+  Object.assign(before.style,{stroke:[1,0,0,1],strokeWidth:8,strokeEnabled:false});
+  const after={...before,style:{...before.style,strokeEnabled:true}};
+  const basis={owner:'owner',documentId:before.id,target:{runtimeEpoch:'1',viewId:'2',viewEpoch:'3',attachmentEpoch:'4'},generation:'1'};
+  const writes=[];
+  const source={
+    readState:()=>basis,
+    readSceneIndex:()=>({generation:'1',objects:[{objectId:before.id,kind:'shape'}]}),
+    readShape:()=>({...before,generation:'1'}),
+    styleObjects:input=>{writes.push(input);return {changed:true,commit:{operationId:'1'}};},
+  };
+  const wrong={...before,style:{...before.style,strokeWidth:2}};
+  await assert.rejects(applyScenePatch(source,'owner',[{action:'update',before:wrong,after}],{basis}),e=>e.code==='CONFLICT');
+  assert.equal(writes.length,0);
+  const result=await applyScenePatch(source,'owner',[{action:'update',before,after}],{basis});
+  assert.equal(result.status,'applied');
+  assert.deepEqual(writes,[{objectIds:[before.id],generation:'1',patch:{strokeEnabled:true}}]);
+});
 test('atomic shape import submits once, replays without a write, and rejects unsupported batches', async () => {
   const first=fixture.objects[0], second=fixture.objects[1];
   let generation='1', calls=0, commits=0;

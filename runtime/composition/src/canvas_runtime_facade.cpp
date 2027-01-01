@@ -274,7 +274,13 @@ struct CanvasRuntimeFacade::Binding final : public CanvasControlPort {
           if (const auto* value = std::get_if<float>(&entry.value)) out.selectedAppearance.opacity = *value;
         } else if (entry.field_id == 0x100U) {
           if (const auto* style = std::get_if<semantic::FillStyleValue>(&entry.value)) {
-            if(std::holds_alternative<semantic::NoFill>(*style))out.selectedAppearance.fillEnabled=false;
+            if (const auto* none = std::get_if<semantic::NoFill>(style)) {
+              out.selectedAppearance.fillEnabled = false;
+              if (none->retained_color) {
+                const auto c = *none->retained_color;
+                out.selectedAppearance.fill = {c.r, c.g, c.b, c.a};
+              }
+            }
             if(const auto* fill=std::get_if<semantic::PatternFillV1>(style)){out.selectedAppearance.fillEnabled=true;out.selectedAppearance.fill={fill->color.r,fill->color.g,fill->color.b,fill->color.a};}
             if (const auto* fill = std::get_if<semantic::SolidFill>(style)) {
               out.selectedAppearance.fillEnabled = true;
@@ -288,6 +294,10 @@ struct CanvasRuntimeFacade::Binding final : public CanvasControlPort {
               out.selectedAppearance.stroke = {stroke->color.r, stroke->color.g,
                                                stroke->color.b, stroke->color.a};
               out.selectedAppearance.strokeWidth = static_cast<float>(stroke->width);
+            } else if (const auto* none = std::get_if<semantic::NoStroke>(style); none && none->retained) {
+              const auto c = none->retained->color;
+              out.selectedAppearance.stroke = {c.r, c.g, c.b, c.a};
+              out.selectedAppearance.strokeWidth = static_cast<float>(none->retained->width);
             }
           }
         }

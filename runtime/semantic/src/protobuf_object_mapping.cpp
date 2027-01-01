@@ -164,8 +164,10 @@ bool getStroke(const p::StrokeRecord& source,StrokeRecord& destination){if(!sour
 void setFill(const FillStyleValue& source, p::FillStyleValue* destination) {
     std::visit([destination](const auto& value) {
         using T=std::decay_t<decltype(value)>;
-        if constexpr(std::is_same_v<T,NoFill>) emplaceOwned(*destination,&p::FillStyleValue::set_allocated_none);
-        else if constexpr(std::is_same_v<T,PatternFillV1>) {
+        if constexpr (std::is_same_v<T, NoFill>) {
+            auto* none = emplaceOwned(*destination, &p::FillStyleValue::set_allocated_none);
+            if (value.retained_color) setColor(*value.retained_color, none->mutable_retained_color());
+        } else if constexpr(std::is_same_v<T,PatternFillV1>) {
             auto* f=destination->mutable_pattern();f->set_version(value.version);setColor(value.color,f->mutable_color());f->set_kind(static_cast<p::PatternKind>(value.kind));f->set_angle(value.angle);f->set_gap(value.gap);f->set_width(value.width);
         } else {
             auto* solid=emplaceOwned(*destination,&p::FillStyleValue::set_allocated_solid);
@@ -174,13 +176,73 @@ void setFill(const FillStyleValue& source, p::FillStyleValue* destination) {
     },source);
 }
 bool getFill(const p::FillStyleValue& source, FillStyleValue& destination) {
-if(source.has_pattern()){const auto& f=source.pattern();ColorValue c;if(!f.has_version()||!f.has_color()||!getColor(f.color(),c)||!f.has_kind()||!f.has_angle()||!f.has_gap()||!f.has_width())return false;destination=PatternFillV1{f.version(),c,static_cast<PatternKind>(f.kind()),f.angle(),f.gap(),f.width()};return true;} if(source.has_none()){destination=NoFill{};return true;} if(source.has_solid()&&source.solid().has_color()){ColorValue c;if(!getColor(source.solid().color(),c))return false;destination=SolidFill{c};return true;}return false; }
+    ColorValue color;
+    if (source.has_none()) {
+        NoFill none;
+        if (source.none().has_retained_color()) {
+            if (!getColor(source.none().retained_color(), color)) return false;
+            none.retained_color = color;
+        }
+        destination = none;
+        return true;
+    }
+    if (source.has_pattern()) {
+        const auto& f = source.pattern();
+        if (!f.has_version() || !f.has_color() || !getColor(f.color(), color) || !f.has_kind() ||
+            !f.has_angle() || !f.has_gap() || !f.has_width()) return false;
+        destination = PatternFillV1{f.version(), color, static_cast<PatternKind>(f.kind()),
+                                    f.angle(), f.gap(), f.width()};
+        return true;
+    }
+    if (!source.has_solid() || !source.solid().has_color() || !getColor(source.solid().color(), color))
+        return false;
+    destination = SolidFill{color};
+    return true;
+}
 void setJoin(const StrokeJoin& source,p::StrokeJoin* destination){std::visit([destination](const auto& value){using T=std::decay_t<decltype(value)>;if constexpr(std::is_same_v<T,MiterJoin>)destination->mutable_miter()->set_limit(value.limit);else if constexpr(std::is_same_v<T,RoundJoin>)destination->mutable_round();else destination->mutable_bevel();},source);}
 bool getJoin(const p::StrokeJoin& source,StrokeJoin& destination){if(source.has_miter()){if(!source.miter().has_limit())return false;destination=MiterJoin{source.miter().limit()};return true;}if(source.has_round()){destination=RoundJoin{};return true;}if(source.has_bevel()){destination=BevelJoin{};return true;}return false;}
 void setDash(const StrokeDash& source,p::StrokeDash* destination){std::visit([destination](const auto& value){using T=std::decay_t<decltype(value)>;if constexpr(std::is_same_v<T,SolidDash>)destination->mutable_solid();else{auto*d=destination->mutable_pattern();for(double x:value.segments)d->add_segments(x);d->set_offset(value.offset);}},source);}
 bool getDash(const p::StrokeDash& source,StrokeDash& destination){if(source.has_solid()){destination=SolidDash{};return true;}if(source.has_pattern()){if(!source.pattern().has_offset())return false;DashPattern d;d.offset=source.pattern().offset();d.segments.assign(source.pattern().segments().begin(),source.pattern().segments().end());destination=std::move(d);return true;}return false;}
-void setStrokeStyle(const StrokeStyleValue& source,p::StrokeStyleValue* destination){std::visit([destination](const auto& value){using T=std::decay_t<decltype(value)>;if constexpr(std::is_same_v<T,NoStroke>)destination->mutable_none();else{auto*s=destination->mutable_solid();setColor(value.color,s->mutable_color());s->set_width(value.width);s->set_cap(static_cast<p::StrokeCap>(value.cap));setJoin(value.join,s->mutable_join());setDash(value.dash,s->mutable_dash());}},source);}
-bool getStrokeStyle(const p::StrokeStyleValue& source,StrokeStyleValue& destination){if(source.has_none()){destination=NoStroke{};return true;}if(!source.has_solid()||!source.solid().has_color()||!source.solid().has_join()||!source.solid().has_dash()||!source.solid().has_width()||!source.solid().has_cap())return false;ColorValue c;if(!getColor(source.solid().color(),c))return false;StrokeJoin j;if(!getJoin(source.solid().join(),j))return false;StrokeDash d;if(!getDash(source.solid().dash(),d))return false;destination=SolidStroke{c,source.solid().width(),static_cast<StrokeCap>(source.solid().cap()),std::move(j),std::move(d)};return true;}
+void setStrokeStyle(const StrokeStyleValue& source, p::StrokeStyleValue* destination) {
+    if (const auto* none = std::get_if<NoStroke>(&source)) {
+        auto* out = destination->mutable_none();
+        if (none->retained) {
+            setColor(none->retained->color, out->mutable_retained_color());
+            out->set_retained_width(none->retained->width);
+        }
+        return;
+    }
+    const auto& value = std::get<SolidStroke>(source);
+    auto* out = destination->mutable_solid();
+    setColor(value.color, out->mutable_color());
+    out->set_width(value.width);
+    out->set_cap(static_cast<p::StrokeCap>(value.cap));
+    setJoin(value.join, out->mutable_join());
+    setDash(value.dash, out->mutable_dash());
+}
+bool getStrokeStyle(const p::StrokeStyleValue& source, StrokeStyleValue& destination) {
+    ColorValue color;
+    if (source.has_none()) {
+        const auto& in = source.none();
+        if (in.has_retained_color() != in.has_retained_width()) return false;
+        NoStroke none;
+        if (in.has_retained_color()) {
+            if (!getColor(in.retained_color(), color)) return false;
+            none.retained = NoStroke::Paint{color, in.retained_width()};
+        }
+        destination = none;
+        return true;
+    }
+    if (!source.has_solid()) return false;
+    const auto& s = source.solid();
+    StrokeJoin join;
+    StrokeDash dash;
+    if (!s.has_color() || !getColor(s.color(), color) || !s.has_width() || !s.has_cap() ||
+        !s.has_join() || !getJoin(s.join(), join) || !s.has_dash() || !getDash(s.dash(), dash))
+        return false;
+    destination = SolidStroke{color, s.width(), static_cast<StrokeCap>(s.cap()), std::move(join), std::move(dash)};
+    return true;
+}
 bool setProperty(const PropertyValue& source,p::PropertyValue* destination){return std::visit([destination](const auto& value){using Item=std::decay_t<decltype(value)>;if constexpr(std::is_same_v<Item,bool>)destination->set_bool_value(value);else if constexpr(std::is_same_v<Item,float>)destination->set_f32_value(value);else if constexpr(std::is_same_v<Item,ColorValue>)setColor(value,destination->mutable_color_value());else if constexpr(std::is_same_v<Item,FillStyleValue>){setFill(value,emplaceOwned(*destination,&p::PropertyValue::set_allocated_fill_style));}else if constexpr(std::is_same_v<Item,StrokeStyleValue>)setStrokeStyle(value,destination->mutable_stroke_style());else if constexpr(std::is_same_v<Item,CornerStyleV1>){auto* s=destination->mutable_corner_style();s->set_version(value.version);s->set_radius(value.radius);}else if constexpr(std::is_same_v<Item,SketchStyleV1>){auto* s=destination->mutable_sketch_style();s->set_version(value.version);s->set_seed(value.seed);s->set_roughness(value.roughness);s->set_enabled(value.enabled);}else if constexpr(std::is_same_v<Item,BlendModeValue>)destination->set_blend_mode(static_cast<p::BlendModeValue>(value));else if constexpr(std::is_same_v<Item,ConnectorDecorationValue>)destination->set_connector_decoration(static_cast<p::ConnectorDecorationValue>(value));else return false;return true;},source);}
 bool getProperty(const p::PropertyValue& source,PropertyValue& destination){switch(source.value_case()){case p::PropertyValue::kCornerStyle:{const auto& s=source.corner_style();if(!s.has_version()||!s.has_radius())return false;destination=CornerStyleV1{s.version(),s.radius()};return true;}case p::PropertyValue::kSketchStyle:{const auto& s=source.sketch_style();if(!s.has_version()||!s.has_seed()||!s.has_roughness()||!s.has_enabled())return false;destination=SketchStyleV1{s.version(),s.seed(),s.roughness(),s.enabled()};return true;}case p::PropertyValue::kBoolValue:destination=source.bool_value();return true;case p::PropertyValue::kF32Value:destination=source.f32_value();return true;case p::PropertyValue::kColorValue:{ColorValue c;if(!getColor(source.color_value(),c))return false;destination=c;return true;}case p::PropertyValue::kFillStyle:{FillStyleValue v;if(!getFill(source.fill_style(),v))return false;destination=std::move(v);return true;}case p::PropertyValue::kStrokeStyle:{StrokeStyleValue v;if(!getStrokeStyle(source.stroke_style(),v))return false;destination=std::move(v);return true;}case p::PropertyValue::kBlendMode:destination=static_cast<BlendModeValue>(source.blend_mode());return true;case p::PropertyValue::kConnectorDecoration:destination=static_cast<ConnectorDecorationValue>(source.connector_decoration());return true;default:return false;}}
 void setEndpoint(const ConnectorEndpoint& source,p::ConnectorEndpoint* destination) {
@@ -241,6 +303,10 @@ void setBrushStroke(const BrushStrokeContent& source, p::ObjectContent* destinat
 bool getBrushStroke(const p::ObjectContent& source, BrushStrokeContent& destination) { if(!source.brush_stroke().has_stroke()||!source.brush_stroke().stroke().has_snapshot()||!source.brush_stroke().stroke().has_vector_output())return false; const auto& in=source.brush_stroke().stroke(); if(!getBrushSnapshot(in.snapshot(),destination.stroke.snapshot))return false; destination.stroke.confirmed_samples.clear();for(const auto& sample:in.confirmed_samples()){if(!sample.has_position())return false;BrushConfirmedSample out{};if(!getVec(sample.position(),out.position))return false;if(sample.has_pressure())out.pressure=sample.pressure();destination.stroke.confirmed_samples.push_back(std::move(out));}const auto& result=in.vector_output();if(!result.has_fill_rule()||!result.has_closed())return false;destination.stroke.vector_output={};destination.stroke.vector_output.fill_rule=result.fill_rule();destination.stroke.vector_output.closed=result.closed();for(const auto& point:result.outline()){Vec2 out;if(!getVec(point,out))return false;destination.stroke.vector_output.outline.push_back(out);}return true;}
 void setDabBrushStroke(const DabBrushStrokeContent& source, p::ObjectContent* destination) { auto* out=destination->mutable_dab_brush_stroke()->mutable_stroke(); setBrushSnapshot(source.stroke.snapshot,out->mutable_snapshot()); for(const auto& sample:source.stroke.confirmed_samples){auto* x=appendOwned(out->mutable_confirmed_samples());setVec(sample.position,x->mutable_position());if(sample.pressure)x->set_pressure(*sample.pressure);}for(const auto& dab:source.stroke.dab_output.dabs){auto* x=appendOwned(out->mutable_dab_output()->mutable_dabs());setVec(dab.center,x->mutable_center());x->set_size(dab.size);x->set_rotation(dab.rotation);x->set_opacity(dab.opacity);}out->set_dab_digest(source.stroke.dab_digest); }
 bool getDabBrushStroke(const p::ObjectContent& source, DabBrushStrokeContent& destination) { if(!source.dab_brush_stroke().has_stroke()||!source.dab_brush_stroke().stroke().has_snapshot()||!source.dab_brush_stroke().stroke().has_dab_output()||!source.dab_brush_stroke().stroke().has_dab_digest())return false; const auto& in=source.dab_brush_stroke().stroke();if(!getBrushSnapshot(in.snapshot(),destination.stroke.snapshot))return false;destination.stroke.dab_digest=in.dab_digest();destination.stroke.confirmed_samples.clear();for(const auto& sample:in.confirmed_samples()){if(!sample.has_position())return false;BrushConfirmedSample out{};if(!getVec(sample.position(),out.position))return false;if(sample.has_pressure())out.pressure=sample.pressure();destination.stroke.confirmed_samples.push_back(std::move(out));}destination.stroke.dab_output.dabs.clear();for(const auto& dab:in.dab_output().dabs()){if(!dab.has_center()||!dab.has_size()||!dab.has_rotation()||!dab.has_opacity())return false;Vec2 center;if(!getVec(dab.center(),center))return false;destination.stroke.dab_output.dabs.push_back({center,dab.size(),dab.rotation(),dab.opacity()});}return true;}
+}
+
+bool fromProtobufPropertyValue(const p::PropertyValue& source, PropertyValue& destination) {
+    return getProperty(source, destination);
 }
 
 bool toProtobufTableContent(const TableContent& t,p::TableContent& out) {
