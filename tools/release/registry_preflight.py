@@ -119,7 +119,7 @@ def get(path):
         connection.close()
 
 
-def inspect(name, version, first, read, *, legacy_control=True, reserved_empty=False):
+def inspect(name, version, first, read, *, legacy_control=True, reserved_empty=False, newest=False):
     path = '/' + name.replace('/', '%2f')
     status, package = read(path)
     code, exact = read(path + '/' + version)
@@ -147,6 +147,9 @@ def inspect(name, version, first, read, *, legacy_control=True, reserved_empty=F
         return 'unknown'
     if version in versions or version in tags.values():
         return 'occupied'
+    if newest and versions and (tags.get('latest') not in versions or not latest_at_least(version, tags['latest'])
+                                or any(latest_at_least(v, version) for v in versions)):
+        return 'superseded or unknown'
     if first or exact['error'] != f"this version doesn't exist: {version}":
         return 'unknown'
     return 'empty initialized' if not versions else 'available'
@@ -192,7 +195,7 @@ def verify_namespaces(api, environment, value):
     return names
 
 
-def check_auto(packages, confirmed='', read=get, *, namespaces=None):
+def check_auto(packages, confirmed='', read=get, *, namespaces=None, newest=False):
     """Verify registry visibility without a per-version operator assertion.
 
     A 404 alone never proves absence or permission. An administrator may
@@ -218,7 +221,8 @@ def check_auto(packages, confirmed='', read=get, *, namespaces=None):
     status, exact = read(path + '/' + sample)
     if status != 200 or exact.get('name') != WEB or exact.get('version') != sample:
         raise ValueError('Scope check failed')
-    return {name + '@' + version: inspect(name, version, False, read, legacy_control=False, reserved_empty=name in reserved)
+    return {name + '@' + version: inspect(name, version, False, read, legacy_control=False,
+                                        reserved_empty=name in reserved, newest=newest)
             for name, version in packages.items()}
 
 

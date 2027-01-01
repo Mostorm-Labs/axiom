@@ -66,6 +66,18 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             registry.check_auto(self.packages, self.first, self.responses.__getitem__)
 
+    def test_new_tag_checks_cannot_publish_behind_a_newer_stable_package(self):
+        path = '/@mostorm%2faxiom'
+        package = self.responses[path][1]
+        package['dist-tags'] = {'latest': '2.3.0'}
+        version = self.packages[registry.WEB]
+        def read():
+            return registry.check_auto({registry.WEB:version}, read=self.responses.__getitem__, newest=True)
+        self.assertEqual(read(), {registry.WEB+'@'+version:'available'})
+        package['versions']['99.0.0'] = {}
+        self.responses[path+'/99.0.0'] = (200, dict(name=registry.WEB, version='99.0.0'))
+        self.assertNotEqual(read(), {registry.WEB+'@'+version:'available'})
+
     def test_unselected_mcp_is_never_queried(self):
         packages = {name:version for name,version in self.packages.items() if name != registry.MCP}
         seen = []

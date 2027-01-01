@@ -22,12 +22,14 @@ tag command in the normal path.
    rebase merges, reruns and unmerged PRs cannot authorize a release.
 3. The separate main-only writer authenticates the configuration, stable
    publication baseline, GitHub drafts and published releases, private registry
-   vacancy and tag inventory. It atomically creates `vX.Y.Z-rc.1` or
+   vacancy and tag inventory. A newer stable package blocks both transitions.
+   It atomically creates `vX.Y.Z-rc.1` or
    `web-vX.Y.Z-rc.1` and `axiom-slot-X.Y.Z-1` at the exact merge commit.
    This push starts `sdk-preview-release.yml`. Only this workflow assigns Build.
 4. Its successful first attempt and terminal scope check wake the same
    `sdk-candidate-verify.yml` via `workflow_run` on protected main. The verifier
-   authenticates the exact candidate run, required jobs, signing and cleanup
+   rechecks the original version PR behind rc.1, authenticates the exact
+   candidate run, required jobs, signing and cleanup
    evidence, and checks the original ZIPs once against the manifest, reviewed
    notes, producer receipts, bindings and file digests. The writer independently
    recomputes the expected receipt using only metadata and the small manifest,
@@ -236,7 +238,9 @@ Configure the following only in this environment.
   and implicit Metadata read. Authorize it for the organization. Grant no
   Actions, Workflows or Administration write permission. GitHub cannot scope
   Contents write to tags alone. Protect main and limit access to this credential
-  accordingly. The runner checks the authenticated user ID and current admin
+  accordingly. The observed main rules prevent deletion and force pushes.
+  They do not enforce PR reviews. Treat changes to main and its workflows as
+  changes to trusted code. The runner checks the authenticated user ID and current admin
   role, and never persists the token in checkout or embeds it in a URL.
 - `AXIOM_TAG_AUTHORITY` is a nonsecret environment variable. As that same
   administrator, run the read-only command below once after reviewing both

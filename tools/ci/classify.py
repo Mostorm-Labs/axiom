@@ -31,6 +31,11 @@ RN_RELEASE = ".github/workflows/rn-sdk-release.yml"
 SDK_RELEASE = ".github/workflows/sdk-preview-release.yml"
 MAIN_WIN = ".github/workflows/main-local-win.yml"
 RELEASE = frozenset({
+    ".github/workflows/sdk-candidate-verify.yml", ".github/routing/release-dispatch-dag.test.cjs",
+    "tools/release/hosted_promotion.py", "tools/release/tag_authority.py", "tools/release/promotion_check.py",
+    "tools/release/promote.py", "tools/release/candidate_run.py", "tools/release/version_release.py",
+    "tools/release/tag_admission.py", "tools/release/mosapi_auto.py",
+    "tools/release/tests/test_hosted_promotion.py", "tools/release/tests/test_promotion_check.py",
     ".github/workflows/sdk-mosapi.yml", "tools/release/mosapi.py", "tools/release/tests/test_mosapi.py",
     "tools/release/version_pr.py", "tools/release/trusted_pin.py", "tools/release/tests/test_version_pr.py",
     RN_RELEASE, SDK_RELEASE, ".github/workflows/sdk-execute.yml",

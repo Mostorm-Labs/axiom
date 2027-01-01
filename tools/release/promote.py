@@ -137,10 +137,9 @@ def observe_push(api, decision, user, *, sleep=time.sleep):
             if selected:
                 job, = selected
                 require(job['run_id'] == run['id'] and job['run_attempt'] == 1 and job['head_sha'] == decision.sha)
-                if (job['status'] == 'in_progress' or job['conclusion'] == 'success'):
+                if (job['status'], job['conclusion']) in (('in_progress', None), ('completed', 'success')):
                     require(job['runner_group_name'] == 'GitHub Actions' and 'ubuntu-24.04' in job['labels']
-                            and run['status'] in ('in_progress', 'completed')
-                            and run['conclusion'] in (None, 'success'))
+                            and (run['status'],run['conclusion']) in (('in_progress',None),('completed','success')))
                     print(f"Started {workflow} for {name}: https://github.com/{REPO}/actions/runs/{run['id']}")
                     return run['id']
                 require(job['status'] != 'completed')

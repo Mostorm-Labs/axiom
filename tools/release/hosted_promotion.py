@@ -45,27 +45,34 @@ def controller(e, api):
     return payload, user
 
 
-def merged_candidate(payload, control, user, api):
-    """A main push is only a hint. Prove the actual signed PR merge and the tested tree."""
-    require(payload['ref'] == 'refs/heads/main' and payload['after'] == control
-            and payload['created'] is False and payload['deleted'] is False and payload['forced'] is False
-            and payload['sender']['id'] == user['id'])
-    sha, base, head = notes.git('rev-list', '--parents', '-1', control).decode().split()
-    require(sha == control and base == payload['before'])
+def first_candidate(repository, sha, api):
+    """Both automatic transitions must derive the same first candidate from a real version PR."""
+    merge, base, head = notes.git('rev-list', '--parents', '-1', sha).decode().split()
+    require(merge == sha)
     version = json.loads(version_scope.blob(sha, version_scope.VERSION))['version']
     reviewed = notes.at(sha, version)
     real_base, pr = version_release.merged(sha, version, api, static=True)
-    require(real_base == base and pr['state'] == 'closed' and pr['head']['sha'] == head
-            and pr['merged_by']['id'] == user['id'] and pr['merged_by']['login'] == user['login'])
+    require(real_base == base and pr['state'] == 'closed' and pr['head']['sha'] == head)
+    tag_authority.administrator(api, pr['merged_by'])
     ancestor = classify.find_merge_base(base, head)
     paths = classify.diff_paths(ancestor, head, pr['changed_files'])
     plan = dict(ancestor=ancestor, head=head, base=base, merge=sha, changed_count=pr['changed_files'],
                 reasons=[dict(path=p) for p in paths], baseline=[])
-    result = impact.version_pr_plan(plan, dict(repository=payload['repository'], pull_request=pr))
+    result = impact.version_pr_plan(plan, dict(repository=repository, pull_request=pr))
     require(result.get('version_pr') is True and result['selected'] == ['identity'] and not result['targets']
             and notes.path(version) in paths and not changelist.product_paths(reviewed.source, base, reviewed.scope))
     name = ('web-' if reviewed.scope == 'web' else '') + 'v' + version + '-rc.1'
     decision, _ = candidate_state.next_candidate(None, name, sha)
+    return decision, pr
+
+
+def merged_candidate(payload, control, user, api):
+    require(payload['ref'] == 'refs/heads/main' and payload['after'] == control
+            and payload['created'] is False and payload['deleted'] is False and payload['forced'] is False
+            and payload['sender']['id'] == user['id'])
+    decision, pr = first_candidate(payload['repository'], control, api)
+    require(pr['base']['sha'] == payload['before'] and pr['merged_by']['id'] == user['id']
+            and pr['merged_by']['login'] == user['login'])
     return decision
 
 
@@ -86,6 +93,12 @@ def successful_candidate(payload, control, user, api):
     notes.git('diff', '--quiet', '--no-ext-diff', '--no-textconv', sha, control, '--',
               '.github', 'tools', 'deps.lock.json', 'semantic-sdk.lock.json', 'r1-full-skia-sdk.lock.json',
               *registry_preflight.SOURCE_FILES, notes.path(version))
+    first = candidate_refs.public_name(name)+'-rc.1'
+    origin, first_message = candidate_refs.annotated(api, first)
+    expected, _ = first_candidate(payload['repository'], origin, api)
+    require(expected.candidate == first and first_message == expected.encode()
+            and trusted_run.ancestor(api, origin, sha))
+    candidate_refs.check_slot(api, expected)
     if ordinal > 1:
         prior = candidate_refs.public_name(name)+'-rc.'+str(ordinal-1)
         prior_sha, message = candidate_refs.annotated(api, prior)
@@ -165,9 +178,15 @@ def registry(e, api):
         packages = {registry_preflight.WEB: packages[registry_preflight.WEB]}
     else:
         require(set(packages) == {registry_preflight.WEB, registry_preflight.PROTOCOL})
-    statuses = registry_preflight.check_auto(packages, namespaces='')
+    statuses = registry_preflight.check_auto(packages, namespaces='', newest=True)
+    if scope == 'full':
+        os.environ.pop('NODE_AUTH_TOKEN', None)
     candidate_refs.unoccupied(packages, statuses, recovery_state.items(api,'releases'), version, web=scope=='web')
     reviewed = notes.at(sha, version, scope)
+    if scope == 'full':
+        require((reviewed.baseline, reviewed.base) == changelist.baseline(scope))
+        return
+    os.environ.pop('GH_TOKEN', None)
     with tempfile.TemporaryDirectory() as tmp:
         config = Path(tmp)/'.npmrc'
         config.write_text('//npm.nearhub.cc/:_authToken=${NODE_AUTH_TOKEN}\n')
