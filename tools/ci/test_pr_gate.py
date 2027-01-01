@@ -81,6 +81,13 @@ def combined(selection, simulator="true", reviewed=False, roles=None):
 
 
 class GateTests(unittest.TestCase):
+    def test_version_only_needs_static_identity_and_no_consumers(self):
+        needs = combined(["identity"])
+        needs["sdk"] = {"result": "skipped"}
+        self.assertTrue(check(["identity"], needs, ENV))
+        for job in ("sdk", "release", "target_linux", "win_sdk", "android", "protocol_package"):
+            self.assertFalse(check(["identity"], needs | {job: {"result": "success"}}, ENV))
+
     def test_windows_native_gate_requires_independent_adapter_and_consumers(self):
         needs = combined(["windows"])
         needs["classify"]["outputs"]["targets"] = '["windows-link"]'

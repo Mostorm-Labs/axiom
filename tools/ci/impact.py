@@ -329,7 +329,7 @@ def compare(base, head, merge, count=None, mode="enabled"):
 
 
 def version_pr_plan(plan, event):
-    """A same-repository version PR uses only the Web SDK verification lane."""
+    """Narrow the ordinary consumer plan only for an exact SDK version PR."""
     try:
         pr = event["pull_request"]
         repo = event["repository"]["full_name"]
@@ -345,15 +345,22 @@ def version_pr_plan(plan, event):
                 or tuple(map(int, version.split("."))) <= tuple(map(int, old.split(".")))):
             return plan
         paths = {item["path"] for item in plan["reasons"]}
-        if version_scope.VERSION not in paths or not version_scope.synchronized(paths, plan["ancestor"], plan["head"]):
+        # Include both the submitted changes and the actual merge. An advanced
+        # base, incomplete event diff or extra merge change cannot lose checks.
+        if (version_scope.VERSION not in paths
+                or (plan.get("changed_count") is not None and int(plan["changed_count"]) != len(paths))
+                or not version_scope.synchronized(paths, plan["ancestor"], plan["head"])
+                or json.loads(git("show", plan["merge"] + ":sdk/version.json")) != identity
+                or set(classify.diff_paths(plan["base"], plan["merge"], len(paths))) != paths
+                or not version_scope.synchronized(paths, plan["base"], plan["merge"])):
             return plan
     except (KeyError, TypeError, ValueError, subprocess.SubprocessError):
         return plan
     result = dict(plan)
-    result.update(selected=["web"], candidate=["web"], targets=[], groups=[], execution={},
+    result.update(selected=["identity"], candidate=["identity"], targets=[], groups=[], execution={},
                   simulator=False, apple_targets=[], mac="none", version_pr=True)
-    result["added"] = sorted({"web"} - set(plan["baseline"]))
-    result["removed"] = sorted(set(plan["baseline"]) - {"web"})
+    result["added"] = sorted({"identity"} - set(plan["baseline"]))
+    result["removed"] = sorted(set(plan["baseline"]) - {"identity"})
     return result
 
 

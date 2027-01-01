@@ -33,7 +33,7 @@ class PRNoMac(unittest.TestCase):
     def test_trusted_non_mac_executor_and_version_exception(self):
         plan = {"selected": ["apple", "web"], "targets": ["webgl", "apple-build"],
                 "execution": {"webgl": ["original", "web"], "apple-build": ["mac", "apple macos"]},
-                "baseline": ["apple", "web"], "head": "head", "ancestor": "base",
+                "baseline": ["apple", "web"], "head": "head", "ancestor": "base", "base": "base", "merge": "merge",
                 "reasons": [{"path": "sdk/version.json"}]}
         projected = impact.pr_dispatch(plan)
         self.assertEqual(projected["execution"]["webgl"], ["original", "web"])
@@ -41,13 +41,14 @@ class PRNoMac(unittest.TestCase):
             "title": "Axiom SDK v1.2.3", "base": {"ref": "main"},
             "head": {"repo": {"full_name": "Mostorm-Labs/axiom"}, "ref": "release/v1.2.3"}}}
         with patch.object(impact, "git", side_effect=lambda _, ref: b'{"version":"1.2.2","buildNumber":0}' if ref.startswith("base:") else b'{"version":"1.2.3","buildNumber":0}'), \
-                patch.object(impact.version_scope, "synchronized", return_value=True):
+                patch.object(impact.version_scope, "synchronized", return_value=True), \
+                patch.object(impact.classify, "diff_paths", return_value=["sdk/version.json"]):
             result = impact.pr_dispatch(impact.version_pr_plan(plan, event))
-            self.assertEqual(result["selected"], ["web"])
+            self.assertEqual(result["selected"], ["identity"])
             self.assertEqual(result["targets"], [])
             event["pull_request"]["title"] = "Prepare next SDK"
             event["pull_request"]["head"]["ref"] = "topic/version-sync"
-            self.assertEqual(impact.version_pr_plan(plan, event)["selected"], ["web"])
+            self.assertEqual(impact.version_pr_plan(plan, event)["selected"], ["identity"])
             event["pull_request"]["head"]["repo"]["full_name"] = "someone/fork"
             self.assertNotIn("version_pr", impact.version_pr_plan(plan, event))
 

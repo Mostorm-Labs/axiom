@@ -92,6 +92,19 @@ class VersionPR(EvidenceFixture):
         with patch.dict(self.jobs[1], conclusion="failure"), self.assertRaises(ValueError):
             self.check()
 
+    def test_static_gate_uses_original_verification_after_title_edit(self):
+        history = self.responses["actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + self.head + "&per_page=100"]
+        history.update(total_count=2, workflow_runs=[self.run, self.run | {
+            "id": 43, "run_number": 100, "display_title": self.run["display_title"].replace("verify", "metadata", 1)}])
+        classify, gate, identity = self.jobs
+        classify["name"] = "classify"
+        classify["steps"][0]["name"] = "Retain comparison for this attempt"
+        identity["name"] = "identity"
+        identity["steps"][0]["name"] = "Validate synchronized SDK version"
+        self.check()
+        with patch.dict(identity["steps"][0], conclusion="skipped"), self.assertRaises(ValueError):
+            self.check()
+
     def test_fixed_candidate_needs_only_exact_version_sync(self):
         from tools.ci import version_scope
         base = {"version": "1.2.2"}

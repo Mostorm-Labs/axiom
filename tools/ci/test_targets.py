@@ -98,12 +98,40 @@ class Selection(Repository):
             self.write(p, version.render(p, old[p], sdk, (mcp[0], mcp[0])))
         return base, self.commit(), mixed, sdk[1]
 
-    def test_patch_sync_routes_to_web(self):
+    def test_version_pr_projects_only_proven_sync_to_static_identity(self):
         base, tip, _, _ = self.version_sync()
         normal = self.plan(base, tip, current=True)
+        # Without a trusted PR event keep the ordinary consumer floor.
         self.assertEqual(normal["selected"], ["web"])
-        self.assertEqual(normal["apple_targets"], [])
-        self.assertFalse(normal["simulator"])
+        repo = {"full_name": "Mostorm-Labs/axiom"}
+        event = {"repository": repo, "pull_request": {
+            "base": {"ref": "main"}, "head": {"ref": "topic/next", "repo": repo},
+            "title": "Prepare next SDK"}}
+        for action in ("opened", "synchronize", "ready_for_review", "reopened", "edited"):
+            with self.subTest(action=action):
+                plan = impact.pr_dispatch(impact.version_pr_plan(normal, event | {"action": action}))
+                self.assertTrue(plan["version_pr"])
+                self.assertEqual(plan["selected"], ["identity"])
+                for key in ("targets", "groups", "apple_targets"):
+                    self.assertEqual(plan[key], [])
+                self.assertFalse(plan["execution"] or plan["simulator"])
+        for key, value in (("base", {"ref": "other"}), ("head", {"repo": {"full_name": "a/fork"}})):
+            changed = event | {"pull_request": event["pull_request"] | {key: value}}
+            self.assertIs(impact.version_pr_plan(normal, changed), normal)
+        incomplete = self.plan(base, tip, count=1, current=True)
+        self.assertIs(impact.version_pr_plan(incomplete, event), incomplete)
+        # Neither an unlisted merge edit nor a dependency edit in a known
+        # version file can be discounted by the static exception.
+        lock = Path("demos/react-native/hosts/ios/package-lock.json")
+        lock.write_text(lock.read_text().replace('"integrity": "', '"integrity": "changed', 1))
+        changed = self.commit()
+        forged = normal | {"merge": changed}
+        self.assertIs(impact.version_pr_plan(forged, event), forged)
+        mixed = self.plan(base, changed, current=True)
+        self.assertIs(impact.version_pr_plan(mixed, event), mixed)
+        self.write("sdk/native/include/axiom/native.h", "implementation")
+        extra = normal | {"merge": self.commit()}
+        self.assertIs(impact.version_pr_plan(extra, event), extra)
 
     def test_patch_sync_excludes_demo_hosts(self):
         base, tip, _, _ = self.version_sync()
