@@ -134,6 +134,9 @@ class SkiaRenderCache final {
     void acknowledgeTransient() noexcept {pendingErase_={};hasPendingErase_=false;}
     bool acquireTransientSurface(SkCanvas& canvas,sk_sp<SkSurface>& surface,resources::ResourceLease& lease){return acquireWorkSurface(canvas,surface,lease,true,resources::ResourceClass::kCanonicalFrame);}
     [[nodiscard]] std::uint64_t frameSequence()const noexcept{return tick_;}
+    // Keep the already admitted immutable source for optional, disposable
+    // masking only. It is not an append/navigation witness or a receipt.
+    [[nodiscard]] std::shared_ptr<const FramePlan> pinEraseSource(const FramePlan&) const noexcept;
     [[nodiscard]] bool sameInkPlane(std::uint64_t frame)const noexcept{
         return frame && frame==inkPlaneFrame_ && sourceAdmission_;
     }

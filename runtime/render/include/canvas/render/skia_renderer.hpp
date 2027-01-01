@@ -48,6 +48,9 @@ struct TransientDisplayIdentity final {
     struct Contribution {std::uint64_t session=0,samples=0;bool operator==(const Contribution&)const=default;};
     std::array<Contribution,RenderCacheOptions::maxPendingIntents> contributions{};
     std::size_t contributionCount=0;
+    // A synchronous contact has no pending queue identity. It can use a
+    // fully revalidated backdrop, never a retained identity shortcut.
+    bool directPartialContact=false;
     bool matches(const TransientDisplayIdentity& b)const noexcept {
         return owner&&owner.get()==b.owner.get()&&!owner.owner_before(b.owner)&&!b.owner.owner_before(owner)&&((contributionCount||b.contributionCount)?contributionCount==b.contributionCount&&contributions==b.contributions:revision==b.revision&&inputRevision==b.inputRevision);
     }
@@ -110,6 +113,9 @@ class SkiaRenderer final {
         const TransientDisplayIdentity& identity = {}, bool retainSelectionTransform = false);
     // A local, atomically applied mask addition. Only disposable navigation
     // coverage can advance; a canonical frame still has to be submitted.
+    void noteVerifiedMaskAddition(const TransientDisplayIdentity&, const semantic::AddEraseMasksOp&,
+        std::uint64_t beforeSemantic, std::uint64_t beforeScene,
+        std::uint64_t afterSemantic, std::uint64_t afterScene) noexcept;
     void noteFrozenEraseCommit(const TransientDisplayIdentity&, const semantic::AddEraseMasksOp&,
         std::uint64_t beforeSemantic, std::uint64_t beforeScene,
         std::uint64_t afterSemantic, std::uint64_t afterScene,

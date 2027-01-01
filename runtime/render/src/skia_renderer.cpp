@@ -250,6 +250,12 @@ struct SkiaRenderer::NavigationCache final {
     // objects. Borrow the geometry just for this frame. The canonical masks
     // and the individual history entries are never changed.
     internal::VerifiedEraseCuts verifiedCuts;
+    std::shared_ptr<const FramePlan> eraseSource;
+    std::span<const ReferenceTraversalEntry> eraseBasis() const noexcept {
+        if (sources) return sources->entries;
+        if (eraseSource) return eraseSource->referenceDrawList.entries;
+        return {};
+    }
     struct ErasePreview {
         std::size_t committed = 0;
         std::array<const semantic::SweptCircleMask*, 64> cuts{};
@@ -277,13 +283,14 @@ struct SkiaRenderer::NavigationCache final {
             // stays in the ordered traversal as a non-painting group.
             const bool embeddedLabel = std::holds_alternative<GroupReferenceCommand>(entry.command) &&
                 entry.record.kind == semantic::ObjectKind::kRichText && entry.record.placement.parent_id;
-            if (embeddedLabel || (committedOnly && std::holds_alternative<ImageReferenceCommand>(entry.command)) ||
+            if (embeddedLabel || std::holds_alternative<ImageReferenceCommand>(entry.command) ||
                 std::holds_alternative<ShapeReferenceCommand>(entry.command) ||
                 std::holds_alternative<ConnectorReferenceCommand>(entry.command) ||
                 std::holds_alternative<StickyReferenceCommand>(entry.command) ||
                 std::holds_alternative<RichTextReferenceCommand>(entry.command) ||
                 std::holds_alternative<TableReferenceCommand>(entry.command)) {
-                return ++backdropObjects <= 64 && !entry.presentationEraseActive &&
+                ++backdropObjects;
+                return !entry.presentationEraseActive &&
                     entry.presentationEraseMasks.empty() && entry.record.eraseMasks.empty() &&
                     old.record.eraseMasks.empty() && !old.geometryChunked && !entry.geometryChunked &&
                     old.colorMode == entry.colorMode && feedbackBodyEqual(old, entry, true);
@@ -305,7 +312,7 @@ struct SkiaRenderer::NavigationCache final {
                     if (prior != before.end() && prior->id == mask.id) {
                         if (*prior != mask) return false;
                         ++prior;
-                    } else if ((!committedOnly && prior != before.end()) || !add(mask)) {
+                    } else if (!add(mask)) {
                         return false;
                     }
                 }
@@ -348,8 +355,9 @@ struct SkiaRenderer::NavigationCache final {
 
     bool collectErasePreview(const FramePlan& plan, SkiaRenderer& owner, ErasePreview& preview) {
         const auto& entries = plan.referenceDrawList.entries;
-        if (!sources || sources->entries.size() > entries.size()) return false;
-        const auto first = sources->entries.size();
+        const auto basis = eraseBasis();
+        if (basis.empty() || basis.size() > entries.size()) return false;
+        const auto first = basis.size();
         const auto suffix = entries.size() - first;
         if (suffix > 64) return false;
         const auto generation = plan.frame.sceneGeneration.value();
@@ -360,7 +368,7 @@ struct SkiaRenderer::NavigationCache final {
                    suffix != (eraseTail ? eraseTail->witness->entries.size() : 0)) return false;
 
         for (std::size_t i = 0; i < first; ++i)
-            if (!preview.include(sources->entries[i], entries[i])) return false;
+            if (!preview.include(basis[i], entries[i])) return false;
 
         if (suffix && !eraseTail) {
             const auto bytes = sizeof(EraseTail) + sizeof(internal::CompactStrokeRasterJob) +
@@ -404,54 +412,119 @@ struct SkiaRenderer::NavigationCache final {
         return preview.count != 0;
     }
 
-    void setInkTransform(SkCanvas& canvas) const {
+    void setInkTransform(SkCanvas& canvas, const WorldToViewAffine& pose) const {
         const auto& m = frame->metrics;
         canvas.scale(float(m.physicalWidth) / m.logicalWidth, float(m.physicalHeight) / m.logicalHeight);
-        canvas.translate(float(transform.tx), float(transform.ty));
-        canvas.scale(float(transform.a), float(transform.d));
+        canvas.translate(float(pose.tx), float(pose.ty));
+        canvas.scale(float(pose.a), float(pose.d));
     }
 
     // At full eraser coverage only the ordered non-ink scene remains.
     // Keep one device-resolution copy per validated navigation source.
     // collectErasePreview rechecks every entry, including text and object
     // placement, before each use. The suffix can only contain new strokes.
-    resources::ResourceLease eraseBackdropPixels;
-    sk_sp<SkShader> eraseBackdrop;
-    bool prepareEraseBackdrop(const ErasePreview& preview, const FramePlan& plan,
-                              SkCanvas& canvas, SkiaRenderer& owner, internal::SkiaGpuLifetime& gpu) {
-        if (!preview.backdropObjects && !hasBackgroundPattern(background)) return true;
-        if (eraseBackdrop) return !canvas.recordingContext() || eraseBackdropPixels.markGpuUse();
-        return buildEraseBackdrop(preview, plan, canvas, owner, gpu, sources->entries.size(),
-                                  eraseBackdropPixels, eraseBackdrop);
+    struct Backdrop {
+        resources::ResourceLease pixels;
+        sk_sp<SkSurface> building;
+        sk_sp<SkShader> ready;
+        std::size_t cursor = 0;
+    };
+    enum class BackdropResult { Ready, Pending, Unavailable };
+    Backdrop eraseBackdrop;
+    std::optional<WorldToViewAffine> eraseViewport;
+
+    void resetEraseBackdrop() {
+        verifiedCuts = {};
+        eraseViewport.reset();
+        eraseBackdrop.ready.reset();
+        eraseBackdrop.building.reset();
+        eraseBackdrop.pixels = {};
+        eraseBackdrop.cursor = 0;
     }
 
-    bool buildEraseBackdrop(const ErasePreview& preview, const FramePlan& plan, SkCanvas& canvas,
-                            SkiaRenderer& owner, internal::SkiaGpuLifetime& gpu, std::size_t end,
-                            resources::ResourceLease& pixels, sk_sp<SkShader>& result) const {
-        const auto bytes = image->imageInfo().computeMinByteSize();
-        if (bytes > owner.renderCacheOptions_.maxBytes) return false;
-        const auto token = owner.resourceBudget_->reserve(resources::ResourceClass::kNavigation, bytes, true);
-        if (!token) return false;
-        resources::ResourceLease backdropLease(owner.resourceBudget_, *token);
-        auto paper = canvas.makeSurface(image->imageInfo());
-        if (!paper || (canvas.recordingContext() && !backdropLease.markGpuUse())) return false;
+    // A partially replayed backdrop is private to this immutable source.
+    // Neither a new contact nor a mask-only commit changes its non-ink
+    // pixels. collectErasePreview revalidates the entire prefix on resume.
+    BackdropResult prepareEraseBackdrop(const ErasePreview& preview, const FramePlan& plan,
+                                        SkCanvas& canvas, SkiaRenderer& owner,
+                                        internal::SkiaGpuLifetime& gpu, internal::PreparationAllowance& slice) {
+        const auto& view = plan.referenceDrawList.worldToView;
+        if (eraseViewport != view) {
+            resetEraseBackdrop();
+            eraseViewport = view;
+        }
+        if (!preview.backdropObjects && !hasBackgroundPattern(background)) return BackdropResult::Ready;
+        try {
+            const auto result = advanceBackdrop(plan, canvas, owner, gpu, eraseBasis().size(), eraseBackdrop, slice);
+            if (result == BackdropResult::Ready) eraseBackdrop.building.reset();
+            if (result == BackdropResult::Unavailable) resetEraseBackdrop();
+            return result;
+        } catch (...) {
+            // A failed draw may have blended part of the current run.
+            // Never resume it over those pixels or retain its old proof.
+            resetEraseBackdrop();
+            throw;
+        }
+    }
+
+    BackdropResult advanceBackdrop(const FramePlan& plan, SkCanvas& canvas, SkiaRenderer& owner,
+                                   internal::SkiaGpuLifetime& gpu, std::size_t end,
+                                   Backdrop& paper, internal::PreparationAllowance& slice) const {
+        if (paper.ready)
+            return !canvas.recordingContext() || paper.pixels.markGpuUse()
+                ? BackdropResult::Ready : BackdropResult::Unavailable;
+        if (!slice.limits.maxMicroseconds || !slice.limits.maxCoverageSteps || !slice.limits.maxGroups)
+            return BackdropResult::Unavailable;
+        if (!paper.building) {
+            const auto bytes = image->imageInfo().computeMinByteSize();
+            if (bytes > owner.renderCacheOptions_.maxBytes) return BackdropResult::Unavailable;
+            const auto token = owner.resourceBudget_->reserve(resources::ResourceClass::kNavigation, bytes, true);
+            if (!token) return BackdropResult::Unavailable;
+            resources::ResourceLease pixels(owner.resourceBudget_, *token);
+            auto surface = canvas.makeSurface(image->imageInfo());
+            if (!surface || (canvas.recordingContext() && !pixels.markGpuUse())) return BackdropResult::Unavailable;
+            gpu.touch();
+            internal::drawReferenceBackgroundToSkCanvas(*surface->getCanvas(), plan);
+            paper.pixels = std::move(pixels);
+            paper.building = std::move(surface);
+        } else if (canvas.recordingContext() && !paper.pixels.markGpuUse()) {
+            return BackdropResult::Unavailable;
+        }
         gpu.touch();
-        auto& dst = *paper->getCanvas();
-        internal::drawReferenceBackgroundToSkCanvas(dst, plan);
-        if (preview.backdropObjects)
-            internal::drawValidatedReferenceRangeToSkCanvas(dst, plan, 0, end,
+        auto& dst = *paper.building->getCanvas();
+        const auto& entries = plan.referenceDrawList.entries;
+        // Keep the former bounded draw as one unit of progress, not a
+        // lifetime limit on the scene. The frame clock may already have
+        // expired during validation of the (much larger) ink prefix.
+        constexpr std::size_t batchSize = 64;
+        while (paper.cursor < end) {
+            if (std::holds_alternative<CompactStrokeReferenceCommand>(entries[paper.cursor].command)) {
+                ++paper.cursor;
+                continue;
+            }
+            if (slice.exhausted()) return BackdropResult::Pending;
+            const auto first = paper.cursor;
+            const auto limit = std::min(batchSize, slice.limits.maxCoverageSteps - slice.steps);
+            std::size_t count = 0;
+            auto next = first;
+            while (next < end && count < limit) {
+                if (!std::holds_alternative<CompactStrokeReferenceCommand>(entries[next].command)) ++count;
+                ++next;
+            }
+            internal::drawValidatedReferenceRangeToSkCanvas(dst, plan, first, next,
                 owner.images_, &owner.textResources_, false, nullptr, nullptr);
+            slice.steps += count;
+            paper.cursor = next;
+        }
         // Cancel the sweep's world-to-device transform for 1:1 sampling.
-        setInkTransform(dst);
+        SkAutoCanvasRestore restore(&dst, true);
+        setInkTransform(dst, plan.referenceDrawList.worldToView);
         SkMatrix inverse;
-        if (!dst.getTotalMatrix().invert(&inverse)) return false;
-        auto snapshot = paper->makeImageSnapshot();
-        if (!snapshot) return false;
-        auto shader = snapshot->makeShader(SkSamplingOptions{}, inverse);
-        if (!shader) return false;
-        pixels = std::move(backdropLease);
-        result = std::move(shader);
-        return true;
+        if (!dst.getTotalMatrix().invert(&inverse)) return BackdropResult::Unavailable;
+        auto snapshot = paper.building->makeImageSnapshot();
+        if (!snapshot) return BackdropResult::Unavailable;
+        paper.ready = snapshot->makeShader(SkSamplingOptions{}, inverse);
+        return paper.ready ? BackdropResult::Ready : BackdropResult::Unavailable;
     }
 
     bool prepareEraseTail(SkCanvas& canvas, SkiaRenderer& owner, internal::SkiaRenderCache& cache,
@@ -477,7 +550,7 @@ struct SkiaRenderer::NavigationCache final {
         gpu.touch();
         auto* dst = tail.plane->getCanvas();
         SkAutoCanvasRestore restore(dst, true);
-        setInkTransform(*dst);
+        setInkTransform(*dst, transform);
         while (tail.cursor < tail.witness->entries.size()) {
             const auto& entry = tail.witness->entries[tail.cursor];
             const auto& stroke = std::get<CompactStrokeReferenceCommand>(entry.command).content.get().stroke;
@@ -505,9 +578,11 @@ struct SkiaRenderer::NavigationCache final {
     // current non-ink scene inside the sweeps. Only objects strictly above
     // the entire retained plane can be painted over it outside the cuts.
     bool drawCommittedErase(const CommittedErase& proof, const FramePlan& plan,
-                            SkCanvas& canvas, SkiaRenderer& owner, internal::SkiaGpuLifetime& gpu) {
+                            SkCanvas& canvas, SkiaRenderer& owner, internal::SkiaGpuLifetime& gpu,
+                            internal::PreparationAllowance& slice) {
         const auto& entries = plan.referenceDrawList.entries;
-        if (!sources || sources->entries.size() != capturedEntries || !capturedEntries ||
+        const auto basis = eraseBasis();
+        if (basis.size() != capturedEntries || !capturedEntries ||
             entries.size() < capturedEntries || eraseTail || background.color[3] != 1) return false;
         auto end = entries.size();
         if (!proof.continuation.isZero()) {
@@ -523,33 +598,37 @@ struct SkiaRenderer::NavigationCache final {
             const auto& entry = entries[i];
             if (entry.presentationOpacity != 1 || entry.presentationEraseActive ||
                 !entry.presentationEraseMasks.empty() || entry.record.placement.parent_id) return false;
-            if (prior == capturedEntries || sources->entries[prior].record.objectId != entry.record.objectId) {
+            if (prior == capturedEntries || basis[prior].record.objectId != entry.record.objectId) {
                 if (!entry.record.eraseMasks.empty() || entry.geometryChunked ||
                     !(std::holds_alternative<ImageReferenceCommand>(entry.command) ||
                       std::holds_alternative<ShapeReferenceCommand>(entry.command) ||
                       std::holds_alternative<RichTextReferenceCommand>(entry.command))) return false;
-                if (prior < capturedEntries && ++preview.backdropObjects > 64) return false;
+                if (prior < capturedEntries) ++preview.backdropObjects;
                 continue;
             }
-            const auto& old = sources->entries[prior++];
+            const auto& old = basis[prior++];
             suffix = i + 1;
             if (!preview.include(old, entry, true)) return false;
             added += entry.record.eraseMasks.size() - old.record.eraseMasks.size();
         }
         if (prior != capturedEntries || added != proof.targets || !preview.count ||
             preview.count > proof.cuts) return false;
-        // The source's live backdrop can predate these inserted resources.
-        // Keep the current one local to this submission and its GPU fence.
-        resources::ResourceLease pixels;
-        sk_sp<SkShader> paper;
-        if ((preview.backdropObjects || hasBackgroundPattern(background)) &&
-            !buildEraseBackdrop(preview, plan, canvas, owner, gpu, suffix, pixels, paper)) return false;
+        // A newly inserted object below the old ink changes the ordered
+        // backdrop. Never read or replace the live witness in that case.
+        // Objects strictly above the old plane are drawn after the sweep.
+        Backdrop local;
+        const bool unchanged = suffix == capturedEntries;
+        if (preview.backdropObjects || hasBackgroundPattern(background)) {
+            const auto result = unchanged ? prepareEraseBackdrop(preview, plan, canvas, owner, gpu, slice)
+                : advanceBackdrop(plan, canvas, owner, gpu, suffix, local, slice);
+            if (result != BackdropResult::Ready) return false;
+        }
         gpu.touch();
         drawScenePixels(canvas);
         {
             SkAutoCanvasRestore restore(&canvas, true);
-            setInkTransform(canvas);
-            preview.draw(canvas, backgroundColor(background), paper);
+            setInkTransform(canvas, plan.referenceDrawList.worldToView);
+            preview.draw(canvas, backgroundColor(background), unchanged ? eraseBackdrop.ready : local.ready);
         }
         internal::drawValidatedReferenceRangeToSkCanvas(canvas, plan, suffix, end,
             owner.images_, &owner.textResources_);
@@ -563,8 +642,8 @@ struct SkiaRenderer::NavigationCache final {
             canvas.drawImage(eraseTail->image, 0, 0, SkSamplingOptions{}, &copy);
         } else drawScenePixels(canvas);
         SkAutoCanvasRestore restore(&canvas, true);
-        setInkTransform(canvas);
-        preview.draw(canvas, backgroundColor(background), eraseBackdrop);
+        setInkTransform(canvas, transform);
+        preview.draw(canvas, backgroundColor(background), eraseBackdrop.ready);
     }
     struct InkPatch {
         foundation::ObjectId object;
@@ -1459,9 +1538,11 @@ bool SkiaRenderer::presentLiveEraseOverview(SkiaSurfaceProvider& provider, const
         if (!base || !gpuRetirements_ || !renderCache_ || !identity.owner || !identity.contributionCount ||
             !feedbackBare(overlay) || pendingNavigation_ || base->needsEditProof ||
             !base->sameTarget(&provider,frame) || base->resource!=resourceEpoch_ ||
-            base->transform.a!=camera.scale || base->transform.tx!=camera.translationX ||
-            base->transform.ty!=camera.translationY || base->background!=background ||
-            base->eraseBackdrop || (base->eraseTail && !base->eraseTail->image)) return false;
+            base->eraseBackdrop.building || !base->eraseViewport || *base->eraseViewport != base->transform ||
+            base->eraseViewport->a!=camera.scale ||
+            base->eraseViewport->tx!=camera.translationX ||
+            base->eraseViewport->ty!=camera.translationY || base->background!=background ||
+            (base->eraseTail && !base->eraseTail->image)) return false;
         const auto& proof=base->verifiedCuts;
         if (proof.owner.lock()!=identity.owner || proof.generation!=frame.sceneGeneration.value() ||
             proof.scene!=frame.sceneReadToken.value() || !base->eraseBasisAt(proof.generation,proof.scene))
@@ -1504,7 +1585,9 @@ bool SkiaRenderer::presentLiveEraseOverview(SkiaSurfaceProvider& provider, const
             internal::GpuResourceRetirement::canonicalAllocations,internal::GpuResourceRetirement::canonicalReads,
             internal::validationPressure(validationProofs_,resourceBudget_));
         gpu.bindFrame(frame,resourceEpoch_);
-        if (!gpu.ready() || gpuRetirements_->blocked() || (base->eraseTail && !base->eraseTail->pixels.markGpuUse()) ||
+        if (!gpu.ready() || gpuRetirements_->blocked() ||
+            (base->eraseBackdrop.ready && !base->eraseBackdrop.pixels.markGpuUse()) ||
+            (base->eraseTail && !base->eraseTail->pixels.markGpuUse()) ||
             internal::transientPublicationRefused() || provider.generation()!=acquired.frame.generation ||
             base!=navigationCache_ || !renderCache_ || surface->generationID()!=contents || provider.presentCount()!=presents)
             return fail();
@@ -2310,7 +2393,7 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
         bool drawn = false;
         try {
             drawn = feedbackSource->drawCommittedErase(*erase, plan,
-                *acquired.frame.surface->getCanvas(), *this, gpu);
+                *acquired.frame.surface->getCanvas(), *this, gpu, allowance);
         } catch (const std::bad_alloc&) {
             // Optional feedback must not reject an accepted operation.
         }
@@ -2441,6 +2524,13 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
                         candidate->sources=internal::NavigationSourceSnapshot::capture(
                             plan.referenceDrawList.entries,renderCacheOptions_,resourceBudget_,sourceRetention_,
                             std::max(renderCacheOptions_.maxEntries,internal::kMaxAppendWitnessEntries));
+                    // Dense frames exceed the navigation witness limit. Never
+                    // raise that limit or copy their traversal for feedback.
+                    if (fullViewport && retained && cache && !candidate->sources &&
+                        entryCount > internal::kMaxAppendWitnessEntries &&
+                        (targetInfo.backend == RenderTargetBackend::kWebGL2 ||
+                         targetInfo.backend == RenderTargetBackend::kD3D12))
+                        candidate->eraseSource = cache->pinEraseSource(plan);
                     // Keep one previous qualified plane for a resumed gesture.
                     // A narrow sharp zoom-in must not erase all wider coverage.
                     // These are existing admitted images, never another copy or pool.
@@ -2986,7 +3076,8 @@ void SkiaRenderer::refreshImageAndFontResources() noexcept {
     auto ink = std::move(eraseInkSource_);
     if (navigationCache_ && navigationCache_->sceneCacheFrame && navigationCache_->sources &&
         navigationCache_->capturedEntries > renderCacheOptions_.maxEntries &&
-        !navigationCache_->eraseTail && !navigationCache_->eraseBackdrop &&
+        !navigationCache_->eraseTail && !navigationCache_->eraseBackdrop.ready &&
+        !navigationCache_->eraseBackdrop.building &&
         std::all_of(navigationCache_->sources->entries.begin(), navigationCache_->sources->entries.end(),
             [](const auto& entry) {
                 return std::holds_alternative<CompactStrokeReferenceCommand>(entry.command) &&
@@ -3510,11 +3601,9 @@ bool SkiaRenderer::promoteLiveEraseOverview(const TransientDisplayIdentity& iden
     return true;
 }
 
-void SkiaRenderer::noteFrozenEraseCommit(const TransientDisplayIdentity& identity, const semantic::AddEraseMasksOp& op,
+void SkiaRenderer::noteVerifiedMaskAddition(const TransientDisplayIdentity& identity, const semantic::AddEraseMasksOp& op,
         std::uint64_t beforeSemantic, std::uint64_t beforeScene,
-        std::uint64_t afterSemantic, std::uint64_t afterScene, const foundation::WorldRect* frozenWorldHull,
-        std::span<const RuntimeSceneRecord> targets,
-        std::optional<std::span<const foundation::ObjectId>> nativeMisses) noexcept {
+        std::uint64_t afterSemantic, std::uint64_t afterScene) noexcept {
     if (op.items.empty() || afterSemantic <= beforeSemantic || afterSemantic != beforeSemantic+1 || afterScene <= beforeScene)
         return;
     if (const auto& base = navigationCache_; base && base->eraseBasisAt(beforeSemantic, beforeScene)) {
@@ -3528,6 +3617,15 @@ void SkiaRenderer::noteFrozenEraseCommit(const TransientDisplayIdentity& identit
         base->eraseSemantic = afterSemantic;
         base->eraseScene = afterScene;
     }
+}
+void SkiaRenderer::noteFrozenEraseCommit(const TransientDisplayIdentity& identity, const semantic::AddEraseMasksOp& op,
+        std::uint64_t beforeSemantic, std::uint64_t beforeScene,
+        std::uint64_t afterSemantic, std::uint64_t afterScene, const foundation::WorldRect* frozenWorldHull,
+        std::span<const RuntimeSceneRecord> targets,
+        std::optional<std::span<const foundation::ObjectId>> nativeMisses) noexcept {
+    if (op.items.empty() || afterSemantic <= beforeSemantic || afterSemantic != beforeSemantic+1 || afterScene <= beforeScene)
+        return;
+    noteVerifiedMaskAddition(identity, op, beforeSemantic, beforeScene, afterSemantic, afterScene);
     // Runtime supplies the original gesture and the verified pre-commit poses
     // used to construct its masks. Even if preview equivalence fails, this
     // proof advances pixels outside the padded footprint of the atomic edit.
@@ -3936,9 +4034,12 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     // ink, unsupported objects and masks take the ordered path below.
     NavigationCache::ErasePreview preview;
     internal::VerifiedEraseCuts proof;
+    bool backdropPending = false;
     const auto canPreview = [&] {
-        if (!publish || !cache || !identity.owner || !identity.contributionCount ||
-            targetInfo.backend != RenderTargetBackend::kWebGL2 || !feedbackBare(selectionOverlay) ||
+        const bool queued = identity.owner && identity.contributionCount;
+        if (!publish || !cache || (!queued && !identity.directPartialContact) ||
+            (targetInfo.backend != RenderTargetBackend::kWebGL2 &&
+             targetInfo.backend != RenderTargetBackend::kD3D12) || !feedbackBare(selectionOverlay) ||
             pendingNavigation_ || plan.background.color[3] != 1)
             return false;
         // Preparation can reclaim navigation on an allocation failure. Pin
@@ -3948,9 +4049,15 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
             !base->inkReplayBasis(provider, plan, *canvas, resourceEpoch_)) return false;
         try {
             if (!base->collectErasePreview(plan, *this, preview) ||
-                !base->prepareEraseTail(*canvas, *this, *cache, gpu, allowance) ||
-                !base->prepareEraseBackdrop(preview, plan, *canvas, *this, gpu)) return false;
-            if (!preview.backdropObjects && !hasBackgroundPattern(plan.background)) {
+                !base->prepareEraseTail(*canvas, *this, *cache, gpu, allowance)) return false;
+            const auto result = base->prepareEraseBackdrop(preview, plan, *canvas, *this, gpu, allowance);
+            if (result != NavigationCache::BackdropResult::Ready) {
+                backdropPending = result == NavigationCache::BackdropResult::Pending && navigationCache_ == base;
+                return false;
+            }
+            // A backdrop belongs to this exact source and resource epoch.
+            // Subsequent moves can reuse it with the same mask-only proof.
+            if (queued && targetInfo.backend == RenderTargetBackend::kWebGL2) {
                 proof.owner = identity.owner;
                 proof.generation = plan.frame.sceneGeneration.value();
                 proof.scene = plan.frame.sceneReadToken.value();
@@ -3994,6 +4101,10 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
             ++submissions_;
         }
         return result;
+    }
+    if (backdropPending) {
+        provider.release();
+        return BackendSubmissionResult::retry("erase backdrop preparation pending");
     }
     if (publish && cache && identity.contributionCount == 0 && !selectionOverlay->acquisitionOutline.empty() &&
         !selectionOverlay->creationPreview() && navigationCache_ &&

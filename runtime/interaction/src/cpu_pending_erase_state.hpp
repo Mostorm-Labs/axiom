@@ -33,6 +33,7 @@ struct CpuPendingEraseState final {
   // The brush envelope is sealed at Up. Only its ID may change at dequeue.
   std::optional<semantic::Operation> brush;
   bool navigationOffered = false;
+  bool previewOffered = false;
   // Keep a short verified packet within the slot's existing grant. Long
   // strokes re-encode at publication without pinning budget behind an erase.
   std::array<std::uint8_t, 1024> brushWire;
@@ -70,6 +71,14 @@ struct CpuPendingEraseState final {
   std::uint64_t session=0,serial=0,traceGrant=0,payloadGrant=0,grantExecutor=0,payloadExecutor=0;
   std::size_t payloadBytes=0,candidateCapacity=0;
   std::optional<resources::ResourceLease> candidateMetadata;
+  // No geometry survives an owner turn on the oversized synchronous
+  // fallback. Only the original ordered hits and their local identities do.
+  struct LocalHits {
+   resources::ResourceLease lease;
+   std::vector<std::pair<foundation::ObjectId,foundation::ObjectId>> identities;
+   bool protectedHit = false;
+  };
+  std::optional<LocalHits> localHits;
   input::PointerKey key{};double radius=0;
   std::vector<foundation::WorldPoint> trace;
   std::optional<foundation::WorldRect> frozenWorldHull;

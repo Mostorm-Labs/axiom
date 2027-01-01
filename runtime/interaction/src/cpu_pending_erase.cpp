@@ -476,6 +476,35 @@ void CanvasEditingRuntime::serviceCpuActivePrefixes(std::chrono::steady_clock::t
   }
  }catch(...){state.error="ACTIVE_PREFIX_PREPARATION_FAILED";}
 }
+bool CanvasEditingRuntime::offerQueuedBrushPreview() noexcept {
+  if (!cpuPending_ || !platformPresentationDeferred_ || !previewActive() ||
+      !previewRenderState().dirty || !previewProvider_ ||
+      previewProvider_->describe().backend != render::RenderTargetBackend::kWebGL2 ||
+      navigationActive_ || !brushSessions_.empty() || !eraserTraces_.empty()) return false;
+
+  using Kind = CpuPendingEraseState::Kind;
+  auto* head = cpuPending_->head();
+  if (!head || head->kind != Kind::Erase || head->previewOffered ||
+      head->phase != CpuPendingEraseState::Phase::Frozen) return false;
+  std::uint64_t lastErase = 0, firstBrush = UINT64_MAX;
+  for (const auto& intent : cpuPending_->slots) {
+    if (!intent) continue;
+    if (!intent->serial) return false;
+    if (intent->kind == Kind::Erase && !intent->objectErase && !intent->restrictTargets)
+      lastErase = std::max(lastErase, intent->serial);
+    else if (intent->kind == Kind::Brush && !intent->platformPresentedInk &&
+             intent->creates.size() == 1 && !intent->creates.front().placement.parent_id)
+      firstBrush = std::min(firstBrush, intent->serial);
+    else return false;
+  }
+  // The entire suffix is above the erased scene. Give the existing overlay
+  // one opportunity before a potentially synchronous capacity fallback.
+  // A failed preview or a second input cannot starve this FIFO head.
+  if (firstBrush == UINT64_MAX || firstBrush <= lastErase) return false;
+  head->previewOffered = true;
+  return true;
+}
+
 void CanvasEditingRuntime::serviceCpuPendingErases()noexcept{
  if(!editingAllowed())return;
  if(cpuPending_&&cpuPending_->enabled){
@@ -572,9 +601,13 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
    // exact commit path at the queue head with the radius frozen at Down.
    const auto fallbackForCapacity = [&] {
     if (!state.native && !hasLegacyStroke(sceneCoordinator_->runtimeScene(), sceneRevision(), state)) return false;
-    auto items = partialEraseTargets(p->trace, p->radius, true, false, nullptr, nullptr, p->objectErase);
+    bool protectedHit = false;
+    auto items = partialEraseTargets(p->trace, p->radius, true, false, &protectedHit, nullptr, p->objectErase);
     if (items && p->restrictTargets) std::erase_if(*items,[&](const auto& item){return !p->admits(item.object_id);});
     const bool hasHits = items && !items->empty();
+    if (hasHits && !protectedHit && !p->restrictTargets && !p->objectErase && platformPresentationDeferred_)
+     if (auto* display = findDisplay(p->session, DisplayKind::kErase))
+      display->sweepTargets = items->size();
     state.headApplying = true;
     const bool ok = items && commitEraseItems(p->session, std::move(*items), p->objectErase);
     state.headApplying = false;
@@ -596,7 +629,84 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
      pruneDistantContours(sceneCoordinator_->runtimeScene(),p->trace,p->radius,p->candidates);
     p->candidateSceneRevision=sceneRevision();
    }
-   if(p->candidates.size()>4096){if(fallbackForCapacity())return;state.error="PENDING_TARGET_CAPACITY";retire(true);return;}
+   if (p->candidates.size() > 4096) {
+    // The worker cannot carry this many targets. During a following
+    // contact bound the synchronous fallback's exact tests and identity
+    // allocation by the existing owner deadline. Never keep a full
+    // oversized operation across turns or change the worker protocol.
+    const auto count = p->candidates.size();
+    // Only time-slice across a later contact on a settled camera.
+    // Otherwise the exact commit can land in the middle of a projected
+    // gesture while the renderer cannot yet show any new cuts. A query
+    // already in progress keeps its frozen basis through a later pan.
+    const auto* shown = lastPresentedCanonicalFrameState_.get();
+    const bool sameView = !navigationActive_ && !navigationExactPreparation_ &&
+        (!platformPresentationDeferred_ ||
+         (shown && shown->camera.generation.value() == cameraGeneration() &&
+          shown->surfaceGeneration.value() == surface_.generation &&
+          shown->metricsGeneration.value() == surface_.metricsGeneration));
+    if (!p->localHits && sameView && !state.native && !p->objectErase && !p->restrictTargets &&
+        count <= render::RenderCacheOptions::maxWorkerGrantBytes / candidateBytes &&
+        std::any_of(state.slots.begin(), state.slots.end(), [](const auto& contact) {
+          return contact && !contact->serial && !contact->activeCancelled;
+        }) && hasLegacyStroke(sceneCoordinator_->runtimeScene(), sceneRevision(), state)) {
+     if (auto lease = skiaRenderer_.reserveCpuPendingMetadata((count - p->candidateCapacity) * candidateBytes)) {
+      auto& hits = p->localHits.emplace();
+      hits.lease = std::move(*lease);
+      hits.identities.reserve(count);
+      p->permissionRevision = multiSelectionPermissionRevision_;
+     }
+    }
+    if (!p->localHits) {
+     if (fallbackForCapacity()) return;
+     state.error = "PENDING_TARGET_CAPACITY"; retire(true); return;
+    }
+    if (p->candidateSceneRevision != sceneRevision() ||
+        p->permissionRevision != multiSelectionPermissionRevision_) {
+     state.error = "PENDING_COMMIT_BASIS_STALE"; retire(true); return;
+    }
+    auto& local = *p->localHits;
+    while (p->next < count) {
+     if (std::chrono::steady_clock::now() - began >= allowance) return;
+     const auto chunk = std::span(p->candidates).subspan(p->next, std::min<std::size_t>(8, count - p->next));
+     const auto hits = partialEraseTargets(p->trace, p->radius, true, false,
+                                           &local.protectedHit, nullptr, false, chunk);
+     if (!hits) { state.error = "PENDING_CAPACITY_FALLBACK_FAILED"; retire(true); return; }
+     for (const auto& item : *hits) {
+      const auto id = allocateTextIdentity();
+      if (id.isZero()) { state.error = "PENDING_CAPACITY_FALLBACK_FAILED"; retire(true); return; }
+      local.identities.emplace_back(item.object_id, id);
+     }
+     p->next += chunk.size();
+    }
+    // Use the full candidate count for the existing per-body projection.
+    // Build and apply the complete operation only once at the FIFO head.
+    if (std::chrono::steady_clock::now() - began >= allowance) return;
+    const EraseSweepProjection projection(p->trace, p->radius, count);
+    std::vector<semantic::EraseMaskAddItem> items;
+    items.reserve(local.identities.size());
+    for (const auto& [object, id] : local.identities) {
+     const auto* record = sceneCoordinator_->runtimeScene().find(object);
+     if (!record || !textWritable(object)) { state.error = "PENDING_COMMIT_BASIS_STALE"; retire(true); return; }
+     auto mask = partialEraseGeometry(p->trace, record->transform, p->radius);
+     if (!mask) { state.error = "PENDING_CAPACITY_FALLBACK_FAILED"; retire(true); return; }
+     items.push_back(projection.enabled() ? projection.hit(*record, *mask) :
+         singleEraseHit(record->objectId, std::move(*mask)));
+     items.back().masks.front().id = id;
+    }
+    const bool hasHits = !items.empty();
+    if (hasHits && !local.protectedHit && platformPresentationDeferred_)
+     if (auto* display = findDisplay(p->session, DisplayKind::kErase))
+      display->sweepTargets = items.size();
+    state.headApplying = true;
+    const bool ok = commitEraseItems(p->session, std::move(items), false, true);
+    state.headApplying = false;
+    if (!ok) state.error = "PENDING_CAPACITY_FALLBACK_FAILED";
+    else if (hasHits) ++state.committed;
+    else ++state.noops;
+    retire(!ok, ok && hasHits);
+    return;
+   }
    const auto segments=std::max<std::size_t>(1,p->trace.size()-1);
    const auto projection = projectionForHead();
    std::size_t payload = 0;

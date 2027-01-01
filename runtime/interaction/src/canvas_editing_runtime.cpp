@@ -4907,15 +4907,15 @@ bool CanvasEditingRuntime::eraserFinish(std::uint64_t pointerId) noexcept {
   }
 }
 
-bool CanvasEditingRuntime::commitEraseItems(std::uint64_t session,std::vector<semantic::EraseMaskAddItem> items,bool objectErase)noexcept{
+bool CanvasEditingRuntime::commitEraseItems(std::uint64_t session,std::vector<semantic::EraseMaskAddItem> items,bool objectErase,bool allocated)noexcept{
  try{std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash> hits;
  for(const auto& item:items)hits.insert(item.object_id);
- return applyEraserCommit(session,std::move(hits),std::move(items),objectErase);
+ return applyEraserCommit(session,std::move(hits),std::move(items),objectErase,allocated);
  }catch(...){return false;}
 }
 bool CanvasEditingRuntime::applyEraserCommit(std::uint64_t pointerId,
  std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash> hit,
- std::optional<std::vector<semantic::EraseMaskAddItem>> partial,bool objectEraser)noexcept{
+ std::optional<std::vector<semantic::EraseMaskAddItem>> partial,bool objectEraser,bool allocated)noexcept{
  bool committed=false;try{
   canonicalPresentationDirty_=true;
   if (hit.empty()) {
@@ -4940,7 +4940,8 @@ bool CanvasEditingRuntime::applyEraserCommit(std::uint64_t pointerId,
     semantic::AddEraseMasksOp maskPayload;
     maskPayload.items=std::move(*partial);
     for(auto& item:maskPayload.items)for(auto& mask:item.masks) {
-      mask.id=allocateTextIdentity();if(mask.id.isZero()){(void)eraserCancel(pointerId);return false;}
+      if (!allocated) mask.id = allocateTextIdentity();
+      if (mask.id.isZero()) { (void)eraserCancel(pointerId); return false; }
     }
     operation.payload = std::move(maskPayload);
   }
@@ -5015,7 +5016,15 @@ bool CanvasEditingRuntime::applyEraserCommit(std::uint64_t pointerId,
     // Semantic acceptance is final. Scene is derived and can recover at the
     // next frame; a failed projection must not lose the accepted history.
     UR2D_PHASE(upScene,scene);
-    (void)sceneCoordinator_->apply(*sceneCompiler_, input);
+    const auto beforeScene = sceneRevision();
+    const auto sync = sceneCoordinator_->apply(*sceneCompiler_, input);
+    // This includes the synchronous capacity fallback. It carries no
+    // sorted candidate/miss proof and must not promote navigation pixels.
+    if (!objectEraser && display->sweepTargets && sync && sync.value().maskOnlyVerified)
+      skiaRenderer_.noteVerifiedMaskAddition(eraseDisplayIdentity(),
+          std::get<semantic::AddEraseMasksOp>(operation.payload),
+          lastAppliedCommit_->before_generation.value(), beforeScene,
+          lastAppliedCommit_->after_generation.value(), sceneRevision());
     UR2D_END(upScene);
   }
   canonicalPresentationDirty_ = true;
@@ -7410,7 +7419,10 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
   // An admitted trace and any following sealed strokes are immutable. Each
   // admission, cancellation or terminal advances the queue revision. Active
   // contacts and other editing overlays must rebuild from their live input.
-  const auto eraseIdentity = eraseDisplayIdentity();
+  auto eraseIdentity = eraseDisplayIdentity();
+  eraseIdentity.directPartialContact = platformPresentationDeferred_ && !cpuPendingBusy() &&
+      toolMode_ == ToolMode::kPartialEraser && eraserTraces_.size() == 1 && !palmPreviewActive() &&
+      !previewActive() && !objectEraseFeedbackActive() && readOnlyObjects_.empty();
   const bool frozen = platformPresentationDeferred_ && partialEraseFeedbackActive() &&
       cpuPending_ && cpuPending_->head() && cpuPending_->head()->kind == CpuPendingEraseState::Kind::Erase &&
       !eraseIdentity.owner && !objectEraseFeedbackActive() &&
@@ -7468,15 +7480,22 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
     return complete;
   };
   if (retry.plan) return submitFrozen();
-  // After one complete traversal proves an editable ink-only plane, moves
-  // in the same scene can supply just the current ordered world sweeps.
+  // A complete traversal must first prove the editable ink and the
+  // non-ink backdrop. Only ordinary unrestricted sweeps can reuse it.
   if (drawsToCanvas && target->describe().backend == render::RenderTargetBackend::kWebGL2 &&
       eraseIdentity.contributionCount && !creationActive() && !selectionTransformActive() &&
       !regionSelectionActive() && !previewActive() &&
       !validCreationHover() && !textCreation_ &&
       !connectorHover_ && transformOverrides_.empty() && !appearanceSession_ && !endpointDrag_ &&
-      !navigationActive_ && readOnlyObjects_.empty() && selection_.selected().empty() &&
-      semanticObjects_.inkStrokeCount() == semanticObjects_.size()) {
+      // An image import can leave a selection in the document even
+      // though the eraser has no selection chrome or transform. The
+      // renderer still requires a bare overlay on every projection.
+      // Provisional pen arbitration does not own the contact. A claimed
+      // gesture or a camera awaiting a new canonical frame still does.
+      !navigationActive_ && !navigationExactPreparation_ && !viewportGestureClaimed() &&
+      readOnlyObjects_.empty() && !selectionMode_ &&
+      !palmPreviewActive() && std::none_of(cpuPending_->slots.begin(), cpuPending_->slots.end(),
+          [](const auto& slot){ return slot && (slot->restrictTargets || slot->objectErase); })) {
     struct Sweep {
       std::span<const foundation::WorldPoint> trace;
       double radius = 0;

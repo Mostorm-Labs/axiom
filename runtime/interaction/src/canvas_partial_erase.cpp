@@ -35,18 +35,24 @@ bool CanvasEditingRuntime::palmMaterialHit(const RuntimeSceneRecord& record,
 
 std::optional<std::vector<semantic::EraseMaskAddItem>> CanvasEditingRuntime::partialEraseTargets(
     std::span<const foundation::WorldPoint> trace, double radius, bool exactHit, bool rejectReadOnly, bool* locked,
-    const std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>* eligible, bool objectErase) const {
+    const std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>* eligible, bool objectErase,
+    std::span<const foundation::ObjectId> queried) const {
     std::vector<semantic::EraseMaskAddItem> result;
     if (trace.empty() || !sceneCoordinator_) return result;
     G5_OBSERVE(g5::Kind::Basis,g5::Tag::exact_prepare,true,semanticGeneration_.current().value(),sceneCoordinator_->runtimeScene().generation().value(),sceneRevision(),cameraGeneration(),surface_.generation,surface_.metricsGeneration,trace.size(),exactHit);
     double left=trace.front().x,right=left,top=trace.front().y,bottom=top;
     for(const auto& p:trace){left=std::min(left,double(p.x));right=std::max(right,double(p.x));top=std::min(top,double(p.y));bottom=std::max(bottom,double(p.y));}
     if(!runtimeSceneHost_)return std::nullopt;
-    const auto candidates=runtimeSceneHost_->query(canvas::SceneQuery{{float(left-radius),float(top-radius),float(right+radius),float(bottom+radius)}});
-    if(!candidates)return std::nullopt;
+    std::vector<foundation::ObjectId> owned;
+    if (queried.empty()) {
+        auto candidates=runtimeSceneHost_->query(canvas::SceneQuery{{float(left-radius),float(top-radius),float(right+radius),float(bottom+radius)}});
+        if(!candidates)return std::nullopt;
+        owned = std::move(candidates.value().backToFront);
+        queried = owned;
+    }
     const auto cohort=skiaRenderer_.exactQueryCohort(exactHit);
-    const EraseSweepProjection projection(trace, radius, exactHit ? candidates.value().backToFront.size() : 0);
-    for(const auto id:candidates.value().backToFront) {
+    const EraseSweepProjection projection(trace, radius, exactHit ? queried.size() : 0);
+    for(const auto id:queried) {
         if(eligible && !eligible->contains(id))continue;
         const auto* found=sceneCoordinator_->runtimeScene().find(id);if(!found)return std::nullopt;
         const auto& record=*found;
