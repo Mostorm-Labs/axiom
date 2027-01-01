@@ -34,6 +34,9 @@ def check(selection, needs, env=os.environ):
     # A failed extra dependency signals a mismatch between routing and the DAG.
     if any(job.get("result") not in ("success", "skipped") for job in needs.values()):
         return False
+    if selection == ["identity"] and any(job.get("result") != "skipped"
+            for name, job in needs.items() if name not in ("classify", "identity")):
+        return False
     required = {job for lane in selection for job in JOBS[lane]}
     try:
         consumers = {"web_server", "mcp"}.intersection(selection)

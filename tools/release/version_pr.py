@@ -111,10 +111,27 @@ def independent(pr, head, reviews):
                 for uid, r in decisions.items())
 
 
+def verification_steps(jobs, *, legacy=False):
+    """Recognize the static SDK sync, preserving earlier verification records."""
+    gate = ("pr-gate", "Validate selected jobs")
+    if legacy:
+        return (("release", "Validate version PR"), gate)
+    active = [job["name"] for job in jobs if job["conclusion"] != "skipped"]
+    if "identity" in active:
+        require(sorted(active) == ["classify", "identity", "pr-gate"])
+        return (("classify", "Retain comparison for this attempt"),
+                ("identity", "Validate synchronized SDK version"), gate)
+    return (("sdk / SDK web", "Build, test and verify package consumer"), gate)
+
+
 def validation(number, base, head, tested, checks, *, legacy=False):
     runs = api("actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha=" + head + "&per_page=100")
     require(runs["total_count"] == len(runs["workflow_runs"]))
-    run = max(runs["workflow_runs"], key=lambda r: r["run_number"])
+    if legacy:
+        run = max(runs["workflow_runs"], key=lambda r: r["run_number"])
+    else:
+        from tools.release.version_release import latest_verification
+        run = latest_verification(runs, number, base)
     if checks is None:
         checks = run["id"]
     require(run["id"] == checks and run["run_attempt"] == 1 and run["head_sha"] == head
@@ -123,12 +140,10 @@ def validation(number, base, head, tested, checks, *, legacy=False):
             and run["display_title"].startswith(f"verify #{number} main {base} {tested} "))
     jobs = api(f"actions/runs/{checks}/attempts/1/jobs?per_page=100")
     require(jobs["total_count"] == len(jobs["jobs"]))
-    for name in (("release", "pr-gate") if legacy else ("sdk / SDK web", "pr-gate")):
+    for name, step_name in verification_steps(jobs["jobs"], legacy=legacy):
         job, = [j for j in jobs["jobs"] if j["name"] == name]
         require(job["run_id"] == checks and job["head_sha"] == head and job["conclusion"] == "success")
-        step_name = {"release": "Validate version PR", "sdk / SDK web": "Build, test and verify package consumer",
-                     "pr-gate": "Validate selected jobs"}.get(name)
-        if step_name and (not legacy or name == "release"):
+        if not legacy or name == "release":
             step, = [s for s in job["steps"] if s["name"] == step_name]
             require(step["conclusion"] == "success")
     return run, jobs["jobs"]
@@ -181,10 +196,7 @@ def owner_validation(pr, version, run, jobs):
     require(completed <= now)
     if pr["number"] in (OWNER_PR, 294):
         require(now < completed + timedelta(hours=24))
-    for name, label in ((("release", "Validate version PR"), ("pr-gate", "Validate selected jobs"))
-                        if pr["number"] in (OWNER_PR, 294) else
-                        (("sdk / SDK web", "Build, test and verify package consumer"),
-                         ("pr-gate", "Validate selected jobs"))):
+    for name, label in verification_steps(jobs, legacy=pr["number"] in (OWNER_PR, 294)):
         job, = [j for j in jobs if j["name"] == name]
         step, = [s for s in job["steps"] if s["name"] == label]
         require(job["run_attempt"] == 1 and job["runner_id"] > 0 and job["status"] == "completed"

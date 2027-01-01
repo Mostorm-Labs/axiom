@@ -117,6 +117,8 @@ jobs:
           selected = set(plan["selected"])
           if not selected or not selected <= LANES or plan["selected"] != sorted(selected):
               raise SystemExit("invalid dispatch")
+          if bool(plan.get("version_pr")) != (selected == {"identity"}) or (plan.get("version_pr") and plan["targets"]):
+              raise SystemExit("invalid version-only dispatch")
           if selected & {"apple", "macos", "mac_host", "headless"} or plan["mac"] != "none" or plan["apple_targets"] or plan["simulator"] or "mac" in plan["groups"]:
               raise SystemExit("PR Mac dispatch forbidden")
           if (trusted / "floor.json").exists():
@@ -128,7 +130,7 @@ jobs:
                       raise SystemExit("version PR contains non-version changes")
                   with open(os.environ["GITHUB_EVENT_PATH"]) as event_file:
                       floor = trusted_impact.version_pr_plan(floor, json.load(event_file))
-                  if not floor.get("version_pr") or plan["selected"] != ["web"] or plan["targets"]:
+                  if not floor.get("version_pr") or floor["selected"] != ["identity"]:
                       raise SystemExit("untrusted version PR exception")
               floor = pr_dispatch(floor)
               if not set(floor["selected"]) <= selected or not set(floor["targets"]) <= set(plan["targets"]):
@@ -274,10 +276,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
+      - name: Validate synchronized SDK version
+        run: python3 -m tools.ci.version_scope
       - uses: actions/setup-node@v4
+        if: needs.classify.outputs.selected != '["identity"]'
         with: {node-version: '22'}
-      - run: python3 -m tools.ci.version_scope
-      - if: "!contains(fromJSON(needs.classify.outputs.selected), 'release')"
+      - if: >-
+          needs.classify.outputs.selected != '["identity"]' &&
+          !contains(fromJSON(needs.classify.outputs.selected), 'release')
         run: python3 -m unittest tools.release.tests.test_version_identity tools.release.tests.test_npm_publish tools.release.tests.test_mcp_package tools.release.tests.test_registry_preflight tools.release.tests.test_release_plan
   skia_tests:
     needs: classify

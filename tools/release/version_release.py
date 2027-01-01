@@ -112,8 +112,7 @@ def evidence(sha, tested, checks, version, *, api=None):
                            and run['display_title'].startswith(f"verify #{pr['number']} main {base} {tested} ")
                            and version_pr.utc(run['updated_at']) < version_pr.utc(pr['merged_at']))
         jobs = pagination.collect(api, f'actions/runs/{checks}/attempts/{attempt}/jobs?per_page=100', 'jobs')
-        for name, step_name in (('sdk / SDK web', 'Build, test and verify package consumer'),
-                                ('pr-gate', 'Validate selected jobs')):
+        for name, step_name in version_pr.verification_steps(jobs):
             matches = [job for job in jobs if job['name'] == name]
             version_pr.require(len(matches) == 1)
             job = matches[0]

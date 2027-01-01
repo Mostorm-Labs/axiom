@@ -47,6 +47,26 @@ class GenericVersionEvidence(unittest.TestCase):
         self.paths['pulls/12']['head']['ref'] = 'release/next-sdk'
         self.assertEqual(self.verify()[0], self.base)
 
+    def test_static_version_sync_needs_each_real_step_and_no_extra_build(self):
+        response = self.paths["actions/runs/7/attempts/2/jobs?per_page=100"]
+        web, gate = response["jobs"]
+        def job(name, step):
+            return web | {"name": name, "steps": [dict(name=step, status="completed", conclusion="success")]}
+        classify = job("classify", "Retain comparison for this attempt")
+        identity = job("identity", "Validate synchronized SDK version")
+        jobs = [classify, identity, gate, web | {"conclusion": "skipped", "steps": []}]
+        response.update(total_count=len(jobs), jobs=jobs)
+        self.assertEqual(self.verify()[0], self.base)
+        for item in (classify, identity, gate):
+            for change in ({"conclusion": "skipped"}, {"run_attempt": 1}, {"steps": []},
+                           {"steps": item["steps"] * 2}, {"steps": [item["steps"][0] | {"conclusion": "failure"}]}):
+                with self.subTest(job=item["name"], change=change), self.assertRaises(ValueError):
+                    response["jobs"] = [j | change if j is item else j for j in jobs]
+                    self.verify()
+        with self.assertRaises(ValueError):
+            response["jobs"] = [classify, identity, gate, web]
+            self.verify()
+
     def test_later_metadata_and_other_pr_do_not_replace_verification(self):
         history = self.paths['actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha='+self.head+'&per_page=100']
         original = history['workflow_runs'][0]

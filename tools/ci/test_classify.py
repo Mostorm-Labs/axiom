@@ -21,7 +21,7 @@ class ClassificationTests(unittest.TestCase):
         with patch("tools.ci.classify.find_merge_base", side_effect=ValueError("missing")):
             self.assertEqual(plan("base", "head", 2)["selected"], ["web"])
 
-    def test_reproduced_version_metadata_selects_only_web(self):
+    def test_version_metadata_keeps_web_floor_before_pr_projection(self):
         from tools.ci.classify import plan
         paths = ["sdk/version.json", "sdk/web/package.json"]
         with patch("tools.ci.classify.find_merge_base", return_value="ancestor"), \

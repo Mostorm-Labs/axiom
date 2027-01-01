@@ -97,7 +97,7 @@ class ImpactTests(Repository):
         plan = self.plan(self.tip, tip, current=True)
         self.assertEqual(set(plan["selected"]), {"docs", "web"})
 
-    def test_version_pr_projection_uses_web_and_rejects_other_metadata(self):
+    def test_mixed_pr_cannot_claim_version_only_verification(self):
         event = {"repository": {"full_name": "Mostorm-Labs/axiom"},
                  "pull_request": {"title": "Axiom SDK v3.4.5", "draft": False,
                                   "base": {"ref": "main"},
@@ -107,15 +107,8 @@ class ImpactTests(Repository):
         self.write("sdk/android/file.cpp", "platform")
         self.write("sdk/version.json", '{"version":"3.4.5", "buildNumber":0}')
         report = self.plan(base, self.commit(), current=True)
-        self.assertNotEqual(api.version_pr_plan(report, event)["selected"], ["web"])
-        with patch.object(api.version_scope, "synchronized", return_value=True):
-            self.assertEqual(api.version_pr_plan(report, event)["selected"], ["web"])
-        event["pull_request"]["head"]["ref"] = "feature/next-sdk"
-        event["pull_request"]["title"] = "Prepare next SDK"
-        with patch.object(api.version_scope, "synchronized", return_value=True):
-            self.assertEqual(api.version_pr_plan(report, event)["selected"], ["web"])
-            event["pull_request"]["head"]["repo"]["full_name"] = "other/fork"
-            self.assertNotEqual(api.version_pr_plan(report, event)["selected"], ["web"])
+        self.assertIs(api.version_pr_plan(report, event), report)
+        self.assertIn("android", report["selected"])
 
     def test_rotation_runs_apple_host_in_floor_and_candidate(self):
         paths = [api.classify.SDK_RELEASE, ".github/workflows/sdk-execute.yml",

@@ -9,7 +9,16 @@ that release remain under its original owner.
 `tools/ci/classify.py` walks the merge-base diff including deletions and both
 sides of renames. It checks completeness against the event count and emits
 per-file reasons. Unknown paths select Web, while known files retain their existing lanes. An incomplete diff uses Web plus the known paths that can still be enumerated; a missing commit or unverifiable merge identity remains an error. Shared Runtime and SDK inputs select their consumers.
-Version PRs select Web only; ordinary PRs retain the per-file union after projecting Mac work out. Apple changes run the Linux logical Apple contract, not native Apple builds. Manual verification and protected release Apple builds remain available.
+For a same-repository SDK bump into `main`, the PR planner checks that the
+source Build is zero, the version increases and every change can be reconstructed
+in both the submitted and merged trees. Only then does it replace the normal
+consumer plan with static `identity` verification and `pr-gate`. This path runs
+no Web or native compilation, package suites or consumer builds. Metadata edits
+reuse a matching completed gate or run the same selection again. The event-free
+classifier keeps its conservative Web baseline. Mixed changes retain their
+ordinary checks. Historical Web evidence remains valid for its original run.
+Apple changes run the Linux logical Apple contract. Manual verification and
+protected release Apple builds remain available.
 The gate rejects failed or cancelled dependencies, skipped required checks,
 and missing, stale or mismatched receipts. PR outputs cannot enter a release.
 
@@ -21,7 +30,7 @@ and missing, stale or mismatched receipts. PR outputs cannot enter a release.
 | MCP implementation | MCP against the same-run Web SDK. Live transport and wire inputs additionally exercise RNW |
 | Platform code | Owning platform, relevant RN adapter and platform checks. Windows DLL plus RNW uses one graph with two components |
 | Documentation | Documentation and whitespace checks |
-| Reproduced patch metadata | Identity, locked internal dependencies, generated declarations, package and registry contracts |
+| Exact SDK version PR | Static version, declaration, lock and registry-coordinate validation on Linux |
 | Workflow or routing code | Workflow lint and boundary tests, plus release tests or affected consumers as applicable |
 
 Replay using the repository root and both commit objects.

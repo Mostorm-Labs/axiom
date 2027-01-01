@@ -11,8 +11,10 @@ test('metadata only reuses the same successful original gate', async () => {
   const pr = {id:42,number:1,draft:false,state:'open',merge_commit_sha:'merge',changed_files:5,
     head:{sha:'sha',repo},base:{ref:'main',sha:'base',repo}}
   current.pull_requests = previous.pull_requests = [pr]
-  async function run(change={},event={},step='Validate selected jobs',broken=false) {
+  async function run(change={},event={},step='Validate selected jobs',broken=false,identity) {
     const jobs = Array.from({length:102},(_,id)=>({id,run_id:3,name:'job',conclusion:'skipped'}))
+    if (identity) Object.assign(jobs[0],{name:'identity',runner_id:2,conclusion:identity,
+      steps:[{name:'Validate synchronized SDK version',conclusion:identity}]})
     Object.assign(jobs[101],{name:'pr-gate',runner_id:1,conclusion:'success',steps:[{name:step,conclusion:'success'}]})
     const actions = {getWorkflowRun:async({run_id})=>({data:run_id===4?current:previous}),
       listWorkflowRuns:async()=>({data:{total_count:1,workflow_runs:[{...previous,...change}]}}),
@@ -28,6 +30,8 @@ test('metadata only reuses the same successful original gate', async () => {
   assert.equal(await run({}, {pull_request:{...pr,head:{sha:'sha',repo:{id:1}}}}),'')
   for (const action of ['ready_for_review','converted_to_draft']) assert.equal(await run({}, {action}),'')
   assert.equal(await run(),'3')
+  assert.equal(await run({}, {}, undefined, false, 'success'),'3')
+  assert.equal(await run({}, {}, undefined, false, 'failure'),'')
   assert.equal(await run({display_title:'verify #1 main base merge 5 hosted'}),'')
   for (const change of [{id:5},{run_attempt:2},{head_sha:'wrong'},{event:'push'},{actor:{id:9}},
     {conclusion:'failure'},{status:'in_progress'},{display_title:'verify #1 main new merge 5 linux'}])
@@ -38,6 +42,33 @@ test('metadata only reuses the same successful original gate', async () => {
   pr.base.ref='integration/axiom-w10-w24'
   for (const r of [current,previous]) r.display_title=r.display_title.replace('main',pr.base.ref)
   assert.equal(await run(),'3')
+})
+
+test('static SDK version and reused metadata plans never start a build', () => {
+  const workflow = require('node:fs').readFileSync(require.resolve('../workflows/pr-gate.yml'),'utf8')
+  const jobs = Object.fromEntries([...workflow.split('\njobs:\n')[1].matchAll(/^  ([\w-]+):\n((?:^    .*\n|^\n)*)/gm)]
+    .map(([,name,body])=>[name,body]))
+  const enabled = (expr, selected) => {
+    const needs = {classify:{result:'success',outputs:{selected:JSON.stringify(selected),targets:'[]',groups:'[]'}}}
+    return new Function('needs','contains','fromJSON','cancelled',
+      'return ('+expr.trim().replace(/^>-\s*/, '').replace(/^"|"$/g, '')+')')(
+      needs,(xs,x)=>xs.includes(x),JSON.parse,()=>false)
+  }
+  const dispatch = selected => Object.entries(jobs)
+    .filter(([name,body])=> !['classify','pr-gate'].includes(name) &&
+      enabled(body.match(/^    if: (.+(?:\n      .+)*)/m)[1],selected)).map(([name])=>name)
+  assert.deepEqual(dispatch(['identity']),['identity'])
+  assert.deepEqual(dispatch([]),[])
+  assert.deepEqual(dispatch(['web']),['sdk'])
+  const steps = jobs.identity.split(/^      - /m).slice(1)
+  const active = steps.filter(step=>{
+    const condition = step.match(/^(?:        )?if: (.+(?:\n          .+)*)/m)
+    return !condition || enabled(condition[1],['identity'])
+  })
+  assert.equal(active.length,2)
+  assert.match(active[0],/^uses: actions\/checkout@/)
+  assert.match(active[1],/^name: Validate synchronized SDK version\n        run: python3 -m tools\.ci\.version_scope\s*$/)
+  assert.match(workflow,/if \[\[ "\$PRIOR" =~ [^\n]+\n\s+echo 'selected=\[\]'/)
 })
 
 test('reject stale merges on admission, after planning and at final proof', async () => {
