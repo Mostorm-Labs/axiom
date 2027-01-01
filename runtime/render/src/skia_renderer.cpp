@@ -926,7 +926,7 @@ struct SkiaRenderer::NavigationCache final {
         constexpr std::size_t bytes = 64 * maxParts * maxParts + 4096;
         const auto token = budget->reserve(resources::ResourceClass::kRecorded, bytes, false);
         if (!token) return false;
-        resources::ResourceLease lease(budget, *token);
+        resources::ResourceLease regionReservation(budget, *token);
         std::array<SkIRect, maxParts> rects;
         std::size_t count = 0, parts = 0;
         semantic::EraseMaskRecord one;
@@ -950,7 +950,7 @@ struct SkiaRenderer::NavigationCache final {
             pixels += std::uint64_t(it.rect().width()) * it.rect().height();
         if (pixels > std::uint64_t(image->width()) * image->height() / 3) return false;
         repairRegion = std::move(area);
-        repairLease = std::move(lease);
+        repairLease = std::move(regionReservation);
         return true;
     } catch (const std::bad_alloc&) {
         return false;

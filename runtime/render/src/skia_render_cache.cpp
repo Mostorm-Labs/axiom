@@ -1233,10 +1233,10 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
         // The clip belongs to this private surface, including across yields.
         // A suffix can itself suspend, so restore only once.
         if (suffix && destination->getSaveCount() > 1) destination->restore();
-        const auto* damage = replay && !suffix ? replay->damage : nullptr;
+        const auto* repairDamage = replay && !suffix ? replay->damage : nullptr;
         if(replay&&!suffix&&!replayFirst_&&(replay->clip.isEmpty()||
            outsideInkClip(canvas,plan,plan.referenceDrawList.entries[preparationCursor_],
-                          replay->clip,replay->sparse?&maskRegion_:damage))){
+                          replay->clip,replay->sparse?&maskRegion_:repairDamage))){
             if(direct)++work.eraseCulledSources;
             continue;
         }
@@ -1251,9 +1251,9 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
         if(!needsPreparedBody(entry)){
             // Direct material layers must keep the full device grid, even
             // when the destination clip only contains narrow disjoint strips.
-            const CompactDeviceGrid grid{0, 0, surface_->width(), surface_->height(), nullptr, damage};
+            const CompactDeviceGrid grid{0, 0, surface_->width(), surface_->height(), nullptr, repairDamage};
             drawValidatedReferenceRangeToSkCanvas(*destination,plan,index,index+1,images,text,
-                                                  true,nullptr,damage?&grid:nullptr);
+                                                  true,nullptr,repairDamage?&grid:nullptr);
             if (budgetGpuHistory || stagedTextureErase_) historicalPaths += historicalMaskPathCount(entry);
             ++built;++allowance.steps;continue;
         }
@@ -1284,7 +1284,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepareWorkingSet(SkCanvas& canvas
         bool complete=false;
         do{
             configureScratch(*target,plan,entryMatrix(canvas,plan,entry));CompactRasterWork rasterWork;
-            try{complete=pending_->raster->step(*target,stroke.config,stroke.knots,stroke.seed,coverageTargets_,options.gpuCoverageCandidate,&rasterWork,entry.colorMode,nullptr,damage);}
+            try{complete=pending_->raster->step(*target,stroke.config,stroke.knots,stroke.seed,coverageTargets_,options.gpuCoverageCandidate,&rasterWork,entry.colorMode,nullptr,repairDamage);}
             catch(...){target->restore();throw;}
             target->restore();noteCoverage(rasterWork);++allowance.steps;++work.preparationCoverageSteps;
             if(pending_->raster->resourcePending()){
