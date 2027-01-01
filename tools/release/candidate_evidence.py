@@ -8,7 +8,8 @@ import hashlib
 import json
 import re
 
-from tools.release import candidate_binding, package_inventory, producer_evidence, round_evidence
+from tools.ci import changelist
+from tools.release import batch_manifest, candidate_binding, package_inventory, producer_evidence, round_evidence
 
 
 def verify_jobs(binding, run, jobs, total_count):
@@ -68,10 +69,12 @@ def verify_manifest(binding, data, expected):
         raise ValueError('Invalid candidate manifest')
     try:
         record = json.loads(data)
-        if not isinstance(record, dict) or set(record) != {'repository_id','run','attempt','sha','ref','build','digests'}:
+        keys = {'repository_id','run','attempt','sha','ref','build','digests'}
+        if not isinstance(record, dict) or set(record) not in (keys, keys | {'changelist'}):
             raise ValueError('Unexpected manifest fields')
-        canonical = (json.dumps(record, sort_keys=True, separators=(',', ':')) + '\n').encode('utf-8')
-        if data != canonical:
+        if 'changelist' in record:
+            changelist.checked(record['changelist'], binding.scope)
+        if data != batch_manifest.encode(record):
             raise ValueError('Noncanonical manifest')
         if (type(record['repository_id']) is not int or record['repository_id'] != 1306396623
                 or any(type(record[k]) is not int for k in ('run','attempt','build'))

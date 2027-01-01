@@ -2009,6 +2009,7 @@ jobs:
           sparse-checkout: |
             tools
             sdk
+            docs/release-notes
           path: w${{ github.run_id }}
       - id: retry_source
         if: steps.checkout_source.outcome == 'failure'

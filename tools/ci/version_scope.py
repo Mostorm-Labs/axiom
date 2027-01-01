@@ -4,6 +4,11 @@ from pathlib import Path
 import re
 import subprocess
 
+if __package__:
+    from . import changelist
+else:
+    import changelist  # trusted tools/ci archive, without importing PR code
+
 MCP = "packages/axiom-mcp/"
 RN = "@mostorm/axiom-react-native"
 WEB = "@mostorm/axiom"
@@ -116,7 +121,23 @@ def reconstructed(paths, old, new, *, patch_only=False):
             return set()
         if mcp[0] != mcp[1] and not SERVER - {MCP + "test/headless-browser.test.mjs"} <= files:
             return set()
-        for path in files:
+        # Historical PR evidence predates release notes. New SDK bumps must
+        # add exactly one regular, canonical note and the complete sync.
+        note = changelist.path(sdk[1])
+        if sdk[0] != sdk[1] and (note in paths or changelist.git(
+                "ls-tree", "--name-only", old, "--", "tools/ci/changelist.py") == b"tools/ci/changelist.py\n"):
+            if (set(paths) != files | {note} or changelist.git("ls-tree", old, "--", note)
+                    or mcp[0] != mcp[1]):
+                return set()
+            reviewed = changelist.at(new, sdk[1])
+            changelist.ancestor(reviewed.base, reviewed.source)
+            changelist.ancestor(reviewed.source, old)
+            for path in CANDIDATES - files:
+                source = blob(old, path)
+                if render(path, source, sdk, mcp) != source:
+                    return set()
+            files.add(note)
+        for path in files - {note}:
             source = blob(old, path)
             expected = render(path, source, sdk, mcp)
             actual = blob(new, path)

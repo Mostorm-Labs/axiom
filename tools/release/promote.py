@@ -171,6 +171,8 @@ def main():
             require(trusted_run.ancestor(api, prior_sha, sha))
         else:
             require(not tags)
+        from tools.release import changelist
+        changelist.check_candidate(sha, version, scope, previous)
         decision, _ = candidate_state.next_candidate(previous,name,sha,prior_failed=previous is not None)
         coordinates(sha,version,scope)
         push_pair(REMOTE,sha,name,decision.encode(),decision)

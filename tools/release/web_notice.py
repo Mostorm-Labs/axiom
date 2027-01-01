@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 
+from tools.ci import changelist
 from tools.release import (github_read, notification_guard, notification_status, recovery_state,
                            tag_admission, trusted_run, version_release, web_formal, wecom_release)
 
@@ -19,7 +20,7 @@ def require(ok):
         raise ValueError('Unverified Web notification')
 
 
-def publication(run_id, api, *, recovery):
+def publication(run_id, api, *, recovery, package_digest=None):
     require(isinstance(run_id, str) and re.fullmatch('[1-9][0-9]*', run_id))
     run = api('actions/runs/' + run_id)
     if run.get('path') == '.github/workflows/web-delivery.yml':
@@ -47,7 +48,24 @@ def publication(run_id, api, *, recovery):
         jobs = recovery_state.items(api, f'actions/runs/{run_id}/attempts/{attempt}/jobs', 'jobs')
         candidate_run.job_success(jobs, 'Publish Web candidate',
             ['Publish and read back original Web package', 'Remove Web delivery staging'], run)
-        return dict(run=winner.run, sha=sha, build=winner.build, version=winner.version)
+        identity = dict(run=winner.run, sha=sha, build=winner.build, version=winner.version)
+        # Unlike full delivery, notification-only Web recovery remains usable
+        # after Actions artifacts expire. Authenticate the original Git blob
+        # and the tarball receipt against the immutable promotion digest.
+        notes = changelist.at(sha, winner.version, 'web', historical=True)
+        if notes:
+            from tools.release import candidate_npm
+            # Only recovery has checks:read. The normal notifier already
+            # verified the tarball digest in candidate_run.inspect().
+            if recovery:
+                jobs = recovery_state.items(api, f'actions/runs/{winner.run}/attempts/1/jobs', 'jobs')
+                producer, _ = candidate_run.web_job(jobs, original, full=False)
+                package_digest = candidate_run.web_digest(api, producer)
+            require(isinstance(package_digest, str) and re.fullmatch('[0-9a-f]{64}', package_digest))
+            data = candidate_npm.web_manifest(winner.candidate, sha, winner.run, winner.build, package_digest, notes.body)
+            require(hashlib.sha256(data).hexdigest() == winner.manifest_sha256)
+            identity['changelist'] = notes.body
+        return identity
     sha, build = run['head_sha'], run['run_number']
     require(run['id'] == int(run_id) and run['run_attempt'] == 1
             and run['path'] == web_formal.WORKFLOW and run['event'] == 'workflow_dispatch'
@@ -83,16 +101,13 @@ def publication(run_id, api, *, recovery):
 
 
 def claim_context(identity):
-    digest = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    batch = {key:identity[key] for key in ('sha', 'version', 'build', 'run')}
+    digest = hashlib.sha256(json.dumps(batch, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return 'axiom-release-notification/' + digest
 
 
 def message(identity):
-    revision, version, build, run = (identity[k] for k in ('sha', 'version', 'build', 'run'))
-    return (f'**Axiom Web SDK {version} 正式发布（仅 Web）**\n\n'
-        f'`npm install @mostorm/axiom@{version} --registry=https://npm.nearhub.cc/` · '
-        f'[发布记录]({wecom_release.REPO_URL}/actions/runs/{run})\n'
-        f'构建号 {build} · 源码 [{revision[:12]}]({wecom_release.REPO_URL}/commit/{revision})')
+    return wecom_release.formal_message(identity, 'web')
 
 
 def deliver(identity, store, operation, send):

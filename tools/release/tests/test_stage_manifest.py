@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools.release import package_inventory, stage_manifest
 
@@ -41,6 +42,18 @@ class StageManifest(unittest.TestCase):
     def test_later_attempt_is_recorded_in_manifest(self):
         output = stage_manifest.stage(self.env | {'GITHUB_RUN_ATTEMPT':'2'})
         self.assertEqual(json.loads(output.read_text())['attempt'], 2)
+
+    def test_stage_only_reads_the_exact_candidate_and_fails_closed_on_missing_notes(self):
+        env = self.env | {'GITHUB_REF':'refs/tags/v3.1.0-rc.2'}
+        with patch.object(stage_manifest.changelist, 'at') as read:
+            read.side_effect = ValueError('missing notes')
+            with self.assertRaises(ValueError):
+                stage_manifest.stage(env)
+            read.side_effect = None
+            read.return_value.body = '**新增**\n- Web 支持手势。'
+            data = json.loads(stage_manifest.stage(env).read_bytes())
+            read.assert_called_with('a'*40, '3.1.0', 'full')
+            self.assertEqual(data['changelist'], read.return_value.body)
 
     def test_shadow_workflow_places_manifest_after_verification_without_secrets(self):
         workflow = Path(stage_manifest.__file__).resolve().parents[2] / '.github/workflows/sdk-execute.yml'

@@ -3,6 +3,7 @@
 The workflow supplies only already-verified digest output; no signing key or
 publication credential is needed. This shadow step does not publish anything.
 """
+from tools.ci import changelist
 from tools.release import candidate_refs
 import json
 import os
@@ -30,6 +31,8 @@ def stage(environ):
                     actor_id=int(environ['GITHUB_ACTOR_ID']), triggering_actor=environ['GITHUB_TRIGGERING_ACTOR'],
                     authorized=True, attempt=attempt, run=run, build=build, sha=sha,
                     main_contains_sha=True, tag_sha=sha, ref=ref, version=version)
+    if '-rc.' in ref:
+        identity['changelist'] = changelist.at(sha, version, 'full').body
     delivery = json.loads(environ['DELIVERY_FILES'])
     expected = package_inventory.EXPECTED | {'SHA256SUMS', 'release.json'}
     source = delivery['files']

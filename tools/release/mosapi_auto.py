@@ -59,7 +59,7 @@ def validate(*, source_run, source_attempt, publisher_run, publisher_attempt, ap
     if '-rc.' in tag:
         if original['conclusion'] != 'success' or source_run == publisher_run:
             raise ValueError('Expected a promoted candidate')
-        candidate_refs.check_origin(identity,api)
+        winner = candidate_refs.check_origin(identity,api)
         tag = candidate_refs.release_tag(identity)
     else:
         version_pr_evidence(identity, api)
@@ -68,6 +68,17 @@ def validate(*, source_run, source_attempt, publisher_run, publisher_attempt, ap
         raise ValueError('Invalid published release')
     assets = recovery_state.items(api, 'releases/'+str(release['id'])+'/assets')
     release = dict(release, assets=assets)
+    if '-rc.' in identity['ref']:
+        # This listener runs on main. Use the original public manifest, not
+        # the checkout or current release history. verify() also authenticates
+        # the same bytes against the original verification job.
+        entry, = [item for item in assets if item['name'] == batch_manifest.NAME]
+        raw = asset_bytes(entry['id'])
+        if not 0 < len(raw) <= 65536 or hashlib.sha256(raw).hexdigest() != winner.manifest_sha256:
+            raise ValueError('Wrong MosAPI batch manifest')
+        identity = batch_manifest.with_notes(identity, json.loads(raw))
+        if release['body'] != batch_manifest.release_body(identity, raw):
+            raise ValueError('Published release notes differ from the candidate')
     expected = package_inventory.EXPECTED | {'SHA256SUMS','release.json'}
     files = {}
     for name in expected:
@@ -181,7 +192,9 @@ def main(environ):
         recovery_state.tag_ref(identity, reader.api)
         (folder/'sha').write_text(identity['sha'])
         (folder/'tag').write_text(tag)
-        (folder/'automatic').write_text('true')
+        receipt = dict(body_sha256=mosapi.digest(release['body'].encode()), changelist=identity['changelist']) \
+            if 'changelist' in identity else True
+        (folder/'automatic').write_text(json.dumps(receipt))
         if environ.get('GITHUB_OUTPUT'):
             with open(environ['GITHUB_OUTPUT'],'a') as output:
                 print('ready=true\nautomatic=true\ntag='+tag, file=output)

@@ -12,6 +12,7 @@ import re
 import stat
 import zipfile
 
+from tools.ci import changelist
 from tools.release import artifact_inventory, parallel_policy
 
 NAME = 'axiom-release-batch.json'
@@ -35,10 +36,24 @@ def marker(data):
 def release_body(identity, data):
     if not parallel_policy.valid_identity(identity):
         raise ValueError('Invalid release identity')
-    return (f"Axiom SDK {identity['version']}.{identity['build']}\n\n"
+    return ((identity['changelist'] + '\n\n' if 'changelist' in identity else '') +
+            f"Axiom SDK {identity['version']}.{identity['build']}\n\n"
             f"Source commit: `{identity['sha']}`\n\n"
             f"[Verified workflow run](https://github.com/Mostorm-Labs/axiom/actions/runs/{identity['run']})\n\n"
             + marker(data) + '\n')
+
+
+def with_notes(identity, record):
+    """Copy only the reviewed text. Existing byte-for-byte batch checks authenticate it."""
+    if 'changelist' not in record:
+        return identity
+    if '-rc.' not in identity['ref']:
+        raise ValueError('Unexpected candidate notes on a historical release')
+    return dict(identity, changelist=changelist.checked(record['changelist'], 'full'))
+
+
+def encode(record):
+    return (json.dumps(record, sort_keys=True, separators=(',', ':')) + '\n').encode('utf-8')
 
 
 def contents(identity, digests, expected):
@@ -51,7 +66,9 @@ def contents(identity, digests, expected):
     record = {'repository_id': 1306396623, 'run': identity['run'], 'attempt': identity['attempt'],
               'sha': identity['sha'], 'ref': identity['ref'], 'build': identity['build'],
               'digests': digests}
-    return (json.dumps(record, sort_keys=True, separators=(',', ':')) + '\n').encode('utf-8')
+    if 'changelist' in identity:
+        record['changelist'] = with_notes(identity, identity)['changelist']
+    return encode(record)
 
 
 def verify(*, identity, digests, expected, job, artifact, receipt, download, release_asset):

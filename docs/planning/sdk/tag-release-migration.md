@@ -9,6 +9,14 @@ reviewed commit on main that contains this workflow. Keep the ordinary version
 PR for synchronized version changes. A release uses the selected tree and
 its actual checks. It does not need the old PR's merge or check history.
 
+Prepare the [reviewed Chinese changelist](../../sdk-version-pr.md) with the
+version PR. The candidate uses the exact Git blob from its selected commit
+and retains its canonical body in the verified batch manifest. The operator
+checks the previous publication and highlights any further product changes
+before a new candidate. Review those changes and amend the same file if needed.
+The promotion and recovery paths never refresh the baseline or call an AI.
+Legacy manifests and notification claims keep their original format.
+
 Choose **one** scope per available npm version. For the full release:
 
 ```sh
@@ -203,6 +211,9 @@ Use the formal Web **delivery** run ID as `source_run` or the historical Web
 publication run ID for a pre-migration release that supported notices.
 The workflow verifies the publisher's readback and reuses the original
 candidate notification claim, install command, Build and run link. Use
+the original candidate source and Web package digest recorded by its build
+to verify the Web changelist against the promoted manifest digest even after
+artifact expiry. This check requires no additional publication permissions. Use
 `delivered` or `not-delivered` only after confirming an ambiguous response,
 then `notify` only if delivery is still outstanding. This cannot upload
 a package. Legacy Web preview and historical recovery stay separate.

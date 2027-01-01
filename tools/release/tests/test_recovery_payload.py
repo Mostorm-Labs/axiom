@@ -1,5 +1,8 @@
 import copy
+import hashlib
+import io
 import unittest
+import zipfile
 
 from tools.release import batch_manifest, recovery_payload
 from tools.release.tests import test_auto_github as _fixture_test_auto_github
@@ -43,6 +46,29 @@ class RecoveryPayloadTests(unittest.TestCase):
         self.assertTrue(payload['artifacts']['web'].startswith('100:'))
         self.assertTrue(metadata.startswith('103:'))
         self.assertEqual(self.collect(include_mcp=True)[0]['files']['axiom-mcp.tgz'], 'e'*64)
+
+    def test_recovered_text_is_taken_from_verified_original_bytes(self):
+        world = self.world
+        world.identity['ref'] += '-rc.1'
+        for fact in world.facts.values():
+            fact.update(ref=world.identity['ref'])
+        body = '**新增**\n- Web 支持画布缩放。'
+        original = dict(world.identity, changelist=body)
+        data = batch_manifest.contents(original, world.digests, set(world.digests))
+        def pack(contents):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, 'w') as archive:
+                archive.writestr(batch_manifest.NAME, contents)
+            return out.getvalue()
+        world.archive = pack(data)
+        self.artifacts[7]['digest'] = 'sha256:' + hashlib.sha256(world.archive).hexdigest()
+        payload, _ = self.collect()
+        self.assertEqual(payload['changelist'], body)
+        self.assertEqual(batch_manifest.with_notes(world.identity, payload), original)
+        self.assertNotIn('changelist', world.identity)
+        world.archive = pack(data.replace(b'Web', b'APP'))
+        with self.assertRaises(ValueError):
+            self.collect()
 
     def test_missing_expired_cross_attempt_and_ambiguous_mcp_fail(self):
         for number, change in ((100, {'expired':True}), (101, {'name':'axiom-42-2-windows'}),
