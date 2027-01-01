@@ -1,5 +1,6 @@
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/semantic/compact_stroke.hpp"
+#include "../../interaction/src/cpu_pending_erase_state.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
@@ -19,6 +20,11 @@ void operator delete[](void* p)noexcept{std::free(p);}
 namespace canvas::ink_playground {
 class InkPlaygroundHistoryTestAccess {
 public:
+ static bool bindEraseQueue(interaction::CanvasEditingRuntime& r,std::array<std::uint64_t,4> basis){
+   if (!r.bindPendingErase(basis,1)) return false;
+   r.cpuPending_->native=true;
+   return true;
+ }
  static std::size_t records(const interaction::CanvasEditingRuntime& r){return std::count_if(r.displayRecords_.begin(),r.displayRecords_.end(),[](const auto& x){return x.serial!=0;});}
  static std::size_t history(const interaction::CanvasEditingRuntime& r){return r.history_.size();}
  static std::size_t covered(const interaction::CanvasEditingRuntime& r){return std::count_if(r.displayRecords_.begin(),r.displayRecords_.end(),[](const auto& x){return x.serial&&x.covered;});}

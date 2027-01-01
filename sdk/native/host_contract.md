@@ -342,12 +342,16 @@ The owner-thread Session command `touchPolicy` uses `action` values `read`,
 `set`, and `reset`. A set includes a `policy` object, for example:
 
 ```json
-{"command":"touchPolicy","action":"set","policy":{"penFingerMode":"separated","palmMode":"smartEraser"}}
+{"command":"touchPolicy","action":"set","policy":{"penFingerMode":"separated","palmMode":"smartEraser","palmEraser":{"mode":"object"}}}
 ```
 
 The response value is a complete per-Runtime configuration. The default is
 `unified` and `off`; nested `stylusThreshold`, `palmThreshold`, and `palmEraser`
-values use screen logical pixels. Updates affect subsequent contacts and are
+dimensions use screen logical pixels. The optional `palmEraser.mode` accepts
+`object` (delete whole writable ink strokes), `partial` (clip the swept area),
+or `followTool` (initial/reset default, resolve the eraser preference at each
+palm Down). Patches preserve omitted fields. This applies only to smart palms
+while drawing and never changes the selected tool or its settings. Updates affect subsequent contacts and are
 not persisted or synchronized. The Runtime recognizes system pens first;
 missing or ambiguous contact sizes do not authorize palm erase. The Windows
 pointer-message adapter checks `TOUCH_MASK_CONTACTAREA`; the Windows Ink

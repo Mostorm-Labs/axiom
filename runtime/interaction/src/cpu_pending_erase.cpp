@@ -280,7 +280,7 @@ void CanvasEditingRuntime::failCpuPendingExecutor()noexcept{
  if(cpuPending_){cpuPending_->unavailable=true;cpuPending_->executorSuspended=false;cpuPending_->error="CPU_PENDING_EXECUTOR_UNAVAILABLE";}
 }
 bool CanvasEditingRuntime::reserveCpuPendingContact(std::uint64_t session,double radius,
- const std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash>* allowed)noexcept{
+ const std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash>* allowed,bool objectErase)noexcept{
  if(!cpuPending_||!cpuPending_->enabled||(toolMode_!=ToolMode::kPartialEraser&&!allowed))return true;
  if(allowed&&allowed->size()>4096)return false;
  if(pendingHistoryBarrier())return false;
@@ -308,6 +308,7 @@ bool CanvasEditingRuntime::reserveCpuPendingContact(std::uint64_t session,double
  }
  try{
   auto p=std::make_unique<CpuPendingEraseState::Intent>();p->activeSerial=++cpuPending_->nextActive;p->session=session;p->key=displayInputKey_;p->radius=radius>0?radius:eraserDiameterLogicalPx_*.5;p->traceGrant=grant;p->grantExecutor=cpuPending_->executor;p->candidateCapacity=candidateCapacity;
+  p->objectErase=objectErase;
   if(allowed){p->restrictTargets=true;p->permissionRevision=multiSelectionPermissionRevision_;p->allowedTargets.assign(allowed->begin(),allowed->end());}
   eraserTraces_.at(session).reserve(traceLimit);*slot=std::move(p);return true;
  }catch(...){(void)releaseCpuWorkerGrant(cpuPending_->executor,grant);return false;}
@@ -571,11 +572,11 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
    // exact commit path at the queue head with the radius frozen at Down.
    const auto fallbackForCapacity = [&] {
     if (!state.native && !hasLegacyStroke(sceneCoordinator_->runtimeScene(), sceneRevision(), state)) return false;
-    auto items = partialEraseTargets(p->trace, p->radius, true);
+    auto items = partialEraseTargets(p->trace, p->radius, true, false, nullptr, nullptr, p->objectErase);
     if (items && p->restrictTargets) std::erase_if(*items,[&](const auto& item){return !p->admits(item.object_id);});
     const bool hasHits = items && !items->empty();
     state.headApplying = true;
-    const bool ok = items && commitPartialEraseItems(p->session, std::move(*items));
+    const bool ok = items && commitEraseItems(p->session, std::move(*items), p->objectErase);
     state.headApplying = false;
     if (!ok) state.error = "PENDING_CAPACITY_FALLBACK_FAILED";
     else if (hasHits) ++state.committed;
@@ -847,7 +848,9 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
       retire(true);
       return;
      }
-     if (hit != render::SelectionGeometryHit::kMiss) {
+     if (hit != render::SelectionGeometryHit::kMiss &&
+         (!p->objectErase || hit == render::SelectionGeometryHit::kHit ||
+          palmMaterialHit(*current,p->trace,p->radius))) {
       p->proofs.push_back(*current);
       p->hitOrder.push_back(p->next);
       p->hits.push_back(projection.enabled() ? projection.hit(*current, query) :
@@ -869,6 +872,17 @@ void CanvasEditingRuntime::serviceCpuPendingEraseStep(std::chrono::steady_clock:
    for(const auto& proof:p->proofs){const auto* current=sceneCoordinator_->runtimeScene().find(proof.objectId);
     if(!current||!sameEraseBasis(*current,proof)||!textWritable(proof.objectId)){state.error="PENDING_COMMIT_BASIS_STALE";retire(true);return;}}
    if(p->hits.empty()){++state.noops;cancelDisplay(p->session,DisplayKind::kErase);retire(false);return;}
+   if (p->objectErase) {
+    // Exact hits have passed the same eligibility and stale-basis checks as masks.
+    // Use the ordinary delete transaction and its restore inverse at queue head.
+    state.headApplying = true;
+    const bool ok = commitEraseItems(p->session, std::move(p->hits), true);
+    state.headApplying = false;
+    if (ok) ++state.committed;
+    else state.error = "PENDING_OBJECT_ERASE_FAILED";
+    retire(!ok, ok);
+    return;
+   }
    // Restore canonical order before allocating mask IDs. Reuse the completed
    // candidate bitmap for dense ranks and permute only the out-of-order hits.
    if (!std::is_sorted(p->hitOrder.begin(), p->hitOrder.end())) {

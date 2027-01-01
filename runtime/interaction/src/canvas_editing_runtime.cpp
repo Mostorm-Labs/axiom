@@ -865,6 +865,7 @@ bool CanvasEditingRuntime::setTouchPolicy(const TouchPolicy& policy) noexcept {
   const auto valid = [](float v) { return std::isfinite(v) && v > 0; };
   if (std::this_thread::get_id() != ownerThread_ || closed_ ||
       static_cast<unsigned>(policy.penFingerMode) > static_cast<unsigned>(PenFingerMode::kSeparated) ||
+      static_cast<unsigned>(policy.palmEraserMode) > static_cast<unsigned>(PalmEraserMode::kObject) ||
       static_cast<unsigned>(policy.palmMode) > static_cast<unsigned>(PalmMode::kSmartEraser) ||
       !valid(policy.stylusWidth) || !valid(policy.stylusHeight) ||
       !valid(policy.palmWidth) || !valid(policy.palmHeight) ||
@@ -921,12 +922,9 @@ bool CanvasEditingRuntime::commitPalm(TouchContact& contact) noexcept {
     // local edits. The live brush remains a separate session and preview.
     if (freezeCpuPendingContact(contact.session)) {contact.session=0;return true;}
     if (!competingCanonicalAdmission() || !recoverHistoryScene()) return false;
-    auto masks = partialEraseTargets(contact.trace, contact.radius, true, false, nullptr, &contact.eligible);
+    auto masks = partialEraseTargets(contact.trace, contact.radius, true, false, nullptr, &contact.eligible, contact.objectErase);
     if (!masks) return false;
-    std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash> hits;
-    for (const auto& item : *masks) hits.insert(item.object_id);
-    const auto session=contact.session;
-    const bool ok=applyEraserCommit(session, std::move(hits), std::move(masks), false);
+    const bool ok=commitEraseItems(contact.session, std::move(*masks), contact.objectErase);
     if (ok) contact.session=0;
     return ok;
   } catch (const std::bad_alloc&) { return false; }
@@ -992,6 +990,9 @@ bool CanvasEditingRuntime::routeTouchPolicy(input::PointerSample& sample, bool& 
           for (const auto id : semanticObjects_.inkStrokeIds()) contact.eligible.insert(id);
           const auto scale=viewportController_->state().scale;
           if (!(scale>0) || nextPalmSession_==UINT64_MAX) return false;
+          // Snapshot the tool preference at Down, including for queued commits.
+          contact.objectErase = contact.policy.palmEraserMode == PalmEraserMode::kObject ||
+              (contact.policy.palmEraserMode == PalmEraserMode::kFollowTool && eraserMode_ == 1U);
           contact.radius=contact.policy.eraserSize*.5/scale;
           contact.session=nextPalmSession_++;
           const auto world=viewportController_->viewToContent(sample.x,sample.y);
@@ -1001,7 +1002,7 @@ bool CanvasEditingRuntime::routeTouchPolicy(input::PointerSample& sample, bool& 
           const auto* display=reserveDisplay(contact.session,DisplayKind::kErase);
           if (display) {
             eraserTraces_[contact.session]=contact.trace;
-            if (!reserveCpuPendingContact(contact.session,contact.radius,&contact.eligible)) {
+            if (!reserveCpuPendingContact(contact.session,contact.radius,&contact.eligible,contact.objectErase)) {
               eraserTraces_.erase(contact.session);cancelDisplay(contact.session,DisplayKind::kErase);
               contact.session=0;contact.action=TouchAction::kIgnored;
             }
@@ -4873,10 +4874,10 @@ bool CanvasEditingRuntime::eraserFinish(std::uint64_t pointerId) noexcept {
   }
 }
 
-bool CanvasEditingRuntime::commitPartialEraseItems(std::uint64_t session,std::vector<semantic::EraseMaskAddItem> items)noexcept{
+bool CanvasEditingRuntime::commitEraseItems(std::uint64_t session,std::vector<semantic::EraseMaskAddItem> items,bool objectErase)noexcept{
  try{std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash> hits;
  for(const auto& item:items)hits.insert(item.object_id);
- return applyEraserCommit(session,std::move(hits),std::move(items),false);
+ return applyEraserCommit(session,std::move(hits),std::move(items),objectErase);
  }catch(...){return false;}
 }
 bool CanvasEditingRuntime::applyEraserCommit(std::uint64_t pointerId,

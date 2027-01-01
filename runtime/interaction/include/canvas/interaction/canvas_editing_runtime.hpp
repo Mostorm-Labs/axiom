@@ -859,12 +859,13 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
                                  bool continuation)noexcept;
   bool bindPendingErase(std::array<std::uint64_t,4>,std::uint64_t) noexcept;
   bool reserveCpuPendingContact(std::uint64_t, double radius = -1,
-      const std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>* eligible = nullptr) noexcept;
+      const std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>* eligible = nullptr,
+      bool objectErase = false) noexcept;
   bool freezeCpuPendingContact(std::uint64_t)noexcept;
   void cancelCpuPendingContact(std::uint64_t)noexcept;
   bool applyEraserCommit(std::uint64_t,std::unordered_set<foundation::ObjectId,foundation::ObjectIdHash>,
       std::optional<std::vector<semantic::EraseMaskAddItem>>,bool)noexcept;
-  bool commitPartialEraseItems(std::uint64_t,std::vector<semantic::EraseMaskAddItem>)noexcept;
+  bool commitEraseItems(std::uint64_t,std::vector<semantic::EraseMaskAddItem>,bool objectErase)noexcept;
   std::shared_ptr<CpuPendingEraseState> cpuPending_;
   std::optional<RuntimeSceneRecord> editingPendingBasis_;
   [[nodiscard]] bool prepareExplicitIntentInternal(std::span<const semantic::Operation>, bool);
@@ -916,7 +917,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   std::optional<semantic::ObjectRecord> textPresentation();
   bool expandShapeLabel(semantic::ObjectId);
   bool textClosed() const noexcept override { return closed_; }
-  [[nodiscard]] std::optional<std::vector<semantic::EraseMaskAddItem>> partialEraseTargets(std::span<const foundation::WorldPoint>, double radius, bool exactHit, bool rejectReadOnly = false, bool* locked = nullptr, const std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>* eligible = nullptr) const;
+  [[nodiscard]] std::optional<std::vector<semantic::EraseMaskAddItem>> partialEraseTargets(std::span<const foundation::WorldPoint>, double radius, bool exactHit, bool rejectReadOnly = false, bool* locked = nullptr, const std::unordered_set<foundation::ObjectId, foundation::ObjectIdHash>* eligible = nullptr, bool objectErase = false) const;
+  bool palmMaterialHit(const RuntimeSceneRecord&, std::span<const foundation::WorldPoint>, double radius) const noexcept;
   [[nodiscard]] bool applyPartialErasePreview(render::ReferenceDrawList&) const;
   [[nodiscard]] bool appendPartialEraseMasks(std::span<render::ReferenceTraversalEntry>) const;
   bool textWritable(semantic::ObjectId) const noexcept override;
@@ -978,6 +980,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   enum class TouchAction : std::uint8_t { kNormal, kPen, kFinger, kPan, kMoveObject, kPalm, kIgnored };
   struct TouchContact final {
     TouchAction action = TouchAction::kNormal;
+    bool objectErase = false;
     TouchPolicy policy{};
     input::PointerKey key{};
     std::uint64_t session = 0, permissionRevision = 0;
