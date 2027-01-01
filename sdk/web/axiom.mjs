@@ -1180,7 +1180,7 @@ export async function createRuntime({mount, documentId, restore, initialResource
       setConnectorRouting:options=>{let args;try{args=structuredClone(options);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('connector',{...args,action:'routing'}),false);},
       readConnector:objectId=>call('connector',{action:'read',...(objectId?{objectId}:{})}).value,
       createSticky:options=>{let args;try{if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['objectId','size','x','y','preserveSelection'].includes(k)))throw new AxiomError('INVALID_ARGUMENT');args=structuredClone(options);}catch(error){return Promise.reject(new AxiomError('INVALID_ARGUMENT',String(error)));}return enqueue(()=>call('sticky',{...args,action:'create',objectId:args.objectId??newId()}),!args.preserveSelection);},readSelectedSticky:()=>call('sticky',{action:'read'}).value,
-      captureSnapshot:metadata=>enqueue(()=>{const result=call('snapshot',metadata);return {...result,bytes:module.HEAPU8.slice(module._axiom_js_bytes(),module._axiom_js_bytes()+module._axiom_js_size())};}),
+      captureSnapshot:metadata=>enqueue(()=>{const result=call('snapshot',metadata);return {...result,bytes:module.HEAPU8.slice(module._axiom_js_bytes(),module._axiom_js_bytes()+module._axiom_js_size())};},false,false),
       applyRemoteOperation:bytes=>enqueue(()=>call('remote',{},bytes)),
       applyReplayOperation:bytes=>enqueue(()=>call('replay',{},bytes)),
       applyReplayOperations:packets=>enqueue(()=>call('replayBatch',{packets:packets.map(p=>({operationId:p.operationId,bytes:Array.from(p.bytes)}))}).value),

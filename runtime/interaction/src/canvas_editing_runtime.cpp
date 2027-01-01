@@ -3076,7 +3076,7 @@ semantic::ApplyResult CanvasEditingRuntime::applyExternalOperation(
 
 bool CanvasEditingRuntime::setDocumentBackground(const foundation::DocumentBackground& value) {
   if (!foundation::validDocumentBackground(value) || !competingCanonicalAdmission() ||
-      explicitIntentActive_ || !historySceneReady() || !snapshotCaptureReady() ||
+      explicitIntentActive_ || !sceneAndInputIdle() ||
       (interaction_->textSession() &&
        interaction_->textSession()->read().phase != runtime::TextPhase::kClosed)) return false;
   if (semanticObjects_.documentBackground() == value) return true;
@@ -3087,7 +3087,7 @@ bool CanvasEditingRuntime::setDocumentBackground(const foundation::DocumentBackg
 
 bool CanvasEditingRuntime::initializeDocumentBackground(const foundation::DocumentBackground& value) {
   if (!editingAllowed() || !foundation::validDocumentBackground(value) || !textReady() || explicitIntentActive_ ||
-      !snapshotCaptureReady() || history_.size()!=0 || semanticObjects_.size()!=0 ||
+      history_.size()!=0 || semanticObjects_.size()!=0 ||
       semanticObjects_.documentBackground()!=foundation::DocumentBackground{}) return false;
   if (value==semanticObjects_.documentBackground()) return true;
   semantic::Operation operation{allocateOperationId(), documentId_, 1, 1,
@@ -3108,9 +3108,13 @@ bool CanvasEditingRuntime::initializeDocumentBackground(const foundation::Docume
   return true;
 }
 
-bool CanvasEditingRuntime::canonicalWriteAdmission() const noexcept {
-  return editingAllowed() && !closed_ && !surfaceTransitionActive_ && surface_.available &&
+bool CanvasEditingRuntime::canonicalAccessReady() const noexcept {
+  return !closed_ && !surfaceTransitionActive_ && surface_.available &&
          std::this_thread::get_id() == ownerThread_ && !publicationCallbackActive_;
+}
+
+bool CanvasEditingRuntime::canonicalWriteAdmission() const noexcept {
+  return editingAllowed() && canonicalAccessReady();
 }
 
 bool CanvasEditingRuntime::beginExplicitIntent() noexcept {
@@ -3264,9 +3268,19 @@ bool CanvasEditingRuntime::submitHistoryIntent(std::span<const semantic::Operati
   return true;
 }
 
+bool CanvasEditingRuntime::sceneAndInputIdle() const noexcept {
+  return historySceneReady() && brushSessions_.empty() && eraserTraces_.empty() &&
+         keyedStrokeIds_.empty() && creations_.empty() && !textCreation_ && panPointers_.empty() &&
+         dispatchRuntime_.activeCount() == 0 && !selectionTransformActive() && !tableResize_;
+}
+
+bool CanvasEditingRuntime::snapshotCaptureReady() const noexcept {
+  // A snapshot reads committed state. Only the writer applying the pending head can enter mid-apply.
+  return canonicalAccessReady() && !cpuPendingBusy() && sceneAndInputIdle();
+}
+
 bool CanvasEditingRuntime::textReady() const noexcept {
-  return competingCanonicalAdmission() && historySceneReady() && brushSessions_.empty() && eraserTraces_.empty() && keyedStrokeIds_.empty() &&
-         creations_.empty() && !textCreation_ && panPointers_.empty() && dispatchRuntime_.activeCount()==0 && !selectionTransformActive() && !tableResize_;
+  return competingCanonicalAdmission() && sceneAndInputIdle();
 }
 bool CanvasEditingRuntime::textWritable(semantic::ObjectId id) const noexcept {
   const auto* text=interaction_ ? interaction_->textSession() : nullptr;
