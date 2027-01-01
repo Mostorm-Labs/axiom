@@ -44,6 +44,7 @@ class TextBoundsCompiler final : public ISemanticSceneCompiler {
             // Resource generations can advance derived bounds without changing
             // canonical state. Only the published Scene owns that before image.
             const auto published=scene_.read();
+            std::size_t maskIndex = 0;
             for(auto& mutation:result.value().mutations) {
                 if(mutation.before && mutation.before->kind==SceneObjectKind::kRichText)
                     if(const auto* before=published.find(mutation.objectId))
@@ -64,8 +65,15 @@ class TextBoundsCompiler final : public ISemanticSceneCompiler {
                             mutation.after->orderKey = SceneOrderKey(source->hierarchyOrder);
                         }
                     }
-                    contribute(*mutation.after);
+                    // The mask projection copies the same row into the changed
+                    // list and the next projection. A compiler may skip or
+                    // reorder mutations, so require the complete object ID.
+                    const auto* prepared = maskOnlyVerified_ && maskIndex < affected_.size() &&
+                            affected_[maskIndex].objectId == mutation.after->objectId
+                        ? &affected_[maskIndex] : nullptr;
+                    contribute(*mutation.after, prepared);
                 }
+                ++maskIndex;
             }
             // Derived changes belong to the same atomic scene publication,
             // never to the canonical Operation or its undo history.
@@ -124,9 +132,9 @@ class TextBoundsCompiler final : public ISemanticSceneCompiler {
         return result;
     }
   private:
-    void contribute(SceneRecord& record) const {
-        if(const auto* source=projection_.find(record.objectId);source && source->textLayout)
-            record.worldBounds=source->worldBounds;
+    void contribute(SceneRecord& record, const RuntimeSceneRecord* prepared = nullptr) const {
+        const auto* source = prepared ? prepared : projection_.find(record.objectId);
+        if (source && source->textLayout) record.worldBounds = source->worldBounds;
     }
     const ISemanticSceneCompiler& delegate_; const RuntimeSceneProjection& projection_;
     const Scene& scene_; SceneRevision before_;
