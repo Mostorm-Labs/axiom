@@ -19,6 +19,67 @@ test('accepts exact successful same-run proof',async()=>{
   const args=fixture()
   assert.equal(await wait(args),['common',42,1,sha,ref].join(':'))
 })
+function fetchError(status=500, method='GET') {
+  return Object.assign(new Error('fetch failed'), {name:'HttpError',status,request:{method}})
+}
+test('a transient jobs GET discards the partial list and starts at the live run',async()=>{
+  const tag='v2.13.0-rc.1'
+  const args=fixture({runChange:{head_branch:tag}})
+  args.auto=true
+  args.context={...context,ref:'refs/tags/'+tag}
+  const actions=args.github.rest.actions, original=actions.getWorkflowRun
+  const reads=[]
+  args.sleep=async ms=>reads.push(ms)
+  actions.getWorkflowRun=async query=>{reads.push('run');return original(query)}
+  let interrupted=false
+  actions.listJobsForWorkflowRunAttempt=async({page})=>{
+    reads.push(page)
+    if (page===2) {interrupted=true;throw fetchError()}
+    if (interrupted) return {data:{total_count:1,jobs:[job]}}
+    const jobs=Array.from({length:100},(_,id)=>({id,name:'other'}))
+    return {data:{total_count:101,jobs}}
+  }
+  assert.equal(await wait(args),['common',42,1,sha,args.context.ref].join(':'))
+  assert.deepEqual(reads,['run',1,2,2000,'run',1,'run'])
+})
+test('transient reads share a bounded budget across endpoints and polls',async()=>{
+  const args=fixture()
+  const delays=[]
+  args.sleep=async ms=>delays.push(ms)
+  let reads=0
+  args.github.rest.actions.listJobsForWorkflowRunAttempt=async()=>{
+    if (++reads===1) throw fetchError(503)
+    return {data:{total_count:1,jobs:[reads===2 ? {...job,status:'queued'} : job]}}
+  }
+  args.github.rest.repos.getCommit=async()=>{throw fetchError(502)}
+  await assert.rejects(wait(args),/fetch failed/)
+  assert.equal(reads,4)
+  assert.deepEqual(delays,[2000,30000,5000])
+})
+test('lost final GET cannot reuse a prior proof after cancellation or failed regression',async()=>{
+  for (const cancelled of [true,false]) {
+    const args=fixture()
+    args.sleep=async ms=>assert.equal(ms,2000)
+    let reads=0
+    args.github.rest.actions.getWorkflowRun=async()=>{
+      if (++reads===2) throw fetchError()
+      return {data:reads>2 && cancelled ? {...run,status:'completed'} : run}
+    }
+    args.github.rest.actions.listJobsForWorkflowRunAttempt=async()=>({
+      data:{total_count:1,jobs:[reads>2 ? {...job,conclusion:'failure'} : job]}})
+    await assert.rejects(wait(args),cancelled ? /no longer matches/ : /Regression failed/)
+    assert.equal(reads,3)
+  }
+})
+test('permanent, unclassified and non-GET errors never retry',async()=>{
+  for (const error of [fetchError(401),fetchError(403),fetchError(404),fetchError(422),
+    fetchError(500,'POST'),new Error('fetch failed')]) {
+    const args=fixture()
+    args.github.rest.actions.getWorkflowRun=async()=>{throw error}
+    await assert.rejects(wait(args),err=>err===error)
+    assert.equal(args.waits(),0)
+  }
+})
 test('later automatic attempt requires regression from the same attempt',async()=>{
   const args=fixture({runChange:{run_attempt:2}, jobs:[{...job,run_attempt:2}]})
   args.attempt=2
