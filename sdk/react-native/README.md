@@ -1,4 +1,4 @@
-# @mostorm/axiom-react-native (2.12.7 package)
+# @mostorm/axiom-react-native (2.13.0 package)
 
 Private local Demo input. Use [same-checkout preparation](../../demos/react-native/README.md). These packages are no longer published.
 
