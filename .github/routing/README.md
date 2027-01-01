@@ -1,11 +1,13 @@
 # SDK verification and release builds
 
+See the [Actions inventory](../../docs/actions-inventory.md) for direct callers, maintenance modes and retired paths.
+
 Dispatch **Axiom SDK and demo release** on main with all defaults for a full verification without publication. The workflow SHA and positive parent run number identify all packages. Use a fresh run for every new compilation. For manual dispatch on a different ref, pass the full reviewed SHA as reviewed_sha. Standalone native dispatch accepts main on main or the full selected SHA as tag. Standalone builds use Build 0.
 
 | Machine | Local verification roles |
 | --- | --- |
-| mac-ci-arm64-02 (490) | Web and Chrome, Apple device and simulator, Android arm64 and x86_64, native SDK packaging and reviewed PR checks |
-| mac-ci-arm64-03-Gin (666) | Manual validation, standalone native, reviewed PR checks and protected native packaging |
+| mac-ci-arm64-02 (490) | Web and Chrome, Apple device and simulator, Android arm64 and x86_64, native SDK packaging |
+| mac-ci-arm64-03-Gin (666) | Manual validation, standalone native and protected native packaging |
 
 Both Macs can also produce the sealed native packet for an approved tag. Run physical-device
 qualification and ink soak independently when needed. A formal Windows SDK release requires an interactive
@@ -30,7 +32,7 @@ All Linux checks, including reusable, manual and release workflows, use GitHub-h
 
 Only luckievan can request local validation builds in a public repository. A private repository may set AXIOM_LOCAL_ACTOR to designate its operator instead. Review the selected SHA before dispatching. Release tags must point to current main and match the logical version. For v2.10.12 only the protected tag push can publish the complete SDK. Web preview publication remains a separate explicit main dispatch. Keep organization runner and workflow write access restricted. An author able to edit the workflow can also edit its conditions.
 
-Public-repository PRs default to hosted machines. Only the [reviewed Apple path](../../docs/pr-apple-queue.md) can opt in to the existing Default Mac registrations for a specific audited pair. PR checks use ci-sdk.yml and ci-native.yml independently of the release workflow. PRs never use 464 or release handoff. For a local-first verification, two read-only sibling workflows handle Web, iOS and the Apple adapter on either eligible Mac and desktop SDK tests on Windows 463. Hosted controllers wait up to 300 seconds for Mac or 180 seconds for Windows for assignment and allow 90 more seconds to confirm cancellation. After local dispatch only confirmed unassigned cancellation selects hosted checks. A missing dispatch receipt blocks release. An assigned failure, ambiguous run or uncertain cancellation blocks the gate. PRs and the separate manual verification profile use unqualified Build 0 for SDK regression.
+Automatic PR checks run on hosted Linux and Windows. Linux checks the logical Apple contract. PR checks use ci-sdk.yml and ci-native.yml independently of the release workflow. PRs never use 464 or release handoff. For a local-first verification, two read-only sibling workflows handle Web, iOS and the Apple adapter on either eligible Mac and desktop SDK tests on Windows 463. Hosted controllers wait up to 300 seconds for Mac or 180 seconds for Windows for assignment and allow 90 more seconds to confirm cancellation. After local dispatch only confirmed unassigned cancellation selects hosted checks. A missing dispatch receipt blocks release. An assigned failure, ambiguous run or uncertain cancellation blocks the gate. PRs and the separate manual verification profile use unqualified Build 0 for SDK regression.
 
 The main Mac pool uses Default with self-hosted, macOS and ARM64. Before checkout it uses Actions read access to check the assignment for its own run attempt. Both the job and the hosted controller require group 1 and the exact registered pair (490, mac-ci-arm64-02) or (666, mac-ci-arm64-03-Gin). A wrong assignment fails the gate. Main and release checks use separate assignment proofs. Neither proof authorizes a PR job. Persistent locked-asset caching stays on 490.
 
@@ -304,9 +306,7 @@ The P1 Windows workflow checks the installed native DLL and independent Windows 
 
 Web and Windows have separate SDK calls. MCP consumes the same-run Web receipt
 as soon as Web succeeds. The final gate checks both calls when selected.
-Unreviewed Apple jobs can go directly to hosted runners. Reviewed requests
-still require a decision and independent role results. A missing decision
-never permits local execution.
+Native Apple checks remain in manual verification and protected release regression.
 
 The version shortcut reproduces SDK and MCP patch changes independently
 from base blobs. It checks generated
@@ -331,7 +331,6 @@ these entry files support this layout.
 
 | Caller or trigger | Jobs that can request a local Mac |
 | --- | --- |
-| Reviewed Apple dispatch | pr-apple-local.yml on main, subject to the separate approval procedure |
 | sdk-preview-release.yml validation or preview | sdk-execute.yml on main subject to the selected policy |
 | rn-sdk-release.yml native validation or SDK queue child | rn-execute.yml on main for owner, native or validation. Both filenames preserve runner authorization and queue identity. Neither publishes RN. |
 
@@ -342,7 +341,6 @@ Full releases require a separate Windows group grant described below.
 
 ```text
 Mostorm-Labs/axiom/.github/workflows/main-local-mac.yml@refs/heads/main
-Mostorm-Labs/axiom/.github/workflows/pr-apple-local.yml@refs/heads/main
 Mostorm-Labs/axiom/.github/workflows/sdk-execute.yml@refs/heads/main
 Mostorm-Labs/axiom/.github/workflows/rn-execute.yml@refs/heads/main
 ```

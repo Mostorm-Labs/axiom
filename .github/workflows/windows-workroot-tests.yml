@@ -15,10 +15,50 @@ on:
       - tools/release/age_tool.py
       - tools/release/stage_locked_assets.py
       - tools/release/tests/test_windows_work_root.py
+      - .github/desktop/windows-private.ps1
+      - .github/desktop/windows-tools.ps1
+      - .github/routing/windows-wheels.txt
+      - tools/release/windows_age_library.py
+      - tools/release/tests/windows_interop.py
+      - tools/release/tests/test_windows_age_library.py
 permissions:
   contents: read
 jobs:
+  paths:
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    outputs:
+      workspace: ${{ steps.select.outputs.workspace }}
+      interop: ${{ steps.select.outputs.interop }}
+    steps:
+      - id: select
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const pr = context.payload.pull_request
+            const request = {...context.repo, pull_number: pr.number}
+            const files = await github.paginate(github.rest.pulls.listFiles, {...request, per_page: 100})
+            const {data: live} = await github.rest.pulls.get(request)
+            const names = files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean))
+            const shared = ['.github/workflows/windows-workroot-tests.yml', '.github/workflows/sdk-execute.yml',
+              'tools/release/exchange.py', 'tools/release/local_delivery.py', 'tools/release/windows_private.py']
+            const interop = ['.github/desktop/windows-private.ps1', '.github/desktop/windows-tools.ps1',
+              '.github/routing/windows-wheels.txt', 'tools/release/windows_age_library.py',
+              'tools/release/tests/windows_interop.py', 'tools/release/tests/test_windows_age_library.py']
+            const workspace = ['docs/planning/sdk/windows-ci01-workspace.md', '.github/routing/locked-wheels.py',
+              'tools/release/windows_work_root.py', 'tools/release/age_tool.py', 'tools/release/stage_locked_assets.py',
+              'tools/release/tests/test_windows_work_root.py']
+            const both = files.length !== pr.changed_files || live.head.sha !== pr.head.sha ||
+              live.base.sha !== pr.base.sha || names.some(n => shared.includes(n))
+            const root = names.some(n => workspace.includes(n) || n.startsWith('.github/desktop/') ||
+              /^tools\/release\/tests\/unsigned-probe[^/]*[.]ps1$/.test(n))
+            const packet = names.some(n => interop.includes(n))
+            core.setOutput('workspace', both || root || !packet)
+            core.setOutput('interop', both || packet || !root)
   isolated-windows:
+    needs: paths
+    if: needs.paths.outputs.workspace == 'true'
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -45,3 +85,75 @@ jobs:
           if ($LASTEXITCODE) { throw 'workspace tests failed' }
           python -m unittest discover -s .github/desktop -p 'test*.py'
           if ($LASTEXITCODE) { throw 'desktop tests failed' }
+  fixture:
+    needs: paths
+    if: needs.paths.outputs.interop == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -I -B tools/release/age_tool.py prepare
+      - name: Create disposable test identity and recipient
+        run: |
+          mkdir "$RUNNER_TEMP/interop"
+          python3 -m tools.release.tests.windows_interop prepare "$RUNNER_TEMP/interop"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-identity
+          path: ${{ runner.temp }}/interop/identity
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-recipient
+          path: ${{ runner.temp }}/interop/recipient
+          retention-days: 1
+  windows:
+    needs: fixture
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install only the pinned test wheel
+        shell: pwsh
+        run: |
+          $line = Get-Content .github/routing/windows-wheels.txt | Where-Object { $_ -match 'pyrage-1\.4\.0-cp310-abi3-win_amd64\.whl' }
+          if (@($line).Count -ne 1) { throw 'Unexpected wheel pin' }
+          ($line -split ' ', 2)[1] | Set-Content "$env:RUNNER_TEMP/requirement.txt"
+          python -m pip install --disable-pip-version-check --no-deps --require-hashes -r "$env:RUNNER_TEMP/requirement.txt"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: synthetic-recipient
+          path: ${{ runner.temp }}/interop
+      - name: Verify private directories and interrupted transfers
+        run: python -m unittest tools.release.tests.test_windows_age_library -v
+      - name: Encrypt synthetic same-batch packet
+        run: python -m tools.release.tests.windows_interop encrypt "$env:RUNNER_TEMP/interop"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-encrypted-packet
+          path: ${{ runner.temp }}/interop/packet.zip
+          retention-days: 1
+  linux:
+    needs: windows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -I -B tools/release/age_tool.py prepare
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: synthetic-identity
+          path: ${{ runner.temp }}/interop
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: synthetic-encrypted-packet
+          path: ${{ runner.temp }}/interop
+      - name: Restore exact batch and reject wrong attempt
+        run: python3 -m tools.release.tests.windows_interop verify "$RUNNER_TEMP/interop"

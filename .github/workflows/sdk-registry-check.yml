@@ -1,8 +1,18 @@
 name: SDK registry preflight
-run-name: Axiom npm preflight / ${{ inputs.first_publish || 'none' }}
+run-name: ${{ inputs.mode == 'preview' && 'Web preview readback' || format('Axiom npm preflight / {0}', inputs.first_publish || 'none') }}
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: Formal package preflight or Web preview readback
+        type: choice
+        options: [formal, preview]
+        default: formal
+        required: true
+      version:
+        description: Preview only (X.Y.Z-web.RUN_ID.ATTEMPT)
+        type: string
+        required: false
       first_publish:
         description: 'Confirmed new package names only, comma-separated full @mostorm/name@version coordinates'
         type: string
@@ -12,6 +22,7 @@ permissions:
 jobs:
   check:
     if: >-
+      inputs.mode == 'formal' && !inputs.version &&
       github.repository_id == '1306396623' && github.repository == 'Mostorm-Labs/axiom' &&
       github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.workflow_sha == github.sha &&
@@ -40,3 +51,36 @@ jobs:
           FIRST_PUBLISH: ${{ inputs.first_publish }}
           NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_READ_TOKEN }}
         run: python3 -I -B tools/release/registry_preflight.py
+  readback:
+    if: >-
+      inputs.mode == 'preview' && inputs.version != '' && !inputs.first_publish &&
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'Mostorm-Labs/axiom' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://npm.nearhub.cc/'
+          scope: '@mostorm'
+          always-auth: true
+      - name: Look up the exact preview in the private registry
+        env:
+          PREVIEW_VERSION: ${{ inputs.version }}
+          NODE_AUTH_TOKEN: ${{ secrets.AXIOM_NPM_TOKEN }}
+        run: python3 -m tools.release.npm_preview_readback
+
+  invalid-inputs:
+    if: >-
+      !((inputs.mode == 'formal' && !inputs.version) ||
+        (inputs.mode == 'preview' && inputs.version != '' && !inputs.first_publish))
+    permissions: {}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          echo 'Choose formal with optional first_publish, or preview with only version.'
+          exit 1

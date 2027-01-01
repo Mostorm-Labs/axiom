@@ -84,7 +84,7 @@ jobs:
           git archive "$BASE" tools/ci | tar -x -C "$trusted"
           planner="$trusted/tools/ci/impact.py"
           floor="$trusted/floor.json"
-          if [[ ! -f "$planner" ]] || ! git diff --quiet "$BASE...$HEAD" -- tools/ci .github/workflows/{pr-gate,pr-mac,pr-apple-check,p1-windows-native,ci-native,ci-sdk,g0-platform-adapters,g0-conformance,g1-semantic-codec}.yml; then
+          if [[ ! -f "$planner" ]] || ! git diff --quiet "$BASE...$HEAD" -- tools/ci .github/workflows/{pr-gate,p1-windows-native,ci-native,ci-sdk,g0-platform-adapters,g0-conformance,g1-semantic-codec}.yml; then
             # This scope only adds protection using the trusted base plan.
             if [[ -f "$planner" ]]; then
               python3 "$planner" --mode legacy "$BASE" "$HEAD" "$GITHUB_SHA" "$COUNT" > "$floor"
@@ -487,7 +487,7 @@ jobs:
             echo "$RUNNER_TEMP/pr-ninja/bin" >> "$GITHUB_PATH"
           fi
       - if: "!cancelled() && steps.checkout.outcome == 'success' && steps.tools.outcome == 'success'"
-        run: python3 -m unittest tools.ci.test_scope tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_pr_apple tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs -v
+        run: python3 -m unittest tools.ci.test_scope tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_mac_sandbox tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs -v
       - if: "!cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.classify.outputs.selected), 'release')"
         run: python3 -m unittest tools.release.tests.test_mac_policy tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
   admission-fixtures:

@@ -252,7 +252,7 @@ class ImpactTests(Repository):
 
     def test_historical_replay_is_a_manual_read_only_workflow(self):
         root = Path(__file__).resolve().parents[2]
-        workflow = (root / ".github/workflows/pr-history-replay.yml").read_text()
+        workflow = (root / ".github/workflows/ci-boundary-contract.yml").read_text()
         trigger = workflow.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
         self.assertIn("workflow_dispatch:", trigger)
         for event in ("pull_request", "schedule", "push", "workflow_call"):
@@ -261,6 +261,13 @@ class ImpactTests(Repository):
                          "--replay", "--trusted-history", "tools/ci/policy/history.tsv",
                          "tools.ci.manual_replay_tests"):
             self.assertIn(required, workflow)
+        self.assertIn("options: [static, replay]", trigger)
+        self.assertIn("default: static", trigger)
+        static, replay = workflow.split("\n  replay:\n")
+        self.assertIn("if: inputs.mode == 'static'", static)
+        self.assertIn("if: inputs.mode == 'replay'", replay)
+        self.assertNotIn("--replay", static)
+        self.assertNotIn("test_ci_trigger_boundaries", replay)
         self.assertNotIn("continue-on-error", workflow)
         self.assertNotIn("self-hosted", workflow)
 

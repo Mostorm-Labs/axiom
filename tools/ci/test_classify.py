@@ -27,8 +27,7 @@ class ClassificationTests(unittest.TestCase):
         with patch("tools.ci.classify.find_merge_base", return_value="ancestor"), \
              patch("tools.ci.classify.diff_paths", return_value=paths), \
              patch("tools.ci.classify.routing_changes", return_value=set()), \
-             patch("tools.ci.version_scope.reconstructed", return_value=set(paths)), \
-             patch("tools.ci.classify.server_checks_only", return_value=set()):
+             patch("tools.ci.version_scope.reconstructed", return_value=set(paths)):
             self.assertEqual(plan("base", "head", 2)["selected"], ["web"])
 
     def test_matrix_and_union(self):
@@ -50,10 +49,6 @@ class ClassificationTests(unittest.TestCase):
                 self.assertEqual(classify([path]), expected)
         self.assertEqual(classify(["docs/a", "sdk/web/a"]), WEB | {"docs"})
         self.assertEqual(classify(["sdk/react-native-macos/a", "sdk/react-native-ios/b"]), {"macos", "rn", "apple"})
-
-    def test_hosted_mac_bundle_exercises_all_affected_consumers(self):
-        for path in (".github/workflows/pr-mac.yml", "tools/ci/pr_mac.py"):
-            self.assertEqual(classify([path]), {"ci", "mac_host", "macos", "apple", "headless", "web", "mcp"})
 
     def test_mac_consumer_path_exercises_both_producers(self):
         self.assertEqual(classify(["tools/ci/headless_native.py"]),

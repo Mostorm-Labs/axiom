@@ -383,12 +383,8 @@ class SDKWaves(unittest.TestCase):
                             GITHUB_WORKFLOW_REF="Mostorm-Labs/axiom/.github/workflows/pr-apple-local.yml@refs/heads/main",
                             RUNNER_NAME="mac-ci-arm64-02", MERGE=self.source["merge"], BUNDLE_IDENTITY="test")
             del reviewed["AXIOM_PR_PAIR_JOBS"]
-            verify_native_sdk.verify("ios-arm64", reviewed, Path.cwd())
-            self.assertFalse(build.call_args.kwargs["offline"])
-            build.reset_mock()
-            for flag in (dict(AXIOM_PR_PAIR_JOBS="4"), dict(AXIOM_PR_SDK_PREPARED="1")):
-                with self.assertRaises(ValueError):
-                    verify_native_sdk.verify("ios-arm64", {**reviewed, **flag}, Path.cwd())
+            with self.assertRaises(ValueError):
+                verify_native_sdk.verify("ios-arm64", reviewed, Path.cwd())
             for valid in (env, staged):
                 for bad in (dict(AXIOM_PR_IOS_JOBS="2"), dict(AXIOM_NATIVE_PARALLEL="12"),
                             dict(AXIOM_PR_APPLE_BUILD="0"), dict(GITHUB_EVENT_NAME="push")):
@@ -399,11 +395,8 @@ class SDKWaves(unittest.TestCase):
                 self.assertTrue(build.call_args.kwargs["offline"])
                 build.reset_mock()
 
-    def test_workflow_default_keeps_one_sdk_at_both_budgets(self):
-        workflow = Path(__file__).resolve().parents[2] / ".github/workflows/pr-mac.yml"
-        mode, = [line.split(":", 1)[1].strip() for line in workflow.read_text().splitlines()
-                 if line.strip().startswith("MAC_EXECUTION:")]
-        self.assertEqual(mode, "single-sdk")
+    def test_single_sdk_keeps_one_sdk_at_both_budgets(self):
+        mode = "single-sdk"
         for host in ((3, 7_000_000_000 / 1024**3, 1), self.large):
             self.assertEqual(schedule.sdk_policy(*host, mode), "single")
             self.assertEqual(schedule.budget(*host[:2], mode), schedule.budget(*host[:2], "auto"))

@@ -25,17 +25,12 @@ g1-semantic-codec.yml	87	semantic-codec	upload	g1-semantic-codec-${{ github.sha 
 g1-semantic-codec.yml	95	semantic-codec	upload	semantic-sdk-consumer-linux-x86_64-${{ github.run_attempt }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
 p1-windows-native.yml	74	windows-native	upload	ci-sdk-evidence-windows	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
 p1-windows-native.yml	127	windows-native	upload	p1-windows-native-log	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
-pr-apple-local.yml	97	check	upload	apple-proof-${{ github.run_id }}-${{ steps.seal.outputs.digest }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	Apple 回执与门禁
 pr-gate.yml	203	classify	upload	pr-plan-${{ github.run_attempt }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	诊断与作业审计
 pr-gate.yml	262	mcp	download	${{ needs.sdk.outputs.web_id }}	-	actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333	SDK 验包及 Web 消费
 pr-gate.yml	478	web_server	download	${{ needs.sdk.outputs.web_id }}	-	actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333	SDK 验包及 Web 消费
 pr-ios.yml	52	verify	upload	ci-native-evidence-ios-arm64	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	Apple 回执与门禁
 pr-ios.yml	64	verify	upload	ci-native-evidence-ios-simulator-arm64	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	Apple 回执与门禁
 pr-ios.yml	90	verify	upload	gt-g0-13-apple-xctest-${{ github.sha }}	1	actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9	Apple 回执与门禁
-pr-mac.yml	148	verify	upload	ci-native-evidence-macos-arm64	1	./.github/actions/pr-evidence	Apple 回执与门禁
-pr-mac.yml	234	verify	upload	ci-native-evidence-ios-arm64	1	./.github/actions/pr-evidence	Apple 回执与门禁
-pr-mac.yml	247	verify	upload	ci-native-evidence-ios-simulator-arm64	1	./.github/actions/pr-evidence	Apple 回执与门禁
-pr-mac.yml	297	verify	upload	gt-g0-13-apple-xctest-${{ github.sha }}	1	./.github/actions/pr-evidence	Apple 回执与门禁
 r1-full-release.yml	41	publish	download	r1-full-skia-release-set	-	actions/download-artifact@v4	跨机汇合或发布恢复
 rn-execute.yml	386	native	upload	axiom-${{ github.run_id }}-1-${{ matrix.platform }}	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
 rn-execute.yml	396	native	upload	ci-native-evidence-ios-arm64-${{ github.run_attempt }}	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	跨机汇合或发布恢复
@@ -74,6 +69,11 @@ skia-sdk-r1-full-producer.yml	207	aggregate	download	r1-full-skia-*	-	actions/do
 skia-sdk-r1-full-producer.yml	221	aggregate	upload	r1-full-skia-release-set	${{ github.event_name != 'pull_request' && inputs.aggregate && 7 || 1 }}	actions/upload-artifact@v4	跨机汇合或发布恢复
 tools/ci/web_handoff.py	-	SDK Web → Headless	custom	Web ZIP + browser export	-	API	跨机或回读校验
 tools/ci/pr_evidence.py	-	Mac → Mac	custom	ambiguous upload readback	-	API	跨机或回读校验
-.github/routing/pr_bundle.py	-	Apple child → parent	custom	bundle.json	-	API	跨机或回读校验
 tools/skia/reuse_artifact.py	-	Skia producer → reuse	custom	locked asset	-	API	跨机或回读校验
 tools/release/exchange.py	-	native → delivery	custom	encrypted exchange	-	API	跨机或回读校验
+windows-workroot-tests.yml	101	fixture	upload	synthetic-identity	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	合成 Windows 交接测试
+windows-workroot-tests.yml	106	fixture	upload	synthetic-recipient	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	合成 Windows 交接测试
+windows-workroot-tests.yml	129	windows	download	synthetic-recipient	-	actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333	合成 Windows 交接测试
+windows-workroot-tests.yml	137	windows	upload	synthetic-encrypted-packet	1	actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02	合成 Windows 交接测试
+windows-workroot-tests.yml	150	linux	download	synthetic-identity	-	actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333	合成 Windows 交接测试
+windows-workroot-tests.yml	154	linux	download	synthetic-encrypted-packet	-	actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333	合成 Windows 交接测试

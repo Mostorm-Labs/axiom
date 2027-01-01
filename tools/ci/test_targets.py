@@ -388,7 +388,7 @@ class Graph(unittest.TestCase):
         self.assertIn('set(floor["targets"]) <= set(plan["targets"])', workflow)
         self.assertIn("trusted executor or prerequisite changed", workflow)
         self.assertIn("target_linux", workflow.split("  pr-gate:")[-1].split("runs-on:")[0])
-        for job, file in (("rnw", "p1-windows-native"), ("sdk", "ci-sdk"), ("mac", "pr-mac"),
+        for job, file in (("rnw", "p1-windows-native"), ("sdk", "ci-sdk"),
                           ("target_linux", "pr-gate"), ("protocol_package", "pr-gate"),
                           ("android_adapter", "g0-platform-adapters")):
             contents = (ROOT / (".github/workflows/" + file + ".yml")).read_text()
