@@ -85,7 +85,7 @@ def web_digest(api, job):
     return hashes[0]
 
 
-def inspect(api, download, name, sha, *, promotion=None, verify_packet=None):
+def inspect(api, download, name, sha, *, promotion=None, verify_packet=None, notes=None):
     scope, version, _ = candidate_binding.parse_candidate(name)
     candidate_refs.selected(api, name, sha, promotion)
     require(trusted_run.ancestor(api, sha, api('branches/main')['commit']['sha']))
@@ -123,6 +123,9 @@ def inspect(api, download, name, sha, *, promotion=None, verify_packet=None):
         require(not any(j['name'].startswith('sdk / ') and j['conclusion'] != 'skipped' for j in jobs))
         roles = ('npm',)
     files = candidate_evidence.verify_manifest(value, data, candidate_evidence.expected_assets(value))
+    if notes is not None:
+        import json
+        require(direct and json.loads(data).get('changelist') == notes)
     packets = {}
     for role in roles:
         item = artifact(api, listing, f'axiom-{number}-{attempt}-{role}', run)

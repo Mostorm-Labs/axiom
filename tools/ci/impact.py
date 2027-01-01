@@ -367,6 +367,19 @@ def version_pr_plan(plan, event):
     return result
 
 
+def require_version_note(plan):
+    """Fail malformed version-only submissions before dispatching any builds."""
+    paths = {item["path"] for item in plan["reasons"]}
+    if (version_scope.VERSION not in paths or plan.get("version_pr")
+            or any(p not in version_scope.CANDIDATES and not p.startswith("docs/release-notes/") for p in paths)):
+        return
+    old, new = [json.loads(version_scope.blob(plan[k], version_scope.VERSION))["version"]
+                for k in ("ancestor", "head")]
+    if old != new:
+        version_scope.changelist.at(plan["head"], new)
+        raise ValueError("版本 PR 必须一次提交完整版本同步和匹配的中文更新说明，请核对 docs/sdk-version-pr.md")
+
+
 def apply_floor(result, floor):
     """Use the trusted plan for the same diff, including pre-planner bases."""
     for key in ("base", "head", "ancestor", "merge", "tree"):
@@ -491,5 +504,10 @@ if __name__ == "__main__":
             apply_floor(result, json.loads(args.floor.read_text()))
         if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
             with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event_file:
-                result = pr_dispatch(version_pr_plan(result, json.load(event_file)))
+                event = json.load(event_file)
+                result = version_pr_plan(result, event)
+                if (event["pull_request"]["base"]["ref"] == "main" and
+                        event["pull_request"]["head"]["repo"]["full_name"] == "Mostorm-Labs/axiom"):
+                    require_version_note(result)
+                result = pr_dispatch(result)
         print(json.dumps(result))

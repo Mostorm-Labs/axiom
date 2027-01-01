@@ -14,6 +14,13 @@ WORKFLOWS = ROOT / ".github/workflows"
 
 
 class ScopeTests(unittest.TestCase):
+    def test_hosted_promotion_runs_the_offline_release_suite(self):
+        for path in (".github/workflows/sdk-candidate-verify.yml", ".github/routing/release-dispatch-dag.test.cjs",
+                     "tools/release/promote.py", "tools/release/hosted_promotion.py", "tools/release/tag_authority.py",
+                     "tools/release/tests/test_hosted_promotion.py"):
+            with self.subTest(path=path):
+                self.assertTrue({"ci", "release"} <= classify([path]))
+
     def test_version_sync_allows_monotonic_semver_only(self):
         for candidate in ("2.12.3", "2.13.0", "3.0.0", "2.12.2"):
             self.assertEqual(version.patch_pair("2.12.2", candidate), ("2.12.2", candidate))

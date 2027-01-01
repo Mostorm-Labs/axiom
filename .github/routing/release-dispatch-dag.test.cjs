@@ -36,6 +36,32 @@ const needs={source:{result:'skipped'},'source-auto':success,'source-gate':succe
   handoff:{...success,outputs:{proof:'proof'}},'verify-release':{...success,outputs:{metadata:'4:abc'}},
   'cleanup-delivery':success,'round-shadow':success, sdk:{...success,outputs:{release_ready:'true',release_metadata:'4:abc'}}}
 
+test('the protected main controller accepts version pushes and successful candidate completions only',()=>{
+  const file='sdk-candidate-verify'
+  const base={...github,event_name:'push',ref:'refs/heads/main',ref_protected:true,run_attempt:1,
+    event:{repository:{default_branch:'main'},forced:false,deleted:false,created:false},
+    workflow_ref:'Mostorm-Labs/axiom/.github/workflows/sdk-candidate-verify.yml@refs/heads/main'}
+  const run=(event,name='verify',result='success')=>evaluate(job(file,name),{
+    github:event,inputs:{control:sha},needs:{verify:{result}},vars})
+  assert.ok(run(base) && run(base,'promote'))
+  const manual={...base,event_name:'workflow_dispatch'}
+  assert.ok(run(manual) && !run(manual,'promote'))
+  for(const patch of [{event_name:'pull_request'},{ref:'refs/tags/v3.1.0'},{ref_protected:false},
+      {run_attempt:2},{actor:'other'},{workflow_sha:'other'},{event:{...base.event,forced:true}}])
+    assert.equal(run({...base,...patch}),false)
+  for(const prefix of ['v','web-v']) {
+    const source={event:'push',head_branch:prefix+'3.1.0-rc.1',run_attempt:1,conclusion:'success',
+      path:'.github/workflows/sdk-preview-release.yml',head_repository:{id:1306396623}}
+    const completed=patch=>({...base,event_name:'workflow_run',event:{...base.event,workflow_run:{...source,...patch}}})
+    assert.ok(run(completed({})) && run(completed({}),'promote'))
+    for(const patch of [{event:'workflow_dispatch'},{head_branch:prefix+'3.1.0'},{path:'other'},
+        {run_attempt:2},{head_repository:{id:1}},{conclusion:'failure'},{conclusion:'cancelled'}])
+      assert.equal(run(completed(patch)),false)
+    for(const result of ['failure','cancelled','skipped'])
+      assert.equal(run(completed({}),'promote',result),false)
+  }
+})
+
 test('authorized new Build follows the automatic tag DAG without protected-ref flag',()=>{
   const context={github,inputs,vars,needs}
   for (const name of ['credentials','identity','mac-owner','build','build-windows','native-sdk','handoff',

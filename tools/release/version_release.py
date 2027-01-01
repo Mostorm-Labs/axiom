@@ -69,7 +69,23 @@ def latest_verification(history, number, base):
         raise ValueError('Incomplete version PR verification history') from error
 
 
-def evidence(sha, tested, checks, version, *, api=None):
+def merged(sha, version, api, *, static=False):
+    """Resolve the exact pre-merge test, then independently validate its tree and job evidence."""
+    version_pr.require(re.fullmatch('[0-9a-f]{40}', sha))
+    pull, = pagination.collect(api, 'commits/'+sha+'/pulls?per_page=100')
+    version_pr.require(type(pull['number']) is int and pull['number'] > 0)
+    pr = api('pulls/'+str(pull['number']))
+    head, base = pr['head']['sha'], pr['base']['sha']
+    version_pr.require(all(re.fullmatch('[0-9a-f]{40}', value) for value in (head, base)))
+    history = pagination.collect(api, 'actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha='
+                                 + head + '&per_page=100', 'workflow_runs')
+    gate = latest_verification({'workflow_runs':history, 'total_count':len(history)}, pr['number'], base)
+    parts = gate['display_title'].split()
+    version_pr.require(len(parts) == 7)
+    return evidence(sha, parts[4], gate['id'], version, api=api, static=static)
+
+
+def evidence(sha, tested, checks, version, *, api=None, static=False):
     if api is None:
         api = version_pr.api
     try:
@@ -112,10 +128,16 @@ def evidence(sha, tested, checks, version, *, api=None):
                            and run['display_title'].startswith(f"verify #{pr['number']} main {base} {tested} ")
                            and version_pr.utc(run['updated_at']) < version_pr.utc(pr['merged_at']))
         jobs = pagination.collect(api, f'actions/runs/{checks}/attempts/{attempt}/jobs?per_page=100', 'jobs')
-        for name, step_name in version_pr.verification_steps(jobs):
+        steps_required = version_pr.verification_steps(jobs)
+        if static:
+            version_pr.require({name for name, _ in steps_required} == {'classify', 'identity', 'pr-gate'}
+                               and parts[5] == str(pr['changed_files']))
+        for name, step_name in steps_required:
             matches = [job for job in jobs if job['name'] == name]
             version_pr.require(len(matches) == 1)
             job = matches[0]
+            if static:
+                version_pr.require(job['runner_group_name'] == 'GitHub Actions' and 'ubuntu-24.04' in job['labels'])
             steps = [step for step in job['steps'] if step['name'] == step_name]
             version_pr.require(job['run_id'] == checks and job['run_attempt'] == attempt
                                and job['head_sha'] == head and job['status'] == 'completed'

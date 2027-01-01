@@ -27,13 +27,18 @@ def digest(data):
 
 
 class HostedPromotion(unittest.TestCase):
-    def setup_batch(self, web):
+    def setup_batch(self, web, *, sha=None, body=None):
         f = fixture.CandidateDelivery()
         f.setUp()
         self.f = f
-        self.value, jobs = f.candidate(web)
+        if sha:
+            f.sha = sha
+            f.paths['actions/runs/42/attempts/1']['head_sha'] = sha
+            for job in f.paths['actions/runs/42/attempts/1/jobs?per_page=100&page=1']['jobs']:
+                job['head_sha'] = sha
+        self.value, jobs = f.candidate(web, body=body)
         self.user = dict(login='operator', id=123)
-        self.control = 'b'*40
+        self.control = sha or 'b'*40
         paths = f.paths
         paths['branches/main']['commit']['sha'] = self.control
         paths[f'compare/{f.sha}...{self.control}?per_page=1'] = dict(
@@ -136,13 +141,16 @@ class HostedPromotion(unittest.TestCase):
                 promote.download(7)
             read.assert_not_called()
 
-    def test_dispatch_once_no_fallback_to_latest_and_no_runner_write(self):
+    def test_dispatch_once_no_fallback_to_latest_and_no_verifier_write(self):
         with patch.object(check.subprocess,'check_output',return_value='{}') as post, self.assertRaises(KeyError):
             check.dispatch(promote.REPO,'v3.1.0-rc.1','a'*40,'b'*40)
         post.assert_called_once()
         workflow = (Path(__file__).resolve().parents[3]/'.github/workflows'/check.WORKFLOW).read_text()
-        for forbidden in ('secrets.', 'self-hosted', 'write', 'pull_request:', 'push:', 'environment:'):
-            self.assertNotIn(forbidden,workflow)
+        verifier, writer = workflow.split('  promote:\n')
+        for forbidden in ('secrets.', 'self-hosted', 'write', 'pull_request:', 'environment:'):
+            self.assertNotIn(forbidden,verifier)
+        self.assertIn("github.event_name != 'workflow_dispatch'", writer)
+        self.assertIn("needs.verify.result == 'success'", writer)
         for label in [check.JOB,*check.STEPS,'ubuntu-24.04','persist-credentials: false','github.ref_protected']:
             self.assertIn(label,workflow)
         with patch.dict(os.environ,dict(GITHUB_SHA='a'*40,RUNNER_ENVIRONMENT='self-hosted'), clear=True), \

@@ -44,6 +44,8 @@ RN 发布工作流通过 `AXIOM_BUILD_NUMBER` 共享该值；RN 不独立分配�
 仅重试上传/发布阶段时复用已有验证产物及 Build，不重新编译。已发布标签、assets、npm
 版本不可覆盖；不允许靠重建旧 run 或修改 buildNumber 冒充相同产物。
 全端候选 `vX.Y.Z-rc.N` 和独立 Web 候选 `web-vX.Y.Z-rc.N` 共用上述工作流编号。
+管理员将包含中文更新说明的[纯版本 PR](../docs/sdk-version-pr.md) 合入受保护 main 后，
+托管 Linux 自动创建对应范围的首个候选。验真和晋级沿用原 Build。
 `N` 只用于选取候选。失败、取消或超时终态后递增 N 并分配新 Build。环境问题可沿用同一受审提交，代码修复先合入 main。保留旧标签和运行记录。
 胜出候选的 SHA、原包及 Build 一并晋级。独立 Web 正式标签为 `web-vX.Y.Z`，只发布 Web 私包。
 两个范围共用 npm 坐标，同一版本仅允许一个范围晋级。操作见[发布与恢复](../docs/planning/sdk/tag-release-migration.md)。
