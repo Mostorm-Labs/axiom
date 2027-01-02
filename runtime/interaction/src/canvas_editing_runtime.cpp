@@ -7633,17 +7633,22 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
   applyAppearancePreview(references.value());
   applyEndpointPreview(references.value());
   {AXIOM_FRAME_TIMING_SCOPE(adaptTiming,presentation_adapt);
+  // eraseDisplayIdentity accepts a brush suffix only when the transparent
+  // WebGL layer already covers every stroke in order. Appending it again to
+  // a mixed root list would invalidate the erase basis on the last move.
+  const bool separateBrush = eraseIdentity.owner && std::any_of(
+      cpuPending_->slots.begin(), cpuPending_->slots.end(), [](const auto& intent) {
+        return intent && intent->kind == CpuPendingEraseState::Kind::Brush;
+      });
   // DirectReferenceSource already traversed these root objects in paint order.
-  // An erase-only base needs neither a second sort nor a duplicate copy of
-  // the acknowledged trailing brush on the transparent preview surface.
   const auto& entries = references.value().entries;
   const bool eraseBase = eraseIdentity.owner && eraseIdentity.contributionCount &&
       transformOverrides_.empty() && !appearanceSession_ && !endpointDrag_ &&
       !selectionTransformActive() && !creationActive() && !regionSelectionActive() &&
       std::all_of(entries.begin(), entries.end(), [&](const auto& e) {
         return !e.record.placement.parent_id &&
-            (eraseIdentity.submittedNavigation || e.record.kind == semantic::ObjectKind::kVectorStroke ||
-             e.record.kind == semantic::ObjectKind::kDabStroke);
+            (eraseIdentity.submittedNavigation || separateBrush ||
+             e.record.kind == semantic::ObjectKind::kVectorStroke || e.record.kind == semantic::ObjectKind::kDabStroke);
       });
   if (!eraseBase && !applyPendingPresentation(references.value())) return false;
   if(!applyPartialErasePreview(references.value()))return false;}

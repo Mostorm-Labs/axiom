@@ -266,3 +266,71 @@ async function checkProjectedResume(sdk, point, read, settle, before) {
   if (!exposed || caught.objects !== before.objects + 1 || BigInt(caught.generation) !== BigInt(before.generation) + 4n)
     throw Error('Missing erase or immediate continuation');
 }
+
+// Deliver the upper return and the new pen in one turn. No animation
+// frame can consume the last samples before the pen reaches the queue.
+export async function checkFold(sdk, readWebGLTarget, settle, stroke) {
+  const canvas = sdk.canvas;
+  const rect = canvas.getBoundingClientRect();
+  const column = x => {
+    const result = readWebGLTarget(canvas, {role: 'canonical',
+      rect: {x: Math.round(x * canvas.width / 512), y: 0, width: 1, height: canvas.height}});
+    if (!result.bytes) throw Error(JSON.stringify(result.metadata));
+    return result.bytes;
+  };
+  const point = (phase, x, y) => canvas.dispatchEvent(new PointerEvent('pointer' + phase, {
+    pointerId: 31, pointerType: 'pen', isPrimary: true, pressure: phase === 'up' ? 0 : .6,
+    clientX: rect.left + x * rect.width / 512, clientY: rect.top + y * rect.height / 512,
+    button: phase === 'move' ? -1 : 0, buttons: phase === 'up' ? 0 : 1, bubbles: true, cancelable: true
+  }));
+  await sdk.selectTool('partialEraser');
+  await sdk.setEraser({mode: 2, diameter: 24});
+  const before = await settle();
+  const source = column(380), control = column(410), paper = source.slice(0, 4);
+  const band = (top, bottom) => {
+    const target = [];
+    for (let y = Math.ceil(top * canvas.height / 512); y < bottom * canvas.height / 512; ++y)
+      if (paper.some((v, k) => Math.abs(v - source[y * 4 + k]) >= 128)) target.push(y * 4);
+    if (target.length < 80) throw Error('Missing source ink');
+    return pixels => target.every(i => paper.every((v, k) => pixels[i + k] === v));
+  };
+  const lower = band(336, 400), upper = band(104, 264);
+  for (const x of [170, 250, 330]) {
+    point('down', x, 64);
+    for (let y = 88; y <= 448; y += 24) point('move', x, y);
+    if (x !== 330) point('up', x, 448);
+  }
+  for (let y = 424; y >= 304; y -= 24) point('move', 380, y);
+  for (let i = 0; i < 10 && !lower(column(380)); ++i) await new Promise(requestAnimationFrame);
+  if (!sdk.readState().activeContacts || !lower(column(380)) || upper(column(380)))
+    throw Error('Missing live turn');
+  for (let y = 280; y >= 64; y -= 24) point('move', 380, y);
+  point('up', 380, 64);
+  await sdk.selectTool('ink');
+  await sdk.selectBrush('round-handdrawn', 7);
+  stroke(Array.from({length: 9}, (_, i) => [rect.left + (48 + i * 52) * rect.width / 512,
+    rect.top + 470 * rect.height / 512]));
+  let exposed = false;
+  const after = await settle(state => {
+    const pixels = column(380);
+    if (!lower(pixels) || (exposed && !upper(pixels))) throw Error('Return cut disappeared');
+    if (!exposed) {
+      if (!state.pending.intents.length || state.lastCommit.presentedGeneration !== before.generation)
+        throw Error('Upper return missed its pending preview');
+      if (!upper(pixels)) return;
+      const preview = document.querySelector('canvas[id$="-preview"]');
+      const row = Math.round(470 * canvas.height / 512);
+      const pen = readWebGLTarget(preview, {role: 'preview',
+        rect: {x: Math.round(380 * canvas.width / 512), y: row - 8, width: 1, height: 16}});
+      if (getComputedStyle(preview).visibility !== 'visible' || !pen.bytes?.some((v, i) => i % 4 === 3 && v))
+        throw Error('Missing continuation on pen layer');
+      for (let k = (row - 8) * 4; k < (row + 8) * 4; ++k)
+        if (pixels[k] !== source[k]) throw Error('Duplicate pen on erase surface');
+      const outside = column(410);
+      if (control.some((v, k) => outside[k] !== v)) throw Error('Unrelated ink changed');
+      exposed = true;
+    }
+  });
+  if (!exposed || after.objects !== before.objects + 1 || BigInt(after.generation) !== BigInt(before.generation) + 4n)
+    throw Error('Missing erase or continuation');
+}

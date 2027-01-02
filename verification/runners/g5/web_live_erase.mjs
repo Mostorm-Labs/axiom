@@ -27,7 +27,7 @@ async function pageFor(root, large) {
 }
 
 async function run(root, stage) {
-  const page = await pageFor(root, stage === 'resources' || stage === 'backdrop');
+  const page = await pageFor(root, stage !== 'drag');
   try {
     return await page.evaluate(async stage => {
       const {createRuntime} = await import('/axiom.mjs');
@@ -75,7 +75,8 @@ async function run(root, stage) {
         }
       };
       const backdrop = stage === 'backdrop';
-      const count = backdrop ? 2100 : 5000;
+      const fold = stage === 'fold';
+      const count = fold ? 2000 : backdrop ? 2100 : 5000;
       if (backdrop) {
         // The image imported below is the 65th non-ink entry. None
         // of these visible markers overlaps a sampled erase column.
@@ -98,9 +99,23 @@ async function run(root, stage) {
         const rect = sdk.canvas.getBoundingClientRect();
         stroke(Array.from({length: 9}, (_, j) => [
           rect.left + (48 + j * 52) * rect.width / 512,
-          rect.top + (80 + i % 32 * 11 + 10 * Math.sin(.5 * j + i % 32)) * rect.height / 512
+          rect.top + (fold && i === 999 ? 470 : 80 + i % 32 * 11 + 10 * Math.sin(.5 * j + i % 32)) * rect.height / 512
         ]));
         if (i % 4 === 3) await frame();
+      }
+      if (fold) {
+        await settle();
+        for (let i = 0; i < 47; ++i) {
+          await sdk.createShape({kind: 'rectangle',
+            bounds: {x: 12 + i % 8 * 22, y: 32 + Math.floor(i / 8) * 22, width: 16, height: 16},
+            style: {fillEnabled: true, fill: [.15,.55,.35,1], stroke: [.15,.55,.35,1], strokeWidth: 2}});
+        }
+        await sdk.selectTool('ink');
+        if ((await settle()).objects !== 2047) throw Error('Missing mixed board');
+        const {checkFold} = await import('/drag.mjs');
+        await checkFold(sdk, readWebGLTarget, settle, stroke);
+        await sdk.close();
+        return {errors};
       }
       await new Promise(resolve => setTimeout(resolve, 3000));
       // The last pen can leave the preview context current. Replacing
@@ -129,7 +144,7 @@ async function run(root, stage) {
 }
 
 try {
-  for (const stage of ['drag', 'backdrop', 'resources']) {
+  for (const stage of ['drag', 'fold', 'backdrop', 'resources']) {
     const result = await run(candidate, stage);
     assert.deepEqual(result.errors, []);
     console.log(JSON.stringify({stage, ...result}));
