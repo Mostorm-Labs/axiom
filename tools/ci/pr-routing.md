@@ -2,6 +2,38 @@
 
 自动 PR 仅在 Linux 和 Windows 上运行，Apple 逻辑契约由 Linux 验证。原生 Apple 验证保留在手动验证和正式发布回归中。旧 PR Mac 调度和容量重试已退役。当前策略见 [CI 验证说明](../../docs/ci-release-verification.md)。
 
+## G5 渲染回归
+
+`impact.pr_dispatch` 在移除历史 Mac 任务时保留 G5 义务。core、Runtime、已识别的 render 驱动、G5 样本与相关构建和执行器改动同时选择下列两个任务。两个 job 独立构建，`pr-gate` 核对同一合并树的两份 target_proof。版本专用、草稿及等价元数据事件沿用原规则。
+
+| 任务与执行器 | 测试范围 |
+| --- | --- |
+| g5-linux → target_linux | 原生 Debug，无 Skia。锁中没有 Linux 原生 Skia。13 项覆盖模拟完成服务的 GPU 资源回收、瓦片预算、损伤、布局、共享场景、局擦与原子恢复。 |
+| g5-windows → g5_windows | MSVC x64，锁定的 Windows Skia Release。独立测试目录启用 CPU pending、mask sharing 与 Runtime qualification，不安装产物。111 项包括上述 13 项，以及 Raster 高密度笔迹、精确局擦、长查询路径、历史缓存、重放复用、资源租约等。 |
+| 受信 Mac → rn-execute / native | 在原有自托管 Apple 作业的完整第二份 checkout 中复用已核验的 macOS 依赖，G1 成功后运行 65 项，包括 SDKAppleHost、NearHubAppleQualification、Metal 像素与提交完成、临时资源回收、8 个 postworker 模式和两项 Runtime 回放。正式回归核对步骤结果。没有新增调度或 PR Mac 路径。 |
+
+分组按实际执行的模式划分，完整清单见 [g5.py](g5.py)。例如 UR2B 的 Parity、Locality、Invalidation、Pressure 使用 CPU，BodySharing 先在 Metal 上绘制。Postworker 的 preview-gles 依旧使用真实 Metal 上下文。DPR4 的 G5HighDensityInsertedInk 使用超过软件 8 Ki 像素上限的宽笔迹，在 Metal 保留原断言。独立的 G5HighDensityInsertedInkRaster 在软件预算内验证相同的保留比例。混合驱动在 Mac 加测 GPU 断言。计时专用的 `AXIOM_ENABLE_FRAME_TIMING` 不在这组配置中。
+
+在 `3b2b3df45` 上，#472 的 PR 投影只剩 jni、selection、webgl、windows-link。[Linux 日志](https://github.com/Mostorm-Labs/axiom/actions/runs/53276716745/job/164989889932)的目标测试仅有 G4SelectionSession 和 G4EditorHistory，[Windows 日志](https://github.com/Mostorm-Labs/axiom/actions/runs/53276716745/job/164989890105)的 34 个 SDK 用例没有 G5。正式标签的 `main-regression` 使用公共回归路径，实际的[原生 Apple 作业](https://github.com/Mostorm-Labs/axiom/actions/runs/53156706835)在 `rn-execute.yml` 运行 Mac G1 和 Apple 适配器。非 Apple Headless 的 render 目录原有 111 个 G5 注册名，含 21 个仅在 Metal 上有效的模式。独立 Windows 测试配置保留其余 90 个，增加 16 个，再加上 scene 的 5 个。原先非 Apple 直接返回成功的导航遮罩模式已分出真正的 Raster 和租约检查。
+
+本地复跑需要仓库规定的工具链与锁定 SDK。以下命令在各自原生系统的仓库根目录运行。
+
+```sh
+# Linux，复用 PR 的无 Skia 构建和筛选
+python3 -c 'from tools.ci.target_checks import linux; linux(["g5-linux"])'
+
+# Windows，已激活 MSVC 14.51 x64 和 SDK 26100 的终端
+python tools/setup_build_environment.py --core --semantic --target windows-x64-msvc-static --facts-output out/ci-facts.json --status
+python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target windows-x64-d3d12 --variant release
+python -c "from tools.ci import g5, target_checks; target_checks.ctests(g5.configure('win32'), g5.HEADLESS)"
+
+# 有 Metal 的 Apple Silicon Mac
+python3 tools/setup_build_environment.py --core --semantic --target macos-arm64 --facts-output out/ci-facts.json --status
+python3 -m tools.ci.target_checks g5_apple
+```
+
+`target_checks.ctests` 编译清单中的驱动，使用同一条精确名称筛选表达式发现和运行用例。`checked_ctest.discover` 核对注册、驱动及禁用状态，CTest 使用 `--no-tests=error`，`checked_ctest.verify` 核对本次 JUnit 完成集合。报告分别位于 `out/{pr-runtime,g5-headless,g5-metal}/pr-targets.xml`。缺项、重名、跳过、失败及缺少回执均阻止通过。用 `python3 -m unittest tools.ci.test_g5 tools.ci.test_checked_ctest tools.ci.test_pr_no_mac` 复核门禁。
+
 ## 历史选择及信任边界
 
 入口见 pr-gate.yml、tools/ci/{classify,impact,targets}.py。合并结果与受信 base 计划取并集，混改取并集，未知输入保守执行。旧 c0b5d08e 没有 pr_bundle.py，#274 仍走托管 Mac 及原受信 RN 下限。新主线移除常规 RN，保留本地 Demo。不要用当前 PR 证明本地机已接单。

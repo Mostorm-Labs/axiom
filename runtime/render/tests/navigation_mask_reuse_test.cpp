@@ -11,6 +11,7 @@
 #include "canvas/scene/uniform_grid_spatial_index.hpp"
 #include <nlohmann/json.hpp>
 #include <iostream>
+#include <cstring>
 using nlohmann::json;
 namespace canvas::render::internal {
 struct ContinuousZoomProbe {
@@ -71,8 +72,8 @@ json mixedPixels(std::shared_ptr<NativeMetalCompletion>c,const std::string& imag
  // Independent original reference primitive boundary mask, never difference-derived.
  std::vector<bool> edge(width*height*dpr*dpr,false);for(const auto&e:entries)if(std::holds_alternative<CompactStrokeReferenceCommand>(e.command)){auto band=workingSetEdges(e,dpr);for(unsigned y=0;y<128*dpr;++y)for(unsigned x=0;x<256*dpr;++x)edge[y*width*dpr+x]=edge[y*width*dpr+x]||band[y*256*dpr+x];}
  std::size_t changed=0,interior=0,imageInterior=0;unsigned maximum=0;for(std::size_t i=0;i<actual.size();++i)if(actual[i]!=expected[i]){++changed;maximum=std::max(maximum,unsigned(std::abs(int(actual[i])-int(expected[i]))));if(!edge[i/4]&&std::abs(int(actual[i])-int(expected[i]))>2){const unsigned x=(i/4)%(width*dpr),y=(i/4)/(width*dpr);if(x>=105*dpr&&x<140*dpr&&y>=75*dpr&&y<110*dpr)++imageInterior;else++interior;}}
- std::ofstream("/Users/qing/.codex/worktrees/axiom-geometry-navigation/axiom/out/G5-mask-primitive-sharing-r1/correctness/mixed-"+std::to_string(dpr)+"-samepath.rgba",std::ios::binary).write(reinterpret_cast<const char*>(pathReference.data()),pathReference.size());
- std::ofstream("/Users/qing/.codex/worktrees/axiom-geometry-navigation/axiom/out/G5-mask-primitive-sharing-r1/correctness/mixed-"+std::to_string(dpr)+"-C.rgba",std::ios::binary).write(reinterpret_cast<const char*>(actual.data()),actual.size());std::ofstream("/Users/qing/.codex/worktrees/axiom-geometry-navigation/axiom/out/G5-mask-primitive-sharing-r1/correctness/mixed-"+std::to_string(dpr)+"-reference.rgba",std::ios::binary).write(reinterpret_cast<const char*>(expected.data()),expected.size());
+ std::ofstream("mixed-"+std::to_string(dpr)+"-samepath.rgba",std::ios::binary).write(reinterpret_cast<const char*>(pathReference.data()),pathReference.size());
+ std::ofstream("mixed-"+std::to_string(dpr)+"-C.rgba",std::ios::binary).write(reinterpret_cast<const char*>(actual.data()),actual.size());std::ofstream("mixed-"+std::to_string(dpr)+"-reference.rgba",std::ios::binary).write(reinterpret_cast<const char*>(expected.data()),expected.size());
  json r={{"DPR",dpr},{"channels_changed",changed},{"max_delta",maximum},{"nonAA_failures_outside_inherited_image_sampling_domain",interior},{"inherited_image_sampling_channels",imageInterior},{"actual_same_sampling_path_exact",true},{"marker_counts",ContinuousZoomProbe::counts(f.nav)},{"image_decoded",images.decodeCount()},{"text_runs",projection.records.size()}};std::cout<<r.dump()<<'\n';require(interior==0,"mixed_proofchanged_mask_order_alpha_text_image_pixels");reports.push_back(r);
  }
  return reports;
@@ -94,6 +95,7 @@ int main(int argc,char**argv){try{
   std::cout<<json{{"case","actual-upper-cold"},{"upper_full_scans",after.upperScans-before.upperScans},{"bounded_source_units",after.sourceUnits-before.sourceUnits},{"present_count",f.target.presentCount()},{"result",int(r.code)}}.dump()<<std::endl;
   require(after.upperScans-before.upperScans==0,"NM2_UPPER_HIDDEN_HISTORY_SCAN");return 0;
  }
+#endif
  if(argc>1&&std::string_view(argv[1])=="--progress"){
   auto budget=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{512U*1048576U,1024U*1048576U});EraseMaskPathCache masks;
   scene::SharedVector<semantic::EraseMaskRecord> records;semantic::SweptCircleMask sweep;for(unsigned i=0;i<7200;++i){double x=i%90*45,y=i/90*45;sweep.segments.push_back({{{x,y},2},{{x+8,y+5},2},{x+2,y+1},{x+6,y+4}});}records={{ObjectId::fromUint64(9),std::move(sweep)}};
@@ -101,7 +103,9 @@ int main(int argc,char**argv){try{
   unsigned advances=0;while(!p->ready){const auto b=nm::counts;auto r=masks.advanceNavigationHistory(p);require(r!=EraseMaskPathCache::NavigationMaskStatus::kInvalid,"cold invalid");require(nm::counts.sourceUnits-b.sourceUnits<=64&&nm::counts.pathCommands-b.pathCommands<=256,"unbounded advance");require(++advances<200,"cold never ready");}
   auto target=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(256,128));target->getCanvas()->clear(SK_ColorWHITE);NavigationMaskReplay replay;unsigned turns=0;do{const auto b=nm::counts;const auto r=masks.replayNavigationHistory(p,*target->getCanvas(),replay,1);require(nm::counts.drawn-b.drawn<=1,"draw cap");require(nm::counts.candidates-b.candidates+nm::counts.indexUnits-b.indexUnits<=64,"query cap");require(r!=EraseMaskPathCache::NavigationMaskStatus::kInvalid,"replay invalid");if(r==EraseMaskPathCache::NavigationMaskStatus::kReady)break;require(++turns<1000,"replay stalled");}while(true);
   const auto once=nm::counts;auto warm=masks.requestNavigationHistory(records,budget,8U*1048576U);require(warm==p,"resident identity miss");require(masks.advanceNavigationHistory(warm)==EraseMaskPathCache::NavigationMaskStatus::kReady,"warm not ready");require(nm::counts.sourceUnits==once.sourceUnits,"warm source scan");require(nm::counts.drawn-before.drawn<=900,"locality fraction");
+#if defined(__APPLE__)
   NativeMetalTarget ref(c);require(ref.resize(256,128).code==BackendSubmissionCode::kAccepted,"progressref");
+#endif
   // Independent unchanged legacy primitive mapper on the same raster target.
   auto expected=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(256,128));expected->getCanvas()->clear(SK_ColorWHITE);auto e=source();e.record.eraseMasks=records;drawEraseMasksToSkCanvas(*expected->getCanvas(),e);SkPixmap a,b;require(target->peekPixels(&a)&&expected->peekPixels(&b),"raster pixels");require(a.computeByteSize()==b.computeByteSize()&&std::memcmp(a.addr(),b.addr(),a.computeByteSize())==0,"local selection pixels");
   auto old=p;records.push_back({ObjectId::fromUint64(10),semantic::SweptCircleMask{{{{{10,10},3},{{20,20},3},{12,12},{18,18}}}}});auto appended=masks.requestNavigationHistory(records,budget,8U*1048576U);require(appended&&appended!=old&&!appended->ready,"COW append stale proof");
@@ -113,6 +117,7 @@ int main(int argc,char**argv){try{
   for(unsigned owner=0;owner<32;++owner){scene::SharedVector<semantic::EraseMaskRecord> records;semantic::SweptCircleMask sweep;for(unsigned i=0;i<7200;++i){double x=i%90*45,y=i/90*45;sweep.segments.push_back({{{x,y},2},{{x+8,y+5},2},{x+2,y+1},{x+6,y+4}});}records={{ObjectId::fromUint64(owner+1),std::move(sweep)}};auto p=masks.requestNavigationHistory(records,budget,8U*1048576U);require(bool(p),"quota request");for(unsigned i=0;!p->ready;++i){require(i<200,"quota stalled");require(masks.advanceNavigationHistory(p)!=EraseMaskPathCache::NavigationMaskStatus::kInvalid,"quota invalid");}pins.push_back(p);}
   std::size_t index=0,paths=0;for(const auto& p:pins){index+=p->indexBytes;paths+=p->pathBytes;}std::cout<<json{{"case","aggregate-local-residency"},{"index_bytes",index},{"path_bytes",paths},{"global_charged",budget->used()}}.dump()<<std::endl;require(index+paths<=8U*1048576U,"NM2_PER_OWNER_MULTIPLIED_LOCAL_CAP");return 0;
  }
+#if defined(__APPLE__)
  if(argc>1&&std::string_view(argv[1])=="--filled"){
   for(bool gpu:{false,true})for(unsigned variant=0;variant<4;++variant){
    auto budget=std::make_shared<resources::ResourceBudgetManager>();EraseMaskPathCache masks;semantic::FilledPathMask filled;filled.path.fill_rule=variant%2?semantic::FillRule::kEvenOdd:semantic::FillRule::kNonZero;
@@ -139,6 +144,7 @@ int main(int argc,char**argv){try{
   Fixture f(c);f.options.navigationMaxSteps=1;f.options.navigationMaxQueries=1;require(f.target.resize(256,128).code==BackendSubmissionCode::kAccepted,"brush target");auto e=source();semantic::BrushStrokeContent brush;brush.stroke.snapshot.paint={.2,.4,.7,1,.55,1,1};brush.stroke.vector_output.outline={{-50,15},{310,15},{310,110},{-50,110}};e.command=BrushStrokeReferenceCommand{brush};e.record.content=brush;e.record.kind=semantic::ObjectKind::kVectorStroke;e.record.kindVersion=2;e.record.worldBounds=e.record.visualBounds=e.record.geometryBounds={-50,15,310,110};semantic::SweptCircleMask sweep;for(unsigned i=0;i<1024;++i)sweep.segments.push_back({{{70.,10.},2},{{80.,120.},2},{68.,40.},{85.,85.}});e.record.eraseMasks={{ObjectId::fromUint64(500),sweep}};f.install({shape(99),e});const auto before=nm::counts;f.finish(frame(1),false);const auto a=f.pixels(1);const auto after=nm::counts;require(after.oldBuilds==before.oldBuilds,"brush hidden legacy replay");
   NativeMetalTarget reference(c);require(reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"brush reference");auto fr=frame(1);ReferenceDrawList draw{fr};draw.viewportClip={0,0,256,128};draw.entries=f.entries;FramePlan plan{fr,draw,{},false,true};auto target=reference.acquire();require(drawReferencePlanToSkCanvas(*target.frame.surface->getCanvas(),plan).code==BackendSubmissionCode::kAccepted,"brush oracle");reference.release();std::vector<std::uint8_t>b(a.size());require(reference.readbackRgba(b).code==BackendSubmissionCode::kAccepted,"brush readback");std::size_t failures=0;for(std::size_t i=0;i<a.size();++i)if(std::abs(int(a[i])-int(b[i]))>2)++failures;std::cout<<json{{"case","masked-brush-real-navigation"},{"legacy_builds",after.oldBuilds-before.oldBuilds},{"body_starts",after.bodyStarts-before.bodyStarts},{"nonAA_failures",failures}}.dump()<<std::endl;require(failures==0,"brush pixels");return 0;
  }
+#endif
  if(argc>1&&std::string_view(argv[1])=="--safety"){
   auto budget=std::make_shared<resources::ResourceBudgetManager>();auto pool=std::make_shared<SourceRetentionPool>();EraseMaskPathCache service;service.setRetentionPool(pool);
   const auto record=[](unsigned id,double x){semantic::SweptCircleMask s;s.segments={{{{x,30},4},{{x+60,100},7},{x+120,-80},{x-80,160}}};return semantic::EraseMaskRecord{ObjectId::fromUint64(id),s};};
@@ -164,6 +170,7 @@ int main(int argc,char**argv){try{
   for(unsigned repeat=0;repeat<2;++repeat){auto a=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(256,128)),b=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(256,128));a->getCanvas()->clear(SK_ColorWHITE);b->getCanvas()->clear(SK_ColorWHITE);NavigationMaskReplay replay;unsigned turns=0;for(;;){const auto before=nm::counts;auto r=masks.replayNavigationHistory(p,*a->getCanvas(),replay,8);require(r!=EraseMaskPathCache::NavigationMaskStatus::kInvalid&&++turns<2000,"streaming replay stalled");require(nm::counts.candidates-before.candidates+nm::counts.indexUnits-before.indexUnits<=64,"streaming query quantum");if(r==EraseMaskPathCache::NavigationMaskStatus::kReady)break;}auto e=source();e.record.eraseMasks=h;drawEraseMasksToSkCanvas(*b->getCanvas(),e);SkPixmap x,y;require(a->peekPixels(&x)&&b->peekPixels(&y)&&std::memcmp(x.addr(),y.addr(),x.computeByteSize())==0,"over residency oracle mismatch");std::cout<<json{{"case","streaming-over-residency"},{"segments",40000},{"repeat",repeat},{"turns",turns},{"local_bytes",p->usage->used()},{"source_bytes",p->source->bytes},{"pixels_equal",true}}.dump()<<std::endl;require(p->usage->used()<=8192,"streaming local quota");}
   masks.clear();p.reset();require(budget->used()==0,"streaming final release");return 0;
  }
+#if defined(__APPLE__)
  if(argc>1&&std::string_view(argv[1])=="--lifecycle"){
   Fixture f(c);f.options.navigationMaxSteps=1;f.options.navigationMaxQueries=1;require(f.target.resize(256,128).code==BackendSubmissionCode::kAccepted,"life target");auto e=source();e.record.kind=semantic::ObjectKind::kVectorStroke;e.record.kindVersion=3;e.record.content.update([](auto&v){auto& s=std::get<semantic::CompactStrokeContent>(v).stroke;s.knots={{5,64,32768},{251,64,32768}};});e.command=CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(e.record.content)};e.record.worldBounds=e.record.visualBounds=e.record.geometryBounds={0,0,256,128};semantic::SweptCircleMask sweep;sweep.segments.assign(7200,semantic::EraseCubicSegment{{{110,50},3},{{120,80},3},{112,55},{118,75}});e.record.eraseMasks={{ObjectId::fromUint64(4),std::move(sweep)}};f.install({e});auto fr=frame(1);auto clock=std::chrono::steady_clock::time_point{};ns::clock=[&]{return clock;};ns::gateHook=[&](unsigned){clock+=std::chrono::microseconds(25);};auto reset=ns::Exit{[]{ns::clock={};ns::gateHook={};}};std::uint64_t maskJob=0;unsigned bounded=0,maskTurns=0;std::uint64_t starts=0;
   for(unsigned tries=0;;++tries){clock={};const auto before=nm::counts;const auto count=f.target.presentCount();auto r=f.nav.render(f.target,{1,0,0},fr,f.query(fr),1,f.options,f.budget);require(r.code!=BackendSubmissionCode::kRejected&&tries<2048,"life initial progress");c->context->flushAndSubmit(GrSyncCpu::kYes);c->context->checkAsyncWorkCompletion();require(nm::counts.sourceUnits-before.sourceUnits<=64,"life one-step cold work");auto j=ContinuousZoomProbe::job(f.nav);if(!j.empty()&&j["body"]==true&&j["ordinal"].get<std::size_t>()>0){if(!maskJob){maskJob=j["id"];starts=nm::counts.bodyStarts;}if(maskJob==j["id"].get<std::uint64_t>()){++maskTurns;require(nm::counts.bodyStarts==starts,"body repeated across mask yield");require(f.target.presentCount()==count,"unfinished masks reached provider present");}}
@@ -173,6 +180,7 @@ int main(int argc,char**argv){try{
   f.nav.cancelWork();require(f.pixels(1)==a,"cancel destroyed completed pixels");NativeMetalTarget foreign(c);require(foreign.resize(256,128).code==BackendSubmissionCode::kAccepted,"foreign life target");clock={};auto bad=f.nav.render(foreign,{1,0,0},frame(1,2,2),f.query(frame(1,2,2)),2,f.options,f.budget);require(bad.code!=BackendSubmissionCode::kRejected&&foreign.presentCount()==0,"foreign basis published stale tile");
   std::cout<<json{{"case","actual-job-body-mask-material"},{"calls",bounded},{"mask_resume_turns",maskTurns},{"no_early_present",true},{"body_not_restarted",true},{"twenty_retry_zero_history_work",true},{"foreign_basis_no_stale_publish",true}}.dump()<<std::endl;return 0;
  }
+#endif
  if(argc>1&&std::string_view(argv[1])=="--interleaved"){
   auto budget=std::make_shared<resources::ResourceBudgetManager>();EraseMaskPathCache masks;
   semantic::FilledPathMask first;first.path.commands.push_back(semantic::MoveTo{{15,15}});for(unsigned i=0;i<300;++i)first.path.commands.push_back(semantic::LineTo{{35+15*std::sin(i*.04),35+15*std::cos(i*.04)}});first.path.commands.push_back(semantic::ClosePath{});
@@ -185,6 +193,7 @@ int main(int argc,char**argv){try{
   for(unsigned i=0;;++i){auto r=masks.replayNavigationHistory(plan,*a->getCanvas(),suspended,8);require(r!=EraseMaskPathCache::NavigationMaskStatus::kInvalid&&i<8,"interleaved resume");if(r==EraseMaskPathCache::NavigationMaskStatus::kReady)break;}
   auto e=source();e.record.eraseMasks=history;drawEraseMasksToSkCanvas(*expected->getCanvas(),e);SkPixmap x,y;require(a->peekPixels(&x)&&expected->peekPixels(&y),"interleave pixels");std::size_t changed=0;const auto*actual=static_cast<const std::uint8_t*>(x.addr());const auto*reference=static_cast<const std::uint8_t*>(y.addr());for(std::size_t i=0;i<x.computeByteSize();++i)changed+=actual[i]!=reference[i];std::cout<<json{{"case","interleaved-shared-filled-cursors"},{"different_channels",changed},{"first_commands",first.path.commands.size()},{"second_commands",second.path.commands.size()}}.dump()<<std::endl;require(changed==0,"NM3_INTERLEAVED_BUILDER_STALE_AFTER_SHARED_CACHE_HIT");return 0;
  }
+#if defined(__APPLE__)
  if(argc>1&&std::string_view(argv[1])=="--repair-interleaved"){
   unsigned checks=0;for(bool gpu:{false,true})for(bool swept:{false,true})for(bool evict:{false,true})for(bool clip:{false,true}){
    auto budget=std::make_shared<resources::ResourceBudgetManager>();EraseMaskPathCache masks;semantic::FilledPathMask first;first.path.commands.push_back(semantic::MoveTo{{15,15}});for(unsigned i=0;i<300;++i)first.path.commands.push_back(semantic::LineTo{{35+15*std::sin(i*.04),35+15*std::cos(i*.04)}});first.path.commands.push_back(semantic::ClosePath{});semantic::FilledPathMask second;second.path.commands={semantic::MoveTo{{150,30}},semantic::LineTo{{210,30}},semantic::LineTo{{210,100}},semantic::LineTo{{150,100}},semantic::ClosePath{}};
@@ -203,6 +212,7 @@ int main(int argc,char**argv){try{
   {auto budget=std::make_shared<resources::ResourceBudgetManager>();EraseMaskPathCache masks;semantic::FilledPathMask filled;filled.path.commands={semantic::MoveTo{{20,20}},semantic::LineTo{{40,20}},semantic::LineTo{{40,40}},semantic::ClosePath{}};scene::SharedVector<semantic::EraseMaskRecord> h{{ObjectId::fromUint64(1),filled}};auto p=masks.requestNavigationHistory(h,budget,8192);while(!p->ready)(void)masks.advanceNavigationHistory(p);auto t=budget->reserve(resources::ResourceClass::kRecorded,96U*1048576U-budget->used(),true);require(bool(t),"staging pressure");auto target=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(256,128));NavigationMaskReplay cursor;require(masks.replayNavigationHistory(p,*target->getCanvas(),cursor,1)==EraseMaskPathCache::NavigationMaskStatus::kPending&&!cursor.filled&&cursor.filledCommand==0,"denied construction changed scratch");budget->release(*t);require(masks.replayNavigationHistory(p,*target->getCanvas(),cursor,1)==EraseMaskPathCache::NavigationMaskStatus::kReady&&!cursor.filled&&!cursor.buildingPlan,"staging recovery");}
   std::cout<<json{{"case","repaired-interleaving"},{"independent_pixel_checks",checks},{"filled_to_filled",true},{"filled_to_swept",true},{"different_clips",true},{"eviction_resume",true},{"denial_resume",true},{"remaining_scratch",false}}.dump()<<std::endl;return 0;
  }
+#endif
  if(argc>1&&std::string_view(argv[1])=="--repair-reaper"){
   for(bool canonicalPressure:{false,true}){
    auto budget=std::make_shared<resources::ResourceBudgetManager>();EraseMaskPathCache cache;scene::SharedVector<semantic::EraseMaskRecord> canonicalRecords;
@@ -226,6 +236,7 @@ int main(int argc,char**argv){try{
    require(p->source==canonical&&p->accounting.empty(),"ready retained duplicate staging");cache.clear();p.reset();require(budget->used()>0,"canonical winner released early");canonical.reset();require(budget->used()==0,"adoption last release leak");std::cout<<json{{"case","canonical-adoption-bounded-retirement"},{"records",records},{"staged_leases",leaseCount},{"max_release_per_advance",maxReleased},{"remaining_duplicate_leases",0},{"turns",turns},{"last_release_bytes",budget->used()}}.dump()<<std::endl;
   }return 0;
  }
+#if defined(__APPLE__)
  bool green=true;
  for(unsigned count:{256U,2048U,7200U})for(unsigned copies:{1U,8U,32U}){
   Fixture f(c);f.options.maxBytes=512U*1048576U;f.options.sharedMaxBytes=1024U*1048576U;f.options.maxEntryBytes=128U*1048576U;f.budget=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{512U*1048576U,1024U*1048576U});require(f.target.resize(256,128).code==BackendSubmissionCode::kAccepted,"target");
@@ -237,5 +248,7 @@ int main(int argc,char**argv){try{
   if(after.oldBuilds>before.oldBuilds)green=false;
  }
  std::cout<<json{{"mechanism_green",green}}.dump()<<std::endl;if(!probe)require(green,"NM1_NAVIGATION_FULL_HISTORY_REBUILD");
+#else
+ throw std::runtime_error("unknown or Metal-only navigation test");
 #endif
  return 0;}catch(const std::exception&e){std::cerr<<e.what()<<std::endl;return 1;}}

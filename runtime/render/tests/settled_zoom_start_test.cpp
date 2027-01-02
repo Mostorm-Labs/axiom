@@ -29,8 +29,7 @@ FramePlan startupPlan(SkiaSurfaceProvider& target,const std::vector<ReferenceTra
  FrameState frame{ViewId{1},CameraState{{600,400},1,0,CameraGeneration{1}},{0,0,1200,800},{1200,800,1200*dpr,800*dpr,float(dpr),1},semantic::SemanticGeneration{1},SceneRevision{1},SurfaceGeneration{target.generation()},MetricsGeneration{1},FrameId{1},{0,0,1200,800}};
  ReferenceDrawList draw{frame};draw.viewportClip={0,0,1200,800};draw.entries=entries;return FramePlan{frame,std::move(draw)};
 }
-#if defined(__APPLE__)
-void highDensityInsertedInk(NativeMetalTarget& target) {
+void highDensityInsertedInk(SkiaSurfaceProvider& target, bool raster) {
     constexpr unsigned dpr = 4, width = 420, height = 144;
     require(target.resize(width * dpr, height * dpr).code == BackendSubmissionCode::kAccepted,
             "high density ink target");
@@ -46,6 +45,12 @@ void highDensityInsertedInk(NativeMetalTarget& target) {
         content.stroke.knots = longStroke
             ? std::vector<foundation::InkKnot>{{48, 55, 32768}, {190, 90, 32768}, {336, 55, 32768}}
             : std::vector<foundation::InkKnot>{{18, 25, 32768}, {48, 25, 32768}};
+        if (raster && longStroke) {
+            // Software patches have an 8 Ki-pixel cap. Keep a separate DPR4
+            // raster witness and preserve the original wide Metal stroke.
+            content.stroke.config.size = 6;
+            content.stroke.knots = {{100,75,32768}, {110,76,32768}, {120,75,32768}};
+        }
         object.content = content;
         auto scene = projectRuntimeScene({&object, 1}, semantic::SemanticGeneration{id});
         return ReferenceTraversalEntry{scene.records.front(), true, CompactStrokeReferenceCommand{content}};
@@ -64,13 +69,24 @@ void highDensityInsertedInk(NativeMetalTarget& target) {
     SkiaRenderer renderer;
     const auto original = renderer.renderFrame(target, before);
     require(original.code == BackendSubmissionCode::kAccepted, "high density canonical source");
+    const auto pixels = [&] {
+        std::vector<std::uint8_t> result(width * height * dpr * dpr * 4);
+        require(target.readbackRgba(result).code == BackendSubmissionCode::kAccepted, "DPR4 raster readback");
+        return result;
+    };
+    const auto previous = raster ? pixels() : std::vector<std::uint8_t>{};
     renderer.noteIndependentInkInsert(added.record.objectId, added.record.worldBounds, 1, 1, 2, 2);
     const NavigationSourceQuery noRepair = [](const auto&, auto&, auto&) { return false; };
     const auto result = renderer.renderNavigation(target, {1,0,0}, after.frame, noRepair, false, nullptr, {}, &after);
     require(result.code == BackendSubmissionCode::kAccepted && renderer.navigationWork().presented &&
             renderer.navigationWork().retainedFraction > .999, "DPR4 ink waited for regional repair");
+    if (raster) {
+        const auto current = pixels();
+        const auto index = (75 * dpr * width * dpr + 110 * dpr) * 4;
+        require(!std::equal(previous.begin() + index, previous.begin() + index + 4, current.begin() + index),
+                "DPR4 retained the old frame without drawing the inserted stroke");
+    }
 }
-#endif
 
 // Count the coarse grid's subregions that can actually expose new pixels.
 // A stroke crossing several regions is allowed one visit in each, never a
@@ -291,9 +307,14 @@ void pixelGuards(SkiaSurfaceProvider& target,SkiaSurfaceProvider& cold,SkiaSurfa
 }
 int main(int argc,char** argv){try{nlohmann::json rows=nlohmann::json::array();
  if(argc==2&&std::string_view(argv[1])=="--connector"){RasterSkiaSurfaceProvider target;zoomRevealsConnector(target,1);return 0;}
+ if(argc==2 && std::string_view(argv[1])=="--high-density-ink-raster"){
+    RasterSkiaSurfaceProvider target;
+    highDensityInsertedInk(target,true);
+    return 0;
+ }
 #if defined(__APPLE__)
  const auto pool=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);require(bool(completion->context),"Metal context");NativeMetalTarget target(completion);
- if(argc==2 && std::string_view(argv[1])=="--high-density-ink"){highDensityInsertedInk(target);return 0;}
+ if(argc==2 && std::string_view(argv[1])=="--high-density-ink"){highDensityInsertedInk(target,false);return 0;}
  runStartup(target,2,1,false,rows);runStartup(target,2,3,true,rows);runStartup(target,2,2,false,rows,true);NativeMetalTarget cold(completion),reference(completion);for(unsigned dpr:{1U,2U,4U})pixelGuards(target,cold,reference,dpr,true);(void)pool;
 #else
  RasterSkiaSurfaceProvider target;runStartup(target,2,1,false,rows);runStartup(target,2,3,true,rows);runStartup(target,2,2,false,rows,true);

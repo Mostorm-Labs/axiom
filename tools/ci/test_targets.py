@@ -750,7 +750,10 @@ not ok 2 - private title
                 if args[0] == "ctest":
                     (path / "pr-targets.xml").write_text("<testsuite>" + case + "</testsuite>")
             one = '<testcase name="G4InputRouter" status="run"/>'
-            with patch.object(checks, "run", side_effect=fake):
+            with patch.object(checks, "run", side_effect=fake), \
+                    patch.object(checks.checked_ctest, "output", return_value=json.dumps(
+                        {"tests": [{"name": "G4InputRouter", "command": ["axiom_input_router_tests"]}]}
+                    )):
                 for case in ("", one * 2, one.replace("run", "notrun"), one.replace("/>", "><skipped/></testcase>")):
                     with self.assertRaises(ValueError):
                         checks.ctests(path, checks.RUNTIME["input"])

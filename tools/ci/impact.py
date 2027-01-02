@@ -436,6 +436,16 @@ def pr_dispatch(plan):
         selected.add("web")
     selected -= {"apple", "macos", "mac_host", "headless"}
     tasks = {t for t in plan.get("targets", []) if targets.TASKS[t][0] != "mac" and t != "cli-posix"}
+    # Preserve the render obligation even for a test-only change whose sole
+    # historical executor was a Mac. Explicitly cover new/unclassified drivers.
+    if not plan.get("version_pr") and (
+            "core" in selected or any(t.startswith("render-") for t in plan.get("targets", []))
+            or any(item["path"].startswith(("runtime/", "verification/fixtures/g5/"))
+                   or item["path"] in {"CMakeLists.txt", "cmake/AxiomRenderMemoryBudget.cmake", "tools/ci/g5.py",
+                                       "tools/ci/render_checks.cmake", "tools/ci/checked_ctest.py",
+                                       "tools/ci/target_checks.py", ".github/workflows/pr-gate.yml"}
+                   for item in plan.get("reasons", []))):
+        tasks.update(("g5-linux", "g5-windows"))
     result.update(selected=sorted(selected or {"ci"}), targets=targets.validate(sorted(tasks), selected),
                   simulator=False, apple_targets=[], mac="none")
     result["groups"] = targets.groups(result["targets"])

@@ -465,7 +465,9 @@ void mechanism(const std::string& mode,const std::filesystem::path& output){
                 ++g.documentEpoch;
                 require(compare()==24,"document boundary reused");
                 auto other=std::make_shared<NativeMetalCompletion>();
-                GrMtlBackendContext otherBackend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};
+                // Copy the owning handles. Adopting the same raw device and queue
+                // twice releases them while the original context still uses them.
+                GrMtlBackendContext otherBackend = backend;
                 other->context=GrDirectContexts::MakeMetal(otherBackend);
                 require(bool(other->context),"alternate Metal context");
                 PreviewTarget alternate(other);

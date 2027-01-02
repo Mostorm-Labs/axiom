@@ -22,6 +22,8 @@ else:
 # The executor key is fixed here. No path, expression or command comes from a PR.
 # Each tuple lists the job that emits the receipt and its prerequisite lanes.
 TASKS = {
+    "g5-linux": ("target_linux", ""),
+    "g5-windows": ("g5_windows", ""),
     "webgl": ("sdk", "web"),
     "web-races": ("sdk", "web mcp"),
     "rnw-link": ("rnw", "rn rnw"),
@@ -406,6 +408,8 @@ def combine(selected, tasks):
 def validate(tasks, selected):
     if not isinstance(tasks, list) or not all(isinstance(t, str) for t in tasks):
         raise ValueError("invalid target list")
+    if ("g5-linux" in tasks) != ("g5-windows" in tasks):
+        raise ValueError("incomplete G5 platform selection")
     ordered = expand_tasks(tasks)
     if len(set(tasks)) != len(tasks) or set(tasks) != set(ordered):
         raise ValueError("incomplete or duplicate target tasks")

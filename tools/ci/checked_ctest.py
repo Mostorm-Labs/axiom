@@ -57,11 +57,19 @@ def verify(expected, report):
         raise ValueError("Missing, skipped or failed CTest case")
 
 
-def discover(command, required, minimum):
+def discover(command, required, minimum, *, drivers=None):
     tests = json.loads(output(*command, "--show-only=json-v1"))["tests"]
     names = {t["name"] for t in tests}
     if not required <= names or len(names) != len(tests) or len(names) < minimum:
         raise ValueError(f"Expected at least {minimum} unique tests, found {len(names)}, missing {required - names}")
+    if drivers is not None:
+        for test in tests:
+            name = test["name"]
+            argv = test.get("command")
+            if not argv or Path(argv[0]).stem != drivers.get(name):
+                raise ValueError(f"Unbuilt or unexpected CTest driver for {name}")
+            if any(p["name"] == "DISABLED" and p["value"] for p in test.get("properties", [])):
+                raise ValueError(f"Disabled CTest case: {name}")
     return names
 
 

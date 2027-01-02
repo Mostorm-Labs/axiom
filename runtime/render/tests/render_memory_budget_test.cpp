@@ -63,8 +63,11 @@ int main(){try{
  require(budget->used()==0,"default budget resource retirement");
  }
  message(pool,"drain");
+ constexpr bool checkedRenderer=true;
+#else
+ constexpr bool checkedRenderer=false;
 #endif
  std::cout<<nlohmann::json{{"optional_mib",configured.maxBytes/mib},{"shared_mib",configured.sharedMaxBytes/mib},
-     {"entry_mib",configured.maxEntryBytes/mib},{"actual_renderer_admission_checked",true},{"leases_after_clear",0}}.dump()<<'\n';
+     {"entry_mib",configured.maxEntryBytes/mib},{"actual_renderer_admission_checked",checkedRenderer},{"leases_after_clear",0}}.dump()<<'\n';
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
