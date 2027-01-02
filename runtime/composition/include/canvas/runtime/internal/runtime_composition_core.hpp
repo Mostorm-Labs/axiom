@@ -339,6 +339,8 @@ class RuntimeCompositionCore final {
     // Only a validated publication can vouch for an immutable provider generation.
     std::uint64_t validatedGeneration = 0;
     bool newImage = false;
+    // A validated receipt can precede a successful GL invalidation.
+    bool refreshPending = false;
   };
   bool canMutate() const noexcept;
   bool transition(RuntimeCompositionState next) noexcept;

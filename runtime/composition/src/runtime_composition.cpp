@@ -730,7 +730,7 @@ bool RuntimeCompositionCore::ownerPump() noexcept {
   bool fullRefresh = false;
   std::array<foundation::ObjectId, 256> changedImages;
   std::size_t imageCount = 0;
-  for (const auto& notification : notifications_) {
+  for (auto& notification : notifications_) {
     const auto* entry = resources_.find(notification.resourceId);
     // A removed manifest entry no longer owns a binding or a refresh.
     if (!entry) continue;
@@ -755,14 +755,14 @@ bool RuntimeCompositionCore::ownerPump() noexcept {
     resourceReceipts_[notification.resourceId] = std::move(receipt);
     // A never-used local image has no earlier pixels. Its Insert or
     // SetImageContent supplies the only damage, on the normal history path.
-    if (changed && !firstPublication) {
+    if ((changed && !firstPublication) || notification.refreshPending) {
+      notification.refreshPending = true;
       derivedRefresh = true;
       if (entry->resource_kind == semantic::ResourceKind::kImage)
         changedImages[imageCount++] = notification.resourceId;
       else fullRefresh = true;
     }
   }
-  notifications_.clear();
   if (derivedRefresh) {
     // Resource publication is derived state. It must request a canonical
     // redraw at the owner safe point without creating a document operation.
@@ -781,6 +781,9 @@ bool RuntimeCompositionCore::ownerPump() noexcept {
     if (!runtime_->refreshResourceDerivedState(restoredResourcesReady, images)) return false;
     if (restoredResourcesReady) restoredResourceGeneration_.reset();
   }
+  // A failed acquisition leaves the original notification queued. On retry
+  // its bytes may already have an identical receipt, but the pixels are stale.
+  notifications_.clear();
   return true;
 }
 bool RuntimeCompositionCore::requestCanonicalFrame(std::uint64_t frameId) noexcept {
