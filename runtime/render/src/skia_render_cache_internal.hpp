@@ -162,6 +162,10 @@ class SkiaRenderCache final {
     }
     [[nodiscard]] bool scenePixelsUnchanged() const noexcept { return scenePixelsUnchanged_; }
     [[nodiscard]] const RenderGroupManager::LocalDamage& localDamage() const noexcept { return localDamage_; }
+    [[nodiscard]] const foundation::WorldRect* imageRepair(std::uint64_t frame) const noexcept {
+        return frame && frame == imageDamageBase_ && sourceAdmission_ && stagedBodies_ &&
+            localDamage_.bounded && localDamage_.imageOnly && localDamage_.bounds ? &*localDamage_.bounds : nullptr;
+    }
     bool prepareEraseDamage(SkCanvas& canvas,bool mandatory=false){return (sourceAdmission_||mandatory)&&ensureScratch(canvas,mandatory);}
     enum class InkDraw {kSkipped,kDrawn,kRetry};
     InkDraw drawDamagedInk(SkCanvas&,const FramePlan&,const ReferenceTraversalEntry&,ImageResourceResolver*,SkiaTextResources*,const CompactDeviceGrid*);
@@ -170,6 +174,12 @@ class SkiaRenderCache final {
                                     bool countSubmissions=false,const SkIRect* patch=nullptr);
     std::shared_ptr<SkiaInkLayers> navigationBodies()const{return inkLayers_;}
     void clear() noexcept;
+    void invalidateImages(std::span<const foundation::ObjectId> ids) noexcept {
+        if (!groups_.invalidateImages(ids)) return;
+        admittedPlan_.reset();
+        invalidateStaticScene();
+        resetPreparation("image resource changed");
+    }
     // Entering live erasure changes the useful representation. Retire old
     // complete masked sources before the next GPU epoch pins their leases.
     void releaseMaterialSources(bool releaseWorkSurfaces=true)noexcept;
@@ -226,6 +236,7 @@ class SkiaRenderCache final {
     void updateMaskRegion(const FramePlan&,SkCanvas&,const RenderGroupManager::Update&);
     std::uint64_t appendBaseFrame_=0,identicalSince_=0;
     RenderGroupManager::LocalDamage localDamage_;
+    std::uint64_t imageDamageBase_ = 0;
     // A range ending before the last entry leaves an ordered tail (usually ink)
     // to draw live. With repair, one plane holds the unchanged opaque scene,
     // including the foreground, without a second premultiplied color rounding.

@@ -185,7 +185,7 @@ bool isSupportedRuntimeKind(semantic::ObjectKind kind) noexcept {
 bool requiresFullProjectionForLocalUpdate(const semantic::ObjectRecord& object) {
     // The first locality domain is deliberately limited to leaves whose
     // derived geometry is a pure function of the record itself. Text/layout,
-    // decoded resources and material resources remain on the authoritative
+    // external stroke materials remain on the authoritative
     // full path until RuntimeScene owns their reverse-dependency closure.
     switch (object.kind) {
     case semantic::ObjectKind::kRichText:
@@ -200,9 +200,8 @@ bool requiresFullProjectionForLocalUpdate(const semantic::ObjectRecord& object) 
     }
     return std::visit([](const auto& content) {
         using T = std::decay_t<decltype(content)>;
-        if constexpr (std::is_same_v<T, semantic::ImageContent>) {
-            return !content.resource_id.value.isZero();
-        } else if constexpr (std::is_same_v<T, semantic::VectorStrokeContent>) {
+        // Image geometry, including crop, comes entirely from ImageContent.
+        if constexpr (std::is_same_v<T, semantic::VectorStrokeContent>) {
             return content.stroke.brush.texture_resource_id.has_value();
         } else if constexpr (std::is_same_v<T, semantic::DabStrokeContent>) {
             return content.stroke.brush.texture_resource_id.has_value();
@@ -494,14 +493,12 @@ foundation::Result<RuntimeScene::PreparedPublication> RuntimeScene::prepareIncre
                       "RuntimeScene incremental generation does not match published state"));
     }
     try {
-        // The frame plan reads the document background separately. A change to
-        // it alone advances the scene generation without changing any record.
-        if (changes.objects().empty() && changes.resourceChanges().empty()) {
-            RuntimeSceneProjection next = _projection;
-            next.generation = post_state.generation();
-            PreparedPublication publication{std::move(next)};
+        // Neither the document background nor encoded image availability
+        // changes projected geometry. Retain both the projection and its index.
+        if (changes.objects().empty() && (changes.resourceChanges().empty() || scene::imageManifestOnly(changes))) {
+            PreparedPublication publication{*this};
+            publication.projection.generation = post_state.generation();
             publication.localized = true;
-            publication.fullProjectionAuthority = _fullProjectionAuthority;
             return foundation::Result<PreparedPublication>::success(std::move(publication));
         }
         // This narrower proof precedes the flat-document guard: an unrelated

@@ -48,6 +48,7 @@ class SkiaNavigationTiles final {
     void requestPresentation() noexcept { dirty_ = true; }
     void retainTilesOutsideEdit(std::uint64_t beforeSemantic, std::uint64_t beforeScene,
         std::uint64_t afterScene, const foundation::WorldRect& bounds, bool maskOnly = false) noexcept;
+    void invalidateImages(std::span<const foundation::ObjectId>) noexcept;
     void cancelWork(){cancel();work.pending=false;work.presented=false;}
     void reclaimForExact(const std::shared_ptr<resources::ResourceBudgetManager>&,std::size_t limit,std::size_t requested,
         const FrameState&,const SkiaSurfaceProvider*,std::uint64_t resourceEpoch,bool mandatory=false);

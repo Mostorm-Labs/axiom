@@ -18,6 +18,7 @@ namespace canvas::ink_playground {
 class InkPlaygroundHistoryTestAccess {
  public:
   static auto& images(interaction::CanvasEditingRuntime& editor) { return *editor.imageResolver_; }
+  static auto work(interaction::CanvasEditingRuntime& editor) { return editor.skiaRenderer_.renderCacheWork(); }
   static auto epoch(const interaction::CanvasEditingRuntime& editor) { return editor.presentationResourceEpoch_; }
   static bool enableQueue(runtime::RuntimeCompositionCore& owner) {
     return owner.qualificationRuntime().bindPendingErase(owner.cpuWorkerBasis(), 1);
@@ -60,6 +61,10 @@ void verifyImageReuse(bool queued) {
   const auto receipt = owner.resourceReceipt(id.value);
   assert(receipt && receipt->state == runtime::ResourceBindingState::kBytesValidated);
   assert(owner.imageResourceDecodeReady(id.value));
+  const auto committed = images.resolve(id);
+  assert(committed->rgba.data() == preview->rgba.data());
+  assert(!committed->pendingLease && bool(preview->pendingLease) == queued);
+  assert(committed->generation == receipt->providerGeneration);
   request.bytes = original;
   const auto second = facade.importImage(request);
   assert(second.state == first.state && first.objectId != second.objectId);
@@ -81,7 +86,119 @@ void verifyImageReuse(bool queued) {
   assert(owner.readback().semanticGeneration == generation);
   assert(owner.semanticObjectCount() == 2 && owner.resources().manifest.entries.size() == 1);
   assert(owner.pendingLocalValue().intents.empty());
+  if (queued) {
+    request.bytes = readFixture("fc03-red.jpg");
+    request.mimeType = "image/jpeg";
+    const auto a = facade.importImage(request);
+    const auto b = facade.importImage(request);
+    assert(a.state == runtime::ImageCommandState::kPending && b.state == a.state);
+    assert(a.content.resource_id == b.content.resource_id && a.objectId != b.objectId);
+    const auto held = images.resolve(a.content.resource_id);
+    const auto decodes = images.decodeCount();
+    assert(owner.headlessOwnerPump() && owner.headlessOwnerPump());
+    assert(owner.semanticObjectCount() == 4 && owner.pendingLocalValue().intents.empty());
+    assert(images.resolve(a.content.resource_id)->rgba.data() == held->rgba.data());
+    assert(!images.pending(a.content.resource_id) && images.decodeCount() == decodes);
+  }
   assert(preview->state == render::ImageResourceState::kReady && !preview->rgba.empty());
+  assert(owner.close());
+}
+
+void verifyImagePixels() {
+  using namespace canvas;
+  using Access = ink_playground::InkPlaygroundHistoryTestAccess;
+  runtime::RuntimeCompositionCore owner;
+  assert(owner.open() && owner.bindSurface(256, 256) && owner.setPlatformPresentationDeferred(true));
+  auto& editor = owner.qualificationRuntime();
+  auto& facade = owner.controlFacade();
+  const auto render = [&] {
+    assert(owner.clearLocalSelection());
+    runtime::RuntimeFrameOpportunity frame;
+    assert(owner.serviceFrameOpportunity(true, frame) && frame.canonicalWork);
+    std::vector<std::uint8_t> pixels(256 * 256 * 4);
+    assert(owner.readCanonicalRgba(pixels));
+    assert(owner.receivePlatformPresented({*frame.canonicalWork, render::PresentOutcome::kPresented,
+        render::PresentEvidenceKind::kPlatformQualified, {}}));
+    return pixels;
+  };
+  const auto before = render();
+  runtime::ImageImportRequest request;
+  request.bytes = readFixture("fc03-red.jpg");
+  request.width = request.height = 60;
+  request.transform.tx = request.transform.ty = 50;
+  const auto insert = [&] {
+    const auto receipt = facade.importImage(request);
+    assert(receipt.state == runtime::ImageCommandState::kApplied);
+    return receipt;
+  };
+  const auto first = insert();
+  const auto opaque = render();
+  assert(opaque != before);
+  const auto work = Access::work(editor);
+  for (int i = 0; i < 4; ++i) {
+    insert();
+    assert(render() == opaque);
+    assert(Access::work(editor).rasterizedGroups == work.rasterizedGroups);
+  }
+  assert(owner.semanticObjectCount() == 5);
+  for (int i = 0; i < 4; ++i) {
+    assert(editor.undo());
+    assert(render() == opaque);
+  }
+  assert(owner.semanticObjectCount() == 1);
+  for (int i = 0; i < 4; ++i) {
+    assert(editor.redo());
+    assert(render() == opaque);
+  }
+  assert(owner.semanticObjectCount() == 5);
+
+  // A changed transform and a translucent repeat both require a new paint.
+  request.transform.tx = 150;
+  request.bytes = {137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,
+      8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,248,207,192,208,0,0,
+      4,129,1,128,44,85,206,176,0,0,0,0,73,69,78,68,174,66,96,130};
+  const auto alpha = insert();
+  const auto one = render();
+  const auto upper = insert();
+  const auto two = render();
+  const auto green = 4 * (256 * 80 + 180) + 1;
+  assert(one[green] < 150 && one[green] > 110 && two[green] < one[green]);
+  assert(editor.undo() && render() == one);
+  assert(editor.redo() && render() == two);
+
+  // Replacing one of two shared references must leave the lower image intact.
+  runtime::ImageReplaceRequest replace;
+  replace.objectId = upper.objectId;
+  replace.bytes = readFixture("fc03-red.jpg");
+  const auto replaced = facade.replaceImage(replace);
+  assert(replaced.state == runtime::ImageCommandState::kApplied);
+  assert(replaced.content.resource_id == first.content.resource_id);
+  const auto solidGreen = opaque[4 * (256 * 80 + 80) + 1];
+  assert(solidGreen != two[green] && render()[green] == solidGreen);
+  assert(editor.undo() && render() == two);
+  assert(Access::images(editor).decodeCount() == 2);
+
+  // Replace the encoding under an existing resource id. A stale completion
+  // must not populate the new binding. Both objects must repaint on delivery.
+  auto manifest = owner.resources().manifest;
+  const auto id = alpha.content.resource_id.value;
+  const auto oldToken = owner.currentResourceToken(id);
+  assert(oldToken);
+  for (auto& entry : manifest.entries) {
+    if (entry.resource_id.value != id) continue;
+    entry.content_hash = "sha256:1df3a19acd973f85c4470dec6266fbc668cee8221e30cde2bae66d04decc0a5c";
+    entry.byte_length = replace.bytes.size();
+    ++entry.resource_revision;
+  }
+  ++manifest.manifest_revision;
+  assert(owner.bindManifest(manifest, 42));
+  assert(!owner.publishResource(*oldToken, request.bytes));
+  assert(render() == opaque);
+  const auto current = owner.currentResourceToken(id);
+  assert(current && owner.publishResource(*current, replace.bytes) && owner.ownerPump());
+  const auto updated = render();
+  assert(updated[green] == solidGreen);
+  assert(Access::images(editor).decodeCount() == 3);
   assert(owner.close());
 }
 
@@ -197,6 +314,7 @@ int main() {
   verifyCropPreview();
   verifyImageReuse(false);
   verifyImageReuse(true);
+  verifyImagePixels();
   using namespace canvas;
   runtime::RuntimeCompositionCore composition;
   assert(composition.open());

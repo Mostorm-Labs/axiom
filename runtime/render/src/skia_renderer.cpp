@@ -6,6 +6,7 @@
 namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/foundation/internal/frame_timing.hpp"
 #include "canvas/render/skia_renderer.hpp"
+#include "canvas/render/image_resource.hpp"
 #include "canvas/render/direct_reference_source.hpp"
 #include "canvas/render/material_erase_hit.hpp"
 #include <climits>
@@ -1232,6 +1233,13 @@ struct SkiaRenderer::NavigationCache final {
         if(!inkReplayBasis(target,plan,canvas,epoch))return {};
         const auto& after=plan.referenceDrawList.entries;
         const auto full=SkIRect::MakeWH(image->width(),image->height());
+        if (const auto* bounds = cache.imageRepair(sceneCacheFrame);
+            bounds && prepared && context && context == canvas.recordingContext() &&
+            frame->camera == plan.frame.camera && frame->sceneReadToken < plan.frame.sceneReadToken &&
+            valid.full(worldBounds()) && inkIsolation == internal::requiresInkIsolation(plan)) {
+            const auto clip = inkClip(plan, *bounds);
+            if (clip && *clip != full) return inkRegion(*clip);
+        }
         if(const auto* area=cache.firstRoundRepair(sceneCacheFrame);
            area && after.size()<=cache.options.maxEntries){
             if(!prepared || !context || context!=canvas.recordingContext() ||
@@ -2633,6 +2641,24 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
     const auto retainedAcquisition = cache && navigationCache_ && navigationCache_->usedForAcquisition &&
         navigationCache_->matchesScenePixels(provider, plan, *cache, resourceEpoch_)
         ? navigationCache_ : nullptr;
+    // The group ledger has compared every surviving paint input and its
+    // relative order. An adjacent identical opaque image adds no new pixels,
+    // even when the ink above it is translucent. Issue a fresh presentation
+    // and new selection chrome without rebuilding those thousands of strokes.
+    const auto repeatedPlane = [&]() -> std::shared_ptr<NavigationCache> {
+        if (!cache || !images_ || !navigationCache_ || !preparation || retainedAcquisition ||
+            !cache->localDamage().repeatedImage ||
+            navigationCache_->sceneCacheFrame != cache->frameSequence() - 1 ||
+            navigationCache_->context != gpuContext || !navigationCache_->frame ||
+            navigationCache_->frame->camera != plan.frame.camera ||
+            navigationCache_->frame->sceneReadToken >= plan.frame.sceneReadToken ||
+            !navigationCache_->valid.full(navigationCache_->worldBounds()) ||
+            !navigationCache_->inkReplayBasis(provider, plan, *acquired.frame.surface->getCanvas(), resourceEpoch_) ||
+            navigationCache_->inkIsolation != internal::requiresInkIsolation(plan)) return {};
+        const auto image = images_->resolve(*cache->localDamage().repeatedImage);
+        return image->state == ImageResourceState::kReady && image->opaque ? navigationCache_ : nullptr;
+    }();
+    const auto reusePlane = retainedAcquisition ? retainedAcquisition : repeatedPlane;
     // A full canonical plane and its isolated scratch must fit while the
     // preceding image is still in use. Switch before optional crops consume
     // that headroom, even if the entry count has not reached its limit.
@@ -2643,7 +2669,7 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
             std::size_t(planeBytes*2),true)!=resources::ResourceBudgetManager::ReserveAvailability::kAvailable;
     const auto entryCount=plan.referenceDrawList.entries.size();
     const bool canReplay=cache&&preparation&&gpuContext&&renderCacheOptions_.enabled&&
-        renderCacheOptions_.gpuCoverageCandidate&&!renderCacheOptions_.tileCandidate&&!retainedAcquisition;
+        renderCacheOptions_.gpuCoverageCandidate&&!renderCacheOptions_.tileCandidate&&!reusePlane;
     const auto replaySource=canReplay&&
         (entryCount>renderCacheOptions_.maxEntries ||
          (navigationCache_ && (navigationCache_->capturedEntries==entryCount ||
@@ -2692,7 +2718,7 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
     // canonical receipt or advance the working-set cursor with it.
     const auto feedbackSource = retained && !reuse && erase && erase->cuts &&
         entryCount > renderCacheOptions_.maxEntries ? (navigationCache_ ? navigationCache_ : eraseInkSource_) : nullptr;
-    if (feedbackSource && !retainedAcquisition &&
+    if (feedbackSource && !reusePlane &&
         (!selectionOverlay || feedbackBare(selectionOverlay)) &&
         feedbackSource->context == gpuContext &&
         feedbackSource->inkReplayBasis(provider, plan, *acquired.frame.surface->getCanvas(), resourceEpoch_,
@@ -2712,14 +2738,14 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
             return BackendSubmissionResult::retry("committed erase displayed, canonical working set pending");
         }
     }
-    if(cache&&!retainedAcquisition){
+    if(cache&&!reusePlane){
         const auto bodies=cache->prepareBodies(*acquired.frame.surface->getCanvas(),plan,allowance);
         AXIOM_IF_EVENT("nc_prepare role=canonical phase=bodies code=%u steps=%llu max_groups=%llu elapsed_us=%llu",unsigned(bodies),(unsigned long long)allowance.steps,(unsigned long long)allowance.limits.maxGroups,(unsigned long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-allowance.start).count());
         if(bodies!=internal::SkiaRenderCache::Preparation::kReady){
             provider.release();return bodies==internal::SkiaRenderCache::Preparation::kRejected?BackendSubmissionResult::rejected("canonical body cannot fit preparation capacity"):BackendSubmissionResult::retry("canonical body preparation pending");
         }
     }
-    if(cache&&cache->stagedBodies()&&!retainedAcquisition){
+    if(cache&&cache->stagedBodies()&&!reusePlane){
         // The provider owns the last successful display. This obsolete
         // disposable attempt is not an input to staged composition. Dropping
         // it before admission avoids a third full plane; its lease remains
@@ -2737,7 +2763,7 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
             provider.release();return staged==internal::SkiaRenderCache::Preparation::kRejected?BackendSubmissionResult::rejected("canonical working set cannot fit staging capacity"):BackendSubmissionResult::retry("canonical working set pending");
         }
     }
-    if(preparation && cache&&!cache->stagedBodies()&&!retainedAcquisition){
+    if(preparation && cache&&!cache->stagedBodies()&&!reusePlane){
         auto* target=acquired.frame.surface->getCanvas();target->save();
         target->scale(metrics.physicalWidth/metrics.logicalWidth,metrics.physicalHeight/metrics.logicalHeight);
         const auto& clip=plan.referenceDrawList.viewportClip;
@@ -2790,8 +2816,8 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
     AXIOM_FRAME_TIMING_SCOPE(sceneTiming,scene_draw);
     if(gpu.ready())gpu.touch();
     auto& sceneCanvas = *acquired.frame.surface->getCanvas();
-    if (retainedAcquisition) retainedAcquisition->drawScenePixels(sceneCanvas);
-    const auto result = (retainedAcquisition || (cache && (preparation||cache->stagedBodies()) && cache->compositePreparedFrame(sceneCanvas)) ||
+    if (reusePlane) reusePlane->drawScenePixels(sceneCanvas);
+    const auto result = (reusePlane || (cache && (preparation||cache->stagedBodies()) && cache->compositePreparedFrame(sceneCanvas)) ||
         (cache && preparation && navigationCache_ &&
          navigationCache_->replayLocalEdit(sceneCanvas,provider,plan,*cache,resourceEpoch_,images_,&textResources_)))
         ? BackendSubmissionResult::accepted() : internal::drawReferencePlanToSkCanvas(
@@ -2811,7 +2837,8 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
                !plan.transparentBackground && (!hasBackgroundPattern(plan.background) || fullViewport)){
                 const auto previous=navigationCache_;
                 navigationCache_.reset();
-                const auto shared=(preparation&&cache)?cache->completedFrame():nullptr;
+                const auto shared = repeatedPlane ? repeatedPlane->prepared :
+                    (preparation && cache ? cache->completedFrame() : nullptr);
                 const auto reservation=!shared&&bytes<=renderCacheOptions_.maxBytes
                     ?resourceBudget_->reserve(resources::ResourceClass::kNavigation,bytes,true):std::optional<std::uint64_t>{};
                 // This retained navigation snapshot is optional. Denial must
@@ -3390,6 +3417,33 @@ bool SkiaRenderer::setRenderCacheOptions(RenderCacheOptions options) {
     feedbackMisses_.clear();feedbackMissMetadata_.reset();localSelection_.clear();localExact_.reset();cpuPathHandoffs_.clear();eraseQueries_.reset();clearRenderCache();if(resourceBudget_)resourceBudget_->close();gpuRetirements_.reset();resourceBudget_.reset();sourceRetention_.reset();preparedGeometry_.reset();renderCacheOptions_=options;
     return true;
 }
+void SkiaRenderer::invalidateImages(std::span<const foundation::ObjectId> ids) noexcept {
+    if (renderCache_) renderCache_->invalidateImages(ids);
+    if (navigationTiles_) navigationTiles_->invalidateImages(ids);
+    const auto invalidate = [&](auto& plane) {
+        if (!plane) return;
+        const auto sources = plane->eraseBasis();
+        // Partial feedback and planes without complete source evidence cannot
+        // justify reuse after publication of an existing image.
+        if (sources.size() != plane->capturedEntries || plane->presentation.owner ||
+            std::any_of(sources.begin(), sources.end(), [&](const auto& e) {
+                const auto* image = std::get_if<ImageReferenceCommand>(&e.command);
+                return image && std::find(ids.begin(), ids.end(), image->content.get().resource_id.value) != ids.end();
+            }))
+            plane.reset();
+    };
+    invalidate(navigationCache_);
+    invalidate(navigationFallback_);
+    invalidate(pendingOverview_);
+    invalidate(pendingNavigation_);
+    invalidate(eraseInkSource_);
+    validatedDemand_.reset();
+    overviewPreparation_.reset();
+    partialEraseFrame_.reset();
+    transientDisplay_.reset();
+    discardEraseOverview();
+}
+
 void SkiaRenderer::refreshImageAndFontResources() noexcept {
     refreshImageAndFontResources(nullptr);
 }

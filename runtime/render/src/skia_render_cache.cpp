@@ -280,6 +280,7 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
         target_ == target && surface_ == &surface && resourceEpoch_ == resourceEpoch &&
         groupMetadataOwner_.lock() == budget;
     scenePixelsUnchanged_ = false;
+    const auto previousDamage = localDamage_;
     localDamage_ = {};
     movingEraseBodies_=false;
     liveCoverageReady_=false;
@@ -392,7 +393,7 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
         frame_->camera==f.camera && frame_->sceneReadToken<f.sceneReadToken && !transient &&
         options.roundTextureBytes && ordered.size()==admissions_.size() && !plan.transparentBackground;
     const bool trackLocal = sameBasis && !transient && !options.tileCandidate && options.enabled &&
-        (firstRound || plan.referenceDrawList.entries.size() > options.maxEntries);
+        (firstRound || imageCount_ || plan.referenceDrawList.entries.size() > options.maxEntries);
     // Only a completed begin publishes admittedPlan_. The group's source
     // list and leases are still bound to that immutable plan. A fresh lease
     // lookup that happens to return equal sources is insufficient. Keep all
@@ -412,7 +413,15 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
     // stamps here, including on frames presented via another fast path.
     pruneObjectRuns();
     if (!retryingFrame) roundCoverage_.prune(groups_);
-    localDamage_ = updates.local;
+    // A cooperative slice of the identical owned demand can continue the
+    // same clipped repair. A different plan must re-prove the entire order.
+    if (sameOwnedPlan && sameBasis && !transient && previousDamage.imageOnly &&
+        updates.contributions.empty() && !ownerChanged) {
+        localDamage_ = previousDamage;
+    } else {
+        localDamage_ = updates.local;
+        imageDamageBase_ = trackLocal && !ownerChanged && !incompatible ? tick_ : 0;
+    }
     // Group revisions already cover the complete resident source list, even
     // when an optional navigation snapshot could not admit that many entries.
     // Preserve this witness only across identical cooperative retries.

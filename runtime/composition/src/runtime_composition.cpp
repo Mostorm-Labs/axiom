@@ -360,21 +360,37 @@ bool RuntimeCompositionCore::bindManifest(const semantic::ResourceManifest& mani
   if ((state_ != RuntimeCompositionState::kBound && !canMutate()) || !resources_.bind(manifest, binding)) {
     lastResourceError_ = ResourcePortError::kValidationFailed; return false;
   }
+  // A binding change always retires tokens. Only reuse the old immutable
+  // payload if the manifest still identifies exactly those bytes.
+  std::vector<foundation::ObjectId> retiredImages;
+  bool layoutChanged = false;
   for (const auto& oldEntry : previous.entries) {
-    if (manifest.entries.end() == std::find_if(manifest.entries.begin(), manifest.entries.end(),
-        [&](const auto& entry) { return entry.resource_id == oldEntry.resource_id; })) {
+    const auto next = std::find_if(manifest.entries.begin(), manifest.entries.end(),
+        [&](const auto& entry) { return entry.resource_id == oldEntry.resource_id; });
+    if (next != manifest.entries.end() && *next == oldEntry) continue;
+    if (oldEntry.resource_kind != semantic::ResourceKind::kImage) layoutChanged = true;
+    if (next == manifest.entries.end() || next->resource_kind != oldEntry.resource_kind ||
+        next->content_hash != oldEntry.content_hash || next->byte_length != oldEntry.byte_length) {
       provider_->markMissing(oldEntry.resource_id.value);
+      if (oldEntry.resource_kind == semantic::ResourceKind::kImage) {
+        retiredImages.push_back(oldEntry.resource_id.value);
+#if defined(CANVAS_RENDER_HAS_SKIA)
+        (void)imageResolver_->resolve(oldEntry.resource_id);
+#endif
+      }
     }
+  }
+  for (const auto& entry : manifest.entries) {
+    if (entry.resource_kind != semantic::ResourceKind::kImage &&
+        std::find(previous.entries.begin(), previous.entries.end(), entry) == previous.entries.end())
+      layoutChanged = true;
   }
   if (controlFacade_) controlFacade_->discardImageCrop();
   restoredResourceGeneration_.reset();
   notifications_.clear();
   resourceReceipts_.clear();
-  for (auto it = resourceReceipts_.begin(); it != resourceReceipts_.end();) {
-    if (resources_.find(it->first) == nullptr) it = resourceReceipts_.erase(it);
-    else ++it;
-  }
-  (void)refreshManifestDerivedState();
+  if (layoutChanged) (void)refreshManifestDerivedState();
+  else if (!retiredImages.empty()) (void)runtime_->refreshResourceDerivedState(false, retiredImages);
   lastResourceError_ = ResourcePortError::kNone;
   return true;
 }
@@ -475,7 +491,24 @@ bool RuntimeCompositionCore::clearLocalSelection() noexcept {
 semantic::ApplyResult RuntimeCompositionCore::applyExternalOperation(
     const semantic::Operation& operation, semantic::ApplySource source) noexcept {
   if (runtime_->cpuPendingBusy() || !canMutate() || std::this_thread::get_id() != ownerThread_) return {};
-  return runtime_->applyExternalOperation(operation, source);
+  auto result = runtime_->applyExternalOperation(operation, source);
+  if (result.disposition == semantic::ApplyDisposition::kApplied && result.commit_record) {
+    for (const auto& change : result.commit_record->change_set.resourceChanges()) {
+      const auto& old = change.before.entry;
+      const auto& next = change.after.entry;
+      if (!old || old->resource_kind != semantic::ResourceKind::kImage ||
+          (next && next->resource_kind == old->resource_kind &&
+           next->content_hash == old->content_hash && next->byte_length == old->byte_length)) continue;
+      const auto id = change.resource_id.value;
+      provider_->markMissing(id);
+#if defined(CANVAS_RENDER_HAS_SKIA)
+      (void)imageResolver_->resolve(change.resource_id);
+#endif
+      resourceReceipts_.erase(id);
+      (void)runtime_->refreshResourceDerivedState(false, {&id, 1});
+    }
+  }
+  return result;
 }
 bool RuntimeCompositionCore::notifyResource(foundation::ObjectId id) noexcept {
   if (std::this_thread::get_id() != ownerThread_) { lastResourceError_ = ResourcePortError::kWrongThread; return false; }
@@ -494,6 +527,8 @@ bool RuntimeCompositionCore::notifyResource(foundation::ObjectId id) noexcept {
       return true;
     }
     notification.token = *token;
+    notification.validatedGeneration = 0;
+    notification.newImage = false;
     lastResourceError_ = ResourcePortError::kNone;
     return true;
   }
@@ -523,7 +558,8 @@ bool RuntimeCompositionCore::publishResource(const ResourceBindingToken& token,
   return publishResourceData(token, std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes)), false);
 }
 bool RuntimeCompositionCore::publishResourceData(const ResourceBindingToken& token,
-    std::shared_ptr<const std::vector<std::uint8_t>> bytes, bool inspectFont) noexcept {
+    std::shared_ptr<const std::vector<std::uint8_t>> bytes, bool inspectFont,
+    const render::PreparedImage* image, bool newImage) noexcept {
   if (std::this_thread::get_id() != ownerThread_) { lastResourceError_ = ResourcePortError::kWrongThread; return false; }
   if (!canMutate()) { lastResourceError_ = ResourcePortError::kNotReady; return false; }
   const auto* entry = resources_.find(token.resourceId);
@@ -533,7 +569,24 @@ bool RuntimeCompositionCore::publishResourceData(const ResourceBindingToken& tok
       token.resourceVersion == entry->resource_revision &&
       token.expectedSha256 == entry->content_hash;
   if (!tokenMatches) { lastResourceError_ = ResourcePortError::kStaleBinding; return false; }
-  if (!validateResourceBytes(*entry, {0, bytes})) {
+  if (image) {
+    if (!bytes || image->bytes != bytes || !image->decoded ||
+        image->decoded->state != render::ImageResourceState::kReady ||
+        image->decoded->resourceId != entry->resource_id ||
+        entry->resource_kind != semantic::ResourceKind::kImage ||
+        entry->content_hash != image->contentHash || entry->byte_length != bytes->size()) {
+      lastResourceError_ = ResourcePortError::kValidationFailed;
+      return false;
+    }
+    const auto current = provider_->resolve(token.resourceId);
+    const auto receipt = resourceReceipt(token.resourceId);
+    if (current.bytes == bytes && receipt && receipt->state == ResourceBindingState::kBytesValidated &&
+        receipt->providerGeneration == current.generation &&
+        resources_.token(token.resourceId, providerEpoch_, receipt->token.requestId) == receipt->token) {
+      lastResourceError_ = ResourcePortError::kNone;
+      return true;
+    }
+  } else if (!validateResourceBytes(*entry, {0, bytes})) {
     lastResourceError_ = ResourcePortError::kValidationFailed;
     return false;
   }
@@ -546,7 +599,11 @@ bool RuntimeCompositionCore::publishResourceData(const ResourceBindingToken& tok
   auto completion = token;
   completion.providerEpoch = providerEpoch_;
   completion.requestId = nextRequestId_++;
-  notifications_.push_back({token.resourceId, completion});
+  const auto published = provider_->resolve(token.resourceId);
+#if defined(CANVAS_RENDER_HAS_SKIA)
+  if (image) (void)imageResolver_->adopt(*image);
+#endif
+  notifications_.push_back({token.resourceId, completion, published.generation, newImage});
   lastResourceError_ = ResourcePortError::kNone;
   return true;
 }
@@ -656,7 +713,11 @@ bool RuntimeCompositionCore::ownerPump() noexcept {
     lastOwnerControlCount_ = controlFacade_->process(ownerPumpCount_);
   }
   if(canMutate() && !runtime_->serviceConnectorRouting())return false;
+  if (notifications_.empty()) return true;
   bool derivedRefresh = false;
+  bool fullRefresh = false;
+  std::array<foundation::ObjectId, 256> changedImages;
+  std::size_t imageCount = 0;
   for (const auto& notification : notifications_) {
     const auto* entry = resources_.find(notification.resourceId);
     const auto pulled = provider_->resolve(notification.resourceId);
@@ -668,13 +729,25 @@ bool RuntimeCompositionCore::ownerPump() noexcept {
     receipt.state = entry == nullptr ? ResourceBindingState::kMissing
         : !pulled.bytes ? ResourceBindingState::kMissing
         : !(notification.token == resources_.token(notification.resourceId, notification.token.providerEpoch, notification.token.requestId).value_or(ResourceBindingToken{})) ? ResourceBindingState::kProviderReplaced
-        : validateResourceBytes(*entry, pulled) ? ResourceBindingState::kBytesValidated
-                                                : ResourceBindingState::kFailed;
+        : ((notification.validatedGeneration && notification.validatedGeneration == pulled.generation &&
+            pulled.bytes->size() == entry->byte_length) || validateResourceBytes(*entry, pulled))
+            ? ResourceBindingState::kBytesValidated
+            : ResourceBindingState::kFailed;
     const auto old = resourceReceipts_.find(notification.resourceId);
     receipt.changed = old == resourceReceipts_.end() || old->second.providerGeneration != receipt.providerGeneration || old->second.state != receipt.state || old->second.token != receipt.token;
     const bool changed = receipt.changed;
+    const bool firstPublication = notification.newImage &&
+        notification.validatedGeneration == pulled.generation &&
+        receipt.state == ResourceBindingState::kBytesValidated;
     resourceReceipts_[notification.resourceId] = std::move(receipt);
-    derivedRefresh = derivedRefresh || changed;
+    // A never-used local image has no earlier pixels. Its Insert or
+    // SetImageContent supplies the only damage, on the normal history path.
+    if (changed && !firstPublication) {
+      derivedRefresh = true;
+      if (entry && entry->resource_kind == semantic::ResourceKind::kImage)
+        changedImages[imageCount++] = notification.resourceId;
+      else fullRefresh = true;
+    }
   }
   notifications_.clear();
   if (derivedRefresh) {
@@ -690,7 +763,9 @@ bool RuntimeCompositionCore::ownerPump() noexcept {
           const auto receipt = resourceReceipts_.find(entry.resource_id.value);
           return receipt != resourceReceipts_.end() && receipt->second.state == ResourceBindingState::kBytesValidated;
         });
-    if (!runtime_->refreshResourceDerivedState(restoredResourcesReady)) return false;
+    const auto images = fullRefresh ? std::span<const foundation::ObjectId>{}
+        : std::span<const foundation::ObjectId>(changedImages.data(), imageCount);
+    if (!runtime_->refreshResourceDerivedState(restoredResourcesReady, images)) return false;
     if (restoredResourcesReady) restoredResourceGeneration_.reset();
   }
   return true;
@@ -757,7 +832,7 @@ bool RuntimeCompositionCore::headlessOwnerPump() noexcept {
   try {
     if (auto image=runtime_->pendingHeadImage()) {
       bool applied=false;
-      try {applied=controlFacade_->importImage(image->second).state==ImageCommandState::kApplied;} catch (...) {}
+      try {applied=controlFacade_->commitPendingImage(image->second).state==ImageCommandState::kApplied;} catch (...) {}
       runtime_->completePendingImage(image->first,applied);
     }
   } catch (...) {runtime_->completePendingImage(runtime_->cpuPendingStatus().head,false);}
@@ -807,7 +882,7 @@ bool RuntimeCompositionCore::serviceFrameOpportunity(
     runtime_->serviceCpuPendingErases();
   }
   try{if(auto image=runtime_->pendingHeadImage()){
-    bool applied=false;try{applied=controlFacade_->importImage(image->second).state==ImageCommandState::kApplied;}catch(...){}
+    bool applied=false;try{applied=controlFacade_->commitPendingImage(image->second).state==ImageCommandState::kApplied;}catch(...){}
     runtime_->completePendingImage(image->first,applied);
   }}catch(...){runtime_->completePendingImage(runtime_->cpuPendingStatus().head,false);}
   {AXIOM_FRAME_TIMING_SCOPE(resourceTiming,resource_service);runtime_->serviceResourceRetirements();}

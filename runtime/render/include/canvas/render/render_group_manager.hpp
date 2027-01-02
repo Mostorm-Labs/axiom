@@ -20,6 +20,10 @@ class RenderGroupManager final {
     struct LocalDamage final {
         bool bounded=false;
         std::optional<foundation::WorldRect> bounds;
+        // A single inserted/removed image identical to the immediately lower
+        // surviving source. Reuse also requires an opaque decoded resource.
+        std::optional<semantic::ResourceId> repeatedImage;
+        bool imageOnly = false;
     };
     struct Update final {
         std::vector<VisualContributionDelta> contributions;
@@ -38,9 +42,10 @@ class RenderGroupManager final {
     [[nodiscard]] Update update(std::span<const ReferenceTraversalEntry> entries,
         const foundation::WorldRect& clip, std::uint64_t resourceEpoch, bool trackLocalDamage = false);
     [[nodiscard]] const RenderGroup* find(foundation::ObjectId id) const noexcept;
+    [[nodiscard]] bool invalidateImages(std::span<const foundation::ObjectId>) noexcept;
     void clear() noexcept {entries_.clear();}
   private:
-    struct Entry {RenderGroup group;ReferenceTraversalEntry source;std::size_t ordinal=0;std::uint64_t resourceEpoch=0;};
+    struct Entry {RenderGroup group;ReferenceTraversalEntry source;std::size_t ordinal=0;std::uint64_t resourceEpoch=0;bool resourceInvalid=false;};
     std::unordered_map<foundation::ObjectId,Entry,foundation::ObjectIdHash> entries_;
     foundation::WorldRect clip_{};
 };

@@ -79,6 +79,7 @@ class SkiaRenderer final {
     void invalidatePresentationResources() noexcept { ++resourceEpoch_; clearRenderCache(); }
     void setImageResolver(ImageResourceResolver* images) noexcept { images_ = images; invalidatePresentationResources(); }
     void refreshImageAndFontResources() noexcept;
+    void invalidateImages(std::span<const foundation::ObjectId>) noexcept;
     [[nodiscard]] BackendSubmissionResult renderFrame(
         SkiaSurfaceProvider& provider, const FramePlan& plan,
         const EditingOverlay* selectionOverlay = nullptr,

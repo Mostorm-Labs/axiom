@@ -41,7 +41,11 @@ try {
   const page = await browser.newPage({viewport: {width: 512, height: 512}, deviceScaleFactor: 2});
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
-  page.on('console', message => console.error(message.text()));
+  page.on('console', message => {
+    const line = message.text();
+    if (line.startsWith('strokes ') || line.startsWith('{') || message.type() === 'error' && !line.startsWith('[axiom]'))
+      console.error(line);
+  });
   await page.route('http://localhost/**', route => {
     const name = new URL(route.request().url()).pathname;
     if (name === '/') return route.fulfill({contentType: 'text/html',
@@ -116,7 +120,7 @@ try {
       proto[name] = function (...args) { ++draws; return original.apply(this, args); };
     }
     const memory = () => performance.memory?.usedJSHeapSize;
-    const initialHeap = memory();
+    const initialHeap = memory(), initialCache = sdk.diagnostics.readCacheUsage();
     async function measure(action, count) {
       const prior = sdk.readState().generation, f = frames, d = draws;
       const t = now();
@@ -141,7 +145,7 @@ try {
         observe();
       }
       const row = {count, returned, drained, callback, confirmed, presented, maxGap,
-        frames: frames - f, draws: draws - d, heap: memory()};
+        frames: frames - f, draws: draws - d, heap: memory(), cache: sdk.diagnostics.readCacheUsage()};
       console.log(JSON.stringify(row));
       return row;
     }
@@ -155,7 +159,8 @@ try {
       samples.push(await measure(() => sdk.importImage(bytes, 'image/png'), strokes + i));
     const after = sdk.readState(), d = draws, f = frames;
     await sleep(500);
-    const tail = {draws: draws - d, frames: frames - f, pending: sdk.readState().pending.intents.length};
+    const tail = {draws: draws - d, frames: frames - f, pending: sdk.readState().pending.intents.length,
+      cache: sdk.diagnostics.readCacheUsage()};
     await capture();
     const history = [], depth = Math.min(images, 4);
     for (let i = 1; i <= depth; ++i) history.push(await measure(() => sdk.undo(), strokes + images - i));
@@ -168,7 +173,7 @@ try {
     await capture();
     const build = sdk.readBuildInfo();
     await sdk.close();
-    return {build, renderer, size, start: start.objects, initialHeap, samples, tail, history, pixels, next,
+    return {build, renderer, size, start: start.objects, initialHeap, initialCache, samples, tail, history, pixels, next,
       generation: after.generation, presentedGeneration: after.lastCommit.presentedGeneration, errors};
   }, {strokes, images});
   const median = key => {
@@ -181,6 +186,9 @@ try {
   assert.deepEqual(result.errors, []);
   assert.equal(result.generation, result.presentedGeneration);
   assert.equal(result.tail.pending, 0);
+  assert.equal(result.start, strokes);
+  assert.equal(result.next.count, strokes + images + 1);
+  assert.equal(result.history.length, 2 * Math.min(4, images));
   assert.notEqual(result.pixels[2], result.pixels[3]);
 } finally {
   await browser.close();

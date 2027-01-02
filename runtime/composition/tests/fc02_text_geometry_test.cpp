@@ -16,6 +16,13 @@
 #include <iterator>
 #include <chrono>
 #include <thread>
+namespace canvas::ink_playground {
+class InkPlaygroundHistoryTestAccess {
+ public:
+    static auto& layout(interaction::CanvasEditingRuntime& runtime) { return *runtime.textLayoutService_; }
+};
+}
+
 using namespace canvas;
 namespace {
 struct Host {
@@ -84,6 +91,43 @@ struct Host {
         return *facade.textInputReceipt(event.token, event.sequence);
     }
 };
+TEST(FC02TextResources, ImportPreservesLayoutAndFontRebindingRetiresIt) {
+    Host h;
+    auto& service = ink_playground::InkPlaygroundHistoryTestAccess::layout(h.runtime.qualificationRuntime());
+    const auto object = foundation::ObjectId::fromUint64(510);
+    semantic::TextStyle style;
+    style.font_resource_id = semantic::ResourceId{foundation::ObjectId::fromUint64(500)};
+    style.font_size = 16;
+    style.weight = 400;
+    style.color = {0, 0, 0, 1};
+    semantic::Paragraph paragraph;
+    paragraph.id = foundation::ObjectId::fromUint64(511);
+    paragraph.style.alignment = semantic::ParagraphAlignment::kLeft;
+    paragraph.style.line_height = 1.2;
+    paragraph.runs = {{"cached image caption", style}};
+    semantic::RichTextContent caption;
+    caption.document.paragraphs = {paragraph};
+    const auto initial = service.resolve(object, caption);
+    ASSERT_TRUE(initial && !initial->fonts.empty());
+    const auto before = service.metrics();
+    runtime::ImageImportRequest request;
+    request.bytes = {137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,
+        8,4,0,0,0,181,28,12,2,0,0,0,11,73,68,65,84,120,218,99,100,248,15,
+        0,1,5,1,1,39,24,227,102,0,0,0,0,73,69,78,68,174,66,96,130};
+    ASSERT_EQ(h.facade.importImage(request).state, runtime::ImageCommandState::kApplied);
+    ASSERT_EQ(h.facade.importImage(request).state, runtime::ImageCommandState::kApplied);
+    EXPECT_EQ(service.resolve(object, caption), initial);
+    EXPECT_EQ(service.metrics().fontMaterializations, before.fontMaterializations);
+    EXPECT_EQ(service.metrics().objectLayouts, before.objectLayouts);
+    auto manifest = h.runtime.resources().manifest;
+    std::erase_if(manifest.entries, [](const auto& entry) {
+        return entry.resource_kind == semantic::ResourceKind::kFont;
+    });
+    ++manifest.manifest_revision;
+    ASSERT_TRUE(h.runtime.bindManifest(manifest, 2));
+    EXPECT_NE(service.resolve(object, caption), initial);
+}
+
 semantic::ObjectRecord labelShape(unsigned kind = 1) {
     semantic::ObjectRecord record;
     record.id = foundation::ObjectId::fromUint64(811);
