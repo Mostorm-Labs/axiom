@@ -5,6 +5,7 @@
 #include "canvas/ink/compact_contour.hpp"
 #include "source_retention.hpp"
 #include "include/core/SkPath.h"
+#include <algorithm>
 #include <map>
 #include <array>
 #include <chrono>
@@ -51,6 +52,21 @@ class PreparedNavigationGeometry final {
     const SkPath* vectorPath()const noexcept{return vector_?&*vector_:nullptr;}
     bool isContour()const noexcept{return contour_;}
     bool exactValidated()const noexcept{return ready_&&exactValidationComplete_&&exactValidationValid_&&exactDerivedFinite_;}
+    // Only a decision about the V4 contour can ignore the deposition seed.
+    // The prepared body and its source lease still require full equality.
+    bool matchesReseededContour(const semantic::CompactStrokeRecord& stroke, std::uint64_t& compared) const noexcept {
+        const auto* source = std::get_if<CompactStrokeReferenceCommand>(&source_);
+        if (!source || !exactValidated() || stroke.config.algorithmVersion != 4 ||
+            (stroke.config.family != foundation::InkFamily::kRound &&
+             stroke.config.family != foundation::InkFamily::kMarker)) return false;
+        const auto& old = source->content.get().stroke;
+        // Same-seed sources already have a prepared identity fast path.
+        if (old.seed == stroke.seed || old.knots.size() != stroke.knots.size() || old.knots.empty() ||
+            old.knots.front() != stroke.knots.front() || old.knots.back() != stroke.knots.back() ||
+            old.config != stroke.config) return false;
+        return std::equal(old.knots.begin(), old.knots.end(), stroke.knots.begin(),
+            [&](const auto& a, const auto& b) { ++compared; return a == b; });
+    }
     std::uint64_t identity()const noexcept{return cacheId_;}
     // Exact CPU components only: bounds are negative filters, never a hit.
     // Visitor false stops at a decided component; source/checkpoints stay pinned.

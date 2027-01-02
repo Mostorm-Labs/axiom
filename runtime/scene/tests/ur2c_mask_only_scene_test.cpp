@@ -114,16 +114,17 @@ void reuse(bool mixed,unsigned algorithm=4){
  // A false flags hint never proves changed config/geometry/placement/properties.
  for(unsigned kind=0;kind<5;++kind){auto object=*f.store.find(ObjectId::fromUint64(1));if(kind==0)std::get<semantic::CompactStrokeContent>(object.content).stroke.knots[12].y+=1;if(kind==1)std::get<semantic::CompactStrokeContent>(object.content).stroke.seed++;if(kind==2)object.transform.tx+=1;if(kind==3)object.properties.entries.push_back({3U,.6F});if(kind==4)object.placement.order_key=semantic::OrderKey({27});const auto before=f.coordinator.runtimeScene().publicationWork();require(bool(f.update(std::move(object))),"conservative changed-body fallback failed");f.parity();require(f.coordinator.runtimeScene().publicationWork().maskOnlyHits==before.maskOnlyHits,"forged mask-only flags trusted body");}
 }
-void denseMasks(bool aligned) {
+void denseMasks(bool aligned, unsigned count = 11) {
  Fixture f(true);
  const auto stroke = *f.store.find(ObjectId::fromUint64(1));
  // Full IDs share their low byte. Exercise both matching and scrambled
  // paint order, with unrelated non-ink records in the same publication.
  std::vector<ObjectId> ids;
- for (unsigned i = 0; i < 11; ++i) {
+ for (unsigned i = 0; i < count; ++i) {
   auto r = stroke;
+  if (count > 11) std::get<semantic::CompactStrokeContent>(r.content).stroke.knots.resize(9);
   r.id = ObjectId::fromUint64(1 + 256 * (i + 1));
-  r.placement.order_key = semantic::OrderKey({std::uint8_t(10 + (aligned ? i : (7 * i) % 11))});
+  r.placement.order_key = semantic::OrderKey({std::uint8_t(10 + (aligned ? i : (7 * i) % count))});
   r.transform.tx = 3 * i;
   ids.push_back(r.id);
   require(semantic::internal::ObjectStoreMutator::insertFresh(f.store, r), "dense ink fixture");
@@ -763,7 +764,7 @@ int main(int argc,char** argv) {
   else if (mode=="--remove" || mode=="--append") rootInkEdits(mode=="--append");
   else if (mode=="--insert") independentInkInsert();
   else if (mode=="--atomic") atomic();
-  else if (mode=="--dense-masks") { denseMasks(true); denseMasks(false); }
+  else if (mode=="--dense-masks") { denseMasks(true); denseMasks(false); denseMasks(true,67); denseMasks(false,67); }
   else if (mode=="--mixed") { reuseMasksAfterNodeCreation(); reuse(true); reuse(true,5); reuse(true,6); }
   else reuse(false);
   return 0;

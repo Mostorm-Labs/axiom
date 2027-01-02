@@ -22,6 +22,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/semantic/rich_text_state.hpp"
 #include "canvas/semantic/commit_publication_projection.hpp"
 #include "canvas/scene/direct_render_scene.hpp"
+#include "canvas/scene/detail/batch_row_lookup.hpp"
 #include "canvas/scene/uniform_grid_spatial_index.hpp"
 #include "canvas/scene/full_scene_compiler.hpp"
 #include "canvas/scene/bounds_system.hpp"
@@ -398,8 +399,11 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
     const auto& records = compiled.value().records;
     auto next = records.begin();
     delta.mutations.reserve(changes.objects().size());
+    const scene::detail::BatchRowLookup previous(before.records(), changes.objects().size());
     for (const auto& change : changes.objects()) {
-      const auto* old = before.find(change.object_id);
+      const auto position = previous.position(change.object_id);
+      const auto* old = previous.empty() ? before.find(change.object_id) :
+          position < before.records().size() ? &before.records()[position] : nullptr;
       // Mask-only projection emits the records in change order. Other
       // deltas can remove or reorder records, so verify the ID at each step.
       const auto found = next != records.end() && next->objectId == change.object_id
