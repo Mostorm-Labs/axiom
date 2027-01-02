@@ -6,6 +6,117 @@
 #include <nlohmann/json.hpp>
 #include <iostream>
 using nlohmann::json;
+#include "../src/navigation_pixel_validity.hpp"
+#if defined(__APPLE__)
+namespace canvas::render {
+struct HidpiPreviewQualification {
+    static bool refresh(SkiaRenderer& renderer, const FrameState& frame) {
+        renderer.refreshImageAndFontResources(&frame);
+        return bool(renderer.eraseInkSource_);
+    }
+    static bool contact(SkiaRenderer& renderer, SkiaSurfaceProvider& target, const FramePlan& plan) {
+        EditingOverlay overlay(plan.frame);
+        TransientDisplayIdentity identity;
+        identity.directPartialContact = true;
+        const auto sequence = renderer.renderCache_->frameSequence();
+        const auto result = renderer.prepareTransientFrame(target, plan, &overlay, identity);
+        return result.code == BackendSubmissionCode::kAccepted &&
+               renderer.renderCache_->frameSequence() == sequence;
+    }
+};
+}
+
+namespace {
+void checkDisplayedInkContact(const std::shared_ptr<NativeMetalCompletion>& completion) {
+    NativeMetalTarget target(completion);
+    require(target.resize(256,128).code == BackendSubmissionCode::kAccepted, "ink contact surface");
+    auto ink = source();
+    auto content = std::get<CompactStrokeReferenceCommand>(ink.command).content.get();
+    content.stroke.knots = {{32,64,32000},{220,64,32000}};
+    semantic::ObjectRecord item;
+    item.id = ObjectId::fromUint64(1);
+    item.kind = semantic::ObjectKind::kVectorStroke;
+    item.kind_version = 3;
+    item.content = content;
+    semantic::SweptCircleMask history;
+    history.segments = {{{{75,20},6},{{75,90},6},{75,40},{75,70}}};
+    item.erase_masks = {{ObjectId::fromUint64(5000),history}};
+    ink.record = projectRuntimeScene({&item,1},semantic::SemanticGeneration{1}).records.front();
+    ink.command = CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(ink.record.content)};
+    auto initial = renderPlan(ink,1,1).referenceDrawList;
+    auto& entries = initial.entries;
+    auto blue = entries.front();
+    entries.assign(kMaxAppendWitnessEntries + 1, ink);
+    for (unsigned i=0; i<entries.size(); ++i) entries[i].record.objectId = ObjectId::fromUint64(i+1);
+    auto scene = std::make_shared<const FramePlan>(initial.frame,initial,foundation::DocumentBackground{},false,true);
+    SkiaRenderer renderer;
+    RenderPreparationBudget budget;
+    const auto show = [&] {
+        for (unsigned n=0; n<4096; ++n) {
+            const auto result = renderer.renderRetainedFrame(target, scene, nullptr, &budget);
+            if (result.code == BackendSubmissionCode::kAccepted) return;
+            require(result.code == BackendSubmissionCode::kRetry, "dense source rejected");
+        }
+        require(false, "dense source failed to settle");
+    };
+    show();
+    const auto other = renderPlan(ink,2,1);
+    require(!HidpiPreviewQualification::refresh(renderer,other.frame), "accepted wrong displayed frame");
+    show();
+    require(HidpiPreviewQualification::refresh(renderer,scene->frame), "lost displayed ink on resource refresh");
+    require(HidpiPreviewQualification::refresh(renderer,scene->frame), "lost source on second refresh");
+    auto active = other.referenceDrawList;
+    auto& live = active.entries;
+    live.assign(65,blue);
+    for (unsigned i=0; i<live.size(); ++i) live[i].record.objectId = ObjectId::fromUint64(10000+i);
+    live.insert(live.end(),entries.begin(),entries.end());
+    semantic::SweptCircleMask cut;
+    cut.segments = {{{{120,20},8},{{120,90},8},{120,40},{120,70}}};
+    for (auto it=live.begin()+65; it!=live.end(); ++it) {
+        it->presentationEraseActive = true;
+        it->presentationEraseMasks.push_back({ObjectId::fromUint64(6000),cut});
+    }
+    const auto pixels = [&] {
+        std::vector<std::uint8_t> data(256*128*4);
+        require(target.readbackRgba(data).code == BackendSubmissionCode::kAccepted, "ink contact read");
+        return data;
+    };
+    const auto before = pixels();
+    const auto contact = [&] { return HidpiPreviewQualification::contact(renderer,target,FramePlan{active.frame,active,{},false,true}); };
+    require(contact() || contact(), "held mask did not use displayed ink");
+    const auto early = pixels();
+    const auto p = 4*(64*256+120);
+    require(early[p+2] > 245 && early[p] < 10 && early[p+1] < 10 && before[p+2]!=early[p+2],
+            "erase failed to reveal the blue underlay");
+    for (int y=0; y<128; ++y)
+        for (int x=0; x<256; ++x) if (x<110 || x>130) {
+            const auto i = 4*(256*y+x);
+            require(std::equal(before.begin()+i,before.begin()+i+4,early.begin()+i),
+                    "a pixel outside the mask changed");
+        }
+    const auto reject = [&](auto modify, const char* message) {
+        require(contact() || contact(), "matching contact stopped using its source");
+        const auto original = live;
+        modify();
+        require(!contact(),message);
+        live = original;
+    };
+    reject([&]{live.back().presentationEraseActive=false;}, "covered a protected stroke");
+    reject([&]{live.back().record.transform.tx=1;}, "reused a moved stroke");
+    reject([&]{live.back().record.eraseMasks.clear();}, "reused a removed historical mask");
+    reject([&]{
+        live.back().record.content = content;
+        live.back().command = CompactStrokeReferenceCommand{
+            scene::ImmutableValue<semantic::CompactStrokeContent>::alias(live.back().record.content)};
+    }, "reused a different content owner");
+    reject([&]{live.front().record.transform.tx=1;}, "reused a changed underlay");
+    reject([&]{std::swap(live.back(),live.front());}, "covered a foreground object");
+    reject([&]{for (auto& e:live) e.presentationEraseMasks.clear();}, "invented a miss");
+    require(!HidpiPreviewQualification::refresh(renderer,other.frame), "reused a superseded image");
+}
+}
+#endif
+
 namespace canvas::render::internal {
 struct TemporaryRetirementWaitProbe {
  static auto state(const SkiaRenderCache& c){return std::tuple(c.preparationCursor_,c.admissions_.size(),c.bodyDependencies_.size(),c.stagedDemand_,c.stagedBodies_,c.streamFrame_,c.admissionReady_,c.composite_.get(),c.pending_.get());}
@@ -175,6 +286,7 @@ int main(int argc,char** argv){try{
 #if defined(__APPLE__)
  auto autorelease=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");
  const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);require(bool(completion->context),"REQUIRED_ACTUAL_METAL_CONTEXT_UNAVAILABLE");
+ checkDisplayedInkContact(completion);
  checkEraseSource(completion,false);
  checkEraseSource(completion,true);
  require(stagedRetry(completion,true)==stagedRetry(completion,false),"retained retry changed staged pixels");

@@ -256,6 +256,21 @@ struct SkiaRenderer::NavigationCache final {
         if (eraseSource) return eraseSource->referenceDrawList.entries;
         return {};
     }
+    static bool independentInk(std::span<const ReferenceTraversalEntry> entries) {
+        return !entries.empty() && std::all_of(entries.begin(), entries.end(), [](const auto& entry) {
+            return std::holds_alternative<CompactStrokeReferenceCommand>(entry.command) &&
+                   entry.record.directDependencies.empty() && !entry.record.textLayout;
+        });
+    }
+
+    bool presentedInk(const FrameState* presented, std::uint64_t epoch) const {
+        return presented && frame && *frame == *presented && resource == epoch &&
+            capturedFullViewport && valid.full(worldBounds()) && !needsEditProof && !eraseScene &&
+            eraseSource && !sources && eraseSource->frame == *frame &&
+            eraseSource->referenceDrawList.worldToView == transform && eraseSource->background == background &&
+            eraseBasis().size() == capturedEntries && independentInk(eraseBasis());
+    }
+
     struct ErasePreview {
         std::size_t committed = 0;
         std::array<const semantic::SweptCircleMask*, 64> cuts{};
@@ -431,6 +446,14 @@ struct SkiaRenderer::NavigationCache final {
     };
     enum class BackdropResult { Ready, Pending, Unavailable };
     Backdrop eraseBackdrop;
+    // Only a previously displayed ink-only image may have this underlay.
+    // Its non-ink prefix is independently admitted and checked on every move.
+    struct Underlay {
+        std::shared_ptr<const internal::NavigationSourceSnapshot> prefix;
+        WorldToViewAffine view{};
+        SkIRect clip{};
+        Backdrop paper;
+    } underlay;
     std::optional<WorldToViewAffine> eraseViewport;
 
     void resetEraseBackdrop() {
@@ -469,7 +492,8 @@ struct SkiaRenderer::NavigationCache final {
 
     BackdropResult advanceBackdrop(const FramePlan& plan, SkCanvas& canvas, SkiaRenderer& owner,
                                    internal::SkiaGpuLifetime& gpu, std::size_t end,
-                                   Backdrop& paper, internal::PreparationAllowance& slice) const {
+                                   Backdrop& paper, internal::PreparationAllowance& slice,
+                                   const SkIRect* clip = nullptr) const {
         if (paper.ready)
             return !canvas.recordingContext() || paper.pixels.markGpuUse()
                 ? BackdropResult::Ready : BackdropResult::Unavailable;
@@ -484,6 +508,7 @@ struct SkiaRenderer::NavigationCache final {
             auto surface = canvas.makeSurface(image->imageInfo());
             if (!surface || (canvas.recordingContext() && !pixels.markGpuUse())) return BackdropResult::Unavailable;
             gpu.touch();
+            if (clip) surface->getCanvas()->clipIRect(*clip);
             internal::drawReferenceBackgroundToSkCanvas(*surface->getCanvas(), plan);
             paper.pixels = std::move(pixels);
             paper.building = std::move(surface);
@@ -525,6 +550,75 @@ struct SkiaRenderer::NavigationCache final {
         if (!snapshot) return BackdropResult::Unavailable;
         paper.ready = snapshot->makeShader(SkSamplingOptions{}, inverse);
         return paper.ready ? BackdropResult::Ready : BackdropResult::Unavailable;
+    }
+
+    // The old image contains only ink. All new paint must be a contiguous
+    // prefix below it. Never cover a protected stroke, a changed source or a
+    // later brush with paper, even when the camera and counts still match.
+    BackdropResult prepareContact(const FramePlan& plan, SkCanvas& canvas, SkiaRenderer& owner,
+                                  internal::SkiaGpuLifetime& gpu, internal::PreparationAllowance& slice,
+                                  ErasePreview& preview) {
+        const auto& entries = plan.referenceDrawList.entries;
+        const auto ink = eraseBasis();
+        if (ink.empty() || ink.size() != capturedEntries || ink.size() >= entries.size() ||
+            eraseTail || background.color[3] != 1) return BackdropResult::Unavailable;
+        const auto prefix = std::span(entries).first(entries.size() - ink.size());
+        if (prefix.size() > owner.renderCacheOptions_.maxEntries) return BackdropResult::Unavailable;
+        for (std::size_t i = 0; i < ink.size(); ++i) {
+            const auto& e = entries[prefix.size() + i];
+            if (e.record.placement.parent_id || !preview.include(ink[i], e))
+                return BackdropResult::Unavailable;
+        }
+        preview.committed = preview.count;
+        for (const auto& e : entries)
+            for (const auto& mask : e.presentationEraseMasks)
+                if (!preview.add(mask)) return BackdropResult::Unavailable;
+        if (preview.count == preview.committed) return BackdropResult::Unavailable;
+
+        // Cache the columns touched by the current sweeps, including the
+        // cubic control hull and antialias gutter. Only the swept paths
+        // themselves will replace pixels on the visible target.
+        SkIRect area = SkIRect::MakeEmpty();
+        for (std::size_t i = 0; i < preview.count; ++i) {
+            for (const auto& part : preview.cuts[i]->segments) {
+                const auto r = part.p0.radius;
+                const auto a = part.p0.position, b = part.p1.position, c = part.control1, d = part.control2;
+                const auto bounds = inkClip(plan, {float(std::min({a.x,b.x,c.x,d.x}) - r),
+                                                   float(std::min({a.y,b.y,c.y,d.y}) - r),
+                                                   float(std::max({a.x,b.x,c.x,d.x}) + r),
+                                                   float(std::max({a.y,b.y,c.y,d.y}) + r)});
+                if (!bounds) return BackdropResult::Unavailable;
+                area.join(*bounds);
+            }
+        }
+        if (area.isEmpty()) return BackdropResult::Unavailable;
+        const auto band = SkIRect::MakeLTRB(area.left(), 0, area.right(), image->height());
+        const auto view = plan.referenceDrawList.worldToView;
+        if (underlay.view != view || !underlay.clip.contains(band) ||
+            (underlay.prefix && underlay.prefix->entries.size() != prefix.size())) underlay = {};
+        for (std::size_t i = 0; i < prefix.size(); ++i) {
+            const auto& e = prefix[i];
+            if (e.record.placement.parent_id || e.presentationOpacity != 1 ||
+                !(std::holds_alternative<ImageReferenceCommand>(e.command) ||
+                  std::holds_alternative<ShapeReferenceCommand>(e.command) ||
+                  std::holds_alternative<RichTextReferenceCommand>(e.command)) ||
+                !preview.include(underlay.prefix ? underlay.prefix->entries[i] : e, e)) {
+                underlay = {};
+                return BackdropResult::Unavailable;
+            }
+        }
+        if (!underlay.prefix) {
+            underlay.prefix = internal::NavigationSourceSnapshot::capture(
+                prefix, owner.renderCacheOptions_, owner.resourceBudget_, owner.sourceRetention_);
+            if (!underlay.prefix) return BackdropResult::Unavailable;
+            underlay.view = view;
+            underlay.clip = band;
+        }
+        const auto result = advanceBackdrop(plan, canvas, owner, gpu, prefix.size(), underlay.paper,
+                                            slice, &underlay.clip);
+        if (result == BackdropResult::Ready) underlay.paper.building.reset();
+        if (result == BackdropResult::Unavailable) underlay = {};
+        return result;
     }
 
     bool prepareEraseTail(SkCanvas& canvas, SkiaRenderer& owner, internal::SkiaRenderCache& cache,
@@ -2672,7 +2766,9 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
                     if (fullViewport && retained && cache && !candidate->sources &&
                         entryCount > internal::kMaxAppendWitnessEntries &&
                         (targetInfo.backend == RenderTargetBackend::kWebGL2 ||
-                         targetInfo.backend == RenderTargetBackend::kD3D12))
+                         targetInfo.backend == RenderTargetBackend::kD3D12 ||
+                         (targetInfo.backend == RenderTargetBackend::kMetal &&
+                          NavigationCache::independentInk(plan.referenceDrawList.entries))))
                         candidate->eraseSource = cache->pinEraseSource(plan);
                     // Keep one previous qualified plane for a resumed gesture.
                     // A narrow sharp zoom-in must not erase all wider coverage.
@@ -3212,20 +3308,26 @@ bool SkiaRenderer::setRenderCacheOptions(RenderCacheOptions options) {
     return true;
 }
 void SkiaRenderer::refreshImageAndFontResources() noexcept {
+    refreshImageAndFontResources(nullptr);
+}
+void SkiaRenderer::refreshImageAndFontResources(const FrameState* presented) noexcept {
     // Adding an image invalidates all resource-dependent pixels. The last
     // presented dense ink-only frame has no external image/font inputs.
     // Transfer its existing leases, without allocating or promoting it to
     // a valid navigation plane in the new epoch.
     auto ink = std::move(eraseInkSource_);
-    if (navigationCache_ && navigationCache_->sceneCacheFrame && navigationCache_->sources &&
+    if (ink && ink->eraseSource) {
+        // A borrowed source is useful only while those exact pixels remain
+        // displayed. A partial paper, unlike the ink, can contain resources.
+        ink->underlay = {};
+        if (!presented || !ink->frame || *ink->frame != *presented) ink.reset();
+    }
+    if (navigationCache_ && navigationCache_->sceneCacheFrame &&
         navigationCache_->capturedEntries > renderCacheOptions_.maxEntries &&
         !navigationCache_->eraseTail && !navigationCache_->eraseBackdrop.ready &&
         !navigationCache_->eraseBackdrop.building &&
-        std::all_of(navigationCache_->sources->entries.begin(), navigationCache_->sources->entries.end(),
-            [](const auto& entry) {
-                return std::holds_alternative<CompactStrokeReferenceCommand>(entry.command) &&
-                       entry.record.directDependencies.empty() && !entry.record.textLayout;
-            }))
+        ((navigationCache_->sources && NavigationCache::independentInk(navigationCache_->sources->entries)) ||
+         navigationCache_->presentedInk(presented, resourceEpoch_)))
         ink = std::move(navigationCache_);
     invalidatePresentationResources();
     if (ink) ink->resource = resourceEpoch_;
@@ -4061,10 +4163,17 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     AXIOM_FRAME_TIMING_SCOPE(feedbackValidationTiming,feedback_validation);
     const auto prior = validatedFrozenErase_.lock();
     const bool ownsFrozenPlan = frozen.get() == &plan;
+    const bool localContact = publish && identity.directPartialContact && !pendingNavigation_ &&
+        !navigationCache_ && eraseInkSource_ && eraseInkSource_->eraseSource &&
+        feedbackBare(selectionOverlay) && temporaryBounds_.empty() && renderCacheOptions_.enabled;
     const bool validated = ownsFrozenPlan && prior == frozen &&
         !prior.owner_before(frozen) && !frozen.owner_before(prior);
+    // Streaming a dense, changed contact through the small proof cache
+    // evicts each entry before its next use. Run the same complete validation
+    // directly and leave canonical validation proofs intact.
     const auto validation = validated ? BackendSubmissionResult::accepted() :
-        internal::validateReferencePlan(plan,validationService(),internal::HistoryValidationPolicy::kPublishedImmutable);
+        internal::validateReferencePlan(plan, localContact ? nullptr : validationService(),
+                                        internal::HistoryValidationPolicy::kPublishedImmutable);
     if (ownsFrozenPlan && validation.code == BackendSubmissionCode::kAccepted) validatedFrozenErase_ = frozen;
     AXIOM_FRAME_TIMING_END(feedbackValidationTiming);
     if(validation.code!=BackendSubmissionCode::kAccepted){provider.release();return validation;}
@@ -4134,6 +4243,59 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
     const bool cachedGpuSafe=!gpuContext||gpu.ready();
     internal::SkiaRenderCache* cache=nullptr;
     if(!cachedGpuSafe)clearRenderCache();
+    // A direct eraser can use the last qualified native image before
+    // begin() invalidates an unrelated in-progress canonical working set.
+    // Recheck the entire ordered scene, plus every live and committed cut.
+    if (localContact && cachedGpuSafe && gpuContext &&
+        (targetInfo.backend == RenderTargetBackend::kMetal ||
+         targetInfo.backend == RenderTargetBackend::kD3D12)) {
+        const auto source = eraseInkSource_;
+        if (source && source->context == canvas->recordingContext() &&
+            source->inkReplayBasis(provider, plan, *canvas, resourceEpoch_,
+                                   NavigationCache::ReplayMapping::SubpixelFeedback)) {
+            NavigationCache::ErasePreview preview;
+            auto ready = NavigationCache::BackdropResult::Unavailable;
+            try {
+                ready = source->prepareContact(plan, *canvas, *this, gpu, allowance, preview);
+            } catch (const std::bad_alloc&) {
+                source->underlay = {};
+            }
+            if (ready != NavigationCache::BackdropResult::Unavailable &&
+                source == eraseInkSource_ && !execution.rejected() && !execution.pending()) {
+                if (ready == NavigationCache::BackdropResult::Pending) {
+                    provider.release();
+                    return BackendSubmissionResult::retry("erase backdrop preparation pending");
+                }
+                const auto completion = provider.gpuCompletionService();
+                if (provider.generation() != acquired.frame.generation ||
+                    (completion && completion->state() && completion->state()->abandoned.load())) {
+                    provider.release();
+                    return BackendSubmissionResult::rejected("transient target changed before publication");
+                }
+                if (internal::transientPublicationRefused() || visibleContents != acquired.frame.surface->generationID() ||
+                    visiblePresents != provider.presentCount()) {
+                    provider.release();
+                    return BackendSubmissionResult::retry("transient display changed during preparation");
+                }
+                partialEraseFrame_.reset();
+                gpu.touch();
+                source->drawScenePixels(*canvas);
+                {
+                    SkAutoCanvasRestore restore(canvas, true);
+                    canvas->clipIRect(source->underlay.clip);
+                    source->setInkTransform(*canvas, plan.referenceDrawList.worldToView);
+                    preview.draw(*canvas, backgroundColor(source->background), source->underlay.paper.ready);
+                }
+                provider.release();
+                if (!gpu.finish()) return BackendSubmissionResult::rejected("transient GPU submission failed");
+                const auto result = provider.present();
+                if (result.code == BackendSubmissionCode::kAccepted) ++submissions_;
+                return result;
+            }
+            if (execution.rejected() || execution.pending()) source->underlay = {};
+        }
+    }
+
     AXIOM_FRAME_TIMING_SCOPE(feedbackCacheBeginTiming,feedback_cache_begin);
     if(cachedGpuSafe)try{
         if(!resourceBudget_)resourceBudget_=std::make_shared<resources::ResourceBudgetManager>(

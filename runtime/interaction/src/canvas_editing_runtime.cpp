@@ -815,7 +815,11 @@ bool CanvasEditingRuntime::refreshResourceDerivedState(bool restoredResourcesRea
   if (!refresh(activeSurfaceProvider(), [&] {
         ++presentationResourceEpoch_;
         exactDemand_.reset();
-        skiaRenderer_.refreshImageAndFontResources();
+        const auto* provider = activeSurfaceProvider();
+        const auto backend = provider ? provider->describe().backend : render::RenderTargetBackend::kRaster;
+        const bool native = backend == render::RenderTargetBackend::kMetal ||
+                            backend == render::RenderTargetBackend::kD3D12;
+        skiaRenderer_.refreshImageAndFontResources(native ? lastPresentedCanonicalFrameState_.get() : nullptr);
       })) return false;
   if (sceneCoordinator_ != nullptr && textLayoutService_ != nullptr) {
     const auto refreshed = sceneCoordinator_->refreshTextResources();

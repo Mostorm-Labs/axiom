@@ -226,6 +226,7 @@ class SkiaRenderer final {
     [[nodiscard]] RenderDamage renderDamage() const;
 
   private:
+    void refreshImageAndFontResources(const FrameState* presented) noexcept;
     TemporaryBoundsList temporaryBounds_;
     [[nodiscard]] std::shared_ptr<internal::CpuCandidateExecutor> startCpuCandidateExecutor(
         bool native, bool& retry) noexcept;
