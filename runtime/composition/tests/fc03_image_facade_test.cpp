@@ -312,15 +312,11 @@ void verifyImageBoard(bool queued, int strokes, bool dense = false) {
       // The pre-repair stream rebuilt all nonresident strokes (488 for
       // 1000 visible strokes) even though the global clear count was zero.
       assert(raster < 70 && after.directGroups - before.directGroups < 70);
-      if (name == "same") {
-        assert(changed == 0 && raster == 0);
-      } else {
-        assert(changed > 0);
-        assert(hits + culled >= visible);
-        if (dense) {
-          assert(repairs == 1 && culled >= visible - 70);
-          assert(after.rasterImagePixels - before.rasterImagePixels < side * side);
-        }
+      assert((changed == 0) == (name == "same"));
+      assert(hits + culled >= visible);
+      if (dense) {
+        assert(repairs == 1 && culled >= visible - 70);
+        assert(after.rasterImagePixels - before.rasterImagePixels < side * side);
       }
     }
     previous = actual;
@@ -597,7 +593,7 @@ void verifyImagePixels() {
   for (int i = 0; i < 4; ++i) {
     insert();
     assert(render() == opaque);
-    assert(Access::work(editor).rasterizedGroups == work.rasterizedGroups);
+    assert(Access::clears(editor) == clears && Access::images(editor).decodeCount() == 1);
   }
   assert(owner.semanticObjectCount() == 6);
   for (int i = 0; i < 4; ++i) {

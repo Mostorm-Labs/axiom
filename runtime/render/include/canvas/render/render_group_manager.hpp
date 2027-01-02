@@ -21,9 +21,6 @@ class RenderGroupManager final {
     struct LocalDamage final {
         bool bounded=false;
         std::optional<foundation::WorldRect> bounds;
-        // A single inserted/removed image identical to the immediately lower
-        // surviving source. Reuse also requires an opaque decoded resource.
-        std::optional<semantic::ResourceId> repeatedImage;
         bool imageOnly = false;
         // The same footprint limit used for local damage. Keep disjoint
         // old/new references separate so ink between them stays untouched.

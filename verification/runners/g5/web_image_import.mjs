@@ -246,11 +246,33 @@ async function run(round) {
         }
       }
     }
+    // In the separate observation run keep just the existing readback
+    // from before undo. A digest alone cannot locate a changed pixel.
+    let beforeHistory, historyPixels;
+    function difference(bytes) {
+      let count = 0, maxChannel = 0, alpha = 0, left = size[0], top = size[1], right = -1, bottom = -1;
+      for (let i = 0; i < bytes.length; i += 4) {
+        let delta = 0;
+        for (let c = 0; c < 4; ++c)
+          delta = Math.max(delta, Math.abs(bytes[i + c] - beforeHistory[i + c]));
+        if (!delta) continue;
+        ++count;
+        maxChannel = Math.max(maxChannel, delta);
+        if (beforeHistory[i + 3] !== bytes[i + 3]) ++alpha;
+        const x = (i / 4) % size[0], y = Math.floor(i / 4 / size[0]);
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y);
+      }
+      return {count, maxChannel, alpha, bounds: count ? [left, top, right, bottom] : null};
+    }
     async function capture() {
       const read = readWebGLTarget(canvas, {role: 'canonical'});
       if (read.metadata.status !== 'VALID') throw Error(JSON.stringify(read.metadata));
       const digest = await crypto.subtle.digest('SHA-256', read.bytes);
       pixels.push(Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join(''));
+      return read.bytes;
     }
     const builtAt = now();
     if (observe && now() < stop) await capture();
@@ -275,14 +297,15 @@ async function run(round) {
       next = response[0];
       await capture();
       if (!timeout) await measure(() => sdk.undo(), strokes + images, response);
-      await capture();
+      beforeHistory = await capture();
       const depth = Math.min(images, 4);
       for (let i = 1; i <= depth && !timeout; ++i)
         await measure(() => sdk.undo(), strokes + images - i, history);
       await capture();
       for (let i = 1; i <= depth && !timeout; ++i)
         await measure(() => sdk.redo(), strokes + images - depth + i, history);
-      await capture();
+      const restored = await capture();
+      if (!timeout) historyPixels = {atConfirmation: difference(restored)};
     }
     // Measure work after the last confirmation without gating subsequent imports.
     const d = draws, f = frames;
@@ -293,10 +316,15 @@ async function run(round) {
     const tail = {draws: observe ? draws - d : undefined, frames: frames - f,
       pending: final.pending.intents.length, cache: sdk.diagnostics.readCacheUsage(),
       generation: final.generation, presentedGeneration: final.lastCommit?.presentedGeneration};
+    if (historyPixels) {
+      const read = readWebGLTarget(canvas, {role: 'canonical'});
+      if (read.metadata.status !== 'VALID') throw Error(JSON.stringify(read.metadata));
+      historyPixels.afterIdle = difference(read.bytes);
+    }
     const build = sdk.readBuildInfo();
     if (!timeout) await sdk.close();
     return {build, renderer, size, builtAt, start: start.objects, initialHeap, initialCache,
-      samples, tail, history, pixels, next, timeout, peakHeap, firstVisibleUpperBound,
+      samples, tail, history, pixels, historyPixels, next, timeout, peakHeap, firstVisibleUpperBound,
       maxRafGap: observe ? frameGap : undefined, generation: after.generation,
       presentedGeneration: after.lastCommit?.presentedGeneration, errors};
   }, {strokes, images, observe, limit});

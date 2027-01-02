@@ -191,22 +191,6 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
     const auto transient = [](const ReferenceTraversalEntry& e) {
         return e.presentationOpacity != 1 || e.presentationEraseActive || !e.presentationEraseMasks.empty();
     };
-    // A fully opaque draw repeated at the same location is idempotent.
-    // The resource owner checks opacity. Here prove adjacency, matching
-    // sampling/clip and an otherwise unchanged ordered paint sequence.
-    const auto compareImage = [&](const ReferenceTraversalEntry& entry, std::size_t index) {
-        if (!result.local.bounded || footprints != 1 || !index || index > sources.size()) return;
-        const auto& lower = sources[index - 1];
-        const auto* image = std::get_if<ImageReferenceCommand>(&entry.command);
-        if (!image || image->showCropSource || !internal::samePaintCommand(entry.command, lower.command) ||
-            !entry.contributesPixels || !lower.contributesPixels || transient(entry) || transient(lower) ||
-            entry.geometryChunked || lower.geometryChunked || entry.record.placement.parent_id ||
-            lower.record.placement.parent_id || !entry.record.properties.entries.empty() ||
-            !lower.record.properties.entries.empty() || !lower.record.eraseMasks.empty() ||
-            entry.record.transform != lower.record.transform || entry.colorMode != lower.colorMode ||
-            entry.record.visualBounds != lower.record.visualBounds) return;
-        result.local.repeatedImage = image->content.get().resource_id;
-    };
     // Shared masks from the same pose certify the same damage. Keep both
     // witnesses alive to prevent reuse of a previous allocation address.
     std::optional<semantic::Transform2D> sharedPose;
@@ -219,7 +203,6 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
         if(found==entries_.end()){
             if(ordinal<previousCount)result.unchangedPrefix=false;
             include(source);
-            compareImage(source, ordinal);
             result.erase.continuous=false;
             entries_.emplace(id,Entry{RenderGroup{{id,1},{}},source,ordinal,resourceEpoch});
             result.contributions.push_back({id,std::nullopt,VisualContribution{source.record.worldBounds,source.contributesPixels,false}});
@@ -290,13 +273,11 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
     for(auto it=entries_.begin();it!=entries_.end();)if(!live.contains(it->first)){
         if (result.local.bounded && transient(it->second.source)) result.local.bounded = false;
         include(it->second.source);
-        compareImage(it->second.source, it->second.ordinal);
         result.unchangedPrefix=false;
         result.erase.continuous=false;
         result.contributions.push_back({it->first,VisualContribution{it->second.source.record.worldBounds,it->second.source.contributesPixels,false},std::nullopt});
         it=entries_.erase(it);
     }else ++it;
-    if (!result.local.bounded || footprints != 1) result.local.repeatedImage.reset();
     if (result.local.bounded && result.local.imageOnly && footprints == 1) {
         // One created or removed image can shift every higher ordinal. All
         // surviving inputs and their relative order have been checked above.

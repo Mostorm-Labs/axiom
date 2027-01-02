@@ -21,7 +21,6 @@ struct DecodedImage final {
     // Pending and canonical snapshots have different generations and leases,
     // but share the immutable pixel allocation.
     scene::SharedVector<std::uint8_t> rgba;
-    bool opaque = false;
     std::string diagnostic;
     std::string mimeType;
     std::shared_ptr<void> pendingLease;

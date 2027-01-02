@@ -132,7 +132,6 @@ std::shared_ptr<DecodedImage> ImageResourceResolver::decode(semantic::ResourceId
                 kRGBA_8888_SkColorType, kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
             result->rgba.resize(info.computeMinByteSize());
             if (codec->getPixels(info, result->rgba.data(), info.minRowBytes()) == SkCodec::kSuccess) {
-                result->opaque = codec->getInfo().isOpaque();
                 result->width = info.width(); result->height = info.height();
                 result->state = ImageResourceState::kReady;
                 result->diagnostic.clear();

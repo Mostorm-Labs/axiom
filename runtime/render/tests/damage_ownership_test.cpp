@@ -59,24 +59,26 @@ void imageDamage() {
     added.record.objectId = ObjectId::fromUint64(3);
     entries.insert(entries.begin() + 1, added);
     const auto insert = manager.update(entries, clip, 1, true);
-    require(insert.local.bounded && insert.local.repeatedImage == content.resource_id &&
+    require(insert.local.bounded && insert.local.imageOnly && insert.local.imageCount == 1 &&
             insert.contributions.size() == 1 && insert.contributions.front().objectId == added.record.objectId,
             "image insertion damaged unchanged higher sources");
     const auto before = manager.find(unrelated.record.objectId)->revisions;
     const auto id = content.resource_id.value;
     require(manager.invalidateImages({&id, 1}), "image references were lost");
     const auto changed = manager.update(entries, clip, 1, true);
-    require(changed.contributions.size() == 2 && !changed.local.repeatedImage &&
+    require(changed.contributions.size() == 2 && changed.local.imageOnly && changed.local.imageCount == 4 &&
             manager.find(unrelated.record.objectId)->revisions == before,
             "publication must invalidate only the two image references");
     entries.erase(entries.begin() + 1);
     const auto remove = manager.update(entries, clip, 1, true);
-    require(remove.contributions.size() == 1 && remove.local.repeatedImage == content.resource_id,
+    require(remove.contributions.size() == 1 && remove.local.imageOnly && remove.local.imageCount == 1,
             "removing a repeated image lost the underlying source");
     added.record.transform.tx = 10;
     added.record.worldBounds = {10, 0, 30, 20};
     entries.insert(entries.begin() + 1, added);
-    require(!manager.update(entries, clip, 1, true).local.repeatedImage, "changed pose reused image pixels");
+    const auto shifted = manager.update(entries, clip, 1, true);
+    require(shifted.local.bounded && shifted.local.imageOnly && shifted.local.imageCount == 1 &&
+            shifted.local.imageBounds[0] == added.record.worldBounds, "changed pose lost image damage");
     std::reverse(entries.begin(), entries.end());
     require(!manager.update(entries, clip, 1, true).local.bounded, "reorder was accepted as local");
 }
