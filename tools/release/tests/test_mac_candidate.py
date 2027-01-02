@@ -1,17 +1,21 @@
 """Run the real candidate checkout and tool entry points in two offline Git trees."""
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = (ROOT/'.github/workflows/rn-execute.yml').read_text()
+OLD = 'd1c9e43ff148bbc57ed5e79669cb53be2336efd7'
+BROKEN = 'c29fed80d8f77c8eb0a15a890beabb296e77e661'
 
 
 def step(name):
@@ -21,12 +25,19 @@ def step(name):
 
 
 class MacCandidate(unittest.TestCase):
-    def exercise(self, *, split):
+    def exercise(self, *, split, archive=None, control_rev=None):
         with tempfile.TemporaryDirectory(prefix='Mac candidate ') as tmp:
             root = Path(tmp).resolve()
             control, product = root/'g42', root/'w42'
             env = dict(PATH=os.environ['PATH'], HOME=str(root), GIT_CONFIG_NOSYSTEM='1',
-                       GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0')
+                       GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0', https_proxy='http://127.0.0.1:1')
+
+            def material(path, rev=None):
+                # Ordinary CI is depth one. Only the explicit offline replay
+                # reads historical Git objects from a developer's full clone.
+                if rev:
+                    return subprocess.check_output(['git', '--no-replace-objects', 'show', rev+':'+path], cwd=ROOT)
+                return (ROOT/path).read_bytes()
 
             def git(cwd, *args):
                 return subprocess.check_output(['git', *args], cwd=cwd, env=env, text=True).strip()
@@ -42,15 +53,32 @@ class MacCandidate(unittest.TestCase):
             (control/'tools/release').mkdir(parents=True)
             (control/'sdk').mkdir()
             (control/'sdk/product').write_text('reviewed')
-            (control/'deps.lock.json').write_text(json.dumps({'dependencies':{'node':{
-                'version':'fixture','archives':{'darwin-arm64':{'extension':'tar.gz'}}}}}))
-            # Stand-ins only for Xcode, locked dependencies and package installation.
-            (control/'tools/bootstrap_deps.py').write_text(
-                "import os,sys\nfrom pathlib import Path\n"
-                "seed=Path(os.environ['RUNNER_TEMP'])/'Library/Caches/axiom-ci-public-v1'\n"
-                "assert Path.home()!=seed.parents[2] and sys.argv[1:]==['--node','--mac-node-seed',str(seed)]\n"
-                "n=Path('.deps/node/bin/node')\nn.parent.mkdir(parents=True)\n"
-                "n.write_text('#!/bin/sh\\nexit 0\\n')\nn.chmod(0o755)\n")
+            product_rev = OLD if archive and split else control_rev
+            bootstrap = material('tools/bootstrap_deps.py', product_rev)
+            (control/'tools/bootstrap_deps.py').write_bytes(bootstrap)
+            pin = material('deps.lock.json', product_rev)
+            lock = json.loads(pin)
+            node = lock['dependencies']['node']
+            name = 'node-v'+node['version']+'-darwin-arm64'
+            seed = root/'Library/Caches/axiom-ci-public-v1'/(name+'.tar.gz')
+            seed.parent.mkdir(mode=0o700,parents=True)
+            digest = node['archives']['darwin-arm64']['sha256']
+            if archive:
+                self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(),digest)
+                shutil.copyfile(archive,seed)
+                print('product',product_rev or 'current','controller',control_rev or 'current',
+                      'bootstrap',hashlib.sha256(bootstrap).hexdigest(),'lock',hashlib.sha256(pin).hexdigest(),
+                      'archive',digest,flush=True)
+            else:
+                # Portable CI substitutes just the executable bytes and their
+                # digest, never a parser or an installer that knows new flags.
+                binary = b'#!/bin/sh\ntest "$1" = --version || exit 1\necho v24.18.0\n'
+                with tarfile.open(seed,'w:gz') as package:
+                    entry = tarfile.TarInfo(name+'/bin/node')
+                    entry.mode, entry.size = 0o755, len(binary)
+                    package.addfile(entry,io.BytesIO(binary))
+                pin = pin.replace(digest.encode(),hashlib.sha256(seed.read_bytes()).hexdigest().encode())
+            (control/'deps.lock.json').write_bytes(pin)
             (routing/'locked-wheels.py').write_text('')
             (routing/'core.py').write_text("from pathlib import Path\nassert Path('sdk/product').read_text()=='reviewed'\n")
             git(control, 'init', '-q')
@@ -69,10 +97,15 @@ class MacCandidate(unittest.TestCase):
                     (routing/script).write_text('exit 97\n')
                 source = commit()
                 (control/'sdk/product').write_text('main has advanced')
+                # The newer controller's dependency metadata is not the product's.
+                (control/'deps.lock.json').write_text('{}')
             for script in ('mac-checkout.sh','mac-tools.sh','mac-identity.sh'):
-                shutil.copyfile(ROOT/'.github/routing'/script, routing/script)
+                (routing/script).write_bytes(material('.github/routing/'+script,control_rev))
+            if not control_rev:
+                (control/'tools/ci').mkdir()
+                shutil.copyfile(ROOT/'tools/ci/mac_node.py',control/'tools/ci/mac_node.py')
             shutil.copyfile(ROOT/'tools/release/apple_source.py', control/'tools/release/apple_source.py')
-            (routing/'apple-tools.sh').write_text('developer=fixture\n')
+            (routing/'apple-tools.sh').write_text('developer=\n')  # Let the Git shim use the selected toolchain.
             digest = hashlib.sha256(b'original').hexdigest()
             script = (ROOT/'.github/routing/mac-reference.sh').read_text().replace(
                 'https://github.com/Mostorm-Labs/axiom.git', control.as_uri()).replace(
@@ -116,8 +149,10 @@ class MacCandidate(unittest.TestCase):
             env.update(line.split('=',1) for line in (root/'out').read_text().splitlines())
             self.assertEqual(env['AXIOM_MAC_ROUTING'],str(routing))
             checkout = step('Expand trusted Mac checkout')
-            tools = step('Compile unsigned native SDKs').splitlines()[0]
+            compile_step = step('Compile unsigned native SDKs')
+            tools = compile_step.splitlines()[0]
             self.assertIn('mac-tools.sh',tools)
+            self.assertIn('python -m tools.release.parallel_native compile', compile_step)
             for command in (checkout, tools):
                 for change in (dict(CONTROL_SHA='c'*40), dict(GITHUB_SHA='d'*40),
                                dict(AXIOM_NATIVE_TREE='e'*40), dict(AXIOM_ADMISSION_PROOF=json.dumps(proof | {'run':43})),
@@ -126,11 +161,22 @@ class MacCandidate(unittest.TestCase):
                     with self.subTest(command=command,field=next(iter(change))):
                         self.assertNotEqual(run(command,**change).returncode,0)
                         self.assertFalse((root/'axiom-tools-42').exists())
+                if command == tools:
+                    identity = run('bash "$AXIOM_MAC_ROUTING/mac-identity.sh"')
+                    self.assertEqual(identity.returncode,0,identity.stderr)
+                    self.assertEqual((product/'tools/bootstrap_deps.py').read_bytes(),bootstrap)
+                    self.assertEqual((product/'deps.lock.json').read_bytes(),pin)
                 result = run(command)
+                if archive and command == tools:
+                    print('identity=0 tools=',result.returncode,result.stdout.strip(),result.stderr.strip(),flush=True)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.assertEqual(git(product, 'rev-parse','HEAD'),source)
                 self.assertEqual((product/'sdk/product').read_text(),'reviewed')
             self.assertTrue((root/'axiom-tools-42/v/bin/python').exists())
+            self.assertIn('v'+node['version'],result.stdout.splitlines())
+            self.assertFalse((control/'.deps/node').exists())
+            if not control_rev:
+                self.assertFalse((product/'.deps/downloads').exists())
             self.assertEqual(git(product, 'rev-parse', '--is-shallow-repository'), 'true')
             self.assertFalse((product/manifest).exists())
             (product/'sdk/product').write_text('staged')
@@ -171,3 +217,15 @@ class MacCandidate(unittest.TestCase):
 
     def test_older_product_with_new_controller(self):
         self.exercise(split=True)
+
+
+if __name__ == '__main__':
+    # Optional ARM64 Mac replay with the pinned archive, independent of normal
+    # shallow CI. All four cases exercise the same post-admission assertion.
+    archive = Path(sys.argv[1])
+    case = MacCandidate()
+    with case.assertRaisesRegex(AssertionError, r'(?s)2 != 0.*unrecognized arguments: --mac-node-seed'):
+        case.exercise(split=True, archive=archive, control_rev=BROKEN)
+    case.exercise(split=True, archive=archive)
+    case.exercise(split=False, archive=archive)
+    case.exercise(split=False, archive=archive, control_rev=OLD)

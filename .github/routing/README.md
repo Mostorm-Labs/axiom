@@ -56,17 +56,26 @@ access. Stop on an ownership or permissions error. No elevation is needed.
 
 ```bash
 cache="$HOME/Library/Caches/axiom-ci-public-v1"
-python3 -I -B tools/bootstrap_deps.py --mac-node-seed "$cache"
-python3 -I -B tools/bootstrap_deps.py --check-mac-node-seed "$cache"
+python3 -I -B tools/ci/mac_node.py --mac-node-seed "$cache"
+python3 -I -B tools/ci/mac_node.py --check-mac-node-seed "$cache"
 ```
 
-The second command is offline. Both use the Darwin ARM64 SHA-256 in
-`deps.lock.json`. Only an absent or invalid seed needs HTTPS to nodejs.org
+The second command is offline. Run both from the checkout root. During a
+candidate build the admitted controller runs its installer in the product
+tree, checks the archive against that commit's `deps.lock.json` and verifies
+the binary version before activation. Only an absent or invalid seed needs HTTPS to nodejs.org
 (10 seconds to connect, 20 seconds below 64 KiB/s, 180 seconds including retries).
 No executable or npm state is shared. The first admitted public checkout warms
 `fonts/` under that directory using reviewed Git blob IDs, as on CI-02.
 Confirm both `Verified cached font` lines and `Verified cached node-v24.18.0`
 on a subsequent authorized run.
+
+For offline compatibility replay on an ARM64 development Mac with the pinned
+archive and the original #477 commits available locally, run
+`python3 -I -B tools/release/tests/test_mac_candidate.py "$cache/node-v24.18.0-darwin-arm64.tar.gz"`.
+This checks the original argument rejection, the corrected split checkout and
+both same-version controls. Hosted tests use a small executable fixture and
+need no history or Mac download.
 
 Identity and common regression run on hosted Ubuntu. Protected pushes bind
 the approved execution to the entry, tag, main tip, Build and first attempt.
