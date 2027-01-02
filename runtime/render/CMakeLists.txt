@@ -36,6 +36,9 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND NOT EMSCRIPTEN AND
   add_executable(axiom_cpu_candidate_executor_tests tests/cpu_candidate_executor_test.cpp)
   target_link_libraries(axiom_cpu_candidate_executor_tests PRIVATE canvas_runtime_render canvas_runtime_interaction CanvasSkia::Skia)
   add_test(NAME G5CpuCandidateExecutor COMMAND axiom_cpu_candidate_executor_tests)
+  add_executable(axiom_cpu_contour_reuse_tests tests/cpu_contour_reuse_test.cpp)
+  target_link_libraries(axiom_cpu_contour_reuse_tests PRIVATE canvas_runtime_render canvas_runtime_interaction CanvasSkia::Skia)
+  add_test(NAME G5CpuContourReuse COMMAND axiom_cpu_contour_reuse_tests)
 endif()
 
 if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND AXIOM_CPU_PENDING_ERASE)

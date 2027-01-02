@@ -40,6 +40,7 @@ HEADLESS = {
     "G5CpuLocalExactCornerContact": "axiom_cpu_local_exact_numeric_tests",
     "G5CpuLocalExactIdentity": "axiom_cpu_local_exact_protocol_tests",
     "G5CpuLocalExactCompatibility": "axiom_cpu_local_exact_compatibility_tests",
+    "G5CpuContourReuse": "axiom_cpu_contour_reuse_tests",
     "G5CpuCandidateExecutor": "axiom_cpu_candidate_executor_tests",
     "G5CpuExactKernel": "axiom_cpu_exact_kernel_tests",
     "G5CpuWorkerProtocol": "axiom_cpu_worker_protocol_tests",
@@ -93,6 +94,7 @@ HEADLESS = {
 APPLE = {
     "SDKAppleHost": "axiom_apple_host_tests",
     "NearHubAppleQualification": "axiom_nearhub_apple_qualification",
+    "G5CpuContourReuse": "axiom_cpu_contour_reuse_tests",
     "G5HighDensityInsertedInk": "axiom_settled_zoom_start_tests",
     "G5SettledZoomStart": "axiom_settled_zoom_start_tests",
     "G5NavigationDisplayWorkavoidance": "axiom_navigation_display_workavoidance_tests",

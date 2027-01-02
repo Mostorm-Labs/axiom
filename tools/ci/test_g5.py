@@ -78,6 +78,9 @@ class Routes(unittest.TestCase):
                          "G5MaskPrimitiveSharing_GPU", "G5TemporaryRetirementCompletion",
                          "G5TemporaryRetirementSafety"} <= g5.APPLE.keys() - g5.HEADLESS.keys())
         self.assertEqual(sum(name.startswith("G5PostworkerRenderReuse-") for name in g5.APPLE), 8)
+        self.assertIn("G5CpuContourReuse", g5.HEADLESS.keys() & g5.APPLE.keys())
+        self.assertIn("G5CpuLocalExactIdentity", g5.HEADLESS)
+        self.assertIn("G5RenderCache", g5.HEADLESS)
 
 
 class Execution(unittest.TestCase):
