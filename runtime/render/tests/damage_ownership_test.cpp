@@ -1,6 +1,8 @@
 #include "canvas/render/damage_tracker.hpp"
 #include "canvas/render/render_group_manager.hpp"
 #include "canvas/render/render_cache.hpp"
+#include "../src/navigation_pixel_validity.hpp"
+#include "../src/source_retention.hpp"
 #include <iostream>
 #include <stdexcept>
 using namespace canvas;
@@ -37,6 +39,41 @@ render::ReferenceTraversalEntry source(){
     render::ReferenceTraversalEntry value;value.record.objectId=ObjectId::fromUint64(1);
     value.record.kindVersion=1;value.record.worldBounds={0,0,20,20};value.record.content=semantic::ShapeContent{1,20,20};
     value.command=render::ShapeReferenceCommand{std::get<semantic::ShapeContent>(value.record.content.get())};return value;
+}
+void regionCapacityAndSourceOwnership() {
+    render::internal::NavigationRegions regions;
+    for (std::size_t i = 0; i < regions.areas.size(); ++i) {
+        const auto x = static_cast<float>(i * 2);
+        require(regions.add({x,0,x+1,1}) && regions.count == i+1, "disjoint region not stored");
+    }
+    const auto full = regions.areas;
+    require(!regions.add({100,0,101,1}) && regions.count == full.size() && regions.areas == full,
+            "full region list accepted or overwrote disjoint damage");
+    require(regions.add(full.front()) && regions.areas == full, "covered damage consumed a slot");
+
+    render::internal::SourceRetentionPool pool;
+    auto budget = std::make_shared<resources::ResourceBudgetManager>();
+    auto foreign = std::make_shared<resources::ResourceBudgetManager>();
+    auto entry = source();
+    auto content = pool.getContent(entry.record.content, budget, true);
+    require(content && !pool.getContent(entry.record.content, {}, true) && !pool.get(entry, {}, true),
+            "content requires a budget");
+    scene::SharedVector<semantic::EraseMaskRecord> masks;
+    require(!pool.getMasks(masks, foreign, true) && !pool.lookupMasks(masks, foreign) &&
+            !pool.getContent(scene::ImmutableValue<semantic::ShapeContent>{}, foreign, true) &&
+            pool.getContent(entry.record.content, budget, true) == content, "empty source rebound the pool");
+    masks.push_back({ObjectId::fromUint64(2), semantic::SweptCircleMask{}});
+    auto mask = pool.getMasks(masks, budget, true);
+    require(mask && !pool.getMasks(masks, {}, true) && !pool.lookupMasks(masks, {}) &&
+            pool.lookupMasks(masks, budget) == mask, "mask lookup lost its owner");
+    auto distinct = pool.get(entry, budget, true);
+    require(distinct && distinct->size() == 2, "distinct command content lost its lease");
+    entry.command = render::ShapeReferenceCommand{scene::ImmutableValue<semantic::ShapeContent>::alias(entry.record.content)};
+    auto aliased = pool.get(entry, budget, true);
+    require(aliased && aliased->size() == 1 && aliased->front() == content, "alias needs exactly one lease");
+    require(!pool.lookupMasks(masks, foreign), "mask lease crossed budgets");
+    const auto rebound = pool.getMasks(masks, foreign, true);
+    require(rebound && rebound != mask, "mask not admitted under the new budget");
 }
 void revisions(){
     render::RenderGroupManager manager;auto value=source();const WorldRect clip{0,0,100,100};
@@ -82,4 +119,4 @@ void revisions(){
     require(huge.revisions.content==base.content&&huge.revisions.transform==base.transform+1,"group transform rebuilt children");
 }
 }
-int main(){try{damage();revisions();std::cout<<"Render-owned old/new damage and dependency revisions agree\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{damage();regionCapacityAndSourceOwnership();revisions();std::cout<<"Render-owned old/new damage and dependency revisions agree\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -170,7 +170,9 @@ bool NavigationRegions::add(Rect r){
         const bool vertical=a.left==r.left&&a.right==r.right&&a.top<=r.bottom&&r.top<=a.bottom;
         if(contains||horizontal||vertical){r={std::min(a.left,r.left),std::min(a.top,r.top),std::max(a.right,r.right),std::max(a.bottom,r.bottom)};areas[i]=areas[--count];i=0;}else ++i;
     }
-    if(count==areas.size())return false;areas[count++]=r;return true;
+    if (count == areas.size()) return false;
+    areas[count++] = r;
+    return true;
 }
 bool NavigationRegions::subtract(Rect damage){
     if(!damage.isFiniteAndOrdered()){count=0;return false;}

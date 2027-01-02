@@ -169,18 +169,22 @@ class SourceRetentionPool final {
     const SourceRetentionUsage& statistics()const noexcept{return *usage_;}
     template<class T>std::shared_ptr<const SourceRetention> getContent(const scene::ImmutableValue<T>& content,
         const std::shared_ptr<resources::ResourceBudgetManager>& budget,bool critical){
-        if(!budget||!content.shared())return {};bind(budget);
+        if (!budget || !content.shared()) return {};
+        bind(budget);
         return retain(content.shared(),sourceTypeTag<T>(),[&]{return sourceContentBytes(content.get());},budget,critical);
     }
     std::shared_ptr<const SourceRetention> getMasks(const scene::SharedVector<semantic::EraseMaskRecord>& masks,
         const std::shared_ptr<resources::ResourceBudgetManager>& budget,bool critical){
-        if(!budget||masks.empty())return {};bind(budget);
+        if (!budget || masks.empty()) return {};
+        bind(budget);
         return retain(masks.storage(),sourceTypeTag<std::vector<semantic::EraseMaskRecord>>(),
             [&]{return sourceMaskBytes(masks);},budget,critical);
     }
     std::shared_ptr<const SourceRetention> lookupMasks(const scene::SharedVector<semantic::EraseMaskRecord>& masks,
         const std::shared_ptr<resources::ResourceBudgetManager>& budget){
-        if(!budget||masks.empty())return {};bind(budget);const auto storage=masks.storage();
+        if (!budget || masks.empty()) return {};
+        bind(budget);
+        const auto storage = masks.storage();
         auto it=index_->entries.find(storage);if(it==index_->entries.end())return {};
         auto result=it->second.lock();if(!result||!result->views.contains({storage.get(),sourceTypeTag<std::vector<semantic::EraseMaskRecord>>() }))return {};
         ++usage_->hits;++usage_->knownFootprintHits;return result;
@@ -215,13 +219,16 @@ class SourceRetentionPool final {
     }
     std::optional<SourceRetentions> get(const ReferenceTraversalEntry& entry,
         const std::shared_ptr<resources::ResourceBudgetManager>& budget,bool critical){
-        if(!budget)return {};bind(budget);SourceRetentions holds;
+        if (!budget) return {};
+        bind(budget);
+        SourceRetentions holds;
         const auto add=[&](auto storage,auto&& footprint){
             if(!storage)return true;
             using Value=std::remove_const_t<typename decltype(storage)::element_type>;
             auto lease=retain(storage,sourceTypeTag<Value>(),std::forward<decltype(footprint)>(footprint),budget,critical);
             if(!lease)return false;
-            if(std::find(holds.begin(),holds.end(),lease)==holds.end())holds.push_back(std::move(lease));return true;
+            if (std::find(holds.begin(), holds.end(), lease) == holds.end()) holds.push_back(std::move(lease));
+            return true;
         };
         if(!add(entry.record.content.shared(),[&]{return sourceContentBytes(entry.record.content.get());}))return {};
         bool ok=true;std::visit([&](const auto& command){if constexpr(requires{command.content;})
