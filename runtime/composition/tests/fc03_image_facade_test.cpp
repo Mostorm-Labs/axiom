@@ -174,6 +174,106 @@ void verifyMissingBeforeManifest(bool queued) {
 }
 
 
+int renderBoard(canvas::runtime::RuntimeCompositionCore& owner) {
+  using namespace canvas;
+  assert(owner.headlessOwnerPump() && owner.clearLocalSelection());
+  for (int i = 0; i < 10000; ++i) {
+    runtime::RuntimeFrameOpportunity frame;
+    assert(owner.serviceFrameOpportunity(true, frame));
+    if (!frame.canonicalWork) continue;
+    assert(owner.receivePlatformPresented({*frame.canonicalWork, render::PresentOutcome::kPresented,
+        render::PresentEvidenceKind::kPlatformQualified, {}}));
+    assert(owner.ownerPump() && owner.pendingLocalValue().intents.empty());
+    assert(ink_playground::InkPlaygroundHistoryTestAccess::caughtUp(owner.qualificationRuntime()));
+    return i + 1;
+  }
+  std::abort();
+}
+
+enum class InkFixture { kIndependent, kTranslated, kGrouped };
+
+void verifyFirstAndLastImage(bool queued, InkFixture fixture) {
+  using namespace canvas;
+  using Access = ink_playground::InkPlaygroundHistoryTestAccess;
+  runtime::RuntimeCompositionCore owner;
+  assert(owner.open() && owner.bindSurface(256, 256) && owner.setPlatformPresentationDeferred(true));
+  auto& editor = owner.qualificationRuntime();
+  const auto brush = ink::BrushPackageCatalog{}.loadDefault("round-handdrawn", 7);
+  assert(brush && brush.package.compactConfig && brush.package.compactConfig->algorithmVersion == 4);
+  semantic::InsertObjectsOp add{};
+  const auto parent = foundation::ObjectId::fromUint64(9000);
+  if (fixture == InkFixture::kGrouped) {
+    semantic::ObjectRecord group;
+    group.id = parent;
+    group.kind = semantic::ObjectKind::kGroup;
+    group.kind_version = 1;
+    group.placement.order_key = semantic::OrderKey({1});
+    group.content = semantic::GroupContent{};
+    add.objects.push_back(group);
+  }
+  // Exceed residency with distinct, entirely visible ink. Every body,
+  // including its AA fringe and end caps, is far from the 16px corner.
+  constexpr int strokes = 600;
+  for (int i = 0; i < strokes; ++i) {
+    semantic::ObjectRecord stroke;
+    stroke.id = foundation::ObjectId::fromUint64(120000 + i);
+    stroke.kind = semantic::ObjectKind::kVectorStroke;
+    stroke.kind_version = 3;
+    stroke.placement.order_key = semantic::OrderKey(
+        {2, static_cast<std::uint8_t>(i / 254 + 1), static_cast<std::uint8_t>(i % 254 + 1)});
+    if (i == 0 && fixture == InkFixture::kTranslated) stroke.transform.tx = 1;
+    if (i == 0 && fixture == InkFixture::kGrouped) stroke.placement.parent_id = parent;
+    semantic::CompactStrokeContent body;
+    body.stroke.config = *brush.package.compactConfig;
+    body.stroke.seed = 8000 + i;
+    const float x = 70.f + i % 137, y = 70.f + i / 137;
+    body.stroke.knots = {{x, y, 32768}, {x + 3, y + 5, 32768}, {x + 7, y, 32768}};
+    stroke.content = std::move(body);
+    add.objects.push_back(std::move(stroke));
+  }
+  const semantic::Operation op{semantic::OperationId{foundation::ObjectId::fromUint64(12000001)},
+      editor.documentId(), 1, 1, std::move(add)};
+  assert(owner.applyExternalOperation(op, semantic::ApplySource::kRemoteSync).disposition ==
+         semantic::ApplyDisposition::kApplied);
+  if (queued) assert(Access::enableQueue(owner));
+  const auto pixels = [&] {
+    renderBoard(owner);
+    std::vector<std::uint8_t> rgba(256 * 256 * 4);
+    assert(owner.readCanonicalRgba(rgba));
+    return rgba;
+  };
+  const auto original = pixels();
+  runtime::ImageImportRequest request;
+  request.bytes = redPng;
+  request.width = request.height = 16;
+  request.transform.tx = request.transform.ty = 8;
+  const auto check = [&](auto action, bool inserting) {
+    const auto before = Access::work(editor);
+    const auto clears = Access::clears(editor);
+    action();
+    const auto actual = pixels();
+    const auto after = Access::work(editor);
+    assert(Access::clears(editor) == clears);
+    assert((actual != original) == inserting);
+    Access::discardPixels(editor);
+    assert(actual == pixels());
+    if (fixture == InkFixture::kIndependent) {
+      assert(after.rasterImageRepairs == before.rasterImageRepairs + 1);
+      assert(after.rasterImageCulls - before.rasterImageCulls >= strokes);
+      assert(after.rasterizedGroups - before.rasterizedGroups <= (inserting ? 1U : 0U));
+    } else {
+      assert(after.rasterImageRepairs == before.rasterImageRepairs);
+    }
+  };
+  check([&] {
+    const auto receipt = owner.controlFacade().importImage(request);
+    assert(receipt.state == (queued ? runtime::ImageCommandState::kPending : runtime::ImageCommandState::kApplied));
+  }, true);
+  check([&] { assert(editor.undo()); }, false);
+  check([&] { assert(editor.redo()); }, true);
+  assert(owner.close());
+}
+
 // The regular gate uses a small visible fixture. The optional image-board run
 // keeps the same viewport and adds off-screen strokes to exercise publication
 // on a large document. Capture imports and navigation in separate intervals.
@@ -252,19 +352,7 @@ void verifyImageBoard(bool queued, int strokes, bool dense = false) {
   assert(owner.applyExternalOperation(op, semantic::ApplySource::kRemoteSync).disposition ==
          semantic::ApplyDisposition::kApplied);
   if (queued) assert(Access::enableQueue(owner));
-  const auto render = [&] {
-    assert(owner.headlessOwnerPump() && owner.clearLocalSelection());
-    for (int i = 0; i < 10000; ++i) {
-      runtime::RuntimeFrameOpportunity frame;
-      assert(owner.serviceFrameOpportunity(true, frame));
-      if (!frame.canonicalWork) continue;
-      assert(owner.receivePlatformPresented({*frame.canonicalWork, render::PresentOutcome::kPresented,
-          render::PresentEvidenceKind::kPlatformQualified, {}}));
-      assert(owner.ownerPump() && owner.pendingLocalValue().intents.empty() && Access::caughtUp(editor));
-      return i + 1;
-    }
-    std::abort();
-  };
+  const auto render = [&] { return renderBoard(owner); };
   const auto pixels = [&] {
     std::vector<std::uint8_t> rgba(side * side * 4);
     assert(owner.readCanonicalRgba(rgba));
@@ -825,6 +913,8 @@ int main(int argc, char** argv) {
   const bool large = argc == 2 && std::string_view(argv[1]) == "image-board";
   const bool dense = argc == 2 && std::string_view(argv[1]) == "image-pressure";
   for (bool queued : {false, true}) {
+    for (auto fixture : {InkFixture::kIndependent, InkFixture::kTranslated, InkFixture::kGrouped})
+      verifyFirstAndLastImage(queued, fixture);
     verifyMissingBeforeManifest(queued);
     if (!dense) verifyImageBoard(queued, large ? 10000 : 70);
     if (!large) verifyImageBoard(queued, dense ? 10000 : 600, true);

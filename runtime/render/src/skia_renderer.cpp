@@ -1058,6 +1058,30 @@ struct SkiaRenderer::NavigationCache final {
         (void)lease.markGpuUse();
         return {image.get(),clip,first};
     }
+    // Only for a complete image-only ledger. Adding the first backdrop or
+    // removing the last can toggle the plan flag without changing how any
+    // surviving mark is composited. Unknown layers still require a cold draw.
+    bool preservesImageInkIsolation(const FramePlan& plan) const {
+        const bool next = internal::requiresInkIsolation(plan);
+        if (inkIsolation == next) return true;
+        for (const auto& entry : plan.referenceDrawList.entries) {
+            const auto& record = entry.record;
+            if (record.placement.parent_id ||
+                !record.properties.entries.empty() || !record.eraseMasks.empty() ||
+                entry.geometryChunked || entry.presentationEraseActive ||
+                !entry.presentationEraseMasks.empty() || entry.presentationOpacity != 1) return false;
+            if (const auto* picture = std::get_if<ImageReferenceCommand>(&entry.command)) {
+                if (record.directDependencies.size() != 1 ||
+                    record.directDependencies.front() != picture->content.get().resource_id.value) return false;
+                continue;
+            }
+            if (!record.directDependencies.empty() || !internal::isInkReference(entry) ||
+                record.transform != semantic::Transform2D{} ||
+                internal::requiresInkEntryIsolation(entry, inkIsolation) !=
+                internal::requiresInkEntryIsolation(entry, next)) return false;
+        }
+        return true;
+    }
     std::optional<SkIRect> inkClip(const FramePlan& plan,const foundation::WorldRect& bounds,float pad=4) const {
         if(!bounds.isFiniteAndOrdered())return {};
         const auto& m=plan.frame.metrics;
@@ -2664,8 +2688,9 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
             prior.frame->camera == plan.frame.camera &&
             (prior.frame->sceneReadToken < plan.frame.sceneReadToken ||
              (retired && prior.frame->sceneReadToken == plan.frame.sceneReadToken)) &&
-            prior.valid.full(prior.worldBounds()) && prior.inkIsolation == internal::requiresInkIsolation(plan) &&
-            prior.inkReplayBasis(provider, plan, *acquired.frame.surface->getCanvas(), resourceEpoch_)) {
+            prior.valid.full(prior.worldBounds()) &&
+            prior.inkReplayBasis(provider, plan, *acquired.frame.surface->getCanvas(), resourceEpoch_) &&
+            prior.preservesImageInkIsolation(plan)) {
             std::array<SkIRect, std::tuple_size_v<decltype(damage.imageBounds)>> rects;
             std::size_t count = 0;
             for (; count < damage.imageCount; ++count) {
