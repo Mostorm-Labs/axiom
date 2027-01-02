@@ -6,10 +6,39 @@
 #include <nlohmann/json.hpp>
 #include <iostream>
 using nlohmann::json;
+namespace canvas::render::internal {
+struct TemporaryRetirementWaitProbe {
+    enum class Change { Missing, Dependency, Target, Sequence };
+    static void invalidate(SkiaRenderCache& cache, const ReferenceDrawList& initial, Change change) {
+        if (change == Change::Target) {
+            cache.target_ = nullptr;
+        } else if (change == Change::Sequence) {
+            ++cache.tick_;
+        } else {
+            auto entries = initial.entries;
+            if (change == Change::Missing) entries.pop_back();
+            else entries.back().record.directDependencies.push_back(foundation::ObjectId::fromUint64(2));
+            (void)cache.groups_.update(entries, initial.viewportClip, cache.resourceEpoch_);
+        }
+    }
+    static bool hasSourceLeases(const SkiaRenderCache& cache) {
+        return !cache.groupSourceLeases_.empty();
+    }
+
+ static auto state(const SkiaRenderCache& c){return std::tuple(c.preparationCursor_,c.admissions_.size(),c.bodyDependencies_.size(),c.stagedDemand_,c.stagedBodies_,c.streamFrame_,c.admissionReady_,c.composite_.get(),c.pending_.get());}
+ static bool acquire(SkiaRenderCache& c,SkCanvas& canvas,sk_sp<SkSurface>& surface,resources::ResourceLease& lease,bool mandatory=true){return c.acquireWorkSurface(canvas,surface,lease,mandatory);}
+};
+}
 #include "../src/navigation_pixel_validity.hpp"
 #if defined(__APPLE__)
 namespace canvas::render {
 struct HidpiPreviewQualification {
+    static auto budget(SkiaRenderer& renderer) {
+        (void)renderer.validationService();
+        return renderer.resourceBudget_;
+    }
+    static auto& cache(SkiaRenderer& renderer) { return *renderer.renderCache_; }
+
     static bool refresh(SkiaRenderer& renderer, const FrameState& frame) {
         renderer.refreshImageAndFontResources(&frame);
         return bool(renderer.eraseInkSource_);
@@ -27,7 +56,7 @@ struct HidpiPreviewQualification {
 }
 
 namespace {
-void checkDisplayedInkContact(const std::shared_ptr<NativeMetalCompletion>& completion) {
+void checkDisplayedInkContact(const std::shared_ptr<NativeMetalCompletion>& completion, bool pressure) {
     NativeMetalTarget target(completion);
     require(target.resize(256,128).code == BackendSubmissionCode::kAccepted, "ink contact surface");
     auto ink = source();
@@ -46,13 +75,23 @@ void checkDisplayedInkContact(const std::shared_ptr<NativeMetalCompletion>& comp
     auto initial = renderPlan(ink,1,1).referenceDrawList;
     auto& entries = initial.entries;
     auto blue = entries.front();
-    entries.assign(kMaxAppendWitnessEntries + 1, ink);
+    entries.assign(pressure ? 10000 : kMaxAppendWitnessEntries + 1, ink);
     for (unsigned i=0; i<entries.size(); ++i) entries[i].record.objectId = ObjectId::fromUint64(i+1);
     auto scene = std::make_shared<const FramePlan>(initial.frame,initial,foundation::DocumentBackground{},false,true);
-    SkiaRenderer renderer;
+    auto storage = std::make_unique<SkiaRenderer>();
+    auto& renderer = *storage;
+    const auto owner = HidpiPreviewQualification::budget(renderer);
+    const auto recorded = [&] { return owner->used(resources::ResourceClass::kRecorded); };
+    const auto soft = renderer.renderCacheOptions().maxBytes;
+    resources::ResourceLease busy;
+    if (pressure) {
+        const auto token = owner->reserve(resources::ResourceClass::kRaster, soft, true);
+        require(bool(token), "could not simulate pressure");
+        busy = resources::ResourceLease(owner, *token);
+    }
     RenderPreparationBudget budget;
     const auto show = [&] {
-        for (unsigned n=0; n<4096; ++n) {
+        for (unsigned n=0; n<2*entries.size(); ++n) {
             const auto result = renderer.renderRetainedFrame(target, scene, nullptr, &budget);
             if (result.code == BackendSubmissionCode::kAccepted) return;
             require(result.code == BackendSubmissionCode::kRetry, "dense source rejected");
@@ -63,12 +102,65 @@ void checkDisplayedInkContact(const std::shared_ptr<NativeMetalCompletion>& comp
     const auto other = renderPlan(ink,2,1);
     require(!HidpiPreviewQualification::refresh(renderer,other.frame), "accepted wrong displayed frame");
     show();
-    require(HidpiPreviewQualification::refresh(renderer,scene->frame), "lost displayed ink on resource refresh");
-    require(HidpiPreviewQualification::refresh(renderer,scene->frame), "lost source on second refresh");
+    const auto displayed = scene->frame;
+    if (pressure) {
+        auto& cache = HidpiPreviewQualification::cache(renderer);
+        bool denied = false;
+        require(!cache.pinEraseSource(*scene, &denied) && denied, "did not exercise the reservation denial");
+        require(!HidpiPreviewQualification::refresh(renderer, displayed), "pinned optional groups over soft limit");
+        const auto released = [&] {
+            const auto& stats = cache.sourcePool->statistics();
+            return !TemporaryRetirementWaitProbe::hasSourceLeases(cache) && !stats.bytes && !stats.indexBytes;
+        };
+        require(released(), "source charge survived pressure");
+        show();
+        require(!cache.pinEraseSource(*scene, &denied) && denied, "missing second reservation denial");
+        busy.reset();
+        using Change = TemporaryRetirementWaitProbe::Change;
+        // Invalidate one fact while preserving the last receipt and all other
+        // stamps. Release the test pressure first, so it cannot mask a bug.
+        for (const auto change : {Change::Missing, Change::Dependency, Change::Target, Change::Sequence}) {
+            TemporaryRetirementWaitProbe::invalidate(cache, initial, change);
+            require(!HidpiPreviewQualification::refresh(renderer, displayed), "accepted stale groups");
+            require(released(), "released groups left charges behind");
+            const auto token = owner->reserve(resources::ResourceClass::kRaster, soft, true);
+            require(bool(token), "pressure fixture could not reserve");
+            busy = resources::ResourceLease(owner, *token);
+            show();
+            require(!cache.pinEraseSource(*scene, &denied) && denied, "expected metadata refusal");
+            busy.reset();
+        }
+        // Leave exactly one byte too little for a second copy of the plan.
+        const auto beforePin = recorded();
+        auto separate = cache.pinEraseSource(*scene);
+        require(bool(separate) && recorded() > beforePin, "absent standalone charge");
+        const auto charge = recorded() - beforePin;
+        separate.reset();
+        require(owner->used() + charge < soft, "no capacity for boundary check");
+        const auto token = owner->reserve(resources::ResourceClass::kRaster, soft-owner->used()-charge+1, false);
+        require(bool(token), "could not set admission boundary");
+        busy = resources::ResourceLease(owner, *token);
+        require(!cache.pinEraseSource(*scene, &denied) && denied, "accepted metadata over soft limit");
+        const auto weak = std::weak_ptr(scene);
+        scene.reset();
+        require(weak.expired(), "held the expired plan instead of its charged groups");
+    }
+    const auto beforeRefresh = recorded();
+    require(HidpiPreviewQualification::refresh(renderer,displayed), "lost displayed ink on resource refresh");
+    const auto afterRefresh = recorded();
+    if (pressure) {
+        require(owner->used() <= soft, "promoted the transferred lease over the soft limit");
+        require(!TemporaryRetirementWaitProbe::hasSourceLeases(HidpiPreviewQualification::cache(renderer)),
+                "source charge retained by two caches");
+        busy.reset();
+        require(afterRefresh > 0 && afterRefresh <= beforeRefresh + 1024, "group metadata charged twice");
+    }
+    require(HidpiPreviewQualification::refresh(renderer,displayed), "lost source on second refresh");
+    require(recorded() == afterRefresh, "changed source charge on second refresh");
     auto active = other.referenceDrawList;
     auto& live = active.entries;
     live.assign(65,blue);
-    for (unsigned i=0; i<live.size(); ++i) live[i].record.objectId = ObjectId::fromUint64(10000+i);
+    for (unsigned i=0; i<live.size(); ++i) live[i].record.objectId = ObjectId::fromUint64(20000+i);
     live.insert(live.end(),entries.begin(),entries.end());
     semantic::SweptCircleMask cut;
     cut.segments = {{{{120,20},8},{{120,90},8},{120,40},{120,70}}};
@@ -101,6 +193,7 @@ void checkDisplayedInkContact(const std::shared_ptr<NativeMetalCompletion>& comp
         require(!contact(),message);
         live = original;
     };
+    reject([&]{std::swap(live.back(),live[65]);}, "reused reordered strokes");
     reject([&]{live.back().presentationEraseActive=false;}, "covered a protected stroke");
     reject([&]{live.back().record.transform.tx=1;}, "reused a moved stroke");
     reject([&]{live.back().record.eraseMasks.clear();}, "reused a removed historical mask");
@@ -113,16 +206,15 @@ void checkDisplayedInkContact(const std::shared_ptr<NativeMetalCompletion>& comp
     reject([&]{std::swap(live.back(),live.front());}, "covered a foreground object");
     reject([&]{for (auto& e:live) e.presentationEraseMasks.clear();}, "invented a miss");
     require(!HidpiPreviewQualification::refresh(renderer,other.frame), "reused a superseded image");
+    const auto& stats = HidpiPreviewQualification::cache(renderer).sourcePool->statistics();
+    require(!stats.bytes && !stats.indexBytes, "source payload remained after invalidation");
+    storage.reset();
+    require(!owner->used(), "lease survived owner destruction");
 }
 }
 #endif
 
-namespace canvas::render::internal {
-struct TemporaryRetirementWaitProbe {
- static auto state(const SkiaRenderCache& c){return std::tuple(c.preparationCursor_,c.admissions_.size(),c.bodyDependencies_.size(),c.stagedDemand_,c.stagedBodies_,c.streamFrame_,c.admissionReady_,c.composite_.get(),c.pending_.get());}
- static bool acquire(SkiaRenderCache& c,SkCanvas& canvas,sk_sp<SkSurface>& surface,resources::ResourceLease& lease,bool mandatory=true){return c.acquireWorkSurface(canvas,surface,lease,mandatory);}
-};
-}
+
 namespace {
 #if defined(__APPLE__)
 FramePlan waitPlan(){
@@ -286,7 +378,8 @@ int main(int argc,char** argv){try{
 #if defined(__APPLE__)
  auto autorelease=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");
  const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);require(bool(completion->context),"REQUIRED_ACTUAL_METAL_CONTEXT_UNAVAILABLE");
- checkDisplayedInkContact(completion);
+ checkDisplayedInkContact(completion,false);
+ checkDisplayedInkContact(completion,true);
  checkEraseSource(completion,false);
  checkEraseSource(completion,true);
  require(stagedRetry(completion,true)==stagedRetry(completion,false),"retained retry changed staged pixels");
