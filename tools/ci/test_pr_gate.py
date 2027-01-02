@@ -81,6 +81,33 @@ def combined(selection, simulator="true", reviewed=False, roles=None):
 
 
 class GateTests(unittest.TestCase):
+    def test_cold_pr_jobs_have_bounded_headroom_and_cannot_time_out_green(self):
+        # Successful hosted runs through #475, p95 seconds (nearest rank).
+        for workflow, samples in {
+            "pr-gate": {"target_linux": 247, "protocol_package": 133, "ci": 68, "cli": 74},
+            "g0-conformance": {"semantic-seed": 42, "platform-contract": 68},
+        }.items():
+            text = (ROOT / ".github/workflows" / (workflow + ".yml")).read_text()
+            blocks = re.split(r"^  ([\w-]+):$", text.split("\njobs:\n")[1], flags=re.M)
+            jobs = dict(zip(blocks[1::2], blocks[2::2]))
+            limits = {job: int(match[1]) for job, block in jobs.items()
+                      if (match := re.search(r"^    timeout-minutes: (\d+)$", block, re.M))}
+            existing = {"g5_windows": 90, "web_server": 15, "admission-fixtures": 5} if workflow == "pr-gate" else {}
+            self.assertEqual(set(limits), samples.keys() | existing.keys())
+            for job, prior in existing.items():
+                self.assertLessEqual(limits[job], prior)
+            for job, tail in samples.items():
+                self.assertTrue(2 * tail <= limits[job] * 60 <= max(600, 4 * tail), job)
+                self.assertNotIn("\n    continue-on-error:", jobs[job])
+                lane = job if job in JOBS else "core"
+                needs = combined([lane])
+                if job == "target_linux":
+                    needs[job] = dict(result="success")
+                self.assertTrue(check([lane], needs, ENV))
+                dependency = job if job in needs else "core"
+                for result in ("failure", "cancelled", "timed_out"):
+                    self.assertFalse(check([lane], needs | {dependency: dict(result=result)}, ENV))
+
     def test_version_only_needs_static_identity_and_no_consumers(self):
         needs = combined(["identity"])
         needs["sdk"] = {"result": "skipped"}

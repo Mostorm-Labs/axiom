@@ -142,6 +142,7 @@ jobs:
         run: exit 1
 
   semantic-seed:
+    timeout-minutes: 5
     if: inputs.cadence == 'PR'
     name: conformance/pr-seed
     needs: schema-validate
@@ -187,6 +188,7 @@ jobs:
         run: exit 1
 
   platform-contract:
+    timeout-minutes: 8
     name: platform/pr-contract (${{ matrix.platform }})
     needs: [schema-validate, protocol-seed, semantic-seed]
     strategy:

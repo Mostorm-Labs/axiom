@@ -10,8 +10,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: >-
-    pr-checks-${{ github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'verify' }}-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.pull_request.base.sha }}-${{ github.sha }}-${{ github.event.pull_request.changed_files }}-${{ github.actor_id }}-${{ github.run_attempt }}
+  # A shared pending slot can evict the live head even with cancellation off.
+  group: pr-gate-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
   cancel-in-progress: false
 jobs:
   classify:
@@ -294,6 +294,7 @@ jobs:
         with: {persist-credentials: false}
       - run: python3 -m unittest discover -s tools/skia/tests -v
   cli:
+    timeout-minutes: 6
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'cli')
     strategy:
@@ -316,6 +317,7 @@ jobs:
       - run: cmake --build out/cli --config Release --parallel 3
       - run: python tools/ci/checked_ctest.py out/cli cli
   protocol_package:
+    timeout-minutes: 8
     needs: classify
     outputs:
       target_proof: ${{ steps.proof.outputs.target_proof }}
@@ -334,6 +336,7 @@ jobs:
           PR_TARGETS: ${{ needs.classify.outputs.targets }}
         run: python3 -m tools.ci.target_checks protocol_package
   target_linux:
+    timeout-minutes: 15
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.groups), 'target_linux')
     runs-on: ubuntu-24.04
@@ -470,6 +473,7 @@ jobs:
       pr_targets: ${{ needs.classify.outputs.targets }}
       platform: android
   ci:
+    timeout-minutes: 10
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'ci')
     runs-on: ubuntu-24.04
@@ -480,7 +484,7 @@ jobs:
       - if: "!cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.classify.outputs.selected), 'docs')"
         run: python3 tools/check_docs.py
       - if: "!cancelled() && steps.checkout.outcome == 'success'"
-        run: python3 -m unittest tools.ci.test_impact tools.ci.test_checked_ctest tools.ci.test_pr_no_mac -v
+        run: python3 -m unittest tools.ci.test_impact tools.ci.test_checked_ctest tools.ci.test_pr_no_mac tools.ci.test_mac_node -v
       - if: "!cancelled() && steps.checkout.outcome == 'success'"
         run: python3 -m unittest tools.ci.test_targets tools.ci.test_apple_targets tools.ci.test_apple_build tools.ci.test_mac_consumers tools.ci.test_mac_schedule tools.ci.test_build_boundary tools.ci.test_render_routes tools.ci.test_web_handoff -v
       - if: "!cancelled() && steps.checkout.outcome == 'success'"
@@ -518,7 +522,7 @@ jobs:
       - if: "!cancelled() && steps.checkout.outcome == 'success' && steps.tools.outcome == 'success'"
         run: python3 -m unittest tools.ci.test_g5 tools.ci.test_scope tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_mac_sandbox tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs -v
       - if: "!cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.classify.outputs.selected), 'release')"
-        run: python3 -m unittest tools.release.tests.test_mac_policy tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
+        run: python3 -m unittest tools.release.tests.test_mac_policy tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools tools.release.tests.test_mac_candidate tools.release.tests.test_parallel_native -v
   admission-fixtures:
     needs: classify
     if: contains(fromJSON(needs.classify.outputs.selected), 'release')

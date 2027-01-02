@@ -1,6 +1,9 @@
 name: Hosted Windows workspace tests
+run-name: >-
+  ${{ github.event.pull_request.draft && 'draft' || 'verify' }} #${{ github.event.number }} windows
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - docs/planning/sdk/windows-ci01-workspace.md
       - .github/desktop/**
@@ -23,8 +26,12 @@ on:
       - tools/release/tests/test_windows_age_library.py
 permissions:
   contents: read
+concurrency:
+  group: windows-workroot-tests-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+  cancel-in-progress: false
 jobs:
   paths:
+    if: github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     permissions:
       pull-requests: read
@@ -40,6 +47,7 @@ jobs:
             const request = {...context.repo, pull_number: pr.number}
             const files = await github.paginate(github.rest.pulls.listFiles, {...request, per_page: 100})
             const {data: live} = await github.rest.pulls.get(request)
+            if (live.draft) return
             const names = files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean))
             const shared = ['.github/workflows/windows-workroot-tests.yml', '.github/workflows/sdk-execute.yml',
               'tools/release/exchange.py', 'tools/release/local_delivery.py', 'tools/release/windows_private.py']

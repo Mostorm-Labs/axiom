@@ -1,0 +1,64 @@
+name: Retire superseded PR checks
+on:
+  workflow_run:
+    workflows: [PR checks, Hosted Windows workspace tests]
+    types: [requested]
+permissions: {}
+jobs:
+  select:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      !startsWith(github.event.workflow_run.display_title, 'metadata ') &&
+      !startsWith(github.event.workflow_run.display_title, 'draft ')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      pull-requests: read
+    outputs:
+      groups: ${{ steps.select.outputs.result }}
+    steps:
+      # Default-branch code only. Never load PR code, artifacts or caches here.
+      - id: select
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const {workflow_run, repository} = context.payload
+            const {data: run} = await github.rest.actions.getWorkflowRun({...context.repo,run_id:workflow_run.id})
+            const entry = /^\.github\/workflows\/(pr-gate|windows-workroot-tests)\.yml$/.exec(run.path)?.[1]
+            const number = Number(/^verify #([1-9]\d*) /.exec(run.display_title)?.[1])
+            const positive = n => Number.isSafeInteger(n) && n > 0
+            const source = r => r.event === 'pull_request' && r.repository?.id === repository.id &&
+              r.workflow_id === run.workflow_id && r.path === run.path &&
+              r.head_repository?.id === run.head_repository.id && r.head_branch === run.head_branch &&
+              /^[0-9a-f]{40}$/.test(r.head_sha) && positive(r.id) && positive(r.run_number) &&
+              positive(r.run_attempt) && (!r.pull_requests?.length ||
+                (r.pull_requests.length === 1 && r.pull_requests[0].number === number))
+            if (run.id !== workflow_run.id || !entry || !positive(number) || !run.head_repository || !run.head_branch ||
+                !source(run) || run.run_attempt !== 1) return []
+            const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+              ...context.repo, workflow_id:run.workflow_id, branch:run.head_branch, event:'pull_request', per_page:100
+            })
+            const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number:number})
+            if (pr.number !== number || pr.state !== 'open' || pr.draft !== false ||
+                pr.base.repo?.id !== repository.id || pr.head.repo?.id !== run.head_repository.id ||
+                pr.head.ref !== run.head_branch || pr.head.sha !== run.head_sha) return []
+            const active = ['requested','waiting','pending','queued','in_progress']
+            const old = runs.filter(r => source(r) && r.id !== run.id && r.run_number < run.run_number &&
+              r.head_sha !== pr.head.sha && active.includes(r.status) && r.conclusion === null &&
+              ['verify','metadata'].some(kind => r.display_title?.startsWith(kind + ' #' + number + ' ')))
+            return [...new Set(old.map(r => [entry,number,r.head_sha,r.id,r.run_attempt].join('-')))]
+  retire:
+    needs: select
+    if: needs.select.outputs.groups != '' && needs.select.outputs.groups != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.select.outputs.groups) }}
+    # Jobs and workflows share the repository concurrency namespace. Only the
+    # named old attempt can hold this slot, even if this job starts much later.
+    concurrency:
+      group: ${{ matrix.group }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "Requested retirement of the superseded attempt"

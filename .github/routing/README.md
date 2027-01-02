@@ -16,6 +16,15 @@ and touch qualification remain separate.
 
 ## Replaying PR selection
 
+PR checks and Hosted Windows workspace tests each own a separate concurrency
+group per PR, head, run and attempt. GitHub can replace a pending member
+[even with in-progress cancellation disabled](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+The read-only `pr-superseded.yml` observer runs on the default branch. After
+checking the live non-draft head it admits a cancellation job to each older
+attempt's exact group. It never checks out PR code or contributes a gate receipt.
+Verify actual cancellation after rollout with two successive heads on a PR
+touching both entries. Check each old run's conclusion and the new gate separately.
+
 Run `python3 tools/ci/classify.py BASE_SHA HEAD_SHA CHANGED_FILE_COUNT` with both commits available. For #228, `python3 tools/ci/classify.py eda4978b4^1 eda4978b4^2 2` selects only `ci`. The PR workflow still runs `classify` and `pr-gate`. The simulator flag only matters when Apple is selected.
 
 The classifier compares both versions of known workflows to isolate pre-checkout checks and main routing jobs. Changes outside those blocks keep the owning workflow checks. Release changes run contract and packaging tests on hosted Linux. The trusted Apple controller uses paths alone and never reads PR workflow bodies. Mixed changes combine their scopes, including both sides of renames. Missing or inconsistent diffs select all lanes. Ordinary main pushes run none of the three regression workflows.
@@ -37,6 +46,36 @@ Automatic PR checks run on hosted Linux and Windows. Linux checks the logical Ap
 The main Mac pool uses Default with self-hosted, macOS and ARM64. Before checkout it uses Actions read access to check the assignment for its own run attempt. Both the job and the hosted controller require group 1 and the exact registered pair (490, mac-ci-arm64-02) or (666, mac-ci-arm64-03-Gin). A wrong assignment fails the gate. Main and release checks use separate assignment proofs. Neither proof authorizes a PR job. Persistent locked-asset caching stays on 490.
 
 Main Mac regression selects Python once before staging inputs. It checks `/Library/Frameworks/Python.framework/Versions/3.12/bin/python3` first and uses `/opt/homebrew/opt/python@3.12/bin/python3.12` only when the first path is missing. The runner account needs native arm64 CPython 3.12 with ssl, venv, ensurepip and zlib, and a readable `/etc/ssl/cert.pem`. A failed probe or build stops the job. Both staging steps and both temporary virtual environments use the same resolved executable. Cleanup remains independent of that selection.
+
+### Optional CI-03 public cache preparation
+
+On idle `mac-ci-arm64-03-Gin` (666), use the runner account, its normal HOME,
+an approved clean main checkout and the verified ARM64 Python 3.12. The cache
+must be a real directory owned by that account without group or other write
+access. Stop on an ownership or permissions error. No elevation is needed.
+
+```bash
+cache="$HOME/Library/Caches/axiom-ci-public-v1"
+python3 -I -B tools/ci/mac_node.py --mac-node-seed "$cache"
+python3 -I -B tools/ci/mac_node.py --check-mac-node-seed "$cache"
+```
+
+The second command is offline. Run both from the checkout root. During a
+candidate build the admitted controller runs its installer in the product
+tree, checks the archive against that commit's `deps.lock.json` and verifies
+the binary version before activation. Only an absent or invalid seed needs HTTPS to nodejs.org
+(10 seconds to connect, 20 seconds below 64 KiB/s, 180 seconds including retries).
+No executable or npm state is shared. The first admitted public checkout warms
+`fonts/` under that directory using reviewed Git blob IDs, as on CI-02.
+Confirm both `Verified cached font` lines and `Verified cached node-v24.18.0`
+on a subsequent authorized run.
+
+For offline compatibility replay on an ARM64 development Mac with the pinned
+archive and the original #477 commits available locally, run
+`python3 -I -B tools/release/tests/test_mac_candidate.py "$cache/node-v24.18.0-darwin-arm64.tar.gz"`.
+This checks the original argument rejection, the corrected split checkout and
+both same-version controls. Hosted tests use a small executable fixture and
+need no history or Mac download.
 
 Identity and common regression run on hosted Ubuntu. Protected pushes bind
 the approved execution to the entry, tag, main tip, Build and first attempt.
