@@ -166,7 +166,7 @@ class SkiaRenderer final {
     }
     void clearRenderCache() noexcept;
     [[nodiscard]] RenderCacheWork renderCacheWork() const noexcept;
-#if defined(AXIOM_TRANSIENT_DISPLAY_TESTS) || defined(AXIOM_G5_UR0_DIAGNOSTICS)
+#if defined(AXIOM_G5_UR0_DIAGNOSTICS)
     [[nodiscard]] internal::ObjectInteractionWork objectInteractionWork() const noexcept;
 #endif
     // Owner-thread derived exact-query reuse. Returns only a value decision;
@@ -298,6 +298,7 @@ class SkiaRenderer final {
     friend class PreviewSurfaceController;
     friend class canvas::interaction::CanvasEditingRuntime;
     friend struct HidpiPreviewQualification;
+    friend struct TransientDisplayProbe;
     bool canReuseNavigationBackdrop(const SkiaSurfaceProvider&, const FrameState&,
                                     const NavigationBackdrop&) const noexcept;
     void invalidateCompactSession(std::uint64_t) noexcept;

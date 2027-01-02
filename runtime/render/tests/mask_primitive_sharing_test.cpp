@@ -16,10 +16,19 @@ void configure(EraseMaskPathCache& c,std::size_t cap=32*MiB){c.setDrawingResiden
 scene::SharedVector<semantic::EraseMaskRecord> smallHistory(unsigned n=1){semantic::SweptCircleMask m;for(unsigned i=0;i<32;++i)m.segments.push_back({{{20+i*4.,50},3},{{24+i*4.,70},3},{21+i*4.,55},{23+i*4.,65}});return{{ObjectId::fromUint64(n),std::move(m)}};}
 std::shared_ptr<NavigationMaskPlan> ready(EraseMaskPathCache&c,const scene::SharedVector<semantic::EraseMaskRecord>&h,const std::shared_ptr<resources::ResourceBudgetManager>&b,std::size_t cap=32*MiB){auto p=c.requestNavigationHistory(h,b,cap);require(bool(p),"nav request");for(unsigned i=0;;++i){auto s=c.advanceNavigationHistory(p);require(i<10000&&s!=EraseMaskPathCache::NavigationMaskStatus::kInvalid,"bounded prepare");if(s==EraseMaskPathCache::NavigationMaskStatus::kReady)return p;}}
 void replay(EraseMaskPathCache&c,const std::shared_ptr<NavigationMaskPlan>&p,SkSurface&s){NavigationMaskReplay cursor;for(unsigned i=0;;++i){auto status=c.replayNavigationHistory(p,*s.getCanvas(),cursor,4);require(i<10000&&status!=EraseMaskPathCache::NavigationMaskStatus::kInvalid,"replay");if(status==EraseMaskPathCache::NavigationMaskStatus::kReady)break;}}
-void pixelOracle(EraseMaskPathCache&c,const std::shared_ptr<NavigationMaskPlan>&p,bool gpu=false,std::shared_ptr<NativeMetalCompletion> completion={}){
- const auto image=SkImageInfo::MakeN32Premul(256,128);auto a=gpu?SkSurfaces::RenderTarget(completion->context.get(),skgpu::Budgeted::kNo,image):SkSurfaces::Raster(image);auto b=gpu?SkSurfaces::RenderTarget(completion->context.get(),skgpu::Budgeted::kNo,image):SkSurfaces::Raster(image);
+void comparePixels(EraseMaskPathCache& c,const std::shared_ptr<NavigationMaskPlan>& p,
+                   sk_sp<SkSurface> a,sk_sp<SkSurface> b,bool checkPixels=true){
+ const auto image=SkImageInfo::MakeN32Premul(256,128);
+ require(a&&b,"mask comparison surfaces");
  for(auto*s:{a.get(),b.get()}){s->getCanvas()->clear(0x9a98bade);s->getCanvas()->concat(SkMatrix::MakeAll(.8,.2,9,.15,1.1,-3,0,0,1));}
- replay(c,p,*a);ReferenceTraversalEntry e;e.record.eraseMasks=p->records;drawEraseMasksToSkCanvas(*b->getCanvas(),e);std::vector<std::uint8_t>x(256*128*4),y(x.size());require(a->readPixels(image,x.data(),1024,0,0)&&b->readPixels(image,y.data(),1024,0,0)&&x==y,"independentlegacysharedpixels");
+ // Replay creates the shared primitive and its charge even in lifetime-only mode.
+ replay(c,p,*a);
+ if(!checkPixels)return;
+ ReferenceTraversalEntry e;e.record.eraseMasks=p->records;drawEraseMasksToSkCanvas(*b->getCanvas(),e);std::vector<std::uint8_t>x(256*128*4),y(x.size());require(a->readPixels(image,x.data(),1024,0,0)&&b->readPixels(image,y.data(),1024,0,0)&&x==y,"independentlegacysharedpixels");
+}
+void pixelOracle(EraseMaskPathCache& c,const std::shared_ptr<NavigationMaskPlan>& p){
+ const auto image=SkImageInfo::MakeN32Premul(256,128);
+ comparePixels(c,p,SkSurfaces::Raster(image),SkSurfaces::Raster(image));
 }
 void identities(){
  auto b=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{512*MiB,1024*MiB});EraseMaskPathCache c;configure(c);auto h=smallHistory();auto canonical=c.history(h,b,32*MiB);require(bool(canonical),"canonicalready");auto p=ready(c,h,b);auto before=mps::state.counts;const auto builds=nm::counts.pathBuilds;pixelOracle(c,p);require(nm::counts.pathBuilds==builds&&mps::state.counts[mps::Reused]>before[mps::Reused],"readygeometrynotborrowed");
@@ -42,11 +51,21 @@ void policy(){
 void superseded(){
  auto b=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{512*MiB,1024*MiB});EraseMaskPathCache c;configure(c);semantic::FilledPathMask f;f.path.commands.push_back(semantic::MoveTo{{10,10}});for(unsigned i=0;i<300;++i)f.path.commands.push_back(semantic::LineTo{{10.+i%40,10.+i/40}});f.path.commands.push_back(semantic::ClosePath{});auto h=smallHistory();auto tail=h[0];h={semantic::EraseMaskRecord{ObjectId::fromUint64(99),f},tail};auto p=ready(c,h,b);auto s=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(256,128));NavigationMaskReplay cursor;require(c.replayNavigationHistory(p,*s->getCanvas(),cursor)==EraseMaskPathCache::NavigationMaskStatus::kPending&&cursor.filledCommand==256,"pausedbuilderfixture");auto canonical=c.history(h,b,32*MiB);require(bool(canonical),"canonicalovertake");const auto build=nm::counts.pathBuilds;for(unsigned i=0;;++i){auto st=c.replayNavigationHistory(p,*s->getCanvas(),cursor);require(i<10,"canonicalsupersessionprogress");if(st==EraseMaskPathCache::NavigationMaskStatus::kReady)break;}require(!cursor.filled&&!cursor.staging.markGpuUse()&&cursor.filledCommand==0&&nm::counts.pathBuilds==build,"stalescratchonsupersession");canonical.reset();p.reset();c.clear();require(b->used()==0,"supersededlease");std::cout<<"{\"pausedFilledCanonicalReady\":true,\"scratch0\":true}\n";
 }
-void reverse(){
- auto b=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{512*MiB,1024*MiB});EraseMaskPathCache c;configure(c);auto h=smallHistory();auto p=ready(c,h,b);pixelOracle(c,p);auto original=p->paths.begin()->second.primitive;auto before=c.work().history.primitiveBuilds;auto canonical=c.history(h,b,32*MiB);require(canonical&&canonical->primitives.front()==original&&c.work().history.primitiveBuilds==before,"canonicalrebuiltnavready");c.clear();p.reset();require(b->used()>0,"borrowedchargereleasedbeforeprimitive");canonical.reset();require(b->used()>0,"heldlocalprimitivefixture");original.reset();require(b->used()==0&&c.work().bytes==0,"reverseLastPinChargeLeak");(void)before;
- // original intentionally retained above; scope release is verified by owner teardown.
+void reverse(bool checkPixels){
+ auto b=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{512*MiB,1024*MiB});EraseMaskPathCache c;configure(c);auto h=smallHistory();auto p=ready(c,h,b);const auto usage=p->usage;
+ const auto image=SkImageInfo::MakeN32Premul(256,128);
+ comparePixels(c,p,SkSurfaces::Raster(image),SkSurfaces::Raster(image),checkPixels);
+ auto* partition=mps::part(usage.get());
+ require(partition&&partition->bytes[0]&&partition->bytes[1]&&partition->bytes[2],"missing navigation charges");
+ auto original=p->paths.begin()->second.primitive;auto before=c.work().history.primitiveBuilds;auto canonical=c.history(h,b,32*MiB);require(canonical&&canonical->primitives.front()==original&&c.work().history.primitiveBuilds==before,"canonicalrebuiltnavready");c.clear();p.reset();require(b->used()>0,"borrowedchargereleasedbeforeprimitive");canonical.reset();require(b->used()>0,"heldlocalprimitivefixture");original.reset();require(b->used()==0&&c.work().bytes==0,"reverseLastPinChargeLeak");(void)before;
+ require(usage->bytes==0&&usage->owner->bytes==0&&usage->owner->sources.empty(),"last navigation owner still charged");
+ for(auto bytes:usage->owner->categories)require(bytes==0,"mask history category leak");
+ for(auto bytes:partition->bytes)require(bytes==0,"navigation partition leak");
+ require(mps::state.overflow==0,"incomplete mask observation");
+ for(const auto& charge:mps::state.charges)require(!charge.key,"mask charge outlived owner");
  std::cout<<"{\"reversePhysicalPrimitive\":true,\"chargePinned\":true}\n";
 }
+#if defined(__APPLE__)
 void rendererPolicy(){
  auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);require(bool(completion->context),"GPU");NativeMetalTarget target(completion);require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"target");
  SkiaRenderer renderer;RenderCacheOptions options;options.maxBytes=512*MiB;options.sharedMaxBytes=1024*MiB;options.maxEntryBytes=128*MiB;renderer.setRenderCacheOptions(options);renderer.setCpuPendingPreparation(true);const auto grant=renderer.reserveCpuWorkerGrant(1,64*MiB);require(grant!=0,"renderer budget initialization");
@@ -60,12 +79,14 @@ void rendererPolicy(){
  pins.clear();require(renderer.releaseCpuWorkerGrant(1,grant),"grant release");renderer.clearRenderCache();std::cout<<"{\"actualRendererExactImports\":64,\"sourceBytesOver32MiB\":true,\"canonicalPendingNormalPendingPinsPreserved\":true}\n";
 }
 
+#endif
 void queryOwner(){
  auto b=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{512*MiB,1024*MiB});EraseMaskPathCache c;configure(c);auto h=smallHistory();auto canonical=c.history(h,b,32*MiB);require(bool(canonical),"canonical plan");auto nav=ready(c,h,b);auto s=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(256,128));auto r=source().record;r.kind=semantic::ObjectKind::kVectorStroke;r.kindVersion=3;r.eraseMasks=h;semantic::FilledPathMask q;q.path.commands={semantic::MoveTo{{2000,2000}},semantic::LineTo{{2010,2000}},semantic::LineTo{{2010,2010}},semantic::ClosePath{}};
  auto before=mps::state.counts;replay(c,nav,*s);const auto eligible=mps::state.counts[mps::Reused]-before[mps::Reused];require(eligible==32,"owner nonvacuous32");
  for(auto cap:{128*MiB,32*MiB,128*MiB}){c.setResidentUpperBound(cap);before=mps::state.counts;const auto hit=c.query(r,q,b,cap);const auto clears=mps::state.counts[mps::Clear]-before[mps::Clear];require(hit==canvas::render::intersectEraseGeometry(r,q),"query independent exact result");require(clears==0,"samebudgetqueryclear");before=mps::state.counts;pixelOracle(c,nav);require(mps::state.counts[mps::Reused]-before[mps::Reused]==32&&mps::state.counts[mps::NewBuild]==before[mps::NewBuild],"querylostcanonicalreuse");}
  auto foreign=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{512*MiB,1024*MiB});auto beforeClear=mps::state.counts[mps::Clear];(void)c.query(r,q,foreign,32*MiB);require(mps::state.counts[mps::Clear]>beforeClear,"foreignbudgetdidnotinvalidate");pixelOracle(c,nav);canonical.reset();nav.reset();c.clear();require(b->used()==0&&foreign->used()==0,"queryownerlastrelease");std::cout<<"{\"queryBothDirections\":true,\"eligibleReuse\":32,\"newBuilds\":0,\"sameBudgetClears\":0,\"foreignBudgetInvalidates\":true,\"lastRelease\":0}\n";
 }
+#if defined(__APPLE__)
 void strictConfirm(){
  auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);require(bool(completion->context),"Metal");NativeMetalTarget target(completion);require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"strict target");SkiaRenderer renderer;RenderCacheOptions options;options.maxBytes=512*MiB;options.sharedMaxBytes=1024*MiB;options.maxEntryBytes=128*MiB;renderer.setRenderCacheOptions(options);auto grant=renderer.reserveCpuWorkerGrant(1,64*MiB);require(grant!=0,"strict budget initialization");auto e=source();e.record.kind=semantic::ObjectKind::kVectorStroke;e.record.kindVersion=3;e.record.eraseMasks=smallHistory();auto plan=renderPlan(e,1,1);for(unsigned n=0;;++n){auto v=renderer.renderFrame(target,plan);require(n<2000&&v.code!=BackendSubmissionCode::kRejected,"canonical");if(v.code==BackendSubmissionCode::kAccepted)break;}
  const auto admissions=renderer.renderCacheWork().maskHistory.admissions;require(admissions>0,"canonicalsharedhistoryfixture");std::array<std::uint64_t,8> identity{1,2,0,3,4,5,6,7};
@@ -75,15 +96,34 @@ void strictConfirm(){
  auto wrong=query;wrong.segments[0].control1.x+=1;require(renderer.confirmCpuPendingErase(e.record,wrong,current)==SelectionGeometryHit::kInvalid,"wrongcurrentpathaccepted");auto stale=e.record;auto altered=smallHistory(999);altered[0].geometry=wrong;stale.eraseMasks=altered;require(renderer.confirmCpuPendingErase(stale,query,current)==SelectionGeometryHit::kInvalid,"unknownhistorystaleproofaccepted");require(renderer.releaseCpuWorkerGrant(1,grant),"strictgrantrelease");history.clear();current.reset();renderer.clearRenderCache();std::cout<<json{{"actualCanonicalAdmissions",admissions},{"strictConfirmations",confirmations},{"provenQueryMatchesIndependentExact",true},{"sameBudgetClears",0},{"historyAndCurrentReimport",false},{"staleCurrentAndHistoryReject",true}}.dump()<<'\n';
 }
 
+#endif
 void cardinality(){
  auto b=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{512*MiB,1024*MiB});EraseMaskPathCache c;configure(c);std::vector<std::shared_ptr<MaskHistoryPlan>> held;
  for(unsigned i=0;i<512;++i){auto h=smallHistory(i+1);auto p=c.history(h,b,32*MiB);require(bool(p),"512 held draw admission");held.push_back(p);c.clear();}
  auto h=smallHistory(9999);require(!c.history(h,b,32*MiB),"clear bypassed shared drawing512 boundary");held.clear();c.clear();require(b->used()==0,"512 drawing lastrelease");auto p=c.history(h,b,32*MiB);require(bool(p),"512 refusal did not recover");p.reset();c.clear();require(b->used()==0,"512 recovery leak");std::cout<<"{\"shared512Held\":true,\"lastRelease\":0}\n";
 }
+#if defined(__APPLE__)
 void gpu(){
  auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);require(bool(completion->context),"GPU");
- for(unsigned variant=0;variant<4;++variant){auto b=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{512*MiB,1024*MiB});EraseMaskPathCache c;configure(c);auto h=smallHistory();semantic::FilledPathMask path;path.path.fill_rule=variant%2?semantic::FillRule::kEvenOdd:semantic::FillRule::kNonZero;path.path.commands={semantic::MoveTo{{10,5}},semantic::CubicTo{{240,200},{-80,60},{150,20}},semantic::LineTo{{40,100}},semantic::ClosePath{},semantic::MoveTo{{40,25}},semantic::LineTo{{120,60}},semantic::LineTo{{40,60}},semantic::ClosePath{}};h.push_back({ObjectId::fromUint64(98),path});auto canonical=c.history(h,b,32*MiB);auto p=ready(c,h,b);auto epoch=b->beginGpuEpoch();require(bool(epoch),"epoch");pixelOracle(c,p,true,completion);canonical.reset();p.reset();c.clear();require(b->endGpuEpoch(*epoch),"endepoch");completion->context->flushAndSubmit(GrSyncCpu::kYes);require(b->completeGpuEpoch(*epoch)&&b->used()==0,"GPUlastrelease");}
+ for(unsigned variant=0;variant<4;++variant){auto b=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{512*MiB,1024*MiB});EraseMaskPathCache c;configure(c);auto h=smallHistory();semantic::FilledPathMask path;path.path.fill_rule=variant%2?semantic::FillRule::kEvenOdd:semantic::FillRule::kNonZero;path.path.commands={semantic::MoveTo{{10,5}},semantic::CubicTo{{240,200},{-80,60},{150,20}},semantic::LineTo{{40,100}},semantic::ClosePath{},semantic::MoveTo{{40,25}},semantic::LineTo{{120,60}},semantic::LineTo{{40,60}},semantic::ClosePath{}};h.push_back({ObjectId::fromUint64(98),path});auto canonical=c.history(h,b,32*MiB);auto p=ready(c,h,b);auto epoch=b->beginGpuEpoch();require(bool(epoch),"epoch");const auto makeSurface=[&]{return SkSurfaces::RenderTarget(completion->context.get(),skgpu::Budgeted::kNo,SkImageInfo::MakeN32Premul(256,128));};comparePixels(c,p,makeSurface(),makeSurface());canonical.reset();p.reset();c.clear();require(b->endGpuEpoch(*epoch),"endepoch");completion->context->flushAndSubmit(GrSyncCpu::kYes);require(b->completeGpuEpoch(*epoch)&&b->used()==0,"GPUlastrelease");}
  std::cout<<"{\"MetalIndependentLegacyPixels\":4,\"GPUlastrelease\":0}\n";
 }
+#endif
 }
-int main(int argc,char**argv)try{require(argc==2,"case");std::string s=argv[1];if(s=="identity")identities();else if(s=="policy")policy();else if(s=="superseded")superseded();else if(s=="reverse")reverse();else if(s=="GPU")gpu();else if(s=="cardinality")cardinality();else if(s=="renderer")rendererPolicy();else if(s=="query")queryOwner();else if(s=="strict-confirm")strictConfirm();else require(false,"unknown");return 0;}catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}
+int main(int argc,char** argv) try {
+ require(argc==2,"case");
+ const std::string_view s=argv[1];
+ if(s=="identity")identities();
+ else if(s=="policy")policy();
+ else if(s=="superseded")superseded();
+ else if(s=="reverse"||s=="lifetime")reverse(s=="reverse");
+ else if(s=="cardinality")cardinality();
+ else if(s=="query")queryOwner();
+#if defined(__APPLE__)
+ else if(s=="GPU")gpu();
+ else if(s=="renderer")rendererPolicy();
+ else if(s=="strict-confirm")strictConfirm();
+#endif
+ else require(false,"unknown");
+ return 0;
+} catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

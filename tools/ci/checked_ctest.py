@@ -57,11 +57,27 @@ def verify(expected, report):
         raise ValueError("Missing, skipped or failed CTest case")
 
 
-def discover(command, required, minimum):
+def discover(command, required, minimum, *, drivers=None, arguments=None):
     tests = json.loads(output(*command, "--show-only=json-v1"))["tests"]
     names = {t["name"] for t in tests}
     if not required <= names or len(names) != len(tests) or len(names) < minimum:
         raise ValueError(f"Expected at least {minimum} unique tests, found {len(names)}, missing {required - names}")
+    if drivers is not None:
+        for test in tests:
+            name = test["name"]
+            argv = test.get("command")
+            if not argv or name not in drivers or Path(argv[0]).name != drivers[name] + (".exe" if os.name == "nt" else ""):
+                raise ValueError(f"Unbuilt or unexpected CTest driver for {name}")
+            props = {p["name"]: p["value"] for p in test.get("properties", [])}
+            if props.get("DISABLED") or props.get("WILL_FAIL"):
+                raise ValueError(f"Disabled or inverted CTest case: {name}")
+            if arguments is not None and name in arguments:
+                if argv[1:] != arguments[name]:
+                    raise ValueError(f"Unexpected CTest arguments for {name}: {argv[1:]}")
+                # The exit status and the complete JUnit receipt must agree.
+                # PASS_REGULAR_EXPRESSION can turn a non-zero exit into success.
+                if {"PASS_REGULAR_EXPRESSION", "SKIP_REGULAR_EXPRESSION", "SKIP_RETURN_CODE"} & props.keys():
+                    raise ValueError(f"Overridden CTest result for {name}")
     return names
 
 

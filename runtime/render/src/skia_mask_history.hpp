@@ -23,11 +23,7 @@ struct MaskHistorySourceCharge final {
     resources::ResourceLease metadata;
     std::shared_ptr<MaskHistoryUsage> usage;
     std::size_t bytes=0;
-    ~MaskHistorySourceCharge(){if(usage){usage->bytes-=bytes;usage->sources.erase(source.get());
-#if defined(AXIOM_UR2D_TESTS) || defined(AXIOM_MASK_PRIMITIVE_OBSERVATION)
-        usage->categories[0]-=bytes;
-#endif
-    }}
+    ~MaskHistorySourceCharge();
 };
 struct PreparedMaskPrimitive final {
     SkPath path;
@@ -39,11 +35,7 @@ struct PreparedMaskPrimitive final {
     std::size_t bytes=0;
     // A reverse canonical borrow retains this original navigation charge.
     std::shared_ptr<const void> derivedCharge;
-    ~PreparedMaskPrimitive(){if(usage){usage->bytes-=bytes;
-#if defined(AXIOM_UR2D_TESTS) || defined(AXIOM_MASK_PRIMITIVE_OBSERVATION)
-        usage->categories[1]-=bytes;
-#endif
-    }}
+    ~PreparedMaskPrimitive();
     void draw(SkCanvas& canvas)const {
         if (swept) return drawEraseStroke(canvas, path, width, SkBlendMode::kClear);
         SkPaint paint;
@@ -109,10 +101,6 @@ struct MaskHistoryPlan final {
         }
         return drawn;
     }
-    ~MaskHistoryPlan(){if(retireIdentity)retireIdentity();if(usage){usage->bytes-=bytes;
-#if defined(AXIOM_UR2D_TESTS) || defined(AXIOM_MASK_PRIMITIVE_OBSERVATION)
-        usage->categories[2]-=bytes;
-#endif
-    }}
+    ~MaskHistoryPlan();
 };
 }

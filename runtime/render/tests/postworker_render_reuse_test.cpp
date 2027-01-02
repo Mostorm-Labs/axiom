@@ -5,7 +5,7 @@
 #include <filesystem>
 namespace {
 #if defined(__APPLE__)
-void materialLifetimes(const std::filesystem::path& output){
+void materialLifetimes(const std::filesystem::path& output,bool core){
     const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();
     GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);
     NativeMetalTarget target(completion);require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"lease target");auto acquired=target.acquire();
@@ -37,7 +37,7 @@ void materialLifetimes(const std::filesystem::path& output){
         const FramePlan original{plan.frame,std::move(originalDraw),{},false,true};complete(original);
         require(drawReferencePlanToSkCanvas(*canvas,original,nullptr,nullptr,true,&cache).code==
                 BackendSubmissionCode::kAccepted,"original material draw");
-        const auto originalPixels=reusePixels(target);
+        const auto originalPixels=core?std::vector<std::uint8_t>{}:reusePixels(target);
         const auto before=cache.work;
         const auto bodies=cache.navigationBodies()->navigationBodyWork();
         auto draw=original.referenceDrawList;
@@ -67,23 +67,28 @@ void materialLifetimes(const std::filesystem::path& output){
         if(changedMasks)require(after.hits>bodies.hits && groups>0,"changed masks did not recomposite the shared body");
         if(variant==6)require(groups==0,"equal immutable allocation rebuilt material");
         require(drawReferencePlanToSkCanvas(*canvas,changed,nullptr,nullptr,true,&cache).code==BackendSubmissionCode::kAccepted,"cache material draw");
-        require(oracle.renderFrame(reference,changed).code==BackendSubmissionCode::kAccepted,"independent changed material");
-        const auto actual=reusePixels(target),expected=reusePixels(reference);std::vector<bool> edge(256*128,false);
-        for(const auto& entry:changed.referenceDrawList.entries)if(std::holds_alternative<CompactStrokeReferenceCommand>(entry.command)){
-            const auto local=workingSetEdges(entry,1);for(std::size_t i=0;i<edge.size();++i)edge[i]=edge[i]||local[i];}
-        std::size_t errors=0,exact=0;for(std::size_t i=0;i<actual.size();++i){exact+=actual[i]!=expected[i];if(!edge[i/4]&&std::abs(int(actual[i])-int(expected[i]))>2)++errors;}
-        require(errors==0 && exact==0,"material invalidation changed independent pixels");
-        if(variant<=2)require(actual!=originalPixels,"visible erase edit did not change the material");
-        rows.push_back({{"variant",variant},{"coverage_steps_delta",delta},{"material_groups_delta",groups},
-            {"body_hits_delta",after.hits-bodies.hits},{"pixels_changed",actual!=originalPixels},
-            {"exact_channel_differences",exact},{"non_AA_failures",errors}});
+        if(core){
+            rows.push_back({{"variant",variant},{"coverage_steps_delta",delta},{"material_groups_delta",groups},
+                            {"body_hits_delta",after.hits-bodies.hits}});
+        }else{
+            require(oracle.renderFrame(reference,changed).code==BackendSubmissionCode::kAccepted,"independent changed material");
+            const auto actual=reusePixels(target),expected=reusePixels(reference);std::vector<bool> edge(256*128,false);
+            for(const auto& entry:changed.referenceDrawList.entries)if(std::holds_alternative<CompactStrokeReferenceCommand>(entry.command)){
+                const auto local=workingSetEdges(entry,1);for(std::size_t i=0;i<edge.size();++i)edge[i]=edge[i]||local[i];}
+            std::size_t errors=0,exact=0;for(std::size_t i=0;i<actual.size();++i){exact+=actual[i]!=expected[i];if(!edge[i/4]&&std::abs(int(actual[i])-int(expected[i]))>2)++errors;}
+            require(errors==0 && exact==0,"material invalidation changed independent pixels");
+            if(variant<=2)require(actual!=originalPixels,"visible erase edit did not change the material");
+            rows.push_back({{"variant",variant},{"coverage_steps_delta",delta},{"material_groups_delta",groups},
+                {"body_hits_delta",after.hits-bodies.hits},{"pixels_changed",actual!=originalPixels},
+                {"exact_channel_differences",exact},{"non_AA_failures",errors}});
+        }
         cache.clear();
         prepared->clear();
         require(budget->used()==0,"material variant leaked a lease");
     }
     target.release();std::ofstream(output)<<nlohmann::json{{"single_pixel_lease",true},{"last_alias_survived_source_removal",true},{"GPU_release_after_completion",true},{"variants",rows}}.dump(2)<<'\n';
 }
-void mechanism(const std::string& mode,const std::filesystem::path& output){
+void mechanism(const std::string& mode,const std::filesystem::path& output,bool core){
     auto pool=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");
     nlohmann::json result;bool pass=true;
     {
@@ -465,7 +470,9 @@ void mechanism(const std::string& mode,const std::filesystem::path& output){
                 ++g.documentEpoch;
                 require(compare()==24,"document boundary reused");
                 auto other=std::make_shared<NativeMetalCompletion>();
-                GrMtlBackendContext otherBackend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};
+                // Copy the owning handles. Adopting the same raw device and queue
+                // twice releases them while the original context still uses them.
+                GrMtlBackendContext otherBackend = backend;
                 other->context=GrDirectContexts::MakeMetal(otherBackend);
                 require(bool(other->context),"alternate Metal context");
                 PreviewTarget alternate(other);
@@ -567,9 +574,16 @@ void mechanism(const std::string& mode,const std::filesystem::path& output){
             SkiaRenderer renderer,oracle;RenderCacheOptions limited;limited.maxEntries=2;renderer.setRenderCacheOptions(limited);RenderCacheOptions disabled;disabled.enabled=false;oracle.setRenderCacheOptions(disabled);
             const auto plan=reusePlan(2,0);RenderPreparationBudget slice;drainCanonical(renderer,target,plan,slice);const auto before=renderer.renderCacheWork();const auto erase=reusePlan(2,1);EditingOverlay overlay(erase.frame);
             for(unsigned i=0;i<12000;++i){auto r=renderer.renderTransientOverlay(target,erase,&overlay);if(r.code==BackendSubmissionCode::kAccepted)break;require(r.code==BackendSubmissionCode::kRetry&&i<11999,"warm transient no progress");renderer.serviceResourceRetirements();}
-            require(oracle.renderTransientOverlay(reference,erase,&overlay).code==BackendSubmissionCode::kAccepted,"transient oracle");const auto after=renderer.renderCacheWork();const bool equal=reusePixels(target)==reusePixels(reference);
-            result={{"coverage_tiles",after.gpuCoverageTiles-before.gpuCoverageTiles},{"body_builds",after.preparedBodyBuilds-before.preparedBodyBuilds},{"pixels_equal",equal},{"failure","LIVE_ERASE_DISCARDED_QUALIFIED_CANONICAL_PIXELS"}};
-            require(equal,"warm erase original pixels changed");pass=after.gpuCoverageTiles==before.gpuCoverageTiles;
+            const auto after=renderer.renderCacheWork();
+            result={{"coverage_tiles",after.gpuCoverageTiles-before.gpuCoverageTiles},{"body_builds",after.preparedBodyBuilds-before.preparedBodyBuilds},{"failure","LIVE_ERASE_DISCARDED_QUALIFIED_CANONICAL_PIXELS"}};
+            if(core){
+                require(after.hits>before.hits&&after.preparedBodyBuilds==before.preparedBodyBuilds,"warm source not reused");
+            }else{
+                require(oracle.renderTransientOverlay(reference,erase,&overlay).code==BackendSubmissionCode::kAccepted,"transient oracle");
+                require(reusePixels(target)==reusePixels(reference),"warm erase original pixels changed");
+                result["pixels_equal"]=true;
+            }
+            pass=after.gpuCoverageTiles==before.gpuCoverageTiles;
         }else if(mode=="cold"){
             NativeMetalTarget target(completion);SkiaRenderer renderer;require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"warm body target");RenderPreparationBudget slice;drainCanonical(renderer,target,reusePlan(1,0),slice);const auto presents=target.presentCount();require(target.resize(1024,512).code==BackendSubmissionCode::kAccepted,"target");const auto plan=reusePlan(32,1,4,target.generation(),true);EditingOverlay overlay(plan.frame);
             const auto initial=reusePixels(target);const auto before=renderer.renderCacheWork();const auto r=renderer.renderTransientOverlay(target,plan,&overlay);const auto w=renderer.renderCacheWork();
@@ -583,8 +597,10 @@ void mechanism(const std::string& mode,const std::filesystem::path& output){
 }
 #endif
 }
-int main(int argc,char** argv){try{require(argc==3,"mode output");
+int main(int argc,char** argv){try{
+require(argc==3||(argc==4&&std::string_view(argv[3])=="--core"&&
+        (std::string_view(argv[1])=="leases"||std::string_view(argv[1])=="warm")),"mode output [--core]");
 #if defined(__APPLE__)
-if(std::string_view(argv[1])=="leases")materialLifetimes(argv[2]);else mechanism(argv[1],argv[2]);
+if(std::string_view(argv[1])=="leases")materialLifetimes(argv[2],argc==4);else mechanism(argv[1],argv[2],argc==4);
 #endif
 return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

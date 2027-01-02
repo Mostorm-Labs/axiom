@@ -2,6 +2,45 @@
 
 自动 PR 仅在 Linux 和 Windows 上运行，Apple 逻辑契约由 Linux 验证。原生 Apple 验证保留在手动验证和正式发布回归中。旧 PR Mac 调度和容量重试已退役。当前策略见 [CI 验证说明](../../docs/ci-release-verification.md)。
 
+## G5 核心回归
+
+按 [#458 的门禁范围](https://github.com/Mostorm-Labs/axiom/issues/458#issuecomment-8311757839)，只用快速、可重复的状态和资源契约阻断交付。普通 PR 的 `impact.pr_dispatch` 将 core、Runtime、渲染测试及相关 CI 改动映射到两份独立托管机回执。版本专用分支、普通合入与 Mac 调度规则保持原样。
+
+|执行入口|阻断检查|
+|---|---|
+|Linux `target_linux`|13 项无 Skia CPU 测试，包括损伤记录、回收、瓦片任务和场景状态。|
+|Windows `g5_windows`|25 项，包括上述 13 项、10 项共享 Skia 契约，以及局擦边角接触与原 seed 身份测试。|
+|受信 Apple `rn-execute.yml`|原自托管回归在隔离 checkout 和 G1 成功后运行 16 项，包括 10 项共享契约、真实 Metal 回收、安全复用和租约状态、SDKAppleHost 与 NearHubAppleQualification。同步发布原有 Windows SDK/FC 检查保持独立。|
+
+[g5.py](g5.py) 固定驱动，[g5_modes.py](g5_modes.py) 独立固定名称和完整参数。10 项共享契约覆盖增量局擦、实际热轮廓与冷几何、准备索引、预算、回收、跨编译单元最后释放、导航填充、交错、回收和接管。混合驱动的核心模式保留原有构建、命中、进度与资源断言。没有将诊断失败转写为成功。
+
+`G5IncrementalEraseDamage` 在 256×128 Raster 上用两条圆笔笔迹调用真实临时绘制路径，核对增量裁切、圆头移动每步最多 1024 个损伤像素、填充路径变更小于全帧、空闲零重绘、呈现失败重试和失效替换。`G5CanonicalLatencyBodyCore` 在 Metal 上每轮只允许一步覆盖准备，八份笔迹连续四组换遮罩均不应重建覆盖。这两项核心检查都不读回像素。导航遮罩驱动和计数器在原生测试图中同时启用，需要打开 `AXIOM_RENDER_BUILD_MASK_SHARING_TESTS` 和 `CANVAS_RENDER_BUILD_TESTS`。
+
+严格逐像素对照和高负载测试仍可单独运行。普通 PR 和同步回归的精确清单均不选入它们。需要诊断时可在已配置的 Apple 构建目录中运行以下命令。诊断仍按原断言和超时返回状态。
+
+```sh
+cmake --build out/g5-metal --target axiom_render_cache_tests axiom_mask_primitive_sharing_tests axiom_cpu_contour_reuse_tests axiom_postworker_render_reuse_tests
+ctest --test-dir out/g5-metal --no-tests=error --output-on-failure -R '^(G5RenderCache|G5MaskPrimitiveSharing_renderer|G5CpuContourReusePixels|G5PostworkerRenderReuse-(warm|leases))$'
+```
+
+本地复跑需要仓库规定的工具链与锁定 SDK。以下命令在各自原生系统的仓库根目录运行。
+
+```sh
+# Linux，复用 PR 的无 Skia 构建和筛选
+python3 -c 'from tools.ci.target_checks import linux; linux(["g5-linux"])'
+
+# Windows，已激活 MSVC 14.51 x64 和 SDK 26100 的终端
+python tools/setup_build_environment.py --core --semantic --target windows-x64-msvc-static --facts-output out/ci-facts.json --status
+python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target windows-x64-d3d12 --variant release
+python -c "from tools.ci import g5, g5_modes, target_checks; target_checks.ctests(g5.configure('win32'), g5_modes.require_suite('windows', g5.HEADLESS))"
+
+# 有 Metal 的 Apple Silicon Mac
+python3 tools/setup_build_environment.py --core --semantic --target macos-arm64 --facts-output out/ci-facts.json --status
+python3 -m tools.ci.target_checks g5_apple
+```
+
+`target_checks.ctests` 编译清单中的驱动，使用同一条精确名称筛选表达式发现和运行用例。`checked_ctest.discover` 核对注册、驱动及禁用状态，CTest 使用 `--no-tests=error`，`checked_ctest.verify` 核对本次 JUnit 完成集合。报告分别位于 `out/{pr-runtime,g5-headless,g5-metal}/pr-targets.xml`。缺项、重名、跳过、失败及缺少回执均阻止通过。用 `python3 -m unittest tools.ci.test_g5 tools.ci.test_checked_ctest tools.ci.test_pr_no_mac` 复核门禁。
+
 ## 历史选择及信任边界
 
 入口见 pr-gate.yml、tools/ci/{classify,impact,targets}.py。合并结果与受信 base 计划取并集，混改取并集，未知输入保守执行。旧 c0b5d08e 没有 pr_bundle.py，#274 仍走托管 Mac 及原受信 RN 下限。新主线移除常规 RN，保留本地 Demo。不要用当前 PR 证明本地机已接单。
