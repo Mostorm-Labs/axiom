@@ -3479,6 +3479,7 @@ void SkiaRenderer::refreshImageAndFontResources(const FrameState* presented) noe
 }
 
 void SkiaRenderer::clearRenderCache() noexcept {
+    ++executionWork_.fullClears;
     eraseInkSource_.reset();
     validatedDemand_.reset();
     overviewPreparation_.reset();
@@ -3879,6 +3880,7 @@ SelectionGeometryHit SkiaRenderer::intersectSelectionGeometry(const RuntimeScene
     }catch(const std::bad_alloc&){return canvas::render::intersectVisibleSelectionGeometry(record,points);}
 }
 RenderCacheWork SkiaRenderer::renderCacheWork()const noexcept{auto result=renderCache_?renderCache_->work:RenderCacheWork{};internal::copyExecutionCounters(result,executionWork_);
+    result.fullClears=executionWork_.fullClears;
     if(preparedGeometry_){const auto s=preparedGeometry_->statistics();result.preparedBodyBuilds=s.builds;result.preparedBodyHits=s.hits;
         result.preparedIdentityHits=s.identityHits;result.preparedHashBytes=s.fingerprintBytes;result.preparedContentComparisons=s.contentComparisons;
         result.preparedIndexQueries=s.indexLookups;result.preparedNavigationQueries=s.navigationQueries;result.preparedInkQueries=s.retainedInkQueries;

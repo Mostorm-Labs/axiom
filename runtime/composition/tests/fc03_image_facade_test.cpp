@@ -2,6 +2,7 @@
 #include "canvas/runtime/runtime_facade.hpp"
 
 #include "canvas/render/image_resource.hpp"
+#include "canvas/text/text_layout.hpp"
 
 #include <array>
 #include <cassert>
@@ -19,6 +20,15 @@ class InkPlaygroundHistoryTestAccess {
  public:
   static auto& images(interaction::CanvasEditingRuntime& editor) { return *editor.imageResolver_; }
   static auto work(interaction::CanvasEditingRuntime& editor) { return editor.skiaRenderer_.renderCacheWork(); }
+  static auto clears(interaction::CanvasEditingRuntime& editor) {
+    return std::array{editor.skiaRenderer_.renderCacheWork().fullClears,
+        editor.previewRenderer_.renderCacheWork().fullClears, editor.textLayoutService_->metrics().fontClears};
+  }
+  static auto fillBudget(interaction::CanvasEditingRuntime& editor) {
+    auto& renderer = editor.skiaRenderer_;
+    return renderer.reserveCpuPendingMetadata(
+        renderer.renderCacheOptions().sharedMaxBytes - renderer.managedResourceBytes());
+  }
   static auto epoch(const interaction::CanvasEditingRuntime& editor) { return editor.presentationResourceEpoch_; }
   static bool enableQueue(runtime::RuntimeCompositionCore& owner) {
     return owner.qualificationRuntime().bindPendingErase(owner.cpuWorkerBasis(), 1);
@@ -43,12 +53,23 @@ void verifyImageReuse(bool queued) {
   auto& facade = owner.controlFacade();
   if (queued) assert(Access::enableQueue(owner));
   const auto epoch = Access::epoch(editor);
+  const auto clears = Access::clears(editor);
   runtime::ImageImportRequest request;
   request.bytes = readFixture("../../fixtures/g47/image-stripes.png");
   request.mimeType = "image/png";
   request.width = request.height = 80;
   request.transform.tx = request.transform.ty = 80;
   const auto original = request.bytes;
+  if (queued) {
+    const auto used = owner.renderCacheUsage();
+    auto pressure = Access::fillBudget(editor);
+    assert(pressure);
+    assert(facade.importImage(request).reason == runtime::ImageFailureReason::kResourceRejected);
+    assert(images.decodeCount() == 0 && owner.semanticObjectCount() == 0);
+    assert(owner.resources().manifest.entries.empty() && owner.pendingLocalValue().intents.empty());
+    pressure.reset();
+    assert(owner.renderCacheUsage() == used);
+  }
   const auto first = facade.importImage(request);
   assert(first.state == (queued ? runtime::ImageCommandState::kPending : runtime::ImageCommandState::kApplied));
   const auto id = first.content.resource_id;
@@ -74,7 +95,7 @@ void verifyImageReuse(bool queued) {
   assert(owner.imageResourceDecodeReady(id.value));
   assert(images.decodeCount() == 1);
   assert(owner.resourceReceipt(id.value)->providerGeneration == receipt->providerGeneration);
-  assert(Access::epoch(editor) == epoch);
+  assert(Access::epoch(editor) == epoch && Access::clears(editor) == clears);
   const auto generation = owner.readback().semanticGeneration;
   request.mimeType = "image/jpeg";
   assert(facade.importImage(request).reason == runtime::ImageFailureReason::kMimeMismatch);
@@ -100,7 +121,41 @@ void verifyImageReuse(bool queued) {
     assert(images.resolve(a.content.resource_id)->rgba.data() == held->rgba.data());
     assert(!images.pending(a.content.resource_id) && images.decodeCount() == decodes);
   }
+  assert(Access::clears(editor) == clears);
   assert(preview->state == render::ImageResourceState::kReady && !preview->rgba.empty());
+  assert(owner.close());
+}
+
+void verifyLateImage() {
+  using namespace canvas;
+  using Access = ink_playground::InkPlaygroundHistoryTestAccess;
+  runtime::RuntimeCompositionCore owner;
+  assert(owner.open() && owner.bindSurface(256, 256) && Access::enableQueue(owner));
+  auto& editor = owner.qualificationRuntime();
+  auto& resolver = Access::images(editor);
+  const auto baseline = owner.renderCacheUsage();
+  runtime::ImageImportRequest request;
+  request.bytes = readFixture("../../fixtures/g47/image-stripes.png");
+  const auto queued = owner.controlFacade().importImage(request);
+  assert(queued.state == runtime::ImageCommandState::kPending);
+  const auto id = queued.content.resource_id;
+  const std::weak_ptr<const render::DecodedImage> preview = resolver.resolve(id);
+
+  // An external binding supplants the queued preview before its FIFO turn.
+  const auto jpeg = readFixture("fc03-red.jpg");
+  semantic::ResourceManifest manifest;
+  manifest.manifest_revision = 1;
+  manifest.entries.push_back({id, semantic::ResourceKind::kImage, 1,
+      "sha256:1df3a19acd973f85c4470dec6266fbc668cee8221e30cde2bae66d04decc0a5c",
+      jpeg.size(), 1, 0, {8, 1, 16, 1, 24, 1, 32, 1}});
+  assert(owner.bindManifest(manifest, 18));
+  const auto token = owner.currentResourceToken(id.value);
+  assert(token && owner.publishResource(*token, jpeg) && owner.headlessOwnerPump());
+  assert(owner.pendingLocalValue().intents.empty() && !resolver.pending(id));
+  assert(owner.resources().manifest == manifest && owner.readResourceBytes(*token) == jpeg);
+  assert(resolver.resolve(id)->mimeType == "image/jpeg");
+  assert(preview.expired() && owner.renderCacheUsage() == baseline);
+  assert(owner.semanticObjectCount() == 0 && !editor.undo());
   assert(owner.close());
 }
 
@@ -121,7 +176,17 @@ void verifyImagePixels() {
         render::PresentEvidenceKind::kPlatformQualified, {}}));
     return pixels;
   };
+  foundation::InkBrushConfig brush;
+  brush.size = 4;
+  brush.color = {.1, .2, .8, 1};
+  const std::vector<ink::BrushSample> stroke{
+      {15, 190, .5, true, 1, 1000000, true, false},
+      {125, 215, .5, true, 2, 9000000, true, false},
+      {220, 190, .5, true, 3, 17000000, true, true}};
+  assert(editor.submitProgrammaticStroke(brush, stroke));
   const auto before = render();
+  const auto ink = Access::work(editor);
+  const auto clears = Access::clears(editor);
   runtime::ImageImportRequest request;
   request.bytes = readFixture("fc03-red.jpg");
   request.width = request.height = 60;
@@ -135,22 +200,25 @@ void verifyImagePixels() {
   const auto opaque = render();
   assert(opaque != before);
   const auto work = Access::work(editor);
+  assert(work.hits > ink.hits && work.rasterizedGroups == ink.rasterizedGroups + 1);
+  assert(std::equal(before.begin() + 160 * 256 * 4, before.end(), opaque.begin() + 160 * 256 * 4));
+  assert(Access::clears(editor) == clears);
   for (int i = 0; i < 4; ++i) {
     insert();
     assert(render() == opaque);
     assert(Access::work(editor).rasterizedGroups == work.rasterizedGroups);
   }
-  assert(owner.semanticObjectCount() == 5);
+  assert(owner.semanticObjectCount() == 6);
   for (int i = 0; i < 4; ++i) {
     assert(editor.undo());
     assert(render() == opaque);
   }
-  assert(owner.semanticObjectCount() == 1);
+  assert(owner.semanticObjectCount() == 2);
   for (int i = 0; i < 4; ++i) {
     assert(editor.redo());
     assert(render() == opaque);
   }
-  assert(owner.semanticObjectCount() == 5);
+  assert(owner.semanticObjectCount() == 6);
 
   // A changed transform and a translucent repeat both require a new paint.
   request.transform.tx = 150;
@@ -165,6 +233,17 @@ void verifyImagePixels() {
   assert(one[green] < 150 && one[green] > 110 && two[green] < one[green]);
   assert(editor.undo() && render() == one);
   assert(editor.redo() && render() == two);
+  const auto red = request.bytes;
+  request.bytes = {137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,
+      8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,96,96,248,223,0,0,
+      2,131,1,128,67,187,248,3,0,0,0,0,73,69,78,68,174,66,96,130};
+  assert(request.bytes.size() == red.size());
+  const auto blue = insert();
+  assert(blue.content.resource_id != alpha.content.resource_id);
+  assert(render()[green + 1] > two[green + 1]);
+  assert(editor.undo() && render() == two);
+  assert(Access::clears(editor) == clears);
+  request.bytes = red;
 
   // Replacing one of two shared references must leave the lower image intact.
   runtime::ImageReplaceRequest replace;
@@ -176,7 +255,13 @@ void verifyImagePixels() {
   const auto solidGreen = opaque[4 * (256 * 80 + 80) + 1];
   assert(solidGreen != two[green] && render()[green] == solidGreen);
   assert(editor.undo() && render() == two);
-  assert(Access::images(editor).decodeCount() == 2);
+  assert(Access::images(editor).decodeCount() == 3);
+
+  request.transform.ty = 120;
+  const auto lower = insert();
+  assert(lower.content.resource_id == alpha.content.resource_id);
+  const auto secondGreen = 4 * (256 * 150 + 180) + 1;
+  assert(render()[secondGreen] == one[green]);
 
   // Replace the encoding under an existing resource id. A stale completion
   // must not populate the new binding. Both objects must repaint on delivery.
@@ -197,8 +282,8 @@ void verifyImagePixels() {
   const auto current = owner.currentResourceToken(id);
   assert(current && owner.publishResource(*current, replace.bytes) && owner.ownerPump());
   const auto updated = render();
-  assert(updated[green] == solidGreen);
-  assert(Access::images(editor).decodeCount() == 3);
+  assert(updated[green] == solidGreen && updated[secondGreen] == solidGreen);
+  assert(Access::images(editor).decodeCount() == 4);
   assert(owner.close());
 }
 
@@ -315,6 +400,7 @@ int main() {
   verifyImageReuse(false);
   verifyImageReuse(true);
   verifyImagePixels();
+  verifyLateImage();
   using namespace canvas;
   runtime::RuntimeCompositionCore composition;
   assert(composition.open());

@@ -124,6 +124,7 @@ struct RenderCacheWork final {
     std::uint64_t retainedRunBuilds=0,retainedRunHits=0;
     std::size_t retainedRunBytes=0;
     std::uint64_t preparationDirectEntries=0,preparationBudgetEntries=0;
+    std::uint64_t fullClears=0;
 };
 enum class RenderSourceKind { kDirect, kRasterCache };
 struct RenderCacheValidity final {

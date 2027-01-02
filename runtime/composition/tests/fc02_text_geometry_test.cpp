@@ -117,6 +117,7 @@ TEST(FC02TextResources, ImportPreservesLayoutAndFontRebindingRetiresIt) {
     ASSERT_EQ(h.facade.importImage(request).state, runtime::ImageCommandState::kApplied);
     ASSERT_EQ(h.facade.importImage(request).state, runtime::ImageCommandState::kApplied);
     EXPECT_EQ(service.resolve(object, caption), initial);
+    EXPECT_EQ(service.metrics().fontClears, before.fontClears);
     EXPECT_EQ(service.metrics().fontMaterializations, before.fontMaterializations);
     EXPECT_EQ(service.metrics().objectLayouts, before.objectLayouts);
     auto manifest = h.runtime.resources().manifest;
@@ -126,6 +127,7 @@ TEST(FC02TextResources, ImportPreservesLayoutAndFontRebindingRetiresIt) {
     ++manifest.manifest_revision;
     ASSERT_TRUE(h.runtime.bindManifest(manifest, 2));
     EXPECT_NE(service.resolve(object, caption), initial);
+    EXPECT_GT(service.metrics().fontClears, before.fontClears);
 }
 
 semantic::ObjectRecord labelShape(unsigned kind = 1) {

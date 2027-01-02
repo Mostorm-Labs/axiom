@@ -364,28 +364,31 @@ bool RuntimeCompositionCore::bindManifest(const semantic::ResourceManifest& mani
   // payload if the manifest still identifies exactly those bytes.
   std::vector<foundation::ObjectId> retiredImages;
   bool layoutChanged = false;
+  // Both manifests have passed the strictly sorted resource-id validator.
+  auto next = manifest.entries.begin();
   for (const auto& oldEntry : previous.entries) {
-    const auto next = std::find_if(manifest.entries.begin(), manifest.entries.end(),
-        [&](const auto& entry) { return entry.resource_id == oldEntry.resource_id; });
-    if (next != manifest.entries.end() && *next == oldEntry) continue;
-    if (oldEntry.resource_kind != semantic::ResourceKind::kImage) layoutChanged = true;
-    if (next == manifest.entries.end() || next->resource_kind != oldEntry.resource_kind ||
-        next->content_hash != oldEntry.content_hash || next->byte_length != oldEntry.byte_length) {
-      provider_->markMissing(oldEntry.resource_id.value);
-      if (oldEntry.resource_kind == semantic::ResourceKind::kImage) {
-        retiredImages.push_back(oldEntry.resource_id.value);
+    while (next != manifest.entries.end() && next->resource_id.value < oldEntry.resource_id.value) {
+      layoutChanged |= next->resource_kind != semantic::ResourceKind::kImage;
+      ++next;
+    }
+    const auto* current = next != manifest.entries.end() && next->resource_id == oldEntry.resource_id
+        ? &*next++ : nullptr;
+    if (current && *current == oldEntry) continue;
+    layoutChanged |= oldEntry.resource_kind != semantic::ResourceKind::kImage ||
+                     (current && current->resource_kind != semantic::ResourceKind::kImage);
+    if (current && current->resource_kind == oldEntry.resource_kind &&
+        current->content_hash == oldEntry.content_hash && current->byte_length == oldEntry.byte_length) continue;
+    provider_->markMissing(oldEntry.resource_id.value);
+    if (oldEntry.resource_kind == semantic::ResourceKind::kImage) {
+      retiredImages.push_back(oldEntry.resource_id.value);
 #if defined(CANVAS_RENDER_HAS_SKIA)
-        (void)imageResolver_->resolve(oldEntry.resource_id);
+      (void)imageResolver_->resolve(oldEntry.resource_id);
 #endif
-      }
     }
   }
-  for (const auto& entry : manifest.entries) {
-    if (entry.resource_kind != semantic::ResourceKind::kImage &&
-        std::find(previous.entries.begin(), previous.entries.end(), entry) == previous.entries.end())
-      layoutChanged = true;
-  }
-  if (controlFacade_) controlFacade_->discardImageCrop();
+  for (; next != manifest.entries.end(); ++next)
+    layoutChanged |= next->resource_kind != semantic::ResourceKind::kImage;
+  if (controlFacade_ && controlFacade_->imageCrop_) controlFacade_->discardImageCrop();
   restoredResourceGeneration_.reset();
   notifications_.clear();
   resourceReceipts_.clear();
