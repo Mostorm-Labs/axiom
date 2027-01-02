@@ -16,7 +16,7 @@ FramePlan maskPlan(unsigned copies,unsigned variant){
  }
  return {base.frame,std::move(draw),{},false,true};
 }
-void bodyLeaseIdentity(){
+void bodyLeaseIdentity(bool checkPixels){
     const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");
     auto completion=std::make_shared<NativeMetalCompletion>();
     GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};
@@ -45,6 +45,7 @@ void bodyLeaseIdentity(){
     const auto compare=[&](const FramePlan& plan){
         require(drawReferencePlanToSkCanvas(*acquired.frame.surface->getCanvas(),plan,nullptr,nullptr,true,&cache).code==
                 BackendSubmissionCode::kAccepted,"cached body composition");
+        if(!checkPixels)return;
         require(oracle.renderFrame(reference,plan).code==BackendSubmissionCode::kAccepted,"uncached body composition");
         require(reusePixels(target)==reusePixels(reference),"translated or cropped material differs from Direct");
     };
@@ -104,24 +105,56 @@ void bodyLeaseIdentity(){
     finishPixelEpoch(*budget,*epoch,*completion);
     target.release();
 }
-void workAndPixels(const std::string& output){
+void maskChangeWork(bool checkPixels, const std::string& output){
  const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");auto completion=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};completion->context=GrDirectContexts::MakeMetal(backend);
- NativeMetalTarget target(completion),reference(completion);require(target.resize(256,128).code==BackendSubmissionCode::kAccepted&&reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"body pixel targets");
+ NativeMetalTarget target(completion),reference(completion);
+ require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"body target");
+ if(checkPixels)require(reference.resize(256,128).code==BackendSubmissionCode::kAccepted,"body pixel reference");
  SkiaRenderer candidate,oracle;RenderCacheOptions limits;limits.maxEntries=16;candidate.setRenderCacheOptions(limits);RenderCacheOptions disabled;disabled.enabled=false;oracle.setRenderCacheOptions(disabled);RenderPreparationBudget slice;slice.maxCoverageSteps=1;
- const auto initial=maskPlan(8,0);drainCanonical(candidate,target,initial,slice);const auto cold=candidate.renderCacheWork();json report={{"cold8copies_steps",cold.preparationCoverageSteps},{"rows",json::array()}};
+ const auto initial=maskPlan(8,0);
+ drainCanonical(candidate,target,initial,slice);
+ const auto cold=candidate.renderCacheWork();
+ json report={{"cold8copies_steps",cold.preparationCoverageSteps},{"rows",json::array()}};
+ require(cold.preparationCoverageSteps>0,"empty cold coverage workload");
  bool workPass=true;
- for(unsigned variant=1;variant<=4;++variant){const auto plan=maskPlan(8,variant);const auto before=candidate.renderCacheWork();drainCanonical(candidate,target,plan,slice);const auto after=candidate.renderCacheWork();
-  require(oracle.renderFrame(reference,plan).code==BackendSubmissionCode::kAccepted,"original no cache body mask reference");auto a=reusePixels(target),b=reusePixels(reference);std::vector<bool> edges(256*128,false);
-  for(const auto& e:plan.referenceDrawList.entries)if(std::holds_alternative<CompactStrokeReferenceCommand>(e.command)){auto edge=workingSetEdges(e,1);for(std::size_t i=0;i<edges.size();++i)edges[i]=edges[i]||edge[i];}
-  std::size_t failures=0;for(std::size_t i=0;i<a.size();++i)if(!edges[i/4]&&std::abs(int(a[i])-int(b[i]))>2)++failures;
-  const auto steps=after.preparationCoverageSteps-before.preparationCoverageSteps;report["rows"].push_back({{"variant",variant},{"coverage_steps_delta",steps},{"GPU_tiles_delta",after.gpuCoverageTiles-before.gpuCoverageTiles},{"nonAAfailures",failures}});require(!failures,"body mask pixel order/opacity mismatch");workPass&=steps==0;
+ for(unsigned variant=1;variant<=4;++variant){
+  const auto plan=maskPlan(8,variant);
+  require(plan.referenceDrawList.entries.size()==9,"backdrop and eight ink copies required");
+  const auto presents=target.presentCount();
+  const auto before=candidate.renderCacheWork();
+  drainCanonical(candidate,target,plan,slice);
+  const auto after=candidate.renderCacheWork();
+  require(target.presentCount()==presents+1,"mask-only demand was not presented once");
+  const auto steps=after.preparationCoverageSteps-before.preparationCoverageSteps;
+  json row={{"variant",variant},{"coverage_steps_delta",steps},{"GPU_tiles_delta",after.gpuCoverageTiles-before.gpuCoverageTiles}};
+  if(checkPixels){
+   require(oracle.renderFrame(reference,plan).code==BackendSubmissionCode::kAccepted,"original no cache body mask reference");
+   auto a=reusePixels(target),b=reusePixels(reference);
+   std::vector<bool> edges(256*128,false);
+   for(const auto& e:plan.referenceDrawList.entries)if(std::holds_alternative<CompactStrokeReferenceCommand>(e.command)){
+    auto edge=workingSetEdges(e,1);
+    for(std::size_t i=0;i<edges.size();++i)edges[i]=edges[i]||edge[i];
+   }
+   std::size_t failures=0;
+   for(std::size_t i=0;i<a.size();++i)if(!edges[i/4]&&std::abs(int(a[i])-int(b[i]))>2)++failures;
+   row["nonAAfailures"]=failures;
+   require(!failures,"body mask pixel order/opacity mismatch");
+  }
+  report["rows"].push_back(row);
+  workPass&=steps==0;
  }
- report["mask_only_work_pass"]=workPass;std::ofstream(output)<<report.dump(2)<<'\n';std::cout<<report.dump()<<'\n';require(workPass,"CANONICAL_MASK_CHANGE_REPLAYS_UNCHANGED_BODY_COVERAGE");
+ require(report["rows"].size()==4,"incomplete mask-change sequence");
+ report["mask_only_work_pass"]=workPass;
+ if(checkPixels)std::ofstream(output)<<report.dump(2)<<'\n';
+ std::cout<<report.dump()<<std::endl;
+ require(workPass,"CANONICAL_MASK_CHANGE_REPLAYS_UNCHANGED_BODY_COVERAGE");
 }
 #endif
 }
 int main(int argc,char** argv){try{require(argc==2,"output");
 #if defined(__APPLE__)
-workAndPixels(argv[1]);bodyLeaseIdentity();
+const bool core=std::string_view(argv[1])=="--core";
+maskChangeWork(!core,argv[1]);
+bodyLeaseIdentity(!core);
 #endif
 return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

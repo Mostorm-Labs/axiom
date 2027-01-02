@@ -11,7 +11,7 @@ struct NavigationMaskUsage {
 };
 struct NavigationMaskCharge {
  std::shared_ptr<NavigationMaskUsage> usage;std::size_t bytes=0;
- ~NavigationMaskCharge(){MPS_IF(mps::uncharge(this));if(usage){usage->bytes-=bytes;if(usage->owner)usage->owner->bytes-=bytes;}}
+ ~NavigationMaskCharge();
 };
 struct NavigationMaskIdentity {
  ImmutableSourceIdentity source;std::shared_ptr<resources::ResourceBudgetManager> budget;

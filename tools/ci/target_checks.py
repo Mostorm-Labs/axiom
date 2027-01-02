@@ -15,11 +15,12 @@ import tempfile
 import threading
 import xml.etree.ElementTree as ET
 
-from tools.ci import render_routes, targets
+from tools.ci import checked_ctest, g5, g5_modes, render_routes, targets
 
 OUT = Path("out")
 PYTHON = sys.executable
 RUNTIME = {
+    "g5-linux": g5.CPU,
     "gestures": {"G4GestureArbiter": "axiom_gesture_arbiter_tests",
                  "G4MultiContactCoordinator": "axiom_multi_contact_coordinator_tests",
                  "G4ViewportGesture": "axiom_viewport_gesture_tests",
@@ -58,17 +59,16 @@ def compiled(directory, source):
 
 
 def ctests(directory, tests):
-    run("cmake", "--build", directory, "--parallel", "3", "--target", *sorted(set(tests.values())))
+    require(tests, "empty target CTest selection")
     report = directory.resolve() / "pr-targets.xml"
     report.unlink(missing_ok=True)
-    run("ctest", "--test-dir", directory, "--no-tests=error", "--output-on-failure",
-        "--output-junit", report, "-R", "^(" + "|".join(tests) + ")$")
-    cases = list(ET.parse(report).iter("testcase"))
-    require(len(cases) == len(tests) and {case.get("name") for case in cases} == set(tests)
-            and all(case.get("status") in ("run", "passed")
-                    and not any(case.find(k) is not None for k in ("skipped", "error", "failure"))
-                    for case in cases),
-            "missing or disabled CTest")
+    run("cmake", "--build", directory, "--parallel", "3", "--target", *sorted(set(tests.values())))
+    command = ["ctest", "--test-dir", str(directory), "-R", "^(" + "|".join(map(re.escape, tests)) + ")$"]
+    names = checked_ctest.discover(command, set(tests), len(tests), drivers=tests,
+                                   arguments=g5_modes.arguments(directory, tests))
+    require(names == set(tests), "unexpected CTest selection")
+    run(*command, "--no-tests=error", "--output-on-failure", "--output-junit", report)
+    checked_ctest.verify(names, report)
 
 
 def node_failure(report):
@@ -137,6 +137,10 @@ def linux(tasks):
             "tsc", "--noEmit", "--strict", "--target", "es2022", "--module", "nodenext",
             "--moduleResolution", "nodenext", "verification/command-contract/types.ts")
         passed.update({"commands", "command-contract"} & set(tasks))
+    for task in set(tasks) & RUNTIME.keys():
+        require(RUNTIME[task], "empty runtime CTest selection for " + task)
+    if "g5-linux" in tasks:
+        g5_modes.require_suite("linux", RUNTIME["g5-linux"])
     tests = {name: target for task in tasks for name, target in RUNTIME.get(task, {}).items()}
     if tests:
         from tools.semantic.cmake_consumer import consumer_cmake_arguments
@@ -517,6 +521,10 @@ def emulator():
 
 
 def main(executor):
+    if executor == "g5_apple":
+        # The protected release checkout has no PR_TARGETS or PR receipt.
+        ctests(g5.configure("darwin"), g5_modes.require_suite("apple", g5.APPLE))
+        return
     source = targets.identity(os.environ)
     tasks = json.loads(os.environ["PR_TARGETS"])
     if executor == "android-native":
@@ -535,6 +543,9 @@ def main(executor):
     require(selected, "empty target executor")
     if executor == "target_linux":
         passed = linux(selected)
+    elif executor == "g5_windows":
+        ctests(g5.configure("win32"), g5_modes.require_suite("windows", g5.HEADLESS))
+        passed = {"g5-windows"}
     elif executor == "mac":
         passed = mac(selected)
     elif executor == "android_adapter":

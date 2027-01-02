@@ -254,7 +254,10 @@ LocalExactStatus LocalExactJob::advance(PreparationAllowance& allowance){
         // marker, round and fountain buckets before full config/knot equality.
         const auto key=std::hash<double>{}(first.x) ^ std::rotl(std::hash<double>{}(first.y),13) ^
                        (std::size_t(config.family)<<8) ^ std::size_t(config.signalVersion);
-        contour=&memo->contours[(key*2654435761U)>>(sizeof(key)*8-9)];
+        // The index uses the top nine bits. A 32-bit multiplier cannot
+        // spread the low family bits that far on a 64-bit host.
+        constexpr std::size_t multiplier = sizeof(key) == 8 ? 0x9e3779b97f4a7c15ULL : 2654435761U;
+        contour=&memo->contours[(key*multiplier)>>(sizeof(key)*8-9)];
         if(!body_){
             const auto previous=contour->source.lock();
             if(previous && previous->stroke.config==config && previous->stroke.knots==stroke.knots)

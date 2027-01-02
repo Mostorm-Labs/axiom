@@ -347,6 +347,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - if: >-
+          contains(fromJSON(needs.classify.outputs.targets), 'g5-linux') ||
           contains(fromJSON(needs.classify.outputs.targets), 'gestures') ||
           contains(fromJSON(needs.classify.outputs.targets), 'transforms') ||
           contains(fromJSON(needs.classify.outputs.targets), 'selection') ||
@@ -357,6 +358,28 @@ jobs:
         env:
           PR_TARGETS: ${{ needs.classify.outputs.targets }}
         run: python3 -m tools.ci.target_checks target_linux
+  g5_windows:
+    needs: classify
+    if: contains(fromJSON(needs.classify.outputs.groups), 'g5_windows')
+    runs-on: windows-2025
+    timeout-minutes: 90
+    outputs:
+      target_proof: ${{ steps.proof.outputs.target_proof }}
+    env:
+      PYTHONUTF8: '1'
+      AXIOM_BUILD_NUMBER: '0'
+      AXIOM_SDK_STORE: ${{ github.workspace }}/out/sdk-store
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m tools.ci.windows_warm prepare
+      - run: python -m tools.ci.windows_warm verify
+      - id: proof
+        env:
+          PR_TARGETS: ${{ needs.classify.outputs.targets }}
+        run: python -m tools.ci.target_checks g5_windows
   core:
     needs: [classify, windows_adapter]
     if: >-
@@ -493,7 +516,7 @@ jobs:
             echo "$RUNNER_TEMP/pr-ninja/bin" >> "$GITHUB_PATH"
           fi
       - if: "!cancelled() && steps.checkout.outcome == 'success' && steps.tools.outcome == 'success'"
-        run: python3 -m unittest tools.ci.test_scope tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_mac_sandbox tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs -v
+        run: python3 -m unittest tools.ci.test_g5 tools.ci.test_scope tools.ci.test_classify tools.ci.test_windows_warm tools.ci.test_pr_gate tools.ci.test_mac_sandbox tools.ci.test_pr_ios tools.ci.test_native_verification verification.tests.test_artifact_retention_policy verification.tests.test_ci_trigger_boundaries verification.tests.test_check_docs -v
       - if: "!cancelled() && steps.checkout.outcome == 'success' && !contains(fromJSON(needs.classify.outputs.selected), 'release')"
         run: python3 -m unittest tools.release.tests.test_mac_policy tools.release.tests.test_sdk_queue tools.release.tests.test_sdk_routing tools.release.tests.test_stage_locked_assets tools.release.tests.test_locked_build_tools -v
   admission-fixtures:
@@ -557,7 +580,7 @@ jobs:
       pull-requests: read
       actions: read
     if: ${{ always() }}
-    needs: [classify, target_linux, web_server, windows_native, rnw, windows_remote, cli, identity, skia_tests, win_sdk, rn, live, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
+    needs: [classify, target_linux, g5_windows, web_server, windows_native, rnw, windows_remote, cli, identity, skia_tests, win_sdk, rn, live, docs, skill, plugin, mcp, protocol_package, core, semantic, sdk, windows_adapter, android, android_adapter, ci, release, infrastructure, release_contract, semantic_producer, skia_producer]
     runs-on: ubuntu-24.04
     steps:
       - name: Draft checks cannot authorize a merge

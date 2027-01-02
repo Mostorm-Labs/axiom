@@ -9,6 +9,16 @@
 #include "canvas/text/text_layout.hpp"
 #include "canvas/render/image_resource.hpp"
 #include <chrono>
+
+// Keep the native observer out of the renderer class definition. SDK and
+// verification translation units share the same SkiaRenderer declaration.
+namespace canvas::render {
+struct TransientDisplayProbe {
+    static internal::ObjectInteractionWork read(const SkiaRenderer& renderer) {
+        return renderer.renderCache_ ? renderer.renderCache_->objectWork : internal::ObjectInteractionWork{};
+    }
+};
+}
 namespace {
 ReferenceTraversalEntry displaySource(){
  auto e=source();e.record.kind=semantic::ObjectKind::kVectorStroke;e.record.kindVersion=3;
@@ -139,14 +149,14 @@ void objectContinuityStaticReuse(const std::filesystem::path& out) {
    saveBuffer(out/(std::to_string(i)+"-oracle.rgba"),expected);
    std::ofstream(out/(std::to_string(i)+"-pixels.json"))<<nlohmann::json{
      {"actual_digest",pixelDigest(actual)},{"oracle_digest",pixelDigest(expected)},
-     {"oracle_static_builds",oracle.objectInteractionWork().builds},
-     {"oracle_static_hits",oracle.objectInteractionWork().hits}}<<'\n';
-   require(oracle.objectInteractionWork().builds==0&&oracle.objectInteractionWork().hits==0,
+     {"oracle_static_builds",TransientDisplayProbe::read(oracle).builds},
+     {"oracle_static_hits",TransientDisplayProbe::read(oracle).hits}}<<'\n';
+   require(TransientDisplayProbe::read(oracle).builds==0&&TransientDisplayProbe::read(oracle).hits==0,
            "disabled independent oracle entered static optimization");
    require(actual==expected,"object continuity pixel/order mismatch");
  }
  const auto directDelta=cached.renderCacheWork().directGroups-directBefore;
- const auto work=cached.objectInteractionWork();
+ const auto work=TransientDisplayProbe::read(cached);
  const auto actual=pixels(target,objectContinuityPlan(104,before,active,after));
  const auto expected=pixels(reference,objectContinuityPlan(104,before,active,after));
  std::ofstream(out/"old-static-reuse-red.json")
@@ -384,7 +394,7 @@ void denseObjectContinuity(const std::filesystem::path& out,bool budgetCompariso
      const auto prefix=caseOut/std::to_string(plan.frame.frameId.value());
      if(!budgetComparison||plan.frame.frameId.value()==4||interiorFailures){
        saveBuffer(prefix.string()+"-actual.rgba",last);saveBuffer(prefix.string()+"-oracle.rgba",expectedPixels);}
-     const auto oracleWork=oracle.objectInteractionWork();
+     const auto oracleWork=TransientDisplayProbe::read(oracle);
      const nlohmann::json row{{"DPR",dpr},{"kind",kind},{"frame",plan.frame.frameId.value()},{"canonical",canonical},{"calls",calls},
        {"width",width},{"height",height},{"actual",pixelDigest(last)},{"oracle",pixelDigest(expectedPixels)},
        {"oracle_static_builds",oracleWork.builds},{"oracle_static_hits",oracleWork.hits},{"pixel_equal",last==expectedPixels},
@@ -428,7 +438,7 @@ void denseObjectContinuity(const std::filesystem::path& out,bool budgetCompariso
      submit(denseObjectPlan(line,objects,kind,dpr,18,0),false);
      require(candidateImages.decodeCount()==1&&oracleImages.decodeCount()==1,"dense image decoded every move");
    }
-   const auto work=candidate.renderCacheWork();const auto interaction=candidate.objectInteractionWork();
+   const auto work=candidate.renderCacheWork();const auto interaction=TransientDisplayProbe::read(candidate);
    require(work.cpuCoverageTiles==0&&work.preparedMaxAdvanceKnots<=32,"dense changed GPU/quantum policy");
    require(work.preparedBodyBuilds==(dpr==1&&kind==0?2U:1U),"dense equal body prepared more than once per resource epoch");
    if(dpr==1)require(interaction.builds>0&&interaction.hits>=2,"dense affordable static reuse not reached");

@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 #include <iostream>
 using nlohmann::json;
+#if defined(__APPLE__)
 namespace canvas::render::internal {
 struct TemporaryRetirementWaitProbe {
  static bool acquire(SkiaRenderCache& c,SkCanvas& canvas,sk_sp<SkSurface>& surface,resources::ResourceLease& lease,bool mandatory=true){return c.acquireWorkSurface(canvas,surface,lease,mandatory);}
@@ -12,10 +13,11 @@ struct TemporaryRetirementWaitProbe {
  static auto state(const SkiaRenderCache& c){return std::tuple(c.preparationCursor_,c.admissions_.size(),c.bodyDependencies_.size(),c.stagedBodies_);}
 };
 }
+#endif
 namespace {
+struct Completion final:GpuCompletionService{std::shared_ptr<GpuCompletionState> flags=std::make_shared<GpuCompletionState>();void service()noexcept override{}std::shared_ptr<const GpuCompletionState> state()const noexcept override{return flags;}};
 #if defined(__APPLE__)
 FramePlan safetyPlan(bool forcedStaged=false){auto e=source();auto c=std::get<CompactStrokeReferenceCommand>(e.command).content.get();c.stroke.knots.resize(64);e.record.content=c;e.command=CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(e.record.content)};auto p=renderPlan(e,1,1);auto draw=p.referenceDrawList;for(unsigned i=1;i<4;++i){auto next=e;next.record.objectId=ObjectId::fromUint64(i+1);draw.entries.push_back(next);}return {p.frame,std::move(draw),{},false,true};}
-struct Completion final:GpuCompletionService{std::shared_ptr<GpuCompletionState> flags=std::make_shared<GpuCompletionState>();void service()noexcept override{}std::shared_ptr<const GpuCompletionState> state()const noexcept override{return flags;}};
 void streamedHistory(const std::shared_ptr<NativeMetalCompletion>& metal) {
  NativeMetalTarget target(metal);
  require(target.resize(256,128).code==BackendSubmissionCode::kAccepted,"streamed history target");
@@ -195,6 +197,7 @@ json completionBetweenDenialAndQuery(std::shared_ptr<NativeMetalCompletion> meta
  bool ok=TemporaryRetirementWaitProbe::acquire(c,*surface->getCanvas(),output,lease);temporaryRetirementReserveDenied={};
  require(ok&&denied==1&&TemporaryRetirementWaitProbe::state(c)==before&&!c.stagedBodies()&&c.hasPixels(plan.referenceDrawList.entries[1]),"COMPLETION_BETWEEN_DENIAL_AND_QUERY_DESTROYED_PREPARATION");output.reset();lease.reset();c.clear();c.preparedGeometry->clear();require(c.budget->used()==0,"race cleanup");return {{"actual_first_reserve_failed",true},{"completion_before_query",true},{"bounded_actual_retry_success",true},{"state_preserved",true}};
 }
+#endif
 json querySafety(){
  using resources::ResourceClass;using resources::ResourceBudgetManager;auto b=std::make_shared<ResourceBudgetManager>(resources::BudgetLimits{4096,8192});
  auto first=b->beginGpuEpoch(resources::resourceClassMask(ResourceClass::kScratch),0);auto one=b->reserve(ResourceClass::kScratch,4096,true);require(first&&one&&b->endGpuEpoch(*first),"first real epoch");
@@ -215,9 +218,14 @@ json completionSafety(){json rows=json::array();for(std::string mode:{"failed_su
  else require(!b->gpuEpochRetired(ticket->epoch)&&queue.blocked()&&!queue.pending()&&b->snapshot(resources::ResourceClass::kScratch).pendingRelease==4096,"terminal completion mistaken for qualified wait");
  rows.push_back({{"mode",mode},{"blocked",queue.blocked()},{"needs_service",queue.pending()},{"retired",b->gpuEpochRetired(ticket->epoch)}});b->close();queue.service();ticket.reset();require(b->used()==0,"terminal cleanup leaked");
  }return rows;}
-#endif
 }
 int main(int argc,char**argv){try{
+ if(argc==2&&std::string_view(argv[1])=="--raster"){
+  // These two contracts use the real budget and retirement queue. Only the
+  // completion service is synthetic, just as in the full Metal suite below.
+  std::cout<<json{{"actual_Metal",false},{"query",querySafety()},{"completion",completionSafety()}}.dump()<<'\n';
+  return 0;
+ }
 #if defined(__APPLE__)
  auto autorelease=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");auto d=MTLCreateSystemDefaultDevice(),q=message(d,"newCommandQueue");auto metal=std::make_shared<NativeMetalCompletion>();GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(d),sk_cfp<GrMTLHandle>(q)};metal->context=GrDirectContexts::MakeMetal(backend);require(bool(metal->context),"REQUIRED_ACTUAL_METAL_CONTEXT_UNAVAILABLE");
  canonicalTilePressure(metal);

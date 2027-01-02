@@ -644,7 +644,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse --is-shallow-repository)" = false
           python .github/routing/core.py
-          python tools/setup_build_environment.py --core --semantic --target macos-arm64 --github-env "$GITHUB_ENV" --status
+          python tools/setup_build_environment.py --core --semantic --target macos-arm64 --github-env "$GITHUB_ENV" --facts-output out/ci-facts.json --status
           python tools/setup_build_environment.py --semantic --target macos-arm64 --offline --status
       - name: Run RELEASE semantic checks on macOS
         id: semantic
@@ -653,6 +653,13 @@ jobs:
         env:
           SOURCE_SHA: ${{ github.sha }}
         run: bash .github/routing/semantic-check.sh
+      # The trusted native job has a full second checkout, including G5 snapshots.
+      # Require physical Metal on the existing local route. Never dispatch a PR Mac.
+      - name: Run G5 Metal and Apple host CTests
+        id: g5_apple
+        if: runner.environment == 'self-hosted' && steps.semantic.outcome == 'success'
+        working-directory: a${{ github.run_id }}
+        run: python -m tools.ci.target_checks g5_apple
       - name: Build the Apple verification workspace
         if: (github.event_name == 'push' || (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' && github.event.inputs.reviewed_sha == github.sha)))) || (inputs.role == 'apple' && inputs.lane == 'local')
         working-directory: a${{ github.run_id }}/verification
@@ -690,6 +697,8 @@ jobs:
           python3 - <<'PYTHON'
           import json, os
           steps = json.loads(os.environ["RESULTS"])
+          if os.environ["RUNNER_ENVIRONMENT"] == "self-hosted" and steps["g5_apple"]["outcome"] != "success":
+              raise SystemExit("Missing G5 Metal and Apple host regression")
           for step in ("apple","sealed","ios_device","ios_simulator","android_arm","android_x64","semantic","adapter","adapter_upload"):
               if steps[step]["outcome"] != "success":
                   raise SystemExit("Missing protected regression step " + step)

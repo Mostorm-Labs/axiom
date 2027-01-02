@@ -26,6 +26,13 @@ class PRNoMac(unittest.TestCase):
                 if source & {"apple", "macos", "mac_host"}:
                     self.assertIn("core", result["selected"])
 
+    def test_render_driver_keeps_both_g5_executors_after_pr_projection(self):
+        plan = impact.pr_dispatch({"selected": ["macos"], "targets": ["render-cache"],
+                                   "reasons": [{"path": "runtime/render/tests/render_cache_test.cpp"}]})
+        self.assertEqual(plan["targets"], ["g5-linux", "g5-windows"])
+        self.assertEqual(plan["groups"], ["g5_windows", "target_linux"])
+        self.assertEqual((plan["mac"], plan["apple_targets"], plan["simulator"]), ("none", [], False))
+
     def test_gate_rejects_legacy_mac_lanes(self):
         for lane in ("apple", "macos", "mac_host", "headless"):
             self.assertFalse(pr_gate.check([lane], {"classify": {"result": "success"}}))
