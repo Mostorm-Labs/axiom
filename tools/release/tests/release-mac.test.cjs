@@ -376,6 +376,28 @@ function verifyIsolatedApple(steps) {
     '- name: Run G5 Metal and Apple host CTests'
   ])
   const [checkout, resolve, semantic, metal] = steps
+  // A pinned checkout or command can still be present but skipped. Evaluate
+  // all three prerequisites independently for each supported native route.
+  const guards = [checkout, resolve, semantic].map(step => {
+    const conditions = [...step.matchAll(/^        if: (.+)$/gm)]
+    assert.equal(conditions.length, 1)
+    return new Function('github', 'inputs', 'steps', 'startsWith', 'return (' + conditions[0][1] + ')')
+  })
+  const route = (event, ref, inputs, expected, outcome = 'skipped') => {
+    const github = {event_name: event, ref, sha: 'tested', event: {inputs}}
+    const steps = {candidate_reference: {outcome}}
+    assert.deepEqual(guards.map(guard => guard(github, inputs, steps, (s, prefix) => s.startsWith(prefix))), expected)
+  }
+  const enabled = [true, true, true], disabled = [false, false, false]
+  const publish = {publish_release: 'true', reviewed_sha: 'tested'}
+  route('push', 'refs/heads/main', {}, enabled)
+  route('push', 'refs/tags/v1', {}, enabled)
+  route('workflow_dispatch', 'refs/tags/v1', publish, enabled)
+  route('workflow_dispatch', 'refs/tags/v1', {...publish, reviewed_sha: 'other'}, disabled)
+  route('workflow_dispatch', 'refs/tags/v1', {...publish, publish_release: 'false'}, disabled)
+  route('workflow_dispatch', 'refs/heads/main', {role: 'apple', lane: 'local'}, enabled)
+  route('pull_request', 'refs/pull/1/merge', {}, disabled)
+  route('push', 'refs/heads/main', {}, [false, true, true], 'success')
   assert.doesNotMatch(checkout, /continue-on-error:|sparse-checkout:/)
   assert.match(checkout, /^        uses: actions\/checkout@d23441a48e516b6c34aea4fa41551a30e30af803$/m)
   assert.match(checkout, /^          ref: \$\{\{ github\.sha \}\}$/m)
@@ -419,6 +441,7 @@ test('Mac regression rejects missing, misplaced or reordered G1 and Metal prereq
     assert.notEqual(broken[index], steps[index])
     assert.throws(() => verifyIsolatedApple(broken), assert.AssertionError)
   }
+  for (const i of [0, 1, 2]) corrupt(i, /^        if: .*$/m, '        if: false')
   corrupt(0, 'ref: ${{ github.sha }}', 'ref: main')
   corrupt(0, 'fetch-depth: 0', 'fetch-depth: 1')
   corrupt(0, 'persist-credentials: false', 'persist-credentials: true')
