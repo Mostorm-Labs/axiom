@@ -47,6 +47,7 @@ class LocalExactJob final {
     const LocalExactStatistics& statistics()const noexcept{return work_;}
     const semantic::EraseMaskGeometry& fullGeometry()const noexcept;
  private:
+    friend struct ContourReuseProbe;
     bool probeVisibleSelection(PreparationAllowance& allowance);
     std::size_t nextSelectionProbe_ = 0;
     unsigned selectionPatchMisses_ = 0;

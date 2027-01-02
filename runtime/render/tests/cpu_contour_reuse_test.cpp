@@ -8,6 +8,12 @@
 #include <iostream>
 #include <stdexcept>
 
+namespace canvas::render::internal {
+struct ContourReuseProbe {
+    static auto body(const LocalExactJob& job) { return job.body_; }
+};
+}
+
 namespace {
 using namespace canvas;
 using namespace canvas::render;
@@ -19,7 +25,7 @@ void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-ReferenceTraversalEntry stroke(double x, double y, Family family, unsigned seed, bool shortLine = false) {
+ReferenceTraversalEntry stroke(double x, double y, Family family, unsigned seed, bool shortLine = false, unsigned count = 24) {
     semantic::CompactStrokeContent content;
     auto& s = content.stroke;
     s.config.version = 2;
@@ -29,7 +35,7 @@ ReferenceTraversalEntry stroke(double x, double y, Family family, unsigned seed,
     s.config.smoothing = .5;
     s.config.family = family;
     s.seed = seed;
-    for (unsigned i = 0; i < 24; ++i) s.knots.push_back({x + i * (shortLine ? .125 : 2.), y, 32768});
+    for (unsigned i = 0; i < count; ++i) s.knots.push_back({x + i * (shortLine ? .125 : 2.), y, 32768});
     ReferenceTraversalEntry entry;
     entry.record.objectId = ObjectId::fromUint64(seed);
     entry.record.kind = semantic::ObjectKind::kVectorStroke;
@@ -82,7 +88,16 @@ void compareCold(const Body& body, const ReferenceTraversalEntry& entry, const R
     std::size_t covered = 0;
     for (std::size_t i = 0; i < actual.size(); i += 4) covered += actual[i] != 0;
     require(covered > 0 && covered < actual.size() / 4, "empty or fully covered raster");
-    require(actual == pixels(other) && actual == pixels({}), "contour changed from cold or direct pixels");
+    const auto direct = pixels({});
+    std::size_t edges = 0;
+    for (std::size_t i = 0; i < direct.size(); i += 4) {
+        if (direct[i] == 0 || direct[i] == 255) continue;
+        ++edges;
+        require(std::equal(direct.begin() + i, direct.begin() + i + 4, actual.begin() + i),
+                "independent antialiased edge changed");
+    }
+    require(edges > 0, "independent edge oracle was empty");
+    require(actual == pixels(other) && actual == direct, "contour changed from cold or direct pixels");
 }
 
 void interleave(double x, double y) {
@@ -100,9 +115,7 @@ void interleave(double x, double y) {
         require(bool(mask), "vertical cut");
         auto input = cache.request(*mask, budget, cap);
         require(bool(input), "cut index");
-        auto run = [&](const ReferenceTraversalEntry& e, LocalExactStatus expected, const Body& reuse = {}) {
-            const auto before = bodies.statistics();
-            LocalExactJob job(e.record, input, cache, bodies, limits, budget);
+        auto complete = [&](LocalExactJob& job, LocalExactStatus expected) {
             for (unsigned i = 0; ; ++i) {
                 require(i < 10000, "intersection did not finish");
                 PreparationAllowance allowance;
@@ -113,14 +126,21 @@ void interleave(double x, double y) {
                 require(status == expected, "wrong hit or miss after collision");
                 break;
             }
+            return ContourReuseProbe::body(job);
+        };
+        auto run = [&](const ReferenceTraversalEntry& e, LocalExactStatus expected, const Body& reuse = {}) {
+            const auto before = bodies.statistics();
+            LocalExactJob job(e.record, input, cache, bodies, limits, budget);
+            const auto body = complete(job, expected);
             const auto after = bodies.statistics();
             const auto& s = std::get<semantic::CompactStrokeContent>(e.record.content.get()).stroke;
             std::cout << "origin=" << x << ',' << y << " family=" << unsigned(s.config.family) << " seed=" << s.seed
                       << " builds=" << after.builds << " lookups=" << after.lookups
                       << " used=" << budget->used() << '\n';
             require(after.builds == before.builds + (reuse ? 0 : 1), "unexpected contour rebuild or false reuse");
-            const auto body = reuse ? reuse : bodies.lookup(e, PreparedConsumer::kDirect);
             compareCold(body, e, limits);
+            if (reuse) require(body == reuse, "hot task selected the wrong live contour");
+            else require(bodies.lookup(e, PreparedConsumer::kDirect) == body, "prepared index lost the cold contour");
             return body;
         };
         // A raw intersection creates the memo table. Retain every immutable
@@ -147,9 +167,69 @@ void interleave(double x, double y) {
         const auto rebuilt = run(restored, LocalExactStatus::kHit);
         run(restored, LocalExactStatus::kHit, rebuilt);
         require(peak > 0 && peak <= cap && bodies.statistics().denied == 0, "contour budget");
+
+        // The first 64 knots are identical. Only the bounded input is eligible
+        // for memoization. A longer line must not displace that live memo.
+        const auto atLimit = stroke(x, y, Family::kRound, 51, false, 64);
+        const auto reseeded = stroke(x, y, Family::kRound, 52, false, 64);
+        const auto bounded = run(atLimit, LocalExactStatus::kHit);
+        const auto at64 = bodies.statistics().lookups;
+        run(reseeded, LocalExactStatus::kHit, bounded);
+        require(bodies.statistics().lookups == at64, "64-knot memo was bypassed");
+        const auto longer = run(stroke(x, y, Family::kRound, 53, false, 65), LocalExactStatus::kHit);
+        const auto another = run(stroke(x, y, Family::kRound, 54, false, 65), LocalExactStatus::kHit);
+        // Each cold build above also verifies the published index via lookup.
+        const auto at65 = bodies.statistics().lookups;
+        require(another != longer && at65 == at64 + 4, "65-knot input used a short memo");
+
+        // Expire just the last memo source while its geometry is still pinned.
+        std::weak_ptr<const semantic::CompactStrokeContent> lastSource;
+        {
+            const auto last = stroke(x, y, Family::kRound, 55, false, 64);
+            lastSource = std::get<CompactStrokeReferenceCommand>(last.command).content.shared();
+            run(last, LocalExactStatus::kHit, bounded);
+            require(bodies.statistics().lookups == at65, "oversized input displaced a valid memo");
+        }
+        require(lastSource.expired(), "memo retained the last source");
+        const auto fresh = stroke(x, y, Family::kRound, 56, false, 64);
+        std::weak_ptr<const PreparedNavigationGeometry> expired = run(fresh, LocalExactStatus::kHit);
+        bodies.clear();
+        require(expired.expired(), "memo kept evicted geometry alive");
+
+        // Leave the source alive but force its weak geometry to be rebuilt.
+        // Under index pressure a separately pinned geometry remains usable.
+        limits.maxEntries = 1;
+        const auto recovered = stroke(x, y, Family::kRound, 57, false, 64);
+        const auto pinned = run(recovered, LocalExactStatus::kHit);
+        const auto evictions = bodies.statistics().evictions;
+        run(stroke(x, y, Family::kMarker, 58, false, 64), LocalExactStatus::kHit);
+        require(bodies.statistics().bodies == 1 && bodies.statistics().evictions > evictions,
+                "one-entry pressure did not evict a prepared index");
+        const auto pressureLookups = bodies.statistics().lookups;
+        run(stroke(x, y, Family::kRound, 59, false, 64), LocalExactStatus::kHit, pinned);
+        require(bodies.statistics().lookups == pressureLookups, "pinned memo lost under index pressure");
+
+        // Exhaust the real budget after job admission. No prepared geometry is
+        // available for this new source. Release and resume the very same job.
+        bodies.clear();
+        const auto retry = stroke(x, y, Family::kMarker, 60, false, 65);
+        LocalExactJob job(retry.record, input, cache, bodies, limits, budget);
+        const auto beforeDenial = bodies.statistics();
+        auto hold = budget->reserve(resources::ResourceClass::kRecorded, cap - budget->used(), true);
+        require(hold && budget->used() == cap, "budget pressure fixture");
+        std::cout << "forced pressure=" << budget->used() << '\n';
+        PreparationAllowance allowance;
+        require(job.advance(allowance) == LocalExactStatus::kPending && !ContourReuseProbe::body(job) &&
+                bodies.statistics().denied > beforeDenial.denied && bodies.statistics().builds == beforeDenial.builds,
+                "denied geometry became usable");
+        budget->release(*hold);
+        const auto resumed = complete(job, LocalExactStatus::kHit);
+        compareCold(resumed, retry, limits);
+        require(bodies.statistics().builds == beforeDenial.builds + 1 && peak <= cap,
+                "incorrect rebuild after budget recovery");
     }
     require(budget->used() == 0, "contour lease after teardown");
-    std::cout << "sampled peak=" << peak << " cap=" << cap << " released=" << budget->used() << '\n';
+    std::cout << "sampled peak excluding forced pressure=" << peak << " cap=" << cap << " released=" << budget->used() << '\n';
 }
 }
 
