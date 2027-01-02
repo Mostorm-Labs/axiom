@@ -16,7 +16,9 @@
 
 在 `3b2b3df45` 上，#472 的 PR 投影只剩 jni、selection、webgl、windows-link。[Linux 日志](https://github.com/Mostorm-Labs/axiom/actions/runs/53276716745/job/164989889932)的目标测试仅有 G4SelectionSession 和 G4EditorHistory，[Windows 日志](https://github.com/Mostorm-Labs/axiom/actions/runs/53276716745/job/164989890105)的 34 个 SDK 用例没有 G5。正式标签的 `main-regression` 使用公共回归路径，实际的[原生 Apple 作业](https://github.com/Mostorm-Labs/axiom/actions/runs/53156706835)在 `rn-execute.yml` 运行 Mac G1 和 Apple 适配器。非 Apple Headless 的 render 目录原有 111 个 G5 注册名，含 21 个仅在 Metal 上有效的模式。独立 Windows 测试配置保留其余 90 个，增加 16 个，再加上 scene 的 5 个。原先非 Apple 直接返回成功的导航遮罩模式已分出真正的 Raster 和租约检查。
 
-Windows 和受信 Mac 还分别新增一项 `G5CpuContourReuse`，因此各需完成 112 和 66 项。它覆盖多起点的圆笔、记号笔交错和不同 seed、真实同槽但后续节点不同的几何、逐出重建及冷绘像素。原 `G5CpuLocalExactIdentity` 的输入、执行顺序和断言不变。原 `G5RenderCache` 仍是一项 CTest，原生平台并行运行既有四个独立变换和预算组合，每组包含全部九种笔刷与版本，异常由调用端收集。未增加 1500 秒超时。
+Windows 在原 111 项上增加 `G5CpuContourReuse` 和三个独立的 Raster 入口，共 115 项。受信 Mac 保留全部 66 项。`G5NavigationMaskReuse_filled-raster` 验证 4 种填充，`G5NavigationMaskRepair_repair-interleaved-raster` 验证 8 组交错、逐出与裁剪组合及拒绝恢复，`G5TemporaryRetirementSafetyRaster` 使用真实预算、回收队列和模拟完成服务。原 Metal 组合继续执行两种后端和真实 GPU 压力场景。
+
+两边都运行 `G5CpuContourReuse`，覆盖多起点的圆笔、记号笔交错和不同 seed、真实同槽但后续节点不同的几何、逐出重建及冷绘像素。原 `G5CpuLocalExactIdentity` 的输入、执行顺序和断言不变。原 `G5RenderCache` 仍是一项 CTest，原生平台并行运行既有四个独立变换和预算组合，每组包含全部九种笔刷与版本，异常由调用端收集。未增加 1500 秒超时。
 
 本地复跑需要仓库规定的工具链与锁定 SDK。以下命令在各自原生系统的仓库根目录运行。
 

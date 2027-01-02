@@ -67,6 +67,13 @@ class Routes(unittest.TestCase):
         self.assertNotIn("continue-on-error", step)
         self.assertIn('steps["g5_apple"]["outcome"] != "success"', native)
 
+    def test_raster_navigation_and_retirement_do_not_replace_metal(self):
+        self.assertTrue({"G5NavigationMaskReuse_filled-raster",
+                         "G5NavigationMaskRepair_repair-interleaved-raster",
+                         "G5TemporaryRetirementSafetyRaster"} <= g5.HEADLESS.keys())
+        self.assertTrue({"G5NavigationMaskReuse_filled", "G5NavigationMaskRepair_repair-interleaved",
+                         "G5TemporaryRetirementSafety"} <= g5.APPLE.keys() - g5.HEADLESS.keys())
+
     def test_capabilities(self):
         self.assertTrue({"G5GpuRetirementContract", "G5TileWork", "G5UR2CAtomicRecovery"} <= g5.CPU.keys())
         self.assertTrue(g5.CPU.keys() < g5.HEADLESS.keys())

@@ -24,6 +24,7 @@ CPU = {
 
 HEADLESS = {
     **CPU,
+    "G5TemporaryRetirementSafetyRaster": "axiom_temporary_retirement_safety_tests",
     "G5ConvergenceContextRelease": "axiom_g5_convergence_context_tests",
     "G5SkiaBatch": "axiom_render_batch_tests",
     "G5SkiaObjectRuns": "axiom_render_object_run_tests",
@@ -73,6 +74,7 @@ HEADLESS = {
     **cases("axiom_navigation_mask_reuse_tests",
             "G5NavigationMaskReuse_progress G5NavigationMaskReuse_quota G5NavigationMaskReuse_safety "
             "G5NavigationMaskReuse_streaming G5NavigationMaskReuse_interleaved "
+            "G5NavigationMaskReuse_filled-raster G5NavigationMaskRepair_repair-interleaved-raster "
             "G5NavigationMaskRepair_repair-reaper G5NavigationMaskRepair_repair-adoption"),
     **cases("axiom_mask_primitive_sharing_tests",
             "G5MaskPrimitiveSharing_identity G5MaskPrimitiveSharing_policy G5MaskPrimitiveSharing_superseded "
