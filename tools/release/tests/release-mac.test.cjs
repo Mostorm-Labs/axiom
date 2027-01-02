@@ -356,16 +356,88 @@ test('protected SDK push selects one hosted lane and runs RELEASE checks in that
   assert.match(rn,/id: adapter[\s\S]*bash .github\/routing\/apple-adapter.sh[\s\S]*verify_files/)
 })
 
-test('isolated RELEASE G1 requires the pinned commit and full history before resolving tools', t => {
-  const [isolated, apple] = rn.split('      - name: Isolate Apple reference and semantic evidence\n')[1]
-    .split('      - name: Build the Apple verification workspace\n')
-  assert.ok(apple, 'Apple reference must still run after G1')
-  const [checkout, resolve] = isolated.split('      - name: Resolve the locked macOS consumer\n')
-  assert.match(checkout, /ref: \$\{\{ github\.sha \}\}/)
+// The full checkout is shared by the SDK resolver, RELEASE G1 and the
+// self-hosted Metal regression. Check each consumer at its own step boundary.
+function isolatedAppleSteps(workflow) {
+  const start = '      - name: Isolate Apple reference and semantic evidence\n'
+  const end = '      - name: Build the Apple verification workspace\n'
+  const section = workflow.split(start)
+  assert.equal(section.length, 2, 'one isolated checkout')
+  const [isolated, apple] = section[1].split(end)
+  assert.ok(apple, 'Apple reference must still run after G1 and G5')
+  return (start + isolated).trimEnd().split(/\n(?=      - )/)
+}
+
+function verifyIsolatedApple(steps) {
+  assert.deepEqual(steps.map(s => s.split('\n')[0].trim()), [
+    '- name: Isolate Apple reference and semantic evidence',
+    '- name: Resolve the locked macOS consumer',
+    '- name: Run RELEASE semantic checks on macOS',
+    '- name: Run G5 Metal and Apple host CTests'
+  ])
+  const [checkout, resolve, semantic, metal] = steps
+  assert.doesNotMatch(checkout, /continue-on-error:|sparse-checkout:/)
+  assert.match(checkout, /^        uses: actions\/checkout@d23441a48e516b6c34aea4fa41551a30e30af803$/m)
+  assert.match(checkout, /^          ref: \$\{\{ github\.sha \}\}$/m)
   assert.match(checkout, /^          fetch-depth: 0$/m)
-  assert.match(checkout, /persist-credentials: false\n          path: a\$\{\{ github\.run_id \}\}/)
-  assert.equal(resolve.match(/working-directory: a\$\{\{ github\.run_id \}\}/g)?.length, 2)
-  const guard = resolve.split('        run: |\n')[1].split('          python .github/routing/core.py\n')[0]
+  assert.match(checkout, /^          persist-credentials: false\n          path: a\$\{\{ github\.run_id \}\}$/m)
+  for (const step of [resolve, semantic, metal]) {
+    assert.deepEqual(step.match(/^        working-directory: .*$/gm), ['        working-directory: a${{ github.run_id }}'])
+    assert.doesNotMatch(step, /continue-on-error:/)
+  }
+  const commands = resolve.split('        run: |\n')[1]?.trimEnd().split('\n').map(line => line.trim())
+  assert.deepEqual(commands, [
+    'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"',
+    'test "$(git rev-parse --is-shallow-repository)" = false',
+    'python .github/routing/core.py',
+    'python tools/setup_build_environment.py --core --semantic --target macos-arm64 --github-env "$GITHUB_ENV" --facts-output out/ci-facts.json --status',
+    'python tools/setup_build_environment.py --semantic --target macos-arm64 --offline --status'
+  ])
+  assert.match(semantic, /^        id: semantic$/m)
+  assert.match(semantic, /^          SOURCE_SHA: \$\{\{ github\.sha \}\}$/m)
+  assert.match(semantic, /^        run: bash \.github\/routing\/semantic-check\.sh$/m)
+  assert.match(metal, /^        id: g5_apple$/m)
+  assert.match(metal, /^        if: runner\.environment == 'self-hosted' && steps\.semantic\.outcome == 'success'$/m)
+  assert.match(metal, /^        run: python -m tools\.ci\.target_checks g5_apple$/m)
+  return commands.slice(0, 2).join('\n')
+}
+
+test('Mac regression rejects missing, misplaced or reordered G1 and Metal prerequisites', () => {
+  const steps = isolatedAppleSteps(rn)
+  verifyIsolatedApple(steps)
+  for (const i of steps.keys()) {
+    assert.throws(() => verifyIsolatedApple(steps.filter((_, j) => j !== i)), assert.AssertionError)
+    if (i) {
+      const swapped = steps.slice()
+      swapped.splice(i - 1, 2, steps[i], steps[i - 1])
+      assert.throws(() => verifyIsolatedApple(swapped), assert.AssertionError)
+    }
+  }
+  const corrupt = (index, original, replacement) => {
+    const broken = steps.slice()
+    broken[index] = broken[index].replace(original, replacement)
+    assert.notEqual(broken[index], steps[index])
+    assert.throws(() => verifyIsolatedApple(broken), assert.AssertionError)
+  }
+  corrupt(0, 'ref: ${{ github.sha }}', 'ref: main')
+  corrupt(0, 'fetch-depth: 0', 'fetch-depth: 1')
+  corrupt(0, 'persist-credentials: false', 'persist-credentials: true')
+  corrupt(0, 'path: a', 'path: w')
+  corrupt(0, 'with:', 'continue-on-error: true\n        with:')
+  for (const i of [1, 2, 3]) corrupt(i, 'working-directory: a', 'working-directory: w')
+  corrupt(1, 'git rev-parse HEAD', 'git rev-parse main')
+  corrupt(1, ' --is-shallow-repository', '')
+  corrupt(1, '        run: |\n', '        run: |\n          python .github/routing/core.py\n')
+  corrupt(1, '--offline', '')
+  corrupt(1, /^(          python tools\/setup_build_environment\.py --core.*)\n(          python tools\/setup_build_environment\.py --semantic.*)$/m, '$2\n$1')
+  corrupt(2, 'semantic-check.sh', 'other.sh')
+  corrupt(3, "steps.semantic.outcome == 'success'", 'true')
+  corrupt(3, 'g5_apple\n', 'other\n')
+  corrupt(3, 'run: python -m tools.ci.target_checks g5_apple', 'run: true')
+})
+
+test('isolated RELEASE G1 requires the pinned commit and full history before resolving tools', t => {
+  const guard = verifyIsolatedApple(isolatedAppleSteps(rn))
   const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'mac-g1-'))
   t.after(() => fs.rmSync(root, {recursive:true, force:true}))
   const git = (...args) => {
