@@ -275,11 +275,12 @@ void verifyImageBoard(bool queued, int strokes, bool dense = false) {
           next->geometryIndex == record.geometryIndex) ++reused;
     }
     int changed = 0;
-    for (std::size_t i = 0; i < actual.size(); i += 4) {
+    for (int pixel = 0; pixel < side * side; ++pixel) {
+      const int i = pixel * 4;
       if (std::equal(actual.begin() + i, actual.begin() + i + 4, previous.begin() + i)) continue;
       ++changed;
       if (originalView && (content || imageEdit)) {
-        const int x = (i / 4) % side, y = (i / 4) / side;
+        const int x = pixel % side, y = pixel / side;
         assert(x >= request.transform.tx && x < request.transform.tx + request.width &&
                y >= request.transform.ty && y < request.transform.ty + request.height);
       }
