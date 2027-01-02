@@ -1,6 +1,8 @@
 #include "canvas/runtime/internal/runtime_composition_core.hpp"
 #include "canvas/runtime/runtime_facade.hpp"
 
+#include "canvas/render/image_resource.hpp"
+
 #include <array>
 #include <cassert>
 #include <fstream>
@@ -12,11 +14,75 @@
 #error FC03_FIXTURE_ROOT must be provided by the test target
 #endif
 
+namespace canvas::ink_playground {
+class InkPlaygroundHistoryTestAccess {
+ public:
+  static auto& images(interaction::CanvasEditingRuntime& editor) { return *editor.imageResolver_; }
+  static auto epoch(const interaction::CanvasEditingRuntime& editor) { return editor.presentationResourceEpoch_; }
+  static bool enableQueue(runtime::RuntimeCompositionCore& owner) {
+    return owner.qualificationRuntime().bindPendingErase(owner.cpuWorkerBasis(), 1);
+  }
+};
+}  // namespace canvas::ink_playground
+
 namespace {
 std::vector<std::uint8_t> readFixture(const char* name) {
   std::ifstream file(std::string(FC03_FIXTURE_ROOT) + "/" + name,
                      std::ios::binary);
   return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+void verifyImageReuse(bool queued) {
+  using namespace canvas;
+  using Access = ink_playground::InkPlaygroundHistoryTestAccess;
+  runtime::RuntimeCompositionCore owner;
+  assert(owner.open() && owner.bindSurface(256, 256));
+  auto& editor = owner.qualificationRuntime();
+  auto& images = Access::images(editor);
+  auto& facade = owner.controlFacade();
+  if (queued) assert(Access::enableQueue(owner));
+  const auto epoch = Access::epoch(editor);
+  runtime::ImageImportRequest request;
+  request.bytes = readFixture("../../fixtures/g47/image-stripes.png");
+  request.mimeType = "image/png";
+  request.width = request.height = 80;
+  request.transform.tx = request.transform.ty = 80;
+  const auto original = request.bytes;
+  const auto first = facade.importImage(request);
+  assert(first.state == (queued ? runtime::ImageCommandState::kPending : runtime::ImageCommandState::kApplied));
+  const auto id = first.content.resource_id;
+  auto preview = images.resolve(id);
+  assert(preview->state == render::ImageResourceState::kReady);
+  request.bytes.clear();  // Caller storage need not outlive admission.
+  assert(owner.headlessOwnerPump() && owner.semanticObjectCount() == 1);
+  const auto token = owner.currentResourceToken(id.value);
+  assert(token && owner.readResourceBytes(*token) == original);
+  const auto receipt = owner.resourceReceipt(id.value);
+  assert(receipt && receipt->state == runtime::ResourceBindingState::kBytesValidated);
+  assert(owner.imageResourceDecodeReady(id.value));
+  request.bytes = original;
+  const auto second = facade.importImage(request);
+  assert(second.state == first.state && first.objectId != second.objectId);
+  assert(second.content.resource_id == id);
+  assert(owner.headlessOwnerPump() && owner.semanticObjectCount() == 2);
+  assert(owner.resources().manifest.entries.size() == 1);
+  assert(owner.imageResourceDecodeReady(id.value));
+  assert(images.decodeCount() == 1);
+  assert(owner.resourceReceipt(id.value)->providerGeneration == receipt->providerGeneration);
+  assert(Access::epoch(editor) == epoch);
+  const auto generation = owner.readback().semanticGeneration;
+  request.mimeType = "image/jpeg";
+  assert(facade.importImage(request).reason == runtime::ImageFailureReason::kMimeMismatch);
+  request.mimeType = "image/png";
+  request.bytes.resize(40);  // PNG header alone does not prove valid pixels.
+  assert(facade.importImage(request).reason == runtime::ImageFailureReason::kDecodeFailed);
+  assert(!owner.publishResource(*token, request.bytes));
+  assert(owner.readResourceBytes(*token) == original);
+  assert(owner.readback().semanticGeneration == generation);
+  assert(owner.semanticObjectCount() == 2 && owner.resources().manifest.entries.size() == 1);
+  assert(owner.pendingLocalValue().intents.empty());
+  assert(preview->state == render::ImageResourceState::kReady && !preview->rgba.empty());
+  assert(owner.close());
 }
 
 void verifyCropPreview() {
@@ -129,6 +195,8 @@ void verifyCropPreview() {
 
 int main() {
   verifyCropPreview();
+  verifyImageReuse(false);
+  verifyImageReuse(true);
   using namespace canvas;
   runtime::RuntimeCompositionCore composition;
   assert(composition.open());
