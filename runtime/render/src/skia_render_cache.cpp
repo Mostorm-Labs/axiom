@@ -393,7 +393,13 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
         frame_->camera==f.camera && frame_->sceneReadToken<f.sceneReadToken && !transient &&
         options.roundTextureBytes && ordered.size()==admissions_.size() && !plan.transparentBackground;
     const bool trackLocal = sameBasis && !transient && !options.tileCandidate && options.enabled &&
-        (firstRound || imageCount_ || plan.referenceDrawList.entries.size() > options.maxEntries);
+        (firstRound || imageCount_ || ordered.size() > options.maxEntries ||
+         // imageCount_ describes the previous frame. The first CPU image
+         // can alias a live navigation snapshot of the destination as well.
+         (!context && frame_ && frame_->sceneReadToken != f.sceneReadToken &&
+          std::any_of(ordered.begin(), ordered.end(), [](const auto& e) {
+              return std::holds_alternative<ImageReferenceCommand>(e.command);
+          })));
     // Only a completed begin publishes admittedPlan_. The group's source
     // list and leases are still bound to that immutable plan. A fresh lease
     // lookup that happens to return equal sources is insufficient. Keep all

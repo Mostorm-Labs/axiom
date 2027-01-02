@@ -988,6 +988,12 @@ struct SkiaRenderer::NavigationCache final {
             plan.referenceDrawList.viewportClip == foundation::WorldRect{0, 0, metrics.logicalWidth, metrics.logicalHeight} &&
             valid.full(worldBounds());
     }
+    bool sharesRasterPixels(SkSurface& target) const {
+        SkPixmap oldPixels, targetPixels;
+        return !prepared && !context && image && image->peekPixels(&oldPixels) &&
+            target.peekPixels(&targetPixels) && oldPixels.addr() == targetPixels.addr() &&
+            oldPixels.rowBytes() == targetPixels.rowBytes() && oldPixels.info() == targetPixels.info();
+    }
     void drawScenePixels(SkCanvas& canvas) const {
         if (prepared) prepared->markGpuUse();
         (void)lease.markGpuUse();
@@ -2668,9 +2674,7 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
         imageSource && cache->localDamage().bounded && cache->localDamage().imageOnly) {
         const auto& damage = cache->localDamage();
         const auto& prior = *imageSource;
-        SkPixmap oldPixels, targetPixels;
-        if (!prior.prepared && prior.image && prior.image->peekPixels(&oldPixels) &&
-            acquired.frame.surface->peekPixels(&targetPixels) && oldPixels.addr() == targetPixels.addr()) {
+        if (prior.sharesRasterPixels(*acquired.frame.surface)) {
             // The snapshot aliases the actual destination. Release it before
             // the resident-crop path writes, avoiding a full copy on write.
             imageSource.reset();
@@ -2856,7 +2860,8 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
     AXIOM_FRAME_TIMING_SCOPE(sceneTiming,scene_draw);
     if(gpu.ready())gpu.touch();
     auto& sceneCanvas = *acquired.frame.surface->getCanvas();
-    if (reusePlane) reusePlane->drawScenePixels(sceneCanvas);
+    if (reusePlane && !(repeatedPlane && repeatedPlane->sharesRasterPixels(*acquired.frame.surface)))
+        reusePlane->drawScenePixels(sceneCanvas);
     const auto result = (reusePlane || (cache && (preparation||cache->stagedBodies()) && cache->compositePreparedFrame(sceneCanvas)) ||
         (cache && preparation && navigationCache_ &&
          navigationCache_->replayLocalEdit(sceneCanvas,provider,plan,*cache,resourceEpoch_,images_,&textResources_)))
