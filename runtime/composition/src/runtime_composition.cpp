@@ -394,6 +394,14 @@ bool RuntimeCompositionCore::bindManifest(const semantic::ResourceManifest& mani
   resourceReceipts_.clear();
   if (layoutChanged) (void)refreshManifestDerivedState();
   else if (!retiredImages.empty()) (void)runtime_->refreshResourceDerivedState(false, retiredImages);
+  else if (auto* board = runtime_->activeSurfaceProvider()) {
+    // A manifest handoff can follow preview work even when no pixels need
+    // invalidation. Restore the canonical GL namespace without evicting it.
+    const auto backend = board->describe().backend;
+    if ((backend == render::RenderTargetBackend::kOpenGL || backend == render::RenderTargetBackend::kWebGL2) &&
+        board->acquire().code == render::SkiaSurfaceAcquireCode::kAcquired)
+      board->release();
+  }
   lastResourceError_ = ResourcePortError::kNone;
   return true;
 }

@@ -4,7 +4,14 @@
 #include "canvas/render/image_resource.hpp"
 #include "canvas/text/text_layout.hpp"
 
+#include "canvas/ink/brush_package_catalog.hpp"
+
+#include <algorithm>
 #include <array>
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <string_view>
 #include <cassert>
 #include <fstream>
 #include <iterator>
@@ -18,6 +25,18 @@
 namespace canvas::ink_playground {
 class InkPlaygroundHistoryTestAccess {
  public:
+  static const auto& scene(interaction::CanvasEditingRuntime& editor) {
+    return editor.sceneCoordinator_->runtimeScene();
+  }
+  static auto layouts(interaction::CanvasEditingRuntime& editor) {
+    return editor.textLayoutService_->metrics();
+  }
+  static void discardPixels(interaction::CanvasEditingRuntime& editor) {
+    editor.skiaRenderer_.clearRenderCache();
+  }
+  static bool caughtUp(interaction::CanvasEditingRuntime& editor) {
+    return editor.presentedSemanticGeneration_ == editor.semanticGeneration();
+  }
   static auto& images(interaction::CanvasEditingRuntime& editor) { return *editor.imageResolver_; }
   static auto work(interaction::CanvasEditingRuntime& editor) { return editor.skiaRenderer_.renderCacheWork(); }
   static auto clears(interaction::CanvasEditingRuntime& editor) {
@@ -41,6 +60,262 @@ std::vector<std::uint8_t> readFixture(const char* name) {
   std::ifstream file(std::string(FC03_FIXTURE_ROOT) + "/" + name,
                      std::ios::binary);
   return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+// One-pixel RGB and RGBA files keep the extent constant while varying the
+// digest and the actual decoded alpha. RGB is provably opaque to SkCodec.
+const std::vector<std::uint8_t> redPng{
+    137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,
+    8,2,0,0,0,144,119,83,222,0,0,0,12,73,68,65,84,120,156,99,248,207,192,0,0,
+    3,1,1,0,201,254,146,239,0,0,0,0,73,69,78,68,174,66,96,130};
+const std::vector<std::uint8_t> bluePng{
+    137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,
+    8,2,0,0,0,144,119,83,222,0,0,0,12,73,68,65,84,120,156,99,96,96,248,15,0,
+    1,3,1,0,8,137,194,236,0,0,0,0,73,69,78,68,174,66,96,130};
+const std::vector<std::uint8_t> halfRedPng{
+    137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,
+    8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,248,207,192,208,0,0,
+    4,129,1,128,44,85,206,176,0,0,0,0,73,69,78,68,174,66,96,130};
+const std::vector<std::uint8_t> splitPng{
+    137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,
+    8,2,0,0,0,123,64,232,221,0,0,0,13,73,68,65,84,120,156,99,248,207,0,4,255,1,
+    7,0,1,255,226,35,158,89,0,0,0,0,73,69,78,68,174,66,96,130};
+
+void verifyMissingBeforeManifest(bool queued) {
+  using namespace canvas;
+  using Access = ink_playground::InkPlaygroundHistoryTestAccess;
+  runtime::ImageImportRequest request;
+  request.bytes = redPng;
+  request.width = request.height = 64;
+  request.transform.tx = request.transform.ty = 32;
+  auto render = [](runtime::RuntimeCompositionCore& owner) {
+    assert(owner.headlessOwnerPump() && owner.clearLocalSelection());
+    runtime::RuntimeFrameOpportunity frame;
+    assert(owner.serviceFrameOpportunity(true, frame) && frame.canonicalWork);
+    std::vector<std::uint8_t> pixels(128 * 128 * 4);
+    assert(owner.readCanonicalRgba(pixels));
+    assert(owner.receivePlatformPresented({*frame.canonicalWork, render::PresentOutcome::kPresented,
+        render::PresentEvidenceKind::kPlatformQualified, {}}));
+    return pixels;
+  };
+  runtime::RuntimeCompositionCore source;
+  assert(source.open() && source.bindSurface(128, 128) && source.setPlatformPresentationDeferred(true));
+  const auto first = source.controlFacade().importImage(request);
+  assert(first.state == runtime::ImageCommandState::kApplied);
+  const auto correct = render(source);
+  assert(source.close());
+
+  // A remote Insert can precede the manifest. Its blank pixels are not
+  // equivalent to a subsequent insertion of the same fully opaque image.
+  runtime::RuntimeCompositionCore receiver;
+  assert(receiver.open() && receiver.bindSurface(128, 128) && receiver.setPlatformPresentationDeferred(true));
+  auto& editor = receiver.qualificationRuntime();
+  semantic::ObjectRecord object{};
+  object.id = foundation::ObjectId::fromUint64(65000);
+  object.kind = semantic::ObjectKind::kImage;
+  object.kind_version = 1;
+  object.placement.order_key = semantic::OrderKey({1});
+  object.transform = request.transform;
+  object.content = first.content;
+  const semantic::Operation op{semantic::OperationId{foundation::ObjectId::fromUint64(65001)},
+      editor.documentId(), 1, 1, semantic::InsertObjectsOp{{object}}};
+  assert(receiver.applyExternalOperation(op, semantic::ApplySource::kRemoteSync).disposition ==
+         semantic::ApplyDisposition::kApplied);
+  assert(render(receiver) != correct);
+  const auto clears = Access::clears(editor);
+  if (queued) assert(Access::enableQueue(receiver));
+  const auto added = receiver.controlFacade().importImage(request);
+  assert(added.state == (queued ? runtime::ImageCommandState::kPending : runtime::ImageCommandState::kApplied));
+  assert(render(receiver) == correct);
+  assert(receiver.semanticObjectCount() == 2);
+  assert(receiver.notifyResource(first.content.resource_id.value) && render(receiver) == correct);
+  assert(editor.undo() && render(receiver) == correct);
+  assert(Access::clears(editor) == clears);
+  assert(receiver.close());
+}
+
+
+// The regular gate uses a small visible fixture. The optional image-board run
+// keeps the same viewport and adds off-screen strokes to exercise publication
+// on a large document. Capture imports and navigation in separate intervals.
+void verifyImageBoard(bool queued, int strokes) {
+  using namespace canvas;
+  using Access = ink_playground::InkPlaygroundHistoryTestAccess;
+  constexpr int side = 256, visible = 70;
+  runtime::RuntimeCompositionCore owner;
+  assert(owner.open() && owner.bindSurface(side, side) && owner.setPlatformPresentationDeferred(true));
+  auto& editor = owner.qualificationRuntime();
+  semantic::ResourceManifest manifest;
+  auto bytes = readFixture("../../../assets/fonts/imported/NotoSansLatin/NotoSans-Latin-Regular.ttf");
+  const semantic::ResourceId font{foundation::ObjectId::fromUint64(500)};
+  manifest.entries.push_back({font, semantic::ResourceKind::kFont, 1,
+      "sha256:bb503d94910220312c70ffcec3612e5ccf082405b72c7da273d5ca904838f905",
+      bytes.size(), 1, 1, {8, 1, 16, 0, 24, 1}});
+  assert(owner.bindManifest(manifest, 1));
+  assert(owner.publishResource(font.value, std::move(bytes)) && owner.ownerPump());
+  semantic::TextStyle style;
+  style.font_resource_id = font;
+  style.font_size = 13;
+  style.weight = 400;
+  style.color = {0, 0, 0, 1};
+  semantic::Paragraph paragraph;
+  paragraph.id = foundation::ObjectId::fromUint64(511);
+  paragraph.style.alignment = semantic::ParagraphAlignment::kLeft;
+  paragraph.style.line_height = 1.2;
+  paragraph.runs = {{"Image test", style}};
+  semantic::RichTextContent caption;
+  caption.document.paragraphs = {paragraph};
+  semantic::ObjectRecord label;
+  label.id = foundation::ObjectId::fromUint64(510);
+  label.kind = semantic::ObjectKind::kRichText;
+  label.kind_version = 1;
+  label.placement.order_key = semantic::OrderKey({1});
+  label.transform.tx = 42;
+  label.transform.ty = 36;
+  label.content = caption;
+  semantic::InsertObjectsOp add{{label}};
+  const char* profiles[]{"round-handdrawn", "highlighter-compact-v1", "fountain-pen-v1",
+      "crayon-wax-v1", "chalk-compact-v1", "pencil-compact-v1", "watercolor-lite-v1"};
+  const unsigned revisions[]{7, 1, 10, 8, 6, 4, 4};
+  std::vector<foundation::InkBrushConfig> brushes;
+  for (int i = 0; i < 7; ++i) {
+    const auto loaded = ink::BrushPackageCatalog{}.loadDefault(profiles[i], revisions[i]);
+    assert(loaded && loaded.package.compactConfig);
+    brushes.push_back(*loaded.package.compactConfig);
+  }
+  for (int i = 0; i < strokes; ++i) {
+    semantic::ObjectRecord stroke;
+    stroke.kind = semantic::ObjectKind::kVectorStroke;
+    stroke.kind_version = 3;
+    stroke.placement.order_key = semantic::OrderKey(
+        {2, static_cast<std::uint8_t>(i / 254 + 1), static_cast<std::uint8_t>(i % 254 + 1)});
+    stroke.id = foundation::ObjectId::fromUint64(120000 + i);
+    semantic::CompactStrokeContent body;
+    body.stroke.config = brushes[i % 7];
+    body.stroke.seed = 8000 + i;
+    const float x = i < visible ? 50.f : 500.f + i;
+    const float y = i < 7 ? 112.f + i : 173.f + i % 32;
+    body.stroke.knots = {{x, y, 32768}, {x + 58, y + 5, 32768}, {x + 124, y, 32768}};
+    stroke.content = std::move(body);
+    add.objects.push_back(std::move(stroke));
+  }
+  semantic::Operation op{semantic::OperationId{foundation::ObjectId::fromUint64(12000001)},
+      editor.documentId(), 1, 1, std::move(add)};
+  assert(owner.applyExternalOperation(op, semantic::ApplySource::kRemoteSync).disposition ==
+         semantic::ApplyDisposition::kApplied);
+  if (queued) assert(Access::enableQueue(owner));
+  const auto render = [&] {
+    assert(owner.headlessOwnerPump() && owner.clearLocalSelection());
+    for (int i = 0; i < 10000; ++i) {
+      runtime::RuntimeFrameOpportunity frame;
+      assert(owner.serviceFrameOpportunity(true, frame));
+      if (!frame.canonicalWork) continue;
+      assert(owner.receivePlatformPresented({*frame.canonicalWork, render::PresentOutcome::kPresented,
+          render::PresentEvidenceKind::kPlatformQualified, {}}));
+      assert(owner.ownerPump() && owner.pendingLocalValue().intents.empty() && Access::caughtUp(editor));
+      return i + 1;
+    }
+    std::abort();
+  };
+  const auto pixels = [&] {
+    std::vector<std::uint8_t> rgba(side * side * 4);
+    assert(owner.readCanonicalRgba(rgba));
+    return rgba;
+  };
+  (void)render();
+  const auto& scene = Access::scene(editor);
+  const auto snapshot = scene.find(label.id)->textLayout;
+  assert(snapshot && !snapshot->fonts.empty() && snapshot->diagnostics.empty());
+  auto previous = pixels();
+  runtime::ImageImportRequest request;
+  request.mimeType = "image/png";
+  request.width = request.height = 44;
+  request.transform.tx = 112;
+  request.transform.ty = 84;
+  const auto step = [&](const char* name, const std::vector<std::uint8_t>* content, auto action) {
+    const auto before = Access::work(editor);
+    const auto clears = Access::clears(editor);
+    const auto layout = Access::layouts(editor);
+    const auto records = scene.publicationWork();
+    const auto old = scene.records();
+    const auto start = std::chrono::steady_clock::now();
+    if (content) {
+      request.bytes = *content;
+      const auto r = owner.controlFacade().importImage(request);
+      assert(r.state == (queued ? runtime::ImageCommandState::kPending : runtime::ImageCommandState::kApplied));
+    } else action();
+    const auto frames = render();
+    const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    const auto after = Access::work(editor);
+    const auto end = Access::clears(editor);
+    const auto now = Access::layouts(editor);
+    const auto changes = scene.publicationWork().materializationRecords - records.materializationRecords;
+    const auto actual = pixels();
+    int reused = 0;
+    for (const auto& record : old) {
+      if (record.kind != semantic::ObjectKind::kVectorStroke) continue;
+      const auto* next = scene.find(record.objectId);
+      if (next && next->content.shared() == record.content.shared() &&
+          next->geometryChunks.storage() == record.geometryChunks.storage() &&
+          next->geometryIndex == record.geometryIndex) ++reused;
+    }
+    int changed = 0;
+    for (std::size_t i = 0; i < actual.size(); i += 4)
+      changed += !std::equal(actual.begin() + i, actual.begin() + i + 4, previous.begin() + i);
+    const auto hits = after.inkPixelHits - before.inkPixelHits;
+    const auto raster = after.rasterizedGroups - before.rasterizedGroups;
+    // Outside the measurement interval, discard every renderer pixel and
+    // geometry cache. Render the same document and camera cold, including ink.
+    Access::discardPixels(editor);
+    (void)render();
+    const auto cold = pixels();
+    std::cout << "board=" << strokes << " queued=" << queued << " step=" << name
+        << " ms=" << ms << " frames=" << frames << " rendererClears=" << end[0] - clears[0] + end[1] - clears[1]
+        << " fontClears=" << end[2] - clears[2] << " layoutBuilds=" << now.objectLayouts - layout.objectLayouts
+        << " layoutSame=" << (scene.find(label.id)->textLayout == snapshot)
+        << " geometrySame=" << reused << " projected=" << changes << " inkPixelsReused=" << hits
+        << " raster=" << raster << " direct=" << after.directGroups - before.directGroups
+        << " bodyBuilds=" << after.preparedBodyBuilds - before.preparedBodyBuilds
+        << " changedPixels=" << changed << " coldEqual=" << (actual == cold) << std::endl;
+    assert(actual == cold);
+    if (content) {
+      assert(end == clears);
+      assert(now.objectLayouts == layout.objectLayouts && scene.find(label.id)->textLayout == snapshot);
+      assert(reused == strokes && changes <= 1);
+      assert(hits >= visible || (name == std::string_view("same") && raster == 0));
+      assert(raster < visible && after.directGroups - before.directGroups < visible);
+      if (name != std::string_view("same")) assert(changed > 0);
+      else assert(changed == 0);
+    }
+    previous = actual;
+  };
+  const auto insert = [&](const char* name, const auto& png) { step(name, &png, [] {}); };
+  const auto pan = [&] { assert(editor.applyViewportNavigation({interaction::ViewportNavigationKind::kWheelPan, 8, -6})); };
+  insert("cold", redPng);
+  insert("same", redPng);
+  insert("different", bluePng);
+  insert("half", halfRedPng);
+  insert("half-again", halfRedPng);
+  step("zoom", nullptr, [&] { assert(editor.setViewportZoomAt(1.125f, 128, 128)); });
+  insert("post-zoom", bluePng);
+  step("pan", nullptr, pan);
+  insert("post-pan", redPng);
+  step("combined", nullptr, [&] { pan(); assert(editor.setViewportZoomAt(1.05f, 128, 128)); });
+  insert("post-combined", bluePng);
+  request.transform.tx += 20;
+  insert("translated", bluePng);
+  // Extend beyond the blue rectangles already present to the left.
+  request.transform.c = .35;
+  insert("skewed", bluePng);
+  request.transform.c = 0;
+  request.sourceRect = semantic::NormalizedRect{0, 0, .5, 1};
+  insert("left-crop", splitPng);
+  request.sourceRect = semantic::NormalizedRect{.5, 0, .5, 1};
+  insert("right-crop", splitPng);
+  request.sourceRect.reset();
+  insert("intervening-red", redPng);
+  insert("reordered-blue", bluePng);
+  assert(owner.close());
 }
 
 void verifyImageReuse(bool queued) {
@@ -222,9 +497,7 @@ void verifyImagePixels() {
 
   // A changed transform and a translucent repeat both require a new paint.
   request.transform.tx = 150;
-  request.bytes = {137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,
-      8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,248,207,192,208,0,0,
-      4,129,1,128,44,85,206,176,0,0,0,0,73,69,78,68,174,66,96,130};
+  request.bytes = halfRedPng;
   const auto alpha = insert();
   const auto one = render();
   const auto upper = insert();
@@ -395,7 +668,13 @@ void verifyCropPreview() {
 }
 }
 
-int main() {
+int main(int argc, char** argv) {
+  const bool large = argc == 2 && std::string_view(argv[1]) == "image-board";
+  for (bool queued : {false, true}) {
+    verifyMissingBeforeManifest(queued);
+    verifyImageBoard(queued, large ? 10000 : 70);
+  }
+  if (large) return 0;
   verifyCropPreview();
   verifyImageReuse(false);
   verifyImageReuse(true);

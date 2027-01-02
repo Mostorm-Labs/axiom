@@ -96,7 +96,18 @@ bool CanvasRuntimeFacade::publishImage(const render::PreparedImage& image, bool 
   const auto id = decoded->resourceId.value;
   if (composition_->notifications_.size() >= 256U) return false;
   const bool newImage = registerResource && !composition_->resources().find(id);
+  bool firstUse = false;
   if (newImage) {
+    // A remote object may have arrived before its manifest. In that case
+    // the old placeholder must be repainted, even for a matching local Insert.
+    if (runtime_.sceneCoordinator_) {
+      const auto records = runtime_.sceneCoordinator_->runtimeScene().records();
+      firstUse = std::none_of(records.begin(), records.end(), [&](const auto& record) {
+        if (record.kind != semantic::ObjectKind::kImage) return false;
+        const auto* prior = std::get_if<semantic::ImageContent>(&record.content.get());
+        return prior && prior->resource_id.value == id;
+      });
+    }
     const auto& manifest = composition_->resources().manifest;
     if (manifest.manifest_revision == std::numeric_limits<std::uint64_t>::max()) return false;
     const auto varint = [](std::vector<std::uint8_t>& out, std::uint32_t value) {
@@ -117,7 +128,7 @@ bool CanvasRuntimeFacade::publishImage(const render::PreparedImage& image, bool 
       return false;
   }
   const auto token = composition_->currentResourceToken(id);
-  if (!token || !composition_->publishResourceData(*token, image.bytes, false, &image, newImage) ||
+  if (!token || !composition_->publishResourceData(*token, image.bytes, false, &image, firstUse) ||
       !composition_->ownerPump()) return false;
   const auto receipt = composition_->resourceReceipt(id);
   return receipt && receipt->state == ResourceBindingState::kBytesValidated &&

@@ -1698,6 +1698,7 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
             if(streamFrame_){
                 if(exhausted())return yield();
                 composite_->getCanvas()->drawImage(found->second.image,float(found->second.bounds.left()),float(found->second.bounds.top()));
+                if(isInkReference(entry))++work.inkPixelHits;
                 found->second.used=tick_;++work.hits;if(auto* execution=RenderExecutionScope::current())execution->reusePixels();++allowance.steps;
             }
             continue;
@@ -2505,6 +2506,7 @@ bool SkiaRenderCache::draw(SkCanvas& canvas,const FramePlan& plan,const Referenc
         G5_OBSERVE(g5::Kind::Stage,g5::Tag::cached_pixels,true,g5::word(source.record.objectId,0),g5::word(source.record.objectId,1),targetEpoch_,plan.frame.sceneGeneration.value(),plan.frame.sceneReadToken.value(),plan.frame.camera.generation.value());
         if(composite){canvas.save();canvas.resetMatrix();canvas.drawImage(found->second.image,static_cast<float>(found->second.bounds.left()),static_cast<float>(found->second.bounds.top()));canvas.restore();}
         if(found->second.material)(void)found->second.material->pixels.markGpuUse();
+        if(composite&&isInkReference(source))++work.inkPixelHits;
         found->second.used=tick_;++work.hits;if(auto* execution=RenderExecutionScope::current())execution->reusePixels();return true;
     }
     // Damage feedback can reuse a complete resident source, but a miss is

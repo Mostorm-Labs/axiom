@@ -124,7 +124,8 @@ struct RenderCacheWork final {
     std::uint64_t retainedRunBuilds=0,retainedRunHits=0;
     std::size_t retainedRunBytes=0;
     std::uint64_t preparationDirectEntries=0,preparationBudgetEntries=0;
-    std::uint64_t fullClears=0;
+    // Resident ink images actually composited (exclude material aliases and probes).
+    std::uint64_t inkPixelHits=0,fullClears=0;
 };
 enum class RenderSourceKind { kDirect, kRasterCache };
 struct RenderCacheValidity final {

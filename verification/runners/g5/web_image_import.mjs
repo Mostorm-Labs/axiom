@@ -1,4 +1,4 @@
-// node verification/runners/g5/web_image_import.mjs <built Web SDK> [strokes=10000] [images=50] [rounds=2] [observe]
+// node verification/runners/g5/web_image_import.mjs <built Web SDK> [strokes=10000] [images=50] [rounds=2] [observe|late]
 // #419. A fresh page per round. Use observe separately for GL, pixels and input probes.
 // Print one JSON record per page, including calls that missed a deadline.
 import assert from 'node:assert/strict';
@@ -40,6 +40,49 @@ const rounds = Number(process.argv[5] ?? 2), observe = process.argv[6] === 'obse
 assert(Number.isSafeInteger(rounds) && rounds > 0);
 const png = gradient();
 const browser = await chromium.launch({channel: 'chrome', args: ['--enable-gpu', '--enable-precise-memory-info']});
+// The manifest can arrive after a remote Insert. Test the actual GL plane
+// separately from timing so readback cannot affect the next import.
+async function verifyLateImage(page) {
+  const result = await page.evaluate(async () => {
+    const {createRuntime} = await import('/axiom.mjs');
+    const {readWebGLTarget} = await import('/read.mjs');
+    const bytes = new Uint8Array(await (await fetch('/gradient.png')).arrayBuffer());
+    const packets = [], errors = [];
+    const create = () => createRuntime({mount: document.querySelector('main'),
+      documentId: 'e53743c597c44178b80fe33cd0bda187', builtinFonts: false, permission: 'localSingleUser',
+      onOperation: packet => packets.push(new Uint8Array(packet)), onError: error => errors.push(error.code)});
+    async function sample(runtime, objects) {
+      for (let i = 0; i < 500; ++i) {
+        await new Promise(requestAnimationFrame);
+        const state = runtime.readState();
+        if (state.objects !== objects || state.generation !== state.lastCommit?.presentedGeneration ||
+            state.pending.intents.length) continue;
+        const read = readWebGLTarget(runtime.canvas, {role: 'canonical',
+          rect: {x: 410, y: 390, width: 8, height: 8}});
+        if (read.metadata.status !== 'VALID') throw Error(JSON.stringify(read.metadata));
+        return Array.from(read.bytes);
+      }
+      throw Error('Late image did not present');
+    }
+    const source = await create();
+    await source.importImage(bytes, 'image/png');
+    const expected = await sample(source, 1);
+    await source.close();
+    if (packets.length !== 2) throw Error('Expected a manifest and an Insert');
+    const receiver = await create();
+    await receiver.applyRemoteOperation(packets[1]);
+    const missing = await sample(receiver, 1);
+    await receiver.importImage(bytes, 'image/png');
+    const actual = await sample(receiver, 2);
+    await receiver.close();
+    return {expected, missing, actual, errors};
+  });
+  console.log(JSON.stringify(result));
+  assert.deepEqual(result.errors, []);
+  assert.notDeepEqual(result.missing, result.expected);
+  assert.deepEqual(result.actual, result.expected);
+}
+
 async function run(round) {
   const page = await browser.newPage({viewport: {width: 512, height: 512}, deviceScaleFactor: 2});
   const errors = [];
@@ -61,6 +104,12 @@ async function run(round) {
     return route.fulfill({path: file, contentType: name.endsWith('.wasm') ? 'application/wasm' : 'text/javascript'});
   });
   await page.goto('http://localhost/');
+  if (process.argv[6] === 'late') {
+    await verifyLateImage(page);
+    await page.close();
+    assert.deepEqual(errors, []);
+    return;
+  }
   const limit = !observe && round === 1 ? 14000 : 90000;
   const result = await page.evaluate(async ({strokes, images, observe, limit}) => {
     const stop = performance.now() + 780000;

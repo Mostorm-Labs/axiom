@@ -17,8 +17,16 @@ class ResizeFailureProvider final : public canvas::render::SkiaSurfaceProvider {
   bool failResize = false;
   bool destructiveFailure = false;
   std::function<void()> duringResize;
-  canvas::render::RenderTargetInfo describe() const noexcept override { return actual.describe(); }
-  canvas::render::SkiaSurfaceAcquireResult acquire() noexcept override { return actual.acquire(); }
+  std::function<void()> onAcquire;
+  canvas::render::RenderTargetInfo describe() const noexcept override {
+    auto info = actual.describe();
+    if (onAcquire) info.backend = canvas::render::RenderTargetBackend::kOpenGL;
+    return info;
+  }
+  canvas::render::SkiaSurfaceAcquireResult acquire() noexcept override {
+    if (onAcquire) onAcquire();
+    return actual.acquire();
+  }
   void release() noexcept override { actual.release(); }
   canvas::render::BackendSubmissionResult lose() noexcept override { return actual.lose(); }
   canvas::render::BackendSubmissionResult present() noexcept override { return actual.present(); }
@@ -35,6 +43,35 @@ class ResizeFailureProvider final : public canvas::render::SkiaSurfaceProvider {
   std::uint64_t cpuCopyCount() const noexcept override { return actual.cpuCopyCount(); }
   std::uint64_t presentCount() const noexcept override { return actual.presentCount(); }
 };
+
+void manifestBindingRestoresCanonicalContext() {
+  using namespace canvas;
+  runtime::RuntimeCompositionCore owner;
+  assert(owner.open());
+  // Model the GLES provider contract. Release leaves the last acquired
+  // context current, including when no resource changed in this binding.
+  ResizeFailureProvider* current = nullptr;
+  auto surface = [&](bool preview) {
+    auto value = std::make_unique<ResizeFailureProvider>();
+    auto* raw = value.get();
+    assert(raw->resize(64, 64).code == render::BackendSubmissionCode::kAccepted);
+    raw->onAcquire = [&current, raw] { current = raw; };
+    if (preview) assert(owner.registerPreviewSurfaceProvider("preview-gl", std::move(value)));
+    else assert(owner.registerSurfaceProvider("canonical-gl", std::move(value)));
+    return raw;
+  };
+  auto* canonical = surface(false);
+  auto* preview = surface(true);
+  assert(owner.bindSurface(64, 64));
+  assert(preview->acquire().frame.surface);
+  preview->release();
+  assert(current == preview);
+  semantic::ResourceManifest empty;
+  empty.manifest_revision = 1;
+  assert(owner.bindManifest(empty, 1));
+  assert(current == canonical);
+  assert(owner.close());
+}
 
 void stagedProvidersAndDualRoleFailure() {
   canvas::runtime::RuntimeCompositionCore composition;
@@ -925,6 +962,7 @@ int main(int argc, char** argv) {
   assert(preBind.surfaceSnapshot().surfaceGeneration == 1U);
   assert(preBind.surfaceSnapshot().metricsGeneration == 1U);
   assert(preBind.registerSource(77U));
+  manifestBindingRestoresCanonicalContext();
   stagedProvidersAndDualRoleFailure();
   bindingReplacementKeepsPendingBrushHandoff();
   invalidMetricsAndWrongThreadKeepAcceptedResources();
