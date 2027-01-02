@@ -3835,7 +3835,7 @@ RenderCacheWork SkiaRenderer::renderCacheWork()const noexcept{auto result=render
     if(eraseQueries_){result.maskHistory=eraseQueries_->work().history;const auto s=eraseQueries_->work().exact;result.exactFullValidations=s.fullValidations;result.exactValidationKnots=s.validationKnots;result.exactCompileCalls=s.compileCalls;result.exactCompileInputs=s.compileInputs;result.exactConstructedComponents=s.constructedComponents;result.exactBodyUses=s.bodyUses;}
     return result;}
 RenderDamage SkiaRenderer::renderDamage()const{return renderCache_?renderCache_->damage:RenderDamage{};}
-#if defined(AXIOM_TRANSIENT_DISPLAY_TESTS) || defined(AXIOM_G5_UR0_DIAGNOSTICS)
+#if defined(AXIOM_G5_UR0_DIAGNOSTICS)
 internal::ObjectInteractionWork SkiaRenderer::objectInteractionWork()const noexcept {
     return renderCache_?renderCache_->objectWork:internal::ObjectInteractionWork{};
 }

@@ -443,6 +443,11 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS)
       G47_LATIN_FONT="${CanvasSkia_FONT_PATH}"
       G47_IMAGE_FIXTURE="${PROJECT_SOURCE_DIR}/verification/fixtures/g47/image-stripes.png")
     add_test(NAME G5SkiaObjectRuns COMMAND axiom_render_object_run_tests)
+    if(NOT EMSCRIPTEN AND CANVAS_RENDER_BUILD_TESTS)
+        add_executable(axiom_incremental_erase_damage_tests tests/incremental_erase_damage_test.cpp)
+        target_link_libraries(axiom_incremental_erase_damage_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
+        add_test(NAME G5IncrementalEraseDamage COMMAND axiom_incremental_erase_damage_tests)
+    endif()
     add_executable(axiom_render_cache_tests tests/render_cache_test.cpp)
     target_link_libraries(axiom_render_cache_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
     target_include_directories(axiom_render_cache_tests PRIVATE "${CANVAS_SKIA_SDK_ROOT}")
@@ -1151,12 +1156,18 @@ if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND NOT EMSCRIPTEN)
 endif()
 
 option(AXIOM_RENDER_BUILD_MASK_SHARING_TESTS "Build private prepared-mask sharing qualification tests" OFF)
-if(BUILD_TESTING AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND
-   (APPLE OR (AXIOM_RENDER_BUILD_MASK_SHARING_TESTS AND CANVAS_RENDER_BUILD_TESTS AND NOT EMSCRIPTEN)))
+# This driver uses nm::counts unconditionally, including on Apple. Build it
+# only in the private graph that instruments the library supplying those counts.
+if(BUILD_TESTING AND AXIOM_RENDER_BUILD_MASK_SHARING_TESTS AND CANVAS_RENDER_BUILD_TESTS AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND NOT EMSCRIPTEN)
+ target_compile_definitions(canvas_runtime_render PRIVATE AXIOM_NAV_MASK_DIAGNOSTICS=1 AXIOM_MASK_PRIMITIVE_OBSERVATION=1)
  add_executable(axiom_navigation_mask_reuse_tests tests/navigation_mask_reuse_test.cpp)
+ target_compile_definitions(axiom_navigation_mask_reuse_tests PRIVATE AXIOM_NAV_MASK_DIAGNOSTICS=1)
  target_link_libraries(axiom_navigation_mask_reuse_tests PRIVATE canvas_runtime_render CanvasSkia::Skia)
  target_include_directories(axiom_navigation_mask_reuse_tests PRIVATE "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include")
  if(APPLE)
+  # The Apple fixture installs the clock used by the navigation owner.
+  target_compile_definitions(axiom_navigation_mask_reuse_tests PRIVATE AXIOM_NAV_SHARING_OBSERVATION=1)
+  set_property(SOURCE src/skia_navigation_tiles.cpp src/skia_renderer.cpp APPEND PROPERTY COMPILE_DEFINITIONS AXIOM_NAV_SHARING_OBSERVATION=1)
   target_link_libraries(axiom_navigation_mask_reuse_tests PRIVATE "-framework Metal" "-framework Foundation")
   add_test(NAME G5NavigationMaskReuse COMMAND axiom_navigation_mask_reuse_tests)
   set_tests_properties(G5NavigationMaskReuse PROPERTIES TIMEOUT 120)
@@ -1194,15 +1205,11 @@ if(CANVAS_RENDER_BUILD_TESTS AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND NOT EMSC
  add_test(NAME G5NavigationMaskRepair_control_adoption COMMAND axiom_nmr_source_adoption_probe)
 endif()
 
-# Private verification opt-in. Normal SDK/library builds leave observers OFF.
-if(BUILD_TESTING AND AXIOM_RENDER_BUILD_MASK_SHARING_TESTS AND CANVAS_RENDER_BUILD_TESTS AND CANVAS_RENDER_ENABLE_SKIA_HEADLESS AND NOT EMSCRIPTEN)
- target_compile_definitions(canvas_runtime_render PRIVATE AXIOM_NAV_MASK_DIAGNOSTICS=1 AXIOM_MASK_PRIMITIVE_OBSERVATION=1)
+if(TARGET axiom_navigation_mask_reuse_tests)
  add_executable(axiom_mask_primitive_factorial tests/mask_primitive_factorial.cpp)
  target_compile_definitions(axiom_mask_primitive_factorial PRIVATE AXIOM_NAV_MASK_DIAGNOSTICS=1 AXIOM_MASK_PRIMITIVE_OBSERVATION=1)
  target_link_libraries(axiom_mask_primitive_factorial PRIVATE canvas_runtime_render CanvasSkia::Skia)
  target_include_directories(axiom_mask_primitive_factorial PRIVATE "${PROJECT_SOURCE_DIR}/.deps/nlohmann-json/single_include")
-
- target_compile_definitions(axiom_navigation_mask_reuse_tests PRIVATE AXIOM_NAV_MASK_DIAGNOSTICS=1)
 
  add_executable(axiom_mask_primitive_sharing_tests tests/mask_primitive_sharing_test.cpp)
  target_compile_definitions(axiom_mask_primitive_sharing_tests PRIVATE AXIOM_NAV_MASK_DIAGNOSTICS=1 AXIOM_MASK_PRIMITIVE_OBSERVATION=1)
@@ -1216,6 +1223,18 @@ if(BUILD_TESTING AND AXIOM_RENDER_BUILD_MASK_SHARING_TESTS AND CANVAS_RENDER_BUI
  foreach(case IN LISTS sharing_cases)
  add_test(NAME G5MaskPrimitiveSharing_${case} COMMAND axiom_mask_primitive_sharing_tests ${case})
  set_tests_properties(G5MaskPrimitiveSharing_${case} PROPERTIES TIMEOUT 120)
+ endforeach()
+ # These verification drivers include skia_erase_mask.hpp via the shared
+ # fixture or mask history. Match the library's inline definitions without
+ # propagating its fault hooks to SDK consumers.
+ foreach(driver IN ITEMS axiom_canonical_latency_body_material_tests axiom_postworker_render_reuse_tests
+                         axiom_temporary_retirement_safety_tests axiom_navigation_mask_reuse_tests
+                         axiom_mask_primitive_sharing_tests axiom_cpu_local_exact_protocol_tests
+                         axiom_cpu_local_exact_numeric_tests axiom_nmr_cache_pressure_probe
+                         axiom_nmr_source_adoption_probe)
+  if(TARGET ${driver})
+   target_compile_definitions(${driver} PRIVATE AXIOM_TRANSIENT_DISPLAY_TESTS=1)
+  endif()
  endforeach()
 endif()
 

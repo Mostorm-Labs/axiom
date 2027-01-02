@@ -25,6 +25,7 @@ CPU = {
 # An explicit allowlist avoids selecting full pixel or benchmark modes from
 # the same binaries. Keep the original, strict CTests runnable on demand.
 SKIA_CORE = {
+    "G5IncrementalEraseDamage": "axiom_incremental_erase_damage_tests",
     "G5CpuContourReuse": "axiom_cpu_contour_reuse_tests",
     "G5PreparedBodyIndexCore": "axiom_prepared_body_index_tests",
     "G5RenderMemoryBudget": "axiom_render_memory_budget_tests",

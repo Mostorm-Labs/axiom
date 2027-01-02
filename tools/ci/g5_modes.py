@@ -21,6 +21,7 @@ CPU = {
 }
 
 BOTH = {
+    "G5IncrementalEraseDamage": (),
     "G5CpuContourReuse": ("--core",),
     "G5PreparedBodyIndexCore": ("--core",),
     "G5RenderMemoryBudget": (),

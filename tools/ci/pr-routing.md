@@ -8,11 +8,13 @@
 
 |执行入口|阻断检查|
 |---|---|
-|Linux `target_linux`|13 项无 Skia CPU 测试，包括局部损伤、回收、瓦片任务和场景状态。|
-|Windows `g5_windows`|24 项，包括上述 13 项、9 项共享 Skia 契约，以及局擦边角接触与原 seed 身份测试。|
-|受信 Apple `rn-execute.yml`|原自托管回归在隔离 checkout 和 G1 成功后运行 15 项，包括 9 项共享契约、真实 Metal 回收、安全复用和租约状态、SDKAppleHost 与 NearHubAppleQualification。同步发布原有 Windows SDK/FC 检查保持独立。|
+|Linux `target_linux`|13 项无 Skia CPU 测试，包括损伤记录、回收、瓦片任务和场景状态。|
+|Windows `g5_windows`|25 项，包括上述 13 项、10 项共享 Skia 契约，以及局擦边角接触与原 seed 身份测试。|
+|受信 Apple `rn-execute.yml`|原自托管回归在隔离 checkout 和 G1 成功后运行 16 项，包括 10 项共享契约、真实 Metal 回收、安全复用和租约状态、SDKAppleHost 与 NearHubAppleQualification。同步发布原有 Windows SDK/FC 检查保持独立。|
 
-[g5.py](g5.py) 固定驱动，[g5_modes.py](g5_modes.py) 独立固定名称和完整参数。9 项共享契约覆盖实际热轮廓与冷几何、准备索引、预算、回收、跨编译单元最后释放、导航填充、交错、回收和接管。混合驱动的核心模式保留原有构建、命中、进度与资源断言。没有将诊断失败转写为成功。
+[g5.py](g5.py) 固定驱动，[g5_modes.py](g5_modes.py) 独立固定名称和完整参数。10 项共享契约覆盖增量局擦、实际热轮廓与冷几何、准备索引、预算、回收、跨编译单元最后释放、导航填充、交错、回收和接管。混合驱动的核心模式保留原有构建、命中、进度与资源断言。没有将诊断失败转写为成功。
+
+`G5IncrementalEraseDamage` 在 256×128 Raster 上用两条圆笔笔迹调用真实临时绘制路径，核对增量裁切、圆头移动每步最多 1024 个损伤像素、填充路径变更小于全帧、空闲零重绘、呈现失败重试和失效替换。`G5CanonicalLatencyBodyCore` 在 Metal 上每轮只允许一步覆盖准备，八份笔迹连续四组换遮罩均不应重建覆盖。这两项核心检查都不读回像素。导航遮罩驱动和计数器在原生测试图中同时启用，需要打开 `AXIOM_RENDER_BUILD_MASK_SHARING_TESTS` 和 `CANVAS_RENDER_BUILD_TESTS`。
 
 严格逐像素对照和高负载测试仍可单独运行。普通 PR 和同步回归的精确清单均不选入它们。需要诊断时可在已配置的 Apple 构建目录中运行以下命令。诊断仍按原断言和超时返回状态。
 

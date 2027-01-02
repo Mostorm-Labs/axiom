@@ -88,6 +88,15 @@ class Routes(unittest.TestCase):
         for mode in ("warm", "leases"):
             self.assertEqual(g5_modes.METAL["G5PostworkerRenderReuse-" + mode + "-core"][-1], "--core")
 
+    def test_damage_work_requires_renderer_in_both_skia_suites(self):
+        name = "G5IncrementalEraseDamage"
+        for suite in (g5.HEADLESS, g5.APPLE):
+            self.assertEqual(suite.get(name), "axiom_incremental_erase_damage_tests")
+            self.assertEqual(g5_modes.arguments(Path("build"), suite)[name], [])
+        self.assertNotIn(name, g5.CPU)
+        self.assertIn("G5RenderDamage", g5.CPU)
+        self.assertEqual(g5_modes.arguments(Path("build"), g5.APPLE)["G5CanonicalLatencyBodyCore"], ["--core"])
+
     def test_each_required_name_survives_independently_of_cmake_and_driver_map(self):
         for lane, cases in (("linux", g5.CPU), ("windows", g5.HEADLESS), ("apple", g5.APPLE)):
             g5_modes.require_suite(lane, cases)
