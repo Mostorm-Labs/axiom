@@ -280,7 +280,6 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
         target_ == target && surface_ == &surface && resourceEpoch_ == resourceEpoch &&
         groupMetadataOwner_.lock() == budget;
     scenePixelsUnchanged_ = false;
-    const auto previousDamage = localDamage_;
     localDamage_ = {};
     movingEraseBodies_=false;
     liveCoverageReady_=false;
@@ -426,15 +425,7 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
     // stamps here, including on frames presented via another fast path.
     pruneObjectRuns();
     if (!retryingFrame) roundCoverage_.prune(groups_);
-    // A cooperative slice of the identical owned demand can continue the
-    // same clipped repair. A different plan must re-prove the entire order.
-    if (sameOwnedPlan && sameBasis && !transient && previousDamage.imageOnly &&
-        updates.contributions.empty() && !ownerChanged) {
-        localDamage_ = previousDamage;
-    } else {
-        localDamage_ = updates.local;
-        imageDamageBase_ = trackLocal && !ownerChanged && !incompatible ? tick_ : 0;
-    }
+    localDamage_ = updates.local;
     // Group revisions already cover the complete resident source list, even
     // when an optional navigation snapshot could not admit that many entries.
     // Preserve this witness only across identical cooperative retries.

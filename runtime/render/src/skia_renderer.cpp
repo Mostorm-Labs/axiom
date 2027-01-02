@@ -1262,13 +1262,6 @@ struct SkiaRenderer::NavigationCache final {
         if(!inkReplayBasis(target,plan,canvas,epoch))return {};
         const auto& after=plan.referenceDrawList.entries;
         const auto full=SkIRect::MakeWH(image->width(),image->height());
-        if (const auto* bounds = cache.imageRepair(sceneCacheFrame);
-            bounds && prepared && context && context == canvas.recordingContext() &&
-            frame->camera == plan.frame.camera && frame->sceneReadToken < plan.frame.sceneReadToken &&
-            valid.full(worldBounds()) && inkIsolation == internal::requiresInkIsolation(plan)) {
-            const auto clip = inkClip(plan, *bounds);
-            if (clip && *clip != full) return inkRegion(*clip);
-        }
         if(const auto* area=cache.firstRoundRepair(sceneCacheFrame);
            area && after.size()<=cache.options.maxEntries){
             if(!prepared || !context || context!=canvas.recordingContext() ||
