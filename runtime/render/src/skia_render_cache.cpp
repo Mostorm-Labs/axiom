@@ -609,7 +609,8 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
     if (owned) admittedPlan_=retainedPlan;
     transform_=plan.referenceDrawList.worldToView;++tick_;work.entries=entries_.size();
 }
-std::shared_ptr<const FramePlan> SkiaRenderCache::pinEraseSource(const FramePlan& plan) const noexcept {
+std::shared_ptr<const FramePlan> SkiaRenderCache::pinEraseSource(const FramePlan& plan, bool* denied) const noexcept {
+    if (denied) *denied = false;
     const auto source = admittedPlan_.lock();
     if (source.get() != &plan || !sourceAdmission_ || !budget || groupMetadataOwner_.lock() != budget ||
         !groupMetadataBytes_ || groupSourceLeases_.empty() || !sourcePool ||
@@ -638,7 +639,10 @@ std::shared_ptr<const FramePlan> SkiaRenderCache::pinEraseSource(const FramePlan
             !add(e.geometryChunkIndices.capacity()*sizeof(std::uint32_t))) return {};
     try {
         auto token = budget->reserve(resources::ResourceClass::kRecorded, bytes, false);
-        if (!token) return {};
+        if (!token) {
+            if (denied) *denied = true;
+            return {};
+        }
         resources::ResourceLease lease(budget, *token);
         auto held = std::make_shared<Pin>();
         held->metadata = std::move(lease);

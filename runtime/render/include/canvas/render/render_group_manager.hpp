@@ -7,7 +7,9 @@
 #include <vector>
 
 namespace canvas::render {
+namespace internal { struct DisplayedInkGroups; }
 class RenderGroupManager final {
+    friend struct internal::DisplayedInkGroups;
   public:
     struct EraseDamage final {
         bool active=false,continuous=false;

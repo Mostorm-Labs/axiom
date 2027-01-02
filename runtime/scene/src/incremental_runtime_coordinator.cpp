@@ -394,6 +394,8 @@ foundation::Result<SceneSyncReceipt> IncrementalRuntimeCoordinator::apply(
     // semantically affected object before the Scene transaction prepares
     // record/spatial/invalidation state.  The resulting values are consumed by
     // the compiled SceneDelta; no published participant is touched here.
+    const auto& prepared = runtimePrepared.value();
+    std::size_t changeIndex = 0;
     for (const auto& change : input.changes->objects()) {
         if (checkpointFails(RuntimeCheckpoint::kBeforeBoundsPrepare)) {
             abortPublication();
@@ -401,8 +403,12 @@ foundation::Result<SceneSyncReceipt> IncrementalRuntimeCoordinator::apply(
                 {foundation::ErrorCode::kParticipantRejected, "Bounds checkpoint failure"});
         }
         if (const auto* object = input.post_state.find(change.object_id)) {
-            const auto* derived=runtimePrepared.value().projection.find(object->id);
-            const bool finite = runtimePrepared.value().maskOnlyVerified
+            // Verified mask edits copied this very row into the projection
+            // and the change list. Check the full ID before using its slot.
+            const auto* derived = prepared.maskOnlyVerified && changeIndex < prepared.changedRecords.size() &&
+                    prepared.changedRecords[changeIndex].objectId == object->id
+                ? &prepared.changedRecords[changeIndex] : prepared.projection.find(object->id);
+            const bool finite = prepared.maskOnlyVerified
                 ? derived && derived->geometryBounds.isFiniteAndOrdered() &&
                     derived->visualBounds.isFiniteAndOrdered() && derived->worldBounds.isFiniteAndOrdered()
                 : computeBounds(*object,derived ? derived->textLayout.get() : nullptr,
@@ -415,6 +421,7 @@ foundation::Result<SceneSyncReceipt> IncrementalRuntimeCoordinator::apply(
             // Scene::applyPreparedDelta computes the complete post-delta union.
             // A single changed object's bounds cannot replace the aggregate.
         }
+        ++changeIndex;
         if (checkpointFails(RuntimeCheckpoint::kAfterBoundsPrepare)) {
             abortPublication();
             return foundation::Result<SceneSyncReceipt>::failure(

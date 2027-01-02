@@ -611,6 +611,8 @@ struct EraseMaskPathCache::Impl {
     std::shared_ptr<FinishedIndex> finished=std::make_shared<FinishedIndex>();
     std::size_t capacity=0,residentUpperBound=8U*1024U*1024U;std::uint64_t tick=0,nextHistory=0;
     unsigned cohortDepth=0;
+    static constexpr unsigned maxContourMisses = 256;
+    unsigned contourMisses=0;
     // Retained CPU representations obey capacity. One synchronous construction
     // has a separate, fully precharged global staging lease; it is not another
     // resident cache or a pixel/GPU epoch allocation.
@@ -738,7 +740,7 @@ std::shared_ptr<const EraseMaskPathCache::Entry> EraseMaskPathCache::publishFini
 }
 void EraseMaskPathCache::clear()noexcept{MPS_ADD(Clear);impl_->drawIdentities->plans.clear();impl_->navigationHistories.clear();impl_->navigationReaper=impl_->navigationHistories.end();impl_->queryPrefixes.clear();impl_->nextPrefixTarget=0;impl_->lastQuery.reset();impl_->cohortQueries.clear();std::vector<std::shared_ptr<Impl::Refusal>>{}.swap(impl_->refusals);std::vector<std::shared_ptr<MaskHistoryPlan>>{}.swap(impl_->histories);std::vector<std::shared_ptr<ExactHistoryProof>>{}.swap(impl_->exactHistories);std::vector<std::shared_ptr<Entry>>{}.swap(impl_->entries);}
 void EraseMaskPathCache::beginCohort(std::function<void()> pressure)noexcept{
-    if(!impl_->cohortDepth){impl_->cohortPressure=std::move(pressure);impl_->cohortPressureAttempted=false;}
+    if(!impl_->cohortDepth){impl_->cohortPressure=std::move(pressure);impl_->cohortPressureAttempted=false;impl_->contourMisses=0;}
     ++impl_->cohortDepth;
 }
 void EraseMaskPathCache::endCohort()noexcept{if(impl_->cohortDepth&&!--impl_->cohortDepth){impl_->cohortQueries.clear();impl_->cohortPressure={};impl_->cohortPressureAttempted=false;}}
@@ -1242,10 +1244,33 @@ SelectionGeometryHit EraseMaskPathCache::query(const RuntimeSceneRecord& record,
             std::shared_ptr<const PreparedNavigationGeometry> body;
             resources::ResourceLease scratch;
             const auto* compact=std::get_if<semantic::CompactStrokeContent>(&record.content.get());
+            const auto sameHistory=[&](const auto& old){
+                if(!old)return record.eraseMasks.empty();
+                const auto& a=std::as_const(old->records);const auto& b=record.eraseMasks;
+                return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),[&](const auto& x,const auto& y){
+                    return equalMask(x,y,impl_->stats.history);});
+            };
             if(prepared&&options&&options->enabled&&compact&&record.kind==semantic::ObjectKind::kVectorStroke&&
                 compact->stroke.config.algorithmVersion==4&&
                 (compact->stroke.config.family==foundation::InkFamily::kRound||compact->stroke.config.family==foundation::InkFamily::kMarker)&&
                 compact->stroke.config.opacity*compact->stroke.config.color[3]>0){
+                // The V4 compiler consumes config and knots only. Prove the
+                // complete contour and clip inputs within this sweep before
+                // preparing a distinct seeded body. Reuse no source, body or
+                // mask identity. Stop probing on low-repetition workloads.
+                if (!strictReady && !provenQuery && record.kindVersion == 3 && impl_->cohortDepth &&
+                    impl_->contourMisses < Impl::maxContourMisses) {
+                    for (const auto& old : impl_->cohortQueries) {
+                        if (old->version == record.kindVersion && old->transform == record.transform &&
+                            old->body->matchesReseededContour(compact->stroke, cost.contentComparisonKnots) &&
+                            old->query == mask && sameHistory(old->history)) {
+                            ++impl_->stats.equivalentQueryHits;
+                            UR2D_COUNT(equivalentHits);
+                            return old->result;
+                        }
+                    }
+                    ++impl_->contourMisses;
+                }
                 G5_SCOPE(g5BodyLookup,foundation::internal::g5::Tag::wa_body_lookup,foundation::internal::g5::Purpose::none);
                 // The source lease is O(1), not a record/history/geometry clone.
                 ReferenceTraversalEntry entry;entry.record.content=record.content;
@@ -1281,12 +1306,6 @@ SelectionGeometryHit EraseMaskPathCache::query(const RuntimeSceneRecord& record,
             // canonical query path/history, plus charged metadata. IDs alone
             // never qualify equality. Unknown allocations still go through
             // PreparedGeometryCache's complete body comparison above.
-            const auto sameHistory=[&](const auto& old){
-                if(!old)return record.eraseMasks.empty();
-                const auto& a=std::as_const(old->records);const auto& b=record.eraseMasks;
-                return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),[&](const auto& x,const auto& y){
-                    return equalMask(x,y,impl_->stats.history);});
-            };
             // Prove a repeat before requesting any new draw/history/path
             // allocation. Otherwise the reservation itself can evict the result
             // that would have avoided all of this work under local pressure.

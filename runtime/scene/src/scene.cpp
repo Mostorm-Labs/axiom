@@ -1,4 +1,5 @@
 #include "canvas/scene/paint_order.hpp"
+#include "canvas/scene/detail/batch_row_lookup.hpp"
 #include "canvas/scene/scene.hpp"
 #include "incremental_runtime_full_materialization_bridge.hpp"
 #include "canvas/scene/scene_delta.hpp"
@@ -1077,7 +1078,12 @@ foundation::Result<SceneApplyReceipt> Scene::applyPreparedDelta(
         bool sameBounds = reusedPublishedSnapshot;
         // Inserts need no lookup: the record store already proved the ID is
         // fresh. Consecutive updates (including shifted ink) normally arrive in
-        // publication order. Search once around the list for unordered deltas.
+        // publication order. Only update-only batches keep every position
+        // stable until the final publication sort.
+        const bool updatesOnly = std::all_of(delta.mutations.begin(), delta.mutations.end(),
+            [](const auto& mutation) { return mutation.kind == SceneMutationKind::kUpdate; });
+        const scene::detail::BatchRowLookup rows(std::as_const(stagedRecords),
+                                                  updatesOnly ? delta.mutations.size() : 0);
         std::size_t cursor = 0;
         for (const auto& mutation : delta.mutations) {
             if (mutation.kind == SceneMutationKind::kInsert && mutation.after) {
@@ -1091,7 +1097,10 @@ foundation::Result<SceneApplyReceipt> Scene::applyPreparedDelta(
             };
             const auto first = stagedRecords.begin();
             const auto start = first + static_cast<std::ptrdiff_t>(cursor);
-            auto it = std::find_if(start, stagedRecords.end(), matches);
+            const auto position = rows.position(mutation.objectId);
+            auto it = position < stagedRecords.size()
+                ? first + static_cast<std::ptrdiff_t>(position)
+                : std::find_if(start, stagedRecords.end(), matches);
             if (it == stagedRecords.end()) {
                 it = std::find_if(first, start, matches);
                 if (it == start) continue;

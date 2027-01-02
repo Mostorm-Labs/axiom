@@ -22,6 +22,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/semantic/rich_text_state.hpp"
 #include "canvas/semantic/commit_publication_projection.hpp"
 #include "canvas/scene/direct_render_scene.hpp"
+#include "canvas/scene/detail/batch_row_lookup.hpp"
 #include "canvas/scene/uniform_grid_spatial_index.hpp"
 #include "canvas/scene/full_scene_compiler.hpp"
 #include "canvas/scene/bounds_system.hpp"
@@ -398,8 +399,11 @@ class EditingSceneCompiler final : public canvas::ISemanticSceneCompiler {
     const auto& records = compiled.value().records;
     auto next = records.begin();
     delta.mutations.reserve(changes.objects().size());
+    const scene::detail::BatchRowLookup previous(before.records(), changes.objects().size());
     for (const auto& change : changes.objects()) {
-      const auto* old = before.find(change.object_id);
+      const auto position = previous.position(change.object_id);
+      const auto* old = previous.empty() ? before.find(change.object_id) :
+          position < before.records().size() ? &before.records()[position] : nullptr;
       // Mask-only projection emits the records in change order. Other
       // deltas can remove or reorder records, so verify the ID at each step.
       const auto found = next != records.end() && next->objectId == change.object_id
@@ -811,7 +815,11 @@ bool CanvasEditingRuntime::refreshResourceDerivedState(bool restoredResourcesRea
   if (!refresh(activeSurfaceProvider(), [&] {
         ++presentationResourceEpoch_;
         exactDemand_.reset();
-        skiaRenderer_.refreshImageAndFontResources();
+        const auto* provider = activeSurfaceProvider();
+        const auto backend = provider ? provider->describe().backend : render::RenderTargetBackend::kRaster;
+        const bool native = backend == render::RenderTargetBackend::kMetal ||
+                            backend == render::RenderTargetBackend::kD3D12;
+        skiaRenderer_.refreshImageAndFontResources(native ? lastPresentedCanonicalFrameState_.get() : nullptr);
       })) return false;
   if (sceneCoordinator_ != nullptr && textLayoutService_ != nullptr) {
     const auto refreshed = sceneCoordinator_->refreshTextResources();
@@ -7487,12 +7495,10 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
       !regionSelectionActive() && !previewActive() &&
       !validCreationHover() && !textCreation_ &&
       !connectorHover_ && transformOverrides_.empty() && !appearanceSession_ && !endpointDrag_ &&
-      // An image import can leave a selection in the document even
-      // though the eraser has no selection chrome or transform. The
-      // renderer still requires a bare overlay on every projection.
-      // Provisional pen arbitration does not own the contact. A claimed
-      // gesture or a camera awaiting a new canonical frame still does.
-      !navigationActive_ && !navigationExactPreparation_ && !viewportGestureClaimed() &&
+      // A selected image can remain after import. The renderer checks for
+      // a bare overlay and the exact pose of the verified backdrop on reuse.
+      ((!navigationActive_ && !navigationExactPreparation_) || eraseIdentity.submittedNavigation) &&
+      !viewportGestureClaimed() &&
       readOnlyObjects_.empty() && !selectionMode_ &&
       !palmPreviewActive() && std::none_of(cpuPending_->slots.begin(), cpuPending_->slots.end(),
           [](const auto& slot){ return slot && (slot->restrictTargets || slot->objectErase); })) {
@@ -7635,17 +7641,22 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
   applyAppearancePreview(references.value());
   applyEndpointPreview(references.value());
   {AXIOM_FRAME_TIMING_SCOPE(adaptTiming,presentation_adapt);
-  // DirectReferenceSource already traversed the root ink in paint order.
-  // An erase-only base needs neither a second sort nor a duplicate copy of
-  // the acknowledged trailing brush on the transparent preview surface.
+  // eraseDisplayIdentity accepts a brush suffix only when the transparent
+  // WebGL layer already covers every stroke in order. Appending it again to
+  // a mixed root list would invalidate the erase basis on the last move.
+  const bool separateBrush = eraseIdentity.owner && std::any_of(
+      cpuPending_->slots.begin(), cpuPending_->slots.end(), [](const auto& intent) {
+        return intent && intent->kind == CpuPendingEraseState::Kind::Brush;
+      });
+  // DirectReferenceSource already traversed these root objects in paint order.
   const auto& entries = references.value().entries;
   const bool eraseBase = eraseIdentity.owner && eraseIdentity.contributionCount &&
       transformOverrides_.empty() && !appearanceSession_ && !endpointDrag_ &&
       !selectionTransformActive() && !creationActive() && !regionSelectionActive() &&
-      std::all_of(entries.begin(), entries.end(), [](const auto& e) {
+      std::all_of(entries.begin(), entries.end(), [&](const auto& e) {
         return !e.record.placement.parent_id &&
-            (e.record.kind == semantic::ObjectKind::kVectorStroke ||
-             e.record.kind == semantic::ObjectKind::kDabStroke);
+            (eraseIdentity.submittedNavigation || separateBrush ||
+             e.record.kind == semantic::ObjectKind::kVectorStroke || e.record.kind == semantic::ObjectKind::kDabStroke);
       });
   if (!eraseBase && !applyPendingPresentation(references.value())) return false;
   if(!applyPartialErasePreview(references.value()))return false;}

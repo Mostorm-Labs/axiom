@@ -132,6 +132,44 @@ int main(int argc,char** argv) {
             const auto memoBefore=paths.work().equivalentQueryHits;
             require(paths.query(fork,mask,budget,8*1024*1024,&bodies,&options)==intersectEraseGeometryComponentOracle(fork,mask),"history content fork");
             require(paths.work().equivalentQueryHits==memoBefore,"same ID geometry fork aliased");
+            // The native mixed-ink gesture assigns a different deposition
+            // seed to each copy. Only exact V4 contour results may coincide.
+            auto seeded = alias;
+            auto stroke = std::get<semantic::CompactStrokeContent>(seeded.content.get());
+            ++stroke.stroke.seed;
+            seeded.content = stroke;
+            const auto check = [&](const RuntimeSceneRecord& candidate, bool reuse) {
+                const auto prior = paths.work().equivalentQueryHits;
+                const auto actual = paths.query(candidate,mask,budget,8*1024*1024,&bodies,&options);
+                require(actual == intersectEraseGeometryComponentOracle(candidate,mask),"seeded contour oracle");
+                require(paths.work().equivalentQueryHits == prior + reuse,
+                        reuse ? "recompiled identical seeded contour" : "reused distinct contour or clip");
+            };
+            check(seeded, true);
+            auto moved = seeded;
+            moved.transform.tx += 0.25;
+            check(moved, false);
+            auto revised = seeded;
+            ++revised.kindVersion;
+            check(revised, false);
+            auto clipped = seeded;
+            std::get<semantic::SweptCircleMask>(clipped.eraseMasks.front().geometry).segments.front().p0.radius += 0.1;
+            check(clipped, false);
+            auto changed = seeded;
+            auto nearby = stroke;
+            nearby.stroke.knots[17].x += 0.001;
+            changed.content = nearby;
+            check(changed, false);
+            stroke.stroke.config.size += 0.25;
+            changed.content = stroke;
+            check(changed, false);
+            auto marker = seeded;
+            stroke.stroke.config = *ink::BrushPackageCatalog{}.loadDefault("marker-compact-v1",4).package.compactConfig;
+            marker.content = stroke;
+            check(marker, false);
+            ++stroke.stroke.seed;
+            marker.content = stroke;
+            check(marker, true);
             paths.endCohort();
             // Query geometry/proof fits but the old full-path estimate does
             // not. A proven result must remain reusable without a SkPath pin.
