@@ -229,6 +229,41 @@ ReferenceTraversalEntry denseObject(unsigned kind,text::RichTextLayoutService& l
  if(kind==3)entry.command=ImageReferenceCommand{scene::ImmutableValue<semantic::ImageContent>::alias(entry.record.content)};
  return entry;
 }
+// The dense fixture uses source()'s size-18 V4 brush. Its sampled sine
+// extrema are not exactly +/-25. Compute local support from the actual knots.
+WorldRect denseInkSupport(const ReferenceTraversalEntry& line) {
+    const auto& stroke = std::get<semantic::CompactStrokeContent>(line.record.content.get()).stroke;
+    require(stroke.knots.size() == 7199 && stroke.config.size == 18, "unexpected dense ink fixture");
+    const auto [low, high] = std::minmax_element(stroke.knots.begin(), stroke.knots.end(),
+        [](const auto& a, const auto& b) { return a.y < b.y; });
+    return {-18, float(low->y)-18, 1457.6F, float(high->y)+18};
+}
+
+void checkDenseInkBounds(const ReferenceTraversalEntry& line) {
+    semantic::ObjectRecord stroke;
+    stroke.id = line.record.objectId;
+    stroke.kind = line.record.kind;
+    stroke.kind_version = line.record.kindVersion;
+    auto content = std::get<semantic::CompactStrokeContent>(line.record.content.get());
+    // Analytic control using the same brush and a two-knot line.
+    content.stroke.knots = {{20,40,32768}, {80,60,32768}};
+    stroke.content = std::move(content);
+    const WorldRect local{2,22,98,78};
+    const auto check = [&](semantic::Transform2D transform, WorldRect world) {
+        stroke.transform = transform;
+        const auto scene = projectRuntimeScene({&stroke, 1}, semantic::SemanticGeneration{1});
+        require(scene.records.size() == 1, "missing dense ink projection");
+        const auto& record = scene.records.front();
+        require(record.geometryBounds == local && record.visualBounds == local,
+                "dense ink local support changed with placement");
+        require(record.worldBounds == world, "dense ink support must be transformed exactly once");
+    };
+    check({}, local);
+    check({.tx=8,.ty=45}, {10,67,106,123});
+    // (x,y) -> (200-y,2x+30).
+    check({0,2,-1,0,200,30}, {122,34,178,226});
+}
+
 FramePlan denseObjectPlan(const ReferenceTraversalEntry& line,std::vector<ReferenceTraversalEntry> objects,
     unsigned active,unsigned dpr,unsigned frame,double offset,std::uint64_t generation=1,bool reverse=false,
     unsigned logicalWidth=0,unsigned logicalHeight=0) {
@@ -244,7 +279,6 @@ FramePlan denseObjectPlan(const ReferenceTraversalEntry& line,std::vector<Refere
   objects[active].record.transform.tx+=offset;
   const auto original=objects[active].record.worldBounds;
   objects[active].record.worldBounds={original.left+float(offset),original.top,original.right+float(offset),original.bottom};
-  objects[active].record.visualBounds=objects[active].record.worldBounds;
  }
  for(auto& object:objects)if(object.record.textLayout){
    object.record.textLayout=std::make_shared<text::TextLayoutSnapshot>(*object.record.textLayout);
@@ -258,7 +292,9 @@ FramePlan denseObjectPlan(const ReferenceTraversalEntry& line,std::vector<Refere
    copy.record.transform.ty=45+i*13;copy.record.worldBounds={0,float(70+i*13),1440,float(150+i*13)};
    if(active==4&&i==0){copy.record.transform.tx+=offset;
      copy.record.worldBounds.left+=float(offset);copy.record.worldBounds.right+=float(offset);}
-   copy.record.visualBounds=copy.record.worldBounds;
+   // Preserve the fixture's world-space selection rectangle above. The
+   // isolated mask layer separately maps local support through the pose.
+   copy.record.visualBounds=line.record.visualBounds;
    draw.entries.push_back(std::move(copy));
    if(i>=3&&i<=15&&i%4==3)draw.entries.push_back(objects[(i-3)/4]);
  }
@@ -312,6 +348,8 @@ void denseObjectContinuity(const std::filesystem::path& out,bool budgetCompariso
  auto line=source();line.record.kind=semantic::ObjectKind::kVectorStroke;line.record.kindVersion=3;
  line.record.content.update([](auto& v){auto& stroke=std::get<semantic::CompactStrokeContent>(v).stroke;stroke.config.opacity=.55;});
  line.command=CompactStrokeReferenceCommand{scene::ImmutableValue<semantic::CompactStrokeContent>::alias(line.record.content)};
+ line.record.visualBounds=denseInkSupport(line);
+ checkDenseInkBounds(line);
  for(unsigned h=0;h<2;++h){semantic::SweptCircleMask mask;
    for(unsigned j=0;j<4;++j){const double x=100+h*140+j*9;mask.segments.push_back({{{x,25},6},{{x+5,105},6},{x,45},{x+5,85}});}
    line.record.eraseMasks.push_back({ObjectId::fromUint64(91000+h),std::move(mask)});
@@ -330,6 +368,10 @@ void denseObjectContinuity(const std::filesystem::path& out,bool budgetCompariso
    };
    const auto caseOut=out/(std::to_string(profile)+"-"+std::to_string(area)+"-"+std::to_string(dpr)+"-"+std::to_string(kind));std::filesystem::create_directories(caseOut);
    auto initial=planFor(line,objects,kind,dpr,1,0);
+   for (const auto& entry : initial.referenceDrawList.entries) {
+     if (std::holds_alternative<CompactStrokeReferenceCommand>(entry.command))
+       require(entry.record.visualBounds == line.record.visualBounds, "dense ink layer applied the translation twice");
+   }
    DisplayTarget target(completion),reference(completion);const auto width=initial.frame.metrics.physicalWidth,height=initial.frame.metrics.physicalHeight;
    require(target.resize(width,height).code==BackendSubmissionCode::kAccepted&&reference.resize(width,height).code==BackendSubmissionCode::kAccepted,"dense targets");
    SkiaRenderer candidate,oracle;ImageResourceResolver candidateImages(resources),oracleImages(resources);
@@ -375,12 +417,15 @@ void denseObjectContinuity(const std::filesystem::path& out,bool budgetCompariso
      const auto cameraBoundary=kind!=4&&plan.referenceDrawList.worldToView==WorldToViewAffine{}?
        std::vector<std::uint8_t>{}:denseIndependentBoundary(plan);
      const auto& band=cameraBoundary.empty()?independentBoundary:cameraBoundary;
-     std::size_t changedPixels=0,interiorFailures=0;unsigned maxDifference=0;
+     std::size_t changedPixels=0,interiorFailures=0,changedEdge=0;
+     unsigned maxDifference=0,maxEdge=0,maxInterior=0;
      for(std::size_t i=0;i<last.size();i+=4){bool changed=false;for(unsigned c=0;c<4;++c){
        const auto difference=unsigned(std::abs(int(last[i+c])-int(expectedPixels[i+c])));
        changed|=difference!=0;maxDifference=std::max(maxDifference,difference);
+       if(band[i/4])maxEdge=std::max(maxEdge,difference);
+       else maxInterior=std::max(maxInterior,difference);
        if(!band[i/4]&&difference>2)++interiorFailures;
-     }changedPixels+=changed;}
+     }changedPixels+=changed;changedEdge+=changed&&band[i/4];}
      const auto prefix=caseOut/std::to_string(plan.frame.frameId.value());
      if(!budgetComparison||plan.frame.frameId.value()==4||interiorFailures){
        saveBuffer(prefix.string()+"-actual.rgba",last);saveBuffer(prefix.string()+"-oracle.rgba",expectedPixels);}
@@ -388,7 +433,10 @@ void denseObjectContinuity(const std::filesystem::path& out,bool budgetCompariso
      const nlohmann::json row{{"DPR",dpr},{"kind",kind},{"frame",plan.frame.frameId.value()},{"canonical",canonical},{"calls",calls},
        {"width",width},{"height",height},{"actual",pixelDigest(last)},{"oracle",pixelDigest(expectedPixels)},
        {"oracle_static_builds",oracleWork.builds},{"oracle_static_hits",oracleWork.hits},{"pixel_equal",last==expectedPixels},
-       {"changed_pixels",changedPixels},{"max_channel_difference",maxDifference},{"non_aa_failures",interiorFailures}};
+       {"changed_pixels",changedPixels},{"max_channel_difference",maxDifference},{"non_aa_failures",interiorFailures},
+       {"aa_changed_pixels",changedEdge},{"non_aa_changed_pixels",changedPixels-changedEdge},
+       {"aa_max_difference",maxEdge},{"non_aa_max_difference",maxInterior}};
+     timings.back()["pixels"]=row;
      std::ofstream(prefix.string()+"-pixels.json")<<row.dump(2)<<'\n';
      require(oracleWork.builds==0&&oracleWork.hits==0,"dense Direct oracle reused candidate static scene");
      require(interiorFailures==0,"dense static order/mask/opacity/text/image mismatch outside frozen AA band");return calls;
