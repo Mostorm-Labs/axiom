@@ -2,23 +2,24 @@
 
 自动 PR 仅在 Linux 和 Windows 上运行，Apple 逻辑契约由 Linux 验证。原生 Apple 验证保留在手动验证和正式发布回归中。旧 PR Mac 调度和容量重试已退役。当前策略见 [CI 验证说明](../../docs/ci-release-verification.md)。
 
-## G5 渲染回归
+## G5 核心回归
 
-`impact.pr_dispatch` 在移除历史 Mac 任务时保留 G5 义务。core、Runtime、已识别的 render 驱动、G5 样本与相关构建和执行器改动同时选择下列两个任务。两个 job 独立构建，`pr-gate` 核对同一合并树的两份 target_proof。版本专用、草稿及等价元数据事件沿用原规则。
+按 [#458 的门禁范围](https://github.com/Mostorm-Labs/axiom/issues/458#issuecomment-8311757839)，只用快速、可重复的状态和资源契约阻断交付。普通 PR 的 `impact.pr_dispatch` 将 core、Runtime、渲染测试及相关 CI 改动映射到两份独立托管机回执。版本专用分支、普通合入与 Mac 调度规则保持原样。
 
-| 任务与执行器 | 测试范围 |
-| --- | --- |
-| g5-linux → target_linux | 原生 Debug，无 Skia。锁中没有 Linux 原生 Skia。13 项覆盖模拟完成服务的 GPU 资源回收、瓦片预算、损伤、布局、共享场景、局擦与原子恢复。 |
-| g5-windows → g5_windows | MSVC x64，锁定的 Windows Skia Release。独立测试目录启用 CPU pending、mask sharing 与 Runtime qualification，不安装产物。原 111 项包括上述 13 项，以及 Raster 高密度笔迹、精确局擦、长查询路径、历史缓存、重放复用、资源租约等。 |
-| 受信 Mac → rn-execute / native | 在原有自托管 Apple 作业的完整第二份 checkout 中复用已核验的 macOS 依赖，G1 成功后运行原 65 项，包括 SDKAppleHost、NearHubAppleQualification、Metal 像素与提交完成、临时资源回收、8 个 postworker 模式和两项 Runtime 回放。正式回归核对步骤结果。没有新增调度或 PR Mac 路径。 |
+|执行入口|阻断检查|
+|---|---|
+|Linux `target_linux`|13 项无 Skia CPU 测试，包括局部损伤、回收、瓦片任务和场景状态。|
+|Windows `g5_windows`|24 项，包括上述 13 项、9 项共享 Skia 契约，以及局擦边角接触与原 seed 身份测试。|
+|受信 Apple `rn-execute.yml`|原自托管回归在隔离 checkout 和 G1 成功后运行 15 项，包括 9 项共享契约、真实 Metal 回收、安全复用和租约状态、SDKAppleHost 与 NearHubAppleQualification。同步发布原有 Windows SDK/FC 检查保持独立。|
 
-[g5.py](g5.py) 独立列出各平台驱动，[g5_modes.py](g5_modes.py) 按平台逐项约定完整参数和顺序。构建时核对两份清单，CTest 发现时核对可执行文件、参数和反转或跳过属性，执行后核对整套 JUnit 回执。例如 UR2B 的 Parity、Locality、Invalidation、Pressure 使用 CPU，BodySharing 先在 Metal 上绘制。Postworker 的 preview-gles 依旧使用真实 Metal 上下文。DPR4 的 G5HighDensityInsertedInk 使用超过软件 8 Ki 像素上限的宽笔迹，在 Metal 保留原断言。独立的 G5HighDensityInsertedInkRaster 在软件预算内验证相同的保留比例。混合驱动在 Mac 加测 GPU 断言。计时专用的 `AXIOM_ENABLE_FRAME_TIMING` 不在这组配置中。
+[g5.py](g5.py) 固定驱动，[g5_modes.py](g5_modes.py) 独立固定名称和完整参数。9 项共享契约覆盖实际热轮廓与冷几何、准备索引、预算、回收、跨编译单元最后释放、导航填充、交错、回收和接管。混合驱动的核心模式保留原有构建、命中、进度与资源断言。没有将诊断失败转写为成功。
 
-在 `3b2b3df45` 上，#472 的 PR 投影只剩 jni、selection、webgl、windows-link。[Linux 日志](https://github.com/Mostorm-Labs/axiom/actions/runs/53276716745/job/164989889932)的目标测试仅有 G4SelectionSession 和 G4EditorHistory，[Windows 日志](https://github.com/Mostorm-Labs/axiom/actions/runs/53276716745/job/164989890105)的 34 个 SDK 用例没有 G5。正式标签的 `main-regression` 使用公共回归路径，实际的[原生 Apple 作业](https://github.com/Mostorm-Labs/axiom/actions/runs/53156706835)在 `rn-execute.yml` 运行 Mac G1 和 Apple 适配器。非 Apple Headless 的 render 目录原有 111 个 G5 注册名，含 21 个仅在 Metal 上有效的模式。独立 Windows 测试配置保留其余 90 个，增加 16 个，再加上 scene 的 5 个。原先非 Apple 直接返回成功的导航遮罩模式已分出真正的 Raster 和租约检查。
+严格逐像素对照和高负载测试仍可单独运行。普通 PR 和同步回归的精确清单均不选入它们。需要诊断时可在已配置的 Apple 构建目录中运行以下命令。诊断仍按原断言和超时返回状态。
 
-Windows 在原 111 项上增加 `G5CpuContourReuse` 和三个独立的 Raster 入口，共 115 项。受信 Mac 保留全部 66 项。`G5NavigationMaskReuse_filled-raster` 验证 4 种填充，`G5NavigationMaskRepair_repair-interleaved-raster` 验证 8 组交错、逐出与裁剪组合及拒绝恢复，`G5TemporaryRetirementSafetyRaster` 使用真实预算、回收队列和模拟完成服务。原 Metal 组合继续执行两种后端和真实 GPU 压力场景。
-
-两边都运行 `G5CpuContourReuse`，覆盖多起点的圆笔、记号笔交错和不同 seed、真实同槽但后续节点不同的几何、逐出重建及冷绘像素。原 `G5CpuLocalExactIdentity` 的输入、执行顺序和断言不变。原 `G5RenderCache` 仍是一项 CTest，原生平台并行运行既有四个独立变换和预算组合，每组包含全部九种笔刷与版本，异常由调用端收集。未增加 1500 秒超时。
+```sh
+cmake --build out/g5-metal --target axiom_render_cache_tests axiom_mask_primitive_sharing_tests axiom_cpu_contour_reuse_tests axiom_postworker_render_reuse_tests
+ctest --test-dir out/g5-metal --no-tests=error --output-on-failure -R '^(G5RenderCache|G5MaskPrimitiveSharing_renderer|G5CpuContourReusePixels|G5PostworkerRenderReuse-(warm|leases))$'
+```
 
 本地复跑需要仓库规定的工具链与锁定 SDK。以下命令在各自原生系统的仓库根目录运行。
 
@@ -29,7 +30,7 @@ python3 -c 'from tools.ci.target_checks import linux; linux(["g5-linux"])'
 # Windows，已激活 MSVC 14.51 x64 和 SDK 26100 的终端
 python tools/setup_build_environment.py --core --semantic --target windows-x64-msvc-static --facts-output out/ci-facts.json --status
 python tools/skia/fetch.py --profile tools/skia/profiles/r1-full-v1.json --lock r1-full-skia-sdk.lock.json --target windows-x64-d3d12 --variant release
-python -c "from tools.ci import g5, target_checks; target_checks.ctests(g5.configure('win32'), g5.HEADLESS)"
+python -c "from tools.ci import g5, g5_modes, target_checks; target_checks.ctests(g5.configure('win32'), g5_modes.require_suite('windows', g5.HEADLESS))"
 
 # 有 Metal 的 Apple Silicon Mac
 python3 tools/setup_build_environment.py --core --semantic --target macos-arm64 --facts-output out/ci-facts.json --status

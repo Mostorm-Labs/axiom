@@ -521,6 +521,10 @@ def emulator():
 
 
 def main(executor):
+    if executor == "g5_apple":
+        # The protected release checkout has no PR_TARGETS or PR receipt.
+        ctests(g5.configure("darwin"), g5_modes.require_suite("apple", g5.APPLE))
+        return
     source = targets.identity(os.environ)
     tasks = json.loads(os.environ["PR_TARGETS"])
     if executor == "android-native":
@@ -580,7 +584,4 @@ def main(executor):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "g5_apple":
-        ctests(g5.configure("darwin"), g5_modes.require_suite("apple", g5.APPLE))
-    else:
-        main(sys.argv[1])
+    main(sys.argv[1])

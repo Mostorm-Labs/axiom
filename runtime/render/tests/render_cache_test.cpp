@@ -1,6 +1,5 @@
 #include "canvas/semantic/operation_payload.hpp"
-#if !defined(__EMSCRIPTEN__) && !defined(G5_TEST_WEBGL)
-#include <chrono>
+#if defined(__APPLE__) && !defined(G5_TEST_WEBGL)
 #include <future>
 #endif
 #include "canvas/render/skia_renderer.hpp"
@@ -4131,16 +4130,12 @@ void checkCapacityBoundedEraseDamage(bool onlyV3=false) {
     // Each transform/budget pair owns both raster surfaces, both renderers and
     // its entire sequence of damage, invalidation, failure and recovery frames.
     // Never split a sequence or share an oracle across workers.
-#if !defined(__EMSCRIPTEN__) && !defined(G5_TEST_WEBGL)
-    const auto started = std::chrono::steady_clock::now();
-    std::cerr << "G5 erase damage: starting four independent transform/budget pairs\n";
+#if defined(__APPLE__) && !defined(G5_TEST_WEBGL)
     std::vector<std::future<void>> runs;
     for (bool affine : {false, true})
         for (bool small : {true, false})
             runs.push_back(std::async(std::launch::async, checkEraseBudget, onlyV3, affine, small));
     for (auto& run : runs) run.get();  // propagate assertion failures
-    std::cerr << "G5 erase damage: all four pairs completed in "
-              << std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() << " s\n";
 #else
     for (bool affine : {false, true})
         for (bool small : {true, false})

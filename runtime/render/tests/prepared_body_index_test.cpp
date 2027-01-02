@@ -223,7 +223,7 @@ FramePlan renderPlan(const ReferenceTraversalEntry& entry,std::uint64_t id,unsig
     draw.entries={ReferenceTraversalEntry{projected.records.front(),true,ShapeReferenceCommand{std::get<semantic::ShapeContent>(backdrop.content)}},entry};
     return FramePlan{f,std::move(draw),{},false,true};
 }
-void realRendererConsumers(){
+void realRendererConsumers(bool checkPixels){
     auto pool=message(message(reinterpret_cast<id>(objc_getClass("NSAutoreleasePool")),"alloc"),"init");
     {
         const auto device=MTLCreateSystemDefaultDevice();require(device!=nil,"native Metal device missing");
@@ -244,12 +244,14 @@ void realRendererConsumers(){
             semantic::SweptCircleMask mask;mask.segments.push_back({{{65,30},8},{{65,95},8},{65,45},{65,80}});edit.presentationEraseMasks={{{},mask}};
             auto editing=renderPlan(edit,2,dpr);EditingOverlay overlay{editing.frame};
             require(renderer.renderTransientOverlay(target,editing,&overlay).code==BackendSubmissionCode::kAccepted,"actual full transient retained ink");
-            NativeMetalTarget reference(completion);require(reference.resize(256*dpr,128*dpr).code==BackendSubmissionCode::kAccepted,"Metal pixel reference target");
-            SkiaRenderer independent;RenderCacheOptions uncached;uncached.enabled=false;independent.setRenderCacheOptions(uncached);
-            require(independent.renderFrame(reference,editing).code==BackendSubmissionCode::kAccepted,"independent GPU Direct pixel reference");
-            std::vector<std::uint8_t> actual(256*128*dpr*dpr*4),expected(actual.size());
-            require(target.readbackRgba(actual).code==BackendSubmissionCode::kAccepted&&reference.readbackRgba(expected).code==BackendSubmissionCode::kAccepted,"native GPU pixel readbacks");
-            require(actual==expected,"shared prepared native GPU changed transform/mask/opacity/lower-z pixels");
+            if(checkPixels){
+                NativeMetalTarget reference(completion);require(reference.resize(256*dpr,128*dpr).code==BackendSubmissionCode::kAccepted,"Metal pixel reference target");
+                SkiaRenderer independent;RenderCacheOptions uncached;uncached.enabled=false;independent.setRenderCacheOptions(uncached);
+                require(independent.renderFrame(reference,editing).code==BackendSubmissionCode::kAccepted,"independent GPU Direct pixel reference");
+                std::vector<std::uint8_t> actual(256*128*dpr*dpr*4),expected(actual.size());
+                require(target.readbackRgba(actual).code==BackendSubmissionCode::kAccepted&&reference.readbackRgba(expected).code==BackendSubmissionCode::kAccepted,"native GPU pixel readbacks");
+                require(actual==expected,"shared prepared native GPU changed transform/mask/opacity/lower-z pixels");
+            }
             const auto ink=renderer.renderCacheWork();
             require((ink.preparedInkQueries>0||ink.preparedDirectQueries>0||ink.preparedCanonicalQueries>0||ink.executionPixelReuses>nav.executionPixelReuses)&&ink.preparedBodyBuilds==nav.preparedBodyBuilds&&ink.preparedIdentityHits>nav.preparedIdentityHits,"actual consumers rebuilt/separated prepared service");
             require(ink.preparedHashBytes==nav.preparedHashBytes&&ink.preparedContentComparisons==nav.preparedContentComparisons,"retained ink rehashed/recompared admitted body");
@@ -267,7 +269,7 @@ void realRendererConsumers(){
     message(pool,"drain");
 }
 #else
-void realRendererConsumers(){std::printf("{\"native_gpu_consumer_sequence\":\"UNAVAILABLE; real Web qualification required\"}\n");}
+void realRendererConsumers(bool){std::printf("{\"native_gpu_consumer_sequence\":\"UNAVAILABLE; real Web qualification required\"}\n");}
 #endif
 
 }
@@ -276,5 +278,7 @@ int main(int argc,char** argv){try{
     if(argc>1&&std::string_view(argv[1])=="--alias-pressure-only"){aliasPressureRecovery();return 0;}
     const bool indexed=mechanism();if(argc>1&&std::string_view(argv[1])=="--measure-only")return 0;
     require(indexed,"warm proven prepared identity re-enters source retention/content-proportional work");
-    collisionForksAndSourceProof();identityAndUnknownFootprint();sourceRetentionScale();aliasPressureRecovery();quotaAliasAndHeldLifetimes();realRendererConsumers();return 0;
+    collisionForksAndSourceProof();identityAndUnknownFootprint();sourceRetentionScale();aliasPressureRecovery();quotaAliasAndHeldLifetimes();
+    require(argc==1||(argc==2&&std::string_view(argv[1])=="--core"),"unknown prepared body mode");
+    realRendererConsumers(argc==1);return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}}

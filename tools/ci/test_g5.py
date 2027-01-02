@@ -67,12 +67,26 @@ class Routes(unittest.TestCase):
         self.assertNotIn("continue-on-error", step)
         self.assertIn('steps["g5_apple"]["outcome"] != "success"', native)
 
-    def test_raster_navigation_and_retirement_do_not_replace_metal(self):
-        self.assertTrue({"G5NavigationMaskReuse_filled-raster",
-                         "G5NavigationMaskRepair_repair-interleaved-raster",
-                         "G5TemporaryRetirementSafetyRaster"} <= g5.HEADLESS.keys())
-        self.assertTrue({"G5NavigationMaskReuse_filled", "G5NavigationMaskRepair_repair-interleaved",
-                         "G5TemporaryRetirementSafety"} <= g5.APPLE.keys() - g5.HEADLESS.keys())
+    def test_blocking_routes_use_only_core_modes(self):
+        forbidden = {"G5RenderCache", "G5MaskPrimitiveSharing_renderer", "G5PreparedBodyIndex",
+                     "G5CanonicalLatencyBodyMaterial", "G5PostworkerRenderReuse-warm",
+                     "G5PostworkerRenderReuse-leases", "G5ObjectInteractionDenseMixed",
+                     "G5DesktopRenderBudgetArea", "G5MaskPrimitiveSharing_reverse"}
+        for suite in (g5.CPU, g5.HEADLESS, g5.APPLE):
+            self.assertFalse(forbidden & suite.keys())
+            self.assertNotIn("axiom_render_cache_tests", suite.values())
+            self.assertFalse(any("Pixels" in name for name in suite))
+        for suite in (g5.HEADLESS, g5.APPLE):
+            self.assertTrue({"G5CpuContourReuse", "G5MaskPrimitiveSharing_lifetime",
+                             "G5RenderMemoryBudget", "G5PreparedBodyIndexCore",
+                             "G5TemporaryRetirementSafetyRaster", "G5NavigationMaskReuse_filled-core",
+                             "G5NavigationMaskRepair_repair-interleaved-core"} <= suite.keys())
+            args = g5_modes.arguments(Path("build"), suite)
+            self.assertEqual(set(args), set(suite))
+            for name in ("G5CpuContourReuse", "G5PreparedBodyIndexCore"):
+                self.assertEqual(args[name], ["--core"])
+        for mode in ("warm", "leases"):
+            self.assertEqual(g5_modes.METAL["G5PostworkerRenderReuse-" + mode + "-core"][-1], "--core")
 
     def test_each_required_name_survives_independently_of_cmake_and_driver_map(self):
         for lane, cases in (("linux", g5.CPU), ("windows", g5.HEADLESS), ("apple", g5.APPLE)):
@@ -84,17 +98,9 @@ class Routes(unittest.TestCase):
     def test_capabilities(self):
         self.assertTrue({"G5GpuRetirementContract", "G5TileWork", "G5UR2CAtomicRecovery"} <= g5.CPU.keys())
         self.assertTrue(g5.CPU.keys() < g5.HEADLESS.keys())
-        self.assertTrue({"G5HighDensityInsertedInkRaster", "G5CpuPostworkerReplayReuse", "G5UR2BExactPressure",
-                         "G5MaskPrimitiveSharing_reverse", "G5NavigationMaskRepair_repair-reaper",
-                         "G5LongQueryPreparationPath", "G5ConvergenceContextRelease"} <= g5.HEADLESS.keys())
-        self.assertTrue({"SDKAppleHost", "NearHubAppleQualification", "G5TemporaryRetirementWait", "G5HighDensityInsertedInk",
-                         "G5CrossframeHistoryRuntime", "G5LongQueryPreparationRuntime", "G5UR2BExactBodySharing",
-                         "G5MaskPrimitiveSharing_GPU", "G5TemporaryRetirementCompletion",
-                         "G5TemporaryRetirementSafety"} <= g5.APPLE.keys() - g5.HEADLESS.keys())
-        self.assertEqual(sum(name.startswith("G5PostworkerRenderReuse-") for name in g5.APPLE), 8)
-        self.assertIn("G5CpuContourReuse", g5.HEADLESS.keys() & g5.APPLE.keys())
         self.assertIn("G5CpuLocalExactIdentity", g5.HEADLESS)
-        self.assertIn("G5RenderCache", g5.HEADLESS)
+        self.assertTrue({"SDKAppleHost", "NearHubAppleQualification", "G5TemporaryRetirementSafety",
+                         "G5CanonicalLatencyBodyCore"} <= g5.APPLE.keys() - g5.HEADLESS.keys())
 
 
 class Execution(unittest.TestCase):
@@ -123,7 +129,7 @@ class Execution(unittest.TestCase):
         output = (base.resolve() / "runtime/render/cpu-local-corner-contact.json").as_posix()
         expected = [output, "--corner-contact"]
         self.assertEqual(modes[name], expected)
-        self.assertEqual(modes["G5RenderCache"], [])
+        self.assertNotIn("G5RenderCache", modes)
         for args in (expected, expected[::-1], expected[:1], ["different.json", expected[1]], expected + ["extra"]):
             cases = [{"name": name, "command": [driver, *args]}]
             with self.subTest(args=args), patch.object(checked_ctest, "output", return_value=json.dumps(dict(tests=cases))):
@@ -211,9 +217,17 @@ class Execution(unittest.TestCase):
                     patch.object(targets, "identity", return_value={}), patch.object(targets, "emit") as emit, \
                     patch.object(g5, "configure", return_value=build), \
                     patch.dict(g5.HEADLESS, {"G5TileWork": "axiom_tile_work_tests"}, clear=True), \
-                    self.assertRaisesRegex(ValueError, "G5RenderCache"):
+                    self.assertRaisesRegex(ValueError, "G5CpuContourReuse"):
                 target_checks.main("g5_windows")
             emit.assert_not_called()
+
+    def test_release_apple_keeps_compile_and_host_failures_blocking(self):
+        for error in (subprocess.CalledProcessError(1, "cmake"), ValueError("missing SDKAppleHost")):
+            with self.subTest(error=error), patch.object(g5, "configure", return_value=Path("build")), \
+                    patch.object(target_checks, "ctests", side_effect=error) as invoke, \
+                    self.assertRaises(type(error)):
+                target_checks.main("g5_apple")
+            invoke.assert_called_once_with(Path("build"), g5.APPLE)
 
     def test_no_receipt_after_executor_failure(self):
         with patch.dict(os.environ, PR_TARGETS='["g5-linux","g5-windows"]'), \

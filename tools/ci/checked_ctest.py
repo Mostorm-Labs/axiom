@@ -78,8 +78,6 @@ def discover(command, required, minimum, *, drivers=None, arguments=None):
                 # PASS_REGULAR_EXPRESSION can turn a non-zero exit into success.
                 if {"PASS_REGULAR_EXPRESSION", "SKIP_REGULAR_EXPRESSION", "SKIP_RETURN_CODE"} & props.keys():
                     raise ValueError(f"Overridden CTest result for {name}")
-                if name == "G5CrossframeHistoryRuntime" and props.get("ENVIRONMENT") != ["CFH_VERIFY=1"]:
-                    raise ValueError("Missing cross-frame verification mode")
     return names
 
 

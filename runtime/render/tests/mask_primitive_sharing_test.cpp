@@ -17,11 +17,14 @@ scene::SharedVector<semantic::EraseMaskRecord> smallHistory(unsigned n=1){semant
 std::shared_ptr<NavigationMaskPlan> ready(EraseMaskPathCache&c,const scene::SharedVector<semantic::EraseMaskRecord>&h,const std::shared_ptr<resources::ResourceBudgetManager>&b,std::size_t cap=32*MiB){auto p=c.requestNavigationHistory(h,b,cap);require(bool(p),"nav request");for(unsigned i=0;;++i){auto s=c.advanceNavigationHistory(p);require(i<10000&&s!=EraseMaskPathCache::NavigationMaskStatus::kInvalid,"bounded prepare");if(s==EraseMaskPathCache::NavigationMaskStatus::kReady)return p;}}
 void replay(EraseMaskPathCache&c,const std::shared_ptr<NavigationMaskPlan>&p,SkSurface&s){NavigationMaskReplay cursor;for(unsigned i=0;;++i){auto status=c.replayNavigationHistory(p,*s.getCanvas(),cursor,4);require(i<10000&&status!=EraseMaskPathCache::NavigationMaskStatus::kInvalid,"replay");if(status==EraseMaskPathCache::NavigationMaskStatus::kReady)break;}}
 void comparePixels(EraseMaskPathCache& c,const std::shared_ptr<NavigationMaskPlan>& p,
-                   sk_sp<SkSurface> a,sk_sp<SkSurface> b){
+                   sk_sp<SkSurface> a,sk_sp<SkSurface> b,bool checkPixels=true){
  const auto image=SkImageInfo::MakeN32Premul(256,128);
  require(a&&b,"mask comparison surfaces");
  for(auto*s:{a.get(),b.get()}){s->getCanvas()->clear(0x9a98bade);s->getCanvas()->concat(SkMatrix::MakeAll(.8,.2,9,.15,1.1,-3,0,0,1));}
- replay(c,p,*a);ReferenceTraversalEntry e;e.record.eraseMasks=p->records;drawEraseMasksToSkCanvas(*b->getCanvas(),e);std::vector<std::uint8_t>x(256*128*4),y(x.size());require(a->readPixels(image,x.data(),1024,0,0)&&b->readPixels(image,y.data(),1024,0,0)&&x==y,"independentlegacysharedpixels");
+ // Replay creates the shared primitive and its charge even in lifetime-only mode.
+ replay(c,p,*a);
+ if(!checkPixels)return;
+ ReferenceTraversalEntry e;e.record.eraseMasks=p->records;drawEraseMasksToSkCanvas(*b->getCanvas(),e);std::vector<std::uint8_t>x(256*128*4),y(x.size());require(a->readPixels(image,x.data(),1024,0,0)&&b->readPixels(image,y.data(),1024,0,0)&&x==y,"independentlegacysharedpixels");
 }
 void pixelOracle(EraseMaskPathCache& c,const std::shared_ptr<NavigationMaskPlan>& p){
  const auto image=SkImageInfo::MakeN32Premul(256,128);
@@ -48,8 +51,10 @@ void policy(){
 void superseded(){
  auto b=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{512*MiB,1024*MiB});EraseMaskPathCache c;configure(c);semantic::FilledPathMask f;f.path.commands.push_back(semantic::MoveTo{{10,10}});for(unsigned i=0;i<300;++i)f.path.commands.push_back(semantic::LineTo{{10.+i%40,10.+i/40}});f.path.commands.push_back(semantic::ClosePath{});auto h=smallHistory();auto tail=h[0];h={semantic::EraseMaskRecord{ObjectId::fromUint64(99),f},tail};auto p=ready(c,h,b);auto s=SkSurfaces::Raster(SkImageInfo::MakeN32Premul(256,128));NavigationMaskReplay cursor;require(c.replayNavigationHistory(p,*s->getCanvas(),cursor)==EraseMaskPathCache::NavigationMaskStatus::kPending&&cursor.filledCommand==256,"pausedbuilderfixture");auto canonical=c.history(h,b,32*MiB);require(bool(canonical),"canonicalovertake");const auto build=nm::counts.pathBuilds;for(unsigned i=0;;++i){auto st=c.replayNavigationHistory(p,*s->getCanvas(),cursor);require(i<10,"canonicalsupersessionprogress");if(st==EraseMaskPathCache::NavigationMaskStatus::kReady)break;}require(!cursor.filled&&!cursor.staging.markGpuUse()&&cursor.filledCommand==0&&nm::counts.pathBuilds==build,"stalescratchonsupersession");canonical.reset();p.reset();c.clear();require(b->used()==0,"supersededlease");std::cout<<"{\"pausedFilledCanonicalReady\":true,\"scratch0\":true}\n";
 }
-void reverse(){
- auto b=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{512*MiB,1024*MiB});EraseMaskPathCache c;configure(c);auto h=smallHistory();auto p=ready(c,h,b);pixelOracle(c,p);const auto usage=p->usage;
+void reverse(bool checkPixels){
+ auto b=std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{512*MiB,1024*MiB});EraseMaskPathCache c;configure(c);auto h=smallHistory();auto p=ready(c,h,b);const auto usage=p->usage;
+ const auto image=SkImageInfo::MakeN32Premul(256,128);
+ comparePixels(c,p,SkSurfaces::Raster(image),SkSurfaces::Raster(image),checkPixels);
  auto* partition=mps::part(usage.get());
  require(partition&&partition->bytes[0]&&partition->bytes[1]&&partition->bytes[2],"missing navigation charges");
  auto original=p->paths.begin()->second.primitive;auto before=c.work().history.primitiveBuilds;auto canonical=c.history(h,b,32*MiB);require(canonical&&canonical->primitives.front()==original&&c.work().history.primitiveBuilds==before,"canonicalrebuiltnavready");c.clear();p.reset();require(b->used()>0,"borrowedchargereleasedbeforeprimitive");canonical.reset();require(b->used()>0,"heldlocalprimitivefixture");original.reset();require(b->used()==0&&c.work().bytes==0,"reverseLastPinChargeLeak");(void)before;
@@ -111,7 +116,7 @@ int main(int argc,char** argv) try {
  if(s=="identity")identities();
  else if(s=="policy")policy();
  else if(s=="superseded")superseded();
- else if(s=="reverse")reverse();
+ else if(s=="reverse"||s=="lifetime")reverse(s=="reverse");
  else if(s=="cardinality")cardinality();
  else if(s=="query")queryOwner();
 #if defined(__APPLE__)

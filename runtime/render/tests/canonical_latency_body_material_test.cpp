@@ -16,7 +16,7 @@ FramePlan maskPlan(unsigned copies,unsigned variant){
  }
  return {base.frame,std::move(draw),{},false,true};
 }
-void bodyLeaseIdentity(){
+void bodyLeaseIdentity(bool checkPixels){
     const auto device=MTLCreateSystemDefaultDevice(),queue=message(device,"newCommandQueue");
     auto completion=std::make_shared<NativeMetalCompletion>();
     GrMtlBackendContext backend{sk_cfp<GrMTLHandle>(device),sk_cfp<GrMTLHandle>(queue)};
@@ -45,6 +45,7 @@ void bodyLeaseIdentity(){
     const auto compare=[&](const FramePlan& plan){
         require(drawReferencePlanToSkCanvas(*acquired.frame.surface->getCanvas(),plan,nullptr,nullptr,true,&cache).code==
                 BackendSubmissionCode::kAccepted,"cached body composition");
+        if(!checkPixels)return;
         require(oracle.renderFrame(reference,plan).code==BackendSubmissionCode::kAccepted,"uncached body composition");
         require(reusePixels(target)==reusePixels(reference),"translated or cropped material differs from Direct");
     };
@@ -122,6 +123,8 @@ void workAndPixels(const std::string& output){
 }
 int main(int argc,char** argv){try{require(argc==2,"output");
 #if defined(__APPLE__)
-workAndPixels(argv[1]);bodyLeaseIdentity();
+const bool core=std::string_view(argv[1])=="--core";
+if(!core)workAndPixels(argv[1]);
+bodyLeaseIdentity(!core);
 #endif
 return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

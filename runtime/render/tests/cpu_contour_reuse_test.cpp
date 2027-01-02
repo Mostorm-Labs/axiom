@@ -7,6 +7,7 @@
 #include <array>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 namespace canvas::render::internal {
 struct ContourReuseProbe {
@@ -45,7 +46,7 @@ ReferenceTraversalEntry stroke(double x, double y, Family family, unsigned seed,
     return entry;
 }
 
-void compareCold(const Body& body, const ReferenceTraversalEntry& entry, const RenderCacheOptions& limits) {
+void compareCold(const Body& body, const ReferenceTraversalEntry& entry, const RenderCacheOptions& limits, bool checkPixels) {
     PreparedGeometryCache cold;
     auto budget = std::make_shared<resources::ResourceBudgetManager>();
     auto other = cold.request(entry, limits, budget);
@@ -70,6 +71,8 @@ void compareCold(const Body& body, const ReferenceTraversalEntry& entry, const R
     };
     require(components(body) == components(other), "exact path changed from cold geometry");
     const auto info = SkImageInfo::Make(256, 128, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+    if (!checkPixels) return;
+
     auto pixels = [&](const Body& prepared) {
         auto surface = SkSurfaces::Raster(info);
         require(bool(surface), "raster allocation");
@@ -100,7 +103,7 @@ void compareCold(const Body& body, const ReferenceTraversalEntry& entry, const R
     require(actual == pixels(other) && actual == direct, "contour changed from cold or direct pixels");
 }
 
-void interleave(double x, double y) {
+void interleave(double x, double y, bool checkPixels) {
     constexpr std::size_t cap = 16U * 1024U * 1024U;
     auto budget = std::make_shared<resources::ResourceBudgetManager>(resources::BudgetLimits{cap, cap});
     std::size_t peak = 0;
@@ -138,7 +141,7 @@ void interleave(double x, double y) {
                       << " builds=" << after.builds << " lookups=" << after.lookups
                       << " used=" << budget->used() << '\n';
             require(after.builds == before.builds + (reuse ? 0 : 1), "unexpected contour rebuild or false reuse");
-            compareCold(body, e, limits);
+            compareCold(body, e, limits, checkPixels);
             if (reuse) require(body == reuse, "hot task selected the wrong live contour");
             else require(bodies.lookup(e, PreparedConsumer::kDirect) == body, "prepared index lost the cold contour");
             return body;
@@ -224,7 +227,7 @@ void interleave(double x, double y) {
                 "denied geometry became usable");
         budget->release(*hold);
         const auto resumed = complete(job, LocalExactStatus::kHit);
-        compareCold(resumed, retry, limits);
+        compareCold(resumed, retry, limits, checkPixels);
         require(bodies.statistics().builds == beforeDenial.builds + 1 && peak <= cap,
                 "incorrect rebuild after budget recovery");
     }
@@ -233,10 +236,12 @@ void interleave(double x, double y) {
 }
 }
 
-int main() try {
-    interleave(16, 24);
-    interleave(86, 64);
-    interleave(131.5, 88.25);
+int main(int argc, char** argv) try {
+    const bool checkPixels = argc == 1;
+    require(checkPixels || (argc == 2 && std::string_view(argv[1]) == "--core"), "unknown contour mode");
+    interleave(16, 24, checkPixels);
+    interleave(86, 64, checkPixels);
+    interleave(131.5, 88.25, checkPixels);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
