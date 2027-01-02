@@ -138,10 +138,11 @@ void verifyMissingBeforeManifest(bool queued) {
 // The regular gate uses a small visible fixture. The optional image-board run
 // keeps the same viewport and adds off-screen strokes to exercise publication
 // on a large document. Capture imports and navigation in separate intervals.
-void verifyImageBoard(bool queued, int strokes) {
+void verifyImageBoard(bool queued, int strokes, bool dense = false) {
   using namespace canvas;
   using Access = ink_playground::InkPlaygroundHistoryTestAccess;
-  constexpr int side = 256, visible = 70;
+  constexpr int side = 256;
+  const auto visible = static_cast<std::uint64_t>(dense ? strokes : 70);
   runtime::RuntimeCompositionCore owner;
   assert(owner.open() && owner.bindSurface(side, side) && owner.setPlatformPresentationDeferred(true));
   auto& editor = owner.qualificationRuntime();
@@ -193,9 +194,17 @@ void verifyImageBoard(bool queued, int strokes) {
     semantic::CompactStrokeContent body;
     body.stroke.config = brushes[i % 7];
     body.stroke.seed = 8000 + i;
-    const float x = i < visible ? 50.f : 500.f + i;
-    const float y = i < 7 ? 112.f + i : 173.f + i % 32;
-    body.stroke.knots = {{x, y, 32768}, {x + 58, y + 5, 32768}, {x + 124, y, 32768}};
+    if (dense) {
+      // Hold the 70 intersecting strokes fixed. All remaining ink is on
+      // distant rows, including brush width, blending and AA support.
+      const float x = i < 70 ? 118.f + i % 12 : 40.f + i % 137;
+      const float y = i < 70 ? 105.f + i % 7 : 173.f + i % 32;
+      body.stroke.knots = {{x, y, 32768}, {x + 3, y + 5, 32768}, {x + 7, y, 32768}};
+    } else {
+      const float x = i < 70 ? 50.f : 500.f + i;
+      const float y = i < 7 ? 112.f + i : 173.f + i % 32;
+      body.stroke.knots = {{x, y, 32768}, {x + 58, y + 5, 32768}, {x + 124, y, 32768}};
+    }
     stroke.content = std::move(body);
     add.objects.push_back(std::move(stroke));
   }
@@ -232,7 +241,11 @@ void verifyImageBoard(bool queued, int strokes) {
   request.width = request.height = 44;
   request.transform.tx = 112;
   request.transform.ty = 84;
-  const auto step = [&](const char* name, const std::vector<std::uint8_t>* content, auto action) {
+  foundation::ObjectId last;
+  semantic::ResourceId imported;
+  bool originalView = true;
+  const auto step = [&](std::string_view name, const std::vector<std::uint8_t>* content, auto action,
+                        bool imageEdit = false) {
     const auto before = Access::work(editor);
     const auto clears = Access::clears(editor);
     const auto layout = Access::layouts(editor);
@@ -242,6 +255,8 @@ void verifyImageBoard(bool queued, int strokes) {
     if (content) {
       request.bytes = *content;
       const auto r = owner.controlFacade().importImage(request);
+      last = r.objectId;
+      imported = r.content.resource_id;
       assert(r.state == (queued ? runtime::ImageCommandState::kPending : runtime::ImageCommandState::kApplied));
     } else action();
     const auto frames = render();
@@ -260,8 +275,17 @@ void verifyImageBoard(bool queued, int strokes) {
           next->geometryIndex == record.geometryIndex) ++reused;
     }
     int changed = 0;
-    for (std::size_t i = 0; i < actual.size(); i += 4)
-      changed += !std::equal(actual.begin() + i, actual.begin() + i + 4, previous.begin() + i);
+    for (std::size_t i = 0; i < actual.size(); i += 4) {
+      if (std::equal(actual.begin() + i, actual.begin() + i + 4, previous.begin() + i)) continue;
+      ++changed;
+      if (originalView && (content || imageEdit)) {
+        const int x = (i / 4) % side, y = (i / 4) / side;
+        assert(x >= request.transform.tx && x < request.transform.tx + request.width &&
+               y >= request.transform.ty && y < request.transform.ty + request.height);
+      }
+    }
+    const auto repairs = after.rasterImageRepairs - before.rasterImageRepairs;
+    const auto culled = after.rasterImageCulls - before.rasterImageCulls;
     const auto hits = after.inkPixelHits - before.inkPixelHits;
     const auto raster = after.rasterizedGroups - before.rasterizedGroups;
     // Outside the measurement interval, discard every renderer pixel and
@@ -274,33 +298,76 @@ void verifyImageBoard(bool queued, int strokes) {
         << " fontClears=" << end[2] - clears[2] << " layoutBuilds=" << now.objectLayouts - layout.objectLayouts
         << " layoutSame=" << (scene.find(label.id)->textLayout == snapshot)
         << " geometrySame=" << reused << " projected=" << changes << " inkPixelsReused=" << hits
+        << " repairs=" << repairs << " culled=" << culled
+        << " repairPixels=" << after.rasterImagePixels - before.rasterImagePixels
         << " raster=" << raster << " direct=" << after.directGroups - before.directGroups
         << " bodyBuilds=" << after.preparedBodyBuilds - before.preparedBodyBuilds
         << " changedPixels=" << changed << " coldEqual=" << (actual == cold) << std::endl;
     assert(actual == cold);
-    if (content) {
+    if (name == "stable") assert(changed == 0 && repairs == 0);
+    if (content || imageEdit) {
       assert(end == clears);
       assert(now.objectLayouts == layout.objectLayouts && scene.find(label.id)->textLayout == snapshot);
       assert(reused == strokes && changes <= 1);
-      assert(hits >= visible || (name == std::string_view("same") && raster == 0));
-      assert(raster < visible && after.directGroups - before.directGroups < visible);
-      if (name != std::string_view("same")) assert(changed > 0);
-      else assert(changed == 0);
+      // The pre-repair stream rebuilt all nonresident strokes (488 for
+      // 1000 visible strokes) even though the global clear count was zero.
+      assert(raster < 70 && after.directGroups - before.directGroups < 70);
+      if (name == "same") {
+        assert(changed == 0 && raster == 0);
+      } else {
+        assert(changed > 0);
+        assert(hits + culled >= visible);
+        if (dense) {
+          assert(repairs == 1 && culled >= visible - 70);
+          assert(after.rasterImagePixels - before.rasterImagePixels < side * side);
+        }
+      }
     }
     previous = actual;
   };
   const auto insert = [&](const char* name, const auto& png) { step(name, &png, [] {}); };
   const auto pan = [&] { assert(editor.applyViewportNavigation({interaction::ViewportNavigationKind::kWheelPan, 8, -6})); };
+  step("stable", nullptr, [] {});
   insert("cold", redPng);
+  const auto redResource = imported;
   insert("same", redPng);
   insert("different", bluePng);
+  const auto blueResource = imported;
   insert("half", halfRedPng);
   insert("half-again", halfRedPng);
+  // A second reference lives on the right. Replacing the left one
+  // reveals the blue layer below it and must preserve every pixel outside.
+  request.transform.tx = 40;
+  insert("underlay", bluePng);
+  insert("front", redPng);
+  const auto front = last;
+  request.transform.tx = 176;
+  insert("shared", redPng);
+  request.transform.tx = 40;
+  const auto shared = previous;
+  step("replace", nullptr, [&] {
+    runtime::ImageReplaceRequest change;
+    change.objectId = front;
+    change.bytes = halfRedPng;
+    assert(owner.controlFacade().replaceImage(change).state == runtime::ImageCommandState::kApplied);
+  }, true);
+  const auto blend = previous;
+  const int center = 4 * (92 * side + 58);
+  assert(blend[center] >= 126 && blend[center] <= 129 && blend[center + 2] >= 126);
+  step("undo", nullptr, [&] { assert(editor.undo()); }, true);
+  assert(previous == shared);
+  step("redo", nullptr, [&] { assert(editor.redo()); }, true);
+  assert(previous == blend);
+  request.transform.tx = 112;
+  originalView = false;
   step("zoom", nullptr, [&] { assert(editor.setViewportZoomAt(1.125f, 128, 128)); });
+  step("stable", nullptr, [] {});
   insert("post-zoom", bluePng);
   step("pan", nullptr, pan);
+  step("stable", nullptr, [] {});
   insert("post-pan", redPng);
   step("combined", nullptr, [&] { pan(); assert(editor.setViewportZoomAt(1.05f, 128, 128)); });
+  step("stable", nullptr, [] {});
   insert("post-combined", bluePng);
   request.transform.tx += 20;
   insert("translated", bluePng);
@@ -315,6 +382,55 @@ void verifyImageBoard(bool queued, int strokes) {
   request.sourceRect.reset();
   insert("intervening-red", redPng);
   insert("reordered-blue", bluePng);
+
+  // Retire a resource used by multiple images. The arrival uses the
+  // same semantic generation, so relying only on Insert damage is unsafe.
+  auto manifestUpdate = owner.resources().manifest;
+  const auto oldToken = owner.currentResourceToken(redResource.value);
+  const auto* blueEntry = owner.resources().find(blueResource.value);
+  assert(oldToken && blueEntry);
+  for (auto& entry : manifestUpdate.entries) {
+    if (entry.resource_id != redResource) continue;
+    entry.content_hash = blueEntry->content_hash;
+    entry.byte_length = blueEntry->byte_length;
+    ++entry.resource_revision;
+  }
+  ++manifestUpdate.manifest_revision;
+  step("retire-shared", nullptr, [&] {
+    assert(owner.bindManifest(manifestUpdate, 2));
+    assert(!owner.publishResource(*oldToken, redPng));
+  }, true);
+  step("late-shared", nullptr, [&] {
+    const auto current = owner.currentResourceToken(redResource.value);
+    assert(current && owner.publishResource(*current, bluePng) && owner.ownerPump());
+  }, true);
+
+  // Do not admit a stale image plane after a surface change, or when
+  // a second edit outside the image arrived since the previous display.
+  const auto fallback = [&](const char* reason) {
+    const auto prior = Access::work(editor);
+    const auto result = owner.controlFacade().importImage(request);
+    assert(result.state == (queued ? runtime::ImageCommandState::kPending : runtime::ImageCommandState::kApplied));
+    (void)render();
+    const auto current = pixels();
+    assert(Access::work(editor).rasterImageRepairs == prior.rasterImageRepairs);
+    Access::discardPixels(editor);
+    (void)render();
+    assert(current == pixels());
+    std::cout << "fallback=" << reason << " queued=" << queued << " coldEqual=1" << std::endl;
+  };
+  request.bytes = halfRedPng;
+  assert(owner.resizeSurface(side + 1, side) && owner.resizeSurface(side, side));
+  fallback("surface");
+  foundation::InkBrushConfig pen;
+  pen.size = 4;
+  pen.color = {.1, .2, .8, 1};
+  const std::vector<ink::BrushSample> mark{
+      {42, 64, .5, true, 1, 1000000, true, false},
+      {55, 69, .5, true, 2, 9000000, true, false},
+      {82, 64, .5, true, 3, 17000000, true, true}};
+  assert(editor.submitProgrammaticStroke(pen, mark));
+  fallback("unpresented-stroke");
   assert(owner.close());
 }
 
@@ -670,11 +786,13 @@ void verifyCropPreview() {
 
 int main(int argc, char** argv) {
   const bool large = argc == 2 && std::string_view(argv[1]) == "image-board";
+  const bool dense = argc == 2 && std::string_view(argv[1]) == "image-pressure";
   for (bool queued : {false, true}) {
     verifyMissingBeforeManifest(queued);
-    verifyImageBoard(queued, large ? 10000 : 70);
+    if (!dense) verifyImageBoard(queued, large ? 10000 : 70);
+    if (!large) verifyImageBoard(queued, dense ? 10000 : 600, true);
   }
-  if (large) return 0;
+  if (large || dense) return 0;
   verifyCropPreview();
   verifyImageReuse(false);
   verifyImageReuse(true);

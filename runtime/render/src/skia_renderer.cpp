@@ -2659,6 +2659,46 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
         return image->state == ImageResourceState::kReady && image->opaque ? navigationCache_ : nullptr;
     }();
     const auto reusePlane = retainedAcquisition ? retainedAcquisition : repeatedPlane;
+    // CPU streaming owns a completed canonical plane even without a Ganesh
+    // recording context. Reclaim it only for a proven image-only transition.
+    // The provider's last display stays intact until preparation completes.
+    auto retired = std::move(retiredImagePlane_);
+    auto& imageSource = retired ? retired : navigationCache_;
+    if (!reusePlane && cache && preparation && !gpuContext && targetInfo.backend == RenderTargetBackend::kRaster &&
+        imageSource && cache->localDamage().bounded && cache->localDamage().imageOnly) {
+        const auto& damage = cache->localDamage();
+        const auto& prior = *imageSource;
+        SkPixmap oldPixels, targetPixels;
+        if (!prior.prepared && prior.image && prior.image->peekPixels(&oldPixels) &&
+            acquired.frame.surface->peekPixels(&targetPixels) && oldPixels.addr() == targetPixels.addr()) {
+            // The snapshot aliases the actual destination. Release it before
+            // the resident-crop path writes, avoiding a full copy on write.
+            imageSource.reset();
+        } else if (prior.prepared && prior.prepared->raster && damage.imageCount &&
+            prior.sceneCacheFrame + 1 == cache->frameSequence() && prior.frame &&
+            prior.frame->camera == plan.frame.camera &&
+            (prior.frame->sceneReadToken < plan.frame.sceneReadToken ||
+             (retired && prior.frame->sceneReadToken == plan.frame.sceneReadToken)) &&
+            prior.valid.full(prior.worldBounds()) && prior.inkIsolation == internal::requiresInkIsolation(plan) &&
+            prior.inkReplayBasis(provider, plan, *acquired.frame.surface->getCanvas(), resourceEpoch_)) {
+            std::array<SkIRect, std::tuple_size_v<decltype(damage.imageBounds)>> rects;
+            std::size_t count = 0;
+            for (; count < damage.imageCount; ++count) {
+                const auto rect = prior.inkClip(plan, damage.imageBounds[count]);
+                if (!rect) break;
+                rects[count] = *rect;
+            }
+            SkRegion region;
+            if (count == damage.imageCount && region.setRects(rects.data(), int(count)) &&
+                !region.contains(SkIRect::MakeWH(prior.image->width(), prior.image->height()))) {
+                auto backing = prior.prepared->raster;
+                imageSource.reset();
+                // Reader aliases, including navigation fallback, prohibit a
+                // write. In that case leave normal cold preparation in charge.
+                (void)cache->resumeRasterPlane(plan, std::move(backing), region);
+            }
+        }
+    }
     // A full canonical plane and its isolated scratch must fit while the
     // preceding image is still in use. Switch before optional crops consume
     // that headroom, even if the entry count has not reached its limit.
@@ -3418,7 +3458,9 @@ bool SkiaRenderer::setRenderCacheOptions(RenderCacheOptions options) {
     return true;
 }
 void SkiaRenderer::invalidateImages(std::span<const foundation::ObjectId> ids) noexcept {
-    if (renderCache_) renderCache_->invalidateImages(ids);
+    if (renderCache_ && renderCache_->invalidateImages(ids) && navigationCache_ &&
+        navigationCache_->prepared && navigationCache_->prepared->raster)
+        retiredImagePlane_ = std::move(navigationCache_);
     if (navigationTiles_) navigationTiles_->invalidateImages(ids);
     const auto invalidate = [&](auto& plane) {
         if (!plane) return;
@@ -3479,6 +3521,7 @@ void SkiaRenderer::refreshImageAndFontResources(const FrameState* presented) noe
 }
 
 void SkiaRenderer::clearRenderCache() noexcept {
+    retiredImagePlane_.reset();
     ++executionWork_.fullClears;
     eraseInkSource_.reset();
     validatedDemand_.reset();

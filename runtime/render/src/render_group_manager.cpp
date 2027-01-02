@@ -167,7 +167,7 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
         const auto* route = std::get_if<scene::ConnectorGeometry>(&r.derivedGeometry);
         // Label text is clipped to the shape. An expand affordance can
         // extend outside it. Other source kinds keep their existing paths.
-        if (++footprints > 64 || !r.eraseMasks.empty() || (route && route->curved) ||
+        if (++footprints > result.local.imageBounds.size() || !r.eraseMasks.empty() || (route && route->curved) ||
             (shape && shape->showExpandButton && shape->labelLayout && shape->labelLayout->overflow) ||
             (image && image->showCropSource) ||
             (!shape && !image && !(route && std::holds_alternative<ConnectorReferenceCommand>(entry.command)))) {
@@ -184,6 +184,7 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
             result.local.bounded = false;
             return;
         }
+        if (image) result.local.imageBounds[result.local.imageCount++] = extent.world;
         auto& bounds = result.local.bounds;
         bounds = bounds ? foundation::unionRects(*bounds,extent.world) : extent.world;
     };
@@ -226,7 +227,9 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
             auto& old=found->second;const auto& a=old.source.record;const auto& b=source.record;
             if (result.local.bounded &&
                 (old.ordinal < previousEnd || transient(old.source) || old.source.colorMode != source.colorMode ||
-                 a.visualBounds != b.visualBounds || a.geometryBounds != b.geometryBounds))
+                 ((a.visualBounds != b.visualBounds || a.geometryBounds != b.geometryBounds) &&
+                  (!std::holds_alternative<ImageReferenceCommand>(source.command) ||
+                   !std::holds_alternative<ImageReferenceCommand>(old.source.command)))))
                 result.local.bounded = false;
             previousEnd = old.ordinal + 1;
             const RenderGroupChange change{

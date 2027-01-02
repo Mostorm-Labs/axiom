@@ -409,6 +409,13 @@ void SkiaRenderCache::begin(const FramePlan& plan, const void* target, SkSurface
     } else {
         updates=groups_.update(ordered,plan.referenceDrawList.viewportClip,resourceEpoch,trackLocal);
     }
+    // A partial CPU repair is a private working surface. The exact painted
+    // generation, device mapping and ordered ledger must survive every yield.
+    if (!rasterImageClip_.isEmpty() && (!sameBasis || transient || incompatible || ownerChanged ||
+        !frame_ || frame_->camera != f.camera || frame_->sceneReadToken != f.sceneReadToken ||
+        frame_->sceneGeneration != f.sceneGeneration || !updates.contributions.empty() ||
+        !updates.local.bounded || !updates.erase.continuous))
+        resetPreparation("superseded image repair");
     // Recreated groups restart their revision counters. Drop stale
     // stamps here, including on frames presented via another fast path.
     pruneObjectRuns();
@@ -1655,6 +1662,13 @@ SkiaRenderCache::Preparation SkiaRenderCache::prepare(
         const auto& entry=plan.referenceDrawList.entries[preparationCursor_];
         const auto admission=admissions_.find(entry.record.objectId);
         if(admission==admissions_.end())return Preparation::kFallback;
+        if (!rasterImageClip_.isEmpty() && !admission->second.crop.isEmpty() &&
+            !rasterImageClip_.intersects(admission->second.crop)) {
+            // The normal streamed compositor clips this exact source to
+            // its admitted device crop. Unbounded effects stay on Direct.
+            ++work.rasterImageCulls;
+            continue;
+        }
         if(roundPrefix_){
             if(preparationCursor_==roundPrefix_){
                 composite_->getCanvas()->restore();
@@ -2301,6 +2315,7 @@ void SkiaRenderCache::resetPreparation([[maybe_unused]] const char* reason){
     roundPrefix_=0;
     roundBase_=0;
     pending_.reset();admissions_.clear();admissionReady_=false;preparationCursor_=0;
+    rasterImageClip_.setEmpty();
     replayBase_=0;replayClip_=SkIRect::MakeEmpty();replayFirst_=0;replayDamageOnly_=replaySparse_=false;replayPrefix_=0;
     composite_.reset();compositeLease_.reset();preparedFrame_.reset();streamFrame_=false;compositeReady_=false;
     settlingObjects_=false;settlingRuns_=false;
@@ -2348,6 +2363,23 @@ bool SkiaRenderCache::ensureComposite(SkCanvas& canvas,const FramePlan& plan,con
     if(!replayFirst_)drawReferenceBackgroundToSkCanvas(*destination,plan);
     return true;
 }
+bool SkiaRenderCache::resumeRasterPlane(const FramePlan& plan, sk_sp<RasterPlane> plane, const SkRegion& clip) {
+    if (!plane || !plane->unique() || !plane->surface || !plane->surface->unique() ||
+        !sourceAdmission_ || composite_ || preparedFrame_ || pending_ || preparationCursor_ ||
+        stagedBodies() || clip.isEmpty()) return false;
+    composite_ = std::move(plane->surface);
+    compositeLease_ = std::move(plane->pixels);
+    streamFrame_ = true;
+    rasterImageClip_ = clip;
+    auto* destination = composite_->getCanvas();
+    destination->save();
+    destination->clipRegion(clip);
+    drawReferenceBackgroundToSkCanvas(*destination, plan);
+    ++work.rasterImageRepairs;
+    for (SkRegion::Iterator it(clip); !it.done(); it.next())
+        work.rasterImagePixels += std::uint64_t(it.rect().width()) * it.rect().height();
+    return true;
+}
 bool SkiaRenderCache::finishComposite(){
     const auto bytes=sizeof(PreparedFrameImage)+128;
     auto token=reserveWithValidationReclaim(budget,validationProofs.get(),resources::ResourceClass::kRecorded,bytes);
@@ -2357,8 +2389,28 @@ bool SkiaRenderCache::finishComposite(){
     }
     resources::ResourceLease metadata(budget,token.value_or(0));
     auto candidate=std::make_shared<PreparedFrameImage>();
-    candidate->image=composite_->makeImageSnapshot();if(!candidate->image)return false;
-    candidate->pixels=std::move(compositeLease_);candidate->metadata=std::move(metadata);
+    SkPixmap pixmap;
+    if (streamFrame_ && !composite_->recordingContext() && composite_->peekPixels(&pixmap)) {
+        // A SkSurface snapshot would silently copy the full frame on write.
+        // Share the already charged CPU pixels read-only. Reclaim them only
+        // after the last image, subset or display-list reader has released.
+        auto raster = sk_make_sp<RasterPlane>();
+        candidate->image = SkImages::RasterFromPixmap(pixmap, [](const void*, void* context) {
+            static_cast<RasterPlane*>(context)->unref();
+        }, sk_ref_sp(raster.get()).release());
+        if (!candidate->image) return false;
+        if (!rasterImageClip_.isEmpty()) {
+            composite_->getCanvas()->restore();
+            rasterImageClip_.setEmpty();
+        }
+        raster->surface = std::move(composite_);
+        raster->pixels = std::move(compositeLease_);
+        candidate->raster = std::move(raster);
+    } else {
+        candidate->image=composite_->makeImageSnapshot();if(!candidate->image)return false;
+        candidate->pixels=std::move(compositeLease_);
+    }
+    candidate->metadata=std::move(metadata);
     preparedFrame_=std::move(candidate);composite_.reset();compositeReady_=true;return true;
 }
 bool SkiaRenderCache::acquireWorkSurface(SkCanvas& canvas,sk_sp<SkSurface>& target,

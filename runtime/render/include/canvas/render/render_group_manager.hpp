@@ -2,6 +2,7 @@
 #include "canvas/render/render_group.hpp"
 #include "canvas/render/reference_draw_list.hpp"
 #include "canvas/render/damage_tracker.hpp"
+#include <array>
 #include <unordered_map>
 #include <optional>
 #include <vector>
@@ -24,6 +25,10 @@ class RenderGroupManager final {
         // surviving source. Reuse also requires an opaque decoded resource.
         std::optional<semantic::ResourceId> repeatedImage;
         bool imageOnly = false;
+        // The same footprint limit used for local damage. Keep disjoint
+        // old/new references separate so ink between them stays untouched.
+        std::array<foundation::WorldRect, 64> imageBounds{};
+        std::size_t imageCount = 0;
     };
     struct Update final {
         std::vector<VisualContributionDelta> contributions;
