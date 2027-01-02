@@ -119,7 +119,7 @@ async function run(root, stage) {
         if (!sample.bytes) throw Error(JSON.stringify(sample.metadata));
       }
       const {checkDenseDrag} = await import('/drag.mjs');
-      await checkDenseDrag(sdk, readWebGLTarget, settle);
+      await checkDenseDrag(sdk, readWebGLTarget, settle, stage === 'resources');
       await sdk.close();
       return {errors};
     }, stage);

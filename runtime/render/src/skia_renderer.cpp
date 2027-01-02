@@ -636,13 +636,18 @@ struct SkiaRenderer::NavigationCache final {
     }
 
     void drawErasePreview(SkCanvas& canvas, const ErasePreview& preview) const {
+        const auto& view = *eraseViewport;
         if (eraseTail) {
             SkPaint copy;
             copy.setBlendMode(SkBlendMode::kSrc);
             canvas.drawImage(eraseTail->image, 0, 0, SkSamplingOptions{}, &copy);
+        } else if (view != transform) {
+            canvas.clear(backgroundColor(background));
+            drawNavigationPixels(canvas, {float(view.a), float(view.tx), float(view.ty)},
+                                 frame->metrics, worldBounds(), false, false);
         } else drawScenePixels(canvas);
         SkAutoCanvasRestore restore(&canvas, true);
-        setInkTransform(canvas, transform);
+        setInkTransform(canvas, view);
         preview.draw(canvas, backgroundColor(background), eraseBackdrop.ready);
     }
     struct InkPatch {
@@ -821,10 +826,31 @@ struct SkiaRenderer::NavigationCache final {
         copy.setBlendMode(SkBlendMode::kSrc);
         canvas.drawImage(image, 0, 0, SkSamplingOptions{}, &copy);
     }
+    // Only a fully revalidated, unchanged traversal can use the old image
+    // at a new camera. A clipped object may extend into newly exposed paper.
+    // Leave the navigation filter gutter around every visible source.
+    bool canProjectErase(const FramePlan& plan) const {
+        const auto& next = plan.referenceDrawList.worldToView;
+        const auto& entries = plan.referenceDrawList.entries;
+        if (eraseTail || display || insertedInk || overviewCut || hasBackgroundPattern(background) ||
+            entries.size() != eraseBasis().size() || transform.b || transform.c || transform.a != transform.d ||
+            next.b || next.c || next.a != next.d || !(next.a > 0 && next.a <= transform.a) ||
+            !std::isfinite(next.tx) || !std::isfinite(next.ty)) return false;
+        const auto area = worldBounds();
+        const auto pad = 2 / density();
+        return std::all_of(entries.begin(), entries.end(), [&](const auto& entry) {
+            const auto& b = entry.record.worldBounds;
+            return b.left >= area.left + pad && b.top >= area.top + pad &&
+                   b.right <= area.right - pad && b.bottom <= area.bottom - pad;
+        });
+    }
+
     // A preserved canonical plane is a seed, never evidence of a new
     // presentation. Only an exact device mapping can avoid resampling it.
+    enum class ReplayMapping { Exact, SubpixelFeedback, ProjectedErase };
     bool inkReplayBasis(const SkiaSurfaceProvider& target,const FramePlan& plan,
-                        const SkCanvas& canvas,std::uint64_t epoch, bool feedback = false) const {
+                        const SkCanvas& canvas,std::uint64_t epoch,
+                        ReplayMapping mapping = ReplayMapping::Exact) const {
         const auto& m=plan.frame.metrics;
         const auto& list=plan.referenceDrawList;
         // Reversing a float zoom/pan sequence can leave a subpixel residue.
@@ -833,7 +859,9 @@ struct SkiaRenderer::NavigationCache final {
         const auto aligned = [&] {
             const auto& next = list.worldToView;
             if (transform == next) return true;
-            if (!feedback || next.b || next.c || next.a != next.d || !(next.a > 0)) return false;
+            if (mapping == ReplayMapping::ProjectedErase) return canProjectErase(plan);
+            if (mapping != ReplayMapping::SubpixelFeedback || next.b || next.c ||
+                next.a != next.d || !(next.a > 0)) return false;
             const auto close = [&](double offset, double extent, double pixels) {
                 const auto delta = (next.a - transform.a) / transform.a;
                 return std::max(std::abs(offset), std::abs(offset + delta * extent)) * pixels / extent < 1.0 / 64;
@@ -1645,7 +1673,8 @@ bool SkiaRenderer::presentLiveEraseOverview(SkiaSurfaceProvider& provider, const
         if (!base || !gpuRetirements_ || !renderCache_ || !identity.owner || !identity.contributionCount ||
             !feedbackBare(overlay) || pendingNavigation_ || base->needsEditProof ||
             !base->sameTarget(&provider,frame) || base->resource!=resourceEpoch_ ||
-            base->eraseBackdrop.building || !base->eraseViewport || *base->eraseViewport != base->transform ||
+            base->eraseBackdrop.building || !base->eraseViewport ||
+            (*base->eraseViewport != base->transform && !identity.submittedNavigation) ||
             base->eraseViewport->a!=camera.scale ||
             base->eraseViewport->tx!=camera.translationX ||
             base->eraseViewport->ty!=camera.translationY || base->background!=background ||
@@ -2496,7 +2525,8 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
     if (feedbackSource && !retainedAcquisition &&
         (!selectionOverlay || feedbackBare(selectionOverlay)) &&
         feedbackSource->context == gpuContext &&
-        feedbackSource->inkReplayBasis(provider, plan, *acquired.frame.surface->getCanvas(), resourceEpoch_, true)) {
+        feedbackSource->inkReplayBasis(provider, plan, *acquired.frame.surface->getCanvas(), resourceEpoch_,
+                                       NavigationCache::ReplayMapping::SubpixelFeedback)) {
         bool drawn = false;
         try {
             drawn = feedbackSource->drawCommittedErase(*erase, plan,
@@ -4158,8 +4188,11 @@ BackendSubmissionResult SkiaRenderer::prepareTransientFrame(
         // Preparation can reclaim navigation on an allocation failure. Pin
         // the source while using it, then recheck ownership before publishing.
         const auto base = navigationCache_;
+        const auto mapping = queued && identity.submittedNavigation &&
+            targetInfo.backend == RenderTargetBackend::kWebGL2
+                ? NavigationCache::ReplayMapping::ProjectedErase : NavigationCache::ReplayMapping::Exact;
         if (!base || base->context != canvas->recordingContext() ||
-            !base->inkReplayBasis(provider, plan, *canvas, resourceEpoch_)) return false;
+            !base->inkReplayBasis(provider, plan, *canvas, resourceEpoch_, mapping)) return false;
         try {
             if (!base->collectErasePreview(plan, *this, preview) ||
                 !base->prepareEraseTail(*canvas, *this, *cache, gpu, allowance)) return false;

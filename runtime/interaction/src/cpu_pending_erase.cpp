@@ -320,6 +320,18 @@ void CanvasEditingRuntime::cancelCpuPendingContact(std::uint64_t session)noexcep
   const auto token=p->traceGrant,executor=p->grantExecutor;p.reset();(void)releaseCpuWorkerGrant(executor,token);return;
  }
 }
+// Camera feedback can already be on the canvas while its exact replacement
+// is still pending. Never pair a pen preview with an unsubmitted camera.
+bool CanvasEditingRuntime::eraseAtSubmittedViewport() const noexcept {
+  if (!navigationExactPreparation_ || viewportGestureClaimed() || !previewProvider_ ||
+      previewProvider_->describe().backend != render::RenderTargetBackend::kWebGL2 ||
+      navigationCameraGeneration_ != cameraGeneration() || !viewportController_) return false;
+  const auto& camera = viewportController_->state();
+  const render::WorldToViewAffine current{camera.scale, 0, 0, camera.scale,
+                                         camera.translationX, camera.translationY};
+  return submittedViewport_ == current && (!presentedBrushViewport_ || *presentedBrushViewport_ == current);
+}
+
 render::TransientDisplayIdentity CanvasEditingRuntime::eraseDisplayIdentity()const noexcept{
  render::TransientDisplayIdentity out;if(!cpuPending_)return out;
  // Every occupied slot can contribute a distinct sweep to the same frame.
@@ -327,6 +339,7 @@ render::TransientDisplayIdentity CanvasEditingRuntime::eraseDisplayIdentity()con
  static_assert(std::tuple_size_v<decltype(cpuPending_->slots)> ==
                std::tuple_size_v<decltype(out.contributions)>);
  out.owner=cpuPending_;out.revision=cpuPending_->revision;
+ out.submittedNavigation=eraseAtSubmittedViewport();
  std::array<const CpuPendingEraseState::Intent*,
             std::tuple_size_v<decltype(out.contributions)>> brushes{};
  std::size_t brushCount=0;
@@ -353,7 +366,7 @@ render::TransientDisplayIdentity CanvasEditingRuntime::eraseDisplayIdentity()con
  }
  if(brushCount){
   if(live || !lastErase || !platformPresentationDeferred_ ||
-     navigationActive_)return {};
+     (navigationActive_ && !out.submittedNavigation))return {};
   std::sort(brushes.begin(),brushes.begin()+brushCount,
             [](const auto* a,const auto* b){return a->serial<b->serial;});
   std::lock_guard lock(previewStateMutex_);
@@ -480,7 +493,8 @@ bool CanvasEditingRuntime::offerQueuedBrushPreview() noexcept {
   if (!cpuPending_ || !platformPresentationDeferred_ || !previewActive() ||
       !previewRenderState().dirty || !previewProvider_ ||
       previewProvider_->describe().backend != render::RenderTargetBackend::kWebGL2 ||
-      navigationActive_ || !brushSessions_.empty() || !eraserTraces_.empty()) return false;
+      (navigationActive_ && !eraseAtSubmittedViewport()) ||
+      !brushSessions_.empty() || !eraserTraces_.empty()) return false;
 
   using Kind = CpuPendingEraseState::Kind;
   auto* head = cpuPending_->head();

@@ -126,17 +126,20 @@ export async function checkMixedDrag(sdk, readWebGLTarget) {
 // Reuse the 5000-stroke import fixture to cross the navigation witness
 // boundary without a second expensive board setup. Each sampled column
 // avoids the centered image. The pointer cursor lives outside these pixels.
-export async function checkDenseDrag(sdk, readWebGLTarget, settle) {
+export async function checkDenseDrag(sdk, readWebGLTarget, settle, navigate = false) {
   const canvas = sdk.canvas;
   const overlay = document.querySelector('canvas[id$="-preview"]');
   const r = canvas.getBoundingClientRect();
   const columns = [170, 290, 350];
-  const read = x => {
-    if (getComputedStyle(overlay).visibility === 'visible') throw Error('Unexpected ink overlay');
+  const readMain = x => {
     const result = readWebGLTarget(canvas, {role: 'canonical',
       rect: {x: Math.round(x * canvas.width / 512), y: 0, width: 1, height: canvas.height}});
     if (!result.bytes) throw Error(JSON.stringify(result.metadata));
     return result.bytes;
+  };
+  const read = x => {
+    if (getComputedStyle(overlay).visibility === 'visible') throw Error('Unexpected ink overlay');
+    return readMain(x);
   };
   const previous = columns.map(read);
   const before = sdk.readState();
@@ -199,4 +202,67 @@ export async function checkDenseDrag(sdk, readWebGLTarget, settle) {
   if (end.objects !== before.objects || BigInt(end.generation) !== BigInt(before.generation) + 3n)
     throw Error('Dense drag lost a commit');
   observe();
+
+  if (navigate) await checkProjectedResume(sdk, point, readMain, settle, end);
+}
+
+// Keep the same dense board. The navigation projection still uses the
+// previous canonical image when we erase in three untouched columns.
+async function checkProjectedResume(sdk, point, read, settle, before) {
+  const r = sdk.canvas.getBoundingClientRect();
+  const frame = () => new Promise(requestAnimationFrame);
+  await sdk.zoomAt(r.width / 2, r.height / 2, 15 / 16);
+  await frame();
+  await sdk.panBy(8, 5);
+  await frame();
+  await sdk.panBy(-8, -5);
+  await frame();
+  const camera = sdk.readState().camera;
+  if (camera.scale !== 15 / 16 || camera.x !== r.width / 32 || camera.y !== r.height / 32)
+    throw Error('Missing projected viewport');
+  const cuts = [120, 237, 390];
+  const ink = cuts.map(read);
+  const controls = [114, 396];
+  const outside = controls.map(read);
+  for (const x of cuts) {
+    for (let j = 0; j <= 8; ++j)
+      point(j === 0 ? 'down' : j === 8 ? 'up' : 'move', x, 64 + j * 48);
+  }
+  await sdk.selectTool('ink');
+  await sdk.selectBrush('round-handdrawn', 7);
+  for (let j = 0; j <= 8; ++j)
+    point(j === 0 ? 'down' : j === 8 ? 'up' : 'move', 48 + j * 52, 146 + 10 * Math.sin(.5 * j + 6));
+
+  // Read the main surface independently of the upper brush. Require exposed
+  // paper while a real intent is outstanding, then follow it through handoff.
+  let exposed;
+  const caught = await settle(state => {
+    if (!exposed && (!state.pending.intents.length || state.lastCommit.presentedGeneration !== before.generation))
+      throw Error('Missing projected erase before commit');
+    const current = cuts.map(read);
+    if (!exposed) {
+      const offsets = ink.map((source, column) => {
+        const paper = source.slice(0, 4), result = [];
+        for (let y = 500; y < 1100; ++y) {
+          const i = y * 4;
+          if (paper.some((v, k) => Math.abs(v - source[i + k]) >= 128) &&
+              paper.every((v, k) => current[column][i + k] === v)) result.push(i);
+        }
+        return result;
+      });
+      if (offsets.some(rows => rows.length < 300)) return;
+      for (const [j, x] of controls.entries()) {
+        const pixels = read(x);
+        if (outside[j].some((v, i) => v !== pixels[i])) throw Error('Moved unrelated ink');
+      }
+      exposed = offsets;
+    }
+    exposed.forEach((rows, j) => {
+      const paper = ink[j].slice(0, 4);
+      if (rows.some(i => paper.some((v, k) => current[j][i + k] !== v)))
+        throw Error('Projected cut disappeared');
+    });
+  });
+  if (!exposed || caught.objects !== before.objects + 1 || BigInt(caught.generation) !== BigInt(before.generation) + 4n)
+    throw Error('Missing erase or immediate continuation');
 }

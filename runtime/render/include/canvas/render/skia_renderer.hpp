@@ -51,6 +51,9 @@ struct TransientDisplayIdentity final {
     // A synchronous contact has no pending queue identity. It can use a
     // fully revalidated backdrop, never a retained identity shortcut.
     bool directPartialContact=false;
+    // A navigation projection is eligible only after the canvas and any
+    // visible brush layer agree on the requested viewport.
+    bool submittedNavigation=false;
     bool matches(const TransientDisplayIdentity& b)const noexcept {
         return owner&&owner.get()==b.owner.get()&&!owner.owner_before(b.owner)&&!b.owner.owner_before(owner)&&((contributionCount||b.contributionCount)?contributionCount==b.contributionCount&&contributions==b.contributions:revision==b.revision&&inputRevision==b.inputRevision);
     }

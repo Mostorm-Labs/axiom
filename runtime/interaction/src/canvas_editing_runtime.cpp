@@ -7487,12 +7487,10 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
       !regionSelectionActive() && !previewActive() &&
       !validCreationHover() && !textCreation_ &&
       !connectorHover_ && transformOverrides_.empty() && !appearanceSession_ && !endpointDrag_ &&
-      // An image import can leave a selection in the document even
-      // though the eraser has no selection chrome or transform. The
-      // renderer still requires a bare overlay on every projection.
-      // Provisional pen arbitration does not own the contact. A claimed
-      // gesture or a camera awaiting a new canonical frame still does.
-      !navigationActive_ && !navigationExactPreparation_ && !viewportGestureClaimed() &&
+      // A selected image can remain after import. The renderer checks for
+      // a bare overlay and the exact pose of the verified backdrop on reuse.
+      ((!navigationActive_ && !navigationExactPreparation_) || eraseIdentity.submittedNavigation) &&
+      !viewportGestureClaimed() &&
       readOnlyObjects_.empty() && !selectionMode_ &&
       !palmPreviewActive() && std::none_of(cpuPending_->slots.begin(), cpuPending_->slots.end(),
           [](const auto& slot){ return slot && (slot->restrictTargets || slot->objectErase); })) {
@@ -7635,16 +7633,16 @@ bool CanvasEditingRuntime::presentTransientOverlayFrame(std::uint64_t frameId, b
   applyAppearancePreview(references.value());
   applyEndpointPreview(references.value());
   {AXIOM_FRAME_TIMING_SCOPE(adaptTiming,presentation_adapt);
-  // DirectReferenceSource already traversed the root ink in paint order.
+  // DirectReferenceSource already traversed these root objects in paint order.
   // An erase-only base needs neither a second sort nor a duplicate copy of
   // the acknowledged trailing brush on the transparent preview surface.
   const auto& entries = references.value().entries;
   const bool eraseBase = eraseIdentity.owner && eraseIdentity.contributionCount &&
       transformOverrides_.empty() && !appearanceSession_ && !endpointDrag_ &&
       !selectionTransformActive() && !creationActive() && !regionSelectionActive() &&
-      std::all_of(entries.begin(), entries.end(), [](const auto& e) {
+      std::all_of(entries.begin(), entries.end(), [&](const auto& e) {
         return !e.record.placement.parent_id &&
-            (e.record.kind == semantic::ObjectKind::kVectorStroke ||
+            (eraseIdentity.submittedNavigation || e.record.kind == semantic::ObjectKind::kVectorStroke ||
              e.record.kind == semantic::ObjectKind::kDabStroke);
       });
   if (!eraseBase && !applyPendingPresentation(references.value())) return false;

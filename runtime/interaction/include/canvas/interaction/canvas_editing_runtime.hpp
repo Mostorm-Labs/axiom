@@ -1262,6 +1262,7 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   void sealDisplay(DisplayRecord&,const semantic::CanonicalCommitRecord&,foundation::ObjectId = {}) noexcept;
   bool brushPreviewAwaitingHandoff() const noexcept;
   void recordSubmittedViewport(const render::WorldToViewAffine&) noexcept;
+  [[nodiscard]] bool eraseAtSubmittedViewport() const noexcept;
   void freezeDisplayRoster(const render::FramePlan&) noexcept;
   void coverBrushDisplays(const render::FramePlan&) noexcept;
   void cancelDisplayDemands() noexcept;
