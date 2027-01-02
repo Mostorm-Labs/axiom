@@ -46,7 +46,10 @@ class MacCandidate(unittest.TestCase):
                 'version':'fixture','archives':{'darwin-arm64':{'extension':'tar.gz'}}}}}))
             # Stand-ins only for Xcode, locked dependencies and package installation.
             (control/'tools/bootstrap_deps.py').write_text(
-                "from pathlib import Path\nn=Path('.deps/node/bin/node')\nn.parent.mkdir(parents=True)\n"
+                "import os,sys\nfrom pathlib import Path\n"
+                "seed=Path(os.environ['RUNNER_TEMP'])/'Library/Caches/axiom-ci-public-v1'\n"
+                "assert Path.home()!=seed.parents[2] and sys.argv[1:]==['--node','--mac-node-seed',str(seed)]\n"
+                "n=Path('.deps/node/bin/node')\nn.parent.mkdir(parents=True)\n"
                 "n.write_text('#!/bin/sh\\nexit 0\\n')\nn.chmod(0o755)\n")
             (routing/'locked-wheels.py').write_text('')
             (routing/'core.py').write_text("from pathlib import Path\nassert Path('sdk/product').read_text()=='reviewed'\n")

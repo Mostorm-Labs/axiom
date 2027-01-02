@@ -69,10 +69,13 @@ async function windowsBlob(cwd, oid, github) {
   throw Error('Cannot retrieve reviewed Git blob ' + oid)
 }
 
-function macFontCache() {
-  if (process.platform !== 'darwin' || process.env.RUNNER_NAME !== 'mac-ci-arm64-02' ||
-      process.env.GITHUB_REPOSITORY !== 'Mostorm-Labs/axiom' ||
-      !['push', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME)) return
+function macFontCache(env = process.env, platform = process.platform) {
+  const ci03 = env.RUNNER_NAME === 'mac-ci-arm64-03-Gin' && env.RUNNER_ENVIRONMENT === 'self-hosted' &&
+    env.RUNNER_OS === 'macOS' && env.RUNNER_ARCH === 'ARM64' &&
+    (env.GITHUB_JOB === 'verify' ? env.AXIOM_MAIN_MAC_ID : env.AXIOM_RELEASE_MAC_ID) === '666'
+  if (platform !== 'darwin' || (env.RUNNER_NAME !== 'mac-ci-arm64-02' && !ci03) ||
+      env.GITHUB_REPOSITORY !== 'Mostorm-Labs/axiom' ||
+      !['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME)) return
   return require('node:path').join(require('node:os').homedir(), 'Library/Caches/axiom-ci-public-v1/fonts')
 }
 
@@ -117,3 +120,5 @@ module.exports = async function restore(cwd, sha, windowsApi, cache = macFontCac
     if (git(['hash-object', file]) !== git(['rev-parse', sha + ':' + file])) throw Error('Wrong materialized font')
   }
 }
+
+module.exports.macFontCache = macFontCache

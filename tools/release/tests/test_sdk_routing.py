@@ -137,14 +137,47 @@ async function test() {
   await uncached(sha)
   assert.equal(attempts, 5)
   const fs = require('node:fs')
+  const host = {RUNNER_NAME:'mac-ci-arm64-03-Gin',RUNNER_ENVIRONMENT:'self-hosted',RUNNER_OS:'macOS',
+    RUNNER_ARCH:'ARM64',GITHUB_EVENT_NAME:'push',GITHUB_REPOSITORY:'Mostorm-Labs/axiom',
+    GITHUB_JOB:'native',AXIOM_RELEASE_MAC_ID:'666'}
+  const dir = restore.macFontCache(host,'darwin')
+  assert.ok(dir.endsWith('/Library/Caches/axiom-ci-public-v1/fonts'))
+  assert.equal(restore.macFontCache({...host,RUNNER_NAME:'mac-ci-arm64-02'},'darwin'),dir)
+  assert.equal(restore.macFontCache({...host,GITHUB_JOB:'verify',GITHUB_EVENT_NAME:'workflow_dispatch',
+    AXIOM_MAIN_MAC_ID:'666'},'darwin'),dir)
+  for (const patch of [{RUNNER_NAME:'mac-ci-arm64-03'}, {AXIOM_RELEASE_MAC_ID:'490'},
+    {RUNNER_ENVIRONMENT:'github-hosted'}, {GITHUB_EVENT_NAME:'pull_request'}, {GITHUB_JOB:'verify'},
+    {GITHUB_REPOSITORY:'fork/axiom'}, {RUNNER_ARCH:'X64'}])
+    assert.equal(restore.macFontCache({...host,...patch},'darwin'),undefined)
   const cache = cwd + '/.git/font-cache'
   await restore(cwd, sha, undefined, cache)
   assert.equal(attempts, 7) // both synthetic fonts have the same Git identity
   await restore(cwd, sha, undefined, cache)
   assert.equal(attempts, 7)
-  fs.writeFileSync(cache + '/' + fs.readdirSync(cache)[0], 'damaged')
+  const seed = cache + '/' + fs.readdirSync(cache)[0]
+  fs.writeFileSync(seed, 'damaged')
   await restore(cwd, sha, undefined, cache)
   assert.equal(attempts, 9)
+  const second = fs.mkdtempSync(require('node:os').tmpdir()+'/font-reader-')
+  try {
+    fs.cpSync(cwd,second,{recursive:true})
+    fs.unlinkSync(seed)
+    await Promise.all([cwd,second].map(root=>restore(root,sha,undefined,cache)))
+    assert.equal(attempts,13)
+    assert.deepEqual(fs.readFileSync(seed),blob)
+    assert.equal(fs.readdirSync(cache).length,1)
+  } finally { fs.rmSync(second,{recursive:true,force:true}) }
+  fs.writeFileSync(seed,'old')
+  const rename = fs.renameSync
+  fs.renameSync = (tmp,path)=>{
+    assert.equal(path,seed)
+    assert.deepEqual(fs.readFileSync(tmp),blob)
+    assert.equal(fs.readFileSync(seed,'utf8'),'old')
+    throw Error('interrupted')
+  }
+  try { await assert.rejects(restore(cwd,sha,undefined,cache), /interrupted/) }
+  finally { fs.renameSync = rename }
+  assert.equal(fs.readdirSync(cache).length,1)
   const api = {request: async (endpoint, args) => {
     assert.equal(endpoint, 'GET /repos/{owner}/{repo}/git/blobs/{file_sha}')
     assert.equal(args.request.redirect, 'error')
@@ -154,6 +187,8 @@ async function test() {
   }}
   await uncached(sha, api)
   blob[0] = 0
+  await assert.rejects(restore(cwd,sha,undefined,cache), /Unexpected font/)
+  assert.equal(fs.readFileSync(seed,'utf8'),'old')
   await assert.rejects(uncached(sha, api), /Unexpected font/)
   await assert.rejects(uncached(sha), /Unexpected font/)
 }

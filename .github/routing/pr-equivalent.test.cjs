@@ -34,7 +34,7 @@ test('metadata only reuses the same successful original gate', async () => {
   assert.equal(await run({}, {}, undefined, false, 'failure'),'')
   assert.equal(await run({display_title:'verify #1 main base merge 5 hosted'}),'')
   for (const change of [{id:5},{run_attempt:2},{head_sha:'wrong'},{event:'push'},{actor:{id:9}},
-    {conclusion:'failure'},{status:'in_progress'},{display_title:'verify #1 main new merge 5 linux'}])
+    {conclusion:'failure'},{conclusion:'cancelled'},{status:'in_progress'},{display_title:'verify #1 main new merge 5 linux'}])
     assert.equal(await run(change),'')
   assert.equal(await run({}, {changes:{base:{}}}),'')
   assert.equal(await run({}, {action:'synchronize'}),'')
@@ -98,7 +98,7 @@ test('reject stale merges on admission, after planning and at final proof', asyn
   const gate = read('pr-gate')
   assert.match(gate,/&current-merge[\s\S]*requireCurrent[\s\S]*- id: select[\s\S]*- \*current-merge\n  docs:/)
   assert.match(gate,/Validate selected jobs[\s\S]*Metadata proof changed[\s\S]*- \*current-merge/)
-  assert.match(gate,/pr-checks-.*'metadata'.*'verify'/)
+  assert.match(gate,/run-name:[\s\S]*'metadata'.*'verify'/)
 })
 
 test('late metadata cannot cancel another run or attempt in PR producer groups', () => {

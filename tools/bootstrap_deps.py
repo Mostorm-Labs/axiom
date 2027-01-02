@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -475,7 +477,52 @@ def bootstrap_web(lock: dict) -> None:
                    env=environment, check=True)
 
 
-def bootstrap_node(lock: dict) -> None:
+def mac_node_seed(lock: dict, cache: Path, *, offline: bool = False) -> bytes:
+    """Return exactly the bytes verified against the reviewed Mac ARM64 pin."""
+    node = lock["dependencies"]["node"]
+    version = node["version"]
+    info = node["archives"]["darwin-arm64"]
+    if version != "24.18.0" or info["extension"] != "tar.gz":
+        raise ValueError("Unexpected CI-03 Node archive")
+    filename = f"node-v{version}-darwin-arm64.tar.gz"
+    seed = cache / filename
+    if not offline:
+        cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory = cache.lstat()
+    if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid() or directory.st_mode & 0o022:
+        raise ValueError("Unsafe Node cache")
+    try:
+        entry = seed.lstat()
+        if stat.S_ISREG(entry.st_mode) and entry.st_size <= 64 * 1024 * 1024:
+            data = seed.read_bytes()
+            if hashlib.sha256(data).hexdigest() == info["sha256"]:
+                print(f"Verified cached {filename}", flush=True)
+                return data
+    except FileNotFoundError:
+        pass
+    if offline:
+        raise ValueError(f"Missing or corrupt Node seed: {seed}")
+    with tempfile.TemporaryDirectory(dir=cache) as temporary:
+        candidate = Path(temporary) / filename
+        # curl's max-time resets per attempt and retry-max-time can be
+        # exceeded by the last transfer. Bound the whole process including sleeps.
+        subprocess.run([
+            "/usr/bin/curl", "-q", "--fail", "--silent", "--show-error", "--proto", "=https",
+            "--connect-timeout", "10", "--speed-limit", "65536", "--speed-time", "20",
+            "--max-time", "100", "--retry", "2", "--retry-all-errors", "--retry-delay", "2",
+            "--retry-max-time", "180", "--max-filesize", str(64 * 1024 * 1024),
+            "--output", str(candidate), f"https://nodejs.org/dist/v{version}/{filename}",
+        ], check=True, timeout=180)
+        data = candidate.read_bytes()
+        if hashlib.sha256(data).hexdigest() != info["sha256"]:
+            raise ValueError(f"Unexpected Node SHA-256 for {filename}")
+        candidate.chmod(0o600)
+        candidate.replace(seed)
+        print(f"Verified and cached {filename}", flush=True)
+        return data
+
+
+def bootstrap_node(lock: dict, mac_cache: Path | None = None) -> None:
     dependency = lock["dependencies"]["node"]
     system = platform.system().lower()
     machine = platform.machine().lower()
@@ -494,22 +541,24 @@ def bootstrap_node(lock: dict) -> None:
     node_platform = "win-x64" if platform_key == "windows-x64" else platform_key
     filename = f"node-v{version}-{node_platform}.{archive_info['extension']}"
     archive = DEPS / "downloads" / filename
-    download(
-        f"https://nodejs.org/dist/v{version}/{filename}",
-        archive,
-        archive_info["sha256"],
-    )
+    verified = None
+    if mac_cache is not None:
+        if platform_key != "darwin-arm64":
+            raise ValueError("Mac Node seed requires Darwin ARM64")
+        verified = io.BytesIO(mac_node_seed(lock, mac_cache))
+    else:
+        download(f"https://nodejs.org/dist/v{version}/{filename}", archive, archive_info["sha256"])
     destination = DEPS / "node"
     marker = destination / ".canvas-poc-version"
-    if marker.exists() and marker.read_text(encoding="utf-8").strip() == version:
+    if verified is None and marker.exists() and marker.read_text(encoding="utf-8").strip() == version:
         return
-    with tempfile.TemporaryDirectory(prefix="canvas-poc01-node-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="canvas-poc01-node-", dir=DEPS if verified else None) as temporary:
         extracted = Path(temporary)
         if archive_info["extension"] == "zip":
             with zipfile.ZipFile(archive) as source:
                 source.extractall(extracted)
         else:
-            with tarfile.open(archive, "r:gz") as source:
+            with tarfile.open(archive, "r:gz", fileobj=verified) as source:
                 source.extractall(extracted)
         children = list(extracted.iterdir())
         if len(children) != 1 or not children[0].is_dir():
@@ -542,6 +591,8 @@ def main() -> int:
     parser.add_argument("--sync-skia", action="store_true", help="Also run Skia tools/git-sync-deps")
     parser.add_argument("--web", action="store_true", help="Install and activate pinned emsdk")
     parser.add_argument("--node", action="store_true", help="Install pinned Node into .deps/node")
+    parser.add_argument("--mac-node-seed", type=Path, help="Populate Mac ARM64 Node cache, or use it with --node")
+    parser.add_argument("--check-mac-node-seed", type=Path, help="Verify Mac ARM64 Node cache offline and exit")
     parser.add_argument("--windows-llvm", action="store_true", help="Download and verify LLVM on Windows")
     parser.add_argument(
         "--semantic-codec", action="store_true",
@@ -562,10 +613,13 @@ def main() -> int:
         help="Use immutable raw GitHub files for header/source-only core deps",
     )
     args = parser.parse_args()
+    lock = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+    if args.check_mac_node_seed or (args.mac_node_seed and not args.node):
+        mac_node_seed(lock, args.check_mac_node_seed or args.mac_node_seed, offline=bool(args.check_mac_node_seed))
+        return 0
     if not any((args.core, args.skia, args.skia_archive, args.font_only, args.sync_skia, args.web, args.node, args.windows_llvm, args.semantic_codec, args.homebrew_protoc)):
         args.core = True
     DEPS.mkdir(parents=True, exist_ok=True)
-    lock = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
     if args.core:
         bootstrap_core(lock, args.github_api_archives, args.raw_core_fallback)
     if args.skia_archive:
@@ -577,7 +631,7 @@ def main() -> int:
     if args.web:
         bootstrap_web(lock)
     if args.node:
-        bootstrap_node(lock)
+        bootstrap_node(lock, args.mac_node_seed)
     if args.windows_llvm:
         bootstrap_windows_llvm(lock)
     if args.semantic_codec:

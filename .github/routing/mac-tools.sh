@@ -36,13 +36,18 @@ if [[ "$RUNNER_ENVIRONMENT" == self-hosted && "${GITHUB_JOB:-}" == native ]]; th
   source "$guard/apple-tools.sh"
   export DEVELOPER_DIR="$developer"
 fi
-# Stage only the archive named by the lock. bootstrap_deps verifies its SHA256
-# before extraction and replaces a missing or corrupt seed from upstream.
-node_archive=$("${bootstrap_python[@]}" -c 'import json; n=json.load(open("deps.lock.json"))["dependencies"]["node"]; print("node-v"+n["version"]+"-darwin-arm64."+n["archives"]["darwin-arm64"]["extension"])')
-seed="$HOME/Library/Caches/axiom-ci-public-v1/$node_archive"
-if [[ -f "$seed" && ! -L "$seed" ]]; then
-  mkdir -p .deps/downloads
-  cp "$seed" ".deps/downloads/$node_archive"
+# mac-identity.sh checked the assignment before isolating HOME.
+node_args=(--node)
+public_cache="$HOME/Library/Caches/axiom-ci-public-v1"
+if [[ "$RUNNER_ENVIRONMENT/${RUNNER_NAME:-}" == self-hosted/mac-ci-arm64-03-Gin ]]; then
+  node_args+=(--mac-node-seed "$public_cache")
+else
+  node_archive=$("${bootstrap_python[@]}" -c 'import json; n=json.load(open("deps.lock.json"))["dependencies"]["node"]; print("node-v"+n["version"]+"-darwin-arm64."+n["archives"]["darwin-arm64"]["extension"])')
+  seed="$public_cache/$node_archive"
+  if [[ -f "$seed" && ! -L "$seed" ]]; then
+    mkdir -p .deps/downloads
+    cp "$seed" ".deps/downloads/$node_archive"
+  fi
 fi
 export HOME="$root/home" TMPDIR="$root/tmp" SSL_CERT_FILE=/etc/ssl/cert.pem
 export PATH="$python_bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -50,7 +55,7 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
 export NPM_CONFIG_USERCONFIG=/dev/null NPM_CONFIG_CACHE="$root/npm" AXIOM_SDK_STORE="$root/store"
 "${bootstrap_python[@]}" -m venv "$root/v"
 export PATH="$root/v/bin:$PWD/.deps/node/bin:$PATH"
-python tools/bootstrap_deps.py --node
+python tools/bootstrap_deps.py "${node_args[@]}"
 node --version
 if [[ "${ROLE:-}" != g0 && "${ROLE:-}" != *-test ]]; then
   python .github/routing/locked-wheels.py
