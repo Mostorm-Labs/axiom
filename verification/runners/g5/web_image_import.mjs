@@ -342,15 +342,19 @@ async function run(round) {
   await page.close();
   assert.deepEqual(errors, []);
   assert.deepEqual(result.errors, []);
-  if (!result.timeout) {
-    assert.equal(complete.length, images);
-    assert.equal(result.tail.pending, 0);
-    assert.equal(result.start, strokes);
-    assert.equal(result.tail.generation, result.tail.presentedGeneration);
-    if (observe) {
-      assert.equal(result.history.length, 2 * Math.min(4, images));
-      assert.notEqual(result.pixels[0], result.pixels[1]);
-    }
+  if (result.timeout) {
+    // Preserve this partial report and run the remaining independent pages.
+    // A later complete page must not turn a deadline miss into a passing run.
+    process.exitCode = 1;
+    return;
+  }
+  assert.equal(complete.length, images);
+  assert.equal(result.tail.pending, 0);
+  assert.equal(result.start, strokes);
+  assert.equal(result.tail.generation, result.tail.presentedGeneration);
+  if (observe) {
+    assert.equal(result.history.length, 2 * Math.min(4, images));
+    assert.notEqual(result.pixels[0], result.pixels[1]);
   }
 }
 try {
