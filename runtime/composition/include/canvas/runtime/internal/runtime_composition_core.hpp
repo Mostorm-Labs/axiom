@@ -345,6 +345,7 @@ class RuntimeCompositionCore final {
   bool canMutate() const noexcept;
   bool transition(RuntimeCompositionState next) noexcept;
   bool refreshManifestDerivedState() noexcept;
+  bool refreshImages(std::span<const foundation::ObjectId> ids, bool restored = false) noexcept;
 
   std::unique_ptr<interaction::CanvasEditingRuntime> runtime_;
   RuntimeCompositionState state_ = RuntimeCompositionState::kCreated;

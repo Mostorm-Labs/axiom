@@ -354,6 +354,28 @@ bool RuntimeCompositionCore::refreshManifestDerivedState() noexcept {
   runtime_->refreshResourceManifestServices();
   return true;
 }
+bool RuntimeCompositionCore::refreshImages(std::span<const foundation::ObjectId> ids, bool restored) noexcept {
+  // The provider already owns one generation slot per resource. Even with
+  // the publication queue full, a failed retirement needs just a bit there.
+  // Resolve the current binding on retry, never replay the retired bytes.
+  std::vector<foundation::ObjectId> combined;
+  if (provider_->refreshPending()) {
+    combined.assign(ids.begin(), ids.end());
+    provider_->appendDeferred(combined);
+    std::sort(combined.begin(), combined.end());
+    combined.erase(std::unique(combined.begin(), combined.end()), combined.end());
+    ids = combined;
+  }
+  if (ids.empty()) return true;
+  pendingCanonicalWork_.reset();
+  if (!runtime_->refreshResourceDerivedState(restored, ids)) {
+    if (!provider_->refreshPending()) runtime_->markCanonicalPresentationDirty();
+    for (const auto& id : ids) provider_->deferRefresh(id);
+    return false;
+  }
+  provider_->acknowledgeRefresh();
+  return true;
+}
 bool RuntimeCompositionCore::bindManifest(const semantic::ResourceManifest& manifest, std::uint64_t binding) noexcept {
   if (std::this_thread::get_id() != ownerThread_) { lastResourceError_ = ResourcePortError::kWrongThread; return false; }
   const auto previous = resources_.manifest;
@@ -390,10 +412,17 @@ bool RuntimeCompositionCore::bindManifest(const semantic::ResourceManifest& mani
     layoutChanged |= next->resource_kind != semantic::ResourceKind::kImage;
   if (controlFacade_ && controlFacade_->imageCrop_) controlFacade_->discardImageCrop();
   restoredResourceGeneration_.reset();
+  // A binding handoff invalidates delivery tokens, but can keep the same
+  // immutable bytes. Carry the unpainted change over to that binding.
+  for (const auto& pending : notifications_) {
+    const auto* entry = resources_.find(pending.resourceId);
+    if (entry && entry->resource_kind == semantic::ResourceKind::kImage && !pending.newImage)
+      retiredImages.push_back(pending.resourceId);
+  }
   notifications_.clear();
   resourceReceipts_.clear();
   if (layoutChanged) (void)refreshManifestDerivedState();
-  else if (!retiredImages.empty()) (void)runtime_->refreshResourceDerivedState(false, retiredImages);
+  else if (!retiredImages.empty() || provider_->refreshPending()) (void)refreshImages(retiredImages);
   else if (auto* board = runtime_->activeSurfaceProvider()) {
     // A manifest handoff can follow preview work even when no pixels need
     // invalidation. Restore the canonical GL namespace without evicting it.
@@ -504,6 +533,7 @@ semantic::ApplyResult RuntimeCompositionCore::applyExternalOperation(
   if (runtime_->cpuPendingBusy() || !canMutate() || std::this_thread::get_id() != ownerThread_) return {};
   auto result = runtime_->applyExternalOperation(operation, source);
   if (result.disposition == semantic::ApplyDisposition::kApplied && result.commit_record) {
+    std::vector<foundation::ObjectId> retiredImages;
     for (const auto& change : result.commit_record->change_set.resourceChanges()) {
       const auto& old = change.before.entry;
       const auto& next = change.after.entry;
@@ -517,8 +547,9 @@ semantic::ApplyResult RuntimeCompositionCore::applyExternalOperation(
       (void)imageResolver_->resolve(change.resource_id);
 #endif
       resourceReceipts_.erase(id);
-      (void)runtime_->refreshResourceDerivedState(false, {&id, 1});
+      retiredImages.push_back(id);
     }
+    if (!retiredImages.empty()) (void)refreshImages(retiredImages);
   }
   return result;
 }
@@ -608,6 +639,8 @@ bool RuntimeCompositionCore::publishResourceData(const ResourceBindingToken& tok
     return false;
   }
   provider_->publishShared(token.resourceId, std::move(bytes));
+  if (entry->resource_kind == semantic::ResourceKind::kImage && !newImage)
+    pendingCanonicalWork_.reset();
   auto completion = token;
   completion.providerEpoch = providerEpoch_;
   completion.requestId = nextRequestId_++;
@@ -725,7 +758,7 @@ bool RuntimeCompositionCore::ownerPump() noexcept {
     lastOwnerControlCount_ = controlFacade_->process(ownerPumpCount_);
   }
   if(canMutate() && !runtime_->serviceConnectorRouting())return false;
-  if (notifications_.empty()) return true;
+  if (notifications_.empty() && !provider_->refreshPending()) return true;
   bool derivedRefresh = false;
   bool fullRefresh = false;
   std::array<foundation::ObjectId, 256> changedImages;
@@ -763,7 +796,7 @@ bool RuntimeCompositionCore::ownerPump() noexcept {
       else fullRefresh = true;
     }
   }
-  if (derivedRefresh) {
+  if (derivedRefresh || provider_->refreshPending()) {
     // Resource publication is derived state. It must request a canonical
     // redraw at the owner safe point without creating a document operation.
     // One opportunity for the final restored resource set, even if fonts
@@ -776,9 +809,10 @@ bool RuntimeCompositionCore::ownerPump() noexcept {
           const auto receipt = resourceReceipts_.find(entry.resource_id.value);
           return receipt != resourceReceipts_.end() && receipt->second.state == ResourceBindingState::kBytesValidated;
         });
-    const auto images = fullRefresh ? std::span<const foundation::ObjectId>{}
-        : std::span<const foundation::ObjectId>(changedImages.data(), imageCount);
-    if (!runtime_->refreshResourceDerivedState(restoredResourcesReady, images)) return false;
+    if (fullRefresh) {
+      if (!runtime_->refreshResourceDerivedState(restoredResourcesReady)) return false;
+      provider_->acknowledgeRefresh();
+    } else if (!refreshImages({changedImages.data(), imageCount}, restoredResourcesReady)) return false;
     if (restoredResourcesReady) restoredResourceGeneration_.reset();
   }
   // A failed acquisition leaves the original notification queued. On retry

@@ -102,6 +102,9 @@ void failedImageRefreshRetries(bool failPreview) {
   manifest.entries.push_back({id, semantic::ResourceKind::kImage, 1,
       "sha256:b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",
       red.size(), 1, 0, {8, 1, 16, 1, 24, 1, 32, 1}});
+  auto other = manifest.entries.front();
+  other.resource_id = semantic::ResourceId{foundation::ObjectId::fromUint64(78)};
+  manifest.entries.push_back(other);
   assert(owner.bindManifest(manifest, 42));
   semantic::InsertObjectsOp insert{};
   for (auto key : std::array<std::uint8_t, 2>{1, 2}) {
@@ -122,9 +125,9 @@ void failedImageRefreshRetries(bool failPreview) {
       owner.qualificationRuntime().documentId(), 1, 1, insert};
   assert(owner.applyExternalOperation(op, semantic::ApplySource::kRemoteSync).disposition ==
          semantic::ApplyDisposition::kApplied);
-  const auto present = [&] {
+  const auto present = [&](bool force = false) {
     runtime::RuntimeFrameOpportunity frame;
-    assert(owner.serviceFrameOpportunity(true, frame) && frame.canonicalWork);
+    assert(owner.serviceFrameOpportunity(force, frame) && frame.canonicalWork);
     std::vector<std::uint8_t> rgba(128 * 128 * 4);
     assert(owner.readCanonicalRgba(rgba));
     assert(owner.receivePlatformPresented({*frame.canonicalWork, render::PresentOutcome::kPresented,
@@ -132,13 +135,18 @@ void failedImageRefreshRetries(bool failPreview) {
     assert(!owner.readback().canonicalDemand);
     return rgba;
   };
-  const auto missing = present();
+  const auto missing = present(true);
   const auto generation = owner.readback().semanticGeneration;
+  runtime::RuntimeFrameOpportunity stale;
+  assert(owner.serviceFrameOpportunity(true, stale) && stale.canonicalWork);
   assert(owner.publishResource(id.value, red));
   auto* failed = failPreview ? preview : canonical;
   failed->failAcquire = true;
   assert(!owner.ownerPump());
   assert(owner.readback().pendingNotifications == 1);
+  assert(!owner.ownerPump() && owner.readback().pendingNotifications == 1);
+  assert(!owner.receivePlatformPresented({*stale.canonicalWork, render::PresentOutcome::kPresented,
+      render::PresentEvidenceKind::kPlatformQualified, {}}));
   failed->failAcquire = false;
   // A forced render could hide a lost notification. Demand must be restored
   // by the next owner opportunity without another publish or any edit.
@@ -151,6 +159,81 @@ void failedImageRefreshRetries(bool failPreview) {
     const auto green = 4 * (128 * p + p) + 1;
     assert(missing[green] != 0 && ready[green] == 0 && ready[green - 1] == 255);
   }
+  const auto old = owner.currentResourceToken(id.value);
+  assert(old);
+  auto& entry = manifest.entries.front();
+  entry.content_hash = "sha256:fce481932ea5d07a91c7991c09fdadb4bf78f9b4cc8f927188384231f9d12679";
+  ++entry.resource_revision;
+  ++manifest.manifest_revision;
+  failed->failAcquire = true;
+  if (failPreview) {
+    assert(owner.bindManifest(manifest, 43));
+  } else {
+    // A full publication queue must not drop the invalidation belonging
+    // to an independent, already committed remote replacement.
+    const auto independent = owner.currentResourceToken(other.resource_id.value);
+    assert(independent);
+    for (int i = 0; i < 256; ++i) assert(owner.publishResource(*independent, red));
+    assert(!owner.publishResource(*old, red) && owner.lastResourceError() == runtime::ResourcePortError::kQueueFull);
+    semantic::UpdateResourceManifestOp update{};
+    update.expected_manifest_revision = 1;
+    update.upserts.push_back(entry);
+    update.expectations.push_back({id, semantic::ResourceExpectationState::kActive, 1});
+    const semantic::Operation remote{semantic::OperationId{foundation::ObjectId::fromUint64(803)},
+        owner.qualificationRuntime().documentId(), 1, 1, update};
+    assert(owner.applyExternalOperation(remote, semantic::ApplySource::kRemoteSync).disposition ==
+           semantic::ApplyDisposition::kApplied);
+  }
+  assert(!owner.publishResource(*old, red));
+  runtime::RuntimeFrameOpportunity blocked;
+  assert(!owner.serviceFrameOpportunity(false, blocked) && !blocked.canonicalWork);
+  assert(!owner.ownerPump());
+  // Rebind while the old pixels are still on the display. Do not resurrect
+  // the stale token or forget the outstanding work for this same ID.
+  const auto replaced = owner.currentResourceToken(id.value);
+  assert(replaced && owner.bindManifest(manifest, 44));
+  assert(!owner.ownerPump());
+  failed->failAcquire = false;
+  assert(owner.ownerPump() && owner.readback().canonicalDemand);
+  assert(present() == missing);
+  const std::vector<std::uint8_t> blue{
+      137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,
+      8,2,0,0,0,144,119,83,222,0,0,0,12,73,68,65,84,120,156,99,96,96,248,15,0,
+      1,3,1,0,8,137,194,236,0,0,0,0,73,69,78,68,174,66,96,130};
+  assert(!owner.publishResource(*replaced, blue));
+  const auto fresh = owner.currentResourceToken(id.value);
+  assert(fresh && owner.publishResource(*fresh, blue) && owner.ownerPump());
+  const auto updated = present();
+  for (int p : {24, 88}) {
+    const auto pixel = 4 * (128 * p + p);
+    assert(updated[pixel] == 0 && updated[pixel + 2] == 255);
+  }
+  // Replace and then retire an unreferenced image during the same outage.
+  // Neither a late completion nor the failed refresh can recreate its bytes.
+  failed->failAcquire = true;
+  const auto apply = [&](std::uint64_t serial, semantic::UpdateResourceManifestOp change) {
+    change.expected_manifest_revision = owner.resources().manifest.manifest_revision;
+    const semantic::Operation remote{semantic::OperationId{foundation::ObjectId::fromUint64(serial)},
+        owner.qualificationRuntime().documentId(), 1, 1, std::move(change)};
+    assert(owner.applyExternalOperation(remote, semantic::ApplySource::kRemoteSync).disposition ==
+           semantic::ApplyDisposition::kApplied);
+  };
+  semantic::UpdateResourceManifestOp replace{};
+  other.content_hash = entry.content_hash;
+  ++other.resource_revision;
+  replace.upserts.push_back(other);
+  replace.expectations.push_back({other.resource_id, semantic::ResourceExpectationState::kActive, 1});
+  apply(804, std::move(replace));
+  const auto late = owner.currentResourceToken(other.resource_id.value);
+  assert(late && !owner.ownerPump());
+  semantic::UpdateResourceManifestOp remove{};
+  remove.removes.push_back(other.resource_id);
+  remove.expectations.push_back({other.resource_id, semantic::ResourceExpectationState::kActive, 2});
+  apply(805, std::move(remove));
+  assert(!owner.publishResource(*late, blue) && !owner.ownerPump());
+  failed->failAcquire = false;
+  assert(owner.ownerPump() && !owner.resourceReceipt(other.resource_id.value));
+  assert(present() == updated && !owner.readResourceBytes(*late));
   assert(owner.close());
 }
 
