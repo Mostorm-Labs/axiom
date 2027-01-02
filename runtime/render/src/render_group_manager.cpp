@@ -162,12 +162,15 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
         if (!result.local.bounded) return;
         const auto& r = entry.record;
         const auto* shape = std::get_if<ShapeReferenceCommand>(&entry.command);
+        const auto* image = std::get_if<ImageReferenceCommand>(&entry.command);
+        result.local.imageOnly = image && (!footprints || result.local.imageOnly);
         const auto* route = std::get_if<scene::ConnectorGeometry>(&r.derivedGeometry);
         // Label text is clipped to the shape. An expand affordance can
         // extend outside it. Other source kinds keep their existing paths.
-        if (++footprints > 64 || !r.eraseMasks.empty() || (route && route->curved) ||
+        if (++footprints > result.local.imageBounds.size() || !r.eraseMasks.empty() || (route && route->curved) ||
             (shape && shape->showExpandButton && shape->labelLayout && shape->labelLayout->overflow) ||
-            (!shape && !(route && std::holds_alternative<ConnectorReferenceCommand>(entry.command)))) {
+            (image && image->showCropSource) ||
+            (!shape && !image && !(route && std::holds_alternative<ConnectorReferenceCommand>(entry.command)))) {
             result.local.bounded = false;
             return;
         }
@@ -176,10 +179,12 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
         const semantic::ObjectRecord object{r.objectId,r.kind,r.kindVersion,r.placement,
                                             r.transform,r.properties,r.content.get(),{}};
         const auto extent = scene::computeBounds(object, r.textLayout.get(), route);
-        if (!extent.finite || extent.world != r.worldBounds) {
+        if (!extent.finite || extent.world != r.worldBounds ||
+            (image && extent.visual != r.visualBounds)) {
             result.local.bounded = false;
             return;
         }
+        if (image) result.local.imageBounds[result.local.imageCount++] = extent.world;
         auto& bounds = result.local.bounds;
         bounds = bounds ? foundation::unionRects(*bounds,extent.world) : extent.world;
     };
@@ -204,7 +209,10 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
         }else{
             auto& old=found->second;const auto& a=old.source.record;const auto& b=source.record;
             if (result.local.bounded &&
-                (old.ordinal < previousEnd || transient(old.source) || old.source.colorMode != source.colorMode))
+                (old.ordinal < previousEnd || transient(old.source) || old.source.colorMode != source.colorMode ||
+                 ((a.visualBounds != b.visualBounds || a.geometryBounds != b.geometryBounds) &&
+                  (!std::holds_alternative<ImageReferenceCommand>(source.command) ||
+                   !std::holds_alternative<ImageReferenceCommand>(old.source.command)))))
                 result.local.bounded = false;
             previousEnd = old.ordinal + 1;
             const RenderGroupChange change{
@@ -212,7 +220,7 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
                     !internal::samePaintCommand(old.source.command,source.command)||!internal::samePaintLayout(a.textLayout,b.textLayout),
                 a.transform!=b.transform,clip_!=clip,a.properties!=b.properties||a.eraseMasks!=b.eraseMasks||!internal::samePaintGeometry(a.derivedGeometry,b.derivedGeometry),
                 old.ordinal!=ordinal||a.placement!=b.placement||old.source.contributesPixels!=source.contributesPixels,
-                old.resourceEpoch!=resourceEpoch||a.directDependencies!=b.directDependencies,
+                old.resourceInvalid||old.resourceEpoch!=resourceEpoch||a.directDependencies!=b.directDependencies,
                 old.source.geometryChunked!=source.geometryChunked ||
                     old.source.geometryChunkIndices!=source.geometryChunkIndices};
             if (result.unchangedPrefix && (transient(old.source) || transient(source) ||
@@ -258,7 +266,7 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
             // Rebind equal values too: the retained source must be the one
             // whose immutable allocation is covered by this frame's leases.
             old.source=source;
-            old.ordinal=ordinal;old.resourceEpoch=resourceEpoch;
+            old.ordinal=ordinal;old.resourceEpoch=resourceEpoch;old.resourceInvalid=false;
         }
         ++ordinal;
     }
@@ -270,10 +278,28 @@ RenderGroupManager::Update RenderGroupManager::update(std::span<const ReferenceT
         result.contributions.push_back({it->first,VisualContribution{it->second.source.record.worldBounds,it->second.source.contributesPixels,false},std::nullopt});
         it=entries_.erase(it);
     }else ++it;
+    if (result.local.bounded && result.local.imageOnly && footprints == 1) {
+        // One created or removed image can shift every higher ordinal. All
+        // surviving inputs and their relative order have been checked above.
+        std::erase_if(result.contributions, [](const auto& delta) { return delta.before && delta.after; });
+    }
     result.appendedOnly=result.unchangedPrefix && sources.size()>previousCount;
     result.unchangedPrefix &= sources.size()<=previousCount+1;
     clip_=clip;return result;
 }
+bool RenderGroupManager::invalidateImages(std::span<const foundation::ObjectId> ids) noexcept {
+    bool changed = false;
+    for (auto& [_, entry] : entries_) {
+        const auto* image = std::get_if<ImageReferenceCommand>(&entry.source.command);
+        if (!image || std::find(ids.begin(), ids.end(), image->content.get().resource_id.value) == ids.end())
+            continue;
+        // Force this group's resource comparison on the next admitted plan.
+        entry.resourceInvalid = true;
+        changed = true;
+    }
+    return changed;
+}
+
 const RenderGroup* RenderGroupManager::find(foundation::ObjectId id)const noexcept {
     const auto found=entries_.find(id);return found==entries_.end()?nullptr:&found->second.group;
 }

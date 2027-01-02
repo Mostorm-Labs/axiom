@@ -16,7 +16,7 @@
 #include <vector>
 #include <thread>
 
-namespace canvas::render { class ImageResourceResolver; }
+namespace canvas::render { class ImageResourceResolver; struct PreparedImage; }
 namespace canvas::text { class RichTextLayoutService; }
 
 namespace canvas::runtime {
@@ -336,10 +336,16 @@ class RuntimeCompositionCore final {
   struct Notification final {
     foundation::ObjectId resourceId{};
     ResourceBindingToken token{};
+    // Only a validated publication can vouch for an immutable provider generation.
+    std::uint64_t validatedGeneration = 0;
+    bool newImage = false;
+    // A validated receipt can precede a successful GL invalidation.
+    bool refreshPending = false;
   };
   bool canMutate() const noexcept;
   bool transition(RuntimeCompositionState next) noexcept;
   bool refreshManifestDerivedState() noexcept;
+  bool refreshImages(std::span<const foundation::ObjectId> ids, bool restored = false) noexcept;
 
   std::unique_ptr<interaction::CanvasEditingRuntime> runtime_;
   RuntimeCompositionState state_ = RuntimeCompositionState::kCreated;
@@ -360,7 +366,8 @@ class RuntimeCompositionCore final {
   [[nodiscard]] bool fontFaceReady(foundation::ObjectId);
   [[nodiscard]] bool fontReady(foundation::ObjectId);
   [[nodiscard]] bool publishResourceData(const ResourceBindingToken&,
-      std::shared_ptr<const std::vector<std::uint8_t>>, bool inspectFont) noexcept;
+      std::shared_ptr<const std::vector<std::uint8_t>>, bool inspectFont,
+      const render::PreparedImage* image = nullptr, bool newImage = false) noexcept;
   ResourcePortError lastResourceError_ = ResourcePortError::kNone;
   std::thread::id ownerThread_;
   render::ViewId viewId_{render::ViewId{1}};

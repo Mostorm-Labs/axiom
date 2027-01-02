@@ -4,6 +4,19 @@
 
 namespace canvas::scene {
 
+// Image metadata never participates in bounds or font resolution. Check both
+// sides so changing a resource kind cannot bypass the layout refresh.
+[[nodiscard]] inline bool imageManifestOnly(const semantic::ChangeSet& changes) noexcept {
+    if (changes.resourceChanges().empty() || !changes.objects().empty() ||
+        changes.documentBackgroundChanged()) return false;
+    for (const auto& change : changes.resourceChanges()) {
+        if ((!change.before.entry && !change.after.entry) ||
+            (change.before.entry && change.before.entry->resource_kind != semantic::ResourceKind::kImage) ||
+            (change.after.entry && change.after.entry->resource_kind != semantic::ResourceKind::kImage)) return false;
+    }
+    return true;
+}
+
 enum class DirtyState : unsigned char { kReuse, kDirty };
 
 struct ImpactClassification final {

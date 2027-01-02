@@ -2,6 +2,7 @@
 
 #include "canvas/runtime/resource_provider.hpp"
 #include "canvas/semantic/object_content.hpp"
+#include "canvas/scene/shared_scene_value.hpp"
 
 #include <map>
 #include <memory>
@@ -17,10 +18,17 @@ struct DecodedImage final {
     std::uint64_t generation = 0;
     ImageResourceState state = ImageResourceState::kMissing;
     int width = 0, height = 0;
-    std::vector<std::uint8_t> rgba;
+    // Pending and canonical snapshots have different generations and leases,
+    // but share the immutable pixel allocation.
+    scene::SharedVector<std::uint8_t> rgba;
     std::string diagnostic;
     std::string mimeType;
     std::shared_ptr<void> pendingLease;
+};
+struct PreparedImage final {
+    std::shared_ptr<const std::vector<std::uint8_t>> bytes;
+    std::shared_ptr<const DecodedImage> decoded;
+    std::string contentHash;
 };
 class ImageResourceResolver final {
   public:
@@ -28,13 +36,17 @@ class ImageResourceResolver final {
     ~ImageResourceResolver();
     [[nodiscard]] static std::optional<std::size_t> decodedRgbaBytes(std::span<const std::uint8_t>);
     // Private derived preview custody. Never registers a canonical manifest.
-    bool retainPending(semantic::ResourceId,std::shared_ptr<const std::vector<std::uint8_t>>,std::shared_ptr<void> lease);
+    [[nodiscard]] PreparedImage prepare(semantic::ResourceId, const std::vector<std::uint8_t>&, std::string hash);
+    [[nodiscard]] bool adopt(const PreparedImage&);
+    bool retainPending(const PreparedImage&, std::shared_ptr<void> lease);
+    [[nodiscard]] const PreparedImage* pending(semantic::ResourceId) const noexcept;
     void releasePending(semantic::ResourceId)noexcept;
     [[nodiscard]] std::shared_ptr<const DecodedImage> resolve(semantic::ResourceId id);
     [[nodiscard]] sk_sp<SkImage> resolveSkImage(semantic::ResourceId id);
     [[nodiscard]] std::uint64_t decodeCount() const;
     [[nodiscard]] std::uint64_t imageBuildCount() const;
   private:
+    [[nodiscard]] std::shared_ptr<DecodedImage> decode(semantic::ResourceId, const runtime::EncodedResource&);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

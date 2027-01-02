@@ -769,7 +769,8 @@ class CanvasEditingRuntime : public interaction::SemanticReadPort,
   }
   void refreshResourceManifestServices() noexcept;
   void setManagedTextDefault(semantic::ResourceId font) noexcept;
-  [[nodiscard]] bool refreshResourceDerivedState(bool restoredResourcesReady = false) noexcept;
+  [[nodiscard]] bool refreshResourceDerivedState(bool restoredResourcesReady = false,
+      std::span<const foundation::ObjectId> changedImages = {}) noexcept;
   [[nodiscard]] std::uint64_t canonicalFrameCount() const noexcept {
     return canonicalFrameCount_;
   }

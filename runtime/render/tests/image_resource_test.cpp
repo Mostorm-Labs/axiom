@@ -92,12 +92,28 @@ int main(int argc, char** argv) {
       runtime::MemoryResourceProvider absent;ImageResourceResolver pending(absent);
       const auto source=resources.resolve(image.resource_id.value).bytes;
       auto lease=std::make_shared<int>(1);
-      assert(pending.retainPending(image.resource_id,source,lease));
-      assert(pending.retainPending(image.resource_id,source,lease));
+      const auto prepared = pending.prepare(image.resource_id, *source, "fixture");
+      assert(pending.retainPending(prepared, lease));
+      assert(pending.retainPending(prepared, lease));
       pending.releasePending(image.resource_id);
       assert(pending.resolve(image.resource_id)->state==ImageResourceState::kReady);
       pending.releasePending(image.resource_id);
       assert(pending.resolve(image.resource_id)->state==ImageResourceState::kMissing);
+      assert(pending.retainPending(prepared, lease));
+      const auto* held = pending.pending(image.resource_id);
+      assert(held && !pending.adopt(*held));
+      auto preview = pending.resolve(image.resource_id);
+      std::weak_ptr<void> previewBudget = lease;
+      lease.reset();
+      absent.publishShared(image.resource_id.value, held->bytes);
+      assert(pending.adopt(*held));
+      pending.releasePending(image.resource_id);
+      const auto committed = pending.resolve(image.resource_id);
+      assert(committed->generation == absent.resolve(image.resource_id.value).generation);
+      assert(committed->rgba.data() == preview->rgba.data() && pending.decodeCount() == 1);
+      assert(!previewBudget.expired() && !committed->pendingLease);
+      preview.reset();
+      assert(previewBudget.expired());
     }
     const auto first = resolver.resolve(image.resource_id);
     const auto second = resolver.resolve(image.resource_id);
@@ -156,8 +172,7 @@ int main(int argc, char** argv) {
     assert(render(image).rgba == cropped.rgba);
 
     // Navigation tiles must use the same image resolver as the exact path.
-    // This currently fails because the tile renderer only receives text
-    // resources and silently skips ImageReferenceCommand.
+    // An unrelated publication must leave completed cells in place.
     const auto navigationResource = foundation::ObjectId::fromUint64(43);
     resources.publish(navigationResource, bytes);
     auto navigationImage = image;
@@ -183,8 +198,12 @@ int main(int argc, char** argv) {
     assert(!pending);
     assert(resolver.decodeCount() == beforeNavigationDecodes + 1);
     const auto beforeRevisionRefresh = resolver.decodeCount();
+    navigation.invalidateImages({&image.resource_id.value, 1});
+    assert(navigation.renderNavigation(provider, {1.0F, -1.0F, 0.0F}, frame,
+        navigationQuery).code == BackendSubmissionCode::kAccepted);
+    assert(resolver.decodeCount() == beforeRevisionRefresh);
     resources.publish(navigationResource, {1, 2, 3});
-    navigation.setImageResolver(&resolver);
+    navigation.invalidateImages({&navigationResource, 1});
     pending = true;
     for (unsigned attempt = 0; attempt < 128 && pending; ++attempt) {
         const auto result = navigation.renderNavigation(

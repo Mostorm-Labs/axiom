@@ -177,6 +177,19 @@ void SkiaNavigationTiles::retainTilesOutsideEdit(std::uint64_t beforeSemantic, s
     }
 }
 
+void SkiaNavigationTiles::invalidateImages(std::span<const foundation::ObjectId> ids) noexcept {
+    const auto affected = [&](const auto& sources) {
+        return sources && std::any_of(sources->entries.begin(), sources->entries.end(), [&](const auto& e) {
+            const auto* image = std::get_if<ImageReferenceCommand>(&e.command);
+            return image && std::find(ids.begin(), ids.end(), image->content.get().resource_id.value) != ids.end();
+        });
+    };
+    if (job_ && affected(job_->sources)) cancelJob(job_);
+    if (refinement_ && affected(refinement_->sources)) cancelJob(refinement_);
+    if (std::erase_if(tiles_, [&](const auto& pair) { return affected(pair.second.sources); }))
+        dirty_ = true;
+}
+
 void SkiaNavigationTiles::cancelJob(std::unique_ptr<Job>& job){
     NS_IF(++ns::state.row->transitions);
     if(job){(void)scheduler_.cancel(job->id,1);++work.cancelledJobs;work.discardedKnotSteps+=job->steps;}

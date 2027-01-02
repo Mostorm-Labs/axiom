@@ -473,6 +473,7 @@ std::string RichTextLayoutService::fontFamilyName(foundation::ObjectId id) {
 #endif
 }
 void RichTextLayoutService::clearFonts() noexcept {
+    ++impl_->counters.fontClears;
     impl_->descriptors.clear();
     impl_->display = {};
     impl_->shapeMeasurements = {};

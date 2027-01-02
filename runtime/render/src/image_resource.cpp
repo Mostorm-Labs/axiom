@@ -13,7 +13,7 @@ struct ImageResourceResolver::Impl final {
     std::map<foundation::ObjectId, std::shared_ptr<const DecodedImage>> decoded;
     struct RasterEntry final { std::uint64_t generation = 0; sk_sp<SkImage> image; };
     std::map<foundation::ObjectId, RasterEntry> rasterImages;
-    struct Pending {std::shared_ptr<const std::vector<std::uint8_t>> bytes;std::vector<std::shared_ptr<void>> leases;};
+    struct Pending { PreparedImage image; std::vector<std::shared_ptr<void>> leases; };
     std::map<foundation::ObjectId,Pending> pending;
     std::uint64_t decodes = 0;
     std::uint64_t imageBuilds = 0;
@@ -30,27 +30,86 @@ std::optional<std::size_t> ImageResourceResolver::decodedRgbaBytes(std::span<con
  const auto w=codec->dimensions().width(),h=codec->dimensions().height();if(w<=0||h<=0||std::uint64_t(w)*h>67108864U)return {};
  return std::size_t(w)*std::size_t(h)*4U;
 }
-bool ImageResourceResolver::retainPending(semantic::ResourceId id,std::shared_ptr<const std::vector<std::uint8_t>> bytes,std::shared_ptr<void> lease){
- if(!bytes||!lease)return false;
- if(auto found=impl_->pending.find(id.value);found!=impl_->pending.end()){if(*found->second.bytes!=*bytes||found->second.leases.size()>=8)return false;found->second.leases.push_back(std::move(lease));return true;}
- if(impl_->pending.size()>=8)return false;impl_->pending.emplace(id.value,Impl::Pending{std::move(bytes),{std::move(lease)}});return true;
+const PreparedImage* ImageResourceResolver::pending(semantic::ResourceId id) const noexcept {
+    const auto found = impl_->pending.find(id.value);
+    return found == impl_->pending.end() ? nullptr : &found->second.image;
 }
-void ImageResourceResolver::releasePending(semantic::ResourceId id)noexcept{
- const auto found=impl_->pending.find(id.value);if(found==impl_->pending.end())return;
- if(found->second.leases.size()>1){found->second.leases.pop_back();return;}
- // Drop derived buffers before releasing their final budget lease.
- impl_->decoded.erase(id.value);impl_->rasterImages.erase(id.value);impl_->pending.erase(found);
+
+PreparedImage ImageResourceResolver::prepare(semantic::ResourceId id,
+        const std::vector<std::uint8_t>& bytes, std::string hash) {
+    const auto current = impl_->provider.resolve(id.value);
+    if (current.bytes && *current.bytes == bytes)
+        return {current.bytes, resolve(id), std::move(hash)};
+    if (const auto* held = pending(id); held && *held->bytes == bytes)
+        return *held;
+    auto owned = std::make_shared<const std::vector<std::uint8_t>>(bytes);
+    return {owned, decode(id, {0, owned}), std::move(hash)};
 }
+
+bool ImageResourceResolver::retainPending(const PreparedImage& image, std::shared_ptr<void> lease) {
+    if (!image.bytes || !image.decoded || image.decoded->state != ImageResourceState::kReady || !lease)
+        return false;
+    const auto id = image.decoded->resourceId.value;
+    if (auto found = impl_->pending.find(id); found != impl_->pending.end()) {
+        if (found->second.image.bytes != image.bytes || found->second.leases.size() >= 8) return false;
+        found->second.leases.push_back(std::move(lease));
+        return true;
+    }
+    if (impl_->pending.size() >= 8) return false;
+    auto preview = std::make_shared<DecodedImage>(*image.decoded);
+    preview->pendingLease = lease;
+    preview->generation = UINT64_MAX;
+    impl_->pending.emplace(id, Impl::Pending{{image.bytes, preview, image.contentHash}, {std::move(lease)}});
+    return true;
+}
+
+void ImageResourceResolver::releasePending(semantic::ResourceId id) noexcept {
+    const auto found = impl_->pending.find(id.value);
+    if (found == impl_->pending.end()) return;
+    if (found->second.leases.size() > 1) {
+        found->second.leases.pop_back();
+        return;
+    }
+    // Outstanding display lists retain their own preview snapshot and lease.
+    // Never discard the canonical generation published by the FIFO head.
+    const auto raster = impl_->rasterImages.find(id.value);
+    if (raster != impl_->rasterImages.end() && raster->second.generation == UINT64_MAX)
+        impl_->rasterImages.erase(raster);
+    impl_->pending.erase(found);
+}
+
+bool ImageResourceResolver::adopt(const PreparedImage& image) {
+    if (!image.bytes || !image.decoded || image.decoded->state != ImageResourceState::kReady) return false;
+    const auto id = image.decoded->resourceId.value;
+    const auto published = impl_->provider.resolve(id);
+    if (published.bytes != image.bytes) return false;
+    auto canonical = std::make_shared<DecodedImage>(*image.decoded);
+    canonical->generation = published.generation;
+    canonical->pendingLease.reset();
+    impl_->rasterImages.erase(id);
+    impl_->decoded[id] = std::move(canonical);
+    return true;
+}
+
 std::shared_ptr<const DecodedImage> ImageResourceResolver::resolve(semantic::ResourceId id) {
-    auto resource = impl_->provider.resolve(id.value);
-    if(!resource.bytes)if(const auto pending=impl_->pending.find(id.value);pending!=impl_->pending.end())resource={UINT64_MAX,pending->second.bytes};
+    const auto resource = impl_->provider.resolve(id.value);
+    if (!resource.bytes) {
+        if (const auto* preview = pending(id)) {
+            impl_->decoded.erase(id.value);
+            return preview->decoded;
+        }
+    }
     const auto found = impl_->decoded.find(id.value);
-    if (found != impl_->decoded.end() && found->second->generation == resource.generation) return found->second;
-    // Retire the old raster even when the new generation is missing or invalid.
+    if (found != impl_->decoded.end() && found->second->generation == resource.generation)
+        return found->second;
     impl_->rasterImages.erase(id.value);
+    return impl_->decoded[id.value] = decode(id, resource);
+}
+
+std::shared_ptr<DecodedImage> ImageResourceResolver::decode(semantic::ResourceId id,
+        const runtime::EncodedResource& resource) {
     auto result = std::make_shared<DecodedImage>();
     result->resourceId = id;
-    if(resource.generation==UINT64_MAX)if(const auto pending=impl_->pending.find(id.value);pending!=impl_->pending.end())result->pendingLease=std::make_shared<std::vector<std::shared_ptr<void>>>(pending->second.leases);
     result->generation = resource.generation;
     result->diagnostic = "image-resource-missing";
     if (resource.bytes && !resource.bytes->empty()) {
@@ -79,7 +138,6 @@ std::shared_ptr<const DecodedImage> ImageResourceResolver::resolve(semantic::Res
             } else result->rgba.clear();
         }
     }
-    impl_->decoded[id.value] = result;
     return result;
 }
 

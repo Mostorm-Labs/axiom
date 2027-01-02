@@ -75,6 +75,50 @@ void regionCapacityAndSourceOwnership() {
     const auto rebound = pool.getMasks(masks, foreign, true);
     require(rebound && rebound != mask, "mask not admitted under the new budget");
 }
+void imageDamage() {
+    render::RenderGroupManager manager;
+    const WorldRect clip{0, 0, 100, 100};
+    auto image = source();
+    semantic::ImageContent content;
+    content.resource_id = semantic::ResourceId{ObjectId::fromUint64(7)};
+    content.width = content.height = content.intrinsic_width = content.intrinsic_height = 20;
+    image.record.kind = semantic::ObjectKind::kImage;
+    image.record.content = content;
+    image.record.visualBounds = image.record.geometryBounds = image.record.worldBounds;
+    image.command = render::ImageReferenceCommand{content};
+    image.contributesPixels = true;
+    std::vector<render::ReferenceTraversalEntry> entries{image};
+    auto unrelated = source();
+    unrelated.record.objectId = ObjectId::fromUint64(2);
+    entries.push_back(unrelated);
+    (void)manager.update(entries, clip, 1, true);
+    auto added = image;
+    added.record.objectId = ObjectId::fromUint64(3);
+    entries.insert(entries.begin() + 1, added);
+    const auto insert = manager.update(entries, clip, 1, true);
+    require(insert.local.bounded && insert.local.imageOnly && insert.local.imageCount == 1 &&
+            insert.contributions.size() == 1 && insert.contributions.front().objectId == added.record.objectId,
+            "image insertion damaged unchanged higher sources");
+    const auto before = manager.find(unrelated.record.objectId)->revisions;
+    const auto id = content.resource_id.value;
+    require(manager.invalidateImages({&id, 1}), "image references were lost");
+    const auto changed = manager.update(entries, clip, 1, true);
+    require(changed.contributions.size() == 2 && changed.local.imageOnly && changed.local.imageCount == 4 &&
+            manager.find(unrelated.record.objectId)->revisions == before,
+            "publication must invalidate only the two image references");
+    entries.erase(entries.begin() + 1);
+    const auto remove = manager.update(entries, clip, 1, true);
+    require(remove.contributions.size() == 1 && remove.local.imageOnly && remove.local.imageCount == 1,
+            "removing a repeated image lost the underlying source");
+    added.record.transform.tx = 10;
+    added.record.worldBounds = {10, 0, 30, 20};
+    entries.insert(entries.begin() + 1, added);
+    const auto shifted = manager.update(entries, clip, 1, true);
+    require(shifted.local.bounded && shifted.local.imageOnly && shifted.local.imageCount == 1 &&
+            shifted.local.imageBounds[0] == added.record.worldBounds, "changed pose lost image damage");
+    std::reverse(entries.begin(), entries.end());
+    require(!manager.update(entries, clip, 1, true).local.bounded, "reorder was accepted as local");
+}
 void revisions(){
     render::RenderGroupManager manager;auto value=source();const WorldRect clip{0,0,100,100};
     require(manager.update({&value,1},clip,1).contributions.size()==1,"new source not damaged");
@@ -119,4 +163,4 @@ void revisions(){
     require(huge.revisions.content==base.content&&huge.revisions.transform==base.transform+1,"group transform rebuilt children");
 }
 }
-int main(){try{damage();regionCapacityAndSourceOwnership();revisions();std::cout<<"Render-owned old/new damage and dependency revisions agree\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{damage();regionCapacityAndSourceOwnership();imageDamage();revisions();std::cout<<"Render-owned old/new damage and dependency revisions agree\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

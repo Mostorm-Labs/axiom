@@ -2,6 +2,7 @@
 #include "canvas/render/render_group.hpp"
 #include "canvas/render/reference_draw_list.hpp"
 #include "canvas/render/damage_tracker.hpp"
+#include <array>
 #include <unordered_map>
 #include <optional>
 #include <vector>
@@ -20,6 +21,11 @@ class RenderGroupManager final {
     struct LocalDamage final {
         bool bounded=false;
         std::optional<foundation::WorldRect> bounds;
+        bool imageOnly = false;
+        // The same footprint limit used for local damage. Keep disjoint
+        // old/new references separate so ink between them stays untouched.
+        std::array<foundation::WorldRect, 64> imageBounds{};
+        std::size_t imageCount = 0;
     };
     struct Update final {
         std::vector<VisualContributionDelta> contributions;
@@ -38,9 +44,10 @@ class RenderGroupManager final {
     [[nodiscard]] Update update(std::span<const ReferenceTraversalEntry> entries,
         const foundation::WorldRect& clip, std::uint64_t resourceEpoch, bool trackLocalDamage = false);
     [[nodiscard]] const RenderGroup* find(foundation::ObjectId id) const noexcept;
+    [[nodiscard]] bool invalidateImages(std::span<const foundation::ObjectId>) noexcept;
     void clear() noexcept {entries_.clear();}
   private:
-    struct Entry {RenderGroup group;ReferenceTraversalEntry source;std::size_t ordinal=0;std::uint64_t resourceEpoch=0;};
+    struct Entry {RenderGroup group;ReferenceTraversalEntry source;std::size_t ordinal=0;std::uint64_t resourceEpoch=0;bool resourceInvalid=false;};
     std::unordered_map<foundation::ObjectId,Entry,foundation::ObjectIdHash> entries_;
     foundation::WorldRect clip_{};
 };

@@ -54,34 +54,62 @@ bool validImage(const semantic::ObjectRecord* object) noexcept {
 }
 }  // namespace
 
-ImageCommandReceipt CanvasRuntimeFacade::registerImageBytes(
-    const std::vector<std::uint8_t>& bytes, const std::string& mimeType, bool commit) {
-  if (composition_ == nullptr || bytes.empty()) return rejected(ImageFailureReason::kInvalidRequest);
-#if defined(CANVAS_RENDER_HAS_SKIA)
-  // Validate the whole encoded file before changing the bound Manifest.
+ImageCommandReceipt CanvasRuntimeFacade::prepareImage(const std::vector<std::uint8_t>& bytes,
+    const std::string& mimeType, semantic::ResourceId requested, render::PreparedImage& image) {
+  if (bytes.empty()) return rejected(ImageFailureReason::kInvalidRequest);
+  if (!runtime_.imageResolver_) return rejected(ImageFailureReason::kNotReady);
   const auto digest = semantic::internal::sha256(bytes);
   std::string hash = "sha256:";
   constexpr char hex[] = "0123456789abcdef";
   for (const auto b : digest) { hash += hex[b >> 4U]; hash += hex[b & 15U]; }
-  foundation::ObjectId id{};
-  std::copy_n(digest.begin(), id.bytes.size(), id.bytes.begin());
-  if (id.isZero()) id.bytes.back() = 1;
-  MemoryResourceProvider candidate;
-  candidate.publish(id, bytes);
-  render::ImageResourceResolver decoder(candidate);
-  const auto decoded = decoder.resolve(semantic::ResourceId{id});
-  if (decoded->state != render::ImageResourceState::kReady)
+  auto id = requested.value;
+  if (id.isZero()) {
+    std::copy_n(digest.begin(), id.bytes.size(), id.bytes.begin());
+    if (id.isZero()) id.bytes.back() = 1;
+  }
+  const auto* entry = composition_->resources().find(id);
+  if (!entry && !requested.value.isZero()) return rejected(ImageFailureReason::kUnknownResource);
+  if (entry && (entry->resource_kind != semantic::ResourceKind::kImage ||
+                entry->content_hash != hash || entry->byte_length != bytes.size()))
+    return rejected(ImageFailureReason::kResourceRejected);
+
+  // Decode every new file fully before admitting it, including explicit-resource
+  // requests. Only byte-identical, already decoded resources may skip the codec.
+  image = runtime_.imageResolver_->prepare(semantic::ResourceId{id}, bytes, std::move(hash));
+  const auto& decoded = *image.decoded;
+  if (decoded.state != render::ImageResourceState::kReady)
     return rejected(ImageFailureReason::kDecodeFailed);
-  if (decoded->mimeType.empty()) return rejected(ImageFailureReason::kUnsupportedFormat);
-  if (!mimeType.empty() && decoded->mimeType != mimeType)
+  if (decoded.mimeType.empty()) return rejected(ImageFailureReason::kUnsupportedFormat);
+  if (!mimeType.empty() && decoded.mimeType != mimeType)
     return rejected(ImageFailureReason::kMimeMismatch);
-  if (const auto* existing = composition_->resources().find(id)) {
-    if (existing->content_hash != hash || existing->resource_kind != semantic::ResourceKind::kImage)
-      return rejected(ImageFailureReason::kResourceRejected);
-  } else if (commit) {
+  ImageCommandReceipt result{};
+  result.state = ImageCommandState::kApplied;
+  result.reason = ImageFailureReason::kNone;
+  result.content.resource_id = decoded.resourceId;
+  result.content.intrinsic_width = decoded.width;
+  result.content.intrinsic_height = decoded.height;
+  return result;
+}
+
+bool CanvasRuntimeFacade::publishImage(const render::PreparedImage& image, bool registerResource) {
+  const auto& decoded = image.decoded;
+  const auto id = decoded->resourceId.value;
+  if (composition_->notifications_.size() >= 256U) return false;
+  const bool newImage = registerResource && !composition_->resources().find(id);
+  bool firstUse = false;
+  if (newImage) {
+    // A remote object may have arrived before its manifest. In that case
+    // the old placeholder must be repainted, even for a matching local Insert.
+    if (runtime_.sceneCoordinator_) {
+      const auto records = runtime_.sceneCoordinator_->runtimeScene().records();
+      firstUse = std::none_of(records.begin(), records.end(), [&](const auto& record) {
+        if (record.kind != semantic::ObjectKind::kImage) return false;
+        const auto* prior = std::get_if<semantic::ImageContent>(&record.content.get());
+        return prior && prior->resource_id.value == id;
+      });
+    }
     const auto& manifest = composition_->resources().manifest;
-    if (manifest.manifest_revision == std::numeric_limits<std::uint64_t>::max())
-      return rejected(ImageFailureReason::kResourceRejected);
+    if (manifest.manifest_revision == std::numeric_limits<std::uint64_t>::max()) return false;
     const auto varint = [](std::vector<std::uint8_t>& out, std::uint32_t value) {
       do { const auto b = static_cast<std::uint8_t>(value & 127U); value >>= 7U;
         out.push_back(static_cast<std::uint8_t>(b | (value ? 128U : 0U))); } while (value);
@@ -93,22 +121,19 @@ ImageCommandReceipt CanvasRuntimeFacade::registerImageBytes(
     semantic::UpdateResourceManifestOp update{};
     update.expected_manifest_revision = manifest.manifest_revision;
     update.upserts.push_back({semantic::ResourceId{id}, semantic::ResourceKind::kImage,
-        1, hash, bytes.size(), 1, 0, std::move(metadata)});
+        1, image.contentHash, image.bytes->size(), 1, 0, std::move(metadata)});
     update.expectations.push_back({semantic::ResourceId{id}, semantic::ResourceExpectationState::kNeverUsed, 0});
     const semantic::Operation operation{runtime_.allocateOperationId(), runtime_.textDocument(), 1, 1, update};
     if (!runtime_.applyResourceManifestOperation(operation))
-      return rejected(ImageFailureReason::kResourceRejected);
-    (void)runtime_.recoverHistoryScene();
+      return false;
   }
-  ImageCommandReceipt result{};
-  result.state = ImageCommandState::kApplied; result.reason = ImageFailureReason::kNone;
-  result.content.resource_id = semantic::ResourceId{id};
-  result.content.intrinsic_width = decoded->width; result.content.intrinsic_height = decoded->height;
-  return result;
-#else
-  (void)mimeType; (void)commit;
-  return rejected(ImageFailureReason::kNotReady);
-#endif
+  const auto token = composition_->currentResourceToken(id);
+  if (!token || !composition_->publishResourceData(*token, image.bytes, false, &image, firstUse) ||
+      !composition_->ownerPump()) return false;
+  const auto receipt = composition_->resourceReceipt(id);
+  return receipt && receipt->state == ResourceBindingState::kBytesValidated &&
+      receipt->providerGeneration == composition_->provider_->resolve(id).generation &&
+      composition_->imageResourceDecodeReady(id);
 }
 
 ImageCommandReceipt CanvasRuntimeFacade::importImage(const ImageImportRequest& request) {
@@ -116,33 +141,12 @@ ImageCommandReceipt CanvasRuntimeFacade::importImage(const ImageImportRequest& r
   if (composition_ == nullptr || !composition_->canMutate() || runtime_.closed() || !runtime_.surface().available)
     return rejected(ImageFailureReason::kNotReady);
   if (imageCrop_) return rejected(ImageFailureReason::kInvalidCropSession);
-  if(runtime_.pendingLocalEnabled()){
-    if(runtime_.pendingHistoryBarrier()||request.bytes.empty()||request.bytes.size()>16U*1024U*1024U)return rejected(ImageFailureReason::kNotReady);
-    const auto decodedBytes=render::ImageResourceResolver::decodedRgbaBytes(request.bytes);if(!decodedBytes)return rejected(ImageFailureReason::kDecodeFailed);
-    // RGBA, retained SkImage copy, decoder staging and encoded copies all live
-    // under the same existing aggregate owner budget before decode starts.
-    auto quota=runtime_.skiaRenderer_.reserveCpuPendingMetadata(*decodedBytes*3+request.bytes.size()*4+65536);if(!quota)return rejected(ImageFailureReason::kResourceRejected);
-    const auto registered=registerImageBytes(request.bytes,request.mimeType,false);if(registered.state!=ImageCommandState::kApplied)return registered;
-    auto prepared=request;
-    prepared.objectId=request.objectId.isZero()?runtime_.allocateTextIdentity():request.objectId;
-    prepared.intrinsicWidth=registered.content.intrinsic_width;prepared.intrinsicHeight=registered.content.intrinsic_height;
-    if(prepared.width<=0&&prepared.height<=0){const auto scale=std::min({1.0,480.0/prepared.intrinsicWidth,360.0/prepared.intrinsicHeight});prepared.width=std::max(32.0,prepared.intrinsicWidth*scale);prepared.height=prepared.width*prepared.intrinsicHeight/prepared.intrinsicWidth;}
-    if(prepared.centerInViewport){const auto center=runtime_.viewToContent(runtime_.surface().logicalWidth*.5F,runtime_.surface().logicalHeight*.5F);prepared.transform.tx=center.first-prepared.width*.5;prepared.transform.ty=center.second-prepared.height*.5;prepared.centerInViewport=false;}
-    semantic::ObjectRecord object;object.id=prepared.objectId;object.kind=semantic::ObjectKind::kImage;object.kind_version=1;object.transform=prepared.transform;object.placement=prepared.placement;object.placement.order_key=semantic::OrderKey{{254,255,128}};object.content=semantic::ImageContent{registered.content.resource_id,prepared.intrinsicWidth,prepared.intrinsicHeight,prepared.sourceRect,prepared.contentMode,prepared.width,prepared.height};
-    auto order = runtime_.semanticObjects_.lastChildOrderBytes(object.placement.parent_id);
-    const auto pendingValues=runtime_.pendingLocalValue();for(const auto& intent:pendingValues.intents)for(const auto id:intent.objects)if(const auto* existing=runtime_.pendingObject(id);existing&&existing->placement.parent_id==object.placement.parent_id&&(order.empty()||semantic::OrderKey(order)<existing->placement.order_key))order.assign(existing->placement.order_key.bytes().begin(),existing->placement.order_key.bytes().end());
-    if (!interaction::nextSiblingOrderKey(order)) return rejected(ImageFailureReason::kObjectRejected);
-    object.placement.order_key = semantic::OrderKey(std::move(order));
-    prepared.placement = object.placement;
-    if(!runtime_.imageResolver_)return rejected(ImageFailureReason::kNotReady);
-    auto retained=std::make_shared<resources::ResourceLease>(std::move(*quota));
-    if(!runtime_.imageResolver_->retainPending(registered.content.resource_id,std::make_shared<const std::vector<std::uint8_t>>(request.bytes),retained))return rejected(ImageFailureReason::kResourceRejected);
-    if(!runtime_.enqueuePendingImage(std::move(prepared),object)){runtime_.imageResolver_->releasePending(registered.content.resource_id);return rejected(ImageFailureReason::kObjectRejected);}
-    ImageCommandReceipt result;result.state=ImageCommandState::kPending;result.pendingSerial=runtime_.lastPendingLocalSerial();result.objectId=object.id;result.content=std::get<semantic::ImageContent>(object.content);result.reason=ImageFailureReason::kNone;return result;
-  }
-  if (request.resourceId.value.isZero()) {
-    if (readTextEditor().phase != TextPhase::kClosed || pendingWork_.load() != 0 ||
-        !runtime_.textReady() || !std::isfinite(request.width) || !std::isfinite(request.height) ||
+  const bool queued = runtime_.pendingLocalEnabled();
+  const bool registerResource = request.resourceId.value.isZero();
+  if (registerResource || queued) {
+    if ((!queued && (readTextEditor().phase != TextPhase::kClosed ||
+                     pendingWork_.load() != 0 || !runtime_.textReady())) ||
+        !std::isfinite(request.width) || !std::isfinite(request.height) ||
         !std::isfinite(request.transform.a) || !std::isfinite(request.transform.b) ||
         !std::isfinite(request.transform.c) || !std::isfinite(request.transform.d) ||
         !std::isfinite(request.transform.tx) || !std::isfinite(request.transform.ty) ||
@@ -150,14 +154,41 @@ ImageCommandReceipt CanvasRuntimeFacade::importImage(const ImageImportRequest& r
         (request.sourceRect && !validRect(*request.sourceRect)) ||
         (!request.objectId.isZero() && runtime_.textRecord(request.objectId)))
       return rejected(ImageFailureReason::kInvalidRequest);
-    const auto registered = registerImageBytes(request.bytes, request.mimeType, false);
-    if (registered.state != ImageCommandState::kApplied) return registered;
-    auto prepared = request;
-    prepared.resourceId = registered.content.resource_id;
+  }
+  std::optional<resources::ResourceLease> quota;
+  if (queued) {
+    if (runtime_.pendingHistoryBarrier() || request.bytes.empty() || request.bytes.size() > 16U * 1024U * 1024U)
+      return rejected(ImageFailureReason::kNotReady);
+    const auto decodedBytes = render::ImageResourceResolver::decodedRgbaBytes(request.bytes);
+    if (!decodedBytes) return rejected(ImageFailureReason::kDecodeFailed);
+    // Preserve the existing aggregate admission bound before allocating pixels.
+    quota = runtime_.skiaRenderer_.reserveCpuPendingMetadata(*decodedBytes * 3 + request.bytes.size() * 4 + 65536);
+    if (!quota) return rejected(ImageFailureReason::kResourceRejected);
+  }
+  render::PreparedImage image;
+  const auto registered = prepareImage(request.bytes, request.mimeType, request.resourceId, image);
+  if (registered.state != ImageCommandState::kApplied) return registered;
+  // The resolver owns the file. Only placement, identity and dimensions travel
+  // through the intent queue and the history preflight.
+  ImageImportRequest prepared{registered.content.resource_id, {}, request.intrinsicWidth,
+      request.intrinsicHeight, request.sourceRect, request.contentMode, request.width, request.height,
+      request.transform, request.placement, request.objectId, {}, request.centerInViewport};
+  if (registerResource || queued) {
     prepared.intrinsicWidth = registered.content.intrinsic_width;
     prepared.intrinsicHeight = registered.content.intrinsic_height;
-    if (prepared.placement.order_key.bytes().empty()) {
+    if (queued || prepared.placement.order_key.bytes().empty()) {
       auto order = runtime_.semanticObjects_.lastChildOrderBytes(prepared.placement.parent_id);
+      if (queued) {
+        const auto pending = runtime_.pendingLocalValue();
+        for (const auto& intent : pending.intents) {
+          for (const auto id : intent.objects) {
+            const auto* prior = runtime_.pendingObject(id);
+            if (prior && prior->placement.parent_id == prepared.placement.parent_id &&
+                (order.empty() || semantic::OrderKey(order) < prior->placement.order_key))
+              order.assign(prior->placement.order_key.bytes().begin(), prior->placement.order_key.bytes().end());
+          }
+        }
+      }
       if (!interaction::nextSiblingOrderKey(order)) return rejected(ImageFailureReason::kObjectRejected);
       prepared.placement.order_key = semantic::OrderKey(std::move(order));
     }
@@ -174,34 +205,49 @@ ImageCommandReceipt CanvasRuntimeFacade::importImage(const ImageImportRequest& r
       prepared.centerInViewport=false;
     }
     if (prepared.objectId.isZero()) prepared.objectId = runtime_.allocateTextIdentity();
-    semantic::ObjectRecord candidate{};
-    candidate.id = prepared.objectId; candidate.kind = semantic::ObjectKind::kImage; candidate.kind_version = 1;
-    candidate.placement = prepared.placement; candidate.transform = prepared.transform;
-    candidate.content = semantic::ImageContent{prepared.resourceId, prepared.intrinsicWidth, prepared.intrinsicHeight,
-        prepared.sourceRect, prepared.contentMode, prepared.width, prepared.height};
-    const semantic::Operation probe{runtime_.allocateOperationId(),runtime_.textDocument(),1,1,semantic::InsertObjectsOp{{candidate}}};
-    if (composition_->notifications_.size() >= 256 ||
-        runtime_.prepareTextOperation(probe).disposition != semantic::PrepareDisposition::kPrepared)
-      return rejected(ImageFailureReason::kObjectRejected);
-    const auto registration = registerImageBytes(request.bytes, request.mimeType);
-    if (registration.state != ImageCommandState::kApplied) return registration;
-    const auto result = importImage(prepared);
-    if (result.state == ImageCommandState::kApplied && (!runtime_.cpuPendingBusy() || runtime_.selectedPrimaryObject()==result.objectId)) {
-      runtime_.selectCreatedObject(result.objectId);
-    }
-    return result;
   }
-  if (request.resourceId.value.isZero() || request.bytes.empty() ||
-      !std::isfinite(request.intrinsicWidth) || !std::isfinite(request.intrinsicHeight) ||
+  if (!queued) return commitImage(prepared, image, registerResource);
+  semantic::ObjectRecord object{};
+  object.id = prepared.objectId;
+  object.kind = semantic::ObjectKind::kImage;
+  object.kind_version = 1;
+  object.placement = prepared.placement;
+  object.transform = prepared.transform;
+  object.content = semantic::ImageContent{prepared.resourceId, prepared.intrinsicWidth,
+      prepared.intrinsicHeight, prepared.sourceRect, prepared.contentMode, prepared.width, prepared.height};
+  auto retained = std::make_shared<resources::ResourceLease>(std::move(*quota));
+  if (!runtime_.imageResolver_->retainPending(image, std::move(retained)))
+    return rejected(ImageFailureReason::kResourceRejected);
+  if (!runtime_.enqueuePendingImage(std::move(prepared), object)) {
+    runtime_.imageResolver_->releasePending(registered.content.resource_id);
+    return rejected(ImageFailureReason::kObjectRejected);
+  }
+  ImageCommandReceipt result;
+  result.state = ImageCommandState::kPending;
+  result.pendingSerial = runtime_.lastPendingLocalSerial();
+  result.objectId = object.id;
+  result.content = std::get<semantic::ImageContent>(object.content);
+  result.reason = ImageFailureReason::kNone;
+  return result;
+}
+
+ImageCommandReceipt CanvasRuntimeFacade::commitPendingImage(const ImageImportRequest& request) {
+  if (!ownerThread() || !composition_ || !composition_->canMutate() || !runtime_.imageResolver_ ||
+      runtime_.closed() || !runtime_.surface().available || imageCrop_ ||
+      readTextEditor().phase != TextPhase::kClosed || pendingWork_.load() != 0 || !runtime_.textReady())
+    return rejected(ImageFailureReason::kNotReady);
+  const auto* image = runtime_.imageResolver_->pending(request.resourceId);
+  if (!image) return rejected(ImageFailureReason::kResourceRejected);
+  // Pin independently of the queue slot across publication callbacks.
+  const auto held = *image;
+  return commitImage(request, held, true);
+}
+
+ImageCommandReceipt CanvasRuntimeFacade::commitImage(const ImageImportRequest& request,
+    const render::PreparedImage& image, bool registerResource) {
+  if (!std::isfinite(request.intrinsicWidth) || !std::isfinite(request.intrinsicHeight) ||
       request.intrinsicWidth <= 0.0 || request.intrinsicHeight <= 0.0)
     return rejected(ImageFailureReason::kInvalidRequest);
-  const auto* entry = composition_->resources().find(request.resourceId.value);
-  if (entry == nullptr) return rejected(ImageFailureReason::kUnknownResource);
-  const auto candidate = EncodedResource{0U,
-      std::make_shared<const std::vector<std::uint8_t>>(request.bytes)};
-  if (!validateResourceBytes(*entry, candidate))
-    return rejected(ImageFailureReason::kResourceRejected);
-
   semantic::ObjectId objectId = request.objectId;
   if (objectId.isZero()) objectId = runtime_.allocateTextIdentity();
   if (objectId.isZero() || runtime_.qualificationObjectRecord(objectId) != nullptr)
@@ -233,11 +279,7 @@ ImageCommandReceipt CanvasRuntimeFacade::importImage(const ImageImportRequest& r
       semantic::InsertObjectsOp{{object}}};
   if (runtime_.prepareTextOperation(forward).disposition != semantic::PrepareDisposition::kPrepared)
     return rejected(ImageFailureReason::kObjectRejected);
-  const auto token = composition_->currentResourceToken(request.resourceId.value);
-  if (!token || !composition_->publishResource(*token, request.bytes))
-    return rejected(ImageFailureReason::kResourceRejected);
-  if (!composition_->ownerPump() || !composition_->imageResourceDecodeReady(request.resourceId.value))
-    return rejected(ImageFailureReason::kResourceRejected);
+  if (!publishImage(image, registerResource)) return rejected(ImageFailureReason::kResourceRejected);
   if (!runtime_.historySceneReady() && !runtime_.recoverHistoryScene())
     return rejected(ImageFailureReason::kObjectRejected);
   if (!runtime_.applyLocalHistoryOperation(
@@ -248,6 +290,8 @@ ImageCommandReceipt CanvasRuntimeFacade::importImage(const ImageImportRequest& r
     return rejected(ImageFailureReason::kObjectRejected);
   }
   (void)composition_->ownerPump();
+  if (registerResource && (!runtime_.cpuPendingBusy() || runtime_.selectedPrimaryObject() == objectId))
+    runtime_.selectCreatedObject(objectId);
   return applied(objectId, runtime_, content, true);
 }
 
@@ -263,14 +307,16 @@ ProgrammaticTextResult CanvasRuntimeFacade::replaceProgrammaticImage(const Image
   if (imageCrop_ || readTextEditor().phase!=TextPhase::kClosed || pendingWork_.load()!=0 || !runtime_.textReady()) {
     result.error=ProgrammaticInkError::kBusy;return result;
   }
-  const auto probe=registerImageBytes(request.bytes,request.mimeType,false);
+  render::PreparedImage image;
+  const auto probe = prepareImage(request.bytes, request.mimeType, {}, image);
   if(probe.state!=ImageCommandState::kApplied)return result;
   const auto& prior=std::get<semantic::ImageContent>(object->content);
   if(probe.content.resource_id==prior.resource_id && probe.content.intrinsic_width==prior.intrinsic_width &&
      probe.content.intrinsic_height==prior.intrinsic_height) {result.error=ProgrammaticInkError::kNone;return result;}
-  auto prepared=request;
-  prepared.content=prior;
-  const auto receipt=replaceImage(prepared);
+  ImageReplaceRequest prepared{};
+  prepared.objectId = request.objectId;
+  prepared.content = prior;
+  const auto receipt = replacePreparedImage(prepared, image);
   if (receipt.state!=ImageCommandState::kApplied || !receipt.historyChanged) return result;
   const auto outcome=runtime_.operationOutcome();
   if (!outcome.applied) return result;
@@ -283,63 +329,47 @@ ImageCommandReceipt CanvasRuntimeFacade::replaceImage(const ImageReplaceRequest&
   if (!ownerThread()) return rejected(ImageFailureReason::kWrongThread);
   if (composition_ == nullptr || !composition_->canMutate()) return rejected(ImageFailureReason::kNotReady);
   if (imageCrop_) return rejected(ImageFailureReason::kInvalidCropSession);
-  if (request.resourceId.value.isZero()) {
-    if (!validImage(runtime_.textRecord(request.objectId)) || !runtime_.textWritable(request.objectId))
-      return rejected(ImageFailureReason::kObjectRejected);
-    if (readTextEditor().phase != TextPhase::kClosed || pendingWork_.load() != 0 ||
-        !runtime_.textReady() || !std::isfinite(request.content.width) || !std::isfinite(request.content.height) ||
-        (request.content.source_rect && !validRect(*request.content.source_rect)))
-      return rejected(ImageFailureReason::kInvalidRequest);
-    const auto registered = registerImageBytes(request.bytes, request.mimeType, false);
-    if (registered.state != ImageCommandState::kApplied) return registered;
-    auto prepared = request; prepared.resourceId = registered.content.resource_id;
-    prepared.content.intrinsic_width = registered.content.intrinsic_width;
-    prepared.content.intrinsic_height = registered.content.intrinsic_height;
-    prepared.content.resource_id = prepared.resourceId;
-    const auto* before = runtime_.textRecord(prepared.objectId);
-    const auto prior = std::get<semantic::ImageContent>(before->content);
-    if (prepared.content.width <= 0) prepared.content.width = prior.width;
-    if (prepared.content.height <= 0) prepared.content.height = prior.height;
-    const semantic::Operation probe{runtime_.allocateOperationId(),runtime_.textDocument(),1,1,
-        semantic::SetImageContentOp{prepared.objectId,prepared.content}};
-    if (composition_->notifications_.size() >= 256 ||
-        runtime_.prepareTextOperation(probe).disposition != semantic::PrepareDisposition::kPrepared)
-      return rejected(ImageFailureReason::kObjectRejected);
-    const auto registration = registerImageBytes(request.bytes, request.mimeType);
-    if (registration.state != ImageCommandState::kApplied) return registration;
-    const auto result = replaceImage(prepared);
-    return result;
-  }
-  const auto* before = runtime_.qualificationObjectRecord(request.objectId);
-  if (!validImage(before) || request.resourceId.value.isZero() || request.bytes.empty())
+  if (!validImage(runtime_.textRecord(request.objectId)) || !runtime_.textWritable(request.objectId))
+    return rejected(ImageFailureReason::kObjectRejected);
+  if (readTextEditor().phase != TextPhase::kClosed || pendingWork_.load() != 0 ||
+      !runtime_.textReady() || !std::isfinite(request.content.width) || !std::isfinite(request.content.height) ||
+      (request.content.source_rect && !validRect(*request.content.source_rect)))
     return rejected(ImageFailureReason::kInvalidRequest);
-  const auto* entry = composition_ == nullptr ? nullptr : composition_->resources().find(request.resourceId.value);
-  if (entry == nullptr) return rejected(ImageFailureReason::kUnknownResource);
-  const auto candidate = EncodedResource{0U,
-      std::make_shared<const std::vector<std::uint8_t>>(request.bytes)};
-  if (!validateResourceBytes(*entry, candidate)) return rejected(ImageFailureReason::kResourceRejected);
+  render::PreparedImage image;
+  const auto prepared = prepareImage(request.bytes, request.mimeType, request.resourceId, image);
+  if (prepared.state != ImageCommandState::kApplied) return prepared;
+  return replacePreparedImage(request, image);
+}
+
+ImageCommandReceipt CanvasRuntimeFacade::replacePreparedImage(
+    const ImageReplaceRequest& request, const render::PreparedImage& image) {
+  const auto* before = runtime_.textRecord(request.objectId);
+  if (!validImage(before)) return rejected(ImageFailureReason::kObjectRejected);
+  const auto prior = std::get<semantic::ImageContent>(before->content);
   semantic::ImageContent next = request.content;
-  next.resource_id = request.resourceId;
-  if (next.width <= 0.0) next.width = std::get<semantic::ImageContent>(before->content).width;
-  if (next.height <= 0.0) next.height = std::get<semantic::ImageContent>(before->content).height;
-  if (next.intrinsic_width <= 0.0) next.intrinsic_width = std::get<semantic::ImageContent>(before->content).intrinsic_width;
-  if (next.intrinsic_height <= 0.0) next.intrinsic_height = std::get<semantic::ImageContent>(before->content).intrinsic_height;
+  next.resource_id = image.decoded->resourceId;
+  const bool registerResource = request.resourceId.value.isZero();
+  if (registerResource) {
+    next.intrinsic_width = image.decoded->width;
+    next.intrinsic_height = image.decoded->height;
+  }
+  if (next.width <= 0.0) next.width = prior.width;
+  if (next.height <= 0.0) next.height = prior.height;
+  if (next.intrinsic_width <= 0.0) next.intrinsic_width = prior.intrinsic_width;
+  if (next.intrinsic_height <= 0.0) next.intrinsic_height = prior.intrinsic_height;
   if (!std::isfinite(next.width) || !std::isfinite(next.height) || next.width <= 0.0 || next.height <= 0.0 ||
       (next.source_rect && !validRect(*next.source_rect))) return rejected(ImageFailureReason::kInvalidRequest);
-  const auto currentToken = composition_ == nullptr
-      ? std::nullopt : composition_->currentResourceToken(request.resourceId.value);
-  if (composition_ == nullptr || !currentToken ||
-      !composition_->publishResource(*currentToken, request.bytes))
-    return rejected(ImageFailureReason::kResourceRejected);
-  if (!composition_->ownerPump() || !composition_->imageResourceDecodeReady(request.resourceId.value))
-    return rejected(ImageFailureReason::kResourceRejected);
+  const auto forwardId = runtime_.allocateOperationId(), inverseId = runtime_.allocateOperationId();
+  const semantic::Operation forward{forwardId, runtime_.textDocument(), 1U, 1U,
+      semantic::SetImageContentOp{request.objectId, next}};
+  if (forwardId.isZero() || inverseId.isZero() ||
+      runtime_.prepareTextOperation(forward).disposition != semantic::PrepareDisposition::kPrepared)
+    return rejected(ImageFailureReason::kObjectRejected);
+  if (!publishImage(image, registerResource)) return rejected(ImageFailureReason::kResourceRejected);
   if (!runtime_.historySceneReady() && !runtime_.recoverHistoryScene())
     return rejected(ImageFailureReason::kObjectRejected);
-  const auto forwardId = runtime_.allocateOperationId(), inverseId = runtime_.allocateOperationId();
-  if (!runtime_.applyLocalHistoryOperation(
-          {forwardId, runtime_.textDocument(), 1U, 1U, semantic::SetImageContentOp{request.objectId, next}},
-          {inverseId, runtime_.textDocument(), 1U, 1U,
-           semantic::SetImageContentOp{request.objectId, std::get<semantic::ImageContent>(before->content)}}))
+  if (!runtime_.applyLocalHistoryOperation(forward,
+          {inverseId, runtime_.textDocument(), 1U, 1U, semantic::SetImageContentOp{request.objectId, prior}}))
     return rejected(ImageFailureReason::kObjectRejected);
   return applied(request.objectId, runtime_, next, true);
 }

@@ -987,6 +987,12 @@ struct SkiaRenderer::NavigationCache final {
             plan.referenceDrawList.viewportClip == foundation::WorldRect{0, 0, metrics.logicalWidth, metrics.logicalHeight} &&
             valid.full(worldBounds());
     }
+    bool sharesRasterPixels(SkSurface& target) const {
+        SkPixmap oldPixels, targetPixels;
+        return !prepared && !context && image && image->peekPixels(&oldPixels) &&
+            target.peekPixels(&targetPixels) && oldPixels.addr() == targetPixels.addr() &&
+            oldPixels.rowBytes() == targetPixels.rowBytes() && oldPixels.info() == targetPixels.info();
+    }
     void drawScenePixels(SkCanvas& canvas) const {
         if (prepared) prepared->markGpuUse();
         (void)lease.markGpuUse();
@@ -1051,6 +1057,30 @@ struct SkiaRenderer::NavigationCache final {
         if(prepared)prepared->markGpuUse();
         (void)lease.markGpuUse();
         return {image.get(),clip,first};
+    }
+    // Only for a complete image-only ledger. Adding the first backdrop or
+    // removing the last can toggle the plan flag without changing how any
+    // surviving mark is composited. Unknown layers still require a cold draw.
+    bool preservesImageInkIsolation(const FramePlan& plan) const {
+        const bool next = internal::requiresInkIsolation(plan);
+        if (inkIsolation == next) return true;
+        for (const auto& entry : plan.referenceDrawList.entries) {
+            const auto& record = entry.record;
+            if (record.placement.parent_id ||
+                !record.properties.entries.empty() || !record.eraseMasks.empty() ||
+                entry.geometryChunked || entry.presentationEraseActive ||
+                !entry.presentationEraseMasks.empty() || entry.presentationOpacity != 1) return false;
+            if (const auto* picture = std::get_if<ImageReferenceCommand>(&entry.command)) {
+                if (record.directDependencies.size() != 1 ||
+                    record.directDependencies.front() != picture->content.get().resource_id.value) return false;
+                continue;
+            }
+            if (!record.directDependencies.empty() || !internal::isInkReference(entry) ||
+                record.transform != semantic::Transform2D{} ||
+                internal::requiresInkEntryIsolation(entry, inkIsolation) !=
+                internal::requiresInkEntryIsolation(entry, next)) return false;
+        }
+        return true;
     }
     std::optional<SkIRect> inkClip(const FramePlan& plan,const foundation::WorldRect& bounds,float pad=4) const {
         if(!bounds.isFiniteAndOrdered())return {};
@@ -2633,6 +2663,45 @@ BackendSubmissionResult SkiaRenderer::renderCanonical(
     const auto retainedAcquisition = cache && navigationCache_ && navigationCache_->usedForAcquisition &&
         navigationCache_->matchesScenePixels(provider, plan, *cache, resourceEpoch_)
         ? navigationCache_ : nullptr;
+    // CPU streaming owns a completed canonical plane even without a Ganesh
+    // recording context. Reclaim it only for a proven image-only transition.
+    // The provider's last display stays intact until preparation completes.
+    auto retired = std::move(retiredImagePlane_);
+    auto& imageSource = retired ? retired : navigationCache_;
+    if (!retainedAcquisition && cache && preparation && !gpuContext && targetInfo.backend == RenderTargetBackend::kRaster &&
+        imageSource && cache->localDamage().bounded && cache->localDamage().imageOnly) {
+        const auto& damage = cache->localDamage();
+        const auto& prior = *imageSource;
+        if (prior.sharesRasterPixels(*acquired.frame.surface)) {
+            // The snapshot aliases the actual destination. Release it before
+            // the resident-crop path writes, avoiding a full copy on write.
+            imageSource.reset();
+        } else if (prior.prepared && prior.prepared->raster && damage.imageCount &&
+            prior.sceneCacheFrame + 1 == cache->frameSequence() && prior.frame &&
+            prior.frame->camera == plan.frame.camera &&
+            (prior.frame->sceneReadToken < plan.frame.sceneReadToken ||
+             (retired && prior.frame->sceneReadToken == plan.frame.sceneReadToken)) &&
+            prior.valid.full(prior.worldBounds()) &&
+            prior.inkReplayBasis(provider, plan, *acquired.frame.surface->getCanvas(), resourceEpoch_) &&
+            prior.preservesImageInkIsolation(plan)) {
+            std::array<SkIRect, std::tuple_size_v<decltype(damage.imageBounds)>> rects;
+            std::size_t count = 0;
+            for (; count < damage.imageCount; ++count) {
+                const auto rect = prior.inkClip(plan, damage.imageBounds[count]);
+                if (!rect) break;
+                rects[count] = *rect;
+            }
+            SkRegion region;
+            if (count == damage.imageCount && region.setRects(rects.data(), int(count)) &&
+                !region.contains(SkIRect::MakeWH(prior.image->width(), prior.image->height()))) {
+                auto backing = prior.prepared->raster;
+                imageSource.reset();
+                // Reader aliases, including navigation fallback, prohibit a
+                // write. In that case leave normal cold preparation in charge.
+                (void)cache->resumeRasterPlane(plan, std::move(backing), region);
+            }
+        }
+    }
     // A full canonical plane and its isolated scratch must fit while the
     // preceding image is still in use. Switch before optional crops consume
     // that headroom, even if the entry count has not reached its limit.
@@ -3390,6 +3459,35 @@ bool SkiaRenderer::setRenderCacheOptions(RenderCacheOptions options) {
     feedbackMisses_.clear();feedbackMissMetadata_.reset();localSelection_.clear();localExact_.reset();cpuPathHandoffs_.clear();eraseQueries_.reset();clearRenderCache();if(resourceBudget_)resourceBudget_->close();gpuRetirements_.reset();resourceBudget_.reset();sourceRetention_.reset();preparedGeometry_.reset();renderCacheOptions_=options;
     return true;
 }
+void SkiaRenderer::invalidateImages(std::span<const foundation::ObjectId> ids) noexcept {
+    if (renderCache_ && renderCache_->invalidateImages(ids) && navigationCache_ &&
+        navigationCache_->prepared && navigationCache_->prepared->raster)
+        retiredImagePlane_ = std::move(navigationCache_);
+    if (navigationTiles_) navigationTiles_->invalidateImages(ids);
+    const auto invalidate = [&](auto& plane) {
+        if (!plane) return;
+        const auto sources = plane->eraseBasis();
+        // Partial feedback and planes without complete source evidence cannot
+        // justify reuse after publication of an existing image.
+        if (sources.size() != plane->capturedEntries || plane->presentation.owner ||
+            std::any_of(sources.begin(), sources.end(), [&](const auto& e) {
+                const auto* image = std::get_if<ImageReferenceCommand>(&e.command);
+                return image && std::find(ids.begin(), ids.end(), image->content.get().resource_id.value) != ids.end();
+            }))
+            plane.reset();
+    };
+    invalidate(navigationCache_);
+    invalidate(navigationFallback_);
+    invalidate(pendingOverview_);
+    invalidate(pendingNavigation_);
+    invalidate(eraseInkSource_);
+    validatedDemand_.reset();
+    overviewPreparation_.reset();
+    partialEraseFrame_.reset();
+    transientDisplay_.reset();
+    discardEraseOverview();
+}
+
 void SkiaRenderer::refreshImageAndFontResources() noexcept {
     refreshImageAndFontResources(nullptr);
 }
@@ -3425,6 +3523,8 @@ void SkiaRenderer::refreshImageAndFontResources(const FrameState* presented) noe
 }
 
 void SkiaRenderer::clearRenderCache() noexcept {
+    retiredImagePlane_.reset();
+    ++executionWork_.fullClears;
     eraseInkSource_.reset();
     validatedDemand_.reset();
     overviewPreparation_.reset();
@@ -3825,6 +3925,7 @@ SelectionGeometryHit SkiaRenderer::intersectSelectionGeometry(const RuntimeScene
     }catch(const std::bad_alloc&){return canvas::render::intersectVisibleSelectionGeometry(record,points);}
 }
 RenderCacheWork SkiaRenderer::renderCacheWork()const noexcept{auto result=renderCache_?renderCache_->work:RenderCacheWork{};internal::copyExecutionCounters(result,executionWork_);
+    result.fullClears=executionWork_.fullClears;
     if(preparedGeometry_){const auto s=preparedGeometry_->statistics();result.preparedBodyBuilds=s.builds;result.preparedBodyHits=s.hits;
         result.preparedIdentityHits=s.identityHits;result.preparedHashBytes=s.fingerprintBytes;result.preparedContentComparisons=s.contentComparisons;
         result.preparedIndexQueries=s.indexLookups;result.preparedNavigationQueries=s.navigationQueries;result.preparedInkQueries=s.retainedInkQueries;

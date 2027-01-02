@@ -16,6 +16,8 @@
 #include <variant>
 #include <unordered_map>
 
+namespace canvas::render { struct PreparedImage; }
+
 namespace canvas::runtime {
 
 class RuntimeCompositionCore;
@@ -174,8 +176,12 @@ class CanvasRuntimeFacade : public RuntimeFacade {
   }
  private:
   struct Binding;
-  [[nodiscard]] ImageCommandReceipt registerImageBytes(
-      const std::vector<std::uint8_t>& bytes, const std::string& mimeType, bool commit = true);
+  [[nodiscard]] ImageCommandReceipt prepareImage(const std::vector<std::uint8_t>&,
+      const std::string&, semantic::ResourceId, render::PreparedImage&);
+  [[nodiscard]] bool publishImage(const render::PreparedImage&, bool registerResource);
+  [[nodiscard]] ImageCommandReceipt commitImage(const ImageImportRequest&, const render::PreparedImage&, bool);
+  [[nodiscard]] ImageCommandReceipt commitPendingImage(const ImageImportRequest&);
+  [[nodiscard]] ImageCommandReceipt replacePreparedImage(const ImageReplaceRequest&, const render::PreparedImage&);
   void imageCropPointer(const input::PointerSample&);
   [[nodiscard]] std::size_t processIngress(std::uint64_t);
   [[nodiscard]] CanvasControlReceipt submitMultiSelection(

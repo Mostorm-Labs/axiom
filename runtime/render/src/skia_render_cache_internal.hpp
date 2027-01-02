@@ -54,7 +54,14 @@ struct V1LayerBatch final {
 
 // Immutable completed pixels shared by exact presentation and navigation.
 // Both aliases retain this one charged allocation; no framebuffer recapture.
+// The completed CPU composite and its existing charge. The SkImage release
+// callback owns a reference until every reader of these pixels is gone.
+struct RasterPlane final : SkRefCnt {
+    sk_sp<SkSurface> surface;
+    resources::ResourceLease pixels;
+};
 struct PreparedFrameImage final {
+    sk_sp<RasterPlane> raster;
     sk_sp<SkImage> image;
     resources::ResourceLease pixels,metadata;
     void markGpuUse()const noexcept{(void)pixels.markGpuUse();}
@@ -157,6 +164,7 @@ class SkiaRenderCache final {
         return streamFrame_ || stagedBodies_ || replayFirst_;
     }
     void stageInkAppend(const FramePlan&) noexcept;
+    bool resumeRasterPlane(const FramePlan&, sk_sp<RasterPlane>, const SkRegion&);
     [[nodiscard]] bool appendedTo(std::uint64_t frame) const noexcept {
         return frame && appendBaseFrame_ && frame>=appendBaseFrame_ && frame<identicalSince_ && sourceAdmission_;
     }
@@ -170,6 +178,13 @@ class SkiaRenderCache final {
                                     bool countSubmissions=false,const SkIRect* patch=nullptr);
     std::shared_ptr<SkiaInkLayers> navigationBodies()const{return inkLayers_;}
     void clear() noexcept;
+    bool invalidateImages(std::span<const foundation::ObjectId> ids) noexcept {
+        if (!groups_.invalidateImages(ids)) return false;
+        admittedPlan_.reset();
+        invalidateStaticScene();
+        resetPreparation("image resource changed");
+        return true;
+    }
     // Entering live erasure changes the useful representation. Retire old
     // complete masked sources before the next GPU epoch pins their leases.
     void releaseMaterialSources(bool releaseWorkSurfaces=true)noexcept;
@@ -226,6 +241,7 @@ class SkiaRenderCache final {
     void updateMaskRegion(const FramePlan&,SkCanvas&,const RenderGroupManager::Update&);
     std::uint64_t appendBaseFrame_=0,identicalSince_=0;
     RenderGroupManager::LocalDamage localDamage_;
+    SkRegion rasterImageClip_;
     // A range ending before the last entry leaves an ordered tail (usually ink)
     // to draw live. With repair, one plane holds the unchanged opaque scene,
     // including the foreground, without a second premultiplied color rounding.

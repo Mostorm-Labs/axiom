@@ -111,6 +111,7 @@ struct LayoutMetrics final {
     std::uint64_t requests = 0, cacheHits = 0, objectLayouts = 0;
     std::uint64_t paragraphLayouts = 0, paragraphCacheHits = 0, fontMaterializations = 0;
     double layoutCpuMs = 0;
+    std::uint64_t fontClears = 0;
 };
 
 // This owner publishes immutable, discardable snapshots. SkParagraph, SkFontMgr

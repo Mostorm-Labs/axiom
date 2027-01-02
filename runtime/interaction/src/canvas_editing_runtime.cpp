@@ -34,6 +34,7 @@ namespace g5 = canvas::foundation::internal::g5;
 #include "canvas/render/direct_reference_source.hpp"
 #include "canvas/render/frame_plan.hpp"
 #include "canvas/render/image_resource.hpp"
+#include "canvas/scene/scene_impact.hpp"
 #include "canvas/render/navigation_sources.hpp"
 
 #include <bit>
@@ -791,7 +792,8 @@ void CanvasEditingRuntime::refreshResourceManifestServices() noexcept {
   (void)refreshResourceDerivedState();
 }
 
-bool CanvasEditingRuntime::refreshResourceDerivedState(bool restoredResourcesReady) noexcept {
+bool CanvasEditingRuntime::refreshResourceDerivedState(bool restoredResourcesReady,
+    std::span<const foundation::ObjectId> changedImages) noexcept {
   if (closed_ || std::this_thread::get_id() != ownerThread_) return false;
   // GLES and WebGL canonical and preview contexts have separate object namespaces.
   // Dropping cached Skia images can delete GL objects immediately, before
@@ -807,12 +809,22 @@ bool CanvasEditingRuntime::refreshResourceDerivedState(bool restoredResourcesRea
   };
   {
     std::lock_guard lock(previewProviderMutex_);
-    if (!refresh(previewProvider_, [&] { previewRenderer_.setImageResolver(imageResolver_); })) return false;
+    if (!refresh(previewProvider_, [&] {
+          if (changedImages.empty()) previewRenderer_.setImageResolver(imageResolver_);
+          else previewRenderer_.invalidateImages(changedImages);
+        })) return false;
   }
   // ResourceProvider generations are external to the semantic Scene. Refresh
   // the renderer-owned resource epoch as well, so retained navigation image
   // tiles cannot outlive a replaced image/font payload.
   if (!refresh(activeSurfaceProvider(), [&] {
+        if (!changedImages.empty()) {
+          skiaRenderer_.invalidateImages(changedImages);
+          // Supersede submissions based on the previous payload without
+          // changing the renderer-wide epoch used by unrelated geometry.
+          markCanonicalPresentationDirty();
+          return;
+        }
         ++presentationResourceEpoch_;
         exactDemand_.reset();
         const auto* provider = activeSurfaceProvider();
@@ -821,7 +833,7 @@ bool CanvasEditingRuntime::refreshResourceDerivedState(bool restoredResourcesRea
                             backend == render::RenderTargetBackend::kD3D12;
         skiaRenderer_.refreshImageAndFontResources(native ? lastPresentedCanonicalFrameState_.get() : nullptr);
       })) return false;
-  if (sceneCoordinator_ != nullptr && textLayoutService_ != nullptr) {
+  if (changedImages.empty() && sceneCoordinator_ != nullptr && textLayoutService_ != nullptr) {
     const auto refreshed = sceneCoordinator_->refreshTextResources();
     if (!refreshed) return false;
   }
@@ -3077,9 +3089,9 @@ semantic::ApplyResult CanvasEditingRuntime::applyExternalOperation(
         result.commit_record->after_generation, view, &result.commit_record->change_set);
     (void)sceneCoordinator_->apply(*sceneCompiler_, input);
     observeApplied(operation, result);
-    if (operation.kind() == semantic::OperationKind::kUpdateResourceManifest) {
+    if (operation.kind() == semantic::OperationKind::kUpdateResourceManifest &&
+        !scene::imageManifestOnly(result.commit_record->change_set))
       refreshResourceManifestServices();
-    }
     canonicalPresentationDirty_ = true;
   }
   return result;
@@ -3340,7 +3352,10 @@ bool CanvasEditingRuntime::applyResourceManifestOperation(const semantic::Operat
   }
   observeApplied(operation, applied);
   ++submittedOperationCount_;
-  refreshResourceManifestServices();
+  // Image dimensions and crop come from ImageContent. The manifest introduces
+  // no painted pixels until the corresponding provider publication or Insert.
+  if (!applied.commit_record || !scene::imageManifestOnly(applied.commit_record->change_set))
+    refreshResourceManifestServices();
   canonicalPresentationDirty_ = true;
   return true;
 }
