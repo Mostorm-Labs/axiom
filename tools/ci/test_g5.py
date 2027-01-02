@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from tools.ci import checked_ctest, g5, impact, target_checks, targets
+from tools.ci import checked_ctest, g5, g5_modes, impact, target_checks, targets
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,7 +18,7 @@ class Routes(unittest.TestCase):
     def test_render_inputs_survive_the_no_mac_projection(self):
         for path in ("runtime/render/src/skia_renderer.cpp", "runtime/interaction/src/canvas_partial_erase.cpp",
                      "runtime/render/tests/temporary_retirement_wait_test.cpp", "runtime/render/CMakeLists.txt",
-                     "verification/fixtures/g5/ur2b/finite-range-r1/finite-0.axsnap", "tools/ci/g5.py"):
+                     "verification/fixtures/g5/ur2b/finite-range-r1/finite-0.axsnap", "tools/ci/g5.py", "tools/ci/g5_modes.py"):
             with self.subTest(path=path):
                 plan = impact.pr_dispatch(dict(selected=["web"], targets=[], reasons=[dict(path=path)]))
                 self.assertEqual(plan["targets"], ["g5-linux", "g5-windows"])
@@ -74,6 +74,13 @@ class Routes(unittest.TestCase):
         self.assertTrue({"G5NavigationMaskReuse_filled", "G5NavigationMaskRepair_repair-interleaved",
                          "G5TemporaryRetirementSafety"} <= g5.APPLE.keys() - g5.HEADLESS.keys())
 
+    def test_each_required_name_survives_independently_of_cmake_and_driver_map(self):
+        for lane, cases in (("linux", g5.CPU), ("windows", g5.HEADLESS), ("apple", g5.APPLE)):
+            g5_modes.require_suite(lane, cases)
+            for removed in cases:
+                with self.subTest(lane=lane, removed=removed), self.assertRaisesRegex(ValueError, removed):
+                    g5_modes.require_suite(lane, {k: v for k, v in cases.items() if k != removed})
+
     def test_capabilities(self):
         self.assertTrue({"G5GpuRetirementContract", "G5TileWork", "G5UR2CAtomicRecovery"} <= g5.CPU.keys())
         self.assertTrue(g5.CPU.keys() < g5.HEADLESS.keys())
@@ -107,6 +114,26 @@ class Execution(unittest.TestCase):
                 self.assertEqual(run.call_args.args[-1], "axiom_tile_work_tests")
         with self.assertRaises(ValueError):
             target_checks.ctests(Path("."), {})
+
+    def test_complete_modes_include_paths_and_arguments_in_order(self):
+        base = Path("out/g5-headless")
+        modes = g5_modes.arguments(base, g5.HEADLESS)
+        name = "G5CpuLocalExactCornerContact"
+        driver = g5.HEADLESS[name] + (".exe" if os.name == "nt" else "")
+        output = (base.resolve() / "runtime/render/cpu-local-corner-contact.json").as_posix()
+        expected = [output, "--corner-contact"]
+        self.assertEqual(modes[name], expected)
+        self.assertEqual(modes["G5RenderCache"], [])
+        for args in (expected, expected[::-1], expected[:1], ["different.json", expected[1]], expected + ["extra"]):
+            cases = [{"name": name, "command": [driver, *args]}]
+            with self.subTest(args=args), patch.object(checked_ctest, "output", return_value=json.dumps(dict(tests=cases))):
+                def discover():
+                    return checked_ctest.discover([], {name}, 1, drivers=g5.HEADLESS, arguments=modes)
+                if args == expected:
+                    self.assertEqual(discover(), {name})
+                else:
+                    with self.assertRaisesRegex(ValueError, "arguments"):
+                        discover()
 
     def test_an_unrelated_runtime_test_cannot_cover_an_empty_g5_selection(self):
         with patch.dict(target_checks.RUNTIME, {"g5-linux": {}}), patch.object(target_checks, "run") as run, \
@@ -147,6 +174,46 @@ class Execution(unittest.TestCase):
                 target_checks.ctests(build, required | {"G5Missing": "shared_driver"})
             with self.assertRaises(subprocess.CalledProcessError):
                 target_checks.ctests(build, {"G5Probe-unselected": "shared_driver"})
+
+    def test_real_same_driver_wrong_mode_or_inverted_result_cannot_pass(self):
+        # The driver deliberately accepts both modes. An exit code alone cannot
+        # distinguish the snapshot scenario from the promised payload scenario.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build = root / "build"
+            (root / "main.cpp").write_text(
+                '#include <string_view>\nint main(int argc, char** argv) {\n'
+                ' return argc > 1 && std::string_view(argv[1]) == "--payload" ? 3 : 0;\n}\n')
+            project = ("cmake_minimum_required(VERSION 3.21)\nproject(Probe CXX)\nenable_testing()\n"
+                       "add_executable(axiom_shared_scene_tests main.cpp)\n")
+            name = "G5SharedScenePayload"
+            for args, prop in (("--snapshot", ""), ("", ""), ("--snapshot --payload", ""),
+                               ("--payload", "WILL_FAIL TRUE"), ("--payload", 'PASS_REGULAR_EXPRESSION ".*"')):
+                with self.subTest(args=args, prop=prop):
+                    (root / "CMakeLists.txt").write_text(
+                        project + f"add_test(NAME {name} COMMAND axiom_shared_scene_tests {args})\n"
+                        + (f"set_tests_properties({name} PROPERTIES {prop})\n" if prop else ""))
+                    subprocess.run(["cmake", "-S", root, "-B", build, "-G", "Ninja"], check=True)
+                    with self.assertRaises(ValueError):
+                        target_checks.ctests(build, {name: "axiom_shared_scene_tests"})
+
+    def test_removing_from_both_windows_inventory_and_ctest_is_not_success(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build = root / "build"
+            (root / "main.cpp").write_text("int main(){return 0;}\n")
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.21)\nproject(Probe CXX)\nenable_testing()\n"
+                "add_executable(axiom_tile_work_tests main.cpp)\n"
+                "add_test(NAME G5TileWork COMMAND axiom_tile_work_tests)\n")
+            subprocess.run(["cmake", "-S", root, "-B", build, "-G", "Ninja"], check=True)
+            with patch.dict(os.environ, PR_TARGETS='["g5-linux","g5-windows"]'), \
+                    patch.object(targets, "identity", return_value={}), patch.object(targets, "emit") as emit, \
+                    patch.object(g5, "configure", return_value=build), \
+                    patch.dict(g5.HEADLESS, {"G5TileWork": "axiom_tile_work_tests"}, clear=True), \
+                    self.assertRaisesRegex(ValueError, "G5RenderCache"):
+                target_checks.main("g5_windows")
+            emit.assert_not_called()
 
     def test_no_receipt_after_executor_failure(self):
         with patch.dict(os.environ, PR_TARGETS='["g5-linux","g5-windows"]'), \

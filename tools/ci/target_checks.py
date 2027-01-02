@@ -15,7 +15,7 @@ import tempfile
 import threading
 import xml.etree.ElementTree as ET
 
-from tools.ci import checked_ctest, g5, render_routes, targets
+from tools.ci import checked_ctest, g5, g5_modes, render_routes, targets
 
 OUT = Path("out")
 PYTHON = sys.executable
@@ -64,7 +64,8 @@ def ctests(directory, tests):
     report.unlink(missing_ok=True)
     run("cmake", "--build", directory, "--parallel", "3", "--target", *sorted(set(tests.values())))
     command = ["ctest", "--test-dir", str(directory), "-R", "^(" + "|".join(map(re.escape, tests)) + ")$"]
-    names = checked_ctest.discover(command, set(tests), len(tests), drivers=tests)
+    names = checked_ctest.discover(command, set(tests), len(tests), drivers=tests,
+                                   arguments=g5_modes.arguments(directory, tests))
     require(names == set(tests), "unexpected CTest selection")
     run(*command, "--no-tests=error", "--output-on-failure", "--output-junit", report)
     checked_ctest.verify(names, report)
@@ -138,6 +139,8 @@ def linux(tasks):
         passed.update({"commands", "command-contract"} & set(tasks))
     for task in set(tasks) & RUNTIME.keys():
         require(RUNTIME[task], "empty runtime CTest selection for " + task)
+    if "g5-linux" in tasks:
+        g5_modes.require_suite("linux", RUNTIME["g5-linux"])
     tests = {name: target for task in tasks for name, target in RUNTIME.get(task, {}).items()}
     if tests:
         from tools.semantic.cmake_consumer import consumer_cmake_arguments
@@ -537,7 +540,7 @@ def main(executor):
     if executor == "target_linux":
         passed = linux(selected)
     elif executor == "g5_windows":
-        ctests(g5.configure("win32"), g5.HEADLESS)
+        ctests(g5.configure("win32"), g5_modes.require_suite("windows", g5.HEADLESS))
         passed = {"g5-windows"}
     elif executor == "mac":
         passed = mac(selected)
@@ -578,6 +581,6 @@ def main(executor):
 
 if __name__ == "__main__":
     if sys.argv[1] == "g5_apple":
-        ctests(g5.configure("darwin"), g5.APPLE)
+        ctests(g5.configure("darwin"), g5_modes.require_suite("apple", g5.APPLE))
     else:
         main(sys.argv[1])

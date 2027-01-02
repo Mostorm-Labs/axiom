@@ -441,7 +441,7 @@ def pr_dispatch(plan):
     if not plan.get("version_pr") and (
             "core" in selected or any(t.startswith("render-") for t in plan.get("targets", []))
             or any(item["path"].startswith(("runtime/", "verification/fixtures/g5/"))
-                   or item["path"] in {"CMakeLists.txt", "cmake/AxiomRenderMemoryBudget.cmake", "tools/ci/g5.py",
+                   or item["path"] in {"CMakeLists.txt", "cmake/AxiomRenderMemoryBudget.cmake", "tools/ci/g5.py", "tools/ci/g5_modes.py",
                                        "tools/ci/render_checks.cmake", "tools/ci/checked_ctest.py",
                                        "tools/ci/target_checks.py", ".github/workflows/pr-gate.yml"}
                    for item in plan.get("reasons", []))):
