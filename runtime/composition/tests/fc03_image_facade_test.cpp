@@ -81,6 +81,45 @@ const std::vector<std::uint8_t> splitPng{
     8,2,0,0,0,123,64,232,221,0,0,0,13,73,68,65,84,120,156,99,248,207,0,4,255,1,
     7,0,1,255,226,35,158,89,0,0,0,0,73,69,78,68,174,66,96,130};
 
+void verifyRetiredImageNotification() {
+  using namespace canvas;
+  using Access = ink_playground::InkPlaygroundHistoryTestAccess;
+  runtime::RuntimeCompositionCore owner;
+  assert(owner.open() && owner.bindSurface(128, 128));
+  auto& editor = owner.qualificationRuntime();
+  semantic::ResourceManifest manifest;
+  manifest.manifest_revision = 1;
+  const semantic::ResourceId retired{foundation::ObjectId::fromUint64(77)};
+  const semantic::ResourceId retained{foundation::ObjectId::fromUint64(78)};
+  for (const auto id : {retired, retained}) {
+    manifest.entries.push_back({id, semantic::ResourceKind::kImage, 1,
+        "sha256:b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",
+        redPng.size(), 1, 0, {8, 1, 16, 1, 24, 1, 32, 1}});
+  }
+  assert(owner.bindManifest(manifest, 42));
+  const auto old = owner.currentResourceToken(retired.value);
+  assert(old && owner.publishResource(*old, redPng));
+  assert(owner.publishResource(retained.value, redPng));
+  assert(owner.readback().pendingNotifications == 2);
+  const auto clears = Access::clears(editor);
+  semantic::UpdateResourceManifestOp remove{};
+  remove.expected_manifest_revision = manifest.manifest_revision;
+  remove.removes.push_back(retired);
+  remove.expectations.push_back({retired, semantic::ResourceExpectationState::kActive, 1});
+  const semantic::Operation op{semantic::OperationId{foundation::ObjectId::fromUint64(801)},
+      editor.documentId(), 1, 1, remove};
+  assert(owner.applyExternalOperation(op, semantic::ApplySource::kRemoteSync).disposition ==
+         semantic::ApplyDisposition::kApplied);
+  assert(owner.ownerPump() && !owner.readback().pendingNotifications);
+  assert(Access::clears(editor) == clears);
+  assert(!owner.resourceReceipt(retired.value) && !owner.currentResourceToken(retired.value));
+  assert(!owner.readResourceBytes(*old) && !owner.publishResource(*old, redPng));
+  const auto valid = owner.resourceReceipt(retained.value);
+  assert(valid && valid->state == runtime::ResourceBindingState::kBytesValidated);
+  assert(owner.readResourceBytes(valid->token) == redPng);
+  assert(owner.close());
+}
+
 void verifyMissingBeforeManifest(bool queued) {
   using namespace canvas;
   using Access = ink_playground::InkPlaygroundHistoryTestAccess;
@@ -782,6 +821,7 @@ void verifyCropPreview() {
 }
 
 int main(int argc, char** argv) {
+  verifyRetiredImageNotification();
   const bool large = argc == 2 && std::string_view(argv[1]) == "image-board";
   const bool dense = argc == 2 && std::string_view(argv[1]) == "image-pressure";
   for (bool queued : {false, true}) {

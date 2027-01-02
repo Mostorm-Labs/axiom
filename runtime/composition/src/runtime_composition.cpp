@@ -512,6 +512,7 @@ semantic::ApplyResult RuntimeCompositionCore::applyExternalOperation(
            next->content_hash == old->content_hash && next->byte_length == old->byte_length)) continue;
       const auto id = change.resource_id.value;
       provider_->markMissing(id);
+      std::erase_if(notifications_, [&](const auto& pending) { return pending.resourceId == id; });
 #if defined(CANVAS_RENDER_HAS_SKIA)
       (void)imageResolver_->resolve(change.resource_id);
 #endif
@@ -731,14 +732,15 @@ bool RuntimeCompositionCore::ownerPump() noexcept {
   std::size_t imageCount = 0;
   for (const auto& notification : notifications_) {
     const auto* entry = resources_.find(notification.resourceId);
+    // A removed manifest entry no longer owns a binding or a refresh.
+    if (!entry) continue;
     const auto pulled = provider_->resolve(notification.resourceId);
     ResourcePortReceipt receipt{};
     receipt.resourceId = notification.resourceId;
     receipt.providerGeneration = pulled.generation;
     receipt.byteLength = pulled.bytes ? pulled.bytes->size() : 0U;
     receipt.token = notification.token;
-    receipt.state = entry == nullptr ? ResourceBindingState::kMissing
-        : !pulled.bytes ? ResourceBindingState::kMissing
+    receipt.state = !pulled.bytes ? ResourceBindingState::kMissing
         : !(notification.token == resources_.token(notification.resourceId, notification.token.providerEpoch, notification.token.requestId).value_or(ResourceBindingToken{})) ? ResourceBindingState::kProviderReplaced
         : ((notification.validatedGeneration && notification.validatedGeneration == pulled.generation &&
             pulled.bytes->size() == entry->byte_length) || validateResourceBytes(*entry, pulled))
@@ -755,7 +757,7 @@ bool RuntimeCompositionCore::ownerPump() noexcept {
     // SetImageContent supplies the only damage, on the normal history path.
     if (changed && !firstPublication) {
       derivedRefresh = true;
-      if (entry && entry->resource_kind == semantic::ResourceKind::kImage)
+      if (entry->resource_kind == semantic::ResourceKind::kImage)
         changedImages[imageCount++] = notification.resourceId;
       else fullRefresh = true;
     }
